@@ -91,6 +91,15 @@ export function MnftRenderer({ renderer, subject }: { renderer: string | null; s
   if (renderer === null || renderer.trim() === '')
     return <p className="text-text text-small">No class renderer recorded.</p>;
   const picture = pictureAt(renderer);
+  // a renderer that names no file elsewhere (plain words, a data: or ckbfs: address) is said as
+  // written, with no plate (fix round, READ-M M2: it read "a file outside CKB, none")
+  if (picture === null)
+    return (
+      <p className="text-text text-small max-w-measure">
+        Its class’s renderer, as written:{' '}
+        <span className="[overflow-wrap:anywhere]">{renderer}</span>
+      </p>
+    );
   return (
     <OffChainPicture
       picture={picture}

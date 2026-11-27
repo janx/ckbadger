@@ -92,7 +92,14 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
   const network = useActiveNetwork();
   const omiga = omigaDobHref(object.typeScriptHash, network);
   const profile = object.mediaProfile;
-  const picture = objectPicture(profile, decoded?.traits);
+  const bytes =
+    contentHex === null
+      ? undefined
+      : Uint8Array.from(hexBytes(contentHex, object.sporeId), (b) => parseInt(b, 16));
+  // what the page draws from CKB comes first (fix round, READ-M M2): the cell's own image or SVG,
+  // the decoder's stored image, its render; a picture a decoded DOB names off CKB decides before it
+  const onCkb = detectPreview(object.contentType, bytes, decoded);
+  const picture = objectPicture(profile, decoded?.traits, onCkb !== null);
   // the inscription the plate names is read there; every other Bitcoin reference is read in the
   // disclosure that follows the plate (PB-15)
   const named =
@@ -105,11 +112,7 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
     const one = parseBtcfsUri(uri);
     return !!named && !!one && one.txid === named.txid && one.index === named.index;
   };
-  const bytes =
-    contentHex === null
-      ? undefined
-      : Uint8Array.from(hexBytes(contentHex, object.sporeId), (b) => parseInt(b, 16));
-  const preview = picture ? null : detectPreview(object.contentType, bytes, decoded);
+  const preview = picture ? null : onCkb;
   return (
     <section aria-label="Object media" className="min-w-0 space-y-4">
       {/* F2 objects (OB-6): the composition badge and its sentence now open the page hero. */}

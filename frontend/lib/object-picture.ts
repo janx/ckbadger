@@ -8,10 +8,15 @@
  *   (`layered`); a layer anywhere else makes it a picture that is said, not loaded; an SVG with no
  *   layer off CKB is no off-chain picture (the page draws it from CKB);
  * - a DOB/0 picture is named by its render hints: `prev.type` "image", `prev.bg` the image;
- * - otherwise the media profile's first source (the API's reading of the content).
+ * - a picture the page draws from CKB (`drawsOnCkb`: the cell's own image or SVG, the decoder's
+ *   stored image, its render) is no off-chain picture (fix round, READ-M M2: an on-chain SVG whose
+ *   root names the xlink namespace lost its picture to "a file on a web server, www.w3.org");
+ * - otherwise a source the API read out of a decoded DOB's traits (`DOB_TRAIT_SOURCES`), never a
+ *   string found in a content (the indexer lists every URI-shaped string of a text-like content).
  *
  * A source is then one Bitcoin inscription, a file at an http(s) address, or somewhere this page
- * names no way to load from (IPFS, Arweave, a list of inscriptions that names no one picture).
+ * names no way to load from (IPFS, Arweave, a list of inscriptions that names no one picture). A
+ * `data:` or `ckbfs:` address is the cell's own bytes, on CKB: never a picture elsewhere.
  */
 import { parseBtcfsUri, type BtcfsInscription } from '@/lib/btcfs';
 import { fetchInscription } from '@/lib/btcfs-inscription';
@@ -25,14 +30,33 @@ export type ObjectPicture =
   | { kind: 'web'; url: string; host: string }
   | { kind: 'elsewhere'; uri: string };
 
-/** A picture at one URI: an inscription, a web file, or elsewhere. */
-export function pictureAt(uri: string): ObjectPicture {
+/** The schemes whose bytes are on CKB: a `data:` address is the cell's own bytes, `ckbfs:` a cell's. */
+const ON_CKB = /^(data|ckbfs):/i;
+/** The schemes the page names as somewhere it does not load from. */
+const ELSEWHERE = /^(ipfs|ipns|ar|btcfs):/i;
+
+/**
+ * A picture at one address: an inscription, a web file, or elsewhere; null for an address whose
+ * bytes are on CKB (`data:`, `ckbfs:`) and for text that is no address at all (an m-NFT class's
+ * renderer of plain words).
+ */
+export function pictureAt(uri: string): ObjectPicture | null {
   const value = uri.trim();
+  if (ON_CKB.test(value)) return null;
   const inscription = parseBtcfsUri(value);
   if (inscription) return { kind: 'inscription', inscription };
   if (/^https?:\/\//i.test(value)) return { kind: 'web', url: value, host: new URL(value).host };
-  return { kind: 'elsewhere', uri: value };
+  if (ELSEWHERE.test(value)) return { kind: 'elsewhere', uri: value };
+  return null;
 }
+
+/**
+ * The media profile's source locations that are a decoded DOB's trait values: the decode worker's
+ * (`dob_decoded_trait`) and the indexer's own DOB/0 reading of the DNA (`dob0_trait`). Not taken:
+ * `payload_text`, `payload_cid`, `content_type_param` (strings found in or about a content the
+ * page may draw), `dob_svg` (a layer of a DOB/1 SVG, not the picture), `renderer` (an m-NFT's).
+ */
+export const DOB_TRAIT_SOURCES: ReadonlySet<string> = new Set(['dob_decoded_trait', 'dob0_trait']);
 
 const SVG = /^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/i;
 const HREF = /\b(?:xlink:)?href\s*=\s*(["'])(.*?)\1/gi;
@@ -41,7 +65,7 @@ const HREF = /\b(?:xlink:)?href\s*=\s*(["'])(.*?)\1/gi;
 function layeredPicture(markup: string): ObjectPicture | null {
   const external = [...markup.matchAll(HREF)]
     .map((m) => m[2].trim())
-    .filter((href) => !/^data:/i.test(href) && !href.startsWith('#'));
+    .filter((href) => !ON_CKB.test(href) && !href.startsWith('#'));
   if (external.length === 0) return null;
   const layers: BtcfsInscription[] = [];
   for (const href of external) {
@@ -55,19 +79,24 @@ function layeredPicture(markup: string): ObjectPicture | null {
 
 /**
  * Where a Spore object's picture is, from its media profile and its decoded traits (undefined while
- * they are not read, or for an object that is no DOB); null when its picture is not off CKB.
+ * they are not read, or for an object that is no DOB), given whether the page draws a picture of it
+ * from CKB (`detectPreview`); null when its picture is not off CKB.
  */
 export function objectPicture(
   profile: MediaProfile | null | undefined,
-  traits: readonly { name: string; value: string }[] | undefined
+  traits: readonly { name: string; value: string }[] | undefined,
+  drawsOnCkb: boolean
 ): ObjectPicture | null {
   const trait = (name: string) => traits?.find((t) => t.name === name)?.value;
   const image = trait('IMAGE');
   if (image !== undefined && SVG.test(image)) return layeredPicture(image);
   const background = trait('prev.bg');
   if (trait('prev.type') === 'image' && background !== undefined) return pictureAt(background);
-  const first = profile?.sources[0];
-  return first ? pictureAt(first.uri) : null;
+  if (drawsOnCkb) return null;
+  const source = profile?.sources.find(
+    (s) => DOB_TRAIT_SOURCES.has(s.sourceLocation) && !ON_CKB.test(s.uri.trim())
+  );
+  return source ? pictureAt(source.uri) : null;
 }
 
 /** A file's bytes as a `data:` address, for a layer written into its SVG. */

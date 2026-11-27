@@ -26,7 +26,9 @@ const object: SporeDetail = {
       {
         uri: `btcfs://${txid}i0`,
         scheme: 'btcfs',
-        sourceLocation: 'DOB trait',
+        // the location the decode worker writes (fix round, READ-M M2: the fixture said 'DOB
+        // trait', which no indexer writes, and the plate takes only a decoded trait's source)
+        sourceLocation: 'dob_decoded_trait',
         dependencyTier: 'btc_ckb',
       },
     ],
@@ -43,7 +45,8 @@ it('presents Bitcoin media as the plate that says where the image is, fetching n
   const fetchSpy = vi.spyOn(globalThis, 'fetch');
   const { container } = render(
     <ObjectMedia
-      object={object}
+      // a DOB, whose content is its DNA (an image/png content would be drawn from CKB: READ-M M2)
+      object={{ ...object, contentType: 'dob/0' }}
       contentHex="0x00"
       decoded={{
         status: 'decoded',
@@ -52,15 +55,7 @@ it('presents Bitcoin media as the plate that says where the image is, fetching n
         dnaHex: '0x00',
         traits: [],
         issues: [],
-        media: [
-          {
-            mediaType: 'image/png',
-            size: 1,
-            hash: 'x',
-            step: 0,
-            url: 'https://external.example/image',
-          },
-        ],
+        media: [],
         render: null,
       }}
     />
@@ -347,7 +342,12 @@ it('reads a ;-list of inscriptions one reading each, and keeps the notice for a 
         mediaProfile: {
           tier: 'btc_ckb',
           sources: [
-            { uri: list, scheme: 'btcfs', sourceLocation: 'DOB trait', dependencyTier: 'btc_ckb' },
+            {
+              uri: list,
+              scheme: 'btcfs',
+              sourceLocation: 'dob_decoded_trait',
+              dependencyTier: 'btc_ckb',
+            },
             { uri: broken, scheme: 'btcfs', sourceLocation: 'DNA', dependencyTier: 'btc_ckb' },
           ],
           issues: [],
@@ -370,5 +370,55 @@ it('reads a ;-list of inscriptions one reading each, and keeps the notice for a 
   ).toHaveAttribute('href', `https://mempool.space/tx/${second}`);
   expect(
     within(details).getByText('Not a recognisable btcfs inscription reference.')
+  ).toBeInTheDocument();
+});
+
+// Fix round (READ-M M2): what the page draws from CKB comes before any source: the decoder's stored
+// image (it ran on the chain's DNA and decoder) is drawn, beside a btcfs source the traits do not
+// name as the picture; and a decoded DOB's own prev.bg names its picture before anything else.
+it('draws the decoder’s stored image from CKB beside a btcfs source no trait names the picture', () => {
+  const { container } = render(
+    <ObjectMedia
+      object={object}
+      contentHex="0x00"
+      decoded={{
+        status: 'decoded',
+        sporeId: object.sporeId,
+        contentType: 'dob/0',
+        dnaHex: '0x00',
+        traits: [],
+        issues: [],
+        media: [
+          { mediaType: 'image/png', size: 1, hash: 'x', step: 0, url: '/spore/objects/x/media/x' },
+        ],
+        render: null,
+      }}
+    />
+  );
+  expect(screen.queryByRole('button', { name: 'Load the image' })).toBeNull();
+  expect(container.querySelector('img')).not.toBeNull();
+  const named = render(
+    <ObjectMedia
+      object={object}
+      contentHex="0x00"
+      decoded={{
+        status: 'decoded',
+        sporeId: object.sporeId,
+        contentType: 'dob/0',
+        dnaHex: '0x00',
+        traits: [
+          { name: 'prev.type', value: 'image' },
+          { name: 'prev.bg', value: `btcfs://${txid}i0` },
+        ],
+        issues: [],
+        media: [
+          { mediaType: 'image/png', size: 1, hash: 'x', step: 0, url: '/spore/objects/x/media/x' },
+        ],
+        render: null,
+      }}
+    />
+  );
+  expect(
+    within(named.container).getByRole('button', { name: 'Load the image' })
   ).toBeInTheDocument();
 });
