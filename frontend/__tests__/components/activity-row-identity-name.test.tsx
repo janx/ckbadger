@@ -80,13 +80,21 @@ describe("a name's activity names the name (polish lane H, 2.4; lane O)", () => 
     expect(link?.getAttribute('href')).toContain(`/identities/dotcell/${ID}`);
   });
 
+  // re-pinned on purpose (READ-O O11): a `.bit Cell`'s name ends in `.bit` too, so it keeps its
+  // standard's words before it; it read `eleven.bit departed`, as the `.bit` account of the same
+  // name does, and a row that retires the account and makes its Cell read as one thing leaving
+  // and coming back
   it.each([
-    ['dotbit', 'alice.bit', 'departed'],
-    ['bit_cell', 'eleven.bit', 'departed'],
-    ['did_ckb', 'did:ckb:almulti2h2t75bci2u6spnnslvav36s7', 'departed'],
-  ] as const)('writes a %s change by its name, %s', (standard, name, verb) => {
+    ['dotbit', 'alice.bit', 'alice.bit departed'],
+    ['bit_cell', 'eleven.bit', '.bit Cell eleven.bit departed'],
+    [
+      'did_ckb',
+      'did:ckb:almulti2h2t75bci2u6spnnslvav36s7',
+      'did:ckb:almulti2h2t75bci2u6spnnslvav36s7 departed',
+    ],
+  ] as const)('writes a %s change by its name, %s', (standard, name, words) => {
     const line = lineOf(row([party(standard, ID, -1, name)], standard));
-    expect(line).toHaveTextContent(`${name} ${verb}`);
+    expect(line).toHaveTextContent(words);
     expect(line).not.toHaveTextContent('0x0b340d49');
   });
 
