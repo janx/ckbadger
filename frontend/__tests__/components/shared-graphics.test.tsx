@@ -374,6 +374,25 @@ describe('ConcentrationBar (DAO-12)', () => {
     for (const s of segments) expect(s.style.backgroundColor).toBe('var(--c-gold)');
     expect(screen.getByText('next 9').parentElement).toHaveTextContent('next 9 17.90%');
   });
+  // Polish lane L (6.1): the groups are a partition of the whole, so their shares read as parts of
+  // 100 (the one writer, `partitionFigures`); a cluster's bar read 57.16% · 35.71% · 7.12% (99.99).
+  it('writes the groups’ shares as parts of 100 (lane L, 6.1)', () => {
+    render(
+      <ConcentrationBar
+        label="Who holds it"
+        assetClass="objects"
+        total={BigInt(1_000_000)}
+        groups={[
+          { label: 'Largest holder', value: BigInt(571_666) },
+          { label: 'Next 9', value: BigInt(357_133) },
+          { label: 'Other 20', value: BigInt(71_201) },
+        ]}
+      />
+    );
+    expect(screen.getByRole('img', { name: /^Who holds it:/ })).toHaveAccessibleName(
+      'Who holds it: Largest holder 57.17%, Next 9 35.71%, Other 20 7.12%'
+    );
+  });
   it('refuses groups that do not add up to the total', () => {
     expect(() =>
       render(

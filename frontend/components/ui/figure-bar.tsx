@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { percentOf } from '@/lib/format-unit';
+import { partitionPercents, percentOf } from '@/lib/format-unit';
 import { cn } from '@/lib/utils';
 
 export interface FigureBarPart {
@@ -70,6 +70,19 @@ export function FigureBar({
   const legend = parts.filter((p) => p.printed !== undefined);
   // geometry: a part's width in % of the whole; every figure printed stays exact
   const widthOf = (part: bigint) => (Number(part) / Number(of)) * 100;
+  // a bar whose parts are its whole is a partition: its shares read as parts of 100 (polish lane L,
+  // 6.1; `partitionFigures`); a figure below its whole states each part's share of that whole
+  const shares =
+    of === BigInt(0)
+      ? []
+      : value === of
+        ? partitionPercents(
+            parts.map((p) => p.value),
+            of,
+            label
+          )
+        : parts.map((p) => percentOf(p.value, of));
+  const shareOf = (p: FigureBarPart) => shares[parts.indexOf(p)];
   return (
     <div
       data-figure-bar
@@ -97,7 +110,7 @@ export function FigureBar({
         <div
           data-figure-track
           role="img"
-          aria-label={`${label}: ${parts.map((p) => `${p.label} ${percentOf(p.value, of)}`).join(', ')}${ofLabel ? ` of ${ofLabel}` : ''}`}
+          aria-label={`${label}: ${parts.map((p) => `${p.label} ${shareOf(p)}`).join(', ')}${ofLabel ? ` of ${ofLabel}` : ''}`}
           className="bg-bar-track mt-3 flex h-2 w-full overflow-hidden"
         >
           {parts.map((p) => (
@@ -118,7 +131,7 @@ export function FigureBar({
               <dt className="text-text-dim">{p.label}</dt>
               <dd>
                 {p.printed}
-                {of > BigInt(0) && <span className="text-text ml-2">{percentOf(p.value, of)}</span>}
+                {of > BigInt(0) && <span className="text-text ml-2">{shareOf(p)}</span>}
               </dd>
             </div>
           ))}
