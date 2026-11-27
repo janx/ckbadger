@@ -177,10 +177,15 @@ describe('the activities feed folds a run of rows that say the same thing (B4 it
       );
     // the ordinary rows, in their place: after the run's head, before the transfer
     expect(rows()).toEqual(run.map((a) => a.txHash));
-    // each with its own amount, unchanged
+    // each with its own amount, unchanged (re-pinned, lane K, 4.4: and its value in the column,
+    // apart from its party lines)
+    const amounts = [
+      ...document.querySelectorAll(`article[data-feed-row="${run[0].txHash}"] [data-ckb-amount]`),
+    ];
+    expect(amounts.filter((a) => !a.closest('[data-role="row-figure"]'))).toHaveLength(1);
     expect(
-      document.querySelectorAll(`article[data-feed-row="${run[0].txHash}"] [data-ckb-amount]`)
-    ).toHaveLength(1);
+      document.querySelector(`article[data-feed-row="${run[0].txHash}"] [data-role="row-figure"]`)
+    ).not.toBeNull();
     toggle.focus();
     await user.keyboard('{Enter}');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -568,7 +573,8 @@ describe('a live feed keeps what the reader opened and where their focus is (B4 
     await waitFor(() => expect(feedRows()[0]).toBe(back.txHash));
     expect(
       [...document.querySelectorAll('[data-testid^="activity-day-divider"]')].map(
-        (d) => d.textContent
+        // re-pinned (lane K, 4.4): a divider's words, its value column's head beside them
+        (d) => d.firstElementChild!.textContent
       )
       // re-pinned on purpose (I2, READ-E E1): the first divider says the list's order and its
       // days' clock, once

@@ -8,6 +8,8 @@ import { AssetHistory } from '@/components/asset/asset-history';
 import { CollectionHolders } from '@/components/asset/collection-holders';
 import { NetworkTrends } from '@/app/network/trends';
 import { pagedRead } from '@/__tests__/utils/paged-read';
+import { resourceScale } from '@/components/blocks/block-visual';
+import { formatShareTick } from '@/components/ui/share-bar';
 
 // Lane A5 follow-up (UI review 2026-11-14, U-19): on a phone the history gutter was 104–110 px
 // because every tick repeated its unit ("1.5k transactions"); a tick is the bare value, the unit
@@ -115,7 +117,7 @@ describe('"over time" at 358 px', () => {
 });
 
 describe('holder counts', () => {
-  it('draws a page whose largest holder has 7 items on a whole-number scale', async () => {
+  it('draws a page whose largest holder has 7 items on a whole-number share scale', async () => {
     stubChartWidth(1248);
     const load = vi.fn().mockResolvedValue(
       pagedRead({
@@ -131,10 +133,20 @@ describe('holder counts', () => {
         hasMore: false,
         nextCursor: null,
         firstRank: 1,
+        // the live items the ranking holds (lane K, 4.3), its rows' sum here
+        liveItems: 9,
       })
     );
-    render(<CollectionHolders load={load} queryKey="seven" assetClass="objects" />);
+    render(<CollectionHolders load={load} queryKey="seven" assetClass="objects" unit="objects" />);
     const table = await screen.findByRole('table', { name: 'Top 10 collection holders' });
-    expect(table.querySelector('[data-scale-ticks]')).toHaveTextContent(/^010$/);
+    // Re-pinned on purpose (lane K, 4.3): the holders' bar is a holder's share (7 and 2 of 9:
+    // 7,777 and 2,222 hundredths), the token's, so its head's scale is a whole number of
+    // hundredths written as a share (it was the count's, "0 10"); a count bar stays the
+    // distribution's
+    const scale = resourceScale([7777, 2222]);
+    expect(Number.isInteger(scale)).toBe(true);
+    expect(table.querySelector('[data-scale-ticks]')).toHaveTextContent(
+      new RegExp(`^0${formatShareTick(scale).replace('.', '\\.')}$`)
+    );
   });
 });

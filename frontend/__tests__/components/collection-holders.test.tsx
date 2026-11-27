@@ -18,10 +18,11 @@ import {
   within,
 } from '@/__tests__/utils/test-utils';
 import { CollectionHolders } from '@/components/asset/collection-holders';
-import type { CollectionHolder, RankedCursorPage } from '@/lib/api';
+import type { CollectionHolder, CollectionHoldersPage } from '@/lib/api';
 import { resourceScale } from '@/components/blocks/block-visual';
 import { CLASS_COLORS } from '@/lib/design-tokens';
 import { pagedRead } from '@/__tests__/utils/paged-read';
+import { SHARE_TRACK_PX, formatShareTick } from '@/components/ui/share-bar';
 
 const barWidth = (value: number, scale: number, track: number) =>
   `${Math.max(Math.round((value / scale) * track * 100) / 100, value > 0 ? 2 : 0)}px`;
@@ -38,8 +39,8 @@ const lock = '0x' + '12'.repeat(32);
 const prefix = '0x' + '34'.repeat(20);
 const page = (
   data: CollectionHolder[],
-  extra: Partial<RankedCursorPage<CollectionHolder>> = {}
-): RankedCursorPage<CollectionHolder> =>
+  extra: Partial<CollectionHoldersPage<CollectionHolder>> = {}
+): CollectionHoldersPage<CollectionHolder> =>
   pagedRead({
     data,
     limit: 10,
@@ -47,6 +48,8 @@ const page = (
     hasMore: false,
     nextCursor: null,
     firstRank: 1,
+    // the live items the whole ranking holds (lane K, 4.3): its rows' sum, where the page is it
+    liveItems: data.reduce((sum, h) => sum + h.itemCount, 0),
     ...extra,
   });
 // Round 3 (contracts R-A · R-2): no indexed lock script → no address and no code hash either.
@@ -84,6 +87,8 @@ const firstOf21 = (limit: number) =>
     hasMore: true,
     nextCursor: 'next-50',
     firstRank: 1,
+    // the named holder's 6 and twenty more of 2 each: the whole ranking's live items (lane K, 4.3)
+    liveItems: 6 + 20 * 2,
   });
 // Unmodified holderDistribution from the real collection-insights producer.
 const distribution = [
@@ -99,6 +104,7 @@ describe('Collection holders', () => {
     render(
       <CollectionHolders
         assetClass="objects"
+        unit="objects"
         load={load}
         queryKey="cluster"
         distribution={distribution}
@@ -113,8 +119,21 @@ describe('Collection holders', () => {
     expect(within(rows[2]).getByRole('link')).toHaveAttribute('href', `/mainnet/address/${lock}`);
     // re-pinned on purpose (polish lane H, 2.3): no "Full collection: N holders · M items" line over the table; the holders are the page's Holders fact and the items its figure
     expect(screen.queryByText(/^Full collection/)).toBeNull();
-    expect(within(table).queryByText(/%/)).not.toBeInTheDocument();
-    const buckets = screen.getByRole('table', { name: 'Holders by how many items they hold' });
+    // re-pinned on purpose (lane K, 4.3): the token's board, so every row states its share of the
+    // live objects its ranking holds (6 and 2 of 8), and the share bar the largest holder's once
+    expect(rows[1]).toHaveTextContent('75.00%');
+    expect(rows[2]).toHaveTextContent('25.00%');
+    // two holders: the largest and the next one, no group of nobody (fix round, READ-K K8: it
+    // read "· Others 0.00%")
+    expect(
+      screen.getByRole('img', {
+        name: 'Share of objects: Largest holder 75.00%, Next 1 25.00%',
+      })
+    ).toBeInTheDocument();
+    expect(document.querySelector('[data-role="concentration-legend"]')).toHaveTextContent(
+      /^Largest holder 75\.00%\s*Next 1 25\.00%$/
+    );
+    const buckets = screen.getByRole('table', { name: 'Holders by how many objects they hold' });
     expect(within(buckets).getAllByRole('row')).toHaveLength(5);
   });
 
@@ -142,7 +161,7 @@ describe('Collection holders', () => {
         { total: 3 }
       )
     );
-    render(<CollectionHolders assetClass="objects" load={load} queryKey="kinds" />);
+    render(<CollectionHolders assetClass="objects" unit="objects" load={load} queryKey="kinds" />);
     const table = await screen.findByRole('table', { name: 'Top 10 collection holders' });
     const rows = within(table).getAllByRole('row');
     expect(rows[1]).toHaveTextContent('JoyID');
@@ -172,17 +191,28 @@ describe('Collection holders', () => {
     try {
       atContainerWidth(1248);
       const { unmount } = render(
-        <CollectionHolders assetClass="objects" load={load} queryKey="long-args" />
+        <CollectionHolders assetClass="objects" unit="objects" load={load} queryKey="long-args" />
       );
       const table = await screen.findByRole('table', { name: 'Top 10 collection holders' });
       const [, row] = within(table).getAllByRole('row');
       expect(within(row).getByRole('link')).toHaveAttribute('href', addressPage);
       expect(within(row).getByRole('link')).toHaveTextContent(new RegExp(`^${short}$`));
       expect(row.querySelector('[data-lock-kind]')).toHaveTextContent('JoyID');
-      expect(row).toHaveAttribute('title', `#1 · ${address} · JoyID · 2 items`);
+      // re-pinned (lane K, 4.3): the collection's unit and the holder's share in the row's hover
+      expect(row).toHaveAttribute(
+        'title',
+        `#1 · ${address} · JoyID · 2 objects · 100.00% of objects`
+      );
       unmount();
       atContainerWidth(358);
-      render(<CollectionHolders assetClass="objects" load={load} queryKey="long-args-phone" />);
+      render(
+        <CollectionHolders
+          assetClass="objects"
+          unit="objects"
+          load={load}
+          queryKey="long-args-phone"
+        />
+      );
       const [phone] = await screen.findAllByTestId('holder-row-mobile');
       expect(within(phone).getByRole('link')).toHaveAttribute('href', addressPage);
       expect(phone).toHaveTextContent(short);
@@ -203,11 +233,13 @@ describe('Collection holders', () => {
     const load = vi.fn().mockImplementation(({ limit, cursor }) =>
       Promise.resolve(
         // page two's first row is the 21st (lane exactness, part B5: the route ranks the page)
-        cursor ? page([resolved], { limit, total: 21, firstRank: 21 }) : firstOf21(limit)
+        cursor
+          ? page([resolved], { limit, total: 21, firstRank: 21, liveItems: 6 + 20 * 2 })
+          : firstOf21(limit)
       )
     );
     const { rerender } = render(
-      <CollectionHolders assetClass="objects" load={load} queryKey="first" />
+      <CollectionHolders assetClass="objects" unit="objects" load={load} queryKey="first" />
     );
     await screen.findByRole('table', { name: 'Top 10 collection holders' });
     // Re-pinned on purpose (lane p-assets, the placement lane's toggles with the lead's ruling): a
@@ -235,7 +267,9 @@ describe('Collection holders', () => {
     fireEvent.click(screen.getByRole('button', { name: 'fewer ↑' }));
     await screen.findByRole('table', { name: 'Top 10 collection holders' });
     expect(screen.getByRole('button', { name: /^all 21\sholders ↓$/ })).toBeInTheDocument();
-    rerender(<CollectionHolders assetClass="objects" load={load} queryKey="second" />);
+    rerender(
+      <CollectionHolders assetClass="objects" unit="objects" load={load} queryKey="second" />
+    );
     await screen.findByRole('table', { name: 'Top 10 collection holders' });
     expect(load).toHaveBeenLastCalledWith({ limit: 10, cursor: undefined });
     expect(screen.queryByRole('navigation', { name: 'holders' })).not.toBeInTheDocument();
@@ -247,7 +281,7 @@ describe('Collection holders', () => {
   // "fewer ↑" button swapped places, and the loading list took both away)
   it('opens and folds its list with one button that keeps the focus', async () => {
     const load = vi.fn().mockImplementation(({ limit }) => Promise.resolve(firstOf21(limit)));
-    render(<CollectionHolders assetClass="objects" load={load} queryKey="fold" />);
+    render(<CollectionHolders assetClass="objects" unit="objects" load={load} queryKey="fold" />);
     await screen.findByRole('table', { name: 'Top 10 collection holders' });
     const toggle = screen.getByRole('button', { name: /^all 21\sholders ↓$/ });
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
@@ -270,7 +304,7 @@ describe('Collection holders', () => {
     const load = vi.fn().mockResolvedValue(page([resolved]));
     render(
       <QueryClientProvider client={client}>
-        <CollectionHolders assetClass="objects" load={load} queryKey="retained" />
+        <CollectionHolders assetClass="objects" unit="objects" load={load} queryKey="retained" />
       </QueryClientProvider>
     );
     await screen.findByRole('table', { name: 'Top 10 collection holders' });
@@ -286,7 +320,9 @@ describe('Collection holders', () => {
 
   it('shows a read failure separately from an empty collection', async () => {
     const load = vi.fn().mockRejectedValue(new Error('unavailable'));
-    render(<CollectionHolders assetClass="objects" load={load} queryKey="failure" />);
+    render(
+      <CollectionHolders assetClass="objects" unit="objects" load={load} queryKey="failure" />
+    );
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not load collection holders');
     expect(screen.queryByText('No current holders.')).not.toBeInTheDocument();
   });
@@ -295,6 +331,7 @@ describe('Collection holders', () => {
     render(
       <CollectionHolders
         assetClass="objects"
+        unit="objects"
         load={vi.fn().mockResolvedValue(page([], { total: 0 }))}
         queryKey="exact-totals"
         // Re-pinned with PB-12: every collection draws its holder counts as bars, whose round
@@ -307,7 +344,7 @@ describe('Collection holders', () => {
     );
     // re-pinned on purpose (polish lane H, 2.3): no "Full collection: N holders · M items" line over the table; the holders are the page's Holders fact and the items its figure; each bucket's figures stay exact past a safe integer
     expect(screen.queryByText(/^Full collection/)).toBeNull();
-    const buckets = screen.getByRole('table', { name: 'Holders by how many items they hold' });
+    const buckets = screen.getByRole('table', { name: 'Holders by how many objects they hold' });
     expect(buckets).toHaveTextContent('4,503,599,627,370,497');
     expect(buckets).toHaveTextContent('4,503,599,627,370,499');
     expect(await screen.findByText('No current holders.')).toBeInTheDocument();
@@ -329,6 +366,7 @@ describe('Collection holders', () => {
       render(
         <CollectionHolders
           assetClass="objects"
+          unit="objects"
           load={vi.fn().mockResolvedValue(page([]))}
           queryKey="bad-distribution"
           distribution={buckets}
@@ -350,6 +388,7 @@ describe('Collection holders', () => {
     render(
       <CollectionHolders
         assetClass="objects"
+        unit="objects"
         load={load}
         queryKey="moving"
         distribution={[{ holders: 1, items: 8, range: '6+' }]}
@@ -367,7 +406,13 @@ describe('Collection holders', () => {
   it('lets an empty distribution with no listed holders read as genuinely no holders', async () => {
     const load = vi.fn().mockResolvedValue(page([], { total: 0 }));
     render(
-      <CollectionHolders assetClass="objects" load={load} queryKey="none" distribution={[]} />
+      <CollectionHolders
+        assetClass="objects"
+        unit="objects"
+        load={load}
+        queryKey="none"
+        distribution={[]}
+      />
     );
     // re-pinned on purpose (polish lane H, 2.3): no "Full collection: N holders · M items" line over the table; the holders are the page's Holders fact and the items its figure; the distribution says it has none
     expect(await screen.findAllByText('No current holders.')).not.toHaveLength(0);
@@ -400,7 +445,9 @@ describe('Collection holders say a lock the same on every row once', () => {
   it('drops the Lock column and says ".bit Lock" once over the table', async () => {
     atContainerWidth(1232);
     const load = vi.fn().mockResolvedValue(page([holder('a', 3), holder('b', 2)]));
-    render(<CollectionHolders assetClass="identities" load={load} queryKey="bit" />);
+    render(
+      <CollectionHolders assetClass="identities" unit="identities" load={load} queryKey="bit" />
+    );
     const table = await screen.findByRole('table', { name: 'Top 10 collection holders' });
     expect(
       within(table)
@@ -421,7 +468,14 @@ describe('Collection holders say a lock the same on every row once', () => {
   it('leaves the lock out of each phone row', async () => {
     atContainerWidth(358);
     const load = vi.fn().mockResolvedValue(page([holder('a', 3), holder('b', 2)]));
-    render(<CollectionHolders assetClass="identities" load={load} queryKey="bit-phone" />);
+    render(
+      <CollectionHolders
+        assetClass="identities"
+        unit="identities"
+        load={load}
+        queryKey="bit-phone"
+      />
+    );
     await waitFor(() =>
       expect(document.querySelector('[data-role="said-once"]')).toHaveTextContent(
         /^every one of the 2\sholders listed · \.bit Lock$/
@@ -440,7 +494,9 @@ describe('Collection holders say a lock the same on every row once', () => {
       lockKind: 'Default Lock',
     };
     const load = vi.fn().mockResolvedValue(page([holder('a', 3), other]));
-    render(<CollectionHolders assetClass="identities" load={load} queryKey="mixed" />);
+    render(
+      <CollectionHolders assetClass="identities" unit="identities" load={load} queryKey="mixed" />
+    );
     const table = await screen.findByRole('table', { name: 'Top 10 collection holders' });
     expect(
       within(table)
@@ -462,7 +518,9 @@ describe('Collection holders on the row rules (table-rows L2-4)', () => {
     lockCodeHash: JOYID_CODE_HASH,
   };
   // renamed (lane p-assets): it was "… the lock a chip …"; a lock is plain words now
-  it('draws one-line rows with the holder bright, the lock in words and the count as a bar', async () => {
+  // re-pinned on purpose (lane K, 4.3): the bar is the holder's share of the live objects, the
+  // token's share column (it was the holder's count on a count scale); the count is its own column
+  it('draws one-line rows with the holder bright, the lock in words and the share as a bar', async () => {
     const load = vi.fn().mockResolvedValue(page([joyid, named]));
     render(
       <CollectionHolders
@@ -470,6 +528,7 @@ describe('Collection holders on the row rules (table-rows L2-4)', () => {
         queryKey="rows"
         distribution={distribution}
         assetClass="objects"
+        unit="objects"
       />
     );
     const table = await screen.findByRole('table', { name: 'Top 10 collection holders' });
@@ -491,22 +550,31 @@ describe('Collection holders on the row rules (table-rows L2-4)', () => {
     // the reading ink at the cells' step (it was the row tag's border and 12 px)
     expect(within(first).getByText('JoyID')).toHaveClass('text-text', 'text-small');
     expect(within(first).getByText('JoyID')).not.toHaveClass('border');
-    const scale = resourceScale([6, 6]);
+    // 6 and 6 of 12 live objects: 50.00% each, 5000 hundredths on the page's one share scale
+    const scale = resourceScale([5000, 5000]);
     expect(first.querySelector('[data-track]')).toHaveStyle({ height: '8px' });
     expect(first.querySelector('[data-segment]')).toHaveStyle({
-      width: barWidth(6, scale, 48),
+      width: barWidth(5000, scale, SHARE_TRACK_PX),
       backgroundColor: CLASS_COLORS.objects,
     });
+    expect(first).toHaveTextContent('50.00%');
     expect(
-      within(table).getByRole('columnheader', { name: 'Items' }).querySelector('[data-scale-ticks]')
+      within(table).getByRole('columnheader', { name: /Share/ }).querySelector('[data-scale-ticks]')
     ).not.toBeNull();
+    expect(within(table).getByRole('columnheader', { name: 'Objects' })).toBeInTheDocument();
     // RE-PINNED (round 2 of lane "address without a length limit"; it was `#1 · ${lock} · …`, the
     // known lock's row titled by its lock hash beside a null address, a shape the API cannot send):
     // the row is titled by its address, as every row whose lock is known
-    expect(first).toHaveAttribute('title', `#1 · ${joyid.address} · JoyID · 6 items`);
+    expect(first).toHaveAttribute(
+      'title',
+      `#1 · ${joyid.address} · JoyID · 6 objects · 50.00% of objects`
+    );
     // B4 second fix round (re-pinned on purpose): the row's title says what its Lock cell says, from the one decision: 'not indexed' (it was 'lock not indexed')
-    expect(second).toHaveAttribute('title', `#2 · ${prefix} (unresolved) · not indexed · 6 items`);
-    const buckets = screen.getByRole('table', { name: 'Holders by how many items they hold' });
+    expect(second).toHaveAttribute(
+      'title',
+      `#2 · ${prefix} (unresolved) · not indexed · 6 objects · 50.00% of objects`
+    );
+    const buckets = screen.getByRole('table', { name: 'Holders by how many objects they hold' });
     expectWordHeads(buckets);
     expect(within(buckets).getByText('3–5')).toHaveClass(
       'text-body',
@@ -536,23 +604,25 @@ describe('Collection holders on the row rules (table-rows L2-4)', () => {
       // the lock's name: 12 characters at 13 px, no box (re-pinned on purpose, lane p-assets: it
       // was a tag of 12 characters at 12 px with 5 px sides and a 1 px border, 115)
       ceil(at('x'.repeat(12), 13) + 16),
-      // the 48 px track (ticks "0 750M" are 43.2), the 10 px gap, "999,999" items; the last
-      // column. Re-pinned on purpose (lane P2's follow-up, item 7): a holder's items are
-      // lib/list-bounds.ts's one bound of them, WIDEST_HELD_ITEMS, "999,999" (the column held
-      // "99,999", a second bound of the same quantity kept in the file), 113 px, the table 531
-      48 + 10 + ceil(at('999,999', 13)),
+      // re-pinned on purpose (lane K, 4.3: the token's columns): what one holder holds,
+      // "999,999" (WIDEST_HELD_ITEMS), wider than the head "Objects", and the gap; it was the
+      // count as a bar, 48 + 10 + 55 = 113, the last column
+      ceil(Math.max(at('999,999', 13), at('Objects', 12)) + 16),
+      // the share: the 50.4 px track (its ticks "0 0.75%"), the 10 px gap, "100.00%"; the last
+      ceil(50.4 + 10 + at('100.00%', 13)),
     ];
     const bands = [
       // the head "Holds", wider than the widest range, "3–5" at 14 px
       ceil(Math.max(at('Holds', 12), at('3–5', 14)) + 16),
       // the track, the gap and "99,999" holders
       48 + 10 + ceil(at('99,999', 13)) + 16,
-      // a range's items under a million, "999,999"; the last column
+      // a range's objects under a million, "999,999", wider than the head "Objects"; the last
+      // column
       ceil(at('999,999', 13)),
     ];
-    expect(holders).toEqual([55, 253, 110, 113]);
+    expect(holders).toEqual([55, 253, 110, 71, 115]);
     expect(bands).toEqual([52, 121, 55]);
-    expect(holders.reduce((s, w) => s + w, 0)).toBe(531);
+    expect(holders.reduce((s, w) => s + w, 0)).toBe(604);
     expect(bands.reduce((s, w) => s + w, 0)).toBe(228);
     const load = vi.fn().mockResolvedValue(page([joyid, named]));
     render(
@@ -561,14 +631,15 @@ describe('Collection holders on the row rules (table-rows L2-4)', () => {
         queryKey="budgets"
         distribution={distribution}
         assetClass="objects"
+        unit="objects"
       />
     );
     const table = await screen.findByRole('table', { name: 'Top 10 collection holders' });
     const cols = [...table.querySelectorAll('col')].map((c) => (c as HTMLElement).style);
     expect(cols.map((c) => Number.parseFloat(c.minWidth))).toEqual(holders);
     expect(cols[2].width).toBe('auto');
-    expect(Number.parseFloat(table.style.minWidth)).toBe(531);
-    const bandTable = screen.getByRole('table', { name: 'Holders by how many items they hold' });
+    expect(Number.parseFloat(table.style.minWidth)).toBe(604);
+    const bandTable = screen.getByRole('table', { name: 'Holders by how many objects they hold' });
     expect(
       [...bandTable.querySelectorAll('col')].map((c) =>
         Number.parseFloat((c as HTMLElement).style.minWidth)
@@ -584,8 +655,9 @@ describe('Collection holders on the row rules (table-rows L2-4)', () => {
         // re-pinned on purpose (lane p-assets): the holders' table is 523 px with the lock as
         // words (it was 528 with the lock's tag); then (lane P2's follow-up, item 7) 531, its
         // items column holding WIDEST_HELD_ITEMS
-        [531, 'table', 'table'],
-        [530, 'rows', 'table'],
+        // re-pinned on purpose (lane K, 4.3): the token's columns, the count and the share, 604 px
+        [604, 'table', 'table'],
+        [603, 'rows', 'table'],
         [358, 'rows', 'table'],
         [228, 'rows', 'table'],
         [227, 'rows', 'rows'],
@@ -599,6 +671,7 @@ describe('Collection holders on the row rules (table-rows L2-4)', () => {
             queryKey={`forms-${width}`}
             distribution={distribution}
             assetClass="objects"
+            unit="objects"
           />
         );
         // the holders arrive from their read; the distribution is drawn at once
@@ -617,14 +690,19 @@ describe('Collection holders on the row rules (table-rows L2-4)', () => {
     }
   });
 
-  it('draws the counts of an identity collection as bars in the identity rose', async () => {
+  // re-pinned on purpose (lane K, 4.3): the bar is the share, in the identity rose, the count its
+  // own column before it
+  it('draws the shares of an identity collection as bars in the identity rose', async () => {
     const load = vi.fn().mockResolvedValue(page([joyid]));
-    render(<CollectionHolders assetClass="identities" load={load} queryKey="plain" />);
+    render(
+      <CollectionHolders assetClass="identities" unit="identities" load={load} queryKey="plain" />
+    );
     const table = await screen.findByRole('table', { name: 'Top 10 collection holders' });
     expect(table.querySelector('[data-segment]')).toHaveStyle({
       backgroundColor: CLASS_COLORS.identities,
     });
-    expect(within(table).getAllByRole('row')[1]).toHaveTextContent(/6$/);
+    expect(within(table).getAllByRole('row')[1]).toHaveTextContent(/6100\.00%$/);
+    expect(within(table).getByRole('columnheader', { name: 'Identities' })).toBeInTheDocument();
   });
 });
 
@@ -653,7 +731,7 @@ describe('Collection holders phone rows (board L5)', () => {
       atContainerWidth(358);
       atViewportWidth(390);
       const { unmount } = render(
-        <CollectionHolders assetClass="objects" load={load} queryKey="phone-size" />
+        <CollectionHolders assetClass="objects" unit="objects" load={load} queryKey="phone-size" />
       );
       const [phone] = await screen.findAllByTestId('holder-row-mobile');
       expect(
@@ -662,7 +740,14 @@ describe('Collection holders phone rows (board L5)', () => {
       unmount();
       atContainerWidth(440);
       atViewportWidth(1280);
-      render(<CollectionHolders assetClass="objects" load={load} queryKey="desktop-size" />);
+      render(
+        <CollectionHolders
+          assetClass="objects"
+          unit="objects"
+          load={load}
+          queryKey="desktop-size"
+        />
+      );
       const [column] = await screen.findAllByTestId('holder-row-mobile');
       expect(
         within(column).getByRole('link', { name: `ckb1…${address.slice(-8)}` })
@@ -694,6 +779,7 @@ describe('Collection holders phone rows (board L5)', () => {
         queryKey="phone"
         distribution={distribution}
         assetClass="objects"
+        unit="objects"
       />
     );
     const rows = await screen.findAllByTestId('holder-row-mobile');
@@ -702,10 +788,12 @@ describe('Collection holders phone rows (board L5)', () => {
     // re-pinned on purpose (I2, READ-E E4): the lock is a line of its own on every row that names
     // one (it was held at the bar line's right edge)
     expect(second.map((l) => l.key)).toEqual(['holder', 'lock', 'share']);
-    // The first row carries the axis mark of the page's scale (6 items at most: 6); it names no
-    // lock (the default one), so it draws no lock line
+    // The first row carries the axis mark of the page's scale; it names no lock (the default
+    // one), so it draws no lock line. Re-pinned on purpose (lane K, 4.3): the scale is the shares'
+    // (6 and 2 of 8: 7500 and 2500 hundredths), as the token's phone rows (it was the counts', 6)
+    const scale = resourceScale([7500, 2500]);
     expect(phoneLines(rows[0]).map((l) => l.key)).toEqual(['holder', 'axis', 'share']);
-    expect(phoneLines(rows[0])[1].left).toBe('06');
+    expect(phoneLines(rows[0])[1].left).toBe(`0${formatShareTick(scale)}`);
     // The rank is inline at the start of the first line, not a line of its own (B#19).
     expect(rows[1].querySelector('[data-line="holder"] [data-role="rank"]')).toHaveTextContent('2');
     // re-pinned on purpose (lane D4, PB-09): the lock stands at the bar line's right edge, held
@@ -713,17 +801,18 @@ describe('Collection holders phone rows (board L5)', () => {
     expect(second[0].left).toMatch(/^2/);
     expect(second[0].left).not.toMatch(/JoyID/);
     expect(second[1].left).toBe('JoyID');
-    expect(second[0].right).toBe('2 items');
-    // Re-pinned with ruling R7: on the table's scale for its Items bars, the page's rounded
-    // maximum (here 6, the largest itself is round).
+    expect(second[0].right).toBe('2 objects');
+    // Re-pinned with ruling R7: on the table's scale for its share bars, the page's rounded
+    // maximum (lane K: of the shares)
     expect(rows[1].querySelector('[data-share-bar]')).toHaveAttribute(
       'data-share-bar',
-      `${Math.round((2 / resourceScale([6, 2])) * 10000) / 100}%`
+      `${Math.round((2500 / scale) * 10000) / 100}%`
     );
+    expect(rows[1].querySelector('[data-line="share"]')).toHaveTextContent('25.00%');
     // The three-column distribution (228 px; 265 before readability F3-e) still fits a phone as
     // a table (R1) …
     expect(
-      screen.getByRole('table', { name: 'Holders by how many items they hold' })
+      screen.getByRole('table', { name: 'Holders by how many objects they hold' })
     ).toBeInTheDocument();
   });
   // Re-pinned on purpose (readability F3-e): the distribution's three columns, each its content,
@@ -734,6 +823,7 @@ describe('Collection holders phone rows (board L5)', () => {
     render(
       <CollectionHolders
         assetClass="objects"
+        unit="objects"
         load={load}
         queryKey="narrow"
         distribution={distribution}
@@ -742,7 +832,8 @@ describe('Collection holders phone rows (board L5)', () => {
     const buckets = await screen.findAllByTestId('holder-bucket-row-mobile');
     expect(buckets).toHaveLength(4);
     expect(phoneLines(buckets[1])).toEqual([
-      { key: 'range', tone: 'body', left: 'holds 2 · 2 items', right: '1holder' },
+      // lane K: the collection's unit
+      { key: 'range', tone: 'body', left: 'holds 2 · 2 objects', right: '1holder' },
     ]);
   });
 });
@@ -756,11 +847,11 @@ describe('Collection holders rank each row from the route', () => {
       Promise.resolve(
         cursor
           ? // page two, read after two holders came in above it: its first row is the 23rd
-            page([resolved], { limit, total: 23, firstRank: 23 })
-          : { ...firstOf21(limit), total: 22, firstRank: 1 }
+            page([resolved], { limit, total: 23, firstRank: 23, liveItems: 6 + 21 * 2 })
+          : { ...firstOf21(limit), total: 22, firstRank: 1, liveItems: 6 + 21 * 2 }
       )
     );
-    render(<CollectionHolders assetClass="objects" load={load} queryKey="moved" />);
+    render(<CollectionHolders assetClass="objects" unit="objects" load={load} queryKey="moved" />);
     await screen.findByRole('table', { name: 'Top 10 collection holders' });
     fireEvent.click(screen.getByRole('button', { name: /^all 22\sholders ↓$/ }));
     const pager = await screen.findByRole('navigation', { name: 'holders' });
@@ -779,6 +870,7 @@ describe('Collection holders rank each row from the route', () => {
     render(
       <CollectionHolders
         assetClass="objects"
+        unit="objects"
         load={vi.fn().mockResolvedValue(older)}
         queryKey="older"
       />
@@ -788,5 +880,167 @@ describe('Collection holders rank each row from the route', () => {
         'Could not load collection holders: the holders of collection older: the API sends no firstRank: it is older than this page.'
       )
     ).toHaveAttribute('role', 'alert');
+  });
+});
+
+// Lane K (polish 2026-11-26, finding 4.3): a collection draws the token's "who holds it".
+describe('Collection holders on the token’s board (lane K, 4.3)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  const top = (counts: number[], liveItems: number, total = counts.length) =>
+    pagedRead({
+      data: counts.map((itemCount, i) => ({
+        ...resolved,
+        lockScriptHash: `0x${(i + 1).toString(16).padStart(64, '0')}`,
+        itemCount,
+      })),
+      limit: 10,
+      total,
+      hasMore: total > counts.length,
+      nextCursor: total > counts.length ? 'next' : null,
+      firstRank: 1,
+      liveItems,
+    });
+
+  it('states the largest holder’s share, the next nine’s and the others’ of the live objects', async () => {
+    atContainerWidth(1248);
+    // 2,881 of 5,040 is stated, not left to the reader
+    const load = vi
+      .fn()
+      .mockResolvedValue(top([2881, 597, 501, 427, 158, 42, 22, 21, 19, 13], 5040, 181));
+    render(<CollectionHolders assetClass="objects" unit="objects" load={load} queryKey="share" />);
+    const bar = await screen.findByRole('img', { name: /^Share of objects:/ });
+    // 2,159 of the next nine, 359 of the other 171
+    // the next nine hold 1,800 (35.71%), the other 171 hold 359 (7.12%)
+    expect(bar).toHaveAccessibleName(
+      'Share of objects: Largest holder 57.16%, Next 9 35.71%, Other 171 7.12%'
+    );
+    const table = screen.getByRole('table', { name: 'Top 10 collection holders' });
+    expect(within(table).getAllByRole('row')[1]).toHaveTextContent('2,88157.16%');
+  });
+
+  it('refuses a holders page that states no live items, by name, in the table’s place', async () => {
+    const { liveItems: _, ...older } = page([named, resolved]) as never as Record<string, unknown>;
+    const load = vi.fn().mockResolvedValue(older);
+    render(<CollectionHolders assetClass="objects" unit="objects" load={load} queryKey="older" />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'the holders of collection older: the API sends no liveItems: it is older than this page'
+    );
+  });
+
+  it('refuses a top ten that holds more than the live items its own read states', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const load = vi.fn().mockResolvedValue(top([6, 5], 10));
+    render(<CollectionHolders assetClass="objects" unit="objects" load={load} queryKey="over" />);
+    expect(
+      await screen.findByText(/the top ten hold 11 of 10 live objects/, { exact: false })
+    ).toBeInTheDocument();
+    error.mockRestore();
+  });
+
+  it('says a lock the same on every row once over both tables, so their heads stand on one line (4.9)', async () => {
+    atContainerWidth(1248);
+    const bitLock = namedLockCodeHash('.bit Lock');
+    const holder = (seed: string, itemCount: number) => ({
+      lockScriptHash: '0x' + seed.charCodeAt(0).toString(16).padStart(2, '0').repeat(32),
+      address: seededAddress(seed, bitLock),
+      itemCount,
+      lockCodeHash: bitLock,
+      lockKind: '.bit Lock',
+    });
+    const load = vi.fn().mockResolvedValue(page([holder('a', 3), holder('b', 2)]));
+    render(
+      <CollectionHolders
+        assetClass="identities"
+        unit="identities"
+        load={load}
+        queryKey="said"
+        distribution={distribution}
+      />
+    );
+    await screen.findByRole('table', { name: 'Top 10 collection holders' });
+    const said = document.querySelector<HTMLElement>('[data-role="said-once"]')!;
+    expect(said).toHaveTextContent(/^every one of the 2\sholders listed · \.bit Lock$/);
+    const board = document.querySelector('[data-holder-board]')!;
+    // the line stands over the board, outside both columns
+    expect(board.contains(said)).toBe(false);
+    expect(said.compareDocumentPosition(board) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('table', { name: 'Top 10 collection holders' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('table', { name: 'Holders by how many identities they hold' })
+    ).toBeInTheDocument();
+  });
+
+  // Lane K fix round (READ-K K7b): the line said once stands over both tables, so while the open
+  // list walked to its next page (no data then) the line left and came back, and the
+  // distribution's table beside it jumped a line and back on every page turn. The list keeps what
+  // it shows while the next page loads: the line stays.
+  it('keeps the line said once while the list walks to its next page', async () => {
+    atContainerWidth(1248);
+    const bitLock = namedLockCodeHash('.bit Lock');
+    const holder = (n: number) => ({
+      lockScriptHash: `0x${n.toString(16).padStart(64, '0')}`,
+      address: seededAddress(`h${n}`, bitLock),
+      itemCount: 1,
+      lockCodeHash: bitLock,
+      lockKind: '.bit Lock',
+    });
+    const at = (from: number, limit: number) =>
+      pagedRead({
+        data: Array.from({ length: Math.min(limit, 25 - from + 1) }, (_, i) => holder(from + i)),
+        limit,
+        total: 25,
+        hasMore: from + limit <= 25,
+        nextCursor: from + limit <= 25 ? `from-${from + limit}` : null,
+        firstRank: from,
+        liveItems: 25,
+      });
+    let answer: ((page: unknown) => void) | undefined;
+    const load = vi.fn().mockImplementation(({ limit, cursor }) =>
+      cursor
+        ? new Promise((resolve) => {
+            answer = () => resolve(at(Number(cursor.slice(5)), limit));
+          })
+        : Promise.resolve(at(1, limit))
+    );
+    render(
+      <CollectionHolders
+        assetClass="identities"
+        unit="identities"
+        load={load}
+        queryKey="walk"
+        distribution={[{ range: '1', holders: 25, items: 25 }]}
+      />
+    );
+    await screen.findByRole('table', { name: 'Top 10 collection holders' });
+    const said = () => document.querySelector('[data-role="said-once"]');
+    expect(said()).toHaveTextContent(/^every one of the 10\sholders listed · \.bit Lock$/);
+    fireEvent.click(screen.getByRole('button', { name: /^all 25\sholders ↓$/ }));
+    const pager = await screen.findByRole('navigation', { name: 'holders' });
+    await waitFor(() =>
+      expect(said()).toHaveTextContent(/^every one of the 20\sholders listed · \.bit Lock$/)
+    );
+    fireEvent.click(within(pager).getByRole('button', { name: 'next →' }));
+    await waitFor(() => expect(load).toHaveBeenLastCalledWith({ limit: 20, cursor: 'from-21' }));
+    // the next page asked, not answered: the line and the table stay
+    expect(said()).toHaveTextContent(/^every one of the 20\sholders listed · \.bit Lock$/);
+    expect(screen.getByRole('table', { name: 'All collection holders' })).toBeInTheDocument();
+    await act(async () => answer!(undefined));
+    await waitFor(() =>
+      expect(said()).toHaveTextContent(/^every one of the 5\sholders listed · \.bit Lock$/)
+    );
+  });
+
+  it('writes the collection’s own unit on a phone row', async () => {
+    atContainerWidth(358);
+    const load = vi.fn().mockResolvedValue(top([3, 1], 4));
+    render(
+      <CollectionHolders assetClass="identities" unit="identities" load={load} queryKey="unit" />
+    );
+    const [row] = await screen.findAllByTestId('holder-row-mobile');
+    expect(row).toHaveTextContent('3 identities');
+    expect(row).toHaveTextContent('75.00%');
   });
 });

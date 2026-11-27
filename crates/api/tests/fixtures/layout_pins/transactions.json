@@ -69,7 +69,8 @@
         "timestamp": "1790041800000",
         "txHash": "0x1e20955f4cd6108d951fb52e9bbd5c3a74f9765f1666fd045722aa3c2ec07a88",
         "txIndex": 1,
-        "typeCalls": []
+        "typeCalls": [],
+        "value": "49800000000"
       },
       "blockHash": "0x6804b0c9ab6dd64eb0338b73509c1036af95f9ab1c5db90148d4c5a089013e71",
       "blockNumber": 5,
@@ -156,7 +157,8 @@
         "timestamp": "1790041200000",
         "txHash": "0xee4bca16ac5aa95734409c7a6a87bed9190a9fac4ec535284c435f890e377646",
         "txIndex": 1,
-        "typeCalls": []
+        "typeCalls": [],
+        "value": "49900000000"
       },
       "blockHash": "0xa85abf10d950c8b45498af8baf874ad123efb99a7defaf6450e9e35b36356a83",
       "blockNumber": 4,
@@ -274,7 +276,8 @@
         "timestamp": "1790040600000",
         "txHash": "0x66ceaf4f13457d4af6978c2e76f1b2d1d6284f122d56a443bb895098575f1d89",
         "txIndex": 2,
-        "typeCalls": []
+        "typeCalls": [],
+        "value": "49900000000"
       },
       "blockHash": "0xebec83eeb9b52ee4665defe78540effd572438c0b653b5685012ceb5f5301c0a",
       "blockNumber": 3,
@@ -392,7 +395,8 @@
         "timestamp": "1790040600000",
         "txHash": "0x7e28b01df5473700f5fa0038acce77cdc5d9a2ccc3862c0c4ecc401efe204970",
         "txIndex": 1,
-        "typeCalls": []
+        "typeCalls": [],
+        "value": "99900000000"
       },
       "blockHash": "0xebec83eeb9b52ee4665defe78540effd572438c0b653b5685012ceb5f5301c0a",
       "blockNumber": 3,
@@ -502,7 +506,8 @@
         "timestamp": "1790040000000",
         "txHash": "0xf3735cb7e5d5a156e72aa677bdf94b66cc75e9b5df016a227e5440d9099fa28b",
         "txIndex": 2,
-        "typeCalls": []
+        "typeCalls": [],
+        "value": "50000000000"
       },
       "blockHash": "0x60d16a010eb6bb57152a9f18dcd34d1cb9995457581a79802ca567a6b57a0443",
       "blockNumber": 2,
@@ -606,7 +611,8 @@
         "timestamp": "1790040000000",
         "txHash": "0x7ab75305ec5cadfe5a4bc814f712f8c4dbf6f121dde0419fe394e69b88424c64",
         "txIndex": 1,
-        "typeCalls": []
+        "typeCalls": [],
+        "value": "100000000000"
       },
       "blockHash": "0x60d16a010eb6bb57152a9f18dcd34d1cb9995457581a79802ca567a6b57a0443",
       "blockNumber": 2,
@@ -693,7 +699,8 @@
         "timestamp": "1790039400000",
         "txHash": "0x2518f6535cd50d5f3c668f8d1f5a247b91c3cb01c28b612795cc5a9fad2b9188",
         "txIndex": 2,
-        "typeCalls": []
+        "typeCalls": [],
+        "value": "50000000000"
       },
       "blockHash": "0x42ceab7d664250881471b5a621dadc8bc60ba0999c890af5e075ae5aeea2e447",
       "blockNumber": 1,
@@ -797,7 +804,8 @@
         "timestamp": "1790039400000",
         "txHash": "0x89b28cfe549365ccc3a3caecb9982065bf24b0ae9d27274a02c665a0d3fd19c7",
         "txIndex": 1,
-        "typeCalls": []
+        "typeCalls": [],
+        "value": "100000000000"
       },
       "blockHash": "0x42ceab7d664250881471b5a621dadc8bc60ba0999c890af5e075ae5aeea2e447",
       "blockNumber": 1,

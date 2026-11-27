@@ -549,8 +549,10 @@ export function AssetFeed(props: AssetFeedProps) {
   // activities), and the same button, still focused, "fewer ↑", folds it back to the newest
   // rows. Where the count is not derived (L2) the fold asks for the feed by name, "all activity
   // ↓", no number (lane P2's third round, item 9), and opens it on its activities.
+  // One element, the rows and their fold together (lane K, 4.3): as two siblings in a grid the fold
+  // took a cell of its own, "all 6,416 transactions ↓" 650 px from its rows, at the far bottom left.
   return (
-    <>
+    <div data-role="asset-feed" className="min-w-0">
       <div id={feedId} className="min-w-0">
         {opened ? (
           // the counted fold opens on the transactions it counts, the uncounted on the activities
@@ -572,7 +574,7 @@ export function AssetFeed(props: AssetFeedProps) {
           />
         )}
       </div>
-    </>
+    </div>
   );
 }
 

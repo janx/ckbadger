@@ -29,6 +29,18 @@ import { WIDEST_BLOCK_NUMBER } from '@/lib/list-bounds';
 import { clippingAncestors } from '@/__tests__/utils/copy-answer';
 import { INDEXER, olderAnswer, syncStatusOf } from '@/__tests__/utils/sync-status';
 
+/**
+ * The frame's content box at a window `width` (lane K, 4.9): the site's `container` as
+ * ERROR_PAGE_LAYOUT.frame states it, centred, its padding inside: where the text column starts and
+ * how wide it is.
+ */
+function frameAt(width: number): { left: number; inner: number } {
+  const { widths, gutters } = ERROR_PAGE_LAYOUT.frame;
+  const box = [...widths].reverse().find((w) => width >= w.from)?.px ?? width;
+  const gutter = [...gutters].reverse().find((g) => width >= g.from)!.px;
+  return { left: (width - box) / 2 + gutter, inner: box - 2 * gutter };
+}
+
 vi.mock('@/src/navigation', async () => await vi.importActual('@/src/navigation'));
 
 const API = '/api/:network/v1';
@@ -379,7 +391,8 @@ describe('ErrorPageShell', () => {
     const status = within(copy.parentElement!).getByRole('status');
     expect(status).toHaveClass('absolute', 'top-full', 'mt-1', 'text-meta');
     expect(clippingAncestors(copy)).toEqual(['<main> overflow-hidden', '<div> overflow-x-hidden']);
-    expect(copy.closest('[data-error-layout]')).toHaveClass('px-4', 'pb-10');
+    // re-pinned (lane K, 4.9): the frame's container gives the side padding
+    expect(copy.closest('[data-error-layout]')).toHaveClass('container', 'pb-10');
     expect(
       screen.getByText(
         'the chain was not checked in this view — this says nothing about what it holds'
@@ -496,7 +509,7 @@ describe('ErrorPageShell', () => {
 // (ERROR_PAGE_LAYOUT), tied below to the classes and the drawing that make them, and the
 // arithmetic is done here at the five widths the lead measures: 1280, 1024, 640, 390, 360.
 describe('the pressed seal stands clear of the text column (readability R6)', () => {
-  const { gutters, besideFrom, textColumnPx, sealGapPx, sealPx, sealTilt } = ERROR_PAGE_LAYOUT;
+  const { besideFrom, textColumnPx, sealGapPx, sealPx, sealTilt } = ERROR_PAGE_LAYOUT;
   const WIDTHS = [1280, 1024, 640, 390, 360] as const;
   interface Box {
     left: number;
@@ -504,8 +517,9 @@ describe('the pressed seal stands clear of the text column (readability R6)', ()
     top: number;
     bottom: number;
   }
-  /** The side gutter at a window width: the column's padding at its breakpoint. */
-  const gutterAt = (width: number) => [...gutters].reverse().find((g) => width >= g.from)!.px;
+  // re-pinned on purpose (lane K, 4.9): the page stands in the site's frame, `container`, centred
+  // with its padding (it had gutters of its own, 16 / 32 / 96, so its text stood at x = 96 where
+  // the header and the footer stand at 104): `frameAt`
   /** How far a square of `side` turned by `tilt` degrees draws past its box on every side. */
   const turnedPast = (side: number, tilt: number) => {
     const turn = (Math.abs(tilt) * Math.PI) / 180;
@@ -518,8 +532,7 @@ describe('the pressed seal stands clear of the text column (readability R6)', ()
    * left corner on the page, for a column `textHeight` tall (whatever its words make it).
    */
   function boxes(width: number, textHeight: number) {
-    const gutter = gutterAt(width);
-    const inner = width - 2 * gutter;
+    const { left: gutter, inner } = frameAt(width);
     const beside = width >= besideFrom;
     const textWidth = beside ? Math.min(textColumnPx, inner - sealGapPx - sealPx) : inner;
     const text: Box = { left: gutter, right: gutter + textWidth, top: 0, bottom: textHeight };
@@ -539,8 +552,10 @@ describe('the pressed seal stands clear of the text column (readability R6)', ()
   it('turned −3°, the 256 px stone draws 269.05 px across, 6.52 past its box on every side', () => {
     expect(tenth(sealPx + 2 * turnedPast(sealPx, sealTilt))).toBe(269.05);
     expect(tenth(turnedPast(sealPx, sealTilt))).toBe(6.52);
-    // at 1280 the column, the gap and the stone are exactly what the gutters leave
-    expect(textColumnPx + sealGapPx + sealPx).toBe(1280 - 2 * gutterAt(1280));
+    // at 1280 the column, the gap and the stone stand inside what the frame leaves (re-pinned, lane
+    // K: 1,232 with the container's 24 px; they were exactly 1,280 − 2 × 96)
+    expect(textColumnPx + sealGapPx + sealPx).toBeLessThanOrEqual(frameAt(1280).inner);
+    expect(frameAt(1440)).toEqual({ left: 104, inner: 1232 });
   });
 
   it.each(WIDTHS)(
@@ -574,32 +589,34 @@ describe('the pressed seal stands clear of the text column (readability R6)', ()
         clear: tenth(beside ? seal.left - text.right : seal.top - text.bottom),
       };
     });
+    // re-pinned on purpose (lane K, 4.9): the frame's box (centred, its 16 / 24 px padding), as
+    // the header's and the footer's (it was the page's own 96 / 32 px gutters)
     expect(rows).toEqual([
       {
         width: 1280,
-        gutter: 96,
-        inner: 1088,
+        gutter: 24,
+        inner: 1232,
         stone: 'beside',
-        text: [96, 864],
-        drawn: [921.48, 1190.52],
+        text: [24, 792],
+        drawn: [849.48, 1118.52],
         clear: 57.48,
       },
       {
         width: 1024,
-        gutter: 96,
-        inner: 832,
+        gutter: 24,
+        inner: 976,
         stone: 'below',
-        text: [96, 928],
-        drawn: [89.48, 358.52],
+        text: [24, 1000],
+        drawn: [17.48, 286.52],
         clear: 57.48,
       },
       {
         width: 640,
-        gutter: 32,
-        inner: 576,
+        gutter: 16,
+        inner: 608,
         stone: 'below',
-        text: [32, 608],
-        drawn: [25.48, 294.52],
+        text: [16, 624],
+        drawn: [9.48, 278.52],
         clear: 57.48,
       },
       {
@@ -636,8 +653,12 @@ describe('the pressed seal stands clear of the text column (readability R6)', ()
       /position:\s*absolute|inset:|z-index:/
     );
     expect(sealRule).toContain('opacity: var(--m-seal-press);');
-    expect(Number.parseInt(defaultTheme.screens.sm, 10)).toBe(gutters[1].from);
-    expect(Number.parseInt(defaultTheme.screens.lg, 10)).toBe(gutters[2].from);
+    // the frame's model is the container's own (tailwind.config.ts), breakpoints and padding
+    const { widths, gutters } = ERROR_PAGE_LAYOUT.frame;
+    expect(widths.map((w) => w.from)).toEqual(
+      (['sm', 'md', 'lg', 'xl'] as const).map((k) => Number.parseInt(defaultTheme.screens[k], 10))
+    );
+    expect(Number.parseInt(defaultTheme.screens.lg, 10)).toBe(gutters[1].from);
     expect(Number.parseInt(defaultTheme.screens.xl, 10)).toBe(besideFrom);
     render(
       <MemoryRouter initialEntries={['/mainnet/nowhere']}>
@@ -650,16 +671,17 @@ describe('the pressed seal stands clear of the text column (readability R6)', ()
     await waitFor(() => expect(stone.querySelector('[data-seal] svg')).not.toBeNull());
     const layout = screen.getByRole('main').querySelector<HTMLElement>('[data-error-layout]');
     expect(layout, 'the page has no layout of the text column and the stone').not.toBeNull();
+    // re-pinned on purpose (lane K, 4.9): the site's frame, `container`, no padding of its own
     expect(layout).toHaveClass(
-      ...gutters.map(({ from, px }) =>
-        from === 0 ? `px-${px / 4}` : `${from === 640 ? 'sm' : 'lg'}:px-${px / 4}`
-      ),
+      'container',
+      'mx-auto',
       'grid',
       'grid-cols-[minmax(0,1fr)]',
       `gap-y-${sealGapPx / 4}`,
       `xl:grid-cols-[minmax(0,${textColumnPx}px)_${sealPx}px]`,
       `xl:gap-x-${sealGapPx / 4}`
     );
+    expect([...layout!.classList].some((c) => /(^|:)px-/.test(c))).toBe(false);
     // two places: the text column (the eyebrow, the verse, the facts), then the stone's
     const [text, figure] = Array.from(layout!.children) as HTMLElement[];
     expect(layout!.children).toHaveLength(2);
@@ -695,11 +717,10 @@ describe('the pressed seal stands clear of the text column (readability R6)', ()
 // reader cannot lay out it refuses: a block wider than its line, a box of any other display. The
 // block number is counted at its widest (`WIDEST_BLOCK_NUMBER`), whatever the tip is.
 describe('the caption under the 404 seal never opens a line with a separator', () => {
-  const { gutters, besideFrom, sealPx } = ERROR_PAGE_LAYOUT;
-  const gutterAt = (width: number) => [...gutters].reverse().find((g) => width >= g.from)!.px;
+  const { besideFrom, sealPx } = ERROR_PAGE_LAYOUT;
   /** The caption's box at a window: the stone's column from xl, else the column's whole width. */
   const captionPx = (viewport: number) =>
-    viewport >= besideFrom ? sealPx : viewport - 2 * gutterAt(viewport);
+    viewport >= besideFrom ? sealPx : frameAt(viewport).inner;
   /** The windows checked: the coordinator's four, and every width the caption wraps at today. */
   const VIEWPORTS = [320, 360, 390, 640, 1024, 1280, 1440] as const;
 
@@ -997,8 +1018,10 @@ describe('the caption under the 404 seal never opens a line with a separator', (
       { viewport: 320, box: 288, lines: two },
       { viewport: 360, box: 328, lines: two },
       { viewport: 390, box: 358, lines: two },
-      { viewport: 640, box: 576, lines: one },
-      { viewport: 1024, box: 832, lines: one },
+      // re-pinned (lane K, 4.9): the frame's boxes at 640 and 1024, 608 and 976 (576 and 832 with
+      // the page's own gutters)
+      { viewport: 640, box: 608, lines: one },
+      { viewport: 1024, box: 976, lines: one },
       { viewport: 1280, box: 256, lines: two },
       { viewport: 1440, box: 256, lines: two },
     ]);

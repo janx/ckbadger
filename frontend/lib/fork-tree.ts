@@ -1,7 +1,22 @@
 import type { ReorgDetail } from '@/lib/api';
 import { SVG_TEXT, lineAscentPx } from '@/lib/chart-type';
+import { formatBlockNumber } from '@/lib/format-block';
+import { WIDEST_BLOCK_NUMBER } from '@/lib/list-bounds';
 import { SHORT_FORMS } from '@/lib/shorten';
 import { textPx, tightLinePx } from '@/lib/type-metrics';
+
+/**
+ * A block's one name on the fork page (lane K, 4.4): its height whole, `#21,114,000`, and a block
+ * that lost, `#21,113,999′`, with its prime, the name the page's table, steps and story give it.
+ * The tree wrote the last three digits (`#998 #999 #000`, read as "#000") and the steps named the
+ * dropped block `#21,113,999 0x5d6183d2…` on one row and `#21,113,999′` on the next.
+ */
+export function forkBlockName(number: number, dropped: boolean): string {
+  return `${formatBlockNumber(number)}${dropped ? '′' : ''}`;
+}
+
+/** The widest name a tile writes: a dropped block of eight digits, `#99,999,999′` (12 characters). */
+const WIDEST_NAME = `${WIDEST_BLOCK_NUMBER}′`;
 
 /** One block drawn in the fork tree; time and miner are absent for the fork point stub. */
 export interface ForkTreeTile {
@@ -113,21 +128,41 @@ const ROW_ADDRESS = SHORT_FORMS.row.address.head + 1 + SHORT_FORMS.row.address.t
 /** A wide tile's words stand this far in from its sides. */
 const WIDE_INSET = 8;
 /**
- * A wide tile: its number over its time over its miner, 5 px under its top and 8 px over its foot,
- * where a tip mark on the main row (r 9, 2 px under the tile) reaches 7 px in.
+ * A wide tile: its name over its hash over its time over its miner, 5 px under its top and 8 px
+ * over its foot, where a tip mark on the main row (r 9, 2 px under the tile) reaches 7 px in.
  */
 const WIDE_PAD = { top: 5, foot: 8 } as const;
-const WIDE_TILE = WIDE_INSET + Math.ceil(textPx(ROW_ADDRESS, SVG_TEXT.tick)) + WIDE_INSET;
-/** A column tile: its number over its hash, 3 px clear of its top and foot. */
+/** The hash a tile writes: its first six hex digits. */
+export const TILE_HASH_DIGITS = 6;
+/**
+ * A wide tile's width: its widest line, a miner's 13-character address in the row form (93.6 at
+ * 12 px), 8 px in from each side, 110 px; the widest name, `#99,999,999′` (86.4), and a clock
+ * (86.4) stand whole on lines of their own (lane K, 4.4: the name took the first line beside the
+ * hash, cut to its last three digits).
+ */
+const WIDE_TILE =
+  WIDE_INSET +
+  Math.ceil(
+    Math.max(
+      textPx(ROW_ADDRESS, SVG_TEXT.tick),
+      textPx(WIDEST_NAME.length, SVG_TEXT.label),
+      textPx(TILE_HASH_DIGITS, SVG_TEXT.tick)
+    )
+  ) +
+  WIDE_INSET;
+/** A column tile: its hash, 3 px clear of its top; its name, time and miner beside it, 3 px clear. */
 const COLUMN_PAD = 3;
 /** A column tile's words stand this far in from its side. */
 const COLUMN_INSET = 6;
-/** The hash a tile writes: its first six hex digits. */
-export const TILE_HASH_DIGITS = 6;
 /** A block's time on the tree: its clock to the millisecond, `09:12:32.761` (12 characters). */
 const CLOCK_CHARS = 12;
 /** A tip mark in the column hangs whole over its tile: its radius and its centre over the top. */
 const COLUMN_MARK_R = 8;
+/** The widest word a column row writes beside its tile: its name or its clock, the wider. */
+const COLUMN_WORD = Math.max(
+  textPx(WIDEST_NAME.length, SVG_TEXT.label),
+  textPx(CLOCK_CHARS, SVG_TEXT.tick)
+);
 
 /** The name a branch of the tree goes by, over its lane or its row. */
 export const LANE_NAMES = {
@@ -142,15 +177,26 @@ export const FORK_TREE = {
    * tick was 10 px) 16 px apart, time and miner inside the tile.
    */
   wide: {
+    /**
+     * The least pitch, a tile and 16 px: the tree takes its section's width, its heights spread
+     * over it (lane K, 4.4: it stood at its own width, 365 × 200 px in a 1,200 px section).
+     */
     pitch: WIDE_TILE + 16,
+    /**
+     * The largest pitch, three tiles (lane K fix round, READ-K K3, settled on the picture at 1440):
+     * the common fork's four heights at it fill a 1,232 px section; two or three heights stand at
+     * it, at the section's left, not 920 px apart across it.
+     */
+    maxPitch: 3 * WIDE_TILE,
     tile: WIDE_TILE,
     inset: WIDE_INSET,
-    /** 5 + 15 + 15 + 15 + 8 = 58 px. */
-    tileH: WIDE_PAD.top + LABEL_LINE + 2 * TICK_LINE + WIDE_PAD.foot,
-    /** The baselines of the number (and the hash beside it), the time and the miner. */
+    /** 5 + 15 + 15 + 15 + 15 + 8 = 73 px: the name, the hash, the time and the miner. */
+    tileH: WIDE_PAD.top + LABEL_LINE + 3 * TICK_LINE + WIDE_PAD.foot,
+    /** The baselines of the name, the hash, the time and the miner. */
     numberY: WIDE_PAD.top + lineAscentPx(SVG_TEXT.label),
-    timeY: WIDE_PAD.top + LABEL_LINE + lineAscentPx(SVG_TEXT.tick),
-    minerY: WIDE_PAD.top + LABEL_LINE + TICK_LINE + lineAscentPx(SVG_TEXT.tick),
+    hashY: WIDE_PAD.top + LABEL_LINE + lineAscentPx(SVG_TEXT.tick),
+    timeY: WIDE_PAD.top + LABEL_LINE + TICK_LINE + lineAscentPx(SVG_TEXT.tick),
+    minerY: WIDE_PAD.top + LABEL_LINE + 2 * TICK_LINE + lineAscentPx(SVG_TEXT.tick),
     /** A tip mark's radius. */
     markR: 9,
     x0: 30,
@@ -168,20 +214,23 @@ export const FORK_TREE = {
    * (today's chain down its lane, the branch's dashed line down its own, the uncle arrows in the gap
    * between the first two lanes) and only words stand right of them, so no line crosses a word.
    *
-   * A tile holds its number ("#176", 4 characters at the label size, 28.8 px) over the first six
-   * digits of its hash (43.2 px at the tick size), 6 px in from its side: 6 + 43.2 + 6 → 56 px. The
-   * lanes stand 8 px apart and the words 8 px right of the last lane, so with two lanes the words
-   * start at 4 + 56 + 8 + 56 + 8 = 132 px: 192 px of room at a 360 phone (328 − 132 − 4), 222 at a
-   * 390 (358); with the third lane at 196 px, 128 px of room at 328. A clock (86.4 px at 12 px) and
-   * a miner's address in the row form (93.6 px) stand whole there.
+   * A tile holds the first six digits of its hash (43.2 px at the tick size), 6 px in from its side:
+   * 6 + 43.2 + 6 → 56 px; beside it, in the column of words, its name whole (lane K, 4.4: it held
+   * "#176", the last three digits), its time and its miner, a line each. The lanes stand 8 px apart
+   * and the words 8 px right of the last lane, so with two lanes the words start at 4 + 56 + 8 + 56
+   * + 8 = 132 px: 192 px of room at a 360 phone (328 − 132 − 4), 222 at a 390 (358); with the third
+   * lane at 196 px, 128 px of room at 328. A name (`#99,999,999′`, 86.4 px at 12 px), a clock (86.4)
+   * and a miner's address in the row form (93.6) stand whole there.
    */
   column: {
     tile: Math.ceil(2 * COLUMN_INSET + textPx(TILE_HASH_DIGITS, SVG_TEXT.tick)),
-    /** 3 + 15 + 15 + 3 = 36 px. */
-    tileH: COLUMN_PAD + LABEL_LINE + TICK_LINE + COLUMN_PAD,
-    /** The baselines of the number and of the hash under it; the time and the miner beside them. */
+    /** 3 + 15 + 15 + 15 + 3 = 51 px: the name, the time and the miner beside the tile. */
+    tileH: COLUMN_PAD + LABEL_LINE + 2 * TICK_LINE + COLUMN_PAD,
+    /** The baselines of the name (and the tile's hash on its line), the time and the miner. */
     numberY: COLUMN_PAD + lineAscentPx(SVG_TEXT.label),
-    hashY: COLUMN_PAD + LABEL_LINE + lineAscentPx(SVG_TEXT.tick),
+    hashY: COLUMN_PAD + lineAscentPx(SVG_TEXT.tick),
+    timeY: COLUMN_PAD + LABEL_LINE + lineAscentPx(SVG_TEXT.tick),
+    minerY: COLUMN_PAD + LABEL_LINE + TICK_LINE + lineAscentPx(SVG_TEXT.tick),
     inset: COLUMN_INSET,
     x0: 4,
     laneGap: 8,
@@ -202,13 +251,13 @@ export const FORK_TREE = {
 } as const;
 
 /*
- * Checked once, at load: a column tile holds its words, and the marks over it stand clear of the
+ * Checked once, at load: a column tile holds its hash, and the marks over it stand clear of the
  * line down its lane.
  */
 {
   const c = FORK_TREE.column;
-  if (textPx(4, SVG_TEXT.label) + 2 * c.inset > c.tile)
-    throw new Error(`fork tree: a ${c.tile} px column tile cannot hold its number`);
+  if (textPx(TILE_HASH_DIGITS, SVG_TEXT.tick) + 2 * c.inset > c.tile)
+    throw new Error(`fork tree: a ${c.tile} px column tile cannot hold its hash`);
   // the first mark's centre stands its radius in from the tile's right edge, a second one
   // `markStep` left of it: 56 − 8 − 18 − 8 = 22 px from the left edge, clear of the line at 12
   if (c.tile - c.markR - c.markStep - c.markR <= c.linkX)
@@ -229,6 +278,11 @@ export interface ForkTreeWideLayout {
   x: (number: number) => number;
   /** The width a tile's time and miner may take: inside the tile, its width less its insets. */
   labelRoom: (tile: ForkTreeTile) => number;
+  /**
+   * Each branch row's name, over its row: from its first tile's left edge, or ending at the
+   * canvas's right edge where it would run past it (READ-K K3), as the column's lane names.
+   */
+  rowNames: { text: string; x: number; anchor: 'start' | 'end' }[];
 }
 
 /** One row of the column: a block, the lane of its branch (0 today's chain) and its top. */
@@ -271,21 +325,37 @@ export function forkTreeLayout(model: ForkTreeModel, width: number): ForkTreeLay
   if (!Number.isFinite(width) || width <= 0)
     throw new Error(`Fork tree: invalid canvas width ${width}`);
   const heights = model.last - model.first + 1;
+  if (heights < 2)
+    throw new Error(
+      `Fork tree: ${heights} height from #${model.first}, no block after the fork point`
+    );
   const k = model.rows.length;
   const w = FORK_TREE.wide;
   const wideWidth = w.x0 + (heights - 1) * w.pitch + w.tile + w.right;
   if (wideWidth <= width) {
     const yMain = w.top + k * (w.tileH + w.rowGap);
+    // the tree takes the box's width (lane K, 4.4): its heights spread over it, a tile at its
+    // words' width at each, the gaps between them grown, up to the largest pitch (READ-K K3)
+    const pitch = Math.min(w.maxPitch, (width - w.x0 - w.right - w.tile) / (heights - 1));
+    const canvas = w.x0 + (heights - 1) * pitch + w.tile + w.right;
+    const x = (n: number) => w.x0 + (n - model.first) * pitch;
     return {
       form: 'wide',
       tileW: w.tile,
       tileH: w.tileH,
-      width: wideWidth,
+      width: canvas,
       height: yMain + w.tileH + 30,
       yMain,
       rowY: model.rows.map((_, i) => yMain - (i + 1) * (w.tileH + w.rowGap)),
-      x: (n) => w.x0 + (n - model.first) * w.pitch,
+      x,
       labelRoom: () => w.tile - 2 * w.inset,
+      rowNames: model.rows.map((row) => {
+        const text = LANE_NAMES[row.label];
+        const start = x(row.tiles[0].number);
+        return start + textPx(text.length, SVG_TEXT.label) <= canvas - w.right
+          ? { text, x: start, anchor: 'start' as const }
+          : { text, x: canvas - w.right, anchor: 'end' as const };
+      }),
     };
   }
   return columnLayout(model, width);
@@ -306,7 +376,7 @@ function columnLanes(model: ForkTreeModel): { laneX: number[]; labelsX: number }
  * (`useElementWidth`'s minimum).
  */
 export function forkTreeMinimum(model: ForkTreeModel): number {
-  return columnLanes(model).labelsX + textPx(CLOCK_CHARS, SVG_TEXT.tick) + FORK_TREE.column.right;
+  return columnLanes(model).labelsX + COLUMN_WORD + FORK_TREE.column.right;
 }
 
 function columnLayout(model: ForkTreeModel, width: number): ForkTreeColumnLayout {
@@ -314,12 +384,12 @@ function columnLayout(model: ForkTreeModel, width: number): ForkTreeColumnLayout
   const lanes = 1 + model.rows.length;
   const { laneX, labelsX } = columnLanes(model);
   const room = width - labelsX - c.right;
-  // a clock to the millisecond is the widest word a tile always writes; a miner's tight form is
-  // narrower (79.2 px at 12 px), so a room that holds the clock holds a miner
-  const clock = textPx(CLOCK_CHARS, SVG_TEXT.tick);
-  if (room < clock)
+  // a block's name and a clock to the millisecond are the widest words a row always writes (86.4
+  // px each at 12 px); a miner's tight form is narrower (79.2 px), so a room that holds them holds
+  // a miner
+  if (room < COLUMN_WORD)
     throw new Error(
-      `Fork tree: a ${width} px canvas leaves ${room} px beside ${lanes} lanes, less than a block's time (${clock} px)`
+      `Fork tree: a ${width} px canvas leaves ${room} px beside ${lanes} lanes, less than a block's name or time (${COLUMN_WORD} px)`
     );
   const names = [LANE_NAMES.main, ...model.rows.map((row) => LANE_NAMES[row.label])].map(
     (text, i) => {

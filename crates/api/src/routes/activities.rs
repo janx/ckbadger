@@ -483,6 +483,11 @@ pub struct GlobalActivityResponse {
     pub tx_index: i32,
     pub timestamp: String,
     pub is_cellbase: bool,
+    /// The CKB the transaction moved: the sum of its parties' positive CKB changes, every party's,
+    /// a cellbase's 0 (`TxActions::ckb_moved`, the one computation the transaction list's `value`
+    /// reads). A feed's row states it so a row's magnitude stands in a column (polish lane K, 4.4):
+    /// the parties a row draws are not every party, so a page cannot sum it.
+    pub value: String,
     // TX-level Layer 3
     pub protocol_actions: Vec<ProtocolActionResponse>,
     pub type_calls: Vec<TypeCallResponse>,
@@ -1595,6 +1600,7 @@ pub(crate) fn build_global_activity_response_with_pool(
         tx_index: actions.tx_index,
         timestamp: actions.timestamp.to_string(),
         is_cellbase: actions.is_cellbase,
+        value: actions.ckb_moved().to_string(),
         protocol_actions: actions
             .protocol_actions
             .iter()

@@ -172,16 +172,44 @@ pub fn ranked_page_start(ranking: &[(Vec<u8>, i64)], cursor: Option<&(i64, Vec<u
     }
 }
 
-/// A page of a ranked list with the rank of its first row (lane exactness, part A, A3): the 1-based position, in
-/// the request's read view, of the row the page starts at, counted with its rows and its total.
-/// A page computed the rank from the rows it had read before, which is wrong once the list moves
-/// between two reads.
+/// A page of a collection's holders, ranked, with the rank of its first row (lane exactness, part
+/// A, A3): the 1-based position, in the request's read view, of the row the page starts at, counted
+/// with its rows and its total. A page computed the rank from the rows it had read before, which is
+/// wrong once the list moves between two reads.
+///
+/// `live_items` (polish lane K, finding 4.3): the live items every holder of the ranking holds, the
+/// sum of the ranking's counts, read with the page's rows in one view: the whole a holder's share
+/// is of, so a page states "2,881 of 5,040" from one response, never from two reads.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RankedPage<T> {
+pub struct CollectionHoldersPage<T> {
     #[serde(flatten)]
     pub page: CursorPaginatedResponse<T>,
     pub first_rank: u64,
+    pub live_items: u64,
+}
+
+/// The live items a holders ranking holds: the sum of its counts, each a positive count (a holder
+/// of no live item is no holder). An overflow or a count under one is a broken ranking, refused
+/// with the collection named.
+pub fn ranking_live_items(
+    ranking: &[(Vec<u8>, i64)],
+    collection: &str,
+) -> Result<u64, ApiRouteError> {
+    ranking.iter().try_fold(0u64, |sum, (owner, count)| {
+        let count = u64::try_from(*count)
+            .ok()
+            .filter(|count| *count > 0)
+            .ok_or_else(|| {
+                ApiError::internal(format!(
+                    "{collection}: holder 0x{} holds {count} live items",
+                    hex::encode(owner)
+                ))
+            })?;
+        sum.checked_add(count).ok_or_else(|| {
+            ApiError::internal(format!("{collection}: the holders' live items overflow"))
+        })
+    })
 }
 
 impl<T: Serialize + Clone> CursorPaginatedResponse<T> {
@@ -709,6 +737,33 @@ pub fn chart_response_has_data(response: &ChartResponse) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ranking_live_items_sums_every_holder_and_refuses_a_holder_of_nothing() {
+        let ranking = vec![(vec![1u8], 2881), (vec![2u8], 597), (vec![3u8], 1)];
+        assert_eq!(ranking_live_items(&ranking, "cluster 0x01").unwrap(), 3479);
+        assert_eq!(ranking_live_items(&[], "cluster 0x01").unwrap(), 0);
+        let (_, err) = ranking_live_items(&[(vec![0xab], 0)], "cluster 0x01").unwrap_err();
+        assert!(
+            err.0
+                .message
+                .contains("cluster 0x01: holder 0xab holds 0 live items"),
+            "{}",
+            err.0.message
+        );
+        let (_, err) = ranking_live_items(&[(vec![0xab], -3)], "cluster 0x01").unwrap_err();
+        assert!(
+            err.0.message.contains("holds -3 live items"),
+            "{}",
+            err.0.message
+        );
+        let (_, err) = ranking_live_items(
+            &[(vec![1], i64::MAX), (vec![2], i64::MAX), (vec![3], 2)],
+            "c",
+        )
+        .unwrap_err();
+        assert!(err.0.message.contains("overflow"), "{}", err.0.message);
+    }
 
     #[test]
     fn series_peak_is_the_first_greatest_exact_decimal() {

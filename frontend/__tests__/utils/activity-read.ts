@@ -163,7 +163,14 @@ const itemKey = (item: ItemLike): string => {
 
 /** What the route states of every party of an activity (lane feed). */
 type StatementKey = 'participantCount' | 'partyIds' | 'feePayer' | 'items';
-type Statements = Pick<GlobalActivity, StatementKey>;
+/**
+ * And the CKB the transaction moved, every party's gains summed (lane K, 4.4: `value`,
+ * `TxActions::ckb_moved`): stated by the checker from every party where the fixture writes them
+ * all; a fixture that states the four above (it draws only some parties) writes it where a page
+ * it feeds reads it.
+ */
+type ValueKey = 'value';
+type Statements = Pick<GlobalActivity, StatementKey | ValueKey>;
 
 /**
  * A party as a fixture writes it: every field the route sends, its items' movement the route's
@@ -174,8 +181,8 @@ export type WrittenParty = Omit<ParticipantInfo, 'itemDeltas'> & {
 };
 
 /** A row as a fixture writes it: the route's statements its own, or left to the checker. */
-export type Written<R> = Omit<R, StatementKey | 'participants'> &
-  Partial<Pick<R, StatementKey & keyof R>> &
+export type Written<R> = Omit<R, StatementKey | ValueKey | 'participants'> &
+  Partial<Pick<R, (StatementKey | ValueKey) & keyof R>> &
   (R extends { participants: ParticipantInfo[] } ? { participants: WrittenParty[] } : unknown);
 
 type WrittenRow = Written<GlobalActivity> | Written<Activity> | Written<ActivityRowData>;
@@ -414,7 +421,7 @@ function itemsOf(parties: readonly WrittenParty[]): RowItem[] {
  * items' movements), and is stated again from its own parties (what it writes anew of the
  * statements stands).
  */
-const stated = new WeakMap<object, Omit<Statements, 'partyIds'>>();
+const stated = new WeakMap<object, Omit<Statements, 'partyIds' | ValueKey>>();
 
 /** The item statements the checker made, which a row spread from a stated one carries stale. */
 const checkerItems = new WeakSet<object>();
@@ -429,6 +436,7 @@ function stateParties(
 ): { drawn: ParticipantInfo[]; statements: Statements } | null {
   const row = written as Partial<Statements> & {
     txHash?: string;
+    value?: string;
     ckbDelta?: string;
     tags?: number;
     sent?: boolean;
@@ -486,6 +494,16 @@ function stateParties(
           `${where} draws party ${id} as ${p.sent ? 'a sender' : 'no sender'} and names it with tags ${named[1]}: the route states both from one bit (TAG_INPUT)`
         );
     }
+    // its value where it writes one, else the route's rule where the row draws every party (its
+    // parties are then the transaction's); drawn in part, the row's parties cannot say it, and a
+    // page that reads it refuses a row without it (the stream's `rowValue`, lane K)
+    const value =
+      row.value ??
+      (drawn.length === row.participantCount
+        ? row.isCellbase
+          ? '0'
+          : ckbMoved(parties)
+        : undefined);
     return {
       drawn,
       statements: {
@@ -493,7 +511,8 @@ function stateParties(
         partyIds: ids,
         feePayer: row.feePayer!,
         items: row.items!,
-      },
+        ...(value === undefined ? {} : { value }),
+      } as Statements,
     };
   }
   const partyIds = parties.map((p) => partyId(p, where));
@@ -515,8 +534,20 @@ function stateParties(
           : own.participantCount,
       feePayer: spread && row.feePayer !== spread.feePayer ? row.feePayer! : own.feePayer,
       items: spread && row.items !== spread.items ? row.items! : own.items,
+      // the route's rule over every party (`TxActions::ckb_moved`): a cellbase moves none
+      value: row.value ?? (row.isCellbase ? '0' : ckbMoved(parties)),
     },
   };
+}
+
+/** Every party's positive CKB change, summed: the route's `value` (lane K, 4.4). */
+function ckbMoved(parties: readonly WrittenParty[]): string {
+  return parties
+    .reduce((sum, p) => {
+      const delta = BigInt(p.ckbDelta);
+      return delta > BigInt(0) ? sum + delta : sum;
+    }, BigInt(0))
+    .toString();
 }
 
 /**

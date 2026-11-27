@@ -16,31 +16,39 @@ export interface RankedRow {
 }
 
 /**
+ * The one grid of a ranked list's rows, every list of a pair alike (lane K, 4.9): a label column
+ * that takes what its width gives and ends a long name in the ellipsis, the 6 px track, the share.
+ * The types' list had a fixed 92 px label column and the scripts' a flexible one, so side by side
+ * their tracks were 114 and 90 px.
+ */
+export const RANKED_ROW_GRID = 'grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_52px]';
+
+/**
  * Ranked shares as thin bars: a label, a 6 px track with a jade fill (at least 2 px), and the
  * percentage. Replaces the homepage donuts; every row is a link when it has somewhere to go.
+ *
+ * Lane K (4.9): a list is two rows of its pair's grid (a subgrid): its title, its rows. Side by
+ * side, a title that wraps to two lines takes both lists' title rows with it, so their rows stand
+ * on one line (they were 19 px apart).
  */
 export function RankedBars({
   title,
   titleHref,
   rows,
-  wideLabels = false,
   testId,
 }: {
   title: string;
   titleHref?: string;
   rows: RankedRow[];
-  /** Long labels (script names) get a flexible column; short ones (types) a fixed 92 px. */
-  wideLabels?: boolean;
   testId?: string;
 }) {
-  const grid = cn(
-    'grid items-center gap-2.5 py-1 text-small',
-    wideLabels
-      ? 'grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_52px]'
-      : 'grid-cols-[92px_minmax(0,1fr)_52px]'
-  );
+  const grid = cn('grid items-center gap-2.5 py-1 text-small', RANKED_ROW_GRID);
   return (
-    <div data-testid={testId} className="flex min-w-0 flex-col gap-1.5">
+    <div
+      data-testid={testId}
+      data-ranked-pair-item
+      className="row-span-2 grid min-w-0 grid-rows-subgrid content-start gap-y-1.5"
+    >
       {/* the ranked list's title, its key (as a chart card's title): the chart it comes from */}
       {titleHref ? (
         <Link href={titleHref} look="key" className="text-small w-fit">

@@ -2739,6 +2739,9 @@ async fn test_assets_nft_collection_holders_supports_pagination() {
     // lane exactness, part A, A3: the rank of the page's first row, the route's
     assert_eq!(json["firstRank"], 1, "{json}");
     let next_cursor = json["nextCursor"].as_str().expect("next cursor");
+    // polish lane K (4.3): the live items the whole ranking holds, the whole a holder's share is
+    // of, in the page's own response (2 + 1; the dead name is no one's)
+    assert_eq!(json["liveItems"], 3, "{json}");
 
     let request = Request::builder()
         .uri(format!(
@@ -2757,6 +2760,8 @@ async fn test_assets_nft_collection_holders_supports_pagination() {
     );
     assert_eq!(json["data"][0]["itemCount"], 1);
     assert_eq!(json["firstRank"], 2, "{json}");
+    // every page states the whole ranking's live items, not its own rows'
+    assert_eq!(json["liveItems"], 3, "{json}");
 }
 
 /// lane exactness, part A2 (S1 and the test review's SHOULD-2): an object collection's and an identity
@@ -4596,6 +4601,8 @@ async fn dotcell_detail_counts_the_names_its_owner_holds() {
     assert_eq!(holders["data"][0]["itemCount"], item["ownerNameCount"]);
     // lane exactness, part A (A3): an identity collection's page states its first row's rank
     assert_eq!(holders["firstRank"], 1, "{holders}");
+    // polish lane K (4.3): the live names its holders hold, the identities route's own sum
+    assert_eq!(holders["liveItems"], 3, "{holders}");
 
     let mut batch = StoreBatch::new(store.as_ref());
     batch.put_identity_owner20_count(

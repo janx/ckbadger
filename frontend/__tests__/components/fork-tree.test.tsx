@@ -13,6 +13,7 @@ import {
 } from '@/__tests__/utils/svg-text-boxes';
 import type { ReorgDetail } from '@/lib/api';
 import multi from '@/__tests__/fixtures/fork-api-producer/fork-multi-uncle-detail.json';
+import reentry from '@/__tests__/fixtures/fork-api-producer/fork-reentry-detail.json';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { rects, roundedRects } from '@/__tests__/utils/square-corners';
 
@@ -170,9 +171,10 @@ describe('ForkTree (Fork detail V67, FF-D4)', () => {
     expect(svg.querySelectorAll('[data-uncle-link]')).toHaveLength(1);
     // U-02, R1: every tile square-cornered
     expect(roundedRects(svg)).toEqual([]);
-    // 15 rows of 36 px, 18 px apart, under two lane names (15 px each) and 18 px: 30 + 18 + 15 × 36
-    // + 14 × 18 + 4 = 844 px
-    expect(svg.getAttribute('height')).toBe('844');
+    // 15 rows of 51 px (re-pinned on purpose, lane K, 4.4: a block's name whole, its time and its
+    // miner beside its tile, a line each; 36 before), 18 px apart, under two lane names (15 px
+    // each) and 18 px: 30 + 18 + 15 × 51 + 14 × 18 + 4 = 1,069 px
+    expect(svg.getAttribute('height')).toBe('1069');
   });
 });
 
@@ -573,4 +575,65 @@ describe('ForkTree on a phone: a column, every block a row of its own, nothing f
       expect(meetings(all), 'the tree').toEqual([]);
     }
   );
+});
+
+// Lane K (polish 2026-11-26, 4.4): the fork page's one figure takes its section's width and writes
+// every height whole. It stood at 365 × 200 px in a 1,200 px section and wrote "#998 #999 #000",
+// "#000" for #21,114,000.
+describe('ForkTree takes its section’s width and names every block whole (lane K, 4.4)', () => {
+  // re-pinned (lane K fix round, READ-K K3): across the box up to the largest pitch, three
+  // tiles; the common four heights at it make a 1,160 px tree in the 1,232 px box
+  it('draws the wide tree across the box up to its largest pitch, each block by its whole height', () => {
+    stubChartWidth(1232);
+    const { container } = render(<ForkTree model={usual} />);
+    const svg = container.querySelector('svg[data-fork-tree]')!;
+    expect(svg.getAttribute('width')).toBe('1160');
+    const names = [...svg.querySelectorAll('[data-block-name]')].map((t) => t.textContent);
+    // today's chain from the fork point, its uncle inclusion, and the dropped block with its prime
+    expect(names).toEqual([
+      '#21,008,175',
+      '#21,008,176',
+      '#21,008,177',
+      '#21,008,178',
+      '#21,008,176′',
+    ]);
+    // the last tile ends at the canvas's right inset
+    const rects = [...svg.querySelectorAll('[data-tile] rect')];
+    const right = Math.max(
+      ...rects.map((r) => Number(r.getAttribute('x')) + Number(r.getAttribute('width')))
+    );
+    expect(right).toBeCloseTo(1160 - 30, 6);
+  });
+
+  it('names every block whole beside its tile in the column', () => {
+    stubChartWidth(358);
+    const { container } = render(<ForkTree model={usual} />);
+    const svg = container.querySelector('svg[data-fork-tree]')!;
+    const names = [...svg.querySelectorAll('[data-block-name]')].map((t) => t.textContent);
+    expect(names).toContain('#21,008,176′');
+    expect(names).toContain('#21,008,178');
+    for (const t of svg.querySelectorAll('text')) expect(t.textContent).not.toMatch(/^#\d{3}$/);
+  });
+});
+
+// Lane K fix round (READ-K K3): the reentry fork at a phone's 358 px and a desktop's 1,232 px: the
+// row's name "adopted then, dropped since" ends inside the svg (it ran 54 px past it).
+describe('ForkTree keeps a branch row’s name inside its svg (K3)', () => {
+  it.each([358, 1232])('at %i px, the reentry fork', (width) => {
+    stubChartWidth(width);
+    const model = forkTreeModel(reentry as unknown as ReorgDetail);
+    const { container } = render(<ForkTree model={model} />);
+    const svg = container.querySelector('svg[data-fork-tree]')!;
+    const svgWidth = Number(svg.getAttribute('width'));
+    expect(svgWidth).toBeLessThanOrEqual(width);
+    const name = [...svg.querySelectorAll('text')].find(
+      (t) => t.textContent === 'adopted then, dropped since'
+    )!;
+    expect(name).toBeDefined();
+    const x = Number(name.getAttribute('x'));
+    const px = name.textContent!.length * 12 * 0.6;
+    const [left, right] = name.getAttribute('text-anchor') === 'end' ? [x - px, x] : [x, x + px];
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(right).toBeLessThanOrEqual(svgWidth);
+  });
 });

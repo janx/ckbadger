@@ -353,9 +353,11 @@ describe('Token board (F2 objects)', () => {
         .getAllByRole('term')
         .map((t) => t.textContent)
     ).toEqual(['Supply', 'Holders', 'Transfers', 'Issuer', 'CKB held in its cells']);
-    await waitFor(() => expect(metrics).toHaveTextContent('largest holds 94.49%'));
-    // BRIEF-roles-rest part G: the share is a value in the reading ink, "largest holds" its label
-    expect(within(metrics).getByText('94.49%')).toHaveClass('text-text');
+    // re-pinned on purpose (lane K, 4.3): the largest holder's share has one home in tier 1, the
+    // share bar of who holds it; the Holders fact no longer says "largest holds 94.49%" (a sUDT's
+    // page said it three times)
+    await screen.findByRole('img', { name: /Largest holder 94\.49%/ });
+    expect(metrics).not.toHaveTextContent(/largest holds|94\.49%/);
     expect(screen.getByRole('banner')).not.toHaveTextContent(/exist, held by|Its cells hold/);
     expect(ledeRestatements(container)).toEqual([]);
     // The type hash, which the rail listed, names the token under its title.

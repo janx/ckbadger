@@ -13,7 +13,7 @@ import {
 import ClusterPage from '@/app/clusters/[clusterId]/client-page';
 import { expectHeadId } from '@/__tests__/utils/head-id';
 import { api } from '@/lib/api';
-import { mockItemReads, emptyPage, rankedPage } from '@/__tests__/utils/item-read-fixtures';
+import { mockItemReads, emptyPage, holdersPage } from '@/__tests__/utils/item-read-fixtures';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import {
   clusterDetailProducer,
@@ -195,7 +195,7 @@ it('retains the stored description and exact current decoder version without inv
 });
 it('handles empty gallery and holder sets without using collection totals as page lengths', async () => {
   vi.mocked(api.getCollectionGallery).mockResolvedValue(emptyPage());
-  vi.mocked(api.getSporeClusterHolders).mockResolvedValue(rankedPage());
+  vi.mocked(api.getSporeClusterHolders).mockResolvedValue(holdersPage());
   render(<ClusterPage clusterId={id} />);
   expect(await screen.findByText('No objects.')).toBeInTheDocument();
   expect(await screen.findByText('No current holders.')).toBeInTheDocument();
@@ -279,4 +279,32 @@ it('says nothing of an activity count the indexer has not derived (L2)', async (
   expect(document.activeElement).toBe(fold);
   fireEvent.click(fold);
   expect(await screen.findByRole('region', { name: 'Recent activity' })).toBeInTheDocument();
+});
+
+// Lane K fix round (READ-K K7a): the "who holds it" board stands over "Recent activity" from lg,
+// its share bar and its ten rows the top holders' read. The page drew before that read answered,
+// and the board, answering, pushed the feed down (a class of two or three objects has it near
+// y = 900). The page's first draw waits for the top holders, as the token page's does.
+it('draws the page once the top holders have answered, its board in the first draw', async () => {
+  let answer!: (page: unknown) => void;
+  const holders = await api.getSporeClusterHolders(id, { limit: 10, cursor: undefined });
+  vi.mocked(api.getSporeClusterHolders).mockClear();
+  vi.mocked(api.getSporeClusterHolders).mockReturnValue(
+    new Promise((resolve) => {
+      answer = resolve;
+    }) as never
+  );
+  render(<ClusterPage clusterId={id} />);
+  // the page's other first reads answer; the top holders are asked, not yet answered
+  await waitFor(() => expect(api.getSporeClusterHolders).toHaveBeenCalled());
+  await waitFor(() => expect(api.getSporeClusterCapacityChart).toHaveBeenCalled());
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+  expect(screen.queryByRole('heading', { name: 'Genes' })).toBeNull();
+  await act(async () => answer(holders));
+  expect(await screen.findByRole('heading', { name: 'Genes' })).toBeInTheDocument();
+  // the board comes in the same draw: its share bar, its rows
+  expect(screen.getByRole('img', { name: /^Share of objects:/ })).toBeInTheDocument();
+  expect(screen.getByRole('table', { name: 'Top 10 collection holders' })).toBeInTheDocument();
 });

@@ -7,6 +7,7 @@ import {
   type SporeDobDecoded,
   type CursorPaginatedResponse,
   type RankedCursorPage,
+  type CollectionHoldersPage,
   type AssetCapacityHistory,
 } from '@/lib/api';
 import * as producer from '@/__tests__/msw/fixtures/item-producer';
@@ -27,6 +28,16 @@ export const emptyPage = <T>(data: T[] = []): CursorPaginatedResponse<T> =>
 export const rankedPage = <T>(data: T[] = []): RankedCursorPage<T> => ({
   ...emptyPage(data),
   firstRank: 1,
+});
+/**
+ * One page of a collection's holders, the whole ranking on it: its `liveItems` the sum of what its
+ * holders hold (lane K, 4.3: the whole a holder's share is of).
+ */
+export const holdersPage = <T extends { itemCount: number }>(
+  data: T[] = []
+): CollectionHoldersPage<T> => ({
+  ...rankedPage(data),
+  liveItems: data.reduce((sum, row) => sum + row.itemCount, 0),
 });
 const SECP_CODE_HASH = '0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8';
 export const protocols: Record<ItemKind, ItemProtocol> = {
@@ -154,7 +165,7 @@ export function mockItemReads() {
   // B4 second fix round: a holder whose address, lock hash and lock are one lock's, a gallery
   // row's default-lock owner (the cell's owner beside the default lock's name was not one)
   const holder = producer.collectionGalleryProducer.data[0];
-  const holders = rankedPage([
+  const holders = holdersPage([
     {
       lockScriptHash: holder.ownerLockHash,
       address: holder.ownerAddress,

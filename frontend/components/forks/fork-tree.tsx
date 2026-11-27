@@ -8,6 +8,7 @@ import {
   FORK_TREE,
   LANE_NAMES,
   TILE_HASH_DIGITS,
+  forkBlockName,
   forkTreeLayout,
   forkTreeMinimum,
   type ForkTreeColumnLayout,
@@ -34,8 +35,9 @@ const MARK_OVERHANG = 2;
  * before and after the switch, and after a later switch reversed it.
  *
  * Responsive (V4, lane P4): laid out for the measured column (`forkTreeLayout`). The desktop tree,
- * heights left to right, is kept wherever it fits; narrower, the tree turns to a column, one block
- * a row with its time and miner beside it. Nothing folds and nothing scrolls.
+ * heights left to right, is kept wherever it fits, spread over the section's width (lane K, 4.4);
+ * narrower, the tree turns to a column, one block a row with its name, time and miner beside it.
+ * Every block is named whole, a dropped one with its prime. Nothing folds and nothing scrolls.
  */
 export function ForkTree({ model }: { model: ForkTreeModel }) {
   // the tree is laid out from its lanes and a block's time up: narrower is no room to draw yet
@@ -141,9 +143,6 @@ function tileStroke(dropped: boolean, lit: boolean) {
   return dropped ? FORK_COLORS.dropped : lit ? FORK_COLORS.tileStrokeLit : FORK_COLORS.tileStroke;
 }
 
-/** The tile's number on the tree: the last three digits of its height, `#176`. */
-const tileNumber = (n: number) => `#${String(n % 1000).padStart(3, '0')}`;
-
 function WideTree({ model, layout }: { model: ForkTreeModel; layout: ForkTreeWideLayout }) {
   const marker = useId().replace(/:/g, '');
   const { tileW: TW, tileH: TH, yMain, x } = layout;
@@ -177,16 +176,16 @@ function WideTree({ model, layout }: { model: ForkTreeModel; layout: ForkTreeWid
           stroke={tileStroke(dropped, lit)}
           strokeDasharray={dropped ? '3 3' : undefined}
         />
-        <text x={tx + W.inset} y={y + W.numberY} fontSize={SVG_TEXT.label} fill={FORK_COLORS.ink}>
-          {tileNumber(t.number)}
-        </text>
         <text
-          x={tx + TW - W.inset}
+          data-block-name
+          x={tx + W.inset}
           y={y + W.numberY}
-          textAnchor="end"
-          fontSize={SVG_TEXT.tick}
-          fill={FORK_COLORS.tick}
+          fontSize={SVG_TEXT.label}
+          fill={FORK_COLORS.ink}
         >
+          {forkBlockName(t.number, dropped)}
+        </text>
+        <text x={tx + W.inset} y={y + W.hashY} fontSize={SVG_TEXT.tick} fill={FORK_COLORS.tick}>
           {t.hash.slice(2, 2 + TILE_HASH_DIGITS)}
         </text>
         {t.timestamp && (
@@ -234,8 +233,10 @@ function WideTree({ model, layout }: { model: ForkTreeModel; layout: ForkTreeWid
         return (
           <g key={row.label}>
             {from && (
+              // from the parent's right edge up to the branch's first tile, an S through the gap's
+              // middle: the gap grows with the width the tree takes (lane K, 4.4)
               <path
-                d={`M${x(from.number) + TW} ${fromY} C${x(first.number) - 6} ${fromY} ${x(first.number) - 14} ${y + TH / 2} ${x(first.number)} ${y + TH / 2}`}
+                d={`M${x(from.number) + TW} ${fromY} C${(x(from.number) + TW + x(first.number)) / 2} ${fromY} ${(x(from.number) + TW + x(first.number)) / 2} ${y + TH / 2} ${x(first.number)} ${y + TH / 2}`}
                 fill="none"
                 stroke={FORK_COLORS.tick}
                 strokeDasharray="3 3"
@@ -252,13 +253,16 @@ function WideTree({ model, layout }: { model: ForkTreeModel; layout: ForkTreeWid
                 strokeDasharray="3 3"
               />
             ))}
+            {/* its name, ending inside the canvas (READ-K K3) */}
             <text
-              x={x(first.number)}
+              data-row-name
+              x={layout.rowNames[i].x}
               y={y - rowNameLift}
+              textAnchor={layout.rowNames[i].anchor === 'end' ? 'end' : undefined}
               fontSize={SVG_TEXT.label}
               fill={FORK_COLORS.tick}
             >
-              {LANE_NAMES[row.label]}
+              {layout.rowNames[i].text}
             </text>
           </g>
         );
@@ -432,22 +436,24 @@ function ColumnTree({ model, layout }: { model: ForkTreeModel; layout: ForkTreeC
               stroke={tileStroke(dropped, lit)}
               strokeDasharray={dropped ? '3 3' : undefined}
             />
+            <text x={tx + C.inset} y={y + C.hashY} fontSize={SVG_TEXT.tick} fill={FORK_COLORS.tick}>
+              {t.hash.slice(2, 2 + TILE_HASH_DIGITS)}
+            </text>
+            {/* its name whole beside it, over its time and its miner (lane K, 4.4) */}
             <text
-              x={tx + C.inset}
+              data-block-name
+              x={labelsX}
               y={y + C.numberY}
               fontSize={SVG_TEXT.label}
               fill={FORK_COLORS.ink}
             >
-              {tileNumber(t.number)}
-            </text>
-            <text x={tx + C.inset} y={y + C.hashY} fontSize={SVG_TEXT.tick} fill={FORK_COLORS.tick}>
-              {t.hash.slice(2, 2 + TILE_HASH_DIGITS)}
+              {forkBlockName(t.number, dropped)}
             </text>
             {t.timestamp && (
               <text
                 data-time
                 x={labelsX}
-                y={y + C.numberY}
+                y={y + C.timeY}
                 fontSize={SVG_TEXT.tick}
                 fill={FORK_COLORS.dim}
               >
@@ -455,7 +461,7 @@ function ColumnTree({ model, layout }: { model: ForkTreeModel; layout: ForkTreeC
               </text>
             )}
             {miner && (
-              <text x={labelsX} y={y + C.hashY} fontSize={SVG_TEXT.tick} fill={FORK_COLORS.tick}>
+              <text x={labelsX} y={y + C.minerY} fontSize={SVG_TEXT.tick} fill={FORK_COLORS.tick}>
                 {miner}
               </text>
             )}
