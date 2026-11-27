@@ -97,7 +97,8 @@ it('renders exact class counts and configured permissions, not legacy bit meanin
   await screen.findByRole('heading', { name: 'Test mNFT Class' });
   // C7 (Main.dc.html): the hero's figure — live objects, and how many of the minted are burned.
   expect(document.querySelector('[data-role="figure"]')).toHaveTextContent(
-    'objects live80 of 100 minted · 20 burned'
+    // re-pinned on purpose (polish lane L, 6.2): an m-NFT is issued, its protocol's word
+    'objects live80 of 100 issued · 20 burned'
   );
   expect(screen.getByRole('region', { name: 'mNFT permissions' })).toHaveTextContent('Claim');
   expect(screen.getByRole('region', { name: 'mNFT permissions' })).toHaveTextContent('Forbidden');
