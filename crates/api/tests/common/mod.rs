@@ -2527,7 +2527,18 @@ pub fn attach_block_evidence_with_message(
     numbers: &[i64],
     message: &[u8],
 ) -> AppConfig {
-    attach_block_evidence_with_uncles(config, numbers, message, &|number, i| {
+    attach_block_evidence_mined_by(config, numbers, &fixture_miner_lock(), message)
+}
+
+/// [`attach_block_evidence_with_message`] with every cellbase witness naming
+/// `miner_lock` as the block's miner (the lock its reward pays).
+pub fn attach_block_evidence_mined_by(
+    config: AppConfig,
+    numbers: &[i64],
+    miner_lock: &ckb_types::packed::Script,
+    message: &[u8],
+) -> AppConfig {
+    attach_block_evidence_full(config, numbers, miner_lock, message, &|number, i| {
         use ckb_types::{core, prelude::*};
         core::BlockBuilder::default()
             .number((number as u64).pack())
@@ -2538,11 +2549,32 @@ pub fn attach_block_evidence_with_message(
     })
 }
 
+/// The miner lock every `attach_block_evidence*` cellbase names unless the
+/// test names another: an unregistered code hash, `type`, args `0x11 × 20`.
+pub fn fixture_miner_lock() -> ckb_types::packed::Script {
+    use ckb_types::{packed, prelude::*};
+    packed::Script::new_builder()
+        .code_hash(packed::Byte32::new([0x99; 32]))
+        .hash_type(1u8.into())
+        .args(ckb_types::bytes::Bytes::from(vec![0x11; 20]).pack())
+        .build()
+}
+
 /// [`attach_block_evidence_with_message`] with block `number`'s uncle `i`
 /// (of the header's `uncles_count`) built by `uncle(number, i)`.
 pub fn attach_block_evidence_with_uncles(
+    config: AppConfig,
+    numbers: &[i64],
+    message: &[u8],
+    uncle: &dyn Fn(i64, i32) -> ckb_types::core::UncleBlockView,
+) -> AppConfig {
+    attach_block_evidence_full(config, numbers, &fixture_miner_lock(), message, uncle)
+}
+
+fn attach_block_evidence_full(
     mut config: AppConfig,
     numbers: &[i64],
+    miner_lock: &ckb_types::packed::Script,
     message: &[u8],
     uncle: &dyn Fn(i64, i32) -> ckb_types::core::UncleBlockView,
 ) -> AppConfig {
@@ -2553,13 +2585,8 @@ pub fn attach_block_evidence_with_uncles(
         if header.transactions_count == 0 {
             header.transactions_count = 1;
         }
-        let lock = packed::Script::new_builder()
-            .code_hash(packed::Byte32::new([0x99; 32]))
-            .hash_type(1u8.into())
-            .args(ckb_types::bytes::Bytes::from(vec![0x11; 20]).pack())
-            .build();
         let witness = packed::CellbaseWitness::new_builder()
-            .lock(lock)
+            .lock(miner_lock.clone())
             .message(ckb_types::bytes::Bytes::from(message.to_vec()).pack())
             .build();
         let cellbase = core::TransactionBuilder::default()

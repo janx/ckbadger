@@ -284,12 +284,62 @@ mod tests {
 
     const HASH_A: &str = "0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+    /// The secp256k1-blake160 lock's code hash (`type`), which both pools' payout locks run.
+    const SECP_CODE_HASH: &str =
+        "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8";
+    /// The script hashes of the two locks the bundled file names (the owner's ruling of
+    /// 2026-11-27): 2Miners' PPLNS payout lock (args `0x4a33…d637`) and its SOLO payout lock
+    /// (args `0x87c7…4694`), as the pools' own block lists show them paid.
+    const LOCK_2MINERS: &str = "0x850d9f8336ff999ba49c7581b8784c753f5f9c004132bc24b5548700c3d7485a";
+    const LOCK_2MINERS_SOLO: &str =
+        "0x25e699f2ac30a8b7ebc2aadb97b3a0eb8b427aa9ddb2108a533d72b17eadbf2e";
+
     #[test]
     fn bundled_table_parses_on_both_networks() {
-        // The bundled file ships empty: no cited public source exists yet.
-        assert!(PoolLabels::bundled("mainnet").unwrap().is_empty());
+        // The bundled file names mainnet pools only (two since 2026-11-27; it shipped empty
+        // before): testnet has no entry.
+        assert!(!PoolLabels::bundled("mainnet").unwrap().is_empty());
         assert!(PoolLabels::bundled("testnet").unwrap().is_empty());
         assert!(PoolLabels::bundled("dev").is_err());
+    }
+
+    /// The bundled table names a block mined to 2Miners' PPLNS lock `2Miners`, one mined to its
+    /// SOLO lock `2Miners SOLO`, and a block of any other miner nothing. The lookups go by the
+    /// lock hashes the cited addresses have, so the locks written in the file hash to them.
+    #[test]
+    fn bundled_table_names_2miners_and_2miners_solo_by_their_locks_and_no_other_miner() {
+        let labels = PoolLabels::bundled("mainnet").unwrap();
+        // The node's version text, as every cellbase message of the latest 3,000 blocks read
+        // when the entries were made: no pool writes a tag, so only the lock names the pool.
+        let mut message = vec![0u8, 0, 0, 0, b' '];
+        message.extend_from_slice(b"0.210.0 (860c9bb 2026-09-21)");
+        assert_eq!(
+            labels
+                .pool_of(&hash32(LOCK_2MINERS).unwrap(), &message)
+                .unwrap(),
+            Some("2Miners")
+        );
+        assert_eq!(
+            labels
+                .pool_of(&hash32(LOCK_2MINERS_SOLO).unwrap(), &message)
+                .unwrap(),
+            Some("2Miners SOLO")
+        );
+        let other_miner = lock_script_hash(&LockRule {
+            code_hash: SECP_CODE_HASH.to_string(),
+            hash_type: "type".to_string(),
+            args: format!("0x{}", "11".repeat(20)),
+        })
+        .unwrap();
+        assert_eq!(labels.pool_of(&other_miner, &message).unwrap(), None);
+        // The entries are mainnet's: on testnet the same lock names nothing.
+        let testnet = PoolLabels::bundled("testnet").unwrap();
+        assert_eq!(
+            testnet
+                .pool_of(&hash32(LOCK_2MINERS).unwrap(), &message)
+                .unwrap(),
+            None
+        );
     }
 
     #[test]
@@ -441,10 +491,15 @@ mod tests {
     #[test]
     fn the_workdir_file_replaces_the_bundled_table() {
         let dir = tempfile::tempdir().unwrap();
-        // No override file: the bundled table.
-        assert!(PoolLabels::effective(Some(dir.path()), "mainnet")
-            .unwrap()
-            .is_empty());
+        let lock_2miners = hash32(LOCK_2MINERS).unwrap();
+        // No override file: the bundled table (it names 2Miners' lock).
+        assert_eq!(
+            PoolLabels::effective(Some(dir.path()), "mainnet")
+                .unwrap()
+                .pool_of(&lock_2miners, b"")
+                .unwrap(),
+            Some("2Miners")
+        );
         std::fs::write(
             dir.path().join(POOLS_FILE_NAME),
             format!("[[pools]]\nname = \"W\"\n[pools.mainnet]\nlock_hashes = [\"{HASH_A}\"]\n"),
@@ -452,6 +507,8 @@ mod tests {
         .unwrap();
         let labels = PoolLabels::effective(Some(dir.path()), "mainnet").unwrap();
         assert_eq!(labels.pool_of(&[0xaa; 32], b"").unwrap(), Some("W"));
+        // The override replaces the whole file: no bundled entry is left in it.
+        assert_eq!(labels.pool_of(&lock_2miners, b"").unwrap(), None);
         // A malformed override fails, naming the file — never the bundled table instead.
         std::fs::write(dir.path().join(POOLS_FILE_NAME), "pools = 1").unwrap();
         let error = format!(
