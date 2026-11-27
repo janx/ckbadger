@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useActiveNetwork } from '@/hooks/useActiveNetwork';
 import { bitcoinTxHref, type BtcfsInscription } from '@/lib/btcfs';
 import { INSCRIPTION_HOST, inscriptionTxUrl } from '@/lib/btcfs-inscription';
-import { fetchPicture, pictureSrc, type ObjectPicture } from '@/lib/object-picture';
+import { fetchPicture, pictureAddress, pictureSrc, type ObjectPicture } from '@/lib/object-picture';
 import { formatCount } from '@/lib/format-count';
 import { inscriptionList } from '@/lib/dob-genes';
 import { ExternalLink } from '@/components/ui/external-link';
@@ -145,7 +145,13 @@ export interface OffChainPictureProps {
 export const PICTURE_READ_LIMIT_MS = 30_000;
 const LIMIT_WORDS = `${PICTURE_READ_LIMIT_MS / 1000} seconds`;
 
-export function OffChainPicture({ picture, subject, note }: OffChainPictureProps) {
+export function OffChainPicture(props: OffChainPictureProps) {
+  // the plate's state is its picture's: another picture is another plate (READ-M M14: a loaded
+  // image stood under a caption that named another)
+  return <Plate key={pictureAddress(props.picture)} {...props} />;
+}
+
+function Plate({ picture, subject, note }: OffChainPictureProps) {
   const network = useActiveNetwork();
   const host = hostOf(picture, network);
   const [load, setLoad] = useState<Load>({ state: 'idle' });
@@ -200,7 +206,9 @@ export function OffChainPicture({ picture, subject, note }: OffChainPictureProps
         if (controller.signal.aborted) return;
         stopLimit();
         const { src, objectUrl } = pictureSrc(file);
-        if (objectUrl) made.current = src;
+        // the object URL made before is revoked before it is replaced (READ-M M14)
+        if (made.current) URL.revokeObjectURL(made.current);
+        made.current = objectUrl ? src : null;
         setLoad({ state: 'loaded', src });
       },
       (error: unknown) => {
@@ -294,7 +302,7 @@ export function OffChainPicture({ picture, subject, note }: OffChainPictureProps
           {host !== null
             ? picture.kind === 'web'
               ? `A click asks ${host} for it, with no referrer. Until then this page fetches nothing from it, and it keeps nothing.`
-              : `A click reads it from ${host}, as that host sends it: CKB names the Bitcoin ${picture.kind === 'layered' && picture.layers.length > 1 ? 'transactions' : 'transaction'}, and this page cannot check the picture against Bitcoin.`
+              : `A click reads it from ${host}, as that host sends it: CKB names the Bitcoin ${picture.kind === 'layered' && new Set(picture.layers.map((l) => l.txid)).size > 1 ? 'transactions' : 'transaction'}, and this page cannot check the picture against Bitcoin.`
             : picture.kind === 'elsewhere'
               ? 'This page names no way to load it from there.'
               : 'The Bitcoin network of testnet inscriptions is not established, so it is not loaded here.'}

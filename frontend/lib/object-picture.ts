@@ -152,6 +152,20 @@ export async function fetchPicture(
   return { mediaType: 'image/svg+xml', bytes: new TextEncoder().encode(svg) };
 }
 
+/** A picture's address, the one key of what a plate draws (fix round, READ-M M14). */
+export function pictureAddress(picture: ObjectPicture): string {
+  switch (picture.kind) {
+    case 'inscription':
+      return `btcfs://${picture.inscription.txid}i${picture.inscription.index}`;
+    case 'layered':
+      return `layered:${picture.markup}`;
+    case 'web':
+      return picture.url;
+    case 'elsewhere':
+      return picture.uri;
+  }
+}
+
 /**
  * The most layers a click reads for one picture (fix round, READ-M M7): the DOB/1 pictures of the
  * live mainnet index name 1 to 9 (one object per collection, 2026-11-28); 16 leaves room and bounds

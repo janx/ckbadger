@@ -329,3 +329,59 @@ describe('the plate’s one control', () => {
     expect(document.activeElement).toBe(screen.getByRole('figure'));
   });
 });
+
+// Fix round (READ-M M14): the plate's state is its picture's: another picture is a new plate (a
+// loaded image never stands under a caption naming another); an object URL is revoked before it
+// is replaced; several layers of one transaction are of "the Bitcoin transaction", of several
+// transactions "the Bitcoin transactions".
+describe('the plate and its picture', () => {
+  it('starts anew when its picture changes, revoking what it drew', async () => {
+    answer({ [one.txid]: one.raw, [two.txid]: two.raw });
+    const { rerender } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await screen.findByRole('img');
+    rerender(
+      <OffChainPicture
+        picture={{ kind: 'inscription', inscription: { txid: two.txid, index: 1 } }}
+        subject="Object #1"
+      />
+    );
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Load the image' })).toBeInTheDocument();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test/1');
+  });
+
+  it('revokes the object URL it made before it makes another', async () => {
+    answer({ [one.txid]: one.raw });
+    render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    const first = await screen.findByRole('img');
+    act(() => {
+      fireEvent.error(first);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('this browser could not draw the file');
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await screen.findByRole('img');
+    expect(made).toHaveLength(2);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test/1');
+  });
+
+  it('names one transaction of layers in one, and several of several', () => {
+    const layers = (txids: string[]): ObjectPicture => ({
+      kind: 'layered',
+      markup: '<svg/>',
+      layers: txids.map((txid, index) => ({ txid, index })),
+    });
+    const { container, rerender } = render(
+      <OffChainPicture picture={layers([two.txid, two.txid])} subject="X" />
+    );
+    expect(container.querySelector('figcaption')).toHaveTextContent(
+      'CKB names the Bitcoin transaction,'
+    );
+    // (the test transactions differ in their witnesses only, so they share one id: another id here)
+    rerender(<OffChainPicture picture={layers([two.txid, 'ab'.repeat(32)])} subject="X" />);
+    expect(container.querySelector('figcaption')).toHaveTextContent(
+      'CKB names the Bitcoin transactions,'
+    );
+  });
+});
