@@ -274,7 +274,9 @@ describe('CellTransactions', () => {
     // re-pinned on purpose (lane P1, lane D3's note): a sheet's total is exact, its trailing zeros
     // dropped (it was the column form, "100.00000000 CKB")
     // re-pinned on purpose (polish lane H2): a total sums two cells or more; a sheet of one cell has its capacity in its cell: the cellbase consumes none, the spending transaction one
-    expect(totals('consumed')).toEqual([]);
+    // re-pinned again (READ-H H1): the cellbase's sheet of no cell states its 0; the spending
+    // transaction's one input is the drawn focused cell, so its head states none
+    expect(totals('consumed')).toEqual(['0 CKB']);
     expect(totals('created')).toEqual(['200 CKB', '200 CKB']);
     expect(screen.queryByText(/entering the pool/i)).toBeNull();
     // C11 round 3: a line across a seam only where a cell continues: none in the cellbase (it
