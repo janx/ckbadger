@@ -458,6 +458,28 @@ describe('Address v3', () => {
       'border-base-border'
     );
   });
+  // Polish lane L (6.1; the owner's ruling 4: at most one exact amount in a page's tier 1, every
+  // other the summary form): the balance's parts and the compensation beside it are the summary
+  // form, each exact in its title (they were exact: "951,775.77632476", "11,536.79360625"), and the
+  // balance's shares read as parts of 100.
+  it('writes the balance’s parts and its unclaimed compensation in the summary form (lane L, 6.1)', async () => {
+    render(<AddressDetailPage />);
+    await loaded();
+    const balance = screen.getByLabelText('Balance');
+    const amounts = Array.from(
+      balance.querySelectorAll<HTMLElement>(
+        '[data-testid="balance-parts"] [data-ckb-amount], [data-role="balance-beside"] [data-ckb-amount]'
+      )
+    );
+    expect(amounts.length).toBeGreaterThan(1);
+    for (const a of amounts) expect(a).toHaveAttribute('data-form', 'summary');
+    const bar = within(screen.getByLabelText('Address capacity partition')).getByRole('img');
+    const shares = [...(bar.getAttribute('aria-label') ?? '').matchAll(/\(([\d.]+)%\)/g)].map((m) =>
+      Math.round(parseFloat(m[1]) * 100)
+    );
+    expect(shares.reduce((a, b) => a + b, 0)).toBe(10_000);
+  });
+
   it('shows all four holdings classes with exact distinct counts', async () => {
     render(<AddressDetailPage />);
     await loaded();
@@ -2315,7 +2337,9 @@ describe('Address · space legend (lane A follow-up)', () => {
       // re-pinned on purpose (lane P1, the plan: the bar says its unit; review chain-b
       // address-miner: "102 / 122" with no unit read as CKB): bytes, "3,761 B"
       // lane exactness, part B2: 3,761 of 3,887 B is 96.758…%, 96.75% (half up 96.76%); 126 3.2415…%, 3.24%
-    ).toEqual(['Objects3,761\u00a0B96.75%', 'Plain CKB126\u00a0B3.24%']);
+      // re-pinned on purpose (polish lane L, 6.1): the classes' shares are a partition, so they
+      // read as parts of 100: the hundredth the cuts leave goes to the larger remainder, Objects'
+    ).toEqual(['Objects3,761\u00a0B96.76%', 'Plain CKB126\u00a0B3.24%']);
     const rest = within(legend).getByText('nothing in DAO, tokens, identities or other scripts');
     // re-pinned on purpose (lane P1, the ink and size roles: a sentence outside a <p> takes the
     // reading ink; it was the quiet ink)
