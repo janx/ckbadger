@@ -471,6 +471,12 @@ it('states its collection’s size once, in its Collection fact', async () => {
   await page();
   const coll = await screen.findByRole('region', { name: 'In Nervape 3x' });
   await waitFor(() => expect(coll).toHaveTextContent('all live'));
+  // its one home says it (READ-H H10: a test of "once" reads the home too)
+  const fact = screen
+    .getByRole('region', { name: 'Metrics' })
+    .querySelector('[data-metric-value="Collection"]')!
+    .closest('dd')!;
+  expect(fact).toHaveTextContent('90 objects');
   expect(coll).not.toHaveTextContent('90 objects');
   expect(coll).not.toHaveTextContent('90 of 90');
   expect(coll).toHaveTextContent(/allBTC\+CKB/);

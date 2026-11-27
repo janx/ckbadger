@@ -292,6 +292,10 @@ describe('Mnft board (F2 objects)', () => {
     expect(cls).not.toHaveTextContent('1,500');
     expect(cls).toHaveTextContent('none fully on-chain');
     expect(cls).not.toHaveTextContent('of 198');
+    // their one home, the Number property, says them (READ-H H10)
+    expect(screen.getByLabelText('Properties')).toHaveTextContent(
+      '#99 of 200 issued · 1,500 planned'
+    );
   });
 
   // READ-H H6 (polish lane H2's fix round): "all live" borrows its base from the Number property's

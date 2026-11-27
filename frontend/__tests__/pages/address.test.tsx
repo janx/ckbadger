@@ -2462,8 +2462,15 @@ describe('Address · the Nervos DAO deposits panel (polish H2)', () => {
       expect(r.length).toBeGreaterThan(0);
       return r;
     });
+    // five deposits (READ-H H10: the one-row case of H8 met these class names too): every row
+    // drawn, in two columns, the section across the row (not fitted)
+    await waitFor(() => expect(dao.querySelectorAll('[data-dao-cell]')).toHaveLength(5));
     expect(rows[0].parentElement).toHaveClass('lg:columns-2');
     for (const row of rows) expect(row).toHaveClass('break-inside-avoid');
+    expect(dao).not.toHaveClass('lg:w-fit');
+    expect(dao.querySelector('h3')!.nextElementSibling).toHaveTextContent(
+      /^5 deposits · 0 withdrawal requests$/
+    );
   });
 
   // READ-H H8 (polish lane H2's fix round): the one-row case decided, not left to column

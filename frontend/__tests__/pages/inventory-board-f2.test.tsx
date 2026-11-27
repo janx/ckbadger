@@ -299,6 +299,12 @@ describe('Objects view: composition first (IV-09, IV-10, IV-11)', () => {
     const chips = within(comp).getByRole('group', { name: 'Filter by composition' });
     const all = within(chips).getByRole('button', { name: 'All' });
     expect(all).toHaveAttribute('aria-pressed', 'true');
+    // its home, the class tab, says it (READ-H H10)
+    expect(
+      within(screen.getByRole('navigation', { name: 'Inventory classes' })).getByRole('link', {
+        name: 'objects 5,653',
+      })
+    ).toBeInTheDocument();
     expect(all).not.toHaveTextContent(/\d/);
     const notes = screen.getByTestId('inventory-notes').textContent!.replace(/\u00a0/g, ' ');
     expect(notes).toContain('357 collections are fully on-chain');

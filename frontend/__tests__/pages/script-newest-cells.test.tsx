@@ -503,6 +503,13 @@ describe('Script page · its live cells said once (polish H2)', () => {
     const footer = section.querySelector('[data-role="newest-footer"]') as HTMLElement;
     const all = within(footer).getByRole('link', { name: 'all cells' });
     expect(all).toHaveAttribute('href', '#its-cells');
+    // its one home, the hero, says it (READ-H H10: a test of "once" reads the home too)
+    expect(
+      screen
+        .getAllByRole('link', { name: /live\scells$/ })
+        .filter((a) => a.getAttribute('href') === '#its-cells')
+        .map((a) => a.textContent)
+    ).toEqual(['887,562 live cells']);
     const cells = document.getElementById('its-cells') as HTMLElement;
     expect(within(cells).getByRole('heading', { level: 2 })).toHaveAccessibleName('Cells live');
     expect(cells).not.toHaveTextContent('887,562');
