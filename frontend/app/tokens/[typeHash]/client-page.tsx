@@ -35,7 +35,7 @@ import { formatCount } from '@/lib/format-count';
 import { formatStandard, activityHeadline } from '@/components/activity-event-row';
 import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import { getScriptDetailHref } from '@/lib/detail-routes';
-import { exactUnsignedInteger, formatScaledInteger } from '@/lib/exact-integer';
+import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { HMultiplierReading } from '@/components/ui/h-multiplier';
 import { ScriptByteMap } from '@/components/ui/script-byte-map';
 import { percentOf } from '@/lib/format-unit';
@@ -214,14 +214,6 @@ export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
         maximum supply <span className="text-text">not established</span>
       </span>
     );
-  const largestShare =
-    concentration.data && BigInt(concentration.data.totalSupply) > BigInt(0)
-      ? formatScaledInteger(
-          BigInt(concentration.data.largestHolderBalance) * BigInt(100),
-          BigInt(concentration.data.totalSupply),
-          2
-        )
-      : null;
   return (
     <AssetDetailShell
       kind="tokens"
@@ -334,14 +326,9 @@ export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
             {
               label: 'Holders',
               value: <AssetCount value={t.holdersCount} />,
-              // a metric's note is quiet (R13); its values read (BRIEF-roles-rest part G): the
-              // share, the counts, the occupied share; "largest holds", "in 24 h" stay labels
-              note:
-                largestShare === null ? undefined : (
-                  <>
-                    largest holds <span className="text-text">{largestShare}%</span>
-                  </>
-                ),
+              // no "largest holds 34.84%": the largest holder's share has one home in tier 1, the
+              // share bar of who holds it, its first group (lane K, 4.3; the repeats gate counted
+              // it three times with the holders' first row)
             },
             {
               label: 'Transfers',
