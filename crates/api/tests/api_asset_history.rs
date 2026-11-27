@@ -190,6 +190,7 @@ async fn cell_versions_serve_the_zero_data_hash_of_an_empty_cell() {
 #[tokio::test]
 async fn did_detail_has_current_canonical_outpoint() {
     let (store, id) = history_fixture();
+    seed_creating_headers(&store);
     let app = create_router(test_config(store)).await;
     let (status, json) = get_json(
         &app,
@@ -3675,6 +3676,7 @@ async fn cluster_protocol_fixture(mode: u8) -> axum::Router {
         seed_tx(&mut batch, &[0xff; 32], 100, 2);
     }
     batch.commit().unwrap();
+    seed_creating_headers(&store);
     create_router(test_config_with_ckb_db_path(
         store.clone(),
         store,

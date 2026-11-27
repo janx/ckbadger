@@ -72,6 +72,7 @@ async fn asset_contract_real_api_verifies_burned_collection_without_token_transf
     );
     batch.commit().unwrap();
 
+    seed_creating_headers(&store);
     let app = create_router(test_config(store)).await;
     let (status, assets) = get_json(&app, "/assets?type=object").await;
     assert_eq!(status, StatusCode::OK);

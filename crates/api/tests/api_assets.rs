@@ -398,6 +398,7 @@ async fn test_nft_collection_items_supports_did_ckb_collection_from_spore_data()
     batch.put_identity_by_collection(&did_collection_id, &did_id);
     batch.commit().unwrap();
 
+    seed_creating_headers(&store);
     let config = test_config(store);
     let app = create_router(config).await;
 
@@ -1345,6 +1346,7 @@ async fn test_assets_nft_collection_accepts_did_ckb_aliases() {
         )
         .unwrap();
 
+    seed_creating_headers(&store);
     let config = test_config(store);
     let app = create_router(config).await;
 
@@ -1452,6 +1454,7 @@ async fn test_assets_did_ckb_item_detail_supports_20_byte_item_ids() {
     seed_did_live_cell(&mut batch, &did_id, &[0x91; 32], 21_080_336);
     batch.commit().unwrap();
 
+    seed_creating_headers(&store);
     let config = test_config(store);
     let app = create_router(config).await;
 
@@ -1725,6 +1728,7 @@ async fn test_assets_did_ckb_item_detail_and_activities() {
         .unwrap();
     batch.commit().unwrap();
 
+    seed_creating_headers(&store);
     let config = test_config(store);
     let app = create_router(config).await;
 
@@ -1908,6 +1912,7 @@ async fn test_assets_nft_collection_items_dotbit_human_readable_and_pagination()
     batch.put_cell_by_type(&nft_a_type_hash, 100, &nft_a_tx_hash, nft_a_output_index);
     batch.commit().unwrap();
 
+    seed_creating_headers(&store);
     let config = test_config(store);
     let app = create_router(config).await;
 
@@ -2057,6 +2062,7 @@ async fn dotbit_detail_lists_the_live_bit_cells_naming_the_account() {
         hex::encode(&account_id)
     );
 
+    seed_creating_headers(&store);
     // Ruling B: until the index is derived the identity is served with
     // `bitCells: null` (unknown), not withheld.
     let app = create_router(test_config_underived(store.clone())).await;
@@ -2337,6 +2343,7 @@ async fn test_assets_bit_cell_collection_and_detail_keep_independent_identity() 
     );
     batch.commit().unwrap();
 
+    seed_creating_headers(&store);
     let config = test_config(store);
     let app = create_router(config).await;
 
@@ -2599,8 +2606,11 @@ async fn test_assets_nft_collection_items_mnft_live_outpoint() {
     );
     batch.commit().unwrap();
 
+    seed_creating_headers(&store);
+    let counters = store.clone();
     let config = test_config(store);
     let app = create_router(config).await;
+    counters.reset_read_call_counters();
 
     let request = Request::builder()
         .uri(format!(
@@ -2620,6 +2630,126 @@ async fn test_assets_nft_collection_items_mnft_live_outpoint() {
         format!("0x{}", hex::encode(&tx_hash))
     );
     assert_eq!(json["data"][0]["outputIndex"], output_index);
+    // polish lane L (6.3): every row says when its item was made, its creating block's header time
+    // in ms, as a cell version's `timestamp` is written; one batched header read for the page
+    let header = counters.get_block_header(101).unwrap().unwrap();
+    assert_eq!(json["data"][0]["createdAtBlock"], 101);
+    assert_eq!(
+        json["data"][0]["createdTimestamp"],
+        header.timestamp.to_string()
+    );
+    assert_eq!(
+        counters.multi_gets(ckbadger_store::CF_BLOCK_HEADERS),
+        1,
+        "one header read for the page, never one a row"
+    );
+}
+
+#[tokio::test]
+async fn collection_items_refuse_an_item_whose_creating_block_has_no_header() {
+    let store = test_store();
+    let class_id = [0x24u8; 24];
+    let issuer_id = [0x13u8; 20];
+    let token_id = [0x42u8; 28];
+    let tx_hash = vec![0x55u8; 32];
+    let output_index = 6i16;
+    let collection_id_hex = format!("0x{}", hex::encode(class_id));
+
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_mnft_collection_aggregate(
+        &class_id,
+        &MnftCollectionAggregate {
+            name: Some("Genesis Class".to_string()),
+            standard: ObjectStandard::MnftClass,
+            total_count: 1,
+            live_count: 1,
+            holders_count: 0,
+            activities_count: 0,
+            ..Default::default()
+        },
+    );
+    batch.put_mnft(
+        &class_id,
+        &ObjectEntry {
+            standard: ObjectStandard::MnftClass,
+            collection_id: Some(issuer_id.to_vec()),
+            token_id: None,
+            owner_lock_hash: Some(vec![0x11; 32]),
+            name: Some("Genesis Class".to_string()),
+            description: None,
+            is_live: true,
+            created_at_block: 100,
+            created_at_tx: vec![],
+            extra: ObjectExtra::MnftClass {
+                description: Some("Class description".to_string()),
+                renderer: Some("renderer:v1".to_string()),
+                total: 1000,
+                issued: 1,
+                configure: 7,
+                composition_tier: CompositionTier::PureCkb,
+            },
+        },
+    );
+    batch.put_mnft(
+        &token_id,
+        &ObjectEntry {
+            standard: ObjectStandard::MnftToken,
+            collection_id: Some(class_id.to_vec()),
+            token_id: Some(token_id.to_vec()),
+            owner_lock_hash: Some(vec![0x22; 32]),
+            name: None,
+            description: None,
+            is_live: true,
+            created_at_block: 101,
+            created_at_tx: vec![],
+            extra: ObjectExtra::MnftToken {
+                token_index: 1,
+                characteristic: vec![1, 2, 3, 4, 5, 6, 7, 8],
+                configure: 3,
+                state: 1,
+            },
+        },
+    );
+    batch.put_mnft_by_collection(&class_id, &token_id);
+    batch.put_mnft_token_outpoint(&tx_hash, output_index, &token_id);
+    batch.put_cell(
+        &tx_hash,
+        output_index,
+        &LiveCellInfo {
+            capacity: 200_00000000,
+            lock_code_hash: [0x51; 32],
+            lock_hash_type: 1,
+            lock_args: vec![],
+            type_code_hash: Some([0x62; 32]),
+            type_hash_type: Some(1),
+            type_args: Some(token_id.to_vec()),
+            data_size: 64,
+            udt_amount: None,
+            data_hash: None,
+        },
+        101,
+    );
+    batch.commit().unwrap();
+
+    // polish lane L (6.3): no header for the creating block, a broken index
+    let config = test_config(store);
+    let app = create_router(config).await;
+
+    let request = Request::builder()
+        .uri(format!(
+            "/api/v1/assets/objects/{}/items?limit=20",
+            collection_id_hex
+        ))
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8_lossy(&body);
+    assert!(
+        text.contains("created at block 101 has no header"),
+        "names the item and the block: {text}"
+    );
 }
 
 #[tokio::test]
@@ -4080,6 +4210,7 @@ async fn test_object_collection_items_serves_spore_cluster_rows_matching_totals(
             .unwrap();
     }
 
+    seed_creating_headers(&store);
     let app = create_router(test_config(store)).await;
 
     // All items: rows must exist and agree with the aggregate total.
@@ -5919,6 +6050,7 @@ async fn regression_spore_collection_activity_count_fails_on_non_canonical_rows(
     // every surface that lists the collection's rows names the first one
     // instead of skipping it.
     let id_hex = format!("0x{}", hex::encode(id));
+    seed_creating_headers(&store);
     let app = create_router(test_config(store.clone())).await;
     // The count no longer walks the rows (J5: it is the derived row count), so
     // only the surfaces that list rows name a non-canonical one.
@@ -6020,6 +6152,7 @@ async fn cluster_activities_count_is_the_derived_row_count() {
             .unwrap_or_else(|| panic!("cluster missing from {list}"))
     };
 
+    seed_creating_headers(&store);
     let app = create_router(test_config_underived(store.clone())).await;
     for path in [
         format!("/spore/clusters/{id_hex}"),
@@ -6446,6 +6579,7 @@ async fn mnft_class_item_rows_carry_token_index_and_class_name() {
         batch.put_mnft_by_collection(&class_id, &token_id);
     }
     batch.commit().unwrap();
+    seed_creating_headers(&store);
     let app = create_router(test_config(store)).await;
 
     let (status, items) = get_json(
