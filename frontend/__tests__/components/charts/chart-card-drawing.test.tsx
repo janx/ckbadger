@@ -30,7 +30,7 @@ vi.mock('@/components/ui/chart', () => ({
     unit: string;
     tile?: boolean;
     yDomain?: readonly [number, number];
-    yAnchor?: number;
+    centred?: { ticks: { values: number[] }; centre: number };
     axisCap?: { value: number; floor?: number; note: string };
   }) => (
     <div
@@ -42,7 +42,8 @@ vi.mock('@/components/ui/chart', () => ({
       data-unit={props.unit}
       data-tile={String(!!props.tile)}
       data-domain={props.yDomain?.join(' – ') ?? ''}
-      data-anchor={props.yAnchor ?? ''}
+      data-centre={props.centred?.centre ?? ''}
+      data-ticks={props.centred?.ticks.values.join(' ') ?? ''}
       data-cap={props.axisCap?.note ?? ''}
     />
   ),
@@ -90,11 +91,16 @@ describe('an index card draws its page’s default scale and cap (item 3)', () =
     expect(chart).toHaveAttribute('data-cap', '');
   });
 
-  it('Uncle rate: a deviation, centred on its 2.50 % target', async () => {
+  // re-pinned on purpose (fix round, G1): the tile is given the ticks its axis was decided with,
+  // never a domain and an anchor to derive them again
+  it('Uncle rate: a deviation, centred on its 2.50 % target, on the axis’s own ticks', async () => {
     const chart = await drawn('uncle-rate');
-    expect(chart).toHaveAttribute('data-anchor', '2.5');
-    const [lo, hi] = chart.getAttribute('data-domain')!.split(' – ').map(Number);
-    expect(2.5 - lo).toBeCloseTo(hi - 2.5, 9);
+    expect(chart).toHaveAttribute('data-centre', '2.5');
+    expect(chart).toHaveAttribute('data-domain', '');
+    const ticks = chart.getAttribute('data-ticks')!.split(' ').map(Number);
+    expect(ticks).toContain(2.5);
+    expect(2.5 - ticks[0]).toBeCloseTo(ticks.at(-1)! - 2.5, 9);
+    expect(ticks[0]).toBeGreaterThanOrEqual(0);
     expect(chart).toHaveAttribute('data-axis-unit', '%');
   });
 });

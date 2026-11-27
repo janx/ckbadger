@@ -127,40 +127,69 @@ describe('a flow that spans decades reads on a log axis first (fix round, G3)', 
 });
 
 describe('a deviation’s axis is centred on its target', () => {
-  it('reaches as far either side as the usual distance, the target a round value in the middle', () => {
-    // re-pinned on purpose (fix round, G3): two far-out values among 42 were one in 21, more than
-    // spikes are; among 62 they are rare, and cut
-    const values = [...Array.from({ length: 60 }, (_, i) => 4 + ((i % 5) - 2) * 0.1), 50.47, 2.04];
-    const { domain, above, below } = deviationAxis(values, 4);
-    expect(4 - domain[0]).toBeCloseTo(domain[1] - 4, 12);
-    expect(domain[0]).toBeLessThanOrEqual(3.8);
-    expect(domain[1]).toBeGreaterThanOrEqual(4.2);
-    expect(domain[1]).toBeLessThan(5);
-    expect(above).toEqual([60]);
-    expect(below).toEqual([61]);
+  // Fix round, G1: a centred axis is decided once. `deviationAxis` returns the ticks it chose and
+  // every drawing draws those; a second `niceTicks` over their ends gave other ticks (half 0.27:
+  // [2.1 … 2.9], then [2, 2.5, 3]), a foot labelled 2 where it was 2.1, and points between the
+  // cap and the plot's end drawn whole yet counted as cut.
+  const around = (target: number, reach: number, n = 60) =>
+    Array.from({ length: n }, (_, i) => target + (((i % 5) - 2) / 2) * reach);
+
+  it('returns the ticks it chose, the target among them, their ends the cut’s ends', () => {
+    for (const [target, reach, ends] of [
+      [2.5, 0.27, [2.1, 2.9]],
+      [4, 0.21, [3.6, 4.4]],
+    ] as const) {
+      const values = [...around(target, reach), target + 3, target - 0.9];
+      const { ticks, above, below } = deviationAxis(values, target, 0);
+      expect([ticks.values[0], ticks.values.at(-1)], `${target} ± ${reach}`).toEqual(ends);
+      expect(ticks.values).toContain(target);
+      expect(target - ticks.values[0]).toBeCloseTo(ticks.values.at(-1)! - target, 12);
+      // what is beyond the ends is cut, and nothing within them is
+      expect(above).toEqual([60]);
+      expect(below).toEqual([61]);
+    }
+  });
+
+  it('never runs a quantity that cannot be negative under its floor', () => {
+    // a rate whose usual days reach its whole target and beyond: the reach is at most the target
+    const values = Array.from({ length: 60 }, (_, i) => [0, 2.5, 5.4, 1, 4][i % 5]);
+    const { ticks, above, below } = deviationAxis(values, 2.5, 0);
+    expect(ticks.values).toEqual([0, 2.5, 5]);
+    expect(below).toEqual([]);
+    expect(above).toEqual(values.flatMap((v, i) => (v > 5 ? [i] : [])));
   });
 
   it('draws a series at its target a round step either side of it', () => {
-    const { domain } = deviationAxis([2.5, 2.5, 2.5], 2.5);
-    expect(domain[0]).toBeLessThan(2.5);
-    expect(2.5 - domain[0]).toBeCloseTo(domain[1] - 2.5, 12);
+    const { ticks } = deviationAxis([2.5, 2.5, 2.5], 2.5, 0);
+    expect(ticks.values[0]).toBeLessThan(2.5);
+    expect(2.5 - ticks.values[0]).toBeCloseTo(ticks.values.at(-1)! - 2.5, 12);
   });
 
-  it('draws Epoch length and Uncle rate centred, the target anchoring the ticks', () => {
+  it('draws Epoch length and Uncle rate centred: the ticks drawn are the axis’s, its ends the cut', () => {
     for (const slug of ['epoch-time-length', 'uncle-rate']) {
       const { model, drawing } = drawnFor(slug);
       const [n, d] = model.target!.ratio;
       const target = Number(n) / Number(d);
-      expect(drawing.yAnchor, slug).toBe(target);
-      expect(target - drawing.yDomain![0], slug).toBeCloseTo(drawing.yDomain![1] - target, 9);
+      const ticks = drawing.centred!.ticks.values;
+      expect(drawing.centred!.centre, slug).toBe(target);
+      expect(ticks, slug).toContain(target);
+      expect(target - ticks[0], slug).toBeCloseTo(ticks.at(-1)! - target, 9);
+      expect(ticks[0], slug).toBeGreaterThanOrEqual(0);
+      expect(drawing.yDomain, slug).toBeUndefined();
     }
+  });
+
+  it('declares the floor of a quantity that cannot be negative', () => {
+    for (const slug of ['epoch-time-length', 'uncle-rate'])
+      expect(definition(slug).question).toEqual({ kind: 'deviation', floor: 0 });
   });
 
   it('names what it cuts at either end, the genesis epoch above it', () => {
     const { drawing } = drawnFor('epoch-time-length');
+    const ticks = drawing.centred!.ticks.values;
     expect(drawing.axisCap?.note).toMatch(/#0 · 50\.4\d h/);
-    expect(drawing.axisCap?.floor).toBe(drawing.yDomain![0]);
-    expect(drawing.axisCap?.value).toBe(drawing.yDomain![1]);
+    expect(drawing.axisCap?.floor).toBe(ticks[0]);
+    expect(drawing.axisCap?.value).toBe(ticks.at(-1));
   });
 });
 

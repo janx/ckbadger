@@ -86,10 +86,11 @@ export interface ChartProps {
   /** A fixed value domain, e.g. [0, 100] for a share chart, instead of rounding to nice ticks. */
   yDomain?: readonly [number, number];
   /**
-   * The value the round ticks are counted from (polish 2026-11-26, 3.2): a deviation's target, so
-   * the target is itself a tick and the axis centred on it. Omitted: 0.
+   * An axis centred on a target (fix round, G1): its ticks as `deviationAxis` chose them, drawn as
+   * they are, never derived again from their ends; the first and the last are the plot's ends, and
+   * both carry their value; the centre, the target, is keyed and its line carries no value.
    */
-  yAnchor?: number;
+  centred?: { ticks: Ticks; centre: number };
   /** Dashed horizontal reference lines (a consensus target); the axis widens to hold them. */
   referenceLines?: readonly { value: number; label: string }[];
   /**
@@ -171,8 +172,9 @@ export interface ChartProps {
    * Rule 6: the value axis stops at `value`, the largest value of the points that set it; a mark
    * above is cut at the plot's top under a gold tick, and `note` (its exact value, in words) is
    * written over the plot under its name, which is then required. No figure changes. `floor`
-   * (polish 2026-11-26, 3.2): an axis centred on a target is cut at both ends, `yDomain` being
-   * exactly [floor, value]; a mark below is cut at the plot's foot over a gold tick.
+   * (polish 2026-11-26, 3.2): an axis centred on a target is cut at both ends, `floor` and `value`
+   * being exactly its first and last tick (`centred`); a mark below is cut at the plot's foot over
+   * a gold tick.
    */
   axisCap?: { value: number; floor?: number; note: string };
   /**
@@ -398,7 +400,7 @@ export type ChartValueAxisInput = Pick<
   | 'kind'
   | 'yScale'
   | 'yDomain'
-  | 'yAnchor'
+  | 'centred'
   | 'referenceLines'
   | 'formatAxis'
   | 'bareTicks'
@@ -419,7 +421,7 @@ export function chartValueAxis({
   kind = 'line',
   yScale = 'linear',
   yDomain,
-  yAnchor = 0,
+  centred,
   referenceLines = [],
   formatAxis = formatTick,
   bareTicks = false,
@@ -467,19 +469,24 @@ export function chartValueAxis({
     throw new Error(`${title}: invalid fixed value domain`);
   if (integerTicks && yScale === 'log')
     throw new Error(`${title}: a count axis is linear, not logarithmic`);
+  if (centred && (yDomain || yScale === 'log' || integerTicks))
+    throw new Error(`${title}: a centred axis is its own ticks, linear, with no other domain`);
+  const ends = centred
+    ? ([centred.ticks.values[0], centred.ticks.values[centred.ticks.values.length - 1]] as const)
+    : null;
   // a log axis ticks whole decades only: a tick between them (10^0.5) has no exact label, and a
   // tick's label is its value (the lead's ruling of 2026-11-19)
   const counted = { integer: integerTicks || yScale === 'log' };
-  // an axis cut is a linear axis's own top, or, centred on a target, both ends of its domain
+  // an axis cut is a linear axis's own top, or, centred on a target, both ends of its axis
   if (
     axisCap &&
     (yScale === 'log' ||
       !Number.isFinite(axisCap.value) ||
       (axisCap.floor === undefined
-        ? yDomain !== undefined
-        : !yDomain || yDomain[0] !== axisCap.floor || yDomain[1] !== axisCap.value))
+        ? yDomain !== undefined || ends !== null
+        : ends === null || ends[0] !== axisCap.floor || ends[1] !== axisCap.value))
   )
-    throw new Error(`${title}: an axis cap is a linear axis's own top, or both ends of its domain`);
+    throw new Error(`${title}: an axis cap is a linear axis's own top, or both ends of its axis`);
   if (bareTicks && axisUnit !== undefined)
     throw new Error(`${title}: bare ticks carry no unit, not "${axisUnit}"`);
   // Lane D1 (rule 6): a value over the cap does not set the axis; it is drawn cut at the top.
@@ -492,11 +499,14 @@ export function chartValueAxis({
   // a log axis ticks every decade it spans, its own unit (polish 2026-11-26, 3.3: every other
   // decade left a log tile's newest value between 100 and 10k, its decade unnamed)
   const count = yScale === 'log' ? Math.max(4, Math.ceil(high - low) + 1) : 4;
-  const ticks = yDomain
-    ? niceTicks(yDomain[0], yDomain[1], 4, yAnchor, counted)
-    : plotValues.length
-      ? niceTicks(low, high, count, yAnchor, counted)
-      : null;
+  // a centred axis is drawn on the ticks it was decided with (fix round, G1)
+  const ticks = centred
+    ? centred.ticks
+    : yDomain
+      ? niceTicks(yDomain[0], yDomain[1], 4, 0, counted)
+      : plotValues.length
+        ? niceTicks(low, high, count, 0, counted)
+        : null;
   // U-19 (lane A5): a bare tick is the value alone; its plot's name says the unit once.
   const tickUnit = bareTicks ? '' : (axisUnit ?? unit);
   const tickLabel = (value: number, step: number) =>
@@ -535,7 +545,7 @@ export function Chart({
   hideXAxis = false,
   cursorX,
   yDomain,
-  yAnchor,
+  centred,
   referenceLines = [],
   xTicks,
   categoricalX = false,
@@ -633,7 +643,7 @@ export function Chart({
     kind,
     yScale,
     yDomain,
-    yAnchor,
+    centred,
     referenceLines,
     formatAxis,
     bareTicks,
@@ -907,39 +917,59 @@ export function Chart({
       }
       return false;
     };
-    // the least that tells the scale: two numbers; one on a linear axis that stands on 0, which
-    // the plot reads from as its x axis stands on it
-    const baseline = ticks.values[0];
-    const needed = yScale !== 'log' && baseline === 0 ? 1 : 2;
-    // the numbers the axis keeps: the highest line that holds one, then the lowest; first clear
-    // of the marks, then, for the least the axis keeps, on them on a ground. A log tile's are its
-    // decade's ends, each clear where it can be, else on the marks on a ground.
-    let highest: number | undefined;
-    let lowest: number | undefined;
-    if (decade.length) {
-      const kept = decade.filter((v) => stand(v) || stand(v, true));
-      highest = kept[0];
-      lowest = kept[1];
-    }
-    for (const onMarks of [false, true]) {
-      if (highest === undefined) highest = lines.find((v) => stand(v, onMarks));
+    if (centred) {
+      // a centred axis (fix round, G1): both ends carry their value, the top under its line and
+      // the foot over its own, each clear of the marks where it can be, else on them on a ground;
+      // the centre, the target, is keyed over the plot and its dashed line carries no value; the
+      // lines between take theirs where a place is free
+      const [foot, head] = [ticks.values[0], ticks.values[ticks.values.length - 1]];
+      for (const v of [head, foot])
+        if (!stand(v) && !stand(v, true))
+          throw new Error(
+            `${title}: the plot is too short for a centred scale: its end ${tickLabel(v, ticks.step)} has no place clear of the other numbers`
+          );
+      for (const v of [...ticks.values].reverse())
+        if (v !== head && v !== foot && v !== centred.centre) stand(v);
+    } else {
+      // the least that tells the scale: two numbers; one on a linear axis that stands on 0, which
+      // the plot reads from as its x axis stands on it
+      const baseline = ticks.values[0];
+      const needed = yScale !== 'log' && baseline === 0 ? 1 : 2;
+      // the numbers the axis keeps: the highest line that holds one, then the lowest; first clear
+      // of the marks, then, for the least the axis keeps, on them on a ground. A log tile's are its
+      // decade's ends, each clear where it can be, else on the marks on a ground.
+      let highest: number | undefined;
+      let lowest: number | undefined;
+      if (decade.length) {
+        const kept = decade.filter((v) => stand(v) || stand(v, true));
+        highest = kept[0];
+        lowest = kept[1];
+      }
+      for (const onMarks of [false, true]) {
+        if (highest === undefined) highest = lines.find((v) => stand(v, onMarks));
+        const kept = (highest === undefined ? 0 : 1) + (lowest === undefined ? 0 : 1);
+        if (highest !== undefined && lowest === undefined && (!onMarks || kept < needed))
+          lowest = [...lines].reverse().find((v) => v !== highest && stand(v, onMarks));
+        // where the labelled lines hold no second number the axis needs, the baseline's is it
+        if (
+          highest !== undefined &&
+          lowest === undefined &&
+          needed === 2 &&
+          stand(baseline, onMarks)
+        )
+          lowest = baseline;
+        if ((highest === undefined ? 0 : 1) + (lowest === undefined ? 0 : 1) >= needed) break;
+      }
       const kept = (highest === undefined ? 0 : 1) + (lowest === undefined ? 0 : 1);
-      if (highest !== undefined && lowest === undefined && (!onMarks || kept < needed))
-        lowest = [...lines].reverse().find((v) => v !== highest && stand(v, onMarks));
-      // where the labelled lines hold no second number the axis needs, the baseline's is it
-      if (highest !== undefined && lowest === undefined && needed === 2 && stand(baseline, onMarks))
-        lowest = baseline;
-      if ((highest === undefined ? 0 : 1) + (lowest === undefined ? 0 : 1) >= needed) break;
+      if (kept < needed)
+        throw new Error(
+          `${title}: the plot is too short for an in-plot scale: ${needed === 1 ? 'a number' : 'two numbers'} must stand, and of its lines ${lines.map((v) => tickLabel(v, ticks.step)).join(', ') || '(none above its baseline)'} ${kept === 0 ? 'none holds' : 'only one holds'} a number clear of the other numbers`
+        );
+      // the lines between, from the top down, each where a place is free
+      const [high, low] = [highest, lowest];
+      if (high !== undefined && low !== undefined)
+        for (const v of lines) if (v < high && v > low && !insidePlaces.has(v)) stand(v);
     }
-    const kept = (highest === undefined ? 0 : 1) + (lowest === undefined ? 0 : 1);
-    if (kept < needed)
-      throw new Error(
-        `${title}: the plot is too short for an in-plot scale: ${needed === 1 ? 'a number' : 'two numbers'} must stand, and of its lines ${lines.map((v) => tickLabel(v, ticks.step)).join(', ') || '(none above its baseline)'} ${kept === 0 ? 'none holds' : 'only one holds'} a number clear of the other numbers`
-      );
-    // the lines between, from the top down, each where a place is free
-    const [high, low] = [highest, lowest];
-    if (high !== undefined && low !== undefined)
-      for (const v of lines) if (v < high && v > low && !insidePlaces.has(v)) stand(v);
   }
   /**
    * An in-plot value (hierarchy v3): a figure, the dim ink (R4), bare, at its place if it has one;
@@ -1091,18 +1121,21 @@ export function Chart({
               )}
               {ticks.values.map((v, i) =>
                 insideYTicks ? (
-                  // hierarchy v3: the baseline and a value in the name's band are not written.
-                  i > 0 &&
-                  yTick(v) >= top + INSIDE_TICK_ROOM && (
+                  // hierarchy v3: the baseline and a value in the name's band are not written; a
+                  // centred axis writes both its ends (fix round, G1)
+                  (centred ? true : i > 0 && yTick(v) >= top + INSIDE_TICK_ROOM) && (
                     <g key={v}>
-                      {/* Visual finish V13: the grid is solid; a dash means a reference. */}
-                      <line
-                        x1={left}
-                        x2={right}
-                        y1={yTick(v)}
-                        y2={yTick(v)}
-                        stroke={CHART_GRID_COLOR}
-                      />
+                      {/* Visual finish V13: the grid is solid; a dash means a reference (a centred
+                          axis's centre is its target's dashed line, no grid under it). */}
+                      {i > 0 && !(centred && v === centred.centre) && (
+                        <line
+                          x1={left}
+                          x2={right}
+                          y1={yTick(v)}
+                          y2={yTick(v)}
+                          stroke={CHART_GRID_COLOR}
+                        />
+                      )}
                       {insideYTicks !== 'over' &&
                         !insidePlaces.get(v)?.grounded &&
                         insideTickLabel(v)}

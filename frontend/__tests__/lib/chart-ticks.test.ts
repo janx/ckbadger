@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   MINUS,
+  centredTicks,
   clipToCap,
   formatCompactSigned,
   formatTick,
@@ -131,6 +132,25 @@ describe('niceTicks', () => {
   it('rejects an inverted or non-finite range', () => {
     expect(() => niceTicks(3, 2)).toThrow(/above max/);
     expect(() => niceTicks(0, Number.POSITIVE_INFINITY)).toThrow(/finite/);
+  });
+});
+
+// Fix round, G1: the ticks of a centred axis, decided once.
+describe('centredTicks', () => {
+  it('reaches the given half either side of the target in round steps, the target a tick', () => {
+    expect(centredTicks(2.5, 0.27, 0)).toEqual({ values: [2.1, 2.3, 2.5, 2.7, 2.9], step: 0.2 });
+    expect(centredTicks(4, 0.21, 0)).toEqual({ values: [3.6, 3.8, 4, 4.2, 4.4], step: 0.2 });
+    expect(centredTicks(2.5, 0.7124, 0).values).toEqual([1.5, 2, 2.5, 3, 3.5]);
+  });
+
+  it('puts no tick under the floor: a coarser step where a finer one would pass it', () => {
+    expect(centredTicks(2.5, 2.5, 0)).toEqual({ values: [0, 2.5, 5], step: 2.5 });
+    expect(centredTicks(4, 3.9, 0)).toEqual({ values: [0, 2, 4, 6, 8], step: 2 });
+  });
+
+  it('refuses a reach past the floor, and a reach of nothing', () => {
+    expect(() => centredTicks(2.5, 2.6, 0)).toThrow(/passes the floor 0/);
+    expect(() => centredTicks(2.5, 0, 0)).toThrow(/no axis/);
   });
 });
 

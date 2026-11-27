@@ -9,7 +9,6 @@ import { formatCount } from '@/lib/format-count';
 import { percentOf } from '@/lib/format-unit';
 import { UNCLE_RATE_TARGET } from '@/lib/fork-format';
 import { cutScaledInteger } from '@/lib/exact-integer';
-import { niceTicks } from '@/lib/chart-ticks';
 import { SVG_TEXT, centreShift, lineAscentPx } from '@/lib/chart-type';
 import { advancePx, descentPx, textPx, tightLinePx } from '@/lib/type-metrics';
 import { deviationAxis } from '@/components/charts/chart-axis';
@@ -153,12 +152,12 @@ export function ForkDaysPlot({
   const [box, measured] = useElementWidth<HTMLDivElement>(1);
   const W = measured ?? DESIGN_WIDTH;
   const rates = days.map(ratePercent);
-  // the axis centred on the target, as far either side as the usual day (chart-axis.ts)
+  // the axis centred on the target, as far either side as the usual day, never under 0 (a rate),
+  // decided once (chart-axis.ts; fix round, G1): its ticks are drawn as they come, the lowest the
+  // plot's foot, a value written over its axis line with no grid line of its own
   const counted = rates.filter((r): r is number => r !== null);
-  const [lo, hi] = deviationAxis(counted, TARGET_PERCENT).domain;
-  // every round value of the scale, the target one of them; the lowest is the plot's foot, a value
-  // written over its axis line with no grid line of its own
-  const ticks = niceTicks(lo, hi, 4, TARGET_PERCENT).values;
+  const ticks = deviationAxis(counted, TARGET_PERCENT, 0).ticks.values;
+  const [lo, hi] = [ticks[0], ticks[ticks.length - 1]];
   const tickText = (v: number) => `${v.toLocaleString('en-US')}%`;
   // the switches' own scale: the panel's height is the window's most switches in a day, its one
   // value written at its top, so the busiest day fills it and every other stands to it
@@ -172,8 +171,11 @@ export function ForkDaysPlot({
   const base = TOP + RATE_H;
   const y = (v: number) =>
     TOP + RATE_H - ((Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo)) * RATE_H;
-  // A value whose label would reach into the key's band is not written (as the DAO charts).
-  const written = (v: number) => tickBaseline(y(v)) - lineAscentPx(SVG_TEXT.label) >= TOP;
+  // Both ends carry their value (fix round, G1): the top under its line (over it, it would reach
+  // into the key's band), every other over its own; the target's line carries none, its value
+  // keyed in the key band.
+  const labelY = (v: number) => (v === hi ? tickUnder(y(v)) : tickBaseline(y(v)));
+  const written = (v: number) => v !== TARGET_PERCENT;
   const panelName = base + PANEL_GAP + lineAscentPx(SVG_TEXT.label);
   const panelTop = base + PANEL_GAP + LINE + PANEL_NAME_GAP;
   const panelBase = panelTop + SWITCHES_H;
@@ -248,15 +250,16 @@ export function ForkDaysPlot({
         </g>
         {ticks.map((v) => (
           <g key={v}>
-            {/* The scale's lines are grid: solid (visual finish V13 b). */}
-            {v > lo && (
+            {/* The scale's lines are grid: solid (visual finish V13 b); the target's is its dashed
+                line, drawn over the bars, no grid under it. */}
+            {v > lo && v !== TARGET_PERCENT && (
               <line data-role="grid" x1="0" x2={W} y1={y(v)} y2={y(v)} stroke={FORK_COLORS.grid} />
             )}
             {written(v) && (
               <text
                 data-role="y-tick"
                 x="0"
-                y={tickBaseline(y(v))}
+                y={labelY(v)}
                 fontSize={SVG_TEXT.label}
                 fill={FORK_COLORS.tick}
               >

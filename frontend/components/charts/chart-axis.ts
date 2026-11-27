@@ -8,7 +8,7 @@ import {
 } from '@/components/charts/chart-model';
 import { capNote } from '@/components/charts/chart-head';
 import { cutScaledInteger, exactDecimalRatio, exactSignedDecimalRatio } from '@/lib/exact-integer';
-import { niceTicks } from '@/lib/chart-ticks';
+import { centredTicks, type Ticks } from '@/lib/chart-ticks';
 
 /**
  * A chart's y axis, from the question the chart answers (polish 2026-11-26, finding 3.2). Every
@@ -127,28 +127,35 @@ export function levelCut(
 }
 
 /**
- * A deviation's axis: centred on `target`, as far either side as the usual distance from it (the
- * largest distance at or under `farOutFence` of every distance), widened to round values with the
- * target one of them; the points beyond either end, by index. A series that never leaves its
- * target is drawn a round step either side of it.
+ * A deviation's axis, decided here once (fix round, G1): centred on `target`, as far either side as
+ * the usual distance from it (the largest distance at or under `farOutFence` of every distance), and
+ * no farther than `floor` where the quantity cannot go under it; its ticks round values with the
+ * target one of them (`centredTicks`), their first and last the axis's ends; the points beyond
+ * either end, by index. A series that never leaves its target is drawn a round step either side of
+ * it. Whoever draws the axis draws these ticks and derives none of its own from their ends.
  */
 export function deviationAxis(
   values: readonly number[],
-  target: number
-): { domain: readonly [number, number]; above: number[]; below: number[] } {
+  target: number,
+  floor?: number
+): { ticks: Ticks; above: number[]; below: number[] } {
   if (!Number.isFinite(target)) throw new Error(`deviation axis: target ${target}`);
+  if (floor !== undefined && !(target > floor))
+    throw new Error(`deviation axis: target ${target} is not above its floor ${floor}`);
   const distances = values.map((value) => Math.abs(value - target));
   const fence = farOutFence(distances);
   const usual = distances.filter((d) => fence === null || d <= fence);
   const reach = Math.max(0, ...usual);
   // a series at its target throughout still has a scale: a tenth of the target either side
-  const half = reach > 0 ? reach : Math.abs(target) / 10 || 1;
-  const ticks = niceTicks(target - half, target + half, 4, target);
-  const domain = [ticks.values[0], ticks.values[ticks.values.length - 1]] as const;
+  const wanted = reach > 0 ? reach : Math.abs(target) / 10 || 1;
+  // a quantity that cannot be negative reaches at most to its floor; what lies beyond is cut
+  const half = floor === undefined ? wanted : Math.min(wanted, target - floor);
+  const ticks = centredTicks(target, half, floor);
+  const [lo, hi] = [ticks.values[0], ticks.values[ticks.values.length - 1]];
   return {
-    domain,
-    above: values.flatMap((v, i) => (v > domain[1] ? [i] : [])),
-    below: values.flatMap((v, i) => (v < domain[0] ? [i] : [])),
+    ticks,
+    above: values.flatMap((v, i) => (v > hi ? [i] : [])),
+    below: values.flatMap((v, i) => (v < lo ? [i] : [])),
   };
 }
 
@@ -201,8 +208,8 @@ export interface ChartDrawing {
   /** The plot's unit in words, before its span: the share view's `% of …`. */
   plotUnit: string;
   yDomain?: readonly [number, number];
-  /** A tick every round value is counted from: a deviation's target. */
-  yAnchor?: number;
+  /** A deviation's axis: the ticks `deviationAxis` chose, drawn as they are, and its centre. */
+  centred?: { ticks: Ticks; centre: number };
   axisCap?: AxisCut;
 }
 
@@ -296,16 +303,15 @@ export function chartDrawing(
       const [n, d] = target.ratio;
       const at = Number(n) / Number(d);
       const values = points.map((point) => plotted(point, series[0].key));
-      const { domain, above, below } = deviationAxis(values, at);
+      const { ticks, above, below } = deviationAxis(values, at, question.floor);
       return {
         ...base,
-        yDomain: domain,
-        yAnchor: at,
+        centred: { ticks, centre: at },
         axisCap:
           above.length || below.length
             ? {
-                value: domain[1],
-                floor: domain[0],
+                value: ticks.values[ticks.values.length - 1],
+                floor: ticks.values[0],
                 note: cutNote(model, points, above, below, style, definition.slug),
               }
             : undefined,

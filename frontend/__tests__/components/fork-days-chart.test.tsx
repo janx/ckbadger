@@ -70,12 +70,15 @@ describe('ForkDaysChart (grey uncles with jade node switches, FF-L2)', () => {
       Number(grey[1].getAttribute('y')) + Number(grey[1].getAttribute('height'))
     );
     // a round scale in percent centred on the target (re-pinned on purpose, polish 2026-11-26,
-    // 3.2): 2 %, 2.5 %, 3 % (its top in the key's band, unwritten; its foot the axis line)
-    expect(screen.getByText('2%')).toBeInTheDocument();
+    // 3.2; again, fix round G1: the ticks deviationAxis chose, 2.1 % to 2.9 % in steps of 0.2, the
+    // farthest day 0.39 points off; a second derivation gave 2 %, 2.5 %, 3 %): both ends written
+    expect(screen.getByText('2.1%')).toBeInTheDocument();
+    expect(screen.getByText('2.9%')).toBeInTheDocument();
     // visual finish V13(b): the scale's lines are grid — solid, in the row-rule ink (R5, ruling 4c;
-    // re-pinned on purpose: it was the hair); the rates' two above the foot and the switches' top
+    // re-pinned on purpose: it was the hair); the rates' four above the foot but the target's (its
+    // dashed line, fix round G1) and the switches' top
     const grid = [...container.querySelectorAll('svg line[data-role="grid"]')];
-    expect(grid).toHaveLength(3);
+    expect(grid).toHaveLength(4);
     for (const line of grid) {
       expect(line).toHaveAttribute('stroke', 'var(--c-row-rule)');
       expect(line).not.toHaveAttribute('stroke-dasharray');
@@ -114,12 +117,13 @@ describe('ForkDaysChart (grey uncles with jade node switches, FF-L2)', () => {
       expect(Number(text.getAttribute('y'))).toBeLessThanOrEqual(20);
     }
     expect(name.querySelectorAll('rect')).toHaveLength(1);
-    // ticks: dim ink, written inside the plot's own gridlines (no axis column); the top value
-    // would sit in the name's band, so it is not written (as the DAO page's charts); re-pinned
-    // (lane P4): the scale is the rate's, in percent (it was the uncles' '100', '200'); re-pinned
-    // on purpose (polish 2026-11-26, 3.2): centred on the 2.5 % target, its foot 2 %
+    // ticks: dim ink, written inside the plot's own gridlines (no axis column); re-pinned (lane P4):
+    // the scale is the rate's, in percent (it was the uncles' '100', '200'); re-pinned on purpose
+    // (polish 2026-11-26, 3.2): centred on the 2.5 % target; and again (fix round G1): both ends
+    // carry their value, the top under its line (it was unwritten, a reader had to assume it), the
+    // target's line none (its value is keyed)
     const ticks = Array.from(svg.querySelectorAll('[data-role="y-tick"]'));
-    expect(ticks.map((t) => t.textContent)).toEqual(['2%', '2.5%']);
+    expect(ticks.map((t) => t.textContent)).toEqual(['2.1%', '2.3%', '2.7%', '2.9%']);
     for (const t of ticks) expect(Number(t.getAttribute('y')) - 11).toBeGreaterThanOrEqual(28);
     for (const t of ticks) {
       // R4 (re-pinned on purpose): a tick is a value, in the dim ink, never the ghost
@@ -249,9 +253,9 @@ describe('ForkDaysChart (grey uncles with jade node switches, FF-L2)', () => {
       const all = [...svg.querySelectorAll('*')];
       expect(all.indexOf(target)).toBeGreaterThan(Math.max(...bars.map((b) => all.indexOf(b))));
       expect(svg.querySelector('[data-role="target-label"]')).toHaveTextContent('target 2.50%');
-      // the scale is in percent
+      // the scale is in percent (re-pinned on purpose, fix round G1: its ends, 2.1 % and 2.9 %)
       expect([...svg.querySelectorAll('[data-role="y-tick"]')].map((t) => t.textContent)).toContain(
-        '2%'
+        '2.9%'
       );
     });
 
@@ -385,9 +389,15 @@ describe('ForkDaysChart (grey uncles with jade node switches, FF-L2)', () => {
           tick.parentElement!.querySelector('line') ??
           svg.querySelector('[data-role="rate-base"]')!;
         const gridline = Number(own.getAttribute('y1'));
+        // re-pinned on purpose (fix round G1): the top's value stands under its line, the plot's
+        // top (over it, it would reach into the key's band); every other over its own
+        const isTop = gridline === top;
         for (const line of textLines(tick)) {
           expectInside(line, band(top, base), 'a value', 'flush');
-          expect(line.bottom, `"${line.text}" stands over its gridline`).toBeLessThan(gridline);
+          if (isTop)
+            expect(line.top, `"${line.text}" stands under its line`).toBeGreaterThan(gridline);
+          else
+            expect(line.bottom, `"${line.text}" stands over its gridline`).toBeLessThan(gridline);
         }
       }
       // re-pinned on purpose (3.2): the target's words stand in the key band, never on the bars

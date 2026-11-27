@@ -49,17 +49,19 @@ export type ChartSource =
  * - `share`: how a whole divides: a stack drawn as each band's share of its whole, 0–100 %, first;
  *   `of` says the whole and how it is split, in the plot's words (`% of …`).
  * - `deviation`: how far from its target (the consensus target the route sends): the axis centred
- *   on the target, the target drawn over the data.
+ *   on the target, the target drawn over the data; `floor`, the least value the quantity can take
+ *   (a rate, a duration: 0), under which its axis never runs (fix round, G1).
  * - `distribution`: how a count spreads over buckets: one linear scale from 0, nothing cut.
  */
 export type ChartQuestion =
   | { kind: 'level' }
   | { kind: 'share'; of: string }
-  | { kind: 'deviation' }
+  | { kind: 'deviation'; floor?: number }
   | { kind: 'distribution' };
 
 const LEVEL: ChartQuestion = { kind: 'level' };
-const DEVIATION: ChartQuestion = { kind: 'deviation' };
+/** Both deviations are of quantities that cannot be negative: a rate and a duration. */
+const DEVIATION: ChartQuestion = { kind: 'deviation', floor: 0 };
 const DISTRIBUTION: ChartQuestion = { kind: 'distribution' };
 const share = (of: string): ChartQuestion => ({ kind: 'share', of });
 

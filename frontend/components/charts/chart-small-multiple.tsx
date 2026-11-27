@@ -252,7 +252,7 @@ export function ChartSmallMultiple({ definition }: { definition: ChartDefinition
               slotBars={style === 'bucket' || style === 'month'}
               categoricalX={categoricalAxis(definition)}
               yDomain={drawing.yDomain}
-              yAnchor={drawing.yAnchor}
+              centred={drawing.centred}
               referenceLines={model.referenceLines}
               formatValue={(value) => formatChartReadout(value, drawing!.unit)}
               formatAxis={chartAxisFormat(drawing.unit)}

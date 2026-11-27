@@ -222,6 +222,39 @@ export function niceTicks(
 }
 
 /**
+ * Round ticks centred on `target` (fix round, G1): the target and as many steps of one round step
+ * either side as reach `half` (about two, the step `niceStep(half / 2)`), every tick the exact
+ * decimal `target ± k × step`; the first and the last are the axis's ends. With `floor`, the least
+ * value the quantity can take (0 for a rate or a duration), no tick stands under it: the caller's
+ * `half` is at most `target − floor`, and a step whose ends would pass the floor gives way to the
+ * next round one (Uncle rate reaching its whole 2.5 points: [0, 2.5, 5], never −1.5). The ticks
+ * are the axis: whoever draws it draws these, and never derives its ticks again from their ends
+ * (a second `niceTicks` over [2.1, 2.9] gave [2, 2.5, 3], its foot labelled 2 where it was 2.1).
+ */
+export function centredTicks(target: number, half: number, floor?: number): Ticks {
+  assertFinite('centredTicks: target', target);
+  assertFinite('centredTicks: half', half);
+  if (!(half > 0)) throw new Error(`centredTicks: a reach of ${half} either side is no axis`);
+  if (floor !== undefined && half > target - floor)
+    throw new Error(
+      `centredTicks: a reach of ${half} from ${target} passes the floor ${floor}; it is at most ${target - floor}`
+    );
+  // past one step either side a coarser step only moves the ends out: past the floor, or past
+  // what doubles can hold, no step can help
+  const reach = Math.max(Math.abs(target - half), Math.abs(target + half), Math.abs(target));
+  let step = niceStep(half / 2);
+  for (;;) {
+    const values = gridTicks(target - half, target + half, step, target);
+    if (values !== null && (floor === undefined || values[0] >= floor)) return { values, step };
+    if (step > reach || (floor !== undefined && step >= half && target - step < floor))
+      throw new Error(
+        `centredTicks: no round step from ${target} reaches ${half} either side${floor === undefined ? '' : ` without passing ${floor}`}`
+      );
+    step = coarserStep(step, false);
+  }
+}
+
+/**
  * A tick's exact digits, its sign aside, as `[whole, fraction]`, the decimal point moved `shift`
  * places left: the scale chose the tick on its step's grid (`niceTicks`), so the shortest form of
  * the number is the value itself, and nothing here rounds or cuts (the lead's ruling of

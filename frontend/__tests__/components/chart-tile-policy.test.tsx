@@ -147,8 +147,9 @@ describe('an axis cut at both ends of a centred domain (3.2)', () => {
         plotName="h each epoch took"
         insideYTicks
         bareTicks
-        yDomain={[3.5, 4.5]}
-        yAnchor={4}
+        // re-pinned on purpose (fix round, G1): a centred axis is given its ticks, never a domain
+        // and an anchor to derive them from again
+        centred={{ ticks: { values: [3.5, 4, 4.5], step: 0.5 }, centre: 4 }}
         axisCap={{ value: 4.5, floor: 3.5, note: '1 day above this scale and 1 below' }}
       />
     );
@@ -161,7 +162,9 @@ describe('an axis cut at both ends of a centred domain (3.2)', () => {
     expect(Number(cut[1].getAttribute('y1'))).toBe(bottom);
   });
 
-  it('refuses a floor that is not its domain’s foot', () => {
+  // re-pinned on purpose (fix round, G1): a floor is a centred axis's foot, given with its ticks;
+  // a domain is no centred axis
+  it('refuses a floor that is not its axis’s foot', () => {
     stubChartWidth(480);
     expect(() =>
       render(
@@ -179,7 +182,7 @@ describe('an axis cut at both ends of a centred domain (3.2)', () => {
           axisCap={{ value: 4.5, floor: 3.5, note: 'n' }}
         />
       )
-    ).toThrow(/both ends of its domain/);
+    ).toThrow(/both ends of its axis/);
   });
 });
 

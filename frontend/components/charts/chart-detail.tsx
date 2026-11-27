@@ -617,7 +617,7 @@ function DetailBody({
                 categoricalX={categoricalAxis(definition)}
                 hideMarkerLegend
                 yDomain={drawing!.yDomain}
-                yAnchor={drawing!.yAnchor}
+                centred={drawing!.centred}
                 referenceLines={model.referenceLines}
                 formatLabel={(label) =>
                   style === 'epoch' ? `epoch ${pointLabel(label)}` : pointLabel(label)
