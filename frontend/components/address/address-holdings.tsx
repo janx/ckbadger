@@ -366,11 +366,12 @@ export function AddressBalance({ holdings }: { holdings: AddressHoldings }) {
             />
             {/* what "free" is, said once in a line of its own (the lead's ruling): no part is called
                 spendable, since the page cannot know what a lock, a since or a cellbase's
-                maturity allows */}
+                maturity allows. Two sentences, what free is and what decides whether it can be
+                spent (polish lane O, 6.5: one sentence of two clauses was read twice) */}
             {free > BigInt(0) && (
               <div data-testid="free-note" className="text-text max-w-measure mt-1.5">
-                Free is the CKB {cells} hold beyond what their bytes occupy; their locks, any since
-                on them and a cellbase reward’s maturity decide whether it can be spent.
+                Free is the CKB {cells} hold beyond what their bytes occupy. Whether it can be spent
+                is up to their locks, any since on them and a cellbase reward’s maturity.
               </div>
             )}
           </div>
