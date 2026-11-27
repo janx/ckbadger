@@ -558,7 +558,8 @@ describe('Cell page against the Cell board', () => {
     expect(dao).not.toHaveTextContent('withdrawn');
     expect(dao).toHaveTextContent('deposit block #20,311,586');
     expect(dao).toHaveTextContent(
-      /^deposit block #20,311,586 · compensation 22\.45001108 CKB, claimed at block #20,400,000$/
+      // re-pinned on purpose (polish lane L, 6.1, ruling 4): the compensation is the summary form
+      /^deposit block #20,311,586 · compensation 22\.45 CKB, claimed at block #20,400,000$/
     );
     expect(within(dao).getByRole('link', { name: '#20,311,586' })).toHaveAttribute(
       'href',
