@@ -452,29 +452,37 @@ const LEAD =
 function ScriptsSummary({ summary }: { summary: ScriptsListApi }) {
   // As before: without the class summary or the role counts the page states no summary.
   if (!summary.classSummary || !summary.roleCounts) return null;
+  return (
+    // the bar under its sentence, on one line (polish 2026-11-26, finding 2.5: the sentence and
+    // the bar took three lines between the lede and the list): the sentence is the bar's label; the
+    // counts that opened it are the role tabs' (`roleCountsTitle`, the overlap the "all" tab's
+    // title). On a line too narrow for both the bar goes under its label.
+    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+      <p data-role="summary" className="text-text text-body">
+        Who can change the locks’ code, by the CKB under them
+      </p>
+      <div className="min-w-[12rem] flex-1">
+        <ScriptCodeClassBar classes={summary.classSummary} size="line" />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * What all the scripts are, the route's counts and their overlap (the page-phase review's SHOULD
+ * 3: "41 locks and 34 types" of 70 read as a partition; a family that is both is in both): the
+ * "all" tab's title (polish 2.5: it opened the sentence over the bar). A family's role is its use,
+ * or, with no cell yet, the registry's declaration (the third read's La N5).
+ */
+function roleCountsTitle(summary: ScriptsListApi): string | undefined {
+  if (!summary.roleCounts) return undefined;
   const counts = summary.roleCounts;
   // the overlap and the rest this plan added to the route, refused by name where an older API sends
   // none (the third read's La N6: it threw a TypeError on counts.both)
   const both = sentField(counts.both, 'Scripts', 'roleCounts.both');
   const neither = sentField(counts.neither, 'Scripts', 'roleCounts.neither');
   const n = (count: number) => count.toLocaleString('en-US');
-  return (
-    <>
-      {/* what each count is, the overlap the route's: "41 locks and 34 types" of 70 read as a
-          partition, and a family that is both is in both (the page-phase review's SHOULD 3). A
-          family's role is its use, or, with no cell yet, the registry's declaration, so the
-          sentence says what a family is, not what it was used as (the third read's La N5) */}
-      <p data-role="summary" className="text-text text-body max-w-measure mt-6">
-        {unitNode(formatCount(counts.all, 'script'))}; {n(counts.locks)} are locks,{' '}
-        {n(counts.types)} are types, {n(both)} are both
-        {neither > 0 && <>, {n(neither)} are neither</>}. Who can change the locks’ code, by the CKB
-        under them:
-      </p>
-      <div className="mt-2">
-        <ScriptCodeClassBar classes={summary.classSummary} size="line" />
-      </div>
-    </>
-  );
+  return `${formatCount(counts.all, 'script')}: ${n(counts.locks)} are locks, ${n(counts.types)} are types, ${n(both)} are both${neither > 0 ? `, ${n(neither)} are neither` : ''}`;
 }
 
 const SCRIPTS_TITLE = ['Scripts'] as const;
@@ -684,7 +692,36 @@ export default function ScriptsPage() {
     },
   ];
 
-  // the field alone, on the title row: it filters as typed, as the inventory's does
+  // the list's sort, the inventory's one form: the select after "sorted by", and the direction,
+  // an arrow and, from sm, its words (the placement lane's note)
+  const sortForm = (
+    <div className="text-text-dim text-small flex flex-wrap items-center gap-2">
+      <Select
+        label="sorted by"
+        value={sortKey}
+        options={SORTS}
+        onChange={(next) => sortBy(next, next === 'name' ? 'asc' : 'desc')}
+      />
+      <button
+        type="button"
+        aria-label="Reverse sort direction"
+        onClick={() => sortBy(sortKey, sortDirection === 'asc' ? 'desc' : 'asc')}
+        className="text-text hover:text-text-bright whitespace-nowrap"
+      >
+        {sortDirection === 'desc' ? '↓' : '↑'}
+        <span className="hidden sm:inline">
+          {sortKey === 'name'
+            ? sortDirection === 'asc'
+              ? ' a to z'
+              : ' z to a'
+            : sortDirection === 'desc'
+              ? ' largest first'
+              : ' smallest first'}
+        </span>
+      </button>
+    </div>
+  );
+  // the field on the title row: it filters as typed, as the inventory's does
   const searchForm = (
     <TextField
       label="Search scripts"
@@ -705,7 +742,12 @@ export default function ScriptsPage() {
             <section aria-label="Scripts" className="min-w-0">
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
                 <h1 className="text-text-bright text-index font-medium">Scripts</h1>
-                {searchForm}
+                {/* the list's sort with its search, at the h1's right (polish 2.5: the sort stood
+                    on a row of its own between the role tabs and the list) */}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  {sortForm}
+                  {searchForm}
+                </div>
               </div>
               <p data-role="lede" className="text-text text-body max-w-measure mt-1.5">
                 Locks decide who can spend a cell; types, what it is.{' '}
@@ -727,20 +769,25 @@ export default function ScriptsPage() {
               )}
             </section>
             {!firstAnswer && summary.data?.classSummary && (
-              <div className="mt-2.5">
+              <div className="mt-1.5">
                 <ScriptCodeClassLegend classes={summary.data.classSummary} />
               </div>
             )}
-            {/* the list 40 px under the summary (it stood 64 under a figure and a caption) */}
+            {/* the list 20 px under the summary (it stood 40, and 64 under a figure and a caption) */}
             {!firstAnswer && (
-              <section aria-label="Script list" className="mt-10 min-w-0">
+              <section aria-label="Script list" className="mt-5 min-w-0">
                 {/* The section's command line (the controls board's tab row): the role the table
                   lists; the hero above never follows it. */}
                 <Tabs
                   label="Role"
                   command
                   tabs={[
-                    { key: 'all', label: 'all', count: data?.roleCounts?.all },
+                    {
+                      key: 'all',
+                      label: 'all',
+                      count: data?.roleCounts?.all,
+                      title: summary.data ? roleCountsTitle(summary.data) : undefined,
+                    },
                     { key: 'lock', label: 'locks', count: data?.roleCounts?.locks },
                     { key: 'type', label: 'types', count: data?.roleCounts?.types },
                   ]}
@@ -749,57 +796,31 @@ export default function ScriptsPage() {
                     setRole(next === 'all' ? undefined : next);
                   }}
                 >
-                  <div className="text-text-dim text-small mb-3 mt-[18px] flex flex-wrap items-center gap-2">
-                    <Select
-                      label="sorted by"
-                      value={sortKey}
-                      options={SORTS}
-                      onChange={(next) => sortBy(next, next === 'name' ? 'asc' : 'desc')}
-                    />
-                    {/* the direction, the inventory's one form (the placement lane's note): an
-                      arrow and, from sm, its words */}
-                    <button
-                      type="button"
-                      aria-label="Reverse sort direction"
-                      onClick={() => sortBy(sortKey, sortDirection === 'asc' ? 'desc' : 'asc')}
-                      className="text-text hover:text-text-bright whitespace-nowrap"
-                    >
-                      {sortDirection === 'desc' ? '↓' : '↑'}
-                      <span className="hidden sm:inline">
-                        {sortKey === 'name'
-                          ? sortDirection === 'asc'
-                            ? ' a to z'
-                            : ' z to a'
-                          : sortDirection === 'desc'
-                            ? ' largest first'
-                            : ' smallest first'}
-                      </span>
-                    </button>
-                    {data?.total !== undefined && data.total !== null && (
-                      <span className="ml-auto">{unitNode(formatCount(data.total, 'script'))}</span>
+                  {/* the list 12 px under its tab row (the sort that stood between them is at the
+                      h1's right) */}
+                  <div className="mt-3">
+                    {isAwaited(read) ? (
+                      <div className="text-text text-small py-8">Loading scripts…</div>
+                    ) : isError ? (
+                      <div role="alert" className="text-negative text-small py-8">
+                        <strong>Failed to load scripts</strong>:{' '}
+                        {error instanceof Error ? error.message : 'Unknown error'}
+                      </div>
+                    ) : (
+                      <ListTable
+                        label="Scripts"
+                        columns={columns}
+                        rows={rows}
+                        rowKey={(s) => s.codeHash}
+                        empty="No scripts."
+                        density="row"
+                        rowTitle={scriptRowTitle}
+                        // T5: body ink for the row, the name alone bright.
+                        rowClassName={() => 'text-text'}
+                        mobileRow={(s) => <ScriptPhoneRow script={s} />}
+                      />
                     )}
                   </div>
-                  {isAwaited(read) ? (
-                    <div className="text-text text-small py-8">Loading scripts…</div>
-                  ) : isError ? (
-                    <div role="alert" className="text-negative text-small py-8">
-                      <strong>Failed to load scripts</strong>:{' '}
-                      {error instanceof Error ? error.message : 'Unknown error'}
-                    </div>
-                  ) : (
-                    <ListTable
-                      label="Scripts"
-                      columns={columns}
-                      rows={rows}
-                      rowKey={(s) => s.codeHash}
-                      empty="No scripts."
-                      density="row"
-                      rowTitle={scriptRowTitle}
-                      // T5: body ink for the row, the name alone bright.
-                      rowClassName={() => 'text-text'}
-                      mobileRow={(s) => <ScriptPhoneRow script={s} />}
-                    />
-                  )}
                   {data && (data.data.length > 0 || scriptsAt) && (
                     <div className="border-base-border mt-4 border-t pt-4">
                       {scriptsAt && <Pager mode="pages" label="scripts" {...scriptsAt} />}

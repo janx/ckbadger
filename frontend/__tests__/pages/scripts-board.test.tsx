@@ -285,11 +285,13 @@ describe('Scripts list · visual pass (R2b-b)', () => {
     );
   });
 
+  // Re-pinned on purpose (polish 2026-11-26, finding 2.5): the count at the sort line's right
+  // ("3 scripts") said the "all" tab's count a second time; the sort stands at the h1's right
   it('has no second "Scripts" heading over the table (board: one sort line)', async () => {
     render(<ScriptsPage />);
     await screen.findByRole('table', { name: 'Scripts' });
     expect(screen.queryByRole('heading', { name: 'Scripts', level: 2 })).toBeNull();
-    expect(screen.getByText(fullText('3 scripts'))).toBeInTheDocument();
+    expect(screen.queryByText(fullText('3 scripts'))).toBeNull();
   });
 });
 
@@ -390,7 +392,13 @@ describe('Scripts index hero (hierarchy v3, C0 / C1 / C3)', () => {
     // button (it searches as typed, as the inventory's field)
     const input = within(row).getByRole('searchbox', { name: 'Search scripts' });
     expect(input.closest('form')).toBeNull();
-    expect(within(row).queryByRole('button')).toBeNull();
+    // re-pinned on purpose (polish 2026-11-26, finding 2.5): the sort stands on the title row
+    // with the search; its direction is the row's one button, and no Search button
+    expect(
+      within(row)
+        .getAllByRole('button')
+        .map((b) => b.getAttribute('aria-label'))
+    ).toEqual(['Reverse sort direction']);
     expect(input.closest('label')).toHaveClass('sm:h-7');
     const lede = hero().querySelector('[data-role="lede"]') as HTMLElement;
     // ≤ 90 (R13), and one line: 71 characters of 13 px mono (7.8 px each) fill the 560 px measure.
@@ -423,11 +431,11 @@ describe('Scripts index hero (hierarchy v3, C0 / C1 / C3)', () => {
       roleCounts: { all: 72, locks: 41, types: 34, both: 5, neither: 2 },
     });
     render(<ScriptsPage />);
-    const sentence = await within(hero()).findByText(
-      (_, el) => el?.getAttribute('data-role') === 'summary'
-    );
-    expect(sentence).toHaveTextContent(
-      /^72\sscripts; 41 are locks, 34 are types, 5 are both, 2 are neither\./
+    // re-pinned on purpose (polish 2026-11-26, finding 2.5): the counts are the role tabs', their
+    // overlap and the rest the "all" tab's title (they opened the sentence over the bar)
+    const all = await screen.findByRole('tab', { name: 'all 72' });
+    expect(all.getAttribute('title')).toMatch(
+      /^72\sscripts: 41 are locks, 34 are types, 5 are both, 2 are neither$/
     );
   });
 
@@ -438,11 +446,14 @@ describe('Scripts index hero (hierarchy v3, C0 / C1 / C3)', () => {
     );
     // re-pinned on purpose (the page-phase review's SHOULD 3): "70 scripts: 41 locks and 34 types"
     // read as a partition (75 parts of 70); the sentence says what each count is, the overlap the
-    // route's
-    expect(sentence).toHaveTextContent(
-      /^70\sscripts; 41 are locks, 34 are types, 5 are both\. Who can change the locks’ code, by the CKB under them:$/
+    // route's. Re-pinned again (polish 2026-11-26, finding 2.5): the counts and their overlap are
+    // the "all" tab's title, the role tabs' counts beside it; the sentence over the bar is the
+    // bar's label on its line, the reading ink at the body step
+    expect(sentence).toHaveTextContent(/^Who can change the locks’ code, by the CKB under them$/);
+    expect(sentence).toHaveClass('text-body', 'text-text');
+    expect(screen.getByRole('tab', { name: /^all/ }).getAttribute('title')).toMatch(
+      /^70\sscripts: 41 are locks, 34 are types, 5 are both$/
     );
-    expect(sentence).toHaveClass('text-body', 'text-text', 'max-w-measure');
     expect(figure()).toBeNull();
     expect(tier1().textContent).not.toContain('49,794,300,000');
   });
@@ -519,10 +530,12 @@ describe('Scripts index hero (hierarchy v3, C0 / C1 / C3)', () => {
   });
 
   // Re-pinned on purpose (lists lane P3): 40 px under the summary (it stood 64 under the figure)
-  it('heads the table with the All / Locks / Types tabs, 40 px under the summary (C0, R6)', async () => {
+  // Re-pinned on purpose (polish 2026-11-26, finding 2.5): 20 px under the summary, so the first
+  // row stands high (it was 40, renamed: "… 40 px under the summary")
+  it('heads the table with the All / Locks / Types tabs, 20 px under the summary (C0, R6)', async () => {
     render(<ScriptsPage />);
     const list = await screen.findByRole('region', { name: 'Script list' });
-    expect(list).toHaveClass('mt-10');
+    expect(list).toHaveClass('mt-5');
     // Re-pinned on purpose (controls lane C2): the controls board's tab row, a tablist at the
     // section step from sm (it was a group of buttons at the section step at every width).
     const tabs = within(list).getByRole('tablist', { name: 'Role' });
@@ -550,7 +563,12 @@ describe('Scripts index hero (hierarchy v3, C0 / C1 / C3)', () => {
     // The hero's request never carries the role: the tab is the table's.
     for (const [params] of vi.mocked(api.getScripts).mock.calls)
       if (params?.limit === 1) expect(params.role).toBeUndefined();
-    expect(sentence).toHaveTextContent(/^70\sscripts; 41 are locks, 34 are types, 5 are both\./);
+    expect(sentence).toHaveTextContent(/^Who can change the locks’ code, by the CKB under them$/);
+    // re-pinned on purpose (polish 2.5): the counts of every script are the "all" tab's title, read
+    // of the role-less summary, so a tab that filters the table never moves them
+    expect(screen.getByRole('tab', { name: /^all/ }).getAttribute('title')).toMatch(
+      /^70\sscripts: 41 are locks, 34 are types, 5 are both$/
+    );
   });
 
   it('writes no coloured text in tier 1: the figure is bright and the bar keeps its colours (R11)', async () => {
@@ -587,6 +605,54 @@ describe('Scripts index hero (hierarchy v3, C0 / C1 / C3)', () => {
 });
 
 // Board L6 (responsive plan, L3): a script family is three lines on a phone, two at 640.
+// Polish 2026-11-26, finding 2.5: the first row stood at 532 px at 1440 (the lede, a two-line
+// sentence, the bar, its legend, the tab row, the sort on a row of its own with "71 scripts" at its
+// right, the head). The sort stands with the search at the h1's right; the bar's sentence is its
+// label on its own line; the counts are the role tabs' and the overlap is the "all" tab's title.
+describe('Scripts: the first row stands high (polish 2.5)', () => {
+  beforeEach(() => {
+    stubChartWidth(1376);
+    vi.mocked(api.getScripts).mockResolvedValue({
+      ...response,
+      classSummary: [
+        {
+          class: 'fixed',
+          lockCellsCount: 2,
+          lockOwnedCapacitySum: '3000000000',
+          referenceCount: 1,
+          familyCount: 1,
+        },
+      ],
+      roleCounts: { all: 72, locks: 41, types: 34, both: 5, neither: 2 },
+    });
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('stands the sort with the search on the h1’s row, the bar under its label, then the tabs and the list', async () => {
+    render(<ScriptsPage />);
+    const table = await screen.findByRole('table', { name: 'Scripts' });
+    const h1 = screen.getByRole('heading', { level: 1, name: 'Scripts' });
+    const row = h1.parentElement!;
+    expect(within(row).getByRole('combobox', { name: 'sorted by' })).toBeInTheDocument();
+    expect(within(row).getByRole('searchbox', { name: 'Search scripts' })).toBeInTheDocument();
+    const label = document.querySelector('[data-role="summary"]')!;
+    expect(label).toHaveTextContent(/^Who can change the locks’ code, by the CKB under them$/);
+    const bar = screen.getByRole('img', {
+      name: 'CKB under lock scripts by who can change their code',
+    });
+    // the label and its bar share one line
+    expect(label.parentElement).toContainElement(bar);
+    const tabs = screen.getByRole('tablist', { name: 'Role' });
+    expect(bar.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(tabs.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // no count line at the sort's right: the "all" tab is the count, its title the overlap
+    expect(screen.queryByText(/^72\sscripts$/)).toBeNull();
+    expect(screen.getByRole('tab', { name: 'all 72' }).getAttribute('title')).toMatch(
+      /^72\sscripts: 41 are locks, 34 are types, 5 are both, 2 are neither$/
+    );
+  });
+});
+
 describe('Scripts list phone row (board L6)', () => {
   beforeEach(() => {
     vi.mocked(api.getScripts).mockResolvedValue(response);
