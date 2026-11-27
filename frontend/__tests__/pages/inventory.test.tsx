@@ -607,10 +607,14 @@ describe('Tokens Inventory Page', () => {
     await waitFor(() => expect(api.getInventorySummary).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.getByText('Loading inventory…')).toBeInTheDocument();
-    expect(screen.queryByPlaceholderText('search by name')).toBeNull();
+    // re-pinned on purpose (polish 2026-11-26, finding 2.5): the sort and the search stand in the
+    // head, at the h1's right, drawn with it at once (nothing pushes them); what stands under the
+    // class tabs, the filter and the list, waits for both reads as before
+    expect(screen.getByPlaceholderText('search by name')).toBeInTheDocument();
+    expect(screen.queryByRole('radiogroup', { name: 'standard' })).toBeNull();
     expect(screen.queryByRole('navigation', { name: 'Charts of these numbers' })).toBeNull();
     answer(mockTokenAssets);
-    expect(await screen.findByPlaceholderText('search by name')).toBeInTheDocument();
+    expect(await screen.findByRole('radiogroup', { name: 'standard' })).toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: 'Charts of these numbers' })).toBeInTheDocument();
     expect(screen.queryByText('Loading inventory…')).toBeNull();
     // a later search says it is loading in the list's place; the controls and the charts stay
@@ -1032,9 +1036,13 @@ describe('Inventory snapshot and pagination lifecycle', () => {
     await waitFor(() =>
       expect(screen.getByRole('navigation', { name: 'Inventory classes' })).toHaveTextContent('500')
     );
-    expect(screen.getByLabelText('Inventory totals')).toHaveTextContent(
-      'cached snapshot and can lag'
-    );
+    // re-pinned on purpose (polish 2026-11-26, finding 2.5): the totals' note is the class tab's
+    // title, no line between the tabs and the list
+    expect(
+      within(screen.getByRole('navigation', { name: 'Inventory classes' })).getByRole('link', {
+        name: /^tokens/,
+      })
+    ).toHaveAttribute('title', expect.stringContaining('cached snapshot and can lag'));
   });
   // Re-pinned on purpose (controls lane C2): the controls board's pager and chips — "next →",
   // the radio "sudt 100" (they were the buttons "Next" and "sUDT 100"); the fixture's total says
@@ -1114,5 +1122,96 @@ describe('Inventory snapshot and pagination lifecycle', () => {
     await client.invalidateQueries({ queryKey: ['assets'] });
     expect(await screen.findByRole('alert')).toHaveTextContent('Showing previously loaded');
     expect(screen.getAllByText('Test Token').length).toBeGreaterThan(0);
+  });
+});
+
+// Polish 2026-11-26, finding 2.5: the objects' first row stood at 692 px (the class tabs, the
+// composition, the search on a row of its own, the sort on another, the totals' note, the head).
+// The sort and the search stand at the h1's right, as the scripts' search does; under the class
+// tabs only the class's filter; the notes are inside the labels they explain, the class tabs'
+// titles.
+describe('Inventory: the first row stands high (polish 2.5)', () => {
+  const summary = {
+    source: 'canonical_asset_indexes' as const,
+    anchor: { blockNumber: 99, blockHash: '0xaa' },
+    counts: { token: 500, object: 200, identity: 4 },
+    objectStandards: [
+      { standard: 'spore', collectionsCount: 120, liveCount: 600 },
+      { standard: 'm-nft', collectionsCount: 80, liveCount: 400 },
+    ],
+    objectComposition: [
+      { tier: 'pure_ckb' as const, collectionsCount: 20, liveCount: 100 },
+      { tier: 'centralized_mixture' as const, collectionsCount: 180, liveCount: 900 },
+    ],
+    fullyOnchainObjectsCount: 1000,
+    tokenStandards: [
+      { standard: 'sudt', count: 100 },
+      { standard: 'xudt', count: 398 },
+      { standard: 'xudt_compatible', count: 2 },
+    ],
+    pendingItemsCount: 3,
+  };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getInventorySummary).mockResolvedValue(summary);
+    vi.mocked(api.getAssets).mockResolvedValue(mockTokenAssets);
+  });
+
+  it('stands the sort and the search on the h1’s row, the filter alone under the tabs', async () => {
+    window.history.replaceState(null, '', '/inventory/tokens');
+    render(<TokensPage />);
+    const table = await screen.findByRole('table', { name: 'Tokens' });
+    const head = screen.getByRole('heading', { level: 1, name: 'Inventory' }).closest('header')!;
+    expect(within(head).getByRole('combobox', { name: 'sorted by' })).toBeInTheDocument();
+    expect(
+      within(head).getByRole('searchbox', { name: 'Search the inventory' })
+    ).toBeInTheDocument();
+    const tabs = screen.getByRole('navigation', { name: 'Inventory classes' });
+    const chips = screen.getByRole('radiogroup', { name: 'standard' });
+    expect(tabs.compareDocumentPosition(chips) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(chips.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // the totals' note is the class tabs' title, no line of its own
+    expect(screen.queryByText(/Canonical asset totals/)).toBeNull();
+    expect(within(tabs).getByRole('link', { name: /^tokens/ })).toHaveAttribute(
+      'title',
+      '500 tokens. Canonical totals at block #99; the list refreshes separately from a cached snapshot and can lag behind them'
+    );
+  });
+
+  it('draws the objects’ composition as its bar and its chips, its sentence the tab’s title', async () => {
+    window.history.replaceState(null, '', '/inventory/objects');
+    render(<ObjectsPage />);
+    await screen.findByRole('table', { name: 'Object collections' });
+    const composition = screen.getByRole('group', { name: 'Collections by composition' });
+    expect(
+      within(composition).getByRole('img', { name: /^Composition of the/ })
+    ).toBeInTheDocument();
+    expect(
+      within(composition).getByRole('group', { name: 'Filter by composition' })
+    ).toBeInTheDocument();
+    expect(composition).not.toHaveTextContent('fully on-chain');
+    expect(
+      within(screen.getByRole('navigation', { name: 'Inventory classes' })).getByRole('link', {
+        name: /^objects/,
+      })
+    ).toHaveAttribute(
+      'title',
+      '200 object collections: 20 of 200 are fully on-chain, so are 1,000 live objects; 3 await DOB decoding; 120 Spore clusters · 80 m-NFT classes. Canonical totals at block #99; the list refreshes separately from a cached snapshot and can lag behind them'
+    );
+  });
+
+  it('says what the identities are on their tab, with no line between it and the list', async () => {
+    window.history.replaceState(null, '', '/inventory/identities');
+    render(<IdentitiesPage />);
+    await screen.findByRole('table', { name: 'Identity systems' });
+    expect(screen.queryByText(/naming systems/)).toBeNull();
+    expect(
+      within(screen.getByRole('navigation', { name: 'Inventory classes' })).getByRole('link', {
+        name: /^identities/,
+      })
+    ).toHaveAttribute(
+      'title',
+      '4 naming systems: every identity’s record lives in its cell on CKB. Canonical totals at block #99; the list refreshes separately from a cached snapshot and can lag behind them'
+    );
   });
 });

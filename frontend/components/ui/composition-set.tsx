@@ -126,6 +126,13 @@ export interface CompositionSetProps {
   label?: string;
   /** The right-hand meta word on the first line. */
   aside?: ReactNode;
+  /**
+   * Whether the set draws its first line, "N of M fully on-chain" with its caption and aside (the
+   * default). The inventory's objects view states it in its class tab's title instead (polish
+   * 2026-11-26, finding 2.5: the line stood between the tabs and the list), drawing the bar and its
+   * filter chips alone.
+   */
+  line?: boolean;
   /** The inventory filters by tier: the legend becomes the filter chips, "All" first. */
   filter?: {
     selected: string | undefined;
@@ -142,6 +149,7 @@ export function CompositionSet({
   caption,
   label = 'Object composition',
   aside = 'composition',
+  line = true,
   filter,
   className,
 }: CompositionSetProps) {
@@ -203,18 +211,20 @@ export function CompositionSet({
   };
   return (
     <div role="group" aria-label={label} className={cn('min-w-0', className)}>
-      <div className="text-body flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5">
-        <span>
-          <span className="text-text-bright font-medium tabular-nums">
-            {n(fully)} of {n(total)}
-          </span>{' '}
-          <span className="text-text">
-            {noun === 'objects' ? '' : `${noun} are `}fully on-chain
+      {line && (
+        <div className="text-body flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5">
+          <span>
+            <span className="text-text-bright font-medium tabular-nums">
+              {n(fully)} of {n(total)}
+            </span>{' '}
+            <span className="text-text">
+              {noun === 'objects' ? '' : `${noun} are `}fully on-chain
+            </span>
+            {said && <span className="text-text-dim"> · {said}</span>}
           </span>
-          {said && <span className="text-text-dim"> · {said}</span>}
-        </span>
-        {aside && <span className="text-text-dim text-meta">{aside}</span>}
-      </div>
+          {aside && <span className="text-text-dim text-meta">{aside}</span>}
+        </div>
+      )}
       {/* an empty set has no bar: nothing to draw, and no empty container in its place */}
       {total > 0 && (
         <div
@@ -223,7 +233,7 @@ export function CompositionSet({
             .map((t) => `${COMPOSITION_TIER_LABELS[t]} ${n(counts[t])}`)
             .join(', ')}`}
           // no track: a composition fills its whole bar, so nothing under it can show as empty
-          className="mt-2 flex h-2 gap-0.5 overflow-hidden"
+          className={cn('flex h-2 gap-0.5 overflow-hidden', line && 'mt-2')}
         >
           {shares.map((t) => (
             <span

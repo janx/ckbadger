@@ -2,41 +2,39 @@ import type { InventorySummary } from '@/lib/api';
 import { AssetCount } from '@/components/asset/inventory-table';
 import { CompositionSet } from '@/components/ui/composition-set';
 import { COMPOSITION_TIER_LABELS, type CompositionTier } from '@/lib/asset-utils';
-import { BlockLink } from '@/components/ui/block-link';
 
-export interface InventorySummaryNoticeProps {
-  summary: InventorySummary;
-  assetType: 'token' | 'object' | 'identity';
-}
 /**
- * The lines under each view: what it lists and the canonical anchor of its totals. Sentences, the
- * reading ink at 13 px, the block link in their ink (BRIEF-ink-size-roles items 1 and 3: they were
- * the quiet ink, the totals line at 12 px).
+ * What a class's tab says on hover (polish 2026-11-26, finding 2.5): what the class counts and the
+ * canonical anchor of the totals, which stood as lines of their own between the tabs and the list
+ * ("Canonical asset totals at block #N. The list refreshes separately …", the identities' "N naming
+ * systems · …", the objects' composition sentence and their standards' counts). The tab is the
+ * label they explain: its count is the total.
  */
-export function InventorySummaryNotice({ summary, assetType }: InventorySummaryNoticeProps) {
-  return (
-    <section aria-label="Inventory totals" className="text-text text-small space-y-2">
-      {assetType === 'identity' && (
-        // F2 objects (IV-12): the Identities board's one line.
-        <p className="max-w-measure">
-          {summary.counts.identity.toLocaleString('en-US')} naming systems · every identity’s record
-          lives in its cell on CKB
-        </p>
-      )}
-      <p className="max-w-measure">
-        Canonical asset totals
-        {summary.anchor ? (
-          <>
-            {' '}
-            at block <BlockLink look="inline" number={summary.anchor.blockNumber} />
-          </>
-        ) : (
-          ' · empty index'
-        )}
-        . The list refreshes separately from a cached snapshot and can lag behind these totals.
-      </p>
-    </section>
-  );
+export function inventoryClassTitle(
+  summary: InventorySummary,
+  assetType: 'token' | 'object' | 'identity'
+): string {
+  const n = (count: number) => count.toLocaleString('en-US');
+  const totals = `Canonical totals ${
+    summary.anchor ? `at block #${n(summary.anchor.blockNumber)}` : 'of an empty index'
+  }; the list refreshes separately from a cached snapshot and can lag behind them`;
+  if (assetType === 'token') return `${n(summary.counts.token)} tokens. ${totals}`;
+  if (assetType === 'identity')
+    return `${n(summary.counts.identity)} naming systems: every identity’s record lives in its cell on CKB. ${totals}`;
+  const { fully, total } = objectCounts(summary);
+  const spore = summary.objectStandards.find((s) => s.standard === 'spore');
+  const mnft = summary.objectStandards.find((s) => s.standard === 'm-nft');
+  return [
+    `${n(total)} object collections: ${n(fully)} of ${n(total)} are fully on-chain, so are ${n(summary.fullyOnchainObjectsCount)} live objects`,
+    ...(summary.pendingItemsCount > 0
+      ? [`${n(summary.pendingItemsCount)} await DOB decoding`]
+      : []),
+    ...(spore && mnft
+      ? [`${n(spore.collectionsCount)} Spore clusters · ${n(mnft.collectionsCount)} m-NFT classes`]
+      : []),
+  ]
+    .join('; ')
+    .concat(`. ${totals}`);
 }
 
 // ── F2 objects (round 2, IV-09): the Objects view leads with composition. Consistency round C8:
@@ -50,12 +48,19 @@ export interface ObjectCompositionProps {
   summary: InventorySummary;
   selected: string | undefined;
   onSelect: (tier: string) => void;
+  /** Its sentence drawn (CompositionSet's `line`); the inventory states it in its tab's title. */
+  line?: boolean;
 }
 /**
  * "N of M collections are fully on-chain", a share bar of collections by composition, and the
  * composition chips (every tier with its count) that filter the list.
  */
-export function ObjectComposition({ summary, selected, onSelect }: ObjectCompositionProps) {
+/** The summary's composition as tier counts, checked against its object count once. */
+function objectCounts(summary: InventorySummary): {
+  counts: Record<CompositionTier, number>;
+  total: number;
+  fully: number;
+} {
   const counts = Object.fromEntries(
     (Object.keys(COMPOSITION_TIER_LABELS) as CompositionTier[]).map((t) => [t, 0])
   ) as Record<CompositionTier, number>;
@@ -70,6 +75,16 @@ export function ObjectComposition({ summary, selected, onSelect }: ObjectComposi
     throw new Error(
       `Inventory summary: composition counts ${total} collections, object count is ${summary.counts.object}`
     );
+  return { counts, total, fully: counts.pure_ckb + counts.btc_ckb };
+}
+
+export function ObjectComposition({
+  summary,
+  selected,
+  onSelect,
+  line = true,
+}: ObjectCompositionProps) {
+  const { counts, total } = objectCounts(summary);
   const standards = summary.objectStandards;
   const spore = standards.find((s) => s.standard === 'spore');
   const mnft = standards.find((s) => s.standard === 'm-nft');
@@ -103,6 +118,7 @@ export function ObjectComposition({ summary, selected, onSelect }: ObjectComposi
             </span>
           ) : null
         }
+        line={line}
         filter={{ selected, onSelect, label: 'Filter by composition' }}
       />
     </section>

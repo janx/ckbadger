@@ -1,7 +1,7 @@
 import { inventoryProducer } from '@/__tests__/msw/fixtures/asset-producer';
 import { InventoryRows } from '@/components/asset/inventory-table';
 import { render, screen, within } from '@/__tests__/utils/test-utils';
-import { InventorySummaryNotice, ObjectComposition } from '@/components/asset/inventory-summary';
+import { inventoryClassTitle, ObjectComposition } from '@/components/asset/inventory-summary';
 import type { InventorySummary } from '@/lib/api';
 export const summary: InventorySummary = {
   source: 'canonical_asset_indexes',
@@ -23,27 +23,39 @@ export const summary: InventorySummary = {
 describe('Inventory global summary', () => {
   // F2 objects (IV-09): the Objects view leads with composition; the totals line keeps the anchor.
   it('keeps global item, collection and pending coverage distinct from one result page', () => {
-    render(
-      <>
-        <ObjectComposition summary={summary} selected={undefined} onSelect={() => {}} />
-        <InventorySummaryNotice summary={summary} assetType="object" />
-      </>
-    );
+    render(<ObjectComposition summary={summary} selected={undefined} onSelect={() => {}} />);
     const comp = screen.getByRole('region', { name: 'Object composition' });
     expect(comp).toHaveTextContent(
       '90 of 200 collections are fully on-chain · so are 4,200 live objects · 17 await DOB decoding'
     );
-    expect(screen.getByText(/Canonical asset totals/)).toHaveTextContent('#123');
-    // BRIEF-ink-size-roles items 1 and 3: the totals line is a sentence, the reading ink at 13 px,
-    // and its block link reads in it (it was the quiet ink at 12 px, the link with it)
-    const totals = screen.getByRole('region', { name: 'Inventory totals' });
-    expect(totals).toHaveClass('text-text', 'text-small');
-    expect(totals).not.toHaveClass('text-text-dim');
-    expect(screen.getByText(/Canonical asset totals/)).not.toHaveClass('text-meta');
-    // Lane L: the block the totals are taken at is a link.
-    expect(
-      within(screen.getByText(/Canonical asset totals/)).getByRole('link', { name: '#123' })
-    ).toHaveAttribute('href', '/mainnet/blocks/123');
+  });
+
+  // Re-pinned on purpose (polish 2026-11-26, finding 2.5): the totals' line ("Canonical asset
+  // totals at block #123. The list refreshes separately …", with the identities' and the
+  // objects' sentences) stood between the class tabs and the list; it is each class tab's title.
+  // The block it names is a figure of the title now, not a link (the tabs' row holds links only).
+  it('says each class and its totals’ canonical anchor in its tab’s title', () => {
+    const totals =
+      'Canonical totals at block #123; the list refreshes separately from a cached snapshot and can lag behind them';
+    expect(inventoryClassTitle(summary, 'token')).toBe(`500 tokens. ${totals}`);
+    expect(inventoryClassTitle(summary, 'identity')).toBe(
+      `4 naming systems: every identity’s record lives in its cell on CKB. ${totals}`
+    );
+    expect(inventoryClassTitle(summary, 'object')).toBe(
+      `200 object collections: 90 of 200 are fully on-chain, so are 4,200 live objects; 17 await DOB decoding. ${totals}`
+    );
+    expect(inventoryClassTitle({ ...summary, anchor: null }, 'token')).toBe(
+      '500 tokens. Canonical totals of an empty index; the list refreshes separately from a cached snapshot and can lag behind them'
+    );
+  });
+
+  it('draws the inventory’s composition without its sentence, which its tab says', () => {
+    render(
+      <ObjectComposition summary={summary} selected={undefined} onSelect={() => {}} line={false} />
+    );
+    const comp = screen.getByRole('region', { name: 'Object composition' });
+    expect(comp).not.toHaveTextContent('fully on-chain');
+    expect(within(comp).getByRole('group', { name: 'Filter by composition' })).toBeInTheDocument();
   });
   it('fails when the composition tiers do not add up to the object count', () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
