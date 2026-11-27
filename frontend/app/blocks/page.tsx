@@ -12,7 +12,8 @@ import {
   type ListColumn,
   type ListTableForm,
 } from '@/components/ui/list-table';
-import { Dotted, PhoneRow } from '@/components/ui/phone-row';
+import { Dotted } from '@/components/ui/phone-row';
+import { SlotRow } from '@/components/ui/slot-row';
 import { Hash } from '@/components/ui/hash';
 import { ROW_SEAL, RowSeal } from '@/components/ui/row-seal';
 import type { SealId } from '@/lib/seal/stones';
@@ -40,7 +41,15 @@ import { useState } from 'react';
 import { FRESH_ROW_CLASS, useLiveHead } from '@/hooks/useLiveHead';
 import { NewRowsOver, NewRowsTop } from '@/components/ui/new-rows-line';
 import { unitNode } from '@/components/ui/units';
-import { PHONE_PART_GAP_PX, charPx, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
+import {
+  PHONE_PART_GAP_PX,
+  charPx,
+  columnPx,
+  fontPx,
+  phoneHead,
+  slotLine,
+  textPx,
+} from '@/lib/type-metrics';
 import { BAR_FIGURE_GAP, COUNT_TRACK_PX } from '@/components/ui/aligned-bar';
 import { SHORT_FORMS, type ShortSize } from '@/lib/shorten';
 import {
@@ -52,6 +61,7 @@ import {
   WIDEST_BLOCK_REWARD,
   WIDEST_COUNT,
   WIDEST_COUNT_DIGITS,
+  MAX_BLOCK_PROPOSALS,
   WIDEST_PROPOSALS,
   shortChars,
 } from '@/lib/list-bounds';
@@ -503,96 +513,121 @@ const BLOCK_PHONE_HEAD_PX = phoneHead(
     )
 );
 
+/*
+ * A block's held lines on a phone at their widest (I2, READ-E E4; `slotLine`), beside the block's
+ * stone (ROW_SEAL.block.footprint, 24): who mined it, "miner" and an address at its tight size (17
+ * characters at 13 px, 132.6; a pool's name breaks between its words), the 12 px and the widest
+ * fees under 1,000 CKB in the summary form, "fees 0.12345678" (117) and " CKB" at 12 px (28.8):
+ * 314.4 px; its hash at the tight size (85.8), the 12 px and "3,500,000,000 cycles" (156): 277.8 px;
+ * "1,500 proposals" (117), the 12 px and "2 uncles" (62.4): 215.4 px.
+ */
+const BLOCK_MINER_PX = slotLine(
+  'blocks',
+  'miner',
+  ROW_SEAL.block.footprint +
+    textPx('miner '.length + shortChars(SHORT_FORMS.tight.address), fontPx('small')) +
+    PHONE_PART_GAP_PX +
+    textPx('fees 0.12345678'.length, fontPx('small')) +
+    textPx(' CKB'.length, fontPx('meta'))
+);
+const BLOCK_HASH_PX = slotLine(
+  'blocks',
+  'hash',
+  ROW_SEAL.block.footprint +
+    textPx(shortChars(SHORT_FORMS.tight.hash), fontPx('small')) +
+    PHONE_PART_GAP_PX +
+    textPx(`${MAX_BLOCK_CYCLES.toLocaleString('en-US')} cycles`.length, fontPx('small'))
+);
+const BLOCK_COUNTS_PX = slotLine(
+  'blocks',
+  'counts',
+  ROW_SEAL.block.footprint +
+    textPx(formatCount(MAX_BLOCK_PROPOSALS, 'proposal').length, fontPx('small')) +
+    PHONE_PART_GAP_PX +
+    // a block's uncles, two at most (consensus: `max_uncles_num`)
+    textPx(formatCount(2, 'uncle').length, fontPx('small'))
+);
+
 /**
- * A block on a phone (board L1): its seal leading the row, the height with its transactions and
- * age, who mined it and the fees, then the quiet figures — hash, proposals and uncles, size,
- * cycles and when the reward is paid. What every reader comes for leads; the consensus detail
- * (the two-step commit's proposals, the orphan rate's uncles) stands with the developer figures,
- * after the hash that starts that line on every row, each count one unbroken unit and only when
- * non-zero.
+ * A block on a phone (board L1), the lists' one slot row (I2, READ-E E7): its seal leading the
+ * row, the height with its transactions and age; who mined it | the fees; then, quiet, each figure
+ * in its place on every row: the hash | the cycles; the size; the proposals | the uncles, where it
+ * has any; when the reward is paid; a hardfork's activation on its one block. What every reader
+ * comes for leads; the consensus detail (the two-step commit's proposals, the orphan rate's uncles)
+ * stands with the developer figures. They were one separated list that broke where its strings ran
+ * out ("hash · 3 proposals · 3,344 B, 640 B overhead · 1,744,520 cycles · reward …").
  *
  * The head line never wraps (BLOCK_PHONE_HEAD_PX, the board's head(): 315.6 of a 360 px phone's
  * 328 px line at the widest). Only an age that is not an age, "this device's clock is behind" (29
- * characters), drops it under the height, whole. With the counts it read "4 txs · 1 proposal · 13s
- * ago" (28) and dropped at 360 while its neighbours did not.
- *
- * The miner line keeps one shape at 390 and 360 px (text columns of 334 and 304 px beside the
- * stone: 390 and 360 less the two 16 px gutters and the block stone's 24; 12 px, 7.2 px a
- * character, the unit 11 px, 6.6): "miner ckb1…93hhsj" (17 characters, 122.4 px, the tight address
- * at 4…6), the 12 px gap and the widest fee below 10 CKB, "fees 9.99999999" (15, 108) and " CKB"
- * (26.4), make 268.8 px, 35.2 to spare at 360; a fee of 100–999 CKB makes 283.2. Beside the 26 px
- * stone (294 px at 360, 324 at 390) the 8…6 form, "miner ckb1qzda…93hhsj" (151.2 px), made it 297.6
- * and the fee dropped under the miner at 360, as a fee from 1,000 CKB did there (the separator:
- * 297.6) and one from 1,000,000 CKB at 390. A long pool name drops the fees under the miner whole,
- * right-aligned (PhoneRow's rule).
+ * characters), drops it under the height, whole.
  */
 function BlockPhoneRow({ block }: { block: Block }) {
   return (
-    <PhoneRow
+    <SlotRow
       testId="block-row-mobile"
       head={BLOCK_PHONE_HEAD_PX}
       mark={<RowSeal id={blockSeal(block)} />}
-      lines={[
-        {
-          key: 'identity',
-          tone: 'head',
-          left: (
-            <Link href={`/blocks/${block.number}`} look="key" className="font-medium">
-              {formatBlockNumber(block.number)}
-            </Link>
-          ),
-          right: (
-            <>
-              {unitNode(formatCount(block.transactionSizes.length, 'tx', 'txs'))} ·{' '}
-              <Utc8Age timestamp={block.timestamp} />
-            </>
-          ),
-        },
+      keys={{ name: 'identity', bar: 'bar' }}
+      name={
+        <Link href={`/blocks/${block.number}`} look="key" className="font-medium">
+          {formatBlockNumber(block.number)}
+        </Link>
+      }
+      figure={
+        <>
+          {unitNode(formatCount(block.transactionSizes.length, 'tx', 'txs'))} ·{' '}
+          <Utc8Age timestamp={block.timestamp} />
+        </>
+      }
+      figureVoice="line"
+      facts={[
         {
           key: 'miner',
           tone: 'body',
-          left: (
+          start: (
             <>
               <span className="text-text-dim">miner </span>
               {miner(block, 'tight')}
             </>
           ),
-          right: <span className="whitespace-nowrap">fees {fees(block, true)}</span>,
+          end: <span className="whitespace-nowrap">fees {fees(block, true)}</span>,
+          budget: BLOCK_MINER_PX,
         },
         {
-          key: 'figures',
+          key: 'hash',
           tone: 'quiet',
-          left: (
-            <Dotted
-              parts={[
-                // the quiet line's 13 px (PhoneRow, since the shared lane's 9470e172), said on the
-                // hash: Hash sets its own size (the body step by default), so the line's size cannot
-                // reach it; it was 12 px, the line's one 12 px value
-                <Hash key="h" hash={block.hash} size="tight" className="text-small" />,
-                block.proposalsCount > 0 && (
-                  <span key="p" className="whitespace-nowrap">
-                    {formatCount(block.proposalsCount, 'proposal')}
-                  </span>
-                ),
-                block.unclesCount > 0 && (
-                  <span key="u" className="whitespace-nowrap">
-                    {formatCount(block.unclesCount, 'uncle')}
-                  </span>
-                ),
-                block.hardforkActivation && (
-                  <Link key="hf" href="/hardforks" look="inline">
-                    HF · {block.hardforkActivation.shortName.toUpperCase()}
-                  </Link>
-                ),
-                <span key="s" className="whitespace-nowrap">
-                  {sizeText(block)}
-                </span>,
-                <span key="c" className="whitespace-nowrap">
-                  {cyclesText(block)}
-                </span>,
-                reward(block),
-              ]}
-            />
+          // the quiet line's 13 px, said on the hash: Hash sets its own size (the body step by
+          // default), so the line's size cannot reach it
+          start: <Hash hash={block.hash} size="tight" className="text-small" />,
+          end: <span className="whitespace-nowrap">{cyclesText(block)}</span>,
+          budget: BLOCK_HASH_PX,
+        },
+        {
+          key: 'size',
+          tone: 'quiet',
+          start: <span className="whitespace-nowrap">{sizeText(block)}</span>,
+        },
+        {
+          key: 'counts',
+          tone: 'quiet',
+          start: block.proposalsCount > 0 && (
+            <span className="whitespace-nowrap">
+              {formatCount(block.proposalsCount, 'proposal')}
+            </span>
+          ),
+          end: block.unclesCount > 0 && (
+            <span className="whitespace-nowrap">{formatCount(block.unclesCount, 'uncle')}</span>
+          ),
+          budget: BLOCK_COUNTS_PX,
+        },
+        { key: 'reward', tone: 'quiet', start: reward(block) },
+        {
+          key: 'hardfork',
+          tone: 'quiet',
+          start: block.hardforkActivation && (
+            <Link href="/hardforks" look="inline">
+              HF · {block.hardforkActivation.shortName.toUpperCase()}
+            </Link>
           ),
         },
       ]}

@@ -72,6 +72,7 @@ export function ShareBar({
   color,
   track,
   className,
+  label,
 }: {
   value: number;
   scale: number;
@@ -83,11 +84,16 @@ export function ShareBar({
    */
   track: number | 'grow';
   className?: string;
+  /**
+   * Its accessible name ("61.00% occupied"; I2, READ-E E3): the track is then an image of its
+   * number; without one it is hidden, its number written beside it.
+   */
+  label?: string;
 }) {
   const width = shareBarWidth(value, scale);
   return (
     <span
-      aria-hidden="true"
+      {...(label === undefined ? { 'aria-hidden': true } : { role: 'img', 'aria-label': label })}
       data-share-track
       className={cn('bg-bar-track flex h-1', track === 'grow' ? 'flex-1' : 'flex-none', className)}
       style={track === 'grow' ? { minWidth: `${COUNT_TRACK_PX}px` } : { width: `${track}px` }}

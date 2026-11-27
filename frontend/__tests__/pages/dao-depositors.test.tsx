@@ -122,9 +122,12 @@ describe('DAO depositors page (DAO-12)', () => {
       // U-09 (re-pinned): the phone row's depositor at the tight size, 4…6 (the lead's ruling)
       // a phone row's summary form (readability R5, re-pinned on purpose: was "999.00000000 CKB")
       { key: 'holder', tone: 'head', left: '1ckb1…sd2hqn', right: '999 CKB' },
+      // re-pinned (A4 round 2): the count a unit, number and noun joined by a plain space;
+      // re-pinned again (I2, READ-E E4): a line of its own on every row (the bar, its number and
+      // "999,999 deposits" do not share a 360 px phone's line: 343.4 of 328)
+      { key: 'lock', tone: 'quiet', left: '1 deposit', right: null },
       { key: 'axis', tone: 'quiet', left: '01%', right: null },
-      // re-pinned (A4 round 2): the count a unit, number and noun joined by a plain space
-      { key: 'share', tone: 'quiet', left: '1.00%', right: '1 deposit' },
+      { key: 'share', tone: 'quiet', left: '1.00%', right: null },
     ]);
     expect(row.querySelector('[data-share-bar]')).toHaveAttribute('data-share-bar', '100%');
   });

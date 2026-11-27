@@ -36,6 +36,11 @@ export interface PhoneLine {
    * whole length. A list that holds a line states its budget beside its head's.
    */
   hold?: boolean;
+  /**
+   * A held line's width at its list's widest values (`slotLine`, lib/type-metrics.ts), written on
+   * the line (`data-budget-px`) so a test reads what the row draws against it (I2, READ-E E4).
+   */
+  budget?: number;
 }
 
 const TONE: Record<PhoneLineTone, string> = {
@@ -105,6 +110,7 @@ export function PhoneRow({
           key={line.key}
           data-line={line.key}
           data-tone={line.tone}
+          data-budget-px={line.budget}
           // gap-x-3: PHONE_PART_GAP_PX, the 12 px a list's stated first line counts between its
           // parts (lib/type-metrics.ts; phone-row.test reads the class against it)
           className={cn(

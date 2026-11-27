@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
 import { renderPaused } from '@/__tests__/utils/paused-read';
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react';
 import { onlineManager } from '@tanstack/react-query';
 import { render } from '../utils/test-utils';
 import ScriptDetailPage, { firstReads } from '@/app/scripts/[name]/client-page';
@@ -813,7 +813,9 @@ describe('ScriptDetailPage', () => {
     render(<ScriptDetailPage name="SECP256K1_BLAKE160" />);
     const cells = await screen.findByRole('table', { name: 'Its cells' });
     expect(within(cells).getByText('Owner')).toBeInTheDocument();
-    expect(within(cells).getByText('Also guarded by')).toBeInTheDocument();
+    // re-pinned on purpose (polish 2026-11-26, finding 2.6): no cell of the page has a type, so
+    // `Also guarded by` says nothing on any row and is not drawn (it was a column of dashes)
+    expect(within(cells).queryByText('Also guarded by')).toBeNull();
     expect(within(cells).getByText('Occupied')).toBeInTheDocument();
     // re-pinned on purpose (lane c2-chain): the library's pager writes its range as the board does,
     // `1–1 of 8 · 5 a page` (was "Showing 1–1 of 8 cells · 5 per page"), still of the family total.
@@ -831,6 +833,159 @@ describe('ScriptDetailPage', () => {
       expect(api.getCellsByScriptRef).toHaveBeenCalledWith(
         expect.objectContaining({ codeHash, hashType, scriptKind: 'lock' })
       );
+  });
+
+  // Polish 2026-11-26, finding 2.6: three of the seven columns said one thing on every row of
+  // the default lock's page (no type, 61 B, #0). Over the rows drawn, a column of nothing is not
+  // drawn, and the value most rows say steps back so the exception stands out.
+  it('draws no column its cells leave empty, and sets back the value most of them say', async () => {
+    const cell = (i: number, size: string, block: number) => ({
+      txHash: `0x${String(i).repeat(64)}`,
+      outputIndex: i,
+      capacity: `${10000000000 + i}`,
+      commonKnowledgeSize: size,
+      lockScriptHash: `0xlive${i}`,
+      dataSize: 0,
+      createdAtBlock: block,
+    });
+    const page = pagedRead({
+      data: [cell(1, '6100000000', 0), cell(2, '6100000000', 0), cell(3, '9300000000', 0)],
+      total: 3,
+      limit: 50,
+      hasMore: false,
+      nextCursor: null,
+    });
+    vi.mocked(api.getCellsByScriptRef).mockImplementation(
+      byScript(({ codeHash, hashType }) =>
+        codeHash === sharedVersionCodeHash && hashType === 'type' ? page : emptyCells
+      )
+    );
+    render(<ScriptDetailPage name="SECP256K1_BLAKE160" />);
+    const cells = await screen.findByRole('table', { name: 'Its cells' });
+    const heads = within(cells)
+      .getAllByRole('columnheader')
+      .map((h) => h.textContent);
+    expect(heads).not.toContain('Also guarded by');
+    // re-pinned on purpose (BRIEF-I3): the empty column takes no room (I2 kept it, an unnamed head
+    // cell with empty cells under it: the lead's error, not the owner's ruling)
+    const headRow = Array.from(cells.querySelector('thead tr')!.children);
+    expect(headRow.filter((c) => c.hasAttribute('data-empty-column'))).toHaveLength(0);
+    expect(cells.querySelectorAll('col')).toHaveLength(headRow.length);
+    const column = (name: string) => {
+      const i = headRow.findIndex((c) => c.textContent === name);
+      return within(cells)
+        .getAllByRole('row')
+        .slice(1)
+        .map((tr) => tr.children[i] as HTMLElement);
+    };
+    expect(
+      column('Occupied').map((td) => [td.textContent, td.classList.contains('quiet')])
+    ).toEqual([
+      ['61 B', true],
+      ['61 B', true],
+      ['93 B', false],
+    ]);
+    expect(column('Created').every((td) => td.classList.contains('quiet'))).toBe(true);
+    expect(column('Capacity').some((td) => td.classList.contains('quiet'))).toBe(false);
+  });
+
+  // I2 (READ-E E2 c, E10): the rule reads what the cell writes, the type's name, not the type
+  // instance behind it: cells of two xUDT tokens both say "xUDT", so it is the column's own value.
+  // A value not served (the burn cell's virtual size) is never the common value, never set back.
+  it('sets back the type the cells write, whatever instance stands behind it', async () => {
+    const typed = (i: number, hash: string) => ({
+      txHash: `0x${String(i).repeat(64)}`,
+      outputIndex: i,
+      capacity: `${14200000000 + i}`,
+      commonKnowledgeSize: `${14200000000 + i * 100000000}`,
+      lockScriptHash: `0xlive${i}`,
+      dataSize: 16,
+      createdAtBlock: 100 + i,
+      typeScriptHash: hash,
+      typeCodeHash: `0x${'5e'.repeat(32)}`,
+      typeHashType: 'type' as const,
+      typeScriptName: 'xUDT',
+      typeScriptNameBy: null,
+    });
+    const page = pagedRead({
+      data: [
+        typed(1, `0x${'a1'.repeat(32)}`),
+        typed(2, `0x${'b2'.repeat(32)}`),
+        typed(3, `0x${'c3'.repeat(32)}`),
+      ],
+      total: 3,
+      limit: 50,
+      hasMore: false,
+      nextCursor: null,
+    });
+    vi.mocked(api.getCellsByScriptRef).mockImplementation(
+      byScript(({ codeHash, hashType }) =>
+        codeHash === sharedVersionCodeHash && hashType === 'type' ? page : emptyCells
+      )
+    );
+    render(<ScriptDetailPage name="SECP256K1_BLAKE160" />);
+    const cells = await screen.findByRole('table', { name: 'Its cells' });
+    const heads = within(cells)
+      .getAllByRole('columnheader')
+      .map((h) => h.textContent);
+    const i = heads.indexOf('Also guarded by');
+    const guards = within(cells)
+      .getAllByRole('row')
+      .slice(1)
+      .map((tr) => tr.children[i] as HTMLElement);
+    expect(guards.map((td) => td.textContent)).toEqual(['xUDT', 'xUDT', 'xUDT']);
+    expect(guards.every((td) => td.classList.contains('quiet'))).toBe(true);
+    // the phone row takes the table's rule too (I2, READ-E E2): its type line steps back
+    cleanup();
+    atContainerWidth(358);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+    render(<ScriptDetailPage name="SECP256K1_BLAKE160" />);
+    const rows = await screen.findAllByTestId('script-cell-row-mobile');
+    for (const row of rows)
+      expect(row.querySelector('[data-line="type"] [data-slot]')).toHaveClass('quiet');
+  });
+
+  // BRIEF-I3: a column of nothing takes no room, so the table-or-cards choice is made from the
+  // columns drawn: a page of untyped cells is a table in a 1,100 px window's 976 px (I2 made it
+  // cards on every page, counting the guard column it did not draw)
+  it('draws its untyped cells as a table at a 1,100 px window', async () => {
+    const plain = (i: number) => ({
+      txHash: `0x${String(i).repeat(64)}`,
+      outputIndex: i,
+      capacity: `${10000000000 + i}`,
+      commonKnowledgeSize: '6100000000',
+      lockScriptHash: `0xlive${i}`,
+      dataSize: 0,
+      createdAtBlock: 100 + i,
+    });
+    vi.mocked(api.getCellsByScriptRef).mockImplementation(
+      byScript(({ codeHash, hashType }) =>
+        codeHash === sharedVersionCodeHash && hashType === 'type'
+          ? pagedRead({
+              data: [plain(1), plain(2)],
+              total: 2,
+              limit: 50,
+              hasMore: false,
+              nextCursor: null,
+            })
+          : emptyCells
+      )
+    );
+    atContainerWidth(976);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    });
+    render(<ScriptDetailPage name="SECP256K1_BLAKE160" />);
+    const cells = await screen.findByRole('table', { name: 'Its cells' });
+    expect(
+      within(cells)
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent)
+    ).not.toContain('Also guarded by');
   });
 
   it('says so when no live cell uses the script', async () => {

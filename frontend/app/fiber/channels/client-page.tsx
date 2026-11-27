@@ -27,9 +27,17 @@ import { BOARD_INKS, inkStyle } from '@/lib/design-tokens';
 import { FIBER_STATE_WORDS, NO_OBSERVED_PARTY, fiberDuration } from '@/lib/fiber-format';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { CELL_GAP_PX, ListTable, type ListColumn } from '@/components/ui/list-table';
-import { PHONE_PART_GAP_PX, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
+import {
+  PHONE_PART_GAP_PX,
+  columnPx,
+  fontPx,
+  phoneHead,
+  slotLine,
+  textPx,
+} from '@/lib/type-metrics';
 import { WIDEST_FIBER_LIFETIME, WIDEST_TX_VALUE_SUMMARY, shortChars } from '@/lib/list-bounds';
-import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
+import { Labelled } from '@/components/ui/phone-row';
+import { SlotRow } from '@/components/ui/slot-row';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { ShortId } from '@/components/ui/short-id';
 import { SHORT_FORMS, shortenHash } from '@/lib/shorten';
@@ -242,14 +250,39 @@ function lifetime(channel: FiberChannel): string {
  * below sm, at the key's 14 px (11 characters, 92.4; no stone, as the table's), the 12 px between the
  * parts and the channel's capacity, the list's sort, in the summary form at its widest, a capacity
  * under a billion CKB cut to whole CKB ("999,999,999", WIDEST_TX_VALUE_SUMMARY, 11 characters at
- * 13 px, 85.8) and " CKB" at the unit's 12 px (28.8): 219 of a 360 px phone's 328 px line.
+ * the key figure's 14 px, 92.4: the slot row draws it at the body step; I2, READ-E E11, it was
+ * counted at 13) and " CKB" at the unit's 12 px (28.8): 225.6 of a 360 px phone's 328 px line.
  */
 const CHANNEL_PHONE_HEAD_PX = phoneHead(
   'Fiber channels',
   textPx(shortChars(SHORT_FORMS.tight.hash), fontPx('body')) +
     PHONE_PART_GAP_PX +
-    textPx(WIDEST_TX_VALUE_SUMMARY.length, fontPx('small')) +
+    textPx(WIDEST_TX_VALUE_SUMMARY.length, fontPx('body')) +
     textPx(' CKB'.length, fontPx('meta'))
+);
+
+/**
+ * A channel's held lines on a phone at their widest (I2, READ-E E4; `slotLine`): its parties, whose
+ * widest unbreakable part is a party after its "↔ " at the tight size (13 characters at 13 px,
+ * 101.4), the 12 px and its state at 12 px, its dot (6) and gap (6) and "force-closed · not
+ * settled" (187.2): 312.6 px; the day it opened, "opened 2026-11-26" (132.6), the 12 px and how
+ * long it has been open or lived, "open for 9999d 23h" (140.4): 285 px.
+ */
+const CHANNEL_PARTIES_PX = slotLine(
+  'Fiber channels',
+  'parties',
+  textPx(2 + shortChars(SHORT_FORMS.tight.address), fontPx('small')) +
+    PHONE_PART_GAP_PX +
+    6 +
+    6 +
+    textPx(Math.max(...Object.values(FIBER_STATE_WORDS).map((w) => [...w].length)), fontPx('meta'))
+);
+const CHANNEL_TIME_PX = slotLine(
+  'Fiber channels',
+  'time',
+  textPx('opened 2026-11-26'.length, fontPx('small')) +
+    PHONE_PART_GAP_PX +
+    textPx(`open for ${WIDEST_FIBER_LIFETIME}`.length, fontPx('small'))
 );
 
 /**
@@ -271,38 +304,27 @@ function ChannelPhoneRow({
 }) {
   // the channel id at the size of its parties (R9): tight below sm, the row size from it
   const size = useTightBelowSm();
+  // the lists' one slot row (components/ui/slot-row.tsx; polish 2026-11-26, finding 7.1): the
+  // channel and its capacity; its parties | its state, held at the right, where the list is of
+  // every state; the day it opened | how long it has been open or lived. The time line was a
+  // separated list that wrapped where its strings ran out.
   return (
-    <PhoneRow
+    <SlotRow
       testId="fiber-channel-row-mobile"
       head={CHANNEL_PHONE_HEAD_PX}
-      lines={[
-        {
-          key: 'channel',
-          tone: 'head',
-          left: (
-            <Link
-              href={`/fiber/channels/${channel.channelId}`}
-              look="key"
-              title={channel.channelId}
-            >
-              <ShortId value={channel.channelId} kind="hash" size={size} />
-            </Link>
-          ),
-          right: (
-            <span className="text-text-bright">
-              <CkbAmount
-                form="summary"
-                shannons={BigInt(channel.capacity)}
-                signed={false}
-                tone="plain"
-              />
-            </span>
-          ),
-        },
+      keys={{ name: 'channel', bar: 'bar' }}
+      name={
+        <Link href={`/fiber/channels/${channel.channelId}`} look="key" title={channel.channelId}>
+          <ShortId value={channel.channelId} kind="hash" size={size} />
+        </Link>
+      }
+      figure={
+        <CkbAmount form="summary" shannons={BigInt(channel.capacity)} signed={false} tone="plain" />
+      }
+      facts={[
         {
           key: 'parties',
-          tone: 'body',
-          left: (
+          start: (
             <span className="flex min-w-0 flex-wrap gap-x-1.5">
               {channel.observedParties.length === 0 && (
                 <span className="text-text-dim">{NO_OBSERVED_PARTY}</span>
@@ -315,23 +337,18 @@ function ChannelPhoneRow({
               ))}
             </span>
           ),
+          end: showState && <ChannelState state={channel.state} />,
+          budget: CHANNEL_PARTIES_PX,
         },
         {
           key: 'time',
-          tone: 'quiet',
-          left: (
-            <Dotted
-              parts={[
-                <Labelled key="opened" label="opened">
-                  <Utc8Date timestamp={channel.openTimestamp} />
-                </Labelled>,
-                <Labelled key="lived" label={lived}>
-                  {lifetime(channel)}
-                </Labelled>,
-                showState && <ChannelState key="state" state={channel.state} />,
-              ]}
-            />
+          start: (
+            <Labelled label="opened">
+              <Utc8Date timestamp={channel.openTimestamp} />
+            </Labelled>
           ),
+          end: <Labelled label={lived}>{lifetime(channel)}</Labelled>,
+          budget: CHANNEL_TIME_PX,
         },
       ]}
     />
@@ -459,6 +476,8 @@ export default function FiberChannelsPage() {
                   key: filter.value,
                   label: filter.label.toLowerCase(),
                   count: summary ? filter.count(summary) : undefined,
+                  // asked and not answered yet: no chip is taken for a zero (I2, E6)
+                  unread: isAwaited(network),
                 }))}
                 value={stateFilter}
                 onChange={setStateFilter}

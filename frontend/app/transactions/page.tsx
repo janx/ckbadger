@@ -1,7 +1,7 @@
 'use client';
 
 import { TopicCharts } from '@/components/charts/topic-charts';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { useInRouterContext } from 'react-router-dom';
 import { usePathname, useRouter, useSearchParams } from '@/src/navigation';
 import { queryOptions, useQuery } from '@tanstack/react-query';
@@ -16,7 +16,8 @@ import { DetailLayout } from '@/components/ui/detail-layout';
 import { CELL_GAP_PX, ListTable, minimumWidth, type ListColumn } from '@/components/ui/list-table';
 import { Hash } from '@/components/ui/hash';
 import { RowSeal } from '@/components/ui/row-seal';
-import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
+import { Dotted, Labelled } from '@/components/ui/phone-row';
+import { SlotRow } from '@/components/ui/slot-row';
 import { activityHeadline } from '@/components/activity-event-row';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import {
@@ -46,6 +47,8 @@ import {
 } from '@/lib/activity-stats';
 import { countNoun, formatCount } from '@/lib/format-count';
 import { useAge, Utc8Age, Utc8DateTime } from '@/components/ui/utc8-date';
+import { dayWindow } from '@/lib/figure-window';
+import { dayLabel } from '@/lib/daily-series';
 import { ROW_SEAL } from '@/components/ui/row-seal';
 import { PHONE_PART_GAP_PX, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { SHORT_FORMS } from '@/lib/shorten';
@@ -108,11 +111,20 @@ const committedQuery = (
     staleTime: 30_000,
   });
 
-/** The pool's newest transactions: the line above the lists, read again every five seconds. */
-const poolHeadQuery = (limit: number) =>
+/**
+ * How many pool transactions the pool tab opens (I2, READ-E E5): its count, of the kind chosen (the
+ * kind in its key), read again every five seconds. It asks for one row: the count is the
+ * response's `total`, the records after the kind's filter, and no row of it is drawn.
+ */
+const poolCountQuery = (activityType: Exclude<TransactionKind, 'all'> | undefined) =>
   queryOptions({
-    queryKey: ['pool-transactions', undefined, limit, undefined] as const,
-    queryFn: () => api.getPoolTransactions({ cursor: undefined, limit }),
+    queryKey: ['pool-transactions', undefined, 1, activityType, 'count'] as const,
+    queryFn: () =>
+      api.getPoolTransactions({
+        cursor: undefined,
+        limit: 1,
+        ...(activityType ? { activityType } : {}),
+      }),
     refetchInterval: 5000,
     // the first draw waits for it, and the 5 s poll is its retry (`POLLED_RETRY`, READ-D D1)
     ...POLLED_RETRY,
@@ -135,13 +147,14 @@ export const firstReads: FirstReads = async (_params, { ask }, search) => {
   const limit = pageSizeNow(DEFAULT_PAGE_SIZE);
   await Promise.all([
     ask(dailyQuery),
-    ask(poolHeadQuery(limit)),
+    ask(poolCountQuery(kind === 'all' ? undefined : kind)),
     ask(
       committedQuery(firstPageWalk(limit, { list: [kind] }), limit, kind === 'all' ? 'user' : kind)
     ),
   ]);
 };
-type PoolRow = Awaited<ReturnType<typeof api.getPoolTransactions>>['data'][number];
+type PoolPage = Awaited<ReturnType<typeof api.getPoolTransactions>>;
+type PoolRow = PoolPage['data'][number];
 type CommittedRow = Awaited<ReturnType<typeof api.getTransactions>>['data'][number];
 /** A committed transaction row's key (a user transaction's or a cellbase's): its hash. */
 const committedKey = (tx: CommittedRow) => tx.hash;
@@ -177,7 +190,8 @@ function poolSealId(tx: PoolRow): SealId {
 
 /**
  * When the newest pool transaction was seen, on the UTC+8 clock (lane P); how long ago is its
- * hover, read from the page's one clock, so it moves with no data change (lane E4).
+ * hover, read from the page's one clock, so it moves with no data change (lane E4): the exact time
+ * is the figure, its age repeats it.
  */
 function NewestSeen({ at }: { at: string }) {
   const age = useAge(at);
@@ -204,10 +218,13 @@ const POOL_PHONE_HEAD_PX = phoneHead(
 );
 
 /**
- * A pool transaction as a phone row (the phone-rows board, as the committed list's row): the hash
- * with its status and wait; what it does; then, quiet, the cells, the value, the fee and its rate,
- * each figure after its name. Bytes and cycles are on the transaction's page and in the table; the
- * cards from 560 px (`wide`) keep them at the end of the quiet line.
+ * A pool transaction as a phone row, the lists' one slot row as the committed list's (I2, READ-E
+ * E7): the stone, the hash with its status and wait; what it does; then, quiet, each figure on its
+ * own line on every row, after its name — what the participants received, the fee, the fee rate
+ * ("fee rate 1,000,000,000 shannon/KB", 245 px), the cells — none two of which share the 287.7 px a
+ * 360 px phone's line leaves beside the stone; they were one separated list that broke where its
+ * strings ran out. Bytes and cycles are on the transaction's page and in the table; the cards from
+ * 560 px (`wide`) keep them on a last line.
  */
 function PoolPhoneRow({ tx, wide }: { tx: PoolRow; wide: boolean }) {
   const what = (
@@ -220,75 +237,91 @@ function PoolPhoneRow({ tx, wide }: { tx: PoolRow; wide: boolean }) {
       />
     </>
   );
-  const figures: ReactNode[] = [
-    <span key="cells" className="whitespace-nowrap">
-      {poolConsumed(tx)} → {formatCount(tx.outputsCount, 'cell')}
-    </span>,
-    tx.value === null ? (
-      <span key="value">Interpretation partial</span>
-    ) : (
-      <Labelled key="value" label="value">
-        <CkbAmount
-          form="summary"
-          shannons={parseShannons(tx.value, `pool transaction ${tx.hash} value`)}
-          signed={false}
-          tone="plain"
-        />
-      </Labelled>
-    ),
-    <Labelled key="fee" label="fee">
-      <CkbAmount
-        form="summary"
-        shannons={parseShannons(tx.fee, `pool transaction ${tx.hash} fee`)}
-        signed={false}
-        tone="plain"
-      />
-    </Labelled>,
-    <Labelled key="rate" label="fee rate">
-      {BigInt(tx.feeRate).toLocaleString('en-US')} shannon/KB
-    </Labelled>,
-    ...(wide
-      ? [
-          <span key="size" className="whitespace-nowrap">
-            {tx.txSize.toLocaleString('en-US')} B
-          </span>,
-          <span key="cycles" className="whitespace-nowrap">
-            {BigInt(tx.cycles).toLocaleString('en-US')} cycles
-          </span>,
-        ]
-      : []),
-  ];
+  const ckb = (shannons: string, field: string) => (
+    <CkbAmount
+      form="summary"
+      shannons={parseShannons(shannons, `pool transaction ${tx.hash} ${field}`)}
+      signed={false}
+      tone="plain"
+    />
+  );
   return (
-    <PhoneRow
+    <SlotRow
       testId="pool-row-mobile"
       head={POOL_PHONE_HEAD_PX}
       mark={<RowSeal id={poolSealId(tx)} state="unpressed" />}
-      lines={[
+      keys={{ name: 'identity', bar: 'bar' }}
+      name={
+        <Link href={`/tx/${tx.hash}`} look="key">
+          <Hash hash={tx.hash} size="tight" variant="inherit" className="text-body" />
+        </Link>
+      }
+      // the dot, the status word and the wait stand in one row; "this device's clock is behind"
+      // in the wait's place is words and breaks between them in its item (Utc8Age; L2)
+      figure={
+        <span className="inline-flex items-center gap-1.5">
+          <PoolDot status={tx.status} />
+          <span className={tx.status === 'proposed' ? 'text-gold' : 'text-text'}>
+            {poolStatusLabel(tx.status)}
+          </span>
+          {/* the wait, a time: the reading ink (BRIEF-ink-size-roles item 1) */}
+          <span>
+            · <Utc8Age timestamp={tx.timestamp} />
+          </span>
+        </span>
+      }
+      figureVoice="line"
+      facts={[
+        { key: 'what', tone: 'body', start: what },
         {
-          key: 'identity',
-          tone: 'head',
-          left: (
-            <Link href={`/tx/${tx.hash}`} look="key">
-              <Hash hash={tx.hash} size="tight" variant="inherit" className="text-body" />
-            </Link>
+          key: 'received',
+          tone: 'quiet',
+          start:
+            tx.value === null ? (
+              <span>Interpretation partial</span>
+            ) : (
+              <Labelled label="received">{ckb(tx.value, 'value')}</Labelled>
+            ),
+        },
+        { key: 'fee', tone: 'quiet', start: <Labelled label="fee">{ckb(tx.fee, 'fee')}</Labelled> },
+        {
+          key: 'rate',
+          tone: 'quiet',
+          start: (
+            <Labelled label="fee rate">
+              {BigInt(tx.feeRate).toLocaleString('en-US')} shannon/KB
+            </Labelled>
           ),
-          // the dot, the status word and the wait stand in one row; "this device's clock is
-          // behind" in the wait's place is words and breaks between them in its item (Utc8Age; L2)
-          right: (
-            <span className="inline-flex items-center gap-1.5">
-              <PoolDot status={tx.status} />
-              <span className={tx.status === 'proposed' ? 'text-gold' : 'text-text'}>
-                {poolStatusLabel(tx.status)}
-              </span>
-              {/* the wait, a time: the reading ink (BRIEF-ink-size-roles item 1) */}
-              <span>
-                · <Utc8Age timestamp={tx.timestamp} />
-              </span>
+        },
+        {
+          key: 'cells',
+          tone: 'quiet',
+          start: (
+            <span className="whitespace-nowrap">
+              {poolConsumed(tx)} → {formatCount(tx.outputsCount, 'cell')}
             </span>
           ),
         },
-        { key: 'what', tone: 'body', left: what },
-        { key: 'figures', tone: 'quiet', left: <Dotted parts={figures} /> },
+        ...(wide
+          ? [
+              {
+                key: 'resources',
+                tone: 'quiet' as const,
+                start: (
+                  <Dotted
+                    parts={[
+                      <span key="size" className="whitespace-nowrap">
+                        {tx.txSize.toLocaleString('en-US')} B
+                      </span>,
+                      <span key="cycles" className="whitespace-nowrap">
+                        {BigInt(tx.cycles).toLocaleString('en-US')} cycles
+                      </span>,
+                    ]}
+                  />
+                ),
+              },
+            ]
+          : []),
       ]}
     />
   );
@@ -389,7 +422,8 @@ function poolColumns(sameWidth: number): ListColumn<PoolRow>[] {
     },
     {
       key: 'value',
-      label: 'Value',
+      // what the participants received, in the head's own word (I2, READ-E E1)
+      label: 'Received',
       // A value under a million CKB on one line, "999,999.99999999" (16 characters at 13 px,
       // 124.8), its unit " CKB" at 12 px (28.8) and the gap; a larger one breaks before its
       // decimals (wrap), each of its lines narrower. It was 164, which broke one from 100,000 CKB.
@@ -552,7 +586,7 @@ export default function TransactionsPage() {
     enabled: tab === 'pool',
     refetchInterval: 5000,
   });
-  const poolHead = useQuery(poolHeadQuery(limit));
+  const poolHead = useQuery(poolCountQuery(activityType));
   const dailyRead = useQuery(dailyQuery);
   const { data: daily, error: dailyError } = dailyRead;
   // The page draws its lists and what stands above them once yesterday's counts, the pool's line
@@ -570,9 +604,6 @@ export default function TransactionsPage() {
   // page sums or subtracts); an API older than the page sends none, refused by name
   const counts: Partial<Record<TransactionKind, number>> = day ? activityFilterCounts(day) : {};
   const users = day ? dayActivityCount(day) : 0;
-  const largestPoolSize = poolHead.data?.data.length
-    ? Math.max(...poolHead.data.data.map((row) => row.txSize))
-    : undefined;
   const setKindAndUrl = (value: TransactionKind) => {
     setKind(value);
     // D11: the URL names the chosen kind (replace: a filter is not a step of history). Outside a
@@ -631,157 +662,104 @@ export default function TransactionsPage() {
               Loading transactions…
             </p>
           ) : (
-            <>
-              <section className="space-y-4" aria-label="Yesterday and the pool">
-                {/* What the page says first (lists lane P3): yesterday's transactions, the users' and the
-                cellbases' apart, as the lists below are; what waits now is the pool's line. */}
-                <p data-role="lede" className="text-text text-body max-w-measure">
-                  {!day ? (
-                    'Yesterday’s counts are unavailable.'
-                  ) : (
-                    <>
-                      <span className="text-text-bright">{users.toLocaleString('en-US')}</span> user{' '}
-                      {countNoun(users, 'transaction')} and{' '}
-                      <span className="text-text-bright">
-                        {day.coinbaseCount.toLocaleString('en-US')}
-                      </span>{' '}
-                      {countNoun(day.coinbaseCount, 'cellbase')} yesterday (UTC+8).
-                    </>
-                  )}
-                </p>
-                {dailyError && (
-                  <p role="alert" className="text-text text-small max-w-measure">
-                    Could not read yesterday’s statistics: {dailyError.message}
-                  </p>
-                )}
-                {daily && !day && (
-                  // an empty-state sentence, the reading ink (BRIEF-ink-size-roles item 3)
-                  <p className="text-small max-w-measure">
-                    No complete activity statistics for {yesterday} (UTC+8).
-                  </p>
-                )}
-                {/* The controls board's kind filter, with yesterday's counts (PA-15: the activities
-                stream's, the same control; on a phone a select after "kind"). */}
-                <FilterChips
-                  label={KIND_FILTER_LABEL}
-                  values={kindFilterValues(TRANSACTION_KINDS, counts)}
-                  value={kind}
-                  onChange={chooseKind}
-                  counted
-                />
-                {day && (
-                  // a note that is a sentence, the reading ink at 13 px (BRIEF-ink-size-roles item 3: it
-                  // was quiet at 12); its words are the one-kind counts' (resync/int: each user
-                  // transaction in exactly one kind, so no kind overlaps and "all" is their sum)
-                  <p className="text-small max-w-measure">Yesterday’s counts (UTC+8).</p>
-                )}
-                {users > 0 && (
-                  <div
-                    role="img"
-                    aria-label="Yesterday's transactions by kind"
-                    className="flex h-2 overflow-hidden"
-                  >
-                    {TRANSACTION_KINDS.filter(
-                      (k) => k !== 'all' && counts[k] !== undefined && counts[k]! > 0
-                    ).map((k) => (
-                      <span
-                        key={k}
-                        title={`${kindWords(k)}: ${counts[k]}`}
-                        style={{
-                          width: `${(counts[k]! / users) * 100}%`,
-                          backgroundColor: kindColor(k),
-                        }}
-                      />
-                    ))}
-                  </div>
-                )}
-                {poolHead.error ? (
-                  <p role="alert" className="text-text text-small max-w-measure">
-                    Could not read the pool: {poolHead.error.message}
-                  </p>
-                ) : poolHead.data ? (
-                  <div
-                    data-testid="pool-banner"
-                    className="text-small flex flex-wrap items-center gap-x-4 gap-y-2"
-                  >
-                    <span className="text-text-dim">In the pool</span>
-                    <span
-                      aria-label="Tracked pool transactions, squares sized by bytes"
-                      className="flex max-w-full flex-wrap items-center gap-1"
-                    >
-                      {poolHead.data.data.map((tx) => (
-                        <Link
-                          key={tx.hash}
-                          look="block"
-                          href={`/tx/${tx.hash}`}
-                          title={`${tx.hash}: ${formatCount(tx.txSize, 'byte')}, ${tx.feeRate} shannon/KB`}
-                          data-pool-status={tx.status}
-                          className={cn('block', POOL_SQUARE[tx.status])}
-                          style={{
-                            width: 18 * Math.sqrt(tx.txSize / largestPoolSize!),
-                            height: 18 * Math.sqrt(tx.txSize / largestPoolSize!),
-                          }}
-                          aria-label={`Pool transaction ${tx.hash}`}
-                        />
-                      ))}
-                      {poolHead.data.total > poolHead.data.data.length && (
-                        <span className="text-text-dim">
-                          +
-                          {(poolHead.data.total - poolHead.data.data.length).toLocaleString(
-                            'en-US'
-                          )}
-                        </span>
-                      )}
-                    </span>
-                    <span>
-                      {poolHead.data.totals.pending.toLocaleString('en-US')} pending ·{' '}
-                      {poolHead.data.totals.proposed.toLocaleString('en-US')} proposed ·{' '}
-                      {poolHead.data.totals.awaitingIndex.toLocaleString('en-US')} awaiting index
-                      {poolHead.data.summary.newestSeenAt !== null && (
-                        // Lane P: on the UTC+8 clock; how long ago is its hover.
-                        <>
-                          {' '}
-                          · newest seen <NewestSeen at={poolHead.data.summary.newestSeenAt} />
-                        </>
-                      )}
-                    </span>
-                    {/* its way into the pool from sm; below it the views' tab row is that way. It opens the
-                    pool's tab below, on this page: "↓", not a link's "→" (the placement lane's
-                    note) */}
-                    <button
-                      type="button"
-                      onClick={() => setTab('pool')}
-                      className="border-base-border text-text hover:text-text-bright hidden border px-3 py-2 sm:inline-flex"
-                    >
-                      Open the pool ↓
-                    </button>
-                  </div>
+            // The first row stands high (polish 2026-11-26, finding 2.5: nine layers stood before
+            // it, the first row at 646 px at 1440): what the page says first, then the controls in
+            // two rows, the views and the kind filter with the bar of its counts, then the list.
+            // Each note that stood as a line of its own is inside the label it explains: the
+            // counts' window in the lede (once) and each chip's title; the list's order in its
+            // tab's title (and its pager's); how to read Value in its column head; the pool's line
+            // in its tab, its count and its title.
+            <div className="space-y-4">
+              {/* What the page says first (lists lane P3): yesterday's transactions, the users' and
+                  the cellbases' apart, as the lists below are; the one place the counts' window is
+                  read, "yesterday (UTC+8)" */}
+              <p data-role="lede" className="text-text text-body max-w-measure">
+                {!day ? (
+                  'Yesterday’s counts are unavailable.'
                 ) : (
-                  <p className="text-text text-small">Reading the pool…</p>
+                  <>
+                    <span className="text-text-bright">{users.toLocaleString('en-US')}</span> user{' '}
+                    {countNoun(users, 'transaction')} and{' '}
+                    <span className="text-text-bright">
+                      {day.coinbaseCount.toLocaleString('en-US')}
+                    </span>{' '}
+                    {countNoun(day.coinbaseCount, 'cellbase')} yesterday (UTC+8).
+                  </>
                 )}
-              </section>
+              </p>
+              {dailyError && (
+                <p role="alert" className="text-text text-small max-w-measure">
+                  Could not read yesterday’s statistics: {dailyError.message}
+                </p>
+              )}
+              {daily && !day && (
+                // an empty-state sentence, the reading ink (BRIEF-ink-size-roles item 3)
+                <p className="text-small max-w-measure">
+                  No complete activity statistics for {yesterday} (UTC+8).
+                </p>
+              )}
               {/* The list's command line (the controls board's tab row): the user transactions, the
-              cellbases, or the pool. The pool's counts are its line above, each said once (no
-              tab sums pending and proposed in the page). */}
+                  cellbases, or the pool. The pool's line is its tab: its count, the tracked
+                  transactions the API states (no sum made in the page), and on hover each status's
+                  count and the newest seen; it was a line of squares above the row. */}
               <Tabs
                 label="Transaction views"
                 command
                 tabs={[
                   { key: 'committed', label: 'transactions' },
                   { key: 'cellbases', label: 'cellbases' },
-                  { key: 'pool', label: 'in the pool' },
+                  // the pool tab's count is of what it opens, the kind chosen (I2, READ-E E5), and
+                  // none while its read is in error (the panel says the pool is unread); "pool", so
+                  // the row keeps its count on a 360 px phone's line ("in the pool" left it there)
+                  {
+                    key: 'pool',
+                    label: 'pool',
+                    count: poolHead.isError ? undefined : poolHead.data?.total,
+                  },
                 ]}
                 value={tab}
                 onChange={chooseTab}
               >
-                <div className="mt-3 space-y-8">
-                  <div className="text-text-dim text-small">
-                    {tab === 'committed'
-                      ? 'committed · newest first'
-                      : tab === 'cellbases'
-                        ? 'one in every block · newest first'
-                        : 'not yet in a block · newest first'}
-                  </div>
+                <div className="mt-3 space-y-2">
+                  {/* The controls board's kind filter, with yesterday's counts (PA-15: the
+                      activities stream's, the same control; on a phone a select after "kind"),
+                      each chip's title its count and the day it counts */}
+                  <FilterChips
+                    label={KIND_FILTER_LABEL}
+                    values={kindFilterValues(TRANSACTION_KINDS, counts, {
+                      window: day ? dayWindow(dayLabel(day.date)) : undefined,
+                    })}
+                    value={kind}
+                    onChange={chooseKind}
+                    counted
+                  />
+                  {users > 0 && (
+                    <div
+                      role="img"
+                      aria-label="Yesterday's transactions by kind"
+                      className="flex h-2 overflow-hidden"
+                    >
+                      {TRANSACTION_KINDS.filter(
+                        (k) => k !== 'all' && counts[k] !== undefined && counts[k]! > 0
+                      ).map((k) => (
+                        <span
+                          key={k}
+                          title={`${kindWords(k)}: ${counts[k]}`}
+                          style={{
+                            width: `${(counts[k]! / users) * 100}%`,
+                            backgroundColor: kindColor(k),
+                          }}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="mt-4 space-y-8">
+                  {poolHead.error && (
+                    <p role="alert" className="text-text text-small max-w-measure">
+                      Could not read the pool: {poolHead.error.message}
+                    </p>
+                  )}
                   {isAwaited(active) && (
                     <p role="status" className="text-text">
                       Loading transactions…
@@ -794,11 +772,6 @@ export default function TransactionsPage() {
                   )}
                   {tab === 'committed' && committed.data && (
                     <>
-                      {/* B5: how to read the Value column, above the table, not after its last row; an
-                      explanation, in the reading ink (R3) */}
-                      <p className="text-text text-small max-w-measure">
-                        Value is what the participants received.
-                      </p>
                       {/* the list with its line: the transactions that came while the reader was
                       down the page, the column heads stuck right under it */}
                       <NewRowsOver
@@ -827,7 +800,7 @@ export default function TransactionsPage() {
                   )}
                   {tab === 'cellbases' && cellbases.data && (
                     <>
-                      {/* how to read the list, above it: an explanation, in the reading ink (R3) */}
+                      {/* what a cellbase pays, on the page (I2, READ-E E1: it was a tab's title) */}
                       <p className="text-text text-small max-w-measure">
                         A block’s cellbase pays the miner of an earlier block its reward; block 0’s
                         issued the first CKB.
@@ -869,6 +842,20 @@ export default function TransactionsPage() {
                           </dd>
                         </div>
                         <div>
+                          <dt className="text-text-dim">Awaiting index</dt>
+                          <dd className="text-text-bright text-body mt-0.5">
+                            {pool.data.totals.awaitingIndex.toLocaleString('en-US')}
+                          </dd>
+                        </div>
+                        {pool.data.summary.newestSeenAt !== null && (
+                          <div>
+                            <dt className="text-text-dim">Newest seen</dt>
+                            <dd className="text-text-bright text-body mt-0.5">
+                              <NewestSeen at={pool.data.summary.newestSeenAt} />
+                            </dd>
+                          </div>
+                        )}
+                        <div>
                           <dt className="text-text-dim">Total size</dt>
                           <dd className="text-text-bright text-body mt-0.5">
                             {BigInt(pool.data.summary.size).toLocaleString('en-US')} B
@@ -890,11 +877,10 @@ export default function TransactionsPage() {
                           </dd>
                         </div>
                       </dl>
-                      {/* B5: how to read the list, above it, not after its last row; an explanation,
-                      in the reading ink (R3) */}
+                      {/* how a proposed transaction is taken, on the page (I2, E1: it was the
+                          Status head's title alone) */}
                       <p className="text-text text-small max-w-measure">
-                        Newest first, {limit} a page. A proposed transaction enters a block 2–10
-                        blocks after its proposal.
+                        A proposed transaction enters a block 2–10 blocks after its proposal.
                       </p>
                       {pool.data.truncated && (
                         <p className="text-text text-small">
@@ -923,7 +909,7 @@ export default function TransactionsPage() {
                   )}
                 </div>
               </Tabs>
-            </>
+            </div>
           )}
         </DetailLayout>
         {firstDraw && <TopicCharts topic="/transactions" />}

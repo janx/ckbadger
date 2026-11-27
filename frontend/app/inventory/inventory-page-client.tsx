@@ -13,7 +13,7 @@ import { Pager } from '@/components/ui/pager';
 import { Select } from '@/components/ui/select';
 import { TabLinks } from '@/components/ui/tabs';
 import { TextField } from '@/components/ui/text-field';
-import { InventorySummaryNotice, ObjectComposition } from '@/components/asset/inventory-summary';
+import { InventoryNotes, ObjectComposition } from '@/components/asset/inventory-summary';
 import { InventoryRows } from '@/components/asset/inventory-table';
 import { AddressLoadState, AddressStaleNotice } from '@/components/address/address-holdings';
 import { formatStandard } from '@/components/activity-event-row';
@@ -252,37 +252,72 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
           title="Inventory"
           documentTitle={[INVENTORY_VIEW_TITLE[assetType], 'Inventory']}
           identity="Everything people hold on CKB besides plain CKB"
+          // The list's sort and its search at the h1's right, as the scripts' search stands (polish
+          // 2026-11-26, finding 2.5: they were two rows of their own between the class's filter and
+          // the list, the objects' first row at 692 px)
+          actions={
+            <div
+              data-testid="inventory-controls"
+              className="text-text-dim text-meta sm:text-small flex flex-wrap items-center gap-x-1.5 gap-y-2 sm:gap-x-2"
+            >
+              <Select label="sorted by" value={sortKey} options={SORTS} onChange={setSortKey} />
+              <button
+                type="button"
+                aria-label="Reverse sort direction"
+                className="text-text hover:text-text-bright whitespace-nowrap"
+                onClick={() => setSortDirection(sortDirection === 'desc' ? 'asc' : 'desc')}
+              >
+                {sortDirection === 'desc' ? '↓' : '↑'}
+                {/* the direction's words in one box as wide as the widest, " smallest first", so the
+                    select before them does not move when they change (I2, READ-E E12) */}
+                <span className="hidden whitespace-pre text-left sm:inline-block sm:w-[15ch]">
+                  {sortDirection === 'desc' ? ' largest first' : ' smallest first'}
+                </span>
+              </button>
+              {assetType !== 'identity' && <HMulHelpPopover />}
+              <TextField
+                label="Search the inventory"
+                search
+                id="inventory-search"
+                placeholder="search by name"
+                value={searchInput}
+                onChange={setSearchInput}
+                className="min-w-[160px] flex-1 sm:ml-3 sm:w-40 sm:flex-none"
+              />
+            </div>
+          }
         >
           {/* The controls board's inventory head: the classes are the command line, then the
-              filter with the search at its right, then the sort after "sorted by". Each class is
-              its own address, so the row is the tab row's links (a step of history, a class opens
-              in a new tab; lane c2-finish, item 3). */}
-          <TabLinks
-            label="Inventory classes"
-            command
-            tabs={INVENTORY_CLASSES.map(({ key, label }) => ({
-              key,
-              label,
-              count: summary.data?.counts[key],
-              href: `/inventory/${label}`,
-            }))}
-            current={assetType}
-          />
-          {firstAnswer ? (
-            <p role="status" className="text-text text-small mt-8">
-              Loading inventory…
-            </p>
-          ) : (
-            <div className="mt-8 space-y-8">
-              <AddressStaleNotice error={summary.error} label="inventory totals" />
-              {assetType === 'object' && summary.data && (
-                <ObjectComposition
-                  summary={summary.data}
-                  selected={compositionTier}
-                  onSelect={(tier) => filter('compositionTier', tier)}
-                />
-              )}
-              <div className="flex flex-wrap items-center gap-2.5">
+              class's filter, then the list. Each class is its own address, so the row is the tab
+              row's links (a step of history, a class opens in a new tab; lane c2-finish, item 3).
+              What stood as lines between the tabs and the list (what the class counts, the totals'
+              canonical anchor) stands under the list, by its pager (`InventoryNotes`). */}
+          <div>
+            <TabLinks
+              label="Inventory classes"
+              command
+              tabs={INVENTORY_CLASSES.map(({ key, label }) => ({
+                key,
+                label,
+                count: summary.data?.counts[key],
+                href: `/inventory/${label}`,
+              }))}
+              current={assetType}
+            />
+            {firstAnswer ? (
+              <p role="status" className="text-text text-small mt-8">
+                Loading inventory…
+              </p>
+            ) : (
+              <div className="mt-3 space-y-3">
+                <AddressStaleNotice error={summary.error} label="inventory totals" />
+                {assetType === 'object' && summary.data && (
+                  <ObjectComposition
+                    summary={summary.data}
+                    selected={compositionTier}
+                    onSelect={(tier) => filter('compositionTier', tier)}
+                  />
+                )}
                 {assetType === 'token' && summary.data && (
                   <FilterChips
                     label="standard"
@@ -292,50 +327,26 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
                     counted
                   />
                 )}
-                <TextField
-                  label="Search the inventory"
-                  search
-                  id="inventory-search"
-                  placeholder="search by name"
-                  value={searchInput}
-                  onChange={setSearchInput}
-                  className="min-w-[160px] flex-1 sm:ml-auto sm:w-40 sm:flex-none"
-                />
+                {!summary.data && (
+                  <AddressLoadState error={summary.error} read={summary} label="inventory totals" />
+                )}
+                {assets.data ? (
+                  <div className="space-y-8">
+                    <AddressStaleNotice error={assets.error} label="inventory" />
+                    <InventoryRows rows={assets.data.data} assetType={assetType} />
+                    <div className="space-y-3">
+                      {assetsAt && <Pager mode="pages" label={classLabel} {...assetsAt} />}
+                      {summary.data && (
+                        <InventoryNotes summary={summary.data} assetType={assetType} />
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <AddressLoadState error={assets.error} read={assets} label="inventory" />
+                )}
               </div>
-              <div
-                data-testid="inventory-controls"
-                className="text-text-dim text-meta sm:text-small flex flex-wrap items-center gap-x-1.5 gap-y-1 sm:gap-x-2"
-              >
-                <Select label="sorted by" value={sortKey} options={SORTS} onChange={setSortKey} />
-                <button
-                  type="button"
-                  aria-label="Reverse sort direction"
-                  className="text-text hover:text-text-bright whitespace-nowrap"
-                  onClick={() => setSortDirection(sortDirection === 'desc' ? 'asc' : 'desc')}
-                >
-                  {sortDirection === 'desc' ? '↓' : '↑'}
-                  <span className="hidden sm:inline">
-                    {sortDirection === 'desc' ? ' largest first' : ' smallest first'}
-                  </span>
-                </button>
-                {assetType !== 'identity' && <HMulHelpPopover />}
-              </div>
-              {summary.data ? (
-                <InventorySummaryNotice summary={summary.data} assetType={assetType} />
-              ) : (
-                <AddressLoadState error={summary.error} read={summary} label="inventory totals" />
-              )}
-              {assets.data ? (
-                <>
-                  <AddressStaleNotice error={assets.error} label="inventory" />
-                  <InventoryRows rows={assets.data.data} assetType={assetType} />
-                  {assetsAt && <Pager mode="pages" label={classLabel} {...assetsAt} />}
-                </>
-              ) : (
-                <AddressLoadState error={assets.error} read={assets} label="inventory" />
-              )}
-            </div>
-          )}
+            )}
+          </div>
         </DetailLayout>
         {!firstAnswer && <TopicCharts topic="/inventory" />}
       </main>

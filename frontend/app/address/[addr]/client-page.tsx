@@ -562,6 +562,8 @@ function AddressDetailPageContent({ addr }: { addr: string }) {
                         label: label.toLowerCase(),
                         count: typeof count === 'number' ? count : undefined,
                         title: count === 'many' ? MANY_TITLE : undefined,
+                        // asked and not answered yet: no chip is taken for a zero (I2, E6)
+                        unread: isAwaited(value === 'all' ? activitiesCount : chipPages[i - 1]),
                         mark: ACTIVITY_MARKS[value],
                       };
                     })}

@@ -249,6 +249,22 @@ export function phoneHead(name: string, px: number): number {
 }
 
 /**
+ * A slot row's held line as its list states it (I2, READ-E E4; components/ui/slot-row.tsx): the
+ * indent, the start's widest unbreakable part, the room between the parts and the end, each at the
+ * widest value the list can show, summed by the caller from this module's runs. Two parts that do
+ * not share a 360 px phone's line at their widest are two lines on every row, so a list that states
+ * a held line wider than that line does not load. Returns the width to the hundredth.
+ */
+export function slotLine(list: string, line: string, px: number): number {
+  const at = toHundredth(px);
+  if (!(at <= PHONE_LINE_PX[360]))
+    throw new Error(
+      `phone row "${list}": its line "${line}" is ${at} px at its widest, wider than a 360 px phone's ${PHONE_LINE_PX[360]} px line`
+    );
+  return at;
+}
+
+/**
  * A list column's minimum width (`ListTable`): what it must hold — its widest text measured here,
  * the marks and gaps beside it — rounded up to a whole pixel, and the whole pixels it keeps spare
  * on top. A table budgeted to its container hands its spare to the columns that need it; each

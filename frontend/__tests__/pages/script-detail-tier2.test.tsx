@@ -2,10 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
 import { render } from '../utils/test-utils';
 import {
-  dottedItems,
+  heldLinePx,
   phoneHeadPx,
   phoneLines,
   statedHeadPx,
+  statedLinePx,
   stubLayoutWidths,
 } from '@/__tests__/utils/phone-row';
 import { inkOf } from '@/__tests__/utils/ink-role';
@@ -406,27 +407,34 @@ describe('Script page · its cells on a phone (lane D4)', () => {
     const section = document.getElementById('its-cells')!;
     const rows = await within(section).findAllByTestId('script-cell-row-mobile');
     const [plain, typed] = fixture.cells.data;
+    // re-pinned on purpose (I2, READ-E E7): the lists' one slot row, each fact in its place on every
+    // row: who owns it | where it was made; the type that also guards it, on a row it guards; the
+    // bar | its bytes (the owner, the type and the day were one separated list)
     expect(phoneLines(rows[0]).map((l) => [l.key, l.tone, l.left, l.right])).toEqual([
       ['cell', 'head', '0x44e5…517f:1', '153.99 CKB'],
-      [
-        'held',
-        'body',
-        `owner ${shortenAddress(plain.address, 'tight')} · created #11,141,234`,
-        null,
-      ],
+      ['owner', 'body', `owner ${shortenAddress(plain.address, 'tight')}`, 'created #11,141,234'],
       ['anatomy', 'quiet', '', '63 B occupied'],
     ]);
-    expect(dottedItems(rows[1].querySelector('[data-line="held"]')!)).toEqual([
-      `owner ${shortenAddress(typed.address, 'tight')}`,
-      'type COTA',
-      'created #11,286,483',
+    expect(
+      phoneLines(rows[1])
+        .map((l) => [l.key, l.left, l.right])
+        .slice(1, 3)
+    ).toEqual([
+      ['owner', `owner ${shortenAddress(typed.address, 'tight')}`, 'created #11,286,483'],
+      ['type', 'type COTA', null],
     ]);
+    // the owner | the day, budgeted at their widest within a 360 px phone's line (I2, E4)
+    const owner = rows[0].querySelector('[data-line="owner"]')!;
+    expect(heldLinePx(owner, 360)).toBeLessThanOrEqual(statedLinePx(owner));
+    expect(statedLinePx(owner)).toBeLessThanOrEqual(328);
     // no bare dash where a cell has no type script (PA-09)
     expect(rows[0].textContent).not.toContain('—');
     // every figure after its name, the name in the quiet ink
     const labels = Array.from(rows[1].querySelectorAll('[data-role="figure-label"]'));
-    expect(labels.map((l) => l.textContent)).toEqual(['owner', 'type', 'created', 'occupied']);
-    for (const label of labels) expect(inkOf(label)).toBe('text-text-dim');
+    expect(labels.map((l) => l.textContent)).toEqual(['owner', 'created', 'type', 'occupied']);
+    // (a fact that is its column's own value over the page steps back whole, as the table's cell:
+    // I2, READ-E E2, the phone row takes the table's `common`)
+    for (const label of labels) expect(inkOf(label)).toMatch(/^(text-text-dim|quiet)$/);
     // the list's one bar stands on line 3 beside the bytes that name it
     expect(
       rows[0].querySelector('[data-line="anatomy"] [data-part="left"]')!.children

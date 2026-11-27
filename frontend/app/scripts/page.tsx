@@ -14,8 +14,9 @@ import { DetailSection, DetailTier2 } from '@/components/ui/detail-layout';
 import { Prose } from '@/components/ui/prose';
 import { CELL_GAP_PX, ListTable, type ListColumn } from '@/components/ui/list-table';
 import { WIDEST_CKB_HELD, WIDEST_ROW_COUNT } from '@/lib/list-bounds';
-import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
-import { ShareBar } from '@/components/ui/share-bar';
+import { Labelled } from '@/components/ui/phone-row';
+import { SLOT_INDENT_PX, SlotRow } from '@/components/ui/slot-row';
+import { PHONE_SHARE_TRACK, ShareAxis } from '@/components/ui/share-bar';
 import { DATA_COLOR } from '@/lib/design-tokens';
 import { AlignedBar, BAR_FIGURE_GAP, ScaleHeader, trackPx } from '@/components/ui/aligned-bar';
 import { RowTag } from '@/components/ui/row-tag';
@@ -45,8 +46,14 @@ import { ShortId } from '@/components/ui/short-id';
 import { formatCount } from '@/lib/format-count';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { percentOf, withUnit } from '@/lib/format-unit';
-import { unitNode } from '@/components/ui/units';
-import { PHONE_PART_GAP_PX, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
+import {
+  PHONE_PART_GAP_PX,
+  columnPx,
+  fontPx,
+  phoneHead,
+  slotLine,
+  textPx,
+} from '@/lib/type-metrics';
 
 type SortKey = 'name' | 'usedAs' | 'description' | 'used' | 'capacity' | 'liveCells' | 'cells';
 type SortDirection = 'asc' | 'desc';
@@ -211,6 +218,25 @@ function codeStatusText(script: KnownScript): string {
  * (first deployment)" the longest): beside a figure that wide the figure drops under the name,
  * whole and right-aligned (PhoneRow's rule).
  */
+/**
+ * A script family's code line on a phone at its widest (I2, READ-E E4; `slotLine`): the mark's
+ * indent (18), the code's widest unbreakable part, its role's tag "unregistered" at 12 px with its 5
+ * px sides and 1 px border (98.4; a hash at its tight size is 85.8, "unavailable" 85.8), the 12 px
+ * between the parts and the live cells, "unavailable live" at 13 px (124.8, wider than eight digits):
+ * 253.2 px. The bar's line holds no end: the share named "61.00% occupied" on every row (E3), the
+ * track's 120, 10, the number's 54.6, a space and "occupied": 272.8 px.
+ */
+const SCRIPT_CODE_LINE_PX = slotLine(
+  'scripts',
+  'code',
+  SLOT_INDENT_PX.mark +
+    textPx('unregistered'.length, fontPx('meta')) +
+    2 * 5 +
+    2 * 1 +
+    PHONE_PART_GAP_PX +
+    textPx('unavailable live'.length, fontPx('small'))
+);
+
 const SCRIPT_PHONE_HEAD_PX = phoneHead(
   'scripts',
   textPx(20, fontPx('body')) +
@@ -220,91 +246,92 @@ const SCRIPT_PHONE_HEAD_PX = phoneHead(
 );
 
 /**
- * A script family on a phone (the phone-rows board, its scripts pane): the name and the CKB its
- * cells hold, the figure the list sorts by; what it is, in words that wrap between their items (a
- * deprecation, its role, the code's class and how it is held or who can change it; an unlabeled
- * family's reference first); the list's one bar, the occupied share, with the two figures that
- * name it. The description, the cells ever and the day the code is known from are the script
- * page's and the row's title's. The cards from 560 px take the same three parts.
+ * A script family on a phone: the lists' one slot row (components/ui/slot-row.tsx; polish
+ * 2026-11-26, finding 7.1). The name and the CKB its cells hold, the figure the list sorts by; its
+ * deprecation, its role and its code as the table's Code column says it (the pip and "immutable",
+ * or "upgradable" and by whom, "retired") | its live cells, held at the right (SCRIPT_CODE_LINE_PX);
+ * the list's one bar, the occupied share, on the one track with its number in one box and its name,
+ * "occupied", on every row. The code's versions and how
+ * it is held, the description, the cells ever and the day the code is known from are the script
+ * page's and the row's title's (the line of them split "upgradable · 5 versions / by a multisig" in
+ * the middle, and the bar took what its line left it, another length on every row).
  */
-function ScriptPhoneRow({ script: s }: { script: KnownScript }) {
+function ScriptPhoneRow({ script: s, first }: { script: KnownScript; first: boolean }) {
   const code = scriptCodeClass(s);
-  const what = [
-    s.deprecated && (
-      <RowTag key="deprecated" variant="warn" title={DEPRECATED_TITLE}>
-        deprecated
-      </RowTag>
-    ),
-    !hasName(s) && (
-      <span key="ref">
-        {getScriptRefBadgeLabel(s.hashType)} <ShortId value={s.codeHash} kind="hash" size="tight" />
-      </span>
-    ),
-    <RowTag key="role">{roleText(s)}</RowTag>,
-    ...(code
-      ? [
-          <span key="class" className="inline-flex items-center gap-1.5">
-            {!code.retired && <CodeClassPip replaceable={code.replaceable} />}
-            {/* Lane F follow-up: immutable is the accent tag; the name stays the one bright thing. */}
-            {code.retired ? (
-              'retired'
-            ) : code.replaceable ? (
-              'upgradable'
-            ) : (
-              <RowTag variant="accent">immutable</RowTag>
-            )}
-          </span>,
-          ...code.facts,
-        ]
-      : [
-          // the row's content, the reading ink (BRIEF-ink-size-roles item 1)
-          <span key="none">code evidence unavailable</span>,
-        ]),
-  ];
   return (
-    <PhoneRow
+    <SlotRow
       testId="script-row-mobile"
       head={SCRIPT_PHONE_HEAD_PX}
-      lines={[
+      keys={{ name: 'identity', bar: 'share' }}
+      name={
+        <AppLink
+          href={scriptHref(s)}
+          look="key"
+          title={!hasName(s) ? `${s.hashType} ref:${s.codeHash}` : undefined}
+          className="font-medium"
+        >
+          {hasName(s) ? s.name!.trim() : 'Unlabeled'}
+        </AppLink>
+      }
+      figure={capacityText(s.ownedCapacitySum!)}
+      facts={[
         {
-          key: 'identity',
-          tone: 'head',
-          left: (
-            <AppLink
-              href={scriptHref(s)}
-              look="key"
-              title={!hasName(s) ? `${s.hashType} ref:${s.codeHash}` : undefined}
-              className="font-medium"
-            >
-              {hasName(s) ? s.name!.trim() : 'Unlabeled'}
-            </AppLink>
+          key: 'code',
+          budget: SCRIPT_CODE_LINE_PX,
+          end: (
+            <Labelled label="live" after>
+              {countText(s.liveCellsCount)}
+            </Labelled>
           ),
-          right: (
-            <span className="text-body text-text-bright">{capacityText(s.ownedCapacitySum!)}</span>
-          ),
-        },
-        { key: 'code', tone: 'body', left: <Dotted parts={what} /> },
-        {
-          key: 'share',
-          tone: 'quiet',
-          grow: true,
-          left: (
-            <ShareBar value={occupiedPpm(s)} scale={SHARE_SCALE} color={DATA_COLOR} track="grow" />
-          ),
-          right: (
-            <Dotted
-              parts={[
-                <Labelled key="live" label="live" after>
-                  {countText(s.liveCellsCount)}
-                </Labelled>,
-                <Labelled key="occupied" label="occupied" after>
-                  {occupiedShare(s).share}
-                </Labelled>,
-              ]}
-            />
+          start: (
+            // its parts a space apart for a reader, a flex gap apart on the line
+            <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              {s.deprecated && (
+                <>
+                  <RowTag variant="warn" title={DEPRECATED_TITLE}>
+                    deprecated
+                  </RowTag>{' '}
+                </>
+              )}
+              <RowTag>{roleText(s)}</RowTag>{' '}
+              {!hasName(s) && (
+                <>
+                  <span>
+                    {getScriptRefBadgeLabel(s.hashType)}{' '}
+                    <ShortId value={s.codeHash} kind="hash" size="tight" />
+                  </span>{' '}
+                </>
+              )}
+              {code && !code.retired && <CodeClassPip replaceable={code.replaceable} />}
+              {code?.retired ? (
+                <span>retired</span>
+              ) : code && !code.replaceable ? (
+                // Lane F follow-up: immutable is the accent tag; the name stays the one bright thing.
+                <RowTag variant="accent">immutable</RowTag>
+              ) : code ? (
+                <span>upgradable {code.who}</span>
+              ) : (
+                // the row's content, the reading ink (BRIEF-ink-size-roles item 1)
+                <span>code evidence unavailable</span>
+              )}
+            </span>
           ),
         },
       ]}
+      bar={{
+        value: occupiedPpm(s),
+        scale: SHARE_SCALE,
+        color: DATA_COLOR,
+        figure: occupiedShare(s).share,
+        // what the bar measures, on every row (I2, READ-E E3: the axis over the first row named it
+        // for the rows under it, which a reader twenty rows down never saw)
+        name: 'occupied',
+        label: `${occupiedShare(s).share} occupied`,
+        // the list's scale over its first row (the DAO depositors' row)
+        axis: first ? (
+          <ShareAxis max={shareTick(SHARE_SCALE)} track={PHONE_SHARE_TRACK} />
+        ) : undefined,
+      }}
     />
   );
 }
@@ -452,29 +479,43 @@ const LEAD =
 function ScriptsSummary({ summary }: { summary: ScriptsListApi }) {
   // As before: without the class summary or the role counts the page states no summary.
   if (!summary.classSummary || !summary.roleCounts) return null;
+  return (
+    // the bar under its sentence, on one line (polish 2026-11-26, finding 2.5: the sentence and
+    // the bar took three lines between the lede and the list): the sentence is the bar's label; the
+    // counts that opened it are the role tabs' (`roleOverlap`, their overlap, at the role row's
+    // end). On a line too narrow for both the bar goes under its label.
+    <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5">
+      <p data-role="summary" className="text-text text-body">
+        Who can change the locks’ code, by the CKB under them
+      </p>
+      <div className="min-w-[12rem] flex-1">
+        <ScriptCodeClassBar classes={summary.classSummary} size="line" />
+      </div>
+    </div>
+  );
+}
+
+/**
+ * What the role counts need to sum (the page-phase review's SHOULD 3: "41 locks and 34 types" of 70
+ * read as a partition; a family that is both is in both): the overlap and the rest, the role row's
+ * aside, visible (I2, READ-E E1: it was the "all" tab's title; polish 2.5: it opened the sentence
+ * over the bar). Read of the role-less summary, so a tab that filters the table never moves it. A
+ * family's role is its use, or, with no cell yet, the registry's declaration (the third read's La
+ * N5). Nothing where the counts sum.
+ */
+function roleOverlap(summary: ScriptsListApi): string | undefined {
+  if (!summary.roleCounts) return undefined;
   const counts = summary.roleCounts;
   // the overlap and the rest this plan added to the route, refused by name where an older API sends
   // none (the third read's La N6: it threw a TypeError on counts.both)
   const both = sentField(counts.both, 'Scripts', 'roleCounts.both');
   const neither = sentField(counts.neither, 'Scripts', 'roleCounts.neither');
   const n = (count: number) => count.toLocaleString('en-US');
-  return (
-    <>
-      {/* what each count is, the overlap the route's: "41 locks and 34 types" of 70 read as a
-          partition, and a family that is both is in both (the page-phase review's SHOULD 3). A
-          family's role is its use, or, with no cell yet, the registry's declaration, so the
-          sentence says what a family is, not what it was used as (the third read's La N5) */}
-      <p data-role="summary" className="text-text text-body max-w-measure mt-6">
-        {unitNode(formatCount(counts.all, 'script'))}; {n(counts.locks)} are locks,{' '}
-        {n(counts.types)} are types, {n(both)} are both
-        {neither > 0 && <>, {n(neither)} are neither</>}. Who can change the locks’ code, by the CKB
-        under them:
-      </p>
-      <div className="mt-2">
-        <ScriptCodeClassBar classes={summary.classSummary} size="line" />
-      </div>
-    </>
-  );
+  const words = [
+    ...(both > 0 ? [`${n(both)} are both`] : []),
+    ...(neither > 0 ? [`${n(neither)} are neither`] : []),
+  ];
+  return words.length ? words.join(', ') : undefined;
 }
 
 const SCRIPTS_TITLE = ['Scripts'] as const;
@@ -684,7 +725,38 @@ export default function ScriptsPage() {
     },
   ];
 
-  // the field alone, on the title row: it filters as typed, as the inventory's does
+  // the list's sort, the inventory's one form: the select after "sorted by", and the direction,
+  // an arrow and, from sm, its words (the placement lane's note)
+  const sortForm = (
+    <div className="text-text-dim text-small flex flex-wrap items-center gap-2">
+      <Select
+        label="sorted by"
+        value={sortKey}
+        options={SORTS}
+        onChange={(next) => sortBy(next, next === 'name' ? 'asc' : 'desc')}
+      />
+      <button
+        type="button"
+        aria-label="Reverse sort direction"
+        onClick={() => sortBy(sortKey, sortDirection === 'asc' ? 'desc' : 'asc')}
+        className="text-text hover:text-text-bright whitespace-nowrap"
+      >
+        {sortDirection === 'desc' ? '↓' : '↑'}
+        {/* the direction's words in one box as wide as the widest, " smallest first", so the
+                    select before them does not move when they change (I2, READ-E E12) */}
+        <span className="hidden whitespace-pre text-left sm:inline-block sm:w-[15ch]">
+          {sortKey === 'name'
+            ? sortDirection === 'asc'
+              ? ' a to z'
+              : ' z to a'
+            : sortDirection === 'desc'
+              ? ' largest first'
+              : ' smallest first'}
+        </span>
+      </button>
+    </div>
+  );
+  // the field on the title row: it filters as typed, as the inventory's does
   const searchForm = (
     <TextField
       label="Search scripts"
@@ -705,7 +777,12 @@ export default function ScriptsPage() {
             <section aria-label="Scripts" className="min-w-0">
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
                 <h1 className="text-text-bright text-index font-medium">Scripts</h1>
-                {searchForm}
+                {/* the list's sort with its search, at the h1's right (polish 2.5: the sort stood
+                    on a row of its own between the role tabs and the list) */}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                  {sortForm}
+                  {searchForm}
+                </div>
               </div>
               <p data-role="lede" className="text-text text-body max-w-measure mt-1.5">
                 Locks decide who can spend a cell; types, what it is.{' '}
@@ -727,79 +804,58 @@ export default function ScriptsPage() {
               )}
             </section>
             {!firstAnswer && summary.data?.classSummary && (
-              <div className="mt-2.5">
+              <div className="mt-1.5">
                 <ScriptCodeClassLegend classes={summary.data.classSummary} />
               </div>
             )}
-            {/* the list 40 px under the summary (it stood 64 under a figure and a caption) */}
+            {/* the list 20 px under the summary (it stood 40, and 64 under a figure and a caption) */}
             {!firstAnswer && (
-              <section aria-label="Script list" className="mt-10 min-w-0">
+              <section aria-label="Script list" className="mt-5 min-w-0">
                 {/* The section's command line (the controls board's tab row): the role the table
                   lists; the hero above never follows it. */}
                 <Tabs
                   label="Role"
                   command
                   tabs={[
-                    { key: 'all', label: 'all', count: data?.roleCounts?.all },
+                    {
+                      key: 'all',
+                      label: 'all',
+                      count: data?.roleCounts?.all,
+                    },
                     { key: 'lock', label: 'locks', count: data?.roleCounts?.locks },
                     { key: 'type', label: 'types', count: data?.roleCounts?.types },
                   ]}
                   value={role ?? 'all'}
+                  aside={summary.data ? roleOverlap(summary.data) : undefined}
                   onChange={(next: Role) => {
                     setRole(next === 'all' ? undefined : next);
                   }}
                 >
-                  <div className="text-text-dim text-small mb-3 mt-[18px] flex flex-wrap items-center gap-2">
-                    <Select
-                      label="sorted by"
-                      value={sortKey}
-                      options={SORTS}
-                      onChange={(next) => sortBy(next, next === 'name' ? 'asc' : 'desc')}
-                    />
-                    {/* the direction, the inventory's one form (the placement lane's note): an
-                      arrow and, from sm, its words */}
-                    <button
-                      type="button"
-                      aria-label="Reverse sort direction"
-                      onClick={() => sortBy(sortKey, sortDirection === 'asc' ? 'desc' : 'asc')}
-                      className="text-text hover:text-text-bright whitespace-nowrap"
-                    >
-                      {sortDirection === 'desc' ? '↓' : '↑'}
-                      <span className="hidden sm:inline">
-                        {sortKey === 'name'
-                          ? sortDirection === 'asc'
-                            ? ' a to z'
-                            : ' z to a'
-                          : sortDirection === 'desc'
-                            ? ' largest first'
-                            : ' smallest first'}
-                      </span>
-                    </button>
-                    {data?.total !== undefined && data.total !== null && (
-                      <span className="ml-auto">{unitNode(formatCount(data.total, 'script'))}</span>
+                  {/* the list 12 px under its tab row (the sort that stood between them is at the
+                      h1's right) */}
+                  <div className="mt-3">
+                    {isAwaited(read) ? (
+                      <div className="text-text text-small py-8">Loading scripts…</div>
+                    ) : isError ? (
+                      <div role="alert" className="text-negative text-small py-8">
+                        <strong>Failed to load scripts</strong>:{' '}
+                        {error instanceof Error ? error.message : 'Unknown error'}
+                      </div>
+                    ) : (
+                      <ListTable
+                        label="Scripts"
+                        columns={columns}
+                        rows={rows}
+                        rowKey={(s) => s.codeHash}
+                        empty="No scripts."
+                        density="row"
+                        rowTitle={scriptRowTitle}
+                        // T5: body ink for the row, the name alone bright.
+                        rowClassName={() => 'text-text'}
+                        mobileRow={(s) => <ScriptPhoneRow script={s} first={s === rows[0]} />}
+                      />
                     )}
                   </div>
-                  {isAwaited(read) ? (
-                    <div className="text-text text-small py-8">Loading scripts…</div>
-                  ) : isError ? (
-                    <div role="alert" className="text-negative text-small py-8">
-                      <strong>Failed to load scripts</strong>:{' '}
-                      {error instanceof Error ? error.message : 'Unknown error'}
-                    </div>
-                  ) : (
-                    <ListTable
-                      label="Scripts"
-                      columns={columns}
-                      rows={rows}
-                      rowKey={(s) => s.codeHash}
-                      empty="No scripts."
-                      density="row"
-                      rowTitle={scriptRowTitle}
-                      // T5: body ink for the row, the name alone bright.
-                      rowClassName={() => 'text-text'}
-                      mobileRow={(s) => <ScriptPhoneRow script={s} />}
-                    />
-                  )}
                   {data && (data.data.length > 0 || scriptsAt) && (
                     <div className="border-base-border mt-4 border-t pt-4">
                       {scriptsAt && <Pager mode="pages" label="scripts" {...scriptsAt} />}

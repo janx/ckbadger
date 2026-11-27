@@ -760,6 +760,18 @@ const QUIET_SITES: Readonly<Record<string, { count: number; reason: string }>> =
     count: 1,
     reason: 'a dimmed cell tile, set back (R4): every word dim, its stones in their own ink',
   },
+  'components/ui/list-table.tsx': {
+    count: 1,
+    reason:
+      "a cell whose value is its column's own, set back (R4; polish 2.6, lib/column-rule.ts): " +
+      "every word dim, so a row that says another stands out in the column's ink",
+  },
+  'components/ui/slot-row.tsx': {
+    count: 1,
+    reason:
+      "a phone row's fact whose value is its column's own, set back by the table's rule (R4; " +
+      'polish 2.6, ListTable `common`): every word dim, as the table sets back its cell',
+  },
 };
 
 /** The `quiet` exemptions found against QUIET_SITES: every file's count must equal its pin. */
@@ -1139,9 +1151,11 @@ describe('the ink of a word’s role (R3): links, amounts, table cells and parag
   });
 
   // Review of the fixes (2026-11-19, N4): the pin was per file, so the list could grow by a file
-  // without a second look at the whole; its total is pinned too.
-  it('sets back three elements in all: the pinned total of QUIET_SITES', () => {
-    expect(Object.values(QUIET_SITES).reduce((total, entry) => total + entry.count, 0)).toBe(3);
+  // without a second look at the whole; its total is pinned too. Re-pinned on purpose (polish
+  // 2026-11-26, finding 2.6): the list table's cell of its column's common value is the fourth,
+  // the slot row's fact of it the fifth.
+  it('sets back five elements in all: the pinned total of QUIET_SITES', () => {
+    expect(Object.values(QUIET_SITES).reduce((total, entry) => total + entry.count, 0)).toBe(5);
   });
 
   // Re-pinned on purpose (BRIEF-ink-size-roles item 1, the inventory: its figures, states and sentences in the reading ink; renamed, it was "107 sites in 51 files").

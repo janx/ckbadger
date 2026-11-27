@@ -4,6 +4,7 @@ import {
   chipFormFits,
   chipFormPx,
   chipRowPx,
+  countShown,
   chipRowShowsCounts,
   NARROWEST_LINE_PX,
   selectPairPx,
@@ -189,10 +190,12 @@ describe('a filter’s phone form: chips where its row fits the narrowest phone,
     expect(chipFormFits(loading, true)).toBe(false);
   });
 
-  it('measures the six kinds at 783.2 px: a select', () => {
+  // Re-pinned on purpose (polish 2026-11-26, finding 2.6): a zero writes no number, so `objects`
+  // is 89.6 px, not the 102.8 of `objects 0`; the row as written is 770 px (it was 783.2).
+  it('measures the six kinds at 770 px: a select', () => {
     // all 6,122: 87.4; with their marks (7 + 6): ckb transfers 683, 164; script calls 5,425, 170.6;
-    // nervos dao 11, 133.4; tokens 3, 95; objects 0, 102.8; five gaps of 6
-    expect(chipRowPx(KINDS)).toBe(783.2);
+    // nervos dao 11, 133.4; tokens 3, 95; objects (a zero, no number), 89.6; five gaps of 6
+    expect(chipRowPx(KINDS)).toBe(770);
     // with room: 6 × 22 + 5 marks × 13 + 51 glyphs of label (397.8) + 6 × 42 + 5 × 6
     expect(chipFormPx(KINDS, true)).toBe(876.8);
     expect(chipFormFits(KINDS, true)).toBe(false);
@@ -242,6 +245,17 @@ describe('a filter’s phone form: chips where its row fits the narrowest phone,
     expect(chipRowPx(wide)).toBe(337.6);
     expect(chipRowShowsCounts(wide)).toBe(false);
     expect(chipRowPx(wide.map(({ label, mark }) => ({ label, mark })))).toBe(161.2);
+  });
+
+  // Polish 2026-11-26, finding 2.6: a zero is said by its chip's quiet words, never by a "0".
+  it('measures a zero’s chip as its words alone: a zero writes no number', () => {
+    expect(countShown(0)).toBe(false);
+    expect(countShown(undefined)).toBe(false);
+    expect(countShown(null)).toBe(false);
+    expect(countShown(1)).toBe(true);
+    expect(chipRowPx([{ label: 'objects', count: 0, mark: 'object' }])).toBe(
+      chipRowPx([{ label: 'objects', mark: 'object' }])
+    );
   });
 
   it('refuses a count that is not a count', () => {

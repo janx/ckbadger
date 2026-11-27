@@ -124,7 +124,12 @@ describe('the scripts list row of a retired-only family (registry 14, D3, D4)', 
     const rows = await screen.findAllByTestId('script-row-mobile');
     const row = rows.find((r) => r.textContent!.includes('.bit Account (first deployment)'))!;
     expect(row).toHaveTextContent('retired');
-    expect(row).toHaveTextContent('no current code cell');
+    // re-pinned on purpose (polish 2026-11-26, finding 7.1): the slot row says the code as the
+    // table's Code column does; why it is retired is the row's title, as the table's
+    expect(row.closest('[role="listitem"]')).toHaveAttribute(
+      'title',
+      expect.stringContaining('no current code cell')
+    );
     expect(row).not.toHaveTextContent(/upgradable/i);
     // Fix round, P7: the phone row draws no pip for retired code, as the desktop row
     expect(within(row).getByText('retired').querySelector('svg')).toBeNull();

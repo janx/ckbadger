@@ -169,7 +169,7 @@ describe('"this device\'s clock is behind" breaks between its words in a phone r
     render(<TransactionsPage />);
     // the view through the row's form on this line: a stubbed 358 or 328 px line under a viewport
     // from 640 holds no 388.4 px command row, its Select (the lead's final round, item 4)
-    await chooseView(/^in the pool/);
+    await chooseView(/^pool/);
     const [row] = await screen.findAllByTestId('pool-row-mobile');
     const right = identityRight(row);
     expect(right).toHaveTextContent(`Confirming· ${CLOCK_BEHIND}`);

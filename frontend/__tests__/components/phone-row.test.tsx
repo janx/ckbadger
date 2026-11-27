@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { Dotted, PhoneRow } from '@/components/ui/phone-row';
+import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
 import {
   ShareBar,
   formatShareTick,
@@ -189,6 +189,20 @@ describe('PhoneRow (boards L1–L8)', () => {
 
   it('refuses a row without a line', () => {
     expect(() => render(<PhoneRow lines={[false, null]} />)).toThrow('at least one line');
+  });
+
+  // Polish 2026-11-26, finding 2.5 put the sentence that explains a figure in its label's title.
+  // Re-pinned on purpose (I2, READ-E E1): a label says what its figure is in its own words
+  // ("received"), and carries no title, which a phone and a keyboard never read.
+  it('writes no title on a labelled figure’s label', () => {
+    render(
+      <>
+        <Labelled label="received">0 CKB</Labelled>
+        <Labelled label="fee">0.0003 CKB</Labelled>
+      </>
+    );
+    expect(screen.getByText('received')).not.toHaveAttribute('title');
+    expect(screen.getByText('fee')).not.toHaveAttribute('title');
   });
 });
 
