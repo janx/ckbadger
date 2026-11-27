@@ -11,6 +11,7 @@ import {
   activityTitleText,
 } from '@/components/activity/activity-row';
 import { ActivityRuns, runSubject } from '@/components/activity/activity-runs';
+import { movesOnlyCkb, type RunSubject } from '@/lib/activity-runs';
 import { ACTIVITY_HEAD_CLASS, SectionHeading } from '@/components/home/section';
 import { Tabs, type Tab } from '@/components/ui/tabs';
 import { useFreshKeys } from '@/hooks/useFreshKeys';
@@ -20,25 +21,39 @@ import { cn } from '@/lib/utils';
 import { countNoun } from '@/lib/format-count';
 
 /**
- * The feed always shows this many rows: no inner scroll, no row cut mid-way. On the activity tab a
- * run of routine activity is one row (the owner's ruling 2 of the polish review, 2026-11-26).
+ * The feed shows at most this many rows: no inner scroll, no row cut mid-way. On the activity tab a
+ * run of the same activity is one row (the owner's ruling 2 of the polish review, 2026-11-26), and
+ * a routine kind is one row across the feed (the owner's ruling on ask 3, 2026-11-27).
  */
 export const FEED_ROWS = 8;
 
 /**
- * How many of the latest activities the activity tab reads, to fold into FEED_ROWS runs: the
- * route's whole read (`/activities/latest` answers at most 64, the rows its store reads for any
- * limit). One read, no second: a read that holds fewer runs shows what there is.
+ * How many of the latest activities the activity tab reads, to fold into at most FEED_ROWS rows:
+ * the route's whole read (`/activities/latest` answers at most 64, the rows its store reads for
+ * any limit). One read, no second: a read that holds fewer rows to draw shows what there is.
  *
- * Measured on 2026-11-27 over 3,000 mainnet activities (#21,112,454 to #21,116,464, about 12 hours;
- * 76 % of them one .bit time oracle call, 83 % script calls), folding from every row as the feed
- * would at that moment: 8 runs took 27 rows at the median, 46 at p90, 56 at p95; a read of 64 held
- * 8 runs at 97.2 % of the moments and never fewer than 4 (48 rows: 91.3 %; 32: 68.2 %).
+ * Measured on 2026-11-27 over 4,000 mainnet activities (#21,115,035 to #21,120,398, 15 hours; 76 %
+ * of them the .bit time oracles' call, 18 % plain CKB transfers, 18 kinds in all), folding from
+ * every row as the feed would at that moment: a read of 64 spans 14 minutes at the median and
+ * gives 8 rows at 57 % of the moments (7: 15 %, 6: 13 %, 5: 8 %, fewer: 6 %), at least one lone
+ * transfer drawn whole at 97 %; the last row drawn is 11.2 minutes old at the median, and the
+ * routine rows count the whole read. Folded consecutively (batch 1), 8 rows at 94 % of the
+ * moments, the eighth 6.5 minutes old.
  */
 export const FEED_READ = 64;
 
-/** Where a run's count goes on to: the whole stream, where the same run is folded and opens. */
+/**
+ * Where a run's count goes on to: the whole stream, where the same transactions stand in their
+ * places, their consecutive runs folded there and opened.
+ */
 const RUNS_ONWARD = '/activities';
+
+/**
+ * Whether a kind is routine, said once on the feed (the owner's ruling on ask 3, 2026-11-27): every
+ * kind but a row that only moved CKB (`movesOnlyCkb`), who moved how much, the feed's reason to be,
+ * which is as it is on every feed (ruling 2): it folds with its neighbours only, in its place.
+ */
+const routine = (subject: RunSubject) => !movesOnlyCkb(subject);
 
 type FeedTab = 'activity' | 'transactions';
 
@@ -53,10 +68,14 @@ const TABS: (Tab<FeedTab> & { viewAll: string })[] = [
  * transactions, one tab at a time, in compact two-line rows. Both lists stay live while hidden:
  * activity polls, and transactions also take the realtime socket's new_transaction pushes.
  *
- * The activity tab folds runs of the same routine activity by the one rule, as /activities does
- * (`ActivityRuns`; ruling 2): it reads FEED_READ rows and draws the first FEED_ROWS runs. A run's
- * count goes on to /activities rather than opening here: the feed keeps its FEED_ROWS rows beside
- * the day's figures, and a poll that slides the read could take an opened run out of them.
+ * The activity tab folds the same activity by the one rule (`ActivityRuns`; ruling 2) and says a
+ * routine kind once (ruling on ask 3): a routine kind's runs among the FEED_READ rows read are one
+ * row, which counts all its rows read and stands where its newest stands; a row that only moved CKB
+ * (`movesOnlyCkb`) is no routine kind and is as it is: it folds with its neighbours only, in its
+ * place, and a lone one is drawn whole, who moved how much. It draws the first FEED_ROWS. A run's
+ * count goes on to /activities rather than opening here: the feed keeps its rows beside the day's
+ * figures, a poll that slides the read could take an opened run out of them, and a routine kind's
+ * rows do not stand together in time.
  */
 export function ActivityFeed() {
   const [tab, setTab] = useState<FeedTab>('activity');
@@ -127,10 +146,12 @@ export function ActivityFeed() {
 }
 
 /**
- * The activity tab's rows: the read folded into runs by the one rule (`ActivityRuns`), its first
- * FEED_ROWS runs drawn, a run one row whose count goes on to /activities. A row that just arrived
- * is fresh; a run is fresh when one of its rows is (a new row that joins the run at the top lights
- * the run, and the feed keeps its FEED_ROWS rows: the last run drawn leaves when a new one comes).
+ * The activity tab's rows: the read folded into runs by the one rule (`ActivityRuns`), a routine
+ * kind's runs one run, transfers folded with their neighbours only, its first FEED_ROWS runs drawn,
+ * a run one row whose count goes on to /activities. A row that just arrived is fresh; a run is
+ * fresh when one of its rows is (a new row of a routine kind drawn joins its run, lights it and
+ * takes it to the top, where its newest now stands; a new transfer joins a run of transfers at the
+ * top or comes in at the top; the last run drawn leaves when the read holds more than FEED_ROWS).
  */
 function ActivityRunList({
   read,
@@ -145,8 +166,11 @@ function ActivityRunList({
         age
         maxRuns={FEED_ROWS}
         onward={RUNS_ONWARD}
-        // the route answers every row it was asked for while older ones stand: then the last run
-        // read may go on past them, and its counts say so far
+        // a routine kind is said once: its runs among the rows read are one (ruling on ask 3); a
+        // row that only moved CKB is no routine kind, and folds with its neighbours only
+        saidOnce={routine}
+        // the route answers every row it was asked for while older ones stand: then a run of any
+        // kind may go on past them, and every run's counts say so far
         more={read.length === FEED_READ}
         rows={read.map((activity) => ({
           key: activity.txHash,

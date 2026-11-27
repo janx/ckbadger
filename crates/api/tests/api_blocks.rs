@@ -1659,6 +1659,75 @@ async fn block_miner_pool_is_named_by_an_exact_miner_lock() {
     assert_eq!(detail["minerPool"], serde_json::Value::Null, "{detail}");
 }
 
+/// The owner's ruling of 2026-11-27: the BUNDLED `pools.toml` names two pools
+/// by their payout locks (2Miners' own block lists, cited in the file). With
+/// no override, a block mined to the PPLNS pool's lock is `2Miners`, one mined
+/// to the SOLO pool's lock `2Miners SOLO`, and a block of another miner has no
+/// pool name. The block names its miner by the cited address too.
+#[tokio::test]
+async fn bundled_pools_name_2miners_and_2miners_solo_blocks_and_no_other_miner() {
+    use ckb_types::{packed, prelude::*};
+    let secp_lock = |args: &str| {
+        packed::Script::new_builder()
+            .code_hash(packed::Byte32::new(
+                hex::decode("9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8")
+                    .unwrap()
+                    .try_into()
+                    .unwrap(),
+            ))
+            .hash_type(1u8.into())
+            .args(ckb_types::bytes::Bytes::from(hex::decode(args).unwrap()).pack())
+            .build()
+    };
+    // The node's version text: no pool writes a tag, so only the lock names the pool.
+    let mut message = vec![0u8, 0, 0, 0, b' '];
+    message.extend_from_slice(b"0.210.0 (860c9bb 2026-09-21)");
+    let cases = [
+        (
+            secp_lock("4a336470564d07ca7059b7980481c2d59809d637"),
+            serde_json::json!("2Miners"),
+            Some("ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsq22xdj8q4jdql98qkdhnqzgrsk4nqyavdcratvu9"),
+        ),
+        (
+            secp_lock("87c713e60afa56ca8711942fc57e9666d7474694"),
+            serde_json::json!("2Miners SOLO"),
+            Some("ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqv8cuf7vzh62m9gwyv59lzha9nx6ar5d9qqkp5em"),
+        ),
+        (
+            secp_lock(&"11".repeat(20)),
+            serde_json::Value::Null,
+            None,
+        ),
+        (fixture_miner_lock(), serde_json::Value::Null, None),
+    ];
+    for (lock, pool, address) in cases {
+        let store = test_store();
+        seed_proposer_header(&store, 500, &[0x50; 32]);
+        seed_proposer_header(&store, 489, &[0x48; 32]);
+        let server = MockServer::start().await;
+        mount_block_economic_state_not_finalized(&server).await;
+        let mut config = test_config(store);
+        config.ckb_rpc_url = server.uri();
+        assert!(
+            config.metadata_path.is_none(),
+            "the bundled table, no override"
+        );
+        let app = create_router(attach_block_evidence_mined_by(
+            config,
+            &[500],
+            &lock,
+            &message,
+        ))
+        .await;
+        let (status, detail) = get_json(&app, "/blocks/500").await;
+        assert_eq!(status, StatusCode::OK, "{detail}");
+        assert_eq!(detail["minerPool"], pool, "{detail}");
+        if let Some(address) = address {
+            assert_eq!(detail["minerAddress"], address, "{detail}");
+        }
+    }
+}
+
 /// R-12: message prefixes compare the raw witness bytes from byte 0 — the
 /// versionbits word's NUL bytes included — never the decoded text.
 #[tokio::test]

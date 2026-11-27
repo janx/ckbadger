@@ -42,13 +42,22 @@
  * shows none of them. Nothing is summed: a run counts its rows, the parties that sent
  * (`runSenders`, read from every party's tags in the route's `partyIds`, drawn or not) and, a run
  * of token rows, its tokens (`runTokens`, ruling 6 of gate P), and its newest time is its first
- * row's (a feed is newest first). A run is consecutive by definition: it never crosses a row whose
- * key differs, so a row that says something else ends it.
+ * row's (a feed is newest first). A run is consecutive by definition (on every feed but the home
+ * feed, below): it never crosses a row whose key differs, so a row that says something else ends
+ * it.
  *
  * A run folds within the rows a feed has loaded. A cursor-paginated feed folds within its page: a
  * run that goes on into the next page is a second run there; a feed that appends older pages to
  * the rows it shows (the activities stream) folds across what it has appended, because those rows
  * are consecutive on the screen.
+ *
+ * One feed says a routine kind once (`foldRuns`'s `saidOnce`): the home feed, which draws a few
+ * rows of the latest it read (the owner's ruling on ask 3 of the polish review, 2026-11-27: the
+ * routine calls and the transfers alternate on chain, so its rows said one sentence three or four
+ * times). There one kind of routine activity is one run, every row of its key among the rows read,
+ * standing where its newest stands; the key is the same five points. Every other row is as it is
+ * (ruling 2: this rule): a row that only moved CKB (`movesOnlyCkb`) is no routine kind, so it folds
+ * with its neighbours only, in its place.
  *
  * A row a feed says stands alone is never folded, whatever its key: its own run, and the end of the
  * run before it (`foldRuns`'s `alone`). That is a fact the feed has of the row, not a sixth point of
@@ -106,6 +115,28 @@ export function runKey(s: RunSubject): string {
 }
 
 /**
+ * Whether a row only moved CKB: it took no protocol action and ran no type script, recognised
+ * (`recognizedTypes`) or not (`typeCalls`), and it is no cellbase (a block's reward, which comes
+ * every block). Read from the subject's own lists, the ones its key is made of, never from its
+ * words. A lock call does not count: it is a non-standard lock attached to an output, which did not
+ * run in this transaction; it names where the CKB went.
+ *
+ * The home feed's fact (the owner's ruling on ask 3 of the polish review, 2026-11-27): there one
+ * kind of ROUTINE activity is said once across the feed, and every other row is as it is (ruling 2,
+ * the consecutive fold). Such a row is no routine kind: who moved how much is its whole content, the
+ * feed's reason to be, so it is never joined with transfers elsewhere in the feed; transfers that
+ * stand together fold into one run, as on /activities, and a lone one is drawn whole.
+ */
+export function movesOnlyCkb(s: RunSubject): boolean {
+  return (
+    !s.isCellbase &&
+    s.protocolActions.length === 0 &&
+    s.recognizedTypes.length === 0 &&
+    s.typeCalls.length === 0
+  );
+}
+
+/**
  * How many parties of a run's rows sent, each once by its short id (the route's `partyIds`, drawn or
  * not: the first 20 bytes of its lock hash, or the prefix a protocol named it by), read from the
  * senders bit its tags carry (`TAG_INPUT`): a count, the folded row's "N senders". Every committed
@@ -151,20 +182,39 @@ export function runTokens(subjects: readonly RunSubject[]): number | null {
   return ids.size;
 }
 
+/** How `foldRuns` gathers the rows of a key. */
+export interface FoldOptions<T> {
+  /**
+   * Whether a row's kind is said once among the rows given: such a row joins its key's one run
+   * wherever it stands, and the run stands where its first row stands (in a feed, newest first, its
+   * newest). Every other row folds with its neighbours only, as without the option. Asked only of a
+   * row that does not stand alone. The home feed alone gives it, saying a routine kind once (the
+   * owner's ruling on ask 3 of the polish review, 2026-11-27): the routine calls and the transfers
+   * alternate on chain, so its few rows said one sentence three or four times. Absent: no row's.
+   */
+  saidOnce?: (row: T) => boolean;
+}
+
 /**
  * The feed's rows in runs, in order: consecutive rows with one key are one run (a run of one is an
- * ordinary row). Every row is in exactly one run, in its place. A row `alone` says stands alone is
- * a run of its own and is never compared (its key is not asked): the rows before and after it are
- * not consecutive, so they never fold across it.
+ * ordinary row), and with `saidOnce`, every row of a kind said once is in its key's one run,
+ * consecutive or not. Every row is in exactly one run, in its order within it, and a run stands
+ * where its first row stands. A row `alone` says stands alone is a run of its own and is never
+ * compared (its key is not asked): the rows before and after it are not consecutive, so they never
+ * fold across it; a row of a kind said once stands between the others too.
  */
 export function foldRuns<T>(
   rows: readonly T[],
   keyOf: (row: T) => string,
-  alone: (row: T) => boolean = () => false
+  alone: (row: T) => boolean = () => false,
+  { saidOnce = () => false }: FoldOptions<T> = {}
 ): T[][] {
   const runs: T[][] = [];
-  // the key of the run the next row may continue; null after a row that stands alone
-  let last: string | null = null;
+  // each kind said once: its one run, by its key
+  const once = new Map<string, T[]>();
+  // the run of consecutive rows the next row may continue, and its key; none after a row that
+  // stands alone or a row of a kind said once, which stand between
+  let last: { key: string; run: T[] } | null = null;
   for (const row of rows) {
     if (alone(row)) {
       runs.push([row]);
@@ -172,9 +222,22 @@ export function foldRuns<T>(
       continue;
     }
     const key = keyOf(row);
-    if (last !== null && key === last) runs[runs.length - 1].push(row);
-    else runs.push([row]);
-    last = key;
+    if (saidOnce(row)) {
+      last = null;
+      const run = once.get(key);
+      if (run !== undefined) run.push(row);
+      else {
+        const started = [row];
+        once.set(key, started);
+        runs.push(started);
+      }
+      continue;
+    }
+    if (last !== null && last.key === key) last.run.push(row);
+    else {
+      last = { key, run: [row] };
+      runs.push(last.run);
+    }
   }
   return runs;
 }
