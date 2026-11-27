@@ -1,0 +1,107 @@
+import { bytes, envelope, hex, transaction } from '@/__tests__/utils/bitcoin-tx';
+import {
+  INSCRIPTION_HOST,
+  fetchInscription,
+  imageType,
+  inscriptionTxUrl,
+  readInscription,
+} from '@/lib/btcfs-inscription';
+
+const PNG = bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], new Array(300).fill(1));
+const JPEG = bytes([0xff, 0xd8, 0xff, 0xe0], new Array(40).fill(2));
+
+describe('reading a DOB inscription out of its Bitcoin transaction', () => {
+  it('takes the n-th envelope’s file, its pushes joined, its declared image type kept', () => {
+    const tx = transaction([envelope('image/png', PNG, 100), envelope('image/jpeg', JPEG)]);
+    const first = readInscription(tx.raw, { txid: tx.txid, index: 0 });
+    expect(first.mediaType).toBe('image/png');
+    expect(hex(first.bytes)).toBe(hex(PNG));
+    const second = readInscription(tx.raw, { txid: tx.txid, index: 1 });
+    expect(second.mediaType).toBe('image/jpeg');
+    expect(hex(second.bytes)).toBe(hex(JPEG));
+  });
+
+  it('reads the image type from the bytes where the envelope declares none of its own', () => {
+    // the mainnet inscription 02017289…b69i0 declares application/octet-stream over a JPEG
+    const tx = transaction([envelope('application/octet-stream', JPEG)]);
+    expect(readInscription(tx.raw, { txid: tx.txid, index: 0 }).mediaType).toBe('image/jpeg');
+  });
+
+  it('refuses a transaction whose bytes are not the id asked for', () => {
+    const tx = transaction([envelope('image/png', PNG)]);
+    const other = 'ab'.repeat(32);
+    expect(() => readInscription(tx.raw, { txid: other, index: 0 })).toThrow(
+      `the transaction sent is ${tx.txid}, not ${other}`
+    );
+  });
+
+  it('refuses an index past the envelopes the transaction holds, and a file that is no image', () => {
+    const tx = transaction([envelope('image/png', PNG)]);
+    expect(() => readInscription(tx.raw, { txid: tx.txid, index: 1 })).toThrow(
+      'it holds no inscription i1 (1 DOB envelope)'
+    );
+    const text = transaction([envelope('text/plain', bytes('hello'))]);
+    expect(() => readInscription(text.raw, { txid: text.txid, index: 0 })).toThrow(
+      'inscription i0 is text/plain, not an image'
+    );
+  });
+
+  it('refuses bytes that are not one whole transaction', () => {
+    const tx = transaction([envelope('image/png', PNG)]);
+    expect(() => readInscription(tx.raw.slice(0, -10), { txid: tx.txid, index: 0 })).toThrow(
+      /not a whole Bitcoin transaction/
+    );
+    expect(() => readInscription(`${tx.raw}00`, { txid: tx.txid, index: 0 })).toThrow(
+      /not a whole Bitcoin transaction/
+    );
+  });
+
+  it('names an image by its bytes: PNG, JPEG, GIF, WebP and SVG; nothing else', () => {
+    expect(imageType('application/octet-stream', PNG)).toBe('image/png');
+    expect(imageType('', bytes('GIF89a', [0, 0]))).toBe('image/gif');
+    expect(imageType('', bytes('RIFF', [0, 0, 0, 0], 'WEBPVP8 '))).toBe('image/webp');
+    expect(imageType('text/plain', bytes('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBe(
+      'image/svg+xml'
+    );
+    expect(imageType('image/avif', bytes([1, 2, 3]))).toBe('image/avif');
+    expect(imageType('application/json', bytes('{"a":1}'))).toBeNull();
+  });
+});
+
+describe('fetching it, on the reader’s click only', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('asks mempool.space for the raw transaction, with no referrer, no credentials, no cache', async () => {
+    const tx = transaction([envelope('image/png', PNG)]);
+    const fetchSpy = vi
+      .spyOn(globalThis, 'fetch')
+      .mockResolvedValue(new Response(tx.raw, { status: 200 }));
+    const controller = new AbortController();
+    const file = await fetchInscription({ txid: tx.txid, index: 0 }, 'mainnet', controller.signal);
+    expect(file.mediaType).toBe('image/png');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchSpy.mock.calls[0];
+    expect(url).toBe(`https://mempool.space/api/tx/${tx.txid}/hex`);
+    expect(init).toMatchObject({
+      referrerPolicy: 'no-referrer',
+      credentials: 'omit',
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    expect(INSCRIPTION_HOST).toBe('mempool.space');
+  });
+
+  it('says what the host answered when it is no transaction', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('nope', { status: 404 }));
+    await expect(
+      fetchInscription({ txid: 'ab'.repeat(32), index: 0 }, 'mainnet', new AbortController().signal)
+    ).rejects.toThrow('mempool.space answered 404');
+  });
+
+  it('names a host for mainnet inscriptions only (a testnet inscription’s network is not established)', () => {
+    expect(inscriptionTxUrl('ab'.repeat(32), 'mainnet')).toBe(
+      `https://mempool.space/api/tx/${'ab'.repeat(32)}/hex`
+    );
+    expect(inscriptionTxUrl('ab'.repeat(32), 'testnet')).toBeNull();
+  });
+});

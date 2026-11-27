@@ -1,0 +1,232 @@
+/**
+ * The file a `btcfs://<txid>i<n>` names, read out of its Bitcoin transaction (ruling 5 of the
+ * polish plan, 2026-11-26: the page fetches nothing off-chain on its own; the reader clicks once
+ * and the image loads in the page; the choice is not remembered).
+ *
+ * A DOB inscription is the n-th envelope tagged "DOB" in the transaction's witness (`lib/btcfs.ts`):
+ * `OP_0 OP_IF "DOB" 1 <content type> OP_0 <body pushes…> OP_ENDIF`, the ordinals layout under its
+ * own tag, so no ordinals indexer serves it. The page reads it from the transaction itself: one
+ * GET of the raw transaction from mempool.space (the explorer the page already links for the
+ * inscription), with no referrer, no credentials and no cache, then checks that those bytes ARE the
+ * transaction asked for (their double SHA-256 is its id), so the image shown is what Bitcoin holds,
+ * whoever relayed it. Nothing is kept: the caller holds the bytes for as long as it draws them.
+ */
+import type { BtcfsInscription } from '@/lib/btcfs';
+import { sha256 } from '@/lib/sha256';
+
+/** The one host an inscription is read from. */
+export const INSCRIPTION_HOST = 'mempool.space';
+
+/**
+ * The raw transaction's address at the host, for mainnet inscriptions; which Bitcoin network a
+ * testnet DOB's inscription names is not established (`bitcoinTxHref`), so other networks have
+ * none and their pictures are not loaded.
+ */
+export function inscriptionTxUrl(txid: string, network: string): string | null {
+  if (!/^[0-9a-f]{64}$/.test(txid)) throw new Error(`Invalid Bitcoin txid ${JSON.stringify(txid)}`);
+  return network === 'mainnet' ? `https://${INSCRIPTION_HOST}/api/tx/${txid}/hex` : null;
+}
+
+export interface InscriptionFile {
+  /** An image type a browser draws: the envelope's own, else read from the bytes. */
+  mediaType: string;
+  bytes: Uint8Array<ArrayBuffer>;
+}
+
+const hexOf = (b: Uint8Array) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+const startsWith = (b: Uint8Array, prefix: readonly number[], at = 0) =>
+  prefix.every((x, i) => b[at + i] === x);
+const ascii = (s: string) => Array.from(s, (c) => c.charCodeAt(0));
+
+/**
+ * The image type of a file: its declared type where that is an image's, else the type its first
+ * bytes name (PNG, JPEG, GIF, WebP, SVG); null for a file that is no image a browser draws.
+ */
+export function imageType(declared: string, bytes: Uint8Array): string | null {
+  const type = declared.split(';')[0].trim().toLowerCase();
+  if (type.startsWith('image/')) return type;
+  if (startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png';
+  if (startsWith(bytes, [0xff, 0xd8, 0xff])) return 'image/jpeg';
+  if (startsWith(bytes, ascii('GIF87a')) || startsWith(bytes, ascii('GIF89a'))) return 'image/gif';
+  if (startsWith(bytes, ascii('RIFF')) && startsWith(bytes, ascii('WEBP'), 8)) return 'image/webp';
+  const head = new TextDecoder().decode(bytes.slice(0, 512)).trimStart();
+  if (/^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(head)) return 'image/svg+xml';
+  return null;
+}
+
+/** A cursor over a transaction's bytes; any read past its end is a transaction cut short. */
+class Bytes {
+  at = 0;
+  constructor(readonly b: Uint8Array) {}
+  take(n: number): Uint8Array {
+    if (n < 0 || this.at + n > this.b.length) throw new Error('cut short');
+    const out = this.b.subarray(this.at, this.at + n);
+    this.at += n;
+    return out;
+  }
+  varint(): number {
+    const first = this.take(1)[0];
+    if (first < 0xfd) return first;
+    const wide = this.take(first === 0xfd ? 2 : first === 0xfe ? 4 : 8);
+    let n = 0;
+    for (let i = wide.length - 1; i >= 0; i--) n = n * 256 + wide[i];
+    if (!Number.isSafeInteger(n)) throw new Error('a count past any transaction');
+    return n;
+  }
+}
+
+/** The parts of a transaction this file reads: its id, made here, and every input's witness. */
+function parseTransaction(raw: Uint8Array): { txid: string; witnesses: Uint8Array[][] } {
+  const r = new Bytes(raw);
+  try {
+    const version = r.take(4);
+    const segwit = raw[r.at] === 0x00 && raw[r.at + 1] === 0x01;
+    if (segwit) r.take(2);
+    const body = r.at;
+    const inputs = r.varint();
+    for (let i = 0; i < inputs; i++) {
+      r.take(36);
+      r.take(r.varint());
+      r.take(4);
+    }
+    const outputs = r.varint();
+    for (let i = 0; i < outputs; i++) {
+      r.take(8);
+      r.take(r.varint());
+    }
+    const bodyEnd = r.at;
+    const witnesses: Uint8Array[][] = [];
+    if (segwit)
+      for (let i = 0; i < inputs; i++) {
+        const items = r.varint();
+        const stack: Uint8Array[] = [];
+        for (let k = 0; k < items; k++) stack.push(r.take(r.varint()));
+        witnesses.push(stack);
+      }
+    const locktime = r.take(4);
+    if (r.at !== raw.length) throw new Error(`${raw.length - r.at} bytes after its lock time`);
+    // the id: the double SHA-256 of the transaction without its witness, its bytes reversed
+    const stripped = new Uint8Array(4 + (bodyEnd - body) + 4);
+    stripped.set(version, 0);
+    stripped.set(raw.subarray(body, bodyEnd), 4);
+    stripped.set(locktime, 4 + (bodyEnd - body));
+    return { txid: hexOf(sha256(sha256(stripped)).reverse()), witnesses };
+  } catch (e) {
+    throw new Error(`not a whole Bitcoin transaction (${(e as Error).message})`);
+  }
+}
+
+type Op = { op: number; data: Uint8Array | null };
+
+/** A script's operations, a push with its data; null for bytes that are no script (a signature). */
+function scriptOps(script: Uint8Array): Op[] | null {
+  const r = new Bytes(script);
+  const ops: Op[] = [];
+  try {
+    while (r.at < script.length) {
+      const op = r.take(1)[0];
+      if (op === 0x00) ops.push({ op, data: new Uint8Array(0) });
+      else if (op <= 0x4b) ops.push({ op, data: r.take(op) });
+      else if (op <= 0x4e) {
+        const size = r.take(op === 0x4c ? 1 : op === 0x4d ? 2 : 4);
+        let n = 0;
+        for (let i = size.length - 1; i >= 0; i--) n = n * 256 + size[i];
+        ops.push({ op, data: r.take(n) });
+      } else if (op >= 0x51 && op <= 0x60) ops.push({ op, data: Uint8Array.of(op - 0x50) });
+      else ops.push({ op, data: null });
+    }
+  } catch {
+    return null;
+  }
+  return ops;
+}
+
+const DOB_TAG = ascii('DOB');
+const OP_IF = 0x63;
+const OP_ENDIF = 0x68;
+
+/** Every DOB envelope in a witness item, in order: its content type and its body. */
+function envelopes(
+  item: Uint8Array,
+  txid: string
+): { contentType: string; body: Uint8Array<ArrayBuffer> }[] {
+  const ops = scriptOps(item);
+  if (!ops) return [];
+  const found: { contentType: string; body: Uint8Array<ArrayBuffer> }[] = [];
+  for (let i = 0; i + 2 < ops.length; i++) {
+    const tag = ops[i + 2].data;
+    if (
+      ops[i].op !== 0x00 ||
+      ops[i + 1].op !== OP_IF ||
+      !tag ||
+      tag.length !== DOB_TAG.length ||
+      !startsWith(tag, DOB_TAG)
+    )
+      continue;
+    let contentType = '';
+    const parts: Uint8Array[] = [];
+    let j = i + 3;
+    let inBody = false;
+    for (; j < ops.length && ops[j].op !== OP_ENDIF; j++) {
+      const data = ops[j].data;
+      if (data === null)
+        throw new Error(`${txid}: a DOB envelope holds operation 0x${ops[j].op.toString(16)}`);
+      if (inBody) parts.push(data);
+      else if (data.length === 0) inBody = true;
+      else {
+        const value = ops[++j]?.data;
+        if (!value) throw new Error(`${txid}: a DOB envelope's field ${hexOf(data)} has no value`);
+        if (data.length === 1 && data[0] === 1) contentType = new TextDecoder().decode(value);
+      }
+    }
+    if (j >= ops.length) throw new Error(`${txid}: a DOB envelope is not closed`);
+    const body = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    parts.reduce((at, p) => (body.set(p, at), at + p.length), 0);
+    found.push({ contentType, body });
+    i = j;
+  }
+  return found;
+}
+
+/**
+ * The image an inscription holds, read from its transaction's raw hex: the transaction must be the
+ * one asked for, hold the n-th DOB envelope, and that envelope's file must be an image.
+ */
+export function readInscription(rawHex: string, inscription: BtcfsInscription): InscriptionFile {
+  const clean = rawHex.trim();
+  if (!/^([0-9a-f]{2})+$/i.test(clean)) throw new Error('not a whole Bitcoin transaction (no hex)');
+  const raw = Uint8Array.from(clean.match(/../g)!, (h) => parseInt(h, 16));
+  const { txid, witnesses } = parseTransaction(raw);
+  if (txid !== inscription.txid)
+    throw new Error(`the transaction sent is ${txid}, not ${inscription.txid}`);
+  const all = witnesses.flat().flatMap((item) => envelopes(item, txid));
+  const file = all[inscription.index];
+  if (!file)
+    throw new Error(
+      `it holds no inscription i${inscription.index} (${all.length} DOB envelope${all.length === 1 ? '' : 's'})`
+    );
+  const mediaType = imageType(file.contentType, file.body);
+  if (mediaType === null)
+    throw new Error(
+      `inscription i${inscription.index} is ${file.contentType || 'of no stated type'}, not an image`
+    );
+  return { mediaType, bytes: file.body };
+}
+
+/** One GET, on the reader's click: the raw transaction, read and checked. */
+export async function fetchInscription(
+  inscription: BtcfsInscription,
+  network: string,
+  signal: AbortSignal
+): Promise<InscriptionFile> {
+  const url = inscriptionTxUrl(inscription.txid, network);
+  if (url === null) throw new Error(`no host is established for ${network} inscriptions`);
+  const response = await fetch(url, {
+    signal,
+    referrerPolicy: 'no-referrer',
+    credentials: 'omit',
+    cache: 'no-store',
+  });
+  if (!response.ok) throw new Error(`${INSCRIPTION_HOST} answered ${response.status}`);
+  return readInscription(await response.text(), inscription);
+}
