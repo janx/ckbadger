@@ -141,6 +141,7 @@ function Summary({ view }: { view: SummaryView }) {
           {view.ckbMoved.text}
         </Kpi>
       </dl>
+      {/* the pair's one grid (lane K, 4.9): each list two of its rows, title and rows */}
       <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-x-10 gap-y-[22px]">
         <RankedBars
           testId="home-activity-types"
@@ -153,7 +154,6 @@ function Summary({ view }: { view: SummaryView }) {
           title={`By script, share of ${formatCount(view.scriptCalls, 'call')}`}
           titleHref="/charts/most-utilized-scripts"
           rows={view.scripts}
-          wideLabels
         />
       </div>
     </>

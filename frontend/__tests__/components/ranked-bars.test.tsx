@@ -27,7 +27,9 @@ describe('RankedBars', () => {
     const script = screen.getByRole('link', { name: /Script call/ });
     // CH-14 (re-pinned): the one percentage of its count in the total, two decimals (was '81.4%')
     expect(script).toHaveTextContent('81.40%');
-    expect(script.className).toContain('grid-cols-[92px_minmax(0,1fr)_52px]');
+    // re-pinned on purpose (lane K, 4.9): the one grid every list takes (it was a fixed 92 px
+    // label column for the types)
+    expect(script.className).toContain('grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_52px]');
 
     const fills = document.querySelectorAll<HTMLElement>('[data-role="share-fill"]');
     // the width from the exact parts at two decimals; the style reads it back without its 0
@@ -65,18 +67,49 @@ describe('RankedBars', () => {
     expect(dao.className).not.toContain('hover:');
   });
 
-  it('gives long script names a flexible, truncating column', () => {
+  // re-pinned on purpose (lane K, 4.9): every list's rows take one grid (the types' had a fixed
+  // 92 px label column beside the scripts' flexible one, their tracks 114 and 90 px side by side)
+  it('gives long script names a flexible, truncating column, the grid every list takes', () => {
     render(
-      <RankedBars
-        title="By script, share of 11,300 calls"
-        rows={[
-          { key: 'a', label: '.bit Time Index State', count: 485, total: 1000, href: '/scripts/x' },
-        ]}
-        wideLabels
-      />
+      <>
+        <RankedBars
+          title="By script, share of 11,300 calls"
+          rows={[
+            {
+              key: 'a',
+              label: '.bit Time Index State',
+              count: 485,
+              total: 1000,
+              href: '/scripts/x',
+            },
+          ]}
+        />
+        <RankedBars
+          title="By type, share of 6,349 transactions"
+          rows={[{ key: 'b', label: 'ckb transfers', count: 10, total: 100, href: '/charts/x' }]}
+        />
+      </>
     );
     const row = screen.getByRole('link', { name: /.bit Time Index State/ });
     expect(row.className).toContain('grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_52px]');
+    expect(screen.getByRole('link', { name: /ckb transfers/ }).className).toContain(
+      'grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_52px]'
+    );
     expect(screen.getByText('.bit Time Index State')).toHaveClass('truncate');
+  });
+
+  // Lane K (4.9): a list is two rows of its pair's grid, its title's and its rows', so a title
+  // that wraps takes its neighbour's title row with it and both lists' rows stand on one line
+  it('stands as two rows of its pair’s grid: its title and its rows', () => {
+    render(
+      <RankedBars
+        testId="pair-item"
+        title="By type, share of 6,349 transactions"
+        rows={[{ key: 'b', label: 'ckb transfers', count: 10, total: 100 }]}
+      />
+    );
+    const item = screen.getByTestId('pair-item');
+    expect(item).toHaveClass('row-span-2', 'grid-rows-subgrid');
+    expect(item.children).toHaveLength(2);
   });
 });
