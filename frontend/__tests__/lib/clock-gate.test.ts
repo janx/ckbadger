@@ -38,6 +38,13 @@ type Allowlist = Readonly<Record<string, readonly Allowed[]>>;
 
 /** Reads of the wall clock under app/ and components/ that write no time on screen. */
 const WALL_CLOCK_ALLOWLIST: Allowlist = {
+  'app/network/make-land-mask.ts': [
+    {
+      reason:
+        'a script run by hand: the date it writes the land mask on, into the file it writes (polish 2026-11-26, ruling 6); nothing on screen',
+      anchor: 'new Date().toISOString().slice(0, 10)',
+    },
+  ],
   'app/network/trends.tsx': [
     {
       reason:

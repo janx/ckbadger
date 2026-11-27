@@ -115,9 +115,9 @@ export function maskModule(rows: readonly string[], sha256: string, date: string
 // is inside Natural Earth's 1:110m land polygons, release v5.1.2 (public domain,
 // https://www.naturalearthdata.com/about/terms-of-use/), read from
 // ${SOURCE_URL}
-// (sha256 ${sha256}). ${cells.toLocaleString('en-US')} of ${(ROWS * COLUMNS).toLocaleString('en-US')} cells are land.
+// (sha256 ${sha256}). Cells of land: ${cells.toLocaleString('en-US')} of ${(ROWS * COLUMNS).toLocaleString('en-US')}.
 //
-// ${ROWS} rows from the north (row 0: 90°N to ${90 - STEP}°N), ${COLUMNS} columns from the antimeridian (column 0:
+// Rows from the north: ${ROWS} (row 0: 90°N to ${90 - STEP}°N); columns from the antimeridian: ${COLUMNS} (column 0:
 // 180°W to ${180 - STEP}°W); a row is ${COLUMNS / 4} hex digits, 4 cells a digit, the first cell in its high bit.
 
 /** The size of a cell of the mask, in degrees of latitude and of longitude. */
@@ -138,7 +138,7 @@ function main(): void {
   const date = new Date().toISOString().slice(0, 10);
   const out = join(import.meta.dirname, 'land-mask.ts');
   writeFileSync(out, maskModule(rows, sha256, date));
-  process.stdout.write(`wrote ${out}: ${rows.length} rows from ${source} (sha256 ${sha256})\n`);
+  process.stdout.write(`wrote ${out} from ${source} (sha256 ${sha256})\n`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) main();

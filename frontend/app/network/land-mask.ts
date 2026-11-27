@@ -4,9 +4,9 @@
 // is inside Natural Earth's 1:110m land polygons, release v5.1.2 (public domain,
 // https://www.naturalearthdata.com/about/terms-of-use/), read from
 // https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_110m_land.geojson
-// (sha256 9e0729ee253ca7d7a5c4ae9395fb1902264c5377c52e224d13dd85010e2835d9). 5,392 of 16,200 cells are land.
+// (sha256 9e0729ee253ca7d7a5c4ae9395fb1902264c5377c52e224d13dd85010e2835d9). Cells of land: 5,392 of 16,200.
 //
-// 90 rows from the north (row 0: 90°N to 88°N), 180 columns from the antimeridian (column 0:
+// Rows from the north: 90 (row 0: 90°N to 88°N); columns from the antimeridian: 180 (column 0:
 // 180°W to 178°W); a row is 45 hex digits, 4 cells a digit, the first cell in its high bit.
 
 /** The size of a cell of the mask, in degrees of latitude and of longitude. */
