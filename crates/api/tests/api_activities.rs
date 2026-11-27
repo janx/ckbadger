@@ -1972,6 +1972,58 @@ async fn test_global_activities_expose_participant_ids_and_roles() {
     assert_eq!(participants[1]["roles"][1], "manager_to");
 }
 
+/// Polish lane K (4.4): a feed's row states the CKB its transaction moved, the sum of every
+/// party's positive CKB change: eight parties, of which the row draws the five largest changes and
+/// the fee payer, so the two smallest gains (3 and 2) are not drawn and must still be counted.
+#[tokio::test]
+async fn global_activity_rows_state_the_ckb_moved_by_every_party() {
+    use ckbadger_store::types::{ParticipantDelta, ParticipantId};
+
+    let core_store = test_store();
+    let append_only_store = test_append_only_store();
+    let tx_hash = vec![0xac; 32];
+    let party = |byte: u8, ckb_delta: i128| ParticipantDelta {
+        id: ParticipantId::lock(&[byte; 32]).unwrap(),
+        ckb_delta,
+        used_delta: 0,
+        item_deltas: vec![],
+        tags: 0,
+        roles: 0,
+    };
+    let actions = ckbadger_store::types::TxActions {
+        tx_hash: tx_hash.clone(),
+        block_hash: vec![0xbc; 32],
+        block_number: 11,
+        tx_index: 0,
+        timestamp: 1_700_000_000_000,
+        is_cellbase: false,
+        protocol_actions: vec![],
+        type_calls: vec![],
+        lock_calls: vec![],
+        recognized_type_codes: vec![],
+        participants: vec![
+            party(0x01, -1_000_105),
+            party(0x02, 600_000),
+            party(0x03, 300_000),
+            party(0x04, 50_000),
+            party(0x05, 40_000),
+            party(0x06, 10_000),
+            party(0x07, 3),
+            party(0x08, 2),
+        ],
+    };
+    seed_named_tx(&core_store, 11, &tx_hash, &actions);
+
+    let app = create_router(test_config_with_append_only(core_store, append_only_store)).await;
+    let (status, json) = fetch_json(app, "/api/v1/activities").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let row = &json["data"][0];
+    assert_eq!(row["participantCount"], 8, "{row}");
+    assert!(row["participants"].as_array().unwrap().len() < 8, "{row}");
+    // 600,000 + 300,000 + 50,000 + 40,000 + 10,000 + 3 + 2: every party's gain, drawn or not
+    assert_eq!(row["value"], "1000005", "{row}");
+}
+
 // ── Task 2.8: timestamps propagate, one pool segment, pendingSummary ─────
 
 async fn fetch_json(app: axum::Router, uri: &str) -> (StatusCode, serde_json::Value) {

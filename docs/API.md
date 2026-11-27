@@ -75,6 +75,10 @@ activity and transaction lists, and the address detail's `pendingSummary`).
   (`mint` where its net over every party rose, `burn` where it fell, `transfer` where it only
   changed hands), which the row's own delta cannot tell
 - `CursorPaginatedResponse<GlobalActivityResponse>` — tx-level global activity: a row
+  (every `GlobalActivityResponse`, wherever it is answered, carries `value`: the CKB the
+  transaction moved, the sum of every party's positive CKB change, `"0"` for a cellbase, the same
+  `TxActions::ckb_moved` the transaction list's `value` reads; a feed's row states it so its
+  magnitude can stand in a column, since the parties a row draws are not every party)
 - `Vec<GlobalActivityResponse>` — plain vector for latest: rows
 - `GET /transactions/{hash}/activity` (in `transactions.rs`'s family, built here) answers the same
   `GlobalActivityResponse` with EVERY party drawn, a cellbase's too; `404` for a hash the store has
