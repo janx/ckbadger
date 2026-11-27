@@ -239,6 +239,8 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
 
 Every item row of a collection's items (`/assets/objects/{collection_id}/items`, `/assets/identities/{collection_id}/items`) and every identity item detail carries `createdBlockTimestamp`, the header timestamp of its `createdAtBlock` in ms as a decimal string (the form a cell version's `timestamp` takes; not a cell's `createdTimestamp`, which is RFC 3339), read in one batched header read for the page in the request's pinned view; a creating block with no header is a 500 naming the item and the block. A cluster (`/spore/clusters/{cluster_id}` and each served row of `/spore/clusters`) carries `createdBlockTimestamp` the same way, `null` exactly when its `createdAtBlock` is.
 
+Each row of a cluster's gallery (`/spore/clusters/{cluster_id}/gallery`) carries `createdBlockTimestamp` too: its minting block's own header time in ms as a decimal string, from the header the route already reads for the row's `chainTime` (the running-maximum chain time the cluster's calendar files it under, kept beside it).
+
 **Params**
 
 - `ListParams` — `limit`, `type` (token|object|identity), `standard`, `cursor`, `search`, `sort_key`, `sort_direction`, `composition_tier`

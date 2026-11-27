@@ -894,6 +894,11 @@ async fn collection_gallery_rows_carry_mint_chain_time_and_owner_lock_kind() {
     assert_eq!(rows.len(), 8, "{gallery}");
     for row in rows {
         assert_eq!(row["chainTime"], "1700000000500", "{row}");
+        // polish lane L's fix round (READ-L L11): beside it, the minting block's own header time,
+        // what the row's "date · #block" says, so the date is the block page's (its chain time is
+        // block 99's, a later clock)
+        assert_eq!(row["createdAtBlock"], 100, "{row}");
+        assert_eq!(row["createdBlockTimestamp"], "1700000000100", "{row}");
         assert_eq!(row["lockKind"], "JoyID", "{row}");
         assert_eq!(
             row["lockCodeHash"],
