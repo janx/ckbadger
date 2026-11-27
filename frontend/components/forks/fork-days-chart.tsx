@@ -9,6 +9,7 @@ import { formatCount } from '@/lib/format-count';
 import { percentOf } from '@/lib/format-unit';
 import { UNCLE_RATE_TARGET } from '@/lib/fork-format';
 import { cutScaledInteger } from '@/lib/exact-integer';
+import { formatUtc8Date, formatUtc8Time } from '@/lib/utils';
 import { SVG_TEXT, centreShift, lineAscentPx } from '@/lib/chart-type';
 import { advancePx, descentPx, textPx, tightLinePx } from '@/lib/type-metrics';
 import { deviationAxis } from '@/components/charts/chart-axis';
@@ -79,34 +80,53 @@ function ratePercent(day: Day): number | null {
 }
 
 /**
- * Whether this node watched `day`: from the UTC+8 day its record starts (`observedFrom`, the
- * node record's `observedSince` on that clock; null, not live yet). Before it, a day's switches
- * were never counted, so it has none to show, and one it has is the route's fault.
+ * What this node can say of `day`'s switches (fix round, G11), from `switchesSince`, the instant the
+ * route states its switches are counted from (the node record's `observedSince`, when its bulk sync
+ * finished; null where it states none: a store that went live without a bulk build records switches
+ * with no such instant):
+ * - `unknown`: no stated start: a recorded switch is said, a day without one claims nothing;
+ * - `before`: a day before the start's UTC+8 day: not watched, its switches never counted;
+ * - `from`: the start's day: watched from the start's time on;
+ * - `whole`: watched all day.
+ * A switch counted on a day before its own start is an answer that contradicts itself, refused.
  */
-function watched(day: Day, observedFrom: string | null): boolean {
-  const seen = observedFrom !== null && day.date >= observedFrom;
-  if (!seen && day.nodeSwitches !== 0)
-    throw new Error(
-      `Fork days: ${day.date} has ${day.nodeSwitches} switches before this node watched (${observedFrom ?? 'not live'})`
-    );
-  return seen;
+type Watch = 'unknown' | 'before' | 'from' | 'whole';
+function watch(day: Day, switchesSince: string | null): Watch {
+  if (switchesSince === null) return 'unknown';
+  const from = formatUtc8Date(switchesSince);
+  if (day.date < from) {
+    if (day.nodeSwitches !== 0)
+      throw new Error(
+        `Fork days: ${day.date} has ${day.nodeSwitches} switches before the instant switches are counted from (${switchesSince})`
+      );
+    return 'before';
+  }
+  return day.date === from ? 'from' : 'whole';
 }
 
 /**
  * A day as the reading writes it: its rate (one percentage, `percentOf`, from the day's own exact
- * counts) and the counts it is computed from, then this node's switches that day, or that it was
- * not watching yet (polish 2026-11-26, 3.2: a day before it read "0 times").
+ * counts) and the counts it is computed from, then what this node can say of its switches that day
+ * (`watch`; polish 2026-11-26, 3.2: a day before it read "0 times").
  */
-const reading = (day: Day, observedFrom: string | null) =>
-  `${day.date} · ${
+const reading = (day: Day, switchesSince: string | null) => {
+  const rate = `${day.date} · ${
     day.canonicalBlocks === 0
       ? 'no canonical block'
       : `uncle rate ${percentOf(BigInt(day.uncles), BigInt(day.canonicalBlocks))} · ${formatCount(day.uncles, 'uncle')} in ${formatCount(day.canonicalBlocks, 'block')}`
-  } · ${
-    watched(day, observedFrom)
-      ? `this node switched branches ${formatCount(day.nodeSwitches, 'time')}`
-      : 'this node was not watching yet'
   }`;
+  const switched = `switched branches ${formatCount(day.nodeSwitches, 'time')}`;
+  switch (watch(day, switchesSince)) {
+    case 'unknown':
+      return day.nodeSwitches > 0 ? `${rate} · this node ${switched}` : rate;
+    case 'before':
+      return `${rate} · this node was not watching yet`;
+    case 'from':
+      return `${rate} · this node watched from ${formatUtc8Time(switchesSince!)} and ${switched}`;
+    case 'whole':
+      return `${rate} · this node ${switched}`;
+  }
+};
 
 /** The hover / tap state of the days, by date, held by the page so the reading can sit under the hero. */
 export function useForkDaysPin(): PinnedReadout<string> {
@@ -134,12 +154,12 @@ function activeDay(days: readonly Day[], pin: PinnedReadout<string>): number | n
 export function ForkDaysPlot({
   days,
   pin,
-  observedFrom,
+  switchesSince,
 }: {
   days: readonly Day[];
   pin: PinnedReadout<string>;
-  /** The UTC+8 day this node's record starts; null while it is not live. */
-  observedFrom: string | null;
+  /** The instant this node's switches are counted from, the route's; null where it states none. */
+  switchesSince: string | null;
 }) {
   // Days are named by date, so a refetched window keeps the same day (or lets a gone day go).
   const active = activeDay(days, pin);
@@ -182,11 +202,9 @@ export function ForkDaysPlot({
   const sy = (v: number) => panelBase - (v / switches.cap) * SWITCHES_H;
   const H = panelBase + AXIS;
   const target = y(TARGET_PERCENT);
-  // the days this node did not watch, a stretch before its record starts
-  const seen = days.map((day) => watched(day, observedFrom));
-  const unseen = seen.filter((s) => !s).length;
-  if (seen.some((s, i) => !s && i > 0 && seen[i - 1]))
-    throw new Error('Fork days: a day this node did not watch after one it did');
+  // the days this node did not watch, a stretch before the instant its switches are counted from
+  // (none drawn where the route states no such instant: nothing is claimed of a day it cannot know)
+  const unseen = days.filter((day) => watch(day, switchesSince) === 'before').length;
   const unseenWidth = unseen * bw;
   // the target's key at the key band's right end: its words, and its dash before them
   const targetTextX = W;
@@ -336,7 +354,7 @@ export function ForkDaysPlot({
               className="cursor-pointer"
               opacity={active === null || active === i ? 1 : 0.55}
             >
-              <title>{reading(day, observedFrom)}</title>
+              <title>{reading(day, switchesSince)}</title>
               <rect
                 x={lane + i * bw}
                 y={TOP}
@@ -416,11 +434,11 @@ export function ForkDaysPlot({
 export function ForkDaysReading({
   days,
   pin,
-  observedFrom,
+  switchesSince,
 }: {
   days: readonly Day[];
   pin: PinnedReadout<string>;
-  observedFrom: string | null;
+  switchesSince: string | null;
 }) {
   const active = activeDay(days, pin);
   return (
@@ -428,9 +446,9 @@ export function ForkDaysReading({
       <ReadoutRow
         label="Day readout"
         pinned={active !== null && pin.showingPin}
-        idle={reading(days[days.length - 1], observedFrom)}
+        idle={reading(days[days.length - 1], switchesSince)}
       >
-        {active === null ? null : reading(days[active], observedFrom)}
+        {active === null ? null : reading(days[active], switchesSince)}
       </ReadoutRow>
     </div>
   );

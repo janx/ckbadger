@@ -21,18 +21,19 @@ type Days = typeof days;
 
 /**
  * The page's wiring (hierarchy v3): the plot in the hero section, its reading under it; this
- * node watched from `observedFrom` (by default its first day: every day observed).
+ * node's switches counted from `since`, the route's instant (by default before the window: every
+ * day watched whole; fix round, G11: it was a UTC+8 day).
  */
-function Chart({ days: list, observedFrom }: { days: Days; observedFrom?: string | null }) {
+function Chart({ days: list, since }: { days: Days; since?: string | null }) {
   const pin = useForkDaysPin();
-  const from = observedFrom === undefined ? list[0].date : observedFrom;
+  const from = since === undefined ? '2026-10-01T00:00:00Z' : since;
   return (
     <>
       <section aria-label="hero">
-        <ForkDaysPlot days={list} pin={pin} observedFrom={from} />
+        <ForkDaysPlot days={list} pin={pin} switchesSince={from} />
       </section>
       <div data-testid="under">
-        <ForkDaysReading days={list} pin={pin} observedFrom={from} />
+        <ForkDaysReading days={list} pin={pin} switchesSince={from} />
       </div>
     </>
   );
@@ -292,7 +293,7 @@ describe('ForkDaysChart (grey uncles with jade node switches, FF-L2)', () => {
   // no switch, one bar and blank days, and read "switched branches 0 times"
   describe('the days this node did not watch', () => {
     it('draws them as not observed in the switches’ panel, never as empty days', () => {
-      const { container } = render(<Chart days={days} observedFrom="2026-10-21" />);
+      const { container } = render(<Chart days={days} since="2026-10-20T18:00:00Z" />);
       const band = container.querySelector('[data-role="not-observed"]')!;
       expect(band).not.toBeNull();
       const rect = band.querySelector('rect')!;
@@ -308,23 +309,49 @@ describe('ForkDaysChart (grey uncles with jade node switches, FF-L2)', () => {
     });
 
     it('reads such a day as not watched, never as no switch', () => {
-      const { container } = render(<Chart days={days} observedFrom="2026-10-21" />);
+      const { container } = render(<Chart days={days} since="2026-10-20T18:00:00Z" />);
       fireEvent.mouseEnter(container.querySelectorAll('[data-day]')[0]);
       expect(screen.getByTestId('fork-day-reading')).toHaveTextContent(
         /^2026-10-20 · uncle rate .+ · this node was not watching yet/
       );
     });
 
-    it('draws every day as not observed while this node is not live', () => {
-      const quiet = days.map((d) => ({ ...d, nodeSwitches: 0 }));
-      const { container } = render(<Chart days={quiet} observedFrom={null} />);
-      expect(container.querySelector('[data-role="not-observed"]')).not.toBeNull();
-      expect(container.querySelectorAll('[data-switches]')).toHaveLength(0);
+    // Re-pinned on purpose (fix round, G11): the start is the route's `observedSince`, which is
+    // when bulk sync finished; on a store that went live without a bulk build it is null while
+    // switches are recorded. With no stated start the page draws no not-observed band and claims
+    // nothing about a day it cannot know (it drew every day as not observed, and threw on a switch).
+    it('draws no not-observed band without a stated start, and its recorded switches', () => {
+      const { container } = render(<Chart days={days} since={null} />);
+      expect(container.querySelector('[data-role="not-observed"]')).toBeNull();
+      expect(container.querySelectorAll('[data-switches]')).toHaveLength(2);
+      fireEvent.mouseEnter(container.querySelectorAll('[data-day]')[1]);
+      expect(screen.getByTestId('fork-day-reading')).toHaveTextContent(
+        /this node switched branches 12 times(tap or hover)?$/
+      );
+      // a day without a recorded switch: no claim of none
+      fireEvent.mouseEnter(container.querySelectorAll('[data-day]')[0]);
+      const reading = screen.getByTestId('fork-day-reading').textContent!;
+      expect(reading).not.toMatch(/0 times|not watching/);
+      expect(reading).toMatch(/^2026-10-20 · uncle rate .+ in 9,000 blocks/);
     });
 
-    it('refuses a switch on a day this node did not watch', () => {
-      expect(() => render(<Chart days={days} observedFrom="2026-10-22" />)).toThrow(
-        /2026-10-21 has 12 switches before this node watched/
+    it('reads the first watched day as watched from the instant switches are counted from', () => {
+      // 18:00 UTC on 10-20 is 02:00 UTC+8 on 10-21
+      const { container } = render(<Chart days={days} since="2026-10-20T18:00:00Z" />);
+      fireEvent.mouseEnter(container.querySelectorAll('[data-day]')[1]);
+      expect(screen.getByTestId('fork-day-reading')).toHaveTextContent(
+        /· this node watched from 02:00:00 UTC\+8 and switched branches 12 times(tap or hover)?$/
+      );
+      fireEvent.mouseEnter(container.querySelectorAll('[data-day]')[2]);
+      expect(screen.getByTestId('fork-day-reading')).toHaveTextContent(
+        /· this node switched branches 3 times(tap or hover)?$/
+      );
+    });
+
+    it('refuses only an answer that contradicts itself: a switch counted before its own start', () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      expect(() => render(<Chart days={days} since="2026-10-21T18:00:00Z" />)).toThrow(
+        /2026-10-21 has 12 switches before the instant switches are counted from/
       );
     });
   });
