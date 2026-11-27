@@ -117,7 +117,12 @@ it('retains collection evidence and reports a failed background refresh', async 
 it('shows an m-NFT class its real holder buckets and no DOB blueprint line (#3)', async () => {
   vi.mocked(api.getCollectionInsights).mockResolvedValue(mnftCollectionInsightsProducer);
   render(<CollectionDetail id={'0x' + '8f'.repeat(24)} kind="object" />);
-  expect(await screen.findByText('Full collection: 2 holders · 8 items')).toBeInTheDocument();
+  // re-pinned on purpose (polish lane H, 2.3): no "Full collection: N holders · M items" over the buckets (the Holders fact and
+  // the figure say them); the buckets are the class's real ones
+  expect(
+    await screen.findByRole('table', { name: 'Holders by how many items they hold' })
+  ).toBeInTheDocument();
+  expect(screen.queryByText(/^Full collection/)).toBeNull();
   expect(api.getCollectionInsights).toHaveBeenCalledWith('0x' + '8f'.repeat(24), 'object');
   expect(screen.queryByText('No DOB blueprint in this collection.')).not.toBeInTheDocument();
   expect(screen.queryByText('No current holders.')).not.toBeInTheDocument();

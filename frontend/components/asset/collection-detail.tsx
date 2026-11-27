@@ -559,19 +559,12 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
       ) : (
         <AssetReadState label="capacity history" error={chart.error} read={chart} />
       )}
-      {kind !== 'identity' && mints !== undefined && transfers !== undefined && (
-        // counts with their nouns, figures: the reading ink (ink roles; it stood quiet)
+      {/* The H-multiplier beside the history: its reading alone. Its mints and transfers ("Minted
+          in 5,040 transactions · 1,376 transfers since") are the Transactions fact's, said once
+          (polish lane H, 2.3). */}
+      {kind !== 'identity' && held !== null && occupied !== null && occupied > BigInt(0) && (
         <div className="text-text text-small">
-          {/* PA-25: one separated list, each count with its noun */}
-          <Dotted
-            parts={[
-              `Minted in ${formatCount(mints, 'transaction')}`,
-              `${formatCount(transfers, 'transfer')} since`,
-              held !== null && occupied !== null && occupied > BigInt(0) && (
-                <HMultiplierReading held={held} occupied={occupied} />
-              ),
-            ]}
-          />
+          <HMultiplierReading held={held} occupied={occupied} />
         </div>
       )}
     </div>
@@ -665,7 +658,13 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
               collects="objects"
             />
             {counts && (
-              <CompositionSet counts={counts} total={data.liveCount} caption={permanence(counts)} />
+              <CompositionSet
+                counts={counts}
+                total={data.liveCount}
+                caption={permanence(counts)}
+                // the live count is the figure above (polish lane H, 2.3)
+                totalStated
+              />
             )}
           </div>
         ) : (

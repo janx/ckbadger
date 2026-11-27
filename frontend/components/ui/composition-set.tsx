@@ -125,6 +125,13 @@ export interface CompositionSetProps {
   label?: string;
   /** The right-hand meta word on the first line. */
   aside?: ReactNode;
+  /**
+   * The page states the set's size above it (a collection's "objects live" figure): the line says
+   * how many are fully on-chain without "of M" ("all", "none" or the count), and a tier that holds
+   * the whole set reads "all" in the legend (polish lane H, 2.3: a cluster's 5,040 stood in its
+   * figure, "5,040 of 5,040 fully on-chain" and "BTC+CKB 5,040").
+   */
+  totalStated?: boolean;
   /** The inventory filters by tier: the legend becomes the filter chips, "All" first. */
   filter?: {
     selected: string | undefined;
@@ -141,6 +148,7 @@ export function CompositionSet({
   caption,
   label = 'Object composition',
   aside = 'composition',
+  totalStated = false,
   filter,
   className,
 }: CompositionSetProps) {
@@ -188,7 +196,7 @@ export function CompositionSet({
           data-count
           className={cn('tabular-nums', zero ? 'text-text-dim' : 'text-text-bright')}
         >
-          {n(v)}
+          {totalStated && v === total && total > 0 ? 'all' : n(v)}
         </span>
       </>
     );
@@ -198,7 +206,13 @@ export function CompositionSet({
       <div className="text-body flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5">
         <span>
           <span className="text-text-bright font-medium tabular-nums">
-            {n(fully)} of {n(total)}
+            {!totalStated
+              ? `${n(fully)} of ${n(total)}`
+              : fully === total
+                ? 'all'
+                : fully === 0
+                  ? 'none'
+                  : n(fully)}
           </span>{' '}
           <span className="text-text">
             {noun === 'objects' ? '' : `${noun} are `}fully on-chain

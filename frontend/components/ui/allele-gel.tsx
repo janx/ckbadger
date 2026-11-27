@@ -493,8 +493,9 @@ function Gel({
       </div>
       {/* Visual pass: as SVG text this line was clipped once a gel had 16 lanes; it wraps here. */}
       <p className="text-text-dim text-meta max-w-measure mt-1">
-        variants per gene ↑ · one lane per gene, in DNA order · band thickness = share of all{' '}
-        {unitText(formatCount(total, 'object'))}, common at the top, rare below
+        {/* the share of all objects, whose count is the page's figure (polish lane H, 2.3) */}
+        variants per gene ↑ · one lane per gene, in DNA order · band thickness = share of all
+        objects, common at the top, rare below
       </p>
     </>
   );

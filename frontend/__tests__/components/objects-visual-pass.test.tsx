@@ -51,7 +51,8 @@ it('writes the allele gel caption as wrapping text, not clipped SVG text', () =>
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   // the count is one unit (B3 round 4, task 3): the caption is read across its span
-  const caption = screen.getByText(fullText(/band thickness = share of all 90 objects/));
+  // re-pinned on purpose (polish lane H, 2.3): no count in it, the page's figure states it
+  const caption = screen.getByText(fullText(/band thickness = share of all objects/));
   expect(caption.closest('svg')).toBeNull();
 });
 

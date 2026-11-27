@@ -466,7 +466,8 @@ export function droppedGenesCaption(dropped: readonly DroppedGene[], objects: nu
       clauses.push(
         d.variants === objects
           ? `${d.label} is unique to each object`
-          : `${d.label} differs for almost every object (${n(d.variants)} variants among ${n(objects)})`
+          : // the objects' count is the page's figure, said once (polish lane H, 2.3)
+            `${d.label} differs for almost every object (${n(d.variants)} variants)`
       );
   }
   const tail =

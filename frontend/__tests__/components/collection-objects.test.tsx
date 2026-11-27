@@ -184,10 +184,11 @@ it('counts genes from the pattern and says a decoder output is not drawn as one 
   const section = screen.getByRole('region', { name: 'Objects' });
   // C9 / Main.dc.html: the heading counts the genes that vary (the ones with a lane). Phase 5
   // (A14): the count and the genes are the objects command's args, no longer inside its word.
+  // re-pinned on purpose (polish lane H, 2.3): how many are live is the page's figure, not said again on the heading
   const heading = within(section).getByRole('heading', {
-    name: 'Objects 8 live · one gene varies',
+    name: 'Objects one gene varies',
   });
-  expectPrompt(heading, 'Objects', '8 live · one gene varies');
+  expectPrompt(heading, 'Objects', 'one gene varies');
   expect(heading).toHaveAttribute('id', 'h-objects');
   expect(container.querySelectorAll('[data-lane]')).toHaveLength(1);
   expect(container.querySelector('[data-lane="IMAGE"]')).toBeNull();
@@ -274,7 +275,9 @@ it('says a gene the same on every row of the page once over the list, not as a c
     .querySelector('[data-role="said-once"]')!;
   expect(once).toHaveTextContent(
     new RegExp(
-      `^every one of the 2\\sobjects listed · Face ${own.value} .* · held by ckb1.* · minted on 2023-11-15$`
+      // re-pinned on purpose (polish lane H, 2.3): the value they share, with no "(N of M)": how many of the collection carry
+      // it is the gel's band
+      `^every one of the 2\\sobjects listed · Face ${own.value} · held by ckb1.* · minted on 2023-11-15$`
     )
   );
   expect(once.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -441,7 +444,8 @@ it('pages the objects with the shared pager wording (C11)', async () => {
   expect(pager).toHaveTextContent(/^newest first← newerpage 1 of 65older →$/);
   expect(within(pager).queryByRole('button', { name: '← newer' })).toBeNull();
   expect(within(pager).getByRole('button', { name: 'older →' })).toBeInTheDocument();
-  expect(screen.getByRole('region', { name: 'Objects' })).toHaveTextContent('1,298 objects');
+  // re-pinned on purpose (polish lane H, 2.3): the list's head is its order; the collection's count is the page's figure
+  expect(screen.getByRole('region', { name: 'Objects' })).not.toHaveTextContent('1,298 objects');
   expect(screen.queryByText(/objects, 20 per page/)).toBeNull();
 });
 

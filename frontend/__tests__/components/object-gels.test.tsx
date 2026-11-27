@@ -143,8 +143,9 @@ describe('AlleleGel (Collection board, OB-4 / OB-C2)', () => {
       container.querySelector('[data-lane="Color"] [data-allele="Water Veins"] title')!.textContent
     ).toBe('Color = Water Veins: 20 of 90 (22.22%)');
     // the count is one unit (B3 round 4, task 3): the caption is read across its span
+    // re-pinned on purpose (polish lane H, 2.3): the share of all objects, whose count is the page's figure
     expect(
-      screen.getByText(fullText(/band thickness = share of all 90 objects/))
+      screen.getByText(fullText(/band thickness = share of all objects, common/))
     ).toBeInTheDocument();
   });
 
