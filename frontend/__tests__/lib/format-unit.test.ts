@@ -4,7 +4,13 @@ import { describe, expect, it } from 'vitest';
 import { formatCompactInteger, formatCompactRatio } from '@/lib/exact-integer';
 import { ckbAmountText } from '@/lib/amount-form';
 import { formatTick } from '@/lib/chart-ticks';
-import { percentFigure, percentOf, withUnit } from '@/lib/format-unit';
+import {
+  decimalPercentFigure,
+  partitionFigures,
+  percentFigure,
+  percentOf,
+  withUnit,
+} from '@/lib/format-unit';
 
 /**
  * One form per quantity (UI review 2026-11-14, CH-14): a compact count or CKB amount takes a
@@ -81,6 +87,83 @@ describe('percent: one form (CH-14)', () => {
     expect(percentFigure(BigInt(1), M)).toBe('<0.01');
     expect(percentFigure(M - BigInt(1), M)).toBe('99.99');
     expect(percentFigure(BigInt(2479), BigInt(10000))).toBe('24.79');
+  });
+});
+
+/**
+ * Polish lane L (6.1): a whole split in parts reads as parts of 100. Each part's share was cut by
+ * itself, so a split read 57.16 · 35.71 · 7.12 (99.99), 95.00 + 4.99, 99.56 + 0.43. One function
+ * writes a partition's shares: each cut to hundredths, then the hundredths the cuts left go one
+ * each to the parts with the largest remainders, so the figures sum to 100.00 — under the standing
+ * rules: a part above nothing never reads 0.00, a part below the whole never reads 100.00, and no
+ * part is rounded up past a neighbour that is not smaller than it. Where those rules and the sum
+ * cannot all hold, each part keeps its own cut figure (the standing rules), and the sum is what it
+ * is: a case for the owner (the hand-back).
+ */
+describe('a partition’s shares read as parts of 100 (polish lane L, 6.1)', () => {
+  const W = BigInt(1_000_000);
+  const sum = (figures: readonly string[]) =>
+    figures.reduce((s, f) => s + Math.round(parseFloat(f) * 100), 0);
+  const big = (...xs: number[]) => xs.map((x) => BigInt(x));
+
+  it('gives the hundredths the cuts left to the largest remainders: 57.17 · 35.71 · 7.12', () => {
+    const figures = partitionFigures(big(571_666, 357_133, 71_201), W, 'holders');
+    expect(figures).toEqual(['57.17', '35.71', '7.12']);
+    expect(sum(figures)).toBe(10_000);
+    expect(partitionFigures(big(950_040, 49_960), W, 'genes')).toEqual(['95.00', '5.00']);
+    expect(partitionFigures(big(995_640, 4_360), W, 'kinds')).toEqual(['99.56', '0.44']);
+  });
+
+  it('writes a part above nothing as at least 0.01 and a part below the whole under 100.00', () => {
+    expect(partitionFigures(big(999_990, 10), W, 'tiny')).toEqual(['99.99', '0.01']);
+    expect(partitionFigures(big(999_999, 1), W, 'tinier')).toEqual(['99.99', '0.01']);
+    expect(partitionFigures(big(1_000_000, 0), W, 'whole')).toEqual(['100.00', '0.00']);
+  });
+
+  it('never rounds a part up past a neighbour that is not smaller', () => {
+    // three equal thirds: one hundredth is left and no third may take it alone
+    expect(partitionFigures(big(1, 1, 1), BigInt(3), 'thirds')).toEqual([
+      '33.33',
+      '33.33',
+      '33.33',
+    ]);
+    // order is kept on every split: a smaller part never reads above a larger one
+    const parts = big(333_336, 333_334, 333_330);
+    const figures = partitionFigures(parts, W, 'near thirds');
+    expect(sum(figures)).toBe(10_000);
+    for (let i = 0; i < parts.length; i++)
+      for (let j = 0; j < parts.length; j++)
+        if (parts[i] < parts[j])
+          expect(parseFloat(figures[i])).toBeLessThanOrEqual(parseFloat(figures[j]));
+  });
+
+  it('keeps the standing rules where they and the sum cannot all hold: two parts above nothing, one hundredth', () => {
+    // 99.998 + 0.001 + 0.001: one hundredth left, two parts that must not read 0.00
+    expect(partitionFigures(big(999_980, 10, 10), W, 'two tiny')).toEqual([
+      '99.99',
+      '<0.01',
+      '<0.01',
+    ]);
+  });
+
+  it('refuses parts that are not a partition of the whole', () => {
+    expect(() => partitionFigures(big(1, 2), BigInt(4), 'short')).toThrow(/short.*sum to 3.*4/);
+    expect(() => partitionFigures(big(-1, 5), BigInt(4), 'negative')).toThrow(/negative/);
+    expect(() => partitionFigures(big(0, 0), BigInt(0), 'nothing')).toThrow(/nothing/);
+    expect(() => partitionFigures([], BigInt(1), 'empty')).toThrow(/empty/);
+  });
+});
+
+describe('a percentage the API states as a decimal (polish lane L, 6.1)', () => {
+  it('is the one percentage: two decimals, cut, never a false 0.00', () => {
+    // the DAO page wrote "1.98%" beside "2.1030%", and "16.49%" over "16.4904%"
+    expect(decimalPercentFigure('2.1030', 'compensation')).toBe('2.10');
+    expect(decimalPercentFigure('16.4904', 'share')).toBe('16.49');
+    expect(decimalPercentFigure('1.98', 'apc')).toBe('1.98');
+    expect(decimalPercentFigure('7', 'whole')).toBe('7.00');
+    expect(decimalPercentFigure('0.004', 'tiny')).toBe('<0.01');
+    expect(decimalPercentFigure('0', 'zero')).toBe('0.00');
+    expect(() => decimalPercentFigure('1e-3', 'exponent')).toThrow(/exponent/);
   });
 });
 

@@ -9,6 +9,7 @@
  */
 import { MINUS, exactTickDigits, formatTick, stepDecimals } from '@/lib/chart-ticks';
 import { formatPercent } from '@/lib/ckb-decimal';
+import { cutScaledInteger, exactDecimalRatio } from '@/lib/exact-integer';
 
 /**
  * What follows a number to name its unit (CH-14): a percentage takes its sign with no space
@@ -46,6 +47,100 @@ export function percentFigure(part: bigint, total: bigint): string {
  */
 export function percentOf(part: bigint, total: bigint): string {
   return withUnit(percentFigure(part, total), '%');
+}
+
+const HUNDREDTHS = BigInt(10_000);
+
+/** `h` hundredths of a percent as a figure: `5716` → `57.16`. */
+function hundredthsFigure(h: bigint): string {
+  return `${h / BigInt(100)}.${(h % BigInt(100)).toString().padStart(2, '0')}`;
+}
+
+/**
+ * The shares of a whole's parts as figures that read as parts of 100 (polish lane L, 6.1): the one
+ * writer of a partition's shares, so a split never reads 99.99 (57.16 · 35.71 · 7.12) or 100.01.
+ * `parts` must sum to `whole` exactly (a partition; anything else is refused, named by
+ * `context`), every part non-negative, the whole above nothing. In exact integers: each part is
+ * cut to hundredths of a percent; the hundredths the cuts leave (each cut drops less than one, so
+ * fewer than there are parts) go one each to the parts with the largest remainders. Under the
+ * standing rules of `percentFigure`: a part above nothing never reads 0.00 (it takes a hundredth
+ * first), a part below the whole never reads 100.00, and no part is rounded up past a neighbour
+ * that is not smaller than it (equal parts take a hundredth together or not at all).
+ *
+ * Where those rules and the sum cannot all hold (more parts above nothing that cut to 0.00 than
+ * hundredths left, or equal parts that cannot all take one), every part is written by
+ * `percentFigure` alone and the figures sum to what they sum to: a case the owner has not ruled
+ * (the lane's hand-back), never a figure the rules forbid.
+ */
+export function partitionFigures(
+  parts: readonly bigint[],
+  whole: bigint,
+  context: string
+): string[] {
+  if (parts.length === 0) throw new Error(`${context}: a partition of empty parts`);
+  if (whole <= BigInt(0)) throw new Error(`${context}: a partition of nothing (${whole})`);
+  for (const p of parts)
+    if (p < BigInt(0)) throw new Error(`${context}: a negative part (${p}) of ${whole}`);
+  const total = parts.reduce((s, p) => s + p, BigInt(0));
+  if (total !== whole)
+    throw new Error(`${context}: parts sum to ${total}, not the whole ${whole}: not a partition`);
+  const floors = parts.map((p) => (p * HUNDREDTHS) / whole);
+  const rems = parts.map((p) => (p * HUNDREDTHS) % whole);
+  let left = Number(HUNDREDTHS - floors.reduce((s, f) => s + f, BigInt(0)));
+  const bumped = new Set<number>();
+  // a part above nothing cut to 0.00 takes a hundredth first
+  parts.forEach((p, i) => {
+    if (p > BigInt(0) && floors[i] === BigInt(0)) bumped.add(i);
+  });
+  left -= bumped.size;
+  // then the largest remainders; a part cut to 99.99 below the whole never takes one; equal parts
+  // (equal remainders, equal floors: adjacent in this order) take one each or none
+  const order = parts
+    .map((_, i) => i)
+    .filter((i) => !bumped.has(i) && rems[i] > BigInt(0) && floors[i] < HUNDREDTHS - BigInt(1))
+    .sort((a, b) =>
+      rems[a] !== rems[b]
+        ? rems[a] > rems[b]
+          ? -1
+          : 1
+        : parts[a] !== parts[b]
+          ? parts[a] > parts[b]
+            ? -1
+            : 1
+          : a - b
+    );
+  for (let k = 0; k < order.length && left > 0; ) {
+    let end = k + 1;
+    while (end < order.length && parts[order[end]] === parts[order[k]]) end++;
+    if (end - k > left) break;
+    for (let m = k; m < end; m++) bumped.add(order[m]);
+    left -= end - k;
+    k = end;
+  }
+  if (left !== 0) return parts.map((p) => percentFigure(p, whole));
+  return floors.map((f, i) => hundredthsFigure(bumped.has(i) ? f + BigInt(1) : f));
+}
+
+/** {@link partitionFigures} with the sign: `57.17%`. */
+export function partitionPercents(
+  parts: readonly bigint[],
+  whole: bigint,
+  context: string
+): string[] {
+  return partitionFigures(parts, whole, context).map((f) => withUnit(f, '%'));
+}
+
+/**
+ * A percentage the API states as a decimal (`"2.1030"`, a rate or a share it computed) as the one
+ * percentage's figure (polish lane L, 6.1: the DAO page wrote 1.98% beside 2.1030%): two decimals,
+ * cut, never rounded, and a value above nothing that cuts to 0.00 is `<0.01`. A value in exponent
+ * form, or anything that is not a non-negative decimal, is refused, named by `context`.
+ */
+export function decimalPercentFigure(value: string, context: string): string {
+  const [numerator, denominator] = exactDecimalRatio(value, context);
+  const figure = cutScaledInteger(numerator, denominator, 2);
+  if (numerator > BigInt(0) && figure === '0.00') return '<0.01';
+  return figure;
 }
 
 /** A window between two dates: `2026-11-07 → 2026-11-13` (CH-03). */
