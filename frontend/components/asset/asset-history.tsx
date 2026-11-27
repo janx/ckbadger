@@ -2,7 +2,7 @@
 import { sentField } from '@/lib/api-fields';
 import { DATA_COLOR, CLASS_COLORS } from '@/lib/design-tokens';
 import { formatUtc8Date } from '@/lib/utils';
-import { useState, type ReactNode } from 'react';
+import { Fragment, useState, type ReactNode } from 'react';
 import { Chart, alignedPlotLeft, type ChartValueAxisInput } from '@/components/ui/chart';
 import { DetailFacts, DetailSection, type DetailFact } from '@/components/ui/detail-layout';
 import { CELL_GAP_PX, ListTable, type ListColumn } from '@/components/ui/list-table';
@@ -24,6 +24,7 @@ import { SHORT_FORMS } from '@/lib/shorten';
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
 import { WIDEST_BLOCK_NUMBER, WIDEST_COUNT_DIGITS, shortChars } from '@/lib/list-bounds';
 import { PartReadBoundary } from '@/components/read-failure';
+import { seriesShape } from '@/lib/series-shape';
 import { RangeSelect, type RangeOption } from '@/components/ui/range-select';
 
 /** A run of characters at the cells' 13 px (readability F3-e: every column budgets what it holds). */
@@ -53,90 +54,56 @@ export interface HeldDay {
 }
 
 /**
- * What a CKB-held series did (readability R7), read from its own exact points, never from a cut
- * figure: one day; the same value every day (`flat`, since its first day); or where it started and
- * ended, its greatest value where that is above both ends (`peak`, its first day), and the day its
- * last value began when it has held it more than one day (`since`).
- */
-export type HeldStory =
-  | { kind: 'one'; day: HeldDay }
-  | { kind: 'flat'; held: bigint; since: string }
-  | {
-      kind: 'moved';
-      first: HeldDay;
-      last: HeldDay;
-      peak: HeldDay | null;
-      since: string | null;
-    };
-
-export function heldStory(days: readonly HeldDay[]): HeldStory {
-  if (days.length === 0) throw new Error('a CKB-held history of no days');
-  const first = days[0];
-  const last = days[days.length - 1];
-  if (days.length === 1) return { kind: 'one', day: first };
-  // the first day of the last run of one value
-  let start = days.length - 1;
-  while (start > 0 && days[start - 1].held === last.held) start--;
-  if (start === 0) return { kind: 'flat', held: last.held, since: first.date };
-  let peak = first;
-  for (const d of days) if (d.held > peak.held) peak = d;
-  const ends = first.held > last.held ? first.held : last.held;
-  return {
-    kind: 'moved',
-    first,
-    last,
-    peak: peak.held > ends ? peak : null,
-    since: start < days.length - 1 ? days[start].date : null,
-  };
-}
-
-/**
- * The one sentence over a CKB-held history (R7): what its series did, in the summary form (cut,
- * each figure's exact value in its title), its dates whole. The reading ink on the prose measure.
+ * The one sentence over a CKB-held history (R7): what its series did, its shape read by the one
+ * function that reads a series' shape (`seriesShape`, polish 2026-11-26, 3.4: it said "rose from A
+ * to B" of a series that peaked at 40 × B and fell 97 %), a verb a turn — "rose from … to … on …,
+ * then fell to …" — in the summary form (cut, each figure's exact value in its title), its dates
+ * whole. The reading ink on the prose measure.
  */
 export function HeldSentence({ days }: { days: readonly HeldDay[] }) {
-  const story = heldStory(days);
+  const story = seriesShape(days.map((d) => ({ date: d.date, value: d.held })));
   const ckb = (v: bigint) => <CkbAmount form="summary" shannons={v} signed={false} tone="plain" />;
   const on = (date: string) => <> on {unitNode(date)}</>;
   let said: ReactNode;
   if (story.kind === 'one')
     said = (
       <>
-        {ckb(story.day.held)}
+        {ckb(story.day.value)}
         {on(story.day.date)}, the one complete day so far
       </>
     );
   else if (story.kind === 'flat')
     said = (
       <>
-        unchanged at {ckb(story.held)} since {unitNode(story.since)}
+        unchanged at {ckb(story.value)} since {unitNode(story.since)}
       </>
     );
   else {
-    const { first, last, peak, since } = story;
+    const { turns, since } = story;
     said = (
       <>
-        {last.held > first.held ? (
-          <>
-            rose from {ckb(first.held)}
-            {on(first.date)} to {ckb(last.held)}
-          </>
-        ) : last.held < first.held ? (
-          <>
-            fell from {ckb(first.held)}
-            {on(first.date)} to {ckb(last.held)}
-          </>
-        ) : (
-          <>
-            back at {ckb(last.held)}, as{on(first.date)}
-          </>
-        )}
-        {peak && (
-          <>
-            , peaking at {ckb(peak.held)}
-            {on(peak.date)}
-          </>
-        )}
+        {turns.slice(1).map((turn, i) => {
+          const from = turns[i];
+          const verb = turn.value > from.value ? 'rose' : 'fell';
+          const last = i === turns.length - 2;
+          return (
+            <Fragment key={turn.date}>
+              {i === 0 ? (
+                <>
+                  {verb} from {ckb(from.value)}
+                  {on(from.date)}
+                </>
+              ) : (
+                <>
+                  , {last ? 'then ' : ''}
+                  {verb}
+                </>
+              )}{' '}
+              to {ckb(turn.value)}
+              {!last && on(turn.date)}
+            </Fragment>
+          );
+        })}
         {since && <>; unchanged since {unitNode(since)}</>}
       </>
     );
