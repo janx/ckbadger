@@ -241,7 +241,10 @@ describe('shared chart detail', () => {
     expect(await screen.findByTestId('figure-eyebrow')).toHaveTextContent(
       'blocks found in the window · 2026-10-21 → 2026-10-27'
     );
-    expect(screen.getByTestId('figure-value')).toHaveTextContent(/^[\d,]+ blocks$/);
+    // fix round, G13: pinned to the fixture's own whole (a pattern let any number pass)
+    expect(screen.getByTestId('figure-value').textContent!.replace(/\u00a0/g, ' ')).toBe(
+      '66,477 blocks'
+    );
     expect(
       screen.getByText(/^The largest miner, ckb1…4s93hhsj, found 62\.79% of them/)
     ).toBeInTheDocument();
