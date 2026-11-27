@@ -312,13 +312,15 @@ export function rowValue(activity: GlobalActivity): bigint {
 }
 
 /**
- * A row's value in its column, the column form (R5), read where the row is drawn: a row that states
- * none fails in its place, as a row does (ruling D7), the others drawn.
+ * A row's value in its column, read where the row is drawn: a row that states none fails in its
+ * place, as a row does (ruling D7), the others drawn. The summary form (ruling R5: the column form,
+ * padded to 8 decimals, is a table column's only; the rows are a feed's, not a table's), the exact
+ * value its title; right-aligned in its box, so magnitudes compare down the column.
  */
 function RowValue({ activity }: { activity: GlobalActivity }) {
   return (
     <CkbAmount
-      form="column"
+      form="summary"
       shannons={rowValue(activity)}
       signed={false}
       tone="plain"

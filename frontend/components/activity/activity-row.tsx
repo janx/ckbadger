@@ -60,7 +60,7 @@ import { FoldToggle } from '@/components/ui/fold-toggle';
 import { unitNode } from '@/components/ui/units';
 import { ShortId } from '@/components/ui/short-id';
 import { PHONE_PART_GAP_PX, ROW_LINE_PX, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
-import { WIDEST_AGE, WIDEST_BLOCK_NUMBER, WIDEST_TX_VALUE } from '@/lib/list-bounds';
+import { WIDEST_AGE, WIDEST_BLOCK_NUMBER, WIDEST_TX_VALUE_SUMMARY } from '@/lib/list-bounds';
 import { useFromSm } from '@/hooks/useFromMd';
 export type ActivityParticipant = ParticipantInfo & { lockKind?: string | null };
 // T7: 8 px padding, 2 px between the headline line and the participant lines.
@@ -110,12 +110,12 @@ function RowDate({ timestamp, age }: { timestamp: string; age: boolean }) {
  */
 /**
  * A feed's figure column (lane K, 4.4; /activities): a row's one comparable number, the CKB its
- * transaction moved, in the column form (R5), right-aligned in a box of the widest value, "999,999,
- * 999.99999999" (20 characters at 13 px, 156), so a 6.4M CKB transfer and a 61 CKB one stand in one
- * column; the evidence after it in a box of its widest, "#99,999,999 · 10y 364d ago" (26, 202.8), so
- * the column holds its place on every row.
+ * transaction moved, in the summary form (R5: a feed is no table), right-aligned in a box of the
+ * widest value it writes (WIDEST_TX_VALUE_SUMMARY at 13 px), so a 6.4M CKB transfer and a 61 CKB
+ * one stand in one column; the evidence after it in a box of its widest, "#99,999,999 · 10y 364d
+ * ago" (26 characters, 202.8), so the column holds its place on every row.
  */
-export const ROW_FIGURE_PX = Math.ceil(textPx(WIDEST_TX_VALUE.length, fontPx('small')));
+export const ROW_FIGURE_PX = Math.ceil(textPx(WIDEST_TX_VALUE_SUMMARY.length, fontPx('small')));
 export const ROW_EVIDENCE_PX = Math.ceil(
   textPx(`${WIDEST_BLOCK_NUMBER} · ${WIDEST_AGE}`.length, fontPx('small'))
 );

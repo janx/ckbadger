@@ -1484,13 +1484,9 @@ describe('the activities list states each row’s value in a column (lane K, 4.4
       expect(document.querySelectorAll('[data-role="row-figure"]')).toHaveLength(3)
     );
     const figures = [...document.querySelectorAll<HTMLElement>('[data-role="row-figure"]')];
-    // the column form: exact, right-aligned, in one box width on every row
-    expect(figures.map((f) => f.textContent)).toEqual([
-      '6,400,000.00000000',
-      // a zero is "0", the column form's (as on /transactions)
-      '0',
-      '61.00000000',
-    ]);
+    // the summary form (ruling R5: the column form is a table column's), right-aligned, in one box
+    // width on every row
+    expect(figures.map((f) => f.textContent)).toEqual(['6,400,000', '0', '61']);
     for (const f of figures) {
       expect(f).toHaveClass('text-right');
       expect(f.style.width).toBe(figures[0].style.width);
