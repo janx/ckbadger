@@ -214,6 +214,7 @@ describe('ItemDeltaFact', () => {
             standard: 'dotbit',
             identityId: '0xabc0000000000000000def',
             delta: 1,
+            name: null,
           }}
         />
       </>
@@ -256,6 +257,7 @@ describe('ItemDeltaFact marks (IV-24, TX-12, TX-29)', () => {
             standard: 'dotbit',
             identityId: '0xabc0000000000000000def',
             delta: 1,
+            name: null,
           }}
         />
       </>

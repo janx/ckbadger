@@ -1440,7 +1440,19 @@ type ItemDelta =
       /** What the object is; `null` only on a pool row whose object is not indexed yet. */
       role?: 'spore' | 'cluster' | 'mnft_token' | null;
     }
-  | { kind: 'identity'; standard: IdentityStandard; identityId: string; delta: number };
+  | {
+      kind: 'identity';
+      standard: IdentityStandard;
+      identityId: string;
+      delta: number;
+      /**
+       * The name its page is titled by (polish lane O; docs/API.md, "Item deltas"): a `.bit`
+       * account's, a `.bit Cell`'s and a `.cell` name's as its identity row holds it, a did:ckb
+       * identity's DID; `null` only where no name is held (a `.bit` account whose witnesses stated
+       * none, a pool row's identity not indexed yet).
+       */
+      name: string | null;
+    };
 
 /** An item's movement in its whole transaction: its net over every party rose, fell, or held. */
 export type ItemMovement = 'mint' | 'burn' | 'transfer';

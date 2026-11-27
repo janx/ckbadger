@@ -152,7 +152,13 @@ describe('classifyActivity', () => {
             ckbDelta: '0',
             usedDelta: '0',
             itemDeltas: [
-              { kind: 'identity', standard: 'dotbit', identityId: '0xdotbit', delta: 1 },
+              {
+                kind: 'identity',
+                standard: 'dotbit',
+                identityId: '0xdotbit',
+                delta: 1,
+                name: null,
+              },
             ],
             tags: 4,
           },

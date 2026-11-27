@@ -272,6 +272,7 @@ describe('composition badges: once per participant line when all its items share
               standard: 'dotcell',
               identityId: '0x' + 'f6'.repeat(20),
               delta: -1,
+              name: null,
             },
           ],
         }),

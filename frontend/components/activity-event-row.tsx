@@ -259,17 +259,11 @@ export function ItemDeltaFact({
   size,
   tone = 'plain',
   showComposition = true,
-  name,
 }: {
   item: ItemDelta;
   size: ShortSize;
   tone?: 'plain' | 'sign';
   showComposition?: boolean;
-  /**
-   * An identity's name where the row's own action states it (a `.cell` action's `metadata.name`,
-   * `dotcellNames`; polish lane H, 2.4): written in the id's place, still linking by the id.
-   */
-  name?: string;
 }) {
   switch (item.kind) {
     case 'token': {
@@ -324,20 +318,28 @@ export function ItemDeltaFact({
         </span>
       );
     }
-    case 'identity':
+    case 'identity': {
+      // the name its page is titled by, as its delta states it (polish lane O: `.bit`, `.bit Cell`
+      // and did:ckb changes read by their ids; polish lane H, 2.4, named a `.cell` change from its
+      // action): an answer without the field is the API's contract broken
+      if (item.name === undefined)
+        throw new Error(
+          `identity ${item.identityId}: its delta states no name (the API's \`name\`)`
+        );
+      const name = item.name;
       return (
         <span className="text-text-bright">
           <ClassMark kind="identities" size={12} className="mr-1.5" />
           {/* the id is the unit (ShortId), the standard's name words before it (A4 Chrome sweep);
-              the name itself where the row's action states it (polish lane H, 2.4), which ends in
-              its standard, so the standard is not said before it (fix round, READ-F F7) */}
-          {name === undefined && `${formatStandard(item.standard)} `}
+              a name ends in its standard (`alice.bit`, `x.cell`, a DID), so the standard is not
+              said before it (fix round, READ-F F7) */}
+          {name === null && `${formatStandard(item.standard)} `}
           <Link
             href={getIdentityItemDetailHref(item.standard, item.identityId)}
             look="inline"
             // a name anyone mints, of any length and no break point, breaks inside its item rather
             // than push the row sideways (fix round, READ-F F6)
-            className={name === undefined ? undefined : '[overflow-wrap:anywhere]'}
+            className={name === null ? undefined : '[overflow-wrap:anywhere]'}
             onClick={(e) => e.stopPropagation()}
           >
             {name ?? <ShortId value={item.identityId} kind="hash" size={size} />}
@@ -346,6 +348,7 @@ export function ItemDeltaFact({
           <span className="text-text">{item.delta > 0 ? 'arrived' : 'departed'}</span>
         </span>
       );
+    }
   }
 }
 
