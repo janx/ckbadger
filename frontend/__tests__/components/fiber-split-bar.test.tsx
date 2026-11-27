@@ -17,9 +17,16 @@ describe('FiberSplitBar (What moved inside the channel, FF-C3)', () => {
     expect(left.style.background).toBe('rgb(var(--rgb-text) / 0.3)');
     expect(right.style.background).toBe('rgb(var(--rgb-jade) / 0.28)');
     expect(screen.getByText('ppedrr')).toBeInTheDocument();
-    expect(
-      Array.from(container.querySelectorAll('[data-ckb-amount]')).map((el) => el.textContent)
-    ).toEqual(['1,000.00000569 CKB', '62.00000351 CKB']);
+    // re-pinned on purpose (polish lane L, 6.1; ruling 4: at most one exact amount in a page's tier
+    // 1): the bar's ends are the summary form, one precision at both ends, each exact in its title
+    // (a channel's bar read "250.00000298" at one end and "500.0000062" at the other)
+    const amounts = Array.from(container.querySelectorAll<HTMLElement>('[data-ckb-amount]'));
+    expect(amounts.map((el) => el.textContent)).toEqual(['1,000 CKB', '62 CKB']);
+    expect(amounts.map((el) => el.getAttribute('data-form'))).toEqual(['summary', 'summary']);
+    expect(amounts.map((el) => el.getAttribute('title'))).toEqual([
+      '1,000.00000569 CKB',
+      '62.00000351 CKB',
+    ]);
     expect(screen.getByText('at open')).toBeInTheDocument();
   });
 
