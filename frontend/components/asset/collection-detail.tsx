@@ -469,6 +469,8 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           {
             label: 'Transactions',
             value: data.activitiesCount.toLocaleString('en-US'),
+            // its note is a sentence: the whole row on a phone (polish lane H, 7.2)
+            wide: true,
             note:
               mints === undefined || transfers === undefined || burns === undefined ? undefined : (
                 <>

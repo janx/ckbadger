@@ -236,6 +236,12 @@ export interface AssetMetric {
   size?: 'section' | 'body';
   /** What the row leaves out of sight (a full date, an exact amount), on hover. */
   title?: string;
+  /**
+   * A fact whose note is a sentence (a collection's Transactions: "5,040 mints · … ; a transaction
+   * may count in more than one") takes the whole row below lg, where the facts stand two by two:
+   * in a half column it ran six lines (polish lane H, 7.2). From lg it is one column of the row.
+   */
+  wide?: boolean;
 }
 /**
  * Consistency round C7: the facts rail as one row under the hero (R13: a meta label over a
@@ -251,7 +257,11 @@ export function AssetMetrics({ items }: { items: readonly AssetMetric[] }) {
     <section aria-label="Metrics" data-role="metrics" className="min-w-0">
       <dl className="grid min-w-0 grid-cols-2 gap-x-8 gap-y-4 lg:auto-cols-[minmax(min-content,1fr)] lg:grid-flow-col lg:grid-cols-none">
         {items.map((m) => (
-          <div key={m.label} className="min-w-0" title={m.title}>
+          <div
+            key={m.label}
+            className={cn('min-w-0', m.wide && 'col-span-2 lg:col-span-1')}
+            title={m.title}
+          >
             <dt className="text-text-dim text-meta">{m.label}</dt>
             <dd
               className={cn(

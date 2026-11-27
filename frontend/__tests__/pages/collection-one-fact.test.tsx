@@ -38,6 +38,11 @@ describe('a collection states how many objects are live once, in its figure (2.3
     // the history's line is the H-multiplier alone; the mints and transfers are a fact's
     const history = screen.getByRole('region', { name: 'History' });
     expect(history).not.toHaveTextContent(/Minted in|transfers since/);
+    // 7.2: the Transactions fact, whose note is a sentence, takes the whole row on a phone
+    const metrics = screen.getByRole('region', { name: 'Metrics' });
+    expect(within(metrics).getByText('Transactions', { selector: 'dt' }).parentElement).toHaveClass(
+      'col-span-2'
+    );
     // the holders' table has no "Full collection: N holders · M items" over it
     expect(screen.getByRole('region', { name: 'Who holds it' })).not.toHaveTextContent(
       'Full collection'

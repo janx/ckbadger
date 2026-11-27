@@ -22,3 +22,24 @@ describe('AssetMetrics on a phone (7.2)', () => {
     expect([...grid.classList].filter((c) => /^(sm|md):grid-cols/.test(c))).toEqual([]);
   });
 });
+
+describe('AssetMetrics: a fact whose note is a sentence (7.2)', () => {
+  it('gives it the whole row below lg, one column of the row from lg', () => {
+    render(
+      <AssetMetrics
+        items={[
+          { label: 'Holders', value: '181', note: '99 hold one' },
+          {
+            label: 'Transactions',
+            value: '6,416',
+            note: '5,040 mints · 1,376 transfers · 0 burns; a transaction may count in more than one',
+            wide: true,
+          },
+        ]}
+      />
+    );
+    const facts = [...screen.getByRole('region', { name: 'Metrics' }).querySelectorAll('dl > div')];
+    expect(facts[0]).not.toHaveClass('col-span-2');
+    expect(facts[1]).toHaveClass('col-span-2', 'lg:col-span-1');
+  });
+});
