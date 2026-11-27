@@ -1,4 +1,4 @@
-import { proposalWindow, rewardPayment } from '@/lib/block-reward';
+import { rewardPayment } from '@/lib/block-reward';
 
 // Polish 2026-11-26, finding 2.4 (lane H, item 2): a block's reward in the chain's words. CKB pays
 // block N's reward in the cellbase of block N + 11 (the finalization delay: the proposal window's
@@ -71,21 +71,5 @@ describe('rewardPayment', () => {
     expect(() =>
       rewardPayment({ ...block, miningReward: null, rewardPaidAtBlock: 21_120_353 })
     ).toThrow(/a paying block but no reward/);
-  });
-});
-
-describe('proposalWindow', () => {
-  it('ends one block before the block that pays the reward, open while that end is not mined', () => {
-    // block 21,120,342's proposals may be committed in 21,120,344 … 21,120,352
-    expect(proposalWindow(block)).toEqual({ lastBlock: 21_120_352, open: true });
-    expect(proposalWindow({ ...block, confirmations: 11 })).toEqual({
-      lastBlock: 21_120_352,
-      open: false,
-    });
-  });
-  it('refuses genesis, which proposes nothing', () => {
-    expect(() =>
-      proposalWindow({ ...block, number: 0, confirmations: 1, rewardFinalizesAt: null })
-    ).toThrow(/Block 0: no proposal window/);
   });
 });

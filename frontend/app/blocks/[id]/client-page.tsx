@@ -25,7 +25,7 @@ import { BlockPosition } from '@/components/blocks/block-position';
 import { BlockTransactionsTable } from '@/components/blocks/block-transactions-table';
 import { RewardBreakdown, RewardPaidBy } from '@/components/blocks/reward-breakdown';
 import { decodeDaoHeader } from '@/lib/dao-header';
-import { proposalWindow, rewardPayment } from '@/lib/block-reward';
+import { rewardPayment } from '@/lib/block-reward';
 import { DaoHeaderFields } from '@/components/blocks/dao-header-fields';
 import { getUncleDetailHref } from '@/lib/detail-routes';
 import { Pager } from '@/components/ui/pager';
@@ -142,13 +142,19 @@ const neighboursQuery = (blockNumber: number | undefined) =>
     queryFn: () => api.getBlocks({ cursor: String(blockNumber! + 3), limit: 50 }),
   });
 
-/** The fees of the proposals this block's reward pays for. */
+/**
+ * The fees of the proposals this block's reward pays for, and their commitment window as the API
+ * states it (`commitWindow`, `complete`): asked for a paid reward's breakdown and for a block with
+ * proposals, whose rows say whether their window has closed (fix round, READ-F F9: the window's end
+ * was the page's own `rewardFinalizesAt − 1`, a second path).
+ */
 const proposalFeesQuery = (blockNumber: number | undefined) =>
   queryOptions({
     queryKey: ['block-proposal-fees', blockNumber] as const,
     queryFn: () => api.getBlockProposalFees(blockNumber!),
   });
-const asksProposalFees = (block: Block) => block.rewardBreakdown !== null;
+const asksProposalFees = (block: Block) =>
+  block.rewardBreakdown !== null || (block.number > 0 && asksProposals(block));
 
 /** One of the block's uncles, by its index. */
 const uncleQuery = (blockNumber: number | undefined, index: number) =>
@@ -209,10 +215,11 @@ export default function BlockDetailPage() {
     ...blockActivitiesQuery(block?.number, activityPagination, pageSize),
     enabled: !!block,
   });
-  const { data: proposals, error: proposalsError } = useQuery({
+  const proposalsRead = useQuery({
     ...proposalsQuery(id as string),
     enabled: !!block && asksProposals(block),
   });
+  const { data: proposals, error: proposalsError } = proposalsRead;
   const neighbours = useQuery({ ...neighboursQuery(block?.number), enabled: !!block });
   const proposalFees = useQuery({
     ...proposalFeesQuery(block?.number),
@@ -248,12 +255,36 @@ export default function BlockDetailPage() {
     block.miningReward === null &&
     !rewardDue(block) &&
     block.rewardFinalizesAt !== null;
+  // The proposals' window, as the proposal fees state it: while it is open the proposals and the
+  // window are read again on each tip too. A row says its window closed with no commitment only on
+  // a proposals read taken after the window was known complete; an older one is asked again first
+  // (READ-F F9: two reads of different moments made one final-sounding sentence).
+  const windowOpen = proposalFees.data !== undefined && !proposalFees.data.complete;
+  const windowClosedAsRead =
+    proposalFees.data?.complete === true &&
+    proposalsRead.dataUpdatedAt >= proposalFees.dataUpdatedAt &&
+    !proposalsRead.isFetching;
   const { refetch } = read;
+  const { refetch: refetchProposals } = proposalsRead;
+  const { refetch: refetchFees } = proposalFees;
   useEffect(() => {
     const before = tipRead.current;
     tipRead.current = tip;
-    if (rewardPending && before !== null && tip !== null && before !== tip) void refetch();
-  }, [tip, rewardPending, refetch]);
+    if (before === null || tip === null || before === tip) return;
+    if (rewardPending) void refetch();
+    if (windowOpen) {
+      void refetchFees();
+      void refetchProposals();
+    }
+  }, [tip, rewardPending, windowOpen, refetch, refetchFees, refetchProposals]);
+  const proposalsOlderThanWindow =
+    proposalFees.data?.complete === true &&
+    proposalsRead.data !== undefined &&
+    proposalsRead.dataUpdatedAt < proposalFees.dataUpdatedAt &&
+    !proposalsRead.isFetching;
+  useEffect(() => {
+    if (proposalsOlderThanWindow) void refetchProposals();
+  }, [proposalsOlderThanWindow, refetchProposals]);
   useEffect(() => {
     if (!block) return;
     const navigate = (event: KeyboardEvent) => {
@@ -800,9 +831,22 @@ export default function BlockDetailPage() {
                           // its proposal window"): its window closed with no commitment, or it
                           // runs to a block not mined yet, which is no link
                           <p className="text-text max-w-measure">
-                            {proposalWindow(block).open
-                              ? `Not committed yet; its window runs to ${formatBlockNumber(proposalWindow(block).lastBlock)}.`
-                              : 'Not committed in its proposal window.'}
+                            {windowClosedAsRead ? (
+                              <>
+                                Not committed in its proposal window, to{' '}
+                                <Link
+                                  look="inline"
+                                  href={`/blocks/${proposalFees.data!.commitWindow.to}`}
+                                >
+                                  {formatBlockNumber(proposalFees.data!.commitWindow.to)}
+                                </Link>
+                                .
+                              </>
+                            ) : proposalFees.data ? (
+                              `Not committed yet; its window runs to ${formatBlockNumber(proposalFees.data.commitWindow.to)}.`
+                            ) : (
+                              'Not committed yet.'
+                            )}
                           </p>
                         )}
                       </article>

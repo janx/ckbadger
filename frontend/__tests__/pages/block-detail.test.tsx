@@ -635,25 +635,80 @@ describe('BlockDetailPage', () => {
     const row = (await screen.findByText('0x00112233445566778899')).closest(
       '[data-testid="block-proposal-row"]'
     ) as HTMLElement;
-    // the tip is #8,775,649: the window, to #8,775,648, has closed
-    expect(row).toHaveTextContent('Not committed in its proposal window.');
+    // re-pinned on purpose (fix round, READ-F F9): the window's end is the API's (the proposal
+    // fees' `commitWindow.to`, here complete), one path; it was the page's `rewardFinalizesAt − 1`
+    await waitFor(() =>
+      expect(row).toHaveTextContent('Not committed in its proposal window, to #8,775,648.')
+    );
     expect(document.body).not.toHaveTextContent(/indexed commitment/);
     unmount();
-    vi.mocked(api.getBlock).mockResolvedValue({
-      ...mockBlock,
-      proposalsCount: 1,
-      confirmations: 3,
-      miningReward: null,
-      miningRewardTxHash: null,
-      rewardBreakdown: null,
-      rewardPaidAtBlock: null,
+    vi.mocked(api.getBlockProposalFees).mockResolvedValue({
+      number: mockBlock.number,
+      hash: mockBlock.hash,
+      commitWindow: { from: mockBlock.number + 2, to: mockBlock.number + 10 },
+      complete: false,
+      fees: '0',
+      transactionsCount: 0,
+      committedIn: [],
+      transactions: [],
     });
     render(<BlockDetailPage />);
     const open = (await screen.findByText('0x00112233445566778899')).closest(
       '[data-testid="block-proposal-row"]'
     ) as HTMLElement;
-    expect(open).toHaveTextContent('Not committed yet; its window runs to #8,775,648.');
+    await waitFor(() =>
+      expect(open).toHaveTextContent('Not committed yet; its window runs to #8,775,648.')
+    );
     expect(within(open).queryByRole('link', { name: '#8,775,648' })).toBeNull();
+  });
+
+  // Fix round (READ-F F9): the final sentence stands only on a proposals read taken after the
+  // window was known complete: a proposals answer older than the window's completion is asked
+  // again first, so a commitment in the window's last block is never said to be missing.
+  it('asks the proposals again before saying a window closed with no commitment', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 1 });
+    const proposal = {
+      proposalIndex: 0,
+      proposalId: '0x00112233445566778899',
+      committedTxHash: null,
+      committedBlockNumber: null,
+      uncle: null,
+    };
+    const committed = {
+      ...proposal,
+      committedTxHash: `0x${'5a'.repeat(32)}`,
+      committedBlockNumber: mockBlock.number + 10,
+    };
+    // the proposals answer first, from before the window's last block; the fees, later, say the
+    // window is complete
+    vi.mocked(api.getBlockProposals)
+      .mockResolvedValueOnce([proposal])
+      .mockResolvedValue([committed]);
+    let completeFees!: () => void;
+    vi.mocked(api.getBlockProposalFees).mockReturnValue(
+      new Promise((done) => {
+        completeFees = () =>
+          done({
+            number: mockBlock.number,
+            hash: mockBlock.hash,
+            commitWindow: { from: mockBlock.number + 2, to: mockBlock.number + 10 },
+            complete: true,
+            fees: '0',
+            transactionsCount: 0,
+            committedIn: [],
+            transactions: [],
+          });
+      })
+    );
+    render(<BlockDetailPage />);
+    const row = (await screen.findByText('0x00112233445566778899')).closest(
+      '[data-testid="block-proposal-row"]'
+    ) as HTMLElement;
+    expect(row).not.toHaveTextContent('Not committed in its proposal window');
+    await new Promise((r) => setTimeout(r, 5));
+    act(() => completeFees());
+    await waitFor(() => expect(row).toHaveTextContent(/→ .* in #8,775,648/));
+    expect(row).not.toHaveTextContent('Not committed');
   });
 
   it('lists uncle-carried proposals of a block with no proposals of its own', async () => {
