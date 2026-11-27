@@ -1,6 +1,7 @@
 import type { FilterValue } from '@/components/ui/filter-chips';
 import { CLASS_KEYS, DATA_KEY } from '@/lib/design-tokens';
 import { color, type PaletteKey } from '@/lib/palette';
+import { windowWords, type FigureWindow } from '@/lib/figure-window';
 
 /**
  * The kind filter (UI review 2026-11-14, PA-15: the same filter is the same control on sibling
@@ -37,18 +38,31 @@ export const KIND_FILTER_LABEL = 'kind';
 
 /**
  * A list's kind filter values: its kinds in its order, each in the filter's words with its mark,
- * and with its count where the list has one (yesterday's, on both lists).
+ * and with its count where the list has one (yesterday's, on both lists). The counts' `window`
+ * (polish 2026-11-26, finding 2.5: they are a day's, the list under them today's) is each counted
+ * chip's title, in the figure-window words (lib/figure-window.ts): "1,054 ckb transfers on 11/26
+ * (UTC+8)", a zero "no tokens on 11/26 (UTC+8)". The page states the window once where a reader
+ * reads it (the lede); a chip says it on hover, never as a line of its own.
  */
 export function kindFilterValues<K extends FilterKind>(
   kinds: readonly K[],
-  counts: Partial<Record<K, number>>
+  counts: Partial<Record<K, number>>,
+  window?: FigureWindow
 ): FilterValue<K>[] {
-  return kinds.map((key) => ({
-    key,
-    label: KINDS[key].label,
-    mark: markOf(key),
-    count: counts[key],
-  }));
+  return kinds.map((key) => {
+    const count = counts[key];
+    const label = KINDS[key].label;
+    const on = window && ` on ${windowWords(window)} (UTC+8)`;
+    const title =
+      on === undefined || count === undefined
+        ? undefined
+        : key === 'all'
+          ? `${count.toLocaleString('en-US')} in all${on}`
+          : count === 0
+            ? `no ${label}${on}`
+            : `${count.toLocaleString('en-US')} ${label}${on}`;
+    return { key, label, mark: markOf(key), count, ...(title && { title }) };
+  });
 }
 
 /** A kind in the filter's words: a figure of the kinds names its parts by them. */

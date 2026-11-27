@@ -153,15 +153,18 @@ export function Labelled({
   children,
   after = false,
   words = false,
+  title,
 }: {
   label: string;
   children: ReactNode;
   after?: boolean;
   words?: boolean;
+  /** What the figure is, on its label's hover: the column head's title, on a phone row. */
+  title?: string;
 }) {
   // the label's role is named, so a test reads every figure of a row against its name
   const name = (
-    <span data-role="figure-label" className="text-text-dim">
+    <span data-role="figure-label" title={title} className="text-text-dim">
       {label}
     </span>
   );

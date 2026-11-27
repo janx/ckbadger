@@ -687,3 +687,21 @@ describe('ListTable: the quiet and the empty of a column (polish 2.6)', () => {
     expect(cellClassOwner('quiet')).toBe('table');
   });
 });
+
+// Polish 2026-11-26, finding 2.5: "Value is what the participants received." stood as a line
+// between the tab row and the table; a sentence that explains a column goes inside its head.
+describe('ListTable: a column head says what its column is on hover (polish 2.5)', () => {
+  it('writes a column’s title on its head, and none where it has none', () => {
+    stubChartWidth(608);
+    render(
+      table({
+        columns: [COLUMNS[0], { ...COLUMNS[1], title: 'What the participants received' }],
+      })
+    );
+    expect(screen.getByRole('columnheader', { name: 'Amount' })).toHaveAttribute(
+      'title',
+      'What the participants received'
+    );
+    expect(screen.getByRole('columnheader', { name: 'Name' })).not.toHaveAttribute('title');
+  });
+});

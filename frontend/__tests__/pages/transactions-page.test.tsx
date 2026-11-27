@@ -164,8 +164,14 @@ describe('TransactionsPage', () => {
     // F2-tx (TX-25 / TX-26): the board's columns, newest first with cellbase rows set back.
     const table = screen.getByRole('table', { name: 'Committed transactions' });
     expect(table).toHaveTextContent('What it did');
-    // re-pinned on purpose (lists lane P3): the cellbases are a tab of their own, no row set back
-    expect(screen.getByText('committed · newest first')).toBeInTheDocument();
+    // re-pinned on purpose (lists lane P3): the cellbases are a tab of their own, no row set back.
+    // Re-pinned again (polish 2026-11-26, finding 2.5): the list's order is its tab's title, not a
+    // line of its own between the tab row and the list
+    expect(screen.getByRole('tab', { name: /^transactions/ })).toHaveAttribute(
+      'title',
+      'Committed transactions, newest first'
+    );
+    expect(screen.queryByText('committed · newest first')).toBeNull();
     // Re-pinned on purpose (readability B5): this fixture is one page (no older, no newer), and
     // one page draws no pager (it drew a disabled "Older →"). Controls lane C2: the board's
     // pager, whose way older is "older →".
@@ -779,6 +785,9 @@ describe('Transactions pool view', () => {
   });
   // Lane E4: the pool banner's "newest seen" age, its time's hover, reads the page's one clock, so
   // it moves with no data change; it was written once at render. The clock stops with the page.
+  // Re-pinned on purpose (polish 2026-11-26, finding 2.5): the pool's line is its tab; the newest
+  // seen is the tab's title on the UTC+8 clock, and its age the pool's first row's wait, which
+  // reads the one clock and moves with no data change.
   it('moves the age in the newest-seen time’s title with no data change (E4)', async () => {
     vi.useFakeTimers({ now: T0 });
     onTestFinished(() => {
@@ -796,20 +805,46 @@ describe('Transactions pool view', () => {
       ...emptyPool,
       summary: { ...emptyPool.summary, newestSeenAt: String(T0 - 20_000) },
       totals: { pending: 1, proposed: 0, awaitingIndex: 0 },
+      total: 1,
+      data: [
+        {
+          hash: `0x${'ab'.repeat(32)}`,
+          status: 'pending',
+          value: '0',
+          fee: '1000',
+          feeRate: '1000',
+          txSize: 400,
+          cycles: '1000',
+          inputsCount: 1,
+          outputsCount: 1,
+          timestamp: String(T0 - 20_000),
+          interpretation: { status: 'complete' as const, reasons: [] },
+          activity: null,
+        },
+      ],
     });
     const { unmount } = render(<TransactionsPage />);
-    const seen = () =>
-      within(screen.getByTestId('pool-banner'))
-        .getByText(formatUtc8DateTime(T0 - 20_000))
-        .getAttribute('title');
-    await loadUnderStillClock(() => screen.queryByTestId('pool-banner') !== null);
-    expect(seen()).toBe('20s ago');
+    await loadUnderStillClock(() => screen.queryByRole('tab', { name: /^in the pool/ }) !== null);
+    const tab = screen.getByRole('tab', { name: /^in the pool/ });
+    expect(tab).toHaveAttribute(
+      'title',
+      expect.stringContaining(`newest seen ${formatUtc8DateTime(T0 - 20_000)}`)
+    );
+    fireEvent.click(tab);
+    await loadUnderStillClock(
+      () => screen.queryByRole('table', { name: 'Transactions in the pool' }) !== null
+    );
+    const wait = () =>
+      within(screen.getByRole('table', { name: 'Transactions in the pool' })).getByTitle(
+        formatUtc8DateTime(T0 - 20_000)
+      ).textContent;
+    expect(wait()).toBe('20s ago');
     tick(1000);
-    expect(seen()).toBe('21s ago');
+    expect(wait()).toBe('21s ago');
     tick(38_000);
-    expect(seen()).toBe('59s ago');
+    expect(wait()).toBe('59s ago');
     tick(1000);
-    expect(seen()).toBe('1m ago');
+    expect(wait()).toBe('1m ago');
     unmount();
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -869,29 +904,26 @@ describe('Transactions pool view', () => {
       for (let el: Element | null = age; el && el.tagName !== 'TD'; el = el.parentElement)
         expect(el.className).not.toMatch(/text-text-dim/);
     expect(api.getPoolTransactions).toHaveBeenCalledWith({ cursor: undefined, limit: 50 });
-    expect(screen.getByTestId('pool-banner')).toHaveTextContent(
-      '0 pending · 1 proposed · 0 awaiting index'
+    // Re-pinned on purpose (polish 2026-11-26, finding 2.5): the pool's line is its tab's title,
+    // each status's count and, lane P, when the newest pool tx was seen on the UTC+8 clock (its
+    // age is the pool's first row's wait)
+    expect(screen.getByRole('tab', { name: /^in the pool/ })).toHaveAttribute(
+      'title',
+      `Not yet in a block, newest first: 0 pending · 1 proposed · 0 awaiting index · newest seen ${formatUtc8DateTime(1792886400000)}`
     );
-    // Lane P: when the newest pool tx was seen, on the UTC+8 clock; how long ago is its hover.
-    expect(screen.getByTestId('pool-banner')).toHaveTextContent(
-      `· newest seen ${formatUtc8DateTime(1792886400000)}`
-    );
-    expect(screen.getByTestId('pool-banner')).not.toHaveTextContent(/ ago/);
-    expect(
-      within(screen.getByTestId('pool-banner')).getByText(formatUtc8DateTime(1792886400000))
-    ).toHaveAttribute('title', expect.stringMatching(/ ago$/));
     const summary = screen.getByLabelText('Pool summary');
     expect(summary).toHaveTextContent('Pending · proposed0 · 1');
     expect(summary).toHaveTextContent('Total size226 B');
     expect(summary).toHaveTextContent('Total cycles1,709,221');
     expect(summary).toHaveTextContent('Fee rate, shannon/KB54,623 – 54,623');
-    expect(
-      screen.getByText(
-        'Newest first, 50 a page. A proposed transaction enters a block 2–10 blocks after its proposal.'
-      )
-    ).toBeInTheDocument();
-    expect(screen.getByText('not yet in a block · newest first')).toBeInTheDocument();
+    // Re-pinned on purpose (polish 2.5): how to read a status is its column head's title, and the
+    // order is the tab's title and its pager's words (they were lines above the table)
     const pool = screen.getByRole('table', { name: 'Transactions in the pool' });
+    expect(within(pool).getByRole('columnheader', { name: 'Status · waiting' })).toHaveAttribute(
+      'title',
+      'A proposed transaction enters a block 2–10 blocks after its proposal'
+    );
+    expect(screen.queryByText('not yet in a block · newest first')).toBeNull();
     expect(pool).toHaveTextContent('Status · waiting');
     expect(pool).not.toHaveTextContent('Seen');
     // Table-rows T5: the hash is the pool row's key, at body and bright on an 18 px line (it read
@@ -1065,7 +1097,13 @@ it('keeps the pool banner above tabs and gives each kind its transactions, one k
   );
   expect(screen.getByRole('radio', { name: /^nervos dao/ })).toHaveTextContent(/^nervos dao 2$/);
   expect(screen.queryByText(/overlap|DAO counts actions/)).not.toBeInTheDocument();
-  expect(screen.getByText('Yesterday’s counts (UTC+8).')).toBeInTheDocument();
+  // re-pinned on purpose (polish 2026-11-26, finding 2.5): the counts' window is read once, in the
+  // lede, and each chip's title ("Yesterday's counts (UTC+8)." was a line of its own)
+  expect(screen.queryByText('Yesterday’s counts (UTC+8).')).toBeNull();
+  expect(screen.getByRole('radio', { name: /^nervos dao/ })).toHaveAttribute(
+    'title',
+    `2 nervos dao on ${yesterday.slice(5, 7)}/${yesterday.slice(8)} (UTC+8)`
+  );
   // The day's bar: every user transaction once, so its widths are shares of the 17.
   const bar = screen.getByRole('img', { name: "Yesterday's transactions by kind" });
   const widths = [...bar.querySelectorAll('span')].map((span) => parseFloat(span.style.width));
@@ -1076,12 +1114,12 @@ it('keeps the pool banner above tabs and gives each kind its transactions, one k
   expect(document.querySelector('[data-role="lede"]')).toHaveTextContent(
     /^17 user transactions and 3 cellbases yesterday \(UTC\+8\)\.$/
   );
-  expect(
-    screen
-      .getByTestId('pool-banner')
-      .compareDocumentPosition(screen.getByRole('tablist', { name: 'Transaction views' })) &
-      Node.DOCUMENT_POSITION_FOLLOWING
-  ).toBeTruthy();
+  // re-pinned on purpose (polish 2.5): the views stand over the kind filter (the pool's line, its
+  // tab now, stood over them)
+  expectBefore(
+    screen.getByRole('tablist', { name: 'Transaction views' }),
+    screen.getByRole('radiogroup', { name: 'kind' })
+  );
   fireEvent.click(screen.getByRole('radio', { name: /^tokens/ }));
   await waitFor(() =>
     expect(api.getTransactions).toHaveBeenLastCalledWith({
@@ -1091,8 +1129,10 @@ it('keeps the pool banner above tabs and gives each kind its transactions, one k
     })
   );
   // re-pinned on purpose (lists lane P3, the placement lane's note): it opens the pool's tab on
-  // this page, so "↓", not a link's "→"
-  fireEvent.click(screen.getByRole('button', { name: 'Open the pool ↓' }));
+  // this page, so "↓", not a link's "→". Re-pinned again (polish 2.5): the pool's way in is its
+  // tab (the "Open the pool ↓" of its line said the tab's work a second time)
+  expect(screen.queryByRole('button', { name: 'Open the pool ↓' })).toBeNull();
+  fireEvent.click(screen.getByRole('tab', { name: /^in the pool/ }));
   await waitFor(() =>
     expect(api.getPoolTransactions).toHaveBeenCalledWith({
       cursor: undefined,
@@ -1134,6 +1174,9 @@ it('does not infer a transaction total from kind counts when yesterday is incomp
   expect(screen.getByRole('radio', { name: 'all' })).toHaveTextContent(/^all$/);
 });
 
+// Re-pinned on purpose (polish 2026-11-26, finding 2.5): the pool's line of squares is its tab now
+// (its count, and each status's on hover); the three statuses keep their marks in the pool's own
+// list, the dot before each status word, the one place they are drawn.
 it('draws awaiting-index pool squares hollow, apart from pending (cyan) and proposed (gold) (TX-38)', async () => {
   vi.mocked(api.getTransactions).mockResolvedValue(
     pagedRead({
@@ -1164,18 +1207,23 @@ it('draws awaiting-index pool squares hollow, apart from pending (cyan) and prop
     totals: { pending: 1, proposed: 1, awaitingIndex: 1 },
   });
   render(<TransactionsPage />);
-  const banner = await screen.findByTestId('pool-banner');
-  await waitFor(() => expect(banner.querySelectorAll('[data-pool-status]')).toHaveLength(3));
-  expect(banner.querySelector('[data-pool-status="pending"]')).toHaveClass('bg-info');
-  expect(banner.querySelector('[data-pool-status="proposed"]')).toHaveClass('bg-gold');
-  const awaiting = banner.querySelector('[data-pool-status="committed_awaiting_index"]');
-  expect(awaiting).toHaveClass('border', 'border-text-dim');
-  expect(awaiting).not.toHaveClass('bg-info');
   // the views' tab, lowercase (controls lane C2; it was the button "In the pool2"). Re-pinned on
   // purpose (lists lane P3): no count after its name, which summed pending and proposed in the
-  // page; the pool's line above states each ("1 pending · 1 proposed · 1 awaiting index")
-  expect(screen.getByRole('tab', { name: /^in the pool/ })).toHaveTextContent(/^in the pool$/);
-  expect(banner).toHaveTextContent('1 pending · 1 proposed · 1 awaiting index');
+  // page. Re-pinned again (polish 2.5): its count is the tracked transactions the API states (no
+  // sum made in the page), each status's count its title
+  const tab = await screen.findByRole('tab', { name: 'in the pool 3' });
+  expect(tab).toHaveAttribute(
+    'title',
+    expect.stringContaining('1 pending · 1 proposed · 1 awaiting index')
+  );
+  fireEvent.click(tab);
+  const pool = await screen.findByRole('table', { name: 'Transactions in the pool' });
+  const dot = (n: number) =>
+    within(pool).getAllByRole('row')[n].querySelector('span.rounded-full') as HTMLElement;
+  expect(dot(1)).toHaveClass('bg-info');
+  expect(dot(2)).toHaveClass('bg-gold');
+  expect(dot(3)).toHaveClass('border', 'border-text-dim');
+  expect(dot(3)).not.toHaveClass('bg-info');
 });
 
 // L4 (responsive plan, board L2): below sm the chrome is one control line, and a phone reads
@@ -1216,8 +1264,12 @@ describe('Transactions notes a reader needs, above the table (readability B5)', 
     );
     render(<TransactionsPage />);
     const table = await screen.findByRole('table', { name: 'Committed transactions' });
-    const note = screen.getByText(/^Value is what the participants received\./);
-    expect(precedes(note, table)).toBe(true);
+    // Re-pinned on purpose (polish 2026-11-26, finding 2.5): what B5 put above the table stands in
+    // the head of the column it explains, read before the first row as the line was
+    expect(screen.queryByText(/^Value is what the participants received\./)).toBeNull();
+    const head = within(table).getByRole('columnheader', { name: 'Value, CKB' });
+    expect(head).toHaveAttribute('title', 'What the participants received');
+    expect(precedes(head, within(table).getAllByRole('row')[1])).toBe(true);
   });
 
   it('says how to read the pool before its table', async () => {
@@ -1254,11 +1306,13 @@ describe('Transactions notes a reader needs, above the table (readability B5)', 
     render(<TransactionsPage />);
     fireEvent.click(await screen.findByRole('tab', { name: /^in the pool/ }));
     const table = await screen.findByRole('table', { name: 'Transactions in the pool' });
-    for (const note of [
-      screen.getByText(/^Newest first, 50 a page\. A proposed transaction enters a block/),
-      screen.getByText(/^This node's tracked pool is truncated/),
-    ])
-      expect(precedes(note, table)).toBe(true);
+    // Re-pinned on purpose (polish 2.5): the proposal window is the Status column head's title,
+    // the order the tab's and the pager's; the truncation, a notice of this node, stays a line
+    expect(within(table).getByRole('columnheader', { name: 'Status · waiting' })).toHaveAttribute(
+      'title',
+      'A proposed transaction enters a block 2–10 blocks after its proposal'
+    );
+    expect(precedes(screen.getByText(/^This node's tracked pool is truncated/), table)).toBe(true);
   });
 });
 
@@ -1312,11 +1366,9 @@ describe('Transactions chrome on a phone (board L2, R2)', () => {
     expect(screen.queryByRole('radiogroup', { name: 'kind' })).toBeNull();
     // Re-pinned on purpose (lane D4, PA-20): the pool's strip keeps its figures below sm (it was
     // hidden there whole, `hidden sm:flex`); its "Open the pool ↓" (it was "→") stays from sm, and the views'
-    // tab row is drawn at every width.
-    expect(screen.getByTestId('pool-banner')).not.toHaveClass('hidden');
-    expect(
-      within(screen.getByTestId('pool-banner')).getByRole('button', { name: 'Open the pool ↓' })
-    ).toHaveClass('hidden', 'sm:inline-flex');
+    // tab row is drawn at every width. Re-pinned again (polish 2026-11-26, finding 2.5): the
+    // pool's strip is its tab, at every width, its figures its title
+    expect(screen.queryByTestId('pool-banner')).toBeNull();
     expect(screen.getByRole('tablist', { name: 'Transaction views' })).toBeInTheDocument();
     fireEvent.change(select, { target: { value: 'token' } });
     // a phone's window, so a phone's twenty a page (R2; the test drew the phone line in a
@@ -1329,12 +1381,14 @@ describe('Transactions chrome on a phone (board L2, R2)', () => {
       })
     );
     // re-pinned on purpose (lists lane P3): the tab names the list and counts nothing (its count
-    // summed pending and proposed in the page; the pool's line states each)
-    const pool = screen.getByRole('tab', { name: 'in the pool' });
+    // summed pending and proposed in the page; the pool's line states each). Re-pinned again
+    // (polish 2.5): its count is the API's tracked total (none here), its figures its title
+    const pool = screen.getByRole('tab', { name: /^in the pool/ });
+    expect(pool).toHaveAttribute('title', expect.stringContaining('4 pending · 1 proposed'));
     expect(pool).toHaveAttribute('aria-selected', 'false');
     fireEvent.click(pool);
     expect(pool).toHaveAttribute('aria-selected', 'true');
-    expect(await screen.findByText('not yet in a block · newest first')).toBeInTheDocument();
+    expect(await screen.findByText("The node's pool is empty.")).toBeInTheDocument();
   });
 
   it('asks for twenty transactions a page below md', async () => {
@@ -1386,7 +1440,9 @@ describe('Transactions kind in the URL (D11)', () => {
       initialEntries: [url],
     });
     const view = render(<RouterProvider router={router} />);
-    await within(view.container).findByRole('region', { name: 'Yesterday and the pool' });
+    // re-pinned on purpose (polish 2026-11-26, finding 2.5): the controls are the views' row and
+    // the kind filter under it (they stood in the region "Yesterday and the pool")
+    await within(view.container).findByRole('tablist', { name: 'Transaction views' });
     return router;
   }
   // Re-pinned on purpose (controls lane C2): the kind filter is the controls board's chips, a
@@ -1661,9 +1717,14 @@ describe('TransactionsPage · its first draw (lane A3)', () => {
     expect(screen.queryByRole('table', { name: 'Committed transactions' })).toBeNull();
     expect(screen.queryByText('Reading the pool…')).toBeNull();
     await act(async () => answerPool(emptyPool));
-    // then both, in one render
-    expect(await screen.findByTestId('pool-banner')).toBeInTheDocument();
-    expect(screen.getByRole('table', { name: 'Committed transactions' })).toBeInTheDocument();
+    // then both, in one render. Re-pinned on purpose (polish 2026-11-26, finding 2.5): the pool's
+    // line is its tab, which states the pool's figures in its title, drawn with the list
+    const table = await screen.findByRole('table', { name: 'Committed transactions' });
+    expect(table).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: /^in the pool/ })).toHaveAttribute(
+      'title',
+      expect.stringContaining('0 pending · 0 proposed · 0 awaiting index')
+    );
     expect(screen.queryByText('Loading transactions…')).toBeNull();
   });
 
@@ -1706,7 +1767,11 @@ describe('TransactionsPage · its first draw (lane A3)', () => {
       new URL(window.location.href).searchParams
     );
     expect(screen.queryByText('Loading transactions…')).toBeNull();
-    expect(screen.getByTestId('pool-banner')).toBeInTheDocument();
+    // re-pinned on purpose (polish 2.5): the pool's line is its tab, its figures its title
+    expect(screen.getByRole('tab', { name: /^in the pool/ })).toHaveAttribute(
+      'title',
+      expect.stringContaining('pending')
+    );
     await act(() => new Promise((r) => setTimeout(r, 50)));
     expect(api.getDailyActivityStats).toHaveBeenCalledTimes(1);
     expect(api.getPoolTransactions).toHaveBeenCalledTimes(1);
@@ -1843,17 +1908,15 @@ describe('the pool on a phone (lane D4, PA-20)', () => {
     );
     vi.mocked(api.getPoolTransactions).mockResolvedValue(pool(null));
     render(<TransactionsPage />);
-    const banner = await screen.findByTestId('pool-banner');
-    // drawn below sm: the strip, its squares and its counts
-    expect(banner).not.toHaveClass('hidden');
-    expect(banner).toHaveTextContent('0 pending · 1 proposed · 0 awaiting index');
-    expect(within(banner).getAllByRole('link', { name: /^Pool transaction / })).toHaveLength(1);
-    // its way into the pool stays from sm: below it the views' tab row is that way
-    expect(within(banner).getByRole('button', { name: 'Open the pool ↓' })).toHaveClass(
-      'hidden',
-      'sm:inline-flex'
+    // Re-pinned on purpose (polish 2026-11-26, finding 2.5): the strip is the views' pool tab, at
+    // every width: its count the tracked transactions, its figures its title; the tab is the way in
+    const tab = await screen.findByRole('tab', { name: 'in the pool 1' });
+    expect(tab).toHaveAttribute(
+      'title',
+      expect.stringContaining('0 pending · 1 proposed · 0 awaiting index')
     );
-    fireEvent.click(await screen.findByRole('tab', { name: /^in the pool/ }));
+    expect(screen.queryByTestId('pool-banner')).toBeNull();
+    fireEvent.click(tab);
     const [row] = await screen.findAllByTestId('pool-row-mobile');
     expect(dottedItems(row.querySelector('[data-line="figures"]')!)).toEqual([
       '2 → 3\u00a0cells',
@@ -1911,7 +1974,13 @@ describe('Transactions: the cellbases, one tab away (lists lane P3)', () => {
     );
     const table = await screen.findByRole('table', { name: 'Cellbases' });
     expect(within(table).getAllByRole('row')[1]).toHaveTextContent('reward for #21,054,089');
-    expect(screen.getByText('one in every block · newest first')).toBeInTheDocument();
+    // re-pinned on purpose (polish 2026-11-26, finding 2.5): the cellbases' words are their tab's
+    // title, with the sentence that stood above their table
+    expect(screen.getByRole('tab', { name: 'cellbases' })).toHaveAttribute(
+      'title',
+      'One in every block, newest first: a block’s cellbase pays the miner of an earlier block its reward; block 0’s issued the first CKB'
+    );
+    expect(screen.queryByText('one in every block · newest first')).toBeNull();
     // a kind is of the user transactions: chosen here, the page shows them
     fireEvent.click(screen.getByRole('radio', { name: /^tokens/ }));
     await waitFor(() =>
@@ -2135,5 +2204,101 @@ describe('TransactionsPage · the one clock (polish M2)', () => {
     });
     expect(vi.mocked(api.getTransactions).mock.calls.length).toBe(reads);
     expect(blocks()).toEqual(['#1,003', '#1,002', '#1,001']);
+  });
+});
+
+// Polish 2026-11-26, finding 2.5: nine layers stood before the first row (the lede, the chips,
+// "Yesterday's counts (UTC+8).", the bar, the pool's line, the tabs, "committed · newest first",
+// "Value is what the participants received.", the head): 646 px at 1440. The controls are two
+// rows, the views and the kind filter with its bar; each note is inside the label it explains.
+describe('the first row stands high (polish 2.5)', () => {
+  it('stands the lede, the views, the kind filter and its bar over the list, and nothing else', async () => {
+    const yesterday = new Date(Date.now() + 8 * 3600000 - 86400000).toISOString().slice(0, 10);
+    vi.mocked(api.getDailyActivityStats).mockResolvedValue([
+      {
+        ...dailyActivities[0],
+        date: yesterday,
+        activityCount: 17,
+        kindCounts: { dao: 2, token: 11, object: 0, identity: 0, protocol: 0, script: 0, ckb: 4 },
+        coinbaseCount: 3,
+      },
+    ]);
+    vi.mocked(api.getTransactions).mockResolvedValue(
+      pagedRead({
+        data: [
+          {
+            hash: `0x${'cd'.repeat(32)}`,
+            blockNumber: 123456,
+            blockHash: `0x${'ef'.repeat(32)}`,
+            index: 1,
+            inputsCount: 2,
+            outputsCount: 3,
+            fee: '100000000',
+            value: '123456789',
+            txSize: 226,
+            cycles: 1000000,
+            cyclesStatus: 'complete',
+            activity: feedSamples.eightParties,
+            isCellbase: false,
+            timestamp: '2026-02-20T00:00:00Z',
+          },
+        ],
+        total: 1,
+        limit: 50,
+        hasMore: false,
+        nextCursor: null,
+      })
+    );
+    const seen = 1792886400000;
+    vi.mocked(api.getPoolTransactions).mockResolvedValue({
+      ...emptyPool,
+      total: 3,
+      totals: { pending: 1, proposed: 1, awaitingIndex: 1 },
+      summary: { ...emptyPool.summary, newestSeenAt: String(seen) },
+    });
+    render(<TransactionsPage />);
+    const table = await screen.findByRole('table', { name: 'Committed transactions' });
+    const lede = document.querySelector('[data-role="lede"]')!;
+    const views = screen.getByRole('tablist', { name: 'Transaction views' });
+    const kinds = screen.getByRole('radiogroup', { name: 'kind' });
+    const bar = screen.getByRole('img', { name: "Yesterday's transactions by kind" });
+    expectBefore(lede, views);
+    expectBefore(views, kinds);
+    expectBefore(kinds, bar);
+    expectBefore(bar, table);
+    // no line of its own between them
+    for (const line of [
+      'Yesterday’s counts (UTC+8).',
+      'committed · newest first',
+      'Value is what the participants received.',
+      'In the pool',
+    ])
+      expect(screen.queryByText(line)).toBeNull();
+    expect(screen.queryByTestId('pool-banner')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Open the pool/ })).toBeNull();
+    // where each fact stands now: the counts' window once in the lede, and in each chip's title
+    expect(lede).toHaveTextContent(/yesterday \(UTC\+8\)\.$/);
+    expect(screen.getByRole('radio', { name: 'ckb transfers 4' })).toHaveAttribute(
+      'title',
+      `4 ckb transfers on ${yesterday.slice(5, 7)}/${yesterday.slice(8)} (UTC+8)`
+    );
+    // the list's order in its tab's title (and its pager's words)
+    expect(screen.getByRole('tab', { name: /^transactions/ })).toHaveAttribute(
+      'title',
+      'Committed transactions, newest first'
+    );
+    // how to read Value in its head
+    expect(screen.getByRole('columnheader', { name: 'Value, CKB' })).toHaveAttribute(
+      'title',
+      'What the participants received'
+    );
+    // the pool's line in its tab: the tracked count, each status and the newest seen on hover
+    const pool = screen.getByRole('tab', { name: 'in the pool 3' });
+    expect(pool).toHaveAttribute(
+      'title',
+      `Not yet in a block, newest first: 1 pending · 1 proposed · 1 awaiting index · newest seen ${formatUtc8DateTime(seen)}`
+    );
+    fireEvent.click(pool);
+    expect(await screen.findByText("The node's pool is empty.")).toBeInTheDocument();
   });
 });

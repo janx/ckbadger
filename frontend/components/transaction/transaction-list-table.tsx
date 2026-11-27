@@ -44,6 +44,13 @@ import {
  */
 const HEADLINE_SEPARATOR = ' · ';
 
+/**
+ * How to read a transaction's Value (readability B5; polish 2026-11-26, finding 2.5): on its column
+ * head and on its phone label, where a reader looks for it; it stood as a sentence between the tab
+ * row and the table.
+ */
+const VALUE_TITLE = 'What the participants received';
+
 /** The cells a transaction consumed: a cellbase none (the API counts its one null input). */
 function consumedCells(tx: Transaction): number {
   return tx.isCellbase ? 0 : tx.inputsCount;
@@ -179,7 +186,7 @@ function TransactionPhoneRow({ tx, wide }: { tx: Transaction; wide: boolean }) {
           </Labelled>,
         ]
       : [
-          <Labelled key="value" label="value">
+          <Labelled key="value" label="value" title={VALUE_TITLE}>
             {amount(tx.value, 'value')}
           </Labelled>,
           <Labelled key="fee" label="fee">
@@ -357,6 +364,8 @@ function committedColumns(sameWidth: number): ListColumn<Transaction>[] {
     {
       key: 'value',
       label: 'Value, CKB',
+      // how to read it, in its head (polish 2.5: it stood as a line between the tabs and the list)
+      title: VALUE_TITLE,
       // Every value under a billion CKB, "999,999,999.99999999" (20 characters at 13 px, 156), and
       // the gap (a cellbase's "reward 9,999.99999999", 21, left with the cellbases).
       minWidth: columnPx(textPx(WIDEST_TX_VALUE.length, fontPx('small')) + CELL_GAP_PX),

@@ -99,6 +99,41 @@ describe('Tabs: roles, names and the panel', () => {
   });
 });
 
+// Polish 2026-11-26, finding 2.5: a sentence that explains a view goes inside the label it
+// explains, the tab ("committed · newest first" stood as a line of its own under the row).
+describe('Tabs and TabLinks: a tab says what its view is on hover', () => {
+  it('writes a tab’s title on it, and none where it has none', () => {
+    render(
+      <Row
+        tabs={[{ ...ADDRESS[0], title: 'what the address did, newest first' }, ...ADDRESS.slice(1)]}
+      />
+    );
+    expect(screen.getByRole('tab', { name: /^activities/ })).toHaveAttribute(
+      'title',
+      'what the address did, newest first'
+    );
+    expect(screen.getByRole('tab', { name: /^transactions/ })).not.toHaveAttribute('title');
+  });
+
+  it('writes a linked tab’s title on its link', () => {
+    render(
+      <TabLinks
+        label="classes"
+        current="a"
+        tabs={[
+          { key: 'a', label: 'tokens', count: 2, href: '/a', title: 'totals at block #1' },
+          { key: 'b', label: 'objects', count: 3, href: '/b' },
+        ]}
+      />
+    );
+    expect(screen.getByRole('link', { name: /^tokens/ })).toHaveAttribute(
+      'title',
+      'totals at block #1'
+    );
+    expect(screen.getByRole('link', { name: /^objects/ })).not.toHaveAttribute('title');
+  });
+});
+
 describe('Tabs: the keyboard', () => {
   it('is one stop in the tab order, the current tab', async () => {
     render(<Row />);

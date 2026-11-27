@@ -18,6 +18,11 @@ import { cn } from '@/lib/utils';
 /** One tab: its key, the name it writes and its count where it has one. */
 export interface Tab<K extends string> extends TabRowItem {
   key: K;
+  /**
+   * What the view is, on hover (polish 2026-11-26, finding 2.5): the sentence that explained the
+   * view stands inside the label it explains, not as a line between the row and the list.
+   */
+  title?: string;
 }
 
 interface TabsProps<K extends string> {
@@ -173,6 +178,7 @@ export function Tabs<K extends string>({
               aria-selected={selected}
               aria-controls={selected ? panelId : undefined}
               tabIndex={selected ? 0 : -1}
+              title={tab.title}
               onClick={() => onChange(tab.key)}
               className={cn(
                 TAB_BOX,
@@ -258,6 +264,7 @@ export function TabLinks<K extends string>({
             key={tab.key}
             href={tab.href}
             look="block"
+            title={tab.title}
             aria-current={selected ? 'page' : undefined}
             className={cn(
               TAB_BOX,

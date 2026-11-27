@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
-import { Dotted, PhoneRow } from '@/components/ui/phone-row';
+import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
 import {
   ShareBar,
   formatShareTick,
@@ -189,6 +189,20 @@ describe('PhoneRow (boards L1–L8)', () => {
 
   it('refuses a row without a line', () => {
     expect(() => render(<PhoneRow lines={[false, null]} />)).toThrow('at least one line');
+  });
+
+  // Polish 2026-11-26, finding 2.5: the sentence that explains a figure stands in its label.
+  it('writes a labelled figure’s title on its label, and none where it has none', () => {
+    render(
+      <>
+        <Labelled label="value" title="what the participants received">
+          0 CKB
+        </Labelled>
+        <Labelled label="fee">0.0003 CKB</Labelled>
+      </>
+    );
+    expect(screen.getByText('value')).toHaveAttribute('title', 'what the participants received');
+    expect(screen.getByText('fee')).not.toHaveAttribute('title');
   });
 });
 

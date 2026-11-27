@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { KIND_FILTER_LABEL, kindColor, kindFilterValues, kindWords } from '@/lib/kind-filter';
+import { dayWindow } from '@/lib/figure-window';
 
 /**
  * The kind filter (controls lane C2, UI review PA-15): the activities stream and the transactions
@@ -23,6 +24,25 @@ describe('the kind filter', () => {
       { key: 'identity', label: 'identities', mark: 'identity', count: undefined },
       { key: 'protocol', label: 'protocols', mark: undefined, count: undefined },
     ]);
+  });
+
+  // Polish 2026-11-26, finding 2.5: the counts are a day's, on a list of today. The page states
+  // their window once (its lede); each chip says it on hover, in the figure-window words.
+  it('titles each counted value with its count and the counts’ window, a zero as none', () => {
+    expect(
+      kindFilterValues(
+        ['all', 'ckb', 'token', 'dao'],
+        { all: 6349, ckb: 1054, token: 0 },
+        dayWindow('11/26')
+      ).map((v) => v.title)
+    ).toEqual([
+      '6,349 in all on 11/26 (UTC+8)',
+      '1,054 ckb transfers on 11/26 (UTC+8)',
+      'no tokens on 11/26 (UTC+8)',
+      undefined,
+    ]);
+    // with no window, no title
+    expect(kindFilterValues(['all'], { all: 1 })[0].title).toBeUndefined();
   });
 
   it('is named "kind", the label its phone select stands after', () => {
