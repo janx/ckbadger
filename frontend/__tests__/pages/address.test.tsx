@@ -1,3 +1,5 @@
+import { percentOf } from '@/lib/format-unit';
+import { expectBreaksOnlyAfterSeparators } from '@/__tests__/utils/raw-amount';
 import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
 import { chooseView } from '@/__tests__/utils/tab-row';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -458,6 +460,32 @@ describe('Address v3', () => {
       'border-base-border'
     );
   });
+  // Polish lane L (6.1; the owner's ruling 4: at most one exact amount in a page's tier 1, every
+  // other the summary form): the balance's parts and the compensation beside it are the summary
+  // form, each exact in its title (they were exact: "951,775.77632476", "11,536.79360625"), and the
+  // balance's shares read as parts of 100.
+  it('writes the balance’s parts and its unclaimed compensation in the summary form (lane L, 6.1)', async () => {
+    render(<AddressDetailPage />);
+    await loaded();
+    const balance = screen.getByLabelText('Balance');
+    const amounts = Array.from(
+      balance.querySelectorAll<HTMLElement>(
+        '[data-testid="balance-parts"] [data-ckb-amount], [data-role="balance-beside"] [data-ckb-amount]'
+      )
+    );
+    expect(amounts.length).toBeGreaterThan(1);
+    for (const a of amounts) expect(a).toHaveAttribute('data-form', 'summary');
+    // polish lane L's fix round (§1): the balance's three parts are each the cut and claim no sum
+    // (two would be a pair): every share the bar states is its part's cut of the balance
+    const bar = within(screen.getByLabelText('Address capacity partition')).getByRole('img');
+    const stated = [
+      ...(bar.getAttribute('aria-label') ?? '').matchAll(/ ([\d,]+\.\d{8}) CKB \(([^)]+)\)/g),
+    ].map((m) => ({ shannons: BigInt(m[1].replace(/[,.]/g, '')), share: m[2] }));
+    expect(stated).toHaveLength(3);
+    const whole = stated.reduce((s, p) => s + p.shannons, BigInt(0));
+    for (const p of stated) expect(p.share).toBe(percentOf(p.shannons, whole));
+  });
+
   it('shows all four holdings classes with exact distinct counts', async () => {
     render(<AddressDetailPage />);
     await loaded();
@@ -567,6 +595,11 @@ describe('Address v3', () => {
     render(<AddressDetailPage />);
     await loaded();
     expect(await screen.findByText(/9,007,199,254,740,993,123,456,789/)).toHaveTextContent('raw');
+    // polish lane L's fix round (READ-L L3): the raw balance breaks after a separator, as it did on
+    // main (the summary form had dropped its breaks, so it broke inside a thousands group)
+    const amount = document.querySelector('[data-token-row] [data-token-amount]');
+    expect(amount).not.toBeNull();
+    expectBreaksOnlyAfterSeparators(amount!);
     expect(screen.getByRole('link', { name: /0x00000000.*012c/ })).toHaveAttribute(
       'href',
       expect.stringContaining('/tokens/')
@@ -1732,6 +1765,29 @@ describe('Address board · F2 blocks', () => {
     expect(balance).toHaveTextContent('9,590,000 CKB in 5 deposits');
   });
 
+  // Polish lane L (6.1, R5): the holdings' DAO cells and tokens are lists of rows, not table
+  // columns: each amount in the summary form, its exact value in its title where it is cut. They
+  // were the padded column form ("360,095.99998462 CKB", "670,734,836.00000000 CKB").
+  it('writes the DAO cells’ and the tokens’ amounts in the summary form (lane L, 6.1)', async () => {
+    render(<AddressDetailPage />);
+    const tokens = await section(/Tokens$/);
+    await within(tokens).findAllByText('iCKB');
+    const tokenAmounts = Array.from(
+      tokens.querySelectorAll<HTMLElement>('[data-token-row] [data-token-amount]')
+    );
+    expect(tokenAmounts.length).toBeGreaterThan(0);
+    for (const a of tokenAmounts) expect(a).toHaveAttribute('data-form', 'summary');
+    const dao = await section(/Nervos DAO deposits$/);
+    await waitFor(() => expect(dao.querySelectorAll('[data-dao-cell]').length).toBeGreaterThan(0));
+    const daoAmounts = Array.from(
+      dao.querySelectorAll<HTMLElement>('[data-dao-cell] [data-ckb-amount]')
+    );
+    for (const a of daoAmounts) {
+      expect(a).toHaveAttribute('data-form', 'summary');
+      expect(a.textContent).not.toMatch(/\.\d{3}/);
+    }
+  });
+
   it('shows a token type hash only beside names that occur twice (BA-32)', async () => {
     render(<AddressDetailPage />);
     const tokens = await section(/Tokens$/);
@@ -1796,9 +1852,11 @@ describe('Address board · F2 blocks', () => {
     ]);
     const dao = await section(/Nervos DAO deposits$/);
     await waitFor(() => expect(dao.querySelectorAll('[data-dao-cell]').length).toBe(5));
+    // re-pinned on purpose (polish lane L, 6.1): a DAO cell's row is the summary form, so a whole
+    // amount reads "5,240,000 CKB" (it was the padded column form, "5,240,000.00000000 CKB")
     expect(
       Array.from(dao.querySelectorAll('[data-dao-cell] [data-ckb-amount]')).map(
-        (amount) => amount.textContent?.match(/^([\d,]+)\.0+ CKB$/)?.[1]
+        (amount) => amount.textContent?.match(/^([\d,]+) CKB$/)?.[1]
       )
     ).toEqual(['5,240,000', '3,500,000', '600,000', '200,000', '50,000']);
     expect(
@@ -2004,9 +2062,11 @@ describe('Address board · F2 blocks', () => {
       limit: 20,
       cursor: undefined,
     });
+    // re-pinned on purpose (polish lane L, 6.1): a DAO cell's row is the summary form, so a whole
+    // amount reads "5,240,000 CKB" (it was the padded column form, "5,240,000.00000000 CKB")
     expect(
       Array.from(dao.querySelectorAll('[data-dao-cell] [data-ckb-amount]')).map(
-        (amount) => amount.textContent?.match(/^([\d,]+)\.0+ CKB$/)?.[1]
+        (amount) => amount.textContent?.match(/^([\d,]+) CKB$/)?.[1]
       )
     ).toEqual(['50,000', '200,000', '600,000', '3,500,000', '5,240,000']);
   });
@@ -2288,7 +2348,9 @@ describe('Address · space legend (lane A follow-up)', () => {
       // re-pinned on purpose (lane P1, the plan: the bar says its unit; review chain-b
       // address-miner: "102 / 122" with no unit read as CKB): bytes, "3,761 B"
       // lane exactness, part B2: 3,761 of 3,887 B is 96.758…%, 96.75% (half up 96.76%); 126 3.2415…%, 3.24%
-    ).toEqual(['Objects3,761\u00a0B96.75%', 'Plain CKB126\u00a0B3.24%']);
+      // re-pinned on purpose (polish lane L, 6.1; the owner: percentages in a pair add up to 100):
+      // the two classes it holds are a pair, Objects (drawn first) its cut, Plain CKB what is left
+    ).toEqual(['Objects3,761\u00a0B96.75%', 'Plain CKB126\u00a0B3.25%']);
     const rest = within(legend).getByText('nothing in DAO, tokens, identities or other scripts');
     // re-pinned on purpose (lane P1, the ink and size roles: a sentence outside a <p> takes the
     // reading ink; it was the quiet ink)

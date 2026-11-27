@@ -147,7 +147,9 @@ const HOURLY = [
   610, 560, 548, 590, 640, 600, 655, 645, 650, 652, 670, 612, 562, 616, 630, 760, 755, 790, 700,
   690, 720, 650, 731, 326,
 ];
-const DAILY_LABELS = Array.from({ length: 14 }, (_, i) => `10/${String(11 + i).padStart(2, '0')}`);
+// the route's UTC+8 days, `MM-DD` (polish lane L, 6.2: a day without its year keeps the date's
+// separator; the route wrote `MM/DD`)
+const DAILY_LABELS = Array.from({ length: 14 }, (_, i) => `10-${String(11 + i).padStart(2, '0')}`);
 const DAILY = [
   16547, 16734, 16100, 15950, 15300, 15800, 15350, 16000, 16300, 17013, 15900, 17503, 15710, 14122,
 ];

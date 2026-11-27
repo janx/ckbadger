@@ -399,10 +399,13 @@ describe('BlockDetailPage', () => {
     fireEvent.click(screen.getByText('Raw data'));
     const decoded = screen.getByLabelText('Decoded DAO header');
     expect(decoded.closest('.break-all')).toBeNull(); // BA-42: prose never breaks mid-word
-    expect(decoded).toHaveTextContent('65,862,172,919.14818600');
+    // re-pinned on purpose (polish lane L, 6.1): the evidence tier's exact form, trailing zeros
+    // dropped (it was the padded column form outside a table)
+    expect(decoded).toHaveTextContent('65,862,172,919.148186 CKB');
     expect(decoded).toHaveTextContent('1.2065094518945692');
     expect(decoded).toHaveTextContent('7,587,904,816.56475767');
-    expect(decoded).toHaveTextContent('5,191,267,849.00000000');
+    expect(decoded).toHaveTextContent('5,191,267,849 CKB');
+    expect(decoded).not.toHaveTextContent('5,191,267,849.00000000');
     expect(decoded).toHaveTextContent('U includes genesis virtual occupied capacity');
     // DAO-5: S counts owed compensation and the burnt share; it is not a pool of future issuance.
     expect(decoded).toHaveTextContent('S · compensation still owed + the burnt share');

@@ -20,7 +20,6 @@ const didCkbConfig: IdentityItemDetailConfig = {
     backHref: '/identities/did:ckb',
     defaultTitle: 'did:ckb identity',
     notFoundMsg: 'did:ckb item not found',
-    recycledMsg: 'Recycled did:ckb identity has no live cell.',
     showExpiry: false,
     showVisualization: true,
   },

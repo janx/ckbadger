@@ -53,7 +53,8 @@ import { CompositionBadge } from '@/components/ui/composition-mark';
 import type { ActivityBody } from '@/lib/activity-classify';
 import type { CompositionTier } from '@/lib/asset-utils';
 import type { AssetClass } from '@/lib/design-tokens';
-import { cn, formatCkbAmount, formatTimeAgo } from '@/lib/utils';
+import { cn, formatTimeAgo } from '@/lib/utils';
+import { ckbAmountText } from '@/lib/amount-form';
 import { formatBlockNumber } from '@/lib/format-block';
 import { useClockText, Utc8Age, Utc8Date } from '@/components/ui/utc8-date';
 import { FoldToggle } from '@/components/ui/fold-toggle';
@@ -683,7 +684,8 @@ function inlineProtocolRuns(groups: ProtocolLineGroup[]): DottedGroup[] {
 /**
  * The head of a listed run (lane F follow-up 2, T7 "one thing per line"): the action named once
  * — the headline names its own — with the count, and for a run of one action whose every member
- * carries an amount, the exact total (its title says what it sums). Nothing of the list inline.
+ * carries an amount, the total in the summary form (its title its exact value). Nothing of the
+ * list inline.
  */
 function protocolRunSummary(
   actions: ProtocolActionView[],
@@ -699,27 +701,26 @@ function protocolRunSummary(
   return [
     detailRun([one && actions[0].action !== primaryAction && actions[0].label, count]),
     detailRun([
+      // a feed line: the summary form, exact in its title (R5; polish lane L, 6.1: it was the padded
+      // column form); the count beside it says what it sums
       total !== null && (
-        <span
-          data-role="protocol-total"
-          title={`${formatCkbAmount(total).full} CKB, the sum of ${count}`}
-        >
-          <CkbAmount form="column" shannons={total} signed={false} tone="plain" />
+        <span data-role="protocol-total">
+          <CkbAmount form="summary" shannons={total} signed={false} tone="plain" />
         </span>
       ),
     ]),
   ];
 }
 
-/** Characters an exact amount takes ("5,100.00000000 CKB"): the width of the amount column. */
+/** Characters an amount's summary form takes ("5,100 CKB"): the width of the amount column. */
 function amountChars(shannons: bigint): number {
-  return `${formatCkbAmount(shannons).full} CKB`.length;
+  return `${ckbAmountText(shannons, 'summary')} CKB`.length;
 }
 
 /**
  * One action per 18 px line, as participant lines are drawn: its name when the run is mixed (a
- * column as wide as the longest name), its amount in one right-aligned tabular column (the
- * decimals line up), "deposited at #block" as a link to the block, then every other fact it carries.
+ * column as wide as the longest name), its amount in the summary form in one right-aligned tabular
+ * column (R5: a feed's line; polish lane L, 6.1), "deposited at #block" as a link to the block, then every other fact it carries.
  */
 function ProtocolActionLine({
   group,
@@ -749,7 +750,7 @@ function ProtocolActionLine({
             className="inline-block text-right tabular-nums"
             style={{ minWidth: `${amountWidth}ch` }}
           >
-            <CkbAmount form="column" shannons={f.shannons} signed={false} tone="plain" />
+            <CkbAmount form="summary" shannons={f.shannons} signed={false} tone="plain" />
           </span>
           {f.suffix}
         </>

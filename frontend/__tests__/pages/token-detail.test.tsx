@@ -3,6 +3,7 @@ import { DEFAULT_LOCK_CODE_HASH } from '@/lib/lock-script';
 import { tokenProducer } from '@/__tests__/msw/fixtures/asset-producer';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor, fireEvent, within } from '@testing-library/react';
+import { expectBreaksOnlyAfterSeparators } from '@/__tests__/utils/raw-amount';
 import { render } from '@/__tests__/utils/test-utils';
 import TokenDetailPage, { firstReads } from '@/app/tokens/[typeHash]/client-page';
 import { renderWarmed } from '@/__tests__/utils/warmed';
@@ -177,6 +178,25 @@ describe('TokenDetailPage', () => {
   // B4 second fix round (review-rules-fixes-logic NOTE 8, the coordinator's item 14, ruling D7):
   // an issuer whose address spells another lock than it says is refused by the lock decision, and
   // the refusal fails the issuer's note in its place, never the page.
+  // polish lane L's fix round (READ-L L3): the head's raw supply and its maximum break after a
+  // separator and stand under no nowrap ancestor
+  it('lets a raw supply and its maximum break after their separators in the head', async () => {
+    const raw = '123456789012345678901234567890123456789012';
+    vi.mocked(api.getToken).mockResolvedValue({
+      ...mockToken,
+      decimals: null,
+      totalSupply: raw,
+      maximumSupply: raw,
+      maximumSupplyStatus: 'limited',
+    });
+    render(<TokenDetailPage typeHash={hash} />);
+    await screen.findByRole('heading', { level: 1 });
+    const metrics = screen.getByRole('region', { name: 'Metrics' });
+    const amounts = metrics.querySelectorAll('[data-token-amount]');
+    expect(amounts.length).toBeGreaterThanOrEqual(2);
+    for (const amount of amounts) expectBreaksOnlyAfterSeparators(amount);
+  });
+
   it('says in the issuer’s note that its lock cannot be read, and draws the page', async () => {
     const joy = seededAddress('issuer', JOYID_CODE_HASH);
     vi.mocked(api.getToken).mockResolvedValue({

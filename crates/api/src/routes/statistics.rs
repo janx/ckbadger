@@ -674,7 +674,8 @@ fn build_tx_stats_response(
     let mut daily_data = Vec::with_capacity(daily.len());
     for (date, stats) in &daily {
         daily_data.push(TxStatsDataPoint {
-            label: date.format("%m/%d").to_string(),
+            // a UTC+8 day without its year keeps the date's separator (polish lane L, 6.2)
+            label: date.format("%m-%d").to_string(),
             value: i64::from(stats.transactions_count),
             complete: chain.is_day_complete(*date)?,
         });
@@ -710,7 +711,7 @@ pub struct TxStatsDataPoint {
 ///   starting less than 24 h before it — labelled with their UTC start hour
 ///   (`HH:00`).
 /// - `daily_data`: UTC+8 daily buckets — the newest one and the 13 days before
-///   it — labelled `MM/DD`.
+///   it — labelled `MM-DD`.
 /// - `current_hour` / `current_day`: the counts of the newest hourly and daily
 ///   bucket — the natural hour and day so far, not the rolling per-day rate
 ///   that `/statistics/network` serves as `transactionsPerDay`.
@@ -6113,10 +6114,12 @@ mod tests {
         assert_eq!(response.current_hour, 5);
         assert_eq!(
             points(&response.daily_data),
+            // MM-DD, a day without its year keeping the date's separator (polish lane L, a6d1ec1d;
+            // these unit tests were missed by it: they read "10/11")
             vec![
-                ("10/11", 16_000, true),
-                ("10/23", 17_000, true),
-                ("10/24", 40, false),
+                ("10-11", 16_000, true),
+                ("10-23", 17_000, true),
+                ("10-24", 40, false),
             ]
         );
         assert_eq!(response.current_day, 40);
@@ -6141,7 +6144,7 @@ mod tests {
         );
         assert_eq!(
             points(&response.daily_data),
-            vec![("10/24", 40, false), ("10/25", 1, false)]
+            vec![("10-24", 40, false), ("10-25", 1, false)]
         );
         assert_eq!((response.current_hour, response.current_day), (1, 1));
     }

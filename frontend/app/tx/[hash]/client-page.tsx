@@ -412,8 +412,19 @@ function MovementSentence({ m, flow }: { m: TxMovement; flow: TxFlow }) {
     if (minted === undefined && burnt === undefined)
       return (
         <>
-          {named(flow.received)} moved from <Parties parties={m.from} /> to{' '}
-          <Parties parties={m.to} />.{' '}
+          {named(flow.received)} moved from <Parties parties={m.from} />{' '}
+          {/* one receiver: "to", it and the full stop are one unit a line never breaks inside, so
+              the last line is never the address alone (the wrap rule's NoBreak; polish lane L: a
+              pool transaction's lede at 390); several receivers break between their names */}
+          {m.to.length === 1 ? (
+            <NoBreak>
+              to <Parties parties={m.to} />.
+            </NoBreak>
+          ) : (
+            <>
+              to <Parties parties={m.to} />.
+            </>
+          )}{' '}
         </>
       );
     if (burnt === undefined)

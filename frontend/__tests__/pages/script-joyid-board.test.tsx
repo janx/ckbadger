@@ -191,6 +191,13 @@ describe('JoyID script page against the ScriptJoyid board', () => {
     expect(
       reading.querySelector('[data-role="readout-day"]')!.textContent!.replace(/\u00a0/g, ' ')
     ).toMatch(/occupied [\d,]+ CKB, [\d.]+% · .*free [\d,]+ CKB, [\d.]+%/);
+    // polish lane L (READ-L L5): occupied and free of what the cells hold are a pair and read as
+    // 100, occupied the cut (each was cut alone, 99.99 in all)
+    const pairShares = [
+      ...reading.querySelector('[data-role="readout-day"]')!.textContent!.matchAll(/, ([\d.]+)%/g),
+    ].map((m) => m[1]);
+    expect(pairShares).toHaveLength(2);
+    expect(pairShares.reduce((s, f) => s + Number(f.replace('.', '')), 0)).toBe(10_000);
     expect(reading.querySelector('[title^="456,002,179.57"]')).not.toBeNull();
     expect(reading.querySelector('[data-role="readout-code"]')).toHaveTextContent(
       'code v5 held by multisig 0x6598…d696'
@@ -516,7 +523,7 @@ const COLOURED_TEXT =
   /^text-(jade|gold|positive|negative|rouge|warning|emphasis|aqua|info)(-|$)|^text-\[#(2edba3|6aa9c4|68ccf0|f2c55c)\]$/;
 
 // Hierarchy v3 (plan §1b R11–R16; lane C tasks C0′, C2, C3): the page opens like the DAO page —
-// the title row with the range, the description as the lede, CKB in its cells as the one figure
+// the title row with the range, the description as the lede, CKB held in its cells as the one figure
 // and its history right under it; the reading and one row of figures follow; prose in tier 2.
 describe('JoyID script page · hierarchy v3 (C0′, C2, C3)', () => {
   beforeEach(() => {
@@ -654,10 +661,10 @@ describe('JoyID script page · hierarchy v3 (C0′, C2, C3)', () => {
     );
   });
 
-  it('leads with CKB in its cells as the one figure, bright, its live cells on the baseline row (R4, R11, R13)', async () => {
+  it('leads with CKB held in its cells as the one figure, bright, its live cells on the baseline row (R4, R11, R13)', async () => {
     await renderJoyid();
     const figure = hero().querySelector('[data-role="figure"]') as HTMLElement;
-    expect(figure).toHaveTextContent(/^CKB in its cells/);
+    expect(figure).toHaveTextContent(/^CKB held in its cells/);
     const amount = figure.querySelector('[data-role="figure-amount"]') as HTMLElement;
     // the display figure in the summary form, exact in its title (readability R5, re-pinned on
     // purpose: was "456,002,179.57")

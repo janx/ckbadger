@@ -3,6 +3,9 @@
 // for both pages (OB-15), the composition badge with its one plain sentence (OB-6, OB-M4), the
 // readable traits linked to their genes (OB-5/6), and the life summary sentence (OB-6, OB-M5).
 import { columnPx, fontPx, foreignTextPx } from '@/lib/type-metrics';
+import { ckbAmountText } from '@/lib/amount-form';
+import { CkbAmount } from '@/components/ui/ckb-amount';
+import { versionFree } from '@/lib/held-point';
 import type { ItemCellVersion } from '@/lib/api';
 import { cellLockSentence, cellLockWords, lockWordsText } from '@/components/ui/lock-kind';
 import { PartReadError, readPart } from '@/components/read-failure';
@@ -15,12 +18,16 @@ import { TapOrHoverHint } from '@/components/ui/tap-or-hover-hint';
 import { formatCount, countNoun } from '@/lib/format-count';
 import { ageSeconds, CLOCK_BEHIND } from '@/lib/format-age';
 import { useClockText } from '@/components/ui/utc8-date';
+import { unitText } from '@/components/ui/units';
+import { eventHeadword, type ThingProtocol } from '@/lib/event-words';
 
 /**
  * One status pill for an item page: jade while live, the reading ink once gone (OB-15; readability
- * R8: it was the quiet ink on a border near the ground, the head's weakest mark).
+ * R8: it was the quiet ink on a border near the ground, the head's weakest mark). Gone, it says its
+ * protocol's own end from the one vocabulary (polish lane L's fix round, READ-L L2).
  */
-export function LiveBadge({ live, gone }: { live: boolean; gone: 'Melted' | 'Burned' }) {
+export function LiveBadge({ live, protocol }: { live: boolean; protocol: ThingProtocol }) {
+  const gone = eventHeadword(protocol, 'end');
   return (
     <span
       className={cn(
@@ -180,10 +187,12 @@ function timeOf(v: ItemCellVersion): number {
  */
 export function itemLifeSentence(
   versions: readonly ItemCellVersion[],
-  verb: 'Minted' | 'Issued' = 'Minted',
+  protocol: ThingProtocol,
   by?: string,
   lede = false
 ): string {
+  // its making in its protocol's own word, from the one vocabulary (polish lane L's fix round)
+  const verb = eventHeadword(protocol, 'create');
   const first = versions[0];
   const last = versions.at(-1);
   if (!first || !last) throw new Error('item life sentence needs at least one cell version');
@@ -217,8 +226,9 @@ export function itemLifeSentence(
 export function itemLifeAges(
   versions: readonly ItemCellVersion[],
   now: number,
-  verb: 'Minted' | 'Issued' = 'Minted'
+  protocol: ThingProtocol
 ): string {
+  const verb = eventHeadword(protocol, 'create');
   const first = versions[0];
   const last = versions.at(-1);
   if (!first || !last) throw new Error('item life ages need at least one cell version');
@@ -240,19 +250,20 @@ export function itemLifeAges(
  */
 export function ItemLife({
   versions,
-  verb = 'Minted',
+  protocol,
   by,
   lede = false,
 }: {
   versions: readonly ItemCellVersion[];
-  verb?: 'Minted' | 'Issued';
+  /** Whose words its making takes (`lib/event-words.ts`): "Minted" for a Spore, "Issued" for an m-NFT. */
+  protocol: ThingProtocol;
   by?: string;
   /** The page's lede (R8): its path and its state, no figure (`itemLifeSentence`). */
   lede?: boolean;
 }) {
-  const ages = useClockText((now) => itemLifeAges(versions, now, verb));
+  const ages = useClockText((now) => itemLifeAges(versions, now, protocol));
   // a lock the decision refuses fails the sentence in its place, said with the refusal (ruling D7)
-  const read = readPart(() => itemLifeSentence(versions, verb, by, lede));
+  const read = readPart(() => itemLifeSentence(versions, protocol, by, lede));
   if (read.error !== undefined)
     return (
       <PartReadError what="the item’s life" where="the lock it sits under" error={read.error} />
@@ -261,15 +272,6 @@ export function ItemLife({
 }
 
 // ── The cell over its life (OB-9, OB-M7) ──
-const SHANNONS = BigInt(100000000);
-
-/** Whole CKB when the amount is whole (cells of bytes), else exact. */
-export function ckbText(shannons: bigint): string {
-  if (shannons % SHANNONS === BigInt(0)) return (shannons / SHANNONS).toLocaleString('en-US');
-  const whole = shannons / SHANNONS,
-    frac = (shannons % SHANNONS).toString().padStart(8, '0').replace(/0+$/, '');
-  return `${whole.toLocaleString('en-US')}.${frac}`;
-}
 
 /**
  * OB-9: what the cell held over its life, in the state it is in, every figure one the route sent
@@ -278,22 +280,58 @@ export function ckbText(shannons: bigint): string {
  * version, what minting (or issue) held, the size of each part that differs between the first
  * version and the last, both sizes as the versions state them, and over how many moves: no
  * difference the page computes (it said "so the cell grew by 13 CKB when it moved", which over
- * several moves named one move that did not happen alone).
+ * several moves named one move that did not happen alone). Its figures are prose: the summary form,
+ * cut (R5; polish lane L, 6.1), each drawn with its exact value in its title (its fix round, READ-L
+ * L7: they were a plain string).
  */
-export function cellLifeSentence(
-  versions: readonly ItemCellVersion[],
-  noun: 'object' | 'token'
-): string {
+export function CellLifeSentence({
+  versions,
+  noun,
+}: {
+  versions: readonly ItemCellVersion[];
+  noun: 'object' | 'token';
+}) {
   const first = versions[0],
-    last = versions.at(-1)!;
+    last = versions.at(-1);
+  if (!first || !last) throw new Error(`${noun} life sentence needs at least one cell version`);
   const cap = BigInt(last.capacity),
-    occupied = BigInt(last.occupiedCapacity);
+    occupied = BigInt(last.occupiedCapacity),
+    free = versionFree(last, `${noun} last cell version`);
+  // the route states all three; a version whose free part is not what its capacity leaves past its
+  // occupied part is a broken answer, refused by name
+  if (cap - occupied !== free)
+    throw new Error(
+      `${noun} cell ${last.txHash}:${last.outputIndex}: capacity ${cap} − occupied ${occupied} ≠ free ${free}`
+    );
   const live = last.isLive;
+  // each figure drawn, so it carries its exact value in its title where it is shortened (R5)
+  const amount = (shannons: bigint) => (
+    <CkbAmount form="summary" shannons={shannons} signed={false} tone="plain" unit={false} />
+  );
+  const ckb = (shannons: bigint) => <>{amount(shannons)} CKB</>;
   const whose = live || versions.length === 1 ? `The ${noun}’s cell` : `The ${noun}’s last cell`;
-  const occupiedPart = cap === occupied ? '' : `, ${ckbText(occupied)} of it occupied by its bytes`;
-  const state = live
-    ? `${whose} holds ${ckbText(cap)} CKB${occupiedPart}.`
-    : `${whose} held ${ckbText(cap)} CKB${occupiedPart}${occupiedPart ? ',' : ''} when it was consumed.`;
+  // the clause is written from the figures as printed (polish lane L's fix round, READ-L L7): where
+  // the held and occupied figures print alike ("holds 1,000 CKB, 1,000 of it occupied" of a cell
+  // with 0.5 CKB free), it says the free part instead; a cell with nothing free says neither
+  const clause =
+    free === BigInt(0) ? null : ckbAmountText(cap, 'summary') ===
+      ckbAmountText(occupied, 'summary') ? (
+      <>, {amount(free)} of it free</>
+    ) : (
+      <>, {amount(occupied)} of it occupied by its bytes</>
+    );
+  const state = live ? (
+    <>
+      {whose} holds {ckb(cap)}
+      {clause}.
+    </>
+  ) : (
+    <>
+      {whose} held {ckb(cap)}
+      {clause}
+      {clause ? ',' : ''} when it was consumed.
+    </>
+  );
   if (versions.length === 1) return state;
   const at = noun === 'token' ? 'At issue' : 'At minting';
   const moves = versions.length - 1;
@@ -313,7 +351,14 @@ export function cellLifeSentence(
     : live
       ? `; it has moved ${formatCount(moves, 'time')} since.`
       : `; it moved ${formatCount(moves, 'time')} before its last cell was consumed.`;
-  return `${state} ${at} it held ${ckbText(BigInt(first.capacity))} CKB${then}${after}`;
+  return (
+    <>
+      {state} {at} it held {ckb(BigInt(first.capacity))}
+      {/* its counts each one unit (the unit gate: a count breaks only between number and noun) */}
+      {unitText(then)}
+      {unitText(after)}
+    </>
+  );
 }
 
 /**

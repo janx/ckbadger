@@ -3,6 +3,7 @@ import { fireEvent, render, screen, waitFor, within } from '@/__tests__/utils/te
 import { TokenDistributionView, TokenHolders } from '@/components/asset/token-holders';
 import { api } from '@/lib/api';
 import { atContainerWidth, phoneLines } from '@/__tests__/utils/phone-row';
+import { expectBreaksOnlyAfterSeparators } from '@/__tests__/utils/raw-amount';
 import { atViewportWidth } from '@/__tests__/utils/viewport';
 import type { TokenDistribution } from '@/lib/api';
 import { resourceScale } from '@/components/blocks/block-visual';
@@ -50,6 +51,39 @@ describe('Token distribution', () => {
       /^Share of supply: Largest holder \S+, Next 1 \S+$/
     );
     expect(bar.querySelectorAll('[data-segment]')).toHaveLength(2);
+  });
+
+  // Polish lane L (5): a raw bound (no decimals known) is its whole integer, 56 glyphs on mainnet;
+  // on a phone the range breaks after a thousands separator, never inside a group, so the page
+  // never scrolls sideways (it made a token page 486 px wide at 360)
+  it('lets a raw range break after a separator on a phone (lane L)', () => {
+    atContainerWidth(358);
+    const raw = '10000000000000000000000000000000000000000000000';
+    render(
+      <TokenDistributionView
+        where="token 0xabc"
+        distribution={{
+          ...distribution,
+          totalSupply: raw,
+          largestHolderBalance: raw,
+          nextNineBalance: '0',
+          holdersCount: 1,
+          unit: 'raw',
+          decimals: null,
+          buckets: [{ lowerBound: raw, upperBound: null, holdersCount: 1, balance: raw }],
+        }}
+        symbol="T"
+      />
+    );
+    const [row] = screen.getAllByTestId('holder-bucket-row-mobile');
+    const amount = row.querySelector<HTMLElement>('[data-token-amount]')!;
+    const grouped = BigInt(raw).toLocaleString('en-US');
+    expect(amount).toHaveTextContent(`${grouped} (raw)`);
+    // a break opportunity after each separator, and nowhere else
+    expect(amount.querySelectorAll('wbr').length).toBe(grouped.split(',').length - 1);
+    expect(amount.closest('.whitespace-nowrap')).toBeNull();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
 
   it('uses exact same-response totals and keeps raw bucket boundaries honest', () => {
@@ -297,6 +331,25 @@ describe('Token holders (board L5)', () => {
     vi.spyOn(api, 'getTokenDistribution').mockRejectedValue(new Error('not needed'));
     render(<TokenHolders typeHash="0xabc" symbol="RGB++" decimals={8} />);
   };
+
+  // polish lane L's fix round (READ-L L3): a raw balance on the holder's phone row breaks after a
+  // separator and stands under no nowrap ancestor
+  it('lets a raw holder balance break after its separators on a phone', async () => {
+    atContainerWidth(358);
+    const raw = '123456789012345678901234567890123456789012';
+    vi.spyOn(api, 'getTokenHolders').mockResolvedValue({
+      ...holders,
+      data: [{ ...holders.data[0], balance: raw }],
+      total: 1,
+      totalSupply: raw,
+    });
+    vi.spyOn(api, 'getTokenDistribution').mockRejectedValue(new Error('not needed'));
+    render(<TokenHolders typeHash="0xabc" symbol={null} decimals={null} />);
+    const [row] = await screen.findAllByTestId('holder-row-mobile');
+    expectBreaksOnlyAfterSeparators(row.querySelector('[data-token-amount]')!);
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
 
   // Lane P2's follow-up (item 10): the list opens and folds by the one disclosure control
   // (FoldToggle): one button that stays mounted while the list loads and keeps the focus both ways

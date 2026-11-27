@@ -23,8 +23,7 @@ import {
   CompositionLine,
   LiveBadge,
   ObjectTraits,
-  cellLifeSentence,
-  ckbText,
+  CellLifeSentence,
   ItemLife,
   LockFootnote,
 } from '@/components/asset/object-hero';
@@ -36,6 +35,7 @@ import { BlockLink } from '@/components/ui/block-link';
 import { HeadId } from '@/components/ui/head-id';
 import { Address } from '@/components/ui/address';
 import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
+import { eventHeadword, eventWord } from '@/lib/event-words';
 import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { formatBlockNumber } from '@/lib/format-block';
 import { sequencingGenes } from '@/lib/dob-genes';
@@ -192,9 +192,9 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
         ]
       : []),
     {
-      label: 'Minted',
+      label: eventHeadword('spore', 'create'),
       title: first
-        ? `minted ${formatUtc8DateTime(first.timestamp)} by ${first.ownerAddress}`
+        ? `${eventWord('spore', 'create')} ${formatUtc8DateTime(first.timestamp)} by ${first.ownerAddress}`
         : undefined,
       value: first ? (
         formatUtc8Date(first.timestamp)
@@ -264,8 +264,23 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
         // both figures are values, the reading ink; "occupied" and "free" their labels, quiet (the
         // free figure stood quiet: BRIEF-roles-rest part A)
         <>
-          <span className="text-text">{ckbText(occupied)}</span> occupied ·{' '}
-          <span className="text-text">{ckbText(held - occupied)}</span> free
+          {/* the summary form, exact in its title (ruling 4; polish lane L, 6.1) */}
+          <CkbAmount
+            form="summary"
+            shannons={occupied}
+            signed={false}
+            tone="plain"
+            unit={false}
+          />{' '}
+          occupied ·{' '}
+          <CkbAmount
+            form="summary"
+            shannons={held - occupied}
+            signed={false}
+            tone="plain"
+            unit={false}
+          />{' '}
+          free
         </>
       ),
     },
@@ -315,7 +330,7 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
           ? [{ label: collectionName ?? 'Collection', href: collectionHref! }]
           : []),
       ]}
-      status={<LiveBadge live={object.isLive} gone="Burned" />}
+      status={<LiveBadge live={object.isLive} protocol="spore" />}
       identity={<HeadId value={id} kind="hash" copy="copy object id" />}
       // Readability R8: the lede says what the object is and whether it is live — its path to the
       // lock that holds it now, or that its cell is gone — the sentence "This object, in words"
@@ -324,7 +339,7 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
         <div className="space-y-2.5 pt-1">
           {history && history.length > 0 && (
             <p data-role="object-state" className="text-text text-body max-w-measure">
-              <ItemLife versions={history} lede />
+              <ItemLife versions={history} protocol="spore" lede />
             </p>
           )}
           {tier ? (
@@ -457,8 +472,8 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
           capacity partition and a note of occupied and free said the metric again) */}
       <div role="region" aria-label="History" className="space-y-4">
         {!object.isLive && (
-          <p className="text-text text-small max-w-measure" title="melted, in Spore’s words">
-            No live cell holds capacity for this burned object.
+          <p className="text-text text-small max-w-measure">
+            No live cell holds capacity for this {eventWord('spore', 'end')} object.
           </p>
         )}
         {versions.data ? (
@@ -468,12 +483,13 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
               subject={title}
               history={versions.data}
               life
+              protocol="spore"
               title="History"
               actions={<span className="text-text-dim text-small">1 CKB per byte</span>}
               intro={
                 versions.data.data.length > 0 && (
                   <p data-role="history-sentence" className="text-text text-body max-w-measure">
-                    {cellLifeSentence(versions.data.data, 'object')}
+                    <CellLifeSentence versions={versions.data.data} noun="object" />
                   </p>
                 )
               }
@@ -514,7 +530,7 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
                         : coll.totalCount.toLocaleString('en-US')}
                   </span>{' '}
                   <span className="text-text-dim">
-                    {coll.liveCount === coll.totalCount ? 'live' : 'minted'}
+                    {coll.liveCount === coll.totalCount ? 'live' : eventWord('spore', 'create')}
                   </span>
                 </span>
                 <span>
@@ -538,9 +554,15 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
                 {coll.ownedCapacity !== null && (
                   <span>
                     <span className="text-text-bright text-body">
-                      {ckbText(BigInt(coll.ownedCapacity))}
+                      <CkbAmount
+                        form="summary"
+                        shannons={BigInt(coll.ownedCapacity)}
+                        signed={false}
+                        tone="inherit"
+                        unit={false}
+                      />
                     </span>{' '}
-                    <span className="text-text-dim">CKB held in their cells</span>
+                    <span className="text-text-dim">CKB held in its cells</span>
                   </span>
                 )}
               </div>
@@ -578,7 +600,8 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
                   {cluster.data.createdAtBlock !== null && (
                     <>
                       {' '}
-                      · created at <BlockLink look="inline" number={cluster.data.createdAtBlock} />
+                      · {eventWord('cluster', 'create')} at{' '}
+                      <BlockLink look="inline" number={cluster.data.createdAtBlock} />
                     </>
                   )}
                 </p>

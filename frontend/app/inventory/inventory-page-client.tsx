@@ -81,7 +81,9 @@ const SORTS: readonly { value: AssetSortKey; label: string }[] = [
   { value: 'type', label: 'standard' },
   { value: 'holders', label: 'holders' },
   { value: 'used', label: 'occupied' },
-  { value: 'supply', label: 'supply / minted' },
+  // a token's supply, a collection's or a system's count of all it ever made: no one protocol's word
+  // for being made (polish lane L's fix round), the identity table's "All time"
+  { value: 'supply', label: 'supply / all time' },
   { value: 'transfers24h', label: '24 h activity' },
   { value: 'hMultiplier', label: 'h-mult.' },
 ];

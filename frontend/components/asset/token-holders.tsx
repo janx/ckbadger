@@ -71,6 +71,33 @@ const BUCKET_TRACK = COUNT_TRACK_PX;
 /** The figure right of that bar: a range's holder count, "99,999" (it was 44, five characters). */
 const BUCKET_FIGURE = columnPx(cell(WIDEST_TOKEN_HOLDERS.length));
 /** "Under 1", "1 – under 10", "100,000 and above": exact bounds, trailing zeros dropped. */
+/**
+ * The same range for a phone row, its bounds through the one token renderer, exact, each breaking
+ * after a thousands separator: a raw bound (no decimals known) is its whole integer, 56 glyphs on
+ * mainnet, and pushed a phone page sideways (polish lane L). The text is `bucketRange`'s.
+ */
+function BucketRange({
+  lowerBound,
+  upperBound,
+  decimals,
+}: {
+  lowerBound: string;
+  upperBound: string | null;
+  decimals: number | null;
+}) {
+  const bound = (amount: string) => (
+    <TokenAmount form="exact" amount={amount} decimals={decimals} wrap />
+  );
+  if (upperBound === null) return <>{bound(lowerBound)} and above</>;
+  return lowerBound === '0' ? (
+    <>Under {bound(upperBound)}</>
+  ) : (
+    <>
+      {bound(lowerBound)} – under {bound(upperBound)}
+    </>
+  );
+}
+
 function bucketRange(lowerBound: string, upperBound: string | null, decimals: number | null) {
   const bound = (amount: string) => formatTokenBalanceWithRawMarker(amount, decimals);
   if (upperBound === null) return `${bound(lowerBound)} and above`;
@@ -246,7 +273,15 @@ function distributionParts(d: TokenDistribution, symbol: string | null) {
             {
               key: 'range',
               tone: 'body',
-              left: columns[0].render(b),
+              left: (
+                <span className="text-body text-text-bright leading-row">
+                  <BucketRange
+                    lowerBound={b.lowerBound}
+                    upperBound={b.upperBound}
+                    decimals={d.decimals}
+                  />
+                </span>
+              ),
               right: (
                 <span className="whitespace-nowrap">
                   <AssetCount value={b.holdersCount} />{' '}
@@ -527,9 +562,17 @@ export function TokenHolders({ typeHash, symbol, decimals }: TokenHoldersProps) 
                           )
                         }
                         // the balance named by its token's symbol (the table heads its column with it)
+                        // a raw balance (no decimals known) is its whole integer, 56 glyphs on
+                        // mainnet: it breaks after a thousands separator, never inside a group, so
+                        // a phone page never scrolls sideways (polish lane L; TokenAmount's wrap)
                         amount={
-                          <span className="whitespace-nowrap">
-                            <TokenAmount form="summary" amount={h.balance} decimals={decimals} />
+                          <span>
+                            <TokenAmount
+                              form="summary"
+                              amount={h.balance}
+                              decimals={decimals}
+                              wrap
+                            />
                             {symbol && ` ${symbol}`}
                           </span>
                         }

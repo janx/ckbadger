@@ -286,7 +286,11 @@ export function TxStructure({
             total={cells.length === 1 && shown.length === 1 ? undefined : total}
             sealed={seamSeal !== undefined}
           />
-          <div id={rowsIds[side]} data-sheet-rows="" className="space-y-3">
+          {/* The tile stack is an amount column (the owner's answer to ask 7, 2026-11-27): its
+              tiles' capacities, the balance's operands, stand at one right edge in R5's column
+              form. `data-amount-column` says so to the `amounts` gate; the fee and the inflow
+              rows keep their exact form. */}
+          <div id={rowsIds[side]} data-sheet-rows="" data-amount-column="" className="space-y-3">
             {side === 'consumed' && inflow && <InflowSource txHash={txHash} inflow={inflow} />}
             {shown.map(tile)}
             {fold && (folded.length > 0 || sheets[side].opened) && (

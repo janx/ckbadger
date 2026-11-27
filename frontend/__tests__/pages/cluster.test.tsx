@@ -105,11 +105,12 @@ it('keeps live, created and burned counts separate and never adds the cluster ce
   // their cells hold beside it (consistency plan C12: the feed's word "burned").
   const hero = document.querySelector('[data-role="hero"]')!;
   expect(hero.querySelector('[data-role="figure"]')).toHaveTextContent(
-    'objects live8 all live · none burned'
+    // re-pinned on purpose (polish lane L's fix round, §2): Spore's own word for its end
+    'objects live8 all live · none melted'
   );
   // the hero's figure in the summary form (readability R5, re-pinned on purpose: was
   // "4,000.00000000")
-  expect(hero).toHaveTextContent('4,000 CKB held in their cells');
+  expect(hero).toHaveTextContent('4,000 CKB held in its cells');
 });
 it('applies exact whole-collection trait filtering before pagination and resets the cursor', async () => {
   vi.mocked(api.getCollectionGallery).mockResolvedValue(
@@ -168,6 +169,7 @@ it('shows unknown metadata without synthesizing a name, owner, or minted block',
     ...clusterDetailProducer,
     name: null,
     createdAtBlock: null,
+    createdBlockTimestamp: null,
     ownerLockHash: null,
     ownerAddress: null,
   });

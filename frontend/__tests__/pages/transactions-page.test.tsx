@@ -1093,7 +1093,7 @@ it('keeps the pool banner above tabs and gives each kind its transactions, one k
   expect(screen.queryByText('Yesterday’s counts (UTC+8).')).toBeNull();
   expect(screen.getByRole('radio', { name: /^nervos dao/ })).toHaveAttribute(
     'title',
-    `nervos dao: 2 on ${yesterday.slice(5, 7)}/${yesterday.slice(8)} (UTC+8)`
+    `nervos dao: 2 on ${yesterday.slice(5, 7)}-${yesterday.slice(8)} (UTC+8)`
   );
   // The day's bar: every user transaction once, so its widths are shares of the 17.
   const bar = screen.getByRole('img', { name: "Yesterday's transactions by kind" });
@@ -2272,7 +2272,7 @@ describe('the first row stands high (polish 2.5)', () => {
     expect(lede).toHaveTextContent(/yesterday \(UTC\+8\)\.$/);
     expect(screen.getByRole('radio', { name: 'ckb transfers 4' })).toHaveAttribute(
       'title',
-      `ckb transfers: 4 on ${yesterday.slice(5, 7)}/${yesterday.slice(8)} (UTC+8)`
+      `ckb transfers: 4 on ${yesterday.slice(5, 7)}-${yesterday.slice(8)} (UTC+8)`
     );
     // re-pinned on purpose (I2, READ-E E1): the list's order is its pager's words, what Value
     // counts its head's own word, the pool's figures its panel's; no title carries them

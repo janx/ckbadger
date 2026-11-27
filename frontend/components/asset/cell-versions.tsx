@@ -1,9 +1,11 @@
 'use client';
 import { unitText } from '@/components/ui/units';
+import { eventHeadword, type ThingProtocol } from '@/lib/event-words';
+import { WHEN_BLOCK_PX, WhenBlock } from '@/components/ui/when-block';
 import { formatCount } from '@/lib/format-count';
 import { FoldToggle } from '@/components/ui/fold-toggle';
 import { transactionAtCellHref } from '@/lib/tx-cell-link';
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode, type CSSProperties } from 'react';
 import type { ItemCellVersions, ItemCellVersion } from '@/lib/api';
 import { AppLink } from '@/components/ui/app-link';
 import { CellBar } from '@/components/ui/cell-bar';
@@ -13,7 +15,6 @@ import { CkbAmount } from '@/components/ui/ckb-amount';
 import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { cn } from '@/lib/utils';
-import { formatBlockNumber } from '@/lib/format-block';
 import { versionFree } from '@/lib/held-point';
 export interface CellVersionsProps {
   history: ItemCellVersions;
@@ -32,12 +33,10 @@ export interface CellVersionsProps {
    * largest cell with its free part, as the Object and Mnft boards do.
    */
   life?: boolean;
-  /** The first cell's label in `life` mode ("At minting"; "Issued" for an m-NFT token). */
-  firstLabel?: string;
   /**
    * In `life` mode, versions that are not one cell handed on (an m-NFT token id issued more than
-   * once; re-sync round E, round 7, P2): each is labelled by its own state alone, the first
-   * `firstLabel`, any other "Created", each "· live" or "· spent", and no "Now" / "Moved".
+   * once; re-sync round E, round 7, P2): each is labelled by its own state alone, each by its
+   * protocol's word for being made ("Issued"), each "· live" or "· spent", and no "Now" / "Moved".
    */
   eachByItsState?: boolean;
   /**
@@ -45,6 +44,13 @@ export interface CellVersionsProps {
    * under a lock every name shares; its owner is in the data, so the line says "Lock" there.
    */
   lockAddressLabel?: string;
+  /**
+   * The protocol whose word for being made names the first cell (`lib/event-words.ts`, polish lane
+   * L, 6.2): "Registered cell" for a .cell name (it read "Minted cell" for every identity); in `life`
+   * mode the first cell is "Minted" for a Spore, "Issued" for an m-NFT token (its fix round, READ-L
+   * L2: they were its callers' "At minting" and "Issued").
+   */
+  protocol: ThingProtocol;
 }
 export function CellVersions({
   history,
@@ -53,9 +59,9 @@ export function CellVersions({
   actions,
   intro,
   life = false,
-  firstLabel = 'At minting',
   eachByItsState = false,
   lockAddressLabel = 'Owner',
+  protocol,
 }: CellVersionsProps) {
   const [active, setActive] = useState<string | null>(null);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
@@ -94,16 +100,17 @@ export function CellVersions({
     largest === BigInt(0)
       ? '0%'
       : `${Number(((BigInt(capacity) * BigInt(200000)) / largest + BigInt(1)) / BigInt(2)) / 1000}%`;
+  const made = eventHeadword(protocol, 'create');
   const label = (v: ItemCellVersion, i: number) =>
     life && eachByItsState
-      ? `${i === 0 ? firstLabel : 'Created'} · ${v.isLive ? 'live' : 'spent'}`
+      ? `${made} · ${v.isLive ? 'live' : 'spent'}`
       : life
         ? i === 0
-          ? firstLabel
+          ? made
           : v.isLive
             ? 'Now'
             : 'Moved'
-        : `${i === 0 ? 'Minted cell' : `Version ${i + 1}`}${v.isLive ? ' · current' : ''}`;
+        : `${i === 0 ? `${made} cell` : `Version ${i + 1}`}${v.isLive ? ' · current' : ''}`;
   const row = (v: ItemCellVersion, i: number) => {
     const key = `${v.txHash}:${v.outputIndex}`;
     // the version's free part, the route's (lane exactness, part B5: it was capacity − occupied, here)
@@ -117,17 +124,21 @@ export function CellVersions({
         onFocus={() => setActive(key)}
         onBlur={() => setActive(null)}
         className={cn(
-          'border-row-rule text-small grid min-w-0 gap-3 border-b py-3 sm:grid-cols-[130px_minmax(0,1fr)_160px]',
+          'border-row-rule text-small grid min-w-0 gap-3 border-b py-3 sm:grid-cols-[var(--version-cols)]',
           active && active !== key && 'opacity-35'
         )}
+        // the first column at the width of "date · #block" at its widest, so the pair stands on one
+        // line (polish lane L's fix round, READ-L L8: at 130 px it broke on every row)
+        style={{ '--version-cols': `${WHEN_BLOCK_PX}px minmax(0,1fr) 160px` } as CSSProperties}
       >
         <div className="min-w-0">
           <AppLink look="key" href={`/cell/${v.txHash}-${v.outputIndex}`}>
             {label(v, i)}
           </AppLink>
-          <AppLink look="inline" href={`/blocks/${v.blockNumber}`} className="mt-1 block">
-            {formatBlockNumber(v.blockNumber)}
-          </AppLink>
+          {/* when: the date first, the block after it (polish lane L, 6.3: "Issued #6,140,203") */}
+          <span className="mt-1 block">
+            <WhenBlock timestamp={v.timestamp} block={v.blockNumber} />
+          </span>
         </div>
         <div className="min-w-0">
           {life ? (
@@ -178,9 +189,17 @@ export function CellVersions({
           )}
         </div>
         <div className="text-text-bright min-w-0 sm:text-right">
-          <CkbAmount form="exact" shannons={BigInt(v.capacity)} signed={false} tone="plain" wrap />
+          {/* a list of versions writes the summary form, exact in its title (R5; ruling 4;
+              polish lane L, 6.1: it wrote "228.99997627 CKB" under the head's "228.99") */}
+          <CkbAmount
+            form="summary"
+            shannons={BigInt(v.capacity)}
+            signed={false}
+            tone="plain"
+            wrap
+          />
           <div className="text-text-dim text-meta mt-1">
-            <CkbAmount form="exact" shannons={free} signed={false} tone="plain" wrap /> free
+            <CkbAmount form="summary" shannons={free} signed={false} tone="plain" wrap /> free
           </div>
           {v.consumedByTx && (
             <AppLink

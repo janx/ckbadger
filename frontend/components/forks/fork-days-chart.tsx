@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
+import { dayLabel } from '@/lib/daily-series';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { usePinnedReadout, type PinnedReadout } from '@/hooks/usePinnedReadout';
 import { ReadoutRow } from '@/components/ui/readout-row';
@@ -405,7 +406,7 @@ export function ForkDaysPlot({
                   fontSize={SVG_TEXT.label}
                   fill={FORK_COLORS.tick}
                 >
-                  {day.date.slice(5)}
+                  {dayLabel(day.date)}
                 </text>
               )}
             </g>

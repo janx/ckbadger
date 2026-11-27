@@ -1,6 +1,7 @@
 'use client';
 
 import { useId, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { dayLabel } from '@/lib/daily-series';
 import type { ChartResponse } from '@/lib/api';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import type { PinnedReadout } from '@/hooks/usePinnedReadout';
@@ -11,7 +12,8 @@ import type { RangeOption } from '@/components/ui/range-select';
 import { ckbAmountText, ckbShortenedTitle } from '@/lib/amount-form';
 import { formatSignedCkbInteger, parseCkbDecimal } from '@/lib/ckb-decimal';
 import { formatTick, niceCeil, niceTicks, tickGutter } from '@/lib/chart-ticks';
-import { exactUnsignedInteger, formatExactDecimal } from '@/lib/exact-integer';
+import { exactUnsignedInteger } from '@/lib/exact-integer';
+import { decimalPercentFigure } from '@/lib/format-unit';
 import { CLASS_COLORS } from '@/lib/design-tokens';
 import { cn, formatUtc8Date } from '@/lib/utils';
 import { useClockText } from '@/components/ui/utc8-date';
@@ -92,10 +94,11 @@ interface Day {
   date: string;
   shannons: bigint;
   depositors: string;
-  /** The day's share of circulation as the route sends it, a decimal: what the share line draws. */
+  /**
+   * The day's share of circulation as the route sends it, a decimal: what the share line draws,
+   * and, as the one percentage (`decimalPercentFigure`), what a reader is told.
+   */
   share: string;
-  /** The same share as a figure, its whole part grouped: what a reader is told. */
-  ratio: string;
 }
 interface Week {
   start: number;
@@ -134,7 +137,6 @@ function joinDays(deposited: ChartResponse, ratio: ChartResponse): Day[] {
         'en-US'
       ),
       share,
-      ratio: formatExactDecimal(share, 'DAO circulation ratio'),
     };
   });
 }
@@ -165,21 +167,33 @@ function weeklyCap(weeks: readonly Week[]): number {
   return basis === 0 ? 1 : niceCeil(basis * 1.25);
 }
 
-/** A share as the API states it, cut (never rounded) to two decimals for a label at a line's end. */
-export function cutShare(ratio: string): string {
-  const m = /^([\d,]+)(?:\.(\d+))?$/.exec(ratio);
-  if (!m) throw new Error(`DAO circulation ratio ${JSON.stringify(ratio)} is not a decimal`);
-  return m[2] === undefined ? m[1] : `${m[1]}.${m[2].slice(0, 2)}`;
+/**
+ * A day's share of circulation as a reader is told it: the one percentage of a decimal the route
+ * states (`decimalPercentFigure`), two decimals cut, at the share line's end and in the reading
+ * alike (polish lane L, 6.1: one row, one precision; the reading wrote "16.4904%" under "16.49%").
+ */
+export function dayShare(day: { date: string; share: string }): string {
+  return `${decimalPercentFigure(day.share, `DAO circulation ratio on ${day.date}`)}%`;
 }
 
 /**
- * A reading's CKB, exact (the ruling of 2026-11-19: a chart's readout is exact on every page; it
- * was the summary form): its line names the unit.
+ * A reading's CKB in the form its fact takes (the owner's ruling 4 of 2026-11-26: at most one exact
+ * amount in a page's tier 1, every other the summary form): the day's deposited is the DAO page's
+ * one exact amount (a chart's readout, the ruling of 2026-11-19); the week's net and the peak are
+ * the summary form, cut, each titled with its exact value. Its line names the unit.
  */
-function ReadingCkb({ shannons, signed = false }: { shannons: bigint; signed?: boolean }) {
+function ReadingCkb({
+  shannons,
+  signed = false,
+  form,
+}: {
+  shannons: bigint;
+  signed?: boolean;
+  form: 'exact' | 'summary';
+}) {
   return (
     <CkbAmount
-      form="exact"
+      form={form}
       shannons={shannons}
       signed={signed}
       tone={signed ? 'sign' : 'inherit'}
@@ -208,7 +222,7 @@ function timeTicks(days: readonly Day[], x: (i: number) => number) {
           ? [{ i, label: d.date.slice(0, 7) }]
           : []
         : (days.length - 1 - i) % 7 === 0
-          ? [{ i, label: d.date.slice(5) }]
+          ? [{ i, label: dayLabel(d.date) }]
           : []
   );
   const kept: typeof all = [];
@@ -475,7 +489,7 @@ function SharePanel({ series, pin }: { series: HistorySeries; pin: PinnedReadout
                 share of circulating CKB
               </text>
               <EndLabel width={width} className="fill-text-bright">
-                {cutShare(days[last].ratio)}%
+                {dayShare(days[last])}
               </EndLabel>
               {active !== null && (
                 <line
@@ -669,11 +683,11 @@ export function DaoHistoryReading({
             label: 'deposited',
             value: (
               <span className="text-text">
-                <ReadingCkb shannons={day.shannons} />
+                <ReadingCkb shannons={day.shannons} form="exact" />
               </span>
             ),
           },
-          { label: 'share', value: <span className="text-text">{day.ratio}%</span> },
+          { label: 'share', value: <span className="text-text">{dayShare(day)}</span> },
           { label: 'depositors', value: <span className="text-text">{day.depositors}</span> },
           ...(week
             ? [
@@ -692,7 +706,7 @@ export function DaoHistoryReading({
                               : 'text-text'
                         }
                       >
-                        <ReadingCkb shannons={week.net} signed />
+                        <ReadingCkb shannons={week.net} signed form="summary" />
                       </span>
                     </>
                   ),
@@ -709,7 +723,7 @@ export function DaoHistoryReading({
                   value: (
                     <>
                       <span className="text-text">
-                        <ReadingCkb shannons={parseCkbDecimal(peak.value)} />
+                        <ReadingCkb shannons={parseCkbDecimal(peak.value)} form="summary" />
                       </span>{' '}
                       <span className="text-text-dim">on</span>{' '}
                       <span className="text-text whitespace-nowrap">{peak.date}</span>

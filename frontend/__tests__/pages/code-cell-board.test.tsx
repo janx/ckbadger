@@ -218,6 +218,7 @@ describe('code cell page · visual pass', () => {
     const facts = await screen.findByRole('region', { name: 'Cell facts' });
     // re-pinned on purpose (lane D2): the epoch is a fact of its own, "Epoch" (it was the line
     // "epoch 13,150 · 935/1500" under the Created fact's time, which went to the status strip)
-    expect(facts).toHaveTextContent('Epoch13,150 · 935/1500');
+    // re-pinned on purpose (polish lane L, 6.2): the one written form of an epoch's position
+    expect(facts).toHaveTextContent('Epoch13,150 · 935 / 1,500');
   });
 });

@@ -37,7 +37,7 @@ import {
 } from '@/lib/script-lineage';
 import type { ShortSize } from '@/lib/shorten';
 import { HeroFigure, HeroMetric } from '@/components/scripts/script-hero';
-import { percentOf } from '@/lib/format-unit';
+import { pairPercents, percentOf } from '@/lib/format-unit';
 import {
   HELD_PLOT_NAME,
   HISTORY_PLOT_HEIGHT,
@@ -226,7 +226,7 @@ function firstDeployedAt(family: ScriptFamilyDetail): number {
 }
 
 /**
- * The hero's figure (hierarchy v3, C0′, R13): CKB in its cells as the page's one figure, its live
+ * The hero's figure (hierarchy v3, C0′, R13): CKB held in its cells as the page's one figure, its live
  * cells (a link down to them) and the occupied share on the same baseline row.
  */
 export function ScriptHeroFigure({ family }: { family: ScriptFamilyDetail }) {
@@ -237,7 +237,7 @@ export function ScriptHeroFigure({ family }: { family: ScriptFamilyDetail }) {
   const share = capacity === BigInt(0) ? null : percentOf(occupied, capacity);
   return (
     <HeroFigure
-      label="CKB in its cells"
+      label="CKB held in its cells"
       shannons={capacity}
       companion={[
         <>
@@ -496,7 +496,7 @@ function UpgradeLabels({
 
 /**
  * The script's history (Script board History; readability R7: after the hero's metrics, 160 px
- * under one sentence its points give, where it was the hero's 300 px picture): CKB in its cells
+ * under one sentence its points give, where it was the hero's 300 px picture): CKB held in its cells
  * with the occupied part in jade (its name and values inside the plot), then occupied on its own
  * scale; the days its code was replaced dashed through both. One hover state for the whole history
  * (`active`).
@@ -667,6 +667,12 @@ export function ScriptHistoryReading({
   const unused = parts ? BigInt(parts.freeCapacity) : null;
   // the whole the day's cells hold, as the route states it (the page sums nothing)
   const held = parts ? BigInt(parts.capacity) : null;
+  // occupied and free of what the day's cells hold: a pair that reads as 100, occupied first
+  // (polish lane L, READ-L L5; refused where they are not the whole)
+  const pair =
+    point && used !== null && unused !== null && held !== null && held > BigInt(0)
+      ? pairPercents(used, unused, held, `history ${point.date}`)
+      : null;
   const retiredOnDay = Boolean(retiredAt && point && point.date >= retiredAt.indexedDay);
   const deployment =
     point && lineage && !retiredOnDay ? deploymentOnDay(lineage, point.date) : null;
@@ -701,7 +707,7 @@ export function ScriptHistoryReading({
             {' · '}
             <span className="text-text-dim">held</span>{' '}
             <CkbAmount form="summary" shannons={held} signed={false} tone="plain" />
-            {held > BigInt(0) && (
+            {pair && (
               <>
                 {/* fix round, G8: each part's amount beside its share, written as "held" is */}
                 {' · '}
@@ -710,14 +716,14 @@ export function ScriptHistoryReading({
                 <span data-role="held-part">
                   <CkbAmount form="summary" shannons={used} signed={false} tone="plain" />
                 </span>
-                , {percentOf(used, held)}
+                , {pair[0]}
                 {' · '}
                 {swatch(HELD_CAPACITY_COLOR)}
                 <span className="text-text-dim">free</span>{' '}
                 <span data-role="held-part">
                   <CkbAmount form="summary" shannons={unused} signed={false} tone="plain" />
                 </span>
-                , {percentOf(unused, held)}
+                , {pair[1]}
               </>
             )}
           </div>

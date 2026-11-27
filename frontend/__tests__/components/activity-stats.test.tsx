@@ -1,3 +1,5 @@
+// Re-pinned on purpose (polish lane L, 6.2): a day without its year keeps the date's separator,
+// "11-26" (lib/daily-series.ts dayLabel; it was "11/26").
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { QueryClientProvider } from '@tanstack/react-query';
@@ -190,12 +192,12 @@ describe('ActivityStats', () => {
     expect(screen.getByTestId('home-daily-activity-subtitle')).toHaveTextContent(
       /^activities per day$/
     );
-    expect(fig.querySelector('[data-window]')).toHaveTextContent(/^10\/23$/);
+    expect(fig.querySelector('[data-window]')).toHaveTextContent(/^10-23$/);
     const svg = within(fig).getByRole('img');
     const bars = svg.querySelectorAll('[data-bar]');
     expect(bars).toHaveLength(29);
     expect(bars[28]).toHaveAttribute('data-bar', 'highlight');
-    expect(svg).toHaveAccessibleName(/6,691 on 10\/23$/);
+    expect(svg).toHaveAccessibleName(/6,691 on 10-23$/);
   });
 
   it('reports a failed summary as an error', async () => {
@@ -224,7 +226,7 @@ describe('dailyActivityView', () => {
   });
   it('draws the days oldest first and rejects days out of order', () => {
     const view = dailyActivityView(dailyActivities);
-    expect(view?.last).toEqual({ label: '10/23', value: 6691 });
+    expect(view?.last).toEqual({ label: '10-23', value: 6691 });
     expect(() => dailyActivityView([dailyActivities[1], dailyActivities[0]])).toThrow(
       /out of order/
     );

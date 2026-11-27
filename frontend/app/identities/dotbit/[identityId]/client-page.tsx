@@ -21,7 +21,6 @@ const dotbitConfig: IdentityItemDetailConfig = {
     backHref: '/identities/dotbit',
     defaultTitle: '.bit account',
     notFoundMsg: '.bit item not found',
-    recycledMsg: 'Recycled .bit account has no live cell.',
     showExpiry: true,
   },
 };

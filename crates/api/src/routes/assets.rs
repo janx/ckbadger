@@ -469,9 +469,13 @@ pub struct NftCollectionDetailResponse {
     pub owner_lock_hash: Option<String>,
 }
 
+/// An item's row as a collection's list and an item's detail describe it: the
+/// parts of [`CollectionItemResponse`] its builders fill; the time of its
+/// creating block is added once, for the whole page, by
+/// [`with_created_block_timestamps`].
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CollectionItemResponse {
+pub struct CollectionItemRow {
     pub nft_id: String,
     /// The item's name. An m-NFT token has none of its own: its row carries
     /// its class's on-chain name, read with `token_index` ("Santa Claus #0").
@@ -502,6 +506,61 @@ pub struct CollectionItemResponse {
     /// m-NFT rows only: the token's index within its class (OB-K3).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub token_index: Option<u32>,
+}
+
+/// An item row with the time of the block that created it (polish lane L,
+/// 6.3: a reader asks "when", and a height does not say it):
+/// `created_block_timestamp`, the header timestamp of `created_at_block`, in
+/// ms as a decimal string, the form a cell version's `timestamp` takes. Named
+/// for what it is: a cell's `created_timestamp` is RFC 3339, another form, so
+/// this one does not share its name. Never null: every item has a creating
+/// block, and that block a header.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CollectionItemResponse {
+    #[serde(flatten)]
+    pub item: CollectionItemRow,
+    pub created_block_timestamp: String,
+}
+
+/// Item rows with their creating block's time: ONE batched header read for
+/// the rows, in the request's pinned view (the store's reads in a handler
+/// are), never one read per row. A creating block with no header is a
+/// broken index, an internal error naming the item and the block.
+pub(crate) fn with_created_block_timestamps(
+    store: &CkbadgerStore,
+    rows: Vec<CollectionItemRow>,
+) -> Result<Vec<CollectionItemResponse>, ApiRouteError> {
+    let mut blocks: Vec<i64> = rows.iter().map(|row| row.created_at_block).collect();
+    blocks.sort_unstable();
+    blocks.dedup();
+    let headers = store
+        .get_block_headers_batch(&blocks)
+        .map_err(|e| ApiError::internal(format!("collection item creating headers: {e:#}")))?;
+    rows.into_iter()
+        .map(|item| {
+            let header = headers.get(&item.created_at_block).ok_or_else(|| {
+                ApiError::internal(format!(
+                    "collection item {} created at block {} has no header",
+                    item.nft_id, item.created_at_block
+                ))
+            })?;
+            Ok(CollectionItemResponse {
+                created_block_timestamp: header.timestamp.to_string(),
+                item,
+            })
+        })
+        .collect()
+}
+
+/// One item row with its creating block's time (an item's detail): the same
+/// read as a page's, of one header.
+pub(crate) fn with_created_block_timestamp(
+    store: &CkbadgerStore,
+    item: CollectionItemRow,
+) -> Result<CollectionItemResponse, ApiRouteError> {
+    let mut one = with_created_block_timestamps(store, vec![item])?;
+    Ok(one.remove(0))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -3337,7 +3396,7 @@ pub(crate) fn list_identity_items_inner(
 
             let (owner_lock_hash, owner_address) =
                 item_owner(store, entry.owner_lock_hash.as_deref(), network)?;
-            rows.push(CollectionItemResponse {
+            rows.push(CollectionItemRow {
                 nft_id: format!("0x{}", hex::encode(nft_id)),
                 name: entry.name.clone(),
                 standard: "dotbit".to_string(),
@@ -3397,7 +3456,7 @@ pub(crate) fn list_identity_items_inner(
 
             let (owner_lock_hash, owner_address) =
                 item_owner(store, entry.owner_lock_hash.as_deref(), network)?;
-            rows.push(CollectionItemResponse {
+            rows.push(CollectionItemRow {
                 nft_id: format!("0x{}", hex::encode(identity_id)),
                 name: entry.name.clone(),
                 standard: IdentityStandard::BitCell.asset_standard().to_string(),
@@ -3460,7 +3519,7 @@ pub(crate) fn list_identity_items_inner(
             // The owner is the 20-byte prefix in the name's data, resolved
             // exactly as the holders view resolves it.
             let owner = resolver.resolve(&owner_hash20)?;
-            rows.push(CollectionItemResponse {
+            rows.push(CollectionItemRow {
                 nft_id: format!("0x{}", hex::encode(identity_id)),
                 name: entry.name.clone(),
                 standard: IdentityStandard::DotCell.asset_standard().to_string(),
@@ -3492,7 +3551,7 @@ pub(crate) fn list_identity_items_inner(
             let did = super::asset_protocol::did_ckb_string(nft_id).map_err(|e| {
                 ApiError::internal(format!("did:ckb item 0x{}: {e}", hex::encode(nft_id)))
             })?;
-            rows.push(CollectionItemResponse {
+            rows.push(CollectionItemRow {
                 nft_id: format!("0x{}", hex::encode(nft_id)),
                 name: entry.name.clone(),
                 standard: "did_ckb".to_string(),
@@ -3520,6 +3579,7 @@ pub(crate) fn list_identity_items_inner(
         None
     };
 
+    let rows = with_created_block_timestamps(store, rows)?;
     if search_lower.is_some() {
         ok(CursorPaginatedResponse::without_total(
             rows,
@@ -3608,7 +3668,7 @@ fn list_spore_cluster_items(
     let has_more = selected.len() as i64 > limit;
     let page_items: Vec<_> = selected.into_iter().take(limit as usize).collect();
 
-    let rows: Vec<CollectionItemResponse> = page_items
+    let rows: Vec<CollectionItemRow> = page_items
         .iter()
         .map(|(spore_id, entry)| {
             let (owner_lock_hash, owner_address) = item_owner(
@@ -3616,7 +3676,7 @@ fn list_spore_cluster_items(
                 entry.owner_lock_hash.as_deref(),
                 &state.ckb_network,
             )?;
-            Ok(CollectionItemResponse {
+            Ok(CollectionItemRow {
                 nft_id: format!("0x{}", hex::encode(spore_id)),
                 name: entry.name.clone(),
                 standard: entry.standard.asset_standard().to_string(),
@@ -3646,6 +3706,7 @@ fn list_spore_cluster_items(
         None
     };
 
+    let rows = with_created_block_timestamps(&state.store, rows)?;
     if search_lower.is_some() {
         return ok(CursorPaginatedResponse::without_total(
             rows,
@@ -3861,7 +3922,7 @@ async fn list_object_collection_items(
             entry.owner_lock_hash.as_deref(),
             &state.ckb_network,
         )?;
-        rows.push(CollectionItemResponse {
+        rows.push(CollectionItemRow {
             nft_id: format!("0x{}", hex::encode(nft_id)),
             name: class_name.clone(),
             standard: entry.standard.asset_standard().to_string(),
@@ -3888,6 +3949,7 @@ async fn list_object_collection_items(
         None
     };
 
+    let rows = with_created_block_timestamps(&state.store, rows)?;
     if search_lower.is_some() {
         ok(CursorPaginatedResponse::without_total(
             rows,

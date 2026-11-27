@@ -9,6 +9,7 @@
  */
 import { MINUS, exactTickDigits, formatTick, stepDecimals } from '@/lib/chart-ticks';
 import { formatPercent } from '@/lib/ckb-decimal';
+import { cutScaledInteger, exactDecimalRatio } from '@/lib/exact-integer';
 
 /**
  * What follows a number to name its unit (CH-14): a percentage takes its sign with no space
@@ -46,6 +47,88 @@ export function percentFigure(part: bigint, total: bigint): string {
  */
 export function percentOf(part: bigint, total: bigint): string {
   return withUnit(percentFigure(part, total), '%');
+}
+
+const HUNDREDTHS = BigInt(10_000);
+
+/** `h` hundredths of a percent as a figure: `5716` → `57.16`. */
+function hundredthsFigure(h: bigint): string {
+  return `${h / BigInt(100)}.${(h % BigInt(100)).toString().padStart(2, '0')}`;
+}
+
+/**
+ * The shares of a pair, two parts of one whole, as figures that read as 100 (polish lane L, 6.1;
+ * the owner: "成对的百分比相加为 100", percentages in a pair add up to 100). The first part is its cut
+ * ({@link percentFigure}), so it equals every other statement of it on the page; the second is what
+ * is left of 100.00 after it. Where either part cuts to nothing (a part above nothing that reads
+ * `<0.01`), both are the standing rule's — `<0.01` and the other's own cut — and the pair claims no
+ * sum. The caller names the first: the part its page names first (occupied before free, claimed
+ * before unclaimed, held before the rest); a page that prints the second part anywhere else prints
+ * it through this function, never by its own cut. A pair that is not the whole, a negative part or
+ * a whole of nothing is refused, named by `context`.
+ */
+export function pairFigures(
+  first: bigint,
+  second: bigint,
+  whole: bigint,
+  context: string
+): [string, string] {
+  if (whole <= BigInt(0)) throw new Error(`${context}: a pair of nothing (${whole})`);
+  if (first < BigInt(0) || second < BigInt(0))
+    throw new Error(`${context}: a negative part (${first}, ${second}) of ${whole}`);
+  if (first + second !== whole)
+    throw new Error(`${context}: the pair ${first} + ${second} is not the whole ${whole}`);
+  const a = percentFigure(first, whole);
+  const b = percentFigure(second, whole);
+  if (a === '<0.01' || b === '<0.01') return [a, b];
+  return [a, hundredthsFigure(HUNDREDTHS - (first * HUNDREDTHS) / whole)];
+}
+
+/** {@link pairFigures} with the sign: `57.16%`, `42.84%`. */
+export function pairPercents(
+  first: bigint,
+  second: bigint,
+  whole: bigint,
+  context: string
+): [string, string] {
+  const [a, b] = pairFigures(first, second, whole, context);
+  return [withUnit(a, '%'), withUnit(b, '%')];
+}
+
+/**
+ * The shares of a whole's parts, for a figure that draws them together (a bar and its legend):
+ * two parts are a pair ({@link pairPercents}, the first as listed first); one part, or three or
+ * more, are each the cut ({@link percentOf}) and claim no sum: they may read 99.98 … 100.00, the
+ * standing rule (the lead's fix brief for lane L, §1). Parts that are not the whole, a negative
+ * part, no parts or a whole of nothing are refused, named by `context`.
+ */
+export function partitionShares(
+  parts: readonly bigint[],
+  whole: bigint,
+  context: string
+): string[] {
+  if (parts.length === 0) throw new Error(`${context}: a partition of empty parts`);
+  if (whole <= BigInt(0)) throw new Error(`${context}: a partition of nothing (${whole})`);
+  for (const p of parts)
+    if (p < BigInt(0)) throw new Error(`${context}: a negative part (${p}) of ${whole}`);
+  const total = parts.reduce((s, p) => s + p, BigInt(0));
+  if (total !== whole)
+    throw new Error(`${context}: parts sum to ${total}, not the whole ${whole}: not a partition`);
+  if (parts.length === 2) return pairPercents(parts[0], parts[1], whole, context);
+  return parts.map((p) => percentOf(p, whole));
+}
+
+/**
+ * A percentage the API states as a decimal (`"2.1030"`, a rate or a share it computed) as the one
+ * percentage's figure (polish lane L, 6.1: the DAO page wrote 1.98% beside 2.1030%): two decimals,
+ * cut, never rounded, and a value above nothing that cuts to 0.00 is `<0.01`. A value in exponent
+ * form, or anything that is not a non-negative decimal, is refused, named by `context`.
+ */
+export function decimalPercentFigure(value: string, context: string): string {
+  const [numerator, denominator] = exactDecimalRatio(value, context);
+  const figure = cutScaledInteger(numerator, denominator, 2);
+  if (numerator > BigInt(0) && figure === '0.00') return '<0.01';
+  return figure;
 }
 
 /** A window between two dates: `2026-11-07 → 2026-11-13` (CH-03). */

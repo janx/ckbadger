@@ -375,6 +375,13 @@ describe('Token board (F2 objects)', () => {
       // R9 (re-pinned): the note is prose, its type hash at the row size
       'Tell them apart by type hash; this one is 0x12121212…121212.'
     );
+    // polish lane L (widows): the sentence's last line is never the hash alone (at 390 it was):
+    // "is", the hash and the full stop are one unit a line never breaks inside, the wrap rule's
+    const note = screen.getByText(/Another token also calls itself TEST/);
+    const tail = [...note.querySelectorAll<HTMLElement>('[data-nobreak]')]
+      .filter((unit) => !unit.parentElement!.closest('[data-nobreak]'))
+      .at(-1)!;
+    expect(tail).toHaveTextContent(/^is 0x12121212…121212\.$/);
   });
 
   it('explains the type script in tier 2 (IV-20)', async () => {

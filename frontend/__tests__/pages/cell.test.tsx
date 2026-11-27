@@ -348,6 +348,15 @@ describe('CellDetailPage', () => {
     expect(screen.getByRole('region', { name: 'Cell facts' })).toHaveTextContent(
       'Occupied61 B · 39 CKB free'
     );
+    // polish lane L (6.1, ruling 4): the cell's one exact amount is its capacity; its free CKB is
+    // the summary form (it was exact: "85,898.5532766 free" under "86,002.5532766")
+    expect(
+      within(screen.getByRole('region', { name: 'Cell facts' }))
+        .getByText('39', {
+          selector: '[data-ckb-amount] *',
+        })
+        .closest('[data-ckb-amount]')
+    ).toHaveAttribute('data-form', 'summary');
     // lane P1, the ink and size roles: its free CKB is a value, the reading ink (it was quiet)
     expect(
       inkOf(within(screen.getByRole('region', { name: 'Cell facts' })).getByText(/ free$/))
@@ -430,13 +439,16 @@ describe('CellDetailPage', () => {
     // the heading says the status; the line under it does not say it again
     const line = screen.getByText(/^deposit block/).closest('p') as HTMLElement;
     expect(line).not.toHaveTextContent('deposited');
-    // Exact CKB in the site's one amount form, thousands grouped (SC-C3, #16).
-    expect(line).toHaveTextContent('compensation 12,345.23456789 CKB');
+    // Exact CKB in the site's one amount form, thousands grouped (SC-C3, #16). Re-pinned on
+    // purpose (polish lane L, 6.1; the owner's ruling 4: at most one exact amount in a page's tier
+    // 1, the cell's capacity here): the compensation is the summary form, its exact value in its title
+    expect(line).toHaveTextContent('compensation 12,345 CKB');
+    expect(within(line).getByTitle('12,345.23456789 CKB')).toHaveAttribute('data-form', 'summary');
     expect(screen.queryByText(/shannons/)).not.toBeInTheDocument();
     // F-9 (readability review 2026-11-18): a live deposit's compensation is unclaimed and still
     // accruing; the line says so and names the block the figure was read at.
     expect(line).toHaveTextContent(
-      /^deposit block #123 · unclaimed compensation 12,345\.23456789 CKB, at block #21,016,902$/
+      /^deposit block #123 · unclaimed compensation 12,345 CKB, at block #21,016,902$/
     );
     expect(within(line).getByRole('link', { name: '#21,016,902' })).toHaveAttribute(
       'href',
@@ -466,7 +478,8 @@ describe('CellDetailPage', () => {
     const { unmount } = view();
     const frozen = (await screen.findByText(/^deposit block/)).closest('p') as HTMLElement;
     expect(frozen).toHaveTextContent(
-      /^deposit block #123 · compensation 8\.98000001 CKB, fixed at the withdrawal request #150$/
+      // re-pinned on purpose (polish lane L, 6.1): the summary form
+      /^deposit block #123 · compensation 8\.98 CKB, fixed at the withdrawal request #150$/
     );
     expect(within(frozen).getByRole('link', { name: '#150' })).toHaveAttribute(
       'href',
@@ -490,7 +503,7 @@ describe('CellDetailPage', () => {
     view();
     const claimed = (await screen.findByText(/^deposit block/)).closest('p') as HTMLElement;
     expect(claimed).toHaveTextContent(
-      /^deposit block #123 · compensation 8\.98000001 CKB, claimed at block #180$/
+      /^deposit block #123 · compensation 8\.98 CKB, claimed at block #180$/
     );
     expect(within(claimed).getByRole('link', { name: '#180' })).toHaveAttribute(
       'href',

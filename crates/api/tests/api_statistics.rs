@@ -1355,6 +1355,16 @@ async fn test_tx_stats_reads_from_derived_store() {
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(json["currentHour"], 77);
     assert!(!json["dailyData"].as_array().unwrap().is_empty());
+    // polish lane L (6.2): a UTC+8 day without its year keeps the date's separator, `MM-DD`, the
+    // one short form of a date the site writes (it was `MM/DD`)
+    for day in json["dailyData"].as_array().unwrap() {
+        let label = day["label"].as_str().unwrap();
+        let (month, rest) = label.split_once('-').unwrap_or_else(|| panic!("{label}"));
+        assert!(
+            month.len() == 2 && rest.len() == 2 && label.chars().filter(|c| *c == '-').count() == 1,
+            "{label}"
+        );
+    }
 }
 
 /// An epoch-duration bucket's label is a stated figure, its minute in hours at two decimals, cut and
@@ -4167,8 +4177,8 @@ async fn test_tx_stats_marks_buckets_complete_by_chain_time_across_an_hour() {
                 { "label": "15:00", "value": 2, "complete": false }
             ],
             "dailyData": [
-                { "label": "10/22", "value": 16000, "complete": true },
-                { "label": "10/23", "value": 17000, "complete": false }
+                { "label": "10-22", "value": 16000, "complete": true },
+                { "label": "10-23", "value": 17000, "complete": false }
             ]
         })
     );
@@ -4211,9 +4221,9 @@ async fn test_tx_stats_marks_buckets_complete_by_chain_time_across_midnight() {
                 { "label": "16:00", "value": 3, "complete": false }
             ],
             "dailyData": [
-                { "label": "10/22", "value": 16000, "complete": true },
-                { "label": "10/23", "value": 17000, "complete": true },
-                { "label": "10/24", "value": 3, "complete": false }
+                { "label": "10-22", "value": 16000, "complete": true },
+                { "label": "10-23", "value": 17000, "complete": true },
+                { "label": "10-24", "value": 3, "complete": false }
             ]
         })
     );

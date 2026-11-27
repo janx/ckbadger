@@ -237,6 +237,10 @@ The summary's request pins its canonical view. `/assets` remains a warmup snapsh
 
 Collection detail's `activitiesCount` counts canonical collection transactions, not individual item actions or transferred items. Spore detail and Inventory reuse the existing canonical-history counter (five-minute in-memory TTL); mNFT and identity collections use their owning persisted counters. Separate responses and the independently refreshed Inventory snapshot do not promise the same tip. A known Spore cluster with no indexed members, including the virtual Sole Spores collection, has a valid empty detail/items/holders/history/feed surface even before its first member is minted. A member index with a missing aggregate is an invariant error, not an empty collection; an unknown ID remains 404.
 
+Every item row of a collection's items (`/assets/objects/{collection_id}/items`, `/assets/identities/{collection_id}/items`) and every identity item detail carries `createdBlockTimestamp`, the header timestamp of its `createdAtBlock` in ms as a decimal string (the form a cell version's `timestamp` takes; not a cell's `createdTimestamp`, which is RFC 3339), read in one batched header read for the page in the request's pinned view; a creating block with no header is a 500 naming the item and the block. A cluster (`/spore/clusters/{cluster_id}` and each served row of `/spore/clusters`) carries `createdBlockTimestamp` the same way, `null` exactly when its `createdAtBlock` is.
+
+Each row of a cluster's gallery (`/spore/clusters/{cluster_id}/gallery`) carries `createdBlockTimestamp` too: its minting block's own header time in ms as a decimal string, from the header the route already reads for the row's `chainTime` (the running-maximum chain time the cluster's calendar files it under, kept beside it).
+
 **Params**
 
 - `ListParams` — `limit`, `type` (token|object|identity), `standard`, `cursor`, `search`, `sort_key`, `sort_direction`, `composition_tier`
@@ -835,6 +839,8 @@ status.
 | GET    | `/api/v1/stats/daily-activities`              | `get_daily_activity_stats`               | Per-day activity: transactions by kind (one kind each), protocol actions, scripts (param: `days`, default 30) |
 | GET    | `/api/v1/stats/activity-summary-24h`          | `get_activity_summary_24h`               | The same counts over the exact rolling 24h chain-time window                                                  |
 | GET    | `/api/v1/statistics/asset-ecosystem`          | `get_asset_ecosystem`                    | Top tokens + capacity-category breakdown (tokens/objects/DAO/other, shares of total live capacity `C - S`)    |
+
+`/statistics/tx-stats` labels an hourly bucket `HH:00` (UTC) and a daily one `MM-DD` (UTC+8), a day without its year keeping the date's separator.
 
 `/statistics/network` names its tip block whole: beside `latestBlock` it serves `latestBlockHash`
 (`0x` + 64 lowercase hex) and `latestBlockTransactionsCount` (a number, the cellbase included), the

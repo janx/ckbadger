@@ -12,6 +12,7 @@ import { shortenHash, type ShortSize } from '@/lib/shorten';
 import { classifyActivity, type ActivityBody } from '@/lib/activity-classify';
 import { protocolActionMeta } from '@/lib/protocol-action-meta';
 import { dotcellActionLabel } from '@/lib/feed-headlines';
+import { dotbitActionWord } from '@/lib/event-words';
 import type {
   ItemDelta,
   ActivityTypeCall,
@@ -92,6 +93,10 @@ export function protocolActionLabel(pa: ActivityProtocolAction): string {
   if (pa.protocol === 'dao') return daoActionLabel(pa.action);
   if (pa.protocol === 'dotcell')
     return `${pa.protocolName} \u00B7 ${dotcellActionLabel(pa.action)}`;
+  // a .bit DAS action in the vocabulary's word, the one its item's feed says; an action it has no
+  // word for is said verbatim, as the item feed says it (polish lane L's fix round, READ-L L2)
+  if (pa.protocol === 'dotbit')
+    return `${pa.protocolName} \u00B7 ${dotbitActionWord(pa.action) ?? formatProtocolAction(pa.action)}`;
   if (pa.protocol === 'rgbpp') {
     const labels: Record<string, string> = {
       leap_to_btc: 'Leap to Bitcoin',
@@ -287,6 +292,10 @@ export function ItemDeltaFact({
               decimals={item.decimals ?? null}
               signed
               tone={tone}
+              // a raw change (no decimals known) is written whole, its whole integer, 56 glyphs
+              // on mainnet: it breaks after a separator, never pushing a phone page sideways
+              // (polish lane L); a known token's summary is short and stays one word
+              wrap={item.decimals === null || item.decimals === undefined}
             />{' '}
             {label}
           </Link>

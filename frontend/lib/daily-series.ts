@@ -14,10 +14,14 @@ function dayParts(date: string): [string, string, string] {
   return [m[1], m[2], m[3]];
 }
 
-/** `2026-10-23` or `20261023` as the axis label `10/23`. */
+/**
+ * `2026-10-23` or `20261023` as a day without its year, `10-23`: the one short form of a date (polish
+ * lane L, 6.2: the home page wrote `10/23` beside the full `2026-10-23`). It drops the year and
+ * keeps the date's separator; every axis and tile that drops a year writes its day through here.
+ */
 export function dayLabel(date: string): string {
   const [, month, day] = dayParts(date);
-  return `${month}/${day}`;
+  return `${month}-${day}`;
 }
 
 function dayNumber(date: string): number {

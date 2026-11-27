@@ -210,6 +210,11 @@ pub struct ClusterResponse {
     pub activities_count: Option<i64>,
     /// None when spores reference an ID with no minted cluster cell.
     pub created_at_block: Option<i64>,
+    /// The header timestamp of `created_at_block`, in ms as a decimal string
+    /// (a cell version's `timestamp` form; polish lane L, 6.3: a reader asks
+    /// "when"); null exactly when `created_at_block` is. Not a cell's
+    /// `created_timestamp`, which is RFC 3339.
+    pub created_block_timestamp: Option<String>,
     pub owned_capacity: Option<String>,
     pub owned_knowledge: Option<String>,
     pub composition: ClusterCompositionResponse,
@@ -749,12 +754,26 @@ fn serve_clusters_from_cache(
     // Review P3: each served row carries its derived activity count — one
     // point read per row (≤ 100), in the request's pinned view — or `null`
     // while it is not derived; never a synthetic 0.
+    // Each served row's creating block's time: one batched header read for
+    // the page, in the request's pinned view.
+    let mut blocks: Vec<i64> = page
+        .iter()
+        .filter_map(|(_, c)| c.created_at_block)
+        .collect();
+    blocks.sort_unstable();
+    blocks.dedup();
+    let headers = state
+        .store
+        .get_block_headers_batch(&blocks)
+        .map_err(|e| ApiError::internal(format!("cluster creating headers: {e:#}")))?;
     let rows = page
         .iter()
         .map(|(id, cluster)| {
             let mut cluster = cluster.clone();
             cluster.activities_count =
                 super::assets::derived_collection_activity_count(state.store.as_ref(), id)?;
+            cluster.created_block_timestamp =
+                created_block_timestamp(&headers, id, cluster.created_at_block)?;
             Ok(cluster)
         })
         .collect::<Result<Vec<_>, ApiRouteError>>()?;
@@ -826,6 +845,8 @@ fn build_cluster_responses_from_cached_entries(
             // Filled for the served page only (see `serve_clusters_from_cache`).
             activities_count: None,
             created_at_block,
+            // Filled for the served page only, one header read for the page.
+            created_block_timestamp: None,
             owned_capacity: None,
             owned_knowledge: None,
             composition: cluster_composition_from_aggregate(cluster_aggregate, spores_count)?,
@@ -1206,6 +1227,11 @@ async fn get_cluster(
     };
     let owned_capacity = Some(cluster_aggregate.owned_capacity.to_string());
     let owned_knowledge = Some(cluster_aggregate.owned_knowledge.to_string());
+    let headers = state
+        .store
+        .get_block_headers_batch(&created_at_block.into_iter().collect::<Vec<_>>())
+        .map_err(|e| ApiError::internal(format!("cluster creating header: {e:#}")))?;
+    let created_block_timestamp = created_block_timestamp(&headers, &id, created_at_block)?;
 
     ok(ClusterResponse {
         cluster_id: format!("0x{}", hex::encode(&id)),
@@ -1222,10 +1248,34 @@ async fn get_cluster(
         holders_count,
         activities_count,
         created_at_block,
+        created_block_timestamp,
         owned_capacity,
         owned_knowledge,
         composition: cluster_composition_from_aggregate(&cluster_aggregate, spores_count)?,
     })
+}
+
+/// A cluster's creating block's time from the headers read for it: null
+/// exactly when it has no creating block; a creating block with no header is
+/// a broken index, an internal error naming the cluster and the block.
+fn created_block_timestamp(
+    headers: &std::collections::HashMap<i64, ckbadger_store::types::CachedBlockHeader>,
+    cluster_id: &[u8],
+    created_at_block: Option<i64>,
+) -> Result<Option<String>, ApiRouteError> {
+    created_at_block
+        .map(|block| {
+            headers
+                .get(&block)
+                .map(|header| header.timestamp.to_string())
+                .ok_or_else(|| {
+                    ApiError::internal(format!(
+                        "cluster 0x{} created at block {block} has no header",
+                        hex::encode(cluster_id)
+                    ))
+                })
+        })
+        .transpose()
 }
 
 async fn list_spores(

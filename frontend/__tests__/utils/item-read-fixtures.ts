@@ -61,6 +61,7 @@ export function identityItem(
     ownerAddress: v.cell.ownerAddress,
     isLive: v.cell.isLive,
     createdAtBlock: v.cell.blockNumber,
+    createdBlockTimestamp: v.cell.timestamp,
     txHash: v.cell.txHash,
     outputIndex: v.cell.outputIndex,
     expiredAt: kind === 'did' ? null : 1900000000,

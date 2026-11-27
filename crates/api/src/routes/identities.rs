@@ -17,7 +17,7 @@ use super::assets::{
     decode_object_item_cursor, get_live_item_outpoints_by_ids, list_identity_items_inner,
     normalize_identity_activity_action_filter, normalize_nft_items_search,
     normalize_nft_items_status, CollectionActivitiesParams, CollectionActivityResponse,
-    CollectionHolderResponse, CollectionItemResponse, MnftItemActivitiesParams,
+    CollectionHolderResponse, CollectionItemResponse, CollectionItemRow, MnftItemActivitiesParams,
     MnftItemActivityResponse, NftLifecycleStandard, ObjectItemsParams,
 };
 use crate::cache::InMemoryCache;
@@ -593,8 +593,9 @@ async fn get_dotbit_item_detail(
         tokio::task::spawn_blocking(move || bit_cells_of_account(&bit_cells_state, &account_id))
             .await
             .map_err(|e| ApiError::internal(e.to_string()))??;
-    ok(DotbitItemDetailResponse {
-        item: CollectionItemResponse {
+    let item = super::assets::with_created_block_timestamp(
+        state.store.as_ref(),
+        CollectionItemRow {
             nft_id: format!("0x{}", hex::encode(&identity_id_bytes)),
             name: entry.name,
             standard: entry.standard.asset_standard().to_string(),
@@ -611,8 +612,8 @@ async fn get_dotbit_item_detail(
             output_index,
             token_index: None,
         },
-        bit_cells,
-    })
+    )?;
+    ok(DotbitItemDetailResponse { item, bit_cells })
 }
 
 async fn get_did_ckb_item_detail(
@@ -653,28 +654,31 @@ async fn get_did_ckb_item_detail(
         entry.owner_lock_hash.as_deref(),
         &state.ckb_network,
     )?;
-    ok(CollectionItemResponse {
-        nft_id: format!("0x{}", hex::encode(&identity_id_bytes)),
-        name: entry.name,
-        standard: "did_ckb".to_string(),
-        owner_lock_hash,
-        owner_address,
-        owner_hash_prefix: None,
-        did: Some(
-            super::asset_protocol::did_ckb_string(&identity_id_bytes)
-                .map_err(|e| ApiError::internal(format!("did:ckb item {identity_id}: {e}")))?,
-        ),
-        is_live: entry.is_live,
-        created_at_block: entry.created_at_block,
-        expired_at: None,
-        registered_at: None,
-        status: None,
-        tx_hash: current
-            .as_ref()
-            .map(|(hash, _)| format!("0x{}", hex::encode(hash))),
-        output_index: current.map(|(_, index)| index),
-        token_index: None,
-    })
+    ok(super::assets::with_created_block_timestamp(
+        state.store.as_ref(),
+        CollectionItemRow {
+            nft_id: format!("0x{}", hex::encode(&identity_id_bytes)),
+            name: entry.name,
+            standard: "did_ckb".to_string(),
+            owner_lock_hash,
+            owner_address,
+            owner_hash_prefix: None,
+            did: Some(
+                super::asset_protocol::did_ckb_string(&identity_id_bytes)
+                    .map_err(|e| ApiError::internal(format!("did:ckb item {identity_id}: {e}")))?,
+            ),
+            is_live: entry.is_live,
+            created_at_block: entry.created_at_block,
+            expired_at: None,
+            registered_at: None,
+            status: None,
+            tx_hash: current
+                .as_ref()
+                .map(|(hash, _)| format!("0x{}", hex::encode(hash))),
+            output_index: current.map(|(_, index)| index),
+            token_index: None,
+        },
+    )?)
 }
 
 async fn get_bit_cell_item_detail(
@@ -729,23 +733,26 @@ async fn get_bit_cell_item_detail(
         entry.owner_lock_hash.as_deref(),
         &state.ckb_network,
     )?;
-    ok(CollectionItemResponse {
-        nft_id: format!("0x{}", hex::encode(&identity_id_bytes)),
-        name: entry.name,
-        standard: entry.standard.asset_standard().to_string(),
-        owner_lock_hash,
-        owner_address,
-        owner_hash_prefix: None,
-        did: None,
-        is_live: entry.is_live,
-        created_at_block: entry.created_at_block,
-        expired_at,
-        registered_at: None,
-        status: None,
-        tx_hash,
-        output_index,
-        token_index: None,
-    })
+    ok(super::assets::with_created_block_timestamp(
+        state.store.as_ref(),
+        CollectionItemRow {
+            nft_id: format!("0x{}", hex::encode(&identity_id_bytes)),
+            name: entry.name,
+            standard: entry.standard.asset_standard().to_string(),
+            owner_lock_hash,
+            owner_address,
+            owner_hash_prefix: None,
+            did: None,
+            is_live: entry.is_live,
+            created_at_block: entry.created_at_block,
+            expired_at,
+            registered_at: None,
+            status: None,
+            tx_hash,
+            output_index,
+            token_index: None,
+        },
+    )?)
 }
 
 async fn list_dotbit_item_activities(

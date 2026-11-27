@@ -412,7 +412,7 @@ describe('CkbytesSection', () => {
     const clipped = svg.querySelectorAll('[data-clipped="true"]');
     expect(clipped).toHaveLength(1);
     expect(clipped[0]).toHaveTextContent(`${MINUS}8.94M`);
-    expect(svg).toHaveAccessibleName(/drawn clipped: −8\.94M on 09\/27/);
+    expect(svg).toHaveAccessibleName(/drawn clipped: −8\.94M on 09-27/);
   });
 
   it('charts DAO deposit changes exactly: the headline is the last day, truncated to whole CKB', async () => {
@@ -432,11 +432,11 @@ describe('CkbytesSection', () => {
     // re-pinned (polish 2026-11-26, 2.1): the hovered day names its window under the headline,
     // where the headline's own day stands at rest; the sub-label says what the figure counts
     const windowNote = fig.querySelector('[data-window]') as HTMLElement;
-    expect(windowNote).toHaveTextContent(/^10\/23$/);
+    expect(windowNote).toHaveTextContent(/^10-23$/);
     expect(screen.getByTestId('home-dao-change-subtitle')).toHaveTextContent(/^daily change, CKB$/);
     fireEvent.pointerLeave(svg);
     expect(headline).toHaveTextContent(/^\+168,366$/);
-    expect(windowNote).toHaveTextContent(/^10\/23$/);
+    expect(windowNote).toHaveTextContent(/^10-23$/);
     expect(windowNote).toHaveAttribute('data-window', 'day');
     expect(svg.querySelector('[data-clipped="true"]')).toHaveTextContent('+28.12M');
   });

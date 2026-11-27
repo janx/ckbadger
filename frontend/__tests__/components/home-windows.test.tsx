@@ -1,3 +1,5 @@
+// Re-pinned on purpose (polish lane L, 6.2): a day without its year keeps the date's separator,
+// "11-26" (lib/daily-series.ts dayLabel; it was "11/26").
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@/__tests__/utils/test-utils';
 import { stubChartWidth, stubPointerEvents } from '@/__tests__/utils/chart-width';
@@ -102,7 +104,7 @@ describe('the home page: a quantity twice is two named windows', () => {
       expect(new Set(windows).size, name).toBe(windows.length);
       // the strip's recent blocks, the tile's last full day by its date
       expect(windows[0], name).toBe('over the last 600 blocks');
-      expect(windows[1], name).toMatch(/^\d{2}\/\d{2}$/);
+      expect(windows[1], name).toMatch(/^\d{2}-\d{2}$/);
     }
   });
 
@@ -113,10 +115,10 @@ describe('the home page: a quantity twice is two named windows', () => {
     for (const f of all.slice(4)) expect(f.printed, f.name).toBe(true);
     for (const f of all.slice(0, 4)) expect(f.printed, f.name).toBe(false);
     expect(screen.getByTestId('home-block-time').querySelector('[data-window]')).toHaveTextContent(
-      /^\d{2}\/\d{2}$/
+      /^\d{2}-\d{2}$/
     );
     expect(screen.getByTestId('home-hash-rate').querySelector('[data-window]')).toHaveTextContent(
-      /^\d{2}\/\d{2}$/
+      /^\d{2}-\d{2}$/
     );
   });
 

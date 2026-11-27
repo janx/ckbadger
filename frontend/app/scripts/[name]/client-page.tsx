@@ -1458,7 +1458,7 @@ export default function ScriptDetailPage({
                   : 'unavailable',
             },
             {
-              label: 'CKB in its cells',
+              label: 'CKB held in its cells',
               // A stat tile: the summary form (R5), the exact value in its title.
               value:
                 !isCodeHashMode || usage ? (
@@ -1468,7 +1468,7 @@ export default function ScriptDetailPage({
                       !isCodeHashMode
                         ? namedScriptDetail!.ownedCapacitySum
                         : usage!.ownedCapacitySum,
-                      'script CKB in its cells'
+                      'script CKB held in its cells'
                     )}
                     signed={false}
                     tone="inherit"
@@ -1567,7 +1567,7 @@ export default function ScriptDetailPage({
                       },
                       {
                         key: 'capacity',
-                        label: 'CKB in its cells',
+                        label: 'CKB held in its cells',
                         // the compact CKB and its unit, "999.99M CKB", or "unavailable" (the wider);
                         // the last column, no gap after it (F3-e: it was 150 and 24 %)
                         minWidth: columnPx(

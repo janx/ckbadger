@@ -227,9 +227,10 @@ function arAtFourPlaces(exact: string): string {
 }
 
 /**
- * The calculator's answer, a chart's readout: exact (the ruling of 2026-11-19: a chart's readout is
- * exact on every page; it was the summary form).
+ * The calculator's answer in the summary form, cut, titled with its exact value: the DAO page's one
+ * exact amount is its history reading's deposited (the owner's ruling 4 of 2026-11-26: at most one
+ * exact amount in a page's tier 1; polish lane L, 6.1; it was exact, "+2,066.05173333").
  */
 function OwedAmount({ shannons }: { shannons: bigint }) {
-  return <CkbAmount form="exact" shannons={shannons} tone="inherit" unit={false} />;
+  return <CkbAmount form="summary" shannons={shannons} tone="inherit" unit={false} />;
 }

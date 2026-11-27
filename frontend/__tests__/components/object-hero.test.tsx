@@ -4,7 +4,7 @@ import {
   COMPOSITION_SENTENCES,
   LiveBadge,
   ObjectTraits,
-  cellLifeSentence,
+  CellLifeSentence,
   itemLifeSentence,
   itemLifeAges,
   lockFootnote,
@@ -14,6 +14,18 @@ import { DEFAULT_LOCK_CODE_HASH } from '@/lib/lock-script';
 import { ckbAddress, JOYID_CODE_HASH } from '@/__tests__/utils/ckb-address';
 import { sporeCellVersionsProducer } from '@/__tests__/msw/fixtures/item-producer';
 import type { ItemCellVersion } from '@/lib/api';
+
+/** The cell's life sentence as it reads (polish lane L's fix round, READ-L L7: its figures are drawn). */
+function said(versions: readonly ItemCellVersion[], noun: 'object' | 'token'): string {
+  const { container, unmount } = render(
+    <p>
+      <CellLifeSentence versions={versions} noun={noun} />
+    </p>
+  );
+  const text = container.textContent ?? '';
+  unmount();
+  return text;
+}
 
 // a version as the route states it: its free part the capacity less the occupied part, unless the
 // test states one (lane exactness, part B5: the route sends freeCapacity beside the two)
@@ -42,14 +54,16 @@ it('spells durations and lock phrases for prose', () => {
 // default lock's name and is its code hash by data.
 it('says the lock a cell sits under through the decision’s sentence form', () => {
   const at = (lockName: string | null) => v({ timestamp: '0', lockName, isLive: true });
-  expect(itemLifeSentence([at('Nervape Shadow Lock')])).toBe(
+  expect(itemLifeSentence([at('Nervape Shadow Lock')], 'spore')).toBe(
     'Minted to a Nervape Shadow Lock, where it sits now.'
   );
-  expect(itemLifeSentence([at('secp256k1')])).toBe(
+  expect(itemLifeSentence([at('secp256k1')], 'spore')).toBe(
     'Minted to a secp256k1 lock, where it sits now.'
   );
-  expect(itemLifeSentence([at('Omnilock')])).toBe('Minted to an Omnilock, where it sits now.');
-  expect(itemLifeSentence([at(null)])).toBe(
+  expect(itemLifeSentence([at('Omnilock')], 'spore')).toBe(
+    'Minted to an Omnilock, where it sits now.'
+  );
+  expect(itemLifeSentence([at(null)], 'spore')).toBe(
     'Minted to a lock 0x41414141…414141, where it sits now.'
   );
   const args = `0x${'01'.repeat(20)}`;
@@ -62,7 +76,7 @@ it('says the lock a cell sits under through the decision’s sentence form', () 
     lockName: null,
     ownerAddress: ckbAddress({ codeHash: DEFAULT_LOCK_CODE_HASH, hashType: 'data', args }),
   });
-  expect(itemLifeSentence([byData])).toBe(
+  expect(itemLifeSentence([byData], 'spore')).toBe(
     'Minted to a lock 0x9bd7e06f…a3cce8 by data, where it sits now.'
   );
   // the footnote says the same words without the article
@@ -71,7 +85,7 @@ it('says the lock a cell sits under through the decision’s sentence form', () 
   );
   // a cell whose address spells another lock is refused, the cell named
   expect(() =>
-    itemLifeSentence([{ ...byData, lock: { ...byData.lock, hashType: 'type' } }])
+    itemLifeSentence([{ ...byData, lock: { ...byData.lock, hashType: 'type' } }], 'spore')
   ).toThrow(`cell ${byData.txHash}:${byData.outputIndex}`);
 });
 
@@ -81,21 +95,21 @@ it('says the lock a cell sits under through the decision’s sentence form', () 
 it('tells an item’s life from its cell versions', () => {
   const minted = v({ timestamp: '0', lockName: 'secp256k1', isLive: false });
   const moved = v({ timestamp: '30000', lockName: 'Nervape Shadow Lock', isLive: true });
-  expect(itemLifeSentence([{ ...moved, timestamp: '0' }])).toBe(
+  expect(itemLifeSentence([{ ...moved, timestamp: '0' }], 'spore')).toBe(
     'Minted to a Nervape Shadow Lock, where it sits now.'
   );
-  expect(itemLifeSentence([minted, moved])).toBe(
+  expect(itemLifeSentence([minted, moved], 'spore')).toBe(
     'Minted to a secp256k1 lock, then moved 30\u00a0seconds later to a Nervape Shadow Lock, where it sits now.'
   );
   expect(
-    itemLifeSentence([minted, { ...moved, isLive: false, consumedAtBlock: 12 }], 'Issued', 'X')
+    itemLifeSentence([minted, { ...moved, isLive: false, consumedAtBlock: 12 }], 'm-nft', 'X')
   ).toBe('Issued by X to a secp256k1 lock, moved 1 time; its last cell was consumed at block 12.');
   const third = v({ timestamp: String(8 * 86_400_000), lockName: 'JoyID', isLive: true });
-  expect(itemLifeSentence([minted, { ...moved, isLive: false }, third])).toBe(
+  expect(itemLifeSentence([minted, { ...moved, isLive: false }, third], 'spore')).toBe(
     'Minted to a secp256k1 lock, then moved 2 times; the last move put it under a JoyID lock, where it sits now.'
   );
-  expect(itemLifeSentence([minted, moved])).not.toMatch(/ ago/);
-  expect(() => itemLifeSentence([])).toThrow('at least one cell version');
+  expect(itemLifeSentence([minted, moved], 'spore')).not.toMatch(/ ago/);
+  expect(() => itemLifeSentence([], 'spore')).toThrow('at least one cell version');
 });
 
 // Readability R8 (lane p-assets): as an object page's lede the sentence says what it is and
@@ -106,7 +120,7 @@ it('tells an item’s life as a lede: its path and its state, no figure', () => 
   const moved = v({ timestamp: '30000', lockName: 'Nervape Shadow Lock', isLive: true });
   const third = v({ timestamp: String(8 * 86_400_000), lockName: 'JoyID', isLive: true });
   const lede = (versions: ItemCellVersion[]) =>
-    itemLifeSentence(versions, 'Minted', undefined, true);
+    itemLifeSentence(versions, 'spore', undefined, true);
   expect(lede([{ ...moved, timestamp: '0' }])).toBe(
     'Minted to a Nervape Shadow Lock, where it sits now.'
   );
@@ -131,8 +145,8 @@ it('keeps how long ago an item was minted and last moved for the sentence’s ho
   const now = 10 * 86_400_000;
   const minted = v({ timestamp: '0', lockName: 'secp256k1', isLive: false });
   const third = v({ timestamp: String(8 * 86_400_000), lockName: 'JoyID', isLive: true });
-  expect(itemLifeAges([minted], now)).toBe('minted 10\u00a0days ago');
-  expect(itemLifeAges([minted, third], now, 'Issued')).toBe(
+  expect(itemLifeAges([minted], now, 'spore')).toBe('minted 10\u00a0days ago');
+  expect(itemLifeAges([minted, third], now, 'm-nft')).toBe(
     'issued 10\u00a0days ago · last moved 2\u00a0days ago'
   );
 });
@@ -144,18 +158,18 @@ it('reads an age through the one age rule when this device’s clock is behind',
   const minted = v({ timestamp: '600000', lockName: 'secp256k1', isLive: false });
   const moved = v({ timestamp: '900000', lockName: 'JoyID', isLive: true });
   // a minute behind the mint: no age, the clock-behind sentence
-  expect(itemLifeAges([minted], 540_000)).toBe("minted: this device's clock is behind");
-  expect(itemLifeAges([minted, moved], 660_000, 'Issued')).toBe(
+  expect(itemLifeAges([minted], 540_000, 'spore')).toBe("minted: this device's clock is behind");
+  expect(itemLifeAges([minted, moved], 660_000, 'm-nft')).toBe(
     "issued 1 minute ago · last moved: this device's clock is behind"
   );
   // within the 15 s consensus allows: age zero
-  expect(itemLifeAges([minted], 590_000)).toBe('minted under a second ago');
+  expect(itemLifeAges([minted], 590_000, 'spore')).toBe('minted under a second ago');
 });
 
 it('tells a move without a duration when the later header time runs backwards', () => {
   const minted = v({ timestamp: '900000', lockName: 'secp256k1', isLive: false });
   const moved = v({ timestamp: '880000', lockName: 'Nervape Shadow Lock', isLive: true });
-  expect(itemLifeSentence([minted, moved])).toBe(
+  expect(itemLifeSentence([minted, moved], 'spore')).toBe(
     'Minted to a secp256k1 lock, then moved to a Nervape Shadow Lock, where it sits now.'
   );
 });
@@ -165,6 +179,9 @@ it('tells a move without a duration when the later header time runs backwards', 
 // over how many moves, never a difference the page computed ("so the cell grew by 13 CKB when it
 // moved", which named one move over several); and it says what is true of the state the cell is
 // in: a live cell "holds", a consumed one "held … when it was consumed", nothing in the present.
+// Re-pinned on purpose (polish lane L's fix round, READ-L L7): the sentence is drawn, so its counts
+// are units (`unitText`), each one unbreakable with a plain space inside (they were formatCount's
+// no-break spaces in a plain string)
 describe('the cell’s life in one sentence, in the state it is in', () => {
   const cell = (capacity: number, lockBytes: number, over: Partial<ItemCellVersion> = {}) =>
     v({
@@ -187,32 +204,74 @@ describe('the cell’s life in one sentence, in the state it is in', () => {
       anatomy: { capacityBytes: 8, lockBytes: 66, typeBytes: 65, dataBytes: 181 },
       isLive: true,
     });
-    expect(cellLifeSentence([a, b], 'object')).toBe(
-      'The object’s cell holds 320 CKB. At minting it held 307 CKB, its lock 53\u00a0bytes; after 1\u00a0move its lock is 66\u00a0bytes.'
+    expect(said([a, b], 'object')).toBe(
+      'The object’s cell holds 320 CKB. At minting it held 307 CKB, its lock 53 bytes; after 1 move its lock is 66 bytes.'
     );
     expect(
-      cellLifeSentence(
-        [v({ capacity: '13400000000', occupiedCapacity: '13300000000', isLive: true })],
-        'token'
-      )
+      said([v({ capacity: '13400000000', occupiedCapacity: '13300000000', isLive: true })], 'token')
     ).toBe('The token’s cell holds 134 CKB, 133 of it occupied by its bytes.');
+  });
+
+  // Polish lane L (6.1; R5: prose writes the summary form): the sentence cuts a figure, never
+  // rounds it; the exact values stand in the versions' titles beneath it.
+  it('writes its figures in the summary form, cut (lane L, 6.1)', () => {
+    expect(
+      said(
+        [v({ capacity: '22899997627', occupiedCapacity: '22800000000', isLive: true })],
+        'object'
+      )
+    ).toBe('The object’s cell holds 228.99 CKB, 228 of it occupied by its bytes.');
+  });
+
+  // polish lane L's fix round (READ-L L7): the sentence never says two figures that print alike
+  // differ ("holds 1,000 CKB, 1,000 of it occupied" for a cell with 0.5 CKB free): where they print
+  // alike it says the free part; and every figure is drawn, its exact value in its title
+  it('says the free part where the held and occupied figures print alike, each figure drawn', () => {
+    const one = (capacity: string, occupied: string) => [
+      v({ capacity, occupiedCapacity: occupied, isLive: true }),
+    ];
+    expect(said(one('100050000000', '100000000000'), 'object')).toBe(
+      'The object’s cell holds 1,000 CKB, 0.5 of it free.'
+    );
+    expect(said(one('31900001000', '31900000000'), 'token')).toBe(
+      'The token’s cell holds 319 CKB, 0.00001 of it free.'
+    );
+    render(
+      <p data-testid="life">
+        <CellLifeSentence versions={one('100050000000', '100000000000')} noun="object" />
+      </p>
+    );
+    const figures = screen.getByTestId('life').querySelectorAll('[data-ckb-amount]');
+    expect(figures).toHaveLength(2);
+    expect(figures[0]).toHaveAttribute('title', '1,000.5 CKB');
+  });
+
+  it('refuses a version whose free part is not its capacity past its occupied part', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() =>
+      said(
+        [v({ capacity: '32000000000', occupiedCapacity: '32000000000', freeCapacity: '1' })],
+        'object'
+      )
+    ).toThrow(/capacity 32000000000 − occupied 32000000000 ≠ free 1/);
+    spy.mockRestore();
   });
 
   it('says what a consumed last cell held when it was consumed, nothing in the present', () => {
     const a = cell(307, 53);
     const b = cell(320, 66, { consumedByTx: `0x${'56'.repeat(32)}`, consumedAtBlock: 101 });
-    expect(cellLifeSentence([a, b], 'object')).toBe(
-      'The object’s last cell held 320 CKB when it was consumed. At minting it held 307 CKB, its lock 53\u00a0bytes; after 1\u00a0move its lock was 66\u00a0bytes.'
+    expect(said([a, b], 'object')).toBe(
+      'The object’s last cell held 320 CKB when it was consumed. At minting it held 307 CKB, its lock 53 bytes; after 1 move its lock was 66 bytes.'
     );
-    expect(cellLifeSentence([a, b], 'object')).not.toMatch(/holds| is /);
+    expect(said([a, b], 'object')).not.toMatch(/holds| is /);
   });
 
   it('says a cell minted then melted held its CKB when it was consumed', () => {
-    expect(cellLifeSentence([cell(320, 53)], 'object')).toBe(
+    expect(said([cell(320, 53)], 'object')).toBe(
       'The object’s cell held 320 CKB when it was consumed.'
     );
     expect(
-      cellLifeSentence(
+      said(
         [v({ capacity: '13400000000', occupiedCapacity: '13300000000', isLive: false })],
         'token'
       )
@@ -221,32 +280,34 @@ describe('the cell’s life in one sentence, in the state it is in', () => {
 
   it('says two growths over two moves as what minting held and what now holds, no difference', () => {
     const versions = [cell(307, 53), cell(313, 59), cell(320, 66, { isLive: true })];
-    expect(cellLifeSentence(versions, 'object')).toBe(
-      'The object’s cell holds 320 CKB. At minting it held 307 CKB, its lock 53\u00a0bytes; after 2\u00a0moves its lock is 66\u00a0bytes.'
+    expect(said(versions, 'object')).toBe(
+      'The object’s cell holds 320 CKB. At minting it held 307 CKB, its lock 53 bytes; after 2 moves its lock is 66 bytes.'
     );
     // no figure the page subtracted: neither 13 CKB nor 13 bytes, nor either step's 6 or 7
-    expect(cellLifeSentence(versions, 'object')).not.toMatch(/\b(13|6|7)\b/);
+    expect(said(versions, 'object')).not.toMatch(/\b(13|6|7)\b/);
   });
 
   it('says moves that changed no part of the cell by their count alone', () => {
     const versions = [cell(320, 53), cell(320, 53), cell(320, 53, { isLive: true })];
-    expect(cellLifeSentence(versions, 'object')).toBe(
-      'The object’s cell holds 320 CKB. At minting it held 320 CKB; it has moved 2\u00a0times since.'
+    expect(said(versions, 'object')).toBe(
+      'The object’s cell holds 320 CKB. At minting it held 320 CKB; it has moved 2 times since.'
     );
     const gone = [cell(320, 53), cell(320, 53)];
-    expect(cellLifeSentence(gone, 'token')).toBe(
-      'The token’s last cell held 320 CKB when it was consumed. At issue it held 320 CKB; it moved 1\u00a0time before its last cell was consumed.'
+    expect(said(gone, 'token')).toBe(
+      'The token’s last cell held 320 CKB when it was consumed. At issue it held 320 CKB; it moved 1 time before its last cell was consumed.'
     );
   });
 });
 
 it('pairs every composition tier with one sentence and keeps Live one style', () => {
   expect(Object.keys(COMPOSITION_SENTENCES)).toHaveLength(6);
-  const { rerender } = render(<LiveBadge live gone="Melted" />);
+  const { rerender } = render(<LiveBadge live protocol="spore" />);
   expect(screen.getByText('Live')).toHaveClass('text-jade');
-  rerender(<LiveBadge live={false} gone="Melted" />);
+  rerender(<LiveBadge live={false} protocol="spore" />);
   // Re-pinned on purpose (readability R8, lane p-assets): a gone object's state reads in the
   // reading ink on a border that shows (it was the quiet ink on a border near the ground)
+  // polish lane L's fix round (READ-L L2): the gone pill says its protocol's end, the vocabulary's:
+  // a Spore is melted (the lead's decision, §2)
   expect(screen.getByText('Melted')).toHaveClass('text-text', 'border-text-dim');
   expect(screen.getByText('Melted').className).not.toMatch(/text-text-dim|border-base-border/);
 });

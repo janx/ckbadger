@@ -94,9 +94,10 @@ describe('Shared asset feeds', () => {
     }) as ItemActivity;
   const cell = { kind: 'identity', protocolName: '.cell' } as const;
 
+  // re-pinned on purpose (polish lane L, 6.2): a .cell action in the boards' voice, the vocabulary's (it was ".cell · edit records")
   it('names a .cell row by the protocol action the API attributes to this item (ID-C1, #5)', () => {
     expect(itemFeedHeadline(row({ protocolActions: ['edit_records'] }), cell)).toEqual({
-      text: '.cell · edit records',
+      text: 'Records edited',
       neighbour: false,
     });
     // A batch tx: another name's action comes first in protocolActions; it is not this row's.
@@ -109,19 +110,19 @@ describe('Shared asset feeds', () => {
         ],
       }
     );
-    expect(itemFeedHeadline(batch, cell).text).toBe('.cell · transfer');
+    expect(itemFeedHeadline(batch, cell).text).toBe('Transferred');
     // Several own actions in one tx, in order.
     expect(itemFeedHeadline(row({ protocolActions: ['buy', 'list'] }), cell)).toEqual({
-      text: '.cell · buy, list',
+      text: 'Bought, listed for sale',
       neighbour: false,
     });
     // A rewrite nothing else attributes is its own ring_relink action: named, and dimmed exactly
     // when the API says a neighbour acted (contracts §5.1 actedOn), never by a frontend rule.
     expect(
       itemFeedHeadline(row({ protocolActions: ['ring_relink'], actedOn: 'neighbour' }), cell)
-    ).toEqual({ text: '.cell · ring pointer changed', neighbour: true });
+    ).toEqual({ text: 'Ring pointer changed', neighbour: true });
     expect(itemFeedHeadline(row({ protocolActions: ['ring_relink'] }), cell)).toEqual({
-      text: '.cell · ring pointer changed',
+      text: 'Ring pointer changed',
       neighbour: false,
     });
   });
@@ -180,7 +181,7 @@ describe('Shared asset feeds', () => {
         }
       />
     );
-    const headline = await screen.findByText('.cell · edit records');
+    const headline = await screen.findByText('Records edited');
     expect(
       headline.closest('[data-role="headline"]')!.querySelector('[aria-label="identities class"]')
     ).not.toBeNull();
@@ -571,12 +572,10 @@ describe('an asset’s own feed never folds a row that moved it (ruling 3)', () 
   });
 
   it('reads the fact from the row the route sent, never from its words', () => {
-    expect(movedFeedAsset(nine[0], { collection: false, focusTokenTypeHash: dckb })).toBe(true);
-    expect(
-      movedFeedAsset(nine[0], { collection: false, focusTokenTypeHash: '0x' + 'ee'.repeat(32) })
-    ).toBe(false);
+    expect(movedFeedAsset(nine[0], { focusTokenTypeHash: dckb })).toBe(true);
+    expect(movedFeedAsset(nine[0], { focusTokenTypeHash: '0x' + 'ee'.repeat(32) })).toBe(false);
     // a feed the ruling does not name (an item's, an identity's) says nothing of it
-    expect(movedFeedAsset(nine[0], { collection: false })).toBeUndefined();
+    expect(movedFeedAsset(nine[0], {})).toBeUndefined();
     const inCollection = (items: { id: string; change: 'transferred' }[]) =>
       ({
         ...nine[0],
@@ -591,11 +590,11 @@ describe('an asset’s own feed never folds a row that moved it (ruling 3)', () 
       }) as GlobalActivity;
     expect(
       movedFeedAsset(inCollection([{ id: '0x' + '11'.repeat(32), change: 'transferred' }]), {
-        collection: true,
+        collection: 'spore',
       })
     ).toBe(true);
-    expect(movedFeedAsset(inCollection([]), { collection: true })).toBe(false);
-    expect(() => movedFeedAsset(nine[0], { collection: true })).toThrow(
+    expect(movedFeedAsset(inCollection([]), { collection: 'spore' })).toBe(false);
+    expect(() => movedFeedAsset(nine[0], { collection: 'spore' })).toThrow(
       `${nine[0].txHash}: collection feed row has no collection context`
     );
   });
@@ -615,7 +614,7 @@ describe('an asset’s own feed never folds a row that moved it (ruling 3)', () 
     feed(rows as GlobalActivity[], {
       queryKey: 'collection',
       token: undefined,
-      collection: true,
+      collection: 'spore',
       mark: 'objects',
     });
     await waitFor(() =>
@@ -735,16 +734,13 @@ describe('an item’s own feed never folds a row that acted on it (ruling 3, fol
 
   it('reads the fact from the row’s item context, and refuses a row that states none', () => {
     const subject = { kind: 'object' } as const;
-    expect(movedFeedAsset(itemRow(0, {}), { collection: false, item: subject })).toBe(true);
-    expect(
-      movedFeedAsset(itemRow(0, { actedOn: 'neighbour' }), { collection: false, item: subject })
-    ).toBe(false);
-    expect(() => movedFeedAsset(activity, { collection: false, item: subject })).toThrow(
+    expect(movedFeedAsset(itemRow(0, {}), { item: subject })).toBe(true);
+    expect(movedFeedAsset(itemRow(0, { actedOn: 'neighbour' }), { item: subject })).toBe(false);
+    expect(() => movedFeedAsset(activity, { item: subject })).toThrow(
       `${activity.txHash}: item feed row has no item context`
     );
     expect(() =>
       movedFeedAsset(itemRow(0, { actedOn: 'other' as never }), {
-        collection: false,
         item: subject,
       })
     ).toThrow('item feed row has no actedOn');
@@ -909,7 +905,7 @@ describe('a recent feed stands its way onward under its own rows', () => {
         <AssetFeed
           queryKey="recent-one-element"
           scope="This collection"
-          collection
+          collection="spore"
           plain
           recent={{ rows: 5, transactions: 6416 }}
           loadActivities={async () =>

@@ -46,7 +46,7 @@ import { formatCount } from '@/lib/format-count';
 import { ShortId } from '@/components/ui/short-id';
 import { HeadId } from '@/components/ui/head-id';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
-import { percentOf } from '@/lib/format-unit';
+import { decimalPercentFigure, pairPercents, percentOf } from '@/lib/format-unit';
 import { NoteCount, unitNode } from '@/components/ui/units';
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
 import { LockWordsView, rowLock } from '@/components/ui/lock-kind';
@@ -313,7 +313,11 @@ function Hero({
         </div>
       )}
       <dl className="mt-7 grid grid-cols-2 gap-x-8 gap-y-4 lg:grid-cols-4">
-        <Metric label="Estimated APC">{statistics.estimatedApc}%</Metric>
+        {/* the two rates in one precision (polish lane L, 6.1: "1.98%" stood beside "2.1030%"):
+            the one percentage of a decimal the route states */}
+        <Metric label="Estimated APC">
+          {decimalPercentFigure(statistics.estimatedApc, 'Estimated APC')}%
+        </Metric>
         <Metric
           label="Compensation, last 365 days"
           // a metric's note is quiet (R13); its values read (BRIEF-roles-rest part G): the
@@ -322,7 +326,9 @@ function Hero({
             year ? undefined : <span className="text-text">the chain is younger than 365 days</span>
           }
         >
-          {year ? `${year.observedGrowthPercent}%` : '—'}
+          {year
+            ? `${decimalPercentFigure(year.observedGrowthPercent, 'Compensation, last 365 days')}%`
+            : '—'}
         </Metric>
         <Metric
           label="Depositors"
@@ -416,11 +422,27 @@ function Issuance({ statistics }: Pick<Props, 'statistics'>) {
   const { mining, compensation, burnt, claimed, unclaimed, total, liveCells } =
     issuanceParts(statistics);
   const issuanceEmpty = total === BigInt(0);
-  const share = (v: bigint) => percentOf(v, total);
-  const ofCompensation = (v: bigint) => percentOf(v, compensation);
+  // the issuance three ways, each the cut, claiming no sum; the compensation two ways, a pair that
+  // reads as 100, claimed first as the page names it (polish lane L, 6.1; `issuanceParts` refuses
+  // parts that are not their wholes)
+  const shares = () => {
+    const [claimedShare, unclaimedShare] = pairPercents(
+      claimed,
+      unclaimed,
+      compensation,
+      'Compensation for depositors'
+    );
+    return {
+      miners: percentOf(mining, total),
+      depositors: percentOf(compensation, total),
+      burnt: percentOf(burnt, total),
+      claimed: claimedShare,
+      unclaimed: unclaimedShare,
+    };
+  };
   const root: IcicleNode | null = issuanceEmpty
     ? null
-    : {
+    : ((share) => ({
         key: 'total',
         label: 'Secondary issuance since genesis',
         value: total,
@@ -442,7 +464,7 @@ function Issuance({ statistics }: Pick<Props, 'statistics'>) {
             tone: 'ckb',
             fill: DAO_ISSUANCE_KEYS.miners,
             opacity: 1,
-            boxLabel: { name: 'miners', share: share(mining) },
+            boxLabel: { name: 'miners', share: share.miners },
           },
           {
             key: 'compensation',
@@ -450,7 +472,7 @@ function Issuance({ statistics }: Pick<Props, 'statistics'>) {
             value: compensation,
             tone: 'dao',
             opacity: 1,
-            boxLabel: { name: 'depositors', share: share(compensation) },
+            boxLabel: { name: 'depositors', share: share.depositors },
             children: [
               // claimed and unclaimed, the words the Supply and secondary-issuance charts use for
               // these two amounts (lane exactness, part A, A7: they were "paid out" and "still owed")
@@ -460,7 +482,7 @@ function Issuance({ statistics }: Pick<Props, 'statistics'>) {
                 value: claimed,
                 tone: 'dao',
                 opacity: 1,
-                boxLabel: { name: 'claimed', share: ofCompensation(claimed) },
+                boxLabel: { name: 'claimed', share: share.claimed },
               },
               {
                 key: 'owed',
@@ -468,7 +490,7 @@ function Issuance({ statistics }: Pick<Props, 'statistics'>) {
                 value: unclaimed,
                 tone: 'dao',
                 opacity: 0.4,
-                boxLabel: { name: 'unclaimed', share: ofCompensation(unclaimed) },
+                boxLabel: { name: 'unclaimed', share: share.unclaimed },
               },
             ],
           },
@@ -479,10 +501,10 @@ function Issuance({ statistics }: Pick<Props, 'statistics'>) {
             tone: 'other',
             fill: DAO_ISSUANCE_KEYS.burnt,
             opacity: 1,
-            boxLabel: { name: 'burnt', share: share(burnt), note: 'no cell can ever claim it' },
+            boxLabel: { name: 'burnt', share: share.burnt, note: 'no cell can ever claim it' },
           },
         ],
-      };
+      }))(shares());
   return (
     <Section
       title="Where secondary issuance goes"
@@ -669,6 +691,8 @@ function CapacityUse({ statistics }: { statistics: DaoStatistics }) {
     },
     { key: 'other', title: 'Everything else', value: other, color: DAO_ISSUANCE_COLORS.burnt },
   ];
+  // all CKB issued three ways: each the cut, claiming no sum (polish lane L, 6.1)
+  const useShares = use.map((u) => percentOf(u.value, issued));
   return (
     <div ref={ref} className="mt-3.5 flex min-w-0 flex-col">
       {/* the bar's caption, a sentence over the figure, on the measure (R4): the reading ink at
@@ -687,12 +711,10 @@ function CapacityUse({ statistics }: { statistics: DaoStatistics }) {
         className="text-meta mt-1.5 flex h-[18px] w-full gap-[3px] overflow-hidden"
         aria-label="Current capacity use partition"
       >
-        {use.map((part) => {
+        {use.map((part, i) => {
           const percent = formatPercent(part.value, issued, 4);
           const label =
-            part.key === 'other'
-              ? `everything else ${percentOf(part.value, issued)} → burnt`
-              : percentOf(part.value, issued);
+            part.key === 'other' ? `everything else ${useShares[i]} → burnt` : useShares[i];
           // R9: a share is written inside its segment only where it fits (padding included).
           const segmentPx =
             width === null ? 0 : ((width - BAR_GAP_PX * (use.length - 1)) * Number(percent)) / 100;
@@ -720,17 +742,16 @@ function CapacityUse({ statistics }: { statistics: DaoStatistics }) {
       <div className="text-text text-small mt-1.5 flex flex-wrap gap-x-6 gap-y-1">
         <span>
           <Swatch color={DAO_ISSUANCE_COLORS.miners} />
-          occupied by cells <span className="text-text">{percentOf(occupied, issued)}</span> →
-          miners
+          occupied by cells <span className="text-text">{useShares[0]}</span> → miners
         </span>
         <span>
           <Swatch color={DAO_ISSUANCE_COLORS.compensation} />
           DAO deposits, free capacity + compensation accrued{' '}
-          <span className="text-text">{percentOf(depositorWeight, issued)}</span> → depositors
+          <span className="text-text">{useShares[1]}</span> → depositors
         </span>
         <span>
           <Swatch color={DAO_ISSUANCE_COLORS.burnt} />
-          everything else <span className="text-text">{percentOf(other, issued)}</span> → burnt
+          everything else <span className="text-text">{useShares[2]}</span> → burnt
         </span>
       </div>
     </div>
@@ -789,16 +810,17 @@ function Windows({ evidence }: { evidence: DaoEvidence }) {
     <>
       claimable now{' '}
       <span className={onFill ? undefined : 'text-text-bright'}>
-        <Amount form="exact" value={ready.capacity} /> CKB
+        <Amount form="summary" value={ready.capacity} /> CKB
       </span>{' '}
       <span>· {plural(ready.count, 'cell')}</span>
     </>
   );
   // R12: the claimable words sit inside their segment where they fit (text-small, 12 px padding),
-  // measured as `claimable` draws them: the amount in the exact form `Amount` writes.
+  // measured as `claimable` draws them: the amount in the summary form `Amount` writes (polish lane
+  // L's fix round, READ-L L9: it measured the exact form, up to nine glyphs wider).
   const readyPercent = requested > BigInt(0) ? formatPercent(readyShannons, requested, 4) : '0';
   const claimableChars =
-    `claimable now ${ckbAmountText(readyShannons, 'exact')} CKB · ${plural(ready.count, 'cell')}`
+    `claimable now ${ckbAmountText(readyShannons, 'summary')} CKB · ${plural(ready.count, 'cell')}`
       .length;
   const claimableInside =
     barWidth !== null &&
@@ -865,7 +887,7 @@ function Windows({ evidence }: { evidence: DaoEvidence }) {
           idle={
             <>
               <span className="text-text-bright">
-                <Amount form="exact" value={first.capacity} /> CKB
+                <Amount form="summary" value={first.capacity} /> CKB
               </span>{' '}
               in {plural(first.count, 'deposit')} ends its cycle within a day
             </>
@@ -878,7 +900,7 @@ function Windows({ evidence }: { evidence: DaoEvidence }) {
                 return (
                   <span className="text-text-bright">
                     Nominal day {selectedDay} · epochs +{row.fromEpochOffset} through +
-                    {row.throughEpochOffset} · <Amount form="exact" value={row.capacity} /> CKB in{' '}
+                    {row.throughEpochOffset} · <Amount form="summary" value={row.capacity} /> CKB in{' '}
                     {unitNode(formatCount(row.count, 'deposit'))}
                   </span>
                 );
@@ -919,7 +941,7 @@ function Windows({ evidence }: { evidence: DaoEvidence }) {
               <span>
                 waiting for its window{' '}
                 <span className="text-text">
-                  <Amount form="exact" value={waiting.capacity} /> CKB
+                  <Amount form="summary" value={waiting.capacity} /> CKB
                 </span>{' '}
                 · {plural(waiting.count, 'cell')}
               </span>

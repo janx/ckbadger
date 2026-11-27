@@ -1,5 +1,6 @@
 'use client';
 import { useState, useCallback, type ReactNode } from 'react';
+import type { ThingProtocol } from '@/lib/event-words';
 import { useSearchParams, usePathname, useRouter } from '@/src/navigation';
 import { parseActivityCursor } from '@/lib/asset-utils';
 import { queryOptions, useQuery } from '@tanstack/react-query';
@@ -51,6 +52,13 @@ import { countNoun } from '@/lib/format-count';
 import { versionFree } from '@/lib/held-point';
 
 type IdentityKind = IdentityItemKind;
+/** An identity page's kind as its protocol in the one vocabulary (`lib/event-words.ts`). */
+const KIND_PROTOCOL: Record<IdentityKind, ThingProtocol> = {
+  dotbit: 'dotbit',
+  'bit-cell': 'bit_cell',
+  did: 'did_ckb',
+  dotcell: 'dotcell',
+};
 /** An identity cell's versions: what it held, version by version (CKB held). */
 const identityVersionsQuery = (kind: IdentityKind, id: string) =>
   queryOptions({
@@ -105,6 +113,11 @@ export interface CanonicalIdentityDetailProps {
    */
   registeredAt?: number | null;
   /**
+   * `.bit`: its creating block's header time in ms (the item's `createdBlockTimestamp`), what the
+   * facts' "date · #block" says (polish lane L's fix round, READ-L L11).
+   */
+  createdBlockTimestamp?: string;
+  /**
    * `.bit`: the account's id when no DAS witness has named it (its item's `name` is null, re-sync
    * round D): the page is titled as a `.bit` account and names it by this id, in its head.
    */
@@ -154,10 +167,12 @@ function identityState(
 ): IdentityState | null {
   if (kind === 'dotcell') {
     if (!dotcell) throw new Error('.cell page without its name detail');
-    return dotcell.state;
+    // a recycled name is the .cell's end (polish lane L's fix round, READ-L L2)
+    return dotcell.state === 'recycled' ? 'ended' : dotcell.state;
   }
-  if (kind === 'did') return isLive ? 'live' : 'inactive';
-  if (!isLive) return kind === 'dotbit' ? 'recycled' : 'inactive';
+  // no live cell: the protocol's own end, worded by the badge from the one vocabulary
+  if (!isLive) return 'ended';
+  if (kind === 'did') return 'live';
   if (!term) return null;
   return term.kind === 'term' && now >= term.expiresAt ? 'expired' : 'live';
 }
@@ -203,6 +218,7 @@ export function CanonicalIdentityDetail({
   dotcell,
   bitCells,
   registeredAt,
+  createdBlockTimestamp,
   namelessId,
   children,
   tier2Extra,
@@ -289,7 +305,7 @@ export function CanonicalIdentityDetail({
         // a `.bit` account whose item states no registration: a term has nothing to begin at, so
         // none is drawn; its expiry is the Expires fact's
         <p className="text-text max-w-measure">
-          Its term is not drawn: its registration date is not stated.
+          Its term is not drawn: its account cell states no registration date.
         </p>
       )
     ) : term?.kind === 'unrecorded' ? (
@@ -315,7 +331,7 @@ export function CanonicalIdentityDetail({
       status={
         <>
           {kind === 'bit-cell' && <span className="text-text-dim text-small">.bit Cell</span>}
-          {state && <IdentityStatusBadge state={state} />}
+          {state && <IdentityStatusBadge state={state} protocol={KIND_PROTOCOL[kind]} />}
         </>
       }
       identity={
@@ -362,7 +378,7 @@ export function CanonicalIdentityDetail({
               createdAtBlock,
               dotcell,
               bitCells,
-              registeredAt,
+              createdBlockTimestamp,
             })}
           />
         ) : undefined
@@ -504,6 +520,7 @@ export function CanonicalIdentityDetail({
             subject={subject}
             history={versions.data}
             lockAddressLabel={kind === 'dotcell' ? 'Lock' : 'Owner'}
+            protocol={KIND_PROTOCOL[kind]}
           />
         </>
       ) : (

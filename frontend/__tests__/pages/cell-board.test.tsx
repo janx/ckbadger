@@ -140,7 +140,8 @@ describe('Cell page against the Cell board', () => {
     // re-pinned (lane P1, third round; review p-logic-chain NOTE 5): no free CKB has its unit, as
     // "12.34 CKB free" does (it read "0 free")
     expect(rest).toHaveTextContent('Occupied320 B · 0 CKB free');
-    expect(rest).toHaveTextContent('Epoch15,157 · 112/1800');
+    // re-pinned on purpose (polish lane L, 6.2): an epoch's fraction in its one written form, the header's
+    expect(rest).toHaveTextContent('Epoch15,157 · 112 / 1,800');
     expect(rest).toHaveTextContent('Unspent for3d 10h');
   });
 
@@ -558,7 +559,8 @@ describe('Cell page against the Cell board', () => {
     expect(dao).not.toHaveTextContent('withdrawn');
     expect(dao).toHaveTextContent('deposit block #20,311,586');
     expect(dao).toHaveTextContent(
-      /^deposit block #20,311,586 · compensation 22\.45001108 CKB, claimed at block #20,400,000$/
+      // re-pinned on purpose (polish lane L, 6.1, ruling 4): the compensation is the summary form
+      /^deposit block #20,311,586 · compensation 22\.45 CKB, claimed at block #20,400,000$/
     );
     expect(within(dao).getByRole('link', { name: '#20,311,586' })).toHaveAttribute(
       'href',
@@ -586,7 +588,7 @@ describe('Cell page · visual pass (R2b-b createdEpoch, dataHash)', () => {
     view();
     const facts = await screen.findByRole('region', { name: 'Cell facts' });
     expect(within(facts).getByText('Epoch').parentElement).toHaveTextContent(
-      /^Epoch15,157 · 112\/1800$/
+      /^Epoch15,157 · 112 \/ 1,800$/
     );
     expect(facts).not.toHaveTextContent('2026-10-22 22:43:55 UTC+8');
     expect(facts).toHaveTextContent('Occupied320 B · 0 CKB free');

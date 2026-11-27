@@ -676,13 +676,19 @@ export default function ScriptsPage() {
     },
     {
       key: 'capacity',
-      label: 'CKB in its cells',
+      label: 'CKB held in its cells',
       // B5 (plan §7.6): the amount alone, right aligned under its head; its linear bar, scaled to
-      // the page's largest (50B), was a 1 px stub on most rows. The printed amount, whole CKB under
-      // 100 billion in the summary form ("99,999,999,999", 14 characters at 13 px, 109.2), and the
-      // gap (readability F3-e: it was 144 for a two-decimal form the list no longer writes).
-      header: <Head label="CKB in its cells" />,
-      minWidth: columnPx(textPx(WIDEST_CKB_HELD.length, fontPx('small')) + CELL_GAP_PX),
+      // the page's largest (50B), was a 1 px stub on most rows. Its head, "CKB held in its cells"
+      // (21 characters at 12 px, 151.2; polish lane L's fix round, §2: one label for one quantity,
+      // the inventory's, where it said "CKB in its cells"), is wider than the printed amount, whole
+      // CKB under 100 billion in the summary form ("99,999,999,999", 14 at 13 px, 109.2); and the gap
+      header: <Head label="CKB held in its cells" />,
+      minWidth: columnPx(
+        Math.max(
+          textPx('CKB held in its cells'.length, fontPx('meta')),
+          textPx(WIDEST_CKB_HELD.length, fontPx('small'))
+        ) + CELL_GAP_PX
+      ),
       numeric: true,
       render: (s) => (
         <CkbAmount
@@ -712,7 +718,7 @@ export default function ScriptsPage() {
       ),
       render: (s) => (
         <AlignedBar
-          label="Occupied share of CKB in its cells"
+          label="Occupied share of CKB held in its cells"
           scale={SHARE_SCALE}
           trackWidth={SHARE_TRACK}
           minFill={2}

@@ -271,14 +271,6 @@ const TOLERATED: readonly Tolerated[] = [
       "a BigInt quotient written by the locale (lane exactness, part A2: the reader counts a quotient's toLocaleString and cannot tell a BigInt from a float): a cell's whole bytes, shannons over 10^8 in BigInt after the check that they are whole",
   },
   {
-    path: 'components/asset/object-hero.tsx',
-    lane: 'p2-assets',
-    what: 'exact',
-    sites: { 'locale-rounds': 1 },
-    reason:
-      "a BigInt quotient written by the locale (lane exactness, part A2: the reader counts a quotient's toLocaleString and cannot tell a BigInt from a float): a cell's whole CKB, shannons over 10^8 in BigInt where they divide exactly",
-  },
-  {
     path: 'components/asset/cell-versions.tsx',
     lane: 'p2-assets',
     what: 'drawing',
@@ -457,7 +449,9 @@ describe('the exact-figure gate (lane exactness, part A, A8)', () => {
       shared: 18,
       // polish 2026-11-26, lane C: 15 → 13, the cell tile's unlabelled occupied bar left the tile
       'p1-chain': 13,
-      'p2-assets': 8,
+      // polish lane L (6.1): 8 → 7, the object hero's own exact formatter went (its figures are the
+      // one renderer's summary form)
+      'p2-assets': 7,
       // lane exactness, part B3: 53 → 38, the stated figures cut (the network charts' float path
       // 3, the clipped bar's label 4, the pool tooltip 5, the sync banner 3); the rest named
       'p3-lists': 38,

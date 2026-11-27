@@ -53,6 +53,7 @@ async fn test_cluster_detail_without_minted_spores_has_explicit_empty_ratio() {
     let mut batch = StoreBatch::new(store.as_ref());
     batch.put_cluster_aggregate(&cluster_id, &ClusterAggregate::default());
     batch.commit().unwrap();
+    seed_creating_headers(&store);
     let app = create_router(test_config(store)).await;
     let (status, json) = get_json(
         &app,
@@ -122,13 +123,27 @@ async fn test_inferred_cluster_without_cluster_cell_has_null_creation_block() {
     .await;
     assert_eq!(status, StatusCode::OK, "{json}");
     assert!(json["createdAtBlock"].is_null());
+    // polish lane L (6.3): no creating block, so no creating time, said as null, never omitted
+    assert!(json["createdBlockTimestamp"].is_null(), "{json}");
+    assert!(json
+        .as_object()
+        .unwrap()
+        .contains_key("createdBlockTimestamp"));
 }
 
 #[tokio::test]
 async fn test_cluster_capacity_chart_and_cluster_capacity_fields() {
     let store = test_store();
     // The last delta day is complete only after the indexed clock advances.
-    seed_block_headers_at(&store, &[(0, utc_ms("2024-01-18T00:00:00Z"))]);
+    // the tip, and the cluster's creating block (123, which every cluster answer reads the time
+    // of; polish lane L, 6.3) inside the chart's days, so it moves no day of the chart
+    seed_block_headers_at(
+        &store,
+        &[
+            (0, utc_ms("2024-01-18T00:00:00Z")),
+            (123, utc_ms("2024-01-15T00:00:00Z")),
+        ],
+    );
     let cluster_id = [0x42u8; 32];
     let cluster_id_hex = format!("0x{}", hex::encode(cluster_id));
 
@@ -231,6 +246,14 @@ async fn test_cluster_capacity_chart_and_cluster_capacity_fields() {
     assert_eq!(json["ownedCapacity"], "80");
     assert_eq!(json["ownedKnowledge"], "50");
     assert_eq!(json["composition"]["tier"], "unknown");
+    // polish lane L (6.3): when it was created, its creating block's header time in ms, as a cell
+    // version's `timestamp` is written
+    assert_eq!(json["createdAtBlock"], 123);
+    assert_eq!(
+        json["createdBlockTimestamp"],
+        utc_ms("2024-01-15T00:00:00Z").to_string(),
+        "{json}"
+    );
 }
 
 #[tokio::test]
@@ -1317,6 +1340,7 @@ async fn test_spore_clusters_pagination_walks_same_block_group_completely() {
         expected.push(format!("0x{}", hex::encode(cluster_id)));
     }
 
+    seed_creating_headers(&store);
     let app = create_router(test_config(store)).await;
     let ids = walk_paginated_ids(&app, "/spore/clusters?limit=2", "clusterId").await;
     assert_ids_exactly_once(&ids, &expected);
@@ -1459,6 +1483,7 @@ async fn test_spore_objects_and_owner_lists_exclude_cluster_cells() {
         )
         .unwrap();
 
+    seed_creating_headers(&store);
     let app = create_router(test_config(store)).await;
     let spore_hex = format!("0x{}", hex::encode(spore_id));
     let cluster_hex = format!("0x{}", hex::encode(cluster_id));
@@ -1547,6 +1572,8 @@ async fn test_cluster_spores_count_is_live_count_on_detail_and_list() {
         )
         .unwrap();
 
+    seed_creating_headers(&store);
+    let headers = store.clone();
     let app = create_router(test_config(store)).await;
 
     let (status, json) = get_json(&app, &format!("/spore/clusters/{cluster_hex}")).await;
@@ -1555,6 +1582,8 @@ async fn test_cluster_spores_count_is_live_count_on_detail_and_list() {
         json["sporesCount"], 2,
         "detail sporesCount must be live count: {json}"
     );
+    // polish lane L (6.3): the cluster states its creating block's time
+    assert_created_block_time(&headers, &json);
 
     let (status, json) = get_json(&app, "/spore/clusters").await;
     assert_eq!(status, StatusCode::OK, "{json}");
@@ -1568,6 +1597,8 @@ async fn test_cluster_spores_count_is_live_count_on_detail_and_list() {
         row["sporesCount"], 2,
         "list sporesCount must be live count: {json}"
     );
+    // and so does its row of the list (one header read for the served page)
+    assert_created_block_time(&headers, row);
 }
 
 #[tokio::test]

@@ -21,7 +21,7 @@ import { decimalByPower, exactUnsignedInteger, formatExactDecimal } from '@/lib/
 import type { TokenSupplyEvent } from '@/lib/api';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
-import { percentOf } from '@/lib/format-unit';
+import { pairPercents } from '@/lib/format-unit';
 import { unitNode } from '@/components/ui/units';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
 import { widestTokenAmount } from '@/components/asset/asset-feed';
@@ -157,6 +157,24 @@ export interface AssetHistoryProps {
   assetClass: 'tokens' | 'objects' | 'identities';
 }
 /** A small colour swatch for the readout (Token board), the same ink as its chart. */
+/**
+ * A day's occupied and free shares of what its cells hold: a pair, read as 100, occupied first
+ * (polish lane L, 6.1; `pairPercents`; the route's free part is held − occupied, refused otherwise).
+ */
+function heldShares(point: {
+  date: string;
+  capacity: string;
+  occupiedCapacity: string;
+  freeCapacity: string;
+}): [string, string] {
+  return pairPercents(
+    BigInt(point.occupiedCapacity),
+    BigInt(point.freeCapacity),
+    BigInt(point.capacity),
+    `CKB held on ${point.date}`
+  );
+}
+
 function Swatch({ color }: { color: string }) {
   return (
     <span
@@ -631,7 +649,7 @@ export function AssetHistory({
                 tone="plain"
               />
             </span>
-            , {percentOf(BigInt(point.occupiedCapacity), BigInt(point.capacity))}
+            , {heldShares(point)[0]}
             {' · '}
             <Swatch color={CLASS_COLORS.ckb} />
             {word('free', 'Free is CKB held in the same cells beyond that byte cost.')}{' '}
@@ -643,7 +661,7 @@ export function AssetHistory({
                 tone="plain"
               />
             </span>
-            , {percentOf(BigInt(point.freeCapacity), BigInt(point.capacity))}
+            , {heldShares(point)[1]}
           </>
         )}
         {token && (
@@ -651,7 +669,8 @@ export function AssetHistory({
             {' · '}
             <Swatch color={CLASS_COLORS.tokens} />
             {word('supply')}{' '}
-            <TokenAmount form="summary" amount={point.supply!} decimals={token.decimals} />
+            {/* a raw supply breaks after a separator, never pushing a phone page sideways (lane L) */}
+            <TokenAmount form="summary" amount={point.supply!} decimals={token.decimals} wrap />
             {token.symbol && <> {word(token.symbol)}</>}
           </>
         )}
@@ -826,10 +845,19 @@ export function AssetHistory({
                   rowKey={(e) => `${e.txHash}:${e.transferSequence}`}
                   empty="No supply changes."
                   mobileRow={(e, wide) => {
+                    // a raw amount (no decimals known) is its whole integer, 56 glyphs on mainnet:
+                    // it breaks after a thousands separator, never inside a group, so a phone page
+                    // never scrolls sideways (polish lane L; TokenAmount's wrap)
                     const change = (
-                      <span className="whitespace-nowrap">
-                        {eventColumns[1].render(e)} {e.kind === 'mint' ? '+' : '−'}
-                        <TokenAmount form="summary" amount={e.amount} decimals={token.decimals} />
+                      <span>
+                        <span className="whitespace-nowrap">{eventColumns[1].render(e)}</span>{' '}
+                        {e.kind === 'mint' ? '+' : '−'}
+                        <TokenAmount
+                          form="summary"
+                          amount={e.amount}
+                          decimals={token.decimals}
+                          wrap
+                        />
                       </span>
                     );
                     const after = (
@@ -839,6 +867,7 @@ export function AssetHistory({
                           form="summary"
                           amount={e.supplyAfter}
                           decimals={token.decimals}
+                          wrap
                         />
                       </span>
                     );

@@ -48,7 +48,7 @@ describe('identity header (ID-C5 / ID-C10 / ID-BC1)', () => {
       ['dotbit', 'expired', 'A .bit name whose term has ended; its CKB cell still holds it.'],
       [
         'dotbit',
-        'recycled',
+        'ended',
         'A .bit name that is no longer a live account: no CKB cell holds it now.',
       ],
       [
@@ -57,7 +57,7 @@ describe('identity header (ID-C5 / ID-C10 / ID-BC1)', () => {
         'A live .bit Cell: a .bit name made into a cell of its own, held in an ordinary wallet.',
       ],
       ['bit_cell', 'expired', 'A .bit Cell whose name’s term has ended; the cell is still live.'],
-      ['bit_cell', 'inactive', 'A .bit Cell that is no longer live: no cell holds the name now.'],
+      ['bit_cell', 'ended', 'A .bit Cell that is no longer live: no cell holds the name now.'],
       [
         'did_ckb',
         'live',
@@ -65,7 +65,7 @@ describe('identity header (ID-C5 / ID-C10 / ID-BC1)', () => {
       ],
       [
         'did_ckb',
-        'inactive',
+        'ended',
         'A Web5 identity that is no longer live: no CKB cell holds its DID document now.',
       ],
       [
@@ -83,7 +83,7 @@ describe('identity header (ID-C5 / ID-C10 / ID-BC1)', () => {
         'free',
         'A .cell name past its term and its grace period, free to register; its cell is still live.',
       ],
-      ['dotcell', 'recycled', 'A .cell name that is no longer live: no CKB cell holds it now.'],
+      ['dotcell', 'ended', 'A .cell name that is no longer live: no CKB cell holds it now.'],
     ] as const) {
       rerender(<IdentityPositioning standard={standard} state={state} />);
       expect(said()).toHaveTextContent(words);
@@ -99,7 +99,7 @@ describe('identity header (ID-C5 / ID-C10 / ID-BC1)', () => {
   });
 
   it('reads its state before the composition badge, in the reading ink at the body step (R8)', () => {
-    render(<IdentityPositioning standard="dotbit" state="recycled" />);
+    render(<IdentityPositioning standard="dotbit" state="ended" />);
     const said = screen.getByTestId('identity-state-sentence');
     const badge = screen.getByText('Pure CKB').closest('[data-composition]')!;
     expect(said.compareDocumentPosition(badge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -118,25 +118,30 @@ describe('identity header (ID-C5 / ID-C10 / ID-BC1)', () => {
   });
 
   it('shows an expired identity in neutral grey with a dashed border, a live one in jade', () => {
-    const { rerender } = render(<IdentityStatusBadge state="expired" />);
+    const { rerender } = render(<IdentityStatusBadge state="expired" protocol="dotbit" />);
     const expired = screen.getByText('Expired');
     expect(expired).toHaveClass('border-dashed', 'border-text-dim', 'text-text');
     expect(expired.className).not.toMatch(/gold|jade/);
-    rerender(<IdentityStatusBadge state="live" />);
+    rerender(<IdentityStatusBadge state="live" protocol="dotbit" />);
     expect(screen.getByText('Live')).toHaveClass('text-jade', 'border-jade/40');
-    rerender(<IdentityStatusBadge state="active" />);
+    rerender(<IdentityStatusBadge state="active" protocol="dotcell" />);
     expect(screen.getByText('Active')).toHaveClass('text-jade');
-    rerender(<IdentityStatusBadge state="grace" />);
+    rerender(<IdentityStatusBadge state="grace" protocol="dotcell" />);
     expect(screen.getByText('In grace period')).toHaveClass('border-dashed');
     // Re-pinned on purpose (readability R8, lane p-assets): the state reads in the reading ink
     // with a border that shows (it was the quiet ink on a 1.15 : 1 border, the head's weakest mark,
     // under the Pure CKB badge every identity page carries)
-    for (const [state, words] of [
-      ['recycled', 'Recycled'],
-      ['inactive', 'Inactive'],
-      ['free', 'Free to register'],
+    // re-pinned on purpose (polish lane L's fix round, READ-L L2): an ended identity's pill says its
+    // protocol's own end from the one vocabulary (it said "Inactive" or "Recycled" by kind, beside
+    // a list row that said "burned")
+    for (const [state, protocol, words] of [
+      ['ended', 'dotbit', 'Recycled'],
+      ['ended', 'did_ckb', 'Burned'],
+      ['ended', 'bit_cell', 'Burned'],
+      ['ended', 'dotcell', 'Recycled'],
+      ['free', 'dotcell', 'Free to register'],
     ] as const) {
-      rerender(<IdentityStatusBadge state={state} />);
+      rerender(<IdentityStatusBadge state={state} protocol={protocol} />);
       expect(screen.getByText(words)).toHaveClass('text-text', 'border-text-dim');
       expect(screen.getByText(words).className).not.toMatch(/text-text-dim|border-base-border/);
     }

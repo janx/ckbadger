@@ -3,8 +3,9 @@ import { chartNumber, dailyDeltas, dayLabel, splitByCompleteness } from '@/lib/d
 
 describe('dayLabel', () => {
   it('labels ISO and compact days as MM/DD', () => {
-    expect(dayLabel('2026-10-23')).toBe('10/23');
-    expect(dayLabel('20261024')).toBe('10/24');
+    // re-pinned on purpose (polish lane L, 6.2): a day without its year keeps the date's separator
+    expect(dayLabel('2026-10-23')).toBe('10-23');
+    expect(dayLabel('20261024')).toBe('10-24');
   });
 
   it('rejects anything else', () => {

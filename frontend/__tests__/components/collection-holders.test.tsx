@@ -913,7 +913,8 @@ describe('Collection holders on the token’s board (lane K, 4.3)', () => {
     render(<CollectionHolders assetClass="objects" unit="objects" load={load} queryKey="share" />);
     const bar = await screen.findByRole('img', { name: /^Share of objects:/ });
     // 2,159 of the next nine, 359 of the other 171
-    // the next nine hold 1,800 (35.71%), the other 171 hold 359 (7.12%)
+    // the next nine hold 1,800 (35.71%), the other 171 hold 359 (7.12%): each the cut, as the
+    // table's rows state them, claiming no sum (polish lane L's fix round, READ-L L1)
     expect(bar).toHaveAccessibleName(
       'Share of objects: Largest holder 57.16%, Next 9 35.71%, Other 171 7.12%'
     );

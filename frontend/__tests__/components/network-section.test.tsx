@@ -1,3 +1,5 @@
+// Re-pinned on purpose (polish lane L, 6.2): a day without its year keeps the date's separator,
+// "11-26" (lib/daily-series.ts dayLabel; it was "11/26").
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import userEvent from '@testing-library/user-event';
@@ -46,11 +48,11 @@ describe('NetworkSection', () => {
     // re-pinned (polish 2026-11-26, 2.1): the sub-label says what the figure is, the window stands
     // under the headline, the day by its date, as the strip's vitals print theirs
     expect(screen.getByTestId('home-block-time-subtitle')).toHaveTextContent(/^daily average$/);
-    expect(windowOf('home-block-time')).toHaveTextContent(/^10\/23$/);
+    expect(windowOf('home-block-time')).toHaveTextContent(/^10-23$/);
     expect(windowOf('home-block-time')).toHaveAttribute('data-window', 'day');
     const blockTime = within(figure('home-block-time')).getByRole('img');
     expect(blockTime).toHaveAccessibleName(
-      'Average block time per day, 10/10 to 10/23, between 8.66 and 11.10 seconds, 9.57 s on 10/23'
+      'Average block time per day, 10-10 to 10-23, between 8.66 and 11.10 seconds, 9.57 s on 10-23'
     );
     // Round ticks, not min..max thirds.
     expect(
@@ -147,7 +149,7 @@ describe('NetworkSection', () => {
       expect(screen.getByTestId('home-block-time-headline')).toHaveTextContent('1.00')
     );
     expect(within(figure('home-block-time')).getByRole('img')).toHaveAccessibleName(
-      /1.00 s on 10\/23/
+      /1.00 s on 10-23/
     );
     await waitFor(() =>
       expect(screen.getByTestId('home-uncle-rate-headline')).toHaveTextContent('1.00%')
@@ -156,7 +158,7 @@ describe('NetworkSection', () => {
     // "daily, NC-Max target 1%")
     // re-pinned (polish 2.1): the day stands under the headline, the target in the sub-label
     expect(screen.getByTestId('home-uncle-rate-subtitle')).toHaveTextContent(/^daily · target 1%$/);
-    expect(windowOf('home-uncle-rate')).toHaveTextContent(/^10\/23$/);
+    expect(windowOf('home-uncle-rate')).toHaveTextContent(/^10-23$/);
     fireEvent.pointerMove(within(figure('home-uncle-rate')).getByRole('img'), { clientX: 268 });
     expect(screen.getByTestId('home-uncle-rate-readout')).toHaveTextContent('1.00%');
   });
@@ -171,9 +173,9 @@ describe('NetworkSection', () => {
     // "daily, PH/s" under a bare "91.75")
     expect(screen.getByTestId('home-hash-rate-headline')).toHaveTextContent(/^91\.75 PH\/s$/);
     expect(screen.getByTestId('home-hash-rate-subtitle')).toHaveTextContent(/^daily average$/);
-    expect(windowOf('home-hash-rate')).toHaveTextContent(/^10\/23$/);
+    expect(windowOf('home-hash-rate')).toHaveTextContent(/^10-23$/);
     expect(within(fig).getByRole('img')).toHaveAccessibleName(
-      'Hash rate per day, 10/10 to 10/23, between 91.75 and 103.10 PH/s, 91.75 PH/s on 10/23'
+      'Hash rate per day, 10-10 to 10-23, between 91.75 and 103.10 PH/s, 91.75 PH/s on 10-23'
     );
   });
 
@@ -188,11 +190,11 @@ describe('NetworkSection', () => {
     expect(screen.getByTestId('home-uncle-rate-subtitle')).toHaveTextContent(
       /^daily · target 2\.5%$/
     );
-    expect(windowOf('home-uncle-rate')).toHaveTextContent(/^10\/23$/);
+    expect(windowOf('home-uncle-rate')).toHaveTextContent(/^10-23$/);
     const svg = within(fig).getByRole('img');
     expect(svg.querySelector('[data-role="reference"]')).toHaveAttribute('stroke-dasharray', '4 3');
     expect(svg).toHaveAccessibleName(
-      /around the NC-Max target of 2.5 percent, 2.63 percent on 10\/23/
+      /around the NC-Max target of 2.5 percent, 2.63 percent on 10-23/
     );
   });
 
@@ -302,7 +304,7 @@ describe('NetworkSection', () => {
     expect(bars[13]).toHaveAttribute('data-bar', 'inProgress');
     fireEvent.pointerMove(svg, { clientX: 264 }); // the current day, centre at x ≈ 263.5
     expect(screen.getByTestId('home-transactions-headline')).toHaveTextContent('14,122');
-    expect(windowOf('home-transactions')).toHaveTextContent('10/24 · in progress');
+    expect(windowOf('home-transactions')).toHaveTextContent('10-24 · in progress');
     fireEvent.pointerLeave(svg);
     expect(svg).toHaveAccessibleName(/15,710 on the last full day, the current day drawn faint/);
   });

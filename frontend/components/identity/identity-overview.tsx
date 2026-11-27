@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { eventHeadword, eventWord } from '@/lib/event-words';
 import { HeadId } from '@/components/ui/head-id';
 import { PartReadError, readPart } from '@/components/read-failure';
 import type { DotbitBitCellRef, DotCellItem, DotCellPartyRef, ItemProtocol } from '@/lib/api';
@@ -263,11 +264,21 @@ export interface IdentityFactsInput {
   /** `.bit`: the live `.bit Cells` naming the account (contracts L3); the page always passes it. */
   bitCells?: DotbitBitCellRef[] | null;
   /**
-   * `.bit`: the account's registration as the API's item states it (the stored row's), Unix
-   * seconds; null when the item states none. The page always passes it for a `.bit` account; it is
-   * never worked out from the versions.
+   * `.bit`: the header time of `createdAtBlock` in ms (the item's `createdBlockTimestamp`), what
+   * "date · #block" says beside the block, the one source the collection's list row has too
+   * (polish lane L's fix round, READ-L L11: it was the account cell's `registered_at`, which lags the
+   * block by the protocol's time cell). The page always passes it for a `.bit` account.
    */
-  registeredAt?: number | null;
+  createdBlockTimestamp?: string;
+}
+
+/** A `.bit` account's creating block's time, which its page must be given (the item's). */
+function dotbitBlockTime(protocol: IdentityProtocol, createdBlockTimestamp: string | undefined) {
+  if (createdBlockTimestamp === undefined)
+    throw new Error(
+      `${protocol.itemId}: the .bit account page was not given its creating block's time`
+    );
+  return createdBlockTimestamp;
 }
 
 /** A `.bit` account's registration, which its page must be given (the item's). */
@@ -318,7 +329,7 @@ export function identityFacts({
   createdAtBlock,
   dotcell,
   bitCells,
-  registeredAt,
+  createdBlockTimestamp,
 }: IdentityFactsInput): AssetMetric[] {
   switch (protocol.kind) {
     case 'dotbit': {
@@ -332,17 +343,16 @@ export function identityFacts({
             ? 'owner and manager are the same key'
             : 'owner and manager are different keys'
           : 'its lock names no owner or manager key read here';
-      const registered = dotbitRegistration(protocol, registeredAt);
+      // "date · #block": the block's own time (READ-L L11); the account cell's registered_at is
+      // the summary's, named as its
       return [
         ownerFact(protocol, <V>{keys}</V>),
         ...expiryFacts(term, now),
-        registered === null
-          ? {
-              label: 'Registered',
-              size: 'body',
-              value: <span className="text-text">not stated</span>,
-            }
-          : blockFact('Registered', registered * 1000, createdAtBlock),
+        blockFact(
+          eventHeadword('dotbit', 'create'),
+          dotbitBlockTime(protocol, createdBlockTimestamp),
+          createdAtBlock
+        ),
         d.witnessUnreadable !== null
           ? {
               label: 'Records',
@@ -379,7 +389,7 @@ export function identityFacts({
       return [
         ownerFact(protocol, physicalSince(protocol, 'minting')),
         ...expiryFacts(term, now),
-        blockFact('Minted', mint.timestamp, mint.blockNumber),
+        blockFact(eventHeadword('bit_cell', 'create'), mint.timestamp, mint.blockNumber),
         {
           label: '.bit account',
           size: 'body',
@@ -403,9 +413,9 @@ export function identityFacts({
         last = protocol.versions.at(-1)!.cell;
       return [
         ownerFact(protocol, physicalSince(protocol, 'creation')),
-        blockFact('Created', first.timestamp, first.blockNumber),
+        blockFact(eventHeadword('did_ckb', 'create'), first.timestamp, first.blockNumber),
         ...(protocol.versions.length > 1
-          ? [blockFact('Last updated', last.timestamp, last.blockNumber)]
+          ? [blockFact(`Last ${eventWord('did_ckb', 'update')}`, last.timestamp, last.blockNumber)]
           : []),
         { label: 'Expiry', size: 'body', value: <span className="text-text">none</span> },
         heldFact(protocol, isLive),
@@ -429,7 +439,7 @@ export function identityFacts({
           ? [partyFact('Owner', dotcell.owner, <V>owner and manager are the same lock</V>)]
           : [partyFact('Owner', dotcell.owner), partyFact('Manager', dotcell.manager)]),
         ...expiryFacts(term, now, term.kind === 'term' ? term.graceEnd : undefined),
-        blockFact('Registered', first.timestamp, createdAtBlock),
+        blockFact(eventHeadword('dotcell', 'create'), first.timestamp, createdAtBlock),
         // none set: "none", as the .bit page says it (polish lane H: "0 · 0 addresses · 0 profile
         // keys" said the one fact three times)
         stored.length === 0
@@ -536,12 +546,13 @@ export function IdentitySummary({
         <>
           {registered === null ? (
             <>
-              Its registration date is not stated
+              Its account cell states no registration date
               {renewals ? `; it was renewed ${times(renewals)}` : ''}
             </>
           ) : (
             <>
-              Registered on{' '}
+              {/* the account cell's own registered_at, named as its (READ-L L11) */}
+              Its account cell says it was {eventWord('dotbit', 'create')} on{' '}
               <B>
                 <NoBreak>{formatUtc8Date(registered * 1000)}</NoBreak>
               </B>
@@ -601,7 +612,7 @@ export function IdentitySummary({
       };
       body = (
         <>
-          Minted on{' '}
+          {eventHeadword('bit_cell', 'create')} on{' '}
           <B>
             <NoBreak>{formatUtc8Date(mint.timestamp)}</NoBreak>
           </B>{' '}
@@ -655,7 +666,7 @@ export function IdentitySummary({
       ];
       body = (
         <>
-          A Web5 identity, created on{' '}
+          A Web5 identity, {eventWord('did_ckb', 'create')} on{' '}
           <B>
             <NoBreak>{formatUtc8Date(versions[0].cell.timestamp)}</NoBreak>
           </B>
@@ -663,7 +674,8 @@ export function IdentitySummary({
           {versions.length > 1 && (
             <>
               {' '}
-              Its document was updated {times(versions.length - 1)}, most recently on{' '}
+              Its document was {eventWord('did_ckb', 'update')} {times(versions.length - 1)}, most
+              recently on{' '}
               <B>
                 <NoBreak>{formatUtc8Date(last.cell.timestamp)}</NoBreak>
               </B>
@@ -686,7 +698,7 @@ export function IdentitySummary({
       ).addresses.map((a) => a.coin);
       body = (
         <>
-          Registered on{' '}
+          {eventHeadword('dotcell', 'create')} on{' '}
           <B>
             <NoBreak>{formatUtc8Date(versions[0].cell.timestamp)}</NoBreak>
           </B>

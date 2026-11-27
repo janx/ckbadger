@@ -1,5 +1,8 @@
 'use client';
 import { useEffect, useState, type ReactNode } from 'react';
+import { WHEN_BLOCK_PX, WhenBlock } from '@/components/ui/when-block';
+import { createdTime } from '@/lib/created-time';
+import { eventHeadword, eventWord, type ThingProtocol } from '@/lib/event-words';
 import { useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
 import { api, type CollectionItem, type ItemStatusFilter } from '@/lib/api';
@@ -15,7 +18,6 @@ import { AppLink } from '@/components/ui/app-link';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { AssetReadState } from '@/components/asset/detail-shell';
 import { getIdentityItemDetailHref } from '@/lib/detail-routes';
-import { formatBlockNumber } from '@/lib/format-block';
 import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
 import { CompositionBadge } from '@/components/ui/composition-mark';
 import { NoBreak } from '@/components/ui/no-break';
@@ -23,13 +25,19 @@ import { PHONE_LINE_PX, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-m
 import { CELL_GAP_PX, ListTable, type ListColumn } from '@/components/ui/list-table';
 import { wordHeads } from '@/components/asset/inventory-table';
 import { SHORT_FORMS } from '@/lib/shorten';
-import { WIDEST_BLOCK_NUMBER, shortChars } from '@/lib/list-bounds';
+import { shortChars } from '@/lib/list-bounds';
 import type { CompositionTier } from '@/lib/asset-utils';
 // F2 objects (round 2, OB-C3): the 24-card gallery was replaced by the Collection board's
 // Newest list (`collection-objects.tsx`).
 export interface CollectionItemsProps {
   id: string;
   kind: 'object' | 'identity';
+  /**
+   * The protocol of the collection's items: their own words for being made and for ending, in the
+   * column, the phone row and the status chip (`lib/event-words.ts`; polish lane L, 6.2: they read
+   * "Created", "minted at" and "inactive" for every protocol).
+   */
+  protocol: ThingProtocol;
   /**
    * The composition every live object of the collection shares, its rows' chip (the owner's rule:
    * on every row of an object list); null where they do not share one, so no row can say its own.
@@ -159,11 +167,13 @@ function CollectionItemPhoneRow({
   href,
   kind,
   tier,
+  protocol,
 }: {
   item: CollectionItem;
   href: string;
   kind: 'object' | 'identity';
   tier: CompositionTier | null;
+  protocol: ThingProtocol;
 }) {
   return (
     <PhoneRow
@@ -199,12 +209,11 @@ function CollectionItemPhoneRow({
           left: (
             <Dotted
               parts={[
-                <Labelled key="minted" label="minted at">
-                  <AppLink href={`/blocks/${item.createdAtBlock}`} look="inline">
-                    {formatBlockNumber(item.createdAtBlock)}
-                  </AppLink>
+                // when it was made: the date first, the block after it (polish lane L, 6.3)
+                <Labelled key="minted" label={eventWord(protocol, 'create')}>
+                  <WhenBlock timestamp={item.createdBlockTimestamp} block={item.createdAtBlock} />
                 </Labelled>,
-                !item.isLive && <span key="state">inactive</span>,
+                !item.isLive && <span key="state">{eventWord(protocol, 'end')}</span>,
               ]}
             />
           ),
@@ -238,21 +247,31 @@ function itemName(item: CollectionItem): ReactNode {
   return <Hash hash={item.nftId} size="row" className="text-small" />;
 }
 
-/** The status filter's values, as the heading's args say them (the chips' own words). */
-const STATUS_WORDS: Record<ItemStatusFilter, string> = {
-  all: 'all',
-  live: 'live',
-  recycled: 'inactive',
-};
-/** The status filter's chips: all, live, inactive. */
-const STATUS_VALUES: readonly FilterValue<ItemStatusFilter>[] = (
-  ['all', 'live', 'recycled'] as const
-).map((key) => ({ key, label: STATUS_WORDS[key] }));
+/**
+ * The status filter's values, as the heading's args say them (the chips' own words): all, live,
+ * and the items' own word for an ended one (polish lane L, 6.2: "inactive" for every protocol).
+ */
+function statusWords(protocol: ThingProtocol): Record<ItemStatusFilter, string> {
+  return { all: 'all', live: 'live', recycled: eventWord(protocol, 'end') };
+}
+/** The status filter's chips: all, live, ended. */
+function statusValues(protocol: ThingProtocol): readonly FilterValue<ItemStatusFilter>[] {
+  const words = statusWords(protocol);
+  return (['all', 'live', 'recycled'] as const).map((key) => ({ key, label: words[key] }));
+}
 
 /** The characters of a name the list's name column holds on one line before it wraps (lane K). */
 const NAME_ROOM_CHARS = 40;
 
-export function CollectionItems({ id, kind, tier = null, onFirstAnswer }: CollectionItemsProps) {
+export function CollectionItems({
+  id,
+  kind,
+  protocol,
+  tier = null,
+  onFirstAnswer,
+}: CollectionItemsProps) {
+  const wordsOfStatus = statusWords(protocol);
+  const statusChips = statusValues(protocol);
   const [search, setSearch] = useState(''),
     // Live first: live cells are the state (DATA_DESIGN); a .bit collection is 97 % recycled names,
     // so 'all' opened on a screen of names with no live owner (review 2026-11-03, item 3).
@@ -264,7 +283,7 @@ export function CollectionItems({ id, kind, tier = null, onFirstAnswer }: Collec
   const query = useQuery({
     queryKey: ['collection-items', kind, id, search, status, pages.cursor, pageSize],
     queryFn: pages.ask((cursor) =>
-      kind === 'object'
+      (kind === 'object'
         ? api.getObjectCollectionItems(id, {
             limit: pageSize,
             cursor,
@@ -277,6 +296,11 @@ export function CollectionItems({ id, kind, tier = null, onFirstAnswer }: Collec
             search: search || undefined,
             status,
           })
+      ).then((page) => {
+        // every row says when it was made (polish lane L, 6.3): an answer without it is refused
+        for (const item of page.data) createdTime(item.createdBlockTimestamp, `item ${item.nftId}`);
+        return page;
+      })
     ),
   });
   const answered = !isAwaited(query);
@@ -308,7 +332,7 @@ export function CollectionItems({ id, kind, tier = null, onFirstAnswer }: Collec
             {itemName(item)}
           </AppLink>
           {status !== 'recycled' && !item.isLive && (
-            <span className="text-text-dim text-meta block">inactive</span>
+            <span className="text-text-dim text-meta block">{eventWord(protocol, 'end')}</span>
           )}
         </span>
       ),
@@ -348,14 +372,13 @@ export function CollectionItems({ id, kind, tier = null, onFirstAnswer }: Collec
       : []),
     {
       key: 'created',
-      label: 'Created',
-      // a block of eight digits, "#99,999,999" (85.8 at 13 px); the last column
-      minWidth: columnPx(textPx(WIDEST_BLOCK_NUMBER.length, fontPx('small'))),
+      label: eventHeadword(protocol, 'create'),
+      // when it was made, the date first and the block after it (polish lane L, 6.3), at the
+      // pair's widest (`WHEN_BLOCK_PX`); the last column
+      minWidth: WHEN_BLOCK_PX,
       numeric: true,
       render: (item) => (
-        <AppLink href={`/blocks/${item.createdAtBlock}`} look="inline">
-          {formatBlockNumber(item.createdAtBlock)}
-        </AppLink>
+        <WhenBlock timestamp={item.createdBlockTimestamp} block={item.createdAtBlock} />
       ),
     },
   ]);
@@ -384,7 +407,7 @@ export function CollectionItems({ id, kind, tier = null, onFirstAnswer }: Collec
             controls stay beside. */}
         <PromptHeading
           command={kind === 'identity' ? 'Identities' : 'Objects'}
-          args={STATUS_WORDS[status]}
+          args={wordsOfStatus[status]}
         />
         {/* the controls board's field and filter chips: a search and one status of three (a
             filter of three values is chips at every width: 195 px in a 328 px line) */}
@@ -397,7 +420,7 @@ export function CollectionItems({ id, kind, tier = null, onFirstAnswer }: Collec
             placeholder="search names or ids"
             className="w-[200px] max-w-full"
           />
-          <FilterChips label="status" values={STATUS_VALUES} value={status} onChange={setStatus} />
+          <FilterChips label="status" values={statusChips} value={status} onChange={setStatus} />
         </div>
       </div>
       {query.data ? (
@@ -420,7 +443,13 @@ export function CollectionItems({ id, kind, tier = null, onFirstAnswer }: Collec
             empty="No items."
             density="row"
             mobileRow={(item) => (
-              <CollectionItemPhoneRow item={item} href={href(item)} kind={kind} tier={tier} />
+              <CollectionItemPhoneRow
+                item={item}
+                href={href(item)}
+                kind={kind}
+                tier={tier}
+                protocol={protocol}
+              />
             )}
           />
           {/* The library's pager (lane c2-finish, 1a): counted of the chosen status's total

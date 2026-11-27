@@ -1,5 +1,6 @@
 'use client';
 import { FoldToggle } from '@/components/ui/fold-toggle';
+import type { ThingProtocol } from '@/lib/event-words';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import type {
@@ -196,11 +197,14 @@ function AssetTxPhoneRow({
       {r.inputsCount} → {formatCount(r.outputsCount, 'cell')}
     </span>,
     token ? (
-      <Labelled key="moved" label={`${token.symbol ?? 'token'} moved`} after>
+      // `words`: a label that lets its figure break (a <wbr> under nowrap gives none: READ-L L3)
+      <Labelled key="moved" label={`${token.symbol ?? 'token'} moved`} after words>
+        {/* a raw amount breaks after a separator, never pushing a phone page sideways (lane L) */}
         <TokenAmount
           form="summary"
           amount={tokenMoved(r, token.typeHash)}
           decimals={token.decimals}
+          wrap
         />
       </Labelled>
     ) : null,
@@ -519,8 +523,12 @@ export interface AssetFeedProps {
   identity?: AssetTransactionsProps['identity'];
   /** One item's own feed: every row carries its item context (see itemFeedHeadline). */
   item?: ItemFeedSubject;
-  /** A collection's feed: every row carries its collection context (OB-C13). */
-  collection?: boolean;
+  /**
+   * A collection's feed: every row carries its collection context (OB-C13); its items' protocol,
+   * whose words its rows' counts take ("Registered 1" for a .bit collection; `lib/event-words.ts`,
+   * polish lane L, 6.2: every collection said "Minted 1").
+   */
+  collection?: ThingProtocol;
   /**
    * F2 objects (OB-12, IV-14, OB-M3): the asset boards' plain rows — no script-call lines, the
    * lock kind as its own column, and a batch of objects folded behind "+N more objects".
@@ -583,7 +591,7 @@ function RecentAssetFeed({
   queryKey,
   loadActivities,
   item,
-  collection = false,
+  collection,
   plain = false,
   focusItemId,
   mark,
@@ -638,7 +646,7 @@ function RecentAssetFeed({
 /** What an asset feed's rows are drawn with (the feed's props). */
 interface FeedRowOptions {
   item?: ItemFeedSubject;
-  collection: boolean;
+  collection?: ThingProtocol;
   plain: boolean;
   focusItemId?: string;
   mark?: AssetClass;
@@ -709,7 +717,11 @@ function feedActivityRow(
       ? itemFeedHeadline(a as ItemActivity, item)
       : collection
         ? {
-            text: collectionFeedHeadline((a as CollectionFeedActivity).collectionContext, a.txHash),
+            text: collectionFeedHeadline(
+              (a as CollectionFeedActivity).collectionContext,
+              a.txHash,
+              collection
+            ),
             neighbour: false,
           }
         : undefined;
@@ -777,7 +789,7 @@ function FullAssetFeed({
   initialActivityCursor,
   onActivityCursorChange,
   item,
-  collection = false,
+  collection,
   plain = false,
   focusItemId,
   mark,

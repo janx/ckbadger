@@ -1,4 +1,5 @@
 import type { ChartPoint, ChartSeries } from '@/components/ui/chart';
+import { dayLabel } from '@/lib/daily-series';
 import {
   ACTIVITY_KINDS_SLUG,
   type ChartDefinition,
@@ -1078,6 +1079,14 @@ function rankedPreviewRows(
   const top = ranked.slice(0, PREVIEW_RANKS);
   if (remainder < BigInt(0) || remainder > total)
     throw new Error(`${context}: a remainder of ${remainder} outside the total ${total}`);
+  // the tile's ranks and its "Others" are the total's parts, refused by name where they are not (a
+  // broken answer); each share is the cut its page writes, so a rank reads one figure on its page
+  // and its card, and the tile claims no sum (the lead's fix brief for lane L, §1)
+  const drawn = top.reduce((s, entry) => s + entry.amount, BigInt(0)) + remainder;
+  if (drawn !== total)
+    throw new Error(
+      `${context} preview: the ranks and Others sum to ${drawn}, not the total ${total}`
+    );
   return [
     ...top.map((entry) => ({
       label: entry.shortLabel,
@@ -1235,14 +1244,23 @@ function shareRows(
   const stated = last.values.total;
   if (stated === undefined) throw new Error(`${definition.slug}: missing total at ${last.date}`);
   const total = exactUnsignedInteger(stated, `${definition.slug} total`);
-  const share = (shannons: bigint) =>
-    total === BigInt(0)
-      ? '—'
-      : cutShare(shannons.toString(), total.toString(), `${definition.slug} share`);
   // the route's order, ties broken as the route breaks them (N12: the page sorted ties by label)
   const othersKey = used.series.find((series) => series.key === 'others')?.label;
   const named = entries.filter((entry) => entry.label !== othersKey);
   const others = entries.filter((entry) => entry.label === othersKey);
+  // the ranks and their "Others" are the day's total, refused by name where they are not (a broken
+  // answer); each row's share is the cut, as its band's end writes it, claiming no sum (the lead's
+  // fix brief for lane L, §1)
+  const ranked = [...named, ...others];
+  const rankedSum = ranked.reduce((s, entry) => s + entry.shannons, BigInt(0));
+  if (rankedSum !== total)
+    throw new Error(
+      `${definition.slug} ranking at ${last.date}: the ranks and Others sum to ${rankedSum}, not the total ${total}`
+    );
+  const share = (entry: (typeof entries)[number]) =>
+    total === BigInt(0)
+      ? '—'
+      : cutShare(entry.shannons.toString(), total.toString(), `${definition.slug} share`);
   // the card's "Others": the route's rest past the five drawn, else its own remainder (M2)
   const restRaw = last.values.rest ?? last.values.others;
   if (restRaw === undefined)
@@ -1265,20 +1283,20 @@ function shareRows(
     named.map((entry) => entry.shannons),
     total
   );
-  const rankedRows = [...named, ...others].map((entry) =>
+  const rankedRows = ranked.map((entry) =>
     entry.label === othersKey
       ? {
           label: `Others beyond the top ${named.length}`,
           // a remainder, not a rank: it is not numbered (CH-21), and draws no bar (lane K, 4.4)
           remainder: true,
           value: entry.value,
-          share: share(entry.shannons),
+          share: share(entry),
           width: null,
         }
       : {
           label: distinctLabel(entry),
           value: entry.value,
-          share: share(entry.shannons),
+          share: share(entry),
           width: bars.widths[named.indexOf(entry)],
           ...(entry.id ? { href: rankedSeriesHref(entry.id, entry.label) } : {}),
           ...(definition.source === 'assets'
@@ -1302,7 +1320,7 @@ function shareRows(
           label: entry.label,
           shortLabel: distinctLabel(entry),
           amount: entry.shannons,
-          share: share(entry.shannons),
+          share: share(entry),
           width: bars.widths[i],
           ...(entry.id
             ? {
@@ -1314,7 +1332,10 @@ function shareRows(
         })),
         total,
         rest,
-        share,
+        (shannons) =>
+          total === BigInt(0)
+            ? '—'
+            : cutShare(shannons.toString(), total.toString(), `${definition.slug} share`),
         definition.slug
       ).map((row) =>
         definition.source === 'assets' && row.title !== 'Others'
@@ -1327,7 +1348,7 @@ function shareRows(
       {
         label: `Largest ${entity}`,
         name: distinctLabel(leader),
-        value: `${formatChartExact(leader.value, 'CKB')} CKB · ${share(leader.shannons)}`,
+        value: `${formatChartExact(leader.value, 'CKB')} CKB · ${share(leader)}`,
       },
     ],
     historicalShares: histories,
@@ -1407,7 +1428,8 @@ function minerRows(
     throw new Error(`${definition.slug}: invalid restBlocks ${restBlocks}`);
   if (payload.data.length > 0 && payload.totalBlocks === 0)
     throw new Error(`${definition.slug}: ${payload.data.length} miners in a window of no blocks`);
-  // A row's share and the remainder's, from the exact block counts, cut (the D1 hand-back).
+  // A row's share and the remainder's, from the exact block counts, cut (the D1 hand-back): one
+  // figure for a miner on its page and its card.
   const percent2 = (blocks: bigint) =>
     cutShare(blocks.toString(), String(payload.totalBlocks), `${definition.slug} share`);
   const miners = payload.data.map((miner) => {
@@ -2045,7 +2067,7 @@ export function axisTicks(
   if (months.length >= 2) return everyKth(months, max);
   // Inside one or two months: the days themselves, month-day (CH-58).
   return everyKth(
-    points.map((point, index) => ({ index, label: point.label.slice(5) })),
+    points.map((point, index) => ({ index, label: dayLabel(point.label) })),
     max
   );
 }

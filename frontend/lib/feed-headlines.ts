@@ -1,34 +1,29 @@
 import type { ActivityProtocolAction, CollectionFeedContext, ItemFeedContext } from '@/lib/api';
-
-/** `.bit` ActionData actions in the identity boards' words (IdentityBit, ID-C1 / ID-C4). */
-export const DOTBIT_ACTION_HEADLINES: Record<string, string> = {
-  confirm_proposal: 'Registered',
-  renew_account: 'Renewed',
-  edit_records: 'Records edited',
-  edit_manager: 'Manager changed',
-  transfer_account: 'Transferred',
-  enable_sub_account: 'Sub-accounts enabled',
-  recycle_expired_account: 'Recycled',
-};
+import {
+  dotbitActionWord,
+  dotcellActionWord,
+  eventHeadword,
+  eventWord,
+  type ThingProtocol,
+} from '@/lib/event-words';
 
 const NEIGHBOUR_HEADLINES: Record<NonNullable<ItemFeedContext['ringRelink']>['by'], string> = {
-  register: 'Neighbour registered',
-  register_subname: 'Neighbour registered a sub-name',
-  recycle: 'Neighbour recycled',
+  // a .cell neighbour's act in the vocabulary's words (polish lane L's fix round, READ-L L2)
+  register: `Neighbour ${eventWord('dotcell', 'create')}`,
+  register_subname: `Neighbour ${eventWord('dotcell', 'create')} a sub-name`,
+  recycle: `Neighbour ${eventWord('dotcell', 'end')}`,
   unattributed: 'Ring pointer changed',
 };
 
 /**
  * A `.cell` action in words, the one writer of them (the page-phase review's NOTE 6: the feeds and
- * the boards each kept one). `ring_relink` is the indexer's own record of a ring pointer rewrite
- * nothing else in the transaction explains: what was done is the pointer's change; the name whose
- * pointer changed is a fact of the action, said in its note (`protocolActionNoteFacts`), never in
- * the label a feed's fold compares.
+ * the boards each kept one): the vocabulary's (`lib/event-words.ts`, polish lane L, 6.2: it wrote the
+ * raw action, ".cell · register", beside the boards' "Registered"). `ring_relink` is the indexer's own
+ * record of a ring pointer rewrite nothing else in the transaction explains: what was done is the
+ * pointer's change; the name whose pointer changed is a fact of the action, said in its note
+ * (`protocolActionNoteFacts`), never in the label a feed's fold compares.
  */
-export function dotcellActionLabel(action: string): string {
-  if (action === 'ring_relink') return 'ring pointer changed';
-  return action.replace(/_/g, ' ');
-}
+export const dotcellActionLabel = dotcellActionWord;
 
 export interface ItemFeedHeadline {
   text: string;
@@ -63,8 +58,8 @@ function dotbitHeadline(
     // F2 identities (round 2): the API's versionDiff says the owner did not change (R2b-b-19).
     const label =
       action === 'transfer_account' && sameOwner
-        ? 'Transferred to the same owner'
-        : DOTBIT_ACTION_HEADLINES[action];
+        ? `${eventHeadword('dotbit', 'transfer')} to the same owner`
+        : dotbitActionWord(action);
     if (label) known.push(label);
     else raw.push(`dotbit:${action}`);
   }
@@ -121,7 +116,9 @@ export function itemFeedHeadline(
   }
   if (item.protocolName && context.protocolActions.length)
     return {
-      text: `${item.protocolName} · ${context.protocolActions.map((action) => dotcellActionLabel(action)).join(', ')}`,
+      text: sentence(context.protocolActions.map((action) => dotcellActionLabel(action))).join(
+        ', '
+      ),
       neighbour,
     };
   // Round 3 (R-11): the API compared the did:ckb documents' handles; only `true` is a fact to say.
@@ -149,34 +146,42 @@ export function itemFeedHeadline(
  */
 export const IDENTITY_ACTION_WORDS = {
   did_ckb: {
-    mint: 'Created',
-    update: 'Document updated',
+    // the protocol's own words for being made, changing hands and ending, the vocabulary's
+    // (polish lane L, 6.2)
+    mint: eventHeadword('did_ckb', 'create'),
+    update: `Document ${eventWord('did_ckb', 'update')}`,
     'update.handleChanged': 'Handle changed',
-    transfer: 'Transferred',
-    burn: 'Burned',
+    transfer: eventHeadword('did_ckb', 'transfer'),
+    burn: eventHeadword('did_ckb', 'end'),
   },
   bit_cell: {
-    mint: 'Minted as a .bit Cell',
-    update: 'Updated',
+    // "Minted", the vocabulary's word (it was "Minted as a .bit Cell", a phrase among words)
+    mint: eventHeadword('bit_cell', 'create'),
+    update: eventHeadword('bit_cell', 'update'),
     // The cell's lock is unchanged (R2b-b-19 versionDiff.ownerChanged === false): its owner did it.
-    'update.sameOwner': 'Updated by its owner',
-    transfer: 'Transferred',
-    burn: 'Burned',
+    'update.sameOwner': `${eventHeadword('bit_cell', 'update')} by its owner`,
+    transfer: eventHeadword('bit_cell', 'transfer'),
+    burn: eventHeadword('bit_cell', 'end'),
   },
 } as const satisfies Record<string, Record<string, string>>;
 
 const COLLECTION_KINDS = [
-  ['minted', 'mint', 'Minted'],
-  ['transferred', 'transfer', 'Transferred'],
-  ['updated', 'update', 'Updated'],
-  ['burned', 'burn', 'Burned'],
+  ['minted', 'mint', 'create'],
+  ['transferred', 'transfer', 'transfer'],
+  ['updated', 'update', 'update'],
+  ['burned', 'burn', 'end'],
 ] as const;
 
 /**
  * Headline of a collection feed row from the API's `collectionContext` (OB-C13): what the tx did
- * to this collection's items only — "Minted 1", "Transferred 12 · burned 1".
+ * to this collection's items only, in their protocol's words (`lib/event-words.ts`; polish lane L,
+ * 6.2) — "Minted 1", "Registered 1", "Transferred 12 · burned 1".
  */
-export function collectionFeedHeadline(context: CollectionFeedContext | undefined, txHash: string) {
+export function collectionFeedHeadline(
+  context: CollectionFeedContext | undefined,
+  txHash: string,
+  protocol: ThingProtocol
+) {
   if (!context) throw new Error(`${txHash}: collection feed row has no collection context`);
   const present = COLLECTION_KINDS.filter(([count]) => {
     const n = context[count];
@@ -192,5 +197,7 @@ export function collectionFeedHeadline(context: CollectionFeedContext | undefine
     if (listed !== context[count])
       throw new Error(`${txHash}: ${listed} ${count} item listed for a count of ${context[count]}`);
   }
-  return sentence(present.map(([count, , word]) => `${word} ${context[count]}`)).join(' · ');
+  return sentence(
+    present.map(([count, , event]) => `${eventHeadword(protocol, event)} ${context[count]}`)
+  ).join(' · ');
 }

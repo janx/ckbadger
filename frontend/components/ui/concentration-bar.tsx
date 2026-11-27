@@ -57,6 +57,10 @@ export function ConcentrationBar({
     100,
     label
   );
+  // a ranking's groups (the largest, the next, the others): each the cut, as the table under it
+  // states its rows, so they claim no sum, even when there are two (a whole of two holders, whose
+  // groups are its two rows) — the lead's fix brief for lane L, §1; `partitionSpans` above refuses
+  // groups that are not the whole
   const share = (g: ConcentrationGroup) => percentOf(g.value, total);
   const words = (g: ConcentrationGroup, i: number) =>
     i === 0 ? `${g.label} ${share(g)}` : `${g.label} · ${share(g)}`;
