@@ -30,7 +30,7 @@ import {
   protocolActionNoteParts,
   readable,
 } from '@/components/activity-event-row';
-import { formatStandard } from '@/lib/standard-words';
+import { identityWords } from '@/lib/identity-words';
 import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import {
   daoStepOwners,
@@ -250,16 +250,19 @@ function ItemName({ item, amount }: { item: ItemDelta; amount: bigint }) {
           </Link>
         </>
       );
-    case 'identity':
+    case 'identity': {
+      // as every place writes an identity: its name, else its standard and id (READ-O O5)
+      const { standard, name } = identityWords(item);
       return (
         <>
           <ClassMark kind="identities" size={12} className="mr-1.5" />
           <Link look="inline" href={getIdentityItemDetailHref(item.standard, item.identityId)}>
-            {formatStandard(item.standard)}{' '}
-            <ShortId value={item.identityId} kind="hash" size="row" />
+            {standard !== null && `${standard} `}
+            {name ?? <ShortId value={item.identityId} kind="hash" size="row" />}
           </Link>
         </>
       );
+    }
   }
 }
 
