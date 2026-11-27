@@ -204,13 +204,17 @@ export function fiberNodeReach(r: number, label: string): { x: number; up: numbe
 
 /** Space kept between two parties' footprints (ring and label) after separation. */
 const FOOTPRINT_GAP = 3;
+/** The rounds of pushes before the downward sweep settles what is left (`separate`). */
+const SEPARATE_PASSES = 2000;
 
 /**
  * Kamada–Kawai places parties by graph distance, not by size, so in a narrow column a hub's circle
  * covers its neighbours' labels. Each party's footprint (its ring, its label under it) is a box;
  * overlapping boxes are pushed apart along the axis that frees them soonest. A party never leaves
  * [its reach, width − its reach] across; it may move down, which only makes the canvas taller.
- * Deterministic: same input, same picture.
+ * What the pushes leave meeting (a column too narrow for its parties), a downward sweep settles:
+ * there is no size at which the layout is refused (READ-N N2). Deterministic: same input, same
+ * picture.
  */
 function separate(
   ids: readonly string[],
@@ -233,7 +237,7 @@ function separate(
   const clampX = (b: (typeof boxes)[number]) => {
     b.p.x = Math.min(width - b.x, Math.max(b.x, b.p.x));
   };
-  for (let pass = 0; pass < 2000; pass++) {
+  for (let pass = 0; pass < SEPARATE_PASSES; pass++) {
     let moved = false;
     for (let i = 0; i < boxes.length; i++)
       for (let j = i + 1; j < boxes.length; j++) {
@@ -259,12 +263,30 @@ function separate(
         }
       }
     for (const b of boxes) b.p.y = Math.max(top + b.up, b.p.y);
-    if (!moved) {
-      for (const b of boxes) positions.set(b.id, b.p);
-      return;
-    }
+    if (!moved) break;
   }
-  throw new Error(`Fiber graph: ${ids.length} parties still overlap in a ${width} px canvas`);
+  // READ-N N2: the pushes may leave footprints meeting where a column is too narrow for its
+  // parties (about 36 on a phone with the table's names): then they stand lower, never refused.
+  // Top to bottom, each footprint that meets one already placed moves down until it meets none,
+  // which only makes the canvas taller; it ends, as each move is downward past one other footprint.
+  const placed: (typeof boxes)[number][] = [];
+  for (const b of [...boxes].sort((a, c) => a.p.y - c.p.y || a.p.x - c.p.x)) {
+    for (;;) {
+      const hit = placed.find(
+        (o) =>
+          Math.min(o.p.x + o.x, b.p.x + b.x) - Math.max(o.p.x - o.x, b.p.x - b.x) + FOOTPRINT_GAP >
+            1e-6 &&
+          Math.min(o.p.y + o.down, b.p.y + b.down) -
+            Math.max(o.p.y - o.up, b.p.y - b.up) +
+            FOOTPRINT_GAP >
+            1e-6
+      );
+      if (!hit) break;
+      b.p.y = hit.p.y + hit.down + FOOTPRINT_GAP + b.up;
+    }
+    placed.push(b);
+  }
+  for (const b of boxes) positions.set(b.id, b.p);
 }
 
 function layoutComponent(

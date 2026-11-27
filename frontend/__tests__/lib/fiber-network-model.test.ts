@@ -273,3 +273,72 @@ describe('fiberGraphModel laid out at the measured width (R4, responsive V1)', (
     expect(() => fiberGraphModel(network, Number.NaN)).toThrow(/width/);
   });
 });
+
+// READ-N N2: with footprints as wide as the table's short names, `separate` gave up and threw in
+// render (the route's error page) at about 36 parties on a phone; mainnet's main component is 21.
+// The layout has no size at which it falls: the canvas grows downward until the footprints fit.
+describe('fiberGraphLayout has no size at which it throws (N2)', () => {
+  /** A hub-heavy network of one component, as mainnet's: parties i, each tied to a hub. */
+  function hubby(n: number): FiberNetwork {
+    const base = mainnet as FiberNetwork;
+    const tail = (i: number) => i.toString(36).padStart(8, '0');
+    const hash = (i: number) => `0x${i.toString(16).padStart(64, '0')}`;
+    const parties = Array.from({ length: n }, (_, i) => ({
+      ...base.parties[0],
+      lockScriptHash: hash(i),
+      address: `ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqg${tail(i)}`,
+      channels: i < 3 ? 40 : 2,
+      openChannels: i % 3 === 0 ? 1 : 0,
+    }));
+    const pairs = Array.from({ length: n - 1 }, (_, k) => {
+      const i = k + 1;
+      return {
+        ...base.pairs[0],
+        firstLockScriptHash: hash(i % 3 === 0 || i < 3 ? 0 : i % 3),
+        secondLockScriptHash: hash(i),
+        channels: 1,
+        openChannels: 0,
+        openCapacity: '0',
+        forceClosedSettledChannels: 0,
+        forceClosedWaitingChannels: 0,
+      };
+    });
+    return {
+      ...base,
+      parties,
+      pairs,
+      summary: {
+        ...base.summary,
+        observedParties: n,
+        observedPairs: pairs.length,
+        totalChannels: pairs.length,
+      },
+    };
+  }
+
+  it.each([
+    [326, 60, 'tight'],
+    [326, 100, 'tight'],
+    [1232, 100, 'row'],
+  ] as const)('lays out at %i px with %i parties (%s), every footprint apart', (width, n, size) => {
+    const model = fiberGraphLayout(fiberGraphData(hubby(n)), width, size);
+    expect(model.nodes).toHaveLength(n);
+    // nothing past the width, and no two parties' footprints (ring and label under it) meet
+    const boxes = model.nodes.map((node) => {
+      const reach = fiberNodeReach(node.r, node.label);
+      expect(node.x - reach.x).toBeGreaterThanOrEqual(-1e-6);
+      expect(node.x + reach.x).toBeLessThanOrEqual(width + 1e-6);
+      return {
+        x0: node.x - reach.x,
+        x1: node.x + reach.x,
+        y0: node.y - reach.up,
+        y1: node.y + reach.down,
+      };
+    });
+    const meet = boxes.flatMap((a, i) =>
+      boxes.slice(i + 1).filter((b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1)
+    );
+    expect(meet).toHaveLength(0);
+    for (const b of boxes) expect(b.y1).toBeLessThanOrEqual(model.height + 1e-6);
+  });
+});
