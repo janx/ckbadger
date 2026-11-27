@@ -10,8 +10,8 @@ import { exactSignedDecimalRatio } from '@/lib/exact-integer';
 import { CLASS_COLORS, jadeRamp, type AssetClass } from '@/lib/design-tokens';
 import { CHART_GRID_COLOR } from '@/lib/chart-colors';
 import { unitAfter, withUnit } from '@/lib/format-unit';
-import { SVG_TEXT, centreShift, wrapWords } from '@/lib/chart-type';
-import { textPx, tightLinePx } from '@/lib/type-metrics';
+import { SVG_TEXT, centreShift, lineAscentPx, wrapWords } from '@/lib/chart-type';
+import { descentPx, textPx, tightLinePx } from '@/lib/type-metrics';
 
 export interface ChartPoint {
   label: string;
@@ -999,7 +999,8 @@ export function Chart({
   const insideTickLabel = (v: number) => {
     const place = insidePlaces.get(v);
     if (!place || !ticks) return null;
-    return (
+    const label = insideLabel(v, ticks.step);
+    const text = (
       <text
         key={`y-tick:${v}`}
         data-role="y-tick"
@@ -1009,12 +1010,29 @@ export function Chart({
         textAnchor={place.anchor}
         fill="var(--c-text-dim)"
         fontSize={SVG_TEXT.label}
-        {...(place.grounded
-          ? { stroke: 'var(--c-base-bg)', strokeWidth: 4, paintOrder: 'stroke' }
-          : {})}
       >
-        {insideLabel(v, ticks.step)}
+        {label}
       </text>
+    );
+    if (!place.grounded) return text;
+    // a value on the marks stands on one plate of the page's ground under its whole label, unit
+    // and all, a pixel round it (fix round: a stroke round each glyph showed only where a mark
+    // stood behind it, and "15 s" read "15 ●s")
+    const w = textPx(label.length, SVG_TEXT.label);
+    const x0 = place.anchor === 'end' ? place.x - w : place.x;
+    const ascent = lineAscentPx(SVG_TEXT.label);
+    return (
+      <Fragment key={`y-tick:${v}`}>
+        <rect
+          data-role="tick-ground"
+          x={x0 - 2}
+          y={place.y - ascent - 1}
+          width={w + 4}
+          height={ascent + descentPx(SVG_TEXT.label) + 2}
+          fill="var(--c-base-bg)"
+        />
+        {text}
+      </Fragment>
     );
   };
   /** The point nearest a pointer at `clientX` over the plot (`el`, the chart's svg). */

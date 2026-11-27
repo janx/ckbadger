@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { render, screen } from '@/__tests__/utils/test-utils';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { Chart } from '@/components/ui/chart';
+import { SVG_TEXT, lineAscentPx } from '@/lib/chart-type';
+import { textPx } from '@/lib/type-metrics';
 
 /**
  * Polish 2026-11-26, findings 3.2 and 3.3: the shared drawing's tile policy, its axis cut at both
@@ -218,6 +220,54 @@ describe('a value kept on a mark is drawn over it (3.3)', () => {
     const all = order(svg);
     const lastBar = Math.max(...[...svg.querySelectorAll('rect')].map((r) => all.indexOf(r)));
     for (const tick of grounded) expect(all.indexOf(tick)).toBeGreaterThan(lastBar);
+  });
+
+  // Fix round (the lead's look): on the Block time tile the values read "15 ●s": the ground, a
+  // stroke around each glyph, showed only where a mark stood behind it. A value kept on the marks
+  // stands on one plate that covers its whole label, unit and all.
+  it('stands a grounded value on one plate under its whole label, its unit with it', () => {
+    stubChartWidth(268);
+    const { container } = render(
+      <Chart
+        title="Block time"
+        subtitle="x"
+        data={[
+          { label: 'a', values: { v: '942710' } },
+          { label: 'b', values: { v: '501412' } },
+          { label: 'c', values: { v: '181' } },
+        ]}
+        series={series}
+        unit="s"
+        kind="bars"
+        slotBars
+        height={160}
+        formatValue={(v) => v}
+        tile
+        insideYTicks
+        axisUnit="s"
+      />
+    );
+    const svg = container.querySelector('svg')!;
+    const grounded = [...svg.querySelectorAll('[data-role="y-tick"][data-grounded]')];
+    expect(grounded.length).toBeGreaterThan(0);
+    for (const tick of grounded) {
+      expect(tick).not.toHaveAttribute('stroke');
+      const plate = tick.previousElementSibling!;
+      expect(plate).toHaveAttribute('data-role', 'tick-ground');
+      expect(plate).toHaveAttribute('fill', 'var(--c-base-bg)');
+      const x = Number(tick.getAttribute('x'));
+      const w = textPx(tick.textContent!.length, SVG_TEXT.label);
+      const [x0, x1] = tick.getAttribute('text-anchor') === 'end' ? [x - w, x] : [x, x + w];
+      expect(Number(plate.getAttribute('x'))).toBeLessThanOrEqual(x0);
+      expect(
+        Number(plate.getAttribute('x')) + Number(plate.getAttribute('width'))
+      ).toBeGreaterThanOrEqual(x1);
+      const y = Number(tick.getAttribute('y'));
+      expect(Number(plate.getAttribute('y'))).toBeLessThanOrEqual(y - lineAscentPx(SVG_TEXT.label));
+      expect(
+        Number(plate.getAttribute('y')) + Number(plate.getAttribute('height'))
+      ).toBeGreaterThanOrEqual(y);
+    }
   });
 });
 
