@@ -29,9 +29,19 @@ import { chartDrawing, type ChartDrawing } from '@/components/charts/chart-axis'
  */
 export const TILE_FIGURE_HEIGHT = 160;
 
-/** A preview bar's width: the model's, from the exact parts (never the printed share). */
-function shareWidth(row: { width: number; label: string }, title: string): number {
-  if (!Number.isFinite(row.width) || row.width < 0 || row.width > 100)
+/**
+ * A preview bar's width: the model's, the page's own on the ranks' one scale (never the printed
+ * share); none for the remainder, which no rank is.
+ */
+function shareWidth(
+  row: { width: number | null; label: string; remainder?: true },
+  title: string
+): number | null {
+  if ((row.width === null) !== !!row.remainder)
+    throw new Error(
+      `${title}: ${row.label} is ${row.remainder ? 'the remainder with a bar' : 'a rank with no bar'}`
+    );
+  if (row.width !== null && (!Number.isFinite(row.width) || row.width < 0 || row.width > 100))
     throw new Error(`${title}: invalid share width ${row.width} for ${row.label}`);
   return row.width;
 }
@@ -53,32 +63,35 @@ function RankedPreview({ model }: { model: ChartModel }) {
       style={{ height: TILE_FIGURE_HEIGHT }}
       aria-label={`${model.title} ranked preview`}
     >
-      {model.rankedPreview.rows.map((row) => (
-        // a name, a link's words and a share: the reading ink at 13 px (the ink and size roles,
-        // finished; the row was 12 px); the name truncates where the card is narrow
-        <li key={row.title} className="text-small flex min-w-0 flex-col justify-center">
-          <div className="flex justify-between gap-2">
-            <span className="flex min-w-0 items-center gap-1.5" title={row.title}>
-              {/* The Assets ranking shows each entry's class by its mark (CH-06). */}
-              {row.assetClass && <ClassMark kind={row.assetClass} size={12} />}
-              {row.href ? (
-                <Link href={row.href} title={row.title} look="key" className="truncate font-mono">
-                  {row.label}
-                </Link>
-              ) : (
-                <span className="truncate font-mono">{row.label}</span>
-              )}
-            </span>
-            <span className="shrink-0 tabular-nums">{row.share}</span>
-          </div>
-          <div className="bg-bar-track mt-1 h-1">
-            <div
-              className="bg-jade scan-fill h-1"
-              style={{ width: `${shareWidth(row, model.title)}%` }}
-            />
-          </div>
-        </li>
-      ))}
+      {model.rankedPreview.rows.map((row) => {
+        const width = shareWidth(row, model.title);
+        return (
+          // a name, a link's words and a share: the reading ink at 13 px (the ink and size roles,
+          // finished; the row was 12 px); the name truncates where the card is narrow
+          <li key={row.title} className="text-small flex min-w-0 flex-col justify-center">
+            <div className="flex justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-1.5" title={row.title}>
+                {/* The Assets ranking shows each entry's class by its mark (CH-06). */}
+                {row.assetClass && <ClassMark kind={row.assetClass} size={12} />}
+                {row.href ? (
+                  <Link href={row.href} title={row.title} look="key" className="truncate font-mono">
+                    {row.label}
+                  </Link>
+                ) : (
+                  <span className="truncate font-mono">{row.label}</span>
+                )}
+              </span>
+              <span className="shrink-0 tabular-nums">{row.share}</span>
+            </div>
+            {/* the ranks' bars on the page's one scale; the remainder draws none (lane K) */}
+            {width !== null && (
+              <div className="bg-bar-track mt-1 h-1">
+                <div className="bg-jade scan-fill h-1" style={{ width: `${width}%` }} />
+              </div>
+            )}
+          </li>
+        );
+      })}
     </ol>
   );
 }

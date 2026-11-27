@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { renderPaused } from '@/__tests__/utils/paused-read';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { render } from '../utils/test-utils';
+import { chartModel } from '@/components/charts/chart-model';
 import { ChartSmallMultiple } from '@/components/charts/chart-small-multiple';
 import { CHART_BY_SLUG } from '@/components/charts/chart-catalogue';
 
@@ -132,6 +133,50 @@ describe('ChartSmallMultiple', () => {
     expect(readout.textContent).toBe('89.28%');
     expect(list).toHaveTextContent('top025.00%');
     expect(screen.getByText('five largest')).toBeInTheDocument();
+  });
+
+  // Lane K fix round (the lead's decision on the tile): the tile's bars are the page's, on the
+  // ranks' one scale (top0's 25 % of the whole on the scale of 30 % over it: 83.3333 %), and the
+  // rest row draws no bar (on the whole, "Others", 42 %, was the longest bar of the tile).
+  it('draws the tile’s bars on the page’s scale, the rest row with no bar', async () => {
+    const ranked = CHART_BY_SLUG.get('most-utilized-scripts')!;
+    const keys = ['top0', 'top1', 'top2', 'top3', 'top4', 'top5', 'others'];
+    // ranks of 25, 12, 10, 8, 3 and 2 CKB of 100: the rest past five, 42 CKB, more than any rank
+    const values = [25, 12, 10, 8, 3, 2, 40];
+    const share = {
+      title: 'Used',
+      series: keys.map((key) => ({ key, label: key, color: 'var(--c-jade)' })),
+      data: [
+        {
+          date: '2024-01-01',
+          values: {
+            ...Object.fromEntries(keys.map((key, i) => [key, String(values[i] * 100_000_000)])),
+            rest: '4200000000',
+            drawnTotal: '5800000000',
+            total: '10000000000',
+          },
+        },
+      ],
+      bands: [
+        ...keys.slice(0, 5).map((key) => ({ key, label: key, members: [key] })),
+        { key: 'rest', label: 'Others', members: ['top5', 'others'] },
+      ],
+    };
+    const payload = { title: 'Scripts', usedShare: share, capacityShare: share };
+    render(<ChartSmallMultiple definition={{ ...ranked, fetch: async () => payload }} />);
+    const list = await screen.findByRole('list', { name: 'Scripts ranked preview' });
+    const rows = [...list.querySelectorAll('li')];
+    const fill = (row: Element) => row.querySelector<HTMLElement>('.bg-jade')?.style.width ?? null;
+    // the page's widths for the same ranks, on its one scale
+    const page = chartModel(ranked, payload);
+    const pageWidths = page.rankedRows!.filter((r) => !r.remainder).map((r) => `${r.width}%`);
+    expect(rows.slice(0, 5).map(fill)).toEqual(pageWidths.slice(0, 5));
+    expect(fill(rows[0])).toBe('83.3333%');
+    expect(rows[5]).toHaveTextContent('42.00%');
+    // the rest: no bar, no track
+    expect(rows[5]).toHaveTextContent(/^Others/);
+    expect(fill(rows[5])).toBeNull();
+    expect(rows[5].querySelector('.bg-bar-track')).toBeNull();
   });
 
   it('names the leading miner in the short head…tail form on the card (CH-04)', async () => {

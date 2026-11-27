@@ -28,7 +28,6 @@ import {
 } from '@/lib/design-tokens';
 import { shortenAddress, shortenHash } from '@/lib/shorten';
 import { color } from '@/lib/palette';
-import { formatPercent } from '@/lib/ckb-decimal';
 import { decimalAmountText } from '@/lib/amount-form';
 
 export interface RankedPreviewRow {
@@ -36,8 +35,14 @@ export interface RankedPreviewRow {
   label: string;
   title: string;
   share: string;
-  /** The bar's width, % of the whole from the exact parts (never read back from `share`). */
-  width: number;
+  /**
+   * The bar's width: the page's own, on the ranks' one scale (`rankedBars`, lane K's fix round:
+   * the tile drew on the whole, its "Others" a bar that could be the longest); null for the
+   * remainder, which is no rank and draws no bar.
+   */
+  width: number | null;
+  /** The remainder of the whole past the ranks shown, "Others". */
+  remainder?: true;
   /** The asset class the API's label names (Assets ranking), drawn as its mark (CH-06). */
   assetClass?: AssetClass;
   /** Lane L: the entity's page (the same link as the full ranking's row); none for "Others". */
@@ -1027,11 +1032,6 @@ function liveCellsChart(definition: ChartDefinition, payload: StackedPayload): C
 
 const PREVIEW_RANKS = 5;
 
-/** A share bar's width: % of the whole from the exact parts at two decimals; no whole, no bar. */
-function barWidth(part: bigint, total: bigint): number {
-  return total === BigInt(0) ? 0 : Number(formatPercent(part, total, 2));
-}
-
 /**
  * A ranking's bars on its one scale (lane K, 4.4): each ranked part's share of the whole in
  * hundredths of a percent, cut, drawn on the rounded maximum of the ranks' shares (`resourceScale`,
@@ -1054,7 +1054,9 @@ export function rankedBars(
 /**
  * Top five ranked entries plus one "Others" row for the remainder of the total, so the card never
  * drops ranks six and beyond (CH-01): the route's figure where it states one (a share history's
- * rest), never rounded shares; a zero remainder (or zero total) has no "Others" row.
+ * rest), never rounded shares; a zero remainder (or zero total) has no "Others" row. Each rank's
+ * bar is its row's on the page (`width`, the page's `rankedBars`): one scale for the page's list
+ * and its tile; the remainder draws none.
  */
 function rankedPreviewRows(
   ranked: readonly {
@@ -1062,6 +1064,8 @@ function rankedPreviewRows(
     shortLabel: string;
     amount: bigint;
     share: string;
+    /** Its bar on the page's ranking, on the ranks' one scale. */
+    width: number;
     href?: string;
     /** The full id a shortened label stands for; it joins the hover title (lane L). */
     fullId?: string;
@@ -1079,7 +1083,7 @@ function rankedPreviewRows(
       label: entry.shortLabel,
       title: entry.fullId ? `${entry.label} · ${entry.fullId}` : entry.label,
       share: entry.share,
-      width: barWidth(entry.amount, total),
+      width: entry.width,
       ...(entry.href ? { href: entry.href } : {}),
     })),
     ...(remainder > BigInt(0)
@@ -1088,7 +1092,8 @@ function rankedPreviewRows(
             label: 'Others',
             title: 'Others',
             share: remainderShare(remainder),
-            width: barWidth(remainder, total),
+            remainder: true as const,
+            width: null,
           },
         ]
       : []),
@@ -1293,11 +1298,12 @@ function shareRows(
     rankedScale: bars.scale,
     rankedPreview: {
       rows: rankedPreviewRows(
-        named.map((entry) => ({
+        named.map((entry, i) => ({
           label: entry.label,
           shortLabel: distinctLabel(entry),
           amount: entry.shannons,
           share: share(entry.shannons),
+          width: bars.widths[i],
           ...(entry.id
             ? {
                 href: rankedSeriesHref(entry.id, entry.label),
@@ -1462,11 +1468,12 @@ function minerRows(
     rankedScale: bars.scale,
     rankedPreview: {
       rows: rankedPreviewRows(
-        miners.map((miner) => ({
+        miners.map((miner, i) => ({
           label: miner.row.title,
           shortLabel: miner.row.label,
           amount: miner.blocks,
           share: miner.row.share,
+          width: bars.widths[i],
           href: miner.row.href,
         })),
         BigInt(payload.totalBlocks),
