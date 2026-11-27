@@ -5,7 +5,6 @@ import type { Warm } from '@/lib/first-reads';
 import { isAwaited } from '@/lib/query-state';
 import Link from '@/components/ui/link';
 import { Connector } from '@/components/ui/connector';
-import { BlockLink } from '@/components/ui/block-link';
 import { DetailSection } from '@/components/ui/detail-layout';
 import { TxStructure } from '@/components/transaction/tx-structure';
 import {
@@ -17,7 +16,6 @@ import { ScriptGroupLegend, ScriptGroupMatrix } from '@/components/transaction/s
 import { scriptGroupRows } from '@/components/transaction/script-group-rows';
 import { api, type Cell, type TransactionDetail } from '@/lib/api';
 import { distinctScriptPairs } from '@/lib/script-pair';
-import { formatDurationMs } from '@/lib/utils';
 import { BOARD_INKS, CELL_COLORS } from '@/lib/design-tokens';
 import { TYPE_ID_CODE_HASH, txContinuity } from '@/lib/tx-continuity';
 import { ShortId } from '@/components/ui/short-id';
@@ -302,21 +300,10 @@ function NotSpentYet({
       className="text-small flex max-w-[640px] flex-col gap-1.5 border border-dashed px-3 py-2.5"
       style={{ borderColor: BOARD_INKS.quiet }}
     >
-      <div className="flex flex-wrap justify-between gap-2">
-        <span className="text-text-bright">{replaced ? 'Not replaced yet' : 'Not spent yet'}</span>
-        {cell.liveAgeMs != null && (
-          // its age and the block it is as of: values, the reading ink (R3; P1 follow-up)
-          <span className="text-text">
-            {formatDurationMs(cell.liveAgeMs)}
-            {cell.liveAgeAtBlock != null && (
-              <>
-                {' '}
-                · as of <BlockLink look="inline" number={cell.liveAgeAtBlock} />
-              </>
-            )}
-          </span>
-        )}
-      </div>
+      {/* where the line lands: that it is not spent. How long, and as of which block, is the
+          page's "Unspent for" fact (polish lane H, 2.3: the box said it again, and the legend
+          above it "not spent yet" too) */}
+      <span className="text-text-bright">{replaced ? 'Not replaced yet' : 'Not spent yet'}</span>
       <div className="text-text">
         {replaced
           ? 'The transaction that replaces or destroys it will run:'
@@ -368,7 +355,8 @@ function NotSpentYet({
       </div>
       {/* a sentence, the reading ink at 13 px (lane P1, the ink and size roles: quiet, 12 px) */}
       <p className="text-text text-small">
-        Current code cells at the indexed tip; the spender picks its own cell deps.
+        {/* the chain's tip, in the chain's words (polish lane H, 2.4: "at the indexed tip") */}
+        Code cells live at the tip; the spender picks its own cell deps.
       </p>
     </div>
   );
@@ -398,7 +386,8 @@ export function CellTransactions({
           label="Created"
           focus={`out:${cell.outputIndex}`}
           cell={outPoint}
-          onward={spent ? 'this cell, onward: spent below' : 'this cell, onward: not spent yet'}
+          // the line's name; a live cell's box says "Not spent yet" (polish lane H, 2.3)
+          onward={spent ? 'this cell, onward: spent below' : 'this cell, onward'}
           afterOnward={
             spent ? undefined : (
               <NotSpentYet cell={cell} lockLabel={lockLabel} typeName={typeName} />
