@@ -1877,8 +1877,10 @@ export function Chart({
             {(activeIndex !== null || pinnedReadout.idle === undefined) && selected ? (
               <>
                 {formatLabel(selected.label)}
+                {/* a keyed chart's line reads the day alone, its values the key's under it (fix
+                    round, G12: it said "values in the key below", a sentence about the line) */}
                 {seriesLegend
-                  ? ' · values in the key below'
+                  ? null
                   : series.map((s) => (
                       <Fragment key={s.key}>
                         {' · '}
