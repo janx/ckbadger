@@ -10,12 +10,12 @@ import {
   rowLockFacts,
 } from '@/components/ui/lock-kind';
 import { SaidOnce, onEveryRow } from '@/components/asset/said-once';
-import { queryOptions, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query';
 import type { CollectionHolder, CollectionHoldersPage } from '@/lib/api';
 import { useCursorPagination } from '@/hooks/useCursorPagination';
 import { usePageSize } from '@/hooks/usePageSize';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
-import { ENTITY_PAGE_SIZE, rankOf, rankedPageAt, rankedRead } from '@/lib/pagination';
+import { ENTITY_PAGE_SIZE, rankOf, rankedPageAt, rankedRead, type Asked } from '@/lib/pagination';
 import { AssetCount, wordHeads } from '@/components/asset/inventory-table';
 import { AssetReadState } from '@/components/asset/detail-shell';
 import { DotCellParty } from '@/components/identity/dotcell-party';
@@ -226,13 +226,19 @@ function ScopedCollectionHolders({
   // and its whole, the live items the ranking holds (lane K: `liveItems`, refused where missing)
   const ranked = `the holders of collection ${queryKey}`;
   const top = useQuery(collectionTopHoldersQuery(queryKey, load));
-  // all holders, in pages of the walk
-  const allHolders = useQuery({
+  // all holders, in pages of the walk. The list keeps what it shows while its next page loads
+  // (READ-K K7b: the line said once over both tables left and came back on every page turn, and
+  // the distribution's table beside it jumped a line and back): the page it walked from, kept data
+  // as the pager reads it (it states its own page and offers no way on, lib/pagination.ts). The
+  // list's opening is no page turn: the top ten are not a page of the walk, and the open list
+  // draws once its first page has answered.
+  const allHolders = useQuery<Asked<CollectionHoldersPage<CollectionHolder>>>({
     queryKey: ['collection-holders', queryKey, 'all', pagination.cursor, limit],
     queryFn: pagination.ask((cursor) =>
       load({ limit, cursor }).then((r) => holdersRead(r, ranked))
     ),
     enabled: all,
+    placeholderData: keepPreviousData,
   });
   const holders = all ? allHolders : top;
   const listId = useId();

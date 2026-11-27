@@ -966,6 +966,66 @@ describe('Collection holders on the token’s board (lane K, 4.3)', () => {
     ).toBeInTheDocument();
   });
 
+  // Lane K fix round (READ-K K7b): the line said once stands over both tables, so while the open
+  // list walked to its next page (no data then) the line left and came back, and the
+  // distribution's table beside it jumped a line and back on every page turn. The list keeps what
+  // it shows while the next page loads: the line stays.
+  it('keeps the line said once while the list walks to its next page', async () => {
+    atContainerWidth(1248);
+    const bitLock = namedLockCodeHash('.bit Lock');
+    const holder = (n: number) => ({
+      lockScriptHash: `0x${n.toString(16).padStart(64, '0')}`,
+      address: seededAddress(`h${n}`, bitLock),
+      itemCount: 1,
+      lockCodeHash: bitLock,
+      lockKind: '.bit Lock',
+    });
+    const at = (from: number, limit: number) =>
+      pagedRead({
+        data: Array.from({ length: Math.min(limit, 25 - from + 1) }, (_, i) => holder(from + i)),
+        limit,
+        total: 25,
+        hasMore: from + limit <= 25,
+        nextCursor: from + limit <= 25 ? `from-${from + limit}` : null,
+        firstRank: from,
+        liveItems: 25,
+      });
+    let answer: ((page: unknown) => void) | undefined;
+    const load = vi.fn().mockImplementation(({ limit, cursor }) =>
+      cursor
+        ? new Promise((resolve) => {
+            answer = () => resolve(at(Number(cursor.slice(5)), limit));
+          })
+        : Promise.resolve(at(1, limit))
+    );
+    render(
+      <CollectionHolders
+        assetClass="identities"
+        unit="identities"
+        load={load}
+        queryKey="walk"
+        distribution={[{ range: '1', holders: 25, items: 25 }]}
+      />
+    );
+    await screen.findByRole('table', { name: 'Top 10 collection holders' });
+    const said = () => document.querySelector('[data-role="said-once"]');
+    expect(said()).toHaveTextContent(/^every one of the 10\sholders listed · \.bit Lock$/);
+    fireEvent.click(screen.getByRole('button', { name: /^all 25\sholders ↓$/ }));
+    const pager = await screen.findByRole('navigation', { name: 'holders' });
+    await waitFor(() =>
+      expect(said()).toHaveTextContent(/^every one of the 20\sholders listed · \.bit Lock$/)
+    );
+    fireEvent.click(within(pager).getByRole('button', { name: 'next →' }));
+    await waitFor(() => expect(load).toHaveBeenLastCalledWith({ limit: 20, cursor: 'from-21' }));
+    // the next page asked, not answered: the line and the table stay
+    expect(said()).toHaveTextContent(/^every one of the 20\sholders listed · \.bit Lock$/);
+    expect(screen.getByRole('table', { name: 'All collection holders' })).toBeInTheDocument();
+    await act(async () => answer!(undefined));
+    await waitFor(() =>
+      expect(said()).toHaveTextContent(/^every one of the 5\sholders listed · \.bit Lock$/)
+    );
+  });
+
   it('writes the collection’s own unit on a phone row', async () => {
     atContainerWidth(358);
     const load = vi.fn().mockResolvedValue(top([3, 1], 4));
