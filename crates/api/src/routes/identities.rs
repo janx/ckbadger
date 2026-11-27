@@ -593,7 +593,7 @@ async fn get_dotbit_item_detail(
         tokio::task::spawn_blocking(move || bit_cells_of_account(&bit_cells_state, &account_id))
             .await
             .map_err(|e| ApiError::internal(e.to_string()))??;
-    let item = super::assets::with_created_timestamp(
+    let item = super::assets::with_created_block_timestamp(
         state.store.as_ref(),
         CollectionItemRow {
             nft_id: format!("0x{}", hex::encode(&identity_id_bytes)),
@@ -654,7 +654,7 @@ async fn get_did_ckb_item_detail(
         entry.owner_lock_hash.as_deref(),
         &state.ckb_network,
     )?;
-    ok(super::assets::with_created_timestamp(
+    ok(super::assets::with_created_block_timestamp(
         state.store.as_ref(),
         CollectionItemRow {
             nft_id: format!("0x{}", hex::encode(&identity_id_bytes)),
@@ -733,7 +733,7 @@ async fn get_bit_cell_item_detail(
         entry.owner_lock_hash.as_deref(),
         &state.ckb_network,
     )?;
-    ok(super::assets::with_created_timestamp(
+    ok(super::assets::with_created_block_timestamp(
         state.store.as_ref(),
         CollectionItemRow {
             nft_id: format!("0x{}", hex::encode(&identity_id_bytes)),

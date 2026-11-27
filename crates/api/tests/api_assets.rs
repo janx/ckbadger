@@ -1729,6 +1729,7 @@ async fn test_assets_did_ckb_item_detail_and_activities() {
     batch.commit().unwrap();
 
     seed_creating_headers(&store);
+    let headers = store.clone();
     let config = test_config(store);
     let app = create_router(config).await;
 
@@ -1744,6 +1745,8 @@ async fn test_assets_did_ckb_item_detail_and_activities() {
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(json["name"], "did:alice.ckb");
+    // polish lane L (6.3): a did:ckb item's detail states its creating block's time
+    assert_created_block_time(&headers, &json);
     assert_eq!(json["standard"], "did_ckb");
     assert_eq!(json["isLive"], true);
     assert_eq!(json["txHash"], format!("0x{}", hex::encode([0x92; 32])));
@@ -1913,8 +1916,27 @@ async fn test_assets_nft_collection_items_dotbit_human_readable_and_pagination()
     batch.commit().unwrap();
 
     seed_creating_headers(&store);
+    let headers = store.clone();
     let config = test_config(store);
     let app = create_router(config).await;
+
+    // polish lane L (6.3): two rows of two creating blocks (100, 101) read in one batched header
+    // read for the page, never one a row; each row states its own block's time
+    headers.reset_read_call_counters();
+    let (status, page) =
+        get_json(&app, "/assets/identities/dotbit/items?limit=20&status=all").await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let rows = page["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{page}");
+    assert_ne!(rows[0]["createdAtBlock"], rows[1]["createdAtBlock"]);
+    for row in rows {
+        assert_created_block_time(&headers, row);
+    }
+    assert_eq!(
+        headers.multi_gets(ckbadger_store::CF_BLOCK_HEADERS),
+        1,
+        "one header read for the page, never one a row"
+    );
 
     let request = Request::builder()
         .uri("/api/v1/assets/objects/dotbit/items?limit=1")
@@ -2069,6 +2091,8 @@ async fn dotbit_detail_lists_the_live_bit_cells_naming_the_account() {
     let (status, json) = get_json(&app, &path).await;
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(json["name"], "alice.bit");
+    // polish lane L (6.3): a .bit item's detail states its creating block's time
+    assert_created_block_time(&store, &json);
     assert!(json["bitCells"].is_null(), "{json}");
     assert!(json.as_object().unwrap().contains_key("bitCells"), "{json}");
 
@@ -2344,6 +2368,7 @@ async fn test_assets_bit_cell_collection_and_detail_keep_independent_identity() 
     batch.commit().unwrap();
 
     seed_creating_headers(&store);
+    let headers = store.clone();
     let config = test_config(store);
     let app = create_router(config).await;
 
@@ -2382,6 +2407,8 @@ async fn test_assets_bit_cell_collection_and_detail_keep_independent_identity() 
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(json["standard"], "bit_cell");
     assert_eq!(json["name"], "20240507.bit");
+    // polish lane L (6.3): a .bit Cell's detail states its creating block's time
+    assert_created_block_time(&headers, &json);
     assert_eq!(json["txHash"], format!("0x{}", hex::encode(tx_hash)));
 }
 
@@ -2635,7 +2662,7 @@ async fn test_assets_nft_collection_items_mnft_live_outpoint() {
     let header = counters.get_block_header(101).unwrap().unwrap();
     assert_eq!(json["data"][0]["createdAtBlock"], 101);
     assert_eq!(
-        json["data"][0]["createdTimestamp"],
+        json["data"][0]["createdBlockTimestamp"],
         header.timestamp.to_string()
     );
     assert_eq!(
@@ -4211,7 +4238,7 @@ async fn test_object_collection_items_serves_spore_cluster_rows_matching_totals(
     }
 
     seed_creating_headers(&store);
-    let app = create_router(test_config(store)).await;
+    let app = create_router(test_config(store.clone())).await;
 
     // All items: rows must exist and agree with the aggregate total.
     let (status, json) = get_json(
@@ -4222,6 +4249,10 @@ async fn test_object_collection_items_serves_spore_cluster_rows_matching_totals(
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(json["total"], 3);
     let rows = json["data"].as_array().unwrap();
+    // polish lane L (6.3): a cluster's item rows state their creating blocks' times
+    for row in rows {
+        assert_created_block_time(&store, row);
+    }
     assert_eq!(
         rows.len(),
         3,

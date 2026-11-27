@@ -2310,6 +2310,20 @@ pub type TokenDailyBlock = (i64, [u8; 32], i128, i128);
 /// lane L, 6.3), read from its header, and refuses an item whose block has
 /// none. Puts a fixture header for each creating block of a spore or a cluster,
 /// an m-NFT or an identity in `store` that has none yet.
+/// An item's or a cluster's `createdBlockTimestamp` is its creating block's
+/// header time in ms, as the store holds it (polish lane L, 6.3).
+pub fn assert_created_block_time(store: &CkbadgerStore, json: &serde_json::Value) {
+    let block = json["createdAtBlock"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("no createdAtBlock: {json}"));
+    let header = store.get_block_header(block).unwrap().expect("header");
+    assert_eq!(
+        json["createdBlockTimestamp"],
+        header.timestamp.to_string(),
+        "the creating block {block}'s time: {json}"
+    );
+}
+
 pub fn seed_creating_headers(store: &CkbadgerStore) {
     let mut blocks = std::collections::BTreeSet::new();
     for (_, entry) in store.list_spores(usize::MAX).unwrap() {

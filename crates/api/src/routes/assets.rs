@@ -472,7 +472,7 @@ pub struct NftCollectionDetailResponse {
 /// An item's row as a collection's list and an item's detail describe it: the
 /// parts of [`CollectionItemResponse`] its builders fill; the time of its
 /// creating block is added once, for the whole page, by
-/// [`with_created_timestamps`].
+/// [`with_created_block_timestamps`].
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CollectionItemRow {
@@ -509,23 +509,25 @@ pub struct CollectionItemRow {
 }
 
 /// An item row with the time of the block that created it (polish lane L,
-/// 6.3: a reader asks "when", and a height does not say it): the header
-/// timestamp of `created_at_block`, in ms as a decimal string, the form a
-/// cell version's `timestamp` takes. Never null: every item has a creating
+/// 6.3: a reader asks "when", and a height does not say it):
+/// `created_block_timestamp`, the header timestamp of `created_at_block`, in
+/// ms as a decimal string, the form a cell version's `timestamp` takes. Named
+/// for what it is: a cell's `created_timestamp` is RFC 3339, another form, so
+/// this one does not share its name. Never null: every item has a creating
 /// block, and that block a header.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CollectionItemResponse {
     #[serde(flatten)]
     pub item: CollectionItemRow,
-    pub created_timestamp: String,
+    pub created_block_timestamp: String,
 }
 
 /// Item rows with their creating block's time: ONE batched header read for
 /// the rows, in the request's pinned view (the store's reads in a handler
 /// are), never one read per row. A creating block with no header is a
 /// broken index, an internal error naming the item and the block.
-pub(crate) fn with_created_timestamps(
+pub(crate) fn with_created_block_timestamps(
     store: &CkbadgerStore,
     rows: Vec<CollectionItemRow>,
 ) -> Result<Vec<CollectionItemResponse>, ApiRouteError> {
@@ -544,7 +546,7 @@ pub(crate) fn with_created_timestamps(
                 ))
             })?;
             Ok(CollectionItemResponse {
-                created_timestamp: header.timestamp.to_string(),
+                created_block_timestamp: header.timestamp.to_string(),
                 item,
             })
         })
@@ -553,11 +555,11 @@ pub(crate) fn with_created_timestamps(
 
 /// One item row with its creating block's time (an item's detail): the same
 /// read as a page's, of one header.
-pub(crate) fn with_created_timestamp(
+pub(crate) fn with_created_block_timestamp(
     store: &CkbadgerStore,
     item: CollectionItemRow,
 ) -> Result<CollectionItemResponse, ApiRouteError> {
-    let mut one = with_created_timestamps(store, vec![item])?;
+    let mut one = with_created_block_timestamps(store, vec![item])?;
     Ok(one.remove(0))
 }
 
@@ -3577,7 +3579,7 @@ pub(crate) fn list_identity_items_inner(
         None
     };
 
-    let rows = with_created_timestamps(store, rows)?;
+    let rows = with_created_block_timestamps(store, rows)?;
     if search_lower.is_some() {
         ok(CursorPaginatedResponse::without_total(
             rows,
@@ -3704,7 +3706,7 @@ fn list_spore_cluster_items(
         None
     };
 
-    let rows = with_created_timestamps(&state.store, rows)?;
+    let rows = with_created_block_timestamps(&state.store, rows)?;
     if search_lower.is_some() {
         return ok(CursorPaginatedResponse::without_total(
             rows,
@@ -3947,7 +3949,7 @@ async fn list_object_collection_items(
         None
     };
 
-    let rows = with_created_timestamps(&state.store, rows)?;
+    let rows = with_created_block_timestamps(&state.store, rows)?;
     if search_lower.is_some() {
         ok(CursorPaginatedResponse::without_total(
             rows,
