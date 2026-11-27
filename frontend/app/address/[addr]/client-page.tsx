@@ -58,6 +58,7 @@ import { ENTITY_PAGE_SIZE } from '@/lib/pagination';
 import { titleAddress, titleHash } from '@/lib/use-document-title';
 import { ScriptByteMap, ScriptNames } from '@/components/ui/script-byte-map';
 import { unitNode } from '@/components/ui/units';
+import { formatCount } from '@/lib/format-count';
 
 /** How many of an address's Fiber channels the page reads (one read, no pager). */
 const FIBER_CHANNELS_READ = 100;
@@ -496,8 +497,10 @@ function AddressDetailPageContent({ addr }: { addr: string }) {
                   {/* the heading counts the channels listed; only a list the read's 100 filled
                       can stop short (polish lane H2, 2.4: "Up to 100 indexed channels") */}
                   {fiber.data.length >= FIBER_CHANNELS_READ && (
-                    <p className="text-text text-small mb-3">
-                      The first {FIBER_CHANNELS_READ} channels; it may have more.
+                    <p className="text-text text-small max-w-measure mb-3">
+                      {unitNode(
+                        `The first ${formatCount(FIBER_CHANNELS_READ, 'channel')}; it may have more.`
+                      )}
                     </p>
                   )}
                   {fiber.data.map((c) => (

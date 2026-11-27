@@ -412,7 +412,7 @@ describe('BalanceChanges · one fact, once (polish H2)', () => {
     );
     render(
       <BalanceChanges
-        activity={{ ...a, participants: parties }}
+        activity={activityRead({ ...a, participants: parties })}
         fee="64119"
         compensation={BigInt(100000000000)}
       />
