@@ -1,6 +1,8 @@
 'use client';
 import { useCallback, useState } from 'react';
-import { eventWord, standardProtocol, type ThingProtocol } from '@/lib/event-words';
+import { eventHeadword, eventWord, standardProtocol, type ThingProtocol } from '@/lib/event-words';
+import { WhenBlock } from '@/components/ui/when-block';
+import { createdTime } from '@/lib/created-time';
 import { useQuery } from '@tanstack/react-query';
 import {
   api,
@@ -37,7 +39,6 @@ import { CapacityHistory } from '@/components/asset/capacity-history';
 import { FigureBar } from '@/components/ui/figure-bar';
 import { CLASS_COLORS, DATA_COLOR } from '@/lib/design-tokens';
 import { HeadId } from '@/components/ui/head-id';
-import { AppLink } from '@/components/ui/app-link';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { Address } from '@/components/ui/address';
 import { formatStandard } from '@/components/activity-event-row';
@@ -46,7 +47,6 @@ import { parseSporeClusterDescription } from '@/lib/spore-cluster-description';
 import { isDidCkbCollectionAlias } from '@/lib/detail-routes';
 import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { HMultiplierReading } from '@/components/ui/h-multiplier';
-import { formatBlockNumber } from '@/lib/format-block';
 import { CompositionBadge } from '@/components/ui/composition-mark';
 import {
   CompositionSet,
@@ -321,7 +321,14 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
   });
   const cluster = useQuery({
     queryKey: ['cluster', id],
-    queryFn: () => api.getSporeCluster(id),
+    // the cluster says when it was made (polish lane L, 6.3): an answer without it is refused
+    queryFn: () =>
+      api.getSporeCluster(id).then((c) => {
+        if (c.createdAtBlock !== null) createdTime(c.createdTimestamp, `cluster ${id}`);
+        else if (c.createdTimestamp !== null)
+          throw new Error(`cluster ${id}: a creating time with no creating block`);
+        return c;
+      }),
     enabled: kind === 'spore',
   });
   const protocol = useQuery({
@@ -506,14 +513,16 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
     ...(cluster.data
       ? [
           {
-            label: 'Created',
+            label: eventHeadword('cluster', 'create'),
+            // when: the date first, the block after it (polish lane L, 6.3: "#15,027,141")
             value:
-              cluster.data.createdAtBlock === null ? (
+              cluster.data.createdAtBlock === null || cluster.data.createdTimestamp === null ? (
                 'Not recorded'
               ) : (
-                <AppLink look="key" href={`/blocks/${cluster.data.createdAtBlock}`}>
-                  {formatBlockNumber(cluster.data.createdAtBlock)}
-                </AppLink>
+                <WhenBlock
+                  timestamp={cluster.data.createdTimestamp}
+                  block={cluster.data.createdAtBlock}
+                />
               ),
           },
           {

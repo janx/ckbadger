@@ -168,6 +168,7 @@ it('shows unknown metadata without synthesizing a name, owner, or minted block',
     ...clusterDetailProducer,
     name: null,
     createdAtBlock: null,
+    createdTimestamp: null,
     ownerLockHash: null,
     ownerAddress: null,
   });

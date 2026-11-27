@@ -1,6 +1,7 @@
 'use client';
 import { unitText } from '@/components/ui/units';
 import { eventHeadword, type ThingProtocol } from '@/lib/event-words';
+import { WhenBlock } from '@/components/ui/when-block';
 import { formatCount } from '@/lib/format-count';
 import { FoldToggle } from '@/components/ui/fold-toggle';
 import { transactionAtCellHref } from '@/lib/tx-cell-link';
@@ -14,7 +15,6 @@ import { CkbAmount } from '@/components/ui/ckb-amount';
 import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { cn } from '@/lib/utils';
-import { formatBlockNumber } from '@/lib/format-block';
 import { versionFree } from '@/lib/held-point';
 export interface CellVersionsProps {
   history: ItemCellVersions;
@@ -135,9 +135,10 @@ export function CellVersions({
           <AppLink look="key" href={`/cell/${v.txHash}-${v.outputIndex}`}>
             {label(v, i)}
           </AppLink>
-          <AppLink look="inline" href={`/blocks/${v.blockNumber}`} className="mt-1 block">
-            {formatBlockNumber(v.blockNumber)}
-          </AppLink>
+          {/* when: the date first, the block after it (polish lane L, 6.3: "Issued #6,140,203") */}
+          <span className="mt-1 block">
+            <WhenBlock timestamp={v.timestamp} block={v.blockNumber} />
+          </span>
         </div>
         <div className="min-w-0">
           {life ? (

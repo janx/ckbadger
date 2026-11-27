@@ -61,6 +61,7 @@ beforeEach(() => {
     holdersCount: 90,
     activitiesCount: 184,
     createdAtBlock: 17222190,
+    createdTimestamp: '1700000000000',
   });
   vi.spyOn(api, 'getObjectCollection').mockResolvedValue({
     ...objectCollectionDetailProducer,
@@ -340,6 +341,14 @@ it('gives the metrics row the board facts (OB-C8, C7) and the history its mintin
       .getAllByRole('term')
       .map((t) => t.textContent)
   ).toEqual(['Holders', 'Transactions', 'Created', 'Cluster cell held by']);
+  // polish lane L (6.3): when the cluster was created, the date first and its block after it, a
+  // link (it was the block alone, "#17,222,190"): 1,700,000,000,000 ms is 2023-11-15 at UTC+8
+  const created = within(rail).getByText('Created').nextElementSibling as HTMLElement;
+  expect(created).toHaveTextContent(/^2023-11-15 · #17,222,190$/);
+  expect(within(created).getByRole('link', { name: '#17,222,190' })).toHaveAttribute(
+    'href',
+    '/mainnet/blocks/17222190'
+  );
   // Lane A follow-up 3: a transaction carrying a mint and a transfer counts in both (the API's
   // CollectionActivityDailyCounts rule), so the parts are not a partition of the total — the note
   // says so, and the title gives the whole rule.

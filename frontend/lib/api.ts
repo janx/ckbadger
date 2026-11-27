@@ -2718,6 +2718,12 @@ interface SporeCluster {
    */
   activitiesCount: number | null;
   createdAtBlock: number | null;
+  /**
+   * Polish lane L (6.3): the header timestamp of `createdAtBlock`, ms as a decimal string (a cell
+   * version's `timestamp` form); null exactly when `createdAtBlock` is. An answer without it is
+   * older than this page and refused.
+   */
+  createdTimestamp: string | null;
   /** Shannons; null when the index holds no aggregate for the cluster. */
   ownedCapacity: string | null;
   /** Shannons; null when the index holds no aggregate for the cluster. */
@@ -2903,6 +2909,11 @@ interface CollectionItem {
   tokenIndex?: number;
   isLive: boolean;
   createdAtBlock: number;
+  /**
+   * Polish lane L (6.3): the header timestamp of `createdAtBlock`, ms as a decimal string (a cell
+   * version's `timestamp` form). An answer without it is older than this page and refused.
+   */
+  createdTimestamp: string;
   expiredAt?: number | null;
   /**
    * `.bit` accounts only: the account's registration as its stored row has it (Unix seconds),

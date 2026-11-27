@@ -1,5 +1,7 @@
 'use client';
 import { useEffect, useState, type ReactNode } from 'react';
+import { WhenBlock } from '@/components/ui/when-block';
+import { createdTime } from '@/lib/created-time';
 import { eventHeadword, eventWord, type ThingProtocol } from '@/lib/event-words';
 import { useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
@@ -16,7 +18,6 @@ import { AppLink } from '@/components/ui/app-link';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { AssetReadState } from '@/components/asset/detail-shell';
 import { getIdentityItemDetailHref } from '@/lib/detail-routes';
-import { formatBlockNumber } from '@/lib/format-block';
 import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
 import { CompositionBadge } from '@/components/ui/composition-mark';
 import { NoBreak } from '@/components/ui/no-break';
@@ -208,10 +209,9 @@ function CollectionItemPhoneRow({
           left: (
             <Dotted
               parts={[
-                <Labelled key="minted" label={`${eventWord(protocol, 'create')} at`}>
-                  <AppLink href={`/blocks/${item.createdAtBlock}`} look="inline">
-                    {formatBlockNumber(item.createdAtBlock)}
-                  </AppLink>
+                // when it was made: the date first, the block after it (polish lane L, 6.3)
+                <Labelled key="minted" label={eventWord(protocol, 'create')}>
+                  <WhenBlock timestamp={item.createdTimestamp} block={item.createdAtBlock} />
                 </Labelled>,
                 !item.isLive && <span key="state">{eventWord(protocol, 'end')}</span>,
               ]}
@@ -283,7 +283,7 @@ export function CollectionItems({
   const query = useQuery({
     queryKey: ['collection-items', kind, id, search, status, pages.cursor, pageSize],
     queryFn: pages.ask((cursor) =>
-      kind === 'object'
+      (kind === 'object'
         ? api.getObjectCollectionItems(id, {
             limit: pageSize,
             cursor,
@@ -296,6 +296,11 @@ export function CollectionItems({
             search: search || undefined,
             status,
           })
+      ).then((page) => {
+        // every row says when it was made (polish lane L, 6.3): an answer without it is refused
+        for (const item of page.data) createdTime(item.createdTimestamp, `item ${item.nftId}`);
+        return page;
+      })
     ),
   });
   const answered = !isAwaited(query);
@@ -368,14 +373,12 @@ export function CollectionItems({
     {
       key: 'created',
       label: eventHeadword(protocol, 'create'),
-      // a block of eight digits, "#99,999,999" (85.8 at 13 px); the last column
-      minWidth: columnPx(textPx(WIDEST_BLOCK_NUMBER.length, fontPx('small'))),
+      // when it was made, the date first and the block after it (polish lane L, 6.3): a date,
+      // " · " and a block of eight digits, "2026-11-25 · #99,999,999" (23 characters at 13 px,
+      // 179.4); the last column
+      minWidth: columnPx(textPx(`2026-11-25 · ${WIDEST_BLOCK_NUMBER}`.length, fontPx('small'))),
       numeric: true,
-      render: (item) => (
-        <AppLink href={`/blocks/${item.createdAtBlock}`} look="inline">
-          {formatBlockNumber(item.createdAtBlock)}
-        </AppLink>
-      ),
+      render: (item) => <WhenBlock timestamp={item.createdTimestamp} block={item.createdAtBlock} />,
     },
   ]);
   // Lane K (4.4): the table ends with its data. Its name column takes what a name needs, up to 40

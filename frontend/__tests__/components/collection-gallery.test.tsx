@@ -9,6 +9,7 @@ import { collectionGalleryFilteredProducer } from '@/__tests__/msw/fixtures/item
 import { expectPrompt } from '@/__tests__/utils/prompt-heading';
 import { atContainerWidth, phoneLines, statedHeadPx } from '@/__tests__/utils/phone-row';
 import { shortenAddress } from '@/lib/shorten';
+import { formatUtc8Date } from '@/lib/utils';
 import { PHONE_LINE_PX } from '@/lib/type-metrics';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 beforeEach(mockItemReads);
@@ -72,6 +73,18 @@ it('resets server pagination when search or status changes and preserves item-sp
 
 // Review 2026-11-03, item 3: a .bit collection is 97 % recycled names, so an 'all' default opened
 // on a screen of names with no live owner. Live cells are the state: the list opens on live items.
+// Polish lane L (6.3): every row says when its item was made; an answer without the time is older
+// than this page and refused in the list's place, never a row with its date missing.
+it('refuses an items page whose rows do not say when they were made', async () => {
+  const { createdTimestamp: _, ...older } = identityItem('dotbit');
+  vi.mocked(api.getIdentityCollectionItems).mockResolvedValue(emptyPage([older as never]));
+  render(<CollectionItems id="dotbit" kind="identity" protocol="dotbit" />);
+  expect(
+    await screen.findByText(/the API sends no createdTimestamp: it is older than this page/)
+  ).toBeInTheDocument();
+  expect(screen.queryByRole('table', { name: 'Identities' })).toBeNull();
+});
+
 it('opens on live items, and keeps All and Inactive one choice away', async () => {
   vi.mocked(api.getIdentityCollectionItems).mockResolvedValue(emptyPage([identityItem('dotbit')]));
   render(<CollectionItems id="dotbit" kind="identity" protocol="dotbit" />);
@@ -216,6 +229,7 @@ it('names m-NFT class rows by the class name and the token index', async () => {
     tokenIndex,
     isLive: true,
     createdAtBlock: 7_000_000,
+    createdTimestamp: '1700000000000',
   });
   vi.mocked(api.getObjectCollectionItems).mockResolvedValue(
     emptyPage([mnft(0, 'Santa Claus'), mnft(1, null)])
@@ -240,6 +254,7 @@ it('refuses an m-NFT row without its token index', async () => {
         ownerAddress: null,
         isLive: false,
         createdAtBlock: 7_000_000,
+        createdTimestamp: '1700000000000',
       },
     ])
   );
@@ -271,6 +286,7 @@ describe('collection items on a phone (lane D4, PB-03)', () => {
     tokenIndex,
     isLive,
     createdAtBlock: 6_140_203,
+    createdTimestamp: '1700000000000',
   });
 
   // re-pinned on purpose (lane p-assets): the list is a table with its heads, its phone row drawn
@@ -285,7 +301,7 @@ describe('collection items on a phone (lane D4, PB-03)', () => {
     expect(phoneLines(live).map((l) => [l.key, l.tone, l.left, l.right])).toEqual([
       ['name', 'head', 'Non-Fungible Santa Claus #0', null],
       ['holder', 'body', `held by ${shortenAddress(owner, 'row')}`, 'Centralized mix'],
-      ['minted', 'quiet', 'issued at #6,140,203', null],
+      ['minted', 'quiet', 'issued 2023-11-15 · #6,140,203', null],
     ]);
     // the chip holds the holder's line's right edge, whatever the holder's length
     // re-pinned on purpose (lane p-assets, review of C and D logic SHOULD 4): a held line wraps by
@@ -298,7 +314,7 @@ describe('collection items on a phone (lane D4, PB-03)', () => {
     expect(phoneLines(gone).map((l) => [l.key, l.left, l.right])).toEqual([
       ['name', 'Non-Fungible Santa Claus #2', null],
       ['holder', 'No live owner', 'Centralized mix'],
-      ['minted', 'issued at #6,140,203 · burned', null],
+      ['minted', 'issued 2023-11-15 · #6,140,203 · burned', null],
     ]);
     // the name is the row's key: never cut, it wraps between its words
     const name = live.querySelector('[data-line="name"] [data-part="left"] a')!;
@@ -319,7 +335,11 @@ describe('collection items on a phone (lane D4, PB-03)', () => {
         item.ownerAddress ? `held by ${shortenAddress(item.ownerAddress, 'row')}` : 'No live owner',
         null,
       ],
-      ['minted', `registered at #${item.createdAtBlock.toLocaleString('en-US')}`, null],
+      [
+        'minted',
+        `registered ${formatUtc8Date(item.createdTimestamp)} · #${item.createdAtBlock.toLocaleString('en-US')}`,
+        null,
+      ],
     ]);
   });
 });
@@ -381,8 +401,10 @@ describe('a collection’s items list ends with its data and says its order (lan
     render(<CollectionItems id="dotbit" kind="identity" protocol="dotbit" />);
     await screen.findByRole('table', { name: 'Identities' });
     const box = document.querySelector<HTMLElement>('[data-list-box]')!;
-    // a name of 40 characters at 14 px and its gap (336 + 16), the holder (153) and the block (86)
-    expect(box.style.maxWidth).toBe(`${352 + 153 + 86}px`);
+    // a name of 40 characters at 14 px and its gap (336 + 16), the holder (153) and the when
+    // column (re-pinned on purpose, polish lane L, 6.3: the date first, then the block, "2026-11-25 ·
+    // #99,999,999", 23 characters at 13 px, 188; it was the block alone, 86)
+    expect(box.style.maxWidth).toBe(`${352 + 153 + 188}px`);
     expect(box).toContainElement(screen.getByRole('table', { name: 'Identities' }));
     expect(within(box).getByText('In id order')).toBeInTheDocument();
   });
@@ -412,6 +434,6 @@ describe('a collection’s items list ends with its data and says its order (lan
     await screen.findByRole('table', { name: 'Objects' });
     const box = document.querySelector<HTMLElement>('[data-list-box]')!;
     // and the composition chip, "Decentralized mix" at 12 px with its mark (12 + 6 + 122.4 + 16)
-    expect(box.style.maxWidth).toBe(`${352 + 153 + 157 + 86}px`);
+    expect(box.style.maxWidth).toBe(`${352 + 153 + 157 + 188}px`);
   });
 });
