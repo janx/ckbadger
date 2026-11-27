@@ -193,7 +193,7 @@ function termClock(term: IdentityTerm | null, now: number): string {
 /**
  * The term bar's caption: how the term was paid and its renewals, "paid at registration · 2
  * renewals". What the Expires fact states is not said again (polish lane H, 2.3): "not renewed"
- * (its "never renewed") and a `.cell`'s grace (its "grace to …"; the bar draws the grace's days).
+ * (its "first term", or "never renewed" once expired) and a `.cell`'s grace (its "grace to …"; the bar draws the grace's days).
  */
 function termNote(term: Extract<IdentityTerm, { kind: 'term' }>, kind: IdentityKind) {
   const n = term.renewals.length;
