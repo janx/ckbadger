@@ -581,7 +581,7 @@ export default function TransactionsPage() {
       const query = new URLSearchParams(searchParams);
       if (value === 'all') query.delete('kind');
       else query.set('kind', value);
-      router.replace(query.size ? `${pathname}?${query}` : pathname, { scroll: false });
+      router.replace(query.size ? `${pathname}?${query}` : pathname);
     }
   };
   const chooseKind = (value: TransactionKind) => {

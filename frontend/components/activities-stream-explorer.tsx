@@ -408,7 +408,7 @@ export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityS
       const query = new URLSearchParams(searchParams);
       if (nextFilter === 'all') query.delete('filter');
       else query.set('filter', nextFilter);
-      router.replace(query.size ? `${pathname}?${query}` : pathname, { scroll: false });
+      router.replace(query.size ? `${pathname}?${query}` : pathname);
     }
   };
 

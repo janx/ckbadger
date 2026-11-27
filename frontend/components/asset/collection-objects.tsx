@@ -340,7 +340,7 @@ function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObject
       for (const lane of lanes ?? []) query.delete(geneUrlKey(lane.gene));
       for (const [g, v] of Object.entries(next)) query.set(geneUrlKey(g), v);
       // Replace: a filter is a view of this page, not a step of history.
-      router.replace(query.size ? `${pathname}?${query}` : pathname, { scroll: false });
+      router.replace(query.size ? `${pathname}?${query}` : pathname);
     }
   };
   const gallery = useQuery({

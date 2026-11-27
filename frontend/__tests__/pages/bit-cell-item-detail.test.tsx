@@ -91,9 +91,9 @@ it('hydrates the explicit activity cursor and advances full-record pagination', 
       cursor: '90:0',
     })
   );
-  expect(replace).toHaveBeenCalledWith('/identities/bit-cell/item?activity_cursor=90%3A0', {
-    scroll: false,
-  });
+  // re-pinned (lane A5): no `scroll` option; a URL on its own page leaves the window where it is,
+  // by the path (lib/navigation-scroll.ts)
+  expect(replace).toHaveBeenCalledWith('/identities/bit-cell/item?activity_cursor=90%3A0');
 });
 it('uses the independent Transactions layer, without a Cycles column (ID-C8)', async () => {
   vi.mocked(api.getItemTransactions).mockResolvedValue({

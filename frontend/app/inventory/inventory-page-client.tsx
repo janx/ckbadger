@@ -242,7 +242,7 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
     const query = new URLSearchParams(params.toString());
     if (next) query.set(key, next);
     else query.delete(key);
-    router.replace(query.size ? `${pathname}?${query}` : pathname, { scroll: false });
+    router.replace(query.size ? `${pathname}?${query}` : pathname);
   };
   return (
     <div className="min-h-screen">

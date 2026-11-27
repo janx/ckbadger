@@ -685,10 +685,10 @@ function SceneSvg({ scene, ctx, reduced }: SceneSvgProps) {
       window.open(url, '_blank', 'noopener,noreferrer');
       return;
     }
-    if (!link.navigator) {
+    if (!link.go) {
       throw new Error(`pipeline: a click opens ${url} through the router, and there is none`);
     }
-    link.navigator.push(url);
+    link.go(url);
   };
   const onPointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
     downType.current = e.pointerType;

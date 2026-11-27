@@ -180,7 +180,11 @@ describe('Link: the look a caller names', () => {
     expect(nav).toHaveClass('text-text', 'lowercase');
   });
 
-  it('leaves a link within this page to the browser, which goes to the place', () => {
+  // Re-pinned on purpose (lane A5): the window's restoration is the router's now, so a place on this
+  // page is a step of the router's history: the router brings its element into view at the commit,
+  // and back returns to where the reader was (left to the browser, the router saved the position
+  // after the browser had jumped, and back went nowhere).
+  it('follows a link within this page through the router, to the place', () => {
     function Here() {
       return <output data-testid="at">{useLocation().pathname + useLocation().hash}</output>;
     }
@@ -195,9 +199,9 @@ describe('Link: the look a caller names', () => {
     const link = screen.getByRole('link');
     expect(link).toHaveAttribute('href', '#its-cells');
     const followed = fireEvent.click(link);
-    // not prevented: the browser follows the fragment; the router is not asked
-    expect(followed).toBe(true);
-    expect(screen.getByTestId('at')).toHaveTextContent('/mainnet/scripts/x');
+    // prevented: the router takes the step, on this page
+    expect(followed).toBe(false);
+    expect(screen.getByTestId('at')).toHaveTextContent('/mainnet/scripts/x#its-cells');
   });
 });
 

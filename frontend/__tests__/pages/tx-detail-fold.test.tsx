@@ -111,9 +111,9 @@ describe('the transaction page folds a long sheet (lane D3)', () => {
     render(<TransactionDetailPage />);
     const { consumed } = await sheets();
     fireEvent.click(within(consumed.fold!).getByRole('button', { name: /^all 158\scells ↓$/ }));
-    expect(mockPush).toHaveBeenCalledWith(`/tx/${LONG_TX_HASH}?cells=consumed`, {
-      scroll: false,
-    });
+    // re-pinned (lane A5): no `scroll` option; a URL on its own page leaves the window where it
+    // is, by the path (lib/navigation-scroll.ts)
+    expect(mockPush).toHaveBeenCalledWith(`/tx/${LONG_TX_HASH}?cells=consumed`);
     expect(mockReplace).not.toHaveBeenCalled();
   });
 
@@ -123,7 +123,7 @@ describe('the transaction page folds a long sheet (lane D3)', () => {
     const { consumed } = await sheets();
     expect(consumed.tiles).toHaveLength(LONG_TX_INPUTS);
     fireEvent.click(within(consumed.fold!).getByRole('button', { name: 'fewer ↑' }));
-    expect(mockPush).toHaveBeenCalledWith(`/tx/${LONG_TX_HASH}`, { scroll: false });
+    expect(mockPush).toHaveBeenCalledWith(`/tx/${LONG_TX_HASH}`);
   });
 
   it('keeps the other parameters and the anchor when it opens or folds a sheet', async () => {
@@ -133,8 +133,7 @@ describe('the transaction page folds a long sheet (lane D3)', () => {
     const { consumed } = await sheets();
     fireEvent.click(within(consumed.fold!).getByRole('button', { name: /^all 158\scells ↓$/ }));
     expect(mockPush).toHaveBeenCalledWith(
-      `/tx/${LONG_TX_HASH}?witness=0&cells=all#${LONG_TX_PREV}-57`,
-      { scroll: false }
+      `/tx/${LONG_TX_HASH}?witness=0&cells=all#${LONG_TX_PREV}-57`
     );
   });
 
