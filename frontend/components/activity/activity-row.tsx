@@ -266,7 +266,8 @@ export function ActivityRowHead({
             'text-small',
             line && 'leading-row ml-auto',
             phone && 'min-w-0',
-            figure !== undefined && !phone && 'ml-0 shrink-0 text-right'
+            // a box of its widest, its list held at the box's right end, as on every other row
+            figure !== undefined && !phone && 'ml-0 flex shrink-0 justify-end'
           )}
           style={figure !== undefined && !phone ? { width: ROW_EVIDENCE_PX } : undefined}
         >

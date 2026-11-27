@@ -1497,6 +1497,14 @@ describe('the activities list states each row’s value in a column (lane K, 4.4
     }
     const divider = document.querySelector('[data-testid^="activity-day-divider"]')!;
     expect(divider.querySelector('[data-role="value-head"]')).toHaveTextContent('Received, CKB');
+    // the evidence after it in a box of its widest, its list held at the box's right end, so the
+    // value column stands at one x on every row and the evidence ends where a run's does
+    for (const f of figures) {
+      const evidence = f.nextElementSibling as HTMLElement;
+      expect(evidence).toHaveAttribute('data-role', 'evidence');
+      expect(evidence.style.width).toBe((divider.lastElementChild as HTMLElement).style.width);
+      expect(evidence).toHaveClass('flex', 'justify-end');
+    }
   });
 
   it('refuses a row that states no value in its place, the other rows drawn', async () => {
