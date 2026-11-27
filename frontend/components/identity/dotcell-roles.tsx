@@ -43,6 +43,12 @@ function recordEditsLine(protocol: DotcellProtocol, manager: DotCellPartyRef): s
 }
 
 /**
+ * The one gutter of the section's cards (lane K, 4.9): the role cards and the owners so far stand
+ * on it, so their gutters are one line (they were 712 | 728, then 716 | 724: 16 px and 8 px).
+ */
+const CARD_GUTTER = 'gap-4';
+
+/**
  * The cards also carry the round-3 facts (contracts R-A · R-5): how many live names the owner
  * prefix holds (`ownerNameCount`, from the name's detail) and who made the last record edits.
  */
@@ -86,7 +92,7 @@ export function DotcellRoles({
         args="owner · manager"
         note="stored as 20-byte lock-hash prefixes in the name's cell"
       />
-      <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+      <div className={cn('grid min-w-0 sm:grid-cols-2', CARD_GUTTER)}>
         {cards.map((c) => (
           <div
             key={c.label}
@@ -111,7 +117,7 @@ export function DotcellRoles({
         ))}
       </div>
       <h3 className="text-text-dim text-small pt-1 font-normal">Owners so far</h3>
-      <ol className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-stretch">
+      <ol className={cn('flex min-w-0 flex-col sm:flex-row sm:items-stretch', CARD_GUTTER)}>
         {runs.map((run, i) => {
           const step = i === runs.length - 1 ? 'now' : i === 0 ? 'registered' : '';
           const party = run.since.decoded.owner;
