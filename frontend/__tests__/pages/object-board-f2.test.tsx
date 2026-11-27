@@ -2,6 +2,7 @@
 // traits and composition sentence (OB-6), the sequencing gel + the collection's allele gel bridge
 // (OB-4, OB-7), the three-way hover (OB-5), the cell over its life (OB-9), the collection (OB-10),
 // the facts rail (OB-11), one "Live" style (OB-15) and the provenance moved to tier 2 (OB-8).
+import { ckbAddress } from '@/__tests__/utils/ckb-address';
 import { render, screen, fireEvent, waitFor, within } from '@/__tests__/utils/test-utils';
 import SporeDetailPage from '@/app/objects/[sporeId]/client-page';
 import { api, type ItemCellVersions } from '@/lib/api';
@@ -62,6 +63,14 @@ function lifeVersions(): ItemCellVersions {
         occupiedCapacity: '32000000000',
         freeCapacity: '0',
         anatomy: { capacityBytes: 8, lockBytes: 66, typeBytes: 65, dataBytes: 181 },
+        // its own lock: 66 bytes are a script with 33 bytes of args (polish lane M, 4.10: the
+        // fixture kept the minted cell's script under a lock of another size)
+        lock: { ...minted.lock, args: `0x${'5a'.repeat(33)}` },
+        ownerAddress: ckbAddress({
+          codeHash: minted.lock.codeHash,
+          hashType: minted.lock.hashType as 'type',
+          args: `0x${'5a'.repeat(33)}`,
+        }),
         lockName: 'Nervape Shadow Lock',
       },
     ],
@@ -338,12 +347,19 @@ it('shows its cell at minting and now, to scale, with what changed (OB-9)', asyn
       Node.DOCUMENT_POSITION_FOLLOWING
   ).toBeTruthy();
   expect(cell.textContent).not.toMatch(/Lock: secp256k1/);
+  // re-pinned on purpose (polish lane M, 4.10): the fixture's moved cell has a lock of its own,
+  // as its 66 bytes say (it kept the minted cell's script, "secp256k1 throughout")
   expect(document.querySelector('[data-tier="2"]')).toHaveTextContent(
-    'Lock: secp256k1 throughout. Type and data never changed.'
+    'Lock: secp256k1 with 20-byte args at minting → Nervape Shadow Lock with 33-byte args since 2026-10-22. Type and data never changed.'
   );
   const rows = within(cell).getAllByRole('article');
-  // re-pinned on purpose (polish lane L's fix round, READ-L L2): the first cell in Spore's own word
-  expect(rows.map((r) => r.querySelector('a')!.textContent)).toEqual(['Minted', 'Now']);
+  // re-pinned on purpose (polish lane L's fix round, READ-L L2): the first cell in Spore's own word;
+  // re-pinned on purpose (polish lane M, 4.10): a row leads with what its version changed, the
+  // move to the Nervape Shadow Lock a transfer, the live one "· current" (it read "Now")
+  expect(rows.map((r) => r.querySelector('a')!.textContent)).toEqual([
+    'Minted',
+    'Transferred · current',
+  ]);
   expect(rows[0].querySelector('[data-scaled]')).toHaveStyle({ width: '95.938%' });
   expect(rows[1].querySelector('[data-scaled]')).toHaveStyle({ width: '100%' });
 });

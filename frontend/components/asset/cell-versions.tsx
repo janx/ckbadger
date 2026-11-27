@@ -16,6 +16,16 @@ import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { cn } from '@/lib/utils';
 import { versionFree } from '@/lib/held-point';
+import { sameScript, versionChange, type VersionChange } from '@/lib/version-change';
+import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
+
+/**
+ * The last column: "Consumed in transaction →" on one line at the row's 13 px (polish lane M, 4.10:
+ * it broke onto two lines in 160 px on every row). Its 25 glyphs are 195 px by the model; Chrome
+ * lays the run out at 195.03 px (measured at 1440, DPR 2), so the column keeps one whole pixel
+ * spare: 196.
+ */
+const CONSUMED_PX = columnPx(textPx('Consumed in transaction →'.length, fontPx('small')), 1);
 export interface CellVersionsProps {
   history: ItemCellVersions;
   subject: string;
@@ -101,20 +111,20 @@ export function CellVersions({
       ? '0%'
       : `${Number(((BigInt(capacity) * BigInt(200000)) / largest + BigInt(1)) / BigInt(2)) / 1000}%`;
   const made = eventHeadword(protocol, 'create');
-  const label = (v: ItemCellVersion, i: number) =>
+  // Polish lane M (4.10): a row leads with what its version changed against the one before it, in
+  // the activity's words (`versionChange`), the live one "· current"; a token issued more than
+  // once (not one chain) is each version by its own state, as before
+  const label = (v: ItemCellVersion, change: VersionChange) =>
     life && eachByItsState
       ? `${made} · ${v.isLive ? 'live' : 'spent'}`
-      : life
-        ? i === 0
-          ? made
-          : v.isLive
-            ? 'Now'
-            : 'Moved'
-        : `${i === 0 ? `${made} cell` : `Version ${i + 1}`}${v.isLive ? ' · current' : ''}`;
+      : `${change.words}${v.isLive ? ' · current' : ''}`;
   const row = (v: ItemCellVersion, i: number) => {
     const key = `${v.txHash}:${v.outputIndex}`;
     // the version's free part, the route's (lane exactness, part B5: it was capacity − occupied, here)
     const free = versionFree(v, `cell version ${key}`);
+    const change = versionChange(i === 0 ? undefined : history.data[i - 1], v, protocol, {
+      scaled: life,
+    });
     return (
       <article
         key={key}
@@ -123,72 +133,32 @@ export function CellVersions({
         onMouseLeave={() => setActive(null)}
         onFocus={() => setActive(key)}
         onBlur={() => setActive(null)}
+        // Polish lane M (4.10): its parts placed, so a phone row is the change and its date beside
+        // what the cell holds, then what changed, then where it was spent (it stacked every part,
+        // 225 px a row); from sm the three columns, the last as wide as "Consumed in transaction →",
+        // which it wrapped onto two lines in 160 px on every row
         className={cn(
-          'border-row-rule text-small grid min-w-0 gap-3 border-b py-3 sm:grid-cols-[var(--version-cols)]',
+          'border-row-rule text-small grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-x-3 gap-y-2 border-b py-3 sm:grid-cols-[var(--version-cols)]',
           active && active !== key && 'opacity-35'
         )}
         // the first column at the width of "date · #block" at its widest, so the pair stands on one
         // line (polish lane L's fix round, READ-L L8: at 130 px it broke on every row)
-        style={{ '--version-cols': `${WHEN_BLOCK_PX}px minmax(0,1fr) 160px` } as CSSProperties}
+        style={
+          {
+            '--version-cols': `${WHEN_BLOCK_PX}px minmax(0,1fr) ${CONSUMED_PX}px`,
+          } as CSSProperties
+        }
       >
-        <div className="min-w-0">
+        <div className="col-start-1 row-start-1 min-w-0 sm:row-span-2">
           <AppLink look="key" href={`/cell/${v.txHash}-${v.outputIndex}`}>
-            {label(v, i)}
+            {label(v, change)}
           </AppLink>
           {/* when: the date first, the block after it (polish lane L, 6.3: "Issued #6,140,203") */}
           <span className="mt-1 block">
             <WhenBlock timestamp={v.timestamp} block={v.blockNumber} />
           </span>
         </div>
-        <div className="min-w-0">
-          {life ? (
-            <div data-scaled style={{ width: scaled(v.capacity) }}>
-              <CellBar
-                subject={key}
-                capacity={v.capacity}
-                anatomy={{
-                  lock: String(v.anatomy.lockBytes),
-                  type: String(v.anatomy.typeBytes),
-                  data: String(v.anatomy.dataBytes),
-                }}
-              />
-              <div className="text-text-dim text-meta mt-1.5 flex flex-wrap gap-x-4">
-                <span>capacity 8</span>
-                <span>lock {v.anatomy.lockBytes}</span>
-                <span>type {v.anatomy.typeBytes}</span>
-                <span>data {v.anatomy.dataBytes}</span>
-              </div>
-            </div>
-          ) : (
-            <CellBar
-              subject={key}
-              anatomy={{
-                lock: String(v.anatomy.lockBytes),
-                type: String(v.anatomy.typeBytes),
-                data: String(v.anatomy.dataBytes),
-              }}
-            />
-          )}
-          {/* Lane P2's third round (item 2): the owner where it changes from the version before
-              (the first version names it); a version under the same owner says nothing of it */}
-          {(i === 0 || history.data[i - 1].ownerAddress !== v.ownerAddress) && (
-            <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
-              {/* the label quiet, the address a link in its look at the row's 13 px (ink and
-                  size roles: it was a 12 px link in the label's quiet ink) */}
-              <span>
-                <span className="text-text-dim">{lockAddressLabel}</span>{' '}
-                <AppLink look="inline" href={`/address/${v.ownerAddress}`}>
-                  <Hash hash={v.ownerAddress} kind="address" size="row" className="text-small" />
-                </AppLink>
-              </span>
-              {/* the owner's lock by the one decision (lane B4; lane p-assets: it wrote the
-                  API's name, "Lock" where it had none, and the code hash): nothing for the
-                  default lock */}
-              {cellOwnerLockPart(v)}
-            </div>
-          )}
-        </div>
-        <div className="text-text-bright min-w-0 sm:text-right">
+        <div className="text-text-bright col-start-2 row-start-1 min-w-0 text-right sm:col-start-3">
           {/* a list of versions writes the summary form, exact in its title (R5; ruling 4;
               polish lane L, 6.1: it wrote "228.99997627 CKB" under the head's "228.99") */}
           <CkbAmount
@@ -201,21 +171,76 @@ export function CellVersions({
           <div className="text-text-dim text-meta mt-1">
             <CkbAmount form="summary" shannons={free} signed={false} tone="plain" wrap /> free
           </div>
-          {v.consumedByTx && (
-            <AppLink
-              look="onward"
-              // the spending transaction opened at this version's cell, so its fold
-              // never hides it
-              href={transactionAtCellHref(v.consumedByTx, {
-                txHash: v.txHash,
-                index: v.outputIndex,
-              })}
-              className="text-small mt-1 block"
-            >
-              Consumed in transaction
-            </AppLink>
-          )}
         </div>
+        {(change.bytes || change.owner) && (
+          <div
+            data-version-change=""
+            className="col-span-2 row-start-2 min-w-0 sm:col-span-1 sm:col-start-2 sm:row-span-2 sm:row-start-1"
+          >
+            {/* the byte bar where a part of it changed, and on the first version (4.10: the same
+                bar and legend on every row) */}
+            {change.bytes &&
+              (life ? (
+                <div data-scaled style={{ width: scaled(v.capacity) }}>
+                  <CellBar
+                    subject={key}
+                    capacity={v.capacity}
+                    anatomy={{
+                      lock: String(v.anatomy.lockBytes),
+                      type: String(v.anatomy.typeBytes),
+                      data: String(v.anatomy.dataBytes),
+                    }}
+                  />
+                  <div className="text-text-dim text-meta mt-1.5 flex flex-wrap gap-x-4">
+                    <span>capacity 8</span>
+                    <span>lock {v.anatomy.lockBytes}</span>
+                    <span>type {v.anatomy.typeBytes}</span>
+                    <span>data {v.anatomy.dataBytes}</span>
+                  </div>
+                </div>
+              ) : (
+                <CellBar
+                  subject={key}
+                  anatomy={{
+                    lock: String(v.anatomy.lockBytes),
+                    type: String(v.anatomy.typeBytes),
+                    data: String(v.anatomy.dataBytes),
+                  }}
+                />
+              ))}
+            {/* Lane P2's third round (item 2): the owner where it changes from the version before
+                (the first version names it); a version under the same owner says nothing of it */}
+            {change.owner && (
+              <div className={cn('flex flex-wrap gap-x-3 gap-y-1', change.bytes && 'mt-2')}>
+                {/* the label quiet, the address a link in its look at the row's 13 px (ink and
+                    size roles: it was a 12 px link in the label's quiet ink) */}
+                <span>
+                  <span className="text-text-dim">{lockAddressLabel}</span>{' '}
+                  <AppLink look="inline" href={`/address/${v.ownerAddress}`}>
+                    <Hash hash={v.ownerAddress} kind="address" size="row" className="text-small" />
+                  </AppLink>
+                </span>
+                {/* the owner's lock by the one decision (lane B4; lane p-assets: it wrote the
+                    API's name, "Lock" where it had none, and the code hash): nothing for the
+                    default lock */}
+                {cellOwnerLockPart(v)}
+              </div>
+            )}
+          </div>
+        )}
+        {v.consumedByTx && (
+          <AppLink
+            look="onward"
+            // the spending transaction opened at this version's cell, so its fold never hides it
+            href={transactionAtCellHref(v.consumedByTx, {
+              txHash: v.txHash,
+              index: v.outputIndex,
+            })}
+            className="text-small col-span-2 row-start-3 sm:col-span-1 sm:col-start-3 sm:row-start-2 sm:text-right"
+          >
+            Consumed in transaction
+          </AppLink>
+        )}
       </article>
     );
   };
@@ -226,10 +251,6 @@ export function CellVersions({
   // and the address that spells it), the type script and the data (its hash, as the route sends
   // it): a .cell name's transfer, renewal or relink recreates its cell under the one shared lock at
   // the same capacity and byte counts, its owner in the data, and folded as "the same bytes".
-  const sameScript = (a: ItemCellVersion['type'], b: ItemCellVersion['type']) =>
-    a === null || b === null
-      ? a === b
-      : a.codeHash === b.codeHash && a.hashType === b.hashType && a.args === b.args;
   const alike = (a: ItemCellVersion, b: ItemCellVersion) =>
     a.capacity === b.capacity &&
     a.anatomy.lockBytes === b.anatomy.lockBytes &&

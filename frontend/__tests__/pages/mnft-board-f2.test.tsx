@@ -3,6 +3,7 @@
 // tier 2), "CKB held in its cell" over its owners (OB-M7), the facts rail (OB-M8), the class block
 // (OB-M9), decoded token-id values in tier 2 (OB-M11), one Live style (OB-15) and folded batches
 // in its feed (OB-M3).
+import { ckbAddress } from '@/__tests__/utils/ckb-address';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   act,
@@ -137,6 +138,18 @@ function threeOwners(): Extract<ItemProtocol, { kind: 'm-nft' }> {
     c.cell.blockNumber = 6140203 + i * 1000;
     c.cell.timestamp = String(day + i * 86_400_000 * 300);
     c.cell.lockName = lock;
+    // another lock is another lock script and its own address (polish lane M, 4.10: the fixture's
+    // "three owners" differed by the lock's name alone, a state no chain holds, so a version list
+    // that reads what changed read nothing)
+    if (lock !== 'UniPass') {
+      c.cell.lock = { ...c.cell.lock, args: `0x${'02'.repeat(20)}` };
+      c.cell.ownerAddress = ckbAddress({
+        codeHash: c.cell.lock.codeHash,
+        hashType: c.cell.lock.hashType as 'type',
+        args: c.cell.lock.args,
+      });
+      c.cell.ownerLockHash = `0x${'5f'.repeat(32)}`;
+    }
     c.cell.isLive = live;
     c.cell.consumedByTx = live
       ? null
@@ -275,7 +288,14 @@ describe('Mnft board (F2 objects)', () => {
     // and its split are the metric); it was "CKB held in its cell" headed "CKB held"
     const cell = screen.getByRole('region', { name: 'History' });
     const rows = within(cell).getAllByRole('article');
-    expect(rows.map((r) => r.querySelector('a')!.textContent)).toEqual(['Issued', 'Moved', 'Now']);
+    // re-pinned on purpose (polish lane M, 4.10): a row leads with what its version changed: a cell
+    // remade under the same lock, then the transfer to the PW Lock, the current one (it read
+    // "Moved", "Now")
+    expect(rows.map((r) => r.querySelector('a')!.textContent)).toEqual([
+      'Issued',
+      'Remade, unchanged',
+      'Transferred · current',
+    ]);
     expect(cell).toHaveTextContent('1 CKB per byte');
     expect(cell.querySelector('[data-role="history-sentence"]')).not.toBeNull();
     const heading = within(cell).getByRole('heading', { name: 'History' });

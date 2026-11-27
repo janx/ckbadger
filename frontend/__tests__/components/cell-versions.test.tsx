@@ -6,6 +6,7 @@ import { expectPrompt } from '@/__tests__/utils/prompt-heading';
 import { ckbAddress } from '@/__tests__/utils/ckb-address';
 import { fireEvent, within } from '@testing-library/react';
 import type { ItemCellVersion } from '@/lib/api';
+import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
 
 it('prints each version capacity once with its unit, never "CKB CKB" (OB-3, ID-C3)', () => {
   const cells = dotbitV4ProtocolProducer.versions.map((version) => version.cell);
@@ -59,8 +60,11 @@ it('names the first version by its protocol’s word for being made (lane L, 6.2
       protocol="dotcell"
     />
   );
-  expect(screen.getByLabelText('a.cell cell versions')).toHaveTextContent('Registered cell');
-  expect(screen.getByLabelText('a.cell cell versions')).not.toHaveTextContent('Minted cell');
+  // re-pinned on purpose (polish lane M, 4.10): a row leads with what its version changed, the
+  // first with its protocol's word for being made, no "cell" after it (it read "Registered cell")
+  const first = within(screen.getByLabelText('a.cell cell versions')).getAllByRole('article')[0];
+  expect(first.querySelector('a')).toHaveTextContent(/^Registered/);
+  expect(screen.getByLabelText('a.cell cell versions')).not.toHaveTextContent('Minted');
   unmount();
   render(
     <CellVersions
@@ -69,7 +73,11 @@ it('names the first version by its protocol’s word for being made (lane L, 6.2
       protocol="bit_cell"
     />
   );
-  expect(screen.getByLabelText('b.bit cell versions')).toHaveTextContent('Minted cell');
+  expect(
+    within(screen.getByLabelText('b.bit cell versions'))
+      .getAllByRole('article')[0]
+      .querySelector('a')
+  ).toHaveTextContent(/^Minted/);
 });
 
 // Rubbing × Song print, phase 5 (D13, D12): the default section is the versions, run on their
@@ -87,8 +95,11 @@ it('gives the first column the width of "date · #block" at its widest (lane L, 
   );
   const row = container.querySelector('[data-when-block]')!.closest('[tabindex]') as HTMLElement;
   expect(row).toHaveClass('sm:grid-cols-[var(--version-cols)]');
+  // re-pinned on purpose (polish lane M, 4.10): the last column as wide as "Consumed in
+  // transaction →" at 13 px, which it wrapped onto two lines at 160 px on every row, and one pixel
+  // spare for Chrome's 195.03 px run (196)
   expect(row.style.getPropertyValue('--version-cols')).toBe(
-    `${WHEN_BLOCK_PX}px minmax(0,1fr) 160px`
+    `${WHEN_BLOCK_PX}px minmax(0,1fr) ${columnPx(textPx('Consumed in transaction →'.length, fontPx('small')), 1)}px`
   );
 });
 
@@ -218,5 +229,104 @@ describe('cell versions: the owner where it changes, alike versions folded', () 
     const list = screen.getByLabelText('alice.bit cell versions');
     expect(within(list).getAllByRole('article')).toHaveLength(5);
     expect(list.querySelector('[data-versions-fold]')).toBeNull();
+  });
+});
+
+// Polish lane M (4.10): a list of versions shows what each version changed. Each row leads with it
+// in the activity's words, the date under it; the byte bar is drawn on the first version and again
+// only where a part of it changed (every row drew the same bar and legend); on a phone a row is the
+// change and its date beside what the cell holds, then what changed, then where it was spent.
+describe('cell versions: each row leads with what it changed', () => {
+  const base = dotbitV4ProtocolProducer.versions[0].cell as ItemCellVersion;
+  const B = ckbAddress({
+    codeHash: base.lock.codeHash,
+    hashType: base.lock.hashType as 'type',
+    args: `0x${'0b'.repeat(20)}`,
+  });
+  const at = (i: number, patch: Partial<ItemCellVersion>, last = false): ItemCellVersion => ({
+    ...base,
+    txHash: `0x${String(i).padStart(2, '0').repeat(32)}`,
+    outputIndex: 0,
+    blockNumber: 100 + i,
+    txIndex: 0,
+    isLive: last,
+    consumedByTx: last
+      ? null
+      : `0x${String(i + 1)
+          .padStart(2, '0')
+          .repeat(32)}`,
+    consumedAtBlock: last ? null : 101 + i,
+    ...patch,
+  });
+  const cells = [
+    at(1, {}),
+    at(2, { dataHash: '0x' + '22'.repeat(32) }),
+    at(3, {
+      dataHash: '0x' + '22'.repeat(32),
+      ownerAddress: B,
+      lock: { ...base.lock, args: `0x${'0b'.repeat(20)}` },
+    }),
+    at(
+      4,
+      {
+        dataHash: '0x' + '44'.repeat(32),
+        ownerAddress: B,
+        lock: { ...base.lock, args: `0x${'0b'.repeat(20)}` },
+        anatomy: { ...base.anatomy, dataBytes: base.anatomy.dataBytes + 8 },
+        capacity: String(BigInt(base.capacity) + BigInt(800000000)),
+        occupiedCapacity: String(BigInt(base.occupiedCapacity) + BigInt(800000000)),
+      },
+      true
+    ),
+  ];
+  const rows = () =>
+    within(screen.getByLabelText('alice.bit cell versions')).getAllByRole('article');
+
+  it('names the change in the vocabulary’s words, the current one so, each its date after it', () => {
+    render(
+      <CellVersions protocol="dotbit" history={{ data: cells, total: 4 }} subject="alice.bit" />
+    );
+    expect(rows().map((r) => r.querySelector('a')!.textContent)).toEqual([
+      'Registered',
+      'Updated',
+      'Transferred',
+      'Updated · current',
+    ]);
+    for (const r of rows()) {
+      const lead = r.querySelector('a')!;
+      expect(lead.getAttribute('href')).toMatch(/^\/(mainnet\/)?cell\/0x/);
+      expect(lead.compareDocumentPosition(r.querySelector('[data-when-block]')!)).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING
+      );
+    }
+  });
+
+  it('draws the byte bar on the first version and where a part of it changed, not again', () => {
+    render(
+      <CellVersions protocol="dotbit" history={{ data: cells, total: 4 }} subject="alice.bit" />
+    );
+    expect(rows().map((r) => r.querySelectorAll('[data-role="cell-bar-legend"]').length)).toEqual([
+      1, 0, 0, 1,
+    ]);
+    // the owner where it changed: the first, and the transfer
+    expect(rows().map((r) => /Owner/.test(r.textContent ?? ''))).toEqual([
+      true,
+      false,
+      true,
+      false,
+    ]);
+  });
+
+  it('places a row’s parts: the change and the CKB side by side on a phone, the spending link on its own line', () => {
+    render(
+      <CellVersions protocol="dotbit" history={{ data: cells, total: 4 }} subject="alice.bit" />
+    );
+    const [first] = rows();
+    const [lead, amounts] = Array.from(first.children) as HTMLElement[];
+    expect(lead).toHaveClass('col-start-1', 'row-start-1');
+    expect(amounts).toHaveClass('col-start-2', 'row-start-1', 'text-right', 'sm:col-start-3');
+    expect(first).toHaveClass('grid-cols-[minmax(0,1fr)_auto]');
+    const spent = within(first).getByRole('link', { name: /^Consumed in transaction/ });
+    expect(spent).toHaveClass('col-span-2', 'row-start-3', 'sm:col-start-3', 'sm:row-start-2');
   });
 });

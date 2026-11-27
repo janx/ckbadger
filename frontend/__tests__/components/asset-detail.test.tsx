@@ -270,7 +270,9 @@ describe('Canonical item cell versions', () => {
     expect(within(versions).getAllByTitle('100.00000001 CKB').length).toBeGreaterThan(0);
     expect(within(versions).getAllByTitle('39.00000001 CKB').length).toBeGreaterThan(0);
     expect(versions).toHaveTextContent('JoyID');
-    expect(screen.getByRole('link', { name: 'Version 2 · current' })).toHaveAttribute(
+    // re-pinned on purpose (polish lane M, 4.10): a row leads with what its version changed (it
+    // read "Version 2 · current")
+    expect(screen.getByRole('link', { name: /· current$/ })).toHaveAttribute(
       'href',
       `/mainnet/cell/${second.txHash}-4`
     );
