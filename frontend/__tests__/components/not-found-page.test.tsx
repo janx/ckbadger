@@ -98,7 +98,7 @@ describe('NotFoundPage', () => {
       evidence: {
         checkedEndpoint: '/transactions/0xabc',
         query: 'block:0xabc',
-        searchEndpoint: '/search',
+        searchEndpoints: ['/search'],
         finding: '/search: this hash is a block',
         reason: 'this hash is a block’s.',
         alternative: {
@@ -157,7 +157,7 @@ describe('NotFoundPage', () => {
       evidence: {
         checkedEndpoint: endpoint,
         query: `block:${HASH}`,
-        searchEndpoint: '/search',
+        searchEndpoints: ['/search'],
         finding: '/search: no block has this hash either',
         reason: 'no block has this hash either.',
       },
@@ -193,6 +193,55 @@ describe('NotFoundPage', () => {
     const seal = await pressedSeal();
     expect(seal.querySelector('svg')).toHaveAttribute('aria-label', TIP_SEAL_LABEL);
     expect(seal.querySelector('svg')?.getAttribute('aria-label')).not.toContain(HASH.slice(0, 10));
+  });
+
+  // Polish lane O (6.5): the cell 404's two lines said one thing, and its small print showed the
+  // query encoded (`/search?q=cell%3A0x…`). Its second line is the transaction's fact; every route
+  // asked is written decoded, its ids shortened.
+  it('a missing cell: two lines that say two things, and the searches asked written decoded', () => {
+    const outpoint = `${HASH}-2`;
+    vi.mocked(useNotFoundEvidence).mockReturnValueOnce({
+      status: 'checked',
+      evidence: {
+        checkedEndpoint: `/cells/${HASH}/2`,
+        query: `cell:${outpoint}`,
+        searchEndpoints: [
+          `/search?q=${encodeURIComponent(`cell:${outpoint}`)}`,
+          `/search?q=${encodeURIComponent(`tx:${HASH}`)}`,
+        ],
+        finding: '/search: no cell at this out point either; its transaction is in block #12',
+        reason: 'its transaction is in block #12 and has no output 2.',
+        alternative: {
+          label: 'Transaction in Block #12',
+          href: `/tx/${HASH}`,
+          resultType: 'transaction',
+          matchKind: 'exact_hash',
+        },
+      },
+    });
+    render(
+      <MemoryRouter initialEntries={[`/mainnet/cell/${outpoint}`]}>
+        <NotFoundPage
+          entity={{ kind: 'cell', identifier: outpoint, checkedEndpoint: `/cells/${HASH}/2` }}
+          standalone
+        />
+      </MemoryRouter>
+    );
+    const lines = verseLines(screen.getByRole('heading', { level: 1 }));
+    expect(lines.slice(0, 2)).toEqual([
+      'no cell at this out point.',
+      'its transaction is in block #12 and has no output 2.',
+    ]);
+    const short = `${HASH.slice(0, 10)}…${HASH.slice(-6)}`;
+    const facts = factLines()[0];
+    expect(facts).toHaveTextContent(
+      `checked /cells/${short}/2 → 404 · and /search?q=cell:${short}-2 · and /search?q=tx:${short} · open Transaction in Block #12`
+    );
+    expect(facts).not.toHaveTextContent('%3A');
+    expect(screen.getByRole('link', { name: /^open Transaction in Block #12/ })).toHaveAttribute(
+      'href',
+      `/mainnet/tx/${HASH}`
+    );
   });
 
   it('shows lookup failure as uncertainty, not a fabricated absence', () => {
@@ -231,7 +280,7 @@ describe('NotFoundPage', () => {
       evidence: {
         checkedEndpoint: '/forks/7/a9bc1b75',
         query: null,
-        searchEndpoint: null,
+        searchEndpoints: [],
         finding: null,
         reason: null,
       },

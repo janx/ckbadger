@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { api } from '@/lib/api';
+import { api, type SearchResponse } from '@/lib/api';
 import { resolveNotFoundEvidence, useNotFoundEvidence } from '@/lib/not-found-evidence';
 
 const hash = `0x${'a'.repeat(64)}`;
@@ -218,6 +218,95 @@ describe('not-found identifier evidence', () => {
       )
     ).rejects.toThrow('Invalid entity evidence endpoint');
     expect(search).not.toHaveBeenCalled();
+  });
+
+  // Polish lane O (6.5): the cell 404's two lines said one thing ("no cell at this out point." /
+  // "the index has seen no cell at this out point."). On a miss the page asks the out point's
+  // transaction, so its second line states another fact: where the transaction is, or that no
+  // transaction has the hash either.
+  describe('a missing cell: its transaction asked (polish 6.5)', () => {
+    const outpoint = `${hash}-2`;
+    const cellQuery = `cell:${outpoint}`;
+    const txQuery = `tx:${hash}`;
+    const asked = (txResults: SearchResponse['results']) =>
+      vi.fn(
+        async (query: string): Promise<SearchResponse> => ({
+          query,
+          results: query === cellQuery ? [] : txResults,
+        })
+      );
+    const entity = {
+      kind: 'cell' as const,
+      identifier: outpoint,
+      checkedEndpoint: `/cells/${hash}/2`,
+    };
+
+    it('says the block its committed transaction is in and that it has no such output', async () => {
+      const search = asked([
+        {
+          resultType: 'transaction',
+          id: hash,
+          label: 'Transaction in Block',
+          blockNumber: 12,
+          url: `/tx/${hash}`,
+          matchKind: 'exact_hash',
+        },
+      ]);
+      const evidence = await resolveNotFoundEvidence(entity, search);
+      expect(search.mock.calls.map(([query]) => query)).toEqual([cellQuery, txQuery]);
+      expect(evidence.searchEndpoints).toEqual([
+        `/search?q=${encodeURIComponent(cellQuery)}`,
+        `/search?q=${encodeURIComponent(txQuery)}`,
+      ]);
+      expect(evidence.reason).toBe('its transaction is in block #12 and has no output 2.');
+      expect(evidence.alternative).toEqual({
+        label: 'Transaction in Block #12',
+        href: `/tx/${hash}`,
+        resultType: 'transaction',
+        matchKind: 'exact_hash',
+      });
+    });
+
+    it('says a transaction not yet in a block has no cells yet', async () => {
+      const search = asked([
+        {
+          resultType: 'transaction',
+          id: hash,
+          label: 'Pending transaction',
+          url: `/tx/${hash}`,
+          matchKind: 'exact_hash',
+        },
+      ]);
+      const evidence = await resolveNotFoundEvidence(entity, search);
+      expect(evidence.reason).toBe(
+        'its transaction is not in a block yet; its outputs are cells once it is.'
+      );
+      expect(evidence.alternative?.href).toBe(`/tx/${hash}`);
+    });
+
+    it('says no transaction has the hash either where none does', async () => {
+      const search = asked([]);
+      const evidence = await resolveNotFoundEvidence(entity, search);
+      expect(evidence.reason).toBe('no transaction has this hash either.');
+      expect(evidence.alternative).toBeUndefined();
+      // the second line is another fact than the first ("no cell at this out point.")
+      expect(evidence.reason).not.toMatch(/no cell at this out point/);
+    });
+
+    it('takes no unrelated hit for the transaction', async () => {
+      const search = asked([
+        {
+          resultType: 'transaction',
+          id: hash,
+          label: 'Wrong route',
+          blockNumber: 12,
+          url: `/tx/0x${'b'.repeat(64)}`,
+          matchKind: 'exact_hash',
+        },
+      ]);
+      const evidence = await resolveNotFoundEvidence(entity, search);
+      expect(evidence.reason).toBe('no transaction has this hash either.');
+    });
   });
 
   it('reports the exact search cell label without deriving live or spent from its wording', async () => {
