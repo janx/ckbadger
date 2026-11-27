@@ -2,9 +2,9 @@ import type { FiberNetwork, FiberPair, FiberParty } from '@/lib/api';
 import { connectedComponents, kamadaKawaiLayout, type LayoutPoint } from '@/lib/graph-layout';
 import { SVG_TEXT, lineAscentPx } from '@/lib/chart-type';
 import { descentPx, textPx, tightLinePx } from '@/lib/type-metrics';
+import { shortenAddress, shortenHash, type ShortSize } from '@/lib/shorten';
 
-/** A party's label: its last six characters, at the label size, under a 3 px halo. */
-const LABEL_CHARS = 6;
+/** A party's label: its short form (`partyShort`), at the label size, under a 3 px halo. */
 const LABEL_HALO = 3;
 /** The open-channel ring is drawn at r + 3 with a 1.2 px stroke: it reaches r + 4. */
 const RING = 4;
@@ -24,11 +24,6 @@ export const FIBER_GRAPH = {
   /** From this canvas width the islands keep the right strip; narrower, they sink under (R4). */
   sideFrom: 720,
   /**
-   * Half of a six-character label at the label size (0.6 em a character) with its 3 px halo,
-   * rounded up: 24 at 12 px.
-   */
-  labelHalf: Math.ceil((textPx(LABEL_CHARS, SVG_TEXT.label) + LABEL_HALO) / 2),
-  /**
    * A label's baseline under its circle: its tight line starts under the ring's reach (r + 4), so
    * the baseline is the ring and the line's ascent under the circle (15.4 px at 12 px; it was 14,
    * the line reaching 1 px into the ring).
@@ -43,10 +38,29 @@ const PAIR_SPAN = 60;
 /** The box a larger island is laid out in, inside its slot. */
 const ISLAND_BOX = { w: 120, h: 70 } as const;
 
+/** Where a party's label stands: its anchor point, its baseline, and the box it covers. */
+export interface FiberLabelPlace {
+  x: number;
+  y: number;
+  anchor: 'start' | 'middle' | 'end';
+  box: Box;
+  /** No pair's line, no party and no other label under it (polish 2026-11-26, 3.8). */
+  clear: boolean;
+}
+
+interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
 export interface FiberGraphNode {
   id: string;
   party: FiberParty;
+  /** The party's short form (`partyShort`), the one the channels table writes it in. */
   label: string;
+  labelAt: FiberLabelPlace;
   x: number;
   y: number;
   /** 5 + 2.2·√(channels it took part in). */
@@ -97,8 +111,17 @@ export interface FiberGraphModel {
 export const pairKey = (pair: FiberPair) =>
   `${pair.firstLockScriptHash}:${pair.secondLockScriptHash}`;
 
-/** The last six characters of the party's address, or of its lock hash when none is indexed. */
-export const partyTail = (party: FiberParty) => (party.address ?? party.lockScriptHash).slice(-6);
+/**
+ * A party in its short form (lib/shorten.ts): its address, else its lock hash, at a size — the one
+ * form the channels table writes it in (polish 2026-11-26, 3.8: the graph called a party by the
+ * last six characters of it, the table by `ckb1…` and eight).
+ */
+export const partyShort = (party: FiberParty, size: ShortSize) =>
+  party.address ? shortenAddress(party.address, size) : shortenHash(party.lockScriptHash, size);
+
+/** Half a label's run at the label size with its 3 px halo, rounded up. */
+const labelHalf = (label: string) =>
+  Math.ceil((textPx(label.length, SVG_TEXT.label) + LABEL_HALO) / 2);
 
 function fit(
   points: Map<string, LayoutPoint>,
@@ -166,17 +189,17 @@ export function fiberGraphData(network: FiberNetwork): FiberGraphData {
 /** 5 + 2.2·√(channels it took part in): the same circle at every width. */
 const radius = (party: FiberParty) => 5 + 2.2 * Math.sqrt(party.channels);
 /** How far a party reaches sideways from its centre: its ring, or half its label. */
-const reachX = (r: number) => Math.max(r + RING, FIBER_GRAPH.labelHalf);
+const reachX = (r: number, label: string) => Math.max(r + RING, labelHalf(label));
 const reachUp = (r: number) => r + RING;
 const reachDown = (r: number) => r + FIBER_GRAPH.labelDrop + descentPx(SVG_TEXT.label);
 
 /**
- * How far a party of radius `r` reaches from its centre: its ring or half its label across, its
- * ring up, its label's baseline and descenders down. The picture derives its box from these, so
- * nothing it draws lies outside its viewBox (material pass v2 leftovers: the graph is framed).
+ * How far a party of radius `r` and its label reach from its centre when the label stands under
+ * it (the room the layout keeps for every party): its ring or half its label across, its ring up,
+ * its label's baseline and descenders down.
  */
-export function fiberNodeReach(r: number): { x: number; up: number; down: number } {
-  return { x: reachX(r), up: reachUp(r), down: reachDown(r) };
+export function fiberNodeReach(r: number, label: string): { x: number; up: number; down: number } {
+  return { x: reachX(r, label), up: reachUp(r), down: reachDown(r) };
 }
 
 /** Space kept between two parties' footprints (ring and label) after separation. */
@@ -193,12 +216,19 @@ function separate(
   ids: readonly string[],
   positions: Map<string, LayoutPoint>,
   radiusOf: (id: string) => number,
+  labelOf: (id: string) => string,
   width: number,
   top: number
 ): void {
   const boxes = ids.map((id) => {
     const r = radiusOf(id);
-    return { id, p: { ...positions.get(id)! }, x: reachX(r), up: reachUp(r), down: reachDown(r) };
+    return {
+      id,
+      p: { ...positions.get(id)! },
+      x: reachX(r, labelOf(id)),
+      up: reachUp(r),
+      down: reachDown(r),
+    };
   });
   const clampX = (b: (typeof boxes)[number]) => {
     b.p.x = Math.min(width - b.x, Math.max(b.x, b.p.x));
@@ -253,8 +283,11 @@ function layoutComponent(
  * which the layout refuses a canvas under. A box narrower than it is no room to draw yet
  * (`useElementWidth`'s minimum).
  */
-export function fiberGraphMinimum(data: FiberGraphData): number {
-  return Math.max(1, ...data.parties.map((party) => 2 * reachX(radius(party))));
+export function fiberGraphMinimum(data: FiberGraphData, size: ShortSize): number {
+  return Math.max(
+    1,
+    ...data.parties.map((party) => 2 * reachX(radius(party), partyShort(party, size)))
+  );
 }
 
 /**
@@ -262,12 +295,18 @@ export function fiberGraphMinimum(data: FiberGraphData): number {
  * and the islands either keep a strip at its right (wide canvases, the desktop board) or sink into
  * a row under it, wrapping to further rows. Nothing is scaled and nothing reaches past the width.
  */
-export function fiberGraphLayout(data: FiberGraphData, width: number): FiberGraphModel {
+export function fiberGraphLayout(
+  data: FiberGraphData,
+  width: number,
+  size: ShortSize
+): FiberGraphModel {
   if (!Number.isFinite(width) || width <= 0)
     throw new Error(`Fiber graph: invalid canvas width ${width}`);
   const { byId, links, components } = data;
   const r = (id: string) => radius(byId.get(id)!);
-  const widest = fiberGraphMinimum(data);
+  const label = (id: string) => partyShort(byId.get(id)!, size);
+  const reach = (id: string) => reachX(r(id), label(id));
+  const widest = fiberGraphMinimum(data, size);
   if (widest > width)
     throw new Error(
       `Fiber graph: a ${width} px canvas cannot hold its biggest party (${Math.ceil(widest)} px)`
@@ -282,14 +321,17 @@ export function fiberGraphLayout(data: FiberGraphData, width: number): FiberGrap
   if (strip) {
     height = Math.max(minHeight, pad + 40 + rest.length * SIDE_SLOT + pad);
     if (components.length) {
+      // the margin across holds the widest party's reach (a 17-glyph lock hash label reaches 63
+      // px, past the 48 px pad)
+      const across = Math.max(pad, ...components[0].map(reach));
       for (const [id, p] of fit(layoutComponent(components[0], links), {
-        x0: pad,
-        x1: (sideX ?? width) - pad,
+        x0: across,
+        x1: (sideX ?? width) - across,
         y0: pad,
         y1: minHeight - pad,
       }))
         positions.set(id, p);
-      separate(components[0], positions, r, sideX ?? width, 0);
+      separate(components[0], positions, r, label, sideX ?? width, 0);
       const bottom = Math.max(
         ...components[0].map((id) => positions.get(id)!.y + reachDown(r(id)))
       );
@@ -300,16 +342,18 @@ export function fiberGraphLayout(data: FiberGraphData, width: number): FiberGrap
       const ordered = [...members].sort((a, b) => byId.get(b)!.channels - byId.get(a)!.channels);
       // An island keeps inside the canvas by its parties' reach (ring or label), like the main
       // component: the contract is that nothing reaches past the width.
+      // a pair stands across the strip, its first party at the strip's left by its reach, its
+      // second at the canvas's right by its own, 30 px lower (a lone party at the left)
       if (ordered.length <= 2) {
         ordered.forEach((id, j) =>
           positions.set(id, {
-            x: Math.min(sideX! + 30 + j * 80, width - reachX(r(id))),
+            x: j === 0 ? sideX! + reach(id) : width - reach(id),
             y: y0 + j * 30,
           })
         );
         return;
       }
-      const mx = Math.max(...ordered.map((id) => reachX(r(id))));
+      const mx = Math.max(...ordered.map(reach));
       for (const [id, p] of fit(layoutComponent(members, links), {
         x0: sideX! + mx,
         x1: width - mx,
@@ -323,9 +367,8 @@ export function fiberGraphLayout(data: FiberGraphData, width: number): FiberGrap
     let bottom = 0;
     if (components.length) {
       const main = components[0];
-      const radii = main.map(r);
-      const mx = Math.max(...radii.map(reachX));
-      const top = Math.max(...radii.map(reachUp));
+      const mx = Math.max(...main.map(reach));
+      const top = Math.max(...main.map((id) => reachUp(r(id))));
       const boxW = width - 2 * mx;
       // A Kamada–Kawai picture is round; a phone column is narrow, so the box is a little taller
       // than it is wide (pages scroll down, not across).
@@ -337,7 +380,7 @@ export function fiberGraphLayout(data: FiberGraphData, width: number): FiberGrap
         y1: top + boxH,
       }))
         positions.set(id, p);
-      separate(main, positions, r, width, 0);
+      separate(main, positions, r, label, width, 0);
       bottom = Math.max(...main.map((id) => positions.get(id)!.y + reachDown(r(id))));
     }
     height = Math.ceil(bottom);
@@ -350,8 +393,11 @@ export function fiberGraphLayout(data: FiberGraphData, width: number): FiberGrap
       const slots = rest.map((members) => {
         const ordered = [...members].sort((a, b) => byId.get(b)!.channels - byId.get(a)!.channels);
         const maxR = Math.max(...ordered.map(r));
-        const inner = ordered.length === 1 ? 0 : ordered.length === 2 ? PAIR_SPAN : ISLAND_BOX.w;
-        const slot = { members, ordered, maxR, w: 2 * reachX(maxR) + inner };
+        const maxReach = Math.max(...ordered.map(reach));
+        // a pair's two parties stand a label apart at least, so their labels under them do not meet
+        const span = Math.max(PAIR_SPAN, 2 * maxReach + FOOTPRINT_GAP);
+        const inner = ordered.length === 1 ? 0 : ordered.length === 2 ? span : ISLAND_BOX.w;
+        const slot = { members, ordered, maxR, maxReach, span, w: 2 * maxReach + inner };
         if (slot.w > width)
           throw new Error(
             `Fiber graph: a ${width} px canvas cannot hold an island of ${ordered.length} parties (${Math.ceil(slot.w)} px)`
@@ -378,10 +424,10 @@ export function fiberGraphLayout(data: FiberGraphData, width: number): FiberGrap
         const y0 = rowTop + up;
         let slotX = 0;
         for (const slot of row) {
-          const mx = reachX(slot.maxR);
+          const mx = slot.maxReach;
           if (slot.ordered.length <= 2)
             slot.ordered.forEach((id, j) =>
-              positions.set(id, { x: slotX + mx + j * PAIR_SPAN, y: y0 })
+              positions.set(id, { x: slotX + mx + j * slot.span, y: y0 })
             );
           else
             for (const [id, p] of fit(layoutComponent(slot.members, links), {
@@ -398,12 +444,12 @@ export function fiberGraphLayout(data: FiberGraphData, width: number): FiberGrap
     }
   }
   const sideIds = new Set(rest.flat());
-  const nodes: FiberGraphNode[] = data.parties.map((party) => {
+  const nodes: Omit<FiberGraphNode, 'labelAt'>[] = data.parties.map((party) => {
     const p = positions.get(party.lockScriptHash)!;
     return {
       id: party.lockScriptHash,
       party,
-      label: partyTail(party),
+      label: partyShort(party, size),
       x: p.x,
       y: p.y,
       r: radius(party),
@@ -437,17 +483,174 @@ export function fiberGraphLayout(data: FiberGraphData, width: number): FiberGrap
   });
   // Thin edges first, so a busy pair's line is drawn on top.
   edges.sort((e1, e2) => e1.pair.channels - e2.pair.channels);
+  const placed = placeLabels(nodes, edges, width, height, islandsNote);
   // Small nodes first, so a hub's label stays on top.
-  nodes.sort((n1, n2) => n1.channels - n2.channels);
+  const labelled = nodes
+    .map((node) => ({ ...node, labelAt: placed.get(node.id)! }))
+    .sort((n1, n2) => n1.channels - n2.channels);
   return {
     width,
     height,
     sideX,
     islandsNote,
     components,
-    nodes,
+    nodes: labelled,
     edges,
     neighbours: data.neighbours,
     unpairedChannels: data.unpairedChannels,
   };
+}
+
+/** The islands' note, as drawn by the picture. */
+export const ISLANDS_NOTE = 'not linked to the rest';
+
+/** Whether the segment (x1, y1)–(x2, y2) meets the box (Liang–Barsky clipping). */
+function segmentMeetsBox(x1: number, y1: number, x2: number, y2: number, b: Box): boolean {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  let t0 = 0;
+  let t1 = 1;
+  for (const [p, q] of [
+    [-dx, x1 - b.x0],
+    [dx, b.x1 - x1],
+    [-dy, y1 - b.y0],
+    [dy, b.y1 - y1],
+  ]) {
+    if (p === 0) {
+      if (q < 0) return false;
+    } else {
+      const t = q / p;
+      if (p < 0) t0 = Math.max(t0, t);
+      else t1 = Math.min(t1, t);
+      if (t0 > t1) return false;
+    }
+  }
+  return true;
+}
+
+const grow = (b: Box, by: number): Box => ({
+  x0: b.x0 - by,
+  y0: b.y0 - by,
+  x1: b.x1 + by,
+  y1: b.y1 + by,
+});
+const meet = (a: Box, b: Box) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+/** Whether a circle meets a box. */
+function circleMeetsBox(cx: number, cy: number, r: number, b: Box): boolean {
+  const nx = Math.max(b.x0, Math.min(cx, b.x1));
+  const ny = Math.max(b.y0, Math.min(cy, b.y1));
+  return Math.hypot(cx - nx, cy - ny) < r;
+}
+
+/**
+ * Where each party's label stands (polish 2026-11-26, finding 3.8: four names were crossed by
+ * pairs' lines). Under its circle where no pair's line meets it (its widest stroke, and a force
+ * close's dashed line, each with the label's halo); else the first place round its ring that no
+ * line meets: under it hanging to either side, over it the same three ways, then sixteen
+ * directions round its ring, on the ring's reach and then 6 and 12 px out. A place is never off
+ * the canvas and never over another party's circle and ring, another party's label (or the place
+ * under that party kept for it until it is placed) or the islands' note, so the place under it is
+ * always there. Where every place meets a line, the one meeting the fewest is taken, and `clear`
+ * says so. The smallest parties are placed first (on mainnet's network it leaves the fewest
+ * crossed).
+ */
+function placeLabels(
+  nodes: readonly Omit<FiberGraphNode, 'labelAt'>[],
+  edges: readonly FiberGraphEdge[],
+  width: number,
+  height: number,
+  islandsNote: FiberGraphModel['islandsNote']
+): Map<string, FiberLabelPlace> {
+  const h = tightLinePx(SVG_TEXT.label);
+  const ascent = lineAscentPx(SVG_TEXT.label);
+  const halo = LABEL_HALO / 2;
+  const lines = edges.flatMap((edge) => [
+    { ...edge, half: Math.max(edge.greyWidth, edge.jadeWidth ?? 0) / 2 + halo },
+    ...(edge.forceClosed ? [{ ...edge.dash, half: 0.5 + halo }] : []),
+  ]);
+  const note: Box[] = [];
+  if (islandsNote) {
+    const w = textPx(ISLANDS_NOTE.length, SVG_TEXT.label);
+    const x0 = islandsNote.anchor === 'end' ? islandsNote.x - w : islandsNote.x;
+    note.push(
+      grow({ x0, y0: islandsNote.y - ascent, x1: x0 + w, y1: islandsNote.y - ascent + h }, halo)
+    );
+  }
+  // every party's place under it is kept for it until it is placed (`separate` keeps those
+  // places apart from every circle and from each other), so a place free of every word and
+  // circle is always there: its own under it
+  const held = new Map(
+    nodes.map((n) => {
+      const w = textPx(n.label.length, SVG_TEXT.label);
+      const top = n.y + n.r + RING;
+      return [n.id, grow({ x0: n.x - w / 2, y0: top, x1: n.x + w / 2, y1: top + h }, halo)];
+    })
+  );
+  const order = [...nodes].sort((a, b) => a.r - b.r || (a.id < b.id ? -1 : 1));
+  const out = new Map<string, FiberLabelPlace>();
+  for (const node of order) {
+    const w = textPx(node.label.length, SVG_TEXT.label);
+    // each place: its anchor, its x and the top of its line. Under it first (centred, then hanging
+    // to either side), over it the same three ways; then sixteen directions round its ring, each
+    // place touching the ring's reach at its angle; each set on the reach, then 6 and 12 px out.
+    const candidates: [FiberLabelPlace['anchor'], number, number][] = [0, 6, 12].flatMap((out) => {
+      const ring = node.r + RING + out;
+      const around = Array.from(
+        { length: 16 },
+        (_, k): [FiberLabelPlace['anchor'], number, number] => {
+          const angle = (k * Math.PI) / 8;
+          const cx = node.x + ring * Math.cos(angle);
+          const cy = node.y + ring * Math.sin(angle);
+          // the box's side or corner nearest the party touches the ring at this angle
+          const anchor =
+            Math.cos(angle) > 0.3 ? 'start' : Math.cos(angle) < -0.3 ? 'end' : 'middle';
+          const top = Math.sin(angle) > 0.3 ? cy : Math.sin(angle) < -0.3 ? cy - h : cy - h / 2;
+          return [anchor, cx, top];
+        }
+      );
+      return [
+        ['middle', node.x, node.y + ring],
+        ['start', node.x - 8, node.y + ring],
+        ['end', node.x + 8, node.y + ring],
+        ['middle', node.x, node.y - ring - h],
+        ['start', node.x - 8, node.y - ring - h],
+        ['end', node.x + 8, node.y - ring - h],
+        ...around,
+      ] as [FiberLabelPlace['anchor'], number, number][];
+    });
+    const scored = candidates.flatMap(([anchor, x, top], rank) => {
+      const x0 = anchor === 'middle' ? x - w / 2 : anchor === 'start' ? x : x - w;
+      const box: Box = { x0, y0: top, x1: x0 + w, y1: top + h };
+      const inked = grow(box, halo);
+      if (inked.x0 < 0 || inked.x1 > width || box.y0 < 0 || box.y1 > height) return [];
+      const crossed = lines.filter((l) =>
+        segmentMeetsBox(l.x1, l.y1, l.x2, l.y2, grow(box, l.half))
+      ).length;
+      const covered =
+        // every other party's circle and ring (the places are built outside its own)
+        nodes.filter((n) => n !== node && circleMeetsBox(n.x, n.y, n.r + RING + halo, box)).length +
+        [...held].filter(([id, t]) => id !== node.id && meet(t, inked)).length +
+        note.filter((t) => meet(t, inked)).length;
+      return [
+        {
+          place: { x, y: top + ascent, anchor, box, clear: !crossed && !covered },
+          crossed,
+          covered,
+          rank,
+        },
+      ];
+    });
+    if (scored.length === 0)
+      throw new Error(`Fiber graph: no place on the canvas for the label of party ${node.label}`);
+    const best = scored.reduce((a, b) =>
+      b.covered < a.covered ||
+      (b.covered === a.covered &&
+        (b.crossed < a.crossed || (b.crossed === a.crossed && b.rank < a.rank)))
+        ? b
+        : a
+    );
+    held.set(node.id, grow(best.place.box, halo));
+    out.set(node.id, best.place);
+  }
+  return out;
 }
