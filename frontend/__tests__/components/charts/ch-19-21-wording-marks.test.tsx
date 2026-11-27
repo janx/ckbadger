@@ -203,6 +203,58 @@ describe('chart wording and marks (CH-19, CH-21)', () => {
     expect(rows[1]).toHaveTextContent(/^Others beyond the top 1/);
   });
 
+  // Lane K (polish 2026-11-26, 4.4): the ranking takes its section's width, its bars on one scale
+  // written over them, and its remainder draws no bar, so it never reads as the largest rank.
+  it('draws the ranking across the section, its bars on the ranks’ scale, the remainder barless', async () => {
+    const share = {
+      title: 'Scripts',
+      series: [
+        { key: 'top0', label: 'Default Lock', color: '#a' },
+        { key: 'top1', label: '.bit Lock', color: '#b' },
+        { key: 'others', label: 'Others', color: '#c' },
+      ],
+      data: [
+        {
+          date: '2024-01-03',
+          // Default Lock 26.20 %, .bit Lock 12.77 %, the rest 61.03 %: larger than any rank
+          values: {
+            top0: '2620',
+            top1: '1277',
+            others: '6103',
+            total: '10000',
+            drawnTotal: '3897',
+          },
+        },
+      ],
+      bands: [
+        { key: 'top0', label: 'Default Lock', members: ['top0'] },
+        { key: 'top1', label: '.bit Lock', members: ['top1'] },
+        { key: 'others', label: 'Others', members: ['others'] },
+      ],
+    };
+    vi.mocked(api.getMostUtilizedScriptsChart).mockResolvedValue({
+      title: 'Scripts',
+      usedShare: share,
+      capacityShare: share,
+    });
+    const { container } = render(<ChartDetail slug="most-utilized-scripts" />);
+    const ranking = await screen.findByRole('list', { name: 'Scripts ranking' });
+    const board = container.querySelector('[data-ranking]')!;
+    // no measure: the list takes its section's width (it was max-w-3xl, 768 px)
+    expect(board.className).not.toMatch(/max-w/);
+    // the scale written where the bars are: 0 … 30%, the ranks' rounded maximum
+    expect(board.querySelector('[data-ranking-scale]')).toHaveTextContent(/^0\s*30%$/);
+    const rows = within(ranking).getAllByRole('listitem');
+    const fill = (row: HTMLElement) =>
+      row.querySelector<HTMLElement>('.bg-jade')?.style.width ?? null;
+    expect(fill(rows[0])).toBe('87.3333%');
+    expect(fill(rows[1])).toBe('42.5667%');
+    // the remainder, 61.03 % of the whole, draws no bar
+    expect(rows[2]).toHaveTextContent(/^Others beyond the top 2/);
+    expect(fill(rows[2])).toBeNull();
+    expect(rows[2]).toHaveAttribute('data-remainder', 'true');
+  });
+
   it('draws the target line over the data, keyed by the same drawn dash', () => {
     const { container } = render(
       <Chart

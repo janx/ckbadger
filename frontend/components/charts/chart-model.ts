@@ -16,6 +16,7 @@ import {
   formatScaledInteger,
 } from '@/lib/exact-integer';
 import { MINUS, niceStep, stepDecimals } from '@/lib/chart-ticks';
+import { resourceScale } from '@/components/blocks/block-visual';
 import { cellSizeBucketLabel, formatDateWindow, withUnit } from '@/lib/format-unit';
 import { formatCount } from '@/lib/format-count';
 import {
@@ -159,8 +160,13 @@ export interface ChartModel {
     label: string;
     value: string;
     share: string;
-    /** The bar's width, % of the whole from the exact parts (never read back from `share`). */
-    width: number;
+    /**
+     * The bar's width, % of the ranking's one scale (`rankedScale`), from the exact parts (never
+     * read back from `share`); null for the remainder, which is no rank and draws no bar (lane K,
+     * 4.4: drawn on the whole, rows 2–20 were 10–40 px stubs and the longest bar on the page could
+     * be "Others beyond the top 20").
+     */
+    width: number | null;
     href?: string;
     /** The full identity a shortened label stands for, as the link's hover title (CH-03). */
     title?: string;
@@ -170,6 +176,12 @@ export interface ChartModel {
     remainder?: boolean;
     assetClass?: AssetClass;
   }[];
+  /**
+   * The scale a ranking's bars are drawn on (lane K, 4.4), in hundredths of a percent of the whole:
+   * the ranked rows' rounded maximum (`resourceScale`, ruling R7, the lists' one rule), written
+   * where the bars are, "0 … 30%".
+   */
+  rankedScale?: number;
   /** Card preview of a ranking: the top five plus an exact "Others" for every remaining rank. */
   rankedPreview?: { rows: RankedPreviewRow[] };
   /** Exact signed day-over-day change in occupied CKB, when the source is knowledge size. */
@@ -1021,6 +1033,25 @@ function barWidth(part: bigint, total: bigint): number {
 }
 
 /**
+ * A ranking's bars on its one scale (lane K, 4.4): each ranked part's share of the whole in
+ * hundredths of a percent, cut, drawn on the rounded maximum of the ranks' shares (`resourceScale`,
+ * ruling R7, as every list's bars), so the first rank's bar nearly fills its track and the rest
+ * compare with it. A remainder is no rank: it is not on the scale. No whole, no bar.
+ */
+export function rankedBars(
+  parts: readonly bigint[],
+  total: bigint
+): { scale: number; widths: number[] } {
+  const hundredths = parts.map((part) => {
+    if (part < BigInt(0) || part > total)
+      throw new Error(`a ranked part of ${part} outside its whole ${total}`);
+    return total === BigInt(0) ? 0 : Number(formatScaledInteger(part * BigInt(10000), total, 0));
+  });
+  const scale = resourceScale(hundredths);
+  return { scale, widths: hundredths.map((h) => Math.round((h / scale) * 1000000) / 10000) };
+}
+
+/**
  * Top five ranked entries plus one "Others" row for the remainder of the total, so the card never
  * drops ranks six and beyond (CH-01): the route's figure where it states one (a share history's
  * rest), never rounded shares; a zero remainder (or zero total) has no "Others" row.
@@ -1224,21 +1255,26 @@ function shareRows(
     (nameCount.get(shownName(entry)) ?? 0) > 1 && entry.id
       ? `${shownName(entry)} · ${shortenHash(fullSeriesId(entry.id), 'tight')}`
       : shownName(entry);
+  // the ranks' bars on their one scale; the remainder draws none (lane K, 4.4)
+  const bars = rankedBars(
+    named.map((entry) => entry.shannons),
+    total
+  );
   const rankedRows = [...named, ...others].map((entry) =>
     entry.label === othersKey
       ? {
           label: `Others beyond the top ${named.length}`,
-          // a remainder, not a rank: it is not numbered (CH-21)
+          // a remainder, not a rank: it is not numbered (CH-21), and draws no bar (lane K, 4.4)
           remainder: true,
           value: entry.value,
           share: share(entry.shannons),
-          width: barWidth(entry.shannons, total),
+          width: null,
         }
       : {
           label: distinctLabel(entry),
           value: entry.value,
           share: share(entry.shannons),
-          width: barWidth(entry.shannons, total),
+          width: bars.widths[named.indexOf(entry)],
           ...(entry.id ? { href: rankedSeriesHref(entry.id, entry.label) } : {}),
           ...(definition.source === 'assets'
             ? { assetClass: assetLabel(entry.label).assetClass }
@@ -1254,6 +1290,7 @@ function shareRows(
     kind: 'ranked',
     latest: { label: last.date, raw: leader.value, display: summary(leader.value, 'CKB') },
     rankedRows,
+    rankedScale: bars.scale,
     rankedPreview: {
       rows: rankedPreviewRows(
         named.map((entry) => ({
@@ -1387,7 +1424,8 @@ function minerRows(
         // D1 hand-back): the API's percentage is floored at four decimals, so 1 block of 1,000,000
         // read 0.00%.
         share: percent2(BigInt(miner.blocksMined)),
-        width: barWidth(BigInt(miner.blocksMined), BigInt(payload.totalBlocks)),
+        // on the ranking's one scale, set below (lane K, 4.4)
+        width: 0 as number | null,
         href: miner.address
           ? `/address/${miner.address}`
           : `/address/${miner.minerLockHash.replace(/^0x/, '')}`,
@@ -1397,7 +1435,12 @@ function minerRows(
       blocks: BigInt(miner.blocksMined),
     };
   });
-  const rankedRows = miners.map((miner) => miner.row);
+  // the miners' bars on their one scale, the rounded maximum of their shares (lane K, 4.4)
+  const bars = rankedBars(
+    miners.map((miner) => miner.blocks),
+    BigInt(payload.totalBlocks)
+  );
+  const rankedRows = miners.map((miner, i) => ({ ...miner.row, width: bars.widths[i] }));
   const window = formatDateWindow(payload.fromDate, payload.toDate);
   const leader = miners[0]?.row;
   return {
@@ -1416,6 +1459,7 @@ function minerRows(
       : null,
     window: { from: payload.fromDate, to: payload.toDate, totalBlocks: payload.totalBlocks },
     rankedRows,
+    rankedScale: bars.scale,
     rankedPreview: {
       rows: rankedPreviewRows(
         miners.map((miner) => ({
