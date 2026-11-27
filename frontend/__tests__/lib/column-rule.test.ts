@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { columnVoice } from '@/lib/column-rule';
+import { columnVoice, UNSERVED } from '@/lib/column-rule';
 
 // Polish 2026-11-26, finding 2.6: over the rows drawn, a column of nothing is not drawn and a value
 // more than half of the rows say steps back.
@@ -24,5 +24,13 @@ describe('columnVoice: the quiet and the empty of a column, over the rows drawn'
   it('compares nothing in a column of one row', () => {
     expect(columnVoice(['×1.00'])).toEqual({ empty: false, common: null });
     expect(columnVoice([])).toEqual({ empty: false, common: null });
+  });
+
+  // I2 (READ-E E10): a value the API did not serve says something (the column is drawn), and it
+  // is never the column's own value: a page where most rows failed draws the failure as it is.
+  it('never takes a value not served for the common one, nor for nothing', () => {
+    expect(columnVoice([UNSERVED, UNSERVED, '×1.00'])).toEqual({ empty: false, common: null });
+    expect(columnVoice([UNSERVED, null, null])).toEqual({ empty: false, common: null });
+    expect(columnVoice(['×1.00', '×1.00', UNSERVED]).common).toBe('×1.00');
   });
 });

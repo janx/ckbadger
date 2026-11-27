@@ -639,7 +639,9 @@ describe('ListTable: the quiet and the empty of a column (polish 2.6)', () => {
       .slice(1)
       .map((tr) => tr.querySelectorAll('td')[1] as HTMLElement);
 
-  it('draws no column where no row says anything, and its width goes to the table', () => {
+  // Re-pinned on purpose (I2, READ-E E2): an empty column is not drawn (no head, no words) but
+  // its room is kept, so a list keeps its shape across its pages (it gave its width to the table)
+  it('draws no head and no words where no row says anything, and keeps the column’s room', () => {
     stubChartWidth(608);
     render(draw(rows('×1.00', '×2.00')));
     const t = screen.getByRole('table');
@@ -648,8 +650,8 @@ describe('ListTable: the quiet and the empty of a column (polish 2.6)', () => {
         .getAllByRole('columnheader')
         .map((h) => h.textContent)
     ).toEqual(['Name', 'Ratio']);
-    expect(t.querySelectorAll('col')).toHaveLength(2);
-    expect(t).toHaveStyle({ minWidth: '200px' });
+    expect(t.querySelectorAll('col')).toHaveLength(3);
+    expect(t).toHaveStyle({ minWidth: '300px' });
   });
 
   it('steps back the cells of the value most rows say; the exceptions keep the column’s ink', () => {
@@ -728,5 +730,105 @@ describe('ListTable: a column head says what its column is on hover (polish 2.5)
       'What the participants received'
     );
     expect(screen.getByRole('columnheader', { name: 'Name' })).not.toHaveAttribute('title');
+  });
+});
+
+// I2 (READ-E E2, E9): the column rule does not reshape a list between its pages, and has one path.
+describe('ListTable: the column rule keeps a list’s shape across its pages (I2)', () => {
+  type Cell = { id: string; guard: string | null; size: string };
+  const cols: ListColumn<Cell>[] = [
+    { key: 'id', label: 'Cell', minWidth: 120, render: (c) => c.id },
+    {
+      key: 'guard',
+      label: 'Also guarded by',
+      minWidth: 100,
+      width: 'auto',
+      says: (c) => c.guard,
+      render: (c) => c.guard ?? '—',
+    },
+    {
+      key: 'size',
+      label: 'Occupied',
+      minWidth: 80,
+      numeric: true,
+      says: (c) => c.size,
+      render: (c) => c.size,
+    },
+  ];
+  const page = (guard: string | null): Cell[] => [
+    { id: 'a', guard: null, size: '61 B' },
+    { id: 'b', guard, size: '61 B' },
+  ];
+  const draw = (rows: Cell[]) => (
+    <ListTable
+      label="Cells"
+      columns={cols}
+      rows={rows}
+      rowKey={(c) => c.id}
+      mobileRow={(c) => <span>{c.id}</span>}
+    />
+  );
+
+  it('chooses its form from every column, drawn or not: no page turns to cards for a column it left', () => {
+    // 300 px of columns; a page without a guard would need 200
+    stubChartWidth(250);
+    const { container, rerender } = render(draw(page(null)));
+    expect(container.firstElementChild).toHaveAttribute('data-list-form', 'rows');
+    rerender(draw(page('xUDT')));
+    expect(container.firstElementChild).toHaveAttribute('data-list-form', 'rows');
+  });
+
+  it('keeps an empty column’s room, with no head and no words, so no column moves between pages', () => {
+    stubChartWidth(608);
+    const { rerender } = render(draw(page(null)));
+    const t = screen.getByRole('table');
+    expect(
+      within(t)
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent)
+    ).toEqual(['Cell', 'Occupied']);
+    // the room stays: three tracks, the empty one's head and cells drawn with nothing in them
+    expect(t.querySelectorAll('col')).toHaveLength(3);
+    expect(t).toHaveStyle({ minWidth: '300px' });
+    const spacer = t.querySelector('thead [data-empty-column]')!;
+    expect(spacer).toHaveAttribute('aria-hidden', 'true');
+    expect(spacer.textContent).toBe('');
+    for (const tr of t.querySelectorAll('tbody tr'))
+      expect(tr.querySelector('[data-empty-column]')!.textContent).toBe('');
+    rerender(draw(page('xUDT')));
+    expect(screen.getByRole('columnheader', { name: 'Also guarded by' })).toBeInTheDocument();
+    expect(screen.getByRole('table').querySelectorAll('col')).toHaveLength(3);
+  });
+
+  it('reads each column’s own voice: a key in both tables that one states says nothing of the other', () => {
+    stubChartWidth(250);
+    const full: ListColumn<Cell>[] = [
+      cols[0],
+      {
+        key: 'size',
+        label: 'Occupied',
+        minWidth: 200,
+        numeric: true,
+        says: (c) => c.size,
+        render: (c) => c.size,
+      },
+    ];
+    const narrow: ListColumn<Cell>[] = [
+      cols[0],
+      { key: 'size', label: 'Occ.', minWidth: 100, numeric: true, render: (c) => c.size },
+    ];
+    render(
+      <ListTable
+        label="Cells"
+        columns={full}
+        narrowColumns={narrow}
+        rows={page(null)}
+        rowKey={(c) => c.id}
+        mobileRow={(c) => <span>{c.id}</span>}
+      />
+    );
+    const t = screen.getByRole('table');
+    // the narrow table's column states nothing: drawn as it renders, nothing set back
+    expect(t.querySelectorAll('td.quiet')).toHaveLength(0);
   });
 });

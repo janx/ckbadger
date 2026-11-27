@@ -1141,3 +1141,18 @@ describe('the inventory’s phone rows: every field on its line and in its place
     ]);
   });
 });
+
+// I2 (READ-E E10): a ratio the route did not serve is never the column's own value, never dimmed.
+describe('a ratio not served is drawn as it is (I2)', () => {
+  it('never sets back "Unavailable", whatever its share of the page', () => {
+    const rows = ['a1', 'a2', 'a3'].map((id, i) => ({
+      ...asset,
+      id: '0x' + id.repeat(32),
+      hMultiplier: i < 2 ? null : '1.63',
+    }));
+    render(<InventoryRows assetType="token" rows={rows} />);
+    const table = screen.getByRole('table');
+    for (const row of [1, 2])
+      expect(cellUnder(table, row, 'CKB held ÷ occupied')).not.toHaveClass('quiet');
+  });
+});

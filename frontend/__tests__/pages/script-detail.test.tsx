@@ -866,8 +866,12 @@ describe('ScriptDetailPage', () => {
       .getAllByRole('columnheader')
       .map((h) => h.textContent);
     expect(heads).not.toContain('Also guarded by');
+    // re-pinned on purpose (I2, READ-E E2): the empty column keeps its room, an unnamed head cell
+    // with empty cells under it, so a column is found by its place in the head row
+    const headRow = Array.from(cells.querySelector('thead tr')!.children);
+    expect(headRow.filter((c) => c.hasAttribute('data-empty-column'))).toHaveLength(1);
     const column = (name: string) => {
-      const i = heads.indexOf(name);
+      const i = headRow.findIndex((c) => c.textContent === name);
       return within(cells)
         .getAllByRole('row')
         .slice(1)
@@ -882,6 +886,54 @@ describe('ScriptDetailPage', () => {
     ]);
     expect(column('Created').every((td) => td.classList.contains('quiet'))).toBe(true);
     expect(column('Capacity').some((td) => td.classList.contains('quiet'))).toBe(false);
+  });
+
+  // I2 (READ-E E2 c, E10): the rule reads what the cell writes, the type's name, not the type
+  // instance behind it: cells of two xUDT tokens both say "xUDT", so it is the column's own value.
+  // A value not served (the burn cell's virtual size) is never the common value, never set back.
+  it('sets back the type the cells write, whatever instance stands behind it', async () => {
+    const typed = (i: number, hash: string) => ({
+      txHash: `0x${String(i).repeat(64)}`,
+      outputIndex: i,
+      capacity: `${14200000000 + i}`,
+      commonKnowledgeSize: `${14200000000 + i * 100000000}`,
+      lockScriptHash: `0xlive${i}`,
+      dataSize: 16,
+      createdAtBlock: 100 + i,
+      typeScriptHash: hash,
+      typeCodeHash: `0x${'5e'.repeat(32)}`,
+      typeHashType: 'type' as const,
+      typeScriptName: 'xUDT',
+      typeScriptNameBy: null,
+    });
+    const page = pagedRead({
+      data: [
+        typed(1, `0x${'a1'.repeat(32)}`),
+        typed(2, `0x${'b2'.repeat(32)}`),
+        typed(3, `0x${'c3'.repeat(32)}`),
+      ],
+      total: 3,
+      limit: 50,
+      hasMore: false,
+      nextCursor: null,
+    });
+    vi.mocked(api.getCellsByScriptRef).mockImplementation(
+      byScript(({ codeHash, hashType }) =>
+        codeHash === sharedVersionCodeHash && hashType === 'type' ? page : emptyCells
+      )
+    );
+    render(<ScriptDetailPage name="SECP256K1_BLAKE160" />);
+    const cells = await screen.findByRole('table', { name: 'Its cells' });
+    const heads = within(cells)
+      .getAllByRole('columnheader')
+      .map((h) => h.textContent);
+    const i = heads.indexOf('Also guarded by');
+    const guards = within(cells)
+      .getAllByRole('row')
+      .slice(1)
+      .map((tr) => tr.children[i] as HTMLElement);
+    expect(guards.map((td) => td.textContent)).toEqual(['xUDT', 'xUDT', 'xUDT']);
+    expect(guards.every((td) => td.classList.contains('quiet'))).toBe(true);
   });
 
   it('says so when no live cell uses the script', async () => {

@@ -23,6 +23,7 @@ import { formatCompositionTier } from '@/lib/asset-utils';
 import type { CSSProperties, ReactNode } from 'react';
 import { COMPOSITION_BADGES } from '@/lib/design-tokens';
 import { cn } from '@/lib/utils';
+import { UNSERVED } from '@/lib/column-rule';
 import { percentOf } from '@/lib/format-unit';
 import { PHONE_PART_GAP_PX, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { UNAVAILABLE, WIDEST_CKB_HELD, WIDEST_ROW_COUNT } from '@/lib/list-bounds';
@@ -378,7 +379,8 @@ const RATIO_COLUMN: ListColumn<Asset> = {
   label: 'CKB held ÷ occupied',
   minWidth: H_MULT_PX,
   numeric: true,
-  says: (a) => (a.hMultiplier === null ? 'Unavailable' : hMultiplierText(a.hMultiplier)),
+  // a ratio the route did not serve is never the column's own value (I2, READ-E E10)
+  says: (a) => (a.hMultiplier === null ? UNSERVED : hMultiplierText(a.hMultiplier)),
   render: (a) => <HMultiplier value={a.hMultiplier} />,
 };
 

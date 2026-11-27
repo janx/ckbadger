@@ -8,7 +8,9 @@
  * the transaction page's balance changes, a grid of its own, reads the same function). Over the
  * rows drawn — a page, never the whole list —
  *
- * - a column where no row says anything (null) is not drawn;
+ * - a column where no row says anything (null) is not drawn: no head, no words, but its room is
+ *   kept, and the list's form is chosen from all its columns, so no column moves and no page turns
+ *   to cards between two pages of one list (I2, READ-E E2);
  * - a value more than half of the rows say is the column's own: its cells step back (the set-back
  *   ink, the `quiet` class: the guide's word ink for what is context, never the ghost, which carries
  *   no figure), so a row that says another stands out. Every row saying it, the whole column steps
@@ -19,6 +21,14 @@
  * holds the half draws the column as it renders. A column empty on one page and not on the next is
  * drawn on the next.
  */
+/**
+ * What a column says of a row the API did not serve (I2, READ-E E10): something (the column is
+ * drawn), never the column's own value and never set back: a page where most rows failed draws
+ * the failure as it is, never dimmed (`.quiet` would outrank an alert's ink).
+ */
+export const UNSERVED: unique symbol = Symbol('not served');
+export type ColumnSays = string | null | typeof UNSERVED;
+
 export interface ColumnVoice {
   /** No row drawn says anything: the column is not drawn. */
   empty: boolean;
@@ -26,11 +36,12 @@ export interface ColumnVoice {
   common: string | null;
 }
 
-export function columnVoice(says: readonly (string | null)[]): ColumnVoice {
+export function columnVoice(says: readonly ColumnSays[]): ColumnVoice {
   const empty = says.length > 0 && says.every((value) => value === null);
   if (says.length < 2) return { empty, common: null };
   const tally = new Map<string, number>();
-  for (const value of says) if (value !== null) tally.set(value, (tally.get(value) ?? 0) + 1);
+  for (const value of says)
+    if (typeof value === 'string') tally.set(value, (tally.get(value) ?? 0) + 1);
   for (const [value, count] of tally) if (count * 2 > says.length) return { empty, common: value };
   return { empty, common: null };
 }

@@ -60,6 +60,7 @@ import {
 import { SentenceNodes, sentenceText, type SentencePart } from '@/components/ui/block-link';
 import { formatCount } from '@/lib/format-count';
 import { cn } from '@/lib/utils';
+import { UNSERVED, type ColumnSays } from '@/lib/column-rule';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { RowTag } from '@/components/ui/row-tag';
 import {
@@ -147,15 +148,29 @@ function AlsoGuardedBy({ cell, size }: { cell: Cell; size: ShortSize }) {
 
 /**
  * What the Occupied column says of a cell, for the table's rule of the quiet (polish 2.6): the
- * size it occupies, or a genesis burn cell's virtual size, or that the size is not served (an
- * error the cell draws, never nothing).
+ * size it occupies, or a genesis burn cell's virtual size; a size not served is the cell's error,
+ * never the column's own value and never set back (I2, READ-E E10).
  */
-function occupiedSays(cell: Cell): string {
+function occupiedSays(cell: Cell): ColumnSays {
   if (cell.cellType === 'genesis_special_burn')
     return cell.virtualCommonKnowledgeSize === undefined
-      ? 'virtual size unavailable'
+      ? UNSERVED
       : `virtual ${cell.virtualCommonKnowledgeSize}`;
   return cell.commonKnowledgeSize;
+}
+
+/**
+ * What the Also guarded by column says of a cell: what it writes (`AlsoGuardedBy`), the type's
+ * name with who named it, else its code hash; nothing where no type guards it; a reference not
+ * served is the cell's error (I2, READ-E E2 c: it said the type instance, so cells of two tokens
+ * of one standard read as two values while both wrote "xUDT").
+ */
+function alsoGuardedBySays(cell: Cell): ColumnSays {
+  if (!cell.typeScriptHash) return null;
+  if (!cell.typeCodeHash || !cell.typeHashType) return UNSERVED;
+  return cell.typeScriptName
+    ? withNameBy(cell.typeScriptName, cell.typeScriptNameBy)
+    : cell.typeCodeHash;
 }
 
 /** Occupied, in bytes (1 CKB of capacity pays for 1 byte): the board writes `63 B`, not CKB. */
@@ -1311,9 +1326,11 @@ export function ScriptFamilyPage({
                       // was 140 and 13 %.
                       minWidth: columnPx(small(ROW_HASH) + CELL_GAP_PX),
                       width: 'auto',
-                      // what guards it besides its lock, or nothing (the "—"): a page of cells no
-                      // type guards draws no column (polish 2.6, lib/column-rule.ts)
-                      says: (cell) => cell.typeScriptHash ?? null,
+                      // what the cell writes of what guards it besides its lock (the type's
+                      // name, else its code hash), or nothing (the "—"): a page of cells no type
+                      // guards draws no head and no words in the column's room (polish 2.6,
+                      // lib/column-rule.ts; I2, READ-E E2 c)
+                      says: alsoGuardedBySays,
                       render: (cell) => <AlsoGuardedBy cell={cell} size="row" />,
                     },
                     {

@@ -3,7 +3,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { unitNode } from '@/components/ui/units';
-import { columnVoice } from '@/lib/column-rule';
+import { columnVoice, type ColumnSays, type ColumnVoice } from '@/lib/column-rule';
 
 export interface ListColumn<T> {
   key: string;
@@ -30,7 +30,7 @@ export interface ListColumn<T> {
    * half of the rows say step back (the `quiet` class), so a row that says another stands out. A
    * column that states nothing is drawn as it renders.
    */
-  says?: (row: T) => string | null;
+  says?: (row: T) => ColumnSays;
   /**
    * What the column is, on its head's hover (polish 2026-11-26, finding 2.5): the sentence that
    * explained a column ("Value is what the participants received.") stands inside its head, not
@@ -311,20 +311,18 @@ export function ListTable<T>({
   onForm,
   headSticksTo = 'page',
 }: ListTableProps<T>) {
-  // the one rule of the quiet and the empty, over the rows drawn (lib/column-rule.ts)
-  const voices = new Map(
-    [...columns, ...(narrowColumns ?? [])]
-      .filter((c) => c.says)
-      .map((c) => [c.key, columnVoice(rows.map((row) => c.says!(row)))] as const)
-  );
-  const drawn = (list: readonly ListColumn<T>[]) => list.filter((c) => !voices.get(c.key)?.empty);
-  const drawnColumns = drawn(columns);
-  const drawnNarrow = narrowColumns && drawn(narrowColumns);
+  // the one rule of the quiet and the empty, over the rows drawn (lib/column-rule.ts): a voice per
+  // column object (a key in both tables is two columns, READ-E E9). An empty column keeps its room
+  // and the form is chosen from every column, so a list keeps its shape across its pages (E2).
+  const voices = new Map<ListColumn<T>, ColumnVoice>();
+  for (const c of [...columns, ...(narrowColumns ?? [])])
+    if (c.says) voices.set(c, columnVoice(rows.map((row) => c.says!(row))));
+  const isEmpty = (c: ListColumn<T>) => voices.get(c)?.empty === true;
   const common = (c: ListColumn<T>, row: T) => {
-    const value = voices.get(c.key)?.common;
-    return value !== undefined && value !== null && c.says!(row) === value;
+    const value = voices.get(c)?.common;
+    return c.says !== undefined && typeof value === 'string' && c.says(row) === value;
   };
-  const [minimum, narrowMinimum] = minimumWidths(label, drawnColumns, drawnNarrow);
+  const [minimum, narrowMinimum] = minimumWidths(label, columns, narrowColumns);
   const titleOf = (row: T): string | undefined => {
     if (!rowTitle) return undefined;
     const title = rowTitle(row);
@@ -336,8 +334,8 @@ export function ListTable<T>({
   // the container and replaces it before the first paint; a hidden container (a closed details)
   // shows nothing either way, and re-measures when it opens.
   const form: ListTableForm =
-    width === null ? 'table' : listTableForm(label, width, drawnColumns, drawnNarrow);
-  const shown = form === 'narrow-table' ? drawnNarrow! : drawnColumns;
+    width === null ? 'table' : listTableForm(label, width, columns, narrowColumns);
+  const shown = form === 'narrow-table' ? narrowColumns! : columns;
   useLayoutEffect(() => onForm?.(form), [form, onForm]);
   return (
     <div
@@ -382,21 +380,31 @@ export function ListTable<T>({
           </colgroup>
           <thead>
             <tr>
-              {shown.map((c) => (
-                <th
-                  key={c.key}
-                  scope="col"
-                  title={c.title}
-                  // Table-rows T5: column heads at meta (11 px), dim, in every table; B5: in view.
-                  className={cn(
-                    HEAD_CLASS,
-                    HEAD_TOP[headSticksTo],
-                    c.numeric ? 'text-right' : 'text-left'
-                  )}
-                >
-                  {c.header ?? c.label}
-                </th>
-              ))}
+              {shown.map((c) =>
+                isEmpty(c) ? (
+                  // an empty column's room, kept: no head and no words (lib/column-rule.ts)
+                  <td
+                    key={c.key}
+                    data-empty-column=""
+                    aria-hidden="true"
+                    className={cn(HEAD_CLASS, HEAD_TOP[headSticksTo])}
+                  />
+                ) : (
+                  <th
+                    key={c.key}
+                    scope="col"
+                    title={c.title}
+                    // Table-rows T5: column heads at meta (11 px), dim, in every table; B5: in view.
+                    className={cn(
+                      HEAD_CLASS,
+                      HEAD_TOP[headSticksTo],
+                      c.numeric ? 'text-right' : 'text-left'
+                    )}
+                  >
+                    {c.header ?? c.label}
+                  </th>
+                )
+              )}
             </tr>
           </thead>
           <tbody>
@@ -410,20 +418,29 @@ export function ListTable<T>({
                 // is the row-rule ink, #1a1f30 (material pass v2, move 6).
                 className={cn('row-scan border-row-rule border-b', rowClassName?.(row))}
               >
-                {shown.map((c) => (
-                  <td
-                    key={c.key}
-                    data-common={common(c, row) || undefined}
-                    className={cn(
-                      CELL_CLASS[density],
-                      c.numeric && NUMERIC_CELL,
-                      c.className,
-                      common(c, row) && COMMON_CELL
-                    )}
-                  >
-                    {unitNode(c.render(row))}
-                  </td>
-                ))}
+                {shown.map((c) =>
+                  isEmpty(c) ? (
+                    <td
+                      key={c.key}
+                      data-empty-column=""
+                      aria-hidden="true"
+                      className={CELL_CLASS[density]}
+                    />
+                  ) : (
+                    <td
+                      key={c.key}
+                      data-common={common(c, row) || undefined}
+                      className={cn(
+                        CELL_CLASS[density],
+                        c.numeric && NUMERIC_CELL,
+                        c.className,
+                        common(c, row) && COMMON_CELL
+                      )}
+                    >
+                      {unitNode(c.render(row))}
+                    </td>
+                  )
+                )}
               </tr>
             ))}
           </tbody>
