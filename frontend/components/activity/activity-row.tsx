@@ -200,6 +200,10 @@ export function ActivityRowHead({
   // line of its own under it (`head-details`).
   const fromSm = useFromSm();
   const phone = line && !fromSm;
+  if (figure !== undefined && (!showEvidence || evidence !== undefined))
+    throw new Error(
+      `transaction ${hash}: a row's figure stands beside its default evidence, which this row does not draw`
+    );
   const headline = linked ? (
     <Link
       data-role="headline"
@@ -238,15 +242,6 @@ export function ActivityRowHead({
           {title}
         </span>
       )}
-      {figure !== undefined && !phone && (
-        <span
-          data-role="row-figure"
-          className="text-small leading-row ml-auto shrink-0 text-right tabular-nums"
-          style={{ width: ROW_FIGURE_PX }}
-        >
-          {figure}
-        </span>
-      )}
       {showEvidence && evidence !== undefined && (
         <span
           data-role="evidence"
@@ -257,7 +252,55 @@ export function ActivityRowHead({
           {evidence}
         </span>
       )}
-      {showEvidence && evidence === undefined && (
+      {showEvidence && evidence === undefined && figure !== undefined && !phone && (
+        // the figure's column and the evidence after it are one right-hand unit (READ-K K4): it
+        // wraps whole or not at all, so the figure keeps its column and the evidence the row's
+        // right edge (as two items, the evidence alone went to the row's left edge in a band of
+        // head widths and the figure stood in its place)
+        <span data-role="row-right" className="leading-row ml-auto flex shrink-0 gap-x-4">
+          <span
+            data-role="row-figure"
+            className="text-small shrink-0 text-right tabular-nums"
+            style={{ width: ROW_FIGURE_PX }}
+          >
+            {figure}
+          </span>
+          <span
+            data-role="evidence"
+            // a box of its widest, its list held at the box's right end, as on every other row
+            className="text-small flex shrink-0 justify-end"
+            style={{ width: ROW_EVIDENCE_PX }}
+          >
+            <Dotted
+              parts={[
+                blockNumber !== null ? (
+                  // its ink said on itself, the evidence's (a part handed to the list)
+                  <Link href={`/blocks/${blockNumber}`} look="inline">
+                    {formatBlockNumber(blockNumber)}
+                  </Link>
+                ) : poolStatus ? (
+                  <PoolStatusBadge status={poolStatus} />
+                ) : (
+                  <span>Unconfirmed</span>
+                ),
+                !linked && (
+                  <Link href={`/tx/${hash}`} look="inline">
+                    <ShortId value={hash} kind="hash" size="row" />
+                  </Link>
+                ),
+                timestamp !== null ? (
+                  <RowDate timestamp={timestamp} age={age} />
+                ) : timeAddedToPool ? (
+                  <TimeInPool since={timeAddedToPool} />
+                ) : (
+                  'Time unavailable'
+                ),
+              ]}
+            />
+          </span>
+        </span>
+      )}
+      {showEvidence && evidence === undefined && (figure === undefined || phone) && (
         <span
           data-role="evidence"
           // An item of the head's wrapping row that may shrink (lane B4 fix round: it was
@@ -270,14 +313,7 @@ export function ActivityRowHead({
           // device's clock is behind" break between its words).
           // links and values (the block, the hash, the date or age, the pool's state): the row's
           // reading ink at 13 px (BRIEF-ink-size-roles items 1 and 2: the evidence was quiet at 12)
-          className={cn(
-            'text-small',
-            line && 'leading-row ml-auto',
-            phone && 'min-w-0',
-            // a box of its widest, its list held at the box's right end, as on every other row
-            figure !== undefined && !phone && 'ml-0 flex shrink-0 justify-end'
-          )}
-          style={figure !== undefined && !phone ? { width: ROW_EVIDENCE_PX } : undefined}
+          className={cn('text-small', line && 'leading-row ml-auto', phone && 'min-w-0')}
         >
           <Dotted
             parts={[

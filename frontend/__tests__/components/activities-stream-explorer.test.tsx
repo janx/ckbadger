@@ -1509,6 +1509,32 @@ describe('the activities list states each row’s value in a column (lane K, 4.4
     }
   });
 
+  // Lane K fix round (READ-K K4): the figure and the evidence are one right-hand unit, which wraps
+  // whole or not at all. As two flex items with a margin between, a head of 903–1,122 px at 1440
+  // sent the evidence alone to the row's left edge and the figure out of its column.
+  it('holds the figure and the evidence in one right-hand unit of the head', async () => {
+    vi.mocked(api.getGlobalActivities).mockResolvedValue(
+      pagedRead({
+        data: [transfer('0x' + '5'.repeat(64), 10_000, '6100000000', 'unit')],
+        hasMore: false,
+        nextCursor: null,
+        total: 1,
+        limit: 20,
+      })
+    );
+    render(<ActivitiesStreamExplorer summary={dailyActivities[0]} />);
+    const figure = await screen.findByText('61', { selector: '[data-role="row-figure"] *' });
+    const unit = figure.closest('[data-role="row-right"]')!;
+    expect(unit).not.toBeNull();
+    expect(unit).toHaveClass('ml-auto', 'shrink-0', 'flex');
+    // its two boxes, the figure first, the evidence after it: neither its own flex item of the head
+    const [first, second] = [...unit.children];
+    expect(first).toHaveAttribute('data-role', 'row-figure');
+    expect(second).toHaveAttribute('data-role', 'evidence');
+    expect(second).not.toHaveClass('ml-auto');
+    expect(unit.parentElement).toHaveAttribute('data-role', 'row-head');
+  });
+
   it('refuses a row that states no value in its place, the other rows drawn', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { value: _, ...older } = transfer('0x' + '4'.repeat(64), 10_000, '100', 'old');
