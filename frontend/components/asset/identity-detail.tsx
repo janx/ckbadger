@@ -18,7 +18,6 @@ import { CapacityPartition } from '@/components/ui/capacity-partition';
 import { HeadId } from '@/components/ui/head-id';
 import { TenureBar } from '@/components/ui/tenure-bar';
 import { useClockTime } from '@/components/ui/utc8-date';
-import { CkbAmount } from '@/components/ui/ckb-amount';
 import {
   IdentityName,
   IdentityPositioning,
@@ -48,7 +47,7 @@ import { cn, formatUtc8Date } from '@/lib/utils';
 import { identityTitleParts, type IdentityItemKind } from '@/lib/identity-title';
 import { formatStandard } from '@/components/activity-event-row';
 import { retryTransientOnly } from '@/lib/query-client';
-import { formatCount, countNoun } from '@/lib/format-count';
+import { countNoun } from '@/lib/format-count';
 import { versionFree } from '@/lib/held-point';
 
 type IdentityKind = IdentityItemKind;
@@ -176,13 +175,17 @@ function termClock(term: IdentityTerm | null, now: number): string {
   );
 }
 
-/** "3 years paid · 1 at registration, 2 renewals" — the term bar's caption. */
+/**
+ * The term bar's caption: how the term was paid and its renewals, "paid at registration · 2
+ * renewals". What the Expires fact states is not said again (polish lane H, 2.3): "not renewed"
+ * (its "never renewed") and a `.cell`'s grace (its "grace to …"; the bar draws the grace's days).
+ */
 function termNote(term: Extract<IdentityTerm, { kind: 'term' }>, kind: IdentityKind) {
   const n = term.renewals.length;
-  const renewals = n ? `${n} ${countNoun(n, 'renewal')}` : 'not renewed';
-  if (term.graceEnd !== undefined)
-    return `${renewals} · then ${formatCount(termDays(term.graceEnd, term.expiresAt), 'day')} of grace, to ${formatUtc8Date(term.graceEnd)}`;
-  return `${kind === 'bit-cell' ? 'held from minting' : 'paid at registration'} · ${renewals}`;
+  const renewals = n ? `${n} ${countNoun(n, 'renewal')}` : null;
+  if (term.graceEnd !== undefined) return renewals ?? undefined;
+  const paid = kind === 'bit-cell' ? 'held from minting' : 'paid at registration';
+  return renewals ? `${paid} · ${renewals}` : paid;
 }
 
 function required<T>(value: T | undefined, id: string, what: string): T {
@@ -451,14 +454,18 @@ export function CanonicalIdentityDetail({
       )}
       {p?.kind === 'dotcell' && (
         <>
-          <IdentityRecords
-            subject={subject}
-            records={records}
-            parties={{
-              owner: p.versions.at(-1)!.decoded.owner,
-              manager: p.versions.at(-1)!.decoded.manager,
-            }}
-          />
+          {/* the records, where it has any: none is the Records fact's "none" (polish lane H, 2.3;
+              as the .bit page: it said "records verification.cell · 0" and "No records.") */}
+          {records.length > 0 && (
+            <IdentityRecords
+              subject={subject}
+              records={records}
+              parties={{
+                owner: p.versions.at(-1)!.decoded.owner,
+                manager: p.versions.at(-1)!.decoded.manager,
+              }}
+            />
+          )}
           <DotcellRoles
             protocol={p}
             ownerNameCount={required(dotcell, id, '.cell detail').ownerNameCount}
@@ -469,28 +476,22 @@ export function CanonicalIdentityDetail({
         <IdentityRecords subject={subject} records={records} />
       )}
       {children}
+      {/* The cell's CKB (polish lane H, 2.3; the fact ledger): the "CKB held in its cell" fact
+          above states the figures, held, occupied and free; this section says only what that fact
+          cannot, the split to scale and the cell's versions. It wrote them twice more, a sentence
+          ("The cell holds 228.99997627 CKB. 228 CKB pay for its bytes; …") and the partition's
+          amounts: the .bit Cell page's CKB stood five times in three forms. A cell that is not
+          live has no split to draw. */}
       <section aria-label="CKB held in its cell" className="space-y-4">
         <PromptHeading command="CKB held" note="1 CKB per byte" />
         {held !== null && occupied !== null && current?.isLive && (
-          <p className="max-w-measure">
-            The cell holds{' '}
-            <span className="text-text-bright">
-              <CkbAmount form="exact" shannons={BigInt(held)} signed={false} tone="plain" />
-            </span>
-            . <CkbAmount form="exact" shannons={BigInt(occupied)} signed={false} tone="plain" /> pay
-            for its bytes;{' '}
-            {BigInt(held) === BigInt(occupied) ? (
-              'none is free.'
-            ) : (
-              <>
-                <CkbAmount form="exact" shannons={BigInt(free!)} signed={false} tone="plain" /> are
-                free.
-              </>
-            )}
-          </p>
-        )}
-        {held !== null && occupied !== null && (
-          <CapacityPartition subject={subject} total={held} occupied={occupied} free={free!} />
+          <CapacityPartition
+            subject={subject}
+            total={held}
+            occupied={occupied}
+            free={free!}
+            figures={false}
+          />
         )}
         {versions.data ? (
           <>

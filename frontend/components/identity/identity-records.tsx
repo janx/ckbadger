@@ -7,8 +7,8 @@ import {
   type IdentityRecordInput,
   type IdentityRecordValue,
 } from '@/lib/identity-records';
-import { formatCount, countNoun } from '@/lib/format-count';
-import { unitNode } from '@/components/ui/units';
+import { formatCount } from '@/lib/format-count';
+import { unitNode, unitText } from '@/components/ui/units';
 
 function RecordValue({ value, label }: { value: IdentityRecordValue; label?: string }) {
   switch (value.kind) {
@@ -101,12 +101,10 @@ export function IdentityRecords({
   const title = `What ${subject} points to`;
   return (
     <section aria-label={title} className="min-w-0 space-y-3">
-      {/* Rubbing × Song print, phase 5 (A5): the records, run on the name and their count; the
-          command says what the old "its records" note did. */}
-      <PromptHeading
-        command="Records"
-        args={`${subject} · ${records.length.toLocaleString('en-US')}`}
-      />
+      {/* Rubbing × Song print, phase 5 (A5): the command says what the old "its records" note did.
+          The name is the page's title and the count its Records fact (polish lane H, 2.3: the
+          heading said both again, "records 21523.bit · 1"). */}
+      <PromptHeading command="Records" />
       {records.length === 0 ? (
         <p className="text-text">No records.</p>
       ) : (
@@ -188,9 +186,12 @@ export function IdentityRecords({
               ))}
             </dl>
           )}
+          {/* each record's own `ttl` field, in the chain's word (polish lane H, 2.4: "each cached
+              for 300 s" read as this site's cache); the count is the Records fact's */}
           <p className="text-text text-small max-w-measure">
-            {records.length.toLocaleString('en-US')} {countNoun(records.length, 'record')} · each
-            cached for {view.ttls.map((t) => `${t.toLocaleString('en-US')} s`).join(' or ')}
+            {unitText(
+              `each record's ttl: ${view.ttls.map((t) => `${t.toLocaleString('en-US')} s`).join(' or ')}`
+            )}
           </p>
         </>
       )}

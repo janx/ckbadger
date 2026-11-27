@@ -70,12 +70,15 @@ it('moves the expiry’s day count and its state with the one clock (E4)', async
       );
     await loadUnderStillClock(() => fact('Expires') !== undefined);
     expect(fact('Expires')).toHaveAttribute('title', 'expires in 1\u00a0day');
-    expect(screen.getByRole('heading', { name: 'Term held until 2030-03-18' })).toBeInTheDocument();
+    // re-pinned on purpose (polish lane H, 2.3): the term's heading states no date or state (the
+    // Expires fact does); the bar's drawing moves with the clock
+    const bar = () => screen.getByRole('img', { name: /is held from/ });
+    expect(bar()).toHaveAccessibleName(/1\u00a0day remain$/);
     tick(2000);
     expect(fact('Expires')).toHaveAttribute('title', 'expires in 0\u00a0days');
     tick(DAY);
     expect(fact('Expired')).toHaveAttribute('title', 'expired 0\u00a0days ago');
-    expect(screen.getByRole('heading', { name: 'Term expired on 2030-03-18' })).toBeInTheDocument();
+    expect(bar()).toHaveAccessibleName(/expired 0\u00a0days ago$/);
     unmount();
     expect(vi.getTimerCount()).toBe(0);
   } finally {
@@ -353,7 +356,8 @@ it('reads like the .bit board: badge, summary, held-until bar, domain facts, int
   expect(screen.getByRole('heading', { name: 'This identity, in words' })).toBeInTheDocument();
   expect(ledeRestatements(container)).toEqual([]);
   expect(screen.queryByRole('complementary', { name: 'Facts' })).toBeNull();
-  expect(screen.getByRole('heading', { name: 'Term held until 2030-03-18' })).toBeInTheDocument();
+  // re-pinned on purpose (polish lane H, 2.3): "Term" alone, its date the Expires fact's
+  expect(screen.getByRole('heading', { name: 'Term' })).toBeInTheDocument();
   expect(Array.from(facts.querySelectorAll('dt')).map((dt) => dt.textContent)).toEqual([
     'Owner',
     'Expires',
@@ -382,7 +386,7 @@ it('reads like the .bit board: badge, summary, held-until bar, domain facts, int
 it('puts the metrics row right after the header in reading order (ID-C11, C7)', async () => {
   render(<Page identityId={evidence.itemId} />);
   const facts = await screen.findByRole('region', { name: 'Metrics' });
-  const term = screen.getByRole('heading', { name: /^Term held until/ });
+  const term = screen.getByRole('heading', { name: 'Term' }); // polish lane H: no date on it
   expect(facts.compareDocumentPosition(term) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 

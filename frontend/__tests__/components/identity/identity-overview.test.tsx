@@ -1,7 +1,7 @@
 import { ckbAddress, namedLockCodeHash, seededAddress } from '@/__tests__/utils/ckb-address';
 import { DEFAULT_LOCK_CODE_HASH } from '@/lib/lock-script';
 import { AssetMetrics } from '@/components/asset/detail-shell';
-import { render, screen, within } from '@/__tests__/utils/test-utils';
+import { cleanup, render, screen, within } from '@/__tests__/utils/test-utils';
 import {
   identityFacts,
   IdentitySummary,
@@ -224,10 +224,38 @@ describe('identity facts rail (ID-C6)', () => {
     expect(fact('Owner')).toHaveTextContent(item.owner.hashPrefix);
     expect(fact('Manager')).toHaveTextContent(item.manager.hashPrefix);
     expect(fact('Expires')).toHaveTextContent('grace to');
-    expect(fact('Records')).toHaveTextContent('0');
+    // re-pinned on purpose (polish lane H, 2.3): no records is "none", as on the .bit page ("0 · 0
+    // addresses · 0 profile keys" said it three times)
+    expect(fact('Records')).toHaveTextContent(/^Recordsnone$/);
+    expect(fact('Records')!.querySelectorAll('[data-note-count]')).toHaveLength(0);
     // BRIEF-roles-rest part G: the note's counts read in the reading ink, their nouns quiet
+    const record = (key: string, valueUtf8: string) => ({
+      key,
+      label: key,
+      valueHex: '0x',
+      valueUtf8,
+      ttl: 300,
+      decodedAddress: null,
+    });
+    const withRecords = structuredClone(protocol) as Extract<IdentityProtocol, { kind: 'dotcell' }>;
+    withRecords.versions.at(-1)!.decoded.records = [
+      record('address.0', 'bc1qxyz'),
+      record('profile.name', 'Albert'),
+    ];
+    cleanup();
+    render(
+      <Facts
+        protocol={withRecords}
+        term={termOf(withRecords, { graceEndsAt: item.graceEndsAt })}
+        now={NOW}
+        isLive
+        createdAtBlock={100}
+        dotcell={item}
+      />
+    );
+    expect(fact('Records')).toHaveTextContent(/^Records2/);
     const counts = [...fact('Records')!.querySelectorAll('[data-note-count]')];
-    expect(counts.map((c) => c.textContent)).toEqual(['0 addresses', '0 profile keys']);
+    expect(counts.map((c) => c.textContent)).toEqual(['1 address', '1 profile key']);
     for (const count of counts) expect(count.firstElementChild).toHaveClass('text-text');
     // re-pinned on purpose (lane P2's follow-up, a standing cause): the sub-names and the sale are
     // two facts (one metric said "none · no"), and a name not for sale draws no sale metric
