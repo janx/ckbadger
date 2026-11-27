@@ -137,11 +137,9 @@ const FADE_ALLOWLIST: Allowlist = {
   'components/fiber/fiber-network-graph.tsx': [linked('lit ? 1 : DIM')],
   // a day's bars and its date while another day is pointed at or pinned
   'components/forks/fork-days-chart.tsx': [linked('active === i')],
-  // the spark glyphs, the signed bars with their clip label: while another bucket is pointed at
-  'components/home/mini-chart.tsx': [
-    linked('bucketOpacity(i, hovered)'),
-    linked('bucketOpacity(i, hovered)'),
-  ],
+  // the signed bars with their clip label: while another bucket is pointed at (the spark glyphs
+  // left with the sparkline, polish 2026-11-26, 3.6)
+  'components/home/mini-chart.tsx': [linked('bucketOpacity(i, hovered)')],
   // the window's label while a pointed cellbase's reward link runs through its lane
   'components/pipeline/window-label.tsx': [linked('faded ? 0.15')],
   // a lane and its gene name while another gene or a genotype row is pointed at or pinned
@@ -149,9 +147,6 @@ const FADE_ALLOWLIST: Allowlist = {
   // a gene's map, bytes and name while another gene is pointed at
   'components/ui/sequencing-gel.tsx': [linked('lit !== g.name')],
 };
-
-const SPARK_GLYPH =
-  'no word: a spark glyph (an eighth block) is a bar set in the font, the unfinished bucket’s bar faint';
 
 /**
  * Elements that hold words, painted in an ink under text grade (ghost, quiet, muted) by an
@@ -162,7 +157,6 @@ const FAINT_INK_ALLOWLIST: Allowlist = {
   'app/fiber/channels/client-page.tsx': [separator('↔')],
   // the quiet slate's ↔ between the two parties of a channel
   'components/fiber/fiber-channel-board.tsx': [separator('↔')],
-  'components/home/mini-chart.tsx': [{ reason: SPARK_GLYPH, anchor: 'SPARK_INK[b.state]' }],
   // the quiet slate's aria-hidden → between two holders
   'components/scripts/script-family-board.tsx': [separator('aria-hidden="true"')],
   // the quiet slate's → between a gene's raw bytes and its value

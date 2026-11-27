@@ -3,9 +3,9 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
+  BarChart,
   ChartFigure,
   LineChart,
-  SparkChart,
   type Bar,
   type SeriesPoint,
 } from '@/components/home/mini-chart';
@@ -344,8 +344,10 @@ function txView(buckets: TxStatsDataPoint[], series: string): TxView | null {
 
 /**
  * Transactions: one chart, one time scale at a time — hourly over 24 h or daily over 14 d — drawn
- * as a sparkline of eighth blocks (rubbing × Song print, phase 2) from the series the figure
- * already fetches (`/statistics/tx-stats` hourlyData / dailyData).
+ * as bars from zero on a y axis, as the page's daily activity, from the series the figure already
+ * fetches (`/statistics/tx-stats` hourlyData / dailyData). Polish 2026-11-26, 3.6: it was a
+ * sparkline of eighth blocks with no scale and its range on the number's line, one tile of four
+ * with another head; the range is the readout line's control now.
  */
 function TransactionsFigure() {
   const [txRange, setTxRange] = useState<TxRange>('24h');
@@ -398,7 +400,7 @@ function TransactionsFigure() {
         />
       }
       body={bodyOf(d, (view) => (
-        <SparkChart bars={view.bars} formatValue={n} ariaLabel={ariaLabel(view)} />
+        <BarChart bars={view.bars} formatValue={n} ariaLabel={ariaLabel(view)} />
       ))}
     />
   );

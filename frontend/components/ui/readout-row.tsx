@@ -23,6 +23,11 @@ export interface ReadoutRowProps {
   hint?: boolean;
   /** The reading of the hovered or pinned target; null when there is none. */
   children: ReactNode;
+  /**
+   * A control of the figure (a range), at the row's right end after the hint (polish 2026-11-26,
+   * 3.6: a home tile's range stood on its number's line).
+   */
+  aside?: ReactNode;
 }
 
 /**
@@ -30,7 +35,7 @@ export interface ReadoutRowProps {
  * the left, introduced as "selected" (or "tapped") when pinned, and the shared hint "tap or hover"
  * on the right — the section's one hint (C10).
  */
-export function ReadoutRow({ label, pinned, idle, hint = true, children }: ReadoutRowProps) {
+export function ReadoutRow({ label, pinned, idle, hint = true, children, aside }: ReadoutRowProps) {
   const pinWord = usePinWord();
   const empty = children === null || children === undefined || children === false;
   if (pinned && empty) throw new Error(`${label}: readout pinned with nothing to read`);
@@ -74,6 +79,7 @@ export function ReadoutRow({ label, pinned, idle, hint = true, children }: Reado
         </span>
       </span>
       {hint && <TapOrHoverHint className="text-text-dim text-meta shrink-0 whitespace-nowrap" />}
+      {aside !== undefined && <span className="shrink-0">{aside}</span>}
     </div>
   );
 }

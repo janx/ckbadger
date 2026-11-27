@@ -8,7 +8,6 @@ import { stubChartWidth, stubPointerEvents } from '@/__tests__/utils/chart-width
 import { server } from '@/__tests__/msw/server';
 import { averageBlockTimeChart, txStats, uncleRateChart } from '@/__tests__/msw/fixtures/home';
 import { NetworkSection } from '@/components/home/network-section';
-import { sparkline } from '@/lib/blocks-text';
 import { sectionsWithManyHints } from '@/__tests__/utils/hints';
 
 const API = '/api/:network/v1';
@@ -61,6 +60,58 @@ describe('NetworkSection', () => {
     expect(screen.getByRole('link', { name: 'Block time' })).toHaveAttribute(
       'href',
       '/mainnet/charts/average-block-time'
+    );
+  });
+
+  // Polish 2026-11-26, finding 3.6: three tiles had a 110 px chart with a y axis; Transactions had
+  // a line of block characters with nothing above it and its range switch on the number's line.
+  // Now the four are one family: the same head (title, sub-label, number, window), a chart of the
+  // same height with its y axis, and the switch at the right end of the readout line under it.
+  it('draws the four as one family: one head, one number line, a chart with its y axis (3.6)', async () => {
+    render(<NetworkSection />);
+    await waitFor(() =>
+      expect(screen.getByTestId('home-transactions-headline')).toHaveTextContent('731')
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('home-block-time-headline')).toHaveTextContent('9.57')
+    );
+    const ids = ['home-block-time', 'home-hash-rate', 'home-uncle-rate', 'home-transactions'];
+    for (const id of ids) {
+      const fig = figure(id);
+      const svg = within(fig).getByRole('img');
+      expect(svg.getAttribute('height'), id).toBe(
+        within(figure('home-block-time')).getByRole('img').getAttribute('height')
+      );
+      expect(svg.querySelectorAll('[data-axis="y"] text').length, id).toBeGreaterThanOrEqual(3);
+      // the head holds no control: its number stands at the head's right end in every tile
+      const caption = fig.querySelector('figcaption')!;
+      expect(within(caption).queryByRole('radiogroup'), id).toBeNull();
+      expect(caption.lastElementChild!.children, id).toHaveLength(1);
+    }
+    // the range is a control of the chart, at the right of its readout line
+    const row = screen.getByRole('status', { name: 'Transactions readout' });
+    expect(within(row).getByRole('radiogroup', { name: 'Transactions range' })).toBeInTheDocument();
+    // its hours are bars from zero on a y axis that names its scale, as the page's daily activity
+    const svg = within(figure('home-transactions')).getByRole('img');
+    const bars = [...svg.querySelectorAll('[data-bar]')];
+    expect(bars).toHaveLength(24);
+    for (const bar of bars) expect(bar.tagName).toBe('rect');
+    expect([...svg.querySelectorAll('[data-axis="y"] text')][0]).toHaveTextContent(/^0$/);
+  });
+
+  it('keeps the range switch where it is when a range is empty, so the other can be chosen', async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.get(`${API}/statistics/tx-stats`, () =>
+        HttpResponse.json({ ...txStats, hourlyData: [] })
+      )
+    );
+    render(<NetworkSection />);
+    const fig = figure('home-transactions');
+    expect(await within(fig).findByText('No transactions.')).toBeInTheDocument();
+    await user.click(within(fig).getByRole('radio', { name: '14 d' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('home-transactions-headline')).toHaveTextContent('15,710')
     );
   });
 
@@ -254,16 +305,14 @@ describe('NetworkSection', () => {
     const bars = svg.querySelectorAll('[data-bar]');
     expect(bars).toHaveLength(24);
     expect(bars[23]).toHaveAttribute('data-bar', 'inProgress');
-    // Rubbing × Song print, phase 2: a sparkline of eighth blocks, one glyph per hour, from zero to
-    // the busiest hour; the newest complete hour bright, the current one faint, no bars drawn.
-    const glyphs = [...bars].map((b) => b.textContent).join('');
-    expect(glyphs).toMatch(/^[▁▂▃▄▅▆▇█]{24}$/);
-    expect(glyphs).toBe(sparkline(txStats.hourlyData.map((b) => b.value)));
-    for (const b of bars) expect(b.tagName).toBe('text');
-    expect(svg.querySelector('rect')).toBeNull();
-    expect(bars[0]).toHaveAttribute('fill', 'var(--c-jade)');
-    expect(bars[22]).toHaveAttribute('fill', 'var(--c-jade-bright)');
-    expect(bars[23]).toHaveAttribute('fill', 'var(--c-text-ghost)');
+    // re-pinned on purpose (polish 2026-11-26, 3.6): it was a sparkline of eighth blocks (rubbing ×
+    // Song print, phase 2), a line of glyphs with no scale; now the page's bars from zero on a y
+    // axis, as daily activity: the newest complete hour full, the others fainter, the current one
+    // hollow and dashed
+    for (const b of bars) expect(b.tagName).toBe('rect');
+    expect(bars[0]).toHaveAttribute('fill-opacity', '0.45');
+    expect(bars[22]).toHaveAttribute('fill-opacity', '1');
+    expect(bars[23]).toHaveAttribute('stroke-dasharray', '2 1.5');
     // Hovering the current hour reads its count so far in the caption (centre at x ≈ 267).
     fireEvent.pointerMove(svg, { clientX: 268 });
     expect(screen.getByTestId('home-transactions-headline')).toHaveTextContent('326');

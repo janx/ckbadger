@@ -45,13 +45,9 @@ const SIZE_KEYS = new Set(['fontSize', 'font-size']);
 const MARKUP_SIZE = /\bfont(?:-size)?\s*=\s*["'{\\]/;
 
 /** Sites that keep a size of their own, as `path#expression` → how many and why. */
-const ALLOWLIST: Record<string, { count: number; reason: string }> = {
-  'components/home/mini-chart.tsx#fontSize={f1(size)}': {
-    count: 1,
-    reason:
-      'the sparkline: eighth-block glyphs (▁…█) drawn as bars, one glyph a slot wide, so under 12 px where the slots are narrow (a phone, a long range); they are marks, not words to read, and the bucket values are in the readout',
-  },
-};
+// (the home sparkline's glyph size left with it: polish 2026-11-26, 3.6, the Transactions tile
+// draws bars now)
+const ALLOWLIST: Record<string, { count: number; reason: string }> = {};
 
 /**
  * Spreads of props on SVG text the gate cannot read (a binder from another module), each read by
@@ -645,7 +641,7 @@ describe('no SVG text size outside lib/chart-type.ts', () => {
 
   it('keeps the allowlists reasoned, current and their length pinned', () => {
     // one site keeps a size of its own; a new one is a ruling, not a line added here
-    expect(Object.keys(ALLOWLIST)).toHaveLength(1);
+    expect(Object.keys(ALLOWLIST)).toHaveLength(0);
     // two spreads read by hand; a third is read by the gate or ruled
     expect(Object.keys(UNREAD_SPREADS)).toHaveLength(2);
     for (const [key, { reason }] of Object.entries({ ...ALLOWLIST, ...UNREAD_SPREADS })) {
