@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@/__tests__/utils/test-utils';
-import { WhenBlock } from '@/components/ui/when-block';
+import { WHEN_BLOCK_PX, WhenBlock } from '@/components/ui/when-block';
+import { fontPx, textPx } from '@/lib/type-metrics';
 import { createdTime } from '@/lib/created-time';
 
 // Polish lane L (6.3): where a reader asks "when", the date comes first and the height after it,
@@ -15,6 +16,17 @@ describe('WhenBlock', () => {
       'href',
       '/mainnet/blocks/6140203'
     );
+  });
+
+  // polish lane L's fix round (READ-L L8, measured in Chrome): "2024-01-10 · #11,926,610" lays out at
+  // 187.27 px and its column at 187.19 (24 glyphs at 7.8, 187.2, snapped below it), so an eight-digit
+  // block broke onto a line of its own. The pair's width is whole pixels, rounded up, as a column
+  // takes it.
+  it('is as wide as the pair at its widest, in whole pixels rounded up', () => {
+    const widest = textPx('2026-11-25 · #99,999,999'.length, fontPx('small'));
+    expect(Number.isInteger(WHEN_BLOCK_PX)).toBe(true);
+    expect(WHEN_BLOCK_PX).toBeGreaterThan(widest);
+    expect(WHEN_BLOCK_PX - widest).toBeLessThan(1);
   });
 
   // polish lane L's fix round (READ-L L8): no separator ends a line. The dot stands with the

@@ -375,7 +375,7 @@ export function CollectionItems({
       label: eventHeadword(protocol, 'create'),
       // when it was made, the date first and the block after it (polish lane L, 6.3), at the
       // pair's widest (`WHEN_BLOCK_PX`); the last column
-      minWidth: columnPx(WHEN_BLOCK_PX),
+      minWidth: WHEN_BLOCK_PX,
       numeric: true,
       render: (item) => (
         <WhenBlock timestamp={item.createdBlockTimestamp} block={item.createdAtBlock} />

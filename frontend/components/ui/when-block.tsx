@@ -3,13 +3,17 @@ import { NoBreak } from '@/components/ui/no-break';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
 import { WIDEST_BLOCK_NUMBER } from '@/lib/list-bounds';
-import { fontPx, textPx } from '@/lib/type-metrics';
+import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
 
 /**
  * The pair at its widest at the cell's 13 px: a date, " · " and a block of eight digits,
- * "2026-11-25 · #99,999,999" (23 characters, 179.4): the width a column that writes it takes.
+ * "2026-11-25 · #99,999,999" (24 characters, 187.2), in whole pixels rounded up, as a column takes
+ * it (188): Chrome lays the run out at 187.27, and a column of 187.2 broke an eight-digit block onto
+ * a line of its own (polish lane L's fix round, measured). The width a column that writes it takes.
  */
-export const WHEN_BLOCK_PX = textPx(`2026-11-25 · ${WIDEST_BLOCK_NUMBER}`.length, fontPx('small'));
+export const WHEN_BLOCK_PX = columnPx(
+  textPx(`2026-11-25 · ${WIDEST_BLOCK_NUMBER}`.length, fontPx('small'))
+);
 
 /**
  * When a thing happened, where a reader asks it (polish lane L, finding 6.3: "Created #15,027,141"
