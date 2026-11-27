@@ -480,3 +480,32 @@ it('states its collection’s size once, in its Collection fact', async () => {
   );
   expect(among).not.toHaveTextContent('among the 90');
 });
+
+// READ-H H7 (polish lane H2's fix round): the collection block tests the empty set first, as the
+// m-NFT block does: a burned object whose collection holds no live object is never "all" of
+// nothing (the API still serves a composition there, tier "unknown", 0 on-chain).
+it('says "none" of a collection with no live object, never "all" of nothing', async () => {
+  vi.spyOn(api, 'getObjectCollection').mockResolvedValue({
+    ...objectCollectionDetailProducer,
+    collectionId: NERVAPE3X_CLUSTER,
+    name: 'Nervape 3x',
+    liveCount: 0,
+    totalCount: 0,
+    holdersCount: 0,
+    ownedCapacity: '0',
+    ownedKnowledge: '0',
+    composition: {
+      tier: 'unknown',
+      onchainCount: 0,
+      pureCkbCount: 0,
+      decentralizedMixtureCount: 0,
+      centralizedMixtureCount: 0,
+      unknownCount: 0,
+      onchainRatio: '0.0000',
+    },
+  });
+  await page();
+  const coll = await screen.findByRole('region', { name: 'In Nervape 3x' });
+  await waitFor(() => expect(coll).toHaveTextContent('none live'));
+  expect(coll).not.toHaveTextContent(/\ball\b/);
+});
