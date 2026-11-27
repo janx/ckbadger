@@ -120,7 +120,8 @@ describe('CompositionSet', () => {
     // re-pinned again (I2, READ-E E6): it says "(none)" to a reader and it filters, as a filter
     // chip at zero does (the plan's ruling: quiet, no number, it still filters); it was disabled
     expect(buttons.map((b) => b.textContent)).toEqual([
-      'All 200',
+      // re-pinned on purpose (polish lane H2): the All chip's whole is the class tab's
+      'All',
       'Pure CKB 90',
       'BTC+CKB (none)',
       'Decentralized mix (none)',

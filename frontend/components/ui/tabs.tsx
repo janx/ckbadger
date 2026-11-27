@@ -1,6 +1,6 @@
 'use client';
 
-import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { useFromSm } from '@/hooks/useFromMd';
 import { rovingTarget } from '@/lib/roving-focus';
@@ -246,6 +246,12 @@ interface TabLinksProps<K extends string> {
   current: K;
   /** A tier-1 section's command line, as a tab row's (`TabsProps.command`). */
   command?: boolean;
+  /**
+   * Told whether the row draws its counts, and again whenever its measured line changes that,
+   * before the browser paints (polish lane H2, READ-H H3): a page whose count has its one home on
+   * a tab says it elsewhere where the row draws none (the owner's phone rule drops them).
+   */
+  onCounts?: (drawn: boolean) => void;
   className?: string;
 }
 
@@ -269,6 +275,7 @@ export function TabLinks<K extends string>({
   tabs,
   current,
   command = false,
+  onCounts,
   className,
 }: TabLinksProps<K>) {
   const fromSm = useFromSm();
@@ -276,6 +283,7 @@ export function TabLinks<K extends string>({
   const index = tabs.findIndex((tab) => tab.key === current);
   if (index < 0) throw new Error(`TabLinks "${label}": no link ${current}`);
   const counts = tabRowShowsCounts(tabs, rowStep(command, fromSm), command, linePx);
+  useLayoutEffect(() => onCounts?.(counts), [counts, onCounts]);
   return (
     <nav
       ref={lineRef}

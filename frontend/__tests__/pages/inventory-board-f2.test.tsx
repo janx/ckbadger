@@ -192,6 +192,57 @@ describe('Inventory class tabs across widths', () => {
   });
 });
 
+// READ-H H3 (polish lane H2's fix round): the class's count has its one home on the class tab, and
+// the tab row drops its counts where it does not hold its line (`tabRowShowsCounts`, the owner's
+// phone rule). There the All chip says the count: a fact's one home is there in every state.
+describe('Inventory · the All chip says the class’s count where the tabs draw none (H2 fix)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  it('objects: "All" beside "objects 5,653", "All 5,653" where the row drops its counts', async () => {
+    window.history.replaceState(null, '', '/inventory/objects');
+    vi.mocked(api.getAssets).mockResolvedValue(objects);
+    // every measured box 300 px: the tab row's 324 px with its counts does not hold the line
+    stubChartWidth(300);
+    render(<ObjectsPage />);
+    const list = await screen.findByRole('navigation', { name: 'Inventory classes' });
+    await waitFor(() =>
+      expect(
+        within(list)
+          .getAllByRole('link')
+          .map((t) => t.textContent)
+      ).toEqual(['tokens', 'objects', 'identities'])
+    );
+    const chips = await screen.findByRole('group', { name: 'Filter by composition' });
+    expect(within(chips).getByRole('button', { name: /^All/ })).toHaveTextContent(/^All\s*5,653$/);
+  });
+  it('tokens: the standard chips’ "all" says no count beside "tokens 727" (question 5: the same rule)', async () => {
+    window.history.replaceState(null, '', '/inventory/tokens');
+    vi.mocked(api.getAssets).mockResolvedValue(tokens);
+    atViewportWidth(1280);
+    stubChartWidth(1200);
+    render(<TokensPage />);
+    const list = await screen.findByRole('navigation', { name: 'Inventory classes' });
+    await waitFor(() =>
+      expect(within(list).getAllByRole('link')[0]).toHaveTextContent('tokens 727')
+    );
+    const chips = await screen.findByRole('radiogroup', { name: 'standard' });
+    expect(within(chips).getAllByRole('radio')[0]).toHaveTextContent(/^all$/);
+  });
+  it('tokens: the standard chips’ "all" says the count where the row drops its counts', async () => {
+    window.history.replaceState(null, '', '/inventory/tokens');
+    vi.mocked(api.getAssets).mockResolvedValue(tokens);
+    atViewportWidth(1280);
+    stubChartWidth(300);
+    render(<TokensPage />);
+    const list = await screen.findByRole('navigation', { name: 'Inventory classes' });
+    await waitFor(() => expect(within(list).getAllByRole('link')[0]).toHaveTextContent(/^tokens$/));
+    const chips = await screen.findByRole('radiogroup', { name: 'standard' });
+    expect(within(chips).getAllByRole('radio')[0]).toHaveTextContent(/^all\s*727$/);
+  });
+});
+
 describe('Objects view: composition first (IV-09, IV-10, IV-11)', () => {
   beforeEach(() => {
     window.history.replaceState(null, '', '/inventory/objects');
@@ -207,9 +258,8 @@ describe('Objects view: composition first (IV-09, IV-10, IV-11)', () => {
     expect(comp).not.toHaveTextContent('fully on-chain');
     // its counts' nouns held to them by formatCount's no-break spaces, read here as spaces
     const title = screen.getByTestId('inventory-notes').textContent!.replace(/\u00a0/g, ' ');
-    expect(title).toContain(
-      '357 of 5,653 collections are fully on-chain, so are 26,880 live objects'
-    );
+    // re-pinned on purpose (polish lane H2): the collections' count is the class tab's
+    expect(title).toContain('357 collections are fully on-chain, so are 26,880 live objects');
     // Responsive fix plan 2026-11-01 (A12b, report B#27): the sentence no longer stops at "are".
     expect(title).not.toMatch(/live objects are\b/);
     expect(title).toContain('444 Spore clusters · 5,209 m-NFT classes');
@@ -221,7 +271,8 @@ describe('Objects view: composition first (IV-09, IV-10, IV-11)', () => {
       })
     ).toBeInTheDocument();
     const chips = within(comp).getByRole('group', { name: 'Filter by composition' });
-    expect(within(chips).getByRole('button', { name: 'All 5,653' })).toHaveAttribute(
+    // re-pinned on purpose (polish lane H2, one fact, once): the All chip's whole is the tab's
+    expect(within(chips).getByRole('button', { name: 'All' })).toHaveAttribute(
       'aria-pressed',
       'true'
     );
@@ -229,7 +280,8 @@ describe('Objects view: composition first (IV-09, IV-10, IV-11)', () => {
     expect(btc.querySelector('[data-composition-mark="btc_ckb"]')).not.toBeNull();
     // C8: every tier is a chip with its count; a tier no collection has stays, dimmed and off.
     expect(within(chips).getAllByRole('button')).toHaveLength(6);
-    for (const chip of within(chips).getAllByRole('button')) expect(chip).toHaveTextContent(/\d/);
+    for (const chip of within(chips).getAllByRole('button').slice(1))
+      expect(chip).toHaveTextContent(/\d/);
     fireEvent.click(btc);
     await waitFor(() =>
       expect(api.getAssets).toHaveBeenLastCalledWith(
@@ -237,6 +289,26 @@ describe('Objects view: composition first (IV-09, IV-10, IV-11)', () => {
       )
     );
     expect(screen.queryByRole('group', { name: 'Standard filters' })).not.toBeInTheDocument();
+  });
+  // Polish lane H2 (finding 2.3, one fact, once): the class tab "objects 5,653", the chip "All 5,653",
+  // the pager's "of 5,653" and the notes' "357 of 5,653 collections" said one count four times. The
+  // tab and the pager keep it; the All chip is the whole the tab counts, the notes the share.
+  it('says the objects’ count by its tab and its pager, the All chip and the notes without it', async () => {
+    render(<ObjectsPage />);
+    const comp = await screen.findByRole('region', { name: 'Object composition' });
+    const chips = within(comp).getByRole('group', { name: 'Filter by composition' });
+    const all = within(chips).getByRole('button', { name: 'All' });
+    expect(all).toHaveAttribute('aria-pressed', 'true');
+    // its home, the class tab, says it (READ-H H10)
+    expect(
+      within(screen.getByRole('navigation', { name: 'Inventory classes' })).getByRole('link', {
+        name: 'objects 5,653',
+      })
+    ).toBeInTheDocument();
+    expect(all).not.toHaveTextContent(/\d/);
+    const notes = screen.getByTestId('inventory-notes').textContent!.replace(/\u00a0/g, ' ');
+    expect(notes).toContain('357 collections are fully on-chain');
+    expect(notes).not.toContain('5,653');
   });
   // Re-pinned on purpose (readability B5, plan §7.6): the violet CKB held bar left the list; the
   // amount, right aligned under its head, shows the magnitude.
@@ -276,8 +348,9 @@ describe('Tokens view (IV-02, IV-03, IV-04, IV-06, IV-07)', () => {
       within(chips)
         .getAllByRole('radio')
         .map((b) => b.textContent)
-    ).toEqual(['all 727', 'xudt 629', 'sudt 94', 'xudt-compatible 4']);
-    expect(within(chips).getByRole('radio', { name: 'all 727' })).toHaveAttribute(
+      // re-pinned on purpose (polish lane H2, READ-H H3): the whole is the class tab's where the tab row draws its counts
+    ).toEqual(['all', 'xudt 629', 'sudt 94', 'xudt-compatible 4']);
+    expect(within(chips).getByRole('radio', { name: 'all' })).toHaveAttribute(
       'aria-checked',
       'true'
     );
@@ -301,7 +374,8 @@ describe('Tokens view (IV-02, IV-03, IV-04, IV-06, IV-07)', () => {
         within(chips)
           .getAllByRole('radio')
           .map((b) => b.textContent)
-      ).toEqual(['all 723', 'xudt 629', 'sudt 94'])
+        // re-pinned on purpose (polish lane H2, READ-H H3): the whole is the class tab's where the tab row draws its counts
+      ).toEqual(['all', 'xudt 629', 'sudt 94'])
     );
   });
   // Re-pinned on purpose (readability B5, plan §7.6): the azure bar on the page's scale left the

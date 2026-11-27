@@ -505,7 +505,9 @@ describe('JoyID script page · visual pass', () => {
   it('pages its cells 5 at a time, oldest first', async () => {
     await renderJoyid();
     expect(api.getCellsByScriptRef).toHaveBeenCalledWith(expect.objectContaining({ limit: 5 }));
-    expect(screen.getByText(/Oldest first, as the cell index keeps them/)).toBeInTheDocument();
+    // re-pinned on purpose (polish lane H2, 2.4): the order in the chain's terms, not the index's;
+    // the count is the hero's
+    expect(await screen.findByText(/^Oldest first\.$/)).toBeInTheDocument();
   });
 });
 
@@ -854,7 +856,8 @@ describe('JoyID script page · hierarchy v3 (C0′, C2, C3)', () => {
     const custody = screen.getByRole('region', { name: 'Who can change its code' });
     expect(custody).toHaveClass('mt-[72px]');
     // Phase 5: the versions and the cells run on their counts (A18, A19).
-    for (const name of ['Versions 5', 'Cells 161,049 live']) {
+    // 'Cells live' re-pinned on purpose (polish lane H2, one fact, once): the count is the hero's
+    for (const name of ['Versions 5', 'Cells live']) {
       const h2 = within(tier1()).getByRole('heading', { name, level: 2 });
       expect(h2.closest('section')).toHaveClass('mt-[72px]');
       // The heading row is a flex row, as the DAO page's: the h2 is as wide as its words; the

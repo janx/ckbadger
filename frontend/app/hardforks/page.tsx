@@ -117,12 +117,6 @@ function firstData1(first: Timeline['scriptDeployments'][number], since: number)
   }: ${first.versionName}.`;
 }
 
-function joinWords(items: readonly string[]): string {
-  return items.length <= 1
-    ? items.join('')
-    : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
-}
-
 function EditionCard({
   event,
   timeline,
@@ -302,8 +296,8 @@ function WhereConsensusComesFrom({ network }: { network: string }) {
   return (
     <DetailSection title="Where the consensus rows come from">
       <p className="text-text text-body max-w-measure">
-        The consensus rows are what this node’s get_consensus RPC answers as its hardfork_features
-        on {network}: each RFC and the epoch it switches on at.
+        The edition cards’ RFCs and the consensus rows are what this node’s get_consensus RPC
+        answers as its hardfork_features on {network}: each RFC and the epoch it switches on at.
       </p>
     </DetailSection>
   );
@@ -340,8 +334,14 @@ export default function HardforksPage() {
     lanes !== undefined && lanes.map((lane) => lane.hashType).join() === LANE_ORDER.join();
   // R2b-b: every deployment says which hash types it is registered under.
   const unlaned = data?.scriptDeployments.find((deployment) => !deployment.hashTypes);
-  const genesisFeatures =
-    data?.consensusFeatures.filter((feature) => feature.activationEpoch === 0) ?? [];
+  // The consensus rows: the RFCs no edition switches on. An edition's own RFCs stand on its card,
+  // their one home in tier 1 (polish lane H2, 2.3: every RFC stood again here with its epoch, an
+  // edition's epoch three times).
+  const consensusRows =
+    data?.consensusFeatures.filter(
+      (feature) => !events.some((event) => event.activationEpoch === feature.activationEpoch)
+    ) ?? [];
+  const genesisFeatures = consensusRows.filter((feature) => feature.activationEpoch === 0);
   // Everything the timeline, the cards and tier 2 read, once the response is whole.
   const ready =
     data && span && mirana && meepo && lanesValid && !unlaned
@@ -449,7 +449,7 @@ export default function HardforksPage() {
                     page's one wording of an RFC, the edition cards'); RFC 0038 keeps its number
                     alone, its title never verified. The RPC they come from is said in tier 2. */}
                 <dl className="text-small" style={{ maxWidth: CONSENSUS_WIDTH }}>
-                  {ready.data.consensusFeatures.map((feature) => (
+                  {consensusRows.map((feature) => (
                     <div
                       key={feature.rfc}
                       className="border-row-rule flex flex-wrap border-t py-1.5"
@@ -474,11 +474,12 @@ export default function HardforksPage() {
                     </div>
                   ))}
                 </dl>
+                {/* the rows name their RFCs: the sentence says why no edition holds them */}
                 {genesisFeatures.length > 0 && (
                   <p className="text-text text-body max-w-measure mt-3">
-                    Today&apos;s node applies RFC{' '}
-                    {joinWords(genesisFeatures.map((feature) => feature.rfc))} from epoch 0, so they
-                    do not show as switching on with an edition.
+                    {genesisFeatures.length === consensusRows.length
+                      ? 'Today’s node applies these from epoch 0: no edition switches them on.'
+                      : 'Today’s node applies the ones at epoch 0 from the start: no edition switches them on.'}
                   </p>
                 )}
               </Section>

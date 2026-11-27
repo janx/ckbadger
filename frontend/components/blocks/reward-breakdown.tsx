@@ -12,6 +12,7 @@ import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
 import { percentFigure } from '@/lib/format-unit';
 import { rewardPayment } from '@/lib/block-reward';
+import { inBlocksWords, PaidByCellbase, paidByWords } from '@/components/blocks/reward-payment';
 import { unitText } from '@/components/ui/units';
 
 type RewardBlock = Pick<
@@ -84,23 +85,19 @@ export function RewardBreakdown({
         ) : payment.kind === 'due' ? (
           // the paying block is mined: a link; its reward is not served yet (READ-F F2)
           <>
-            The reward is paid by the cellbase of{' '}
-            <Link look="inline" href={`/blocks/${payment.at}`}>
-              {formatBlockNumber(payment.at)}
-            </Link>
-            .
+            The reward is <PaidByCellbase payment={payment} />.
           </>
         ) : (
-          unitText(
-            `The reward is paid by the cellbase of ${formatBlockNumber(payment.at)}, in ${formatCount(payment.inBlocks, 'block')}.`
-          )
+          // the strip's words as a sentence (components/blocks/reward-payment.tsx)
+          unitText(`The reward is ${paidByWords(payment)}, ${inBlocksWords(payment)}.`)
         )}
       </p>
     );
   }
-  if (!block.rewardBreakdown || block.miningReward === null)
+  if (!block.rewardBreakdown)
     throw new Error(`${context}: paid in ${formatBlockNumber(payment.at)} with no breakdown`);
-  const total = parseShannons(block.miningReward, `${context} total`);
+  // the paid amount as the reward's one reading parsed it (READ-H H9)
+  const total = payment.reward;
   const fees = parseShannons(block.totalFees, `${context} fees`);
   const parts = (
     [
@@ -211,15 +208,16 @@ export function RewardBreakdown({
   );
 }
 
-/** "paid by the cellbase of #N · 0x…": the block whose cellbase pays this reward, and that tx. */
+/**
+ * "paid by the cellbase of #N · 0x…": the block whose cellbase paid this reward, and that tx, in
+ * the reward's one wording (`PaidByCellbase`, READ-H H9); nothing before it is paid.
+ */
 export function RewardPaidBy({ block }: { block: RewardBlock }) {
-  if (block.rewardPaidAtBlock === null) return null;
+  const payment = rewardPayment(block);
+  if (payment.kind !== 'paid') return null;
   return (
     <span className="text-text text-small">
-      paid by the cellbase of{' '}
-      <Link look="inline" href={`/blocks/${block.rewardPaidAtBlock}`}>
-        {formatBlockNumber(block.rewardPaidAtBlock)}
-      </Link>
+      <PaidByCellbase payment={payment} />
       {block.miningRewardTxHash && (
         <>
           {' · '}

@@ -275,9 +275,10 @@ describe('Script page · Newest cells (lane S, S1/S2)', () => {
     const footer = section.querySelector('[data-role="newest-footer"]') as HTMLElement;
     // re-pinned on purpose (lane p-assets, the controls gate's work list): a way onward to a place
     // on this page, the onward look writing its "↓" (it was a raw anchor typing "All … ↓")
-    const all = within(footer).getByRole('link', { name: /^all 887,562\scells$/ });
+    // re-pinned on purpose (polish lane H2, one fact, once): the count is the hero's
+    const all = within(footer).getByRole('link', { name: 'all cells' });
     expect(all).toHaveAttribute('href', '#its-cells');
-    expect(all).toHaveTextContent(/^all 887,562\scells\s↓$/);
+    expect(all).toHaveTextContent(/^all cells\s↓$/);
     expect(all).toHaveClass('text-jade');
     expect(document.getElementById('its-cells')).toHaveAttribute('aria-label', 'Its cells');
     expect(within(footer).getAllByRole('link')).toHaveLength(1);
@@ -349,7 +350,8 @@ describe('Script page · Newest cells (lane S, S1/S2)', () => {
     // 17:55 UTC on 2026-11-02 is 01:55 on 2026-11-03 in UTC+8.
     expect(rows[0]).toHaveTextContent('#20,907,299 · 2026-11-03');
     const footer = section.querySelector('[data-role="newest-footer"]') as HTMLElement;
-    expect(within(footer).getByRole('link', { name: /^all 22,291\scells$/ })).toHaveAttribute(
+    // re-pinned on purpose (polish lane H2, one fact, once): the count is the hero's
+    expect(within(footer).getByRole('link', { name: 'all cells' })).toHaveAttribute(
       'href',
       '#its-cells'
     );
@@ -481,5 +483,36 @@ describe('Script page · Newest cells (lane S, S1/S2)', () => {
     expect(at('tx 0xfa30…31b9 · #99,999,999 · date unavailable', 12)).toBeGreaterThan(328);
     const created = rows[0].querySelector('[data-line="created"] > [data-part="left"]')!;
     expect(created.querySelector('[data-dotted]')!.closest('.whitespace-nowrap')).toBeNull();
+  });
+});
+
+// Polish lane H2 (finding 2.3, one fact, once; 2.4): a family's page stated its live cells five
+// times in tier 1 (the hero's "in 848,517 live cells", "all 848,517 cells ↓" here, the versions'
+// column, the cells' heading "Cells 848,517 live", the caption "5 of 848,517") and said its list's
+// order by the indexer ("as the cell index keeps them"). The hero states the count.
+describe('Script page · its live cells said once (polish H2)', () => {
+  beforeEach(() => stubLayoutWidths({ chart: 900, list: 1248 }));
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('names its ways to its cells and their order without the count the hero states', async () => {
+    serve('Default Lock');
+    const section = await renderPage();
+    const footer = section.querySelector('[data-role="newest-footer"]') as HTMLElement;
+    const all = within(footer).getByRole('link', { name: 'all cells' });
+    expect(all).toHaveAttribute('href', '#its-cells');
+    // its one home, the hero, says it (READ-H H10: a test of "once" reads the home too)
+    expect(
+      screen
+        .getAllByRole('link', { name: /live\scells$/ })
+        .filter((a) => a.getAttribute('href') === '#its-cells')
+        .map((a) => a.textContent)
+    ).toEqual(['887,562 live cells']);
+    const cells = document.getElementById('its-cells') as HTMLElement;
+    expect(within(cells).getByRole('heading', { level: 2 })).toHaveAccessibleName('Cells live');
+    expect(cells).not.toHaveTextContent('887,562');
+    expect(cells).not.toHaveTextContent(/cell index/);
   });
 });

@@ -122,8 +122,9 @@ export function stubLayoutWidths({ chart, list }: { chart: number; list: number 
 export function heldLinePx(line: Element, viewport: number, units?: string): number {
   const left = line.querySelector(':scope > [data-part="left"]');
   const right = line.querySelector(':scope > [data-part="right"]');
-  if (!left || !right)
-    throw new Error(`phone-row: line ${line.getAttribute('data-line')} holds no end`);
+  // a line of one part held to one line (the blocks' reward, polish lane H2's fix round): its
+  // start alone; a line with no start is no held line
+  if (!left) throw new Error(`phone-row: line ${line.getAttribute('data-line')} holds no start`);
   const row = line.closest('[data-phone-row]')!;
   const seal = row.querySelector(':scope > [data-part="mark"] [data-seal]');
   const mark = seal ? ROW_SEAL[seal.getAttribute('data-seal') as SealKind].footprint : 0;
@@ -138,7 +139,7 @@ export function heldLinePx(line: Element, viewport: number, units?: string): num
     : contentPx(left, viewport, read);
   // the line's gap is PhoneRow's gap-x-3 (phone-row.test pins it against PHONE_PART_GAP_PX); a quiet
   // line's arbitrary variant ([&_[data-ckb-amount]]:…) is not a class the box reader reads
-  const px = mark + start + PHONE_PART_GAP_PX + contentPx(right, viewport, read);
+  const px = mark + start + (right ? PHONE_PART_GAP_PX + contentPx(right, viewport, read) : 0);
   return Math.round(px * 100) / 100;
 }
 

@@ -299,7 +299,9 @@ function CodeCellContent({
       code{' '}
       <span className="text-text-dim">
         {codeCell.version === null
-          ? `${codeCell.scriptName}, new version, not indexed yet`
+          ? // the chain's fact (polish lane H2, 2.4): a binary no known version is; "not indexed
+            // yet" said the indexer's delay
+            `${codeCell.scriptName}, new version`
           : `${codeCell.scriptName} v${codeCell.version}`}
       </span>
     </span>

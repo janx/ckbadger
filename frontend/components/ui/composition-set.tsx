@@ -145,6 +145,12 @@ export interface CompositionSetProps {
     selected: string | undefined;
     onSelect: (tier: string) => void;
     label: string;
+    /**
+     * The whole its "All" chip says, where the page states it nowhere else (polish lane H2, READ-H
+     * H3: the inventory's class tab is its home, and a tab row that does not hold its line drops
+     * its counts); omitted, the chip says "All" alone.
+     */
+    allCount?: number;
   };
   className?: string;
 }
@@ -285,7 +291,13 @@ export function CompositionSet({
               !filter.selected ? 'border-jade text-text-bright' : 'border-base-border text-text-dim'
             )}
           >
-            All <span className="text-text-bright tabular-nums">{n(total)}</span>
+            {/* the whole the inventory's class tab counts, its one home (polish lane H2, 2.3: "All
+                5,653" under "objects 5,653"), said here where the tab row draws no count (H3);
+                the tiers' chips carry their split */}
+            All
+            {filter.allCount !== undefined && (
+              <span className="text-text-bright tabular-nums">{n(filter.allCount)}</span>
+            )}
           </button>
           {legend.map((tier) => (
             <button

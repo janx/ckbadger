@@ -171,6 +171,23 @@ describe('useLiveHead', () => {
     expect(result.current.more).toBe(true);
   });
 
+  // polish lane H2's fix round (READ-H H5): a row drawn as it was drawn, because the list has it no
+  // more, is named, so the page can say of it only what stays true
+  it('names the drawn rows the list has no more: held rows the list moved past', () => {
+    scrollTo(500);
+    const { result, rerender } = renderLive({ rows: [row(3), row(2), row(1)] });
+    expect(result.current.stale.size).toBe(0);
+    rerender({ rowKey, list: 'blocks', follow: true, rows: [row(5), row(4), row(3)] });
+    // 3 is still on the list (read again); 2 and 1 are drawn as they were
+    expect(hashes(result.current.rows)).toEqual(['0x3', '0x2', '0x1']);
+    expect([...result.current.stale]).toEqual(['0x2', '0x1']);
+    rerender({ rowKey, list: 'blocks', follow: true, rows: [row(9), row(8), row(7)] });
+    expect([...result.current.stale]).toEqual(['0x3', '0x2', '0x1']);
+    // let in: the drawn rows are the list's again
+    act(() => result.current.show());
+    expect(result.current.stale.size).toBe(0);
+  });
+
   it('moves nothing on a list that does not follow its head (a later page)', () => {
     const { result, rerender } = renderLive({ rows: [row(3), row(2)], follow: false });
     rerender({ rowKey, list: 'blocks', follow: false, rows: [row(5), row(4)] });

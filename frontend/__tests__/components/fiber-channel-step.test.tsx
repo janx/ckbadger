@@ -98,8 +98,9 @@ describe('FiberChannelStep (one txviz per on-chain step, FF-C4)', () => {
     const consumed = container.querySelector('[data-sheet="consumed"]') as HTMLElement;
     const created = container.querySelector('[data-sheet="created"]') as HTMLElement;
     expect(within(consumed).getByRole('heading', { name: '1 cell consumed' })).toBeInTheDocument();
-    expect(consumed.querySelector('[data-sheet-total]')).toHaveTextContent(/^1,062(\.0+)? CKB$/);
-    expect(created.querySelector('[data-sheet-total]')).toHaveTextContent(/^1,061\.99999545 CKB$/);
+    // re-pinned on purpose (polish lane H2): a total sums two cells or more; a sheet of one cell has its capacity in its cell
+    expect(consumed.querySelector('[data-sheet-total]')).toBeNull();
+    expect(created.querySelector('[data-sheet-total]')).toBeNull();
     expect(within(created).getByTestId('tx-fee')).toHaveTextContent(/^fee0\.00000455 CKB$/);
     expect(screen.queryByText(/entering the pool/i)).toBeNull();
     // the step's box: each line as wide as its words (R16: a text box is its words)
