@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@/__tests__/utils/test-utils';
 import { RankedBars } from '@/components/home/ranked-bars';
+import { stubChartWidth } from '@/__tests__/utils/chart-width';
 
 describe('RankedBars', () => {
   it('draws each share as a jade fill on a 6 px track, with its percentage, linking where it can', () => {
@@ -111,5 +112,36 @@ describe('RankedBars', () => {
     const item = screen.getByTestId('pair-item');
     expect(item).toHaveClass('row-span-2', 'grid-rows-subgrid');
     expect(item.children).toHaveLength(2);
+  });
+});
+
+// Polish lane O (6.4): the home page's By script list printed `.bit Time Ind…` twice at 47.46 %,
+// `.bit Time Index State` and `.bit Time Info` cut at their ends where they differ. The rows' names
+// are cut by the name rule (lib/name-cut.ts) to the label column's measured width: the word that
+// tells them apart is kept, the full name the label's title.
+describe('RankedBars names cut where their difference is kept (polish 6.4)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  it('keeps `Index` apart in a 109 px label column', () => {
+    // 14 glyphs at the label's 13 px is 109.2 px: `.bit Time Info` fits whole
+    stubChartWidth(109.2);
+    render(
+      <RankedBars
+        title="By script"
+        rows={[
+          { key: 'a', label: '.bit Time Index State', count: 4746, total: 10000 },
+          { key: 'b', label: '.bit Time Info', count: 4746, total: 10000 },
+          { key: 'c', label: 'Default Lock', count: 508, total: 10000 },
+        ]}
+      />
+    );
+    const label = (key: string) =>
+      document.querySelector(`[data-rank-row="${key}"] [data-role="rank-label"]`) as HTMLElement;
+    expect(label('a')).toHaveTextContent(/^…Index State$/);
+    expect(label('b')).toHaveTextContent(/^\.bit Time Info$/);
+    expect(label('c')).toHaveTextContent(/^Default Lock$/);
+    expect(label('a')).toHaveAttribute('title', '.bit Time Index State');
   });
 });
