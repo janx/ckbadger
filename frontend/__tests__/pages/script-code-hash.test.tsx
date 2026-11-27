@@ -178,6 +178,20 @@ describe('ScriptByCodeHashPage', () => {
     );
   });
 
+  // Polish lane O (4.8): a code hash one script uses lands on its pair's page, whose head facts
+  // read a family's usage, a read the page never makes by code hash: they said "unavailable" for
+  // every pair. They are the pair's own lookup's (15 live cells, 250 CKB in the fixture).
+  it('states the pair’s live cells and the CKB they hold from its lookup', async () => {
+    render(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
+    await waitFor(() => {
+      expect(screen.getByRole('table', { name: 'Code versions' })).toBeInTheDocument();
+    });
+    const fact = (label: string) =>
+      screen.getByText(label, { selector: 'dt' }).closest('div') as HTMLElement;
+    expect(fact('Live cells')).toHaveTextContent(/^Live cells15$/);
+    expect(fact('CKB held in its cells')).toHaveTextContent(/^CKB held in its cells250$/);
+  });
+
   // Rubbing × Song print, phase 5 (D6): an ambiguous reference's command runs on the number of
   // bytecode versions live type resolution points to.
   it('counts the conflicting bytecode versions of an ambiguous reference in its heading', async () => {
