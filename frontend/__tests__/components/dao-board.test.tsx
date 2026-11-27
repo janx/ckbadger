@@ -808,14 +808,18 @@ describe('DaoBoard secondary issuance (DAO-7; hierarchy v3 R12)', () => {
     // lane exactness, part B2: of 7 CKB, the miners' 1 is 14.285…%, 14.28% (half up 14.28%), the depositors' and the
     // burnt 3 each 42.857…%, 42.85% (half up 42.85%); of the depositors' 3, 2 unclaimed 66.66%
     // (half up 66.66%), 1 claimed 33.33%
+    // re-pinned on purpose (polish lane L, 6.1): a split's shares read as parts of 100 (the one
+    // writer, `partitionFigures`): the cuts 14.28 + 42.85 + 42.85 leave two hundredths, which the
+    // two equal parts, whose remainders are the largest, take together
     expect(label('miners')).toBe('miners 14.28%');
-    expect(label('compensation')).toBe('depositors 42.85%');
-    expect(label('burnt')).toBe('burnt 42.85% · no cell can ever claim it');
+    expect(label('compensation')).toBe('depositors 42.86%');
+    expect(label('burnt')).toBe('burnt 42.86% · no cell can ever claim it');
     // CH-14 (re-pinned): the depositors' two parts take the one percentage, two decimals (was one)
     // re-pinned for lane exactness, part A (A7): the compensation not yet claimed is "unclaimed", as the Supply
     // and secondary-issuance charts call it, and the rest "claimed" (were "paid out", "still owed")
+    // re-pinned on purpose (polish lane L, 6.1): 33.33 + 66.66 left one hundredth, unclaimed's
     expect(label('paid')).toBe('claimed 33.33%');
-    expect(label('owed')).toBe('unclaimed 66.66%');
+    expect(label('owed')).toBe('unclaimed 66.67%');
     // No exact amount and no word under the boxes.
     expect(svg.textContent).not.toMatch(/\.\d{8}/);
     expect(svg.querySelector('[data-placeholder]')).toBeNull();
@@ -964,11 +968,12 @@ describe('DaoBoard secondary issuance (DAO-7; hierarchy v3 R12)', () => {
     // stood: at 12 px a glyph is 7.2 px, "claimed 33.33%" 9 + 6 + 14 × 7.2 = 115.8 px (was
     // 123.0), "unclaimed 66.66%" 9 + 6 + 16 × 7.2 = 130.2 px (was 137.4), each from its box's
     // left edge where it runs on to the drawing's end, else ending at its box's right edge
+    // re-pinned on purpose (polish lane L, 6.1): the shares read as parts of 100
     expect([...svg.querySelectorAll('[data-under-label]')].map((g) => g.textContent)).toEqual([
       'miners 14.28%',
-      'depositors 42.85%',
+      'depositors 42.86%',
       'claimed 33.33%',
-      'unclaimed 66.66%',
+      'unclaimed 66.67%',
     ]);
     expect(within(issuance()).queryByRole('list', { name: 'Secondary issuance parts' })).toBeNull();
     expect(
@@ -1031,12 +1036,13 @@ describe('DaoBoard secondary issuance on a phone (PB-25)', () => {
     expect(label('total')).toBe('secondary issuance since genesis 7 CKB');
     expect(label('miners')).toBeNull();
     expect(label('compensation')).toBeNull();
-    expect(label('burnt')).toBe('burnt 42.85%');
+    // re-pinned on purpose (polish lane L, 6.1): the shares read as parts of 100
+    expect(label('burnt')).toBe('burnt 42.86%');
     expect(label('owed')).toBeNull();
     const under = (key: string) =>
       svg.querySelector(`[data-under-label="${key}"]`)?.textContent ?? null;
-    expect(under('compensation')).toBe('depositors 42.85%');
-    expect(under('owed')).toBe('unclaimed 66.66%');
+    expect(under('compensation')).toBe('depositors 42.86%');
+    expect(under('owed')).toBe('unclaimed 66.67%');
   });
 });
 
@@ -2151,7 +2157,9 @@ describe('DaoBoard: what the page says first (readability P4)', () => {
       // owed"); each a glyph shorter, still too wide for its box (at 12 px with 6 px of padding,
       // "claimed 47.63%" needs 112.8 px and "unclaimed 52.36%" 127.2 px), so still named under it
       // lane exactness, part B2: claimed 76,728,910.321 of 161,059,845.58402661 CKB is 47.6399…%, 47.63% (half up 47.64%)
-      ['paid', 'claimed 47.63%'],
+      // re-pinned on purpose (polish lane L, 6.1): 47.63 + 52.36 left one hundredth, which goes
+      // to claimed, the larger remainder (47.6399…): the two read as parts of 100
+      ['paid', 'claimed 47.64%'],
       ['owed', 'unclaimed 52.36%'],
     ]);
     for (const g of under) {

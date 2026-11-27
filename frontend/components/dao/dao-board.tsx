@@ -46,7 +46,7 @@ import { formatCount } from '@/lib/format-count';
 import { ShortId } from '@/components/ui/short-id';
 import { HeadId } from '@/components/ui/head-id';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
-import { percentOf } from '@/lib/format-unit';
+import { partitionPercents } from '@/lib/format-unit';
 import { NoteCount, unitNode } from '@/components/ui/units';
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
 import { LockWordsView, rowLock } from '@/components/ui/lock-kind';
@@ -416,11 +416,30 @@ function Issuance({ statistics }: Pick<Props, 'statistics'>) {
   const { mining, compensation, burnt, claimed, unclaimed, total, liveCells } =
     issuanceParts(statistics);
   const issuanceEmpty = total === BigInt(0);
-  const share = (v: bigint) => percentOf(v, total);
-  const ofCompensation = (v: bigint) => percentOf(v, compensation);
+  // two partitions, the issuance three ways and the compensation two: their shares read as parts
+  // of 100 (polish lane L, 6.1; the one writer, `partitionFigures`)
+  const shares = () => {
+    const [miners, depositors, burntShare] = partitionPercents(
+      [mining, compensation, burnt],
+      total,
+      'Secondary issuance since genesis'
+    );
+    const [claimedShare, unclaimedShare] = partitionPercents(
+      [claimed, unclaimed],
+      compensation,
+      'Compensation for depositors'
+    );
+    return {
+      miners,
+      depositors,
+      burnt: burntShare,
+      claimed: claimedShare,
+      unclaimed: unclaimedShare,
+    };
+  };
   const root: IcicleNode | null = issuanceEmpty
     ? null
-    : {
+    : ((share) => ({
         key: 'total',
         label: 'Secondary issuance since genesis',
         value: total,
@@ -442,7 +461,7 @@ function Issuance({ statistics }: Pick<Props, 'statistics'>) {
             tone: 'ckb',
             fill: DAO_ISSUANCE_KEYS.miners,
             opacity: 1,
-            boxLabel: { name: 'miners', share: share(mining) },
+            boxLabel: { name: 'miners', share: share.miners },
           },
           {
             key: 'compensation',
@@ -450,7 +469,7 @@ function Issuance({ statistics }: Pick<Props, 'statistics'>) {
             value: compensation,
             tone: 'dao',
             opacity: 1,
-            boxLabel: { name: 'depositors', share: share(compensation) },
+            boxLabel: { name: 'depositors', share: share.depositors },
             children: [
               // claimed and unclaimed, the words the Supply and secondary-issuance charts use for
               // these two amounts (lane exactness, part A, A7: they were "paid out" and "still owed")
@@ -460,7 +479,7 @@ function Issuance({ statistics }: Pick<Props, 'statistics'>) {
                 value: claimed,
                 tone: 'dao',
                 opacity: 1,
-                boxLabel: { name: 'claimed', share: ofCompensation(claimed) },
+                boxLabel: { name: 'claimed', share: share.claimed },
               },
               {
                 key: 'owed',
@@ -468,7 +487,7 @@ function Issuance({ statistics }: Pick<Props, 'statistics'>) {
                 value: unclaimed,
                 tone: 'dao',
                 opacity: 0.4,
-                boxLabel: { name: 'unclaimed', share: ofCompensation(unclaimed) },
+                boxLabel: { name: 'unclaimed', share: share.unclaimed },
               },
             ],
           },
@@ -479,10 +498,10 @@ function Issuance({ statistics }: Pick<Props, 'statistics'>) {
             tone: 'other',
             fill: DAO_ISSUANCE_KEYS.burnt,
             opacity: 1,
-            boxLabel: { name: 'burnt', share: share(burnt), note: 'no cell can ever claim it' },
+            boxLabel: { name: 'burnt', share: share.burnt, note: 'no cell can ever claim it' },
           },
         ],
-      };
+      }))(shares());
   return (
     <Section
       title="Where secondary issuance goes"
@@ -669,6 +688,12 @@ function CapacityUse({ statistics }: { statistics: DaoStatistics }) {
     },
     { key: 'other', title: 'Everything else', value: other, color: DAO_ISSUANCE_COLORS.burnt },
   ];
+  // a partition of all CKB issued: its shares read as parts of 100 (polish lane L, 6.1)
+  const useShares = partitionPercents(
+    use.map((u) => u.value),
+    issued,
+    'Current capacity use'
+  );
   return (
     <div ref={ref} className="mt-3.5 flex min-w-0 flex-col">
       {/* the bar's caption, a sentence over the figure, on the measure (R4): the reading ink at
@@ -687,12 +712,10 @@ function CapacityUse({ statistics }: { statistics: DaoStatistics }) {
         className="text-meta mt-1.5 flex h-[18px] w-full gap-[3px] overflow-hidden"
         aria-label="Current capacity use partition"
       >
-        {use.map((part) => {
+        {use.map((part, i) => {
           const percent = formatPercent(part.value, issued, 4);
           const label =
-            part.key === 'other'
-              ? `everything else ${percentOf(part.value, issued)} → burnt`
-              : percentOf(part.value, issued);
+            part.key === 'other' ? `everything else ${useShares[i]} → burnt` : useShares[i];
           // R9: a share is written inside its segment only where it fits (padding included).
           const segmentPx =
             width === null ? 0 : ((width - BAR_GAP_PX * (use.length - 1)) * Number(percent)) / 100;
@@ -720,17 +743,16 @@ function CapacityUse({ statistics }: { statistics: DaoStatistics }) {
       <div className="text-text text-small mt-1.5 flex flex-wrap gap-x-6 gap-y-1">
         <span>
           <Swatch color={DAO_ISSUANCE_COLORS.miners} />
-          occupied by cells <span className="text-text">{percentOf(occupied, issued)}</span> →
-          miners
+          occupied by cells <span className="text-text">{useShares[0]}</span> → miners
         </span>
         <span>
           <Swatch color={DAO_ISSUANCE_COLORS.compensation} />
           DAO deposits, free capacity + compensation accrued{' '}
-          <span className="text-text">{percentOf(depositorWeight, issued)}</span> → depositors
+          <span className="text-text">{useShares[1]}</span> → depositors
         </span>
         <span>
           <Swatch color={DAO_ISSUANCE_COLORS.burnt} />
-          everything else <span className="text-text">{percentOf(other, issued)}</span> → burnt
+          everything else <span className="text-text">{useShares[2]}</span> → burnt
         </span>
       </div>
     </div>
