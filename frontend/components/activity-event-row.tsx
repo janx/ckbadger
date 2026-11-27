@@ -29,7 +29,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import { errorWords } from '@/components/read-failure';
-import { formatStandard } from '@/lib/standard-words';
+import { identityWords } from '@/lib/identity-words';
 
 // ---------------------------------------------------------------------------
 // Shared helpers (extracted from latest-activities.tsx)
@@ -309,19 +309,15 @@ export function ItemDeltaFact({
     case 'identity': {
       // the name its page is titled by, as its delta states it (polish lane O: `.bit`, `.bit Cell`
       // and did:ckb changes read by their ids; polish lane H, 2.4, named a `.cell` change from its
-      // action): an answer without the field is the API's contract broken
-      if (item.name === undefined)
-        throw new Error(
-          `identity ${item.identityId}: its delta states no name (the API's \`name\`)`
-        );
-      const name = item.name;
+      // action), in the words every place writes an identity by (`identityWords`, READ-O O5)
+      const { standard, name } = identityWords(item);
       return (
         <span className="text-text-bright">
           <ClassMark kind="identities" size={12} className="mr-1.5" />
           {/* the id is the unit (ShortId), the standard's name words before it (A4 Chrome sweep);
               a name ends in its standard (`alice.bit`, `x.cell`, a DID), so the standard is not
               said before it (fix round, READ-F F7) */}
-          {name === null && `${formatStandard(item.standard)} `}
+          {standard !== null && `${standard} `}
           <Link
             href={getIdentityItemDetailHref(item.standard, item.identityId)}
             look="inline"

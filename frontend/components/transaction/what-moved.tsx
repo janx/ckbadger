@@ -6,7 +6,7 @@ import { CompositionBadge } from '@/components/ui/composition-mark';
 import { LockWordsView, partyLock } from '@/components/ui/lock-kind';
 import { TapOrHoverHint } from '@/components/ui/tap-or-hover-hint';
 import { TerminalPanel } from '@/components/ui/terminal-panel';
-import { formatStandard } from '@/lib/standard-words';
+import { identityWords } from '@/lib/identity-words';
 import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import { ParticipantRefView } from '@/components/participant-ref';
 import { useElementWidth } from '@/hooks/useElementWidth';
@@ -133,8 +133,13 @@ function assetName(asset: FlowAsset, size: ShortSize): string {
       return asset.item.symbol?.trim() || shortenHash(asset.item.typeScriptHash, size);
     case 'object':
       return asset.item.collection?.name?.trim() || 'Object';
-    case 'identity':
-      return `${formatStandard(asset.item.standard)} ${shortenHash(asset.item.identityId, size)}`;
+    case 'identity': {
+      // as every place writes an identity: its name, else its standard and id (READ-O O5)
+      const { standard, name } = identityWords(asset.item);
+      return [standard, name ?? shortenHash(asset.item.identityId, size)]
+        .filter((part) => part !== null)
+        .join(' ');
+    }
   }
 }
 
