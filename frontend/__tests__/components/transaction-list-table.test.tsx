@@ -201,7 +201,7 @@ describe('TransactionListTable (Transactions board, TX-25 / TX-26 / D5)', () => 
       within(table)
         .getAllByRole('columnheader')
         .map((h) => h.textContent)
-    ).toEqual(['Transaction', 'Block · age', 'What it did', 'Value, CKB', 'Fee, CKB', 'Cells']);
+    ).toEqual(['Transaction', 'Block · age', 'What it did', 'Received, CKB', 'Fee, CKB', 'Cells']);
   });
 
   // Re-pinned on purpose (lists lane P3): the bars and their ScaleHeader heads left the list (they
@@ -415,7 +415,7 @@ describe('TransactionListTable (Transactions board, TX-25 / TX-26 / D5)', () => 
     expect(names).toHaveLength(ROWS.length);
     const past: { row: string; column: string; text: string; past: number }[] = [];
     for (const [r, tr] of Array.from(table.querySelectorAll('tbody tr')).entries())
-      for (const column of ['Value, CKB', 'Fee, CKB', 'Cells']) {
+      for (const column of ['Received, CKB', 'Fee, CKB', 'Cells']) {
         const at = heads.indexOf(column);
         expect(at, column).toBeGreaterThan(-1);
         const td = tr.querySelectorAll('td')[at] as HTMLElement;
@@ -1046,7 +1046,7 @@ describe('TransactionListTable phone row (board L2)', () => {
     vi.restoreAllMocks();
   });
 
-  // Re-pinned on purpose (lane D4, the phone-rows board): line 3 names each figure ("value 0 CKB",
+  // Re-pinned on purpose (lane D4, the phone-rows board): line 3 names each figure ("received 0 CKB",
   // was a bare "0 CKB", PA-09) and keeps the cells, the value and the fee; bytes and cycles left
   // the phone row (was "3 → 3 cells · 903 B · 1,704,957 cycles" at the right); a cellbase says
   // what it pays on line 2 and its reward on line 3, and no fee (was "Cellbase pays #20,829,764 ·
@@ -1079,7 +1079,7 @@ describe('TransactionListTable phone row (board L2)', () => {
         tone: 'quiet',
         // Consistency plan C4: a zero value is "0 CKB" (was "0.00000000 CKB"); readability R5: the
         // summary form, below 1 CKB exact
-        left: '3 → 3\u00a0cells · value 0 CKB · fee 0.0003 CKB',
+        left: '3 → 3\u00a0cells · received 0 CKB · fee 0.0003 CKB',
         right: null,
       },
     ]);
@@ -1128,7 +1128,7 @@ describe('TransactionListTable phone row (board L2)', () => {
       [
         'figures',
         // a phone row's summary form (readability R5: was "0.00030000")
-        '3 → 3\u00a0cells · value 0 CKB · fee 0.0003 CKB · 903 B · 1,704,957 cycles',
+        '3 → 3\u00a0cells · received 0 CKB · fee 0.0003 CKB · 903 B · 1,704,957 cycles',
         null,
       ],
     ]);
@@ -1158,10 +1158,10 @@ describe('the transactions phone row on the phone-rows board (lane D4)', () => {
     expect(phoneLines(call).map((l) => [l.key, l.tone, l.left, l.right])).toEqual([
       ['identity', 'head', '0x00de…cbbc', expect.stringMatching(/^#20,829,775 · \d+[smhdy] ago$/)],
       ['what', 'body', 'Script call · .bit Time Index State · .bit Time Info', null],
-      ['figures', 'quiet', '3 → 3\u00a0cells · value 0 CKB · fee 0.0003 CKB', null],
+      ['figures', 'quiet', '3 → 3\u00a0cells · received 0 CKB · fee 0.0003 CKB', null],
     ]);
     const figures = call.querySelector('[data-line="figures"]')!;
-    expect(dottedItems(figures)).toEqual(['3 → 3\u00a0cells', 'value 0 CKB', 'fee 0.0003 CKB']);
+    expect(dottedItems(figures)).toEqual(['3 → 3\u00a0cells', 'received 0 CKB', 'fee 0.0003 CKB']);
     // no value without its name: every amount on the row stands after its label, in the quiet ink
     for (const row of [call, sent, base])
       for (const amount of row.querySelectorAll('[data-ckb-amount]')) {
@@ -1175,7 +1175,9 @@ describe('the transactions phone row on the phone-rows board (lane D4)', () => {
     // line 2 is what it did, in the reading ink: the key on line 1 is the row's one bright thing
     const what = call.querySelector('[data-line="what"]')!;
     expect(what.querySelector('.text-text-bright')).toBeNull();
-    expect(phoneLines(sent)[2].left).toBe('3 → 3\u00a0cells · value 767.29 CKB · fee 0.0003 CKB');
+    expect(phoneLines(sent)[2].left).toBe(
+      '3 → 3\u00a0cells · received 767.29 CKB · fee 0.0003 CKB'
+    );
     expect(phoneLines(base).map((l) => [l.key, l.left, l.right])).toEqual([
       ['identity', '0xc89d…2cd7', expect.stringMatching(/^#20,829,775 · /)],
       ['what', 'Cellbase · reward for #20,829,764', null],
@@ -1193,7 +1195,7 @@ describe('the transactions phone row on the phone-rows board (lane D4)', () => {
       ['what', 'Script call · .bit Time Index State · .bit Time Info', null],
       [
         'figures',
-        '3 → 3\u00a0cells · value 0 CKB · fee 0.0003 CKB · 903 B · 1,704,957 cycles',
+        '3 → 3\u00a0cells · received 0 CKB · fee 0.0003 CKB · 903 B · 1,704,957 cycles',
         null,
       ],
     ]);

@@ -118,7 +118,7 @@ export type TabRowForm = 'counts' | 'names' | 'select';
  * owner's phone rule) while its names do; else its narrow form, the library's Select, which never
  * clips, wraps or scrolls a row. Decided from its labels (and its counts, which leave first), as a
  * filter's chips are (`chipFormFits`). Before the line is measured (`null`) the row with its
- * counts. The cases: the transactions and address rows, 316.8 px without counts at the body step,
+ * counts. The cases: the address row, 316.8 px without counts at the body step,
  * are the Select in a 320 px window's 288 px line and tabs in a 360 px window's 328.
  */
 export function tabRowForm(

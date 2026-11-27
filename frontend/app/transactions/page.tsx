@@ -45,8 +45,7 @@ import {
   previousChainDay,
 } from '@/lib/activity-stats';
 import { countNoun, formatCount } from '@/lib/format-count';
-import { Utc8Age } from '@/components/ui/utc8-date';
-import { formatUtc8DateTime } from '@/lib/utils';
+import { useAge, Utc8Age, Utc8DateTime } from '@/components/ui/utc8-date';
 import { dayWindow } from '@/lib/figure-window';
 import { dayLabel } from '@/lib/daily-series';
 import { ROW_SEAL } from '@/components/ui/row-seal';
@@ -111,11 +110,20 @@ const committedQuery = (
     staleTime: 30_000,
   });
 
-/** The pool's newest transactions: the line above the lists, read again every five seconds. */
-const poolHeadQuery = (limit: number) =>
+/**
+ * How many pool transactions the pool tab opens (I2, READ-E E5): its count, of the kind chosen (the
+ * kind in its key), read again every five seconds. It asks for one row: the count is the
+ * response's `total`, the records after the kind's filter, and no row of it is drawn.
+ */
+const poolCountQuery = (activityType: Exclude<TransactionKind, 'all'> | undefined) =>
   queryOptions({
-    queryKey: ['pool-transactions', undefined, limit, undefined] as const,
-    queryFn: () => api.getPoolTransactions({ cursor: undefined, limit }),
+    queryKey: ['pool-transactions', undefined, 1, activityType, 'count'] as const,
+    queryFn: () =>
+      api.getPoolTransactions({
+        cursor: undefined,
+        limit: 1,
+        ...(activityType ? { activityType } : {}),
+      }),
     refetchInterval: 5000,
     // the first draw waits for it, and the 5 s poll is its retry (`POLLED_RETRY`, READ-D D1)
     ...POLLED_RETRY,
@@ -138,7 +146,7 @@ export const firstReads: FirstReads = async (_params, { ask }, search) => {
   const limit = pageSizeNow(DEFAULT_PAGE_SIZE);
   await Promise.all([
     ask(dailyQuery),
-    ask(poolHeadQuery(limit)),
+    ask(poolCountQuery(kind === 'all' ? undefined : kind)),
     ask(
       committedQuery(firstPageWalk(limit, { list: [kind] }), limit, kind === 'all' ? 'user' : kind)
     ),
@@ -180,20 +188,13 @@ function poolSealId(tx: PoolRow): SealId {
 }
 
 /**
- * The pool's tab's title (polish 2026-11-26, finding 2.5): what the pool's line above the tabs
- * said, each status's count and when the newest was seen on the UTC+8 clock (lane P); the tab's
- * count is the tracked transactions the API states.
+ * When the newest pool transaction was seen, on the UTC+8 clock (lane P); how long ago is its
+ * hover, read from the page's one clock, so it moves with no data change (lane E4): the exact time
+ * is the figure, its age repeats it.
  */
-function poolTitle(pool: PoolPage): string {
-  const n = (count: number) => count.toLocaleString('en-US');
-  return [
-    `Not yet in a block, newest first: ${n(pool.totals.pending)} pending`,
-    `${n(pool.totals.proposed)} proposed`,
-    `${n(pool.totals.awaitingIndex)} awaiting index`,
-    ...(pool.summary.newestSeenAt === null
-      ? []
-      : [`newest seen ${formatUtc8DateTime(pool.summary.newestSeenAt)}`]),
-  ].join(' · ');
+function NewestSeen({ at }: { at: string }) {
+  const age = useAge(at);
+  return <Utc8DateTime timestamp={at} title={age} />;
 }
 
 /**
@@ -239,7 +240,7 @@ function PoolPhoneRow({ tx, wide }: { tx: PoolRow; wide: boolean }) {
     tx.value === null ? (
       <span key="value">Interpretation partial</span>
     ) : (
-      <Labelled key="value" label="value">
+      <Labelled key="value" label="received">
         <CkbAmount
           form="summary"
           shannons={parseShannons(tx.value, `pool transaction ${tx.hash} value`)}
@@ -357,8 +358,6 @@ function poolColumns(sameWidth: number): ListColumn<PoolRow>[] {
     {
       key: 'status',
       label: 'Status · waiting',
-      // how to read a status (polish 2.5: a line of its own above the pool's table)
-      title: 'A proposed transaction enters a block 2–10 blocks after its proposal',
       // Its widest content on one line: the 7 px dot, the 6 px gap, the widest status word
       // ("Confirming", 10 characters at 13 px, 78), the 6 px gap and the longest wait
       // formatTimeAgo writes for any age under 100 days ("· 59s ago" / "· 59m ago" / "· 23h ago" /
@@ -403,7 +402,8 @@ function poolColumns(sameWidth: number): ListColumn<PoolRow>[] {
     },
     {
       key: 'value',
-      label: 'Value',
+      // what the participants received, in the head's own word (I2, READ-E E1)
+      label: 'Received',
       // A value under a million CKB on one line, "999,999.99999999" (16 characters at 13 px,
       // 124.8), its unit " CKB" at 12 px (28.8) and the gap; a larger one breaks before its
       // decimals (wrap), each of its lines narrower. It was 164, which broke one from 100,000 CKB.
@@ -566,7 +566,7 @@ export default function TransactionsPage() {
     enabled: tab === 'pool',
     refetchInterval: 5000,
   });
-  const poolHead = useQuery(poolHeadQuery(limit));
+  const poolHead = useQuery(poolCountQuery(activityType));
   const dailyRead = useQuery(dailyQuery);
   const { data: daily, error: dailyError } = dailyRead;
   // The page draws its lists and what stands above them once yesterday's counts, the pool's line
@@ -686,22 +686,15 @@ export default function TransactionsPage() {
                 label="Transaction views"
                 command
                 tabs={[
-                  {
-                    key: 'committed',
-                    label: 'transactions',
-                    title: 'Committed transactions, newest first',
-                  },
-                  {
-                    key: 'cellbases',
-                    label: 'cellbases',
-                    title:
-                      'One in every block, newest first: a block’s cellbase pays the miner of an earlier block its reward; block 0’s issued the first CKB',
-                  },
+                  { key: 'committed', label: 'transactions' },
+                  { key: 'cellbases', label: 'cellbases' },
+                  // the pool tab's count is of what it opens, the kind chosen (I2, READ-E E5), and
+                  // none while its read is in error (the panel says the pool is unread); "pool", so
+                  // the row keeps its count on a 360 px phone's line ("in the pool" left it there)
                   {
                     key: 'pool',
-                    label: 'in the pool',
-                    count: poolHead.data?.total,
-                    title: poolHead.data ? poolTitle(poolHead.data) : undefined,
+                    label: 'pool',
+                    count: poolHead.isError ? undefined : poolHead.data?.total,
                   },
                 ]}
                 value={tab}
@@ -787,6 +780,11 @@ export default function TransactionsPage() {
                   )}
                   {tab === 'cellbases' && cellbases.data && (
                     <>
+                      {/* what a cellbase pays, on the page (I2, READ-E E1: it was a tab's title) */}
+                      <p className="text-text text-small max-w-measure">
+                        A block’s cellbase pays the miner of an earlier block its reward; block 0’s
+                        issued the first CKB.
+                      </p>
                       <NewRowsOver
                         count={live.waiting}
                         more={live.more}
@@ -824,6 +822,20 @@ export default function TransactionsPage() {
                           </dd>
                         </div>
                         <div>
+                          <dt className="text-text-dim">Awaiting index</dt>
+                          <dd className="text-text-bright text-body mt-0.5">
+                            {pool.data.totals.awaitingIndex.toLocaleString('en-US')}
+                          </dd>
+                        </div>
+                        {pool.data.summary.newestSeenAt !== null && (
+                          <div>
+                            <dt className="text-text-dim">Newest seen</dt>
+                            <dd className="text-text-bright text-body mt-0.5">
+                              <NewestSeen at={pool.data.summary.newestSeenAt} />
+                            </dd>
+                          </div>
+                        )}
+                        <div>
                           <dt className="text-text-dim">Total size</dt>
                           <dd className="text-text-bright text-body mt-0.5">
                             {BigInt(pool.data.summary.size).toLocaleString('en-US')} B
@@ -845,6 +857,11 @@ export default function TransactionsPage() {
                           </dd>
                         </div>
                       </dl>
+                      {/* how a proposed transaction is taken, on the page (I2, E1: it was the
+                          Status head's title alone) */}
+                      <p className="text-text text-small max-w-measure">
+                        A proposed transaction enters a block 2–10 blocks after its proposal.
+                      </p>
                       {pool.data.truncated && (
                         <p className="text-text text-small">
                           This node's tracked pool is truncated; more transactions may be present.
