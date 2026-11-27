@@ -20,15 +20,25 @@ const reads = vi.hoisted(() => {
   const plan = new Map<string, { ms: number; fail?: boolean }>();
   /** How many times each read has answered: its value names the answer (`#1`, `#2`). */
   const answers = new Map<string, number>();
+  /** The answers of held reads, each waiting for the test to release it (no clock decides). */
+  const waiting: (() => void)[] = [];
   return {
     asked,
     log,
     plan,
     answers,
+    waiting,
+    /** The reads whose answers wait for `release()`, whatever the clock says. */
+    held: new Set<string>(),
+    /** Lets every held answer come. */
+    release: () => waiting.splice(0).forEach((answer) => answer()),
     /** Whether the page has a second read, asked once the first has answered (as a block's). */
     withChild: false,
-    /** The reads' stale time. */
-    staleTime: 10_000,
+    /**
+     * Whether the reads' entries are stale: the test says when (A6: the stale time is not a race
+     * between a clock and the machine's load). Fresh otherwise, as the app's 10 s are within a test.
+     */
+    stale: false,
     /** The router's committed path, read when a read is sent. */
     committed: (): string => '',
   };
@@ -59,14 +69,15 @@ vi.mock('@/app/hardforks/page', async () => {
           committed: reads.committed(),
         });
         const how = reads.plan.get(name) ?? { ms: 0 };
-        await new Promise((r) => setTimeout(r, how.ms));
+        if (reads.held.has(name)) await new Promise<void>((answer) => reads.waiting.push(answer));
+        else await new Promise((r) => setTimeout(r, how.ms));
         if (how.fail) throw new Error(`${name}: the read failed`);
         const n = (reads.answers.get(name) ?? 0) + 1;
         reads.answers.set(name, n);
         return `${name} answered #${n}`;
       },
       retry: false,
-      staleTime: reads.staleTime,
+      staleTime: () => (reads.stale ? 0 : Infinity),
     });
   function Page() {
     const { network } = useParams();
@@ -147,7 +158,9 @@ beforeEach(() => {
   reads.plan.clear();
   reads.answers.clear();
   reads.withChild = false;
-  reads.staleTime = 10_000;
+  reads.stale = false;
+  reads.held.clear();
+  reads.waiting.length = 0;
   window.__CKBADGER_RUNTIME_CONFIG__ = {
     networks: [{ name: 'mainnet' }, { name: 'testnet' }],
     defaultNetwork: 'mainnet',
@@ -179,19 +192,32 @@ describe('a route warms its page’s first reads (lane A3)', () => {
     expect(reads.asked).toEqual(['hardforks']);
   });
 
+  // A6: the cap is pinned on the test's clock (fake timers), the read held until the test lets it
+  // answer; it was a wall-clock window (cap − 20 … cap + 250 ms), the machine's load on trial.
   it('commits at the cap when a read outlasts it, and the page shows its skeleton for the rest', async () => {
-    reads.plan.set('hardforks', { ms: FIRST_READS_CAP_MS + 300 });
+    reads.held.add('hardforks');
     const router = mount('/mainnet/dao');
     await screen.findByText('dao page');
+    // the page's chunk is there: the loader starts with the navigation, in its microtasks
+    await import('@/app/hardforks/page');
     const page = watchPage();
-    const started = performance.now();
-    await act(async () => {
-      void router.navigate('/mainnet/hardforks');
-    });
-    await screen.findByTestId('skeleton');
-    const committed = performance.now() - started;
-    expect(committed).toBeGreaterThanOrEqual(FIRST_READS_CAP_MS - 20);
-    expect(committed).toBeLessThan(FIRST_READS_CAP_MS + 250);
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      await act(async () => {
+        void router.navigate('/mainnet/hardforks');
+      });
+      expect(reads.asked).toEqual(['hardforks']);
+      // a millisecond short of the cap: the old page stands
+      await act(() => vi.advanceTimersByTimeAsync(FIRST_READS_CAP_MS - 1));
+      expect(page.states).toEqual(['old page']);
+      // the cap: the navigation commits, the page on its skeleton for the rest
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByTestId('skeleton')).toBeInTheDocument();
+      await act(() => vi.runOnlyPendingTimersAsync());
+    } finally {
+      vi.useRealTimers();
+    }
+    await act(async () => reads.release());
     expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument();
     page.stop();
     expect(page.states).toEqual(['old page', 'skeleton', 'new page']);
@@ -264,16 +290,19 @@ describe('a route warms its page’s first reads (lane A3)', () => {
   // more, so the read that depends on the first is never sent for a page nobody will see.
   it('sends no read of a navigation that was interrupted', async () => {
     reads.withChild = true;
-    reads.plan.set('hardforks', { ms: 60 });
+    // A6: the first read answers when the test lets it, after the interruption (a 60 ms answer
+    // against a 20 ms wait came first under load, and its dependent read was asked)
+    reads.held.add('hardforks');
     const router = mount('/mainnet/dao');
     await screen.findByText('dao page');
     await act(async () => {
       void router.navigate('/mainnet/hardforks');
     });
-    await wait(20);
+    await waitFor(() => expect(reads.asked).toEqual(['hardforks']));
     await act(async () => {
       void router.navigate('/mainnet/dao?again=1');
     });
+    await act(async () => reads.release());
     await wait(FIRST_READS_CAP_MS + 100);
     expect(router.state.location.pathname).toBe('/mainnet/dao');
     expect(reads.asked).toEqual(['hardforks']);
@@ -285,13 +314,15 @@ describe('a route warms its page’s first reads (lane A3)', () => {
   // on screen (its keys are network-neutral: it would be read as testnet's).
   it('writes no late answer of an interrupted navigation into another network’s client', async () => {
     reads.withChild = true;
-    reads.plan.set('hardforks', { ms: 60 });
+    // A6: the first read answers when the test lets it, after the step on to testnet
+    reads.held.add('hardforks');
     reads.plan.set('child', { ms: 10 });
     const router = mount('/testnet/dao');
     await screen.findByText('dao page');
     await step(router, '/mainnet/hardforks');
-    await wait(20);
+    await waitFor(() => expect(reads.asked).toEqual(['hardforks']));
     await step(router, '/testnet/dao');
+    await act(async () => reads.release());
     await wait(FIRST_READS_CAP_MS + 100);
     expect(router.state.location.pathname).toBe('/testnet/dao');
     for (const read of reads.log) expect(read.window).toBe(read.for);
@@ -327,11 +358,12 @@ describe('a route warms its page’s first reads (lane A3)', () => {
   // still in the cache held the old page for a new round of reads (two, one after the other, where
   // one depends on the other). The warm-up waits only for what the page would wait for: a read
   // with data answers from the cache at once and is read again behind it.
+  // A6: no clock in it. The entries go stale when the test says so, and the reads asked again
+  // answer when the test lets them: with a 100 ms stale time and 50 ms answers on real timers, a
+  // loaded machine let the revalidation answer before the heading was read (#2), or the entry go
+  // stale again before the page mounted, which then asked once more (#3).
   it('goes back and forward past the stale time at once, the page drawn from its cache and read again behind it', async () => {
     reads.withChild = true;
-    reads.staleTime = 100;
-    reads.plan.set('hardforks', { ms: 50 });
-    reads.plan.set('child', { ms: 50 });
     const router = mount('/mainnet/dao');
     await screen.findByText('dao page');
     await act(async () => {
@@ -344,21 +376,34 @@ describe('a route warms its page’s first reads (lane A3)', () => {
       void router.navigate(-1);
     });
     await screen.findByText('dao page');
-    await wait(150); // past the stale time
+    // past the stale time; the reads asked again answer when the test lets them
+    reads.stale = true;
+    reads.held.add('hardforks');
+    reads.held.add('child');
     const page = watchPage();
-    await act(async () => {
-      void router.navigate(1);
-    });
-    const heading = await screen.findByRole('heading', { level: 1 });
-    // committed before the reads asked again had answered (waiting for them, it drew #2 first),
-    // drawn from the cache; a wall-clock bound would be the machine's load, not the rule
-    expect(heading).toHaveTextContent('hardforks answered #1');
-    expect(reads.answers.get('hardforks')).toBe(1);
-    // each read asked exactly once more, behind the page, which then shows the newer answer
+    // the test's clock stands still: a commit now waited for neither the reads nor the cap
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    let heading: HTMLElement;
+    try {
+      await act(async () => {
+        void router.navigate(1);
+      });
+      heading = screen.getByRole('heading', { level: 1 });
+      // committed on the cache, while both reads asked again are on their way (waiting for them,
+      // it would stand on the old page until they answered or the cap passed)
+      expect(heading).toHaveTextContent('hardforks answered #1');
+      expect(reads.asked).toEqual(['hardforks', 'child', 'hardforks', 'child']);
+      await act(() => vi.runOnlyPendingTimersAsync());
+    } finally {
+      vi.useRealTimers();
+    }
+    // their answers come, fresh: the page shows the newer one
+    reads.stale = false;
+    await act(async () => reads.release());
     await waitFor(() => expect(heading).toHaveTextContent('hardforks answered #2'));
-    await wait(80);
     page.stop();
     expect(page.states).toEqual(['old page', 'new page']);
+    // each read asked exactly once more
     expect(reads.asked).toEqual(['hardforks', 'child', 'hardforks', 'child']);
   });
 
