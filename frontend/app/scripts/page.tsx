@@ -14,8 +14,8 @@ import { DetailSection, DetailTier2 } from '@/components/ui/detail-layout';
 import { Prose } from '@/components/ui/prose';
 import { CELL_GAP_PX, ListTable, type ListColumn } from '@/components/ui/list-table';
 import { WIDEST_CKB_HELD, WIDEST_ROW_COUNT } from '@/lib/list-bounds';
-import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
-import { ShareBar } from '@/components/ui/share-bar';
+import { Labelled } from '@/components/ui/phone-row';
+import { SlotRow } from '@/components/ui/slot-row';
 import { DATA_COLOR } from '@/lib/design-tokens';
 import { AlignedBar, BAR_FIGURE_GAP, ScaleHeader, trackPx } from '@/components/ui/aligned-bar';
 import { RowTag } from '@/components/ui/row-tag';
@@ -45,7 +45,6 @@ import { ShortId } from '@/components/ui/short-id';
 import { formatCount } from '@/lib/format-count';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { percentOf, withUnit } from '@/lib/format-unit';
-import { unitNode } from '@/components/ui/units';
 import { PHONE_PART_GAP_PX, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 
 type SortKey = 'name' | 'usedAs' | 'description' | 'used' | 'capacity' | 'liveCells' | 'cells';
@@ -220,91 +219,84 @@ const SCRIPT_PHONE_HEAD_PX = phoneHead(
 );
 
 /**
- * A script family on a phone (the phone-rows board, its scripts pane): the name and the CKB its
- * cells hold, the figure the list sorts by; what it is, in words that wrap between their items (a
- * deprecation, its role, the code's class and how it is held or who can change it; an unlabeled
- * family's reference first); the list's one bar, the occupied share, with the two figures that
- * name it. The description, the cells ever and the day the code is known from are the script
- * page's and the row's title's. The cards from 560 px take the same three parts.
+ * A script family on a phone: the lists' one slot row (components/ui/slot-row.tsx; polish
+ * 2026-11-26, finding 7.1). The name and the CKB its cells hold, the figure the list sorts by; its
+ * deprecation, its role and its code as the table's Code column says it (the pip and "immutable",
+ * or "upgradable" and by whom, "retired") | its live cells, held at the right; the list's one bar,
+ * the occupied
+ * share, on the one track with its number in one box and its name. The code's versions and how
+ * it is held, the description, the cells ever and the day the code is known from are the script
+ * page's and the row's title's (the line of them split "upgradable · 5 versions / by a multisig" in
+ * the middle, and the bar took what its line left it, another length on every row).
  */
 function ScriptPhoneRow({ script: s }: { script: KnownScript }) {
   const code = scriptCodeClass(s);
-  const what = [
-    s.deprecated && (
-      <RowTag key="deprecated" variant="warn" title={DEPRECATED_TITLE}>
-        deprecated
-      </RowTag>
-    ),
-    !hasName(s) && (
-      <span key="ref">
-        {getScriptRefBadgeLabel(s.hashType)} <ShortId value={s.codeHash} kind="hash" size="tight" />
-      </span>
-    ),
-    <RowTag key="role">{roleText(s)}</RowTag>,
-    ...(code
-      ? [
-          <span key="class" className="inline-flex items-center gap-1.5">
-            {!code.retired && <CodeClassPip replaceable={code.replaceable} />}
-            {/* Lane F follow-up: immutable is the accent tag; the name stays the one bright thing. */}
-            {code.retired ? (
-              'retired'
-            ) : code.replaceable ? (
-              'upgradable'
-            ) : (
-              <RowTag variant="accent">immutable</RowTag>
-            )}
-          </span>,
-          ...code.facts,
-        ]
-      : [
-          // the row's content, the reading ink (BRIEF-ink-size-roles item 1)
-          <span key="none">code evidence unavailable</span>,
-        ]),
-  ];
   return (
-    <PhoneRow
+    <SlotRow
       testId="script-row-mobile"
       head={SCRIPT_PHONE_HEAD_PX}
-      lines={[
+      keys={{ name: 'identity', bar: 'share' }}
+      name={
+        <AppLink
+          href={scriptHref(s)}
+          look="key"
+          title={!hasName(s) ? `${s.hashType} ref:${s.codeHash}` : undefined}
+          className="font-medium"
+        >
+          {hasName(s) ? s.name!.trim() : 'Unlabeled'}
+        </AppLink>
+      }
+      figure={capacityText(s.ownedCapacitySum!)}
+      facts={[
         {
-          key: 'identity',
-          tone: 'head',
-          left: (
-            <AppLink
-              href={scriptHref(s)}
-              look="key"
-              title={!hasName(s) ? `${s.hashType} ref:${s.codeHash}` : undefined}
-              className="font-medium"
-            >
-              {hasName(s) ? s.name!.trim() : 'Unlabeled'}
-            </AppLink>
+          key: 'code',
+          start: (
+            // its parts a space apart for a reader, a flex gap apart on the line
+            <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              {s.deprecated && (
+                <>
+                  <RowTag variant="warn" title={DEPRECATED_TITLE}>
+                    deprecated
+                  </RowTag>{' '}
+                </>
+              )}
+              <RowTag>{roleText(s)}</RowTag>{' '}
+              {!hasName(s) && (
+                <>
+                  <span>
+                    {getScriptRefBadgeLabel(s.hashType)}{' '}
+                    <ShortId value={s.codeHash} kind="hash" size="tight" />
+                  </span>{' '}
+                </>
+              )}
+              {code && !code.retired && <CodeClassPip replaceable={code.replaceable} />}
+              {code?.retired ? (
+                <span>retired</span>
+              ) : code && !code.replaceable ? (
+                // Lane F follow-up: immutable is the accent tag; the name stays the one bright thing.
+                <RowTag variant="accent">immutable</RowTag>
+              ) : code ? (
+                <span>upgradable {code.who}</span>
+              ) : (
+                // the row's content, the reading ink (BRIEF-ink-size-roles item 1)
+                <span>code evidence unavailable</span>
+              )}
+            </span>
           ),
-          right: (
-            <span className="text-body text-text-bright">{capacityText(s.ownedCapacitySum!)}</span>
-          ),
-        },
-        { key: 'code', tone: 'body', left: <Dotted parts={what} /> },
-        {
-          key: 'share',
-          tone: 'quiet',
-          grow: true,
-          left: (
-            <ShareBar value={occupiedPpm(s)} scale={SHARE_SCALE} color={DATA_COLOR} track="grow" />
-          ),
-          right: (
-            <Dotted
-              parts={[
-                <Labelled key="live" label="live" after>
-                  {countText(s.liveCellsCount)}
-                </Labelled>,
-                <Labelled key="occupied" label="occupied" after>
-                  {occupiedShare(s).share}
-                </Labelled>,
-              ]}
-            />
+          end: (
+            <Labelled label="live" after>
+              {countText(s.liveCellsCount)}
+            </Labelled>
           ),
         },
       ]}
+      bar={{
+        value: occupiedPpm(s),
+        scale: SHARE_SCALE,
+        color: DATA_COLOR,
+        figure: occupiedShare(s).share,
+        label: 'occupied',
+      }}
     />
   );
 }

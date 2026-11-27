@@ -88,6 +88,17 @@ describe('SlotRow: every field on its line and in its place (polish 7.1)', () =>
     expect(screen.getByText('8.12%')).toHaveClass('w-[7ch]', 'text-right');
   });
 
+  it('names the bar’s number after its box, so the name starts at one x on every row', () => {
+    row({
+      bar: { value: 41, scale: 1000, color: 'var(--c-data)', figure: '4.18%', label: 'occupied' },
+    });
+    const bar = screen.getByTestId('slot').querySelector('[data-line="bar"]')!;
+    const name = bar.querySelector('[data-role="figure-label"]')!;
+    expect(name).toHaveTextContent('occupied');
+    expect(name).toHaveClass('text-text-dim');
+    expect(name.previousElementSibling).toHaveClass('w-[7ch]');
+  });
+
   it('draws no bar line where the list has no bar, and refuses more than three fact lines', () => {
     row({ bar: undefined });
     expect(screen.getByTestId('slot').querySelector('[data-line="bar"]')).toBeNull();

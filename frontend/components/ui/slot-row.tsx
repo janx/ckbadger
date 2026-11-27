@@ -24,6 +24,8 @@ export interface SlotBar {
    * where the list prints its count as the key figure instead.
    */
   figure?: ReactNode;
+  /** The bar's name, after its number's box ("occupied"), quiet: never a value without its name. */
+  label?: string;
   /** A fact held at the bar line's right edge ("1 deposit", "848,273 live"). */
   end?: ReactNode;
   /** A line over the bar, the list's axis on its first row (the holders' "0 … 10%"). */
@@ -130,6 +132,14 @@ export function SlotRow({
             track={PHONE_SHARE_TRACK}
           />
           {drawn(bar.figure) && <span className={BAR_FIGURE}>{bar.figure}</span>}
+          {bar.label && (
+            <>
+              {/* a space for a reader; the line's gap draws it */}{' '}
+              <span data-role="figure-label" className="text-text-dim text-small -ml-1">
+                {bar.label}
+              </span>
+            </>
+          )}
         </span>
       ),
       right: drawn(bar.end) ? slot(bar.end) : undefined,

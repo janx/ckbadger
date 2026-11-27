@@ -1,13 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   atContainerWidth,
-  dottedItems,
   phoneHeadPx,
   phoneLines,
   statedHeadPx,
 } from '@/__tests__/utils/phone-row';
 import { inkOf } from '@/__tests__/utils/ink-role';
 import { PHONE_LINE_PX } from '@/lib/type-metrics';
+import { PHONE_SHARE_TRACK } from '@/components/ui/share-bar';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { expectTier1Budget } from '@/__tests__/utils/hierarchy';
 import { screen, waitFor, within, fireEvent } from '@testing-library/react';
@@ -670,18 +670,21 @@ describe('Scripts list phone row (board L6)', () => {
   // (48 px) and the 12 px, the widest of them, "99,999,999 live · 100.00% occupied" (34 characters
   // at 12 px, 244.8), stands inside 328 (304.8). They were two nowrap lines at the right of line 2,
   // live of ever over the share.
+  // Re-pinned again (polish 2026-11-26, finding 7.1): the slot row; the share's number stands in
+  // its 7 ch box after the one 120 px track, named "occupied" (the track, its 10 px, "100.00%" in
+  // 7 ch and " occupied" stand inside 328 px); the live cells are held at the code line's right.
   it('writes the bar’s two figures on line 3, each whole, the widest beside the bar inside 328 px', async () => {
     atContainerWidth(328);
     render(<ScriptsPage />);
     const rows = await screen.findAllByTestId('script-row-mobile');
-    const right = rows[0].querySelector('[data-line="share"] > [data-part="right"]')!;
-    const items = Array.from(right.querySelectorAll('[data-role="figure-label"]')).map(
-      (label) => label.parentElement!
-    );
-    expect(items.map((l) => l.textContent)).toEqual(['161,049 live', '4.18% occupied']);
-    for (const item of items) expect(item).toHaveClass('whitespace-nowrap');
+    const share = rows[0].querySelector('[data-line="share"]')!;
+    expect(share.querySelector(':scope > [data-part="left"]')).toHaveTextContent('4.18% occupied');
+    const code = rows[0].querySelector('[data-line="code"]')!;
+    const live = code.querySelector(':scope > [data-part="right"] [data-role="figure-label"]')!;
+    expect(live.parentElement).toHaveTextContent('161,049 live');
+    expect(live.parentElement).toHaveClass('whitespace-nowrap');
     const at = (text: string, px: number) => (text.length * px * 3) / 5;
-    expect(48 + 12 + at('99,999,999 live · 100.00% occupied', 12)).toBeLessThanOrEqual(328);
+    expect(120 + 10 + at('100.00%', 13) + at(' occupied', 13)).toBeLessThanOrEqual(328);
   });
 
   // Re-pinned on purpose (lane D4, the phone-rows board; the new describe below pins the row): the
@@ -694,26 +697,24 @@ describe('Scripts list phone row (board L6)', () => {
     render(<ScriptsPage />);
     const rows = await screen.findAllByTestId('script-row-mobile');
     expect(screen.queryByRole('table', { name: 'Scripts' })).toBeNull();
+    // Re-pinned again (polish 2026-11-26, finding 7.1): the slot row; the code as the table's Code
+    // column says it (its versions and how it is held are the row's title), the share's number on
+    // the one track named "occupied", the live cells held at the right
     expect(phoneLines(rows[0])).toEqual([
       // a phone row's summary form (readability R5: was "456,002,179.57000000 CKB")
       { key: 'identity', tone: 'head', left: 'JoyID', right: '456,002,179 CKB' },
-      {
-        key: 'code',
-        tone: 'body',
-        left: 'lock · upgradable · 5 versions · by a multisig',
-        right: null,
-      },
-      { key: 'share', tone: 'quiet', left: '', right: '161,049 live · 4.18% occupied' },
+      { key: 'code', tone: 'body', left: 'lock upgradable by a multisig', right: '161,049 live' },
+      { key: 'share', tone: 'quiet', left: '4.18% occupied', right: null },
     ]);
     // Never clamped (C#12): no line clamp anywhere in the row.
     expect(rows[0].querySelector('[class*="line-clamp"]')).toBeNull();
     // Lane F follow-up: immutable is the line's accent tag, lower-case as in the table (was the
     // dim word "Immutable"); upgradable is plain text, no longer the bright one beside the name.
-    expect(phoneLines(rows[1])[1].left).toMatch(/^lock · immutable · code cell unspendable/);
+    expect(phoneLines(rows[1])[1].left).toBe('lock immutable');
     expect(within(rows[1]).getByText('immutable')).toHaveAttribute('data-row-tag', 'accent');
-    expect(within(rows[0]).getByText('upgradable')).not.toHaveClass('text-text-bright');
+    expect(within(rows[0]).getByText(/^upgradable/)).not.toHaveClass('text-text-bright');
     // the deprecation opens line 2 (it stood after the name on line 1)
-    expect(phoneLines(rows[2])[1].left).toMatch(/^deprecated · lock · /);
+    expect(phoneLines(rows[2])[1].left).toMatch(/^deprecated lock /);
     // Lane F follow-up 2: the phone row's "deprecated" is the warn tag too (was dim text).
     expect(within(rows[2]).getByText('deprecated')).toHaveAttribute('data-row-tag', 'warn');
   });
@@ -749,11 +750,12 @@ describe('Scripts list phone row (board L6)', () => {
     atContainerWidth(608);
     render(<ScriptsPage />);
     const [row] = await screen.findAllByTestId('script-row-mobile');
+    // re-pinned again (polish 2026-11-26, finding 7.1): the slot row
     expect(phoneLines(row).map((l) => [l.key, l.left, l.right])).toEqual([
       // a phone row's summary form (readability R5)
       ['identity', 'JoyID', '456,002,179 CKB'],
-      ['code', 'lock · upgradable · 5 versions · by a multisig', null],
-      ['share', '', '161,049 live · 4.18% occupied'],
+      ['code', 'lock upgradable by a multisig', '161,049 live'],
+      ['share', '4.18% occupied', null],
     ]);
   });
 });
@@ -778,16 +780,16 @@ describe('the scripts phone row on the phone-rows board (lane D4)', () => {
     atContainerWidth(358);
     render(<ScriptsPage />);
     const [joy, base, old] = await screen.findAllByTestId('script-row-mobile');
+    // re-pinned again (polish 2026-11-26, finding 7.1): the slot row (the describe "polish 7.1"
+    // pins it); the code's facts are the row's title, as the table's
     expect(phoneLines(joy).map((l) => [l.key, l.tone, l.left, l.right])).toEqual([
       ['identity', 'head', 'JoyID', '456,002,179 CKB'],
-      ['code', 'body', 'lock · upgradable · 5 versions · by a multisig', null],
-      ['share', 'quiet', '', '161,049 live · 4.18% occupied'],
+      ['code', 'body', 'lock upgradable by a multisig', '161,049 live'],
+      ['share', 'quiet', '4.18% occupied', null],
     ]);
-    expect(phoneLines(base)[1].left).toBe(
-      'lock · immutable · code cell unspendable · pinned by data hash'
-    );
+    expect(phoneLines(base)[1].left).toBe('lock immutable');
     expect(within(base).getByText('immutable')).toHaveAttribute('data-row-tag', 'accent');
-    expect(phoneLines(old)[1].left).toBe('deprecated · lock · code evidence unavailable');
+    expect(phoneLines(old)[1].left).toBe('deprecated lock code evidence unavailable');
     expect(within(old).getByText('deprecated')).toHaveAttribute('data-row-tag', 'warn');
     // the figure the list sorts by stands at the key's step, bright
     const held = joy.querySelector('[data-line="identity"] > [data-part="right"] > *')!;
@@ -795,8 +797,7 @@ describe('the scripts phone row on the phone-rows board (lane D4)', () => {
     // the bar and the two figures that name it, each after its value's name, quiet
     const share = joy.querySelector('[data-line="share"]')!;
     expect(share.querySelector('[data-share-track]')).not.toBeNull();
-    expect(dottedItems(share)).toEqual(['161,049 live', '4.18% occupied']);
-    const labels = Array.from(share.querySelectorAll('[data-role="figure-label"]'));
+    const labels = Array.from(joy.querySelectorAll('[data-role="figure-label"]'));
     expect(labels.map((l) => l.textContent)).toEqual(['live', 'occupied']);
     for (const label of labels) expect(inkOf(label)).toBe('text-text-dim');
     // the description, the cells ever and the date leave the row (its title keeps them)
@@ -829,5 +830,48 @@ describe('the scripts phone row on the phone-rows board (lane D4)', () => {
     expect(phoneLines(row)[0].right).toBe('99,999,999,999 CKB');
     expect(statedHeadPx(row)).toBe(326.4);
     expect(phoneHeadPx(row, 360)).toBe(statedHeadPx(row));
+  });
+});
+
+// Polish 2026-11-26, finding 7.1: a script's phone row split `upgradable · 5 versions / by a
+// multisig` in the middle (read as "5 versions by a multisig"), and its bar's track grew with what
+// its line left it, a different length on every row. The row is the lists' one slot row: the name
+// and its CKB; a deprecation, the role and the code as the table's Code column says it | the live
+// cells, held at the right; the occupied share on the list's one track, its number in one box.
+describe('the scripts phone row: every field on its line and in its place (polish 7.1)', () => {
+  beforeEach(() => {
+    vi.mocked(api.getScripts).mockResolvedValue(response);
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('says the code as its column does, and draws the share on the one track', async () => {
+    atContainerWidth(358);
+    render(<ScriptsPage />);
+    const [joy, base, old] = await screen.findAllByTestId('script-row-mobile');
+    expect(phoneLines(joy).map((l) => [l.key, l.left, l.right])).toEqual([
+      ['identity', 'JoyID', '456,002,179 CKB'],
+      ['code', 'lock upgradable by a multisig', '161,049 live'],
+      ['share', '4.18% occupied', null],
+    ]);
+    expect(phoneLines(base)[1].left).toBe('lock immutable');
+    expect(within(base).getByText('immutable')).toHaveAttribute('data-row-tag', 'accent');
+    expect(phoneLines(old).map((l) => [l.key, l.left, l.right])[1]).toEqual([
+      'code',
+      'deprecated lock code evidence unavailable',
+      expect.stringMatching(/ live$/),
+    ]);
+    // one track, the same length on every row
+    for (const row of [joy, base, old])
+      expect((row.querySelector('[data-share-track]') as HTMLElement).style.width).toBe(
+        `${PHONE_SHARE_TRACK}px`
+      );
+    // the versions and how the code is held are the row's title, as the table's
+    expect(joy.closest('[role="listitem"]')!.getAttribute('title')).toMatch(
+      /upgradable · 5\sversions · by a multisig/
+    );
+    expect(joy.querySelector('[data-dotted]')).toBeNull();
   });
 });
