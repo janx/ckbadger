@@ -91,3 +91,31 @@ export function protocolActionMeta(pa: ActivityProtocolAction): ProtocolActionMe
   }
   return meta;
 }
+
+/**
+ * The `.cell` names a row's actions carry, by the id each names (polish lane H, finding 2.4: a
+ * name's activity named it only by its id). The indexer writes every `dotcell` action's metadata
+ * with the name it acted on (`name`) and that name's 20-byte id (`id`), the id an identity change
+ * of the same row carries as `identityId`. A `.cell` action without either, or two actions naming
+ * one id differently, is refused. Other standards' actions carry no name (a `.bit` action its
+ * `accountId` alone), so their changes keep their ids: the page derives no name.
+ */
+export function dotcellNames(
+  actions: readonly ActivityProtocolAction[]
+): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  for (const pa of actions) {
+    if (pa.protocol !== 'dotcell') continue;
+    const name = stringOf(pa, 'name');
+    if (name === null || name === '') throw new Error(`${where(pa, 'name')} is missing`);
+    const id = stringOf(pa, 'id');
+    if (id === null || !/^0x[0-9a-fA-F]{40}$/.test(id))
+      throw new Error(`${where(pa, 'id')} ${JSON.stringify(id)} is not a .cell id`);
+    const key = id.toLowerCase();
+    const known = names.get(key);
+    if (known !== undefined && known !== name)
+      throw new Error(`.cell actions of one transaction name ${key} both "${known}" and "${name}"`);
+    names.set(key, name);
+  }
+  return names;
+}

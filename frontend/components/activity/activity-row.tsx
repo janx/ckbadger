@@ -1,6 +1,8 @@
 'use client';
 import { withNameBy } from '@/lib/lock-words';
 import {
+  createContext,
+  useContext,
   useId,
   useLayoutEffect,
   useRef,
@@ -45,7 +47,7 @@ import type {
   PoolStatus,
   PoolInterpretation,
 } from '@/lib/api';
-import { protocolActionMeta } from '@/lib/protocol-action-meta';
+import { dotcellNames, protocolActionMeta } from '@/lib/protocol-action-meta';
 import { PoolStatusBadge, TimeInPool, PoolInterpretationNotice } from '@/components/ui/pool-status';
 import { CompositionBadge } from '@/components/ui/composition-mark';
 import type { ActivityBody } from '@/lib/activity-classify';
@@ -856,12 +858,25 @@ function ItemOnLine({
   showComposition: boolean;
   className?: string;
 }) {
+  const names = useContext(ItemNames);
   return (
     <span data-role="item" className={cn('min-w-0 max-w-full', className)}>
-      <ItemDeltaFact item={item} size="row" tone={tone} showComposition={showComposition} />
+      <ItemDeltaFact
+        item={item}
+        size="row"
+        tone={tone}
+        showComposition={showComposition}
+        name={item.kind === 'identity' ? names.get(item.identityId.toLowerCase()) : undefined}
+      />
     </span>
   );
 }
+
+/**
+ * The names a row's actions state for its identities, by id (`dotcellNames`; polish lane H, 2.4):
+ * every item line of the row reads them, so a name's change says the name, not only its id.
+ */
+const ItemNames = createContext<ReadonlyMap<string, string>>(new Map());
 
 /**
  * Consistency C3: the one composition tier every item of a participant line shares, said once at
@@ -1501,29 +1516,34 @@ export function ActivityRow({
       {errors}
       <PoolInterpretationNotice interpretation={activity.interpretation} />
       {showParticipants && (
-        <Participants
-          participants={shown.participants}
-          txHash={activity.txHash}
-          focusLockHash={focusLockHash}
-          foldObjects={foldObjects}
-          focusItemId={focusItemId}
-          itemTone={itemTone}
-          notes={participantNotes}
-          // a cross-user row names the parties it does not draw; a focus row (the address page)
-          // draws its own party alone, and the others are on the transaction's page
-          participantCount={
-            mode === 'cross-user' && focusLockHash === undefined ? participantCount(activity) : null
-          }
-          feePayer={
-            mode === 'cross-user' ? feePayerAt(activity, focusLockHash !== undefined) : null
-          }
-          focusTokenTypeHash={focusTokenTypeHash}
-          tokenMoved={
-            mode === 'cross-user'
-              ? undrawnTokenMoved(activity, shown.participants, focusTokenTypeHash)
-              : null
-          }
-        />
+        // the names the row's own actions state, for its identity changes (polish lane H, 2.4)
+        <ItemNames.Provider value={dotcellNames(activity.protocolActions)}>
+          <Participants
+            participants={shown.participants}
+            txHash={activity.txHash}
+            focusLockHash={focusLockHash}
+            foldObjects={foldObjects}
+            focusItemId={focusItemId}
+            itemTone={itemTone}
+            notes={participantNotes}
+            // a cross-user row names the parties it does not draw; a focus row (the address page)
+            // draws its own party alone, and the others are on the transaction's page
+            participantCount={
+              mode === 'cross-user' && focusLockHash === undefined
+                ? participantCount(activity)
+                : null
+            }
+            feePayer={
+              mode === 'cross-user' ? feePayerAt(activity, focusLockHash !== undefined) : null
+            }
+            focusTokenTypeHash={focusTokenTypeHash}
+            tokenMoved={
+              mode === 'cross-user'
+                ? undrawnTokenMoved(activity, shown.participants, focusTokenTypeHash)
+                : null
+            }
+          />
+        </ItemNames.Provider>
       )}
     </RowArticle>
   );

@@ -254,11 +254,17 @@ export function ItemDeltaFact({
   size,
   tone = 'plain',
   showComposition = true,
+  name,
 }: {
   item: ItemDelta;
   size: ShortSize;
   tone?: 'plain' | 'sign';
   showComposition?: boolean;
+  /**
+   * An identity's name where the row's own action states it (a `.cell` action's `metadata.name`,
+   * `dotcellNames`; polish lane H, 2.4): written in the id's place, still linking by the id.
+   */
+  name?: string;
 }) {
   switch (item.kind) {
     case 'token': {
@@ -313,14 +319,15 @@ export function ItemDeltaFact({
       return (
         <span className="text-text-bright">
           <ClassMark kind="identities" size={12} className="mr-1.5" />
-          {/* the id is the unit (ShortId); the standard's name is words (A4 Chrome sweep) */}
+          {/* the id is the unit (ShortId); the standard's name is words (A4 Chrome sweep); the
+              name itself where the row's action states it (polish lane H, 2.4) */}
           {`${formatStandard(item.standard)} `}
           <Link
             href={getIdentityItemDetailHref(item.standard, item.identityId)}
             look="inline"
             onClick={(e) => e.stopPropagation()}
           >
-            <ShortId value={item.identityId} kind="hash" size={size} />
+            {name ?? <ShortId value={item.identityId} kind="hash" size={size} />}
           </Link>{' '}
           {/* the direction of the change is a value: the reading ink (R3) */}
           <span className="text-text">{item.delta > 0 ? 'arrived' : 'departed'}</span>
