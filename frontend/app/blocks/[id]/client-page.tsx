@@ -753,7 +753,7 @@ export default function BlockDetailPage() {
                           // in the chain's words (polish lane H, 2.4: "No indexed commitment in
                           // its proposal window"): its window closed with no commitment, or it
                           // runs to a block not mined yet, which is no link
-                          <p className="text-text">
+                          <p className="text-text max-w-measure">
                             {proposalWindow(block).open
                               ? `Not committed yet; its window runs to ${formatBlockNumber(proposalWindow(block).lastBlock)}.`
                               : 'Not committed in its proposal window.'}
