@@ -288,6 +288,18 @@ describe('the channel page with its evidence (round 6, L6)', () => {
 
   // Polish lane H (2.4): the commitment's delay rule names the chain's tip, in the chain's words
   // (it said "indexed tip at 0+18/1800", the indexer's)
+  // Fix round (READ-F F10): the sentence has one home in tier 1 that does not depend on a split
+  // being drawable: the lede where the lede says it, else under the timeline, which every channel
+  // draws. A closed channel with no split to draw (here read without its evidence) said it nowhere.
+  it('says the chain sees no Fiber payment once in tier 1, with no split drawn', () => {
+    const channel = c07e.channel as FiberChannelDetail;
+    const { container } = render(<FiberChannelBoard channel={channel} />);
+    const tier1 = container.querySelector('[data-tier="1"]') as HTMLElement;
+    expect(tier1.querySelector('[data-split-bar]')).toBeNull();
+    const said = tier1.textContent!.match(/touch the chain|off chain|sees no Fiber payment/g) ?? [];
+    expect(said).toHaveLength(1);
+  });
+
   it('says where the tip stands against the first settlement delay, in the chain’s words', () => {
     render(
       <FiberChannelBoard

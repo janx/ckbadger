@@ -254,8 +254,8 @@ function Summary({
 
 /**
  * Whether the lede says the channel's payments never touch the chain: an open channel whose row
- * shows its two parties (`saysWhoActed`). Tier 1 says it once (polish lane H, 2.3): the splits'
- * caption says it where the lede does not.
+ * shows its two parties (`saysWhoActed`). Tier 1 says it once (polish lane H, 2.3): the caption
+ * under the timeline says it where the lede does not (READ-F F10).
  */
 function ledeSaysOffChain(channel: FiberChannelDetail): boolean {
   return channel.state === 'open' && saysWhoActed(channel);
@@ -890,12 +890,6 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                       />
                     )}
                   </div>
-                  {/* said once in tier 1 (polish lane H, 2.3): here, unless the lede says it */}
-                  {!ledeSaysOffChain(channel) && (
-                    <p data-role="caption" className="text-text text-body max-w-measure mt-3.5">
-                      The chain sees no Fiber payment, only the split at the open and the close.
-                    </p>
-                  )}
                 </>
               )}
             </DetailSection>
@@ -954,6 +948,15 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
             }
           >
             <FiberChannelTimeline channel={channel} />
+            {/* The page's one statement that payments are off chain (polish lane H, 2.3): the lede
+                where the lede says it, else here, under the timeline every channel draws, so it
+                does not wait on a split being drawable (fix round, READ-F F10: it stood under the
+                splits, and a channel with none said it nowhere). */}
+            {!ledeSaysOffChain(channel) && (
+              <p data-role="caption" className="text-text text-body max-w-measure mt-3.5">
+                The chain sees no Fiber payment, only the split at the open and the close.
+              </p>
+            )}
           </DetailSection>
         </div>
       </div>
