@@ -44,6 +44,7 @@ import type { ItemCellVersion } from '@/lib/api';
 import { versionFree } from '@/lib/held-point';
 import { pictureAt } from '@/lib/object-picture';
 import { OffChainPicture } from '@/components/asset/off-chain-picture';
+import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
 
 export function MnftTokenIdentity({ id }: { id: string }) {
   const bytes = hexBytes(id, 'm-NFT token ID');
@@ -156,6 +157,13 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
     queryFn: () => api.getItemProtocol('mnft', objectId),
     enabled: !!detail.data,
   });
+  // the token's versions, each with what made it, as every item page reads them (fix round,
+  // READ-M M4: the protocol view's cells do not say what made them)
+  const versions = useQuery({
+    queryKey: ['item-versions', 'mnft', objectId],
+    queryFn: () => api.getItemCellVersions('mnft', objectId),
+    enabled: !!detail.data,
+  });
   const collection = useQuery({
     queryKey: ['object-collection', detail.data?.class.classId],
     queryFn: () => api.getObjectCollection(detail.data!.class.classId),
@@ -189,10 +197,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
   const evidence = protocol.data;
   if (evidence && evidence.kind !== 'm-nft')
     throw new Error(`${objectId}: expected m-NFT protocol evidence, got ${evidence.kind}`);
-  const history = evidence && {
-    data: evidence.versions.map((version) => version.cell),
-    total: evidence.versions.length,
-  };
+  const history = versions.data;
   const first = history?.data[0];
   const last = history?.data.at(-1);
   // Re-sync round E, round 7, P1 (L3's lookup of the detail's out point withdrawn): every
@@ -224,8 +229,8 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
   const className = item.class.name ?? 'm-NFT class';
   // The m-NFT's index in its class (not a block height), as the h1 writes it.
   const tokenNumber = item.tokenIndex.toLocaleString('en-US');
-  const evidenceState = (
-    <AssetReadState error={protocol.error} read={protocol} label="item cell evidence" />
+  const historyState = (
+    <AssetReadState error={versions.error} read={versions} label="cell versions" />
   );
   return (
     <AssetDetailShell
@@ -361,7 +366,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                   'No live owner'
                 )
               ) : (
-                evidenceState
+                historyState
               ),
               // the owner's lock by the one decision (B4): nothing for the default lock
               // the note's parts, which the metric's separated list draws (a list inside another
@@ -394,7 +399,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               title: first
                 ? `${eventWord('m-nft', 'create')} ${formatUtc8DateTime(first.timestamp)}`
                 : undefined,
-              value: first ? formatUtc8Date(first.timestamp) : evidenceState,
+              value: first ? formatUtc8Date(first.timestamp) : historyState,
               note: first ? (
                 <span className="text-text">
                   <AppLink look="inline" href={`/blocks/${first.blockNumber}`}>
@@ -423,7 +428,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                           </AppLink>
                         )
                       ) : (
-                        evidenceState
+                        historyState
                       ),
                     note:
                       last && moves !== null ? (
@@ -462,7 +467,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                   'No live cell'
                 )
               ) : (
-                evidenceState
+                historyState
               ),
               note: current ? (
                 // both figures are values, the reading ink; "occupied" and "free" their labels,
@@ -497,7 +502,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
           key={objectId}
           queryKey={`mnft:${objectId}`}
           scope="Its whole life"
-          item={{ kind: 'object' }}
+          item={OBJECT_FEED_SUBJECT['m-nft']}
           plain
           mark="objects"
           focusItemId={objectId}
@@ -506,7 +511,10 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
           context={{
             label: 'This token',
             render: (transaction) => (
-              <ItemTransactionContext transaction={transaction} item={{ kind: 'object' }} />
+              <ItemTransactionContext
+                transaction={transaction}
+                item={OBJECT_FEED_SUBJECT['m-nft']}
+              />
             ),
           }}
         />
@@ -561,7 +569,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
             history={history}
             subject="m-NFT"
             life
-            protocol="m-nft"
+            item={OBJECT_FEED_SUBJECT['m-nft']}
             // P2: not one chain, each version labelled by its own state (no "Now" / "Moved")
             eachByItsState={!oneChain}
             title="History"

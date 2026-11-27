@@ -3,9 +3,12 @@ import { ckbAddress } from '@/__tests__/utils/ckb-address';
 import { AssetDetailShell, AssetMetrics, AssetReadState } from '@/components/asset/detail-shell';
 import { ledeRestatements } from '@/__tests__/utils/lede-rule';
 import { CellVersions } from '@/components/asset/cell-versions';
-import type { ItemCellVersion } from '@/lib/api';
+import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
+import type { ItemCellVersionRow } from '@/lib/api';
+import { FIRST_MADE, madeBy } from '@/__tests__/utils/version-made';
 vi.mock('@/components/layout/header', () => ({ Header: () => <div>Header</div> }));
-const version: ItemCellVersion = {
+const version: ItemCellVersionRow = {
+  createdBy: FIRST_MADE.spore,
   txHash: '0x' + '12'.repeat(32),
   outputIndex: 4,
   blockNumber: 10,
@@ -246,10 +249,16 @@ describe('Canonical item cell versions', () => {
       args: version.lock.args,
     });
     const first = { ...version, ownerAddress: owner };
-    const second = { ...first, txHash: '0x' + '90'.repeat(32), blockNumber: 11 };
+    // a transfer to the same lock (fix round, READ-M M4: each version says what made it)
+    const second = {
+      ...first,
+      createdBy: madeBy('transfer'),
+      txHash: '0x' + '90'.repeat(32),
+      blockNumber: 11,
+    };
     render(
       <CellVersions
-        protocol="dotbit"
+        item={OBJECT_FEED_SUBJECT.spore}
         subject="Object"
         history={{
           data: [
@@ -288,13 +297,17 @@ describe('Canonical item cell versions', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(() =>
       render(
-        <CellVersions protocol="dotbit" subject="Object" history={{ data: [version], total: 2 }} />
+        <CellVersions
+          item={OBJECT_FEED_SUBJECT.spore}
+          subject="Object"
+          history={{ data: [version], total: 2 }}
+        />
       )
     ).toThrow('incomplete cell-version history');
     expect(() =>
       render(
         <CellVersions
-          protocol="dotbit"
+          item={OBJECT_FEED_SUBJECT.spore}
           subject="Object"
           history={{ data: [{ ...version, occupiedCapacity: '6200000000' }], total: 1 }}
         />

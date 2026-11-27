@@ -7,15 +7,24 @@ import { ckbAddress } from '@/__tests__/utils/ckb-address';
 import { fireEvent, within } from '@testing-library/react';
 import type { ItemCellVersion } from '@/lib/api';
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
+import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
+import { madeBy, versionsOf } from '@/__tests__/utils/version-made';
+import { IDENTITY_ACTION_WORDS } from '@/lib/feed-headlines';
+import type { ItemCellVersionRow } from '@/lib/api';
+
+// a .bit account's versions, worded as its feed words its rows (fix round, READ-M M4)
+const DOTBIT = { kind: 'identity', protocol: 'dotbit' } as const;
+const REGISTERED = madeBy('mint', { protocolActions: ['dotbit:confirm_proposal'] });
+const EDITED = madeBy('update', { protocolActions: ['dotbit:edit_records'] });
+const TRANSFERRED = madeBy('transfer', {
+  protocolActions: ['dotbit:transfer_account'],
+  versionDiff: { ownerChanged: true, dataChanged: false },
+});
 
 it('prints each version capacity once with its unit, never "CKB CKB" (OB-3, ID-C3)', () => {
   const cells = dotbitV4ProtocolProducer.versions.map((version) => version.cell);
   render(
-    <CellVersions
-      protocol="dotbit"
-      history={{ data: cells, total: cells.length }}
-      subject="alice.bit"
-    />
+    <CellVersions item={DOTBIT} history={versionsOf(cells, [REGISTERED])} subject="alice.bit" />
   );
   const list = screen.getByLabelText('alice.bit cell versions');
   expect(list.textContent).not.toMatch(/CKB\s*CKB/);
@@ -33,11 +42,7 @@ it('writes each version’s capacity and free CKB in the summary form, exact in 
     freeCapacity: '99997627',
   }));
   render(
-    <CellVersions
-      protocol="dotbit"
-      history={{ data: cells, total: cells.length }}
-      subject="alice.bit"
-    />
+    <CellVersions item={DOTBIT} history={versionsOf(cells, [REGISTERED])} subject="alice.bit" />
   );
   const list = screen.getByLabelText('alice.bit cell versions');
   const amounts = Array.from(list.querySelectorAll<HTMLElement>('[data-ckb-amount]'));
@@ -51,13 +56,15 @@ it('writes each version’s capacity and free CKB in the summary form, exact in 
 // Polish lane L (6.2): a version list outside the object boards names its first cell by its
 // protocol's word for being made, from the one vocabulary: a .cell name is registered (it read
 // "Minted cell" for every identity).
+// Re-pinned on purpose by lane M's fix round (READ-M M4): the word is what the indexer recorded for
+// the transaction that made the version, in its protocol's words through the feed's path.
 it('names the first version by its protocol’s word for being made (lane L, 6.2)', () => {
   const cells = dotbitV4ProtocolProducer.versions.map((version) => version.cell);
   const { unmount } = render(
     <CellVersions
-      history={{ data: cells, total: cells.length }}
+      history={versionsOf(cells, [madeBy('mint', { protocolActions: ['register'] })])}
       subject="a.cell"
-      protocol="dotcell"
+      item={{ kind: 'identity', protocolName: '.cell' }}
     />
   );
   // re-pinned on purpose (polish lane M, 4.10): a row leads with what its version changed, the
@@ -68,9 +75,9 @@ it('names the first version by its protocol’s word for being made (lane L, 6.2
   unmount();
   render(
     <CellVersions
-      history={{ data: cells, total: cells.length }}
+      history={versionsOf(cells, ['mint'])}
       subject="b.bit"
-      protocol="bit_cell"
+      item={{ kind: 'identity', actionWords: IDENTITY_ACTION_WORDS.bit_cell }}
     />
   );
   expect(
@@ -87,10 +94,10 @@ it('names the first version by its protocol’s word for being made (lane L, 6.2
 it('gives the first column the width of "date · #block" at its widest (lane L, L8)', () => {
   const { container } = render(
     <CellVersions
-      history={{ data: [dotbitV4ProtocolProducer.versions[0].cell], total: 1 }}
+      history={versionsOf([dotbitV4ProtocolProducer.versions[0].cell], [REGISTERED])}
       subject="alice.bit"
       title="Cell versions"
-      protocol="dotbit"
+      item={DOTBIT}
     />
   );
   const row = container.querySelector('[data-when-block]')!.closest('[tabindex]') as HTMLElement;
@@ -105,10 +112,8 @@ it('gives the first column the width of "date · #block" at its widest (lane L, 
 
 it('runs "cell versions" on the count of versions, and a named section on nothing', () => {
   const cells = dotbitV4ProtocolProducer.versions.map((version) => version.cell);
-  const history = { data: cells, total: cells.length };
-  const { unmount } = render(
-    <CellVersions protocol="dotbit" history={history} subject="alice.bit" />
-  );
+  const history = versionsOf(cells, [REGISTERED]);
+  const { unmount } = render(<CellVersions item={DOTBIT} history={history} subject="alice.bit" />);
   expectPrompt(
     screen.getByRole('heading', { name: `Cell versions ${cells.length}` }),
     'Cell versions',
@@ -122,7 +127,7 @@ it('runs "cell versions" on the count of versions, and a named section on nothin
   unmount();
   render(
     <CellVersions
-      protocol="dotbit"
+      item={DOTBIT}
       history={history}
       subject="alice.bit"
       title="CKB held"
@@ -154,10 +159,12 @@ describe('cell versions: the owner where it changes, alike versions folded', () 
     i: number,
     owner: typeof A,
     capacity: string,
-    last = false
-  ): ItemCellVersion => ({
+    last = false,
+    createdBy = i === 1 ? REGISTERED : EDITED
+  ): ItemCellVersionRow => ({
     ...base,
     ...owner,
+    createdBy,
     txHash: `0x${String(i).padStart(2, '0').repeat(32)}`,
     outputIndex: 0,
     blockNumber: 100 + i,
@@ -178,11 +185,9 @@ describe('cell versions: the owner where it changes, alike versions folded', () 
     const cells = [
       version(1, A, extra(base, 1)),
       version(2, A, extra(base, 2)),
-      version(3, B, extra(base, 3), true),
+      version(3, B, extra(base, 3), true, TRANSFERRED),
     ];
-    render(
-      <CellVersions protocol="dotbit" history={{ data: cells, total: 3 }} subject="alice.bit" />
-    );
+    render(<CellVersions item={DOTBIT} history={{ data: cells, total: 3 }} subject="alice.bit" />);
     const rows = within(screen.getByLabelText('alice.bit cell versions')).getAllByRole('article');
     expect(rows.map((r) => /Owner/.test(r.textContent ?? ''))).toEqual([true, false, true]);
   });
@@ -195,9 +200,7 @@ describe('cell versions: the owner where it changes, alike versions folded', () 
       version(4, A, extra(base, 9)),
       version(5, A, extra(base, 9), true),
     ];
-    render(
-      <CellVersions protocol="dotbit" history={{ data: cells, total: 5 }} subject="alice.bit" />
-    );
+    render(<CellVersions item={DOTBIT} history={{ data: cells, total: 5 }} subject="alice.bit" />);
     const list = screen.getByLabelText('alice.bit cell versions');
     expect(within(list).getAllByRole('article')).toHaveLength(3);
     const fold = list.querySelector<HTMLElement>('[data-versions-fold]')!;
@@ -220,12 +223,10 @@ describe('cell versions: the owner where it changes, alike versions folded', () 
       version(1, A, extra(base, 1)),
       version(2, A, extra(base, 9)),
       version(3, A, extra(base, 9)),
-      version(4, B, extra(base, 9)),
+      version(4, B, extra(base, 9), false, TRANSFERRED),
       version(5, B, extra(base, 7), true),
     ];
-    render(
-      <CellVersions protocol="dotbit" history={{ data: cells, total: 5 }} subject="alice.bit" />
-    );
+    render(<CellVersions item={DOTBIT} history={{ data: cells, total: 5 }} subject="alice.bit" />);
     const list = screen.getByLabelText('alice.bit cell versions');
     expect(within(list).getAllByRole('article')).toHaveLength(5);
     expect(list.querySelector('[data-versions-fold]')).toBeNull();
@@ -243,8 +244,9 @@ describe('cell versions: each row leads with what it changed', () => {
     hashType: base.lock.hashType as 'type',
     args: `0x${'0b'.repeat(20)}`,
   });
-  const at = (i: number, patch: Partial<ItemCellVersion>, last = false): ItemCellVersion => ({
+  const at = (i: number, patch: Partial<ItemCellVersionRow>, last = false): ItemCellVersionRow => ({
     ...base,
+    createdBy: EDITED,
     txHash: `0x${String(i).padStart(2, '0').repeat(32)}`,
     outputIndex: 0,
     blockNumber: 100 + i,
@@ -259,9 +261,10 @@ describe('cell versions: each row leads with what it changed', () => {
     ...patch,
   });
   const cells = [
-    at(1, {}),
+    at(1, { createdBy: REGISTERED }),
     at(2, { dataHash: '0x' + '22'.repeat(32) }),
     at(3, {
+      createdBy: TRANSFERRED,
       dataHash: '0x' + '22'.repeat(32),
       ownerAddress: B,
       lock: { ...base.lock, args: `0x${'0b'.repeat(20)}` },
@@ -282,16 +285,19 @@ describe('cell versions: each row leads with what it changed', () => {
   const rows = () =>
     within(screen.getByLabelText('alice.bit cell versions')).getAllByRole('article');
 
-  it('names the change in the vocabulary’s words, the current one so, each its date after it', () => {
-    render(
-      <CellVersions protocol="dotbit" history={{ data: cells, total: 4 }} subject="alice.bit" />
-    );
+  // re-pinned on purpose (fix round, READ-M M4): a row leads with what made its version, as the
+  // indexer recorded it; what changed in the cell is its detail
+  it('names what made each version, the current one so, each its date after it', () => {
+    render(<CellVersions item={DOTBIT} history={{ data: cells, total: 4 }} subject="alice.bit" />);
     expect(rows().map((r) => r.querySelector('a')!.textContent)).toEqual([
       'Registered',
-      'Updated',
+      'Records edited',
       'Transferred',
-      'Updated · current',
+      'Records edited · current',
     ]);
+    expect(
+      rows().map((r) => r.querySelector('[data-version-detail]')?.textContent ?? null)
+    ).toEqual([null, 'Data changed', 'Lock changed', 'Data and CKB held changed']);
     for (const r of rows()) {
       const lead = r.querySelector('a')!;
       expect(lead.getAttribute('href')).toMatch(/^\/(mainnet\/)?cell\/0x/);
@@ -302,9 +308,7 @@ describe('cell versions: each row leads with what it changed', () => {
   });
 
   it('draws the byte bar on the first version and where a part of it changed, not again', () => {
-    render(
-      <CellVersions protocol="dotbit" history={{ data: cells, total: 4 }} subject="alice.bit" />
-    );
+    render(<CellVersions item={DOTBIT} history={{ data: cells, total: 4 }} subject="alice.bit" />);
     expect(rows().map((r) => r.querySelectorAll('[data-role="cell-bar-legend"]').length)).toEqual([
       1, 0, 0, 1,
     ]);
@@ -318,9 +322,7 @@ describe('cell versions: each row leads with what it changed', () => {
   });
 
   it('places a row’s parts: the change and the CKB side by side on a phone, the spending link on its own line', () => {
-    render(
-      <CellVersions protocol="dotbit" history={{ data: cells, total: 4 }} subject="alice.bit" />
-    );
+    render(<CellVersions item={DOTBIT} history={{ data: cells, total: 4 }} subject="alice.bit" />);
     const [first] = rows();
     const [lead, amounts] = Array.from(first.children) as HTMLElement[];
     expect(lead).toHaveClass('col-start-1', 'row-start-1');
@@ -328,5 +330,131 @@ describe('cell versions: each row leads with what it changed', () => {
     expect(first).toHaveClass('grid-cols-[minmax(0,1fr)_auto]');
     const spent = within(first).getByRole('link', { name: /^Consumed in transaction/ });
     expect(spent).toHaveClass('col-span-2', 'row-start-3', 'sm:col-start-3', 'sm:row-start-2');
+  });
+});
+
+// Fix round (READ-M M4): a version's word is what the indexer recorded for the transaction that
+// made it, the item feed's own statement of it, worded by the feed's one path; the page compared
+// two versions' fields, so a .cell name's listing read "Transferred" (its cell went under the Sale
+// Lock) and its transfer "Updated" (its owner is in the data), and a .bit renewal "Updated" under a
+// feed that said "Renewed". What changed in the cell (lock, type, data, CKB held) is the row's
+// detail, in plain words; a token issued more than once draws its bar on each issue.
+describe('cell versions: what made each version, as recorded', () => {
+  const base = dotbitV4ProtocolProducer.versions[0].cell as ItemCellVersion;
+  const SALE = `0x${'5a'.repeat(20)}`;
+  const at = (i: number, patch: Partial<ItemCellVersion>, last = false): ItemCellVersion => ({
+    ...base,
+    txHash: `0x${String(i).padStart(2, '0').repeat(32)}`,
+    outputIndex: 0,
+    blockNumber: 100 + i,
+    txIndex: 0,
+    isLive: last,
+    consumedByTx: last
+      ? null
+      : `0x${String(i + 1)
+          .padStart(2, '0')
+          .repeat(32)}`,
+    consumedAtBlock: last ? null : 101 + i,
+    ...patch,
+  });
+  const onSale = {
+    lock: { ...base.lock, args: SALE },
+    ownerAddress: ckbAddress({
+      codeHash: base.lock.codeHash,
+      hashType: base.lock.hashType as 'type',
+      args: SALE,
+    }),
+  };
+  const rows = (subject: string) =>
+    within(screen.getByLabelText(`${subject} cell versions`)).getAllByRole('article');
+  const leads = (subject: string) => rows(subject).map((r) => r.querySelector('a')!.textContent);
+  const details = (subject: string) =>
+    rows(subject).map((r) => r.querySelector('[data-version-detail]')?.textContent ?? null);
+
+  it('words a .cell name’s versions by its recorded actions, what changed in the cell beside', () => {
+    const cells = [
+      at(1, {}),
+      at(2, onSale),
+      at(3, {}),
+      at(4, { dataHash: '0x' + '22'.repeat(32) }),
+      at(5, { dataHash: '0x' + '22'.repeat(32) }, true),
+    ];
+    render(
+      <CellVersions
+        item={{ kind: 'identity', protocolName: '.cell' }}
+        history={versionsOf(cells, [
+          madeBy('mint', { protocolActions: ['register'] }),
+          madeBy('update', { protocolActions: ['list'] }),
+          madeBy('update', { protocolActions: ['cancel_sale'] }),
+          madeBy('transfer', { protocolActions: ['transfer'] }),
+          madeBy('update', { protocolActions: ['touch'] }),
+        ])}
+        subject="a.cell"
+        lockAddressLabel="Lock"
+      />
+    );
+    expect(leads('a.cell')).toEqual([
+      'Registered',
+      'Listed for sale',
+      'Sale cancelled',
+      'Transferred',
+      'Rewritten · current',
+    ]);
+    expect(details('a.cell')).toEqual([
+      null,
+      'Lock changed',
+      'Lock changed',
+      'Data changed',
+      'Cell unchanged',
+    ]);
+    expect(screen.getByLabelText('a.cell cell versions')).not.toHaveTextContent(/Updated/);
+  });
+
+  it('words a .bit renewal as the feed does, and a neighbour’s version by the transaction’s .bit actions', () => {
+    const cells = [
+      at(1, {}),
+      at(2, { dataHash: '0x' + '33'.repeat(32) }),
+      at(3, { dataHash: '0x' + '44'.repeat(32) }, true),
+    ];
+    render(
+      <CellVersions
+        item={{ kind: 'identity', protocol: 'dotbit' }}
+        history={versionsOf(cells, [
+          madeBy('mint', { protocolActions: ['dotbit:confirm_proposal'] }),
+          madeBy('update', {
+            protocolActions: ['dotbit:renew_account'],
+            versionDiff: { ownerChanged: false, dataChanged: true },
+          }),
+          madeBy('update', {
+            actedOn: 'neighbour',
+            neighbourActions: ['confirm_proposal', 'renew_account'],
+          }),
+        ])}
+        subject="alice.bit"
+      />
+    );
+    expect(leads('alice.bit')).toEqual([
+      'Registered',
+      'Renewed',
+      'Neighbour registered · renewed · current',
+    ]);
+    expect(details('alice.bit')).toEqual([null, 'Data changed', 'Data changed']);
+  });
+
+  it('words an object’s versions in its protocol’s words, and draws the bar on each issue of a token', () => {
+    const cells = [at(1, {}), at(2, {}, true)];
+    render(
+      <CellVersions
+        item={OBJECT_FEED_SUBJECT['m-nft']}
+        history={versionsOf(cells, ['mint', 'mint'])}
+        subject="Token #1"
+        life
+        eachByItsState
+      />
+    );
+    expect(leads('Token #1')).toEqual(['Issued · spent', 'Issued · live']);
+    // each issue is its own cell: its bar on each, nothing compared with an unrelated issue
+    expect(rows('Token #1').map((r) => r.querySelectorAll('[data-scaled]').length)).toEqual([1, 1]);
+    expect(details('Token #1')).toEqual([null, null]);
   });
 });

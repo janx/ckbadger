@@ -1,24 +1,21 @@
 /**
- * What a version of an item's cell changed against the version before it (polish lane M, finding
- * 4.10: every row was the same full-width byte bar with the same legend, and what changed stood in
- * a dim line under it). The row leads with it, in the activity's words (`lib/event-words.ts`):
+ * What changed in an item's cell against the version before it (polish lane M, 4.10; its fix round,
+ * READ-M M4). What a version WAS is what the indexer recorded for the transaction that made it (the
+ * route's `createdBy`, worded by `itemVersionHeadline`); this is only the cell's detail, in plain
+ * words and no event word: which of its lock, type, data and CKB held changed ("Lock and data
+ * changed"), or "Cell unchanged" (a cell spent and made again the same). The lock is not always the
+ * owner: a `.cell` name's owner is in its data, and a listing moves it under the Sale Lock.
  *
- * - the first version: the protocol's word for being made ("Minted", "Registered", "Issued");
- * - a new owner (a new lock script): its word for a transfer; new data: its word for an update
- *   (a protocol with no update, a Spore whose content is fixed, refuses new data by the
- *   vocabulary's own error); both: both, "Transferred · updated";
- * - with neither, what did change, plainly: "CKB held changed", "Type changed"; nothing at all, a
- *   cell spent and made again the same: "Remade, unchanged".
- *
- * `owner`: the row names the owner (the first, and where it changed). `bytes`: the row draws the
- * byte bar (the first, and where a part of it changed: the lock's, the type's or the data's bytes;
- * in a bar drawn to scale against capacity, `scaled`, the capacity too, which is its free part).
+ * `owner`: the row names the lock's address (the first version, and where the lock changed).
+ * `bytes`: the row draws the byte bar (the first, and where a part of it changed: the lock's, the
+ * type's or the data's bytes; in a bar drawn to scale against capacity, `scaled`, the capacity too,
+ * which is its free part). A version with nothing before it to compare (the first, or an issue of a
+ * token unrelated to the one before, `unrelated`) has no detail and draws both.
  */
 import type { ItemCellVersion } from '@/lib/api';
-import { eventHeadword, eventWord, type ThingProtocol } from '@/lib/event-words';
 
 export interface VersionChange {
-  words: string;
+  detail: string | null;
   owner: boolean;
   bytes: boolean;
 }
@@ -29,32 +26,29 @@ export const sameScript = (a: ItemCellVersion['type'], b: ItemCellVersion['type'
     ? a === b
     : a.codeHash === b.codeHash && a.hashType === b.hashType && a.args === b.args;
 
+const listed = (parts: string[]) =>
+  parts.length === 1 ? parts[0] : `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+
 export function versionChange(
   previous: ItemCellVersion | undefined,
   version: ItemCellVersion,
-  protocol: ThingProtocol,
   { scaled = false }: { scaled?: boolean } = {}
 ): VersionChange {
-  if (previous === undefined)
-    return { words: eventHeadword(protocol, 'create'), owner: true, bytes: true };
-  // the owner is the lock script (its address is drawn from it): a new lock is a transfer
-  const owner = !sameScript(previous.lock, version.lock);
-  const data = previous.dataHash !== version.dataHash;
+  if (previous === undefined) return { detail: null, owner: true, bytes: true };
+  const lock = !sameScript(previous.lock, version.lock);
+  const parts = [
+    ...(lock ? ['lock'] : []),
+    ...(!sameScript(previous.type, version.type) ? ['type'] : []),
+    ...(previous.dataHash !== version.dataHash ? ['data'] : []),
+    ...(previous.capacity !== version.capacity ? ['CKB held'] : []),
+  ];
+  const detail = parts.length
+    ? `${listed(parts).charAt(0).toUpperCase()}${listed(parts).slice(1)} changed`
+    : 'Cell unchanged';
   const bytes =
     previous.anatomy.lockBytes !== version.anatomy.lockBytes ||
     previous.anatomy.typeBytes !== version.anatomy.typeBytes ||
     previous.anatomy.dataBytes !== version.anatomy.dataBytes ||
     (scaled && previous.capacity !== version.capacity);
-  const events = [
-    ...(owner ? [eventWord(protocol, 'transfer')] : []),
-    ...(data ? [eventWord(protocol, 'update')] : []),
-  ];
-  const words = events.length
-    ? events.map((w, i) => (i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join(' · ')
-    : !sameScript(previous.type, version.type)
-      ? 'Type changed'
-      : previous.capacity !== version.capacity
-        ? 'CKB held changed'
-        : 'Remade, unchanged';
-  return { words, owner, bytes };
+  return { detail, owner: lock, bytes };
 }

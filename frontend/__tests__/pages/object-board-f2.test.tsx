@@ -25,6 +25,7 @@ import {
   nervape3xGenetics,
   nervape3xInsights,
 } from '@/__tests__/fixtures/objects/nervape3x';
+import { madeBy } from '@/__tests__/utils/version-made';
 vi.mock('@/components/layout/header', () => ({ Header: () => null }));
 vi.mock('@/src/navigation', () => ({
   useRouter: () => ({ replace: vi.fn() }),
@@ -55,6 +56,8 @@ function lifeVersions(): ItemCellVersions {
       },
       {
         ...minted,
+        // its transfer, as the indexer records it (fix round, READ-M M4)
+        createdBy: madeBy('transfer'),
         txHash: '0x' + 'be'.repeat(32),
         outputIndex: 1,
         blockNumber: 20801533,

@@ -14,6 +14,7 @@ import {
   dotcellProtocolProducer,
 } from '@/__tests__/msw/fixtures/item-producer';
 import { seededAddress, JOYID_CODE_HASH } from '@/__tests__/utils/ckb-address';
+import { FIRST_MADE, madeBy } from '@/__tests__/utils/version-made';
 
 vi.mock('@/components/layout/header', () => ({ Header: () => null }));
 beforeEach(mockItemReads);
@@ -42,6 +43,7 @@ describe('an identity’s CKB: the fact states the figures, the section only the
     vi.mocked(api.getItemCellVersions).mockResolvedValue({
       data: bitCellProtocolProducer.versions.map((v) => ({
         ...v.cell,
+        createdBy: FIRST_MADE.bit_cell,
         isLive: false,
         consumedByTx: '0x' + 'ab'.repeat(32),
         consumedAtBlock: 101,

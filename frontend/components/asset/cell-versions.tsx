@@ -1,12 +1,12 @@
 'use client';
 import { unitText } from '@/components/ui/units';
-import { eventHeadword, type ThingProtocol } from '@/lib/event-words';
+import { itemVersionHeadline, type ItemFeedSubject } from '@/lib/feed-headlines';
 import { WHEN_BLOCK_PX, WhenBlock } from '@/components/ui/when-block';
 import { formatCount } from '@/lib/format-count';
 import { FoldToggle } from '@/components/ui/fold-toggle';
 import { transactionAtCellHref } from '@/lib/tx-cell-link';
 import { useId, useState, type ReactNode, type CSSProperties } from 'react';
-import type { ItemCellVersions, ItemCellVersion } from '@/lib/api';
+import type { ItemCellVersions, ItemCellVersion, ItemCellVersionRow } from '@/lib/api';
 import { AppLink } from '@/components/ui/app-link';
 import { CellBar } from '@/components/ui/cell-bar';
 import { Hash } from '@/components/ui/hash';
@@ -16,7 +16,7 @@ import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { cn } from '@/lib/utils';
 import { versionFree } from '@/lib/held-point';
-import { sameScript, versionChange, type VersionChange } from '@/lib/version-change';
+import { sameScript, versionChange } from '@/lib/version-change';
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
 
 /**
@@ -45,8 +45,9 @@ export interface CellVersionsProps {
   life?: boolean;
   /**
    * In `life` mode, versions that are not one cell handed on (an m-NFT token id issued more than
-   * once; re-sync round E, round 7, P2): each is labelled by its own state alone, each by its
-   * protocol's word for being made ("Issued"), each "· live" or "· spent", and no "Now" / "Moved".
+   * once; re-sync round E, round 7, P2): each is labelled by what made it and its own state, "·
+   * live" or "· spent", and compared with nothing: an issue is unrelated to the one before it, so
+   * each draws its own bar and owner (fix round, READ-M M4).
    */
   eachByItsState?: boolean;
   /**
@@ -55,12 +56,11 @@ export interface CellVersionsProps {
    */
   lockAddressLabel?: string;
   /**
-   * The protocol whose word for being made names the first cell (`lib/event-words.ts`, polish lane
-   * L, 6.2): "Registered cell" for a .cell name (it read "Minted cell" for every identity); in `life`
-   * mode the first cell is "Minted" for a Spore, "Issued" for an m-NFT token (its fix round, READ-L
-   * L2: they were its callers' "At minting" and "Issued").
+   * Whose versions these are, as the item's feed names its rows (fix round, READ-M M4): a version
+   * is worded by what made it, the route's `createdBy`, through the feed's own path
+   * (`itemVersionHeadline`), so the version and the feed row of one transaction say one thing.
    */
-  protocol: ThingProtocol;
+  item: ItemFeedSubject;
 }
 export function CellVersions({
   history,
@@ -71,7 +71,7 @@ export function CellVersions({
   life = false,
   eachByItsState = false,
   lockAddressLabel = 'Owner',
-  protocol,
+  item,
 }: CellVersionsProps) {
   const [active, setActive] = useState<string | null>(null);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
@@ -110,19 +110,24 @@ export function CellVersions({
     largest === BigInt(0)
       ? '0%'
       : `${Number(((BigInt(capacity) * BigInt(200000)) / largest + BigInt(1)) / BigInt(2)) / 1000}%`;
-  const made = eventHeadword(protocol, 'create');
-  // Polish lane M (4.10): a row leads with what its version changed against the one before it, in
-  // the activity's words (`versionChange`), the live one "· current"; a token issued more than
-  // once (not one chain) is each version by its own state, as before
-  const label = (v: ItemCellVersion, change: VersionChange) =>
-    life && eachByItsState
-      ? `${made} · ${v.isLive ? 'live' : 'spent'}`
-      : `${change.words}${v.isLive ? ' · current' : ''}`;
-  const row = (v: ItemCellVersion, i: number) => {
+  // a token issued more than once: each issue is its own cell, compared with nothing
+  const unrelated = life && eachByItsState;
+  // A row leads with what made its version (fix round, READ-M M4: the page compared two versions'
+  // fields), the live one "· current", an issue of a token "· live" or "· spent"; an action the
+  // vocabulary has no word for is said verbatim, never hidden
+  const label = (v: ItemCellVersionRow) => {
+    const headline = itemVersionHeadline(v.createdBy, v.txHash, item);
+    const words = [headline.text, ...(headline.raw ?? [])].filter(Boolean).join(' · ');
+    return unrelated
+      ? `${words} · ${v.isLive ? 'live' : 'spent'}`
+      : `${words}${v.isLive ? ' · current' : ''}`;
+  };
+  const row = (v: ItemCellVersionRow, i: number) => {
     const key = `${v.txHash}:${v.outputIndex}`;
     // the version's free part, the route's (lane exactness, part B5: it was capacity − occupied, here)
     const free = versionFree(v, `cell version ${key}`);
-    const change = versionChange(i === 0 ? undefined : history.data[i - 1], v, protocol, {
+    // what changed in the cell, the row's detail (plain words, no event word)
+    const change = versionChange(i === 0 || unrelated ? undefined : history.data[i - 1], v, {
       scaled: life,
     });
     return (
@@ -151,7 +156,7 @@ export function CellVersions({
       >
         <div className="col-start-1 row-start-1 min-w-0 sm:row-span-2">
           <AppLink look="key" href={`/cell/${v.txHash}-${v.outputIndex}`}>
-            {label(v, change)}
+            {label(v)}
           </AppLink>
           {/* when: the date first, the block after it (polish lane L, 6.3: "Issued #6,140,203") */}
           <span className="mt-1 block">
@@ -172,11 +177,23 @@ export function CellVersions({
             <CkbAmount form="summary" shannons={free} signed={false} tone="plain" wrap /> free
           </div>
         </div>
-        {(change.bytes || change.owner) && (
+        {(change.detail !== null || change.bytes || change.owner) && (
           <div
             data-version-change=""
             className="col-span-2 row-start-2 min-w-0 sm:col-span-1 sm:col-start-2 sm:row-span-2 sm:row-start-1"
           >
+            {change.detail !== null && (
+              // what changed in the cell, a quiet note as the "free" note beside it is
+              <div
+                data-version-detail=""
+                className={cn(
+                  'text-text-dim text-meta',
+                  (change.bytes || change.owner) && 'mb-1.5'
+                )}
+              >
+                {change.detail}
+              </div>
+            )}
             {/* the byte bar where a part of it changed, and on the first version (4.10: the same
                 bar and legend on every row) */}
             {change.bytes &&
@@ -261,8 +278,8 @@ export function CellVersions({
     sameScript(a.type, b.type) &&
     a.dataHash === b.dataHash;
   type Segment =
-    | { kind: 'row'; v: ItemCellVersion; i: number }
-    | { kind: 'fold'; id: string; hidden: { v: ItemCellVersion; i: number }[] };
+    | { kind: 'row'; v: ItemCellVersionRow; i: number }
+    | { kind: 'fold'; id: string; hidden: { v: ItemCellVersionRow; i: number }[] };
   const segments: Segment[] = [];
   for (let i = 0; i < history.data.length; ) {
     let j = i;

@@ -1966,8 +1966,20 @@ export interface ItemCellVersion {
   typeNameBy?: string | null;
 }
 export type ItemKind = 'spore' | 'mnft' | 'dotbit' | 'bit-cell' | 'did' | 'dotcell';
+/**
+ * What made a version of an item's cell (fix round, READ-M M4): the action the indexer recorded for
+ * the transaction that created it, the item feed's own statement of that transaction (its
+ * `itemContext` without the cells), and `neighbourActions`: on a `.bit` version a neighbour's
+ * transaction made, that transaction's `.bit` actions in order (`[]` on every other version).
+ */
+export type ItemVersionCreatedBy = Pick<
+  ItemFeedContext,
+  'itemId' | 'action' | 'protocolActions' | 'ringRelink' | 'actedOn' | 'versionDiff'
+> & { neighbourActions: string[] };
+/** A version as `…/cell-versions` serves it: the cell and what made it. */
+export type ItemCellVersionRow = ItemCellVersion & { createdBy: ItemVersionCreatedBy };
 export interface ItemCellVersions {
-  data: ItemCellVersion[];
+  data: ItemCellVersionRow[];
   total: number;
 }
 

@@ -27,6 +27,7 @@ import {
 } from '@/__tests__/msw/fixtures/item-producer';
 import { expectAnswerUnclipped } from '@/__tests__/utils/copy-answer';
 import { pagedRead } from '@/__tests__/utils/paged-read';
+import { mnftVersionsOf } from '@/__tests__/utils/version-made';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
@@ -113,6 +114,16 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.getMnftItemDetail).mockResolvedValue(detail);
   vi.mocked(api.getItemProtocol).mockResolvedValue(mnftProtocolProducer);
+  // the token's versions (fix round, READ-M M4: the page reads them from the versions route, as
+  // every item page does): the cells of the protocol answer the test sets, each with what made it
+  vi.mocked(api.getItemCellVersions).mockImplementation(async (_kind, itemId) =>
+    mnftVersionsOf(
+      (await vi.mocked(api.getItemProtocol).getMockImplementation()!('mnft', itemId)) as Extract<
+        ItemProtocol,
+        { kind: 'm-nft' }
+      >
+    )
+  );
   vi.mocked(api.getObjectCollection).mockResolvedValue(collection);
   vi.mocked(api.getItemActivityFeed).mockResolvedValue(itemActivityFeedProducer);
   vi.mocked(api.getItemTransactions).mockResolvedValue(itemTransactionsProducer);
@@ -254,7 +265,11 @@ describe('MnftItemDetailPage', () => {
     expect(
       screen.getByRole('heading', { name: 'm-nft cell data · version 1' })
     ).toBeInTheDocument();
-    expect(api.getItemCellVersions).not.toHaveBeenCalled(); // Protocol response already carries these same canonical versions.
+    // re-pinned on purpose (fix round, READ-M M4): the page reads its versions from the versions
+    // route, once, as every item page does: they say what made each version, the protocol's cells
+    // do not (it read them from the protocol answer alone)
+    expect(api.getItemCellVersions).toHaveBeenCalledTimes(1);
+    expect(api.getItemCellVersions).toHaveBeenCalledWith('mnft', id);
     const permissions = screen.getByRole('region', { name: 'mNFT permissions' });
     expect(within(permissions).getByText('Destroy after claim').parentElement).toHaveTextContent(
       'Forbidden'

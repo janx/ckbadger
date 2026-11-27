@@ -30,6 +30,7 @@ import {
   itemActivityFeedProducer,
   itemTransactionsProducer,
 } from '@/__tests__/msw/fixtures/item-producer';
+import { mnftVersionsOf } from '@/__tests__/utils/version-made';
 
 vi.mock('@/lib/api', async (load) => {
   const actual = await load<typeof import('@/lib/api')>();
@@ -123,6 +124,16 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.getMnftItemDetail).mockResolvedValue(detail);
   vi.mocked(api.getItemProtocol).mockResolvedValue(mnftProtocolProducer);
+  // the token's versions (fix round, READ-M M4: the page reads them from the versions route, as
+  // every item page does): the cells of the protocol answer the test sets, each with what made it
+  vi.mocked(api.getItemCellVersions).mockImplementation(async (_kind, itemId) =>
+    mnftVersionsOf(
+      (await vi.mocked(api.getItemProtocol).getMockImplementation()!('mnft', itemId)) as Extract<
+        ItemProtocol,
+        { kind: 'm-nft' }
+      >
+    )
+  );
   vi.mocked(api.getObjectCollection).mockResolvedValue(collection);
   vi.mocked(api.getItemActivityFeed).mockResolvedValue(itemActivityFeedProducer);
   vi.mocked(api.getItemTransactions).mockResolvedValue(itemTransactionsProducer);
@@ -288,13 +299,19 @@ describe('Mnft board (F2 objects)', () => {
     // and its split are the metric); it was "CKB held in its cell" headed "CKB held"
     const cell = screen.getByRole('region', { name: 'History' });
     const rows = within(cell).getAllByRole('article');
-    // re-pinned on purpose (polish lane M, 4.10): a row leads with what its version changed: a cell
-    // remade under the same lock, then the transfer to the PW Lock, the current one (it read
-    // "Moved", "Now")
+    // re-pinned on purpose (polish lane M, 4.10, and its fix round, READ-M M4): a row leads with
+    // what made its version, as recorded (each cell handed on from the one before it, a transfer),
+    // and what changed in the cell is its detail: nothing, then the lock (it read "Moved", "Now",
+    // then "Remade, unchanged" from a comparison of two versions)
     expect(rows.map((r) => r.querySelector('a')!.textContent)).toEqual([
       'Issued',
-      'Remade, unchanged',
+      'Transferred',
       'Transferred · current',
+    ]);
+    expect(rows.map((r) => r.querySelector('[data-version-detail]')?.textContent ?? null)).toEqual([
+      null,
+      'Cell unchanged',
+      'Lock changed',
     ]);
     expect(cell).toHaveTextContent('1 CKB per byte');
     expect(cell.querySelector('[data-role="history-sentence"]')).not.toBeNull();

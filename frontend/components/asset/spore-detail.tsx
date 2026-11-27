@@ -52,6 +52,7 @@ import { percentOf } from '@/lib/format-unit';
 import { NoteCount, unitNode } from '@/components/ui/units';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { PartReadError } from '@/components/read-failure';
+import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
 
 export interface SporeDetailViewProps {
   object: SporeDetail;
@@ -393,7 +394,7 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
           key={id}
           queryKey={`spore:${id}`}
           scope="This object's whole life"
-          item={{ kind: 'object' }}
+          item={OBJECT_FEED_SUBJECT.spore}
           plain
           mark="objects"
           focusItemId={id}
@@ -401,7 +402,9 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
           loadTransactions={(p) => api.getItemTransactions('spore', id, p)}
           context={{
             label: 'Object · cell after',
-            render: (t) => <ItemTransactionContext transaction={t} item={{ kind: 'object' }} />,
+            render: (t) => (
+              <ItemTransactionContext transaction={t} item={OBJECT_FEED_SUBJECT.spore} />
+            ),
           }}
         />
       }
@@ -511,7 +514,7 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
               subject={title}
               history={versions.data}
               life
-              protocol="spore"
+              item={OBJECT_FEED_SUBJECT.spore}
               title="History"
               actions={<span className="text-text-dim text-small">1 CKB per byte</span>}
               intro={

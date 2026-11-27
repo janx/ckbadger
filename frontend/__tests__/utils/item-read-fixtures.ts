@@ -16,6 +16,7 @@ import {
   collectionTransactionsProducer,
 } from '@/__tests__/msw/fixtures/collection-feed';
 import { pagedRead } from '@/__tests__/utils/paged-read';
+import { versionsOfProtocol } from '@/__tests__/utils/version-made';
 export const emptyPage = <T>(data: T[] = []): CursorPaginatedResponse<T> =>
   pagedRead({
     data,
@@ -103,10 +104,9 @@ export function dotcellItem(): DotCellItem {
 }
 export function mockItemReads() {
   vi.restoreAllMocks();
-  vi.spyOn(api, 'getItemCellVersions').mockImplementation(async (kind) => ({
-    data: protocols[kind].versions.map((v) => v.cell),
-    total: protocols[kind].versions.length,
-  }));
+  vi.spyOn(api, 'getItemCellVersions').mockImplementation(async (kind) =>
+    versionsOfProtocol(protocols[kind])
+  );
   vi.spyOn(api, 'getItemProtocol').mockImplementation(async (kind) =>
     structuredClone(protocols[kind])
   );
