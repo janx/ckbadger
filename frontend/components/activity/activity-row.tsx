@@ -310,7 +310,7 @@ export function ActivityRowHead({
     </div>
   );
   const phoneFigure = phone && figure !== undefined && (
-    // a phone's figure: a line of its own, at the right, under the head (lane K, 4.4)
+    // a phone's figure: a line of its own, at the right, under the head and its names (lane K, 4.4)
     <div data-role="row-figure" className="text-small leading-row text-right tabular-nums">
       {figure}
     </div>
@@ -327,10 +327,11 @@ export function ActivityRowHead({
   return (
     <>
       {head}
-      {phoneFigure}
       <div id={detailsId} data-role="head-details" className="text-small leading-row min-w-0">
         <Dotted parts={details} />
       </div>
+      {/* after what the head calls, so the head and its names stay together */}
+      {phoneFigure}
     </>
   );
 }

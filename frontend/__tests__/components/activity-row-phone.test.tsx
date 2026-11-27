@@ -95,6 +95,22 @@ describe('the activity row on a phone (lane D4, PA-10)', () => {
     expect(head.compareDocumentPosition(called) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
+  // Lane K (4.4): a feed's figure (the /activities value) on a phone is a line of its own at the
+  // right, after the head and what it called, so the head and its names stay together
+  it('draws a figure on a phone as a line of its own, at the right, after what was called', () => {
+    atViewportWidth(390);
+    const { container } = render(
+      <ActivityRow activity={scriptCall} age figure={<span data-testid="value">1,234</span>} />
+    );
+    const called = container.querySelector('[data-role="head-details"]')!;
+    const figure = container.querySelector('[data-role="row-figure"]')!;
+    expect(figure).toHaveTextContent('1,234');
+    expect(figure).toHaveClass('text-right');
+    expect(called.compareDocumentPosition(figure) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // not on the head's line, which keeps its budget
+    expect(container.querySelector('[data-role="row-head"]')!.contains(figure)).toBe(false);
+  });
+
   it('writes each party on one line, its CKB on the row’s one right edge, the bytes under it', () => {
     atViewportWidth(390);
     const { container } = render(<ActivityRow activity={transfer} age />);
