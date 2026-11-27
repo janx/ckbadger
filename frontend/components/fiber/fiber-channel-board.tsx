@@ -682,7 +682,8 @@ function delayRuleWords(tracked: TrackedCommitment): string {
   const rule = tracked.epochLock;
   switch (rule) {
     case 'firstSettlementDelay':
-      return `first settlement delay ${tracked.epochLockMetAtTip ? 'met' : 'waiting'}: ready at epoch ${tracked.readyEpoch}; indexed tip at ${tracked.tipEpoch}`;
+      // the chain's tip, in the chain's words (polish lane H, 2.4: "indexed tip at …")
+      return `first settlement delay ${tracked.epochLockMetAtTip ? 'met' : 'waiting'}: ready at epoch ${tracked.readyEpoch}; the tip is at epoch ${tracked.tipEpoch}`;
     case 'firstSettlementDelayNotRelativeEpoch':
       return 'First settlement delay: not a relative epoch, so whether it is met is not computed.';
     case 'subsequentSettlementNoReappliedDelay':

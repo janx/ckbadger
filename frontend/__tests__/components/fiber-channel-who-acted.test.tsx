@@ -286,6 +286,21 @@ describe('the channel page with its evidence (round 6, L6)', () => {
     expect(timeline(container).textContent).not.toMatch(/payments/);
   });
 
+  // Polish lane H (2.4): the commitment's delay rule names the chain's tip, in the chain's words
+  // (it said "indexed tip at 0+18/1800", the indexer's)
+  it('says where the tip stands against the first settlement delay, in the chain’s words', () => {
+    render(
+      <FiberChannelBoard
+        channel={oneForceClosed as FiberChannelDetail}
+        evidence={oneForceClosedEvidence as FiberChannelEvidence}
+      />
+    );
+    expect(screen.getByText('delay rule').nextElementSibling).toHaveTextContent(
+      'first settlement delay waiting: ready at epoch 6+1/100; the tip is at epoch 0+18/1800'
+    );
+    expect(document.body).not.toHaveTextContent(/indexed tip/);
+  });
+
   it('two observed parties, settled: the last agreed split paid out', () => {
     const channel = c07e.channel as FiberChannelDetail;
     expect([channel.state, channel.observedParties.length]).toEqual(['settled', 2]);
