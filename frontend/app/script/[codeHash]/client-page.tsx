@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter, useSearchParams } from '@/src/navigation';
 import { api, type ScriptLookupInfo } from '@/lib/api';
 import { scriptLookupKey } from '@/lib/script-pair';
@@ -60,6 +60,10 @@ function normalizeHashType(value: string | null | undefined): string | null {
     throw new Error(`/script: hash type ${JSON.stringify(value)} is not a CKB hash type`);
   return normalized;
 }
+
+/** The key of one pair's lookup, the reference page's read of the pair it is asked for. */
+const pairLookupKey = (codeHash: string, hashType: string | null) =>
+  ['script-lookup-detail', codeHash, hashType] as const;
 
 /** The pairs on a code hash, every hash type asked at once: the page lists those that exist. */
 function codeHashPairsQuery(codeHash: string) {
@@ -178,10 +182,16 @@ function CodeHashPairs({
   error: Error | null;
 }) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const one = pairs?.length === 1 ? pairs[0] : null;
   useEffect(() => {
-    if (one) router.replace(getScriptDetailHref({ codeHash, hashType: one.hashType }));
-  }, [one, codeHash, router]);
+    if (!one) return;
+    // the pair's page reads this very pair under its own key: it is handed the answer this page
+    // holds, so it arrives once (READ-O O4: it asked again and drew a skeleton meanwhile); it still
+    // decides the family in its one place
+    queryClient.setQueryData(pairLookupKey(codeHash, one.hashType), one);
+    router.replace(getScriptDetailHref({ codeHash, hashType: one.hashType }));
+  }, [one, codeHash, router, queryClient]);
   if (!error && (pairs === undefined || one))
     return (
       <div className="min-h-screen">
@@ -281,7 +291,7 @@ export default function ScriptByCodeHashPage({
 
   // The pair asked: the reference page's own read of it (its key and its shape, one fetch).
   const { data: knownScript } = useQuery({
-    queryKey: ['script-lookup-detail', normalizedCodeHash, initialHashType],
+    queryKey: pairLookupKey(normalizedCodeHash, initialHashType),
     queryFn: async () => {
       const pair = { codeHash: normalizedCodeHash, hashType: initialHashType! };
       const result = await api.lookupScripts([pair]);

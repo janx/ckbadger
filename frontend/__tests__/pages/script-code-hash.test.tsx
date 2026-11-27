@@ -784,6 +784,39 @@ describe('ScriptByCodeHashPage', () => {
     expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
   });
 
+  // READ-O O4: on main's API the one script's pair names its family (`familyId`), so the pair route
+  // goes on to the family page. It asked the same lookup again under its own key and drew the
+  // reference page's skeleton while it waited: three loading looks and one wasted request for one
+  // arrival. The code-hash page hands the pair route the answer it holds; the pair route still
+  // decides the family, in its one place. Both hops driven: the mocked router's replace moves the
+  // search the page reads.
+  it('arrives once at the family page of its one script: no second lookup, no skeleton between', async () => {
+    currentSearch = new URLSearchParams();
+    vi.mocked(api.lookupScripts).mockResolvedValue({
+      [scriptLookupKey(mockCodeHash, 'type')]: {
+        ...pairEntry('type', 'Nervos DAO', 22307),
+        scriptKind: 'type',
+        familyId: 'nervos-dao',
+        resolutionState: 'resolved' as const,
+      },
+    });
+    const { rerender } = render(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
+    await waitFor(() =>
+      expect(replaceMock).toHaveBeenCalledWith(`/script/${mockCodeHash}?hashType=type`)
+    );
+    // the router takes the replace: the same route, the pair in its search
+    currentSearch = new URLSearchParams('hashType=type');
+    rerender(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    await waitFor(() =>
+      expect(replaceMock).toHaveBeenLastCalledWith(
+        `/scripts/${encodeURIComponent('Nervos DAO')}?ref=${mockCodeHash}&hashType=type&kind=type`
+      )
+    );
+    expect(api.lookupScripts).toHaveBeenCalledTimes(1);
+  });
+
   it('says so where no script on its code hash is indexed, under its head', async () => {
     currentSearch = new URLSearchParams();
     vi.mocked(api.lookupScripts).mockResolvedValue({});
