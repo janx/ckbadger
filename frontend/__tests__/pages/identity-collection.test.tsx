@@ -283,6 +283,39 @@ it('heads the collection with its figure over the figure’s own bar, and the CK
   expect(metrics).not.toHaveTextContent('minted');
 });
 
+// Polish lane L (6.1, R5): the head's occupied and free CKB are the figure's parts, not a table
+// column: the summary form, cut, the exact value its title. They were the padded column form
+// ("1,219,906.00000000 CKB" in the head).
+it('writes the head’s occupied and free CKB in the summary form, exact in the title (lane L, 6.1)', async () => {
+  vi.mocked(api.getIdentityCollection).mockResolvedValue({
+    collectionId: 'dotbit',
+    standard: 'dotbit',
+    name: '.bit',
+    totalCount: 2,
+    liveCount: 1,
+    holdersCount: 1,
+    activitiesCount: 3,
+    ownedCapacity: '123456789012345',
+    ownedKnowledge: '121990600000000',
+  });
+  render(<Page collectionId="dotbit" />);
+  const held = await screen.findByRole('group', { name: 'CKB held in their cells' });
+  const amounts = Array.from(held.querySelectorAll<HTMLElement>('[data-ckb-amount]'));
+  expect(amounts.map((a) => a.getAttribute('data-form'))).toEqual([
+    'summary',
+    'summary',
+    'summary',
+  ]);
+  // occupied 1,219,906 exactly (no decimals, so no title); free 14,661.89012345 cut to 14,661
+  expect(amounts.map((a) => a.textContent)).toEqual([
+    '1,234,567 CKB',
+    '1,219,906 CKB',
+    '14,661 CKB',
+  ]);
+  expect(amounts[2]).toHaveAttribute('title', '14,661.89012345 CKB');
+  expect(held).not.toHaveTextContent(/\.\d{8}/);
+});
+
 it('draws a collection with every identity live as a whole bar under its figure (lane C, 3.1)', async () => {
   vi.mocked(api.getIdentityCollection).mockResolvedValue({
     collectionId: 'did:ckb',

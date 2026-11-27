@@ -239,8 +239,10 @@ function IdentityHead({
   const words = FIGURE_WORDS.identities;
   const gone = total - live;
   const cell = 'lg:row-span-4 lg:grid-rows-subgrid';
+  // the figure's parts, not a table column (R5; polish lane L, 6.1): the summary form, exact in
+  // the title (they were the padded column form, "1,219,906.00000000 CKB", in the head)
   const ckb = (shannons: bigint) => (
-    <CkbAmount form="column" shannons={shannons} signed={false} tone="plain" />
+    <CkbAmount form="summary" shannons={shannons} signed={false} tone="plain" />
   );
   return (
     <div
