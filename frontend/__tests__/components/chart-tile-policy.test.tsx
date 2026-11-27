@@ -32,7 +32,11 @@ describe('a tile (3.3)', () => {
         tile
         insideYTicks
         axisUnit="CKB"
-        axisCap={{ value: 13, note: '2026-01-04 · 400 CKB, above this scale' }}
+        axisCap={{
+          value: 13,
+          note: '2026-01-04 · 400 CKB, above this scale',
+          above: '2026-01-04 · 400 CKB, above this scale',
+        }}
         {...extra}
       />
     );
@@ -50,11 +54,66 @@ describe('a tile (3.3)', () => {
     stubChartWidth(268);
     const { container } = tile({
       data: days([400, 12, 11, 10, 13, 12]),
-      axisCap: { value: 13, note: '2026-01-01 · 400 CKB, above this scale' },
+      axisCap: {
+        value: 13,
+        note: '2026-01-01 · 400 CKB, above this scale',
+        above: '2026-01-01 · 400 CKB, above this scale',
+      },
     });
     const mark = container.querySelector('[data-role="cap-mark"]')!;
     const x0 = Number(/^M(-?[\d.]+)/.exec(mark.getAttribute('d')!)![1]);
     expect(x0).toBeGreaterThanOrEqual(0);
+  });
+
+  // Fix round, G4: a tile marks each end it cuts, ▲ at the top over the largest, ▼ at the foot
+  // under the smallest, each its own words; never an up arrow for a value under the scale.
+  const centredTile = (data: readonly number[], cap: { above?: string; below?: string }) =>
+    render(
+      <Chart
+        title="Tile"
+        subtitle="x"
+        data={days(data)}
+        series={series}
+        unit="h"
+        height={160}
+        formatValue={(v) => v}
+        tile
+        insideYTicks
+        axisUnit="h"
+        centred={{ ticks: { values: [3, 3.5, 4, 4.5, 5], step: 0.5 }, centre: 4 }}
+        axisCap={{ value: 5, floor: 3, note: [cap.above, cap.below].join('; '), ...cap }}
+      />
+    );
+
+  it('marks a cut below only with ▼ at its foot under the smallest, never ▲', () => {
+    stubChartWidth(268);
+    const { container } = centredTile([4, 4.2, 2, 3.9, 4.1, 4], {
+      below: '2026-01-03 · 2 h, below this scale',
+    });
+    const svg = container.querySelector('svg')!;
+    const bottom = Number(svg.getAttribute('data-plot-bottom'));
+    expect(svg.querySelector('[data-role="cap-mark"]')).toBeNull();
+    const floor = svg.querySelector('[data-role="floor-mark"]')!;
+    expect(floor.querySelector('title')).toHaveTextContent('2026-01-03 · 2 h, below this scale');
+    // it stands under the plot's foot, its point down
+    // M x y, then 10 across and 5 back and 10 down: its top edge at y, its point under it
+    const [, , y0] = /^M(-?[\d.]+) (-?[\d.]+) l10 0 l-5 10 Z$/.exec(floor.getAttribute('d')!)!;
+    expect(Number(y0)).toBeGreaterThanOrEqual(bottom);
+  });
+
+  it('marks a cut at both ends with ▲ and ▼, each its own words', () => {
+    stubChartWidth(268);
+    const { container } = centredTile([4, 50, 2, 3.9, 4.1, 4], {
+      above: '2026-01-02 · 50 h, above this scale',
+      below: '2026-01-03 · 2 h, below this scale',
+    });
+    const svg = container.querySelector('svg')!;
+    expect(svg.querySelector('[data-role="cap-mark"] title')).toHaveTextContent(
+      '2026-01-02 · 50 h, above this scale'
+    );
+    expect(svg.querySelector('[data-role="floor-mark"] title')).toHaveTextContent(
+      '2026-01-03 · 2 h, below this scale'
+    );
   });
 
   it('stands exactly its height, whatever its target key takes', () => {

@@ -176,7 +176,7 @@ export interface ChartProps {
    * being exactly its first and last tick (`centred`); a mark below is cut at the plot's foot over
    * a gold tick.
    */
-  axisCap?: { value: number; floor?: number; note: string };
+  axisCap?: AxisCapProp;
   /**
    * The index tile's policy (polish 2026-11-26, 3.3): the svg is exactly `height` tall, whatever
    * its target key and x label rows take (a row of tiles stands even); an axis cap is one ▲ over
@@ -218,6 +218,18 @@ export function lineHalo(
  * narrower than it is no room to draw yet (`useElementWidth`).
  */
 export const CHART_MIN_WIDTH = 160;
+/**
+ * A cut of the value axis (rule 6): its top `value` (and, centred, its `floor`), the page's `note`,
+ * and, for a tile's marks, the words of each end it cuts (`above`, `below`: fix round G4, a tile
+ * marks each end with its own mark and its own words).
+ */
+export interface AxisCapProp {
+  value: number;
+  floor?: number;
+  note: string;
+  above?: string;
+  below?: string;
+}
 /** The theme's jade, the halo's own colour; `jadeRamp(1)[0]` is the chart default. */
 const JADE = 'var(--c-jade)';
 /*
@@ -1387,26 +1399,49 @@ export function Chart({
                     axisCap.floor === undefined
                       ? []
                       : lows.flatMap((v, i) => (v < axisCap.floor! ? [i] : []));
-                  // a tile's one mark stands over its largest cut mark (else its smallest)
-                  const marked = over.length
+                  // a tile marks each end it cuts (fix round, G4): ▲ over its largest cut mark at
+                  // the top, ▼ under its smallest at the foot, each with its own words
+                  const largest = over.length
                     ? over.reduce((best, i) => (heights[i] > heights[best] ? i : best))
-                    : under.length
-                      ? under.reduce((best, i) => (lows[i] < lows[best] ? i : best))
-                      : null;
+                    : null;
+                  const smallest = under.length
+                    ? under.reduce((best, i) => (lows[i] < lows[best] ? i : best))
+                    : null;
+                  if (tile && largest !== null && axisCap.above === undefined)
+                    throw new Error(
+                      `${title}: a tile's ▲ names what it cuts above (axisCap.above)`
+                    );
+                  if (tile && smallest !== null && axisCap.below === undefined)
+                    throw new Error(
+                      `${title}: a tile's ▼ names what it cuts below (axisCap.below)`
+                    );
+                  // held whole inside the plot's width at either end
+                  const markX = (i: number) => Math.min(right - 5, Math.max(left + 5, x(i)));
                   return (
                     <g data-role="axis-cap">
                       {tile ? (
-                        marked !== null && (
-                          // 3.3: one ▲, its words on hover and on the chart's page
-                          <path
-                            data-role="cap-mark"
-                            // over its mark, held whole inside the plot's width at either end
-                            d={`M${Math.min(right - 5, Math.max(left + 5, x(marked))) - 5} ${top - 2} l5 -10 l5 10 Z`}
-                            fill="var(--c-gold)"
-                          >
-                            <title>{axisCap.note}</title>
-                          </path>
-                        )
+                        <>
+                          {largest !== null && (
+                            // 3.3: one ▲, its words on hover and on the chart's page
+                            <path
+                              data-role="cap-mark"
+                              d={`M${markX(largest) - 5} ${top - 2} l5 -10 l5 10 Z`}
+                              fill="var(--c-gold)"
+                            >
+                              <title>{axisCap.above}</title>
+                            </path>
+                          )}
+                          {smallest !== null && (
+                            // ▼ under the plot's foot, its point down, clear of the x labels
+                            <path
+                              data-role="floor-mark"
+                              d={`M${markX(smallest) - 5} ${bottom + 2} l10 0 l-5 10 Z`}
+                              fill="var(--c-gold)"
+                            >
+                              <title>{axisCap.below}</title>
+                            </path>
+                          )}
+                        </>
                       ) : (
                         <>
                           {/* the gold mark and the note under the plot's name (the board's outlier) */}

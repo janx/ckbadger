@@ -36,7 +36,12 @@ function centred(tile = false) {
       height={tile ? 160 : 360}
       formatValue={(v) => v}
       centred={{ ticks, centre: 2.5 }}
-      axisCap={{ value: 2.9, floor: 2.1, note: '2026-01-05 · 2.95%, above this scale' }}
+      axisCap={{
+        value: 2.9,
+        floor: 2.1,
+        note: '2026-01-05 · 2.95%, above this scale',
+        above: '2026-01-05 · 2.95%, above this scale',
+      }}
       insideYTicks
       tile={tile}
       {...(tile

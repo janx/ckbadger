@@ -189,11 +189,16 @@ export function sharePoints(
 /** How a share stack is shown: as shares (the first reading) or as the amounts its whole is in. */
 export type StackView = 'share' | 'amount';
 
-/** A cut of the value axis: where it stops at the top (and, centred, at the bottom), in words. */
+/**
+ * A cut of the value axis: where it stops at the top (and, centred, at the bottom), in words: the
+ * page's note, and each end's own words for a tile's ▲ and ▼ (fix round, G4).
+ */
 export interface AxisCut {
   value: number;
   floor?: number;
   note: string;
+  above?: string;
+  below?: string;
 }
 
 /** A chart's drawing: what is drawn, in which unit, on which axis. */
@@ -213,18 +218,27 @@ export interface ChartDrawing {
   axisCap?: AxisCut;
 }
 
-/** The words of a cut: which points stand beyond the scale, the largest (and smallest) exactly. */
-function cutNote(
+/**
+ * A cut and its words: which points stand beyond the scale, the largest (and smallest) exactly, in
+ * one note for the page and each end's own for a tile's marks.
+ */
+function axisCut(
   model: Pick<ChartModel, 'title' | 'kind' | 'series' | 'unit'>,
   points: readonly ChartPoint[],
+  ends: { value: number; floor?: number },
   above: readonly number[],
   below: readonly number[],
   style: AxisStyle,
   slug: string
-): string {
+): AxisCut {
   const label = (text: string) => (style === 'epoch' ? `#${formatEpochLabel(text, slug)}` : text);
   const noun = style === 'epoch' ? 'epoch' : 'day';
-  return capNote(model, points, above, label, noun, below);
+  return {
+    ...ends,
+    note: capNote(model, points, above, label, noun, below),
+    above: above.length ? capNote(model, points, above, label, noun) : undefined,
+    below: below.length ? capNote(model, points, [], label, noun, below) : undefined,
+  };
 }
 
 /**
@@ -289,10 +303,7 @@ export function chartDrawing(
         ...base,
         view,
         axisCap: cut
-          ? {
-              value: cut.cap,
-              note: cutNote(model, points, cut.indexes, [], style, definition.slug),
-            }
+          ? axisCut(model, points, { value: cut.cap }, cut.indexes, [], style, definition.slug)
           : undefined,
       };
     }
@@ -309,11 +320,15 @@ export function chartDrawing(
         centred: { ticks, centre: at },
         axisCap:
           above.length || below.length
-            ? {
-                value: ticks.values[ticks.values.length - 1],
-                floor: ticks.values[0],
-                note: cutNote(model, points, above, below, style, definition.slug),
-              }
+            ? axisCut(
+                model,
+                points,
+                { value: ticks.values[ticks.values.length - 1], floor: ticks.values[0] },
+                above,
+                below,
+                style,
+                definition.slug
+              )
             : undefined,
       };
     }
@@ -326,10 +341,7 @@ export function chartDrawing(
         ...base,
         yDomain: model.yDomain,
         axisCap: cut
-          ? {
-              value: cut.cap,
-              note: cutNote(model, points, cut.indexes, [], style, definition.slug),
-            }
+          ? axisCut(model, points, { value: cut.cap }, cut.indexes, [], style, definition.slug)
           : undefined,
       };
     }
