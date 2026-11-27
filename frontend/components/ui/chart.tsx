@@ -1358,7 +1358,8 @@ export function Chart({
                           // 3.3: one ▲, its words on hover and on the chart's page
                           <path
                             data-role="cap-mark"
-                            d={`M${x(marked) - 5} ${top - 2} l5 -10 l5 10 Z`}
+                            // over its mark, held whole inside the plot's width at either end
+                            d={`M${Math.min(right - 5, Math.max(left + 5, x(marked))) - 5} ${top - 2} l5 -10 l5 10 Z`}
                             fill="var(--c-gold)"
                           >
                             <title>{axisCap.note}</title>

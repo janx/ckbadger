@@ -46,6 +46,17 @@ describe('a tile (3.3)', () => {
     expect(cap.querySelector('text')).toBeNull();
   });
 
+  it('holds its ▲ whole inside the plot when the cut mark is at an end', () => {
+    stubChartWidth(268);
+    const { container } = tile({
+      data: days([400, 12, 11, 10, 13, 12]),
+      axisCap: { value: 13, note: '2026-01-01 · 400 CKB, above this scale' },
+    });
+    const mark = container.querySelector('[data-role="cap-mark"]')!;
+    const x0 = Number(/^M(-?[\d.]+)/.exec(mark.getAttribute('d')!)![1]);
+    expect(x0).toBeGreaterThanOrEqual(0);
+  });
+
   it('stands exactly its height, whatever its target key takes', () => {
     stubChartWidth(268);
     const { container } = tile({
