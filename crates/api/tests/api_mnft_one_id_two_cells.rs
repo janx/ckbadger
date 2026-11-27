@@ -1893,7 +1893,7 @@ const PAGE_STATES: &[PageState] = &[
 ];
 
 /// The frontend's fixtures of the token page are the API's answers: for each
-/// state, `{detail, protocol, collection}` as the API answers them over the
+/// state, `{detail, protocol, versions, collection}` as the API answers them over the
 /// live path at that block. With `CKBADGER_MNFT_PAGE_FIXTURE_DIR` set a run
 /// WRITES every state's file into that directory and compares none; unset, it
 /// writes nothing and fails on a difference from the files in
@@ -1934,6 +1934,11 @@ async fn the_token_pages_fixtures_are_the_apis_answers() {
             (
                 "protocol",
                 format!("/assets/objects/items/{token}/protocol"),
+            ),
+            // the page's versions, each with what made it (fix round, READ-M M4)
+            (
+                "versions",
+                format!("/assets/objects/items/{token}/cell-versions"),
             ),
             ("collection", format!("/assets/objects/{class}")),
         ] {

@@ -565,6 +565,43 @@ pub(super) fn item_tx_context<'a>(
     ))
 }
 
+/// An item's versions as the versions route states them, in their order: each cell and what made it (fix round,
+/// READ-M M4), the context [`item_tx_context`] reads for the lifecycle
+/// transaction that created it, and `neighbourActions`. A version no recorded
+/// lifecycle transaction created is the store contradicting itself.
+fn version_rows(
+    state: &Arc<AppState>,
+    id: &[u8],
+    standard: NftLifecycleStandard,
+    versions: &[CanonicalCellVersion],
+) -> Result<Vec<VersionRow>, crate::response::ApiRouteError> {
+    let lifecycle = super::assets::collect_nft_item_lifecycle_actions(state, id, standard)?;
+    let by_tx: std::collections::HashMap<String, &super::assets::NftLifecycleRow> = lifecycle
+        .iter()
+        .map(|row| (format!("0x{}", hex::encode(&row.tx_hash)), row))
+        .collect();
+    versions
+        .iter()
+        .map(|version| {
+            let hash = version.response.tx_hash.as_str();
+            let meaning = by_tx.get(hash).ok_or_else(|| {
+                ApiError::internal(format!(
+                    "item=0x{} version {hash}:{} was made by no lifecycle transaction",
+                    hex::encode(id),
+                    version.response.output_index
+                ))
+            })?;
+            let (_, _, mut created_by) =
+                item_tx_context(state, standard, id, versions, meaning, hash)?;
+            created_by["neighbourActions"] = serde_json::json!(meaning.neighbour_actions);
+            Ok(VersionRow {
+                cell: version.response.clone(),
+                created_by,
+            })
+        })
+        .collect()
+}
+
 async fn history(
     state: Arc<AppState>,
     raw: String,
@@ -574,33 +611,7 @@ async fn history(
     let data = tokio::task::spawn_blocking(
         move || -> Result<Vec<VersionRow>, crate::response::ApiRouteError> {
             let versions = checked_versions(&state, &id, standard)?;
-            let lifecycle =
-                super::assets::collect_nft_item_lifecycle_actions(&state, &id, standard)?;
-            let by_tx: std::collections::HashMap<String, &super::assets::NftLifecycleRow> =
-                lifecycle
-                    .iter()
-                    .map(|row| (format!("0x{}", hex::encode(&row.tx_hash)), row))
-                    .collect();
-            versions
-                .iter()
-                .map(|version| {
-                    let hash = version.response.tx_hash.as_str();
-                    let meaning = by_tx.get(hash).ok_or_else(|| {
-                        ApiError::internal(format!(
-                            "item=0x{} version {hash}:{} was made by no lifecycle transaction",
-                            hex::encode(&id),
-                            version.response.output_index
-                        ))
-                    })?;
-                    let (_, _, mut created_by) =
-                        item_tx_context(&state, standard, &id, &versions, meaning, hash)?;
-                    created_by["neighbourActions"] = serde_json::json!(meaning.neighbour_actions);
-                    Ok(VersionRow {
-                        cell: version.response.clone(),
-                        created_by,
-                    })
-                })
-                .collect()
+            version_rows(&state, &id, standard, &versions)
         },
     )
     .await
