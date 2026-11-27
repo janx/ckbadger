@@ -494,8 +494,16 @@ function stateParties(
           `${where} draws party ${id} as ${p.sent ? 'a sender' : 'no sender'} and names it with tags ${named[1]}: the route states both from one bit (TAG_INPUT)`
         );
     }
-    // its value only where it writes one: drawn in part, the row's parties cannot say it, and a
+    // its value where it writes one, else the route's rule where the row draws every party (its
+    // parties are then the transaction's); drawn in part, the row's parties cannot say it, and a
     // page that reads it refuses a row without it (the stream's `rowValue`, lane K)
+    const value =
+      row.value ??
+      (drawn.length === row.participantCount
+        ? row.isCellbase
+          ? '0'
+          : ckbMoved(parties)
+        : undefined);
     return {
       drawn,
       statements: {
@@ -503,7 +511,7 @@ function stateParties(
         partyIds: ids,
         feePayer: row.feePayer!,
         items: row.items!,
-        ...(row.value === undefined ? {} : { value: row.value }),
+        ...(value === undefined ? {} : { value }),
       } as Statements,
     };
   }
