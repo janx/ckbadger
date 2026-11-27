@@ -716,20 +716,15 @@ describe('ListTable: the quiet and the empty of a column (polish 2.6)', () => {
 });
 
 // Polish 2026-11-26, finding 2.5: "Value is what the participants received." stood as a line
-// between the tab row and the table; a sentence that explains a column goes inside its head.
-describe('ListTable: a column head says what its column is on hover (polish 2.5)', () => {
-  it('writes a column’s title on its head, and none where it has none', () => {
+// between the tab row and the table, and went into the head's title. Re-pinned on purpose (I2,
+// READ-E E1): a title reaches no phone and no keyboard; what a column counts is its head's own
+// words ("Received, CKB"), so a head carries no title.
+describe('ListTable: a column head says what its column is in its own words (I2)', () => {
+  it('writes no title on a head', () => {
     stubChartWidth(608);
-    render(
-      table({
-        columns: [COLUMNS[0], { ...COLUMNS[1], title: 'What the participants received' }],
-      })
-    );
-    expect(screen.getByRole('columnheader', { name: 'Amount' })).toHaveAttribute(
-      'title',
-      'What the participants received'
-    );
-    expect(screen.getByRole('columnheader', { name: 'Name' })).not.toHaveAttribute('title');
+    render(table({ columns: COLUMNS }));
+    for (const head of screen.getAllByRole('columnheader'))
+      expect(head).not.toHaveAttribute('title');
   });
 });
 

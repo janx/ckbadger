@@ -31,12 +31,6 @@ export interface ListColumn<T> {
    * column that states nothing is drawn as it renders.
    */
   says?: (row: T) => ColumnSays;
-  /**
-   * What the column is, on its head's hover (polish 2026-11-26, finding 2.5): the sentence that
-   * explained a column ("Value is what the participants received.") stands inside its head, not
-   * as a line between the controls and the table.
-   */
-  title?: string;
 }
 
 /**
@@ -393,7 +387,6 @@ export function ListTable<T>({
                   <th
                     key={c.key}
                     scope="col"
-                    title={c.title}
                     // Table-rows T5: column heads at meta (11 px), dim, in every table; B5: in view.
                     className={cn(
                       HEAD_CLASS,

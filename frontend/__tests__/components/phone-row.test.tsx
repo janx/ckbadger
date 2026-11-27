@@ -191,17 +191,17 @@ describe('PhoneRow (boards L1–L8)', () => {
     expect(() => render(<PhoneRow lines={[false, null]} />)).toThrow('at least one line');
   });
 
-  // Polish 2026-11-26, finding 2.5: the sentence that explains a figure stands in its label.
-  it('writes a labelled figure’s title on its label, and none where it has none', () => {
+  // Polish 2026-11-26, finding 2.5 put the sentence that explains a figure in its label's title.
+  // Re-pinned on purpose (I2, READ-E E1): a label says what its figure is in its own words
+  // ("received"), and carries no title, which a phone and a keyboard never read.
+  it('writes no title on a labelled figure’s label', () => {
     render(
       <>
-        <Labelled label="value" title="what the participants received">
-          0 CKB
-        </Labelled>
+        <Labelled label="received">0 CKB</Labelled>
         <Labelled label="fee">0.0003 CKB</Labelled>
       </>
     );
-    expect(screen.getByText('value')).toHaveAttribute('title', 'what the participants received');
+    expect(screen.getByText('received')).not.toHaveAttribute('title');
     expect(screen.getByText('fee')).not.toHaveAttribute('title');
   });
 });
