@@ -286,6 +286,9 @@ async fn test_spore_cluster_holders_supports_pagination() {
     assert_eq!(json["data"][0]["itemCount"], 3);
     // lane exactness, part A (A3): the rank of the page's first row, the route's
     assert_eq!(json["firstRank"], 1, "{json}");
+    // polish lane K (4.3): the live items the whole ranking holds (3 + 1), the whole a holder's
+    // share is of, in the page's own response
+    assert_eq!(json["liveItems"], 4, "{json}");
     let next_cursor = json["nextCursor"].as_str().expect("next cursor");
 
     let request = Request::builder()
