@@ -9,6 +9,8 @@ import { formatCount } from '@/lib/format-count';
 import type { TxHover, TxLinkSets } from '@/lib/tx-detail-model';
 import { cn } from '@/lib/utils';
 import { unitNode } from '@/components/ui/units';
+import { cutNames } from '@/lib/name-cut';
+import { fontPx } from '@/lib/type-metrics';
 
 export interface MatrixColumn {
   id: string;
@@ -59,6 +61,12 @@ export interface MatrixGroup {
 }
 
 const CELL_W = 72;
+/**
+ * A cell column's head word, what the cell holds: 68 px of its 72 at the meta step, cut where its
+ * difference with the other columns' words is kept (lib/name-cut.ts; polish lane O, 6.4: two
+ * cells read `.bit Tim…`).
+ */
+const TOP_W = 68;
 const ARROW_W = 36;
 const SCRIPT_W = 250;
 const WITNESS_W = 230;
@@ -204,6 +212,11 @@ export function ScriptGroupMatrix({
   const template = `${SCRIPT_W}px ${WITNESS_W}px ${cellsWidth}px minmax(${CODE_MIN}px, 1fr)`;
   const cellTemplate = widths.map((w) => `${w}px`).join(' ');
   const index = new Map(order.flatMap((c, i) => (c ? [[c.id, i] as const] : [])));
+  const tops = cutNames(
+    order.flatMap((c) => (c ? [c.top] : [])),
+    fontPx('meta'),
+    TOP_W
+  );
   for (const g of groups) {
     if (g.cellIds.length === 0) throw new Error(`${txHash}: script group ${g.id} has no cells`);
     for (const id of g.cellIds)
@@ -258,8 +271,11 @@ export function ScriptGroupMatrix({
                     dim(lit?.cells.has(c.id) ?? false) && 'opacity-25'
                   )}
                 >
-                  <span title={c.top} className="text-text-dim text-meta max-w-[68px] truncate">
-                    {c.top}
+                  <span
+                    title={c.top}
+                    className="text-text-dim text-meta max-w-[68px] whitespace-nowrap"
+                  >
+                    {tops.get(c.top)}
                   </span>
                   {c.href ? (
                     <Link look="inline" href={c.href} title={c.title}>

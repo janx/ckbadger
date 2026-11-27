@@ -183,7 +183,11 @@ describe('ScriptGroupMatrix column heads (visual pass)', () => {
       />
     );
     const top = screen.getByTitle('.bit Time Index State');
-    expect(top).toHaveClass('truncate');
+    // re-pinned on purpose (polish lane O, 6.4): one line by `whitespace-nowrap`, cut by the name
+    // rule (lib/name-cut.ts) to the head's 68 px, not by CSS truncation; alone, a name is cut at
+    // its end, as before
+    expect(top).toHaveClass('whitespace-nowrap');
+    expect(top).toHaveTextContent(/^\.bit Tim…$/);
   });
 });
 
@@ -452,5 +456,31 @@ describe('cellsInWords: a long side as its count and its ranges (P1)', () => {
     expect(cellsInWords(ids('out', [0, 2, 4, 6]), [], cols('out', 7))).toBe(
       '4\u00a0outputs: 0, 2, 4, 6'
     );
+  });
+});
+
+// Polish lane O (6.4): the matrix headed two cells `.bit Tim…`, `.bit Time Index State` and `.bit
+// Time Info` cut at their ends in the head's 68 px; the cut keeps the word that tells them apart
+// (lib/name-cut.ts), the full name its title.
+describe('the matrix head keeps the word that tells two names apart (polish 6.4)', () => {
+  it('heads `.bit Time Index State` and `.bit Time Info` apart', () => {
+    render(
+      <ScriptGroupMatrix
+        txHash="0xtx"
+        inputs={[
+          { id: 'in:0', top: '.bit Time Index State', label: 'in #0', cap: '195' },
+          { id: 'in:1', top: '.bit Time Info', label: 'in #1', cap: '195' },
+        ]}
+        outputs={[{ id: 'out:0', top: 'plain', label: 'out #0', cap: '208' }]}
+        groups={[{ ...groups[0], cellIds: ['in:0', 'in:1'] }, { ...groups[1] }]}
+      />
+    );
+    const tops = [...document.querySelectorAll('[data-column] > span:first-child')];
+    expect(tops.map((t) => t.textContent)).toEqual(['…Index…', '…Info', 'plain']);
+    expect(tops.map((t) => t.getAttribute('title'))).toEqual([
+      '.bit Time Index State',
+      '.bit Time Info',
+      'plain',
+    ]);
   });
 });
