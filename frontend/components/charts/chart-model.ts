@@ -1646,11 +1646,19 @@ function bandShare(part: string, whole: string, context: string): string {
  * whole cuts below 100.00 by itself. A whole of zero has no share and fails.
  */
 export function cutShare(part: string, whole: string, context: string): string {
+  return withUnit(cutShareFigure(part, whole, context), '%');
+}
+
+/**
+ * `cutShare`'s figure without its unit, for a line that writes the unit after its figures (a
+ * chart's readout in the share view, fix round G6): "29.99", "<0.01".
+ */
+export function cutShareFigure(part: string, whole: string, context: string): string {
   const [pn, pd] = exactDecimalRatio(part, `${context} part`);
   const [wn, wd] = exactDecimalRatio(whole, `${context} whole`);
   if (wn === BigInt(0)) throw new Error(`${context}: share of a zero total`);
   const cut = cutRatio(pn * wd * BigInt(100), pd * wn, 2);
-  return pn > BigInt(0) && cut === '0.00' ? '<0.01%' : withUnit(cut, '%');
+  return pn > BigInt(0) && cut === '0.00' ? '<0.01' : cut;
 }
 
 /** A model's exact age in years, at two decimals: "6.96" (CH-33). */

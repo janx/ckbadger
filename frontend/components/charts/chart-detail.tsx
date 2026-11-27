@@ -39,7 +39,12 @@ import {
   type SubChart,
 } from '@/components/charts/chart-model';
 import { chartHead, type ChartHead } from '@/components/charts/chart-head';
-import { chartDrawing, type ChartDrawing, type StackView } from '@/components/charts/chart-axis';
+import {
+  chartDrawing,
+  shareFigure,
+  type ChartDrawing,
+  type StackView,
+} from '@/components/charts/chart-axis';
 import { getChartDescription } from '@/components/charts/chart-calculation-descriptions';
 import { chartAxisFormat, unitAfter, withUnit } from '@/lib/format-unit';
 import { groupCount } from '@/lib/format-count';
@@ -524,7 +529,11 @@ function DetailBody({
             unit={subUnit}
             kind={kind}
             height={height}
-            formatValue={(value) => formatChartHover(value, subUnit)}
+            formatValue={
+              subAxis?.view === 'share'
+                ? (_value, key, point) => shareFigure(point, key, history.title)
+                : (value) => formatChartHover(value, subUnit)
+            }
             xTicks={axisTicks(shown, shownStyle, 8, shownStyle === 'bucket' ? xUnit : undefined)}
             formatAxis={chartAxisFormat(subUnit)}
             formatLabel={shownStyle === 'date' ? undefined : pointLabel}
@@ -610,7 +619,12 @@ function DetailBody({
                 // its today (CH-30, CH-19, CH-03).
                 // (a share stack reads its last point: it has no reading of its own)
                 reading={model.reading ?? model.today}
-                formatValue={(value) => formatChartHover(value, drawing!.unit)}
+                // fix round, G6: a share is read from the band's part and the point's whole
+                formatValue={
+                  drawing!.view === 'share'
+                    ? (_value, key, point) => shareFigure(point, key, definition.slug)
+                    : (value) => formatChartHover(value, drawing!.unit)
+                }
                 // F2 charts: the board's detail grammar (CH-12, CH-15, CH-22, CH-23, CH-24, CH-35).
                 xTicks={axisTicks(points, style, 8, xUnit, model.bucketRun)}
                 formatAxis={chartAxisFormat(drawing!.unit)}

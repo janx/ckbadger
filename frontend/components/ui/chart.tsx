@@ -23,6 +23,11 @@ export interface ChartPoint {
    * the point divides by (components/charts/chart-model.ts). Not drawn.
    */
   whole?: string;
+  /**
+   * A share point's exact parts, by series key (fix round, G6): its values are the shares, cut at
+   * six places for the drawing; a reading of a share is written from the part and the whole.
+   */
+  parts?: Readonly<Record<string, string>>;
 }
 export interface ChartSeries {
   key: string;
@@ -64,7 +69,8 @@ export interface ChartProps {
    * Receives the original exact decimal, never geometry converted through Number. Required: every
    * chart states how its unit is read (S2), there is no raw pass-through default.
    */
-  formatValue: (value: string) => ReactNode;
+  /** A value as the chart's readings write it: the value, its series and its point. */
+  formatValue: (value: string, key: string, point: ChartPoint) => ReactNode;
   formatAxis?: (value: number, step: number) => string;
   activeIndex?: number | null;
   onActiveIndexChange?: (index: number | null) => void;
@@ -1155,7 +1161,7 @@ export function Chart({
                         {s.label}
                       </span>
                     )}
-                    {formatValue(selected.values[s.key])}
+                    {formatValue(selected.values[s.key], s.key, selected)}
                     <span className="text-text-dim text-meta">{unitAfter(unit)}</span>
                   </span>
                 ))}
@@ -1173,7 +1179,7 @@ export function Chart({
                 <div className="flex flex-wrap justify-between gap-2">
                   <span>{p.label}</span>
                   <span className="tabular-nums">
-                    {formatValue(p.values[series[0].key])}
+                    {formatValue(p.values[series[0].key], series[0].key, p)}
                     {unitAfter(unit)}
                   </span>
                 </div>
@@ -1744,7 +1750,11 @@ export function Chart({
                 (() => {
                   // F2 charts group: the hover reading sits beside the point, not in the caption (CH-22).
                   const rows = series.map((s) => {
-                    const shown = formatValue(data[activeIndex].values[s.key]);
+                    const shown = formatValue(
+                      data[activeIndex].values[s.key],
+                      s.key,
+                      data[activeIndex]
+                    );
                     if (typeof shown !== 'string' && typeof shown !== 'number')
                       throw new Error(`${title}: an in-plot reading needs a text value`);
                     return `${series.length > 1 ? `${s.label} ` : ''}${withUnit(String(shown), unit)}`;
@@ -1873,7 +1883,7 @@ export function Chart({
                       <Fragment key={s.key}>
                         {' · '}
                         {series.length > 1 && `${s.label} `}
-                        {formatValue(selected.values[s.key])}
+                        {formatValue(selected.values[s.key], s.key, selected)}
                         {unitAfter(unit)}
                       </Fragment>
                     ))}
@@ -1897,7 +1907,7 @@ export function Chart({
               </span>
               {selected && (
                 <span className="text-text-bright whitespace-nowrap tabular-nums">
-                  {formatValue(selected.values[s.key])}
+                  {formatValue(selected.values[s.key], s.key, selected)}
                   <span className="text-text-dim text-meta">{unitAfter(unit)}</span>
                 </span>
               )}

@@ -2,6 +2,7 @@ import type { ChartPoint, ChartSeries } from '@/components/ui/chart';
 import type { ChartDefinition, ChartQuestion } from '@/components/charts/chart-catalogue';
 import {
   axisStyle,
+  cutShareFigure,
   formatEpochLabel,
   type AxisStyle,
   type ChartModel,
@@ -161,9 +162,9 @@ export function deviationAxis(
 
 /**
  * A stack as shares: each band's value as a percentage of its point's stated whole (the route's,
- * `ChartPoint.whole`), cut at six places (a drawing and a reading at the rate units' two places;
- * the page's figures stay the route's). A point whose whole is zero has no share: every band 0,
- * an empty column, as the band ends write a dash.
+ * `ChartPoint.whole`), cut at six places for the drawing, the band's exact part kept beside it
+ * (`parts`), from which a reading writes the share (`shareFigure`; fix round, G6). A point whose
+ * whole is zero has no share: every band 0, an empty column, as the band ends write a dash.
  */
 export function sharePoints(
   points: readonly ChartPoint[],
@@ -175,15 +176,31 @@ export function sharePoints(
       throw new Error(`${context}: a share needs the stated whole at ${point.label}`);
     const [wn, wd] = exactDecimalRatio(point.whole, `${context} whole at ${point.label}`);
     const values: Record<string, string> = {};
+    const parts: Record<string, string> = {};
     for (const entry of series) {
       const raw = point.values[entry.key];
       if (raw === undefined) throw new Error(`${context}: no ${entry.key} at ${point.label}`);
       const [pn, pd] = exactDecimalRatio(raw, `${context} ${entry.key} at ${point.label}`);
       values[entry.key] =
         wn === BigInt(0) ? '0' : cutScaledInteger(pn * wd * BigInt(100), pd * wn, 6);
+      parts[entry.key] = raw;
     }
-    return { label: point.label, values, whole: point.whole };
+    return { label: point.label, values, whole: point.whole, parts };
   });
+}
+
+/**
+ * A share point's reading of one band (fix round, G6): the page's one percentage (`cutShare`'s
+ * figure, the unit written after it by the line) from the band's exact part and the point's whole,
+ * never the six-place carrier the drawing uses ("<0.01", never a false "0.00"); a dash where the
+ * whole is nothing, as the band ends write it.
+ */
+export function shareFigure(point: ChartPoint, key: string, context: string): string {
+  const part = point.parts?.[key];
+  if (part === undefined || point.whole === undefined)
+    throw new Error(`${context}: a share reading needs the part and the whole at ${point.label}`);
+  const [wn] = exactDecimalRatio(point.whole, `${context} whole at ${point.label}`);
+  return wn === BigInt(0) ? '—' : cutShareFigure(part, point.whole, `${context} ${key}`);
 }
 
 /** How a share stack is shown: as shares (the first reading) or as the amounts its whole is in. */
