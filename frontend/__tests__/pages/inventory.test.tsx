@@ -685,12 +685,15 @@ describe('Tokens Inventory Page', () => {
         .getAllByRole('radio')
         .map((r) => r.textContent)
       // re-pinned on purpose (polish 2026-11-26, finding 2.6): its none writes no number
-    ).toEqual(['all 500', 'xudt 398', 'sudt 100', 'xudt-compatible 2', 'spore']);
-    expect(within(chips).getByRole('radio', { name: 'spore' })).toHaveAttribute(
+      // (I2, READ-E E6: its none said to a reader)
+    ).toEqual(['all 500', 'xudt 398', 'sudt 100', 'xudt-compatible 2', 'spore (none)']);
+    expect(within(chips).getByRole('radio', { name: 'spore (none)' })).toHaveAttribute(
       'aria-checked',
       'true'
     );
-    expect(within(chips).getByRole('radio', { name: 'spore' })).toHaveClass('text-text-bright');
+    expect(within(chips).getByRole('radio', { name: 'spore (none)' })).toHaveClass(
+      'text-text-bright'
+    );
     fireEvent.click(within(chips).getByRole('radio', { name: 'all 500' }));
     await waitFor(() =>
       expect(api.getAssets).toHaveBeenLastCalledWith(
@@ -698,7 +701,7 @@ describe('Tokens Inventory Page', () => {
       )
     );
     expect(window.location.search).toBe('');
-    expect(within(chips).queryByRole('radio', { name: 'spore' })).toBeNull();
+    expect(within(chips).queryByRole('radio', { name: /^spore/ })).toBeNull();
   });
 
   it('renders the HMul column and supports sorting by HMul', async () => {

@@ -187,7 +187,8 @@ describe('ActivitiesStreamExplorer', () => {
     expect(screen.getByRole('radio', { name: 'all 100' })).toHaveTextContent('all 100');
     // re-pinned on purpose (polish 2026-11-26, finding 2.6): a zero writes no number, its words
     // quiet; the chip still filters
-    expect(screen.getByRole('radio', { name: 'tokens' })).toHaveTextContent(/^tokens$/);
+    // (I2, READ-E E6: its zero said to a reader, "(none)")
+    expect(screen.getByRole('radio', { name: 'tokens (none)' })).toBeInTheDocument();
     // DAO transactions, not the day's nine deposit actions.
     expect(screen.getByRole('radio', { name: 'nervos dao 6' })).toHaveTextContent('nervos dao 6');
     // F-6, re-pinned on purpose: the protocols are a kind with a count (they had none, being in no
@@ -199,7 +200,8 @@ describe('ActivitiesStreamExplorer', () => {
     expect(screen.queryByText('Yesterday’s counts (UTC+8).')).toBeNull();
     expect(screen.getByRole('radio', { name: 'all 100' })).toHaveAttribute(
       'title',
-      expect.stringMatching(/^100 in all on \d\d\/\d\d \(UTC\+8\)$/)
+      // (I2, READ-E E13: the kind's name, then its count)
+      expect.stringMatching(/^all: 100 on \d\d\/\d\d \(UTC\+8\)$/)
     );
     const bar = screen.getByRole('img', {
       name: `Activities by kind on ${dailyActivities[0].date}`,
@@ -1391,12 +1393,26 @@ describe('the first row stands under the filter (polish 2.5)', () => {
     const when = `${day.date.slice(4, 6)}/${day.date.slice(6)}`;
     expect(screen.getByRole('radio', { name: 'ckb transfers 12' })).toHaveAttribute(
       'title',
-      `12 ckb transfers on ${when} (UTC+8)`
+      `ckb transfers: 12 on ${when} (UTC+8)`
     );
-    expect(screen.getByRole('radio', { name: 'tokens' })).toHaveAttribute(
+    expect(screen.getByRole('radio', { name: 'tokens (none)' })).toHaveAttribute(
       'title',
-      `no tokens on ${when} (UTC+8)`
+      `tokens: none on ${when} (UTC+8)`
     );
     expect(divider).toHaveAttribute('title', 'The latest activities, newest first, by UTC+8 day');
+  });
+});
+
+// I2 (READ-E E6): a count not read yet is not a zero.
+describe('the kind filter while the day’s counts are on their way (I2)', () => {
+  it('draws each chip’s count as on its way, never as none', async () => {
+    vi.mocked(api.getGlobalActivities).mockResolvedValue(
+      pagedRead({ data: [], hasMore: false, nextCursor: null, total: 0, limit: 20 })
+    );
+    render(<ActivitiesStreamExplorer countsUnread />);
+    expect(
+      await screen.findByRole('radio', { name: 'tokens (count not read yet)' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /\(none\)$/ })).toBeNull();
   });
 });

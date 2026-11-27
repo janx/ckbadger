@@ -7,6 +7,8 @@ import {
   chipFormFits,
   chipRowShowsCounts,
   countShown,
+  UNREAD_WORDS,
+  ZERO_WORDS,
   type ChipRowItem,
 } from '@/lib/control-row-fit';
 import { groupCount } from '@/lib/format-count';
@@ -24,6 +26,11 @@ export interface FilterValue<K extends string> extends ChipRowItem {
    * address page's activity kinds: a filtered page tells 0, 1 or more than one).
    */
   title?: string;
+  /**
+   * Its count is asked and not answered yet (I2, READ-E E6): told apart from a zero, to the eye by
+   * a quiet "…" where the count will stand and to a reader by "count not read yet".
+   */
+  unread?: boolean;
 }
 
 interface FilterChipsProps<K extends string> {
@@ -95,8 +102,15 @@ export function FilterChips<K extends string>({
     throw new Error(`FilterChips "${label}": ${(error as Error).message}`);
   }
   const chips = fromSm || fits;
+  // an option is its words: a count, a zero's none, a count on its way, or the words alone
   const words = (v: FilterValue<K>) =>
-    countShown(v.count) ? `${v.label} ${groupCount(v.count)}` : v.label;
+    v.count === 0
+      ? `${v.label}${ZERO_WORDS}`
+      : countShown(v.count)
+        ? `${v.label} ${groupCount(v.count)}`
+        : v.unread
+          ? `${v.label} …`
+          : v.label;
 
   if (!chips)
     return (
@@ -155,6 +169,18 @@ export function FilterChips<K extends string>({
                 <span className="sr-only"> </span>
                 {/* a count: 12 px in the quiet ink, at every state of its chip */}
                 <span className="text-meta text-text-dim">{groupCount(v.count)}</span>
+              </>
+            )}
+            {/* a zero says no number; its quiet words say it to the eye, these to a reader */}
+            {v.count === 0 && <span className="sr-only">{ZERO_WORDS}</span>}
+            {v.unread && (
+              <>
+                {/* where its count will stand: the "…" of a value being read, a loading line's
+                    reading ink by the site's rule (ink-role gate, LOADING_OR_EMPTY) */}
+                <span aria-hidden="true" className="text-meta text-text">
+                  …
+                </span>
+                <span className="sr-only">{UNREAD_WORDS}</span>
               </>
             )}
           </button>

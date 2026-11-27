@@ -713,11 +713,9 @@ export default function TransactionsPage() {
                       each chip's title its count and the day it counts */}
                   <FilterChips
                     label={KIND_FILTER_LABEL}
-                    values={kindFilterValues(
-                      TRANSACTION_KINDS,
-                      counts,
-                      day ? dayWindow(dayLabel(day.date)) : undefined
-                    )}
+                    values={kindFilterValues(TRANSACTION_KINDS, counts, {
+                      window: day ? dayWindow(dayLabel(day.date)) : undefined,
+                    })}
                     value={kind}
                     onChange={chooseKind}
                     counted

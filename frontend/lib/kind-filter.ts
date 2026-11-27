@@ -40,28 +40,31 @@ export const KIND_FILTER_LABEL = 'kind';
  * A list's kind filter values: its kinds in its order, each in the filter's words with its mark,
  * and with its count where the list has one (yesterday's, on both lists). The counts' `window`
  * (polish 2026-11-26, finding 2.5: they are a day's, the list under them today's) is each counted
- * chip's title, in the figure-window words (lib/figure-window.ts): "1,054 ckb transfers on 11/26
- * (UTC+8)", a zero "no tokens on 11/26 (UTC+8)". The page states the window once where a reader
- * reads it (the lede); a chip says it on hover, never as a line of its own.
+ * chip's title, in the figure-window words (lib/figure-window.ts): "ckb transfers: 1,054 on 11/26
+ * (UTC+8)", a zero "tokens: none on …"; it repeats what the page shows (the lede's "yesterday
+ * (UTC+8)", the chip's count) in its exact form. `unread`: the counts are asked and not answered
+ * yet, so no value is taken for a zero (I2, READ-E E6).
  */
 export function kindFilterValues<K extends FilterKind>(
   kinds: readonly K[],
   counts: Partial<Record<K, number>>,
-  window?: FigureWindow
+  { window, unread }: { window?: FigureWindow; unread?: boolean } = {}
 ): FilterValue<K>[] {
   return kinds.map((key) => {
     const count = counts[key];
     const label = KINDS[key].label;
-    const on = window && ` on ${windowWords(window)} (UTC+8)`;
     const title =
-      on === undefined || count === undefined
+      window === undefined || count === undefined
         ? undefined
-        : key === 'all'
-          ? `${count.toLocaleString('en-US')} in all${on}`
-          : count === 0
-            ? `no ${label}${on}`
-            : `${count.toLocaleString('en-US')} ${label}${on}`;
-    return { key, label, mark: markOf(key), count, ...(title && { title }) };
+        : `${label}: ${count === 0 ? 'none' : count.toLocaleString('en-US')} on ${windowWords(window)} (UTC+8)`;
+    return {
+      key,
+      label,
+      mark: markOf(key),
+      count,
+      ...(title && { title }),
+      ...(unread && { unread }),
+    };
   });
 }
 

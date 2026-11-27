@@ -1206,7 +1206,11 @@ describe('Address v3', () => {
     // C14: each chip carries its count after its label.
     const chips = within(screen.getByRole('radiogroup', { name: 'kind' }))
       .getAllByRole('radio')
-      .map((b) => b.textContent!.replace(/ ?[\d,]+\+?$/, ''));
+      // re-pinned on purpose (I2, READ-E E6): a chip's words, before its count, the "…" of a count
+      // on its way or a zero's "(none)" said to a reader
+      .map((b) =>
+        b.textContent!.replace(/ ?(?:[\d,]+\+?|…? ?\((?:none|count not read yet)\))$/, '')
+      );
     expect(chips).toEqual(['all', 'ckb', 'token', 'object', 'identity', 'dao', 'script', 'rgb++']);
     fireEvent.click(screen.getByRole('radio', { name: /^script/ }));
     expect(await screen.findByText('No Script activities on this page.')).toBeInTheDocument();
@@ -2175,7 +2179,8 @@ describe('Address · consistency round (C13, C14)', () => {
     await waitFor(() =>
       expect(inkOf(within(chips).getByRole('radio', { name: /^dao/ }))).toBe(QUIET)
     );
-    expect(within(chips).getByRole('radio', { name: /^dao/ })).toHaveTextContent(/^dao$/);
+    // re-pinned again (I2, READ-E E6): its zero is said to a reader, "(none)"
+    expect(within(chips).getByRole('radio', { name: 'dao (none)' })).toBeInTheDocument();
     expect(within(chips).getByRole('radio', { name: /^all/ })).toHaveTextContent(
       `all ${addressActivitiesFixture.length}`
     );
@@ -2204,7 +2209,8 @@ describe('Address · consistency round (C13, C14)', () => {
     // other chip, never the ghost; re-pinned again (polish 2026-11-26, finding 2.6): it says so by
     // its quiet words alone, no "0".
     const dao = within(chips).getByRole('radio', { name: /^dao/ });
-    expect(dao).toHaveTextContent(/^dao$/);
+    expect(dao).toHaveTextContent(/^dao \(none\)$/);
+    expect(within(dao).getByText('(none)')).toHaveClass('sr-only');
     expect(dao).toHaveClass('text-text-dim');
     expect(dao).not.toHaveClass('text-text-ghost');
     expect(api.getAddressActivities).toHaveBeenCalledWith(addressHash, {

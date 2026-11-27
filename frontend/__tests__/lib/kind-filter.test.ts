@@ -27,22 +27,35 @@ describe('the kind filter', () => {
   });
 
   // Polish 2026-11-26, finding 2.5: the counts are a day's, on a list of today. The page states
-  // their window once (its lede); each chip says it on hover, in the figure-window words.
+  // their window once (its lede); each chip's title repeats it, in the figure-window words.
+  // Re-pinned on purpose (I2, READ-E E13): the kind's name first, then its count, so no noun is
+  // made singular by hand ("1 ckb transfers", "no nervos dao" read wrong).
   it('titles each counted value with its count and the counts’ window, a zero as none', () => {
     expect(
       kindFilterValues(
         ['all', 'ckb', 'token', 'dao'],
-        { all: 6349, ckb: 1054, token: 0 },
-        dayWindow('11/26')
+        { all: 6349, ckb: 1, token: 0 },
+        { window: dayWindow('11/26') }
       ).map((v) => v.title)
     ).toEqual([
-      '6,349 in all on 11/26 (UTC+8)',
-      '1,054 ckb transfers on 11/26 (UTC+8)',
-      'no tokens on 11/26 (UTC+8)',
+      'all: 6,349 on 11/26 (UTC+8)',
+      'ckb transfers: 1 on 11/26 (UTC+8)',
+      'tokens: none on 11/26 (UTC+8)',
       undefined,
     ]);
     // with no window, no title
     expect(kindFilterValues(['all'], { all: 1 })[0].title).toBeUndefined();
+  });
+
+  // I2 (READ-E E6): counts asked and not answered are told apart from zeros
+  it('marks every value of a filter whose counts are on their way as unread', () => {
+    expect(
+      kindFilterValues(['all', 'ckb'], {}, { unread: true }).map((v) => [v.key, v.unread])
+    ).toEqual([
+      ['all', true],
+      ['ckb', true],
+    ]);
+    expect(kindFilterValues(['all'], {})[0].unread).toBeUndefined();
   });
 
   it('is named "kind", the label its phone select stands after', () => {

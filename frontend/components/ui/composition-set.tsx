@@ -4,7 +4,7 @@ import { COMPOSITION_TIER_LABELS, type CompositionTier } from '@/lib/asset-utils
 import { COMPOSITION_BADGES } from '@/lib/design-tokens';
 import { color, type PaletteKey } from '@/lib/palette';
 import { CompositionMark } from '@/components/ui/composition-mark';
-import { countShown } from '@/lib/control-row-fit';
+import { countShown, ZERO_WORDS } from '@/lib/control-row-fit';
 import { cn } from '@/lib/utils';
 
 // Consistency round C8 (Main.dc.html, Address.dc.html): what a set of objects is made of, on the
@@ -165,9 +165,11 @@ export function CompositionSet({
   const legend = TIERS.filter((t) => t !== 'decode_pending' || counts.decode_pending > 0);
   const shares = TIERS.filter((t) => counts[t] > 0);
   const said = caption === undefined ? defaultCaption(counts) : caption;
-  // `chip`: the entry is a filter chip, which writes no number for a zero (the filter chips' one
-  // rule, lib/control-row-fit.ts `countShown`; polish 2.6); the legend keeps its zeros, a datum
-  const entry = (tier: CompositionTier, chip = false) => {
+  // `chip`: the entry is a filter chip, which follows the filter chips' one rule (lib/control-row-fit
+  // `countShown`; polish 2.6, I2): a zero writes no number, says "(none)" to a reader, is quiet
+  // unless chosen and still filters; the legend keeps its zeros, a datum. `chosen`: its chip is the
+  // filter's value, bright as a chosen chip is.
+  const entry = (tier: CompositionTier, chip = false, chosen = false) => {
     const v = counts[tier];
     const zero = v === 0;
     return (
@@ -181,7 +183,15 @@ export function CompositionSet({
         />
         <CompositionMark tier={tier} size={16} className={cn(!onchain(tier) && 'opacity-50')} />
         <span
-          className={cn(zero ? 'text-text-dim' : onchain(tier) ? 'font-medium' : 'text-text')}
+          className={cn(
+            zero
+              ? chosen
+                ? 'text-text-bright'
+                : 'text-text-dim'
+              : onchain(tier)
+                ? 'font-medium'
+                : 'text-text'
+          )}
           style={
             !zero && onchain(tier)
               ? {
@@ -206,6 +216,7 @@ export function CompositionSet({
             </span>
           </>
         )}
+        {chip && zero && <span className="sr-only">{ZERO_WORDS}</span>}
       </>
     );
   };
@@ -269,14 +280,13 @@ export function CompositionSet({
               data-tier={tier}
               data-zero={counts[tier] === 0 || undefined}
               aria-pressed={filter.selected === tier}
-              disabled={counts[tier] === 0 && filter.selected !== tier}
               onClick={() => filter.onSelect(tier)}
               className={cn(
-                'inline-flex h-7 items-center gap-1.5 border px-2.5 disabled:cursor-default',
+                'inline-flex h-7 items-center gap-1.5 border px-2.5',
                 filter.selected === tier ? 'border-jade' : 'border-base-border'
               )}
             >
-              {entry(tier, true)}
+              {entry(tier, true, filter.selected === tier)}
             </button>
           ))}
         </div>

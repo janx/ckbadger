@@ -228,10 +228,13 @@ function ActivityStreamToolbar({
   selectedFilter,
   onFilterChange,
   summary,
+  countsUnread,
 }: {
   selectedFilter: GlobalActivityFilter;
   onFilterChange: (value: GlobalActivityFilter) => void;
   summary?: DailyActivityStats;
+  /** The day's counts are asked and not answered yet (no chip is taken for a zero). */
+  countsUnread: boolean;
 }) {
   const counts = summary ? activityFilterCounts(summary) : null;
   // One kind per activity: the bar is a partition of the day's activities.
@@ -247,11 +250,10 @@ function ActivityStreamToolbar({
           the figure-window words; "Yesterday's counts (UTC+8)." was a line of its own here. */}
       <FilterChips
         label={KIND_FILTER_LABEL}
-        values={kindFilterValues(
-          ACTIVITY_KINDS,
-          counts ?? {},
-          summary ? dayWindow(dayLabel(summary.date)) : undefined
-        )}
+        values={kindFilterValues(ACTIVITY_KINDS, counts ?? {}, {
+          window: summary ? dayWindow(dayLabel(summary.date)) : undefined,
+          unread: countsUnread,
+        })}
         value={selectedFilter}
         onChange={onFilterChange}
         counted
@@ -328,7 +330,14 @@ function SkeletonRows() {
   ));
 }
 
-export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityStats }) {
+export function ActivitiesStreamExplorer({
+  summary,
+  countsUnread = false,
+}: {
+  summary?: DailyActivityStats;
+  /** The day's counts are asked and not answered yet (I2, READ-E E6). */
+  countsUnread?: boolean;
+}) {
   useEffect(() => ensureKeyframes(), []);
   // "Today" and "Yesterday" move on at UTC+8 midnight: the stream renders again when the date does
   const now = useClockTime((t) => formatUtc8Date(t));
@@ -465,6 +474,7 @@ export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityS
           <ActivityStreamToolbar
             selectedFilter={selectedFilter}
             summary={summary}
+            countsUnread={countsUnread}
             onFilterChange={handleFilterChange}
           />
         </div>

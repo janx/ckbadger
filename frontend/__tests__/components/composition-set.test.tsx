@@ -116,17 +116,21 @@ describe('CompositionSet', () => {
     );
     const chips = screen.getByRole('group', { name: 'Filter by composition' });
     const buttons = within(chips).getAllByRole('button');
-    // re-pinned on purpose (polish 2026-11-26, finding 2.6): an empty tier's chip writes no number
+    // re-pinned on purpose (polish 2026-11-26, finding 2.6): an empty tier's chip writes no number;
+    // re-pinned again (I2, READ-E E6): it says "(none)" to a reader and it filters, as a filter
+    // chip at zero does (the plan's ruling: quiet, no number, it still filters); it was disabled
     expect(buttons.map((b) => b.textContent)).toEqual([
       'All 200',
       'Pure CKB 90',
-      'BTC+CKB',
-      'Decentralized mix',
+      'BTC+CKB (none)',
+      'Decentralized mix (none)',
       'Centralized mix 110',
-      'Unknown',
+      'Unknown (none)',
     ]);
     expect(buttons[1]).toHaveAttribute('aria-pressed', 'true');
-    expect(buttons[2]).toBeDisabled();
+    expect(buttons[2]).toBeEnabled();
+    fireEvent.click(buttons[2]);
+    expect(onSelect).toHaveBeenCalledWith('btc_ckb');
     fireEvent.click(buttons[4]);
     expect(onSelect).toHaveBeenCalledWith('centralized_mixture');
     fireEvent.click(buttons[0]);
@@ -150,10 +154,22 @@ describe('CompositionSet', () => {
       'button',
       { name: /^BTC\+CKB/ }
     );
-    expect(empty.textContent).toBe('BTC+CKB');
     expect(empty.querySelector('[data-count]')).toBeNull();
     expect(inkOf(within(empty).getByText('BTC+CKB'))).toBe(QUIET);
+    // I2 (READ-E E6): one rule with the filter chips: the zero said to a reader, and a chosen
+    // zero tier bright as a chosen chip is
+    expect(empty).toHaveAccessibleName(/BTC\+CKB \(none\)$/);
     unmount();
+    const chosen = render(
+      <CompositionSet
+        counts={counts}
+        total={200}
+        noun="collections"
+        filter={{ selected: 'btc_ckb', onSelect: () => {}, label: 'Filter by composition' }}
+      />
+    );
+    expect(inkOf(within(chosen.container).getByText('BTC+CKB'))).toBe('text-text-bright');
+    chosen.unmount();
     render(<CompositionSet counts={counts} total={200} noun="collections" />);
     expect(screen.getAllByRole('listitem')[1]).toHaveTextContent('BTC+CKB 0');
   });

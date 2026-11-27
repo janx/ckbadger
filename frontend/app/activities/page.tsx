@@ -61,7 +61,7 @@ export default function ActivitiesPage() {
           ) : (
             <div className="bg-base-surface h-5 w-72 animate-pulse" />
           )}
-          <ActivitiesStreamExplorer summary={summary} />
+          <ActivitiesStreamExplorer summary={summary} countsUnread={!data && !error} />
         </DetailLayout>
         <TopicCharts topic="/activities" />
       </main>

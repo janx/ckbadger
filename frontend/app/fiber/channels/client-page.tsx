@@ -442,6 +442,8 @@ export default function FiberChannelsPage() {
                   key: filter.value,
                   label: filter.label.toLowerCase(),
                   count: summary ? filter.count(summary) : undefined,
+                  // asked and not answered yet: no chip is taken for a zero (I2, E6)
+                  unread: network.isPending,
                 }))}
                 value={stateFilter}
                 onChange={setStateFilter}

@@ -178,6 +178,14 @@ export function countShown(count: number | null | undefined): count is number {
   return count !== undefined && count !== null && count !== 0;
 }
 
+/**
+ * What a reader hears after a zero chip's words (I2, READ-E E6): its zero, which the eye reads from
+ * its quiet ink. One for every filter chip, the composition filter's too.
+ */
+export const ZERO_WORDS = ' (none)';
+/** What a reader hears after the words of a value whose count is asked and not answered yet. */
+export const UNREAD_WORDS = ' (count not read yet)';
+
 /** The width a row of filter chips takes on one line as written, to the hundredth of a pixel. */
 export function chipRowPx(items: readonly ChipRowItem[]): number {
   return chipsPx(
