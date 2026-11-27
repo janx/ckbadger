@@ -883,19 +883,19 @@ describe('Collection holders on the token’s board (lane K, 4.3)', () => {
     vi.restoreAllMocks();
   });
   const top = (counts: number[], liveItems: number, total = counts.length) =>
-    page(
-      counts.map((itemCount, i) => ({
+    pagedRead({
+      data: counts.map((itemCount, i) => ({
         ...resolved,
         lockScriptHash: `0x${(i + 1).toString(16).padStart(64, '0')}`,
         itemCount,
       })),
-      {
-        total,
-        liveItems,
-        hasMore: total > counts.length,
-        nextCursor: total > counts.length ? 'next' : null,
-      }
-    );
+      limit: 10,
+      total,
+      hasMore: total > counts.length,
+      nextCursor: total > counts.length ? 'next' : null,
+      firstRank: 1,
+      liveItems,
+    });
 
   it('states the largest holder’s share, the next nine’s and the others’ of the live objects', async () => {
     atContainerWidth(1248);

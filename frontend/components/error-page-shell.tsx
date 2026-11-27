@@ -57,7 +57,7 @@ const EYEBROW_EGG = 'You are (not) here';
  * the text column). The page stands in the site's frame, `container` (tailwind.config.ts: a page
  * adds no side padding of its own; lane K, 4.9: the shell's own `px-24` put its text at x = 96
  * where the header and the footer stand at 104): centred, at most 640 px wide from 640, 768 from
- * 768, 1,024 from 1,024 and 1,280 from 1,280, its gutter 16 px, 24 from 1,024 (`frameAt`). From
+ * 768, 1,024 from 1,024 and 1,280 from 1,280, its gutter 16 px, 24 from 1,024 (`frame`). From
  * 1280 (Tailwind's `xl`) the text column and the stone stand side by side: the column at most 768
  * px (48rem, the widest measure in it, the facts'), a 64 px gap, the 256 px stone: 768 + 64 + 256 =
  * 1,088, inside the 1,232 the frame leaves at 1280 (with less, a window's scrollbar, the column
@@ -86,17 +86,6 @@ export const ERROR_PAGE_LAYOUT = {
   sealPx: 256,
   sealTilt: -3,
 } as const;
-
-/**
- * The frame's content box at a window `width`: where the text column starts and how wide it is
- * (the `container` of tailwind.config.ts, centred, its padding inside).
- */
-export function frameAt(width: number): { left: number; inner: number } {
-  const { widths, gutters } = ERROR_PAGE_LAYOUT.frame;
-  const box = [...widths].reverse().find((w) => width >= w.from)?.px ?? width;
-  const gutter = [...gutters].reverse().find((g) => width >= g.from)!.px;
-  return { left: (width - box) / 2 + gutter, inner: box - 2 * gutter };
-}
 
 /** In the frame by default; `standalone` / `contextSafe` when drawn in place of it. */
 export function ErrorPageShell({

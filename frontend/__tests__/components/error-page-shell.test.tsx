@@ -22,12 +22,24 @@ import { parsed, SEAL_INKS } from '@/__tests__/utils/seals';
 import { drawSeal, type SealId } from '@/lib/seal/stones';
 import { CrashPage } from '@/components/crash-page';
 import { ErrorBoundary } from '@/components/error-boundary';
-import { ERROR_PAGE_LAYOUT, ErrorPageShell, frameAt } from '@/components/error-page-shell';
+import { ERROR_PAGE_LAYOUT, ErrorPageShell } from '@/components/error-page-shell';
 import { inkOf } from '@/__tests__/utils/ink-role';
 import { displayAt, textRunPx, wrapsAt } from '@/__tests__/utils/tailwind-box';
 import { WIDEST_BLOCK_NUMBER } from '@/lib/list-bounds';
 import { clippingAncestors } from '@/__tests__/utils/copy-answer';
 import { INDEXER, olderAnswer, syncStatusOf } from '@/__tests__/utils/sync-status';
+
+/**
+ * The frame's content box at a window `width` (lane K, 4.9): the site's `container` as
+ * ERROR_PAGE_LAYOUT.frame states it, centred, its padding inside: where the text column starts and
+ * how wide it is.
+ */
+function frameAt(width: number): { left: number; inner: number } {
+  const { widths, gutters } = ERROR_PAGE_LAYOUT.frame;
+  const box = [...widths].reverse().find((w) => width >= w.from)?.px ?? width;
+  const gutter = [...gutters].reverse().find((g) => width >= g.from)!.px;
+  return { left: (width - box) / 2 + gutter, inner: box - 2 * gutter };
+}
 
 vi.mock('@/src/navigation', async () => await vi.importActual('@/src/navigation'));
 

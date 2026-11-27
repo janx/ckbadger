@@ -397,7 +397,8 @@ export function CollectionItems({ id, kind, tier = null, onFirstAnswer }: Collec
         <div data-list-box className="min-w-0 space-y-4" style={{ maxWidth: listMaxPx }}>
           {/* the list's order, said (lane K, 4.4: nothing said what it was sorted by): the route
               walks a collection's items by their ids, which no reader sees as an order */}
-          <p className="text-text-dim text-small">In id order</p>
+          {/* a label of the list, as a cluster's "Newest first" (collection-objects) */}
+          <div className="text-text-dim text-small">In id order</div>
           <AssetReadState label="collection items" error={query.error} retained />
           {/* Readability P2: a list with its column heads (its rows were three bare values, the
               block a lone number at the far right), each row once what differs: the standard is
