@@ -1349,6 +1349,28 @@ describe('DaoBoard when deposits can leave (DAO-14; hierarchy v3 V4)', () => {
     expect(bar.nextElementSibling).toHaveTextContent(/^waiting for its window 500 CKB · 1 cell$/);
   });
 
+  // polish lane L's fix round (READ-L L9): the words are drawn in the summary form, so the fit
+  // measures the summary text; it measured the exact form, up to nine glyphs wider, and put words
+  // that fit under the bar
+  it('measures the claimable words in the summary form it draws them in', () => {
+    stubCalculator();
+    const split = {
+      ...evidence,
+      phase1ReadyByEpochLock: { ...evidence.phase1ReadyByEpochLock, capacity: '40012345678' },
+      phase1WaitingForEpochLock: { ...evidence.phase1WaitingForEpochLock, capacity: '49987654322' },
+    };
+    const drawn = 'claimable now 400.12 CKB · 1 cell';
+    const exact = 'claimable now 400.12345678 CKB · 1 cell';
+    const advance = (fontPx('small') * 6) / 10;
+    const share = Number(formatPercent(BigInt(40012345678), BigInt(90000000000), 4)) / 100;
+    const width = Math.ceil((drawn.length * advance + 24) / share) + 2;
+    expect((width - 2) * share).toBeLessThan(exact.length * advance + 24);
+    stubChartWidth(width);
+    render(<DaoBoard statistics={stats} evidence={split} />);
+    const bar = within(windows()).getByRole('img', { name: /^Withdrawal requests/ });
+    expect(bar.firstElementChild).toHaveTextContent(drawn);
+  });
+
   it('writes the claimable amount under the bar where its segment is too narrow for it', () => {
     stubCalculator();
     stubChartWidth(358);

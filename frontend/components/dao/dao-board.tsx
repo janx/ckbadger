@@ -816,10 +816,11 @@ function Windows({ evidence }: { evidence: DaoEvidence }) {
     </>
   );
   // R12: the claimable words sit inside their segment where they fit (text-small, 12 px padding),
-  // measured as `claimable` draws them: the amount in the exact form `Amount` writes.
+  // measured as `claimable` draws them: the amount in the summary form `Amount` writes (polish lane
+  // L's fix round, READ-L L9: it measured the exact form, up to nine glyphs wider).
   const readyPercent = requested > BigInt(0) ? formatPercent(readyShannons, requested, 4) : '0';
   const claimableChars =
-    `claimable now ${ckbAmountText(readyShannons, 'exact')} CKB · ${plural(ready.count, 'cell')}`
+    `claimable now ${ckbAmountText(readyShannons, 'summary')} CKB · ${plural(ready.count, 'cell')}`
       .length;
   const claimableInside =
     barWidth !== null &&
