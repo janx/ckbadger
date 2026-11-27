@@ -465,10 +465,8 @@ function ScopedCollectionHolders({
                   !!holders.data && BigInt(holders.data.data.length) > totals.holders;
                 return (
                   <>
-                    <p className="text-text text-small max-w-measure mb-2 break-words">
-                      Full collection: <AssetCount value={totals.holders.toString()} /> holders ·{' '}
-                      <AssetCount value={totals.items.toString()} /> items
-                    </p>
+                    {/* no "Full collection: N holders · M items" over the table: the holders
+                        are the page's Holders fact and the items its figure (polish lane H, 2.3) */}
                     {readsDiffer && (
                       <p role="note" className="text-text text-small max-w-measure mb-2">
                         The holder list ({holders.data!.data.length.toLocaleString('en-US')} shown)

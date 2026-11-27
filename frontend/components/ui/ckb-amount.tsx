@@ -133,12 +133,15 @@ export function TokenAmount({
   form,
   signed = false,
   tone = 'inherit',
+  wrap = false,
 }: {
   amount: string;
   decimals: number | null;
   form: AmountForm;
   signed?: boolean;
   tone?: AmountTone;
+  /** Allow a line break after each thousands separator in every form (a head's figure). */
+  wrap?: boolean;
 }) {
   if (!/^-?\d+$/.test(amount)) throw new Error(`token amount "${amount}" is not an integer`);
   const value = BigInt(amount);
@@ -150,8 +153,10 @@ export function TokenAmount({
       : amountDigits(value, decimals, form, 'significant');
   // A digit run never breaks by itself. A long form (exact, column) may break after a thousands
   // separator and nowhere else, so a wrapped amount never strands a digit or splits its decimals;
-  // a shortened one is short and stays whole.
-  const groups = form === 'exact' || form === 'column' ? d.integer.split(',') : [d.integer];
+  // a shortened one is short and stays whole, but where its caller lets it wrap (`wrap`: a head's
+  // figure, whose column may be narrower than the number; polish lane H fix round, READ-F F5: a raw
+  // supply's summary is the whole integer, 56 glyphs on mainnet, and was cut inside its groups).
+  const groups = form === 'exact' || form === 'column' || wrap ? d.integer.split(',') : [d.integer];
   return (
     <span
       data-token-amount

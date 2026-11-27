@@ -26,12 +26,27 @@ afterEach(() => vi.restoreAllMocks());
 // then the roles, then the CKB the cell holds — as the .bit page already did (the .cell page read
 // records, roles, then the term).
 it('reads its term, then its records, then its roles (lane D2, PB-22)', async () => {
+  // re-pinned on purpose (polish lane H, 2.3): a name with no records draws no records section
+  // (its Records fact says "none"), so this name has one
+  const protocol: ItemProtocol = structuredClone(evidence);
+  if (protocol.kind !== 'dotcell') throw new Error('fixture');
+  protocol.versions[0].decoded.records = [
+    {
+      key: 'profile.name',
+      label: 'name',
+      valueHex: '0x416c62657274',
+      valueUtf8: 'Albert',
+      ttl: 300,
+      decodedAddress: null,
+    },
+  ];
+  vi.mocked(api.getItemProtocol).mockResolvedValue(protocol);
   render(<Page identityId={evidence.itemId} />);
   const tier1 = (await screen.findByRole('heading', { name: /^Term/ })).closest(
     '[data-tier="1"]'
   ) as HTMLElement;
   const term = within(tier1).getByRole('heading', { name: /^Term/ });
-  const records = within(tier1).getByRole('heading', { name: /^Records/ });
+  const records = within(tier1).getByRole('heading', { name: 'Records' });
   const roles = within(tier1).getByRole('heading', { name: /^Roles/ });
   const follows = (a: Element, b: Element) =>
     Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
@@ -114,11 +129,16 @@ it('links a uniquely resolved protocol owner and retains unresolved manager byte
   vi.mocked(api.getItemProtocol).mockResolvedValue(protocol);
   render(<Page identityId="alice" />);
   const rights = await screen.findByRole('region', { name: 'Owner and manager' });
-  expect(
-    within(within(rights).getByLabelText('Owner · holds the name')).getByRole('link')
-  ).toHaveAttribute('href', `/mainnet/address/${owner}`);
-  expect(rights).toHaveTextContent(evidence.versions[0].decoded.manager.hashPrefix);
-  expect(rights.querySelector('a[href*="626262"]')).toBeNull();
+  // re-pinned on purpose (polish lane H, 2.3): the role cards say what each role does; who holds
+  // it is the page's Owner / Manager fact. The owner stands linked as the owners' "now" step.
+  expect(within(rights).getByLabelText('Owner · holds the name')).not.toHaveTextContent(/ckb1/);
+  const now = rights.querySelector('[data-owner-step="now"]') as HTMLElement;
+  expect(within(now).getByRole('link')).toHaveAttribute('href', `/mainnet/address/${owner}`);
+  // the manager's bytes: the Manager fact keeps the unresolved prefix, never as a link
+  const facts = screen.getByRole('region', { name: 'Metrics' });
+  const manager = within(facts).getByText('Manager', { selector: 'dt' }).parentElement!;
+  expect(manager).toHaveTextContent(evidence.versions[0].decoded.manager.hashPrefix);
+  expect(document.querySelector('a[href*="626262"]')).toBeNull();
 });
 it('shows unresolved named owner as exact prefix and never a fabricated address', async () => {
   render(<Page identityId="alice" />);
@@ -218,9 +238,11 @@ it('shows an owner under the Sale Lock’s code whose args are no sale as that l
     `/mainnet/address/${item.owner.address}`
   );
   expect(owner).toHaveTextContent('Cells Sale Lock');
-  // the role card says the same of the one who holds the name
+  // the owners' "now" step says the same of the one who holds the name (re-pinned on purpose,
+  // polish lane H, 2.3: the role card named it a second time; it says what the role does)
   const rights = screen.getByRole('region', { name: 'Owner and manager' });
-  expect(within(rights).getByLabelText('Owner · holds the name')).toHaveTextContent(
+  expect(rights.querySelector('[data-owner-step="now"]')).toHaveTextContent('Cells Sale Lock');
+  expect(within(rights).getByLabelText('Owner · holds the name')).not.toHaveTextContent(
     'Cells Sale Lock'
   );
   // and no listing: no sale fact, no "For sale" section, no price, no offer cell
@@ -411,13 +433,17 @@ it('resets item paging on name navigation and reports an unknown name', async ()
 // ── F2 identities (round 2): IdentityDotcell tier 1 (ID-C7 grace, ID-DC5, ID-DC7) ──
 it('reads like the .cell board: records named, roles, a held-until bar with grace', async () => {
   render(<Page identityId="alice" />);
-  expect(
-    await screen.findByRole('heading', { name: 'Term held until 2030-03-18' })
-  ).toBeInTheDocument();
-  expect(screen.getByText(fullText(/then 30 days of grace/))).toBeInTheDocument();
+  // re-pinned on purpose (polish lane H, 2.3): the term's heading is "Term" and its caption says
+  // no grace: the Expires fact states the date and "grace to …", the bar draws the grace's days
+  expect(await screen.findByRole('heading', { name: 'Term' })).toBeInTheDocument();
+  expect(screen.queryByText(fullText(/then 30 days of grace/))).toBeNull();
   expect(document.querySelector('[data-grace]')).not.toBeNull();
-  expect(screen.getByRole('region', { name: 'What alice.cell points to' })).toBeInTheDocument();
+  // a name with no records draws no records section: its Records fact says "none"
+  expect(screen.queryByRole('region', { name: 'What alice.cell points to' })).toBeNull();
   const facts = screen.getByRole('region', { name: 'Metrics' });
+  expect(within(facts).getByText('Expires', { selector: 'dt' }).parentElement).toHaveTextContent(
+    'grace to'
+  );
   expect(
     Array.from(facts.querySelectorAll(':scope > dl > div > dt')).map((d) => d.textContent)
   ).toEqual([

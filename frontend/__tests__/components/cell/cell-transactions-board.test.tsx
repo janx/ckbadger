@@ -281,18 +281,17 @@ describe('Its transactions against the Cell board', () => {
   it('carries the live cell past its transaction into a dashed "Not spent yet" box (SC-C7)', async () => {
     view(cell, { lockLabel: 'Nervape Shadow Lock', typeName: 'Spore' });
     const structure = await screen.findByLabelText(`Transaction ${cell.txHash} structure`);
-    // re-pinned on purpose (polish lane G, 4.1): the cell's onward legend (the bridge is gone)
+    // re-pinned on purpose (polish lane G, 4.1): the cell's onward legend (the bridge is gone);
+    // re-pinned on purpose (polish lane H, 2.3): the legend names the line, the box it lands on says "Not spent yet"
     expect(structure.querySelector('[data-onward-legend="out:1"]')).toHaveTextContent(
-      'this cell, onward: not spent yet'
+      /^this cell, onward$/
     );
     const box = screen.getByTestId('not-spent-yet');
     expect(box).toHaveTextContent('Not spent yet');
-    expect(box).toHaveTextContent('3d 10h · as of #20,834,844');
-    // Lane L: the block it is measured at is a link.
-    expect(within(box).getByRole('link', { name: '#20,834,844' })).toHaveAttribute(
-      'href',
-      expect.stringMatching(/\/blocks\/20834844$/)
-    );
+    // re-pinned on purpose (polish lane H, 2.3): how long it has been unspent, and as of which block, is the page's "Unspent for"
+    // fact; the box says it no more ("not spent" stood four times on the cell page)
+    expect(box).not.toHaveTextContent('3d 10h');
+    expect(within(box).queryByRole('link', { name: '#20,834,844' })).toBeNull();
     expect(box).toHaveTextContent('The transaction that spends it will run:');
     // lane P1, the ink and size roles: the lead-in is a sentence, the reading ink (it was quiet)
     expect(inkOf(within(box).getByText('The transaction that spends it will run:'))).toBe(READING);
@@ -404,7 +403,8 @@ describe('Its transactions · visual pass', () => {
     // the transaction is read, so the box is waited for (it was found with the heading)
     const box = await screen.findByTestId('not-spent-yet');
     expect(box.compareDocumentPosition(groups) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const onward = screen.getByText('this cell, onward: not spent yet');
+    // re-pinned on purpose (polish lane H, 2.3): the legend names the line; the box says it is not spent
+    const onward = screen.getByText('this cell, onward');
     expect(onward.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

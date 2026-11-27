@@ -34,7 +34,9 @@ it('shows identities, exact created/live counts, capacity history and parallel r
   render(<Page collectionId="dotbit" />);
   await screen.findByRole('heading', { name: '.bit' });
   // Phase 5 (A12): the items run on the live count (the one live .bit the page reads) and status.
-  expect(await screen.findByRole('heading', { name: 'Identities 1 live' })).toBeInTheDocument();
+  // re-pinned on purpose (polish lane H, 2.3): the names' heading runs on their status; the
+  // count is the pager's and the page's figure
+  expect(await screen.findByRole('heading', { name: 'Identities live' })).toBeInTheDocument();
   // C7: the rail is the metrics row. Re-pinned on purpose (lane D2, PB-13): "minted / created" is
   // the head's figure's note, beside the live count (it was the Live metric's note)
   expect(screen.getByText('identities live').closest('[data-role="figure"]')).toHaveTextContent(
@@ -348,7 +350,8 @@ it('counts PDS identities in the singular for one (visual pass)', async () => {
 // first list), 160 px under one sentence its points give; it stood before the names.
 it('draws its history after the names it lists, under one sentence (R7)', async () => {
   render(<Page collectionId="dotbit" />);
-  const names = await screen.findByRole('heading', { name: 'Identities 1 live' });
+  // re-pinned on purpose (polish lane H, 2.3): the status alone on the heading
+  const names = await screen.findByRole('heading', { name: 'Identities live' });
   const history = await screen.findByRole('region', { name: 'History' });
   expect(document.querySelector('[data-tier="1"]')).toContainElement(history);
   expect(names.compareDocumentPosition(history) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

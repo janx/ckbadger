@@ -19,16 +19,12 @@ import { readDidDocument } from '@/lib/did-document';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
 import { ShortId } from '@/components/ui/short-id';
-import type { ShortSize } from '@/lib/shorten';
 import { formatCount } from '@/lib/format-count';
 import { NoBreak } from '@/components/ui/no-break';
 import { NoteCount, unitNode } from '@/components/ui/units';
 
 export type IdentityProtocol = Exclude<ItemProtocol, { kind: 'spore' } | { kind: 'm-nft' }>;
 
-function Sub({ children }: { children: ReactNode }) {
-  return <span className="text-text-dim text-small mt-0.5 block font-normal">{children}</span>;
-}
 /**
  * A value inside a metric's quiet note (R13): a date, a block, a state, read in the reading ink,
  * the note's label words around it quiet (BRIEF-roles-rest parts A and E: the notes stood quiet
@@ -227,7 +223,7 @@ function partyClause(party: DotCellPartyRef): string {
  * body step, its lock named in the note (`ownerFact`); a lock hash the API sends with no address
  * (its script not indexed) is its hash, linked; a bare prefix is the prefix, unlinked.
  */
-function partyFact(label: string, party: DotCellPartyRef): AssetMetric {
+function partyFact(label: string, party: DotCellPartyRef, also?: ReactNode): AssetMetric {
   return {
     label,
     size: 'body',
@@ -245,40 +241,15 @@ function partyFact(label: string, party: DotCellPartyRef): AssetMetric {
     // the party's lock by the one decision (lane P2's third round, item 12), its refusal in its
     // place (item 3 of the fifth round); a prefix no lock answers uniquely, in the one word the
     // summary says too (NOTE 7)
-    note: party.lockHash ? (
-      <PartyLockWords party={party} where={`party ${party.hashPrefix}`} />
-    ) : (
-      UNRESOLVED_PARTY_NOTE
-    ),
-  };
-}
-
-/**
- * A `.cell` named party in one line: its address when the API resolved the 20-byte prefix to
- * exactly one lock, else the prefix itself — never an address it does not have.
- */
-export function PartyLine({ party, size }: { party: DotCellPartyRef; size: ShortSize }) {
-  return party.lockHash ? (
-    <>
-      <AppLink look="inline" href={`/address/${party.address ?? party.lockHash}`}>
-        <Hash
-          hash={party.address ?? party.lockHash}
-          kind={party.address ? 'address' : 'hash'}
-          size={size}
-          className="text-body"
-        />
-      </AppLink>
-      <Sub>
+    note: [
+      party.lockHash ? (
         <PartyLockWords party={party} where={`party ${party.hashPrefix}`} />
-      </Sub>
-    </>
-  ) : (
-    <>
-      {/* the prefix whole, as a head's id (lane P2's follow-up, item 8) */}
-      <HeadId value={party.hashPrefix} kind="hash" />
-      <Sub>{UNRESOLVED_PARTY_NOTE}</Sub>
-    </>
-  );
+      ) : (
+        UNRESOLVED_PARTY_NOTE
+      ),
+      also,
+    ],
+  };
 }
 
 export interface IdentityFactsInput {
@@ -448,21 +419,39 @@ export function identityFacts({
       );
       const first = protocol.versions[0].cell;
       const children = dotcell.children.length;
+      // One party in both roles is one fact, in the .bit page's form (polish lane H, 2.3: the
+      // Owner and Manager facts, the roles' two cards and the owners' last step wrote one address
+      // five times): "owner and manager are the same lock", the chain storing each role as the
+      // first 20 bytes of a lock's hash.
+      const oneParty = dotcell.owner.hashPrefix === dotcell.manager.hashPrefix;
       return [
-        partyFact('Owner', dotcell.owner),
-        partyFact('Manager', dotcell.manager),
+        ...(oneParty
+          ? [partyFact('Owner', dotcell.owner, <V>owner and manager are the same lock</V>)]
+          : [partyFact('Owner', dotcell.owner), partyFact('Manager', dotcell.manager)]),
         ...expiryFacts(term, now, term.kind === 'term' ? term.graceEnd : undefined),
         blockFact('Registered', first.timestamp, createdAtBlock),
-        {
-          label: 'Records',
-          value: stored.length.toLocaleString('en-US'),
-          note: (
-            <>
-              <NoteCount count={records.addresses.length} singular="address" plural="addresses" /> ·{' '}
-              <NoteCount count={records.profile.length} singular="profile key" />
-            </>
-          ),
-        },
+        // none set: "none", as the .bit page says it (polish lane H: "0 · 0 addresses · 0 profile
+        // keys" said the one fact three times)
+        stored.length === 0
+          ? {
+              label: 'Records',
+              size: 'body' as const,
+              value: <span className="text-text">none</span>,
+            }
+          : {
+              label: 'Records',
+              value: stored.length.toLocaleString('en-US'),
+              note: (
+                <>
+                  <NoteCount
+                    count={records.addresses.length}
+                    singular="address"
+                    plural="addresses"
+                  />{' '}
+                  · <NoteCount count={records.profile.length} singular="profile key" />
+                </>
+              ),
+            },
         // Lane P2's follow-up (a standing cause): two facts were one metric, "Sub-names · for
         // sale", "none · no"; each is its own, and a name not for sale draws no sale metric (the
         // page's "For sale" section says the price of one that is)

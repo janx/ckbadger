@@ -244,7 +244,13 @@ describe('CellTransactions', () => {
     expect(screen.getByText(/Built-in Type ID/)).toBeInTheDocument();
     // lane P1, the ink and size roles: the note under the candidates is a sentence, the reading
     // ink at 13 px (it was quiet, 12 px)
-    const note = screen.getByText(/^Current code cells at the indexed tip/);
+    // re-pinned on purpose (polish lane H, 2.4): the chain's tip, in the chain's words (it said
+    // "the indexed tip", the indexer's)
+    // re-pinned on purpose (polish lane H fix round, READ-F F12): "live" is no verb here; the sentence names the list above it
+    const note = screen.getByText(
+      /^These are the code cells live at the tip; the spender picks its own cell deps\.$/
+    );
+    expect(document.body).not.toHaveTextContent(/indexed tip/);
     expect(inkOf(note)).toBe(READING);
     expect(typeStepOf(note)).toBe('small');
     expect(screen.queryByText(/Spent transaction/)).not.toBeInTheDocument();

@@ -47,12 +47,31 @@ it('writes the allele gel caption as wrapping text, not clipped SVG text', () =>
     'Nervape 3x'
   );
   stubChartWidth(900);
-  render(<AlleleGel lanes={lanes} total={90} subject="Nervape 3x" />);
+  render(<AlleleGel lanes={lanes} total={90} figure={90} subject="Nervape 3x" />);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   // the count is one unit (B3 round 4, task 3): the caption is read across its span
-  const caption = screen.getByText(fullText(/band thickness = share of all 90 objects/));
+  // re-pinned on purpose (polish lane H, 2.3): no count in it where the page's figure states it
+  const caption = screen.getByText(fullText(/band thickness = share of all objects/));
   expect(caption.closest('svg')).toBeNull();
+});
+
+// Fix round (READ-F F4): the gel counts the DOB objects, which is not the page's figure where the
+// collection also holds objects of no DOB: the caption then names its base.
+it('names the gel’s base where it is not the page’s figure', () => {
+  const lanes = alleleLanes(
+    nervape3xInsights.genetics,
+    geneOrder(nervape3xInsights.currentPattern),
+    'Nervape 3x'
+  );
+  stubChartWidth(900);
+  render(<AlleleGel lanes={lanes} total={90} figure={92} subject="Nervape 3x" />);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  expect(
+    screen.getByText(fullText(/band thickness = share of the 90 DOB objects, common/))
+  ).toBeInTheDocument();
+  expect(screen.queryByText(fullText(/share of all objects/))).toBeNull();
 });
 
 it('styles tier-2 evidence headings as tier 2 and names one byte as "byte N"', () => {

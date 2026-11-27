@@ -101,7 +101,8 @@ export function FiberChannelTimeline({ channel }: { channel: FiberChannelDetail 
       key: 'tip',
       t: tOpen + ms(channel.observedLifetimeMs!, 'lifetime'),
       block: required(channel.lifetimeAnchorBlock, 'a lifetime anchor block', id),
-      label: 'indexed tip',
+      // the chain's tip, in the chain's word (polish lane H, 2.4: it said "indexed tip")
+      label: 'tip',
       place: 'above-end',
       hollow: true,
     });
@@ -152,7 +153,7 @@ export function FiberChannelTimeline({ channel }: { channel: FiberChannelDetail 
   const bottom = Math.ceil(foot + EDGE);
   const aria =
     channel.state === 'open'
-      ? `Opened, open for ${lifetime} at the indexed tip`
+      ? `Opened, open for ${lifetime} at the tip`
       : channel.state === 'cooperativelyClosed'
         ? saysWhoActed(channel)
           ? `Opened, closed together ${lifetime} later`
@@ -187,10 +188,10 @@ export function FiberChannelTimeline({ channel }: { channel: FiberChannelDetail 
           fontSize={SVG_TEXT.label}
           fill={FIBER_COLORS.open}
         >
+          {/* the segment's length; that the payments are off chain is said once in tier 1, by
+              the lede or the splits' caption (polish lane H, 2.3) */}
           open {lifetime}
           {channel.state === 'open' ? ' so far' : ''}
-          {/* Re-sync round E, round 4, J6: payments only where the row shows the two. */}
-          {saysWhoActed(channel) ? ' · payments off chain' : ''}
         </text>
         {third && (
           <line

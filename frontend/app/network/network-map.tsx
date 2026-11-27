@@ -238,11 +238,19 @@ export function mapCounts(map: NetworkMap): {
 
 /**
  * The located nodes and their countries in words, one sentence for the reading row and the notes
- * ("4 verified nodes in 2 countries"; ", 2 with no country known" where there are such).
+ * ("4 verified nodes in 2 countries"; ", 2 with no country known" where there are such). The
+ * reading row, in tier 1, names no count the hero states (polish lane H, 2.3): where the map
+ * places every verified node it says "in 22 countries" alone, the count being the hero's "of 90".
  */
-function locatedWords(map: NetworkMap): string {
+function locatedWords(map: NetworkMap, tier: 1 | 2): string {
   const { countries, noCountry } = mapCounts(map);
-  return `${map.located.toLocaleString('en-US')} verified nodes in ${countries.toLocaleString('en-US')} countries${
+  // tier 1, every verified node placed: "in 22 countries" alone (the caption under the map says
+  // whose places they are; fix round, READ-F F8: "every verified node, in 22 countries" said it too)
+  const nodes =
+    tier === 1 && map.located === map.verifiedRetained
+      ? ''
+      : `${map.located.toLocaleString('en-US')} verified nodes `;
+  return `${nodes}in ${countries.toLocaleString('en-US')} countries${
     noCountry ? `, ${noCountry.toLocaleString('en-US')} with no country known` : ''
   }`;
 }
@@ -305,19 +313,12 @@ function CountryList({ countries }: { countries: readonly { country: string; cou
  * The map's key, drawn (hierarchy v3: a graphic's names live in the graphic): one glyph and its
  * words per row. It stands in the panel until a node is named there.
  */
-function Legend({
-  reachable,
-  before,
-  ringed,
-  neverVerified,
-}: {
-  reachable: number;
-  before: number;
-  ringed: number;
-  neverVerified: number;
-}) {
+function Legend({ ringed }: { ringed: number }) {
+  // the marks' names; their counts are the hero's and the round's figures, said once there
+  // (polish lane H, 2.3: "reachable now · 57" stood beside the hero's 57, "verified before, not
+  // now · 33" beside the round's 33)
   const rows: [React.ReactNode, string][] = [
-    [<circle key="g" cx="7" cy="0" r={DOT_R} fill={DATA_COLOR} />, `reachable now · ${reachable}`],
+    [<circle key="g" cx="7" cy="0" r={DOT_R} fill={DATA_COLOR} />, 'reachable now'],
     [
       <circle
         key="g"
@@ -327,7 +328,7 @@ function Legend({
         fill="var(--c-base-bg)"
         stroke="var(--c-text-bright)"
       />,
-      `verified before, not now · ${before}`,
+      'verified before, not now',
     ],
     [
       <g key="g">
@@ -338,7 +339,7 @@ function Legend({
     ],
     [
       <circle key="g" cx="7" cy="0" r="1.8" fill="var(--c-ink-quiet)" />,
-      `heard of, never verified · ${neverVerified}`,
+      'heard of, never verified',
     ],
   ];
   // a row: its words' tight line at the head size and 4 px (20 px), the glyph on its middle
@@ -346,7 +347,7 @@ function Legend({
   return (
     <svg
       role="img"
-      aria-label={`Key: reachable now ${reachable}, verified before, not now ${before}, this node's ${ringed} session peers, heard of, never verified ${neverVerified}`}
+      aria-label={`Key: reachable now, verified before, not now, this node's ${ringed} session peers, heard of, never verified`}
       width="100%"
       height={rows.length * ROW}
       className="block"
@@ -636,12 +637,7 @@ export function NetworkMapPicture({ map }: { map: NetworkMapState }) {
               <PeerReadout point={selected} roundId={ready.roundId} />
             ) : (
               <>
-                <Legend
-                  reachable={counts!.reachable}
-                  before={counts!.before}
-                  ringed={counts!.ringed}
-                  neverVerified={map.neverVerified}
-                />
+                <Legend ringed={counts!.ringed} />
                 <CountryList countries={rankCountries(ready.points)} />
               </>
             )}
@@ -663,14 +659,15 @@ export function NetworkMapFootnotes({ map }: { map: NetworkMapState }) {
   const perRow = Math.max(8, Math.floor(width / 14));
   return (
     <div className="mt-3 flex min-w-0 flex-col gap-3">
-      <ReadoutRow label="Node readout" pinned={readout.showingPin} idle={locatedWords(ready)}>
+      <ReadoutRow label="Node readout" pinned={readout.showingPin} idle={locatedWords(ready, 1)}>
         {selected ? peerLine(selected) : null}
       </ReadoutRow>
       {neverVerified > 0 && (
         <div className="flex flex-col gap-1.5">
+          {/* the strip draws them; their count is the round's row's ("Heard of 329 · 239 never
+              verified"), said once (polish lane H fix round, READ-F F8) */}
           <span className="text-text text-small">
-            {neverVerified.toLocaleString('en-US')} more peers were only heard of: never verified,
-            so their place is unknown
+            More peers were only heard of: never verified, so their place is unknown
           </span>
           <svg
             role="img"
@@ -720,8 +717,8 @@ export function NetworkMapNotes() {
   // Set in the page's tier-2 Prose (HowTheCrawlerSees): the paragraph carries no classes of its own.
   return (
     <p>
-      {locatedWords(data)} · ringed: the {counts.ringed} this node had a session with in the latest
-      round. {data.located.toLocaleString('en-US')} of{' '}
+      {locatedWords(data, 2)} · ringed: the {counts.ringed} this node had a session with in the
+      latest round. {data.located.toLocaleString('en-US')} of{' '}
       {data.verifiedRetained.toLocaleString('en-US')} retained verified peers have approximate GeoIP
       coordinates; {data.locationUnavailable.toLocaleString('en-US')} locations are unavailable.
       Dots with close coordinates are displaced to keep them selectable. There is no centre: every

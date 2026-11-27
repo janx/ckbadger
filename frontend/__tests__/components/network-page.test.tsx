@@ -193,15 +193,16 @@ describe('NetworkClientPage', () => {
         )
       );
       const { unmount } = renderWithClient(<NetworkClientPage />);
-      const updated = () => screen.queryByText(/^Round #5 · updated /)?.textContent;
+      // re-pinned on purpose (polish lane H, 2.3): the round's number is the round's figures' ("Latest round #5")
+      const updated = () => screen.queryByText(/^updated /)?.textContent;
       await loadUnderStillClock(() => updated() !== undefined);
-      expect(updated()).toBe('Round #5 · updated 20s ago');
+      expect(updated()).toBe('updated 20s ago');
       tick(1000);
-      expect(updated()).toBe('Round #5 · updated 21s ago');
+      expect(updated()).toBe('updated 21s ago');
       tick(38_000);
-      expect(updated()).toBe('Round #5 · updated 59s ago');
+      expect(updated()).toBe('updated 59s ago');
       tick(1000);
-      expect(updated()).toBe('Round #5 · updated 1m ago');
+      expect(updated()).toBe('updated 1m ago');
       unmount();
       expect(vi.getTimerCount()).toBe(0);
     } finally {

@@ -359,16 +359,13 @@ export function CollectionItems({ id, kind, tier = null, onFirstAnswer }: Collec
   return (
     <section aria-label="Collection items" className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {/* Rubbing × Song print, phase 5 (A12): the items, run on how many the chosen status
-            holds and that status. Before the page loads, and on a search (the API gives a search
-            page no total), it names the status alone. The controls stay beside. */}
+        {/* Rubbing × Song print, phase 5 (A12): the items, run on the chosen status. How many it
+            holds is the pager's ("1–24 of 2,408"), and the live count the page's figure too: said
+            once each (polish lane H, 2.3: "Objects 2,408 live" said it a third time). The
+            controls stay beside. */}
         <PromptHeading
           command={kind === 'identity' ? 'Identities' : 'Objects'}
-          args={
-            query.data?.total === undefined
-              ? STATUS_WORDS[status]
-              : `${query.data.total.toLocaleString('en-US')} ${STATUS_WORDS[status]}`
-          }
+          args={STATUS_WORDS[status]}
         />
         {/* the controls board's field and filter chips: a search and one status of three (a
             filter of three values is chips at every width: 195 px in a 328 px line) */}

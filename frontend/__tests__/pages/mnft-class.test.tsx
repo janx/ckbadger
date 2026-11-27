@@ -110,7 +110,8 @@ it('draws a class with none fully on-chain as the tier it holds, on no track (la
   render(<Page classId={mockClassId} />);
   await screen.findByRole('heading', { name: 'Test mNFT Class' });
   const set = screen.getByRole('group', { name: 'Object composition' });
-  expect(set).toHaveTextContent('0 of 80 fully on-chain');
+  // re-pinned on purpose (polish lane H, 2.3): the set's size is the figure above it ("none", not "0 of 80")
+  expect(set).toHaveTextContent('none fully on-chain');
   const bar = within(set).getByRole('img', { name: 'Composition of the 80 objects: Unknown 80' });
   expect(bar.className).not.toMatch(/(^|\s)bg-/);
   const parts = Array.from(bar.querySelectorAll<HTMLElement>('[data-tier-share]'));

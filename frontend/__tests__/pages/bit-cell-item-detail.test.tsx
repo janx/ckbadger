@@ -196,7 +196,10 @@ it('shows an expired .bit Cell as expired, grey and dashed, while its cell remai
   expired.versions[0].decoded.expiredAt = String(Date.parse('2026-04-24T04:57:22Z') / 1000);
   vi.mocked(api.getItemProtocol).mockResolvedValue(expired);
   render(<Page identityId={evidence.itemId} />);
-  await screen.findByRole('heading', { name: 'Term expired on 2026-04-24' });
+  // re-pinned on purpose (polish lane H, 2.3): the term's heading is "Term"; its date is the
+  // Expired fact's and the bar's end
+  await screen.findByRole('heading', { name: 'Term' });
+  expect(screen.getByRole('img', { name: /to 2026-04-24; expired/ })).toBeInTheDocument();
   const badge = document.querySelector('[data-identity-state]')!;
   expect(badge).toHaveTextContent('Expired');
   expect(badge).toHaveAttribute('data-identity-state', 'expired');
@@ -210,12 +213,14 @@ it('shows an expired .bit Cell as expired, grey and dashed, while its cell remai
   expect(screen.getByRole('region', { name: 'Metrics' })).toHaveTextContent('Expired');
   // re-pinned (polish 2026-11-26, 4.5): the separator dot is one unit with the word after it
   // (`· not`), so the note's words stand in two elements; the note reads them as one line
-  expect(screen.getByText(/held from minting/)).toHaveTextContent(
-    /^held from minting · not renewed$/
-  );
-  // The cell itself is still live and holds CKB.
+  // re-pinned on purpose (polish lane H, 2.3): "not renewed" is the Expired fact's ("never
+  // renewed"), not said again by the term's caption
+  expect(screen.getByText(/held from minting/)).toHaveTextContent(/^held from minting$/);
+  // The cell itself is still live and holds CKB: re-pinned on purpose (polish lane H, 2.3), the
+  // section draws its split to scale; the figures are the "CKB held in its cell" fact's
   const held = screen.getByRole('region', { name: 'CKB held in its cell' });
-  expect(held).toHaveTextContent('pay for its bytes');
+  expect(held.querySelector('[aria-label$="capacity partition"]')).not.toBeNull();
+  expect(held).not.toHaveTextContent('pay for its bytes');
   // Phase 5 (A9): the command is what the cell holds; its rate is the note.
   const heading = within(held).getByRole('heading', { name: 'CKB held' });
   expectPrompt(heading, 'CKB held');

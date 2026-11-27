@@ -111,7 +111,8 @@ describe('Collection holders', () => {
     expect(within(rows[1]).queryByRole('link')).not.toBeInTheDocument();
     expect(within(rows[1]).getByTitle(prefix)).toBeInTheDocument();
     expect(within(rows[2]).getByRole('link')).toHaveAttribute('href', `/mainnet/address/${lock}`);
-    expect(screen.getByText('Full collection: 2 holders · 8 items')).toBeInTheDocument();
+    // re-pinned on purpose (polish lane H, 2.3): no "Full collection: N holders · M items" line over the table; the holders are the page's Holders fact and the items its figure
+    expect(screen.queryByText(/^Full collection/)).toBeNull();
     expect(within(table).queryByText(/%/)).not.toBeInTheDocument();
     const buckets = screen.getByRole('table', { name: 'Holders by how many items they hold' });
     expect(within(buckets).getAllByRole('row')).toHaveLength(5);
@@ -304,11 +305,11 @@ describe('Collection holders', () => {
         ]}
       />
     );
-    expect(
-      screen.getByText(
-        'Full collection: 9,007,199,254,740,993 holders · 9,007,199,254,740,995 items'
-      )
-    ).toBeInTheDocument();
+    // re-pinned on purpose (polish lane H, 2.3): no "Full collection: N holders · M items" line over the table; the holders are the page's Holders fact and the items its figure; each bucket's figures stay exact past a safe integer
+    expect(screen.queryByText(/^Full collection/)).toBeNull();
+    const buckets = screen.getByRole('table', { name: 'Holders by how many items they hold' });
+    expect(buckets).toHaveTextContent('4,503,599,627,370,497');
+    expect(buckets).toHaveTextContent('4,503,599,627,370,499');
     expect(await screen.findByText('No current holders.')).toBeInTheDocument();
   });
 
@@ -356,7 +357,8 @@ describe('Collection holders', () => {
     );
     const table = await screen.findByRole('table', { name: 'Top 10 collection holders' });
     expect(within(table).getAllByRole('row')).toHaveLength(3);
-    expect(screen.getByText('Full collection: 1 holders · 8 items')).toBeInTheDocument();
+    // re-pinned on purpose (polish lane H, 2.3): no "Full collection: N holders · M items" line over the table; the holders are the page's Holders fact and the items its figure
+    expect(screen.queryByText(/^Full collection/)).toBeNull();
     expect(screen.getByRole('note')).toHaveTextContent(
       'The holder list (2 shown) and the distribution (1 holder) were read at different moments.'
     );
@@ -367,7 +369,9 @@ describe('Collection holders', () => {
     render(
       <CollectionHolders assetClass="objects" load={load} queryKey="none" distribution={[]} />
     );
-    expect(await screen.findByText('Full collection: 0 holders · 0 items')).toBeInTheDocument();
+    // re-pinned on purpose (polish lane H, 2.3): no "Full collection: N holders · M items" line over the table; the holders are the page's Holders fact and the items its figure; the distribution says it has none
+    expect(await screen.findAllByText('No current holders.')).not.toHaveLength(0);
+    expect(screen.queryByText(/^Full collection/)).toBeNull();
   });
 });
 

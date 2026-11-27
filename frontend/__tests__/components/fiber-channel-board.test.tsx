@@ -243,10 +243,15 @@ describe('FiberChannelBoard', () => {
     expect(close).toHaveTextContent(
       'at the close, 2025-03-15 · net received in the settlement transaction, payout and change alike'
     );
-    // evidence first: the bars, then one caption under them (R13, R14)
+    // evidence first: the bars; re-pinned on purpose (polish lane H fix round, READ-F F10): the
+    // caption, the page's one statement that payments are off chain, stands under the timeline,
+    // which every channel draws (under the splits it was missing where no split could be drawn)
     const section = screen.getByRole('heading', { name: 'What moved inside the channel' })
       .parentElement!.parentElement!;
-    const caption = section.querySelector('p[data-role="caption"]')!;
+    expect(section.querySelector('p[data-role="caption"]')).toBeNull();
+    const onChain = screen.getByRole('heading', { name: /^On chain/ }).parentElement!
+      .parentElement!;
+    const caption = onChain.querySelector('p[data-role="caption"]')!;
     // re-pinned with the measure (lane B7, the fix round): one line of 74 characters (it said "at
     // the open and at the close", 77, and wrapped)
     expect(caption).toHaveTextContent(

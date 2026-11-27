@@ -107,6 +107,13 @@ export interface AlleleGelProps {
   lanes: readonly AlleleLane[];
   /** Objects counted (the collection's decoded DOB items). */
   total: number;
+  /**
+   * The count of objects the page states as its figure (a collection's live objects, an object
+   * page's "among the N"). Where it is `total`, the caption says "share of all objects"; where it is
+   * not (a collection that also holds objects of no DOB) or the page states none, the caption names
+   * its own base, "share of the N DOB objects" (polish lane H fix round, READ-F F4).
+   */
+  figure?: number;
   subject: string;
   ink?: keyof typeof GEL_INK;
   /**
@@ -189,6 +196,7 @@ function Gel({
   selected = {},
   labelOf = (gene: string) => gene,
   idle,
+  figure,
   width,
   layout,
 }: AlleleGelProps & { width: number; layout: Extract<AlleleGelLayout, { form: 'gel' }> }) {
@@ -493,8 +501,11 @@ function Gel({
       </div>
       {/* Visual pass: as SVG text this line was clipped once a gel had 16 lanes; it wraps here. */}
       <p className="text-text-dim text-meta max-w-measure mt-1">
-        variants per gene ↑ · one lane per gene, in DNA order · band thickness = share of all{' '}
-        {unitText(formatCount(total, 'object'))}, common at the top, rare below
+        {/* the share of all objects where their count is the page's figure (polish lane H,
+            2.3), else of the base it counts, named (fix round, READ-F F4) */}
+        variants per gene ↑ · one lane per gene, in DNA order · band thickness = share of{' '}
+        {figure === total ? 'all objects' : unitText(`the ${formatCount(total, 'DOB object')}`)},
+        common at the top, rare below
       </p>
     </>
   );

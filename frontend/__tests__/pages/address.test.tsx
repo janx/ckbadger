@@ -701,7 +701,8 @@ describe('Address v3', () => {
     vi.mocked(api.getAddressDotCellNames).mockResolvedValue(pageFixture([namedRight]));
     vi.mocked(api.getAddressActivities).mockResolvedValue(
       pageFixture([
-        { ...addressActivitiesFixture[0], ckbDelta: '0', usedDelta: '0', roles: ['owner'] },
+        // re-pinned on purpose (polish lane H, 2.4): a role the API sends (`owner` is none)
+        { ...addressActivitiesFixture[0], ckbDelta: '0', usedDelta: '0', roles: ['owner_to'] },
       ])
     );
     vi.mocked(api.getAddressTransactions).mockResolvedValue(
@@ -732,7 +733,7 @@ describe('Address v3', () => {
       expect(p).not.toBeNull();
       return p as HTMLElement;
     });
-    expect(party).toHaveTextContent('owner');
+    expect(party).toHaveTextContent('new owner');
     expect(history).not.toHaveTextContent('Roles: owner');
     await tab('Transactions');
     expect((await screen.findAllByText('Named participant')).length).toBeGreaterThan(0);

@@ -41,6 +41,8 @@ const rewardBlock = {
   },
   rewardPaidAtBlock: 20_827_943,
   rewardFinalizesAt: 20_827_943,
+  // the store's tip, #20,827,943, where the paying block stands (polish lane H)
+  confirmations: 12,
   minerAddress: 'ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqgp909qk',
   minerPool: null as string | null,
   totalFees: '5060000',
@@ -145,11 +147,25 @@ describe('RewardBreakdown', () => {
     expect(screen.getByText('Proposal fees, 40%')).toBeInTheDocument();
     expect(screen.queryByText('This block earned no fees.')).toBeNull();
   });
-  it('says where an unfinalized reward will be paid', () => {
-    wrap(<RewardBreakdown block={{ ...rewardBlock, miningReward: null, rewardBreakdown: null }} />);
-    expect(screen.getByText(/paid by the cellbase of/)).toHaveTextContent(
-      'The reward is paid by the cellbase of #20,827,943; it is not indexed yet.'
+  // Re-pinned on purpose (polish lane H, 2.4): the protocol's rule in the chain's words, with the
+  // blocks still to be mined; the paying block, not mined yet, is no link. It said "it is not
+  // indexed yet", the indexer's delay where the rule is the chain's.
+  it('says which cellbase pays a reward not paid yet, and in how many blocks', () => {
+    wrap(
+      <RewardBreakdown
+        block={{
+          ...rewardBlock,
+          miningReward: null,
+          rewardBreakdown: null,
+          rewardPaidAtBlock: null,
+          confirmations: 8, // the tip is #20,827,939
+        }}
+      />
     );
+    expect(screen.getByText(/paid by the cellbase of/)).toHaveTextContent(
+      'The reward is paid by the cellbase of #20,827,943, in 4 blocks.'
+    );
+    expect(screen.queryByRole('link')).toBeNull();
   });
   // B3 (readability 2026-11-18): the payee is the block's miner, named as every miner is
   // (MinerLink): by the pool pools.toml names, else by its address at the row size, the address

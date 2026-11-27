@@ -270,6 +270,8 @@ export function ObjectGeneticsView({
                 <AlleleGel
                   lanes={bridge}
                   total={collection.genetics.eligibleItems}
+                  // the section's own line states "among the N" of these
+                  figure={collection.genetics.eligibleItems}
                   subject={collectionName ?? subject}
                   ink={tier === 'btc_ckb' || tier === 'pure_ckb' ? tier : 'other'}
                   ground={plateGround(tier)}

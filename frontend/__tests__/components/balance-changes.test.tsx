@@ -14,7 +14,7 @@ import { seededAddress } from '@/__tests__/utils/ckb-address';
 import type { GlobalActivity } from '@/lib/api';
 import { WIDEST_OCCUPIED_CHANGE } from '@/lib/list-bounds';
 import { fontPx, textPx } from '@/lib/type-metrics';
-import { activityRead } from '@/__tests__/utils/activity-read';
+import { activityRead, ITEM_TYPE } from '@/__tests__/utils/activity-read';
 import { inkOf, QUIET, READING } from '@/__tests__/utils/ink-role';
 
 const UNNAMED_LOCK = `0x43b2924e${'00'.repeat(26)}895d`;
@@ -302,5 +302,62 @@ describe('BalanceChanges, the order a reader needs', () => {
     expect(rows.map((row) => tails.findIndex((tail) => row.textContent!.includes(tail)))).toEqual([
       0, 1, 2, -1,
     ]);
+  });
+});
+
+// Polish lane H fix round (READ-F F7): the transaction page names a .cell change as its activity
+// rows do, by the name its .cell action states ("verification.cell arrived"), not by its id
+describe('a .cell change in the balance changes', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  it('writes the name the transaction’s .cell action states', () => {
+    const ID = '0x0b340d49874bf09f050bf079b862d61a3e485ce4';
+    const [from, to, third] = feedSamples.objectTransfer.participants;
+    const named = activityRead({
+      ...feedSamples.objectTransfer,
+      protocolActions: [
+        {
+          protocol: 'dotcell',
+          protocolName: '.cell',
+          action: 'transfer',
+          metadata: { label: 'verification', name: 'verification.cell', id: ID, changes: '[]' },
+        },
+      ],
+      recognizedTypes: [ITEM_TYPE.dotcell],
+      participants: [
+        {
+          ...from,
+          itemDeltas: [
+            {
+              kind: 'identity',
+              standard: 'dotcell',
+              identityId: ID,
+              delta: -1,
+              movement: 'transfer',
+            },
+          ],
+        },
+        {
+          ...to,
+          itemDeltas: [
+            {
+              kind: 'identity',
+              standard: 'dotcell',
+              identityId: ID,
+              delta: 1,
+              movement: 'transfer',
+            },
+          ],
+        },
+        third,
+      ],
+    } as never);
+    stubChartWidth(912);
+    render(<BalanceChanges activity={named} fee="64119" compensation={null} />);
+    expect(screen.getAllByText('verification.cell')).toHaveLength(2);
+    expect(document.body).not.toHaveTextContent('0x0b340d49');
   });
 });

@@ -208,7 +208,8 @@ describe('the gel lane rule (C9)', () => {
         unique.dropped.filter((d) => d.gene === 'Serial'),
         80
       )
-    ).toBe('Serial differs for almost every object (73 variants among 80), so it gets no lane.');
+      // re-pinned on purpose (polish lane H, 2.3): the objects' count is the page's figure
+    ).toBe('Serial differs for almost every object (73 variants), so it gets no lane.');
     expect(
       droppedGenesCaption(
         [

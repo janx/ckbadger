@@ -393,12 +393,13 @@ function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObject
   const filtered = Object.keys(traits).length > 0;
   return (
     <section aria-label="Objects" className="min-w-0 space-y-[18px]">
-      {/* Rubbing × Song print, phase 5 (A14): the objects, run on how many are live and how many
-          genes vary among them (the count and the genes once rode inside the h2). */}
+      {/* Rubbing × Song print, phase 5 (A14): the objects, run on how many genes vary among them
+          (the count and the genes once rode inside the h2). How many are live is the page's
+          figure, said once (polish lane H, 2.3: "objects 5,040 live"). */}
       <PromptHeading
         id="h-objects"
         command="Objects"
-        args={`${genetics.liveItems.toLocaleString('en-US')} live${ruled ? ` · ${genesVary(ruled.lanes.length)}` : ''}`}
+        args={ruled ? genesVary(ruled.lanes.length) : undefined}
       />
       <div
         data-role="objects-columns"
@@ -414,6 +415,8 @@ function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObject
               <AlleleGel
                 lanes={lanes}
                 total={total}
+                // the page's figure: the collection's live objects
+                figure={genetics.liveItems}
                 subject={title}
                 ink={ink}
                 overlays={overlays}
@@ -442,15 +445,18 @@ function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObject
         </div>
         <div className="min-w-0 space-y-1.5">
           <div className="text-text-dim text-small flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+            {/* the order, and a filtered list's count; the whole collection's is the page's
+                figure (polish lane H, 2.3: "Newest first · 5,040 objects") */}
             <span>
-              Newest first ·{' '}
-              <span className="text-text tabular-nums">
-                {unitText(
-                  shown !== undefined && filtered
-                    ? `${shown.toLocaleString('en-US')} of ${formatCount(total, 'object')}`
-                    : formatCount(shown ?? total, 'object')
-                )}
-              </span>
+              Newest first
+              {filtered && shown !== undefined && (
+                <>
+                  {' · '}
+                  <span className="text-text tabular-nums">
+                    {unitText(formatCount(shown, 'object'))}
+                  </span>
+                </>
+              )}
             </span>
             {filtered && (
               <span className="flex flex-wrap gap-2">
@@ -476,21 +482,12 @@ function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObject
             parts={[
               ...saidOnce.map((lane) => {
                 const value = geneOf(items[0], lane)!;
-                const band = lane.bands.find((b) => b.value === value);
                 return (
                   <span key={lane.gene} className="[overflow-wrap:anywhere]">
                     <span className="text-text-dim">{geneLabel(lane.gene)}</span>{' '}
+                    {/* the value the listed objects share; how many of the collection carry it
+                        is the gel's band (polish lane H, 2.3: "(4,788 of 5,040)") */}
                     <TraitText text={geneCellText(value)} />
-                    {band && (
-                      <span className="text-text-dim">
-                        {' '}
-                        (
-                        {unitText(
-                          `${band.count.toLocaleString('en-US')} of ${total.toLocaleString('en-US')}`
-                        )}
-                        )
-                      </span>
-                    )}
                   </span>
                 );
               }),
