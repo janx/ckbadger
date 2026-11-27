@@ -197,12 +197,9 @@ function Summary({
   const other = channel.closeCommitmentChannelId;
   const story: ReactNode =
     channel.state === 'open' ? (
-      // Re-sync round E, round 4, J6: payments are said only where the row shows the two.
-      saysWhoActed(channel) ? (
-        `It has been open for ${lifetime}; the payments inside it never touch the chain.`
-      ) : (
-        `It has been open for ${lifetime}; its funding cell holds the channel.`
-      )
+      // what the funding cell does; what the chain sees of a payment is the next paragraph's
+      // (polish lane H, 2.3: "the payments inside it never touch the chain" stood beside it)
+      `It has been open for ${lifetime}; its funding cell holds the channel.`
     ) : !saysWhoActed(channel) ? (
       // R6: what happened to the funding cell, and no more
       channel.state === 'cooperativelyClosed' ? (
@@ -256,6 +253,15 @@ function Summary({
 }
 
 /**
+ * Whether the lede says the channel's payments never touch the chain: an open channel whose row
+ * shows its two parties (`saysWhoActed`). Tier 1 says it once (polish lane H, 2.3): the splits'
+ * caption says it where the lede does not.
+ */
+function ledeSaysOffChain(channel: FiberChannelDetail): boolean {
+  return channel.state === 'open' && saysWhoActed(channel);
+}
+
+/**
  * The hero's lede (hierarchy v3, R13): the channel's story in one line (≤ 76 characters fill the
  * measure, readability R4); the full story, with what each side put in, is the tier-2 `Summary`.
  */
@@ -269,7 +275,7 @@ function ledeSentence(channel: FiberChannelDetail): string {
   switch (channel.state) {
     case 'open':
       // Re-sync round E, round 4, J6: payments are said only where the row shows the two.
-      return saysWhoActed(channel)
+      return ledeSaysOffChain(channel)
         ? `Open for ${lifetime}; its payments never touch the chain.`
         : `Open for ${lifetime}; its funding cell holds the channel.`;
     case 'cooperativelyClosed':
@@ -883,9 +889,12 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                       />
                     )}
                   </div>
-                  <p data-role="caption" className="text-text text-body max-w-measure mt-3.5">
-                    The chain sees no Fiber payment, only the split at the open and the close.
-                  </p>
+                  {/* said once in tier 1 (polish lane H, 2.3): here, unless the lede says it */}
+                  {!ledeSaysOffChain(channel) && (
+                    <p data-role="caption" className="text-text text-body max-w-measure mt-3.5">
+                      The chain sees no Fiber payment, only the split at the open and the close.
+                    </p>
+                  )}
                 </>
               )}
             </DetailSection>

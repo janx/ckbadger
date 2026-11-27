@@ -40,7 +40,9 @@ describe('FiberChannelTimeline ("On chain, in three steps", FF-C4)', () => {
       expect(screen.getByText(label)).toBeInTheDocument();
     expect(screen.getByText('#15,564,812 · 2025-03-06')).toBeInTheDocument();
     expect(screen.getByText('#15,643,185 · 2025-03-15')).toBeInTheDocument();
-    expect(screen.getByText('open 8d 3h · payments off chain')).toBeInTheDocument();
+    // re-pinned on purpose (polish lane H, 2.3): the segment says its length; that payments are
+    // off chain is said once in tier 1, by the lede or the splits' caption
+    expect(screen.getByText('open 8d 3h')).toBeInTheDocument();
     expect(screen.queryByText('6 epochs')).toBeNull();
     const xs = Array.from(svg.querySelectorAll('[data-point]')).map((p) =>
       Number(p.getAttribute('cx'))
@@ -52,10 +54,19 @@ describe('FiberChannelTimeline ("On chain, in three steps", FF-C4)', () => {
     expect(svg.querySelector('[data-segment="wait"]')).toHaveAttribute('stroke-dasharray', '3 3');
   });
 
-  it('runs an open channel to the indexed tip', () => {
-    render(<FiberChannelTimeline channel={openChannel as FiberChannelDetail} />);
-    expect(screen.getByText('open 3m 20s so far · payments off chain')).toBeInTheDocument();
-    expect(screen.getByText('indexed tip')).toBeInTheDocument();
+  // re-pinned on purpose (polish lane H, 2.4): the point is the chain's tip, in the chain's word
+  // (it said "indexed tip", the indexer's), and the segment says its length alone (2.3)
+  it('runs an open channel to the tip', () => {
+    const { container } = render(
+      <FiberChannelTimeline channel={openChannel as FiberChannelDetail} />
+    );
+    expect(screen.getByText('open 3m 20s so far')).toBeInTheDocument();
+    expect(screen.getByText('tip')).toBeInTheDocument();
+    expect(container.querySelector('svg')).toHaveAttribute(
+      'aria-label',
+      'Opened, open for 3m 20s at the tip'
+    );
+    expect(container).not.toHaveTextContent(/indexed/);
     expect(screen.getByText('#30 · 2023-11-15')).toBeInTheDocument();
   });
 

@@ -263,7 +263,27 @@ describe('the channel page with its evidence (round 6, L6)', () => {
       <FiberChannelBoard channel={channel} evidence={openOneEvidence as FiberChannelEvidence} />
     );
     expect(lede(/^Open for /)).toHaveTextContent(/; its payments never touch the chain\.$/);
-    expect(summary()).toHaveTextContent(/; the payments inside it never touch the chain\.$/);
+    // re-pinned on purpose (polish lane H, 2.3): the tier-2 summary's next paragraph says what
+    // the chain sees of a Fiber payment, so its story says what the funding cell does
+    expect(summary()).toHaveTextContent(/; its funding cell holds the channel\.$/);
+  });
+
+  // Polish lane H (2.3): "payments never touch the chain" stood six times on the open channel's
+  // page (the lede, the splits' caption, the timeline's segment; in tier 2 the open step's box and
+  // the summary twice). Tier 1 says it once: in the lede where the lede says it, else as the
+  // splits' caption; the timeline names its segment by its length alone.
+  it('says the payments are off chain once in tier 1', () => {
+    const channel: FiberChannelDetail = {
+      ...(openOne as FiberChannelDetail),
+      observedParties: (twoParties as FiberChannel).observedParties,
+    };
+    const { container } = render(
+      <FiberChannelBoard channel={channel} evidence={openOneEvidence as FiberChannelEvidence} />
+    );
+    const tier1 = container.querySelector('[data-tier="1"]') as HTMLElement;
+    const said = tier1.textContent!.match(/touch the chain|off chain|sees no Fiber payment/g) ?? [];
+    expect(said).toHaveLength(1);
+    expect(timeline(container).textContent).not.toMatch(/payments/);
   });
 
   it('two observed parties, settled: the last agreed split paid out', () => {
