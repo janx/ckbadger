@@ -166,7 +166,14 @@ const INVENTORY_MARK = { token: 'tokens', object: 'objects', identity: 'identiti
  * What a row leaves (a token's occupied CKB, the transfers of the last 24 h) is its title, as the
  * table's row's.
  */
-function InventoryPhoneRow({ asset: a }: { asset: Asset }) {
+function InventoryPhoneRow({
+  asset: a,
+  common,
+}: {
+  asset: Asset;
+  /** ListTable's rule: whether the row's value of a column is that column's own (polish 2.6). */
+  common: (key: string) => boolean;
+}) {
   const standard = formatStandard(a.standard);
   const { held } = heldAndOccupied(a);
   const row = (facts: SlotLine[]) => (
@@ -217,7 +224,7 @@ function InventoryPhoneRow({ asset: a }: { asset: Asset }) {
           <RowTag>{standard}</RowTag>
         ),
       },
-      { key: 'ratio', start: hMultiplierPart(a) },
+      { key: 'ratio', start: hMultiplierPart(a), back: common('hm') ? 'start' : undefined },
     ]);
   if (a.assetType === 'object')
     return row([
@@ -245,6 +252,7 @@ function InventoryPhoneRow({ asset: a }: { asset: Asset }) {
             <Counted value={a.activitiesCount} noun="activities" one="activity" />
           ),
         end: hMultiplierPart(a),
+        back: common('hm') ? 'end' : undefined,
       },
     ]);
   return row([
@@ -671,7 +679,7 @@ export function InventoryRows({ rows, assetType }: InventoryRowsProps) {
         empty="No tokens."
         density="row"
         rowTitle={tokenTitle}
-        mobileRow={(a) => <InventoryPhoneRow asset={a} />}
+        mobileRow={(a, _wide, common) => <InventoryPhoneRow asset={a} common={common} />}
       />
     );
   if (assetType === 'object')
@@ -684,7 +692,7 @@ export function InventoryRows({ rows, assetType }: InventoryRowsProps) {
         empty="No objects."
         density="row"
         rowTitle={objectTitle}
-        mobileRow={(a) => <InventoryPhoneRow asset={a} />}
+        mobileRow={(a, _wide, common) => <InventoryPhoneRow asset={a} common={common} />}
       />
     );
   return (
@@ -696,7 +704,7 @@ export function InventoryRows({ rows, assetType }: InventoryRowsProps) {
       empty="No identities."
       density="row"
       rowTitle={identityTitle}
-      mobileRow={(a) => <InventoryPhoneRow asset={a} />}
+      mobileRow={(a, _wide, common) => <InventoryPhoneRow asset={a} common={common} />}
     />
   );
 }

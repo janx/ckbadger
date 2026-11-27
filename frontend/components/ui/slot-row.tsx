@@ -11,6 +11,11 @@ export interface SlotLine {
   end?: ReactNode;
   /** Its voice; the first fact line is the body's, the rest quiet (PhoneRow's three voices). */
   tone?: Exclude<PhoneLineTone, 'head'>;
+  /**
+   * The fact that is its column's own value over the rows drawn (ListTable's `common`, the lists'
+   * one rule of the quiet; polish 2.6): set back, every word in it the dim ink, as the table's cell.
+   */
+  back?: 'start' | 'end';
 }
 
 /** The list's one bar: its value on the list's scale, on the one track, its figure beside it. */
@@ -90,7 +95,11 @@ export function SlotRow({
 }) {
   if (facts.length > 3) throw new Error('a slot row holds at most three lines of facts');
   const at = (node: ReactNode) => <span className={cn('inline-flex', INDENT[indent])}>{node}</span>;
-  const slot = (node: ReactNode) => <span data-slot="">{node}</span>;
+  const slot = (node: ReactNode, back = false) => (
+    <span data-slot="" className={back ? 'quiet' : undefined}>
+      {node}
+    </span>
+  );
   const lines: PhoneLine[] = [
     {
       key: keys.name,
@@ -107,8 +116,8 @@ export function SlotRow({
       (line, i): PhoneLine => ({
         key: line.key,
         tone: line.tone ?? (i === 0 ? 'body' : 'quiet'),
-        left: at(slot(line.start)),
-        right: drawn(line.end) ? slot(line.end) : undefined,
+        left: at(slot(line.start, line.back === 'start')),
+        right: drawn(line.end) ? slot(line.end, line.back === 'end') : undefined,
         hold: true,
       })
     ),

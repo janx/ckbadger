@@ -325,6 +325,33 @@ describe('the ratio column steps back its common value (polish 2.6)', () => {
   });
 });
 
+// The same rule on a phone (polish 2.6): the ratio most rows of the page say steps back on their
+// slot rows too, so a row that holds more CKB than it occupies stands out on a phone as in the table.
+describe('the ratio steps back on the phone rows by the table’s rule (polish 2.6)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  it('sets back ×1.00 where most rows say it, the exception in its line’s ink', () => {
+    atContainerWidth(358);
+    const at = (id: string, hMultiplier: string): Asset => ({
+      ...asset,
+      id: '0x' + id.repeat(32),
+      hMultiplier,
+    });
+    render(
+      <InventoryRows
+        assetType="token"
+        rows={[at('a1', '1.00'), at('a2', '1.00'), at('a3', '736.24')]}
+      />
+    );
+    const ratio = (row: HTMLElement) =>
+      row.querySelector('[data-line="ratio"] [data-slot]') as HTMLElement;
+    const rows = screen.getAllByTestId('inventory-row-mobile');
+    expect(rows.map((row) => ratio(row).classList.contains('quiet'))).toEqual([true, true, false]);
+  });
+});
+
 describe('Objects table on the row rules (table-rows L2-2)', () => {
   const spore: Asset = {
     ...asset,

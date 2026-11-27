@@ -214,8 +214,10 @@ describe('ListTable measures its container (R1, R7)', () => {
     // @ts-expect-error mobileRow is required: a table without a designed phone row fails type-check.
     const missing: ListTableProps<Row> = { ...props, mobileRow: undefined };
     expect(missing.mobileRow).toBeUndefined();
+    // re-pinned on purpose (polish 2026-11-26, finding 2.6): the row is told which of its values
+    // are their column's own (`common`), the table's one rule of the quiet
     expectTypeOf<ListTableProps<Row>['mobileRow']>().toEqualTypeOf<
-      (row: Row, wide: boolean) => ReactNode
+      (row: Row, wide: boolean, common: (key: string) => boolean) => ReactNode
     >();
   });
 });
@@ -681,6 +683,29 @@ describe('ListTable: the quiet and the empty of a column (polish 2.6)', () => {
     // a page where a row says something under Items: the column is drawn
     rerender(draw([...rows('×1.00', '×1.00'), { name: 'x', ratio: '×1.00', items: '1 token' }]));
     expect(screen.getByRole('columnheader', { name: 'Items' })).toBeInTheDocument();
+  });
+
+  it('tells a phone row which of its values are their column’s own, by the same rule', () => {
+    // narrower than the 200 px the two drawn columns need: the phone rows
+    stubChartWidth(150);
+    const seen: Record<string, boolean>[] = [];
+    render(
+      <ListTable
+        label="Assets"
+        columns={said}
+        rows={rows('×1.00', '×1.00', '×736.24')}
+        rowKey={(a) => a.name}
+        mobileRow={(a, _wide, common) => {
+          seen.push({ ratio: common('ratio'), name: common('name') });
+          return <span>{a.name}</span>;
+        }}
+      />
+    );
+    expect(seen).toEqual([
+      { ratio: true, name: false },
+      { ratio: true, name: false },
+      { ratio: false, name: false },
+    ]);
   });
 
   it('writes the step back as a class the table owns', () => {

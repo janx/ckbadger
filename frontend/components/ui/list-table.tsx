@@ -58,9 +58,12 @@ export interface ListTableProps<T> {
   empty?: ReactNode;
   /**
    * The designed phone row (R7): two or three lines that keep every column. `wide` is true from
-   * `WIDE_ROW_MIN_WIDTH`, where the row takes its two-line arrangement.
+   * `WIDE_ROW_MIN_WIDTH`, where the row takes its two-line arrangement. `common(key)` says whether
+   * the row's value of the column `key` is that column's own over the rows drawn (the table's one
+   * rule of the quiet, lib/column-rule.ts; polish 2.6), so the phone row sets it back as the table
+   * does its cell.
    */
-  mobileRow: (row: T, wide: boolean) => ReactNode;
+  mobileRow: (row: T, wide: boolean, common: (key: string) => boolean) => ReactNode;
   rowClassName?: (row: T) => string;
   onRowHover?: (row: T | null) => void;
   className?: string;
@@ -355,7 +358,11 @@ export function ListTable<T>({
               title={titleOf(row)}
               className={cn('border-row-rule border-b py-2.5', rowClassName?.(row))}
             >
-              {mobileRow(row, width! >= WIDE_ROW_MIN_WIDTH)}
+              {mobileRow(row, width! >= WIDE_ROW_MIN_WIDTH, (key) => {
+                const column = columns.find((c) => c.key === key);
+                if (!column) throw new Error(`${label}: a phone row asks for no column ${key}`);
+                return common(column, row);
+              })}
             </div>
           ))}
         </div>
