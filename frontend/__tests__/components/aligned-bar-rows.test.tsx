@@ -128,7 +128,7 @@ describe('ScaleHeader, one export in aligned-bar.tsx (table-rows R2)', () => {
   it('formats its ticks and can mark the middle of the scale ("0 · 25B · 50B")', () => {
     render(
       <ScaleHeader
-        label="CKB in its cells"
+        label="CKB held in its cells"
         scale={50_000_000_000}
         midpoint
         format={(n) => `${n / 1e9}B`}
@@ -189,7 +189,7 @@ describe('AlignedBar height and minimum fill (table-rows R2, T4)', () => {
   const bar = (props: Partial<Parameters<typeof AlignedBar>[0]> = {}, value = 4) =>
     render(
       <AlignedBar
-        label="CKB in its cells"
+        label="CKB held in its cells"
         scale={4000}
         segments={[{ key: 'ckb', label: 'CKB', value, tone: 'data' }]}
         {...props}
@@ -216,9 +216,9 @@ describe('AlignedBar height and minimum fill (table-rows R2, T4)', () => {
   });
 
   it('refuses a height or a minimum it cannot draw', () => {
-    expect(() => bar({ height: 0 })).toThrow('CKB in its cells: invalid bar height 0');
-    expect(() => bar({ minFill: -1 })).toThrow('CKB in its cells: invalid minimum fill -1');
-    expect(() => bar({ minFill: 121 })).toThrow('CKB in its cells: invalid minimum fill 121');
+    expect(() => bar({ height: 0 })).toThrow('CKB held in its cells: invalid bar height 0');
+    expect(() => bar({ minFill: -1 })).toThrow('CKB held in its cells: invalid minimum fill -1');
+    expect(() => bar({ minFill: 121 })).toThrow('CKB held in its cells: invalid minimum fill 121');
   });
 });
 
@@ -226,7 +226,7 @@ describe('AlignedBar display and class tones (table-rows R2)', () => {
   it('prints a display in place of the integer total, right-aligned in displayWidth px', () => {
     const { container } = render(
       <AlignedBar
-        label="CKB in its cells"
+        label="CKB held in its cells"
         scale={50_000_000_000}
         segments={[{ key: 'ckb', label: 'CKB', value: 46_743_011_404, tone: 'data' }]}
         display={

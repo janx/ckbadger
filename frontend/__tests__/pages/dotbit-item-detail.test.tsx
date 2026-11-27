@@ -111,14 +111,18 @@ it('says a registration its item does not state, and draws no term for it', asyn
   vi.mocked(api.getItemProtocol).mockResolvedValue(protocol);
   render(<Page identityId={evidence.itemId} />);
   expect(
-    await screen.findByText('Its term is not drawn: its registration date is not stated.')
+    // re-pinned on purpose (polish lane L's fix round, READ-L L11): the account cell's own field,
+    // named as its
+    await screen.findByText('Its term is not drawn: its account cell states no registration date.')
   ).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: /^Term/ })).toBeNull();
   const fact = (label: string) =>
     Array.from(document.querySelectorAll('[data-role="metrics"] dl > div')).find(
       (f) => f.querySelector('dt')?.textContent === label
     );
-  expect(fact('Registered')).toHaveTextContent(/^Registerednot stated$/);
+  // re-pinned on purpose (READ-L L11): "date · #block" is the creating block's own time, which
+  // every block has, the list row's one source (the item's createdBlockTimestamp, 2023-11-15 here)
+  expect(fact('Registered')).toHaveTextContent(/^Registered2023-11-15/);
   expect(fact('Expires')).toHaveTextContent('2030-03-18');
   expect(screen.queryAllByRole('alert')).toEqual([]);
 });

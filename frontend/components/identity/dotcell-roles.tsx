@@ -1,3 +1,4 @@
+import { eventWord } from '@/lib/event-words';
 import type { ItemProtocol, DotCellPartyRef } from '@/lib/api';
 import { PartyLockWords } from '@/components/ui/lock-kind';
 import Link from '@/components/ui/link';
@@ -119,7 +120,8 @@ export function DotcellRoles({
       <h3 className="text-text-dim text-small pt-1 font-normal">Owners so far</h3>
       <ol className={cn('flex min-w-0 flex-col sm:flex-row sm:items-stretch', CARD_GUTTER)}>
         {runs.map((run, i) => {
-          const step = i === runs.length - 1 ? 'now' : i === 0 ? 'registered' : '';
+          const step =
+            i === runs.length - 1 ? 'now' : i === 0 ? eventWord('dotcell', 'create') : '';
           const party = run.since.decoded.owner;
           return (
             <li

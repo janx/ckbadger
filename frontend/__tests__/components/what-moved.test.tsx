@@ -214,17 +214,23 @@ describe('WhatMoved, the ribbon form', () => {
         e.textContent,
       ]);
     // U-15 (re-pinned): a lock the registry does not name is 'lock <code hash>'
+    // re-pinned on purpose (polish lane L, 6.1): the ends in the summary form, each exact in its
+    // title (they were the column form, "638.00008888 CKB", "1,070.00000000 CKB")
     expect(ends(from)).toEqual([
-      ['party', '14', `${row('ay02wn')}JoyID638.00008888 CKB`],
-      ['party', '10', `${row('sp7v9m', null)}lock 0x43b2924e…00895d432.00000000 CKB`],
+      ['party', '14', `${row('ay02wn')}JoyID638 CKB`],
+      ['party', '10', `${row('sp7v9m', null)}lock 0x43b2924e…00895d432 CKB`],
     ]);
     expect(ends(to)).toEqual([
-      ['party', '22', `${row('ct4hxv')}JoyID1,070.00000000 CKB`],
+      ['party', '22', `${row('ct4hxv')}JoyID1,070 CKB`],
       // re-pinned on purpose (polish lane H2): the fee's figure is the strip's alone
       ['miner', '2', 'the miner fee'],
     ]);
     // the plate's total is what left the givers, so the fee is inside it
-    expect(ckb.querySelector('[data-flow-total]')).toHaveTextContent('1,070.00008888 CKB in all');
+    expect(ckb.querySelector('[data-flow-total]')).toHaveTextContent('1,070 CKB in all');
+    expect(ckb.querySelector('[data-flow-total] [data-ckb-amount]')).toHaveAttribute(
+      'title',
+      '1,070.00008888 CKB'
+    );
     // lane P1, the ink and size roles: the total is a value, at the plate's 13 px (it was 12)
     expect(typeStepOf(ckb.querySelector('[data-flow-total]')!)).toBe('small');
     // ribbons: one per end, the miner's dashed, a chevron on every receiver
@@ -236,6 +242,21 @@ describe('WhatMoved, the ribbon form', () => {
     );
     expect(svg.querySelectorAll('[data-ribbon="party"] path[fill="none"]')).toHaveLength(3);
     expect(svg.querySelectorAll('path:not([fill="none"])')).toHaveLength(2);
+  });
+
+  // Polish lane L (6.1, ruling 4): the transaction page's one exact amount is its fee; every other
+  // tier-1 amount is the summary form. What moved's ends and its plate's total were the column
+  // form ("1,070.00000000 CKB"), a token's end the exact form, two forms in one figure.
+  it('writes every end and the plate’s total in the summary form, exact in the title (lane L, 6.1)', () => {
+    renderAt(876);
+    const [, ckb] = screen.getAllByRole('group');
+    const amounts = Array.from(ckb.querySelectorAll<HTMLElement>('[data-ckb-amount]'));
+    expect(amounts.length).toBeGreaterThan(0);
+    for (const a of amounts) expect(a).toHaveAttribute('data-form', 'summary');
+    const giver = ckb.querySelector('[data-flow-side="from"] [data-flow-end] [data-ckb-amount]')!;
+    expect(giver).toHaveTextContent(/^638 CKB$/);
+    expect(giver).toHaveAttribute('title', '638.00008888 CKB');
+    expect(ckb.querySelector('[data-flow-total]')).toHaveTextContent(/^1,070 CKB in all$/);
   });
 
   it('tells the page which party or asset is hovered, and nothing on a terminal', () => {
@@ -273,12 +294,13 @@ describe('WhatMoved, the ribbon form', () => {
     const [token, ckb] = screen.getAllByRole('group');
     expect(token.querySelector('[data-flow-side="from"]')).toHaveTextContent(row('bbbbbb'));
     expect(token.querySelector('[data-flow-side="to"]')).toHaveTextContent(row('aaaaaa'));
-    expect(token.querySelector('[data-flow-side="to"]')).toHaveTextContent('25,442.40236569 RGB++');
+    // re-pinned on purpose (polish lane L, 6.1): the summary form, exact in its title
+    expect(token.querySelector('[data-flow-side="to"]')).toHaveTextContent('25,442 RGB++');
     expect(ckb.querySelector('[data-flow-side="from"]')).toHaveTextContent(row('aaaaaa'));
     expect(ckb.querySelector('[data-flow-side="to"]')).toHaveTextContent(row('bbbbbb'));
     const first = ckb.querySelector('[data-flow-side="from"] [data-flow-end]')!;
     expect(first).toHaveAttribute('data-flow-end', 'compensation');
-    expect(first).toHaveTextContent('Nervos DAO compensation175.30634165 CKB');
+    expect(first).toHaveTextContent('Nervos DAO compensation175.3 CKB');
     expect(first.querySelector('.text-gold')).not.toBeNull();
     expect(ckb.querySelector('svg [data-ribbon="compensation"] path')).toHaveAttribute(
       'stroke',
@@ -551,11 +573,12 @@ describe('What moved · one fact, once (polish H2)', () => {
     const { unmount } = renderAt(876, fanOut);
     const [ckb] = screen.getAllByRole('group');
     expect(ckb.querySelector('[data-flow-total]')).toBeNull();
-    expect(ckb.querySelector('[data-flow-side="from"]')).toHaveTextContent('3,000.00008888 CKB');
+    // re-pinned on purpose (polish lane L, 6.1): the summary form
+    expect(ckb.querySelector('[data-flow-side="from"]')).toHaveTextContent('3,000 CKB');
     unmount();
     // two givers, a receiver and the miner: no end states the whole, the plate does
     renderAt(876);
     const [, both] = screen.getAllByRole('group');
-    expect(both.querySelector('[data-flow-total]')).toHaveTextContent('1,070.00008888 CKB in all');
+    expect(both.querySelector('[data-flow-total]')).toHaveTextContent('1,070 CKB in all');
   });
 });

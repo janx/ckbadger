@@ -422,14 +422,19 @@ describe('option A: a run of protocol actions becomes a list, one action per lin
   it('heads 51 deposits as the action once, its count and exact total; nothing of the list inline', () => {
     const { container } = render(<ActivityRow activity={batch} />);
     // Σ (n + 1) × 100 CKB for n = 0…50 = 132,600 CKB, exact.
+    // re-pinned on purpose (polish lane L, 6.1; R5: a feed line writes the summary form, exact in
+    // its title; it was the padded column form, "132,600.00000000 CKB")
     expect(headMain(container)).toHaveTextContent(
-      /^DAO Withdraw Request · 51 deposits · 132,600\.00000000 CKB · Nervos DAO$/
+      /^DAO Withdraw Request · 51 deposits · 132,600 CKB · Nervos DAO$/
     );
     expect(head(container)).not.toHaveTextContent('deposited at');
     expect(within(head(container)).queryByRole('button')).toBeNull();
     const total = head(container).querySelector('[data-role="protocol-total"]') as HTMLElement;
-    // U-16 (re-pinned): the count and its noun, one unit
-    expect(total).toHaveAttribute('title', '132,600.00000000 CKB, the sum of 51\u00a0deposits');
+    // re-pinned on purpose (polish lane L, 6.1; a title only repeats what is visible): the total's
+    // title is its exact value; the count beside it says what it sums (it was "132,600.00000000
+    // CKB, the sum of 51 deposits")
+    expect(total.querySelector('[data-ckb-amount]')).toHaveAttribute('data-form', 'summary');
+    expect(total).not.toHaveAttribute('title');
   });
 
   it('folds the list by default and opens one deposit per 18 px line, folding back with "fewer ↑"', () => {
@@ -449,8 +454,9 @@ describe('option A: a run of protocol actions becomes a list, one action per lin
     expect(rows).toHaveLength(51);
     expect(toggle(container)).toHaveTextContent('fewer ↑');
     expect(toggle(container)).toHaveAttribute('aria-expanded', 'true');
-    expect(rows[0]).toHaveTextContent(/^100\.00000000 CKB · deposited at #6,000,000$/);
-    expect(rows[50]).toHaveTextContent(/^5,100\.00000000 CKB · deposited at #6,000,050$/);
+    // re-pinned on purpose (polish lane L, 6.1): the summary form (it was "100.00000000 CKB")
+    expect(rows[0]).toHaveTextContent(/^100 CKB · deposited at #6,000,000$/);
+    expect(rows[50]).toHaveTextContent(/^5,100 CKB · deposited at #6,000,050$/);
     for (const [n, r] of rows.entries()) {
       expect(r).toHaveClass('leading-row', 'text-small');
       const block = within(r).getByRole('link', {
@@ -460,11 +466,12 @@ describe('option A: a run of protocol actions becomes a list, one action per lin
       // One action of one kind: no line repeats its name.
       expect(r).not.toHaveTextContent('DAO Withdraw Request');
     }
-    // Decimal-aligned: every amount sits in one right-aligned, tabular column of one width.
+    // Every amount sits in one right-aligned, tabular column of one width; re-pinned on purpose
+    // (polish lane L, 6.1): the widest summary figure, "5,100 CKB" (it was "5,100.00000000 CKB", 18)
     const amounts = rows.map(
       (r) => r.querySelector('[data-role="protocol-amount"]') as HTMLElement
     );
-    expect(new Set(amounts.map((a) => a.style.minWidth))).toEqual(new Set(['18ch']));
+    expect(new Set(amounts.map((a) => a.style.minWidth))).toEqual(new Set(['9ch']));
     for (const a of amounts) expect(a).toHaveClass('text-right', 'tabular-nums', 'inline-block');
     fireEvent.click(toggle(container)!);
     expect(listRows(container)).toHaveLength(0);
@@ -491,9 +498,10 @@ describe('option A: a run of protocol actions becomes a list, one action per lin
     fireEvent.click(toggle(container)!);
     const rows = listRows(container).map((r) => r.textContent);
     expect(rows).toHaveLength(7);
-    expect(rows[0]).toBe('DAO Withdraw Request · 100.00000000 CKB · deposited at #6,000,000');
-    expect(rows[3]).toBe('DAO Deposit · 1,000.00000000 CKB locked');
-    expect(rows[6]).toBe('DAO Deposit · 4,000.00000000 CKB locked');
+    // re-pinned on purpose (polish lane L, 6.1): a run's lines are the summary form
+    expect(rows[0]).toBe('DAO Withdraw Request · 100 CKB · deposited at #6,000,000');
+    expect(rows[3]).toBe('DAO Deposit · 1,000 CKB locked');
+    expect(rows[6]).toBe('DAO Deposit · 4,000 CKB locked');
   });
 
   it('keeps two actions inline while the head stays one line at 1440', () => {
@@ -561,14 +569,15 @@ describe('option A: a run of protocol actions becomes a list, one action per lin
       protocolActions: [withdraw(0), withdraw(1), withdraw(2)],
     });
     const { container } = render(<ActivityRow activity={three} />);
+    // re-pinned on purpose (polish lane L, 6.1): a run's lines are the summary form
     expect(headMain(container)).toHaveTextContent(
-      /^DAO Withdraw Request · 3 deposits · 600\.00000000 CKB · Nervos DAO$/
+      /^DAO Withdraw Request · 3 deposits · 600 CKB · Nervos DAO$/
     );
     fireEvent.click(toggle(container)!);
     expect(listRows(container).map((r) => r.textContent)).toEqual([
-      '100.00000000 CKB · deposited at #6,000,000',
-      '200.00000000 CKB · deposited at #6,000,001',
-      '300.00000000 CKB · deposited at #6,000,002',
+      '100 CKB · deposited at #6,000,000',
+      '200 CKB · deposited at #6,000,001',
+      '300 CKB · deposited at #6,000,002',
     ]);
     vi.restoreAllMocks();
   });
@@ -581,7 +590,7 @@ describe('option A: a run of protocol actions becomes a list, one action per lin
     });
     const { container } = render(<ActivityRow activity={two} />);
     expect(headMain(container)).toHaveTextContent(
-      /^DAO Deposit · 2 deposits · 3,000\.00000000 CKB · Nervos DAO$/
+      /^DAO Deposit · 2 deposits · 3,000 CKB · Nervos DAO$/
     );
     expect(toggle(container)).toHaveTextContent('all 2 deposits ↓');
     vi.restoreAllMocks();
@@ -597,7 +606,8 @@ describe('option A: a run of protocol actions becomes a list, one action per lin
     fireEvent.click(toggle(container)!);
     const rows = listRows(container).map((r) => r.textContent);
     expect(rows).toHaveLength(7);
-    expect(rows[6]).toBe('700.00000000 CKB · deposited at #6,000,006 ×2');
+    // re-pinned on purpose (polish lane L, 6.1): a run's lines are the summary form
+    expect(rows[6]).toBe('700 CKB · deposited at #6,000,006 ×2');
   });
 
   it('keeps one action inline, as before', () => {

@@ -61,6 +61,7 @@ beforeEach(() => {
     holdersCount: 90,
     activitiesCount: 184,
     createdAtBlock: 17222190,
+    createdBlockTimestamp: '1700000000000',
   });
   vi.spyOn(api, 'getObjectCollection').mockResolvedValue({
     ...objectCollectionDetailProducer,
@@ -314,11 +315,12 @@ it('opens with the cluster kind, its on-chain description, its composition and a
   );
   const hero = header.querySelector('[data-role="hero"]')!;
   expect(hero.querySelector('[data-role="figure"]')).toHaveTextContent(
-    'objects live90 all live · none burned'
+    // re-pinned on purpose (polish lane L's fix round, §2): Spore's own word for its end
+    'objects live90 all live · none melted'
   );
   // the hero's figure in the summary form (readability R5, re-pinned on purpose: was
   // "28,920.00000000")
-  expect(hero).toHaveTextContent('28,920 CKB held in their cells');
+  expect(hero).toHaveTextContent('28,920 CKB held in its cells');
   expect(
     within(hero as HTMLElement).getByRole('group', { name: 'Object composition' })
     // re-pinned on purpose (polish lane H, 2.3): the set's size is the figure above it, so "all", not "90 of 90"
@@ -340,6 +342,14 @@ it('gives the metrics row the board facts (OB-C8, C7) and the history its mintin
       .getAllByRole('term')
       .map((t) => t.textContent)
   ).toEqual(['Holders', 'Transactions', 'Created', 'Cluster cell held by']);
+  // polish lane L (6.3): when the cluster was created, the date first and its block after it, a
+  // link (it was the block alone, "#17,222,190"): 1,700,000,000,000 ms is 2023-11-15 at UTC+8
+  const created = within(rail).getByText('Created').nextElementSibling as HTMLElement;
+  expect(created).toHaveTextContent(/^2023-11-15 · #17,222,190$/);
+  expect(within(created).getByRole('link', { name: '#17,222,190' })).toHaveAttribute(
+    'href',
+    '/mainnet/blocks/17222190'
+  );
   // Lane A follow-up 3: a transaction carrying a mint and a transfer counts in both (the API's
   // CollectionActivityDailyCounts rule), so the parts are not a partition of the total — the note
   // says so, and the title gives the whole rule.
@@ -370,7 +380,10 @@ it('gives the metrics row the board facts (OB-C8, C7) and the history its mintin
   );
 });
 
-it('says "burned" for the objects no longer live, Spore\'s "melted" kept in the title (C12)', async () => {
+// Renamed and re-pinned on purpose (polish lane L, 6.2, and the title rule: a title repeats only
+// what is visible): the word is the vocabulary's, Spore's end "melted" there (its fix round, §2:
+// Spore's own word), and no hover carries a word the page does not show
+it('says "melted" for the objects no longer live, the vocabulary’s word for Spore, with no title (C12)', async () => {
   const before = await api.getObjectCollection(NERVAPE3X_CLUSTER);
   vi.mocked(api.getObjectCollection).mockResolvedValue({
     ...before,
@@ -381,9 +394,9 @@ it('says "burned" for the objects no longer live, Spore\'s "melted" kept in the 
   });
   const { container } = await page();
   const figure = container.querySelector('[data-role="figure"]') as HTMLElement;
-  const line = within(figure).getByText('of 90 minted · 2 burned');
-  expect(line).toHaveAttribute('title', 'melted, in Spore’s words');
-  expect(container.textContent).not.toMatch(/melted/);
+  const line = within(figure).getByText('of 90 minted · 2 melted');
+  expect(line).not.toHaveAttribute('title');
+  expect(container.textContent).not.toMatch(/burned/);
 });
 
 it('keeps decode coverage and the decoder blueprint in tier 2, as a table (OB-C11, OB-C12)', async () => {

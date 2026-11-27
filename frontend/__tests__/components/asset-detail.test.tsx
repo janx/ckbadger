@@ -1,4 +1,4 @@
-import { render, screen, fireEvent } from '@/__tests__/utils/test-utils';
+import { render, screen, fireEvent, within } from '@/__tests__/utils/test-utils';
 import { ckbAddress } from '@/__tests__/utils/ckb-address';
 import { AssetDetailShell, AssetMetrics, AssetReadState } from '@/components/asset/detail-shell';
 import { ledeRestatements } from '@/__tests__/utils/lede-rule';
@@ -249,6 +249,7 @@ describe('Canonical item cell versions', () => {
     const second = { ...first, txHash: '0x' + '90'.repeat(32), blockNumber: 11 };
     render(
       <CellVersions
+        protocol="dotbit"
         subject="Object"
         history={{
           data: [
@@ -263,8 +264,11 @@ describe('Canonical item cell versions', () => {
     expect(screen.getByRole('heading', { name: 'Cell versions 2' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { name: 'CKB held' })).not.toBeInTheDocument();
     const versions = screen.getByLabelText('Object cell versions');
-    expect(versions).toHaveTextContent('100.00000001');
-    expect(versions).toHaveTextContent('39.00000001');
+    // re-pinned on purpose (polish lane L, 6.1; R5, ruling 4): a version is the summary form, so
+    // the single shannon is kept in its title, exact, one hover away (it was written out)
+    expect(versions).toHaveTextContent('100 CKB');
+    expect(within(versions).getAllByTitle('100.00000001 CKB').length).toBeGreaterThan(0);
+    expect(within(versions).getAllByTitle('39.00000001 CKB').length).toBeGreaterThan(0);
     expect(versions).toHaveTextContent('JoyID');
     expect(screen.getByRole('link', { name: 'Version 2 · current' })).toHaveAttribute(
       'href',
@@ -281,11 +285,14 @@ describe('Canonical item cell versions', () => {
   it('rejects missing versions and an inconsistent occupied byte count', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(() =>
-      render(<CellVersions subject="Object" history={{ data: [version], total: 2 }} />)
+      render(
+        <CellVersions protocol="dotbit" subject="Object" history={{ data: [version], total: 2 }} />
+      )
     ).toThrow('incomplete cell-version history');
     expect(() =>
       render(
         <CellVersions
+          protocol="dotbit"
           subject="Object"
           history={{ data: [{ ...version, occupiedCapacity: '6200000000' }], total: 1 }}
         />

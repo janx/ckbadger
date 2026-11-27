@@ -86,8 +86,21 @@ export function formatEpochFields({ number, index, length }: EpochInfo): string 
   return `${n(number)} · index ${n(index)} · length ${n(length)}`;
 }
 
+/**
+ * An epoch's fraction, `index / length`, in its one written form, as the header writes it:
+ * `770 / 1,313`, grouped, a space either side of the slash (polish lane L, 6.2: the cell page wrote
+ * `1375/1800`, the Fiber delays `1/2`). A fraction that is no place in an epoch (a length of
+ * nothing, an index that is not a count) is refused.
+ */
+export function epochFraction(index: number, length: number): string {
+  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(length) || index < 0 || length <= 0)
+    throw new Error(`epoch fraction ${index} / ${length} is no place in an epoch`);
+  return `${index.toLocaleString('en-US')} / ${length.toLocaleString('en-US')}`;
+}
+
 export function formatEpochPosition(epoch: EpochInfo, block: number): string {
   const { number, index, length } = checkHeaderEpoch(epoch, block);
-  const n = (v: number) => v.toLocaleString('en-US');
-  return `${n(number)} · ${n(index)} / ${n(length)}`;
+  // genesis's header states 0 / 0, which is what it states (BA-41): written as it is
+  if (length === 0) return `${number.toLocaleString('en-US')} · 0 / 0`;
+  return `${number.toLocaleString('en-US')} · ${epochFraction(index, length)}`;
 }

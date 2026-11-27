@@ -47,6 +47,8 @@ export function epochDelayWords(delay: FiberEpochDelay): string {
     index >= length
   )
     throw new Error(`Fiber: invalid epoch delay ${JSON.stringify(delay)}`);
+  // a length of time, the mixed number (polish lane L's fix round, READ-L L10: `epochFraction` is the
+  // header's form for a position in an epoch, "770 / 1,313", and read here as arithmetic)
   const amount = `${epochs.toLocaleString('en-US')}${index ? ` ${index}/${length}` : ''}`;
   return `${amount} epoch${epochs === 1 && index === 0 ? '' : 's'}`;
 }

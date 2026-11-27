@@ -961,6 +961,7 @@ async fn test_search_dotbit_name_hashes_to_its_account_and_opens_its_page() {
     let store = test_store();
     put_dotbit_account(&store, DOTBIT_21523_ID, "21523.bit", false);
     put_dotbit_account(&store, DOTBIT_METASTRIKE_ID, "metastrike.bit", true);
+    seed_creating_headers(&store);
     let app = create_router(test_config(store)).await;
 
     for (query, id) in [

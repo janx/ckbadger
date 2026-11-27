@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { percentOf } from '@/lib/format-unit';
+import { partitionShares, percentOf } from '@/lib/format-unit';
 import { cn } from '@/lib/utils';
 
 export interface FigureBarPart {
@@ -23,7 +23,7 @@ export interface FigureBarProps {
   value: bigint;
   /** The bar's whole, its scale: the figure's own denominator (the figure itself for a partition). */
   of: bigint;
-  /** What the whole is, in the bar's accessible name ("minted / created"). */
+  /** What the whole is, in the bar's accessible name ("minted", "registered"). */
   ofLabel?: string;
   /** What the figure is made of, in bar order; their sum is the figure. */
   parts: readonly FigureBarPart[];
@@ -70,6 +70,20 @@ export function FigureBar({
   const legend = parts.filter((p) => p.printed !== undefined);
   // geometry: a part's width in % of the whole; every figure printed stays exact
   const widthOf = (part: bigint) => (Number(part) / Number(of)) * 100;
+  // a bar whose parts are its whole is a partition: a pair of parts reads as 100, the first as
+  // listed first (polish lane L, 6.1; `partitionShares`), three or more are each the cut; a figure
+  // below its whole states each part's share of that whole
+  const shares =
+    of === BigInt(0)
+      ? []
+      : value === of
+        ? partitionShares(
+            parts.map((p) => p.value),
+            of,
+            label
+          )
+        : parts.map((p) => percentOf(p.value, of));
+  const shareOf = (p: FigureBarPart) => shares[parts.indexOf(p)];
   return (
     <div
       data-figure-bar
@@ -97,7 +111,7 @@ export function FigureBar({
         <div
           data-figure-track
           role="img"
-          aria-label={`${label}: ${parts.map((p) => `${p.label} ${percentOf(p.value, of)}`).join(', ')}${ofLabel ? ` of ${ofLabel}` : ''}`}
+          aria-label={`${label}: ${parts.map((p) => `${p.label} ${shareOf(p)}`).join(', ')}${ofLabel ? ` of ${ofLabel}` : ''}`}
           className="bg-bar-track mt-3 flex h-2 w-full overflow-hidden"
         >
           {parts.map((p) => (
@@ -118,7 +132,7 @@ export function FigureBar({
               <dt className="text-text-dim">{p.label}</dt>
               <dd>
                 {p.printed}
-                {of > BigInt(0) && <span className="text-text ml-2">{percentOf(p.value, of)}</span>}
+                {of > BigInt(0) && <span className="text-text ml-2">{shareOf(p)}</span>}
               </dd>
             </div>
           ))}

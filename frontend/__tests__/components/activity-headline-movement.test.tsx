@@ -122,13 +122,14 @@ it('names a .cell ring_relink as the ring pointer it changed, without throwing',
   // re-pinned on purpose (the page-phase review's NOTE 6): the name is a fact of the action, not
   // what was done, so the label (the row's title, which the fold compares) carries none; the
   // note says it ("for apt.cell"). It read ".cell · ring pointer changed for apt.cell".
-  expect(protocolActionLabel(ringRelink)).toBe('.cell · ring pointer changed');
+  // re-pinned on purpose (polish lane L, 6.2): the action in the boards' voice, the vocabulary's
+  expect(protocolActionLabel(ringRelink)).toBe('.cell · Ring pointer changed');
   expect(protocolActionNoteParts(ringRelink, 'row', 'summary').map(textOf)).toEqual([
     'for apt.cell',
   ]);
   // A ring_relink names no participants and moves no items; it labels on its own.
   expect(protocolActionLabel({ ...ringRelink, metadata: { changes: ['next'] } })).toBe(
-    '.cell · ring pointer changed'
+    '.cell · Ring pointer changed'
   );
   expect(
     protocolActionNoteParts({ ...ringRelink, metadata: { changes: ['next'] } }, 'row', 'summary')
@@ -165,6 +166,24 @@ it('names a .cell ring_relink as the ring pointer it changed, without throwing',
     })
   );
 });
+
+// polish lane L's fix round (READ-L L2): a .bit action in the global feed takes the vocabulary's
+// word, the one its item's own feed says (it printed the raw action, ".bit · confirm proposal",
+// beside "Registered"); a DAS action the vocabulary has no word for is said verbatim, as there
+it('names a .bit action in the vocabulary’s words, an unknown DAS action verbatim', () => {
+  const dotbit = (action: string) => ({
+    protocol: 'dotbit',
+    protocolName: '.bit',
+    action,
+    metadata: {},
+  });
+  expect(protocolActionLabel(dotbit('confirm_proposal'))).toBe('.bit · Registered');
+  expect(protocolActionLabel(dotbit('recycle_expired_account'))).toBe('.bit · Recycled');
+  expect(protocolActionLabel(dotbit('transfer_account'))).toBe('.bit · Transferred');
+  expect(protocolActionLabel(dotbit('lock_account_for_cross_chain'))).toBe(
+    '.bit · lock account for cross chain'
+  );
+});
 it('shows a register beside the ring_relink it caused in one transaction', () => {
   const activity: GlobalActivity = activityRead<GlobalActivity>({
     ...feedSamples.tokenTransfer,
@@ -187,11 +206,11 @@ it('shows a register beside the ring_relink it caused in one transaction', () =>
     ],
   });
   render(<ActivityRow activity={activity} />);
-  expect(screen.getByText('.cell · register')).toBeInTheDocument();
+  expect(screen.getByText('.cell · Registered')).toBeInTheDocument();
   // re-pinned on purpose (NOTE 6): the name in the action's note, not its label
   // re-pinned (polish 2026-11-26, 4.5): the separator dot is one unit with the word after it
   // (`· ring`), so the words stand in two elements; the row reads them as one line
-  expect(screen.getByRole('article')).toHaveTextContent('.cell · ring pointer changed');
+  expect(screen.getByRole('article')).toHaveTextContent('.cell · Ring pointer changed');
   expect(screen.getByText('for apt.cell')).toBeInTheDocument();
   expect(screen.queryByTestId('activity-read-error')).not.toBeInTheDocument();
 });

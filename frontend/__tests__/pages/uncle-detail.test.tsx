@@ -127,7 +127,8 @@ describe('Uncle detail page', () => {
     expect(screen.getByText('0xaabbccddeeff00112233')).toBeInTheDocument();
     expect(screen.getByText('1,210,829,853,049,231,829')).toBeInTheDocument();
     const decoded = screen.getByLabelText('Decoded DAO header');
-    expect(decoded).toHaveTextContent('65,862,172,919.14818600');
+    // re-pinned on purpose (polish lane L, 6.1): the evidence tier's exact form, trailing zeros dropped
+    expect(decoded).toHaveTextContent('65,862,172,919.148186 CKB');
     expect(decoded).toHaveTextContent('1.2065094518945692');
     expect(decoded).toHaveTextContent('S · compensation still owed + the burnt share');
     expect(screen.getByText(blockUncle.dao.raw)).toBeInTheDocument();

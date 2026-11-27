@@ -7,7 +7,7 @@ import { LockWordsView, partyLock } from '@/components/ui/lock-kind';
 import { TapOrHoverHint } from '@/components/ui/tap-or-hover-hint';
 import { TerminalPanel } from '@/components/ui/terminal-panel';
 import { formatStandard } from '@/components/activity-event-row';
-import { CkbAmount } from '@/components/ui/ckb-amount';
+import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import { ParticipantRefView } from '@/components/participant-ref';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import type { GlobalActivity, ParticipantInfo } from '@/lib/api';
@@ -17,7 +17,6 @@ import {
   getObjectDetailHref,
   getTokenDetailHref,
 } from '@/lib/detail-routes';
-import { formatTokenBalanceWithRawMarker } from '@/lib/format-asset';
 import { formatCount } from '@/lib/format-count';
 import {
   daoStepsOf,
@@ -152,17 +151,21 @@ function assetHref(asset: FlowAsset): string | null {
   }
 }
 
-/** An end's exact amount in the asset's unit; an object or identity moves whole, so none. */
+/**
+ * An end's amount in the asset's unit, in the summary form, its exact value in its title (ruling 4
+ * of 2026-11-26: the transaction page's one exact amount is its fee; polish lane L, 6.1: the ends
+ * were the column form, a token's the exact form); an object or identity moves whole, so none.
+ */
 function Amount({ asset, amount, size }: { asset: FlowAsset; amount: bigint; size: ShortSize }) {
   if (asset.kind === 'ckb')
-    return <CkbAmount form="column" shannons={amount} signed={false} tone="plain" />;
+    return <CkbAmount form="summary" shannons={amount} signed={false} tone="plain" />;
   if (asset.kind !== 'token') return null;
   const decimals = asset.item.decimals ?? null;
   // A token without known decimals is written in raw units and marked so; its name stays on the
   // plate, so a long hash never wraps a 40 px end onto a second line.
   return (
     <span className="text-text-bright tabular-nums">
-      {formatTokenBalanceWithRawMarker(amount.toString(), decimals)}
+      <TokenAmount form="summary" amount={amount.toString()} decimals={decimals} />
       {decimals !== null && (
         <>
           {' '}

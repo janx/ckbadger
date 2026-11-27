@@ -613,6 +613,13 @@ fn gallery_read(
             "chainTime".into(),
             json!(mint_header.chain_time_ms.to_string()),
         );
+        // The minting block's own header time (ms, the item rows' `createdBlockTimestamp`), what the
+        // row's "date · #block" says, so a reader who follows the block link reads the same date;
+        // `chainTime` stays for the calendar that files it (polish lane L's fix round, READ-L L11).
+        object.insert(
+            "createdBlockTimestamp".into(),
+            json!(mint_header.timestamp.to_string()),
+        );
         object.insert("txHash".into(), json!(current.response.tx_hash));
         object.insert("outputIndex".into(), json!(current.response.output_index));
         data.push(item);

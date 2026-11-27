@@ -1,5 +1,6 @@
 import { lineRuns } from '@/__tests__/utils/line-runs';
 import { JOYID_CODE_HASH, LONG_ARGS_JOYID, seededAddress } from '@/__tests__/utils/ckb-address';
+import { expectBreaksOnlyAfterSeparators } from '@/__tests__/utils/raw-amount';
 import { render, screen, fireEvent, within, cleanup } from '@/__tests__/utils/test-utils';
 import { AssetHistory } from '@/components/asset/asset-history';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
@@ -178,8 +179,11 @@ describe('Asset history', () => {
       expect(
         [...readout.querySelectorAll('[data-role^="readout-"]')].map((p) => p.textContent)
       ).toEqual([
-        // re-pinned on purpose (fix round, G8): each part's amount beside its share
-        '2024-01-08 · held 200 CKB · occupied 61 CKB, 30.49% · free 139 CKB, 69.50%',
+        // re-pinned on purpose (fix round, G8): each part's amount beside its share; re-pinned on
+        // purpose again (polish lane L, 6.1, its fix round): occupied and free of what is held are a
+        // pair and read as 100, occupied its cut (30.4999998… → 30.49, as every other statement of
+        // it), free what is left (69.51)
+        '2024-01-08 · held 200 CKB · occupied 61 CKB, 30.49% · free 139 CKB, 69.51%',
         'Latest complete week, from 2024-01-01: 3 transfers · peak 200 CKB on 2024-01-08',
       ]);
       expect(readout.querySelectorAll('[title="200.00000001 CKB"]')).toHaveLength(2);
@@ -343,6 +347,54 @@ describe('Asset history', () => {
     fireEvent.click(screen.getByText('Every change to the supply (1)'));
     expect(screen.getByRole('table', { name: 'Mints and burns' })).toHaveTextContent('2024-01-02');
     expect(screen.getByText(/Event dates use raw block timestamps/)).toHaveTextContent('UTC+8');
+  });
+  // polish lane L's fix round (READ-L L3): every raw amount that may wrap breaks after a separator
+  // and stands under no nowrap ancestor: the readout's supply, a supply change and the supply after
+  it('lets a raw supply break after its separators in the readout and the phone rows', () => {
+    atContainerWidth(358);
+    atViewportWidth(390);
+    const raw = '123456789012345678901234567890123456789012';
+    try {
+      render(
+        <AssetHistory
+          assetClass="tokens"
+          weeklyNoun="transfers"
+          daily={daily.map((day) => ({ ...day, supply: raw }))}
+          weekly={[]}
+          completeThrough="2024-01-08"
+          token={{ symbol: null, decimals: null }}
+          supplyEvents={{
+            total: 1,
+            rows: [
+              {
+                txHash: '0xaa',
+                blockNumber: 10,
+                txIndex: 0,
+                transferSequence: 0,
+                timestamp: String(Date.parse('2024-01-01T16:30:00Z')),
+                kind: 'mint',
+                amount: raw,
+                supplyAfter: raw,
+                lockHash: `0x${'bb'.repeat(32)}`,
+                address: null,
+                lockCodeHash: null,
+                lockKind: null,
+              },
+            ],
+          }}
+        />
+      );
+      const readout = screen.getByLabelText('History readout');
+      expectBreaksOnlyAfterSeparators(readout.querySelector('[data-token-amount]')!);
+      fireEvent.click(screen.getByText('Every change to the supply (1)'));
+      const [row] = screen.getAllByTestId('supply-event-row-mobile');
+      const amounts = row.querySelectorAll('[data-token-amount]');
+      expect(amounts).toHaveLength(2);
+      for (const amount of amounts) expectBreaksOnlyAfterSeparators(amount);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
   });
   it('writes a supply change as a phone row at 358 px: change and date · supply after · where and to whom', () => {
     atContainerWidth(358);

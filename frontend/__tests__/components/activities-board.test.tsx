@@ -1,3 +1,5 @@
+// Re-pinned on purpose (polish lane L, 6.2): a day without its year keeps the date's separator,
+// "11-26" (lib/daily-series.ts dayLabel; it was "11/26").
 /**
  * The Activities board (Activities / ActivitiesDao / ActivitiesObjects, report A): chip names and
  * order, quiet states in sentence case, day dividers on the site's one UTC+8 clock (D2), and
@@ -127,7 +129,7 @@ describe('Activities board (TX-30, TX-32, TX-29)', () => {
     vi.mocked(api.getGlobalActivities).mockResolvedValue(page([]));
     render(<ActivitiesStreamExplorer summary={dailyActivities[0]} />);
     const all = await screen.findByRole('radio', { name: /^all/ });
-    expect(all).toHaveAttribute('title', expect.stringMatching(/ on \d\d\/\d\d \(UTC\+8\)$/));
+    expect(all).toHaveAttribute('title', expect.stringMatching(/ on \d\d-\d\d \(UTC\+8\)$/));
     expect(screen.queryByText(/^Yesterday’s counts \(UTC\+8\)\.$/)).toBeNull();
   });
 

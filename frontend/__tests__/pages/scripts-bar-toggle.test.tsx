@@ -103,7 +103,9 @@ describe('Scripts bar: the occupied share alone (readability B5; was the D2 swit
   it('draws occupied ÷ CKB in the cells, a 2 px mark under 2 px, and prints the CKB beside', async () => {
     renderAt('/mainnet/scripts');
     const table = await screen.findByRole('table', { name: 'Scripts' });
-    expect(within(table).getAllByRole('columnheader')[3]).toHaveTextContent(/^CKB in its cells$/);
+    expect(within(table).getAllByRole('columnheader')[3]).toHaveTextContent(
+      /^CKB held in its cells$/
+    );
     expect(await fill('Half')).toBeCloseTo(0.5, 3);
     // 0.14 % is under 2 px of the track: still a 2 px mark (T4); zero stays empty.
     const row = within(table).getByRole('link', { name: 'Big' }).closest('tr') as HTMLElement;

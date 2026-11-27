@@ -21,10 +21,12 @@ export function DaoHeaderFields({
   arIsRate?: boolean;
 }) {
   return (
+    // the fields in the exact form (R5; polish lane L, 6.1): sentences of the evidence tier, not a
+    // table column, so no padding ("5,191,101,386 CKB", it was "5,191,101,386.00000000 CKB")
     <div className="mt-2 space-y-2" aria-label="Decoded DAO header">
       <p className="max-w-measure">
         <span className="text-text-dim">C · total issued </span>
-        <CkbAmount form="column" shannons={dao.C} signed={false} tone="plain" />
+        <CkbAmount form="exact" shannons={dao.C} signed={false} tone="plain" />
       </p>
       <p className="max-w-measure">
         {arIsRate ? (
@@ -45,11 +47,11 @@ export function DaoHeaderFields({
       </p>
       <p className="max-w-measure">
         <span className="text-text-dim">S · compensation still owed + the burnt share </span>
-        <CkbAmount form="column" shannons={dao.S} signed={false} tone="plain" />
+        <CkbAmount form="exact" shannons={dao.S} signed={false} tone="plain" />
       </p>
       <p className="max-w-measure">
         <span className="text-text-dim">U · protocol occupied </span>
-        <CkbAmount form="column" shannons={dao.U} signed={false} tone="plain" />
+        <CkbAmount form="exact" shannons={dao.U} signed={false} tone="plain" />
       </p>
       <p className="text-text text-body max-w-measure">
         S counts the burnt share alongside compensation still owed to live deposits; it holds

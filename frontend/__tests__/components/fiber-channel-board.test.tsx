@@ -237,9 +237,10 @@ describe('FiberChannelBoard', () => {
     const bars = container.querySelectorAll('[data-split="left"]');
     expect(bars).toHaveLength(2);
     const close = bars[1].closest('[data-split-bar]') as HTMLElement;
+    // re-pinned on purpose (polish lane L, 6.1): the summary form, each exact in its title
     expect(
       Array.from(close.querySelectorAll('[data-ckb-amount]')).map((el) => el.textContent)
-    ).toEqual(['899.99998733 CKB', '161.99999545 CKB']);
+    ).toEqual(['899.99 CKB', '161.99 CKB']);
     expect(close).toHaveTextContent(
       'at the close, 2025-03-15 · net received in the settlement transaction, payout and change alike'
     );
@@ -345,6 +346,8 @@ describe('FiberChannelBoard', () => {
       <FiberChannelBoard channel={forceClosed as FiberChannelDetail} evidence={waitingEvidence} />
     );
     expect(screen.getByText('Delay · 8 bytes, LE').nextElementSibling).toHaveTextContent(
+      // polish lane L's fix round (READ-L L10): a delay is a length of time, written as it was;
+      // the header's position form ("770 / 1,313") is for a position in an epoch
       '0x01000000000100a0 = 0xa000010000000001 · relative · 1 + 0/1 epoch'
     );
     expect(screen.queryByText('11529216145580097537')).toBeNull();
@@ -557,10 +560,16 @@ describe('FiberChannelBoard', () => {
       .parentElement!.parentElement!;
     const flows = (kind: string) =>
       Array.from(section.querySelectorAll(`[data-flow="${kind}"]`)).map((el) => el.textContent);
-    // the API's openingPartyFlows, exact: the page of the thing itself
+    // the API's openingPartyFlows; re-pinned on purpose (polish lane L, 6.1; ruling 4: at most one
+    // exact amount in a page's tier 1): the summary form, each exact in its title (it was exact)
     expect(flows('in')).toEqual(['in 1,500 CKB', 'in 1,500 CKB']);
-    expect(flows('back')).toEqual(['back 499.99999431 CKB', 'back 1,437.99999649 CKB']);
-    expect(flows('net')).toEqual(['net +1,000.00000569 CKB', 'net +62.00000351 CKB']);
+    expect(flows('back')).toEqual(['back 499.99 CKB', 'back 1,437 CKB']);
+    expect(flows('net')).toEqual(['net +1,000 CKB', 'net +62 CKB']);
+    expect(
+      Array.from(section.querySelectorAll('[data-flow="net"] [data-ckb-amount]')).map((el) =>
+        el.getAttribute('title')
+      )
+    ).toEqual(['+1,000.00000569 CKB', '+62.00000351 CKB']);
     // each party is the row's key, out of the quiet ink
     const parties = within(section).getAllByRole('link', { name: /^ckb1…/ });
     expect(parties).toHaveLength(2);

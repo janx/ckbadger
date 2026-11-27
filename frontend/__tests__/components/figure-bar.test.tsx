@@ -40,7 +40,7 @@ describe('FigureBar', () => {
   it('draws a partition of the figure whole, with its legend under it (CKB held)', () => {
     render(
       <FigureBar
-        label="CKB held in their cells"
+        label="CKB held in its cells"
         figure="1,000 CKB"
         value={BigInt(100_000_000_000)}
         of={BigInt(100_000_000_000)}
@@ -63,15 +63,42 @@ describe('FigureBar', () => {
         size="section"
       />
     );
-    const group = screen.getByRole('group', { name: 'CKB held in their cells' });
+    const group = screen.getByRole('group', { name: 'CKB held in its cells' });
     // the title stands in the bar's own cell, over its figure
-    expect(group.firstElementChild).toHaveTextContent('CKB held in their cells');
+    expect(group.firstElementChild).toHaveTextContent('CKB held in its cells');
     const track = within(group).getByRole('img', {
-      name: 'CKB held in their cells: occupied 95.00%, free 5.00%',
+      name: 'CKB held in its cells: occupied 95.00%, free 5.00%',
     });
     expect(fill(track).reduce((a, b) => a + b, 0)).toBeCloseTo(100, 9);
     expect(group).toHaveTextContent('occupied950 CKB95.00%');
     expect(group).toHaveTextContent('free50 CKB5.00%');
+  });
+
+  // Polish lane L (6.1; the owner: percentages in a pair add up to 100): a cluster's CKB held read
+  // occupied 99.98% · free 0.01% (99.99). Occupied and free are a pair (`pairPercents`).
+  it('writes a pair’s shares as 100, the bar’s name and its legend alike (lane L, 6.1)', () => {
+    render(
+      <FigureBar
+        label="CKB held"
+        figure="1,090,672"
+        value={BigInt(109_067_222_027_837)}
+        of={BigInt(109_067_222_027_837)}
+        parts={[
+          {
+            key: 'occupied',
+            label: 'occupied',
+            value: BigInt(109_048_600_000_000),
+            color: 'x',
+            printed: 'a',
+          },
+          { key: 'free', label: 'free', value: BigInt(18_622_027_837), color: 'y', printed: 'b' },
+        ]}
+        size="section"
+      />
+    );
+    // occupied is 99.9829…%, its cut 99.98 (as every other statement of it); free what is left
+    expect(screen.getByRole('img')).toHaveAccessibleName('CKB held: occupied 99.98%, free 0.02%');
+    expect(screen.getByRole('group')).toHaveTextContent('occupieda99.98%freeb0.02%');
   });
 
   it('refuses a bar whose parts are not the figure', () => {
@@ -104,7 +131,7 @@ describe('FigureBar', () => {
   it('draws no track when its whole is nothing', () => {
     render(
       <FigureBar
-        label="CKB held in their cells"
+        label="CKB held in its cells"
         figure="0 CKB"
         value={BigInt(0)}
         of={BigInt(0)}

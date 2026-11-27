@@ -379,7 +379,9 @@ it('retains recycled name protocol history without a live cell or sale', async (
   };
   vi.mocked(api.getItemCellVersions).mockResolvedValue(history);
   render(<Page identityId="alice" />);
-  expect(await screen.findByText('Recycled')).toHaveAttribute('data-identity-state', 'recycled');
+  // re-pinned on purpose (polish lane L's fix round, READ-L L2): a recycled name is the .cell's
+  // end, its pill worded from the one vocabulary ("Recycled", the .cell's own word)
+  expect(await screen.findByText('Recycled')).toHaveAttribute('data-identity-state', 'ended');
   expect(await screen.findByText('no live cell')).toBeInTheDocument();
   expect(screen.queryByRole('heading', { name: 'For sale' })).not.toBeInTheDocument();
   expect(await screen.findByLabelText('Raw item evidence')).toBeInTheDocument();

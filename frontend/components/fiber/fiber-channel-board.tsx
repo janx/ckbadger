@@ -66,6 +66,7 @@ export function formatEpochDelay(delay: FiberEpochDelay, raw: string): string {
     index >= length
   )
     throw new Error(`Fiber delay ${raw}: invalid decoded epoch ${JSON.stringify(delay)}`);
+  // a length of time, its decoded fields as they were (READ-L L10: not the header's position form)
   return `relative · ${epochs.toLocaleString('en-US')} + ${index}/${length} epoch${epochs === 1 && index === 0 ? '' : 's'}`;
 }
 
@@ -109,14 +110,12 @@ function PartyLink({ party, look = 'inline' }: { party: Party; look?: LinkLook }
 }
 
 /**
- * The channel's own figures, exact (readability R5: the page of the thing itself), its trailing
- * zeros dropped; a sentence's figure is the summary, its exact value in its title.
+ * The channel's figures in the summary form, each exact in its title: the owner's ruling 4 of
+ * 2026-11-26 (at most one exact amount in a page's tier 1, every other the summary form; polish
+ * lane L, 6.1: the per-party opening figures were exact, "549.99997176").
  */
-const exact = (shannons: string | bigint, signed = false) => (
-  <CkbAmount form="exact" shannons={BigInt(shannons)} signed={signed} tone="plain" />
-);
-const summary = (shannons: string | bigint) => (
-  <CkbAmount form="summary" shannons={BigInt(shannons)} signed={false} tone="plain" />
+const summary = (shannons: string | bigint, signed = false) => (
+  <CkbAmount form="summary" shannons={BigInt(shannons)} signed={signed} tone="plain" />
 );
 
 /** The opening flows of the two observed parties, in their order, when both put CKB in. */
@@ -915,15 +914,15 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                       </span>
                       <span className="text-text">
                         <span data-flow="in" className="whitespace-nowrap">
-                          in {exact(flow.openingInputCapacity)}
+                          in {summary(flow.openingInputCapacity)}
                         </span>{' '}
                         ·{' '}
                         <span data-flow="back" className="whitespace-nowrap">
-                          back {exact(flow.openingOutputCapacity)}
+                          back {summary(flow.openingOutputCapacity)}
                         </span>{' '}
                         ·{' '}
                         <span data-flow="net" className="whitespace-nowrap">
-                          net {exact(flow.observedNetInput, true)}
+                          net {summary(flow.observedNetInput, true)}
                         </span>
                       </span>
                     </span>
@@ -1114,7 +1113,7 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                                 <ShortId value={output.ownerLockHash} kind="hash" size="row" />
                               </span>
                             )}{' '}
-                            · {exact(output.capacity)}
+                            · {summary(output.capacity)}
                           </span>
                         </span>
                       );

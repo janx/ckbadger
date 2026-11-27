@@ -164,6 +164,49 @@ describe('an address page folds its own runs (B4 item 5)', () => {
     expect(drawn()).toEqual(['Token burn', 'Token sent', 'Token mint', 'Token received']);
   });
 
+  // polish lane L's fix round (READ-L L2): objects made or ended in a transaction take their own
+  // protocol's word from the one vocabulary (it said "Minted N objects" and "Burnt N objects" of any
+  // protocol); an object the index has not read yet (a pool row's, no role) says so
+  const objects = (
+    n: number,
+    movement: 'mint' | 'burn',
+    roles: readonly ('spore' | 'cluster' | 'mnft_token' | null)[]
+  ): Activity => ({
+    ...update(n),
+    typeCalls: [],
+    ckbDelta: '0',
+    itemDeltas: roles.map((role, i) => ({
+      kind: 'object' as const,
+      objectId: `0x${String(n * 10 + i)
+        .padStart(2, '0')
+        .repeat(32)}`,
+      delta: movement === 'mint' ? 1 : -1,
+      role,
+      movement,
+    })),
+  });
+  it('heads objects made or ended in their own protocol’s word', () => {
+    render(
+      <AddressActivities
+        more={false}
+        rows={[
+          objects(1, 'mint', ['spore', 'spore']),
+          objects(2, 'mint', ['mnft_token']),
+          objects(3, 'mint', ['cluster', 'spore', 'spore']),
+          objects(4, 'burn', ['mnft_token', 'mnft_token']),
+          objects(5, 'mint', [null, null]),
+        ]}
+        address={addressFixture}
+      />
+    );
+    const heads = drawn();
+    expect(heads[0]).toMatch(/^Minted 2\sobjects/);
+    expect(heads[1]).toMatch(/^Issued 1\sobject/);
+    expect(heads[2]).toMatch(/^Created 1\sobject, minted 2\sobjects/);
+    expect(heads[3]).toMatch(/^Burned 2\sobjects/);
+    expect(heads[4]).toMatch(/^2\sobjects not indexed yet/);
+  });
+
   it('refuses an item an older API states no movement of, by name', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { movement: _gone, ...older } = moved(1, '-100', 'burn').itemDeltas[0] as {

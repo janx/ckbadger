@@ -8,6 +8,7 @@ import type {
   DotbitBitCellRef,
 } from '@/lib/api';
 import { isNotFoundApiError } from '@/lib/api';
+import { createdTime } from '@/lib/created-time';
 import { isBadRequestApiError } from '@/lib/api-errors';
 import { normalizeAssetId } from '@/lib/asset-utils';
 import { askIdentityReads, CanonicalIdentityDetail } from '@/components/asset/identity-detail';
@@ -35,7 +36,6 @@ export interface IdentityItemDetailConfig {
     backHref: string;
     defaultTitle: string;
     notFoundMsg: string;
-    recycledMsg: string;
     showExpiry: boolean;
     showVisualization?: boolean;
   };
@@ -122,6 +122,12 @@ function ScopedIdentity({ config, identityId }: Props) {
       // a `.bit` account's registration is its item's, what the stored row has; none where the
       // item carries no `registeredAt`
       registeredAt={config.standard === 'dotbit' ? (item.registeredAt ?? null) : undefined}
+      // its creating block's own time, what "date · #block" says, as the list row does (READ-L L11)
+      createdBlockTimestamp={
+        config.standard === 'dotbit'
+          ? createdTime(item.createdBlockTimestamp, `.bit account ${item.nftId}`)
+          : undefined
+      }
       // a `.bit` account no witness has named: the head names it by its id
       namelessId={config.standard === 'dotbit' && item.name === null ? item.nftId : undefined}
     />

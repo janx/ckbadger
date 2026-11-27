@@ -248,13 +248,15 @@ describe('the m-NFT token page of an id with two cells', () => {
     await screen.findByRole('region', { name: 'History' });
     expectNoOneChainWords();
     // each version by its own state: the first "Issued", any other "Created", live or spent
-    expect(historyLabels()).toEqual(['Issued · live', 'Created · spent', 'Created · live']);
+    // re-pinned on purpose (polish lane L's fix round, READ-L L2): each issue of the id is an issue,
+    // in the m-NFT's own word (the others read "Created")
+    expect(historyLabels()).toEqual(['Issued · live', 'Issued · spent', 'Issued · live']);
   });
 
   it('labels each version by its own state where the history is not one chain (P2)', async () => {
     for (const [fixture, labels] of [
-      [bothLive, ['Issued · live', 'Created · live']],
-      [bothSpent, ['Issued · spent', 'Created · spent']],
+      [bothLive, ['Issued · live', 'Issued · live']],
+      [bothSpent, ['Issued · spent', 'Issued · spent']],
     ] as const) {
       const answers = fixture as unknown as Answers;
       serve(answers);

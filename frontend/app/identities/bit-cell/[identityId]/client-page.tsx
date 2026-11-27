@@ -21,7 +21,6 @@ const bitCellConfig: IdentityItemDetailConfig = {
     backHref: '/identities/bit-cell',
     defaultTitle: '.bit Cell identity',
     notFoundMsg: '.bit Cell identity not found',
-    recycledMsg: 'Recycled .bit Cell identity has no live cell.',
     showExpiry: true,
     showVisualization: true,
   },

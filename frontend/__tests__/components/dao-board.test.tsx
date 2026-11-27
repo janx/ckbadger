@@ -615,7 +615,9 @@ describe('DaoBoard hero (DAO-9, DAO-10; hierarchy v3 R11, R13)', () => {
       expect(t.nextElementSibling).toHaveClass('text-section', 'text-text-bright');
     }
     expect(metric('Estimated APC')).toHaveTextContent(/^1\.99%$/);
-    expect(metric('Compensation, last 365 days')).toHaveTextContent(/^2\.0000%$/);
+    // re-pinned on purpose (polish lane L, 6.1): one row, one precision; both rates are the one
+    // percentage, two decimals cut (it was "2.0000%" beside "1.99%")
+    expect(metric('Compensation, last 365 days')).toHaveTextContent(/^2\.00%$/);
     // depositorsChange24h, signed (−3 in the fixture), inline and quiet.
     expect(metric('Depositors')).toHaveTextContent(/^2 · −3 in 24 h$/);
     expect(metric('Deposits')).toHaveTextContent(/^2 · 2 withdrawals requested$/);
@@ -808,14 +810,17 @@ describe('DaoBoard secondary issuance (DAO-7; hierarchy v3 R12)', () => {
     // lane exactness, part B2: of 7 CKB, the miners' 1 is 14.285…%, 14.28% (half up 14.28%), the depositors' and the
     // burnt 3 each 42.857…%, 42.85% (half up 42.85%); of the depositors' 3, 2 unclaimed 66.66%
     // (half up 66.66%), 1 claimed 33.33%
+    // polish lane L's fix round (§1): the issuance three ways is each the cut and claims no sum
     expect(label('miners')).toBe('miners 14.28%');
     expect(label('compensation')).toBe('depositors 42.85%');
     expect(label('burnt')).toBe('burnt 42.85% · no cell can ever claim it');
     // CH-14 (re-pinned): the depositors' two parts take the one percentage, two decimals (was one)
     // re-pinned for lane exactness, part A (A7): the compensation not yet claimed is "unclaimed", as the Supply
     // and secondary-issuance charts call it, and the rest "claimed" (were "paid out", "still owed")
+    // re-pinned on purpose (polish lane L, 6.1; the owner: percentages in a pair add up to 100):
+    // claimed and unclaimed are a pair, claimed its cut, unclaimed what is left
     expect(label('paid')).toBe('claimed 33.33%');
-    expect(label('owed')).toBe('unclaimed 66.66%');
+    expect(label('owed')).toBe('unclaimed 66.67%');
     // No exact amount and no word under the boxes.
     expect(svg.textContent).not.toMatch(/\.\d{8}/);
     expect(svg.querySelector('[data-placeholder]')).toBeNull();
@@ -964,11 +969,12 @@ describe('DaoBoard secondary issuance (DAO-7; hierarchy v3 R12)', () => {
     // stood: at 12 px a glyph is 7.2 px, "claimed 33.33%" 9 + 6 + 14 × 7.2 = 115.8 px (was
     // 123.0), "unclaimed 66.66%" 9 + 6 + 16 × 7.2 = 130.2 px (was 137.4), each from its box's
     // left edge where it runs on to the drawing's end, else ending at its box's right edge
+    // re-pinned on purpose (polish lane L, 6.1): the pair claimed / unclaimed reads as 100
     expect([...svg.querySelectorAll('[data-under-label]')].map((g) => g.textContent)).toEqual([
       'miners 14.28%',
       'depositors 42.85%',
       'claimed 33.33%',
-      'unclaimed 66.66%',
+      'unclaimed 66.67%',
     ]);
     expect(within(issuance()).queryByRole('list', { name: 'Secondary issuance parts' })).toBeNull();
     expect(
@@ -1031,12 +1037,14 @@ describe('DaoBoard secondary issuance on a phone (PB-25)', () => {
     expect(label('total')).toBe('secondary issuance since genesis 7 CKB');
     expect(label('miners')).toBeNull();
     expect(label('compensation')).toBeNull();
+    // the issuance three ways, each the cut (polish lane L's fix round)
     expect(label('burnt')).toBe('burnt 42.85%');
     expect(label('owed')).toBeNull();
     const under = (key: string) =>
       svg.querySelector(`[data-under-label="${key}"]`)?.textContent ?? null;
     expect(under('compensation')).toBe('depositors 42.85%');
-    expect(under('owed')).toBe('unclaimed 66.66%');
+    // re-pinned on purpose (polish lane L, 6.1): the pair claimed / unclaimed reads as 100
+    expect(under('owed')).toBe('unclaimed 66.67%');
   });
 });
 
@@ -1055,6 +1063,9 @@ describe('DaoBoard how a deposit grows (DAO-8, DAO-9)', () => {
         // "+200.00000000")
       ).toHaveTextContent(/^\+200 CKB$/)
     );
+    // polish lane L (6.1, ruling 4): the calculator's answer is the summary form, not the page's
+    // one exact amount (it was exact: "+2,066.05173333")
+    expect(reading.querySelector('[data-ckb-amount]')).toHaveAttribute('data-form', 'summary');
     // Board v3: one line, the owed amount white (R11: the figure is the page's one gold text).
     expect(reading).toHaveTextContent(
       '10,000 CKB deposited 2019-11-16 → +200 CKB compensation by #5tap or hover'
@@ -1087,16 +1098,17 @@ describe('DaoBoard how a deposit grows (DAO-8, DAO-9)', () => {
       expect(
         within(reading).getByText((_, el) => el?.getAttribute('data-role') === 'owed')
         // the summary form, cut (readability R5, re-pinned on purpose: was "+98.01980198");
-        // re-pinned again (lane P4, the ruling of 2026-11-19: a chart's readout is exact)
-      ).toHaveTextContent(/^\+98\.01980198 CKB$/)
+        // re-pinned again (lane P4, the ruling of 2026-11-19: a chart's readout is exact); and
+        // again on purpose (polish lane L, 6.1, the owner's ruling 4 of 2026-11-26: the DAO page's
+        // one exact amount is its history reading's deposited): the summary form, cut
+      ).toHaveTextContent(/^\+98\.01 CKB$/)
     );
-    // re-pinned (lane P4): an exact figure is written whole, so it carries no title (it was
-    // titled '+98.01980198 CKB' under its cut form)
+    // its exact value in its title (re-pinned on purpose, polish lane L: it carried none)
     expect(
       within(reading)
         .getByText((_, el) => el?.getAttribute('data-role') === 'owed')
         .querySelector('[data-ckb-amount]')
-    ).not.toHaveAttribute('title');
+    ).toHaveAttribute('title', '+98.01980198 CKB');
     expect(api.calculateDaoCompensation).toHaveBeenCalledWith('1000000000000', 3, 5);
     const years = within(grows()).getByRole('img', {
       name: 'Compensation on free capacity in each year since launch',
@@ -1210,6 +1222,27 @@ describe('DaoBoard when deposits can leave (DAO-14; hierarchy v3 V4)', () => {
   });
   const windows = () => screen.getByRole('region', { name: 'When deposits can leave' });
 
+  // Polish lane L (6.1; the owner's ruling 4 of 2026-11-26: at most one exact amount in a page's
+  // tier 1, every other the summary form): the DAO page's one exact amount is its reading's
+  // deposited; what can leave, what waits and the cycle reading are the summary form, cut, each
+  // titled with its exact value (they were exact: "826,354,208.55223099", "37,207,140.0950885").
+  it('writes what can leave, what waits and the cycle reading in the summary form (lane L, 6.1)', () => {
+    stubCalculator();
+    const split = {
+      ...evidence,
+      phase1ReadyByEpochLock: { ...evidence.phase1ReadyByEpochLock, capacity: '40012345678' },
+      phase1WaitingForEpochLock: { ...evidence.phase1WaitingForEpochLock, capacity: '49987654322' },
+    };
+    render(<DaoBoard statistics={stats} evidence={split} />);
+    const amounts = Array.from(windows().querySelectorAll<HTMLElement>('[data-ckb-amount]'));
+    expect(amounts.length).toBeGreaterThan(2);
+    for (const a of amounts) expect(a).toHaveAttribute('data-form', 'summary');
+    expect(windows()).toHaveTextContent('claimable now 400.12 CKB · 1 cell');
+    expect(windows()).toHaveTextContent('waiting for its window 499.87 CKB · 1 cell');
+    expect(within(windows()).getByTitle('400.12345678 CKB')).toBeInTheDocument();
+    expect(within(windows()).getByTitle('499.87654322 CKB')).toBeInTheDocument();
+  });
+
   it('draws 200 px bars named inside the plot, one axis line and one reading row (V4)', () => {
     stubCalculator();
     render(<DaoBoard statistics={stats} evidence={evidence} />);
@@ -1314,6 +1347,28 @@ describe('DaoBoard when deposits can leave (DAO-14; hierarchy v3 V4)', () => {
     const bar = within(windows()).getByRole('img', { name: /^Withdrawal requests/ });
     expect(bar.firstElementChild).toHaveTextContent(drawn);
     expect(bar.nextElementSibling).toHaveTextContent(/^waiting for its window 500 CKB · 1 cell$/);
+  });
+
+  // polish lane L's fix round (READ-L L9): the words are drawn in the summary form, so the fit
+  // measures the summary text; it measured the exact form, up to nine glyphs wider, and put words
+  // that fit under the bar
+  it('measures the claimable words in the summary form it draws them in', () => {
+    stubCalculator();
+    const split = {
+      ...evidence,
+      phase1ReadyByEpochLock: { ...evidence.phase1ReadyByEpochLock, capacity: '40012345678' },
+      phase1WaitingForEpochLock: { ...evidence.phase1WaitingForEpochLock, capacity: '49987654322' },
+    };
+    const drawn = 'claimable now 400.12 CKB · 1 cell';
+    const exact = 'claimable now 400.12345678 CKB · 1 cell';
+    const advance = (fontPx('small') * 6) / 10;
+    const share = Number(formatPercent(BigInt(40012345678), BigInt(90000000000), 4)) / 100;
+    const width = Math.ceil((drawn.length * advance + 24) / share) + 2;
+    expect((width - 2) * share).toBeLessThan(exact.length * advance + 24);
+    stubChartWidth(width);
+    render(<DaoBoard statistics={stats} evidence={split} />);
+    const bar = within(windows()).getByRole('img', { name: /^Withdrawal requests/ });
+    expect(bar.firstElementChild).toHaveTextContent(drawn);
   });
 
   it('writes the claimable amount under the bar where its segment is too narrow for it', () => {
@@ -2151,8 +2206,10 @@ describe('DaoBoard: what the page says first (readability P4)', () => {
       // owed"); each a glyph shorter, still too wide for its box (at 12 px with 6 px of padding,
       // "claimed 47.63%" needs 112.8 px and "unclaimed 52.36%" 127.2 px), so still named under it
       // lane exactness, part B2: claimed 76,728,910.321 of 161,059,845.58402661 CKB is 47.6399…%, 47.63% (half up 47.64%)
+      // re-pinned on purpose (polish lane L, 6.1; the owner: percentages in a pair add up to 100):
+      // claimed is the pair's first, its cut, and unclaimed what is left
       ['paid', 'claimed 47.63%'],
-      ['owed', 'unclaimed 52.36%'],
+      ['owed', 'unclaimed 52.37%'],
     ]);
     for (const g of under) {
       const key = g.getAttribute('data-under-label')!;

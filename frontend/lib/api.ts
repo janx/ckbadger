@@ -2074,6 +2074,12 @@ export interface GalleryObject extends SporeNft {
   decodeStatus: string;
   /** Round 3 (contracts R-A · R-2): the minting block's indexed chain time, ms (string). */
   chainTime: string;
+  /**
+   * Polish lane L's fix round (READ-L L11): the minting block's own header time, ms as a decimal
+   * string, what the row's "date · #block" says (as an item row's `createdBlockTimestamp`); an
+   * answer without it is older than this page and refused.
+   */
+  createdBlockTimestamp: string;
   /** Round 3 (contracts R-A · R-2): the live cell's lock code hash (the owner in `ownerAddress`). */
   lockCodeHash: string;
   /** The lock's hash type beside its code hash (lane rd/api-lock-names). */
@@ -2718,6 +2724,12 @@ interface SporeCluster {
    */
   activitiesCount: number | null;
   createdAtBlock: number | null;
+  /**
+   * Polish lane L (6.3): the header timestamp of `createdAtBlock`, ms as a decimal string (a cell
+   * version's `timestamp` form; not a cell's RFC 3339 `createdTimestamp`); null exactly when
+   * `createdAtBlock` is. An answer without it is older than this page and refused.
+   */
+  createdBlockTimestamp: string | null;
   /** Shannons; null when the index holds no aggregate for the cluster. */
   ownedCapacity: string | null;
   /** Shannons; null when the index holds no aggregate for the cluster. */
@@ -2903,6 +2915,12 @@ interface CollectionItem {
   tokenIndex?: number;
   isLive: boolean;
   createdAtBlock: number;
+  /**
+   * Polish lane L (6.3): the header timestamp of `createdAtBlock`, ms as a decimal string (a cell
+   * version's `timestamp` form; not a cell's RFC 3339 `createdTimestamp`). An answer without it is
+   * older than this page and refused.
+   */
+  createdBlockTimestamp: string;
   expiredAt?: number | null;
   /**
    * `.bit` accounts only: the account's registration as its stored row has it (Unix seconds),
@@ -3240,7 +3258,7 @@ interface TxStatsDataPoint {
  * `/statistics/tx-stats`, oldest first. Every bucket says whether it is `complete`: complete ones
  * come first, then the in-progress ones; the newest is always in progress and, in the first minutes
  * of a new hour or day, the previous one still is too. `hourlyData` is UTC hours (`HH:00`),
- * `dailyData` UTC+8 days (`MM/DD`). Hours and days without blocks have no bucket, so a series can
+ * `dailyData` UTC+8 days (`MM-DD`). Hours and days without blocks have no bucket, so a series can
  * be short or empty (then `currentHour` / `currentDay` are 0).
  */
 interface TxStatsResponse {

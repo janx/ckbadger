@@ -4,7 +4,15 @@ import { describe, expect, it } from 'vitest';
 import { formatCompactInteger, formatCompactRatio } from '@/lib/exact-integer';
 import { ckbAmountText } from '@/lib/amount-form';
 import { formatTick } from '@/lib/chart-ticks';
-import { percentFigure, percentOf, withUnit } from '@/lib/format-unit';
+import {
+  decimalPercentFigure,
+  pairFigures,
+  pairPercents,
+  partitionShares,
+  percentFigure,
+  percentOf,
+  withUnit,
+} from '@/lib/format-unit';
 
 /**
  * One form per quantity (UI review 2026-11-14, CH-14): a compact count or CKB amount takes a
@@ -81,6 +89,90 @@ describe('percent: one form (CH-14)', () => {
     expect(percentFigure(BigInt(1), M)).toBe('<0.01');
     expect(percentFigure(M - BigInt(1), M)).toBe('99.99');
     expect(percentFigure(BigInt(2479), BigInt(10000))).toBe('24.79');
+  });
+});
+
+/**
+ * Polish lane L (6.1), the owner's words whole: "一行一个精度；成对的百分比相加为 100" — one precision a
+ * row; percentages IN A PAIR add up to 100 (his examples: 95.00 + 4.99, 99.56 + 0.43). Every share is
+ * the cut, and a part above nothing never reads 0.00 (`<0.01`). A pair is two parts of one whole: its
+ * first part is the cut (so it equals every other statement of it), its second what is left of
+ * 100.00 after it; where either cuts to nothing, both are the standing rule's and the pair claims no
+ * sum. Three parts or more are each the cut and claim no sum (the lead's fix brief, §1).
+ */
+describe('a pair’s shares read as 100; three parts or more are each the cut (polish lane L, 6.1)', () => {
+  const W = BigInt(1_000_000);
+  const big = (...xs: number[]) => xs.map((x) => BigInt(x));
+
+  it('writes a pair’s first part by its cut and its second as what is left of 100.00', () => {
+    expect(pairFigures(BigInt(950_040), BigInt(49_960), W, 'genes')).toEqual(['95.00', '5.00']);
+    expect(pairFigures(BigInt(995_640), BigInt(4_360), W, 'kinds')).toEqual(['99.56', '0.44']);
+    // 2 of 3: the first is its cut 66.66 (as percentOf writes it anywhere), the second 33.34
+    expect(pairFigures(BigInt(2), BigInt(1), BigInt(3), 'thirds')).toEqual(['66.66', '33.34']);
+    expect(pairFigures(BigInt(1), BigInt(2), BigInt(3), 'thirds')).toEqual(['33.33', '66.67']);
+    expect(pairFigures(BigInt(2), BigInt(1), BigInt(3), 'thirds')[0]).toBe(
+      percentFigure(BigInt(2), BigInt(3))
+    );
+    expect(pairPercents(BigInt(571_666), BigInt(428_334), W, 'held')).toEqual(['57.16%', '42.84%']);
+  });
+
+  it('claims no sum where either part cuts to nothing: <0.01 and the other’s own cut', () => {
+    expect(pairFigures(BigInt(999_999), BigInt(1), W, 'tiny second')).toEqual(['99.99', '<0.01']);
+    expect(pairFigures(BigInt(1), BigInt(999_999), W, 'tiny first')).toEqual(['<0.01', '99.99']);
+    expect(pairFigures(BigInt(999_950), BigInt(50), W, 'dust')).toEqual(['99.99', '<0.01']);
+    // exact nothing and the exact whole are what they are, and read as 100
+    expect(pairFigures(BigInt(0), BigInt(5), BigInt(5), 'none')).toEqual(['0.00', '100.00']);
+    expect(pairFigures(BigInt(5), BigInt(0), BigInt(5), 'all')).toEqual(['100.00', '0.00']);
+  });
+
+  it('refuses a pair that is not the whole', () => {
+    expect(() => pairFigures(BigInt(1), BigInt(2), BigInt(4), 'short')).toThrow(
+      /short.*1 \+ 2.*not the whole 4/
+    );
+    expect(() => pairFigures(BigInt(-1), BigInt(5), BigInt(4), 'negative')).toThrow(/negative/);
+    expect(() => pairFigures(BigInt(0), BigInt(0), BigInt(0), 'nothing')).toThrow(/nothing/);
+  });
+
+  it('writes three parts or more each by its cut, claiming no sum', () => {
+    // the who-holds-it bar of the lane's fixture: 57.16 · 35.71 · 7.12 (99.99), each the cut, so
+    // the largest holder reads 57.16% on the bar and in the row under it
+    expect(partitionShares(big(571_666, 357_133, 71_201), W, 'holders')).toEqual([
+      '57.16%',
+      '35.71%',
+      '7.12%',
+    ]);
+    expect(partitionShares(big(1, 1, 1), BigInt(3), 'thirds')).toEqual([
+      '33.33%',
+      '33.33%',
+      '33.33%',
+    ]);
+    // a part of 0.0001 % reads the true bound, never a hundredth a hundred times the truth
+    expect(partitionShares(big(999_998, 1, 1), W, 'dust')).toEqual(['99.99%', '<0.01%', '<0.01%']);
+  });
+
+  it('writes a split of two through the pair, of one as the whole', () => {
+    expect(partitionShares(big(2, 1), BigInt(3), 'two')).toEqual(['66.66%', '33.34%']);
+    expect(partitionShares(big(3), BigInt(3), 'one')).toEqual(['100.00%']);
+  });
+
+  it('refuses parts that are not a partition of the whole', () => {
+    expect(() => partitionShares(big(1, 2, 0), BigInt(4), 'short')).toThrow(/short.*sum to 3.*4/);
+    expect(() => partitionShares(big(-1, 3, 2), BigInt(4), 'negative')).toThrow(/negative/);
+    expect(() => partitionShares(big(0, 0, 0), BigInt(0), 'nothing')).toThrow(/nothing/);
+    expect(() => partitionShares([], BigInt(1), 'empty')).toThrow(/empty/);
+  });
+});
+
+describe('a percentage the API states as a decimal (polish lane L, 6.1)', () => {
+  it('is the one percentage: two decimals, cut, never a false 0.00', () => {
+    // the DAO page wrote "1.98%" beside "2.1030%", and "16.49%" over "16.4904%"
+    expect(decimalPercentFigure('2.1030', 'compensation')).toBe('2.10');
+    expect(decimalPercentFigure('16.4904', 'share')).toBe('16.49');
+    expect(decimalPercentFigure('1.98', 'apc')).toBe('1.98');
+    expect(decimalPercentFigure('7', 'whole')).toBe('7.00');
+    expect(decimalPercentFigure('0.004', 'tiny')).toBe('<0.01');
+    expect(decimalPercentFigure('0', 'zero')).toBe('0.00');
+    expect(() => decimalPercentFigure('1e-3', 'exponent')).toThrow(/exponent/);
   });
 });
 

@@ -2304,6 +2304,46 @@ pub const WRITER_FIXTURE_DATE: u32 = 20_260_922;
 /// One block's token daily contribution: `(block, type_hash, capacity, knowledge)`.
 pub type TokenDailyBlock = (i64, [u8; 32], i128, i128);
 
+/// Every indexed item names its creating block, and the indexer writes every
+/// indexed block's header, so a fixture that puts items holds their creating
+/// blocks' headers too: every item answer states that block's time (polish
+/// lane L, 6.3), read from its header, and refuses an item whose block has
+/// none. Puts a fixture header for each creating block of a spore or a cluster,
+/// an m-NFT or an identity in `store` that has none yet.
+/// An item's or a cluster's `createdBlockTimestamp` is its creating block's
+/// header time in ms, as the store holds it (polish lane L, 6.3).
+pub fn assert_created_block_time(store: &CkbadgerStore, json: &serde_json::Value) {
+    let block = json["createdAtBlock"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("no createdAtBlock: {json}"));
+    let header = store.get_block_header(block).unwrap().expect("header");
+    assert_eq!(
+        json["createdBlockTimestamp"],
+        header.timestamp.to_string(),
+        "the creating block {block}'s time: {json}"
+    );
+}
+
+pub fn seed_creating_headers(store: &CkbadgerStore) {
+    let mut blocks = std::collections::BTreeSet::new();
+    for (_, entry) in store.list_spores(usize::MAX).unwrap() {
+        blocks.insert(entry.created_at_block);
+    }
+    for (_, entry) in store.list_mnfts(usize::MAX).unwrap() {
+        blocks.insert(entry.created_at_block);
+    }
+    for (_, entry) in store.list_identities(usize::MAX).unwrap() {
+        blocks.insert(entry.created_at_block);
+    }
+    let mut batch = StoreBatch::new(store);
+    for block in blocks {
+        if store.get_block_header(block).unwrap().is_none() {
+            batch.put_block_header(block, &writer_fixture_header(block));
+        }
+    }
+    batch.commit().unwrap();
+}
+
 fn writer_fixture_header(block_num: i64) -> CachedBlockHeader {
     let mut hash = vec![0u8; 32];
     hash[0..8].copy_from_slice(&block_num.to_le_bytes());

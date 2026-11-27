@@ -1,5 +1,8 @@
 'use client';
 import { useCallback, useState } from 'react';
+import { eventHeadword, eventWord, standardProtocol, type ThingProtocol } from '@/lib/event-words';
+import { WhenBlock } from '@/components/ui/when-block';
+import { createdTime } from '@/lib/created-time';
 import { useQuery } from '@tanstack/react-query';
 import {
   api,
@@ -36,7 +39,6 @@ import { CapacityHistory } from '@/components/asset/capacity-history';
 import { FigureBar } from '@/components/ui/figure-bar';
 import { CLASS_COLORS, DATA_COLOR } from '@/lib/design-tokens';
 import { HeadId } from '@/components/ui/head-id';
-import { AppLink } from '@/components/ui/app-link';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { Address } from '@/components/ui/address';
 import { formatStandard } from '@/components/activity-event-row';
@@ -45,7 +47,6 @@ import { parseSporeClusterDescription } from '@/lib/spore-cluster-description';
 import { isDidCkbCollectionAlias } from '@/lib/detail-routes';
 import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { HMultiplierReading } from '@/components/ui/h-multiplier';
-import { formatBlockNumber } from '@/lib/format-block';
 import { CompositionBadge } from '@/components/ui/composition-mark';
 import {
   CompositionSet,
@@ -156,15 +157,17 @@ function permanence(counts: CompositionCounts): string | null {
   return null;
 }
 /**
- * The words of a collection's figure by what it collects: an object collection's are the feed's
- * (C12: "burned" for every kind, Spore's own word in the title); an identity collection's are the
- * ones its metrics row wrote (a name may be created as well as minted, and inactive as well as
- * burned).
+ * The words of a collection's figure: what it collects ("objects live", "identities live") and its
+ * items' own words for being made and for ending, from the one vocabulary (`lib/event-words.ts`;
+ * polish lane L, 6.2: an identity collection wrote "minted / created" and "inactive / burned").
  */
-const FIGURE_WORDS = {
-  objects: { live: 'objects live', minted: 'minted', gone: 'burned' },
-  identities: { live: 'identities live', minted: 'minted / created', gone: 'inactive / burned' },
-} as const;
+function figureWords(collects: 'objects' | 'identities', protocol: ThingProtocol) {
+  return {
+    live: `${collects} live`,
+    minted: eventWord(protocol, 'create'),
+    gone: eventWord(protocol, 'end'),
+  };
+}
 
 /**
  * The page's one figure (R13): the live objects or identities, with the CKB their cells hold
@@ -175,28 +178,24 @@ function CollectionFigure({
   live,
   total,
   held,
-  spore,
-  collects,
+  protocol,
 }: {
   live: number;
   total: number;
   held: bigint | null;
-  spore: boolean;
-  collects: keyof typeof FIGURE_WORDS;
+  protocol: ThingProtocol;
 }) {
   const burned = total - live;
-  const words = FIGURE_WORDS[collects];
+  const words = figureWords('objects', protocol);
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
       <div data-role="figure" className="min-w-0">
         <div className="eyebrow text-text-dim text-meta mb-1.5">{words.live}</div>
         <div className="text-index sm:text-display text-text-bright tabular-nums">
           {live.toLocaleString('en-US')}{' '}
-          {/* C12: the feed's word, "burned", for every kind; Spore's own word stays in the title. */}
-          <span
-            className="text-body text-text-dim font-normal"
-            title={spore ? 'melted, in Spore’s words' : undefined}
-          >
+          {/* the items' own words (polish lane L, 6.2); a title repeats only what is visible, so
+              Spore's "melted" is the vocabulary's to choose, not a hover's */}
+          <span className="text-body text-text-dim font-normal">
             {burned === 0
               ? `all live · none ${words.gone}`
               : `of ${total.toLocaleString('en-US')} ${words.minted} · ${burned.toLocaleString('en-US')} ${words.gone}`}
@@ -207,10 +206,10 @@ function CollectionFigure({
         {held !== null ? (
           <>
             <CkbAmount form="summary" shannons={held} signed={false} tone="plain" wrap />{' '}
-            <span className="text-small text-text-dim">held in their cells</span>
+            <span className="text-small text-text-dim">held in its cells</span>
           </>
         ) : (
-          <span className="text-small text-text-dim">CKB held in their cells not recorded</span>
+          <span className="text-small text-text-dim">CKB held in its cells not recorded</span>
         )}
       </div>
     </div>
@@ -230,17 +229,21 @@ function IdentityHead({
   total,
   held,
   occupied,
+  protocol,
 }: {
   live: number;
   total: number;
   held: bigint | null;
   occupied: bigint | null;
+  protocol: ThingProtocol;
 }) {
-  const words = FIGURE_WORDS.identities;
+  const words = figureWords('identities', protocol);
   const gone = total - live;
   const cell = 'lg:row-span-4 lg:grid-rows-subgrid';
+  // the figure's parts, not a table column (R5; polish lane L, 6.1): the summary form, exact in
+  // the title (they were the padded column form, "1,219,906.00000000 CKB", in the head)
   const ckb = (shannons: bigint) => (
-    <CkbAmount form="column" shannons={shannons} signed={false} tone="plain" />
+    <CkbAmount form="summary" shannons={shannons} signed={false} tone="plain" />
   );
   return (
     <div
@@ -267,7 +270,7 @@ function IdentityHead({
       />
       {held !== null && occupied !== null ? (
         <FigureBar
-          label="CKB held in their cells"
+          label="CKB held in its cells"
           figure={<CkbAmount form="summary" shannons={held} signed={false} tone="plain" wrap />}
           value={held}
           of={held}
@@ -291,8 +294,8 @@ function IdentityHead({
           className={cell}
         />
       ) : (
-        <div role="group" aria-label="CKB held in their cells" className="min-w-0">
-          <div className="eyebrow text-text-dim text-meta mb-1.5">CKB held in their cells</div>
+        <div role="group" aria-label="CKB held in its cells" className="min-w-0">
+          <div className="eyebrow text-text-dim text-meta mb-1.5">CKB held in its cells</div>
           <p className="text-text text-small">Not recorded.</p>
         </div>
       )}
@@ -318,7 +321,14 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
   });
   const cluster = useQuery({
     queryKey: ['cluster', id],
-    queryFn: () => api.getSporeCluster(id),
+    // the cluster says when it was made (polish lane L, 6.3): an answer without it is refused
+    queryFn: () =>
+      api.getSporeCluster(id).then((c) => {
+        if (c.createdAtBlock !== null) createdTime(c.createdBlockTimestamp, `cluster ${id}`);
+        else if (c.createdBlockTimestamp !== null)
+          throw new Error(`cluster ${id}: a creating time with no creating block`);
+        return c;
+      }),
     enabled: kind === 'spore',
   });
   const protocol = useQuery({
@@ -503,14 +513,17 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
     ...(cluster.data
       ? [
           {
-            label: 'Created',
+            label: eventHeadword('cluster', 'create'),
+            // when: the date first, the block after it (polish lane L, 6.3: "#15,027,141")
             value:
-              cluster.data.createdAtBlock === null ? (
+              cluster.data.createdAtBlock === null ||
+              cluster.data.createdBlockTimestamp === null ? (
                 'Not recorded'
               ) : (
-                <AppLink look="key" href={`/blocks/${cluster.data.createdAtBlock}`}>
-                  {formatBlockNumber(cluster.data.createdAtBlock)}
-                </AppLink>
+                <WhenBlock
+                  timestamp={cluster.data.createdBlockTimestamp}
+                  block={cluster.data.createdAtBlock}
+                />
               ),
           },
           {
@@ -589,6 +602,9 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
     </div>
   );
   const objectsKind = kind !== 'identity';
+  // the items' protocol, whose words the page says for their events (lib/event-words.ts)
+  const itemsProtocol: ThingProtocol =
+    kind === 'spore' ? 'spore' : kind === 'object' ? 'm-nft' : standardProtocol(data.standard);
   const holdersRegion = (
     <div role="region" aria-label="Who holds it" className="min-w-0">
       <CollectionHolders
@@ -668,8 +684,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
               live={data.liveCount}
               total={data.totalCount}
               held={held}
-              spore={kind === 'spore'}
-              collects="objects"
+              protocol={itemsProtocol}
             />
             {counts && (
               <CompositionSet
@@ -689,6 +704,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
             total={data.totalCount}
             held={held}
             occupied={occupied}
+            protocol={itemsProtocol}
           />
         )
       }
@@ -703,7 +719,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
             <AssetFeed
               queryKey={`${kind}:${id}`}
               scope="This collection"
-              collection
+              collection={itemsProtocol}
               plain
               // visual pass: every row of a Spore cluster / m-NFT class feed is about objects
               mark="objects"
@@ -718,7 +734,8 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
                   <span className="text-text-bright">
                     {collectionFeedHeadline(
                       (tx as CollectionFeedTransaction).collectionContext,
-                      tx.hash
+                      tx.hash,
+                      itemsProtocol
                     )}
                   </span>
                 ),
@@ -731,7 +748,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
             <AssetFeed
               queryKey={`${kind}:${id}`}
               scope="This collection"
-              collection
+              collection={itemsProtocol}
               plain={false}
               // PB-28: a collection page's feed takes one form, the cluster's and the class's — the
               // last five and the ways onward to the whole feed, opened in place
@@ -745,7 +762,8 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
                   <span className="text-text-bright">
                     {collectionFeedHeadline(
                       (tx as CollectionFeedTransaction).collectionContext,
-                      tx.hash
+                      tx.hash,
+                      itemsProtocol
                     )}
                   </span>
                 ),
@@ -834,7 +852,12 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           <AssetReadState label="collection insights" error={insights.error} read={insights} />
         ))}
       {kind === 'object' && (
-        <CollectionItems id={id} kind={kind} tier={sharedTier(counts, data.liveCount)} />
+        <CollectionItems
+          id={id}
+          kind={kind}
+          protocol={itemsProtocol}
+          tier={sharedTier(counts, data.liveCount)}
+        />
       )}
       {kind !== 'spore' && (
         <AssetReadState
@@ -844,7 +867,9 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           read={insights}
         />
       )}
-      {kind === 'identity' && <CollectionItems id={id} kind={kind} onFirstAnswer={namesDrawn} />}
+      {kind === 'identity' && (
+        <CollectionItems id={id} kind={kind} protocol={itemsProtocol} onFirstAnswer={namesDrawn} />
+      )}
       {kind === 'identity' && namesAnswered && history}
       {kind === 'identity' && namesAnswered && isDidCkbCollectionAlias(id) && (
         <section aria-label="PDS distribution" className="space-y-4">

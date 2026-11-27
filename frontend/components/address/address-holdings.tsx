@@ -40,7 +40,7 @@ import { useElementWidth } from '@/hooks/useElementWidth';
 import { charPx } from '@/lib/type-metrics';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { Dotted, dottedGroup } from '@/components/ui/phone-row';
-import { percentOf } from '@/lib/format-unit';
+import { partitionShares } from '@/lib/format-unit';
 import { isAwaited, type ReadState } from '@/lib/query-state';
 import { unitNode } from '@/components/ui/units';
 
@@ -189,12 +189,13 @@ function collectionOrder(groups: AddressHoldings['objectCollections']) {
 }
 
 /**
- * An exact CKB amount among the balance's labelled figures (Address board), in one ink, with its
- * unit: the bar beside them is by CKB, the space bar under the holdings by bytes (lane P1, the
- * plan: the two bars say their unit).
+ * A CKB amount among the balance's labelled figures (Address board), in one ink, with its unit:
+ * the bar beside them is by CKB, the space bar under the holdings by bytes (lane P1, the plan: the
+ * two bars say their unit). The summary form, exact in its title (the owner's ruling 4: at most one
+ * exact amount in a page's tier 1; polish lane L, 6.1: the parts were exact).
  */
-function ExactParts({ shannons }: { shannons: bigint }) {
-  return <CkbAmount form="exact" shannons={shannons} signed={false} tone="plain" />;
+function PartAmount({ shannons }: { shannons: bigint }) {
+  return <CkbAmount form="summary" shannons={shannons} signed={false} tone="plain" />;
 }
 
 /**
@@ -240,7 +241,17 @@ export function AddressBalance({ holdings }: { holdings: AddressHoldings }) {
   // "other" only beside a DAO part: the cells that are not Nervos DAO cells; an address with no
   // DAO cell says "its cells" (lane P1, the lead's look after the third round)
   const cells = daoCells > BigInt(0) ? 'its other cells' : 'its cells';
-  const share = (v: bigint) => percentOf(v, sum);
+  // the parts drawn are a partition of the balance: two read as 100, the first as drawn first;
+  // three are each the cut and claim no sum (polish lane L, 6.1; `partitionShares`)
+  const shares =
+    sum === BigInt(0)
+      ? []
+      : partitionShares(
+          parts.map((p) => p.value),
+          sum,
+          'Balance'
+        );
+  const share = (p: (typeof parts)[number]) => shares[parts.indexOf(p)];
   const exact = (v: bigint) => `${formatCkbAmount(v).full} CKB`;
   const zero = sum === BigInt(0);
   // The bar's width less its 2 px gaps, shared out as the parts' flex-grow does.
@@ -265,7 +276,7 @@ export function AddressBalance({ holdings }: { holdings: AddressHoldings }) {
                 {
                   label: 'unclaimed compensation',
                   value: (
-                    <ExactParts
+                    <PartAmount
                       shannons={exactUnsignedInteger(
                         holdings.daoUnclaimedCompensation,
                         'Address unclaimed compensation'
@@ -283,11 +294,11 @@ export function AddressBalance({ holdings }: { holdings: AddressHoldings }) {
           <div
             ref={barRef}
             role="img"
-            aria-label={`Balance partition: ${parts.map((p) => `${p.key} ${exact(p.value)} (${share(p.value)})`).join(', ')}`}
+            aria-label={`Balance partition: ${parts.map((p) => `${p.key} ${exact(p.value)} (${share(p)})`).join(', ')}`}
             className="text-meta flex h-[18px] gap-0.5"
           >
             {parts.map((p) => {
-              const label = `${p.key} ${share(p.value)}`;
+              const label = `${p.key} ${share(p)}`;
               const width = room === null ? 0 : (room * Number(p.value)) / Number(sum);
               const fits = width >= label.length * charPx('meta') + 16;
               return (
@@ -309,7 +320,7 @@ export function AddressBalance({ holdings }: { holdings: AddressHoldings }) {
                   {fits && (
                     // the label is text on a graphic: its own box, not the part's
                     <span>
-                      {p.key} <span className="ml-2 font-medium">{share(p.value)}</span>
+                      {p.key} <span className="ml-2 font-medium">{share(p)}</span>
                     </span>
                   )}
                 </div>
@@ -328,7 +339,7 @@ export function AddressBalance({ holdings }: { holdings: AddressHoldings }) {
                         label: 'in Nervos DAO cells',
                         value: (
                           <>
-                            <ExactParts shannons={daoCells} />{' '}
+                            <PartAmount shannons={daoCells} />{' '}
                             <span className="text-text">{daoCellsNote(holdings)}</span>
                           </>
                         ),
@@ -341,7 +352,7 @@ export function AddressBalance({ holdings }: { holdings: AddressHoldings }) {
                         label: 'occupied',
                         value: (
                           <>
-                            <ExactParts shannons={occupied} />{' '}
+                            <PartAmount shannons={occupied} />{' '}
                             <span className="text-text">pays for the bytes of {cells}</span>
                           </>
                         ),
@@ -349,7 +360,7 @@ export function AddressBalance({ holdings }: { holdings: AddressHoldings }) {
                     ]
                   : []),
                 ...(free > BigInt(0)
-                  ? [{ label: 'free', value: <ExactParts shannons={free} /> }]
+                  ? [{ label: 'free', value: <PartAmount shannons={free} /> }]
                   : []),
               ]}
             />
@@ -593,6 +604,21 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
     ) !== occupied
   )
     throw new Error('Address class occupied capacities do not equal total');
+  // the classes the legend draws, those that take space, in its order (their sum refused above
+  // where it is not the whole): two read as 100, the first drawn first; three or more are each the
+  // cut and claim no sum (polish lane L, 6.1; `partitionShares`)
+  const drawnSpace = spaceOrder(holdings).filter(
+    (c) => BigInt(holdings.classes[c.key].occupiedCapacity) > BigInt(0)
+  );
+  const spaceShares = new Map<AddressCellClass, string>(
+    occupied === BigInt(0)
+      ? []
+      : partitionShares(
+          drawnSpace.map((c) => BigInt(holdings.classes[c.key].occupiedCapacity)),
+          occupied,
+          `Address ${holdings.lockScriptHash} occupied capacity by class`
+        ).map((share, i) => [drawnSpace[i].key, share])
+  );
   // The Address board's class headers: "5 cells · X CKB held", "9 kinds in 15 cells · X CKB held",
   // "14 in 7 collections · X CKB held" (the cells; an object is its own cell but for an m-NFT
   // token id with two cells, one object in two: the counts of objects count it once, the cells
@@ -749,9 +775,7 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
                   )}
                 </span>
                 {occupied > BigInt(0) && (
-                  <span className="text-text-dim">
-                    {percentOf(BigInt(holdings.classes[c.key].occupiedCapacity), occupied)}
-                  </span>
+                  <span className="text-text-dim">{spaceShares.get(c.key)}</span>
                 )}
               </button>
             ))}
@@ -863,8 +887,10 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
                             </Link>{' '}
                             · <Utc8Date timestamp={eventTimestamp} />
                           </span>
+                          {/* a list of rows, not a table column (R5; polish lane L, 6.1): the
+                              summary form, exact in its title */}
                           <CkbAmount
-                            form="column"
+                            form="summary"
                             shannons={BigInt(cell.capacity)}
                             signed={false}
                             tone="plain"
@@ -919,7 +945,8 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
                         )}
                       </span>
                       <span className="text-text-bright max-w-full text-right tabular-nums [overflow-wrap:anywhere]">
-                        <TokenAmount form="column" amount={t.balance} decimals={t.decimals} />{' '}
+                        {/* a raw balance breaks after a separator, never inside a group (READ-L L3) */}
+                        <TokenAmount form="summary" amount={t.balance} decimals={t.decimals} wrap />{' '}
                         <span className="text-text-dim">{t.symbol}</span>
                       </span>
                     </div>

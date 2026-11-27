@@ -62,7 +62,9 @@ it('keeps recycled identity history while showing no live capacity', async () =>
   };
   vi.mocked(api.getItemCellVersions).mockResolvedValue(cells);
   render(<Page identityId={evidence.itemId} />);
-  expect(await screen.findByText('Inactive')).toBeInTheDocument();
+  // re-pinned on purpose (polish lane L's fix round, READ-L L2): the pill says did:ckb's own end,
+  // the word its collection's list row and chip say (it said "Inactive" beside the list's "burned")
+  expect(await screen.findByText('Burned')).toBeInTheDocument();
   expect(await screen.findByText('no live cell')).toBeInTheDocument();
   expect(screen.getAllByText('0').length).toBeGreaterThan(0);
   expect(screen.getByLabelText('Raw item evidence')).toBeInTheDocument();

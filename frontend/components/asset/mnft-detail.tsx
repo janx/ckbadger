@@ -7,6 +7,7 @@ import { api, isNotFoundApiError, type MnftItemDetail } from '@/lib/api';
 import { isBadRequestApiError } from '@/lib/api-errors';
 import { hexBytes } from '@/lib/hex-bytes';
 import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
+import { eventHeadword, eventWord } from '@/lib/event-words';
 import { getMnftClassDetailHref } from '@/lib/detail-routes';
 import { NotFoundPage } from '@/components/not-found-page';
 import { ReadFailure } from '@/components/read-failure';
@@ -31,8 +32,7 @@ import { CompositionBadge } from '@/components/ui/composition-mark';
 import {
   CompositionLine,
   LiveBadge,
-  cellLifeSentence,
-  ckbText,
+  CellLifeSentence,
   ItemLife,
   LockFootnote,
 } from '@/components/asset/object-hero';
@@ -56,7 +56,7 @@ export function MnftTokenIdentity({ id }: { id: string }) {
           start: 0,
           end: 20,
           valueHex: bytes.slice(0, 20).join(''),
-          meaning: 'The issuer that created the class.',
+          meaning: `The issuer that ${eventWord('m-nft-class', 'create')} the class.`,
         },
         {
           // F2 objects (OB-M11): each index with its decoded value.
@@ -248,7 +248,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
         { label: 'Objects', href: '/inventory/objects' },
         { label: className, href: classHref },
       ]}
-      status={<LiveBadge live={item.isLive} gone="Burned" />}
+      status={<LiveBadge live={item.isLive} protocol="m-nft" />}
       identity={<HeadId value={item.nftId} kind="hash" copy="copy object id" />}
       // Readability R8: the lede says what the object is and whether it is live (its path to the
       // lock that holds it now, or that its cell is gone), then what it is made of; it was the
@@ -269,14 +269,14 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
             >
               <ItemLife
                 versions={history.data}
-                verb="Issued"
+                protocol="m-nft"
                 by={item.issuer?.name ?? 'its issuer'}
                 lede
               />
             </p>
           ) : (
             <p className="text-text text-body max-w-measure">
-              Issued in{' '}
+              {eventHeadword('m-nft', 'create')} in{' '}
               <AppLink href={classHref} look="inline">
                 {className}
               </AppLink>{' '}
@@ -316,7 +316,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               <dd className="text-text-bright">
                 #<AssetCount value={item.tokenIndex} />{' '}
                 <span className="text-text-dim">
-                  of <AssetCount value={item.class.issued} /> issued ·{' '}
+                  of <AssetCount value={item.class.issued} /> {eventWord('m-nft', 'create')} ·{' '}
                   <AssetCount value={item.class.total} /> planned
                 </span>
               </dd>
@@ -397,8 +397,10 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               ),
             },
             {
-              label: 'Issued',
-              title: first ? `issued ${formatUtc8DateTime(first.timestamp)}` : undefined,
+              label: eventHeadword('m-nft', 'create'),
+              title: first
+                ? `${eventWord('m-nft', 'create')} ${formatUtc8DateTime(first.timestamp)}`
+                : undefined,
               value: first ? formatUtc8Date(first.timestamp) : evidenceState,
               note: first ? (
                 <span className="text-text">
@@ -473,11 +475,22 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                 // both figures are values, the reading ink; "occupied" and "free" their labels,
                 // quiet (the free figure stood quiet: BRIEF-roles-rest part A)
                 <>
-                  <span className="text-text">{ckbText(BigInt(current.occupiedCapacity))}</span>{' '}
+                  {/* the summary form, exact in its title (ruling 4; polish lane L, 6.1) */}
+                  <CkbAmount
+                    form="summary"
+                    shannons={BigInt(current.occupiedCapacity)}
+                    signed={false}
+                    tone="plain"
+                    unit={false}
+                  />{' '}
                   occupied ·{' '}
-                  <span className="text-text">
-                    {ckbText(versionFree(current, `${current.txHash}:${current.outputIndex}`))}
-                  </span>{' '}
+                  <CkbAmount
+                    form="summary"
+                    shannons={versionFree(current, `${current.txHash}:${current.outputIndex}`)}
+                    signed={false}
+                    tone="plain"
+                    unit={false}
+                  />{' '}
                   free
                 </>
               ) : undefined,
@@ -553,7 +566,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
             history={history}
             subject="m-NFT"
             life
-            firstLabel="Issued"
+            protocol="m-nft"
             // P2: not one chain, each version labelled by its own state (no "Now" / "Moved")
             eachByItsState={!oneChain}
             title="History"
@@ -565,7 +578,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                   data-role="history-sentence"
                   className="text-text text-body max-w-measure mb-4 leading-relaxed"
                 >
-                  {cellLifeSentence(history.data, 'token')}
+                  <CellLifeSentence versions={history.data} noun="token" />
                 </p>
               )
             }
@@ -637,7 +650,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                       wrap
                     />
                   </span>{' '}
-                  <span className="text-text-dim">held in their cells</span>
+                  <span className="text-text-dim">held in its cells</span>
                 </span>
               )}
             </div>
@@ -646,7 +659,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                 <CompositionBadge tier={collection.data.composition.tier} size="sm" />
               )}
               <span>
-                issued by{' '}
+                {eventWord('m-nft', 'create')} by{' '}
                 {item.issuer === null
                   ? 'no m-NFT issuer this index reads'
                   : (item.issuer.name ?? 'an unnamed issuer')}
@@ -698,8 +711,8 @@ function SeveralCells({
   if (current)
     return (
       <>
-        This token was issued more than once: its cells are not one cell handed on. It is held in{' '}
-        <CellRef cell={current} />
+        This token was {eventWord('m-nft', 'create')} more than once: its cells are not one cell
+        handed on. It is held in <CellRef cell={current} />
         {otherLive.length > 0 ? (
           <>
             ; {another} live too: {others}
@@ -710,13 +723,14 @@ function SeveralCells({
     );
   return otherLive.length > 0 ? (
     <>
-      This token was issued more than once: its cells are not one cell handed on. Its last event
-      spent a cell of it, so it reads as gone, though {another} still live: {others}.
+      This token was {eventWord('m-nft', 'create')} more than once: its cells are not one cell
+      handed on. Its last event spent a cell of it, so it reads as gone, though {another} still
+      live: {others}.
     </>
   ) : (
     <>
-      This token was issued more than once: its cells are not one cell handed on. Its last event
-      spent the last of them: it is gone.
+      This token was {eventWord('m-nft', 'create')} more than once: its cells are not one cell
+      handed on. Its last event spent the last of them: it is gone.
     </>
   );
 }

@@ -519,8 +519,9 @@ function AddressDetailPageContent({ addr }: { addr: string }) {
                           </Link>
                         ))}
                       </span>
+                      {/* a list of rows (R5; polish lane L, 6.1): the summary form */}
                       <CkbAmount
-                        form="column"
+                        form="summary"
                         shannons={BigInt(c.capacity)}
                         signed={false}
                         tone="plain"

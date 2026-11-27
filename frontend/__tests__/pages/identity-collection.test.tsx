@@ -37,10 +37,12 @@ it('shows identities, exact created/live counts, capacity history and parallel r
   // re-pinned on purpose (polish lane H, 2.3): the names' heading runs on their status; the
   // count is the pager's and the page's figure
   expect(await screen.findByRole('heading', { name: 'Identities live' })).toBeInTheDocument();
-  // C7: the rail is the metrics row. Re-pinned on purpose (lane D2, PB-13): "minted / created" is
-  // the head's figure's note, beside the live count (it was the Live metric's note)
+  // C7: the rail is the metrics row. Re-pinned on purpose (lane D2, PB-13): what was made is the
+  // head's figure's note, beside the live count (it was the Live metric's note); re-pinned on
+  // purpose again (polish lane L, 6.2): in the protocol's own word, a .bit account is registered
+  // (it was the slash pair "minted / created")
   expect(screen.getByText('identities live').closest('[data-role="figure"]')).toHaveTextContent(
-    'of 2 minted / created'
+    'of 2 registered'
   );
   // re-pinned (PB-28, lane c2-assets): the two layers open from the last five, in place (the page
   // opened on them); re-pinned on purpose (lane P2's follow-up, item 10): the newest rows open into the whole feed in place, a fold, by the one disclosure control (FoldToggle): "all 3
@@ -146,7 +148,9 @@ it('shows inactive identity state without manufacturing a live owner', async () 
   const region = await screen.findByRole('region', { name: 'Collection items' });
   // re-pinned on purpose (lane p-assets): the list says "inactive" under a name no longer live
   // (each row said "<standard> · Live" or "· Inactive")
-  expect(await within(region).findByText('inactive')).toBeInTheDocument();
+  // re-pinned on purpose (polish lane L, 6.2): a .bit account no longer live is recycled, its
+  // protocol's word (it was "inactive")
+  expect(await within(region).findByText('recycled')).toBeInTheDocument();
   expect(within(region).getByText('No live owner')).toBeInTheDocument();
 });
 it('keeps holders visible independently of the records tabs and handles empty pages', async () => {
@@ -252,23 +256,23 @@ it('heads the collection with its figure over the figure’s own bar, and the CK
   const eyebrow = await screen.findByText('identities live');
   expect(eyebrow).toHaveClass('eyebrow', 'text-meta', 'text-text-dim');
   const figure = eyebrow.closest('[data-role="figure"]') as HTMLElement;
-  expect(figure).toHaveTextContent(
-    /^identities live1 of 2 minted \/ created · 1 inactive \/ burned$/
-  );
+  // re-pinned on purpose (polish lane L, 6.2): the protocol's own words, a .bit account
+  // registered and recycled (it was "minted / created" and "inactive / burned")
+  expect(figure).toHaveTextContent(/^identities live1 of 2 registered · 1 recycled$/);
   // the bar under the figure: its numerator the figure (1 live), its whole the figure's own
   // denominator (2 minted)
   const live = within(figure).getByRole('img', {
-    name: 'identities live: live 50.00% of minted / created',
+    name: 'identities live: live 50.00% of registered',
   });
   const parts = Array.from(live.querySelectorAll<HTMLElement>('[data-part]'));
   expect(parts).toHaveLength(1);
   expect(parseFloat(parts[0].style.width)).toBeCloseTo(50, 9);
   // the CKB held: its own cell, its title over its own figure, its bar a partition of that figure
-  const held = screen.getByRole('group', { name: 'CKB held in their cells' });
+  const held = screen.getByRole('group', { name: 'CKB held in its cells' });
   expect(figure).not.toContainElement(held);
-  expect(held).toHaveTextContent(/^CKB held in their cells1,000 CKB/);
+  expect(held).toHaveTextContent(/^CKB held in its cells1,000 CKB/);
   const partition = within(held).getByRole('img', {
-    name: 'CKB held in their cells: occupied 20.40%, free 79.60%',
+    name: 'CKB held in its cells: occupied 20.40%, free 79.60%',
   });
   expect(
     Array.from(partition.querySelectorAll<HTMLElement>('[data-part]')).reduce(
@@ -281,6 +285,39 @@ it('heads the collection with its figure over the figure’s own bar, and the CK
   const metrics = screen.getByRole('region', { name: 'Metrics' });
   expect(metrics).not.toHaveTextContent('CKB held');
   expect(metrics).not.toHaveTextContent('minted');
+});
+
+// Polish lane L (6.1, R5): the head's occupied and free CKB are the figure's parts, not a table
+// column: the summary form, cut, the exact value its title. They were the padded column form
+// ("1,219,906.00000000 CKB" in the head).
+it('writes the head’s occupied and free CKB in the summary form, exact in the title (lane L, 6.1)', async () => {
+  vi.mocked(api.getIdentityCollection).mockResolvedValue({
+    collectionId: 'dotbit',
+    standard: 'dotbit',
+    name: '.bit',
+    totalCount: 2,
+    liveCount: 1,
+    holdersCount: 1,
+    activitiesCount: 3,
+    ownedCapacity: '123456789012345',
+    ownedKnowledge: '121990600000000',
+  });
+  render(<Page collectionId="dotbit" />);
+  const held = await screen.findByRole('group', { name: 'CKB held in its cells' });
+  const amounts = Array.from(held.querySelectorAll<HTMLElement>('[data-ckb-amount]'));
+  expect(amounts.map((a) => a.getAttribute('data-form'))).toEqual([
+    'summary',
+    'summary',
+    'summary',
+  ]);
+  // occupied 1,219,906 exactly (no decimals, so no title); free 14,661.89012345 cut to 14,661
+  expect(amounts.map((a) => a.textContent)).toEqual([
+    '1,234,567 CKB',
+    '1,219,906 CKB',
+    '14,661 CKB',
+  ]);
+  expect(amounts[2]).toHaveAttribute('title', '14,661.89012345 CKB');
+  expect(held).not.toHaveTextContent(/\.\d{8}/);
 });
 
 it('draws a collection with every identity live as a whole bar under its figure (lane C, 3.1)', async () => {
@@ -299,9 +336,10 @@ it('draws a collection with every identity live as a whole bar under its figure 
   const figure = (await screen.findByText('identities live')).closest(
     '[data-role="figure"]'
   ) as HTMLElement;
-  expect(figure).toHaveTextContent(/^identities live2 all live · none inactive \/ burned$/);
+  // re-pinned on purpose (polish lane L, 6.2): did:ckb's own words, created and burned
+  expect(figure).toHaveTextContent(/^identities live2 all live · none burned$/);
   const live = within(figure).getByRole('img', {
-    name: 'identities live: live 100.00% of minted / created',
+    name: 'identities live: live 100.00% of created',
   });
   expect(parseFloat((live.querySelector('[data-part]') as HTMLElement).style.width)).toBe(100);
 });

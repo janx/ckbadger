@@ -46,6 +46,9 @@ function lifeVersions(): ItemCellVersions {
         timestamp: String(day),
         capacity: '30700000000',
         occupiedCapacity: '30700000000',
+        // the route's free part, capacity − occupied (polish lane L's fix round: the page refuses a
+        // version whose three do not agree; the fixture kept the minted cell's 271 CKB free)
+        freeCapacity: '0',
         anatomy: { capacityBytes: 8, lockBytes: 53, typeBytes: 65, dataBytes: 181 },
         lockName: 'secp256k1',
       },
@@ -57,6 +60,7 @@ function lifeVersions(): ItemCellVersions {
         timestamp: String(day + 30_000),
         capacity: '32000000000',
         occupiedCapacity: '32000000000',
+        freeCapacity: '0',
         anatomy: { capacityBytes: 8, lockBytes: 66, typeBytes: 65, dataBytes: 181 },
         lockName: 'Nervape Shadow Lock',
       },
@@ -100,6 +104,7 @@ beforeEach(() => {
     sporesCount: 90,
     holdersCount: 90,
     createdAtBlock: 17222190,
+    createdBlockTimestamp: '1700000000000',
     ownedCapacity: '2892000000000',
   });
   vi.spyOn(api, 'getObjectCollection').mockResolvedValue({
@@ -321,7 +326,8 @@ it('shows its cell at minting and now, to scale, with what changed (OB-9)', asyn
     'Lock: secp256k1 throughout. Type and data never changed.'
   );
   const rows = within(cell).getAllByRole('article');
-  expect(rows.map((r) => r.querySelector('a')!.textContent)).toEqual(['At minting', 'Now']);
+  // re-pinned on purpose (polish lane L's fix round, READ-L L2): the first cell in Spore's own word
+  expect(rows.map((r) => r.querySelector('a')!.textContent)).toEqual(['Minted', 'Now']);
   expect(rows[0].querySelector('[data-scaled]')).toHaveStyle({ width: '95.938%' });
   expect(rows[1].querySelector('[data-scaled]')).toHaveStyle({ width: '100%' });
 });
@@ -342,7 +348,7 @@ it('places it in its collection with the composition count and cluster cell (OB-
   expect(coll).toHaveTextContent('90 holders');
   expect(coll).toHaveTextContent(/allBTC\+CKB/);
   expect(within(coll).getByText('BTC+CKB')).toBeInTheDocument();
-  expect(coll).toHaveTextContent('28,920 CKB held in their cells');
+  expect(coll).toHaveTextContent('28,920 CKB held in its cells');
   expect(coll).toHaveTextContent('created at #17,222,190');
   // Lane L: the block the cluster was created in is a link.
   expect(within(coll).getByRole('link', { name: '#17,222,190' })).toHaveAttribute(
@@ -396,11 +402,12 @@ it('lists the board facts as the metrics row and one Live style (OB-11, OB-15, C
   const held = within(rail).getByText('CKB held in its cell').parentElement!;
   const note = held.querySelector('[data-role="metric-note"]')!;
   expect(note).toHaveTextContent(/occupied · .+ free$/);
-  // the two figures, occupied and free, each its own reading-ink span
-  expect([...note.querySelectorAll('.text-text')].map((e) => e.textContent)).toEqual([
-    expect.stringMatching(/\d/),
-    expect.stringMatching(/\d/),
-  ]);
+  // the two figures, occupied and free, each its own amount in the summary form (re-pinned on
+  // purpose, polish lane L, 6.1: they were hand-written text in reading-ink spans; the one
+  // renderer now writes them, a zero in its dim ink as every amount's zero)
+  const figures = [...note.querySelectorAll<HTMLElement>('[data-ckb-amount]')];
+  expect(figures.map((e) => e.getAttribute('data-form'))).toEqual(['summary', 'summary']);
+  for (const f of figures) expect(f.textContent).toMatch(/\d/);
   expect(ledeRestatements(container)).toEqual([]);
   expect(screen.getByText('Live')).toHaveClass('text-jade', 'border-jade/40');
 });
