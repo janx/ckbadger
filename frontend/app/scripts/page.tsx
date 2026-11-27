@@ -16,6 +16,7 @@ import { CELL_GAP_PX, ListTable, type ListColumn } from '@/components/ui/list-ta
 import { WIDEST_CKB_HELD, WIDEST_ROW_COUNT } from '@/lib/list-bounds';
 import { Labelled } from '@/components/ui/phone-row';
 import { SlotRow } from '@/components/ui/slot-row';
+import { PHONE_SHARE_TRACK, ShareAxis } from '@/components/ui/share-bar';
 import { DATA_COLOR } from '@/lib/design-tokens';
 import { AlignedBar, BAR_FIGURE_GAP, ScaleHeader, trackPx } from '@/components/ui/aligned-bar';
 import { RowTag } from '@/components/ui/row-tag';
@@ -229,7 +230,7 @@ const SCRIPT_PHONE_HEAD_PX = phoneHead(
  * page's and the row's title's (the line of them split "upgradable · 5 versions / by a multisig" in
  * the middle, and the bar took what its line left it, another length on every row).
  */
-function ScriptPhoneRow({ script: s }: { script: KnownScript }) {
+function ScriptPhoneRow({ script: s, first }: { script: KnownScript; first: boolean }) {
   const code = scriptCodeClass(s);
   return (
     <SlotRow
@@ -283,11 +284,6 @@ function ScriptPhoneRow({ script: s }: { script: KnownScript }) {
               )}
             </span>
           ),
-          end: (
-            <Labelled label="live" after>
-              {countText(s.liveCellsCount)}
-            </Labelled>
-          ),
         },
       ]}
       bar={{
@@ -295,7 +291,20 @@ function ScriptPhoneRow({ script: s }: { script: KnownScript }) {
         scale: SHARE_SCALE,
         color: DATA_COLOR,
         figure: occupiedShare(s).share,
-        label: 'occupied',
+        // the list's axis over its first row names the bar for every row (the DAO depositors' row)
+        axis: first ? (
+          <span className="inline-flex items-baseline gap-2.5">
+            <ShareAxis max={shareTick(SHARE_SCALE)} track={PHONE_SHARE_TRACK} />{' '}
+            <span data-role="figure-label" className="text-text-dim">
+              occupied
+            </span>
+          </span>
+        ) : undefined,
+        end: (
+          <Labelled label="live" after>
+            {countText(s.liveCellsCount)}
+          </Labelled>
+        ),
       }}
     />
   );
@@ -809,7 +818,7 @@ export default function ScriptsPage() {
                         rowTitle={scriptRowTitle}
                         // T5: body ink for the row, the name alone bright.
                         rowClassName={() => 'text-text'}
-                        mobileRow={(s) => <ScriptPhoneRow script={s} />}
+                        mobileRow={(s) => <ScriptPhoneRow script={s} first={s === rows[0]} />}
                       />
                     )}
                   </div>

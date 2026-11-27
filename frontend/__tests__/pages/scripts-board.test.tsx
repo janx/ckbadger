@@ -670,21 +670,21 @@ describe('Scripts list phone row (board L6)', () => {
   // (48 px) and the 12 px, the widest of them, "99,999,999 live · 100.00% occupied" (34 characters
   // at 12 px, 244.8), stands inside 328 (304.8). They were two nowrap lines at the right of line 2,
   // live of ever over the share.
-  // Re-pinned again (polish 2026-11-26, finding 7.1): the slot row; the share's number stands in
-  // its 7 ch box after the one 120 px track, named "occupied" (the track, its 10 px, "100.00%" in
-  // 7 ch and " occupied" stand inside 328 px); the live cells are held at the code line's right.
+  // Re-pinned again (polish 2026-11-26, finding 7.1): the slot row, the DAO depositors' shape; the
+  // share's number stands in its 7 ch box after the one 120 px track, the list's axis over the
+  // first row names it ("0 … 100% occupied"), and the live cells are held at the bar line's right:
+  // the track, its 10 px, "100.00%" in 7 ch, the 12 px and "99,999,999 live" stand inside 328 px.
   it('writes the bar’s two figures on line 3, each whole, the widest beside the bar inside 328 px', async () => {
     atContainerWidth(328);
     render(<ScriptsPage />);
     const rows = await screen.findAllByTestId('script-row-mobile');
     const share = rows[0].querySelector('[data-line="share"]')!;
-    expect(share.querySelector(':scope > [data-part="left"]')).toHaveTextContent('4.18% occupied');
-    const code = rows[0].querySelector('[data-line="code"]')!;
-    const live = code.querySelector(':scope > [data-part="right"] [data-role="figure-label"]')!;
+    expect(share.querySelector(':scope > [data-part="left"]')).toHaveTextContent('4.18%');
+    const live = share.querySelector(':scope > [data-part="right"] [data-role="figure-label"]')!;
     expect(live.parentElement).toHaveTextContent('161,049 live');
     expect(live.parentElement).toHaveClass('whitespace-nowrap');
     const at = (text: string, px: number) => (text.length * px * 3) / 5;
-    expect(120 + 10 + at('100.00%', 13) + at(' occupied', 13)).toBeLessThanOrEqual(328);
+    expect(120 + 10 + at('100.00%', 13) + 12 + at('99,999,999 live', 13)).toBeLessThanOrEqual(328);
   });
 
   // Re-pinned on purpose (lane D4, the phone-rows board; the new describe below pins the row): the
@@ -703,8 +703,9 @@ describe('Scripts list phone row (board L6)', () => {
     expect(phoneLines(rows[0])).toEqual([
       // a phone row's summary form (readability R5: was "456,002,179.57000000 CKB")
       { key: 'identity', tone: 'head', left: 'JoyID', right: '456,002,179 CKB' },
-      { key: 'code', tone: 'body', left: 'lock upgradable by a multisig', right: '161,049 live' },
-      { key: 'share', tone: 'quiet', left: '4.18% occupied', right: null },
+      { key: 'code', tone: 'body', left: 'lock upgradable by a multisig', right: null },
+      { key: 'axis', tone: 'quiet', left: '0100% occupied', right: null },
+      { key: 'share', tone: 'quiet', left: '4.18%', right: '161,049 live' },
     ]);
     // Never clamped (C#12): no line clamp anywhere in the row.
     expect(rows[0].querySelector('[class*="line-clamp"]')).toBeNull();
@@ -754,8 +755,9 @@ describe('Scripts list phone row (board L6)', () => {
     expect(phoneLines(row).map((l) => [l.key, l.left, l.right])).toEqual([
       // a phone row's summary form (readability R5)
       ['identity', 'JoyID', '456,002,179 CKB'],
-      ['code', 'lock upgradable by a multisig', '161,049 live'],
-      ['share', '4.18% occupied', null],
+      ['code', 'lock upgradable by a multisig', null],
+      ['axis', '0100% occupied', null],
+      ['share', '4.18%', '161,049 live'],
     ]);
   });
 });
@@ -784,8 +786,9 @@ describe('the scripts phone row on the phone-rows board (lane D4)', () => {
     // pins it); the code's facts are the row's title, as the table's
     expect(phoneLines(joy).map((l) => [l.key, l.tone, l.left, l.right])).toEqual([
       ['identity', 'head', 'JoyID', '456,002,179 CKB'],
-      ['code', 'body', 'lock upgradable by a multisig', '161,049 live'],
-      ['share', 'quiet', '4.18% occupied', null],
+      ['code', 'body', 'lock upgradable by a multisig', null],
+      ['axis', 'quiet', '0100% occupied', null],
+      ['share', 'quiet', '4.18%', '161,049 live'],
     ]);
     expect(phoneLines(base)[1].left).toBe('lock immutable');
     expect(within(base).getByText('immutable')).toHaveAttribute('data-row-tag', 'accent');
@@ -798,7 +801,7 @@ describe('the scripts phone row on the phone-rows board (lane D4)', () => {
     const share = joy.querySelector('[data-line="share"]')!;
     expect(share.querySelector('[data-share-track]')).not.toBeNull();
     const labels = Array.from(joy.querySelectorAll('[data-role="figure-label"]'));
-    expect(labels.map((l) => l.textContent)).toEqual(['live', 'occupied']);
+    expect(labels.map((l) => l.textContent)).toEqual(['occupied', 'live']);
     for (const label of labels) expect(inkOf(label)).toBe('text-text-dim');
     // the description, the cells ever and the date leave the row (its title keeps them)
     expect(joy.textContent).not.toMatch(/Mass-adoption|2,707,778|2023-10-07/);
@@ -835,9 +838,10 @@ describe('the scripts phone row on the phone-rows board (lane D4)', () => {
 
 // Polish 2026-11-26, finding 7.1: a script's phone row split `upgradable · 5 versions / by a
 // multisig` in the middle (read as "5 versions by a multisig"), and its bar's track grew with what
-// its line left it, a different length on every row. The row is the lists' one slot row: the name
-// and its CKB; a deprecation, the role and the code as the table's Code column says it | the live
-// cells, held at the right; the occupied share on the list's one track, its number in one box.
+// its line left it, a different length on every row. The row is the lists' one slot row, the DAO
+// depositors' shape: the name and its CKB; a deprecation, the role and the code as the table's Code
+// column says it; the occupied share on the list's one track, its number in one box | the live
+// cells, held at the right; the list's axis over its first row names the bar.
 describe('the scripts phone row: every field on its line and in its place (polish 7.1)', () => {
   beforeEach(() => {
     vi.mocked(api.getScripts).mockResolvedValue(response);
@@ -853,15 +857,18 @@ describe('the scripts phone row: every field on its line and in its place (polis
     const [joy, base, old] = await screen.findAllByTestId('script-row-mobile');
     expect(phoneLines(joy).map((l) => [l.key, l.left, l.right])).toEqual([
       ['identity', 'JoyID', '456,002,179 CKB'],
-      ['code', 'lock upgradable by a multisig', '161,049 live'],
-      ['share', '4.18% occupied', null],
+      ['code', 'lock upgradable by a multisig', null],
+      ['axis', '0100% occupied', null],
+      ['share', '4.18%', '161,049 live'],
     ]);
+    // the axis names the bar once, over the list's first row
+    expect(phoneLines(base).map((l) => l.key)).toEqual(['identity', 'code', 'share']);
     expect(phoneLines(base)[1].left).toBe('lock immutable');
     expect(within(base).getByText('immutable')).toHaveAttribute('data-row-tag', 'accent');
     expect(phoneLines(old).map((l) => [l.key, l.left, l.right])[1]).toEqual([
       'code',
       'deprecated lock code evidence unavailable',
-      expect.stringMatching(/ live$/),
+      null,
     ]);
     // one track, the same length on every row
     for (const row of [joy, base, old])
