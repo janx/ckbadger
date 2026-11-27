@@ -4,7 +4,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { onlineManager } from '@tanstack/react-query';
 import { ErrorBoundary } from '@/components/error-boundary';
-import { render } from '@/__tests__/utils/test-utils';
+import { render, createTestQueryClient } from '@/__tests__/utils/test-utils';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { loadUnderStillClock, T0, tick } from '@/__tests__/utils/still-clock';
 import { factsOf } from '@/__tests__/utils/facts';
 import { textPx } from '@/lib/type-metrics';
@@ -219,6 +220,70 @@ describe('BlockDetailPage', () => {
     expect(screen.getByText(/The reward is paid by the cellbase of/)).toHaveTextContent(
       'The reward is paid by the cellbase of #8,775,649, in 9 blocks.'
     );
+  });
+
+  // Fix round (READ-F F1): "in K blocks" counts while the page is open. The block read follows
+  // the page's own tip (the status line's ['network-stats'], observed, no read of its own) while
+  // its reward is pending, so K falls with each block and the line turns into its paid form, with
+  // #N+11 a link, once that block pays it. It stood at its first answer for as long as the page
+  // was open.
+  it('counts the blocks to its reward down with the page’s tip, then says it paid', async () => {
+    const pending = (confirmations: number) => ({
+      ...mockBlock,
+      confirmations,
+      miningReward: null,
+      miningRewardTxHash: null,
+      rewardBreakdown: null,
+      rewardPaidAtBlock: null,
+    });
+    vi.mocked(api.getBlock).mockResolvedValue(pending(3));
+    const client = createTestQueryClient();
+    const tipAt = (height: number) =>
+      act(() => {
+        client.setQueryData(['network-stats'], {
+          latestBlock: height,
+          latestBlockHash: `0x${height.toString(16).padStart(64, '0')}`,
+        });
+      });
+    tipAt(8_775_640);
+    render(
+      <QueryClientProvider client={client}>
+        <BlockDetailPage />
+      </QueryClientProvider>
+    );
+    const strip = await screen.findByRole('group', { name: 'Block status' });
+    expect(factsOf(strip)[3]).toEqual([
+      'reward',
+      'paid by the cellbase of #8,775,649 · in 9 blocks',
+    ]);
+    // a block later
+    vi.mocked(api.getBlock).mockResolvedValue(pending(4));
+    tipAt(8_775_641);
+    await waitFor(() =>
+      expect(factsOf(screen.getByRole('group', { name: 'Block status' }))[3]).toEqual([
+        'reward',
+        'paid by the cellbase of #8,775,649 · in 8 blocks',
+      ])
+    );
+    // the paying block is mined and the reward served
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, confirmations: 12 });
+    tipAt(8_775_649);
+    await waitFor(() =>
+      expect(factsOf(screen.getByRole('group', { name: 'Block status' }))[3]).toEqual([
+        'reward',
+        '100 CKB · paid in #8,775,649',
+      ])
+    );
+    expect(
+      within(screen.getByRole('group', { name: 'Block status' })).getByRole('link', {
+        name: '#8,775,649',
+      })
+    ).toHaveAttribute('href', '/mainnet/blocks/8775649');
+    // paid: a new tip asks it no more
+    const asked = vi.mocked(api.getBlock).mock.calls.length;
+    tipAt(8_775_650);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(vi.mocked(api.getBlock).mock.calls.length).toBe(asked);
   });
 
   // Fix round (READ-F F2): #N+11 is in the store but the reward is not served yet (the node a

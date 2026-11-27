@@ -1,11 +1,12 @@
 'use client';
 
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { queryOptions, useQueries, useQuery } from '@tanstack/react-query';
 import type { FirstReads } from '@/lib/first-reads';
 import type { CursorWalk } from '@/lib/pagination';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
+import { useKnownTip } from '@/hooks/useLiveHead';
 import Link from '@/components/ui/link';
 import { ExternalLink } from '@/components/ui/external-link';
 import { useParams, useRouter } from '@/src/navigation';
@@ -235,6 +236,24 @@ export default function BlockDetailPage() {
   // bars are drawn on the block's own consensus limits, which its read carries (lane C), so no
   // other read decides them. Once: a later tab or page says it is loading in the list's place.
   const firstScreen = useAnsweredOnce([read, activities, transactions].some(isAwaited));
+  // While its reward is pending (the paying block above the tip), the block is read again each
+  // time the page's tip moves: "in K blocks" counts down and turns into the paid form (fix round,
+  // READ-F F1). The tip is the status line's (`useKnownTip`, observed, no read of its own: one
+  // clock); a paid reward, or a due one (asked every second by its query), follows no tip.
+  const tip = useKnownTip();
+  const tipRead = useRef(tip);
+  const rewardPending =
+    !!block &&
+    block.number > 0 &&
+    block.miningReward === null &&
+    !rewardDue(block) &&
+    block.rewardFinalizesAt !== null;
+  const { refetch } = read;
+  useEffect(() => {
+    const before = tipRead.current;
+    tipRead.current = tip;
+    if (rewardPending && before !== null && tip !== null && before !== tip) void refetch();
+  }, [tip, rewardPending, refetch]);
   useEffect(() => {
     if (!block) return;
     const navigate = (event: KeyboardEvent) => {
