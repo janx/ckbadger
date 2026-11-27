@@ -193,7 +193,7 @@ export function OffChainPicture({ picture, subject, note }: OffChainPictureProps
               onError={() =>
                 failed(
                   picture.kind === 'web'
-                    ? `${picture.host} sent nothing this browser can draw`
+                    ? `no image came from ${picture.host}`
                     : 'this browser could not draw the file'
                 )
               }

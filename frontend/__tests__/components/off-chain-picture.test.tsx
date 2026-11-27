@@ -168,7 +168,7 @@ describe('the plate of a picture that is not on CKB', () => {
       fireEvent.error(img);
     });
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'The image did not load: r.nervina.cn sent nothing this browser can draw.'
+      'The image did not load: no image came from r.nervina.cn.'
     );
     expect(container.querySelector('img')).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
