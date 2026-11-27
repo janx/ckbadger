@@ -5,7 +5,8 @@ import { http, HttpResponse } from 'msw';
 import { server } from '@/__tests__/msw/server';
 import { NetworkMapView } from '@/__tests__/utils/network-map-view';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
-import { LAND_INK, landDots, landRadius, layoutCountryClusters } from '@/app/network/network-map';
+import { LAND_INK, landRadius, layoutCountryClusters } from '@/app/network/network-map';
+import { landDotsAt } from '@/__tests__/utils/network-map-measure';
 import { LAND_MASK_ROWS, LAND_MASK_STEP } from '@/app/network/land-mask';
 import { DATA_COLOR } from '@/lib/design-tokens';
 import type { NetworkMap } from '@/lib/api';
@@ -56,7 +57,8 @@ afterEach(() => {
 describe('the network map: its land (3.7, ruling 6)', () => {
   it('places a dot at the centre of every land cell inside the map band, on the clusters’ projection', () => {
     const [width, height] = [880, 431];
-    const { dots, r } = landDots(width, height);
+    const dots = landDotsAt(width, height);
+    const r = landRadius(width, height);
     // the map's band, 72°N to 48°S (network-map.tsx LAT_TOP, LAT_BOTTOM)
     const [top, bottom] = [72, -48];
     let expected = 0;
@@ -82,8 +84,8 @@ describe('the network map: its land (3.7, ruling 6)', () => {
     expect(dots.some(([x, y]) => Math.hypot(x - atlanticX, y - atlanticY) < 1)).toBe(false);
     // a dot is far smaller than a node (r 3.6) at every width, a phone's too
     expect(r).toBeLessThan(1.6);
-    expect(landDots(330, 256).r).toBeLessThan(r);
-    expect(landDots(330, 256).r).toBeGreaterThan(0.3);
+    expect(landRadius(330, 256)).toBeLessThan(r);
+    expect(landRadius(330, 256)).toBeGreaterThan(0.3);
   });
 
   // READ-N N9: the land and the clusters must be one projection; a land dot within 6 px of a
@@ -100,7 +102,7 @@ describe('the network map: its land (3.7, ruling 6)', () => {
     while (!(isLand(col) && !isLand(col - 1))) col++;
     const lon = -180 + LAND_MASK_STEP * (col + 0.5);
     const node = layoutCountryClusters([point('pt1', 'PT', lat, lon)], width, height).dots[0];
-    const { dots } = landDots(width, height);
+    const dots = landDotsAt(width, height);
     const on = dots.filter(([x, y]) => Math.abs(x - node.x) < 1e-9 && Math.abs(y - node.y) < 1e-9);
     expect(on, `the land dot at ${lon}°, ${lat}°N`).toHaveLength(1);
     const seaX = node.x - (width * LAND_MASK_STEP) / 360;
@@ -110,15 +112,14 @@ describe('the network map: its land (3.7, ruling 6)', () => {
   });
 
   // READ-N N12: the land's radius is read from the map's scale alone (the picture read it through
-  // landDots, which built every dot's position on each render, each hover over a node)
+  // all the dots' positions, built on each render, each hover over a node)
   it('reads a land dot’s radius from the map’s scale alone', () => {
     expect(landRadius(880, 431)).toBe(0.25 * 2 * Math.min(880 / 360, 431 / 120));
     expect(landRadius(330, 256)).toBe(0.25 * 2 * Math.min(330 / 360, 256 / 120));
-    expect(landDots(880, 431).r).toBe(landRadius(880, 431));
   });
 
   it('refuses a map with no room', () => {
-    expect(() => landDots(0, 256)).toThrow('invalid network map size');
+    expect(() => landRadius(0, 256)).toThrow('invalid network map size');
   });
 
   describe('drawn', () => {
@@ -164,14 +165,27 @@ describe('the network map: its land (3.7, ruling 6)', () => {
       const height = Math.max(256, Math.round(880 * 0.49));
       expect(path).toHaveAttribute('stroke-linecap', 'round');
       expect(path).toHaveAttribute('vector-effect', 'non-scaling-stroke');
-      expect(Number(path.getAttribute('stroke-width'))).toBeCloseTo(2 * landDots(880, height).r, 9);
+      expect(Number(path.getAttribute('stroke-width'))).toBeCloseTo(2 * landRadius(880, height), 9);
       // context, not data: nothing a pointer or a screen reader stops on
       expect(path).toHaveAttribute('aria-hidden', 'true');
       expect(path).toHaveAttribute('pointer-events', 'none');
       // one dot a subpath: as many as the land cells in the band, at whole degrees, scaled to the
       // box (the clusters' projection)
       const d = path.getAttribute('d') ?? '';
-      expect(d.match(/M/g)).toHaveLength(landDots(880, height).dots.length);
+      expect(d.match(/M/g)).toHaveLength(landDotsAt(880, height).length);
+      // the dots as drawn (the path's degrees, scaled by its transform) are the cells' centres
+      const [sx, sy] = /scale\(([\d.]+) ([\d.]+)\)/
+        .exec(path.getAttribute('transform')!)!
+        .slice(1)
+        .map(Number);
+      const drawn = [...d.matchAll(/M(\d+) (\d+)h0/g)].map((m) => [
+        Number(m[1]) * sx,
+        Number(m[2]) * sy,
+      ]);
+      landDotsAt(880, height).forEach(([x, y], i) => {
+        expect(drawn[i][0]).toBeCloseTo(x, 9);
+        expect(drawn[i][1]).toBeCloseTo(y, 9);
+      });
       expect(d).toMatch(/^(M\d+ \d+h0)+$/);
       expect(path.getAttribute('transform')).toBe(
         `translate(0 ${2 + 15 + 7}) scale(${880 / 360} ${height / 120})`

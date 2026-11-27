@@ -9,10 +9,9 @@ import {
   LAND_FROM_WIDTH,
   clusterLeaders,
   layoutCountryClusters,
-  leaderCrossings,
   type MapCluster,
 } from '@/app/network/network-map';
-import { dotsOnSea, homes } from '@/__tests__/utils/network-map-measure';
+import { dotsOnSea, homes, leaderCrossings } from '@/__tests__/utils/network-map-measure';
 import type { NetworkMap } from '@/lib/api';
 import live from '@/__tests__/fixtures/network-map-mainnet-20261128.json';
 

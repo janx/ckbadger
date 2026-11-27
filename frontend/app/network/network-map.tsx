@@ -155,16 +155,6 @@ function landScale(width: number, height: number): [number, number] {
   return [width / 360, height / (LAT_TOP - LAT_BOTTOM)];
 }
 
-/**
- * The land the map draws, in its box: a dot at the centre of every land cell whose centre is
- * inside the band, on the clusters' projection, and the dots' radius (a quarter of a cell's
- * smaller side: 1.2 px on the 880 px board, under half a pixel on a phone; a node's dot is 3.6).
- */
-export function landDots(width: number, height: number): { dots: [number, number][]; r: number } {
-  const [sx, sy] = landScale(width, height);
-  return { dots: LAND_IN_BAND.map(([x, y]) => [x * sx, y * sy]), r: landRadius(width, height) };
-}
-
 /** A land dot's radius on a map `width` × `height`: from its scale alone (READ-N N12). */
 export function landRadius(width: number, height: number): number {
   const [sx, sy] = landScale(width, height);
@@ -458,45 +448,14 @@ function exitParameter(a: [number, number], b: [number, number], c: [number, num
 }
 
 /**
- * The leaders that cross a cluster's nodes other than their own and the one over their mark, as
- * "XX × YY" (none on today's map: the tests hold it).
- */
-export function leaderCrossings(
-  clusters: readonly MapCluster[],
-  leaders: readonly MapLeader[]
-): string[] {
-  return leaders.flatMap((l) =>
-    clusters
-      .filter(
-        (j) =>
-          j.country !== l.country &&
-          j.country !== l.over &&
-          segmentDistance([j.x, j.y], l.from, l.to) < j.reach
-      )
-      .map((j) => `${l.country} × ${j.country}`)
-  );
-}
-
-/** The least distance from the point `p` to the segment from `a` to `b`. */
-function segmentDistance(p: [number, number], a: [number, number], b: [number, number]): number {
-  const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
-  const t = Math.max(
-    0,
-    Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy))
-  );
-  return Math.hypot(a[0] + t * dx - p[0], a[1] + t * dy - p[1]);
-}
-
-/**
  * Each cluster tied to its true place (READ-N N1: on land, a cluster pushed off its place said its
  * nodes were in another country). A cluster that stands over its mark (its drawn nodes reach it)
  * needs nothing; any other has a leader that starts ON its mark and ends ON its nodes' reach, facing
  * the mark (the site's connector rule: a line ends on both things it relates). Where the mark lies
  * under another cluster's nodes (Macao's under Hong Kong's), the leader starts on that cluster's
  * edge, never across its nodes. That no leader crosses a third cluster's nodes is the layout's to
- * hold (the many stay still, the few stand beside their places): `leaderCrossings` names any, and
- * the tests hold it at none on today's map at every wide width; a crossing never takes the page
- * down.
+ * hold (the many stay still, the few stand beside their places): the tests hold it at none on
+ * today's map at every wide width; a crossing never takes the page down.
  */
 export function clusterLeaders(clusters: readonly MapCluster[]): MapLeader[] {
   return clusters.flatMap((c): MapLeader[] => {
