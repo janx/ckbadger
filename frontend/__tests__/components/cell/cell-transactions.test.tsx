@@ -246,8 +246,9 @@ describe('CellTransactions', () => {
     // ink at 13 px (it was quiet, 12 px)
     // re-pinned on purpose (polish lane H, 2.4): the chain's tip, in the chain's words (it said
     // "the indexed tip", the indexer's)
+    // re-pinned on purpose (polish lane H fix round, READ-F F12): "live" is no verb here; the sentence names the list above it
     const note = screen.getByText(
-      /^Code cells live at the tip; the spender picks its own cell deps\.$/
+      /^These are the code cells live at the tip; the spender picks its own cell deps\.$/
     );
     expect(document.body).not.toHaveTextContent(/indexed tip/);
     expect(inkOf(note)).toBe(READING);

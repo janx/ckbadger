@@ -1,6 +1,7 @@
 import type { DidPdsDistribution, ItemProtocol } from '@/lib/api';
 import { AppLink } from '@/components/ui/app-link';
 import { PromptHeading } from '@/components/ui/prompt-heading';
+import { unitText } from '@/components/ui/units';
 import { readDidDocument } from '@/lib/did-document';
 import { CLASS_COLORS } from '@/lib/design-tokens';
 import { formatUtc8Date } from '@/lib/utils';
@@ -222,17 +223,20 @@ export function AmongDidCkb({
     <section aria-label="Among did:ckb" className="min-w-0 space-y-3">
       <PromptHeading
         command="Among did:ckb"
-        // a link is never 12 px (BRIEF-roles-rest part B): 13 px in the note's 12 px, "All N →"
-        // with N to six digits, 13 glyphs, 101.4 px, an item of the heading's wrapping row
+        // a link is never 12 px (BRIEF-roles-rest part B): 13 px in the note's 12 px, an item of
+        // the heading's wrapping row; the way to them, the count the sentence's (lane H fix round)
         note={
           <AppLink look="onward" href={collectionHref} className="text-small">
-            All {total.toLocaleString('en-US')}
+            Open the collection
           </AppLink>
         }
       />
-      {/* the live count once, on the way to them ("All 114"; polish lane H, 2.3) */}
+      {/* the live count once, in the sentence the closing "the servers add up to …" is read
+          against (polish lane H, 2.3; fix round, READ-F F12) */}
       <p className="max-w-measure">
-        The live did:ckb identities, by the personal data server their documents name:
+        {unitText(
+          `The ${total.toLocaleString('en-US')} live did:ckb identities, by the personal data server their documents name:`
+        )}
       </p>
       <div
         role="img"

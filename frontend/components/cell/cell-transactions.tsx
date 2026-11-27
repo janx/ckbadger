@@ -354,9 +354,9 @@ function NotSpentYet({
         ))}
       </div>
       {/* a sentence, the reading ink at 13 px (lane P1, the ink and size roles: quiet, 12 px) */}
-      <p className="text-text text-small">
+      <p className="text-text text-small max-w-measure">
         {/* the chain's tip, in the chain's words (polish lane H, 2.4: "at the indexed tip") */}
-        Code cells live at the tip; the spender picks its own cell deps.
+        These are the code cells live at the tip; the spender picks its own cell deps.
       </p>
     </div>
   );

@@ -59,7 +59,8 @@ describe('IdentityRecords (ID-DC1 / ID-DC5)', () => {
     // Re-pinned on purpose (polish lane H): each record's own ttl field in the chain's word
     // ("each cached for 300 s" read as this site's cache, 2.4), and no count: the page's Records
     // fact states it (2.3)
-    expect(section).toHaveTextContent("each record's ttl: 300 s");
+    // re-pinned on purpose (polish lane H fix round, READ-F F12): the field's words say what it is
+    expect(section).toHaveTextContent("each record's time to live (ttl): 300 s");
     expect(section).not.toHaveTextContent(/cached|6 records/);
     // Phase 5 (A5): the records' command. Re-pinned on purpose (polish lane H, 2.3): the name is
     // the page's title and the count its Records fact, not said again on the heading.
@@ -401,11 +402,13 @@ describe('AmongDidCkb (ID-D3)', () => {
     const section = screen.getByRole('region', { name: 'Among did:ckb' });
     // re-pinned on purpose (polish lane H, 2.3): the live count once, on the way to them ("All
     // 114"); the sentence says what the bar splits them by
+    // re-pinned on purpose (polish lane H fix round, READ-F F12): the count in the sentence, which the closing "the servers add up to …" is
+    // read against; the way to them names no count again
     expect(section).toHaveTextContent(
-      'The live did:ckb identities, by the personal data server their documents name:'
+      'The 114 live did:ckb identities, by the personal data server their documents name:'
     );
     expect(section.textContent!.match(/114/g)).toHaveLength(1);
-    expect(within(section).getByRole('link', { name: 'All 114' })).toHaveAttribute(
+    expect(within(section).getByRole('link', { name: 'Open the collection' })).toHaveAttribute(
       'href',
       '/mainnet/identities/did:ckb'
     );
@@ -413,10 +416,12 @@ describe('AmongDidCkb (ID-D3)', () => {
     const heading = within(section).getByRole('heading', { name: 'Among did:ckb' });
     expectPrompt(heading, 'Among did:ckb');
     expect(promptNote(heading)).toContainElement(
-      within(section).getByRole('link', { name: 'All 114' })
+      within(section).getByRole('link', { name: 'Open the collection' })
     );
     // BRIEF-roles-rest part B: a link is never 12 px; it took the note's text-meta
-    expect(within(section).getByRole('link', { name: 'All 114' })).toHaveClass('text-small');
+    expect(within(section).getByRole('link', { name: 'Open the collection' })).toHaveClass(
+      'text-small'
+    );
     const mine = within(section).getByText('web5.bbs.fans').closest('li')!;
     expect(mine).toHaveTextContent('99');
     expect(mine).toHaveTextContent('this one');
