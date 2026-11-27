@@ -153,8 +153,38 @@ describe('a tile (3.3)', () => {
       />
     );
     const said = [...container.querySelectorAll('[data-role="y-tick"]')].map((t) => t.textContent);
+    // re-pinned on purpose (fix round, G9): the decade's upper end says the scale is log
     expect(said).toContain('1k');
-    expect(said).toContain('10k');
+    expect(said).toContain('10k log');
+  });
+
+  // Fix round, G9: two labels a decade apart read as a linear axis (the middle of the plot as 5.5k
+  // where it is 3.16k); a log tile says it is log, once, on its upper value, inside its 160 px
+  it('says it is log once, on its decade’s upper value; a linear tile never does', () => {
+    stubChartWidth(268);
+    const { container } = render(
+      <Chart
+        title="Log tile"
+        subtitle="x"
+        data={days([100, 1_000_000, 20_000, 9_000, 6_000, 6_177])}
+        series={series}
+        unit="activities"
+        yScale="log"
+        height={160}
+        formatValue={(v) => v}
+        tile
+        insideYTicks
+        axisUnit=""
+      />
+    );
+    const said = [...container.querySelectorAll('[data-role="y-tick"]')].map((t) => t.textContent);
+    expect(said.filter((text) => /\blog$/.test(text!))).toEqual(['10k log']);
+    stubChartWidth(268);
+    const linear = tile();
+    const words = [...linear.container.querySelectorAll('[data-role="y-tick"]')].map(
+      (t) => t.textContent
+    );
+    expect(words.some((text) => /log/.test(text!))).toBe(false);
   });
 });
 

@@ -860,6 +860,12 @@ export function Chart({
     number,
     { x: number; y: number; anchor: 'start' | 'end'; grounded: boolean }
   >();
+  // A log tile says it is log, once, on the upper end of its newest value's decade (fix round,
+  // G9: two values a decade apart read as a linear axis, the plot's middle as 5.5k where it is
+  // 3.16k); the word is part of that value's label, inside the tile's own height.
+  let loggedTick: number | null = null;
+  const insideLabel = (v: number, step: number) =>
+    v === loggedTick ? `${tickLabel(v, step)} log` : tickLabel(v, step);
   if (insideYTicks && ticks && right !== null) {
     // A log tile names the decade its newest value is in, by both its ends (3.3: its one number
     // stood on the line's end, "100" under a line at 6,000): the round values at and above it.
@@ -875,6 +881,7 @@ export function Chart({
               (v): v is number => v !== undefined && yTick(v) >= top + INSIDE_TICK_ROOM
             );
           })();
+    if (decade.length) loggedTick = Math.max(...decade);
     // the labelled lines, from the top down: every round value above the baseline, out of the band
     // (and the baseline itself where it is an end of a log tile's decade)
     const lines = ticks.values
@@ -883,7 +890,7 @@ export function Chart({
     const boxes: { x0: number; x1: number; y0: number; y1: number }[] = [];
     // `onMarks`: the place may cross the plot's marks (the least the axis keeps, drawn on a ground)
     const stand = (v: number, onMarks = false): boolean => {
-      const label = tickLabel(v, ticks.step);
+      const label = insideLabel(v, ticks.step);
       // at the left end it starts where the plot's name does (left + 8); at the right it ends 2 px in
       const wide = textPx(label.length, SVG_TEXT.label) + 10;
       const line = yTick(v);
@@ -1006,7 +1013,7 @@ export function Chart({
           ? { stroke: 'var(--c-base-bg)', strokeWidth: 4, paintOrder: 'stroke' }
           : {})}
       >
-        {tickLabel(v, ticks.step)}
+        {insideLabel(v, ticks.step)}
       </text>
     );
   };
