@@ -45,6 +45,8 @@ import { versionFree } from '@/lib/held-point';
 import { pictureAt } from '@/lib/object-picture';
 import { OffChainPicture } from '@/components/asset/off-chain-picture';
 import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
+import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 
 export function MnftTokenIdentity({ id }: { id: string }) {
   const bytes = hexBytes(id, 'm-NFT token ID');
@@ -169,6 +171,10 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
     queryFn: () => api.getObjectCollection(detail.data!.class.classId),
     enabled: !!detail.data,
   });
+  // the head is drawn once, with its versions' facts and its evidence, as the Spore page waits for
+  // its reads (fix round, READ-M M4's follow-up: the versions read answers after the detail, and
+  // the life sentence came in under a drawn head, moving the page)
+  const firstDraw = useAnsweredOnce([detail, versions, protocol].some(isAwaited));
   if (!detail.data && isNotFoundApiError(detail.error)) {
     return (
       <NotFoundPage
@@ -193,6 +199,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
       </div>
     );
   }
+  if (!firstDraw) return <DetailSkeletonPage />;
   const item = detail.data;
   const evidence = protocol.data;
   if (evidence && evidence.kind !== 'm-nft')

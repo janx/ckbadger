@@ -374,6 +374,22 @@ describe('MnftItemDetailPage', () => {
     expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
   });
 
+  // Lane M's fix round (READ-M M4's follow-up, the shift gate): the token's head is its versions'
+  // facts (its life sentence, owner, issue); the page reads them from the versions route, so it
+  // waits for them, and its evidence, as the Spore page waits for its reads, and draws its head
+  // once: the life sentence came in under a drawn head and moved the page down (0.086 at 618 ms).
+  it('keeps its skeleton until its versions answer, then draws its head whole', async () => {
+    let answer: (v: Awaited<ReturnType<typeof api.getItemCellVersions>>) => void = () => {};
+    vi.mocked(api.getItemCellVersions).mockReturnValue(new Promise((done) => (answer = done)));
+    render(<MnftItemDetailPage objectId={id} />);
+    await waitFor(() => expect(api.getItemCellVersions).toHaveBeenCalled());
+    expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    answer(mnftVersionsOf(mnftProtocolProducer));
+    expect(await screen.findByRole('heading', { name: 'Class A #99' })).toBeInTheDocument();
+    expect(screen.getByText(/^Issued by Issuer A/)).toBeInTheDocument();
+  });
+
   it('preserves a read error instead of calling the item missing', async () => {
     vi.mocked(api.getMnftItemDetail).mockRejectedValue(
       new ApiRequestError(500, 'internal_error', 'canonical item mismatch')
