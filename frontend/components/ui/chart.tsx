@@ -1919,12 +1919,23 @@ export function Chart({
           ))}
         </ul>
       )}
-      {/* A tap-to-pin chart announces through its readout line instead. */}
+      {/* A tap-to-pin chart announces through its readout line instead. Each figure as the
+          legend writes it, `formatValue` and its unit (polish lane O, lane J's leftover: it wrote
+          the raw value, on a share chart the six-place carrier the page shows cut) */}
       {!pinnedReadout && (
         <span className="sr-only" aria-live="polite">
-          {activeIndex !== null && selected
-            ? `${selected.label}: ${series.map((s) => `${s.label} ${withUnit(selected.values[s.key], unit)}`).join(', ')}`
-            : ''}
+          {activeIndex !== null && selected && (
+            <>
+              {selected.label}:{' '}
+              {series.map((s, i) => (
+                <Fragment key={s.key}>
+                  {i > 0 && ', '}
+                  {s.label} {formatValue(selected.values[s.key], s.key, selected)}
+                  {unitAfter(unit)}
+                </Fragment>
+              ))}
+            </>
+          )}
         </span>
       )}
       {markers.length > 0 && !hideMarkerLegend && (
