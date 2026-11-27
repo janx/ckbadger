@@ -281,6 +281,19 @@ describe('Mnft board (F2 objects)', () => {
     expect(heading.parentElement).toHaveTextContent('1 CKB per byte');
   });
 
+  // Polish lane H2 (finding 2.3, one fact, once): the class block restated what the Number
+  // property states ("#0 of 2,408 issued · 6,000 planned", then "2,408 issued of 6,000 · 2,408
+  // live" and "0 of 2,408 fully on-chain"): it says what the property does not.
+  it('says the class’s live count, holders and tier without the issued and planned counts the Number states', async () => {
+    await page();
+    const cls = await screen.findByRole('region', { name: 'In Class A' });
+    await waitFor(() => expect(cls).toHaveTextContent('198 live'));
+    expect(cls).not.toHaveTextContent('issued of');
+    expect(cls).not.toHaveTextContent('1,500');
+    expect(cls).toHaveTextContent('none fully on-chain');
+    expect(cls).not.toHaveTextContent('of 198');
+  });
+
   it('lists the board facts as the metrics row (OB-M8, C7) and the class block (OB-M9)', async () => {
     const { container } = await page();
     expect(screen.queryByRole('complementary', { name: 'Facts' })).toBeNull();
@@ -294,7 +307,8 @@ describe('Mnft board (F2 objects)', () => {
     expect(rail).not.toHaveTextContent('by Issuer A');
     expect(rail).toHaveTextContent('2 transfers since issue');
     const cls = screen.getByRole('region', { name: 'In Class A' });
-    expect(cls).toHaveTextContent('200 issued of 1,500 · 198 live');
+    // re-pinned on purpose (polish lane H2, one fact, once): the issued and planned counts are the Number property's
+    expect(cls).toHaveTextContent('198 live');
     // Phase 5 (A15): the class, run on its name; the link to it is the note, outside the name.
     const heading = within(cls).getByRole('heading', { name: 'Class Class A' });
     expectPrompt(heading, 'Class', 'Class A');
@@ -304,7 +318,8 @@ describe('Mnft board (F2 objects)', () => {
     // BRIEF-roles-rest part B: a link is never 12 px; it took the note's text-meta
     expect(within(cls).getByRole('link', { name: 'Open the class' })).toHaveClass('text-small');
     expect(cls).toHaveTextContent('150 holders');
-    expect(cls).toHaveTextContent('0 of 198 fully on-chain');
+    // re-pinned on purpose (polish lane H2, one fact, once): "none", not "0 of 198"
+    expect(cls).toHaveTextContent('none fully on-chain');
     expect(cls).toHaveTextContent('issued by Issuer A');
   });
 

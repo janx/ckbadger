@@ -73,6 +73,11 @@ export interface ObjectGeneticsViewProps {
   subject: string;
   /** The object's collection insights, for the allele-gel bridge ("Among <collection>"). */
   collection?: CollectionInsights;
+  /**
+   * How many objects the page states its collection holds (its Collection fact), once read: the
+   * gel's line names its base only where it is another number (polish lane H2, 2.3).
+   */
+  figure?: number;
   collectionName?: string | null;
   collectionHref?: string;
   tier?: CompositionTier;
@@ -186,6 +191,7 @@ export function ObjectGeneticsView({
   evidence,
   subject,
   collection,
+  figure,
   collectionName,
   collectionHref,
   tier,
@@ -256,8 +262,9 @@ export function ObjectGeneticsView({
           <GelPlate tier={tier} className="space-y-2 px-4 py-4 sm:px-5">
             <div className="flex flex-wrap items-baseline justify-between gap-4">
               <span className="text-text text-body">
-                Among {among} · its variant in each gene, and how common it is among the{' '}
-                {collection.genetics.eligibleItems.toLocaleString('en-US')}
+                Among {among} · its variant in each gene, and how common it is
+                {figure !== collection.genetics.eligibleItems &&
+                  ` among the ${collection.genetics.eligibleItems.toLocaleString('en-US')}`}
               </span>
               {collectionHref && (
                 <AppLink look="onward" href={collectionHref} className="text-small">

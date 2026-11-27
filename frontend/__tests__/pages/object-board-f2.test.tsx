@@ -2,7 +2,7 @@
 // traits and composition sentence (OB-6), the sequencing gel + the collection's allele gel bridge
 // (OB-4, OB-7), the three-way hover (OB-5), the cell over its life (OB-9), the collection (OB-10),
 // the facts rail (OB-11), one "Live" style (OB-15) and the provenance moved to tier 2 (OB-8).
-import { render, screen, fireEvent, within } from '@/__tests__/utils/test-utils';
+import { render, screen, fireEvent, waitFor, within } from '@/__tests__/utils/test-utils';
 import SporeDetailPage from '@/app/objects/[sporeId]/client-page';
 import { api, type ItemCellVersions } from '@/lib/api';
 import { mockItemReads } from '@/__tests__/utils/item-read-fixtures';
@@ -223,8 +223,9 @@ it('draws the sequencing gel and the collection allele gel with "this one" (OB-4
   // C10: the collection's gel is its own section beside the DNA, so each has one hint.
   const among = screen.getByRole('region', { name: 'Among Nervape 3x' });
   expect(dna.contains(among)).toBe(false);
+  // re-pinned on purpose (polish lane H2, one fact, once): the gel's base is the Collection fact's 90, so the line does not restate it
   expect(among).toHaveTextContent(
-    'Among Nervape 3x · its variant in each gene, and how common it is among the 90'
+    'Among Nervape 3x · its variant in each gene, and how common it is'
   );
   expect(container.querySelector('[data-overlay="me"]')!.textContent).toContain('this one');
   expect(within(among).getByRole('link', { name: 'Open the collection' })).toHaveAttribute(
@@ -336,9 +337,10 @@ it('places it in its collection with the composition count and cluster cell (OB-
   );
   // BRIEF-roles-rest part B: a link is never 12 px; it took the note's text-meta
   expect(within(coll).getByRole('link', { name: 'Open the collection' })).toHaveClass('text-small');
-  expect(coll).toHaveTextContent('90 objects, all live');
+  // re-pinned on purpose (polish lane H2, one fact, once): the size is the Collection fact's
+  expect(coll).toHaveTextContent('all live');
   expect(coll).toHaveTextContent('90 holders');
-  expect(coll).toHaveTextContent('90 of 90');
+  expect(coll).toHaveTextContent(/allBTC\+CKB/);
   expect(within(coll).getByText('BTC+CKB')).toBeInTheDocument();
   expect(coll).toHaveTextContent('28,920 CKB held in their cells');
   expect(coll).toHaveTextContent('created at #17,222,190');
@@ -459,4 +461,22 @@ it('reads the name, status, composition and summary before the media, in DOM ord
     expect(before(first, media), first.textContent ?? '').toBe(true);
   // From md up the media still takes the left column beside the title.
   expect(media).toHaveClass('md:col-start-1', 'md:row-start-1');
+});
+
+// Polish lane H2 (finding 2.3, one fact, once): an object's page stated its collection's size four
+// times (the Collection fact "· 90 objects", the gel's "how common it is among the 90", the
+// collection block's "90 objects, all live" and "90 of 90"): the fact states it, the rest say what
+// it does not.
+it('states its collection’s size once, in its Collection fact', async () => {
+  await page();
+  const coll = await screen.findByRole('region', { name: 'In Nervape 3x' });
+  await waitFor(() => expect(coll).toHaveTextContent('all live'));
+  expect(coll).not.toHaveTextContent('90 objects');
+  expect(coll).not.toHaveTextContent('90 of 90');
+  expect(coll).toHaveTextContent(/allBTC\+CKB/);
+  const among = screen.getByRole('region', { name: 'Among Nervape 3x' });
+  expect(among).toHaveTextContent(
+    'Among Nervape 3x · its variant in each gene, and how common it is'
+  );
+  expect(among).not.toHaveTextContent('among the 90');
 });

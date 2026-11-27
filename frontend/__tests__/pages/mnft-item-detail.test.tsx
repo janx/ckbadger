@@ -229,9 +229,8 @@ describe('MnftItemDetailPage', () => {
       'href',
       `/mainnet/classes/${detail.class.classId}`
     );
-    expect(screen.getByRole('region', { name: 'In Class A' })).toHaveTextContent(
-      '200 issued of 1,000 · 198 live'
-    );
+    // re-pinned on purpose (polish lane H2, one fact, once): the issued and planned counts are the Number property's
+    expect(screen.getByRole('region', { name: 'In Class A' })).toHaveTextContent('198 live');
     expect(
       screen
         .getAllByRole('link')
