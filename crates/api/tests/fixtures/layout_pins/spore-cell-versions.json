@@ -11,6 +11,15 @@
       "capacity": "100000000000",
       "consumedAtBlock": 3,
       "consumedByTx": "0x7e28b01df5473700f5fa0038acce77cdc5d9a2ccc3862c0c4ecc401efe204970",
+      "createdBy": {
+        "actedOn": "self",
+        "action": "mint",
+        "itemId": "0x1212121212121212121212121212121212121212121212121212121212121212",
+        "neighbourActions": [],
+        "protocolActions": [],
+        "ringRelink": null,
+        "versionDiff": null
+      },
       "dataHash": "0x82de7cea1a87d84c4b232edd703f72408f9ec17dca96fcb2e8841bfabdba259c",
       "freeCapacity": "79800000000",
       "isLive": false,
@@ -47,6 +56,18 @@
       "capacity": "99900000000",
       "consumedAtBlock": null,
       "consumedByTx": null,
+      "createdBy": {
+        "actedOn": "self",
+        "action": "transfer",
+        "itemId": "0x1212121212121212121212121212121212121212121212121212121212121212",
+        "neighbourActions": [],
+        "protocolActions": [],
+        "ringRelink": null,
+        "versionDiff": {
+          "dataChanged": false,
+          "ownerChanged": true
+        }
+      },
       "dataHash": "0x82de7cea1a87d84c4b232edd703f72408f9ec17dca96fcb2e8841bfabdba259c",
       "freeCapacity": "79700000000",
       "isLive": true,

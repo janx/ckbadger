@@ -65,10 +65,26 @@ pub(crate) struct CanonicalCellVersion {
     pub cell: LiveCellInfo,
 }
 
+/// A version as its route states it: the cell, and what the transaction
+/// that made it was for this item (polish lane M's fix round, READ-M M4: the
+/// page worded each version from a comparison of two versions' fields, beside
+/// a feed that names the same transaction from what the indexer recorded).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct VersionRow {
+    #[serde(flatten)]
+    cell: CellVersion,
+    /// The item feed's own reading of the transaction that created this
+    /// version (`itemContext`'s `itemId`, `action`, `protocolActions`,
+    /// `ringRelink`, `actedOn`, `versionDiff`, one join:
+    /// [`item_tx_context`]), and `neighbourActions`: for a `.bit`
+    /// neighbour's row, that transaction's own `dotbit` actions.
+    created_by: serde_json::Value,
+}
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct CellVersionsResponse {
-    data: Vec<CellVersion>,
+    data: Vec<VersionRow>,
     total: usize,
 }
 
@@ -475,18 +491,123 @@ pub(crate) fn checked_versions(
     }
     Ok(data)
 }
+/// What one lifecycle transaction was for an item, as its feed row and its
+/// versions both state it (one join): the versions it created and consumed,
+/// one each, the one created last (block, transaction index, output index:
+/// rule M, re-sync round E, round 4, J1; an m-NFT token id can have several
+/// cells, every other item one an id, so a second is the store contradicting
+/// itself), and the context: `itemId`, `action`, `protocolActions`,
+/// `ringRelink`, `actedOn` (the lifecycle computation's, never re-derived) and
+/// `versionDiff` (the two versions the transaction moves between; a mint or a
+/// burn has one, so none).
+pub(super) fn item_tx_context<'a>(
+    state: &AppState,
+    standard: NftLifecycleStandard,
+    id: &[u8],
+    versions: &'a [CanonicalCellVersion],
+    meaning: &super::assets::NftLifecycleRow,
+    hash: &str,
+) -> Result<
+    (
+        Option<&'a CanonicalCellVersion>,
+        Option<&'a CanonicalCellVersion>,
+        serde_json::Value,
+    ),
+    crate::response::ApiRouteError,
+> {
+    let created: Vec<_> = versions
+        .iter()
+        .filter(|v| v.response.tx_hash == hash)
+        .collect();
+    let consumed: Vec<_> = versions
+        .iter()
+        .filter(|v| v.response.consumed_by_tx.as_deref() == Some(hash))
+        .collect();
+    let several = standard == NftLifecycleStandard::MnftToken;
+    if !several && (created.len() > 1 || consumed.len() > 1) {
+        return Err(ApiError::internal(format!(
+            "item=0x{} transaction={hash} has multiple item cell versions",
+            hex::encode(id)
+        )));
+    }
+    let last = |of: &[&'a CanonicalCellVersion]| {
+        of.iter().copied().max_by_key(|v| {
+            (
+                v.response.block_number,
+                v.response.tx_index,
+                v.response.output_index,
+            )
+        })
+    };
+    let (created, consumed) = (last(&created), last(&consumed));
+    let version_diff = match (consumed, created) {
+        (Some(old), Some(new)) => Some(
+            super::asset_protocol::version_diff(state, standard, old, new).map_err(|e| {
+                ApiError::internal(format!(
+                    "item=0x{} transaction={hash}: {e:#}",
+                    hex::encode(id)
+                ))
+            })?,
+        ),
+        _ => None,
+    };
+    Ok((
+        created,
+        consumed,
+        serde_json::json!({
+            "itemId": format!("0x{}", hex::encode(id)),
+            "action": meaning.action,
+            "protocolActions": meaning.protocol_actions,
+            "ringRelink": meaning.ring_relink,
+            "actedOn": meaning.acted_on,
+            "versionDiff": version_diff,
+        }),
+    ))
+}
+
 async fn history(
     state: Arc<AppState>,
     raw: String,
     standard: NftLifecycleStandard,
 ) -> ApiResult<CellVersionsResponse> {
     let id = parse_item_id(&raw, standard)?;
-    let data = tokio::task::spawn_blocking(move || checked_versions(&state, &id, standard))
-        .await
-        .map_err(|e| ApiError::internal(e.to_string()))??;
+    let data = tokio::task::spawn_blocking(
+        move || -> Result<Vec<VersionRow>, crate::response::ApiRouteError> {
+            let versions = checked_versions(&state, &id, standard)?;
+            let lifecycle =
+                super::assets::collect_nft_item_lifecycle_actions(&state, &id, standard)?;
+            let by_tx: std::collections::HashMap<String, &super::assets::NftLifecycleRow> =
+                lifecycle
+                    .iter()
+                    .map(|row| (format!("0x{}", hex::encode(&row.tx_hash)), row))
+                    .collect();
+            versions
+                .iter()
+                .map(|version| {
+                    let hash = version.response.tx_hash.as_str();
+                    let meaning = by_tx.get(hash).ok_or_else(|| {
+                        ApiError::internal(format!(
+                            "item=0x{} version {hash}:{} was made by no lifecycle transaction",
+                            hex::encode(&id),
+                            version.response.output_index
+                        ))
+                    })?;
+                    let (_, _, mut created_by) =
+                        item_tx_context(&state, standard, &id, &versions, meaning, hash)?;
+                    created_by["neighbourActions"] = serde_json::json!(meaning.neighbour_actions);
+                    Ok(VersionRow {
+                        cell: version.response.clone(),
+                        created_by,
+                    })
+                })
+                .collect()
+        },
+    )
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))??;
     ok(CellVersionsResponse {
         total: data.len(),
-        data: data.into_iter().map(|v| v.response).collect(),
+        data,
     })
 }
 
