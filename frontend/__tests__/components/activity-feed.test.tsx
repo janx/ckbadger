@@ -449,16 +449,17 @@ describe('ActivityFeed', () => {
     // The five largest |Δ| (900, 700, 500, 300, 200), paid first.
     expect(parties()).toEqual(['p4', 'p6', 'p2', 'p5', 'p7'].map(shown));
     // re-pinned on purpose (the lead's final round, item 3): FoldToggle's box under the lines.
-    // Re-pinned on purpose (polish lane O, 7.3): p3 changed nothing, said once on its own line,
-    // so the fold opens the seven that changed
+    // Re-pinned on purpose (polish lane O, 7.3): p3 changed nothing, said once on its own line.
+    // Re-pinned again (READ-O O2): the box says the row's every party, "all 8", and opens them
+    // all, p3 after the ones that changed (it said "all 7" on a row of 8)
     expect(
       within(row).getByRole('button', { name: /^\+1\sparticipant with no change$/ })
     ).toBeInTheDocument();
-    const more = within(row).getByRole('button', { name: /^all 7\sparticipants ↓$/ });
+    const more = within(row).getByRole('button', { name: /^all 8\sparticipants ↓$/ });
     expect(more).toHaveAttribute('aria-expanded', 'false');
 
     await user.click(more);
-    expect(parties()).toEqual(['p4', 'p6', 'p1', 'p8', 'p2', 'p5', 'p7'].map(shown));
+    expect(parties()).toEqual(['p4', 'p6', 'p1', 'p8', 'p2', 'p5', 'p7', 'p3'].map(shown));
     const fewer = within(row).getByRole('button', { name: 'fewer ↑' });
     expect(fewer).toBe(more);
     expect(fewer).toHaveAttribute('aria-expanded', 'true');

@@ -1269,10 +1269,18 @@ function splitFocus<T extends ActivityParticipant>(
   return { focus: participants[at], others: participants.filter((_, i) => i !== at) };
 }
 
-/** A party whose every change is nothing: no CKB, no bytes, no item (polish lane O, 7.3). */
-function changedNothing(p: ActivityParticipant): boolean {
+/**
+ * A party whose every change is nothing (polish lane O, 7.3): no CKB, no bytes, no item, and
+ * nothing else the row says of it: no role the protocol gave it and no note naming it (READ-O O2:
+ * the new manager of a `.cell` name stands at zero, and its role is the row's fact).
+ */
+function changedNothing(p: ActivityParticipant, notes: ReadonlyMap<string, string> | undefined) {
   return (
-    BigInt(p.ckbDelta) === BigInt(0) && BigInt(p.usedDelta) === BigInt(0) && !p.itemDeltas.length
+    BigInt(p.ckbDelta) === BigInt(0) &&
+    BigInt(p.usedDelta) === BigInt(0) &&
+    !p.itemDeltas.length &&
+    p.roles.length === 0 &&
+    !(p.lockHash !== null && notes?.has(p.lockHash))
   );
 }
 
@@ -1280,15 +1288,16 @@ function changedNothing(p: ActivityParticipant): boolean {
  * The parties a row's head shows, the one rule for an ordinary row and a folded run (lane B4 fix
  * round, review NOTE 2): the focus first, always shown (consistency C3), then the others by
  * `participantsToShow` (over six, the five largest, in the feed's order), and how many are folded.
- * A party whose every change is nothing is not one of them (polish lane O, 7.3: every UTXOSwap row
- * ended with a party of 0 CKB): it is `unchanged`, said once and opened in place; the focus never
- * is.
+ * A party whose every change is nothing (`changedNothing`) is not one of them (polish lane O, 7.3:
+ * every UTXOSwap row ended with a party of 0 CKB): it is `unchanged`, said once and opened in place;
+ * the focus never is.
  */
 function partiesShown<T extends ActivityParticipant>(
   participants: T[],
   focusLockHash: string | undefined,
   txHash: string,
-  expanded: boolean
+  expanded: boolean,
+  notes: ReadonlyMap<string, string> | undefined
 ): {
   focus: (T & { key: string }) | null;
   shown: (T & { key: string })[];
@@ -1298,14 +1307,14 @@ function partiesShown<T extends ActivityParticipant>(
   const indexed = participants.map((p, i) => ({ ...p, key: partyKey(p, i) }));
   const { focus, others } = splitFocus(indexed, focusLockHash, txHash);
   const { shown, hidden } = participantsToShow(
-    others.filter((p) => !changedNothing(p)),
+    others.filter((p) => !changedNothing(p, notes)),
     expanded
   );
   return {
     focus,
     shown: focus === null ? shown : [focus, ...shown],
     hidden,
-    unchanged: others.filter(changedNothing),
+    unchanged: others.filter((p) => changedNothing(p, notes)),
   };
 }
 
@@ -1349,9 +1358,11 @@ function undrawnTokenMoved(
 }
 
 /**
- * Every participant the row draws, Layer 1 and Layer 2, one line each (D1: none is dropped). Named
- * parties with no change are listed — their zero is the fact. Over six, the five largest and an
- * explicit "+N" to expand (the homepage rule, unchanged). Consistency C3: with `focusLockHash` that
+ * Every participant the row draws, Layer 1 and Layer 2, one line each (D1: none is dropped). A party
+ * whose every change is nothing is said once, "+N participants with no change", and opened in
+ * place (`changedNothing`; a party with a role or a note is drawn: that is the row's fact of it).
+ * Over six, the five largest and an explicit "+N" to expand (the homepage rule, unchanged); that
+ * box opens every party, the ones with no change among them. Consistency C3: with `focusLockHash` that
  * participant comes first, always shown; the others keep their order and that rule among
  * themselves. A row that draws some of the transaction's parties (lane feed: the route draws the
  * five largest CKB changes and the fee payer, at most six, so all are shown) names the others as
@@ -1400,7 +1411,8 @@ function Participants({
     participants,
     focusLockHash,
     txHash,
-    expanded
+    expanded,
+    notes
   );
   const foldable = expanded || hidden > 0;
   const rest = participantCount === null ? 0 : participantCount - participants.length;
@@ -1443,7 +1455,7 @@ function Participants({
           place above the fold's words */}
       {unchanged.length > 0 && (
         <div id={unchangedId} className="contents">
-          {unchangedOpen &&
+          {(unchangedOpen || expanded) &&
             unchanged.map((p) => (
               <ParticipantLine
                 key={p.key}
@@ -1458,17 +1470,20 @@ function Participants({
                 notes={notes}
               />
             ))}
-          <div className="text-small leading-row self-start pl-[18px]">
-            <FoldToggle
-              form="inline"
-              open={unchangedOpen}
-              count={unchanged.length}
-              singular="participant"
-              words={`+${formatCount(unchanged.length, 'participant')} with no change`}
-              controls={unchangedId}
-              onToggle={setUnchangedOpen}
-            />
-          </div>
+          {/* the box below, open, has opened them too: its "fewer" closes every party */}
+          {!expanded && (
+            <div className="text-small leading-row self-start pl-[18px]">
+              <FoldToggle
+                form="inline"
+                open={unchangedOpen}
+                count={unchanged.length}
+                singular="participant"
+                words={`+${formatCount(unchanged.length, 'participant')} with no change`}
+                controls={unchangedId}
+                onToggle={setUnchangedOpen}
+              />
+            </div>
+          )}
         </div>
       )}
       {/* the participants' way to go under their lines: FoldToggle's box, "all 8 participants ↓"
@@ -1477,8 +1492,9 @@ function Participants({
         <div className="self-start pl-[18px]">
           <FoldToggle
             open={expanded}
-            // what it opens: the parties that changed (the ones that did not have their own line)
-            count={participants.length - unchanged.length}
+            // what it opens: every party the row draws, the ones with no change among them (READ-O
+            // O2: it said "all 7 participants" on a row of 8)
+            count={participants.length}
             singular="participant"
             controls={listId}
             onToggle={setExpanded}

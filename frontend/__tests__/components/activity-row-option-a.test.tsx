@@ -378,18 +378,19 @@ describe('option A: every participant, one line each (D1)', () => {
   // re-pinned on purpose (the lead's final round, item 3): the fold is FoldToggle's box under the
   // lines, "all 8 participants ↓" and "fewer ↑" on one button (it read "+3 participants")
   // re-pinned on purpose (polish lane O, 7.3): the party that changed nothing (p3) is said once on
-  // its own line; the fold opens the seven that changed
+  // its own line. Re-pinned again (READ-O O2): the box says "all 8", the row's every party, and
+  // opens them all, p3 among them (it said "all 7" on a row of 8)
   it('keeps the over-six fold: the five largest and "all N participants ↓" that opens the rest', () => {
     const { container } = render(<ActivityRow activity={feedSamples.eightParties} />);
     expect(lines(container)).toHaveLength(5);
-    const more = within(container).getByRole('button', { name: /^all 7\sparticipants ↓$/ });
-    fireEvent.click(more);
-    expect(lines(container)).toHaveLength(7);
-    expect(within(container).getByRole('button', { name: 'fewer ↑' })).toBe(more);
-    fireEvent.click(
+    expect(
       within(container).getByRole('button', { name: /^\+1\sparticipant with no change$/ })
-    );
+    ).toBeInTheDocument();
+    const more = within(container).getByRole('button', { name: /^all 8\sparticipants ↓$/ });
+    fireEvent.click(more);
     expect(lines(container)).toHaveLength(8);
+    expect(within(container).getByRole('button', { name: 'fewer ↑' })).toBe(more);
+    expect(within(container).queryByRole('button', { name: /with no change/ })).toBeNull();
   });
 
   it('pads the row 8 px and keeps the fresh tint', () => {

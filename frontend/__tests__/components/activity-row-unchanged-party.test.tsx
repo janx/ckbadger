@@ -11,13 +11,18 @@ import { activityRead } from '@/__tests__/utils/activity-read';
 // folds: the row says once how many took part with no change, and that line opens them in place.
 // A party a page is about (the address page's own) is never folded.
 
-function party(seed: string, ckbDelta: string, usedDelta = '0'): ParticipantInfo {
+function party(
+  seed: string,
+  ckbDelta: string,
+  usedDelta = '0',
+  roles: string[] = []
+): ParticipantInfo {
   return {
     address: seededAddress(seed),
     lockHash: `0x${seed.padStart(64, '0')}`,
     lockHashPrefix: null,
     lockKind: 'Default Lock',
-    roles: [],
+    roles,
     tags: 0,
     ckbDelta,
     usedDelta,
@@ -88,6 +93,50 @@ describe('a party that changed nothing folds, said once (polish 7.3)', () => {
       <ActivityRow activity={row([party('a1', '-100000000'), party('b2', '0', '6100000000')])} />
     );
     expect(container.querySelectorAll('[data-role="participant"]')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: /with no change/ })).toBeNull();
+  });
+
+  // READ-O O2: a party at zero the protocol gave a role is the row's fact, never "no change": the
+  // new manager of a `.cell` name (0 CKB, 0 bytes, no item, `manager_to`) was folded and its words
+  // hidden; so a party that is the previous and the new owner at once
+  it.each([
+    [['manager_to'], 'new manager'],
+    [['owner_from', 'owner_to'], 'previous and new owner'],
+  ])('draws a party at zero whose role is %j: "%s"', (roles, words) => {
+    atViewportWidth(1280);
+    const { container } = render(
+      <ActivityRow activity={row([party('a1', '-100000000'), party('b2', '0', '0', roles)])} />
+    );
+    expect(container.querySelectorAll('[data-role="participant"]')).toHaveLength(2);
+    expect(container).toHaveTextContent(words);
+    expect(screen.queryByRole('button', { name: /with no change/ })).toBeNull();
+  });
+
+  it('draws a party at zero a note names (an asset feed’s "holds the class cell")', () => {
+    atViewportWidth(1280);
+    const noted = party('b2', '0');
+    const { container } = render(
+      <ActivityRow
+        activity={row([party('a1', '-100000000'), noted])}
+        participantNotes={new Map([[noted.lockHash!, 'holds the class cell']])}
+      />
+    );
+    expect(container.querySelectorAll('[data-role="participant"]')).toHaveLength(2);
+    expect(container).toHaveTextContent('holds the class cell');
+    expect(screen.queryByRole('button', { name: /with no change/ })).toBeNull();
+  });
+
+  // READ-O O2: the parties' box says "all N" of the row's every party and opens them all, the ones
+  // that changed nothing among them (it said "all 7 participants" on a row of 8)
+  it('opens every party from its box, and says how many', () => {
+    atViewportWidth(1280);
+    const changed = ['a1', 'b2', 'c3', 'd4', 'e5', 'f6', 'g7'].map((seed, i) =>
+      party(seed, `-${(i + 1) * 100000000}`)
+    );
+    const { container } = render(<ActivityRow activity={row([...changed, party('h8', '0')])} />);
+    const box = screen.getByRole('button', { name: /^all\s8\sparticipants/ });
+    fireEvent.click(box);
+    expect(container.querySelectorAll('[data-role="participant"]')).toHaveLength(8);
     expect(screen.queryByRole('button', { name: /with no change/ })).toBeNull();
   });
 
