@@ -264,11 +264,21 @@ export interface IdentityFactsInput {
   /** `.bit`: the live `.bit Cells` naming the account (contracts L3); the page always passes it. */
   bitCells?: DotbitBitCellRef[] | null;
   /**
-   * `.bit`: the account's registration as the API's item states it (the stored row's), Unix
-   * seconds; null when the item states none. The page always passes it for a `.bit` account; it is
-   * never worked out from the versions.
+   * `.bit`: the header time of `createdAtBlock` in ms (the item's `createdBlockTimestamp`), what
+   * "date · #block" says beside the block, the one source the collection's list row has too
+   * (polish lane L's fix round, READ-L L11: it was the account cell's `registered_at`, which lags the
+   * block by the protocol's time cell). The page always passes it for a `.bit` account.
    */
-  registeredAt?: number | null;
+  createdBlockTimestamp?: string;
+}
+
+/** A `.bit` account's creating block's time, which its page must be given (the item's). */
+function dotbitBlockTime(protocol: IdentityProtocol, createdBlockTimestamp: string | undefined) {
+  if (createdBlockTimestamp === undefined)
+    throw new Error(
+      `${protocol.itemId}: the .bit account page was not given its creating block's time`
+    );
+  return createdBlockTimestamp;
 }
 
 /** A `.bit` account's registration, which its page must be given (the item's). */
@@ -319,7 +329,7 @@ export function identityFacts({
   createdAtBlock,
   dotcell,
   bitCells,
-  registeredAt,
+  createdBlockTimestamp,
 }: IdentityFactsInput): AssetMetric[] {
   switch (protocol.kind) {
     case 'dotbit': {
@@ -333,17 +343,16 @@ export function identityFacts({
             ? 'owner and manager are the same key'
             : 'owner and manager are different keys'
           : 'its lock names no owner or manager key read here';
-      const registered = dotbitRegistration(protocol, registeredAt);
+      // "date · #block": the block's own time (READ-L L11); the account cell's registered_at is
+      // the summary's, named as its
       return [
         ownerFact(protocol, <V>{keys}</V>),
         ...expiryFacts(term, now),
-        registered === null
-          ? {
-              label: eventHeadword('dotbit', 'create'),
-              size: 'body',
-              value: <span className="text-text">not stated</span>,
-            }
-          : blockFact(eventHeadword('dotbit', 'create'), registered * 1000, createdAtBlock),
+        blockFact(
+          eventHeadword('dotbit', 'create'),
+          dotbitBlockTime(protocol, createdBlockTimestamp),
+          createdAtBlock
+        ),
         d.witnessUnreadable !== null
           ? {
               label: 'Records',
@@ -537,12 +546,13 @@ export function IdentitySummary({
         <>
           {registered === null ? (
             <>
-              Its registration date is not stated
+              Its account cell states no registration date
               {renewals ? `; it was renewed ${times(renewals)}` : ''}
             </>
           ) : (
             <>
-              Registered on{' '}
+              {/* the account cell's own registered_at, named as its (READ-L L11) */}
+              Its account cell says it was registered on{' '}
               <B>
                 <NoBreak>{formatUtc8Date(registered * 1000)}</NoBreak>
               </B>

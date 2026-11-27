@@ -69,10 +69,19 @@ const termOf = (protocol: IdentityProtocol, options: { graceEndsAt?: number } = 
 // Consistency round C7: the facts are the metrics row; rendered through it, each fact is the
 // row's item (its value, then its inline note). A `.bit` fixture's item registration is given
 // with it, as the page gives it.
+/**
+ * A `.bit` account's creating block's own time (the item's `createdBlockTimestamp`): a day after
+ * its account cell's `registered_at`, as the protocol's time cell lags (polish lane L's fix round,
+ * READ-L L11: the facts rail says the block's time beside the block, as the list row does).
+ */
+const DOTBIT_BLOCK_TIME = String(Date.parse('2024-02-21T03:00:00Z'));
 function Facts(props: Parameters<typeof identityFacts>[0]) {
   return (
     <AssetMetrics
-      items={identityFacts({ registeredAt: itemRegistration(props.protocol), ...props })}
+      items={identityFacts({
+        createdBlockTimestamp: props.protocol.kind === 'dotbit' ? DOTBIT_BLOCK_TIME : undefined,
+        ...props,
+      })}
     />
   );
 }
@@ -124,8 +133,11 @@ describe('identity facts rail (ID-C6)', () => {
     expect(fact('Expires')).toHaveTextContent('renewed 2025-02-18');
     expect(fact('Expires')).not.toHaveTextContent('in 116 days');
     expect(fact('Expires')).toHaveAttribute('title', 'expires in 116\u00a0days');
-    expect(fact('Registered')).toHaveTextContent('2024-02-20');
-    expect(fact('Registered')).toHaveAttribute('title', 'registered 2024-02-20 08:56:57 UTC+8');
+    // re-pinned on purpose (polish lane L's fix round, READ-L L11): "date · #block" says the
+    // block's own time, the one source the collection's list row has too (it said the account
+    // cell's registered_at, a day earlier here, beside the block)
+    expect(fact('Registered')).toHaveTextContent('2024-02-21');
+    expect(fact('Registered')).toHaveAttribute('title', 'registered 2024-02-21 11:00:00 UTC+8');
     expect(fact('Registered')).toHaveTextContent('#12,260,151');
     expect(fact('Records')).toHaveTextContent('none set');
     // BRIEF-roles-rest parts A and E: a metric's note is quiet (R13), its values are not: the
@@ -345,7 +357,10 @@ describe('.bit whose latest version has no account witness', () => {
       'Recordsnot stated · its latest transaction carries no account data read here'
     );
     expect(itemRegistration(protocol)).toBe(null);
-    expect(fact('Registered')).toHaveTextContent(/^Registerednot stated$/);
+    // re-pinned on purpose (polish lane L's fix round, READ-L L11): the fact is the creating
+    // block's own time, which every block has; the account cell's missing registered_at is the
+    // summary's to say
+    expect(fact('Registered')).toHaveTextContent('2024-02-21');
     // the expiry is the latest cell's own; no renewal is read across to the versions before it
     expect(fact('Expires')).toHaveTextContent('2027-02-19');
     expect(fact('Expires')).toHaveTextContent('never renewed');
@@ -365,7 +380,9 @@ describe('.bit whose latest version has no account witness', () => {
       />
     );
     expect(screen.getByTestId('identity-summary')).toHaveTextContent(
-      /^Its registration date is not stated\. It is held until 2027-02-19\. Its owner has never changed\. Its latest transaction carries no account data read here, so its records are not stated\.$/
+      // re-pinned on purpose (polish lane L's fix round, READ-L L11): the account cell's own field,
+      // named as its
+      /^Its account cell states no registration date\. It is held until 2027-02-19\. Its owner has never changed\. Its latest transaction carries no account data read here, so its records are not stated\.$/
     );
   });
 });
@@ -384,7 +401,9 @@ describe('identity summary (ID-C5)', () => {
       />
     );
     expect(screen.getByTestId('identity-summary')).toHaveTextContent(
-      'Registered on 2024-02-20 and renewed twice, it is held until 2027-02-19. Its owner has never changed. No records are set.'
+      // re-pinned on purpose (polish lane L's fix round, READ-L L11): the date is the account cell's
+      // own registered_at, said as its (the facts rail says the creating block's time)
+      'Its account cell says it was registered on 2024-02-20 and renewed twice, it is held until 2027-02-19. Its owner has never changed. No records are set.'
     );
     expect(
       within(screen.getByTestId('identity-summary')).getByText('2027-02-19').closest('[title]')
