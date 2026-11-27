@@ -150,7 +150,7 @@ export function ForkDaysPlot({
     if (gone) clear();
   }, [gone, clear]);
   // Drawn 1:1 in its box, so the 12 px text stays 12 px at phone width (visual pass, 390).
-  const [box, measured] = useElementWidth<HTMLDivElement>();
+  const [box, measured] = useElementWidth<HTMLDivElement>(1);
   const W = measured ?? DESIGN_WIDTH;
   const rates = days.map(ratePercent);
   // the axis centred on the target, as far either side as the usual day (chart-axis.ts)

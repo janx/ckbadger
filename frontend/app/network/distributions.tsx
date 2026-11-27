@@ -252,7 +252,7 @@ function HostingSection({
   total: number;
   caption: string | undefined;
 }) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(1);
   const { resolved: theme } = useTheme();
   const counts = segments.map(([, count]) => BigInt(count));
   // The segments grow by their parts from no width (`flex-grow`), so the bar's width less its gaps

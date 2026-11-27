@@ -178,7 +178,7 @@ export function HolderTimeline({
   now,
   retiredAt = null,
 }: HolderTimelineProps) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(1);
   const [active, setActive] = useState<number | null>(null);
   if (!holders.length) throw new Error(`${family.name}: a holder timeline needs a holder`);
   const start = holders[0].from.timestamp;

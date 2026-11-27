@@ -22,6 +22,14 @@ import { SVG_TEXT, centreShift, lineAscentPx, wrapPhrases } from '@/lib/chart-ty
 import { descentPx, textPx, tightLinePx } from '@/lib/type-metrics';
 
 /**
+ * The narrowest box the deposit history's plots can draw in (polish 2026-11-26, lane J): the
+ * values' gutter (48 px, `tickGutter`'s floor: a compact round value of five glyphs takes 44), the
+ * name's 8 px either side and its widest word (the date, ten glyphs at the label size, 72 px),
+ * 136 px, and room to draw. A box narrower than it is no room to draw yet (`useElementWidth`).
+ */
+const DAO_PLOT_MIN_WIDTH = 160;
+
+/**
  * The DAO page's picture (hierarchy v3, R13; board V63, DAO-11): CKB deposited on every complete
  * day, large, right under the deposited figure; its share of circulating CKB and the net change of
  * each whole week as two small multiples under it; one reading row for all three. Every name and
@@ -242,7 +250,7 @@ export function DaoHistoryFigure({
   series: HistorySeries;
   pin: PinnedReadout<number>;
 }) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(DAO_PLOT_MIN_WIDTH);
   const { days } = series;
   if (days.length < 2)
     return <p className="text-text text-small mt-[18px]">Not enough complete days to draw.</p>;
@@ -426,7 +434,7 @@ function EndLabel({
 }
 
 function SharePanel({ series, pin }: { series: HistorySeries; pin: PinnedReadout<number> }) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(DAO_PLOT_MIN_WIDTH);
   const { days } = series;
   const last = days.length - 1;
   // geometry, from the route's decimal itself (never the grouped figure read back)
@@ -488,7 +496,7 @@ function SharePanel({ series, pin }: { series: HistorySeries; pin: PinnedReadout
 }
 
 function WeeklyPanel({ series, pin }: { series: HistorySeries; pin: PinnedReadout<number> }) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(DAO_PLOT_MIN_WIDTH);
   const { days, weeks } = series;
   const last = days.length - 1;
   const active = pin.active !== null && pin.active <= last ? pin.active : null;

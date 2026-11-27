@@ -515,7 +515,7 @@ export function ScriptHistoryFigure({
   active: number | null;
   onActive: (index: number | null) => void;
 }) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(1);
   // the held bands by the routes' names, an older API's used and unused refused by name (lane exactness, part B, the third read's S4)
   assertHeldSeries(chart.series, `${family.name} capacity history`);
   // each day's three figures, read once (the route states the whole beside its parts)

@@ -366,7 +366,7 @@ function GraphKey() {
  */
 export function FiberNetworkPicture({ network, pin }: Props) {
   const data = useMemo(() => fiberGraphData(network), [network]);
-  const [box, measured] = useElementWidth<HTMLDivElement>();
+  const [box, measured] = useElementWidth<HTMLDivElement>(1);
   const width = measured === null ? null : Math.floor(measured);
   const model = useMemo(
     () => (width === null || data.parties.length === 0 ? null : fiberGraphLayout(data, width)),

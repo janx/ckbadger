@@ -37,7 +37,7 @@ const MARK_OVERHANG = 2;
  * a row with its time and miner beside it. Nothing folds and nothing scrolls.
  */
 export function ForkTree({ model }: { model: ForkTreeModel }) {
-  const [box, measured] = useElementWidth<HTMLDivElement>();
+  const [box, measured] = useElementWidth<HTMLDivElement>(1);
   if (measured === null) return <div ref={box} className="min-w-0" />;
   const layout = forkTreeLayout(model, Math.floor(measured));
   return (

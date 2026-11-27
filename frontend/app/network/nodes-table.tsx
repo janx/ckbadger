@@ -586,7 +586,7 @@ export function PeersTable() {
   const mergedTokenRef = useRef<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const filtersId = useId();
-  const [boxRef, boxWidth] = useElementWidth<HTMLDivElement>();
+  const [boxRef, boxWidth] = useElementWidth<HTMLDivElement>(1);
   // The measured width decides (docs/RESPONSIVE_LAYOUT.md rule 4): the table only where all
   // eleven columns fit, never a sideways scroller. Until measured, the table is assumed.
   const folded = boxWidth !== null && boxWidth < TABLE_MIN_PX;

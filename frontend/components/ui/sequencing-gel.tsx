@@ -190,7 +190,8 @@ interface FormProps {
 
 export function SequencingGel({ layout, subject, active, onActive, idle }: SequencingGelProps) {
   const { bytes, genes } = layout;
-  const [box, measured] = useElementWidth<HTMLDivElement>();
+  // the map draws from one lane of its floor beside its ruler up: narrower is no room to draw yet
+  const [box, measured] = useElementWidth<HTMLDivElement>(NARROW.RULER + NARROW.MIN_LANE);
   const width = measured === null ? null : Math.floor(measured);
   const readout = usePinnedReadout<string>();
   // The gel's own hover or pin is reported up, so the trait list and the allele gel follow it.

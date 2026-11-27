@@ -149,7 +149,7 @@ export function BalanceChanges({
   fee: string;
   compensation: bigint | null;
 }) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(1);
   const form = balanceForm(width);
   // the order a reader needs (lane P1 follow-up; review chain-b): who gave, then who got, each
   // the largest first, as the feed and What moved order them; the Net row, with the fee, last. Read

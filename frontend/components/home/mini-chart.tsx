@@ -270,7 +270,7 @@ function nearest(xs: number[], x: number): number {
 }
 
 function ChartCanvas({ ariaLabel, xsFor, readoutOf, signature, children }: CanvasProps) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(1);
   const svgRef = useRef<SVGSVGElement>(null);
   const report = useContext(ReadoutContext);
   const readout = usePinnedReadout<number>();

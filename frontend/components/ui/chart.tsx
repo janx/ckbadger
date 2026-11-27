@@ -207,6 +207,15 @@ export function lineHalo(
         style: { '--halo-color': `color-mix(in srgb, ${color} 55%, transparent)` } as CSSProperties,
       };
 }
+/**
+ * The narrowest box a chart can draw in (polish 2026-11-26, lane J). Measured on the site's chart
+ * forms (a page chart with its in-plot scale and its name, an index tile, a bucket chart named
+ * "10k – 100k", 72 px at the label size): each draws from 90 px; under that a page chart cannot
+ * keep its in-plot scale and a bucket chart cannot hold its names. 160 keeps a margin over that, and
+ * every chart of the site is drawn wider (the narrowest measured, an index tile, 268 px). A box
+ * narrower than it is no room to draw yet (`useElementWidth`).
+ */
+export const CHART_MIN_WIDTH = 160;
 /** The theme's jade, the halo's own colour; `jadeRamp(1)[0]` is the chart default. */
 const JADE = 'var(--c-jade)';
 /*
@@ -550,7 +559,7 @@ export function Chart({
   tile = false,
   axisUnit,
 }: ChartProps) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(CHART_MIN_WIDTH);
   const own = usePinnedReadout<number>();
   // Visual finish V13: an area's fill gradient, one per chart instance and series.
   const areaFillId = `chart-area-${useId().replace(/:/g, '')}`;

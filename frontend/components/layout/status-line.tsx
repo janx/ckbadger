@@ -108,7 +108,7 @@ export function StatusLine({ navigating = null }: { navigating?: string | null }
   const network = useActiveNetwork();
   const buildVersion = resolveBuildVersion();
   const fromMd = useFromMd();
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(1);
   const mode = chainMode({ stats, failed: error !== null, socketHeld, socket });
   const sync = stats === undefined ? null : SYNC_WORD[syncVerdict(stats.syncStatus).kind];
   const tip = stats === undefined ? '—' : formatBlockNumber(stats.latestBlock);

@@ -114,7 +114,7 @@ export function Header() {
   // is measured, the form of the breakpoint (the layout effect measures it before the first paint).
   const fromMd = useFromMd();
   const fromLg = useFromLg();
-  const [rowRef, rowWidth] = useElementWidth<HTMLDivElement>();
+  const [rowRef, rowWidth] = useElementWidth<HTMLDivElement>(1);
   const network = useActiveNetwork();
   const form = headerRowForm(
     rowWidth,

@@ -34,6 +34,16 @@ const NAME_LINE = tightLinePx(SVG_TEXT.label);
 const nameBand = (lines: number) => NAME_PAD + lines * NAME_LINE + 7;
 const NAME_PHRASES = ['verified nodes', 'approximate GeoIP place'] as const;
 /**
+ * The narrowest box the map can draw in: its name's widest word, 8 px in from either side (its name
+ * is wrapped into `width − 16`). A box narrower than it is no room to draw yet (`useElementWidth`).
+ */
+const MAP_MIN_WIDTH =
+  Math.max(
+    ...NAME_PHRASES.flatMap((phrase) => phrase.split(' ')).map((word) =>
+      textPx(word.length, SVG_TEXT.label)
+    )
+  ) + 16;
+/**
  * A country's label (the tick size) stands a pixel under its cluster's reach: its baseline that and
  * its line's ascent under the cluster's radius, its line's foot a tight line under the pixel
  * (readability plan 2026-11-18, lane F3: the baseline was 11 px under the radius, its line 0.4 px
@@ -463,7 +473,7 @@ export const networkMapQuery = queryOptions({
 export function useNetworkMap(neverVerified: number): NetworkMapState {
   // A named node stays named until the pointer leaves the map (sticky), as before R6.
   const readout = usePinnedReadout<string>(String, { sticky: true });
-  const [ref, measured] = useElementWidth<HTMLDivElement>();
+  const [ref, measured] = useElementWidth<HTMLDivElement>(MAP_MIN_WIDTH);
   const read = useQuery(networkMapQuery);
   if (!Number.isSafeInteger(neverVerified) || neverVerified < 0)
     throw new Error(`invalid never-verified peer count ${neverVerified}`);
