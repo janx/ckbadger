@@ -1168,7 +1168,20 @@ network store too), no re-sync:
 
 **Responses**
 
-- `HardforkTimelineResponse` — `network`, `tip_epoch`, `tip_block`, `events: Vec<HardforkEventResponse>` (with `resources: Vec<HardforkResourceResponse>`)
+- `HardforkTimelineResponse` — `network`, `tip_epoch`, `tip_block`, `events: Vec<HardforkEventResponse>` (with `resources: Vec<HardforkResourceResponse>`), `scriptDeployments`, `hashTypeLanes`
+- `scriptDeployments[].liveHashTypes` — the hash types live cells use the known script version
+  with, in lane order `type`, `data1`, `data2`, `data`; empty where no live cell uses it. Every
+  observed reference form with a live cell (its per-form counter) is resolved to the binary it runs
+  now by the one resolver the scripts routes use (a data form its own hash where a code cell
+  carries it; a type form its live code cell's binary or its Type ID's canonical binding); a form
+  that runs one known version (the registry's, with a family) places it in its hash type's lane,
+  one that runs none or several places none. It was `hashTypes`, the hash types the registry
+  declares the version's reference forms under (polish lane O: 204 of 284 known versions were
+  declared under none, and no lane held them).
+- `hashTypeLanes[]` — `{ hashType, knownVersions, liveReferences }`, one a hash type in lane order:
+  the known versions live cells use with it, and the live cells that use them (a cell using one as
+  both lock and type counts twice), an exact decimal; from the same resolution as
+  `liveHashTypes`.
 
 ---
 

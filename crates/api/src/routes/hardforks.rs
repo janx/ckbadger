@@ -11,7 +11,12 @@ use crate::consensus::{load_hardfork_features, HardforkFeature};
 use crate::response::{ok, ApiError, ApiResult};
 use crate::routes::scripts::first_code_cell_deployment;
 use crate::utils::hash_type_to_string;
+use crate::utils::script_resolution::{
+    observed_type_id_references_from_versions, reference_form_member_version_with_lineage,
+};
 use crate::AppState;
+use ckbadger_store::ReferenceCode;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Deserialize)]
 pub struct HardforksQuery {
@@ -61,80 +66,123 @@ pub struct HardforkTimelineResponse {
     pub hash_type_lanes: Vec<HashTypeLaneResponse>,
 }
 
-/// How the registry's script versions are referenced with one `hash_type`.
+/// The known script versions live cells use with one `hash_type`.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HashTypeLaneResponse {
     pub hash_type: &'static str,
-    /// Registered versions with at least one registered reference form of
-    /// this `hash_type`.
+    /// Known versions (the registry's, with a family) that live cells use with
+    /// this `hash_type` ([`live_use`]).
     pub known_versions: i64,
-    /// Live cells whose lock or type references one of those forms (a cell
-    /// using a form as both lock and type counts twice), exact decimal.
+    /// Live cells whose lock or type uses one of those versions with this
+    /// `hash_type` (a cell using it as both lock and type counts twice), exact
+    /// decimal.
     pub live_references: String,
 }
+
+/// Each known version's hash types live cells use it with, by its binary.
+type LiveHashTypes = HashMap<Vec<u8>, Vec<&'static str>>;
 
 /// The lanes in VM order: `type` (resolved by type id), then the
 /// data-hash forms by the CKB-VM version they run on.
 const HASH_TYPE_LANES: [u8; 4] = [1, 2, 4, 0];
 
-/// Count, per `hash_type`, the registry's versions referenced that way and
-/// the live references of those registered forms, from each form's
-/// persisted per-form counter. A registered form with no counter row was
-/// never used on chain: it contributes no live reference.
-fn hash_type_lanes(
+/// What live cells use of the known script versions, by hash type (polish lane
+/// O: 204 of 284 known versions were "registered under no hash type, so no lane
+/// holds them": the lanes read the registry's declared reference forms, not what
+/// cells use). Every observed reference form with a live cell (its per-form
+/// counter, `script_reference_info`) is resolved to the binary it runs now by
+/// the one resolver ([`reference_form_member_version_with_lineage`]: a data form
+/// its own hash where a code cell carries it, a type form its live code cell's
+/// binary or its Type ID's canonical binding). A form that runs one known
+/// version places that version in its hash type's lane and counts its live cells
+/// there; a form that runs none (retired) or several (a generic type reference
+/// whose live code cells hold several binaries) runs no one version and places
+/// none. Each version's hash types are in [`HASH_TYPE_LANES`] order.
+fn live_use(
     store: &ckbadger_store::CkbadgerStore,
     versions: &[(Vec<u8>, ckbadger_store::ScriptVersionInfo)],
-) -> anyhow::Result<Vec<HashTypeLaneResponse>> {
+) -> anyhow::Result<(LiveHashTypes, Vec<HashTypeLaneResponse>)> {
+    let known: HashSet<&[u8]> = versions
+        .iter()
+        .filter(|(_, info)| info.family_id.is_some())
+        .map(|(hash, _)| hash.as_slice())
+        .collect();
+    let observed_type_ids = observed_type_id_references_from_versions(versions);
+    let mut used: HashMap<Vec<u8>, BTreeSet<u8>> = HashMap::new();
+    let mut live_by_lane: HashMap<u8, i128> =
+        HASH_TYPE_LANES.iter().map(|lane| (*lane, 0)).collect();
+    for ((reference, hash_type), info) in store.list_script_reference_infos()? {
+        anyhow::ensure!(
+            info.lock_live_cells_count >= 0 && info.type_live_cells_count >= 0,
+            "negative live reference counter: hash_type={hash_type} reference=0x{} lock={} type={}",
+            hex::encode(&reference),
+            info.lock_live_cells_count,
+            info.type_live_cells_count
+        );
+        let live = i128::from(info.lock_live_cells_count)
+            .checked_add(i128::from(info.type_live_cells_count))
+            .ok_or_else(|| anyhow::anyhow!("live reference count overflow"))?;
+        if live == 0 {
+            continue;
+        }
+        anyhow::ensure!(
+            HASH_TYPE_LANES.contains(&hash_type),
+            "reference 0x{} is counted under hash_type {hash_type}, which no lane holds",
+            hex::encode(&reference)
+        );
+        let ReferenceCode::One(version) = reference_form_member_version_with_lineage(
+            store,
+            hash_type,
+            &reference,
+            &|hash| known.contains(hash),
+            Some(observed_type_ids.contains(&reference)),
+        )?
+        else {
+            continue;
+        };
+        if !known.contains(version.as_slice()) {
+            continue;
+        }
+        used.entry(version).or_default().insert(hash_type);
+        let lane = live_by_lane
+            .get_mut(&hash_type)
+            .ok_or_else(|| anyhow::anyhow!("no lane for hash_type {hash_type}"))?;
+        *lane = lane
+            .checked_add(live)
+            .ok_or_else(|| anyhow::anyhow!("live reference count overflow"))?;
+    }
     let mut lanes = Vec::with_capacity(HASH_TYPE_LANES.len());
     for hash_type in HASH_TYPE_LANES {
-        let mut known_versions = 0i64;
-        let mut forms = std::collections::BTreeSet::new();
-        for (version_hash, info) in versions {
-            if info.family_id.is_none() {
-                continue;
-            }
-            let mut referenced = false;
-            for (reference, form_type) in &info.registered_references {
-                if *form_type == hash_type {
-                    referenced = true;
-                    forms.insert(reference.clone());
-                }
-            }
-            if referenced {
-                known_versions = known_versions.checked_add(1).ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "known version count overflow at 0x{}",
-                        hex::encode(version_hash)
-                    )
-                })?;
-            }
-        }
-        let mut live_references = 0i128;
-        for reference in &forms {
-            let Some(counter) = store.get_script_reference_info(hash_type, reference)? else {
-                continue; // never referenced on chain
-            };
-            anyhow::ensure!(
-                counter.lock_live_cells_count >= 0 && counter.type_live_cells_count >= 0,
-                "negative live reference counter: hash_type={hash_type} reference=0x{} lock={} type={}",
-                hex::encode(reference),
-                counter.lock_live_cells_count,
-                counter.type_live_cells_count
-            );
-            live_references = live_references
-                .checked_add(i128::from(counter.lock_live_cells_count))
-                .and_then(|sum| sum.checked_add(i128::from(counter.type_live_cells_count)))
-                .ok_or_else(|| anyhow::anyhow!("live reference count overflow"))?;
-        }
+        let known_versions = i64::try_from(
+            used.values()
+                .filter(|types| types.contains(&hash_type))
+                .count(),
+        )?;
         lanes.push(HashTypeLaneResponse {
-            hash_type: ckbadger_common::hash_type_label(hash_type)
-                .ok_or_else(|| anyhow::anyhow!("no label for hash_type {hash_type}"))?,
+            hash_type: lane_label(hash_type)?,
             known_versions,
-            live_references: live_references.to_string(),
+            live_references: live_by_lane[&hash_type].to_string(),
         });
     }
-    Ok(lanes)
+    // every known version, a version no live cell uses with none
+    let mut by_version = HashMap::with_capacity(known.len());
+    for version in known {
+        let types = used.get(version);
+        let labels = HASH_TYPE_LANES
+            .iter()
+            .filter(|lane| types.is_some_and(|types| types.contains(lane)))
+            .map(|lane| lane_label(*lane))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        by_version.insert(version.to_vec(), labels);
+    }
+    Ok((by_version, lanes))
+}
+
+/// A lane's hash type in its one wire word.
+fn lane_label(hash_type: u8) -> anyhow::Result<&'static str> {
+    hash_type_to_string(hash_type)
+        .ok_or_else(|| anyhow::anyhow!("hash type lane {hash_type} has no label"))
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -149,28 +197,10 @@ pub struct ScriptDeploymentMarkerResponse {
     pub block_number: i64,
     pub timestamp_ms: i64,
     pub epoch_number: i64,
-    /// The hash types the version is registered under (its registered
-    /// reference forms), in lane order `type`, `data1`, `data2`, `data` — the
-    /// lanes of `hashTypeLanes` this deployment belongs to.
-    pub hash_types: Vec<&'static str>,
-}
-
-/// A version's registered reference hash types, in [`HASH_TYPE_LANES`] order.
-fn registered_hash_types(
-    info: &ckbadger_store::ScriptVersionInfo,
-) -> anyhow::Result<Vec<&'static str>> {
-    HASH_TYPE_LANES
-        .iter()
-        .filter(|lane| {
-            info.registered_references
-                .iter()
-                .any(|(_, form)| form == *lane)
-        })
-        .map(|lane| {
-            hash_type_to_string(*lane)
-                .ok_or_else(|| anyhow::anyhow!("hash type lane {lane} has no label"))
-        })
-        .collect()
+    /// The hash types live cells use this version with ([`live_use`]), in lane
+    /// order `type`, `data1`, `data2`, `data` — the lanes of `hashTypeLanes`
+    /// this deployment belongs to; empty where no live cell uses it.
+    pub live_hash_types: Vec<&'static str>,
 }
 
 pub fn routes() -> Router<Arc<AppState>> {
@@ -273,7 +303,7 @@ async fn list_hardforks(
         }
 
         let versions = store.list_script_versions()?;
-        let hash_type_lanes = hash_type_lanes(&store, &versions)?;
+        let (live_hash_types, hash_type_lanes) = live_use(&store, &versions)?;
         let mut script_deployments = Vec::new();
         for (version_hash, info) in versions {
             let Some(family_id) = info.family_id.as_deref() else {
@@ -311,7 +341,12 @@ async fn list_hardforks(
                     )
                 })?
                 .epoch_number;
-            let hash_types = registered_hash_types(&info)?;
+            let live = live_hash_types.get(&version_hash).cloned().ok_or_else(|| {
+                anyhow::anyhow!(
+                    "known script version 0x{} has no live use read",
+                    hex::encode(&version_hash)
+                )
+            })?;
             script_deployments.push(ScriptDeploymentMarkerResponse {
                 family_name: family.name.clone(),
                 version_name: info.name.unwrap_or(family.name),
@@ -322,7 +357,7 @@ async fn list_hardforks(
                 block_number: first.block_number,
                 timestamp_ms: first.timestamp_ms,
                 epoch_number,
-                hash_types,
+                live_hash_types: live,
             });
         }
         script_deployments.sort_by(|left, right| {
