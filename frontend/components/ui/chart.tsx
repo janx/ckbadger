@@ -236,12 +236,14 @@ export function lineHalo(
  */
 export const MIN_PLOT_HEIGHT = 36;
 /**
- * The narrowest box a chart can draw in (polish 2026-11-26, lane J). Measured on the site's chart
- * forms (a page chart with its in-plot scale and its name, an index tile, a bucket chart named
- * "10k – 100k", 72 px at the label size): each draws from 90 px; under that a page chart cannot
- * keep its in-plot scale and a bucket chart cannot hold its names. 160 keeps a margin over that, and
- * every chart of the site is drawn wider (the narrowest measured, an index tile, 268 px). A box
- * narrower than it is no room to draw yet (`useElementWidth`).
+ * The narrowest box a chart draws in (polish 2026-11-26, lane J): a stated floor, measured, not
+ * derived. On the site's chart forms (a page chart with its in-plot scale and its name, an index
+ * tile, a bucket chart named "10k – 100k", 72 px at the label size) each draws from 90 px; under
+ * that a page chart cannot keep its in-plot scale and a bucket chart cannot hold its names, and
+ * both refuse. 160 keeps a margin over that; every chart of the site is drawn wider (the narrowest
+ * measured, an index tile, 268 px). Height does not move it: a plot keeps `MIN_PLOT_HEIGHT` however
+ * many lines its name and note take (its svg grows). A box narrower than it is no room to draw yet
+ * (`useElementWidth`), and one that stays so a second is said in the console.
  */
 export const CHART_MIN_WIDTH = 160;
 /**
@@ -609,7 +611,7 @@ export function Chart({
   tile = false,
   axisUnit,
 }: ChartProps) {
-  const [ref, width] = useElementWidth<HTMLDivElement>(CHART_MIN_WIDTH);
+  const [ref, width] = useElementWidth<HTMLDivElement>(CHART_MIN_WIDTH, title);
   const own = usePinnedReadout<number>();
   // Visual finish V13: an area's fill gradient, one per chart instance and series.
   const areaFillId = `chart-area-${useId().replace(/:/g, '')}`;

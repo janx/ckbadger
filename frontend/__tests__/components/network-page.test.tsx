@@ -1,5 +1,5 @@
 import { act, render, screen } from '@testing-library/react';
-import { describe, it, expect, onTestFinished, vi } from 'vitest';
+import { afterEach, beforeEach, describe, it, expect, onTestFinished, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { server } from '../msw/server';
@@ -8,8 +8,18 @@ import { renderWarmed } from '@/__tests__/utils/warmed';
 import { render as renderWithClient } from '@/__tests__/utils/test-utils';
 import { createAppQueryClient } from '@/lib/query-client';
 import { loadUnderStillClock, T0, tick } from '@/__tests__/utils/still-clock';
+import { stubChartWidth } from '@/__tests__/utils/chart-width';
 
 const API_BASE = '/api/:network/v1';
+
+// Re-pinned on purpose (polish 2026-11-26, fix round G10): the network map is drawn for its
+// measured box and nothing until then (it drew 720 px wide before it was measured); jsdom measures
+// nothing, so every box here is given the page's 1440 px column.
+beforeEach(() => stubChartWidth(1248));
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 // Isolate the page from the global chrome (mirrors chart-page.test.tsx).
 vi.mock('@/components/layout/header', () => ({

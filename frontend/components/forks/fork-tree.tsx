@@ -39,7 +39,7 @@ const MARK_OVERHANG = 2;
  */
 export function ForkTree({ model }: { model: ForkTreeModel }) {
   // the tree is laid out from its lanes and a block's time up: narrower is no room to draw yet
-  const [box, measured] = useElementWidth<HTMLDivElement>(forkTreeMinimum(model));
+  const [box, measured] = useElementWidth<HTMLDivElement>(forkTreeMinimum(model), 'Fork tree');
   if (measured === null) return <div ref={box} className="min-w-0" />;
   const layout = forkTreeLayout(model, Math.floor(measured));
   return (

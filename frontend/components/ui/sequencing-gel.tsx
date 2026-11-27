@@ -97,7 +97,9 @@ const NARROW = {
  * row over the whole DNA with its own ruler, each lane up to 20 px. A 320 px window gives the
  * object page's copper plate 244 px (320 − 2 × 16 − 2 × (1 + 5) − 2 × 16): 8 lanes of 20 px a row.
  * Only a box that cannot hold one lane of 14 px beside the 38 px ruler is refused: under 52 px, a
- * window under 128 px with that plate, narrower than any browser lays a page out in.
+ * window under 128 px with that plate, narrower than any browser lays a page out in. The figure's
+ * width hook never hands it such a box (52 px is the map's stated minimum: narrower is no room to
+ * draw yet, said in the console where it lasts a second); the refusal holds for a direct caller.
  */
 function narrowLanes(width: number, subject: string): { perRow: number; lane: number } {
   const { RULER, MAX_LANE, MIN_LANE } = NARROW;
@@ -191,7 +193,10 @@ interface FormProps {
 export function SequencingGel({ layout, subject, active, onActive, idle }: SequencingGelProps) {
   const { bytes, genes } = layout;
   // the map draws from one lane of its floor beside its ruler up: narrower is no room to draw yet
-  const [box, measured] = useElementWidth<HTMLDivElement>(NARROW.RULER + NARROW.MIN_LANE);
+  const [box, measured] = useElementWidth<HTMLDivElement>(
+    NARROW.RULER + NARROW.MIN_LANE,
+    `${subject} DNA map`
+  );
   const width = measured === null ? null : Math.floor(measured);
   const readout = usePinnedReadout<string>();
   // The gel's own hover or pin is reported up, so the trait list and the allele gel follow it.

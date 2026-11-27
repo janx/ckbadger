@@ -114,9 +114,25 @@ describe('a figure in a box narrower than it can draw', () => {
     const box = stubNarrowBox(12);
     server.use(http.get(`${API_BASE}/network/map`, () => HttpResponse.json(map)));
     render(wrap(<NetworkMapView neverVerified={0} />));
-    const svg = await screen.findByRole('img', { name: /Approximate GeoIP locations/ });
+    // re-pinned on purpose (fix round, G10): the map draws nothing until its box has room (it drew
+    // at 720 px until then)
+    await screen.findByLabelText('Node readout');
+    expect(screen.queryByRole('img', { name: /Approximate GeoIP locations/ })).toBeNull();
     box.grow(880);
-    expect(svg).toHaveAttribute('width', '880');
+    expect(screen.getByRole('img', { name: /Approximate GeoIP locations/ })).toHaveAttribute(
+      'width',
+      '880'
+    );
+  });
+
+  // fix round, G10 (b): the map drew a 720 px svg into a box not yet measured
+  it('the network map draws nothing while its box has not been measured', async () => {
+    stubNarrowBox(0);
+    server.use(http.get(`${API_BASE}/network/map`, () => HttpResponse.json(map)));
+    render(wrap(<NetworkMapView neverVerified={3} />));
+    await screen.findByLabelText('Node readout');
+    expect(screen.queryByRole('img', { name: /Approximate GeoIP locations/ })).toBeNull();
+    expect(screen.queryByRole('img', { name: /only heard of/ })).toBeNull();
   });
 
   it('a chart in a 12 px box draws nothing yet, and draws once the box is wide', () => {

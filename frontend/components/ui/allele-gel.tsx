@@ -155,7 +155,8 @@ export function AlleleGel(props: AlleleGelProps) {
     throw new Error(`${subject}: allele gel needs a positive object count, got ${total}`);
   // the gel draws from its own floor up (its margin, its right edge, one lane): narrower is no room
   const [box, measured] = useElementWidth<HTMLDivElement>(
-    alleleGelMinimum(overlays.filter((o) => o.persistent).map((o) => o.label))
+    alleleGelMinimum(overlays.filter((o) => o.persistent).map((o) => o.label)),
+    `${subject} allele gel`
   );
   const width = measured === null ? null : Math.floor(measured);
   const layout =

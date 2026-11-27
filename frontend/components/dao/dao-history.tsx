@@ -250,7 +250,7 @@ export function DaoHistoryFigure({
   series: HistorySeries;
   pin: PinnedReadout<number>;
 }) {
-  const [ref, width] = useElementWidth<HTMLDivElement>(DAO_PLOT_MIN_WIDTH);
+  const [ref, width] = useElementWidth<HTMLDivElement>(DAO_PLOT_MIN_WIDTH, 'DAO deposit history');
   const { days } = series;
   if (days.length < 2)
     return <p className="text-text text-small mt-[18px]">Not enough complete days to draw.</p>;
@@ -434,7 +434,7 @@ function EndLabel({
 }
 
 function SharePanel({ series, pin }: { series: HistorySeries; pin: PinnedReadout<number> }) {
-  const [ref, width] = useElementWidth<HTMLDivElement>(DAO_PLOT_MIN_WIDTH);
+  const [ref, width] = useElementWidth<HTMLDivElement>(DAO_PLOT_MIN_WIDTH, 'DAO deposit share');
   const { days } = series;
   const last = days.length - 1;
   // geometry, from the route's decimal itself (never the grouped figure read back)
@@ -496,7 +496,7 @@ function SharePanel({ series, pin }: { series: HistorySeries; pin: PinnedReadout
 }
 
 function WeeklyPanel({ series, pin }: { series: HistorySeries; pin: PinnedReadout<number> }) {
-  const [ref, width] = useElementWidth<HTMLDivElement>(DAO_PLOT_MIN_WIDTH);
+  const [ref, width] = useElementWidth<HTMLDivElement>(DAO_PLOT_MIN_WIDTH, 'DAO weekly deposits');
   const { days, weeks } = series;
   const last = days.length - 1;
   const active = pin.active !== null && pin.active <= last ? pin.active : null;
