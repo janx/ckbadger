@@ -35,8 +35,8 @@ export function PayingBlock({ payment }: { payment: Exclude<RewardPayment, { kin
   );
 }
 
-/** "paid by the cellbase of #N", the block a link once it is mined (`due`). */
-export function PaidByCellbase({ payment }: { payment: Unpaid }) {
+/** "paid by the cellbase of #N", the block a link once it is mined (`due`, `paid`). */
+export function PaidByCellbase({ payment }: { payment: Exclude<RewardPayment, { kind: 'none' }> }) {
   if (payment.kind === 'pending') return <>{unitText(paidByWords(payment))}</>;
   return (
     <>

@@ -95,6 +95,14 @@ describe('readRewardPayment', () => {
     ).toEqual({ kind: 'paid', at: 21_120_353, reward: '74102279797' });
   });
 
+  // READ-H H9 (c): it formatted the block's height before any branch, so an answer with a height
+  // that is no integer threw inside a query's refetchInterval; its words are built only where it
+  // refuses
+  it('reads an answer it does not refuse without formatting any height', () => {
+    expect(() => readRewardPayment({ ...block, number: 21_120_342.5 })).not.toThrow();
+    expect(readRewardPayment({ ...block, number: 21_120_342.5 }).kind).toBe('pending');
+  });
+
   it('says a contradiction as a value, never throwing, and rewardPayment refuses the same words', () => {
     const wrong = {
       ...block,

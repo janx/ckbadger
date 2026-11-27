@@ -94,9 +94,10 @@ export function RewardBreakdown({
       </p>
     );
   }
-  if (!block.rewardBreakdown || block.miningReward === null)
+  if (!block.rewardBreakdown)
     throw new Error(`${context}: paid in ${formatBlockNumber(payment.at)} with no breakdown`);
-  const total = parseShannons(block.miningReward, `${context} total`);
+  // the paid amount as the reward's one reading parsed it (READ-H H9)
+  const total = payment.reward;
   const fees = parseShannons(block.totalFees, `${context} fees`);
   const parts = (
     [
@@ -207,15 +208,16 @@ export function RewardBreakdown({
   );
 }
 
-/** "paid by the cellbase of #N · 0x…": the block whose cellbase pays this reward, and that tx. */
+/**
+ * "paid by the cellbase of #N · 0x…": the block whose cellbase paid this reward, and that tx, in
+ * the reward's one wording (`PaidByCellbase`, READ-H H9); nothing before it is paid.
+ */
 export function RewardPaidBy({ block }: { block: RewardBlock }) {
-  if (block.rewardPaidAtBlock === null) return null;
+  const payment = rewardPayment(block);
+  if (payment.kind !== 'paid') return null;
   return (
     <span className="text-text text-small">
-      paid by the cellbase of{' '}
-      <Link look="inline" href={`/blocks/${block.rewardPaidAtBlock}`}>
-        {formatBlockNumber(block.rewardPaidAtBlock)}
-      </Link>
+      <PaidByCellbase payment={payment} />
       {block.miningRewardTxHash && (
         <>
           {' · '}

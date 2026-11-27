@@ -52,23 +52,25 @@ export type RewardReading =
   | { kind: 'contradiction'; why: string };
 
 export function readRewardPayment(block: RewardBlock): RewardReading {
-  const where = `Block ${formatBlockNumber(block.number).slice(1)}`;
+  // its words are built only where it refuses: formatting a height that is no integer throws, and a
+  // refetchInterval asks this reading (READ-H H9)
+  const where = () => `Block ${formatBlockNumber(block.number).slice(1)}`;
   if (block.number === 0) {
     if (block.miningReward !== null || block.rewardFinalizesAt !== null)
       return {
         kind: 'contradiction',
-        why: `${where}: genesis is mined by no one, yet a reward is served for it`,
+        why: `${where()}: genesis is mined by no one, yet a reward is served for it`,
       };
     return { kind: 'none' };
   }
   const at = block.rewardFinalizesAt;
   if (at === null)
-    return { kind: 'contradiction', why: `${where}: no block named to pay its reward` };
+    return { kind: 'contradiction', why: `${where()}: no block named to pay its reward` };
   if (block.miningReward === null) {
     if (block.rewardPaidAtBlock !== null)
       return {
         kind: 'contradiction',
-        why: `${where}: a paying block but no reward (${formatBlockNumber(block.rewardPaidAtBlock)})`,
+        why: `${where()}: a paying block but no reward (${formatBlockNumber(block.rewardPaidAtBlock)})`,
       };
     const tip = block.number + block.confirmations - 1;
     return at > tip ? { kind: 'pending', at, inBlocks: at - tip } : { kind: 'due', at };
@@ -76,7 +78,7 @@ export function readRewardPayment(block: RewardBlock): RewardReading {
   if (block.rewardPaidAtBlock !== at)
     return {
       kind: 'contradiction',
-      why: `${where}: its reward is paid in ${block.rewardPaidAtBlock === null ? 'no block' : formatBlockNumber(block.rewardPaidAtBlock)}, where the protocol pays it in ${formatBlockNumber(at)}`,
+      why: `${where()}: its reward is paid in ${block.rewardPaidAtBlock === null ? 'no block' : formatBlockNumber(block.rewardPaidAtBlock)}, where the protocol pays it in ${formatBlockNumber(at)}`,
     };
   return { kind: 'paid', at, reward: block.miningReward };
 }
