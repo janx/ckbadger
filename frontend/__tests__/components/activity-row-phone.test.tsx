@@ -4,7 +4,7 @@ import { atViewportWidth } from '@/__tests__/utils/viewport';
 import { seededAddress } from '@/__tests__/utils/ckb-address';
 import { ActivityRow, type ActivityRowData } from '@/components/activity/activity-row';
 import type { ParticipantInfo } from '@/lib/api';
-import { PHONE_LINE_PX } from '@/lib/type-metrics';
+import { PHONE_LINE_PX, textPx } from '@/lib/type-metrics';
 import { activityRead } from '@/__tests__/utils/activity-read';
 
 // Lane D4 (the phone-rows board, its activities pane; PA-10): an activity row took three shapes on a
@@ -78,21 +78,26 @@ describe('the activity row on a phone (lane D4, PA-10)', () => {
     vi.restoreAllMocks();
   });
 
-  it('keeps the block and the age on the headline’s line and gives what was called its own', () => {
+  // Re-pinned on purpose (polish lane O, 7.3): the headline shared its line with the block and the
+  // age, so a protocol's headline beside them wrapped into three lines (`UTXOSwap · / remove
+  // liquidity / settled`). The headline takes the line; the block and the age go on the line under
+  // it, before what was called.
+  it('gives the headline its own line, the block and the age the line under it', () => {
     atViewportWidth(390);
     const { container } = render(<ActivityRow activity={scriptCall} age />);
     const head = container.querySelector('[data-role="row-head"]')!;
-    // one line that does not wrap its parts: the headline takes the room the evidence leaves it
-    expect(head).toHaveClass('flex-nowrap');
     expect(head.querySelector('[data-role="headline"]')).toHaveTextContent('Script call');
-    expect(head.querySelector('[data-role="evidence"]')).toHaveTextContent(
-      /^#21,009,129 · \d+s ago$/
-    );
+    expect(head.querySelector('[data-role="evidence"]')).toBeNull();
+    const evidence = container.querySelector('[data-role="evidence"]')!;
+    expect(evidence).toHaveTextContent(/^#21,009,129 · \d+s ago$/);
+    expect(head.compareDocumentPosition(evidence) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // what was called is the next line, not a part of the headline's list
     expect(head).not.toHaveTextContent('.bit Time');
     const called = container.querySelector('[data-role="head-details"]')!;
     expect(called).toHaveTextContent('.bit Time Index State · .bit Time Info');
-    expect(head.compareDocumentPosition(called) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      evidence.compareDocumentPosition(called) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 
   // Lane K (4.4): a feed's figure (the /activities value) on a phone is a line of its own at the
@@ -161,14 +166,18 @@ describe('the activity row on a phone (lane D4, PA-10)', () => {
     expect(parties[0].querySelector('[data-role="occupied"]')).toHaveTextContent('occupied −61 B');
   });
 
-  // The board's head(): the mark and its 8 px, 12 characters of headline at 14 px, the 12 px and the
-  // widest evidence at 12 px, "#99,999,999 · 10y 364d ago": 324 of 328 px at 360.
-  it('states its head line at 360 px, 324 of 328, the widest evidence beside 12 characters', () => {
+  // Re-pinned on purpose (polish lane O, 7.3): the head line is the headline's alone, the mark and
+  // its 8 px and 36 characters at 14 px, 326.4 of 328 px at 360: `UTXOSwap · remove liquidity
+  // settled` (35) stands on it whole (it was 12 characters beside the widest evidence, 324).
+  it('states its head line at 360 px, 326.4 of 328, the mark and 36 characters of headline', () => {
     atViewportWidth(360);
     const { container } = render(<ActivityRow activity={scriptCall} age />);
     const head = container.querySelector('[data-role="row-head"]')!;
-    expect(head).toHaveAttribute('data-head-px', '324');
+    expect(head).toHaveAttribute('data-head-px', '326.4');
     expect(Number(head.getAttribute('data-head-px'))).toBeLessThanOrEqual(PHONE_LINE_PX[360]);
+    expect(24 + textPx('UTXOSwap · remove liquidity settled'.length, 14)).toBeLessThanOrEqual(
+      Number(head.getAttribute('data-head-px'))
+    );
   });
 
   // Polish lane H (7.2): on the genesis block's row at 390 the lock's name broke in two, "Default /

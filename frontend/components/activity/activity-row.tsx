@@ -60,7 +60,7 @@ import { useClockText, Utc8Age, Utc8Date } from '@/components/ui/utc8-date';
 import { FoldToggle } from '@/components/ui/fold-toggle';
 import { unitNode } from '@/components/ui/units';
 import { ShortId } from '@/components/ui/short-id';
-import { PHONE_PART_GAP_PX, ROW_LINE_PX, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
+import { ROW_LINE_PX, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { WIDEST_AGE, WIDEST_BLOCK_NUMBER, WIDEST_TX_VALUE_SUMMARY } from '@/lib/list-bounds';
 import { useFromSm } from '@/hooks/useFromMd';
 export type ActivityParticipant = ParticipantInfo & { lockKind?: string | null };
@@ -100,15 +100,14 @@ function RowDate({ timestamp, age }: { timestamp: string; age: boolean }) {
 }
 
 /**
- * Line 1 of an activity row on a phone (the phone-rows board's head(): 262 of 328 px there for "CKB
- * Transfer" beside "#21,009,129 · 50s ago"), at its widest: the class mark and its 8 px (24), the
- * headline's first 12 characters at the key's 14 px (100.8), the 12 px between the parts and the
- * evidence at the meta step, the widest block with the oldest age a live list writes, "#99,999,999
- * · 10y 364d ago" (26 characters, 187.2): 324 of a 360 px phone's 328 px line (16 characters of
- * headline at 390). A longer headline wraps between its words beside the evidence, which keeps its
- * place on the line; so the headline's longest word and the evidence must fit together, "Withdraw"
- * (67.2) the longest of the site's own headlines' words.
+ * Line 1 of an activity row on a phone: the headline's own (polish lane O, 7.3: beside the block
+ * and the age a protocol's headline wrapped into three lines, `UTXOSwap · / remove liquidity /
+ * settled`; the block and the age stand on the line under it). At its widest: the class mark and
+ * its 8 px (24) and 36 characters of headline at the key's 14 px (302.4): 326.4 of a 360 px
+ * phone's 328 px line; `UTXOSwap · remove liquidity settled` is 35. A longer headline wraps
+ * between its words.
  */
+const PHONE_HEADLINE_CHARS = 36;
 /**
  * A feed's figure column (lane K, 4.4; /activities): a row's one comparable number, the CKB its
  * transaction moved, in the summary form (R5: a feed is no table), right-aligned in a box of the
@@ -140,11 +139,7 @@ export const ROW_EVIDENCE_PX = Math.ceil(
 
 const ACTIVITY_PHONE_HEAD_PX = phoneHead(
   'activities',
-  16 +
-    8 +
-    textPx(12, fontPx('body')) +
-    PHONE_PART_GAP_PX +
-    textPx(`${WIDEST_BLOCK_NUMBER} · ${WIDEST_AGE}`.length, fontPx('meta'))
+  16 + 8 + textPx(PHONE_HEADLINE_CHARS, fontPx('body'))
 );
 
 /**
@@ -204,11 +199,11 @@ export function ActivityRowHead({
   const line = layout === 'line';
   const linked = line && href !== undefined;
   const titleClass = cn('text-text-bright text-body font-medium', line && 'leading-row');
-  // Below sm (the phone-rows board, PA-10): the headline and the evidence share line 1 and the line
-  // does not wrap its parts — the headline takes the room the evidence leaves it (basis 0) and
-  // wraps between its words; the evidence shrinks only where it alone is wider than the line (this
-  // device's clock behind), its list then breaking between its parts. What was called stands on a
-  // line of its own under it (`head-details`).
+  // Below sm (the phone-rows board, PA-10; polish lane O, 7.3): the headline takes line 1 alone and
+  // wraps between its words only where it is wider than the line; the evidence, the block and the
+  // date, is the line under it, its list breaking between its parts where it alone is wider than
+  // the line (this device's clock behind). What was called stands on a line of its own under that
+  // (`head-details`).
   const fromSm = useFromSm();
   const phone = line && !fromSm;
   if (figure !== undefined && (!showEvidence || evidence !== undefined))
@@ -229,6 +224,35 @@ export function ActivityRowHead({
     <span data-role="headline" className={titleClass}>
       {title}
     </span>
+  );
+  // the block (or the pool's state), the transaction where the title does not link it, and the time
+  const defaultEvidence = (
+    <Dotted
+      parts={[
+        blockNumber !== null ? (
+          // its ink said on itself, the evidence's (a part handed to the list)
+          <Link href={`/blocks/${blockNumber}`} look="inline">
+            {formatBlockNumber(blockNumber)}
+          </Link>
+        ) : poolStatus ? (
+          <PoolStatusBadge status={poolStatus} />
+        ) : (
+          <span>Unconfirmed</span>
+        ),
+        !linked && (
+          <Link href={`/tx/${hash}`} look="inline">
+            <ShortId value={hash} kind="hash" size="row" />
+          </Link>
+        ),
+        timestamp !== null ? (
+          <RowDate timestamp={timestamp} age={age} />
+        ) : timeAddedToPool ? (
+          <TimeInPool since={timeAddedToPool} />
+        ) : (
+          'Time unavailable'
+        ),
+      ]}
+    />
   );
   const head = (
     <div
@@ -253,12 +277,12 @@ export function ActivityRowHead({
           {title}
         </span>
       )}
-      {showEvidence && evidence !== undefined && (
+      {showEvidence && evidence !== undefined && !phone && (
         <span
           data-role="evidence"
           // links and values (the block, the hash, the date or age, the pool's state): the row's
           // reading ink at 13 px (BRIEF-ink-size-roles items 1 and 2: the evidence was quiet at 12)
-          className={cn('text-small', line && 'leading-row ml-auto', phone && 'min-w-0')}
+          className={cn('text-small', line && 'leading-row ml-auto')}
         >
           {evidence}
         </span>
@@ -285,76 +309,25 @@ export function ActivityRowHead({
             className="text-small flex shrink-0 justify-end"
             style={{ width: ROW_EVIDENCE_PX }}
           >
-            <Dotted
-              parts={[
-                blockNumber !== null ? (
-                  // its ink said on itself, the evidence's (a part handed to the list)
-                  <Link href={`/blocks/${blockNumber}`} look="inline">
-                    {formatBlockNumber(blockNumber)}
-                  </Link>
-                ) : poolStatus ? (
-                  <PoolStatusBadge status={poolStatus} />
-                ) : (
-                  <span>Unconfirmed</span>
-                ),
-                !linked && (
-                  <Link href={`/tx/${hash}`} look="inline">
-                    <ShortId value={hash} kind="hash" size="row" />
-                  </Link>
-                ),
-                timestamp !== null ? (
-                  <RowDate timestamp={timestamp} age={age} />
-                ) : timeAddedToPool ? (
-                  <TimeInPool since={timeAddedToPool} />
-                ) : (
-                  'Time unavailable'
-                ),
-              ]}
-            />
+            {defaultEvidence}
           </span>
         </span>
       )}
-      {showEvidence && evidence === undefined && (figure === undefined || phone) && (
+      {showEvidence && evidence === undefined && figure === undefined && !phone && (
         <span
           data-role="evidence"
-          // An item of the head's wrapping row that may shrink (lane B4 fix round: it was
-          // shrink-0, so it stood at its whole width, one line past a phone's): beside the headline
-          // while both fit, on its own line when not, where it takes the line's room. Its parts are
-          // a separated list (second fix round: the separators have one owner, and a line never
-          // starts or ends with one): it breaks between the parts, each separator hung before the
-          // part after it, and inside a part only where the part lets it (the block number has no
-          // space to break at, the status is one badge, `Utc8Age` keeps an age whole and lets "this
-          // device's clock is behind" break between its words).
+          // An item of the head's wrapping row (lane B4 fix round): beside the headline while both
+          // fit, on its own line when not, where it takes the line's room. Its parts are a separated
+          // list (second fix round: the separators have one owner, and a line never starts or ends
+          // with one): it breaks between the parts, each separator hung before the part after it,
+          // and inside a part only where the part lets it (the block number has no space to break
+          // at, the status is one badge, `Utc8Age` keeps an age whole and lets "this device's clock
+          // is behind" break between its words).
           // links and values (the block, the hash, the date or age, the pool's state): the row's
           // reading ink at 13 px (BRIEF-ink-size-roles items 1 and 2: the evidence was quiet at 12)
-          className={cn('text-small', line && 'leading-row ml-auto', phone && 'min-w-0')}
+          className={cn('text-small', line && 'leading-row ml-auto')}
         >
-          <Dotted
-            parts={[
-              blockNumber !== null ? (
-                // its ink said on itself, the evidence's (a part handed to the list)
-                <Link href={`/blocks/${blockNumber}`} look="inline">
-                  {formatBlockNumber(blockNumber)}
-                </Link>
-              ) : poolStatus ? (
-                <PoolStatusBadge status={poolStatus} />
-              ) : (
-                <span>Unconfirmed</span>
-              ),
-              !linked && (
-                <Link href={`/tx/${hash}`} look="inline">
-                  <ShortId value={hash} kind="hash" size="row" />
-                </Link>
-              ),
-              timestamp !== null ? (
-                <RowDate timestamp={timestamp} age={age} />
-              ) : timeAddedToPool ? (
-                <TimeInPool since={timeAddedToPool} />
-              ) : (
-                'Time unavailable'
-              ),
-            ]}
-          />
+          {defaultEvidence}
         </span>
       )}
     </div>
@@ -369,21 +342,23 @@ export function ActivityRowHead({
       </Labelled>
     </div>
   );
-  if (!phone || !details || details.length === 0)
-    return phoneFigure ? (
-      <>
-        {head}
-        {phoneFigure}
-      </>
-    ) : (
-      head
-    );
+  if (!phone) return head;
   return (
     <>
       {head}
-      <div id={detailsId} data-role="head-details" className="text-small leading-row min-w-0">
-        <Dotted parts={details} />
-      </div>
+      {showEvidence && (
+        // the block and the date (or the row's own evidence), the line under the headline (polish
+        // lane O, 7.3); the row's reading ink at 13 px, its list breaking between its parts where
+        // it alone is wider than the line
+        <div data-role="evidence" className="text-small leading-row min-w-0">
+          {evidence ?? defaultEvidence}
+        </div>
+      )}
+      {details && details.length > 0 && (
+        <div id={detailsId} data-role="head-details" className="text-small leading-row min-w-0">
+          <Dotted parts={details} />
+        </div>
+      )}
       {/* after what the head calls, so the head and its names stay together */}
       {phoneFigure}
     </>
