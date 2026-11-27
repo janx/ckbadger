@@ -1,5 +1,5 @@
 'use client';
-import type { CSSProperties, ReactNode } from 'react';
+import type { ReactNode } from 'react';
 import type { AlleleLane } from '@/lib/dob-genes';
 import { traitDisplay } from '@/lib/dob-genes';
 import { runReading, type LaneRow } from '@/lib/dob-pattern';
@@ -68,6 +68,9 @@ function drawnBands(bands: readonly Band[]): {
   };
 }
 
+/** The least width of this object's band, in px (READ-M M10): a tick and a sliver of its fill. */
+export const OWN_BAND_MIN_PX = 4;
+
 /** The bar of one lane: its bands side by side, each as wide as its share of `total`. */
 function LaneBar({
   label,
@@ -92,26 +95,50 @@ function LaneBar({
       className="bg-bar-track flex h-2.5 w-full min-w-0 overflow-hidden"
     >
       {bands.map((b) => {
-        const style: CSSProperties = {
-          width: `${formatPercent(BigInt(b.count), BigInt(total))}%`,
-          // a flat fill: a colour variant in its own colour, the rest in the plate's ink; another
-          // variant than this object's is the same ink, quieter; the other variants quieter still
-          background: b.colour ?? fill,
-          opacity: b.own ? 1 : b.key === 'others' ? 0.2 : 0.35,
-          outline: b.own ? `1px solid ${GEL_COLORS.overlay}` : undefined,
-          outlineOffset: b.own ? 1 : undefined,
-          boxShadow: `inset -1px 0 0 ${color('bar-track')}`,
+        const width = `${formatPercent(BigInt(b.count), BigInt(total))}%`;
+        // a flat fill: a colour variant in its own colour, the rest in the plate's ink; another
+        // variant than this object's is the same ink, quieter; the other variants quieter still
+        const background = b.colour ?? fill;
+        const rule = `inset -1px 0 0 ${color('bar-track')}`;
+        const data = {
+          'data-band': b.key,
+          'data-count': b.count,
+          'data-lane-of': name,
         };
+        if (!b.own)
+          return (
+            <span
+              key={b.key}
+              {...data}
+              className="scan-fill block h-full shrink"
+              style={{
+                width,
+                background,
+                opacity: b.key === 'others' ? 0.2 : 0.35,
+                boxShadow: rule,
+              }}
+            />
+          );
+        // this object's band is found by its shape, never by brightness alone (fix round, READ-M
+        // M10: a rare variant drew a band a fraction of a pixel wide, and the clipping track hid its
+        // outline): a least width, and a tick at its place inside its box, over the fill and not
+        // masked by the scan
         return (
           <span
             key={b.key}
-            data-band={b.key}
-            data-count={b.count}
-            data-own={b.own ? 'true' : undefined}
-            data-lane-of={name}
-            className="scan-fill block h-full shrink"
-            style={style}
-          />
+            {...data}
+            data-own="true"
+            className="relative block h-full"
+            style={{ width, minWidth: OWN_BAND_MIN_PX, flexShrink: 0, boxShadow: rule }}
+          >
+            <span className="scan-fill absolute inset-0" style={{ background }} />
+            <span
+              data-own-tick=""
+              aria-hidden
+              className="absolute inset-y-0 left-0 w-0.5"
+              style={{ background: GEL_COLORS.overlay }}
+            />
+          </span>
         );
       })}
     </div>

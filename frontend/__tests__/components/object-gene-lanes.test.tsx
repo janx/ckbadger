@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, within } from '@/__tests__/utils/test-utils';
-import { ObjectGeneLanes } from '@/components/asset/object-gene-lanes';
+import { OWN_BAND_MIN_PX, ObjectGeneLanes } from '@/components/asset/object-gene-lanes';
 import type { AlleleLane } from '@/lib/dob-genes';
 import type { LaneRow } from '@/lib/dob-pattern';
 import { fullText } from '@/__tests__/utils/full-text';
@@ -74,9 +74,12 @@ describe('the object page’s gene lanes', () => {
     const bands = [...bar.querySelectorAll('[data-band]')] as HTMLElement[];
     expect(bands.map((b) => parseFloat(b.style.width))).toEqual([95, 3.96, 1.03]);
     for (const b of bands) {
-      expect(b).toHaveClass('scan-fill');
+      // this object's band holds its fill under its tick (re-pinned on purpose, fix round, READ-M
+      // M10); the others are their fill
+      const fill = b.dataset.own === 'true' ? b.querySelector<HTMLElement>('.scan-fill')! : b;
+      expect(fill).toHaveClass('scan-fill');
       // a flat fill: one colour, no gradient (the gel's bands were a plate-wide gradient)
-      expect(b.style.background).not.toMatch(/gradient/);
+      expect(fill.style.background).not.toMatch(/gradient/);
     }
     expect(bands.filter((b) => b.dataset.own === 'true').map((b) => b.dataset.band)).toEqual([
       'SILVER',
@@ -240,5 +243,37 @@ describe('a gene with many variants', () => {
     expect(name.length).toBeLessThan(600);
     // the counts through the one plural rule (formatCount), its no-break spaces
     expect(name).toMatch(/and \d+\sother\svariants of \d+\sobjects$/);
+  });
+});
+
+// Fix round (READ-M M10): this object's band is found by its shape, never by brightness alone: a
+// rare variant drew a band a fraction of a pixel wide, lit and outlined. It has a least width, and
+// a tick at its position inside its box, drawn over the fill and not masked by the scan.
+describe('this object’s band when its variant is rare', () => {
+  it('has a least width and an unmasked tick at its place', () => {
+    const rare = lane('Hat', [
+      ['common', 9999],
+      ['rare', 1],
+    ]);
+    render(
+      <div style={{ width: 316 }}>
+        <ObjectGeneLanes
+          rows={[row(rare)]}
+          own={new Map([['Hat', 'rare']])}
+          total={10000}
+          runCounts={new Map()}
+          ink="other"
+          subject="X"
+        />
+      </div>
+    );
+    const own = screen
+      .getByRole('img', { name: /^Hat/ })
+      .querySelector<HTMLElement>('[data-band][data-own="true"]')!;
+    expect(own.style.minWidth).toBe(`${OWN_BAND_MIN_PX}px`);
+    expect(own.style.flexShrink).toBe('0');
+    const tick = own.querySelector<HTMLElement>('[data-own-tick]')!;
+    expect(tick).not.toBeNull();
+    expect(tick.closest('.scan-fill')).toBeNull();
   });
 });
