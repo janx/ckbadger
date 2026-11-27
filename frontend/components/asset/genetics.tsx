@@ -273,6 +273,9 @@ export function ObjectGeneticsView({
                 <p className="text-text text-small max-w-measure">
                   A bar is the collection’s variants of one gene, each as wide as its share; this
                   object’s is lit.
+                  {/* a run's bar is its own combination alone (how the others split is not read) */}
+                  {lanes.rows.some((row) => row.genes.length > 1) &&
+                    ' A run’s bar is the objects that carry all its values.'}
                 </p>
                 <NotGenesNote
                   traits={traitsOutsidePattern(
@@ -810,14 +813,26 @@ function PatternReading({
         {
           key: 'rule',
           label: 'rule',
-          minWidth: geneText(),
+          // the rule and what the objects show share the width the gene and its bytes leave
+          // (polish lane M, 6.4: the rule kept 12 characters and stood eight lines tall), each at
+          // least its longest run that cannot break ("5 inscriptions": a count is one unit)
+          minWidth: Math.max(
+            geneText(),
+            columnPx(
+              textPx(longestRun(shown.map((row) => row.rule)), fontPx('small')) + CELL_GAP_PX
+            )
+          ),
+          width: 'auto',
           header: <span className="text-meta">rule</span>,
           render: (row) => <span className={cn(cell, 'text-text')}>{row.rule}</span>,
         },
         {
           key: 'found',
           label: foundHead,
-          minWidth: geneText(true),
+          minWidth: Math.max(
+            geneText(true),
+            columnPx(textPx(longestRun(shown.map((row) => found(row) ?? '—')), fontPx('small')))
+          ),
           width: 'auto',
           header: <span className="text-meta">{foundHead}</span>,
           render: (row) => <span className={cn(cell, 'text-text')}>{found(row) ?? '—'}</span>,
@@ -1119,6 +1134,11 @@ function PatternReading({
       {status}
     </section>
   );
+}
+
+/** The longest run of characters no line can break, of a column's texts (a space breaks; a no-break space does not). */
+function longestRun(texts: readonly string[]): number {
+  return Math.max(0, ...texts.flatMap((text) => text.split(' ').map((run) => [...run].length)));
 }
 
 /**

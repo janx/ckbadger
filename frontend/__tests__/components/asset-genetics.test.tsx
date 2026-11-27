@@ -20,6 +20,7 @@ import { boxPx, gapPx, insetsPx, textRunPx } from '@/__tests__/utils/tailwind-bo
 import { NARROWEST_LINE_PX } from '@/lib/control-row-fit';
 import { fullText } from '@/__tests__/utils/full-text';
 import { objectLanes } from '@/lib/dob-pattern';
+import { fontPx, textPx } from '@/lib/type-metrics';
 import { expectPrompt } from '@/__tests__/utils/prompt-heading';
 import { nervape3xGenetics, nervape3xInsights } from '@/__tests__/fixtures/objects/nervape3x';
 import {
@@ -882,5 +883,71 @@ describe('the gene tables print every cell whole', () => {
     expect(within(tables[0]).getByRole('row', { name: /^Face/ })).toHaveTextContent(
       'options · Red, Blue'
     );
+  });
+  it('shares the blueprint’s width between its rule and what the objects show, each at least its longest unbreakable run', () => {
+    const pattern = structuredClone(objectGeneticsProducer.currentPattern);
+    const gene = pattern.steps[0].description.genes[0];
+    // a count is one unit, its number and noun held together: "5 inscriptions" (14 characters)
+    gene.ruleArguments = [
+      [
+        'btcfs://',
+        'a'.repeat(64),
+        'i0;btcfs://',
+        'b'.repeat(64),
+        'i0;btcfs://',
+        'c'.repeat(64),
+        'i0;btcfs://',
+        'd'.repeat(64),
+        'i0;btcfs://',
+        'e'.repeat(64),
+        'i0',
+      ].join(''),
+    ];
+    render(<CurrentPatternEvidence pattern={pattern} />);
+    const table = screen.getByRole('table', { name: 'DOB blueprint' });
+    // the columns in their order: gene, bytes, rule, found
+    const cols = [...table.querySelectorAll('col')] as HTMLElement[];
+    expect(cols).toHaveLength(4);
+    const [, , rule, found] = cols;
+    for (const col of [rule, found]) expect(col.style.width).toBe('auto');
+    const unit = textPx('5 inscriptions'.length, fontPx('small'));
+    expect(parseFloat(rule.style.minWidth)).toBeGreaterThanOrEqual(unit);
+  });
+});
+
+// Polish lane M (4.7): the lanes' one legend says what a bar is; where a run of numbered genes is
+// one lane, it also says what that lane's bar is (this object's values together, the objects that
+// carry all of them), and only there.
+describe('the lanes’ legend', () => {
+  const legendOf = (container: HTMLElement) =>
+    [...container.querySelectorAll('p')].find((p) => /^A bar is/.test(p.textContent ?? ''))!;
+  it('names a run’s bar only where a lane is a run', () => {
+    const lanes = objectLanes(collectionInsightsProducer, 'Genes')!;
+    const { container, rerender } = render(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={collectionInsightsProducer}
+        collectionName="Genes"
+        lanes={lanes}
+      />
+    );
+    expect(legendOf(container)).toHaveTextContent(
+      /^A bar is the collection’s variants of one gene, each as wide as its share; this object’s is lit\.$/
+    );
+    const run = { label: '_a – _c', genes: ['_a', '_b', '_c'], lanes: lanes.rows[0].lanes };
+    rerender(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={collectionInsightsProducer}
+        collectionName="Genes"
+        lanes={{ ...lanes, rows: [...lanes.rows, run] }}
+        runCounts={new Map([['_a – _c', { state: 'answered', count: 1 }]])}
+      />
+    );
+    const legend = legendOf(container);
+    expect(legend).toHaveTextContent('A run’s bar is the objects that carry all its values.');
+    expect(legend.textContent!.length).toBeLessThanOrEqual(160);
   });
 });
