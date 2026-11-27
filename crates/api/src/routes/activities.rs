@@ -582,7 +582,7 @@ fn row_items(
     store: &CkbadgerStore,
     items_moved: &ItemsMoved<'_>,
     cache: &mut ItemDeltaCache,
-    indexed: bool,
+    row: DeltaRow<'_>,
 ) -> anyhow::Result<Vec<RowItemResponse>> {
     items_moved
         .0
@@ -590,51 +590,49 @@ fn row_items(
         .map(|item| {
             let movement = item.movement();
             let parties = item.parties;
-            Ok(
-                match convert_item_delta(item.first, cache, store, indexed)? {
-                    ItemDeltaResponse::Token {
-                        type_script_hash,
-                        symbol,
-                        decimals,
-                        ..
-                    } => RowItemResponse::Token {
-                        type_script_hash,
-                        symbol,
-                        decimals,
-                        movement,
-                        amount: item.amount().to_string(),
-                        parties,
-                    },
-                    ItemDeltaResponse::Object {
-                        object_id,
-                        collection,
-                        class,
-                        composition,
-                        role,
-                        ..
-                    } => RowItemResponse::Object {
-                        object_id,
-                        collection,
-                        class,
-                        composition,
-                        role,
-                        movement,
-                        parties,
-                    },
-                    ItemDeltaResponse::Identity {
-                        identity_id,
-                        standard,
-                        name,
-                        ..
-                    } => RowItemResponse::Identity {
-                        identity_id,
-                        standard,
-                        name,
-                        movement,
-                        parties,
-                    },
+            Ok(match convert_item_delta(item.first, cache, store, row)? {
+                ItemDeltaResponse::Token {
+                    type_script_hash,
+                    symbol,
+                    decimals,
+                    ..
+                } => RowItemResponse::Token {
+                    type_script_hash,
+                    symbol,
+                    decimals,
+                    movement,
+                    amount: item.amount().to_string(),
+                    parties,
                 },
-            )
+                ItemDeltaResponse::Object {
+                    object_id,
+                    collection,
+                    class,
+                    composition,
+                    role,
+                    ..
+                } => RowItemResponse::Object {
+                    object_id,
+                    collection,
+                    class,
+                    composition,
+                    role,
+                    movement,
+                    parties,
+                },
+                ItemDeltaResponse::Identity {
+                    identity_id,
+                    standard,
+                    name,
+                    ..
+                } => RowItemResponse::Identity {
+                    identity_id,
+                    standard,
+                    name,
+                    movement,
+                    parties,
+                },
+            })
         })
         .collect()
 }
@@ -766,7 +764,7 @@ pub(crate) fn activity_parties(
         participant_count: actions.participants.len(),
         party_ids,
         fee_payer,
-        items: row_items(store, items_moved, cache, indexed)?,
+        items: row_items(store, items_moved, cache, DeltaRow::of(actions, indexed))?,
     })
 }
 
@@ -819,6 +817,31 @@ struct TokenFacts {
 }
 type TokenDisplay = Option<TokenFacts>;
 
+/// The row an item delta is read for: a committed transaction, every identity
+/// and object it touches indexed, or a pending one (a pool row), whose
+/// identities and objects may not be indexed yet; its own actions then state a
+/// `.cell` name (READ-O O6).
+#[derive(Clone, Copy)]
+pub(crate) enum DeltaRow<'a> {
+    Committed,
+    Pending(&'a TxActions),
+}
+
+impl<'a> DeltaRow<'a> {
+    /// `actions`' row: pending where it is not `indexed`.
+    pub(crate) fn of(actions: &'a TxActions, indexed: bool) -> Self {
+        if indexed {
+            Self::Committed
+        } else {
+            Self::Pending(actions)
+        }
+    }
+
+    fn indexed(self) -> bool {
+        matches!(self, Self::Committed)
+    }
+}
+
 /// What one response has already read for its item deltas: token symbol /
 /// decimals, and object delta contexts keyed by `(object id, indexed)` — a
 /// pool row's lookup (which may legitimately find no row yet) never answers
@@ -836,27 +859,32 @@ pub(crate) struct ItemDeltaCache {
 /// by. A did:ckb identity's is its DID, from its id; a `.bit` account's, a `.bit
 /// Cell`'s and a `.cell` name's is its identity row's (`identity_data`, one
 /// point read, in the request's pinned view). A committed row's identity with no
-/// identity row is the indexer's broken invariant, refused by its key; a pool
-/// row's may not be indexed yet (`indexed` false), and has none.
+/// identity row is the indexer's broken invariant, refused by its key. A pool
+/// row's may not be indexed yet: a `.cell` name then carries the name its
+/// transaction's own action states ([`pending_dotcell_name`], READ-O O6: a
+/// pending registration read its id); a `.bit` account or `.bit Cell` none.
 fn identity_delta_name(
     store: &CkbadgerStore,
     cache: &mut ItemDeltaCache,
     standard: ckbadger_store::types::IdentityStandard,
     id: &[u8],
-    indexed: bool,
+    row: DeltaRow<'_>,
 ) -> anyhow::Result<Option<String>> {
     use ckbadger_store::types::IdentityStandard;
     if standard == IdentityStandard::DidCkb {
         return Ok(Some(super::asset_protocol::did_ckb_string(id)?));
     }
-    let key = (standard, id.to_vec(), indexed);
+    let key = (standard, id.to_vec(), row.indexed());
     if let Some(name) = cache.identities.get(&key) {
         return Ok(name.clone());
     }
-    let name = match store.get_identity(standard, id)? {
-        Some(entry) => entry.name,
-        None if !indexed => None,
-        None => anyhow::bail!(
+    let name = match (store.get_identity(standard, id)?, row) {
+        (Some(entry), _) => entry.name,
+        (None, DeltaRow::Pending(actions)) if standard == IdentityStandard::DotCell => {
+            Some(pending_dotcell_name(actions, id)?)
+        }
+        (None, DeltaRow::Pending(_)) => None,
+        (None, DeltaRow::Committed) => anyhow::bail!(
             "activity identity delta has no identity row: standard={} id=0x{}",
             standard.asset_standard(),
             hex::encode(id)
@@ -866,17 +894,57 @@ fn identity_delta_name(
     Ok(name)
 }
 
+/// The name a pending transaction's own `.cell` actions state for the name
+/// `id`: the detector writes `metadata.id` and `metadata.name` on every
+/// `dotcell` action (`protocol_actions_for`), so a pending registration is named
+/// before the store holds its row (READ-O O6). An action naming it without a
+/// name, or no action naming it, is that invariant broken: refused by the
+/// transaction and the id.
+fn pending_dotcell_name(actions: &TxActions, id: &[u8]) -> anyhow::Result<String> {
+    let id_hex = format!("0x{}", hex::encode(id));
+    let tx = hex::encode(&actions.tx_hash);
+    for action in actions
+        .protocol_actions
+        .iter()
+        .filter(|action| action.protocol == "dotcell")
+    {
+        let metadata = action.metadata_value().map_err(|error| {
+            anyhow::anyhow!(
+                "pending tx 0x{tx}: dotcell action {} metadata is not JSON: {error}",
+                action.action
+            )
+        })?;
+        if metadata.get("id").and_then(serde_json::Value::as_str) != Some(id_hex.as_str()) {
+            continue;
+        }
+        return metadata
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "pending tx 0x{tx}: dotcell action {} names {id_hex} and states no name",
+                    action.action
+                )
+            });
+    }
+    anyhow::bail!(
+        "pending .cell identity delta has no identity row and no action of its transaction names it: tx=0x{tx} id={id_hex}"
+    )
+}
+
 /// Convert an `ItemDelta` to `ItemDeltaResponse`: tokens gain their
 /// symbol/decimals, objects their collection, class and composition. The one
 /// seam every producer of item deltas (address / global / transaction
-/// activity, asset feeds, the pool mirror) goes through. `indexed` is false
-/// only for a pool (pending) row.
+/// activity, asset feeds, the pool mirror) goes through. `row` is pending only
+/// for a pool row.
 fn convert_item_delta(
     item: &ItemDelta,
     cache: &mut ItemDeltaCache,
     store: &CkbadgerStore,
-    indexed: bool,
+    row: DeltaRow<'_>,
 ) -> anyhow::Result<ItemDeltaResponse> {
+    let indexed = row.indexed();
     match item.kind {
         ItemKind::Token => {
             let (symbol, decimals) = lookup_token_info(store, &mut cache.tokens, &item.item_id)?;
@@ -915,7 +983,7 @@ fn convert_item_delta(
             identity_id: format!("0x{}", hex::encode(&item.item_id)),
             delta: discrete_item_delta(item)?,
             standard: standard.asset_standard(),
-            name: identity_delta_name(store, cache, standard, &item.item_id, indexed)?,
+            name: identity_delta_name(store, cache, standard, &item.item_id, row)?,
         }),
     }
 }
@@ -1524,7 +1592,12 @@ pub(crate) fn build_activity_response(
         .iter()
         .map(|item| {
             Ok(RowItemDelta {
-                delta: convert_item_delta(item, item_cache, store, pool.is_none())?,
+                delta: convert_item_delta(
+                    item,
+                    item_cache,
+                    store,
+                    DeltaRow::of(actions, pool.is_none()),
+                )?,
                 movement: items_moved.movement(item)?,
             })
         })
@@ -1614,7 +1687,7 @@ pub(crate) fn build_global_activity_response_with_pool(
                             item,
                             &mut item_cache,
                             store,
-                            pool_record.is_none(),
+                            DeltaRow::of(actions, pool_record.is_none()),
                         )?,
                         movement: items_moved.movement(item)?,
                     })

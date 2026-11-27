@@ -2870,10 +2870,11 @@ async fn identity_item_deltas_name_their_standard() {
 
 /// A pending `.cell` registration: the name is not in the store yet, and the
 /// pool row still names its standard — carried by the item delta the mirror's
-/// builder produced, not looked up.
+/// builder produced, not looked up — and its name, the one its transaction's own
+/// `register` action states (READ-O O6).
 #[tokio::test]
 async fn pending_dotcell_registration_item_delta_carries_its_standard() {
-    use ckbadger_store::types::{ItemDelta, ItemKind, TAG_IDENTITY};
+    use ckbadger_store::types::{ItemDelta, ItemKind, ProtocolAction, TAG_IDENTITY};
 
     let mut record = make_test_pool_record_with(
         &[0xf9; 32],
@@ -2893,6 +2894,21 @@ async fn pending_dotcell_registration_item_delta_carries_its_standard() {
             magnitude: 1.into(),
             negative: false,
         });
+    record
+        .actions
+        .as_mut()
+        .unwrap()
+        .protocol_actions
+        .push(ProtocolAction::new(
+            "dotcell",
+            "register",
+            serde_json::json!({
+                "label": "brandnew",
+                "name": "brandnew.cell",
+                "id": format!("0x{}", hex::encode(new_name)),
+                "changes": [],
+            }),
+        ));
 
     let state = test_app_state(test_config(test_store()));
     state
@@ -2914,12 +2930,58 @@ async fn pending_dotcell_registration_item_delta_carries_its_standard() {
         format!("0x{}", hex::encode(new_name))
     );
     assert_eq!(row["itemDeltas"][0]["standard"], "dotcell", "{json}");
-    // polish lane O: a name not in the store yet has no name to carry
-    assert_eq!(
-        row["itemDeltas"][0]["name"],
-        serde_json::Value::Null,
+    // re-pinned on purpose (READ-O O6): the name is not in the store yet, and the
+    // transaction's own `.cell` action states it (it was null, and the row wrote
+    // the name's id where the page before lane O wrote `brandnew.cell`)
+    assert_eq!(row["itemDeltas"][0]["name"], "brandnew.cell", "{json}");
+}
+
+/// READ-O O6: a pending `.cell` delta whose name the store does not hold and
+/// no action of its transaction names is the detector's broken invariant
+/// (every `dotcell` action states its name's id and name): refused by the
+/// transaction and the name's id, never a null.
+#[tokio::test]
+async fn a_pending_dotcell_delta_no_action_names_is_refused_by_its_key() {
+    use ckbadger_store::types::{ItemDelta, ItemKind, TAG_IDENTITY};
+
+    let mut record = make_test_pool_record_with(
+        &[0xfa; 32],
+        &POOL_LOCK_HASH,
+        -24_000_000_000,
+        1_700_000_500_000,
+        ckbadger_api::pool::PoolStatus::Pending,
+        TAG_IDENTITY,
+        ckbadger_api::pool::Interpretation::Complete,
+    );
+    let unnamed = ckbadger_store::types::derive_dotcell_id("nobodysaid");
+    record.actions.as_mut().unwrap().participants[0]
+        .item_deltas
+        .push(ItemDelta {
+            item_id: unnamed.to_vec(),
+            kind: ItemKind::Identity(IdentityStandard::DotCell),
+            magnitude: 1.into(),
+            negative: false,
+        });
+
+    let state = test_app_state(test_config(test_store()));
+    state
+        .pool_mirror
+        .publish(healthy_pool_snapshot(vec![record]));
+    let app = create_router_with_state(state).await;
+
+    let (status, json) = get_json(
+        &app,
+        &format!("/addresses/0x{}/activities", hex::encode(POOL_LOCK_HASH)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    let said = json.to_string();
+    assert!(
+        said.contains("no action of its transaction names it"),
         "{json}"
     );
+    assert!(said.contains(&hex::encode(unnamed)), "{json}");
+    assert!(said.contains(&hex::encode([0xfa_u8; 32])), "{json}");
 }
 
 /// Polish lane O: a committed row's identity delta with no identity row is the

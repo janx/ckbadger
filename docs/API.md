@@ -218,8 +218,12 @@ Each item a transaction moves is one `ItemDeltaResponse`, tagged by `kind`:
   name's as its identity row (`identity_data`) holds it, one point read per identity per response,
   in the request's pinned view; a did:ckb identity's DID, from its id (`did:ckb:` and the base32 of
   its first 20 bytes). `null` only where no name is held: a `.bit` account whose cells' witnesses
-  stated none (its page is titled by its id), or a pool row's identity the store does not hold yet.
-  A committed row's identity with no identity row is a `500` naming its standard and id.
+  stated none (its page is titled by its id), or a pool row's `.bit` account or `.bit Cell` the
+  store does not hold yet. A pool row's `.cell` name the store does not hold yet (a pending
+  registration) carries the name its transaction's own `dotcell` action states (`metadata.name`
+  beside `metadata.id`; READ-O O6). A committed row's identity with no identity row, and a pool
+  row's `.cell` delta no action of its transaction names, are a `500` naming the identity (and
+  the transaction).
 
 - `standard` is required on every identity delta and is the standard's wire value:
   `dotbit | bit_cell | did_ckb | dotcell`. It is what the indexer recorded when it emitted the
