@@ -1,14 +1,13 @@
 /**
- * Counts as block characters (rubbing × Song print): a progress bar of whole cells (`██████░░░░`)
- * and a sparkline of eighth blocks (`▁▂▃▄▅▆▇█`), the terminal's own way to draw a number.
+ * Counts as block characters (rubbing × Song print): a progress bar of whole cells (`██████░░░░`),
+ * the terminal's own way to draw a number. (The sparkline of eighth blocks went with the home
+ * page's Transactions tile, which draws bars on a y axis: polish 2026-11-26, 3.6.)
  */
 
 /** A filled cell of a bar. */
 export const BAR_FULL = '█';
 /** A cell still to fill. */
 export const BAR_EMPTY = '░';
-/** The eight heights of a sparkline, lowest first. */
-export const SPARK_GLYPHS = '▁▂▃▄▅▆▇█';
 
 /**
  * How many of a bar's `width` cells a `fraction` fills: a cell fills only once its whole share is
@@ -21,18 +20,4 @@ export function blockBarCells(fraction: number, width: number): number {
   if (!Number.isFinite(fraction) || fraction < 0 || fraction > 1)
     throw new Error(`blockBar: fraction ${fraction} is outside [0, 1]`);
   return Math.floor(fraction * width);
-}
-
-/**
- * One eighth block per value, its height the value's share of the largest, from zero: 0 is `▁`
- * (the floor), the largest `█`, the rest rounded to the nearest eighth in between. The values are
- * counts — finite and not negative — and there is at least one; a series of zeros is all floor.
- */
-export function sparkline(values: readonly number[]): string {
-  if (values.length === 0) throw new Error('sparkline: no values');
-  for (const v of values)
-    if (!Number.isFinite(v) || v < 0)
-      throw new Error(`sparkline: ${v} is not a count (finite, ≥ 0)`);
-  const max = Math.max(...values);
-  return values.map((v) => SPARK_GLYPHS[max === 0 ? 0 : Math.round((7 * v) / max)]).join('');
 }

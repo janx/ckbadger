@@ -60,8 +60,6 @@ const MIN_MAP_HEIGHT = 256;
 const SPACING = 9.2;
 const LAT_TOP = 72;
 const LAT_BOTTOM = -48;
-/** The latitudes the map draws, north and south (`landDots`, its tests). */
-export const LAND_MAP_BAND = [LAT_TOP, LAT_BOTTOM] as const;
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
 
 /**
@@ -82,7 +80,7 @@ function mapProjection(
 /**
  * The land (polish 2026-11-26, finding 3.7; the owner's ruling 6: "a bundled 2° land mask, in the
  * structure lines' ink, no outside data at run time"). The mask is `land-mask.ts`, written once by
- * `make-land-mask.mjs` from Natural Earth's public-domain land polygons; decoded here once, a row of
+ * `make-land-mask.ts` from Natural Earth's public-domain land polygons; decoded here once, a row of
  * cells from the north, a cell from the antimeridian.
  */
 const LAND_CELLS: readonly (readonly boolean[])[] = LAND_MASK_ROWS.map((row, i) => {

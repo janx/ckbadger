@@ -8,11 +8,11 @@ import {
   landPolygons,
   maskModule,
   rasterize,
-} from '@/app/network/make-land-mask.mjs';
+} from '@/app/network/make-land-mask';
 import { LAND_MASK_ROWS, LAND_MASK_STEP } from '@/app/network/land-mask';
 
 // Polish 2026-11-26, ruling 6: the network map's land is a bundled 2° mask, generated once from a
-// public-domain source by the script kept beside it (app/network/make-land-mask.mjs), never
+// public-domain source by the script kept beside it (app/network/make-land-mask.ts), never
 // fetched at run time. These pin the script's rule and that the committed mask is its output.
 
 const FRONTEND = join(__dirname, '..', '..');
@@ -102,7 +102,7 @@ describe('the committed mask (app/network/land-mask.ts)', () => {
     expect(text).toContain('public domain');
     expect(text).toContain('Natural Earth');
     const sha = /sha256 ([0-9a-f]{64})/.exec(text)?.[1];
-    const date = /make-land-mask\.mjs on (\d{4}-\d{2}-\d{2}) \(UTC\)/.exec(text)?.[1];
+    const date = /make-land-mask\.ts on (\d{4}-\d{2}-\d{2}) \(UTC\)/.exec(text)?.[1];
     expect(sha).toBeDefined();
     expect(date).toBeDefined();
     // not edited by hand: the script writes exactly this file from these rows

@@ -5,12 +5,7 @@ import { http, HttpResponse } from 'msw';
 import { server } from '@/__tests__/msw/server';
 import { NetworkMapView } from '@/__tests__/utils/network-map-view';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
-import {
-  LAND_INK,
-  LAND_MAP_BAND,
-  landDots,
-  layoutCountryClusters,
-} from '@/app/network/network-map';
+import { LAND_INK, landDots, layoutCountryClusters } from '@/app/network/network-map';
 import { LAND_MASK_ROWS, LAND_MASK_STEP } from '@/app/network/land-mask';
 import { DATA_COLOR } from '@/lib/design-tokens';
 import type { NetworkMap } from '@/lib/api';
@@ -62,7 +57,8 @@ describe('the network map: its land (3.7, ruling 6)', () => {
   it('places a dot at the centre of every land cell inside the map band, on the clusters’ projection', () => {
     const [width, height] = [880, 431];
     const { dots, r } = landDots(width, height);
-    const [top, bottom] = LAND_MAP_BAND;
+    // the map's band, 72°N to 48°S (network-map.tsx LAT_TOP, LAT_BOTTOM)
+    const [top, bottom] = [72, -48];
     let expected = 0;
     for (let lat = 90 - LAND_MASK_STEP / 2; lat > -90; lat -= LAND_MASK_STEP)
       for (let lon = -180 + LAND_MASK_STEP / 2; lon < 180; lon += LAND_MASK_STEP)
