@@ -186,7 +186,7 @@ function CodeHashPairs({
     return (
       <div className="min-h-screen">
         <main className="container mx-auto py-8">
-          <p role="status" className="text-text text-body">
+          <p role="status" className="text-text text-body max-w-measure">
             {one ? 'Resolving script page…' : 'Reading the scripts on this code hash…'}
           </p>
         </main>
