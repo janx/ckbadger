@@ -218,7 +218,7 @@ export function ObjectGeneLanes({
             .map((b) => `${b.label} ${b.count.toLocaleString('en-US')}`)
             .join(
               ', '
-            )}${others ? `, and ${others.variants.toLocaleString('en-US')} other variants of ${others.count.toLocaleString('en-US')} objects` : ''}`;
+            )}${others ? `, and ${formatCount(others.variants, 'other variant')} of ${formatCount(others.count, 'object')}` : ''}`;
         }
         return (
           <li

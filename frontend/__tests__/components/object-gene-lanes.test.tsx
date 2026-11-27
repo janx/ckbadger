@@ -238,6 +238,7 @@ describe('a gene with many variants', () => {
     // a bounded name: the commonest listed, the rest counted
     const name = bar.getAttribute('aria-label')!;
     expect(name.length).toBeLessThan(600);
-    expect(name).toMatch(/and \d+ other variants/);
+    // the counts through the one plural rule (formatCount), its no-break spaces
+    expect(name).toMatch(/and \d+\sother\svariants of \d+\sobjects$/);
   });
 });
