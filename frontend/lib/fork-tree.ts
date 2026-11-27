@@ -291,11 +291,28 @@ export function forkTreeLayout(model: ForkTreeModel, width: number): ForkTreeLay
   return columnLayout(model, width);
 }
 
-function columnLayout(model: ForkTreeModel, width: number): ForkTreeColumnLayout {
+/** The column form's lanes, left to right, and where every tile's words start: right of the last. */
+function columnLanes(model: ForkTreeModel): { laneX: number[]; labelsX: number } {
   const c = FORK_TREE.column;
   const lanes = 1 + model.rows.length;
   const laneX = Array.from({ length: lanes }, (_, i) => c.x0 + i * (c.tile + c.laneGap));
-  const labelsX = laneX[lanes - 1] + c.tile + c.labelGap;
+  return { laneX, labelsX: laneX[lanes - 1] + c.tile + c.labelGap };
+}
+
+/**
+ * The narrowest canvas the tree can be laid out on (fix round, G5): the column form's lanes and,
+ * beside them, a block's time (a clock to the millisecond, the widest word a tile always writes),
+ * which the layout refuses a canvas under. A box narrower than it is no room to draw yet
+ * (`useElementWidth`'s minimum).
+ */
+export function forkTreeMinimum(model: ForkTreeModel): number {
+  return columnLanes(model).labelsX + textPx(CLOCK_CHARS, SVG_TEXT.tick) + FORK_TREE.column.right;
+}
+
+function columnLayout(model: ForkTreeModel, width: number): ForkTreeColumnLayout {
+  const c = FORK_TREE.column;
+  const lanes = 1 + model.rows.length;
+  const { laneX, labelsX } = columnLanes(model);
   const room = width - labelsX - c.right;
   // a clock to the millisecond is the widest word a tile always writes; a miner's tight form is
   // narrower (79.2 px at 12 px), so a room that holds the clock holds a miner

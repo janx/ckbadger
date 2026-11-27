@@ -18,6 +18,7 @@ import {
   FIBER_GRAPH,
   fiberGraphData,
   fiberGraphLayout,
+  fiberGraphMinimum,
   fiberNodeReach,
   pairKey,
   partyTail,
@@ -366,7 +367,8 @@ function GraphKey() {
  */
 export function FiberNetworkPicture({ network, pin }: Props) {
   const data = useMemo(() => fiberGraphData(network), [network]);
-  const [box, measured] = useElementWidth<HTMLDivElement>(1);
+  // the graph is laid out from its widest party's footprint up: narrower is no room to draw yet
+  const [box, measured] = useElementWidth<HTMLDivElement>(fiberGraphMinimum(data));
   const width = measured === null ? null : Math.floor(measured);
   const model = useMemo(
     () => (width === null || data.parties.length === 0 ? null : fiberGraphLayout(data, width)),
