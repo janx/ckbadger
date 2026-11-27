@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -16,6 +17,8 @@ import { LAND_MASK_ROWS, LAND_MASK_STEP } from '@/app/network/land-mask';
 // fetched at run time. These pin the script's rule and that the committed mask is its output.
 
 const FRONTEND = join(__dirname, '..', '..');
+/** The 90 rows' digest (joined by newlines): Natural Earth 1:110m land v5.1.2, a cell's centre. */
+const ROWS_SHA256 = 'd9eead3a769f8024cf7ff64ce773648a76cd18bd7c1b2f7325d8cba93dbee100';
 const square = (x0: number, y0: number, x1: number, y1: number) => [
   [x0, y0],
   [x1, y0],
@@ -107,6 +110,17 @@ describe('the committed mask (app/network/land-mask.ts)', () => {
     expect(date).toBeDefined();
     // not edited by hand: the script writes exactly this file from these rows
     expect(text).toBe(maskModule([...LAND_MASK_ROWS], sha!, date!));
+  });
+
+  // READ-N N8: "is the script's own output" builds the file from the rows it holds, so it passes
+  // with any 90 rows. The rows themselves are pinned here, beside the source they come from: a
+  // hand edit of a row, or a regeneration from another source or rule, changes this digest, and
+  // whoever changes it says why in the same commit.
+  it('holds the rows the rule makes from the named source: their digest is pinned beside the source’s', () => {
+    expect(/sha256 ([0-9a-f]{64})/.exec(text)?.[1]).toBe(
+      '9e0729ee253ca7d7a5c4ae9395fb1902264c5377c52e224d13dd85010e2835d9'
+    );
+    expect(createHash('sha256').update(LAND_MASK_ROWS.join('\n')).digest('hex')).toBe(ROWS_SHA256);
   });
 
   it('knows the land from the sea where the map’s nodes are', () => {
