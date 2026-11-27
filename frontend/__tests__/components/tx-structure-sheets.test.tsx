@@ -221,6 +221,43 @@ describe('TxStructure: two sheets and the seam (C11)', () => {
     );
   });
 
+  it('marks each sheet’s tile stack an amount column, its tiles’ capacities at one right edge (ask 7)', () => {
+    // The owner's answer to ask 7 (2026-11-27): the cell tiles of a transaction are an amount
+    // column, their capacities the balance's operands, exact and aligned at 8 decimals. The stack
+    // says so in a data attribute (what the `amounts` gate reads), and every capacity it holds
+    // stands at its tile's end in the column form; the fee and the inflow are rows of the sheet,
+    // not of the column, and keep their exact form.
+    const { container } = render(
+      <TxStructure
+        txHash={TX}
+        inputs={[tile('in:0'), tile('in:1')]}
+        outputs={[tile('out:0'), tile('out:1')]}
+        fee="1572400"
+        consumedCapacity="10000000000"
+        createdCapacity="9998427600"
+        inflow={{ tone: 'reward', label: 'block reward', amount: '55900000000' }}
+      />
+    );
+    const stacks = Array.from(container.querySelectorAll<HTMLElement>('[data-amount-column]'));
+    expect(stacks.map((s) => s.closest('[data-sheet]')!.getAttribute('data-sheet'))).toEqual([
+      'consumed',
+      'created',
+    ]);
+    for (const stack of stacks) {
+      const amounts = Array.from(stack.querySelectorAll<HTMLElement>('[data-ckb-amount]'));
+      const inTiles = amounts.filter((a) => a.closest('[data-cell-id]'));
+      expect(inTiles).toHaveLength(2);
+      for (const a of inTiles) {
+        expect(a).toHaveAttribute('data-form', 'column');
+        expect(a.closest('[data-tile-end]')).not.toBeNull();
+      }
+    }
+    expect(screen.getByTestId('tx-fee').querySelector('[data-ckb-amount]')).toHaveAttribute(
+      'data-form',
+      'exact'
+    );
+  });
+
   it('refuses a total that is not an exact unsigned integer, naming the transaction and the sheet', () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
     // two cells a sheet (re-pinned on purpose (polish lane H2): a total sums two cells or more; a sheet of one cell has its capacity in its cell)
