@@ -62,20 +62,27 @@ function compare(a: Ratio, b: Ratio): number {
 /** A unit's base for formatting: "% of all CKB" reads as a percentage. */
 const baseUnit = (unit: string) => (unit.startsWith('%') ? '%' : unit);
 
-/** A figure in a sentence: cut for display, with its unit (a count's unit is its sentence's word). */
+/**
+ * A figure in a sentence: cut for display, with its unit (a count's unit is its sentence's word,
+ * written with it where `countWord` asks, by the count: "1 transaction", "9 transactions"; polish
+ * lane O: a flow's change of one read "1 transactions up").
+ */
 function stated(raw: string, unit: string, countWord = false): string {
   const shown = formatChartHead(raw, baseUnit(unit));
-  return COUNT_WORDS.has(unit) && !countWord ? shown : withUnit(shown, unit);
+  const one = COUNT_WORDS.get(unit);
+  if (one === undefined) return withUnit(shown, unit);
+  return countWord ? withUnit(shown, shown === '1' ? one : unit) : shown;
 }
 
-const COUNT_WORDS = new Set([
-  'transactions',
-  'addresses',
-  'activities',
-  'cells',
-  'blocks',
-  'epochs',
-  'holders',
+/** The count units, each with its word for one. */
+const COUNT_WORDS = new Map([
+  ['transactions', 'transaction'],
+  ['addresses', 'address'],
+  ['activities', 'activity'],
+  ['cells', 'cell'],
+  ['blocks', 'block'],
+  ['epochs', 'epoch'],
+  ['holders', 'holder'],
 ]);
 
 /** The value of `key` at a point, exactly. */
@@ -120,51 +127,6 @@ const beforeWords = (previous: ChartPoint, last: ChartPoint) =>
   dayBefore(previous.label, last.label) ? 'the day before' : `on ${previous.label}`;
 
 /**
- * The newest point and how it stands against the past (a daily flow, a noisy rate). Against the
- * point before: the same (S6: an equal day is its own case, never "the most since" it); else the
- * most (or the least) since the last day that reached it, else on record. Then the series' peak,
- * from the API, unless the newest point stands at it. One point is the first on record. A
- * percentage series compares the figures it shows (S9).
- */
-function sinceSentence(
-  model: ChartModel,
-  words: { more: string; less: string; span: string }
-): string {
-  const { points, unit } = model;
-  const key = model.series[0].key;
-  const percent = unit === '%';
-  const value = (point: ChartPoint): Ratio => (percent ? shown(point.values[key]) : at(point, key));
-  const last = points.at(-1)!;
-  const now = value(last);
-  const previous = points.at(-2);
-  if (!previous) return 'The first day on record.';
-  // a series whose every day equals the newest is no record, and a day of nothing is never "the
-  // most" (lane exactness, part A2, S3: two days of 0 read "The same as the day before, the most in a day on record.")
-  if (points.every((point) => compare(value(point), now) === 0)) return sameEveryDay(model);
-  // the newest point stands at the record where no point of the series is above it; the peak, the
-  // route's, is named only where it does not
-  const atRecord = points.every((point) => compare(value(point), now) <= 0);
-  const peak = model.peak;
-  const peakText =
-    atRecord || !peak ? '' : `; the peak was ${stated(peak.raw, unit)} on ${peak.label}`;
-  const step = compare(now, value(previous));
-  if (step === 0) {
-    const same = `The same${percent ? ` ${stated(last.values[key], unit)}` : ''} as ${beforeWords(previous, last)}`;
-    return atRecord ? `${same}, the ${words.more}${words.span} on record.` : `${same}${peakText}.`;
-  }
-  const up = step > 0;
-  let since: string | null = null;
-  for (let i = points.length - 2; i >= 0; i--) {
-    const c = compare(value(points[i]), now);
-    if (up ? c >= 0 : c <= 0) {
-      since = points[i].label;
-      break;
-    }
-  }
-  return `The ${up ? words.more : words.less}${words.span} ${since ? `since ${since}` : 'on record'}${peakText}.`;
-}
-
-/**
  * A series whose every day equals the newest: "The same every day on record.", a percentage with its
  * figure (lane exactness, part A2, S3).
  */
@@ -176,8 +138,9 @@ function sameEveryDay(model: ChartModel): string {
 }
 
 /**
- * A level that moves slowly against its peak (the board's hash rate): how far under the peak it is,
- * as a share of the peak, and its change on the day before. A percentage states its peak, its
+ * A dated series against its peak (the board's hash rate; every dated chart since polish lane O,
+ * 6.5: a flow's lede offered a record days old as a fact, "The highest since 2026-11-23"): how far
+ * under the peak it is, as a share of the peak, and its change on the day before. A percentage states its peak, its
  * figure and the day before's, and says up, down or the same by the figures it shows (S9: never a
  * difference of two cut shares, "0.00 points up"). A peak under the newest point is the route's
  * fault, and fails (N1).
@@ -337,11 +300,6 @@ function dated(
   };
 }
 
-const FLOW_COUNT = { more: 'most', less: 'fewest', span: ' in a day' };
-const FLOW_CKB = { more: 'most', less: 'least', span: ' in a day' };
-const RATE = { more: 'highest', less: 'lowest', span: '' };
-const DURATION = { more: 'longest', less: 'shortest', span: '' };
-
 type HeadOf = (definition: ChartDefinition, model: ChartModel) => HeadDraft;
 
 /**
@@ -436,11 +394,10 @@ function listed(items: readonly string[]): string {
 }
 
 const HEADS: Record<string, HeadOf> = {
-  'transaction-count': (_, m) =>
-    dated(m, 'confirmed in a day', (x) => sinceSentence(x, FLOW_COUNT)),
-  'active-addresses': (_, m) => dated(m, 'active in a day', (x) => sinceSentence(x, FLOW_COUNT)),
-  'ckb-volume': (_, m) => dated(m, 'moved in a day', (x) => sinceSentence(x, FLOW_CKB)),
-  'activity-volume': (_, m) => dated(m, 'recorded in a day', (x) => sinceSentence(x, FLOW_COUNT)),
+  'transaction-count': (_, m) => dated(m, 'confirmed in a day', peakSentence),
+  'active-addresses': (_, m) => dated(m, 'active in a day', peakSentence),
+  'ckb-volume': (_, m) => dated(m, 'moved in a day', peakSentence),
+  'activity-volume': (_, m) => dated(m, 'recorded in a day', peakSentence),
   'activity-type-breakdown': (_, m) => {
     const last = m.points.at(-1);
     if (!last) return dated(m, 'activities in a day, every kind', () => '');
@@ -506,7 +463,7 @@ const HEADS: Record<string, HeadOf> = {
     };
   },
   'total-deposit': (_, m) => dated(m, 'deposited in the Nervos DAO', peakSentence),
-  'daily-deposit': (_, m) => dated(m, 'deposited in a day', (x) => sinceSentence(x, FLOW_CKB)),
+  'daily-deposit': (_, m) => dated(m, 'deposited in a day', peakSentence),
   'nominal-apc': (_, m) => {
     const first = m.points[0];
     const last = m.points.at(-1);
@@ -618,7 +575,7 @@ const HEADS: Record<string, HeadOf> = {
   // the weekly series is the share moved a day over the trailing 7 days, a 7-day average (3.5:
   // "moved in the week, 1.22 %" stood under the day's own 1.68 %)
   'capacity-turnover-ratio': (_, m) =>
-    dated(m, 'live capacity moved a day, 7-day average', (x) => sinceSentence(x, RATE)),
+    dated(m, 'live capacity moved a day, 7-day average', peakSentence),
   'address-cohort-retention': (_, m) => {
     // the complete cohorts: the newest one, the snapshot's month, is still filling (N6)
     const complete = m.points.slice(0, -1);
@@ -674,8 +631,7 @@ const HEADS: Record<string, HeadOf> = {
           : oneMiner(rows[0].value, window!.totalBlocks),
     };
   },
-  'average-block-time': (_, m) =>
-    dated(m, "block time, the day's average", (x) => sinceSentence(x, DURATION)),
+  'average-block-time': (_, m) => dated(m, "block time, the day's average", peakSentence),
   'epoch-time-length': (_, m) => {
     const last = m.points.at(-1);
     return {
