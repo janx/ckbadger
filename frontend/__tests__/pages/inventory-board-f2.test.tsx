@@ -208,16 +208,12 @@ describe('Objects view: composition first (IV-09, IV-10, IV-11)', () => {
       'link',
       { name: /^objects/ }
     );
-    expect(tab).toHaveAttribute(
-      'title',
-      expect.stringContaining('357 of 5,653 are fully on-chain, so are 26,880 live objects')
-    );
+    // its counts' nouns held to them by formatCount's no-break spaces, read here as spaces
+    const title = tab.getAttribute('title')!.replace(/\u00a0/g, ' ');
+    expect(title).toContain('357 of 5,653 are fully on-chain, so are 26,880 live objects');
     // Responsive fix plan 2026-11-01 (A12b, report B#27): the sentence no longer stops at "are".
-    expect(tab.getAttribute('title')).not.toMatch(/live objects are\b/);
-    expect(tab).toHaveAttribute(
-      'title',
-      expect.stringContaining('444 Spore clusters · 5,209 m-NFT classes')
-    );
+    expect(title).not.toMatch(/live objects are\b/);
+    expect(title).toContain('444 Spore clusters · 5,209 m-NFT classes');
     expect(
       within(comp).getByRole('img', {
         // C8: the shared composition block names its set bar by the set. Re-pinned on purpose
@@ -363,7 +359,9 @@ describe('Identities view (IV-12, IV-02)', () => {
       })
     ).toHaveAttribute(
       'title',
-      expect.stringMatching(/^4 naming systems: every identity’s record lives in its cell on CKB\./)
+      expect.stringMatching(
+        /^4\snaming\ssystems: every identity’s record lives in its cell on CKB\./
+      )
     );
     expect(table.querySelector('[data-segment]')).toBeNull();
   });

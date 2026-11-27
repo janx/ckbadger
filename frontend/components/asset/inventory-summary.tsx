@@ -2,6 +2,8 @@ import type { InventorySummary } from '@/lib/api';
 import { AssetCount } from '@/components/asset/inventory-table';
 import { CompositionSet } from '@/components/ui/composition-set';
 import { COMPOSITION_TIER_LABELS, type CompositionTier } from '@/lib/asset-utils';
+import { formatBlockNumber } from '@/lib/format-block';
+import { formatCount } from '@/lib/format-count';
 
 /**
  * What a class's tab says on hover (polish 2026-11-26, finding 2.5): what the class counts and the
@@ -16,21 +18,25 @@ export function inventoryClassTitle(
 ): string {
   const n = (count: number) => count.toLocaleString('en-US');
   const totals = `Canonical totals ${
-    summary.anchor ? `at block #${n(summary.anchor.blockNumber)}` : 'of an empty index'
+    summary.anchor
+      ? `at block ${formatBlockNumber(summary.anchor.blockNumber)}`
+      : 'of an empty index'
   }; the list refreshes separately from a cached snapshot and can lag behind them`;
-  if (assetType === 'token') return `${n(summary.counts.token)} tokens. ${totals}`;
+  if (assetType === 'token') return `${formatCount(summary.counts.token, 'token')}. ${totals}`;
   if (assetType === 'identity')
-    return `${n(summary.counts.identity)} naming systems: every identity’s record lives in its cell on CKB. ${totals}`;
+    return `${formatCount(summary.counts.identity, 'naming system')}: every identity’s record lives in its cell on CKB. ${totals}`;
   const { fully, total } = objectCounts(summary);
   const spore = summary.objectStandards.find((s) => s.standard === 'spore');
   const mnft = summary.objectStandards.find((s) => s.standard === 'm-nft');
   return [
-    `${n(total)} object collections: ${n(fully)} of ${n(total)} are fully on-chain, so are ${n(summary.fullyOnchainObjectsCount)} live objects`,
+    `${formatCount(total, 'object collection')}: ${n(fully)} of ${n(total)} are fully on-chain, so are ${formatCount(summary.fullyOnchainObjectsCount, 'live object')}`,
     ...(summary.pendingItemsCount > 0
       ? [`${n(summary.pendingItemsCount)} await DOB decoding`]
       : []),
     ...(spore && mnft
-      ? [`${n(spore.collectionsCount)} Spore clusters · ${n(mnft.collectionsCount)} m-NFT classes`]
+      ? [
+          `${formatCount(spore.collectionsCount, 'Spore cluster')} · ${formatCount(mnft.collectionsCount, 'm-NFT class', 'm-NFT classes')}`,
+        ]
       : []),
   ]
     .join('; ')

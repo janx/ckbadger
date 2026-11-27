@@ -1131,6 +1131,8 @@ describe('Inventory snapshot and pagination lifecycle', () => {
 // tabs only the class's filter; the notes are inside the labels they explain, the class tabs'
 // titles.
 describe('Inventory: the first row stands high (polish 2.5)', () => {
+  /** An element's title, its counts' no-break spaces (formatCount's) read as spaces. */
+  const spaced = (el: HTMLElement) => el.getAttribute('title')!.replace(/\u00a0/g, ' ');
   const summary = {
     source: 'canonical_asset_indexes' as const,
     anchor: { blockNumber: 99, blockHash: '0xaa' },
@@ -1172,8 +1174,7 @@ describe('Inventory: the first row stands high (polish 2.5)', () => {
     expect(chips.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // the totals' note is the class tabs' title, no line of its own
     expect(screen.queryByText(/Canonical asset totals/)).toBeNull();
-    expect(within(tabs).getByRole('link', { name: /^tokens/ })).toHaveAttribute(
-      'title',
+    expect(spaced(within(tabs).getByRole('link', { name: /^tokens/ }))).toBe(
       '500 tokens. Canonical totals at block #99; the list refreshes separately from a cached snapshot and can lag behind them'
     );
   });
@@ -1191,11 +1192,12 @@ describe('Inventory: the first row stands high (polish 2.5)', () => {
     ).toBeInTheDocument();
     expect(composition).not.toHaveTextContent('fully on-chain');
     expect(
-      within(screen.getByRole('navigation', { name: 'Inventory classes' })).getByRole('link', {
-        name: /^objects/,
-      })
-    ).toHaveAttribute(
-      'title',
+      spaced(
+        within(screen.getByRole('navigation', { name: 'Inventory classes' })).getByRole('link', {
+          name: /^objects/,
+        })
+      )
+    ).toBe(
       '200 object collections: 20 of 200 are fully on-chain, so are 1,000 live objects; 3 await DOB decoding; 120 Spore clusters · 80 m-NFT classes. Canonical totals at block #99; the list refreshes separately from a cached snapshot and can lag behind them'
     );
   });
@@ -1206,11 +1208,12 @@ describe('Inventory: the first row stands high (polish 2.5)', () => {
     await screen.findByRole('table', { name: 'Identity systems' });
     expect(screen.queryByText(/naming systems/)).toBeNull();
     expect(
-      within(screen.getByRole('navigation', { name: 'Inventory classes' })).getByRole('link', {
-        name: /^identities/,
-      })
-    ).toHaveAttribute(
-      'title',
+      spaced(
+        within(screen.getByRole('navigation', { name: 'Inventory classes' })).getByRole('link', {
+          name: /^identities/,
+        })
+      )
+    ).toBe(
       '4 naming systems: every identity’s record lives in its cell on CKB. Canonical totals at block #99; the list refreshes separately from a cached snapshot and can lag behind them'
     );
   });

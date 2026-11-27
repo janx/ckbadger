@@ -37,14 +37,17 @@ describe('Inventory global summary', () => {
   it('says each class and its totals’ canonical anchor in its tab’s title', () => {
     const totals =
       'Canonical totals at block #123; the list refreshes separately from a cached snapshot and can lag behind them';
-    expect(inventoryClassTitle(summary, 'token')).toBe(`500 tokens. ${totals}`);
-    expect(inventoryClassTitle(summary, 'identity')).toBe(
+    // a count and its noun hold together (formatCount's no-break spaces); read here as spaces
+    const title = (...args: Parameters<typeof inventoryClassTitle>) =>
+      inventoryClassTitle(...args).replace(/\u00a0/g, ' ');
+    expect(title(summary, 'token')).toBe(`500 tokens. ${totals}`);
+    expect(title(summary, 'identity')).toBe(
       `4 naming systems: every identity’s record lives in its cell on CKB. ${totals}`
     );
-    expect(inventoryClassTitle(summary, 'object')).toBe(
+    expect(title(summary, 'object')).toBe(
       `200 object collections: 90 of 200 are fully on-chain, so are 4,200 live objects; 17 await DOB decoding. ${totals}`
     );
-    expect(inventoryClassTitle({ ...summary, anchor: null }, 'token')).toBe(
+    expect(title({ ...summary, anchor: null }, 'token')).toBe(
       '500 tokens. Canonical totals of an empty index; the list refreshes separately from a cached snapshot and can lag behind them'
     );
   });
