@@ -566,15 +566,18 @@ function circleMeetsBox(cx: number, cy: number, r: number, b: Box): boolean {
 
 /**
  * Where each party's label stands (polish 2026-11-26, finding 3.8: four names were crossed by
- * pairs' lines). Under its circle where no pair's line meets it (its widest stroke, and a force
- * close's dashed line, each with the label's halo); else the first place round its ring that no
- * line meets: under it hanging to either side, over it the same three ways, then sixteen
- * directions round its ring, on the ring's reach and then 6 and 12 px out. A place is never off
- * the canvas and never over another party's circle and ring, another party's label (or the place
- * under that party kept for it until it is placed) or the islands' note, so the place under it is
- * always there. Where every place meets a line, the one meeting the fewest is taken, and `clear`
- * says so. The smallest parties are placed first (on mainnet's network it leaves the fewest
- * crossed).
+ * pairs' lines). The places tried, in order: under its circle (centred, then hanging to either
+ * side), over it the same three ways, then sixteen directions round its ring, each on the ring's
+ * reach and then 6 and 12 px out; a place off the canvas is not tried. Of the rest the one taken
+ * is, in turn: over the fewest other parties' circles and rings, other parties' labels (or the
+ * places under other parties, kept for them until they are placed) and the islands' note; then
+ * one nearer its own party's ring than any other's (READ-N N7); then the one the fewest pairs'
+ * lines meet (a line's widest stroke, a force close's dashed line, with the label's halo); then
+ * the first. For the main component the place under a party meets nothing of the first two kinds
+ * (`separate` keeps the footprints apart), so a name stands over no other party or name and
+ * nearer its own; the islands are laid out apart (`fiberGraphLayout`). `clear` says whether the
+ * place taken meets nothing at all. The smallest parties are placed first (on mainnet's network it
+ * leaves the fewest crossed).
  */
 function placeLabels(
   nodes: readonly Omit<FiberGraphNode, 'labelAt'>[],
@@ -653,24 +656,33 @@ function placeLabels(
         nodes.filter((n) => n !== node && circleMeetsBox(n.x, n.y, n.r + RING + halo, box)).length +
         [...held].filter(([id, t]) => id !== node.id && meet(t, inked)).length +
         note.filter((t) => meet(t, inked)).length;
+      // a name nearer another party's ring than its own would name that party (READ-N N7)
+      const ringGap = (n: (typeof nodes)[number]) => {
+        const nx = Math.max(box.x0, Math.min(n.x, box.x1));
+        const ny = Math.max(box.y0, Math.min(n.y, box.y1));
+        return Math.max(0, Math.hypot(n.x - nx, n.y - ny) - (n.r + RING));
+      };
+      const own = ringGap(node);
+      const confused = nodes.some((n) => n !== node && ringGap(n) <= own) ? 1 : 0;
       return [
         {
-          place: { x, y: top + ascent, anchor, box, clear: !crossed && !covered },
+          place: { x, y: top + ascent, anchor, box, clear: !crossed && !covered && !confused },
           crossed,
           covered,
+          confused,
           rank,
         },
       ];
     });
     if (scored.length === 0)
       throw new Error(`Fiber graph: no place on the canvas for the label of party ${node.label}`);
-    const best = scored.reduce((a, b) =>
-      b.covered < a.covered ||
-      (b.covered === a.covered &&
-        (b.crossed < a.crossed || (b.crossed === a.crossed && b.rank < a.rank)))
-        ? b
-        : a
-    );
+    // the least covered, then the least confused, then the fewest lines, then the first
+    const key = (c: (typeof scored)[number]) => [c.covered, c.confused, c.crossed, c.rank];
+    const best = scored.reduce((a, b) => {
+      const [ka, kb] = [key(a), key(b)];
+      const i = ka.findIndex((v, j) => v !== kb[j]);
+      return i >= 0 && kb[i] < ka[i] ? b : a;
+    });
     held.set(node.id, grow(best.place.box, halo));
     out.set(node.id, best.place);
   }

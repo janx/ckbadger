@@ -544,4 +544,60 @@ describe('FiberNetworkGraph: one name for a party, its label clear of the lines 
       expect(crossed).toBeLessThanOrEqual(most);
     }
   );
+
+  // READ-N N7: a known shortfall, not a bound to stay under. On a 358 px phone canvas the main
+  // component's 21 parties and their names (the table's tight form, 11 glyphs, 79 px) stand in a
+  // 276 px column: no place round some of them is free of every line. Written as it is, so a
+  // change shows; the owner's question 1 (one name a party, as built) decides whether it stands.
+  it('on a 358 px phone canvas, 13 of 25 names still meet a line: a known shortfall', () => {
+    const model = fiberGraphLayout(fiberGraphData(mainnet as FiberNetwork), 358, 'tight');
+    expect(model.nodes.filter((n) => !n.labelAt.clear)).toHaveLength(13);
+  });
+
+  // READ-N N7: the score counted overlap, not nearness: at 880 one name stood 10 px from its own
+  // circle and 7 from another party's. A name is never nearer to another party than to its own.
+  it.each([
+    [1232, 'row'],
+    [880, 'row'],
+    [584, 'row'],
+    [358, 'tight'],
+    [326, 'tight'],
+  ] as const)('at %i px no name stands nearer another party than its own', (width, size) => {
+    const model = fiberGraphLayout(fiberGraphData(mainnet as FiberNetwork), width, size);
+    const toRing = (n: (typeof model.nodes)[number], b: typeof n.labelAt.box) => {
+      const nx = Math.max(b.x0, Math.min(n.x, b.x1));
+      const ny = Math.max(b.y0, Math.min(n.y, b.y1));
+      return Math.max(0, Math.hypot(n.x - nx, n.y - ny) - (n.r + 4));
+    };
+    for (const node of model.nodes) {
+      const own = toRing(node, node.labelAt.box);
+      for (const other of model.nodes)
+        if (other !== node)
+          expect(
+            toRing(other, node.labelAt.box),
+            `${node.label} beside ${other.label}`
+          ).toBeGreaterThan(own);
+    }
+  });
+});
+
+// READ-N N7: on a phone the graph and the table wrote a party tight (`ckb1…` and six) while the
+// reading line and the pair panel wrote it at the row size: two forms of one party on one screen.
+describe('FiberNetworkGraph: one form of a party on one screen (N7)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('writes a pair in the panel and the reading line as the graph does, tight on a phone', () => {
+    stubChartWidth(358);
+    atViewportWidth(390);
+    render(<Graph network={network as FiberNetwork} />);
+    const edge = screen.getByRole('button', {
+      name: /^Pair 0xaaaa…aaaa and 0xbbbb…bbbb, 2\schannels/,
+    });
+    fireEvent.click(edge);
+    expect(within(panel()).getByText('0xaaaa…aaaa ↔ 0xbbbb…bbbb')).toBeInTheDocument();
+    expect(readout()).toHaveTextContent(/0xaaaa…aaaa ↔ 0xbbbb…bbbb · 2\schannels/);
+  });
 });

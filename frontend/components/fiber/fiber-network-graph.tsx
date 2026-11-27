@@ -33,6 +33,7 @@ import { SVG_TEXT, centreShift, lineAscentPx } from '@/lib/chart-type';
 import { descentPx, tightLinePx } from '@/lib/type-metrics';
 import { partyLockWordsText } from '@/lib/lock-words';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
+import type { ShortSize } from '@/lib/shorten';
 
 /** A party (node) or a pair (edge) of the graph: what a hover shows and a tap pins. */
 export type FiberGraphTarget = { kind: 'node'; id: string } | { kind: 'edge'; id: string };
@@ -104,10 +105,12 @@ export function useFiberGraphPin(): PinnedReadout<FiberGraphTarget> {
  * the panel's key where it heads the panel, a link inside the line where a pair's line names it.
  */
 function PartyLink({ party, look }: { party: FiberParty; look: LinkLook }) {
+  // the size the graph and the table write a party in at this width (READ-N N7)
+  const size = useTightBelowSm();
   const text = party.address ? (
-    <ShortId value={party.address} kind="address" size="row" />
+    <ShortId value={party.address} kind="address" size={size} />
   ) : (
-    <ShortId value={party.lockScriptHash} kind="hash" size="row" />
+    <ShortId value={party.lockScriptHash} kind="hash" size={size} />
   );
   return party.address ? (
     <Link href={`/address/${party.address}`} look={look}>
@@ -193,10 +196,11 @@ function PartyPanel({ node, partners }: { node: FiberGraphNode; partners: number
 
 function PairPanel({ edge, a, b }: { edge: FiberGraphEdge; a: FiberParty; b: FiberParty }) {
   const { pair } = edge;
+  const size = useTightBelowSm();
   return (
     <div>
       <div className="text-text-bright text-body">
-        {partyShort(a, 'row')} ↔ {partyShort(b, 'row')}
+        {partyShort(a, size)} ↔ {partyShort(b, size)}
       </div>
       {/* The pair's parties are values and links: the reading ink at the panel's small step (they
           were a quiet 12 px line). */}
@@ -245,7 +249,7 @@ function PairPanel({ edge, a, b }: { edge: FiberGraphEdge; a: FiberParty; b: Fib
 }
 
 /** The one-line reading under the graph: a party with its partners, or a pair (R6). */
-function readoutLine(data: FiberGraphData, active: FiberGraphTarget): string {
+function readoutLine(data: FiberGraphData, active: FiberGraphTarget, size: ShortSize): string {
   const party = (id: string) => data.byId.get(id)!;
   if (active.kind === 'node') {
     const self = party(active.id);
@@ -256,19 +260,19 @@ function readoutLine(data: FiberGraphData, active: FiberGraphTarget): string {
           party(
             p.firstLockScriptHash === active.id ? p.secondLockScriptHash : p.firstLockScriptHash
           ),
-          'row'
+          size
         ),
         channels: p.channels,
       }))
       .sort((p, q) => q.channels - p.channels || p.label.localeCompare(q.label))
       .map((p) => `${p.label} ${p.channels.toLocaleString('en-US')}`);
-    const head = `${partyShort(self, 'row')} · ${formatCount(self.channels, 'channel')}`;
+    const head = `${partyShort(self, size)} · ${formatCount(self.channels, 'channel')}`;
     return partners.length ? `${head} · pairs with ${partners.join(', ')}` : head;
   }
   const pair = data.pairs.find((p) => pairKey(p) === active.id)!;
   const forced = pair.forceClosedSettledChannels + pair.forceClosedWaitingChannels;
   return [
-    `${partyShort(party(pair.firstLockScriptHash), 'row')} ↔ ${partyShort(party(pair.secondLockScriptHash), 'row')}`,
+    `${partyShort(party(pair.firstLockScriptHash), size)} ↔ ${partyShort(party(pair.secondLockScriptHash), size)}`,
     formatCount(pair.channels, 'channel'),
     `${pair.openChannels.toLocaleString('en-US')} open now`,
     ...(forced ? [`${forced.toLocaleString('en-US')} force-closed`] : []),
@@ -605,11 +609,12 @@ export function FiberNetworkPicture({ network, pin }: Props) {
  */
 export function FiberNetworkReading({ network, pin }: Props) {
   const data = useMemo(() => fiberGraphData(network), [network]);
+  const size = useTightBelowSm();
   if (data.parties.length === 0) return null;
   return (
     <>
       <ReadoutRow label="Party or pair readout" pinned={pin.showingPin} idle={IDLE}>
-        {pin.active ? readoutLine(data, pin.active) : null}
+        {pin.active ? readoutLine(data, pin.active, size) : null}
       </ReadoutRow>
       <p data-role="caption" className="text-text text-body max-w-measure mt-3.5">
         Each circle is a party, each line a pair; green is the CKB they lock now.
