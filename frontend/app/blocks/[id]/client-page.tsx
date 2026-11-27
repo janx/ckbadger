@@ -40,7 +40,6 @@ import {
   type GlobalActivity,
   type Transaction,
 } from '@/lib/api';
-import { ParticipantRefView } from '@/components/participant-ref';
 import { isBadRequestApiError } from '@/lib/api-errors';
 import { ReadFailure } from '@/components/read-failure';
 import { isEditableElement } from '@/lib/search-focus';
@@ -1156,12 +1155,12 @@ function UncleRow({
 }
 
 /**
- * "Cellbase  reward for #N, to ckb1…xxxxxxxx" (R2b-a 1, BA-12; lane P1, the plan's P1 paragraph):
- * the block whose reward this cellbase pays, and to whom — its parties, the cells it creates, in
- * the row form — so its amount is not read as this block's own reward, which the status strip
- * states. The words are the row's statement, the reading ink; its links are inside the line. A
- * cellbase that pays no block's reward (block 0's) is headed "Cellbase" alone: its row says whom
- * it pays.
+ * "Cellbase  reward for #N" (R2b-a 1, BA-12; lane P1, the plan's P1 paragraph): the block whose
+ * reward this cellbase pays, so its amount is not read as this block's own reward, which the
+ * status strip states. To whom is its party line, under it (polish lane H, 7.2: the headline named
+ * the payee too, the same address one line above itself). The words are the row's statement, the
+ * reading ink; its link is inside the line. A cellbase that pays no block's reward (block 0's) is
+ * headed "Cellbase" alone.
  */
 function CellbaseHeadline({
   block,
@@ -1171,28 +1170,20 @@ function CellbaseHeadline({
   activity: Pick<GlobalActivity, 'txHash' | 'participants' | 'participantCount'>;
 }) {
   const pays = block.cellbasePays;
-  const paid = pays ? partiesPaid(activity) : null;
+  // the payee is named once, by the row's party line under this headline, with what it was paid
+  // (polish lane H, 7.2: the headline's ", to ckb1…" repeated that address one line above itself);
+  // so the row must draw every party the cellbase pays
+  if (pays) partiesPaid(activity);
   return (
     <>
       Cellbase
-      {pays && paid && (
+      {pays && (
         <span className="text-text font-normal">
           {' '}
           reward for{' '}
           <Link look="inline" href={`/blocks/${pays.hash}`}>
             {formatBlockNumber(pays.number)}
           </Link>
-          {paid.length > 0 && (
-            <>
-              , to{' '}
-              {paid.map((party, i) => (
-                <Fragment key={party.lockHash ?? party.lockHashPrefix ?? i}>
-                  {i > 0 && (i === paid.length - 1 ? ' and ' : ', ')}
-                  <ParticipantRefView participant={party} size="row" compact quiet look="inline" />
-                </Fragment>
-              ))}
-            </>
-          )}
         </span>
       )}
     </>
@@ -1200,7 +1191,7 @@ function CellbaseHeadline({
 }
 
 /**
- * Every party a cellbase that pays a block's reward pays, which its headline names. Every cellbase
+ * Every party a cellbase that pays a block's reward pays, which its row's party lines name. Every cellbase
  * after block 0 has one output at most (CKB's consensus: the cellbase verifier refuses more), so
  * it has one party at most, and the route draws every party of a row of at most six: a row that
  * draws fewer than it counts is refused. Block 0's cellbase is outside this: consensus verifies no
