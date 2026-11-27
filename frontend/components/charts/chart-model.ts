@@ -1,4 +1,5 @@
 import type { ChartPoint, ChartSeries } from '@/components/ui/chart';
+import { dayLabel } from '@/lib/daily-series';
 import {
   ACTIVITY_KINDS_SLUG,
   type ChartDefinition,
@@ -2069,7 +2070,7 @@ export function axisTicks(
   if (months.length >= 2) return everyKth(months, max);
   // Inside one or two months: the days themselves, month-day (CH-58).
   return everyKth(
-    points.map((point, index) => ({ index, label: point.label.slice(5) })),
+    points.map((point, index) => ({ index, label: dayLabel(point.label) })),
     max
   );
 }

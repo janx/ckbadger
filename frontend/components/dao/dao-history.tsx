@@ -1,6 +1,7 @@
 'use client';
 
 import { useId, type MouseEvent, type PointerEvent, type ReactNode } from 'react';
+import { dayLabel } from '@/lib/daily-series';
 import type { ChartResponse } from '@/lib/api';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import type { PinnedReadout } from '@/hooks/usePinnedReadout';
@@ -221,7 +222,7 @@ function timeTicks(days: readonly Day[], x: (i: number) => number) {
           ? [{ i, label: d.date.slice(0, 7) }]
           : []
         : (days.length - 1 - i) % 7 === 0
-          ? [{ i, label: d.date.slice(5) }]
+          ? [{ i, label: dayLabel(d.date) }]
           : []
   );
   const kept: typeof all = [];

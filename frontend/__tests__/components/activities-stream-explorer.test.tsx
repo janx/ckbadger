@@ -1,3 +1,5 @@
+// Re-pinned on purpose (polish lane L, 6.2): a day without its year keeps the date's separator,
+// "11-26" (lib/daily-series.ts dayLabel; it was "11/26").
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
 import { renderPaused } from '@/__tests__/utils/paused-read';
@@ -201,7 +203,7 @@ describe('ActivitiesStreamExplorer', () => {
     expect(screen.getByRole('radio', { name: 'all 100' })).toHaveAttribute(
       'title',
       // (I2, READ-E E13: the kind's name, then its count)
-      expect.stringMatching(/^all: 100 on \d\d\/\d\d \(UTC\+8\)$/)
+      expect.stringMatching(/^all: 100 on \d\d-\d\d \(UTC\+8\)$/)
     );
     const bar = screen.getByRole('img', {
       name: `Activities by kind on ${dailyActivities[0].date}`,
@@ -1395,7 +1397,7 @@ describe('the first row stands under the filter (polish 2.5)', () => {
     const divider = await screen.findByTestId('activity-day-divider-today');
     expect(screen.queryByText('Yesterday’s counts (UTC+8).')).toBeNull();
     expect(screen.queryByText(/the latest · newest first/)).toBeNull();
-    const when = `${day.date.slice(4, 6)}/${day.date.slice(6)}`;
+    const when = `${day.date.slice(4, 6)}-${day.date.slice(6)}`;
     expect(screen.getByRole('radio', { name: 'ckb transfers 12' })).toHaveAttribute(
       'title',
       `ckb transfers: 12 on ${when} (UTC+8)`

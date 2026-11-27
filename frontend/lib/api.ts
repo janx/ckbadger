@@ -3240,7 +3240,7 @@ interface TxStatsDataPoint {
  * `/statistics/tx-stats`, oldest first. Every bucket says whether it is `complete`: complete ones
  * come first, then the in-progress ones; the newest is always in progress and, in the first minutes
  * of a new hour or day, the previous one still is too. `hourlyData` is UTC hours (`HH:00`),
- * `dailyData` UTC+8 days (`MM/DD`). Hours and days without blocks have no bucket, so a series can
+ * `dailyData` UTC+8 days (`MM-DD`). Hours and days without blocks have no bucket, so a series can
  * be short or empty (then `currentHour` / `currentDay` are 0).
  */
 interface TxStatsResponse {
