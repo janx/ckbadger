@@ -3,7 +3,12 @@
 import { useRef, type KeyboardEvent } from 'react';
 import { Select } from '@/components/ui/select';
 import { useFromSm } from '@/hooks/useFromMd';
-import { chipFormFits, chipRowShowsCounts, type ChipRowItem } from '@/lib/control-row-fit';
+import {
+  chipFormFits,
+  chipRowShowsCounts,
+  countShown,
+  type ChipRowItem,
+} from '@/lib/control-row-fit';
 import { groupCount } from '@/lib/format-count';
 import { color, type PaletteKey } from '@/lib/palette';
 import { rovingTarget } from '@/lib/roving-focus';
@@ -56,7 +61,8 @@ export function chipClass(checked: boolean, zero: boolean): string {
 
 /**
  * A filter's values as chips (the controls board, gate D0′; UI review 2026-11-14, phase C): the
- * count 12 px in the quiet ink after its words, an optional 7 px mark before them. A filter holds
+ * count 12 px in the quiet ink after its words (a zero writes none, its words quiet: `countShown`),
+ * an optional 7 px mark before them. A filter holds
  * one value at a time ("all" or one kind), so it is a radio group, not toggle buttons: a pressed
  * toggle reads as a switch that a second press turns off, which none of the site's filters does;
  * "one of N" is what it is, the phone's select says the same, and the arrows move between the
@@ -90,7 +96,7 @@ export function FilterChips<K extends string>({
   }
   const chips = fromSm || fits;
   const words = (v: FilterValue<K>) =>
-    v.count === undefined || v.count === null ? v.label : `${v.label} ${groupCount(v.count)}`;
+    countShown(v.count) ? `${v.label} ${groupCount(v.count)}` : v.label;
 
   if (!chips)
     return (
@@ -144,7 +150,7 @@ export function FilterChips<K extends string>({
               />
             )}
             <span>{v.label}</span>
-            {showCounts && v.count !== undefined && v.count !== null && (
+            {showCounts && countShown(v.count) && (
               <>
                 <span className="sr-only"> </span>
                 {/* a count: 12 px in the quiet ink, at every state of its chip */}

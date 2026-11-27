@@ -4,6 +4,7 @@ import { COMPOSITION_TIER_LABELS, type CompositionTier } from '@/lib/asset-utils
 import { COMPOSITION_BADGES } from '@/lib/design-tokens';
 import { color, type PaletteKey } from '@/lib/palette';
 import { CompositionMark } from '@/components/ui/composition-mark';
+import { countShown } from '@/lib/control-row-fit';
 import { cn } from '@/lib/utils';
 
 // Consistency round C8 (Main.dc.html, Address.dc.html): what a set of objects is made of, on the
@@ -156,7 +157,9 @@ export function CompositionSet({
   const legend = TIERS.filter((t) => t !== 'decode_pending' || counts.decode_pending > 0);
   const shares = TIERS.filter((t) => counts[t] > 0);
   const said = caption === undefined ? defaultCaption(counts) : caption;
-  const entry = (tier: CompositionTier) => {
+  // `chip`: the entry is a filter chip, which writes no number for a zero (the filter chips' one
+  // rule, lib/control-row-fit.ts `countShown`; polish 2.6); the legend keeps its zeros, a datum
+  const entry = (tier: CompositionTier, chip = false) => {
     const v = counts[tier];
     const zero = v === 0;
     return (
@@ -183,13 +186,18 @@ export function CompositionSet({
           }
         >
           {COMPOSITION_TIER_LABELS[tier]}
-        </span>{' '}
-        <span
-          data-count
-          className={cn('tabular-nums', zero ? 'text-text-dim' : 'text-text-bright')}
-        >
-          {n(v)}
         </span>
+        {(!chip || countShown(v)) && (
+          <>
+            {' '}
+            <span
+              data-count
+              className={cn('tabular-nums', zero ? 'text-text-dim' : 'text-text-bright')}
+            >
+              {n(v)}
+            </span>
+          </>
+        )}
       </>
     );
   };
@@ -258,7 +266,7 @@ export function CompositionSet({
                 filter.selected === tier ? 'border-jade' : 'border-base-border'
               )}
             >
-              {entry(tier)}
+              {entry(tier, true)}
             </button>
           ))}
         </div>

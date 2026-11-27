@@ -167,14 +167,24 @@ function chipsPx(chips: readonly { label: string; mark?: string; countGlyphs: nu
   return hundredth(sum + Math.max(chips.length - 1, 0) * CHIP_GAP_PX);
 }
 
+/**
+ * Whether a chip writes its count (polish 2026-11-26, finding 2.6): a count it has, and not zero. A
+ * zero is said by the chip's quiet words (components/ui/filter-chips.tsx `chipClass`), never by a
+ * "0" beside them: a row of `tokens 0 · objects 0` stood as loud as the counts that say something.
+ * The chip still filters. A count that is no count (below zero) is still refused where it is
+ * written (`groupCount`).
+ */
+export function countShown(count: number | null | undefined): count is number {
+  return count !== undefined && count !== null && count !== 0;
+}
+
 /** The width a row of filter chips takes on one line as written, to the hundredth of a pixel. */
 export function chipRowPx(items: readonly ChipRowItem[]): number {
   return chipsPx(
     items.map((item) => ({
       label: item.label,
       mark: item.mark,
-      countGlyphs:
-        item.count === undefined || item.count === null ? null : groupCount(item.count).length,
+      countGlyphs: countShown(item.count) ? groupCount(item.count).length : null,
     }))
   );
 }

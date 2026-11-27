@@ -50,7 +50,8 @@ describe('FilterChips: one value of a filter, a radio group', () => {
       'script calls 5,425',
       'nervos dao 11',
       'tokens 3',
-      'objects 0',
+      // re-pinned on purpose (polish 2.6): a zero writes no number
+      'objects',
     ]);
     expect(screen.getByRole('radio', { name: 'all 6,122' })).toHaveAttribute(
       'aria-checked',
@@ -106,9 +107,34 @@ describe('FilterChips: the board’s look', () => {
     const count = within(screen.getByRole('radio', { name: /^all/ })).getByText('6,122');
     expect(count).toHaveClass('text-meta');
     expect(inkOf(count)).toBe(QUIET);
-    const zero = screen.getByRole('radio', { name: 'objects 0' });
+    // re-pinned on purpose (polish 2.6): a zero is its words alone
+    const zero = screen.getByRole('radio', { name: 'objects' });
     expect(inkOf(zero)).toBe(QUIET);
     expect(zero.className).not.toMatch(/opacity/);
+  });
+
+  // Polish 2026-11-26, finding 2.6 (`token 0 · object 0 · identity 0 · dao 0 · rgb++ 0` on an
+  // address, `tokens 0 · objects 0` on /activities): a value whose count is zero carries no
+  // number and is quiet, and it still filters (the plan's ruling: quiet, not hidden).
+  it('draws a zero as its words alone, quiet, and it still filters', async () => {
+    const user = userEvent.setup();
+    render(<Filter />);
+    const zero = screen.getByRole('radio', { name: 'objects' });
+    expect(zero.textContent).toBe('objects');
+    expect(within(zero).queryByText('0')).toBeNull();
+    expect(inkOf(zero)).toBe(QUIET);
+    await user.click(zero);
+    expect(zero).toHaveAttribute('aria-checked', 'true');
+    expect(screen.getByText('showing objects')).toBeInTheDocument();
+    // a count of one is a count: it keeps its number
+    expect(screen.getByRole('radio', { name: 'tokens 3' })).toBeInTheDocument();
+  });
+
+  it('writes a zero’s option on a phone’s select as its words alone', () => {
+    atViewportWidth(390);
+    render(<Filter />);
+    expect(screen.getByRole('option', { name: 'objects' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'objects 0' })).toBeNull();
   });
 
   it('draws a value’s 7 px mark in its palette colour, unread, and none where it has none', () => {
@@ -209,7 +235,8 @@ describe('FilterChips: the phone form, by the one function (lib/control-row-fit)
       'script calls 5,425',
       'nervos dao 11',
       'tokens 3',
-      'objects 0',
+      // re-pinned on purpose (polish 2.6): a zero writes no number
+      'objects',
     ]);
     await user.selectOptions(select, 'dao');
     expect(screen.getByText('showing dao')).toBeInTheDocument();
@@ -237,7 +264,8 @@ describe('FilterChips: the phone form, by the one function (lib/control-row-fit)
     for (const [values, px] of [
       [ADDRESS_KINDS, 200.8],
       [STANDARDS, 397.6],
-      [KINDS, 783.2],
+      // re-pinned on purpose (polish 2.6): `objects` writes no number for its zero (it was 783.2)
+      [KINDS, 770],
     ] as const) {
       const { unmount } = render(<Values label="kind" values={[...values]} />);
       const row = screen.getByRole('radiogroup');

@@ -243,7 +243,8 @@ describe('FiberChannelsPage', () => {
     expect(open).toHaveAttribute('aria-checked', 'true');
     for (const name of [
       'closed together 1',
-      'force-closed, settled 0',
+      // re-pinned on purpose (polish 2026-11-26, finding 2.6): a zero writes no number
+      'force-closed, settled',
       'force-closed, not settled 1',
       'all 3',
     ])

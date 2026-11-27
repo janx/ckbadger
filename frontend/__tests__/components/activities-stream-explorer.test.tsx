@@ -185,7 +185,9 @@ describe('ActivitiesStreamExplorer', () => {
     // buttons "All", "Tokens", "Nervos DAO", "Protocols", named by their words alone). All is the
     // day's activities, the summary's activityCount, which the kinds make (F-6).
     expect(screen.getByRole('radio', { name: 'all 100' })).toHaveTextContent('all 100');
-    expect(screen.getByRole('radio', { name: 'tokens 0' })).toHaveTextContent('tokens 0');
+    // re-pinned on purpose (polish 2026-11-26, finding 2.6): a zero writes no number, its words
+    // quiet; the chip still filters
+    expect(screen.getByRole('radio', { name: 'tokens' })).toHaveTextContent(/^tokens$/);
     // DAO transactions, not the day's nine deposit actions.
     expect(screen.getByRole('radio', { name: 'nervos dao 6' })).toHaveTextContent('nervos dao 6');
     // F-6, re-pinned on purpose: the protocols are a kind with a count (they had none, being in no

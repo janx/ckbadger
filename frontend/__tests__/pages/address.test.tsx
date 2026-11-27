@@ -51,7 +51,7 @@ import { factsOf } from '@/__tests__/utils/facts';
 import { expectAnswerUnclipped } from '@/__tests__/utils/copy-answer';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { activityRead } from '@/__tests__/utils/activity-read';
-import { inkOf, READING } from '@/__tests__/utils/ink-role';
+import { inkOf, QUIET, READING } from '@/__tests__/utils/ink-role';
 import { typeStepOf } from '@/__tests__/utils/type-step-of';
 import { formatUtc8Date } from '@/lib/utils';
 
@@ -2170,9 +2170,12 @@ describe('Address · consistency round (C13, C14)', () => {
     // "Filter activity", "DAO 0"); the four classes lead with their 7 px class mark, as the
     // controls board's address in place draws them.
     const chips = screen.getByRole('radiogroup', { name: 'kind' });
+    // re-pinned on purpose (polish 2026-11-26, finding 2.6): an empty filter writes no number, its
+    // words quiet (it was "dao 0"); its count has come when its chip turns quiet
     await waitFor(() =>
-      expect(within(chips).getByRole('radio', { name: /^dao/ })).toHaveTextContent('dao 0')
+      expect(inkOf(within(chips).getByRole('radio', { name: /^dao/ }))).toBe(QUIET)
     );
+    expect(within(chips).getByRole('radio', { name: /^dao/ })).toHaveTextContent(/^dao$/);
     expect(within(chips).getByRole('radio', { name: /^all/ })).toHaveTextContent(
       `all ${addressActivitiesFixture.length}`
     );
@@ -2186,8 +2189,10 @@ describe('Address · consistency round (C13, C14)', () => {
       'more than one; the API keeps no count of filtered activity'
     );
     expect(chips).not.toHaveTextContent('2+');
+    // re-pinned on purpose (polish 2.6): every other chip ends in its count, but a zero's, which
+    // is its quiet words alone
     for (const chip of within(chips).getAllByRole('radio'))
-      if (chip !== ckb) expect(chip).toHaveTextContent(/\d$/);
+      if (chip !== ckb && inkOf(chip) !== QUIET) expect(chip).toHaveTextContent(/\d$/);
     for (const kind of ['token', 'object', 'identity', 'dao'])
       expect(
         within(chips)
@@ -2195,10 +2200,11 @@ describe('Address · consistency round (C13, C14)', () => {
           .querySelector('[data-mark]')
       ).not.toBeNull();
     expect(ckb.querySelector('[data-mark]')).toBeNull();
-    // R4 (UI review 2026-11-14, re-pinned on purpose): an empty filter's "0" is a datum, so the
-    // chip is the dim ink of every other chip, never the ghost.
+    // R4 (UI review 2026-11-14, re-pinned on purpose): an empty filter is the dim ink of every
+    // other chip, never the ghost; re-pinned again (polish 2026-11-26, finding 2.6): it says so by
+    // its quiet words alone, no "0".
     const dao = within(chips).getByRole('radio', { name: /^dao/ });
-    expect(dao).toHaveTextContent(/^dao 0$/);
+    expect(dao).toHaveTextContent(/^dao$/);
     expect(dao).toHaveClass('text-text-dim');
     expect(dao).not.toHaveClass('text-text-ghost');
     expect(api.getAddressActivities).toHaveBeenCalledWith(addressHash, {
