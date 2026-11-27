@@ -191,6 +191,29 @@ describe('ForksPage', () => {
     ).toBeInTheDocument();
   });
 
+  // READ-O O7: with no stated start (a store that went live without a bulk build counts switches
+  // and states no instant: the store holds none) the note said "not live yet" beside a count of
+  // switches. It says what is true, as the days' reading does.
+  it('says this node has not said when it began counting where it states no start', async () => {
+    vi.mocked(api.getForks).mockResolvedValue(list());
+    vi.mocked(api.getForkOverview).mockResolvedValue({
+      ...overview(),
+      nodeRecord: {
+        ...overview().nodeRecord,
+        switchesCountedFrom: null,
+        switchesCountedFromBlock: null,
+      },
+    });
+    render(<ForksPage />);
+    const note = await waitFor(() => {
+      const found = screen.getAllByRole('definition').find((d) => /^1 time/.test(d.textContent!));
+      expect(found).toBeDefined();
+      return found!;
+    });
+    expect(note).toHaveTextContent(/^1 time · this node has not said when it began counting/);
+    expect(screen.queryByText(/not live yet/)).toBeNull();
+  });
+
   it('draws the days as grey uncle bars with jade switches; one reading and one caption under them, the rest in tier 2 (FF-L2, F3)', async () => {
     vi.mocked(api.getForks).mockResolvedValue(list());
     vi.mocked(api.getForkOverview).mockResolvedValue(overview());

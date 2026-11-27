@@ -85,13 +85,21 @@ function ratePercent(day: Day): number | null {
  * route states its switches are counted from (the node record's `switchesCountedFrom`, its store's
  * bulk → live handoff; null where it states none: a store that went live without a bulk build
  * records switches with no such instant):
- * - `unknown`: no stated start: a recorded switch is said, a day without one claims nothing;
+ * - `unknown`: no stated start: a recorded switch is said, a day without one claims no count and
+ *   says `NO_COUNTING_START`;
  * - `before`: a day before the start's UTC+8 day: not watched, its switches never counted;
  * - `from`: the start's day: watched from the start's time on;
  * - `whole`: watched all day.
  * A switch counted on a day before its own start is an answer that contradicts itself, refused.
  */
 type Watch = 'unknown' | 'before' | 'from' | 'whole';
+
+/**
+ * What the page says where the route states no instant this node's switches are counted from
+ * (READ-O O7): the store holds none for a store that went live without a bulk build, so the page
+ * says only that, here and in the node record's note, one true thing in both places.
+ */
+export const NO_COUNTING_START = 'this node has not said when it began counting';
 function watch(day: Day, switchesSince: string | null): Watch {
   if (switchesSince === null) return 'unknown';
   const from = formatUtc8Date(switchesSince);
@@ -119,7 +127,9 @@ const reading = (day: Day, switchesSince: string | null) => {
   const switched = `switched branches ${formatCount(day.nodeSwitches, 'time')}`;
   switch (watch(day, switchesSince)) {
     case 'unknown':
-      return day.nodeSwitches > 0 ? `${rate} · this node ${switched}` : rate;
+      return day.nodeSwitches > 0
+        ? `${rate} · this node ${switched}`
+        : `${rate} · ${NO_COUNTING_START}`;
     case 'before':
       return `${rate} · this node was not watching yet`;
     case 'from':

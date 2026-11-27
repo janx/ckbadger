@@ -1059,8 +1059,12 @@ network store too), no re-sync:
   `nodeRecord.switchesCountedFromBlock`: the instant this node's branch switches
   are counted from, its store's bulk → live handoff (reorg detection runs only in
   live sync, which begins there; bulk sync runs once, on a fresh store), and the
-  chain tip recorded at it; `null` while the store has not handed off. It was
-  `observedSince` / `observedSinceBlock` (polish lane O; lane J's G11).
+  chain tip recorded at it; `null` while the store has not handed off: a bulk
+  sync running, or a store that went live without a bulk build (a fresh store
+  already inside `bulk_sync_threshold`), for which the store records no instant
+  its live sync began (`sync_started_at` is reset by a live restart at a lower
+  block), so the route states none. It was `observedSince` /
+  `observedSinceBlock` (polish lane O; lane J's G11).
 - `GET /scripts` — `roleCounts: { all, locks, types, both, neither }`: the
   script families by role, a family's role its use or, with no cell yet, the
   registry's declaration; `locks` and `types` each count a family that is both
