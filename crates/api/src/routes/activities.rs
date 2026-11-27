@@ -292,6 +292,13 @@ pub enum ItemDeltaResponse {
         /// `dotbit | bit_cell | did_ckb | dotcell`). The frontend links the
         /// item to its standard's page with it.
         standard: &'static str,
+        /// The identity's name ([`identity_delta_name`], polish lane O): a
+        /// `.bit` account's, a `.bit Cell`'s and a `.cell` name's as its
+        /// identity row holds it, a did:ckb identity's DID. `null` only where
+        /// no name is held: a `.bit` account whose cells' witnesses stated
+        /// none (its page is titled by its id), or a pool row's identity not
+        /// indexed yet.
+        name: Option<String>,
     },
 }
 
@@ -562,6 +569,8 @@ pub enum RowItemResponse {
     Identity {
         identity_id: String,
         standard: &'static str,
+        /// Its delta's name ([`ItemDeltaResponse::Identity`]).
+        name: Option<String>,
         movement: &'static str,
         parties: usize,
     },
@@ -615,10 +624,12 @@ fn row_items(
                     ItemDeltaResponse::Identity {
                         identity_id,
                         standard,
+                        name,
                         ..
                     } => RowItemResponse::Identity {
                         identity_id,
                         standard,
+                        name,
                         movement,
                         parties,
                     },
@@ -816,6 +827,43 @@ type TokenDisplay = Option<TokenFacts>;
 pub(crate) struct ItemDeltaCache {
     tokens: HashMap<Vec<u8>, TokenDisplay>,
     objects: HashMap<(Vec<u8>, bool), super::transaction_cells::ObjectDeltaContext>,
+    /// Identity names keyed by `(standard, id, indexed)`, as `objects` are.
+    identities: HashMap<(ckbadger_store::types::IdentityStandard, Vec<u8>, bool), Option<String>>,
+}
+
+/// The name an identity delta carries (polish lane O: an identity's change in an
+/// activity row named the thing by its id alone): the name its page is titled
+/// by. A did:ckb identity's is its DID, from its id; a `.bit` account's, a `.bit
+/// Cell`'s and a `.cell` name's is its identity row's (`identity_data`, one
+/// point read, in the request's pinned view). A committed row's identity with no
+/// identity row is the indexer's broken invariant, refused by its key; a pool
+/// row's may not be indexed yet (`indexed` false), and has none.
+fn identity_delta_name(
+    store: &CkbadgerStore,
+    cache: &mut ItemDeltaCache,
+    standard: ckbadger_store::types::IdentityStandard,
+    id: &[u8],
+    indexed: bool,
+) -> anyhow::Result<Option<String>> {
+    use ckbadger_store::types::IdentityStandard;
+    if standard == IdentityStandard::DidCkb {
+        return Ok(Some(super::asset_protocol::did_ckb_string(id)?));
+    }
+    let key = (standard, id.to_vec(), indexed);
+    if let Some(name) = cache.identities.get(&key) {
+        return Ok(name.clone());
+    }
+    let name = match store.get_identity(standard, id)? {
+        Some(entry) => entry.name,
+        None if !indexed => None,
+        None => anyhow::bail!(
+            "activity identity delta has no identity row: standard={} id=0x{}",
+            standard.asset_standard(),
+            hex::encode(id)
+        ),
+    };
+    cache.identities.insert(key, name.clone());
+    Ok(name)
 }
 
 /// Convert an `ItemDelta` to `ItemDeltaResponse`: tokens gain their
@@ -867,6 +915,7 @@ fn convert_item_delta(
             identity_id: format!("0x{}", hex::encode(&item.item_id)),
             delta: discrete_item_delta(item)?,
             standard: standard.asset_standard(),
+            name: identity_delta_name(store, cache, standard, &item.item_id, indexed)?,
         }),
     }
 }
@@ -3056,6 +3105,7 @@ mod tests {
             identity_id: "0xabcdef".to_string(),
             delta: -1,
             standard: ckbadger_store::types::IdentityStandard::DotCell.asset_standard(),
+            name: Some("alice.cell".to_string()),
         };
         let json = serde_json::to_string(&identity).unwrap();
         assert!(
@@ -3071,6 +3121,11 @@ mod tests {
         assert!(
             json.contains("\"kind\":\"identity\""),
             "missing kind: {}",
+            json
+        );
+        assert!(
+            json.contains("\"name\":\"alice.cell\""),
+            "missing name: {}",
             json
         );
 

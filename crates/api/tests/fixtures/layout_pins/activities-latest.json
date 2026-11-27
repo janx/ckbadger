@@ -114,6 +114,7 @@
         "identityId": "0x1616161616161616161616161616161616161616161616161616161616161616",
         "kind": "identity",
         "movement": "transfer",
+        "name": "did:ckb:cylbmfqwcylbmfqwcylbmfqwcylbmfqw",
         "parties": 2,
         "standard": "did_ckb"
       }
@@ -130,6 +131,7 @@
             "identityId": "0x1616161616161616161616161616161616161616161616161616161616161616",
             "kind": "identity",
             "movement": "transfer",
+            "name": "did:ckb:cylbmfqwcylbmfqwcylbmfqwcylbmfqw",
             "standard": "did_ckb"
           }
         ],
@@ -151,6 +153,7 @@
             "identityId": "0x1616161616161616161616161616161616161616161616161616161616161616",
             "kind": "identity",
             "movement": "transfer",
+            "name": "did:ckb:cylbmfqwcylbmfqwcylbmfqwcylbmfqw",
             "standard": "did_ckb"
           }
         ],
@@ -300,6 +303,7 @@
         "identityId": "0x1616161616161616161616161616161616161616161616161616161616161616",
         "kind": "identity",
         "movement": "mint",
+        "name": "did:ckb:cylbmfqwcylbmfqwcylbmfqwcylbmfqw",
         "parties": 1,
         "standard": "did_ckb"
       }
@@ -329,6 +333,7 @@
             "identityId": "0x1616161616161616161616161616161616161616161616161616161616161616",
             "kind": "identity",
             "movement": "mint",
+            "name": "did:ckb:cylbmfqwcylbmfqwcylbmfqwcylbmfqw",
             "standard": "did_ckb"
           }
         ],

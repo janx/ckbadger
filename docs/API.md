@@ -108,7 +108,7 @@ feed and a transaction's own activity.
   drew them all; the token page measured 2,342,234 bytes with them):
   `{ kind, …what the item's deltas name it by, movement, parties[, amount] }`. A token:
   `typeScriptHash`, `symbol`, `decimals`, `amount`; an object: `objectId`, `collection`, `class`,
-  `composition`, `role`; an identity: `identityId`, `standard`. Each party's change of the item is
+  `composition`, `role`; an identity: `identityId`, `standard`, `name`. Each party's change of the item is
   netted first (a party that gave 5 from one cell and took 3 back in another changed by −2);
   `parties` counts the parties whose holdings of it changed; `movement` is `mint` where they
   gained more than they gave, `burn` where they gave more, `transfer` where the two are equal;
@@ -203,9 +203,23 @@ Each item a transaction moves is one `ItemDeltaResponse`, tagged by `kind`:
 [
   { "kind": "token", "typeScriptHash": "0x...", "delta": "-1000", "symbol": "...", "decimals": 8 },
   { "kind": "object", "objectId": "0x...", "delta": 1 },
-  { "kind": "identity", "identityId": "0x...", "delta": 1, "standard": "dotcell" }
+  {
+    "kind": "identity",
+    "identityId": "0x...",
+    "delta": 1,
+    "standard": "dotcell",
+    "name": "alice.cell"
+  }
 ]
 ```
+
+- `name` on an identity delta (polish lane O: an identity's change in a row named it by its id
+  alone) is the name its page is titled by: a `.bit` account's, a `.bit Cell`'s and a `.cell`
+  name's as its identity row (`identity_data`) holds it, one point read per identity per response,
+  in the request's pinned view; a did:ckb identity's DID, from its id (`did:ckb:` and the base32 of
+  its first 20 bytes). `null` only where no name is held: a `.bit` account whose cells' witnesses
+  stated none (its page is titled by its id), or a pool row's identity the store does not hold yet.
+  A committed row's identity with no identity row is a `500` naming its standard and id.
 
 - `standard` is required on every identity delta and is the standard's wire value:
   `dotbit | bit_cell | did_ckb | dotcell`. It is what the indexer recorded when it emitted the
