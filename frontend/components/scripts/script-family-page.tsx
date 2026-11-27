@@ -1264,10 +1264,8 @@ export function ScriptFamilyPage({
               className="mt-[72px] min-w-0 scroll-mt-4"
             >
               <div className={HEAD_ROW}>
-                <PromptHeading
-                  command="Cells"
-                  args={`${family.liveCellsCount.toLocaleString('en-US')} live`}
-                />
+                {/* the live count is the hero's, its one home in tier 1 (polish lane H2, 2.3) */}
+                <PromptHeading command="Cells" args="live" />
               </div>
               <div className="text-text-dim text-meta mb-3 flex flex-wrap gap-x-4 gap-y-1">
                 {ANATOMY_LEGEND.map(([name, color]) => (
@@ -1407,11 +1405,10 @@ export function ScriptFamilyPage({
                   )}
                 />
               )}
+              {/* their order, in the chain's terms (polish lane H2, 2.4: "as the cell index keeps
+                  them" said the indexer's); how many there are is the hero's, the page the pager's */}
               {cellRows.length > 0 && (
-                <p className="text-text text-small max-w-measure mt-2">
-                  Oldest first, as the cell index keeps them · {cellRows.length} of{' '}
-                  {family.liveCellsCount.toLocaleString('en-US')}
-                </p>
+                <p className="text-text text-small max-w-measure mt-2">Oldest first.</p>
               )}
               {cellsAt && <Pager mode="pages" label="cells" {...cellsAt} />}
             </section>

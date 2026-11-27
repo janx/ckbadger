@@ -70,6 +70,8 @@ describe('ForkDetailPage (D7 route /forks/<height>/<orphan8>)', () => {
     vi.mocked(api.getForkAt).mockResolvedValue(fixture(uncleFixture));
     render(<ForkDetailPage />);
     const story = await screen.findByTestId('fork-narrative');
+    // lane K's fix round (the lead's decision): the story names the height again; "at the next
+    // height" was written for a gate's count and had no antecedent in its sentence
     expect(story).toHaveTextContent('On 2023-11-15 two blocks were found at #11, 50 ms apart.');
     expect(story).toHaveTextContent(
       'This node had followed the block that lost and switched to the other branch.'
@@ -457,8 +459,14 @@ describe('ForkDetailPage (D7 route /forks/<height>/<orphan8>)', () => {
     expect(screen.getByText('① ② ③ this node’s tip, in turn')).toBeInTheDocument();
     const step = screen.getByTestId('fork-step-3');
     expect(step.firstElementChild).toHaveTextContent('③');
+    // re-pinned on purpose (lane K, 4.4): a block in the steps by its one name, the page's: a block
+    // on today's chain its link (it was its height and short hash)
     expect(step).toHaveTextContent(
-      `a later switch moves this node to #11 ${reentryFixture.canonicalBranch[0].hash.slice(0, 10)}…${reentryFixture.canonicalBranch[0].hash.slice(-6)} on what is the main chain today`
+      'a later switch moves this node to #11 on what is the main chain today'
+    );
+    expect(within(step).getByRole('link', { name: '#11' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/11'
     );
     expect(within(step).getByRole('link', { name: 'a later switch' })).toHaveAttribute(
       'href',
@@ -719,5 +727,58 @@ describe('ForkDetailPage (D7 route /forks/<height>/<orphan8>)', () => {
     } finally {
       onlineManager.setOnline(true);
     }
+  });
+});
+
+// Lane K (polish 2026-11-26, 4.4): the block that lost has one name on both steps, and one height
+// is said in one home in tier 1.
+describe('the fork page names each block once, by one name (lane K, 4.4)', () => {
+  it('names the dropped block by its height and prime on both steps, today’s by its link', async () => {
+    vi.mocked(api.getForkAt).mockResolvedValue(fixture(uncleFixture));
+    render(<ForkDetailPage />);
+    const steps = await screen.findByTestId('fork-steps');
+    expect(steps.tagName).toBe('OL');
+    const [one, two] = within(steps).getAllByRole('listitem');
+    expect(one).toHaveTextContent('this node’s tip is #11′ on a branch that lost');
+    expect(two).toHaveTextContent(/the node switches to #12 and drops #11′\s*· depth 1/);
+    expect(within(two).getByRole('link', { name: '#12' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/12'
+    );
+    // no short hash beside a block's name: the name is the block's, the hash the tree's and the table's
+    expect(steps).not.toHaveTextContent(/0x[0-9a-f]{8}…/);
+  });
+});
+
+// Lane K fix round (READ-K K2, K11): on a switch a later switch reversed, two blocks of one height
+// stand in one step. Each block is named by its hash (today's chain its link, a block that lost its
+// prime), the "drops" list too, and where a step names two blocks of one height the short hash
+// stands beside each name. It read "switches to #11′ and drops #11′": one name for two blocks.
+describe('the fork page names a reversed switch’s blocks apart (lane K fix round, K2)', () => {
+  it('names the block dropped and the block taken, of one height, each by its own name and hash', async () => {
+    at('10', '028ea506');
+    vi.mocked(api.getForkAt).mockResolvedValue(fixture(reentryFixture));
+    render(<ForkDetailPage />);
+    const steps = await screen.findByTestId('fork-steps');
+    const [one, two] = within(steps).getAllByRole('listitem');
+    const a = reentryFixture.canonicalBranch[0].hash; // the old tip, back on today's chain
+    const b = reentryFixture.adoptedBranch[0].hash; // the new tip, dropped since
+    const short = (hash: string) => `${hash.slice(0, 10)}…${hash.slice(-6)}`;
+    // step 1 names one block: its name alone
+    expect(one).toHaveTextContent('this node’s tip is #11 on what is the main chain today');
+    expect(one).not.toHaveTextContent(short(a));
+    expect(within(one).getByRole('link', { name: '#11' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/11'
+    );
+    // step 2 names two blocks of #11: each its own name, its short hash beside it
+    expect(two).toHaveTextContent(
+      `the node switches to #11′ ${short(b)} and drops #11 ${short(a)}`
+    );
+    expect(within(two).getByRole('link', { name: '#11' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/11'
+    );
+    expect(two).not.toHaveTextContent(/#11′.*#11′/);
   });
 });

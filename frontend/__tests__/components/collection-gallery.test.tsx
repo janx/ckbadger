@@ -364,3 +364,47 @@ it('pages counted by its own total, and a search page as a list with no count', 
   ).toBeInTheDocument();
   expect(screen.queryByText(/per page/)).toBeNull();
 });
+
+// Lane K (polish 2026-11-26, 4.4): an identity collection's list ends with its data and says its
+// order. Its name stood at x = 104 and its holder at x = 1,097 with nothing between, and nothing
+// said what it was sorted by.
+describe('a collection’s items list ends with its data and says its order (lane K, 4.4)', () => {
+  it('holds the table and its pager in a box as wide as its columns need', async () => {
+    vi.mocked(api.getIdentityCollectionItems).mockResolvedValue(
+      emptyPage([identityItem('dotbit')])
+    );
+    render(<CollectionItems id="dotbit" kind="identity" />);
+    await screen.findByRole('table', { name: 'Identities' });
+    const box = document.querySelector<HTMLElement>('[data-list-box]')!;
+    // a name of 40 characters at 14 px and its gap (336 + 16), the holder (153) and the block (86)
+    expect(box.style.maxWidth).toBe(`${352 + 153 + 86}px`);
+    expect(box).toContainElement(screen.getByRole('table', { name: 'Identities' }));
+    expect(within(box).getByText('In id order')).toBeInTheDocument();
+  });
+
+  // Lane K fix round (READ-K K6): a control stands with what it controls. The heading row, with
+  // the search field and the status chips, spanned the section while the list stopped at its
+  // box: at 1440 the controls stood 240 px beyond the list's end.
+  it('holds the list’s heading, its search and its status chips in the list’s box', async () => {
+    vi.mocked(api.getIdentityCollectionItems).mockResolvedValue(
+      emptyPage([identityItem('dotbit')])
+    );
+    render(<CollectionItems id="dotbit" kind="identity" />);
+    await screen.findByRole('table', { name: 'Identities' });
+    const box = document.querySelector<HTMLElement>('[data-list-box]')!;
+    expect(box).toContainElement(screen.getByRole('searchbox', { name: 'Search collection' }));
+    expect(box).toContainElement(screen.getByRole('radiogroup', { name: 'status' }));
+    expect(box).toContainElement(screen.getByRole('heading', { name: /^Identities/ }));
+    // one box: no second cap inside it
+    expect(document.querySelectorAll('[data-list-box]')).toHaveLength(1);
+  });
+
+  it('gives an object list its composition column in the box too', async () => {
+    vi.mocked(api.getObjectCollectionItems).mockResolvedValue(emptyPage([identityItem('dotbit')]));
+    render(<CollectionItems id="0xabc" kind="object" tier="centralized_mixture" />);
+    await screen.findByRole('table', { name: 'Objects' });
+    const box = document.querySelector<HTMLElement>('[data-list-box]')!;
+    // and the composition chip, "Decentralized mix" at 12 px with its mark (12 + 6 + 122.4 + 16)
+    expect(box.style.maxWidth).toBe(`${352 + 153 + 157 + 86}px`);
+  });
+});

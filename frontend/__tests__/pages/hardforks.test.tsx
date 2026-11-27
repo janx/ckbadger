@@ -291,10 +291,9 @@ describe('HardforksPage', () => {
     // R-10: the tip time arrives with the timeline, so the story counts the days since Meepo (CH-42).
     expect(meepo).toHaveTextContent('No script CKBadger knows uses data2 yet, 486 days on.');
     expect(meepo).toHaveTextContent('RFC 0049CKB-VM version 2');
+    // re-pinned on purpose (polish lane H2, one fact, once): an edition's RFCs stand on its card; the consensus lists the ones no edition switches on
     expect(
-      screen.getByText(
-        "Today's node applies RFC 0029, 0030, 0031, 0036 and 0038 from epoch 0, so they do not show as switching on with an edition."
-      )
+      screen.getByText('Today’s node applies these from epoch 0: no edition switches them on.')
     ).toBeInTheDocument();
   });
 
@@ -684,13 +683,14 @@ describe('HardforksPage', () => {
     // The RPC's name is not tier 1's (it is said in tier 2).
     expect(consensus).not.toHaveTextContent(/get_consensus/);
     const cells = consensus.querySelectorAll('dl > div');
-    expect(cells).toHaveLength(9);
+    // re-pinned on purpose (polish lane H2, one fact, once): an edition's RFCs stand on its card; the consensus lists the ones no edition switches on
+    expect(cells).toHaveLength(5);
     expect(cells[0]).toHaveTextContent(
-      'RFC 0028epoch 5,414relative since by timestamp uses the median time of past blocks'
+      'RFC 0029epoch 0several dep cells with identical code may match one reference'
     );
     expect(
       within(consensus).getByText(
-        "Today's node applies RFC 0029, 0030, 0031, 0036 and 0038 from epoch 0, so they do not show as switching on with an edition."
+        'Today’s node applies these from epoch 0: no edition switches them on.'
       )
       // re-pinned with readability R4 (lane B7): on the measure, 76 characters (was max-w-[640px]);
       // the sentence explains, so it reads in the reading ink at the body step (was the quiet ink
@@ -837,23 +837,20 @@ describe('HardforksPage', () => {
     const { container } = render(<HardforksPage />);
     const consensus = await screen.findByRole('region', { name: 'consensus' });
     const rows = [...consensus.querySelectorAll('dl > div')];
+    // re-pinned on purpose (polish lane H2, one fact, once): an edition's RFCs stand on its card; the consensus lists the ones no edition switches on
     expect(rows.map((row) => row.textContent)).toEqual([
-      'RFC 0028epoch 5,414relative since by timestamp uses the median time of past blocks',
       'RFC 0029epoch 0several dep cells with identical code may match one reference',
       'RFC 0030epoch 0since: the epoch index must be less than the epoch length',
       'RFC 0031epoch 0blocks gain a variable-length extension field',
-      'RFC 0032epoch 5,414scripts choose their VM version through hash_type',
       'RFC 0036epoch 0header deps no longer need to be mature',
       'RFC 0038epoch 0',
-      'RFC 0048epoch 12,293the block header version field is no longer reserved',
-      'RFC 0049epoch 12,293CKB-VM version 2',
     ]);
     const tier1 = container.querySelector('[data-tier="1"]') as HTMLElement;
     expect(tier1).not.toHaveTextContent(/get_consensus|hardfork_features/);
     const tier2 = container.querySelector('[data-tier="2"]') as HTMLElement;
     expect(
       within(tier2).getByText(
-        'The consensus rows are what this node’s get_consensus RPC answers as its hardfork_features on mainnet: each RFC and the epoch it switches on at.'
+        'The edition cards’ RFCs and the consensus rows are what this node’s get_consensus RPC answers as its hardfork_features on mainnet: each RFC and the epoch it switches on at.'
       )
     ).toHaveClass('text-text', 'text-body', 'max-w-measure');
   });
@@ -876,5 +873,41 @@ describe('HardforksPage', () => {
     const { container } = render(<HardforksPage />);
     await screen.findByRole('article', { name: 'CKB Edition Mirana activated' });
     expectTier1Budget(container, { maxProseBlocks: 3, maxChars: 160 });
+  });
+});
+
+// Polish lane H2 (finding 2.3, one fact, once): the consensus section listed every RFC again with
+// its epoch and its line, so an edition's epoch stood three times in tier 1 (its card, and each of
+// its two RFCs' rows: "5,414" ×3, "12,293" ×3) and each of its RFCs twice. An edition's card is
+// the home of its RFCs; the consensus lists the ones no edition switches on.
+describe('Hardforks · one fact, once (polish H2)', () => {
+  it('lists in the consensus only the RFCs no edition card states', async () => {
+    const { default: HardforksPage } = await import('@/app/hardforks/page');
+    getHardforksMock.mockResolvedValue(mockTimeline);
+    const { container } = render(<HardforksPage />);
+    const consensus = await screen.findByRole('region', { name: 'consensus' });
+    const rows = [...consensus.querySelectorAll('dl > div')].map((row) => row.textContent);
+    expect(rows).toEqual([
+      'RFC 0029epoch 0several dep cells with identical code may match one reference',
+      'RFC 0030epoch 0since: the epoch index must be less than the epoch length',
+      'RFC 0031epoch 0blocks gain a variable-length extension field',
+      'RFC 0036epoch 0header deps no longer need to be mature',
+      'RFC 0038epoch 0',
+    ]);
+    expect(consensus).not.toHaveTextContent('5,414');
+    expect(consensus).not.toHaveTextContent('12,293');
+    expect(
+      within(consensus).getByText(
+        'Today’s node applies these from epoch 0: no edition switches them on.'
+      )
+    ).toBeInTheDocument();
+    // each edition's RFCs stand on its card
+    const mirana = screen.getByRole('article', { name: 'CKB Edition Mirana activated' });
+    expect(mirana).toHaveTextContent('RFC 0028');
+    expect(mirana).toHaveTextContent('RFC 0032');
+    const tier2 = container.querySelector('[data-tier="2"]') as HTMLElement;
+    expect(tier2).toHaveTextContent(
+      'The edition cards’ RFCs and the consensus rows are what this node’s get_consensus RPC answers as its hardfork_features on mainnet: each RFC and the epoch it switches on at.'
+    );
   });
 });

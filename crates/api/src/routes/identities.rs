@@ -197,7 +197,7 @@ async fn list_identity_collection_holders(
     State(state): State<Arc<AppState>>,
     Path(collection_id): Path<String>,
     Query(params): Query<IdentityCollectionHoldersParams>,
-) -> ApiResult<crate::response::RankedPage<CollectionHolderResponse>> {
+) -> ApiResult<crate::response::CollectionHoldersPage<CollectionHolderResponse>> {
     let limit = params.limit.clamp(1, 100) as usize;
     let collection_id_bytes = decode_identity_collection_id(&collection_id)?;
     let cursor = params
@@ -230,6 +230,13 @@ async fn list_identity_collection_holders(
     )?;
 
     let total = agg.holders_count;
+    let live_items = crate::response::ranking_live_items(
+        &holders,
+        &format!(
+            "identity collection 0x{}",
+            hex::encode(&collection_id_bytes)
+        ),
+    )?;
     // the page starts after the cursor's place in this view's ranking (lane exactness, part A2, S1)
     let start_idx = crate::response::ranked_page_start(&holders, cursor.as_ref());
 
@@ -291,10 +298,12 @@ async fn list_identity_collection_holders(
         }
     }
 
-    ok(crate::response::RankedPage {
+    ok(crate::response::CollectionHoldersPage {
         page: CursorPaginatedResponse::new(rows, total, limit as i64, next_cursor),
         // the cursor's position in the ranking read in this request's view, plus one (lane exactness, part A, A3)
         first_rank: start_idx as u64 + 1,
+        // the whole a holder's share is of, from the same ranking (polish lane K, 4.3)
+        live_items,
     })
 }
 

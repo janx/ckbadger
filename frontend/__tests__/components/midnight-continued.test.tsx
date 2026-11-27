@@ -267,10 +267,9 @@ describe('move 3 on the tx page’s cells diagram', () => {
     expect(sheets[0]).toHaveTextContent('1 cell consumed');
     expect(sheets[1]).toHaveTextContent('1 cell created');
     // the consumed capacity once, on its sheet's head, exact; no second line under the sheets
-    const total = sheets[0].querySelector('[data-sheet-total]');
-    // re-pinned on purpose (lane P1): exact, its trailing zeros dropped (it was the column form)
-    expect(total).toHaveTextContent(/^1,062 CKB$/);
-    expect(container.querySelectorAll('[data-sheet-total]')).toHaveLength(2);
+    // re-pinned on purpose (polish lane H2): a total sums two cells or more; a sheet of one cell has its capacity in its cell:
+    // these sheets hold one cell each, so neither head states a total
+    expect(container.querySelectorAll('[data-sheet-total]')).toHaveLength(0);
     expect(container).not.toHaveTextContent(/entering the pool/i);
   });
 });

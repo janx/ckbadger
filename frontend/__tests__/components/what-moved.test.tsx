@@ -220,7 +220,8 @@ describe('WhatMoved, the ribbon form', () => {
     ]);
     expect(ends(to)).toEqual([
       ['party', '22', `${row('ct4hxv')}JoyID1,070.00000000 CKB`],
-      ['miner', '2', 'the miner fee0.00008888 CKB'],
+      // re-pinned on purpose (polish lane H2): the fee's figure is the strip's alone
+      ['miner', '2', 'the miner fee'],
     ]);
     // the plate's total is what left the givers, so the fee is inside it
     expect(ckb.querySelector('[data-flow-total]')).toHaveTextContent('1,070.00008888 CKB in all');
@@ -350,9 +351,8 @@ describe('WhatMoved, the list form', () => {
     );
     expect(object.querySelector('[data-flow-side="to"]')).toHaveTextContent(tight('ay02wn'));
     expect(ckb.querySelectorAll('[data-flow-side="to"] [data-flow-end]')).toHaveLength(2);
-    expect(ckb.querySelector('[data-flow-end="miner"]')).toHaveTextContent(
-      'the miner fee0.00008888 CKB'
-    );
+    // re-pinned on purpose (polish lane H2): the fee's figure is the strip's alone
+    expect(ckb.querySelector('[data-flow-end="miner"]')).toHaveTextContent(/^the miner fee$/);
   });
   // R9: the list is drawn at 1024 too (the transaction's 640 px column), beside the summary, the
   // balances and the tiles, which write the same parties at the row size: tight only below sm.
@@ -481,13 +481,14 @@ describe('WhatMoved, a Nervos DAO step', () => {
     const owner = frame.querySelector('[data-flow-side="from"] [data-flow-end="party"]')!;
     const step = owner.querySelector('[data-dao-step]')!;
     expect(step).toHaveTextContent(/^Nervos DAO deposit 50,000 CKB$/);
-    // what flowed, the fee, on its own line, never beside the step
+    // what flowed, the fee, on its own line, never beside the step. Polish lane H2's fix round
+    // (READ-H H2): it stays, the strip's figure or not: without it the step's 86,002 CKB was the
+    // only figure on a full ribbon that ends at the miner, read as paid to the miner
     const flowed = owner.querySelector('[data-ckb-amount]')!.closest('div')!;
     expect(flowed).toHaveTextContent(/^0\.00001124 CKB$/);
     expect(flowed).not.toContainElement(step as HTMLElement);
-    expect(frame.querySelector('[data-flow-end="miner"]')).toHaveTextContent(
-      'the miner fee0.00001124 CKB'
-    );
+    // re-pinned on purpose (polish lane H2): the fee's figure is the strip's alone
+    expect(frame.querySelector('[data-flow-end="miner"]')).toHaveTextContent(/^the miner fee$/);
   });
 
   // lane exactness, part B6 with the pages reader's NOTE 3: a withdrawal request whose fee another party paid leaves
@@ -519,5 +520,42 @@ describe('WhatMoved, a Nervos DAO step', () => {
     expect(unmoved.querySelector('[data-dao-step]')).toHaveTextContent(
       /^Nervos DAO withdrawal request 26,050 CKB$/
     );
+  });
+});
+
+// Polish lane H2 (finding 2.3, one fact, once): the transaction page's tier 1 stated the fee four
+// times (the strip, the miner's end here, the balance changes' Net row, the cells' fee row) and a
+// flow's total twice where one giver's amount is the whole of it ("19,301.72385651 CKB" at the
+// giver and again "19,301.72385651 CKB in all" on the plate).
+describe('What moved · one fact, once (polish H2)', () => {
+  it('names the fee at the miner’s end and draws its ribbon, its figure the strip’s alone', () => {
+    renderAt(876);
+    const [, ckb] = screen.getAllByRole('group');
+    const miner = ckb.querySelector('[data-flow-end="miner"]')!;
+    expect(miner).toHaveTextContent(/^the miner fee$/);
+    expect(miner).not.toHaveTextContent('0.00008888');
+    // the ribbon still carries its share, dashed
+    expect(ckb.querySelector('svg [data-ribbon="miner"] path')).toHaveAttribute(
+      'stroke-dasharray',
+      '5 4'
+    );
+  });
+
+  it('states a flow’s total only where no one end is a side’s whole', () => {
+    // one giver, two receivers and the miner: the giver's amount is the whole that left
+    const fanOut = activity([
+      party('ct4hxv', '-300000008888'),
+      party('ay02wn', '200000000000'),
+      party('sp7v9m', '100000000000'),
+    ]);
+    const { unmount } = renderAt(876, fanOut);
+    const [ckb] = screen.getAllByRole('group');
+    expect(ckb.querySelector('[data-flow-total]')).toBeNull();
+    expect(ckb.querySelector('[data-flow-side="from"]')).toHaveTextContent('3,000.00008888 CKB');
+    unmount();
+    // two givers, a receiver and the miner: no end states the whole, the plate does
+    renderAt(876);
+    const [, both] = screen.getAllByRole('group');
+    expect(both.querySelector('[data-flow-total]')).toHaveTextContent('1,070.00008888 CKB in all');
   });
 });

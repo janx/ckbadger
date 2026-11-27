@@ -50,8 +50,22 @@ describe('an identity’s CKB: the fact states the figures, the section only the
     });
     render(<BitCellPage identityId={bitCellProtocolProducer.itemId} />);
     await metrics();
-    const section = screen.getByRole('region', { name: 'CKB held in its cell' });
-    expect(section.querySelector('[aria-label$="capacity partition"]')).toBeNull();
+    // re-pinned on purpose (lane K, 4.9): with no split to draw there is no CKB held section (it
+    // stood as a head over the cell's versions alone); the versions are a section of their own
+    expect(screen.queryByRole('region', { name: 'CKB held in its cell' })).toBeNull();
+    expect(screen.getByRole('heading', { name: /^Cell versions/ })).toBeInTheDocument();
+  });
+
+  // Lane K (4.9): the cell's versions are a section of the page's own, so their head stands the
+  // page's section gap under what is above it (inside the CKB held section it stood 16 px under
+  // the split, where every other head stands 40 or more)
+  it('draws the cell’s versions as a section of the page, not inside the CKB held one', async () => {
+    render(<BitCellPage identityId={bitCellProtocolProducer.itemId} />);
+    await metrics();
+    const held = screen.getByRole('region', { name: 'CKB held in its cell' });
+    const versions = screen.getByRole('heading', { name: /^Cell versions/ });
+    expect(held.contains(versions)).toBe(false);
+    expect(held.parentElement).toBe(versions.closest('section')!.parentElement);
   });
 });
 

@@ -2,7 +2,18 @@
 
 import { RetryAction } from '@/components/ui/retry-action';
 import { BELOW_STICKY_HEADER } from '@/components/layout/sticky-header';
-import { ActivityRow, ActivityTitle, activityTitleText } from '@/components/activity/activity-row';
+import {
+  ActivityRow,
+  ActivityTitle,
+  ROW_EVIDENCE_PX,
+  ROW_FIGURE_HEAD,
+  ROW_FIGURE_PX,
+  activityTitleText,
+} from '@/components/activity/activity-row';
+import { CkbAmount } from '@/components/ui/ckb-amount';
+import { sentField } from '@/lib/api-fields';
+import { parseShannons } from '@/lib/ckb-decimal';
+import { useFromSm } from '@/hooks/useFromMd';
 import { ActivityRuns, runSubject } from '@/components/activity/activity-runs';
 import { FilterChips } from '@/components/ui/filter-chips';
 import { Pager } from '@/components/ui/pager';
@@ -289,14 +300,59 @@ function ActivityStreamToolbar({
  */
 const FIRST_DIVIDER_WORDS = ' · newest first, by UTC+8 day';
 
+/**
+ * The CKB a row's transaction moved (lane K, 4.4): the route's `value`, every party's gains summed
+ * (the transaction list's "Received, CKB"); a row that states none is from an API older than the
+ * page, refused by name. The parties a row draws are not every party: the page never sums it.
+ */
+export function rowValue(activity: GlobalActivity): bigint {
+  return parseShannons(
+    sentField(activity.value, `transaction ${activity.txHash}`, 'value'),
+    `transaction ${activity.txHash} value`
+  );
+}
+
+/**
+ * A row's value in its column, read where the row is drawn: a row that states none fails in its
+ * place, as a row does (ruling D7), the others drawn. The summary form (ruling R5: the column form,
+ * padded to 8 decimals, is a table column's only; the rows are a feed's, not a table's), the exact
+ * value its title; right-aligned in its box, so magnitudes compare down the column.
+ */
+function RowValue({ activity }: { activity: GlobalActivity }) {
+  return (
+    <CkbAmount
+      form="summary"
+      shannons={rowValue(activity)}
+      signed={false}
+      tone="plain"
+      unit={false}
+    />
+  );
+}
+
 function ActivityDayDivider({ label, first }: { label: string; first: boolean }) {
+  const fromSm = useFromSm();
   return (
     <div
-      className="text-text-dim border-row-rule text-meta mt-5 border-b py-2"
+      className="text-text-dim border-row-rule text-meta mt-5 flex items-baseline gap-x-4 border-b py-2"
       data-testid={getDayDividerTestId(label)}
     >
-      {label}
-      {first && FIRST_DIVIDER_WORDS}
+      <span className="min-w-0">
+        {label}
+        {first && FIRST_DIVIDER_WORDS}
+      </span>
+      {/* the value column's head, the transaction list's words, over the rows' figures, one line,
+          the evidence's box after it as a row's (lane K, 4.4) */}
+      <span
+        data-role="value-head"
+        className="ml-auto shrink-0 whitespace-nowrap text-right"
+        style={fromSm ? { width: ROW_FIGURE_PX } : undefined}
+      >
+        {ROW_FIGURE_HEAD}
+      </span>
+      {fromSm && (
+        <span aria-hidden="true" className="shrink-0" style={{ width: ROW_EVIDENCE_PX }} />
+      )}
     </div>
   );
 }
@@ -521,7 +577,19 @@ export function ActivitiesStreamExplorer({
                       activity,
                       title: <ActivityTitle activity={activity} />,
                       fresh: live.fresh.has(key),
-                      row: <ActivityRow activity={activity} fresh={live.fresh.has(key)} age />,
+                      row: (
+                        <ActivityRow
+                          activity={activity}
+                          fresh={live.fresh.has(key)}
+                          age
+                          // the row's one comparable number in its column (lane K, 4.4)
+                          figure={{
+                            label: 'received',
+                            unit: 'CKB',
+                            value: <RowValue activity={activity} />,
+                          }}
+                        />
+                      ),
                     };
                   })}
                 />

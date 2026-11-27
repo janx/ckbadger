@@ -429,6 +429,8 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
                 subject={title}
                 description={cluster.data?.description}
                 collection={collectionGenes.data}
+                // the collection's count the Collection fact states, once it is read
+                figure={coll?.liveCount}
                 collectionName={collectionName}
                 collectionHref={collectionHref}
                 tier={tier}
@@ -500,14 +502,19 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
             <>
               <AssetReadState label="collection" error={collection.error} retained />
               <div className="flex flex-wrap items-baseline gap-x-10 gap-y-2">
+                {/* how many objects it holds is the Collection fact's, its one home in tier 1
+                    (polish lane H2, 2.3); this block says what that fact does not */}
+                {/* the empty set first: never "all" of nothing (READ-H H7, lane H's F3) */}
                 <span>
                   <span className="text-text-bright text-body">
-                    {coll.liveCount.toLocaleString('en-US')}
+                    {coll.totalCount === 0
+                      ? 'none'
+                      : coll.liveCount === coll.totalCount
+                        ? 'all'
+                        : coll.totalCount.toLocaleString('en-US')}
                   </span>{' '}
                   <span className="text-text-dim">
-                    {coll.liveCount === coll.totalCount
-                      ? 'objects, all live'
-                      : `live objects of ${coll.totalCount.toLocaleString('en-US')} minted`}
+                    {coll.liveCount === coll.totalCount ? 'live' : 'minted'}
                   </span>
                 </span>
                 <span>
@@ -519,7 +526,11 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
                 {coll.composition && onchain !== undefined && (
                   <span className="flex items-center gap-2">
                     <span className="text-text-bright text-body">
-                      {onchain.toLocaleString('en-US')} of {coll.liveCount.toLocaleString('en-US')}
+                      {coll.liveCount === 0
+                        ? 'none'
+                        : onchain === coll.liveCount
+                          ? 'all'
+                          : `${onchain.toLocaleString('en-US')} of ${coll.liveCount.toLocaleString('en-US')}`}
                     </span>
                     <CompositionBadge tier={coll.composition.tier} size="sm" />
                   </span>

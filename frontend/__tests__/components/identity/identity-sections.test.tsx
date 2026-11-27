@@ -199,6 +199,20 @@ describe('DotcellRoles (ID-DC4)', () => {
 });
 
 // Round 3 (contracts R-A · R-5, ID-DC4): the card sub-lines the board has.
+// Lane K (polish 2026-11-26, 4.9): the role cards and the owners so far stand on one gutter (they
+// were 712 | 728, then 716 | 724: a 16 px gap, then an 8 px one).
+describe('DotcellRoles cards share one gutter (lane K, 4.9)', () => {
+  it('lays the role cards and the owners so far on the same gap', () => {
+    render(<DotcellRoles protocol={dotcellHistory()} ownerNameCount={1} />);
+    const section = screen.getByRole('region', { name: 'Owner and manager' });
+    const cards = within(section).getAllByRole('group')[0].parentElement!;
+    const runs = section.querySelector('ol')!;
+    const gaps = (el: Element) => [...el.classList].filter((c) => /^(sm:)?gap-/.test(c));
+    expect(gaps(cards)).toEqual(['gap-4']);
+    expect(gaps(runs)).toEqual(gaps(cards));
+  });
+});
+
 describe('DotcellRoles sub-lines (R-5)', () => {
   const managerParty = {
     hashPrefix: '0x' + '1e'.repeat(20),

@@ -55,11 +55,15 @@ const ALL_STANDARDS = '';
  */
 function standardValues(
   summary: InventorySummary,
-  chosen: string | undefined
+  chosen: string | undefined,
+  /** Whether the class tab row draws its counts: the "all" chip says the whole only where not. */
+  tabCounts: boolean
 ): FilterValue<string>[] {
   const listed = tokenStandardChips(summary);
   const values: FilterValue<string>[] = [
-    { key: ALL_STANDARDS, label: 'all', count: summary.counts.token },
+    // the whole the class tab counts, its one home, said here where the row draws no count
+    // (polish lane H2, READ-H H3)
+    { key: ALL_STANDARDS, label: 'all', count: tabCounts ? undefined : summary.counts.token },
     ...listed.map((s) => ({
       key: s.standard,
       label: formatStandard(s.standard).toLowerCase(),
@@ -213,6 +217,9 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
     list: [assetType, search, standard, compositionTier, sortKey, sortDirection],
   });
   const summary = useQuery(summaryQuery);
+  // whether the class tab row draws its counts (the owner's phone rule drops them where the row
+  // does not hold its line): the class's whole has its home there, its All chip says it elsewise
+  const [tabCounts, setTabCounts] = useState(true);
   const assets = useQuery(
     assetsQuery(pagination, {
       assetType,
@@ -303,6 +310,7 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
                 href: `/inventory/${label}`,
               }))}
               current={assetType}
+              onCounts={setTabCounts}
             />
             {firstAnswer ? (
               <p role="status" className="text-text text-small mt-8">
@@ -316,12 +324,13 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
                     summary={summary.data}
                     selected={compositionTier}
                     onSelect={(tier) => filter('compositionTier', tier)}
+                    tabCounts={tabCounts}
                   />
                 )}
                 {assetType === 'token' && summary.data && (
                   <FilterChips
                     label="standard"
-                    values={standardValues(summary.data, standard)}
+                    values={standardValues(summary.data, standard, tabCounts)}
                     value={standard ?? ALL_STANDARDS}
                     onChange={(next) => filter('standard', next)}
                     counted
@@ -337,7 +346,11 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
                     <div className="space-y-3">
                       {assetsAt && <Pager mode="pages" label={classLabel} {...assetsAt} />}
                       {summary.data && (
-                        <InventoryNotes summary={summary.data} assetType={assetType} />
+                        <InventoryNotes
+                          summary={summary.data}
+                          assetType={assetType}
+                          list={assets.data.anchor}
+                        />
                       )}
                     </div>
                   </div>

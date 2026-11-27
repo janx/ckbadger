@@ -36,8 +36,12 @@ const BLOCK = {
   minerAddress: null,
   minerPool: null,
   minerMessage: null,
+  // its reward not paid yet: no paying block either (blockEvidence names one beside no reward, an
+  // answer that contradicts itself, which the rows now read through `rewardPayment`; lane H2)
   miningReward: null,
   miningRewardTxHash: null,
+  rewardPaidAtBlock: null,
+  rewardFinalizesAt: 8_775_650,
   hardforkActivation: null,
   compactTarget: '0x0',
   version: 0,

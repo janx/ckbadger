@@ -252,6 +252,29 @@ describe('Address v3', () => {
     expect(api.getAddressFiberChannels).toHaveBeenCalledWith(addressHash, { limit: 100 });
   });
 
+  // Polish lane H2 (2.4): "Up to 100 indexed channels associated with this address." said the
+  // indexer's word and a cap over a list of one; the heading counts the channels listed, and only a
+  // list the cap filled says there may be more.
+  it('says a Fiber list may hold more only where it fills the read’s 100, and never “indexed”', async () => {
+    vi.mocked(api.getAddressFiberChannels).mockResolvedValue([fiberOpenDetail] as never);
+    const { unmount } = render(<AddressDetailPage />);
+    const one = (await screen.findByRole('heading', { name: 'Fiber channels 1' })).closest(
+      'section'
+    )!;
+    expect(one).not.toHaveTextContent(/indexed|Up to 100/);
+    unmount();
+    const full = Array.from({ length: 100 }, (_, i) => ({
+      ...fiberOpenDetail,
+      channelId: `0x${i.toString(16).padStart(64, '0')}`,
+    }));
+    vi.mocked(api.getAddressFiberChannels).mockResolvedValue(full as never);
+    render(<AddressDetailPage />);
+    const hundred = (await screen.findByRole('heading', { name: 'Fiber channels 100' })).closest(
+      'section'
+    )!;
+    expect(hundred).toHaveTextContent('The first 100 channels; it may have more.');
+  });
+
   it('shows typed 404 evidence only when the address endpoint actually returns 404', async () => {
     vi.mocked(api.getAddress).mockRejectedValue(new ApiRequestError(404, 'not_found', 'absent'));
     render(<AddressDetailPage />);
@@ -1893,10 +1916,16 @@ describe('Address board · F2 blocks', () => {
     expect(table.querySelector('tbody')).not.toHaveTextContent('CKB');
   });
 
-  it('names the DAO block "Nervos DAO deposits" and its first figure "Deposited" (BA-37)', async () => {
+  // re-pinned on purpose (polish lane H2, one fact, once): its first figure was "Deposited", the
+  // CKB its DAO cells hold, which the balance's part "in Nervos DAO cells" states; it says the APC
+  it('names the DAO block "Nervos DAO deposits" and its one figure the estimated APC (BA-37)', async () => {
     render(<AddressDetailPage />);
     const dao = await section(/Nervos DAO deposits$/);
-    expect(within(dao).getAllByRole('term')[0]).toHaveTextContent('Deposited');
+    expect(
+      within(dao)
+        .getAllByRole('term')
+        .map((t) => t.textContent)
+    ).toEqual(['Estimated APC']);
   });
 
   it('names the lock code and offers JSON and Markdown in the Lock script section (BA-38)', async () => {
@@ -2377,5 +2406,109 @@ describe('the ink and size roles of the address page (lane P1)', () => {
     const list = await screen.findByRole('table', { name: '拯救民主 objects held here' });
     const unread = within(list).getAllByText('Composition unavailable');
     for (const el of unread) expect(inkOf(el)).toBe(READING);
+  });
+});
+
+// Polish lane H2 (finding 2.3, one fact, once; 4.4; 4.9): the Nervos DAO deposits panel stated
+// the CKB its DAO cells hold twice beside the balance's part that states it ("1 cell ·
+// 670,734,836 CKB held", then "Deposited 670,734,836 CKB"), with its cells' counts by kind on a
+// line of their own; standing alone in the holdings grid it took the left half; its head's note
+// stood 4 px off the heading's baseline.
+describe('Address · the Nervos DAO deposits panel (polish H2)', () => {
+  const daoPanel = async () => {
+    const h = await screen.findByRole('heading', { name: /Nervos DAO deposits$/ });
+    return h.closest('section') as HTMLElement;
+  };
+
+  it('states its CKB once, in the balance’s part: the panel says its cells by kind and the APC', async () => {
+    render(<AddressDetailPage />);
+    const dao = await daoPanel();
+    expect(dao.querySelector('h3')!.nextElementSibling).toHaveTextContent(
+      /^5 deposits · 0 withdrawal requests$/
+    );
+    expect(dao).not.toHaveTextContent('9,590,000');
+    expect(dao).not.toHaveTextContent('Deposited');
+    expect(
+      within(dao)
+        .getAllByRole('term')
+        .map((t) => t.textContent)
+    ).toEqual(['Estimated APC']);
+    // the balance's part is the figure's one home
+    expect(await screen.findByLabelText('Address capacity partition')).toHaveTextContent(
+      '9,590,000 CKB in 5 deposits'
+    );
+  });
+
+  it('sets a holding section’s note on its heading’s baseline, the class mark centred beside the words', async () => {
+    render(<AddressDetailPage />);
+    const dao = await daoPanel();
+    const h3 = dao.querySelector('h3')!;
+    expect(h3.parentElement).toHaveClass('items-baseline');
+    // the heading's own baseline is its words', not its mark's foot
+    expect(h3).toHaveClass('items-baseline');
+    expect(h3.querySelector('svg')).toHaveClass('self-center');
+  });
+
+  it('gives a holding section that stands alone the row, its list in two columns from lg', async () => {
+    vi.mocked(api.getAddressHoldings).mockResolvedValue({
+      ...holdingsFixture,
+      holdings: { ...holdingsFixture.holdings, token: 0, identity: 0 },
+    });
+    render(<AddressDetailPage />);
+    const dao = await daoPanel();
+    expect(dao.parentElement!.className).not.toMatch(/lg:grid-cols-2/);
+    const rows = await waitFor(() => {
+      const r = dao.querySelectorAll('[data-dao-cell]');
+      expect(r.length).toBeGreaterThan(0);
+      return r;
+    });
+    // five deposits (READ-H H10: the one-row case of H8 met these class names too): every row
+    // drawn, in two columns, the section across the row (not fitted)
+    await waitFor(() => expect(dao.querySelectorAll('[data-dao-cell]')).toHaveLength(5));
+    expect(rows[0].parentElement).toHaveClass('lg:columns-2');
+    for (const row of rows) expect(row).toHaveClass('break-inside-avoid');
+    expect(dao).not.toHaveClass('lg:w-fit');
+    expect(dao.querySelector('h3')!.nextElementSibling).toHaveTextContent(
+      /^5 deposits · 0 withdrawal requests$/
+    );
+  });
+
+  // READ-H H8 (polish lane H2's fix round): the one-row case decided, not left to column
+  // balancing: a lone section whose list is one row keeps a fitted width, its head and its rule
+  // ending with its row (finding 4.4: "a table's rules end with its data"); from two rows it takes
+  // the row in two columns.
+  it('fits a lone holding section of one row to it, its head and rule ending with the row', async () => {
+    vi.mocked(api.getAddressHoldings).mockResolvedValue({
+      ...holdingsFixture,
+      depositCellsCount: 1,
+      holdings: { ...holdingsFixture.holdings, dao: 1, token: 0, identity: 0 },
+    });
+    vi.mocked(api.getAddressCells).mockResolvedValue(
+      pageFixture(addressDaoCellsFixture.slice(0, 1))
+    );
+    render(<AddressDetailPage />);
+    const dao = await daoPanel();
+    expect(dao).toHaveClass('lg:w-fit');
+    const row = await waitFor(() => {
+      const r = dao.querySelector('[data-dao-cell]');
+      expect(r).not.toBeNull();
+      return r!;
+    });
+    expect(row.parentElement!.className).not.toMatch(/columns-2/);
+    expect(dao.querySelector('h3')!.nextElementSibling).toHaveTextContent(
+      /^1 deposit · 0 withdrawal requests$/
+    );
+  });
+
+  it('keeps two holding sections side by side, each list in one column', async () => {
+    render(<AddressDetailPage />);
+    const dao = await daoPanel();
+    expect(dao.parentElement).toHaveClass('lg:grid-cols-2');
+    const row = await waitFor(() => {
+      const r = dao.querySelector('[data-dao-cell]');
+      expect(r).not.toBeNull();
+      return r!;
+    });
+    expect(row.parentElement!.className).not.toMatch(/columns-2/);
   });
 });

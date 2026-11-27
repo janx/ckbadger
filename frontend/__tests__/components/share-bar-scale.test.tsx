@@ -7,6 +7,8 @@ import { CollectionHolders } from '@/components/asset/collection-holders';
 import DaoDepositorsPage from '@/app/dao/depositors/page';
 import { api, type CollectionHolder } from '@/lib/api';
 import { pagedRead } from '@/__tests__/utils/paged-read';
+import { resourceScale } from '@/components/blocks/block-visual';
+import { formatShareTick } from '@/components/ui/share-bar';
 import { seededAddress } from '@/__tests__/utils/ckb-address';
 
 vi.mock('@/components/layout/header', () => ({ Header: () => <div data-testid="header" /> }));
@@ -120,7 +122,7 @@ describe('DAO depositors (PB-11)', () => {
 });
 
 describe('collection holders (PB-11)', () => {
-  it('draws item counts on the rounded scale of the page, not "largest = full"', async () => {
+  it('draws shares on the rounded scale of the page, not "largest = full"', async () => {
     atContainerWidth(358);
     const holders: CollectionHolder[] = [68, 59, 53].map((itemCount, i) => ({
       lockScriptHash: `0x${String(i + 1).repeat(64)}`,
@@ -137,13 +139,24 @@ describe('collection holders (PB-11)', () => {
         hasMore: false,
         nextCursor: null,
         firstRank: 1,
+        liveItems: 180,
       })
     );
-    render(<CollectionHolders load={load} queryKey="bit" assetClass="identities" />);
+    render(
+      <CollectionHolders load={load} queryKey="bit" assetClass="identities" unit="identities" />
+    );
     await screen.findAllByTestId('holder-row-mobile');
     const bars = phoneBars();
-    // 68 at most: the scale is 75, as the table's Items column marks it.
-    expect(bars.map((b) => percent(b.fill))).toEqual([90.67, 78.67, 70.67]);
-    expect(bars[0].row.querySelector('[data-share-axis]')).toHaveTextContent(/^0\s*75$/);
+    // Re-pinned on purpose (lane K, 4.3): a collection's phone bar is the holder's share of the
+    // live identities, the token's (it was the count on the counts' scale, 75): 68, 59 and 53 of
+    // 180 are 3,777, 3,277 and 2,944 hundredths, on the page's rounded scale, never "largest = full"
+    const scale = resourceScale([3777, 3277, 2944]);
+    expect(scale).toBeGreaterThan(3777);
+    expect(bars.map((b) => percent(b.fill))).toEqual(
+      [3777, 3277, 2944].map((h) => Math.round((h / scale) * 10000) / 100)
+    );
+    expect(bars[0].row.querySelector('[data-share-axis]')).toHaveTextContent(
+      new RegExp(`^0\\s*${formatShareTick(scale)}$`)
+    );
   });
 });

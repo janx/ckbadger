@@ -75,6 +75,10 @@ activity and transaction lists, and the address detail's `pendingSummary`).
   (`mint` where its net over every party rose, `burn` where it fell, `transfer` where it only
   changed hands), which the row's own delta cannot tell
 - `CursorPaginatedResponse<GlobalActivityResponse>` — tx-level global activity: a row
+  (every `GlobalActivityResponse`, wherever it is answered, carries `value`: the CKB the
+  transaction moved, the sum of every party's positive CKB change, `"0"` for a cellbase, the same
+  `TxActions::ckb_moved` the transaction list's `value` reads; a feed's row states it so its
+  magnitude can stand in a column, since the parties a row draws are not every party)
 - `Vec<GlobalActivityResponse>` — plain vector for latest: rows
 - `GET /transactions/{hash}/activity` (in `transactions.rs`'s family, built here) answers the same
   `GlobalActivityResponse` with EVERY party drawn, a cellbase's too; `404` for a hash the store has
@@ -252,7 +256,8 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
 - `CursorPaginatedResponse<MnftItemActivityResponse>` — per-item activity entries
 - `NftCollectionDetailResponse` — counts, composition, class/issuer summary
 - `CursorPaginatedResponse<CollectionItemResponse>` — items
-- `RankedPage<CollectionHolderResponse>` — holders with item counts, a cursor page with `firstRank`;
+- `CollectionHoldersPage<CollectionHolderResponse>` — holders with item counts, a cursor page with
+  `firstRank` and `liveItems` (the live items the whole ranking holds: a holder's share is of it);
   each holder with its `address`, `null` only when the lock is not known (its script is not
   indexed, or a `.cell` prefix resolves to no known lock): every known lock has an address,
   whatever the length of its args (RFC 0021 sets no length limit). The same for token and cluster
@@ -332,7 +337,8 @@ Collection detail's `activitiesCount` counts canonical collection transactions, 
 **Responses**
 
 - `IdentityCollectionDetailResponse` — collection_id, standard, name, counts, owned capacity/knowledge
-- `RankedPage<CollectionHolderResponse>` (from assets.rs) — a cursor page with `firstRank`
+- `CollectionHoldersPage<CollectionHolderResponse>` (from assets.rs) — a cursor page with `firstRank`
+  and `liveItems`
 - `CollectionActivityResponse` (from assets.rs) — `actions` are the row's stored actions
   (`mint` / `transfer` / `burn` / `recycle` / `renew` / `update`), the actions of the items its
   transaction touched, in every identity collection (store layout 14). A `.bit`, did:ckb or
@@ -1018,6 +1024,11 @@ network store too), no re-sync:
   rank each row by it (the page's `firstRank` plus the row's place) and count
   the pager's rows from it (part B5); they refuse a response without it, as an
   API older than the page.
+- `/assets/objects/{collection_id}/holders`, `/assets/identities/{collection_id}/holders` and
+  `/spore/clusters/{cluster_id}/holders` — `liveItems` (polish lane K, 4.3): the live items every
+  holder of the ranking holds, the sum of the ranking's counts read in the page's view, on every
+  page: the whole a holder's share is of, so a page states "2,881 of 5,040" (57.16%) from one
+  response. A holder of no live item, or a sum that overflows, is a `500` naming the collection.
 - `GET /transactions/pool` — `totals: { pending, proposed, awaitingIndex }`,
   each count apart. The pool tab states them apart and sums none of them; the
   `totals.waiting` of lane exactness (A4), which no page read, is removed
@@ -1376,7 +1387,7 @@ Owner authority follows [RFC 0025](https://github.com/nervosnetwork/rfcs/blob/ma
 
 - `CursorPaginatedResponse<ClusterResponse>` / `ClusterResponse` — cluster_id, name, counts, composition (`ClusterCompositionResponse`)
 - `CursorPaginatedResponse<SporeResponse>` / `SporeResponse` — spore_id, content_type/size, owner, owned capacity, `media_profile`
-- `RankedPage<ClusterHolderResponse>` (a cursor page with `firstRank`) / `CursorPaginatedResponse<ClusterActivityResponse>`
+- `CollectionHoldersPage<ClusterHolderResponse>` (a cursor page with `firstRank` and `liveItems`) / `CursorPaginatedResponse<ClusterActivityResponse>`
 - `CursorPaginatedResponse<MnftItemActivityResponse>` for per-spore activities
 - `SporeDobDecodeResponse` — `status` (`decoded` \| `failed` \| `pending`), traits, `media: Vec<DecodedMediaResponse>`, `issues` (carries the failure reason when `failed`)
 - `axum::Response` for `serve_media` (any media MIME) and `render_spore_svg` (`image/svg+xml`) — not JSON

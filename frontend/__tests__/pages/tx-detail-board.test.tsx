@@ -554,9 +554,9 @@ describe('Transaction board, tier 1', () => {
     expect(canvas).not.toHaveTextContent(/capacity pool/i);
     expect(within(consumed).getByRole('heading', { name: '1 cell consumed' })).toBeInTheDocument();
     expect(within(created).getByRole('heading', { name: '1 cell created' })).toBeInTheDocument();
-    // the totals are the API's inputsCapacity and outputsCapacity, exact
-    expect(consumed.querySelector('[data-sheet-total]')).toHaveTextContent(/^555(\.0+)? CKB$/);
-    expect(created.querySelector('[data-sheet-total]')).toHaveTextContent(/^554\.99935881 CKB$/);
+    // re-pinned on purpose (polish lane H2): a total sums two cells or more; a sheet of one cell has its capacity in its cell: one cell a sheet here, so no total
+    expect(consumed.querySelector('[data-sheet-total]')).toBeNull();
+    expect(created.querySelector('[data-sheet-total]')).toBeNull();
     // the heads hold the stone's band; the fee closes the created sheet
     for (const sheet of [consumed, created])
       expect(sheet.querySelector('[data-sheet-head]')).toHaveClass('lg:min-h-[70px]');
@@ -674,8 +674,10 @@ describe('Transaction board, tier 1', () => {
     // B4 item 2 (re-pinned on purpose): occupied bytes carry their unit (it was "−502", "+26")
     expect(table).toHaveTextContent('−502 B');
     expect(table).not.toHaveTextContent('502.00000000');
+    // re-pinned on purpose (polish lane H2, one fact, once): the Net row keeps its place and says
+    // its sum in words, the fee's figure being the status strip's
     expect(screen.getByTestId('tx-balance-net')).toHaveTextContent(
-      'Net−0.00064119 CKB+26 Bthe fee, paid to the miner'
+      'Netminus the fee+26 Bpaid to the miner'
     );
   });
 });
@@ -1108,9 +1110,10 @@ describe('Transaction variants (D4)', () => {
       // re-pinned (lane P1, the lead's look after the third round): the step's own line, with its
       // own amount, the lede's figure, apart from the fee or the compensation that flowed
       expect(moved.querySelector('[data-dao-step]')).toHaveTextContent(new RegExp(`^${step}$`));
-      expect(
-        screen.getByRole('heading', { name: 'Balance changes' }).closest('section')
-      ).toHaveTextContent(row('r4p74p'));
+      // re-pinned on purpose (polish lane H2, one fact, once): a table of one party is drawn no
+      // more; its one row restated What moved's end (its CKB) and the comment (its bytes)
+      expect(screen.queryByRole('heading', { name: 'Balance changes' })).toBeNull();
+      expect(moved).toHaveTextContent(row('r4p74p'));
     };
 
     it('a deposit', async () => {
@@ -1165,6 +1168,37 @@ describe('Transaction variants (D4)', () => {
         'Nervos DAO withdrawal 26,050 CKB'
       );
     });
+  });
+
+  // Polish lane H2 (finding 2.3, one fact, once): a balance table of one party restates the page:
+  // its CKB is What moved's one end (the fee, or what compensation left it), its bytes the comment's
+  // common-knowledge change, its Net row both again. With two parties or more the table splits.
+  it('draws no balance table for one party, whose row What moved and the comment state', async () => {
+    const tx = committed();
+    readTx = tx;
+    readActivity = activityRead({
+      ...feedSamples.daoWithdrawRequest,
+      txHash: TX_HASH,
+      protocolActions: [
+        {
+          protocol: 'dao',
+          protocolName: 'Nervos DAO',
+          action: 'deposit',
+          metadata: {
+            capacity: '12200000000000',
+            lockHash: feedSamples.daoWithdrawRequest.participants[1].lockHash!.slice(2),
+          },
+        },
+      ],
+      participants: [
+        { ...feedSamples.daoWithdrawRequest.participants[1], ckbDelta: `-${tx.fee}`, tags: 8 },
+      ],
+    });
+    render(<TransactionDetailPage />);
+    const moved = await screen.findByTestId('tx-what-moved');
+    expect(moved).toHaveTextContent(row('r4p74p'));
+    expect(screen.queryByRole('heading', { name: 'Balance changes' })).toBeNull();
+    expect(screen.queryByTestId('tx-balance-net')).toBeNull();
   });
 
   // Lane P1, third round (review p-logic-chain SHOULD 2): a batch in which one party deposits and
@@ -2027,7 +2061,8 @@ describe('What moved (the asset flows, review 2026-11-03 v2)', () => {
         e.getAttribute('data-flow-end')
       )
     ).toEqual(['party', 'party', 'miner']);
-    expect(ckb.querySelector('[data-flow-end="miner"]')).toHaveTextContent('0.00064119 CKB');
+    // re-pinned on purpose (polish lane H2): the fee's figure is the status strip's alone
+    expect(ckb.querySelector('[data-flow-end="miner"]')).toHaveTextContent(/^the miner fee$/);
     // its place: under its own heading, before the Balance changes ledger
     const heading = screen.getByRole('heading', { name: 'What moved' });
     const table = screen.getByRole('table', { name: 'Balance changes by participant' });

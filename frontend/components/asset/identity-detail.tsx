@@ -478,13 +478,13 @@ export function CanonicalIdentityDetail({
       {children}
       {/* The cell's CKB (polish lane H, 2.3; the fact ledger): the "CKB held in its cell" fact
           above states the figures, held, occupied and free; this section says only what that fact
-          cannot, the split to scale and the cell's versions. It wrote them twice more, a sentence
+          cannot, the split to scale, and the cell's versions follow it. It wrote them twice more, a sentence
           ("The cell holds 228.99997627 CKB. 228 CKB pay for its bytes; …") and the partition's
           amounts: the .bit Cell page's CKB stood five times in three forms. A cell that is not
           live has no split to draw. */}
-      <section aria-label="CKB held in its cell" className="space-y-4">
-        <PromptHeading command="CKB held" note="1 CKB per byte" />
-        {held !== null && occupied !== null && current?.isLive && (
+      {held !== null && occupied !== null && current?.isLive && (
+        <section aria-label="CKB held in its cell" className="space-y-4">
+          <PromptHeading command="CKB held" note="1 CKB per byte" />
           <CapacityPartition
             subject={subject}
             total={held}
@@ -492,20 +492,23 @@ export function CanonicalIdentityDetail({
             free={free!}
             figures={false}
           />
-        )}
-        {versions.data ? (
-          <>
-            <AssetReadState label="cell history" error={versions.error} retained />
-            <CellVersions
-              subject={subject}
-              history={versions.data}
-              lockAddressLabel={kind === 'dotcell' ? 'Lock' : 'Owner'}
-            />
-          </>
-        ) : (
-          <AssetReadState label="cell history" error={versions.error} read={versions} />
-        )}
-      </section>
+        </section>
+      )}
+      {/* the cell's versions, a section of the page's own (lane K, 4.9): inside the CKB held
+          section it stood 16 px under the split, where every other head stands the page's
+          section gap under what is above it */}
+      {versions.data ? (
+        <>
+          <AssetReadState label="cell history" error={versions.error} retained />
+          <CellVersions
+            subject={subject}
+            history={versions.data}
+            lockAddressLabel={kind === 'dotcell' ? 'Lock' : 'Owner'}
+          />
+        </>
+      ) : (
+        <AssetReadState label="cell history" error={versions.error} read={versions} />
+      )}
     </AssetDetailShell>
   );
 }

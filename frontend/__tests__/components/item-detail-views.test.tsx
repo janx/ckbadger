@@ -120,7 +120,8 @@ it('shows an m-NFT class its real holder buckets and no DOB blueprint line (#3)'
   // re-pinned on purpose (polish lane H, 2.3): no "Full collection: N holders · M items" over the buckets (the Holders fact and
   // the figure say them); the buckets are the class's real ones
   expect(
-    await screen.findByRole('table', { name: 'Holders by how many items they hold' })
+    // re-pinned (lane K, 4.3): the distribution in the collection's own unit
+    await screen.findByRole('table', { name: 'Holders by how many objects they hold' })
   ).toBeInTheDocument();
   expect(screen.queryByText(/^Full collection/)).toBeNull();
   expect(api.getCollectionInsights).toHaveBeenCalledWith('0x' + '8f'.repeat(24), 'object');

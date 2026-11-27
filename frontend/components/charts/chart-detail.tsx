@@ -55,6 +55,7 @@ import { useFromSm } from '@/hooks/useFromMd';
 import { apiBaseFor } from '@/lib/active-network';
 import { unitText } from '@/components/ui/units';
 import { cn } from '@/lib/utils';
+import { formatShareTick } from '@/components/ui/share-bar';
 
 export type ChartRange = '30d' | '90d' | '1y' | 'all';
 
@@ -139,47 +140,94 @@ function spanWords(points: readonly ChartPoint[], style: AxisStyle): string {
 
 /**
  * A ranking, one row per entry (CH-03): the rank, the entry's name or shortened address as its
- * link, and its value at the row's right end — one line where the width holds it, else the value
- * under the name, still at the right. A miner known only by its lock hash is said once, under it.
- * The ranking is the table of every entry the page's stacks merge (rule 5).
+ * link, its bar and its value at the row's right end. A miner known only by its lock hash is said
+ * once, under it. The ranking is the table of every entry the page's stacks merge (rule 5).
+ *
+ * Lane K (4.4): the list takes its section's width (it was 768 px beside 460 × 900 px of nothing),
+ * name, bar and value in three columns shared by every row (a subgrid), and the bars are drawn on
+ * one scale, the ranks' rounded maximum, written over them ("0 … 30%"): drawn on the whole, rows
+ * 2–20 were stubs nobody could compare. The remainder is no rank: no number, no bar, set apart
+ * under a rule. Below sm a row's value stands at the right of its name and its bar under them.
  */
 function RankedDetail({ model, definition }: { model: ChartModel; definition: ChartDefinition }) {
   const rows = model.rankedRows ?? [];
+  const scale = model.rankedScale;
+  if (rows.some((row) => !row.remainder) && scale === undefined)
+    throw new Error(`${definition.slug}: a ranking with no scale for its bars`);
+  const grid = 'sm:col-span-full sm:grid sm:grid-cols-subgrid sm:items-center';
   return (
-    <div className="max-w-3xl">
-      <ol className="space-y-3" aria-label={`${definition.title} ranking`}>
+    <div
+      data-ranking
+      className="text-small grid min-w-0 gap-y-3 sm:grid-cols-[minmax(0,max-content)_minmax(8rem,1fr)_max-content] sm:gap-x-6"
+    >
+      {scale !== undefined && (
+        // the bars' one scale, over the bars (on a phone over the first row's bar, at its start)
+        <div aria-hidden="true" data-ranking-scale className={cn('text-text-dim text-meta', grid)}>
+          <span className="max-sm:hidden" />
+          <span className="flex justify-between">
+            <span>0</span>
+            <span>{formatShareTick(scale)}</span>
+          </span>
+          <span className="max-sm:hidden" />
+        </div>
+      )}
+      <ol
+        className={cn('space-y-3 sm:gap-y-3 sm:space-y-0', grid)}
+        aria-label={`${definition.title} ranking`}
+      >
         {rows.map((row, index) => {
           // the bar's width is the model's, from the exact parts (never the printed share)
           const width = row.width;
-          if (!Number.isFinite(width) || width < 0 || width > 100)
+          if (width !== null && (!Number.isFinite(width) || width < 0 || width > 100))
             throw new Error(`${definition.slug}: invalid share width ${width} for ${row.label}`);
+          if ((width === null) !== !!row.remainder)
+            throw new Error(
+              `${definition.slug}: ${row.label} is ${row.remainder ? 'the remainder with a bar' : 'a rank with no bar'}`
+            );
           return (
-            <li key={`${row.label}:${index}`} className="min-w-0">
-              <div className="text-small flex min-w-0 flex-wrap items-baseline gap-x-4">
-                <span className="text-text-bright min-w-0 break-words">
-                  {!row.remainder && `${index + 1}. `}
-                  {row.assetClass && <ClassMark kind={row.assetClass} size={12} className="mr-1" />}
-                  {row.href ? (
-                    <Link href={row.href} title={row.title} look="key">
-                      {unitText(row.label)}
-                    </Link>
-                  ) : (
-                    unitText(row.label)
-                  )}
-                </span>
-                <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums">
-                  {withUnit(formatChartExact(row.value, model.unit), model.unit)} · {row.share}
-                </span>
-              </div>
-              <div className="bg-bar-track mt-1 h-1">
-                <div className="bg-jade scan-fill h-1" style={{ width: `${width}%` }} />
-              </div>
+            <li
+              key={`${row.label}:${index}`}
+              data-remainder={row.remainder || undefined}
+              // from sm a subgrid on the board's own gutter (READ-K K10: a gap of its own grew
+              // each bar's track 4 px past the scale line at both ends); below sm a wrapping line
+              className={cn(
+                'flex min-w-0 flex-wrap items-baseline max-sm:gap-x-4',
+                grid,
+                row.remainder && 'border-row-rule border-t pt-3'
+              )}
+            >
+              <span
+                className={cn(
+                  'min-w-0 break-words',
+                  row.remainder ? 'text-text' : 'text-text-bright'
+                )}
+              >
+                {!row.remainder && `${index + 1}. `}
+                {row.assetClass && <ClassMark kind={row.assetClass} size={12} className="mr-1" />}
+                {row.href ? (
+                  <Link href={row.href} title={row.title} look="key">
+                    {unitText(row.label)}
+                  </Link>
+                ) : (
+                  unitText(row.label)
+                )}
+              </span>
+              <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums sm:order-last sm:ml-0 sm:text-right">
+                {withUnit(formatChartExact(row.value, model.unit), model.unit)} · {row.share}
+              </span>
+              {width === null ? (
+                <span className="max-sm:hidden" />
+              ) : (
+                <div className="bg-bar-track h-1 basis-full max-sm:mt-1">
+                  <div className="bg-jade scan-fill h-1" style={{ width: `${width}%` }} />
+                </div>
+              )}
             </li>
           );
         })}
       </ol>
       {rows.some((row) => row.lockHashOnly) && (
-        <p className="text-text text-small max-w-measure mt-4">
+        <p className="text-text text-small max-w-measure mt-1 sm:col-span-full">
           A row beginning 0x is a miner known only by its lock hash.
         </p>
       )}

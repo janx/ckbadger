@@ -60,7 +60,7 @@ import { FoldToggle } from '@/components/ui/fold-toggle';
 import { unitNode } from '@/components/ui/units';
 import { ShortId } from '@/components/ui/short-id';
 import { PHONE_PART_GAP_PX, ROW_LINE_PX, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
-import { WIDEST_AGE, WIDEST_BLOCK_NUMBER } from '@/lib/list-bounds';
+import { WIDEST_AGE, WIDEST_BLOCK_NUMBER, WIDEST_TX_VALUE_SUMMARY } from '@/lib/list-bounds';
 import { useFromSm } from '@/hooks/useFromMd';
 export type ActivityParticipant = ParticipantInfo & { lockKind?: string | null };
 // T7: 8 px padding, 2 px between the headline line and the participant lines.
@@ -108,6 +108,35 @@ function RowDate({ timestamp, age }: { timestamp: string; age: boolean }) {
  * place on the line; so the headline's longest word and the evidence must fit together, "Withdraw"
  * (67.2) the longest of the site's own headlines' words.
  */
+/**
+ * A feed's figure column (lane K, 4.4; /activities): a row's one comparable number, the CKB its
+ * transaction moved, in the summary form (R5: a feed is no table), right-aligned in a box of the
+ * widest value it writes (WIDEST_TX_VALUE_SUMMARY at 13 px), so a 6.4M CKB transfer and a 61 CKB
+ * one stand in one column, its head "Received, CKB" (the transaction list's word, 93.6 at 12 px) on
+ * one line over it; the evidence after it in a box of its widest, "#99,999,999 · 10y 364d ago" (26
+ * characters, 202.8), so the column holds its place on every row.
+ */
+export const ROW_FIGURE_HEAD = 'Received, CKB';
+/**
+ * A row's figure (lane K): its value, and the words it is read with where no column head stands
+ * over it, a phone's line and a screen reader: its label ("received") and its unit ("CKB").
+ */
+export interface RowFigure {
+  label: string;
+  unit: string;
+  value: ReactNode;
+}
+/** The box holds the widest value and its column's head over it, on one line each. */
+export const ROW_FIGURE_PX = Math.ceil(
+  Math.max(
+    textPx(WIDEST_TX_VALUE_SUMMARY.length, fontPx('small')),
+    textPx(ROW_FIGURE_HEAD.length, fontPx('meta'))
+  )
+);
+export const ROW_EVIDENCE_PX = Math.ceil(
+  textPx(`${WIDEST_BLOCK_NUMBER} · ${WIDEST_AGE}`.length, fontPx('small'))
+);
+
 const ACTIVITY_PHONE_HEAD_PX = phoneHead(
   'activities',
   16 +
@@ -143,7 +172,14 @@ export function ActivityRowHead({
   details,
   detailsId,
   age = false,
+  figure,
 }: {
+  /**
+   * Lane K (4.4): the row's one comparable number, in a right-aligned column before the evidence
+   * (both boxes fixed, so the column holds on every row); on a phone a line of its own, right, with
+   * its words ("received 61 CKB", READ-K K5); its words its accessible name at every width.
+   */
+  figure?: RowFigure;
   /** F2 blocks: replaces the default "#block · hash · age" (a block page names the tx index). */
   evidence?: ReactNode;
   title: ReactNode;
@@ -174,6 +210,10 @@ export function ActivityRowHead({
   // line of its own under it (`head-details`).
   const fromSm = useFromSm();
   const phone = line && !fromSm;
+  if (figure !== undefined && (!showEvidence || evidence !== undefined))
+    throw new Error(
+      `transaction ${hash}: a row's figure stands beside its default evidence, which this row does not draw`
+    );
   const headline = linked ? (
     <Link
       data-role="headline"
@@ -222,7 +262,58 @@ export function ActivityRowHead({
           {evidence}
         </span>
       )}
-      {showEvidence && evidence === undefined && (
+      {showEvidence && evidence === undefined && figure !== undefined && !phone && (
+        // the figure's column and the evidence after it are one right-hand unit (READ-K K4): it
+        // wraps whole or not at all, so the figure keeps its column and the evidence the row's
+        // right edge (as two items, the evidence alone went to the row's left edge in a band of
+        // head widths and the figure stood in its place)
+        <span data-role="row-right" className="leading-row ml-auto flex shrink-0 gap-x-4">
+          <span
+            data-role="row-figure"
+            className="text-small shrink-0 text-right tabular-nums"
+            style={{ width: ROW_FIGURE_PX }}
+          >
+            {/* the column's head says its words; a reader that does not see the head hears them */}
+            <span className="sr-only">{figure.label} </span>
+            {figure.value}
+            <span className="sr-only"> {figure.unit}</span>
+          </span>
+          <span
+            data-role="evidence"
+            // a box of its widest, its list held at the box's right end, as on every other row
+            className="text-small flex shrink-0 justify-end"
+            style={{ width: ROW_EVIDENCE_PX }}
+          >
+            <Dotted
+              parts={[
+                blockNumber !== null ? (
+                  // its ink said on itself, the evidence's (a part handed to the list)
+                  <Link href={`/blocks/${blockNumber}`} look="inline">
+                    {formatBlockNumber(blockNumber)}
+                  </Link>
+                ) : poolStatus ? (
+                  <PoolStatusBadge status={poolStatus} />
+                ) : (
+                  <span>Unconfirmed</span>
+                ),
+                !linked && (
+                  <Link href={`/tx/${hash}`} look="inline">
+                    <ShortId value={hash} kind="hash" size="row" />
+                  </Link>
+                ),
+                timestamp !== null ? (
+                  <RowDate timestamp={timestamp} age={age} />
+                ) : timeAddedToPool ? (
+                  <TimeInPool since={timeAddedToPool} />
+                ) : (
+                  'Time unavailable'
+                ),
+              ]}
+            />
+          </span>
+        </span>
+      )}
+      {showEvidence && evidence === undefined && (figure === undefined || phone) && (
         <span
           data-role="evidence"
           // An item of the head's wrapping row that may shrink (lane B4 fix round: it was
@@ -267,13 +358,33 @@ export function ActivityRowHead({
       )}
     </div>
   );
-  if (!phone || !details || details.length === 0) return head;
+  const phoneFigure = phone && figure !== undefined && (
+    // a phone's figure: a line of its own, at the right, under the head and its names (lane K, 4.4)
+    <div data-role="row-figure" className="text-small leading-row text-right tabular-nums">
+      {/* its words on its line, as a list's phone row labels a figure (READ-K K5: a bare number
+          between the head and the party lines, its meaning on the day's divider alone) */}
+      <Labelled label={figure.label}>
+        {figure.value} <span className="text-text-dim">{figure.unit}</span>
+      </Labelled>
+    </div>
+  );
+  if (!phone || !details || details.length === 0)
+    return phoneFigure ? (
+      <>
+        {head}
+        {phoneFigure}
+      </>
+    ) : (
+      head
+    );
   return (
     <>
       {head}
       <div id={detailsId} data-role="head-details" className="text-small leading-row min-w-0">
         <Dotted parts={details} />
       </div>
+      {/* after what the head calls, so the head and its names stay together */}
+      {phoneFigure}
     </>
   );
 }
@@ -1385,7 +1496,7 @@ function Participants({
 
 export type ActivityRowData = Omit<
   GlobalActivity,
-  'blockNumber' | 'timestamp' | 'txIndex' | 'items'
+  'blockNumber' | 'timestamp' | 'txIndex' | 'items' | 'value'
 > & {
   blockNumber: number | null;
   timestamp: string | null;
@@ -1431,6 +1542,8 @@ export type ActivityRowProps = {
   focusLockHash?: string;
   /** PA-22: a row of a live feed says its age, the date-time its hover; else the date. */
   age?: boolean;
+  /** Lane K (4.4): the row's one comparable number, in its column (`ActivityRowHead`'s). */
+  figure?: RowFigure;
 } & (
   | { mode?: 'cross-user'; participant?: never }
   | { mode: 'participant'; participant: ParticipantInfo }
@@ -1455,6 +1568,7 @@ export function ActivityRow({
   participantNotes,
   focusLockHash,
   age = false,
+  figure,
 }: ActivityRowProps) {
   const shown =
     mode === 'participant' && participant ? { ...activity, participants: [participant] } : activity;
@@ -1518,6 +1632,7 @@ export function ActivityRow({
         poolStatus={activity.poolStatus}
         timeAddedToPool={activity.timeAddedToPool}
         age={age}
+        figure={figure}
       />
       {listed && <ProtocolActionList actions={actions} groups={groups} />}
       {errors}

@@ -25,7 +25,8 @@ import { BlockPosition } from '@/components/blocks/block-position';
 import { BlockTransactionsTable } from '@/components/blocks/block-transactions-table';
 import { RewardBreakdown, RewardPaidBy } from '@/components/blocks/reward-breakdown';
 import { decodeDaoHeader } from '@/lib/dao-header';
-import { rewardPayment } from '@/lib/block-reward';
+import { readRewardPayment, rewardPayment } from '@/lib/block-reward';
+import { PaidByCellbase, PayingBlock, RewardInBlocks } from '@/components/blocks/reward-payment';
 import { DaoHeaderFields } from '@/components/blocks/dao-header-fields';
 import { getUncleDetailHref } from '@/lib/detail-routes';
 import { Pager } from '@/components/ui/pager';
@@ -65,30 +66,22 @@ function committedBlock(block: number | null, txHash: string): number {
 
 /**
  * The block itself, asked again every 3 s while its cycles are being calculated, and every
- * second while its paying block is mined but its reward not served yet (`rewardDue`: the node a
- * block ahead of the store; fix round, READ-F F2).
+ * second while its paying block is mined but its reward not served yet (the reward's `due`: the
+ * node a block ahead of the store; fix round, READ-F F2). Whether it is due is the reward's one
+ * reading (`readRewardPayment`), which never throws: a contradiction asks nothing more here and
+ * is refused where the page draws the reward (`rewardPayment`).
  */
 const blockQuery = (id: string) =>
   queryOptions({
     queryKey: ['block', id] as const,
     queryFn: () => api.getBlock(id),
     refetchInterval: (query) =>
-      query.state.data && rewardDue(query.state.data)
+      query.state.data && readRewardPayment(query.state.data).kind === 'due'
         ? 1000
         : query.state.data?.cyclesStatus === 'pending'
           ? 3000
           : false,
   });
-
-/** Its paying block is at or below the tip and its reward not served yet (`rewardPayment`'s due). */
-function rewardDue(block: Block): boolean {
-  return (
-    block.number > 0 &&
-    block.miningReward === null &&
-    block.rewardFinalizesAt !== null &&
-    block.rewardFinalizesAt <= block.number + block.confirmations - 1
-  );
-}
 
 /** A page of the block's transactions, at the walk's stand. */
 const blockTransactionsQuery = (
@@ -249,12 +242,7 @@ export default function BlockDetailPage() {
   // clock); a paid reward, or a due one (asked every second by its query), follows no tip.
   const tip = useKnownTip();
   const tipRead = useRef(tip);
-  const rewardPending =
-    !!block &&
-    block.number > 0 &&
-    block.miningReward === null &&
-    !rewardDue(block) &&
-    block.rewardFinalizesAt !== null;
+  const rewardPending = !!block && readRewardPayment(block).kind === 'pending';
   // The proposals' window, as the proposal fees state it: while it is open the proposals and the
   // window are read again on each tip too. A row says its window closed with no commitment only on
   // a proposals read taken after the window was known complete; an older one is asked again first
@@ -498,29 +486,20 @@ export default function BlockDetailPage() {
                       signed={false}
                       tone="inherit"
                     />
-                  ) : reward.kind === 'pending' ? (
-                    `paid by the cellbase of ${formatBlockNumber(reward.at)}`
-                  ) : reward.kind === 'due' ? (
-                    // the paying block is mined, its reward not served yet: the block, a link
-                    <>
-                      paid by the cellbase of{' '}
-                      <Link look="inline" href={`/blocks/${reward.at}`}>
-                        {formatBlockNumber(reward.at)}
-                      </Link>
-                    </>
+                  ) : reward.kind === 'pending' || reward.kind === 'due' ? (
+                    // the paying block a link once mined (components/blocks/reward-payment.tsx,
+                    // the blocks list's words too)
+                    <PaidByCellbase payment={reward} />
                   ) : (
                     'None: genesis has no miner'
                   ),
                 note:
                   reward.kind === 'paid' ? (
                     <>
-                      paid in{' '}
-                      <Link look="inline" href={`/blocks/${reward.at}`}>
-                        {formatBlockNumber(reward.at)}
-                      </Link>
+                      paid in <PayingBlock payment={reward} />
                     </>
                   ) : reward.kind === 'pending' ? (
-                    unitNode(`in ${formatCount(reward.inBlocks, 'block')}`)
+                    <RewardInBlocks payment={reward} />
                   ) : undefined,
               },
             ],

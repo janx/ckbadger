@@ -54,20 +54,32 @@ const EYEBROW_EGG = 'You are (not) here';
 
 /**
  * Where the newest block's seal stands, px (readability ruling R6: the pressed seal moves clear of
- * the text column). The side gutters are the column's padding (`px-4 sm:px-8 lg:px-24`): 16, from
- * 640 px 32, from 1024 96. From 1280 (Tailwind's `xl`) the text column and the stone stand side by
- * side: the column at most 768 px (48rem, the widest measure in it, the facts'), a 64 px gap, the
- * 256 px stone: 768 + 64 + 256 = 1,088, all that 1280 leaves between its gutters (with less, a
- * window's scrollbar, the column gives way, never the stone). Below 1280 the stone stands under
- * the column, 64 px below it. Pressed −3°, it draws 256 × (cos 3° + sin 3°) = 269.05 px across,
- * 6.52 past its box on every side, inside the 64 px either way.
+ * the text column). The page stands in the site's frame, `container` (tailwind.config.ts: a page
+ * adds no side padding of its own; lane K, 4.9: the shell's own `px-24` put its text at x = 96
+ * where the header and the footer stand at 104): centred, at most 640 px wide from 640, 768 from
+ * 768, 1,024 from 1,024 and 1,280 from 1,280, its gutter 16 px, 24 from 1,024 (`frame`). From
+ * 1280 (Tailwind's `xl`) the text column and the stone stand side by side: the column at most 768
+ * px (48rem, the widest measure in it, the facts'), a 64 px gap, the 256 px stone: 768 + 64 + 256 =
+ * 1,088, inside the 1,232 the frame leaves at 1280 (with less, a window's scrollbar, the column
+ * gives way, never the stone). Below 1280 the stone stands under the column, 64 px below it.
+ * Pressed −3°, it draws 256 × (cos 3° + sin 3°) = 269.05 px across, 6.52 past its box on every side,
+ * inside the 64 px either way.
  */
 export const ERROR_PAGE_LAYOUT = {
-  gutters: [
-    { from: 0, px: 16 },
-    { from: 640, px: 32 },
-    { from: 1024, px: 96 },
-  ],
+  frame: {
+    /** The container's widest box from each breakpoint (Tailwind's `container.screens`). */
+    widths: [
+      { from: 640, px: 640 },
+      { from: 768, px: 768 },
+      { from: 1024, px: 1024 },
+      { from: 1280, px: 1280 },
+    ],
+    /** The container's side padding from each breakpoint (`container.padding`). */
+    gutters: [
+      { from: 0, px: 16 },
+      { from: 1024, px: 24 },
+    ],
+  },
   besideFrom: 1280,
   textColumnPx: 768,
   sealGapPx: 64,
@@ -96,18 +108,23 @@ export function ErrorPageShell({
       )}
     >
       {contextSafe ? (
-        <header className="border-base-border-subtle bg-base-bg/95 relative z-20 border-b px-4 py-3 sm:px-8 lg:px-20">
-          <Wordmark plain />
+        // the site's frame, `container` (lane K, 4.9): its gutter, as the header and footer
+        <header className="border-base-border-subtle bg-base-bg/95 relative z-20 border-b py-3">
+          <div className="container mx-auto">
+            <Wordmark plain />
+          </div>
         </header>
       ) : standalone ? (
         <Header />
       ) : null}
       <main className="flex min-h-[34rem] min-w-0 flex-1 flex-col overflow-hidden">
         {/* the text column, then the seal's place (ERROR_PAGE_LAYOUT): beside it from xl, a
-            768 px column, 64 px, the 256 px stone; under it, 64 px down, below xl */}
+            768 px column, 64 px, the 256 px stone; under it, 64 px down, below xl. In the site's
+            frame, `container`, its one gutter (lane K, 4.9: its own px-24 put the text at x = 96
+            where the header and the footer stand at 104) */}
         <div
           data-error-layout
-          className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-y-16 px-4 pb-10 pt-12 sm:px-8 lg:px-24 lg:pt-28 xl:grid-cols-[minmax(0,768px)_256px] xl:gap-x-16"
+          className="container mx-auto grid min-w-0 grid-cols-[minmax(0,1fr)] gap-y-16 pb-10 pt-12 lg:pt-28 xl:grid-cols-[minmax(0,768px)_256px] xl:gap-x-16"
         >
           <div data-error-text className="flex min-w-0 flex-col">
             <p className="m-0 flex min-w-0 flex-wrap items-baseline gap-x-3.5 gap-y-1">

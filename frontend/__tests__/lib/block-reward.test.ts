@@ -1,4 +1,4 @@
-import { rewardPayment } from '@/lib/block-reward';
+import { readRewardPayment, rewardPayment } from '@/lib/block-reward';
 
 // Polish 2026-11-26, finding 2.4 (lane H, item 2): a block's reward in the chain's words. CKB pays
 // block N's reward in the cellbase of block N + 11 (the finalization delay: the proposal window's
@@ -71,5 +71,53 @@ describe('rewardPayment', () => {
     expect(() =>
       rewardPayment({ ...block, miningReward: null, rewardPaidAtBlock: 21_120_353 })
     ).toThrow(/a paying block but no reward/);
+  });
+});
+
+// Polish lane H2 (BRIEF-H2 point 3, lane H's left nit): the block page asked whether a reward is
+// due with a second derivation (`rewardDue`) beside `rewardPayment`'s, because a query's
+// `refetchInterval` must not throw. One reading now: `readRewardPayment` says what the answer says
+// or how it contradicts itself, as a value; `rewardPayment` is the same reading, refusing it.
+describe('readRewardPayment', () => {
+  it('reads the same states rewardPayment returns, the paid amount as the API wrote it', () => {
+    expect(readRewardPayment(block)).toEqual({ kind: 'pending', at: 21_120_353, inBlocks: 8 });
+    expect(readRewardPayment({ ...block, confirmations: 12 })).toEqual({
+      kind: 'due',
+      at: 21_120_353,
+    });
+    expect(
+      readRewardPayment({
+        ...block,
+        confirmations: 12,
+        miningReward: '74102279797',
+        rewardPaidAtBlock: 21_120_353,
+      })
+    ).toEqual({ kind: 'paid', at: 21_120_353, reward: '74102279797' });
+  });
+
+  // READ-H H9 (c): it formatted the block's height before any branch, so an answer with a height
+  // that is no integer threw inside a query's refetchInterval; its words are built only where it
+  // refuses
+  it('reads an answer it does not refuse without formatting any height', () => {
+    expect(() => readRewardPayment({ ...block, number: 21_120_342.5 })).not.toThrow();
+    expect(readRewardPayment({ ...block, number: 21_120_342.5 }).kind).toBe('pending');
+  });
+
+  it('says a contradiction as a value, never throwing, and rewardPayment refuses the same words', () => {
+    const wrong = {
+      ...block,
+      confirmations: 30,
+      miningReward: '74102279797',
+      rewardPaidAtBlock: 21_120_354,
+    };
+    const reading = readRewardPayment(wrong);
+    expect(reading).toEqual({
+      kind: 'contradiction',
+      why: 'Block 21,120,342: its reward is paid in #21,120,354, where the protocol pays it in #21,120,353',
+    });
+    expect(() => rewardPayment(wrong)).toThrow(
+      'Block 21,120,342: its reward is paid in #21,120,354, where the protocol pays it in #21,120,353'
+    );
+    expect(readRewardPayment({ ...block, rewardFinalizesAt: null }).kind).toBe('contradiction');
   });
 });

@@ -898,3 +898,33 @@ describe('a token feed row that draws no holder of the token says how much of it
     expect(screen.queryByText('dCKB moved')).toBeNull();
   });
 });
+
+// Lane K (polish 2026-11-26, 4.3): the newest rows and the fold that opens the whole feed are one
+// element. As two siblings in the collection page's two-column grid, the fold took a cell of its
+// own: "all 6,416 transactions ↓" stood at the far bottom left, 650 px from its rows.
+describe('a recent feed stands its way onward under its own rows', () => {
+  it('is one element in its parent, its rows and its fold inside it', async () => {
+    render(
+      <div data-testid="parent" className="grid lg:grid-cols-2">
+        <AssetFeed
+          queryKey="recent-one-element"
+          scope="This collection"
+          collection
+          plain
+          recent={{ rows: 5, transactions: 6416 }}
+          loadActivities={async () =>
+            pagedRead({ data: [], total: 0, limit: 5, hasMore: false, nextCursor: null })
+          }
+          loadTransactions={vi.fn()}
+        />
+      </div>
+    );
+    const fold = await screen.findByRole('button', { name: /^all 6,416\stransactions ↓$/ });
+    const parent = screen.getByTestId('parent');
+    expect(parent.children).toHaveLength(1);
+    expect(parent.firstElementChild).toContainElement(fold);
+    expect(parent.firstElementChild).toContainElement(
+      screen.getByRole('region', { name: 'Recent activity' })
+    );
+  });
+});

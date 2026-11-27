@@ -385,7 +385,8 @@ describe('Tokens Inventory Page', () => {
         within(standard)
           .getAllByRole('option')
           .map((o) => o.textContent)
-      ).toEqual(['all 500', 'xudt 398', 'sudt 100', 'xudt-compatible 2'])
+        // re-pinned on purpose (polish lane H2, READ-H H3): the whole is the class tab's where the tab row draws its counts
+      ).toEqual(['all', 'xudt 398', 'sudt 100', 'xudt-compatible 2'])
     );
     expect(screen.queryByRole('radiogroup', { name: 'standard' })).toBeNull();
     const controls = screen.getByTestId('inventory-controls');
@@ -687,7 +688,8 @@ describe('Tokens Inventory Page', () => {
         .map((r) => r.textContent)
       // re-pinned on purpose (polish 2026-11-26, finding 2.6): its none writes no number
       // (I2, READ-E E6: its none said to a reader)
-    ).toEqual(['all 500', 'xudt 398', 'sudt 100', 'xudt-compatible 2', 'spore (none)']);
+      // re-pinned on purpose (polish lane H2, READ-H H3): the whole is the class tab's where the tab row draws its counts
+    ).toEqual(['all', 'xudt 398', 'sudt 100', 'xudt-compatible 2', 'spore (none)']);
     expect(within(chips).getByRole('radio', { name: 'spore (none)' })).toHaveAttribute(
       'aria-checked',
       'true'
@@ -695,7 +697,7 @@ describe('Tokens Inventory Page', () => {
     expect(within(chips).getByRole('radio', { name: 'spore (none)' })).toHaveClass(
       'text-text-bright'
     );
-    fireEvent.click(within(chips).getByRole('radio', { name: 'all 500' }));
+    fireEvent.click(within(chips).getByRole('radio', { name: 'all' }));
     await waitFor(() =>
       expect(api.getAssets).toHaveBeenLastCalledWith(
         expect.objectContaining({ type: 'token', standard: undefined })
@@ -1042,9 +1044,8 @@ describe('Inventory snapshot and pagination lifecycle', () => {
     );
     // re-pinned on purpose (polish 2026-11-26, finding 2.5; I2, READ-E E1): the totals' note is no
     // line between the tabs and the list: it stands under the list
-    expect(await screen.findByTestId('inventory-notes')).toHaveTextContent(
-      'the list can lag behind them'
-    );
+    // re-pinned on purpose (polish lane H2), 2.4: the list's own block, not "the list can lag behind them"
+    expect(await screen.findByTestId('inventory-notes')).toHaveTextContent(/the list as of #/);
   });
   // Re-pinned on purpose (controls lane C2): the controls board's pager and chips — "next →",
   // the radio "sudt 100" (they were the buttons "Next" and "sUDT 100"); the fixture's total says
@@ -1180,7 +1181,8 @@ describe('Inventory: the first row stands high (polish 2.5)', () => {
     expect(within(tabs).getByRole('link', { name: /^tokens/ })).not.toHaveAttribute('title');
     const notes = screen.getByTestId('inventory-notes');
     expect(table.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(notes).toHaveTextContent('Canonical totals at block #99; the list can lag behind them.');
+    // re-pinned on purpose (polish lane H2), 2.4: each figure's block (the totals', the list's), each a link
+    expect(notes).toHaveTextContent('Canonical totals at block #99, the list as of #21,016,902.');
     expect(within(notes).getByRole('link', { name: '#99' })).toHaveAttribute(
       'href',
       '/mainnet/blocks/99'
@@ -1207,7 +1209,8 @@ describe('Inventory: the first row stands high (polish 2.5)', () => {
       })
     ).not.toHaveAttribute('title');
     expect(spaced(screen.getByTestId('inventory-notes'))).toBe(
-      '20 of 200 collections are fully on-chain, so are 1,000 live objects; 3 await DOB decoding; 120 Spore clusters · 80 m-NFT classes. Canonical totals at block #99; the list can lag behind them.'
+      // re-pinned on purpose (polish lane H2): the collections' count is the class tab's; each figure's block
+      '20 collections are fully on-chain, so are 1,000 live objects; 3 await DOB decoding; 120 Spore clusters · 80 m-NFT classes. Canonical totals at block #99, the list as of #21,016,902.'
     );
   });
 
@@ -1219,7 +1222,8 @@ describe('Inventory: the first row stands high (polish 2.5)', () => {
     const notes = screen.getByTestId('inventory-notes');
     expect(table.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(spaced(notes)).toBe(
-      '4 naming systems: every identity’s record lives in its cell on CKB. Canonical totals at block #99; the list can lag behind them.'
+      // re-pinned on purpose (polish lane H2): each figure's block
+      '4 naming systems: every identity’s record lives in its cell on CKB. Canonical totals at block #99, the list as of #21,016,902.'
     );
   });
 
@@ -1246,7 +1250,8 @@ describe('Inventory: the first row stands high (polish 2.5)', () => {
     const rows = await screen.findByRole('list', { name: 'Object collections, compact' });
     const notes = screen.getByTestId('inventory-notes');
     expect(rows.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(notes).toHaveTextContent('20 of 200 collections are fully on-chain');
+    // re-pinned on purpose (polish lane H2): the collections' count is the class tab's
+    expect(notes).toHaveTextContent('20 collections are fully on-chain');
     vi.unstubAllGlobals();
   });
 });

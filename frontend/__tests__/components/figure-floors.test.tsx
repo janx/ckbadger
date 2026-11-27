@@ -80,10 +80,14 @@ describe('the Fiber graph’s floor', () => {
 describe('the fork tree’s floor', () => {
   const model = forkTreeModel(multi as unknown as ReorgDetail);
 
-  it('is its lanes and a block’s time: the layout holds at it and refuses a pixel under it', () => {
+  // re-pinned (lane K, 4.4): the words beside the lanes are a block's name whole and its time, as
+  // wide (86.4 px each at 12 px), and the refusal says both
+  it('is its lanes and a block’s name or time: the layout holds at it and refuses a pixel under it', () => {
     const floor = forkTreeMinimum(model);
     expect(() => forkTreeLayout(model, Math.ceil(floor))).not.toThrow();
-    expect(() => forkTreeLayout(model, Math.ceil(floor) - 1)).toThrow(/less than a block's time/);
+    expect(() => forkTreeLayout(model, Math.ceil(floor) - 1)).toThrow(
+      /less than a block's name or time/
+    );
   });
 
   it('in a 12 px box draws nothing and throws nothing, and draws once the box is wide', () => {

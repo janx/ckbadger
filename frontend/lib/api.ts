@@ -132,13 +132,22 @@ interface CursorPaginatedResponse<T> {
 }
 
 /**
- * A page of a ranked list (the route's `RankedPage`: the holders of a token, a collection or a
- * cluster). `firstRank` is the 1-based rank of the page's first row in the read view that served
+ * A page of a ranked list (the routes' `TokenHoldersResponse` and `CollectionHoldersPage`: the
+ * holders of a token, a collection or a cluster). `firstRank` is the 1-based rank of the page's first row in the read view that served
  * the page (lane exactness, part A3); a row's rank is it plus the row's place, read by
  * lib/pagination.ts `rankedRead` / `rankOf` (part B5), which refuse a response without it.
  */
 interface RankedCursorPage<T> extends CursorPaginatedResponse<T> {
   firstRank: number;
+}
+
+/**
+ * A page of a collection's holders (`/assets/objects/{id}/holders`, `/assets/identities/{id}/holders`,
+ * `/spore/clusters/{id}/holders`): ranked, and `liveItems`, the live items the whole ranking holds,
+ * read with the page's rows in one view, the whole a holder's share is of (polish lane K, 4.3).
+ */
+export interface CollectionHoldersPage<T> extends RankedCursorPage<T> {
+  liveItems: number;
 }
 
 /**
@@ -1681,6 +1690,12 @@ interface GlobalActivity extends ActivityParties {
   txIndex: number;
   timestamp: string;
   isCellbase: boolean;
+  /**
+   * The CKB the transaction moved: every party's positive CKB change summed, a cellbase's "0", an
+   * exact decimal string of shannons (`TxActions::ckb_moved`, the transaction list's `value`; lane
+   * K, 4.4). The parties a row draws are not every party: a page never sums it.
+   */
+  value: string;
   protocolActions: ActivityProtocolAction[];
   typeCalls: ActivityTypeCall[];
   /** The non-standard locks attached to the transaction's outputs, which did not run (docs/API.md). */
@@ -5406,7 +5421,7 @@ export const api = {
   getSporeClusterHolders: (
     clusterId: string,
     params: CollectionHoldersParams = {}
-  ): Promise<RankedCursorPage<CollectionHolder>> => {
+  ): Promise<CollectionHoldersPage<CollectionHolder>> => {
     const query = new URLSearchParams();
     if (params.limit) query.set('limit', String(params.limit));
     if (params.cursor) query.set('cursor', params.cursor);
@@ -5514,7 +5529,7 @@ export const api = {
   getObjectCollectionHolders: (
     collectionId: string,
     params: CollectionHoldersParams = {}
-  ): Promise<RankedCursorPage<CollectionHolder>> => {
+  ): Promise<CollectionHoldersPage<CollectionHolder>> => {
     const query = new URLSearchParams();
     if (params.limit) query.set('limit', String(params.limit));
     if (params.cursor) query.set('cursor', params.cursor);
@@ -5555,7 +5570,7 @@ export const api = {
   getIdentityCollectionHolders: (
     collectionId: string,
     params: CollectionHoldersParams = {}
-  ): Promise<RankedCursorPage<CollectionHolder>> => {
+  ): Promise<CollectionHoldersPage<CollectionHolder>> => {
     const query = new URLSearchParams();
     if (params.limit) query.set('limit', String(params.limit));
     if (params.cursor) query.set('cursor', params.cursor);

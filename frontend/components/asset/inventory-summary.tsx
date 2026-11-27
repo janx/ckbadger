@@ -1,4 +1,4 @@
-import type { InventorySummary } from '@/lib/api';
+import type { AssetListResponse, InventorySummary } from '@/lib/api';
 import { AssetCount } from '@/components/asset/inventory-table';
 import { CompositionSet } from '@/components/ui/composition-set';
 import { COMPOSITION_TIER_LABELS, type CompositionTier } from '@/lib/asset-utils';
@@ -18,6 +18,8 @@ export interface ObjectCompositionProps {
   summary: InventorySummary;
   selected: string | undefined;
   onSelect: (tier: string) => void;
+  /** Whether the class tab row draws its counts: where it draws none, the All chip says it (H3). */
+  tabCounts: boolean;
 }
 
 /** The summary's composition as tier counts, checked against its object count once. */
@@ -49,7 +51,12 @@ function objectCounts(summary: InventorySummary): {
  * figures are the notes under the list (`InventoryNotes`; polish 2026-11-26, finding 2.5: the
  * sentence stood between the class tabs and the list).
  */
-export function ObjectComposition({ summary, selected, onSelect }: ObjectCompositionProps) {
+export function ObjectComposition({
+  summary,
+  selected,
+  onSelect,
+  tabCounts,
+}: ObjectCompositionProps) {
   const { counts, total } = objectCounts(summary);
   return (
     <section aria-label="Object composition" className="space-y-3">
@@ -59,7 +66,12 @@ export function ObjectComposition({ summary, selected, onSelect }: ObjectComposi
         noun="collections"
         label="Collections by composition"
         line={false}
-        filter={{ selected, onSelect, label: 'Filter by composition' }}
+        filter={{
+          selected,
+          onSelect,
+          label: 'Filter by composition',
+          allCount: tabCounts ? undefined : total,
+        }}
       />
     </section>
   );
@@ -75,9 +87,12 @@ export function ObjectComposition({ summary, selected, onSelect }: ObjectComposi
 export function InventoryNotes({
   summary,
   assetType,
+  list,
 }: {
   summary: InventorySummary;
   assetType: 'token' | 'object' | 'identity';
+  /** The list page's own block (`AssetListResponse.anchor`; null where its rows span blocks). */
+  list: AssetListResponse['anchor'];
 }) {
   return (
     <p data-testid="inventory-notes" className="text-text text-small max-w-measure">
@@ -89,13 +104,24 @@ export function InventoryNotes({
         </>
       )}
       {summary.anchor ? (
-        <>
-          Canonical totals at block{' '}
-          <Link href={`/blocks/${summary.anchor.blockNumber}`} look="inline">
-            {formatBlockNumber(summary.anchor.blockNumber)}
-          </Link>
-          ; the list can lag behind them.
-        </>
+        // each figure's block, as the API serves both (polish lane H2, 2.4: "the list can lag
+        // behind them" told a reader to doubt the list and not how far)
+        list?.blockNumber === summary.anchor.blockNumber ? (
+          <>
+            Canonical totals and the list at block <BlockAt number={summary.anchor.blockNumber} />.
+          </>
+        ) : (
+          <>
+            Canonical totals at block <BlockAt number={summary.anchor.blockNumber} />
+            {list ? (
+              <>
+                , the list as of <BlockAt number={list.blockNumber} />.
+              </>
+            ) : (
+              '; the list’s counts span more than one block.'
+            )}
+          </>
+        )
       ) : (
         'Canonical totals of an empty index; the list can lag behind them.'
       )}
@@ -103,15 +129,25 @@ export function InventoryNotes({
   );
 }
 
+/** A block's height, its link. */
+function BlockAt({ number }: { number: number }) {
+  return (
+    <Link href={`/blocks/${number}`} look="inline">
+      {formatBlockNumber(number)}
+    </Link>
+  );
+}
+
 /** The objects' figures: how many collections are fully on-chain, their live objects, and more. */
 function ObjectFigures({ summary }: { summary: InventorySummary }) {
-  const { fully, total } = objectCounts(summary);
+  // how many collections there are is the class tab's, its one home (polish lane H2, 2.3)
+  const { fully } = objectCounts(summary);
   const spore = summary.objectStandards.find((s) => s.standard === 'spore');
   const mnft = summary.objectStandards.find((s) => s.standard === 'm-nft');
   return (
     <>
-      <AssetCount value={fully} /> of <AssetCount value={total} /> collections are fully on-chain,
-      so are <AssetCount value={summary.fullyOnchainObjectsCount} /> live objects
+      <AssetCount value={fully} /> collections are fully on-chain, so are{' '}
+      <AssetCount value={summary.fullyOnchainObjectsCount} /> live objects
       {summary.pendingItemsCount > 0 && (
         <>
           ; <AssetCount value={summary.pendingItemsCount} /> await DOB decoding

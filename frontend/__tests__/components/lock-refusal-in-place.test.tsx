@@ -251,12 +251,14 @@ describe('a refused lock fails its part, in its place', () => {
         hasMore: false,
         nextCursor: null,
         firstRank: 1,
+        // the live items the ranking holds (lane K, 4.3), its rows' sum here
+        liveItems: 2,
       })
     );
     render(
       <main>
         <h1>The collection page</h1>
-        <CollectionHolders assetClass="objects" load={load} queryKey="refused" />
+        <CollectionHolders assetClass="objects" unit="objects" load={load} queryKey="refused" />
       </main>
     );
     // third round (re-pinned on purpose, the coordinator's item 4): said where (the collection,
@@ -267,6 +269,68 @@ describe('a refused lock fails its part, in its place', () => {
     expect(alert).toHaveTextContent(refusal);
     expect(screen.getByRole('heading', { name: 'The collection page' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /^Who holds it/ })).toBeInTheDocument();
+  });
+
+  // Lane K fix round (READ-K K1): with a second holder whose lock reads, the line said once over
+  // both tables reads every row's lock too; it was computed outside every boundary, so the refusal
+  // took the whole collection page to the error page. It fails in the table's place, once.
+  it('the collection holders: a refused lock among holders of one lock fails the table, not the page', async () => {
+    atContainerWidth(1248);
+    const ok = {
+      lockScriptHash: `0x${'22'.repeat(32)}`,
+      address: seededAddress('okrow', DEFAULT_LOCK_CODE_HASH),
+      itemCount: 3,
+      lockCodeHash: DEFAULT_LOCK_CODE_HASH,
+      lockKind: 'Default Lock',
+    };
+    const refused = {
+      lockScriptHash: `0x${'11'.repeat(32)}`,
+      address: SPELLS_ANOTHER,
+      itemCount: 2,
+      lockCodeHash: DEFAULT_LOCK_CODE_HASH,
+      lockKind: 'Default Lock',
+    };
+    const load = vi.fn().mockResolvedValue(
+      pagedRead({
+        // a readable holder first, so the line's reading reaches the refused one
+        data: [ok, refused],
+        limit: 10,
+        total: 2,
+        hasMore: false,
+        nextCursor: null,
+        firstRank: 1,
+        liveItems: 5,
+      })
+    );
+    render(
+      <main>
+        <h1>The collection page</h1>
+        <CollectionHolders
+          assetClass="objects"
+          unit="objects"
+          load={load}
+          queryKey="refused-second"
+          distribution={[
+            { range: '1', holders: 0, items: 0 },
+            { range: '2', holders: 1, items: 2 },
+            { range: '3–5', holders: 1, items: 3 },
+            { range: '6+', holders: 0, items: 0 },
+          ]}
+        />
+      </main>
+    );
+    const alerts = await screen.findAllByText(
+      /^Could not draw the collection holders \(collection refused-second, top 10\): /
+    );
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toHaveTextContent(refusal);
+    // the page, the section's heading, the share bar and the distribution stand
+    expect(screen.getByRole('heading', { name: 'The collection page' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /^Who holds it/ })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /^Share of objects:/ })).toBeInTheDocument();
+    expect(
+      screen.getByRole('table', { name: 'Holders by how many objects they hold' })
+    ).toBeInTheDocument();
   });
 
   it('the supply events: the table says it cannot read them, the history stands', () => {

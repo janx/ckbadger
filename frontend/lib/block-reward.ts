@@ -37,26 +37,67 @@ export type RewardBlock = Pick<
   'number' | 'confirmations' | 'miningReward' | 'rewardPaidAtBlock' | 'rewardFinalizesAt'
 >;
 
-export function rewardPayment(block: RewardBlock): RewardPayment {
-  const where = `Block ${formatBlockNumber(block.number).slice(1)}`;
+/**
+ * The one reading of a block's reward (polish lane H2): what the answer says, or how it
+ * contradicts itself, as a value. It never throws, so a query's `refetchInterval` can ask whether
+ * the reward is due (the block page reads it again every second then) without a second
+ * derivation; `rewardPayment` is the same reading, refusing the contradiction. The paid amount is
+ * carried as the API wrote it and parsed by `rewardPayment` alone.
+ */
+export type RewardReading =
+  | { kind: 'none' }
+  | { kind: 'paid'; at: number; reward: string }
+  | { kind: 'pending'; at: number; inBlocks: number }
+  | { kind: 'due'; at: number }
+  | { kind: 'contradiction'; why: string };
+
+export function readRewardPayment(block: RewardBlock): RewardReading {
+  // its words are built only where it refuses: formatting a height that is no integer throws, and a
+  // refetchInterval asks this reading (READ-H H9)
+  const where = () => `Block ${formatBlockNumber(block.number).slice(1)}`;
   if (block.number === 0) {
     if (block.miningReward !== null || block.rewardFinalizesAt !== null)
-      throw new Error(`${where}: genesis is mined by no one, yet a reward is served for it`);
+      return {
+        kind: 'contradiction',
+        why: `${where()}: genesis is mined by no one, yet a reward is served for it`,
+      };
     return { kind: 'none' };
   }
   const at = block.rewardFinalizesAt;
-  if (at === null) throw new Error(`${where}: no block named to pay its reward`);
+  if (at === null)
+    return { kind: 'contradiction', why: `${where()}: no block named to pay its reward` };
   if (block.miningReward === null) {
     if (block.rewardPaidAtBlock !== null)
-      throw new Error(
-        `${where}: a paying block but no reward (${formatBlockNumber(block.rewardPaidAtBlock)})`
-      );
+      return {
+        kind: 'contradiction',
+        why: `${where()}: a paying block but no reward (${formatBlockNumber(block.rewardPaidAtBlock)})`,
+      };
     const tip = block.number + block.confirmations - 1;
     return at > tip ? { kind: 'pending', at, inBlocks: at - tip } : { kind: 'due', at };
   }
   if (block.rewardPaidAtBlock !== at)
-    throw new Error(
-      `${where}: its reward is paid in ${block.rewardPaidAtBlock === null ? 'no block' : formatBlockNumber(block.rewardPaidAtBlock)}, where the protocol pays it in ${formatBlockNumber(at)}`
-    );
-  return { kind: 'paid', at, reward: parseShannons(block.miningReward, `${where} reward`) };
+    return {
+      kind: 'contradiction',
+      why: `${where()}: its reward is paid in ${block.rewardPaidAtBlock === null ? 'no block' : formatBlockNumber(block.rewardPaidAtBlock)}, where the protocol pays it in ${formatBlockNumber(at)}`,
+    };
+  return { kind: 'paid', at, reward: block.miningReward };
+}
+
+export function rewardPayment(block: RewardBlock): RewardPayment {
+  const reading = readRewardPayment(block);
+  switch (reading.kind) {
+    case 'contradiction':
+      throw new Error(reading.why);
+    case 'paid':
+      return {
+        kind: 'paid',
+        at: reading.at,
+        reward: parseShannons(
+          reading.reward,
+          `Block ${formatBlockNumber(block.number).slice(1)} reward`
+        ),
+      };
+    default:
+      return reading;
+  }
 }

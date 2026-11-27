@@ -5,7 +5,7 @@ import {
   mockItemReads,
   emptyPage,
   identityItem,
-  rankedPage,
+  holdersPage,
 } from '@/__tests__/utils/item-read-fixtures';
 import { expectPrompt } from '@/__tests__/utils/prompt-heading';
 import { collectionActivityFeedProducer } from '@/__tests__/msw/fixtures/collection-feed';
@@ -150,7 +150,7 @@ it('shows inactive identity state without manufacturing a live owner', async () 
   expect(within(region).getByText('No live owner')).toBeInTheDocument();
 });
 it('keeps holders visible independently of the records tabs and handles empty pages', async () => {
-  vi.mocked(api.getIdentityCollectionHolders).mockResolvedValue(rankedPage());
+  vi.mocked(api.getIdentityCollectionHolders).mockResolvedValue(holdersPage());
   render(<Page collectionId="dotbit" />);
   expect(await screen.findByText('No current holders.')).toBeInTheDocument();
   // re-pinned (PB-28, lane c2-assets): the layers open from the last five, then the tabs switch

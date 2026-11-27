@@ -12,6 +12,7 @@ import {
   chartUnitValue,
   formatChartExact,
   formatChartReadout,
+  rankedBars,
 } from '@/components/charts/chart-model';
 import { chartHardforkMarkers, rangePoints } from '@/components/charts/chart-detail';
 import { chartHead } from '@/components/charts/chart-head';
@@ -804,5 +805,49 @@ describe('29 chart variants', () => {
       label: 'Window',
       value: '2026-07-23 → 2026-07-29 · 10\u00a0blocks',
     });
+  });
+});
+
+// Lane K (polish 2026-11-26, 4.4): a ranking's bars are drawn on the first rank, not on the whole.
+// On the whole, Scripts' rows 2–20 were 10–40 px stubs and "Others beyond the top 20" could be the
+// longest bar on the page.
+describe('a ranking draws its bars on one scale, the ranks’ rounded maximum (lane K, 4.4)', () => {
+  it('scales each rank’s share to the ranks’ rounded maximum, cut in hundredths', () => {
+    // 26.20 %, 12.77 %, 11.25 % of 100: hundredths 2620, 1277, 1125 on a scale of 3000
+    const bars = rankedBars([BigInt(2620), BigInt(1277), BigInt(1125)], BigInt(10000));
+    expect(bars.scale).toBe(3000);
+    expect(bars.widths).toEqual([87.3333, 42.5667, 37.5]);
+    expect(rankedBars([BigInt(0)], BigInt(0)).widths).toEqual([0]);
+    expect(() => rankedBars([BigInt(11)], BigInt(10))).toThrow(/outside its whole/);
+  });
+
+  it('gives the remainder of a dated ranking no bar and the ranks the scale', () => {
+    const model = chartModel(CHART_BY_SLUG.get('most-utilized-scripts')!, utilized);
+    // Alpha holds half the whole: 5000 hundredths, on the round scale over it, 60 %
+    expect(model.rankedScale).toBe(6000);
+    expect(model.rankedRows?.map((row) => [row.label, row.width])).toEqual([
+      ['Alpha', 83.3333],
+      ['Others beyond the top 1', null],
+    ]);
+  });
+
+  it('draws a window’s miners on the scale of their shares', () => {
+    const model = chartModel(CHART_BY_SLUG.get('miner-address-distribution')!, {
+      ...miners,
+      restBlocks: 30,
+      data: [
+        { ...miners.data[0], blocksMined: 45, percentage: '45' },
+        {
+          minerLockHash: `0x${'b'.repeat(64)}`,
+          address: null,
+          minerName: 'Other Pool',
+          blocksMined: 25,
+          percentage: '25',
+        },
+      ],
+    });
+    // 45 % and 25 %: 4500 and 2500 hundredths on the round scale over them, 60 %
+    expect(model.rankedScale).toBe(6000);
+    expect(model.rankedRows?.map((row) => row.width)).toEqual([75, 41.6667]);
   });
 });

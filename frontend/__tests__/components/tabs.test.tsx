@@ -589,3 +589,45 @@ describe('a tab row’s aside (I2)', () => {
     expect(tabRowForm(roles, 'body', true, row.withCounts + asidePx - 1, asidePx)).toBe('names');
   });
 });
+
+// Polish lane H2's fix round (READ-H H3): a page whose count has its one home on a tab says it
+// elsewhere where the row draws none; the row tells it, before paint, and again when it changes.
+describe('TabLinks: tells the page whether it draws its counts', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  const CLASSES: TabLink<'tokens' | 'objects' | 'identities'>[] = [
+    { key: 'tokens', label: 'tokens', count: 731, href: '/inventory/tokens' },
+    { key: 'objects', label: 'objects', count: 5653, href: '/inventory/objects' },
+    { key: 'identities', label: 'identities', count: 4, href: '/inventory/identities' },
+  ];
+  it('says true where the row holds its line with its counts, false where it drops them', () => {
+    const wide = vi.fn();
+    stubChartWidth(1200);
+    const { unmount } = render(
+      <TabLinks
+        label="Inventory classes"
+        tabs={CLASSES}
+        current="objects"
+        command
+        onCounts={wide}
+      />
+    );
+    expect(wide).toHaveBeenLastCalledWith(true);
+    unmount();
+    const narrow = vi.fn();
+    stubChartWidth(300);
+    render(
+      <TabLinks
+        label="Inventory classes"
+        tabs={CLASSES}
+        current="objects"
+        command
+        onCounts={narrow}
+      />
+    );
+    expect(narrow).toHaveBeenLastCalledWith(false);
+    expect(screen.getByRole('link', { name: 'objects' })).toBeInTheDocument();
+  });
+});
