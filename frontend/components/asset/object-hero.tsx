@@ -18,6 +18,7 @@ import { TapOrHoverHint } from '@/components/ui/tap-or-hover-hint';
 import { formatCount, countNoun } from '@/lib/format-count';
 import { ageSeconds, CLOCK_BEHIND } from '@/lib/format-age';
 import { useClockText } from '@/components/ui/utc8-date';
+import { unitText } from '@/components/ui/units';
 import { eventHeadword, type ThingProtocol } from '@/lib/event-words';
 
 /**
@@ -353,8 +354,9 @@ export function CellLifeSentence({
   return (
     <>
       {state} {at} it held {ckb(BigInt(first.capacity))}
-      {then}
-      {after}
+      {/* its counts each one unit (the unit gate: a count breaks only between number and noun) */}
+      {unitText(then)}
+      {unitText(after)}
     </>
   );
 }

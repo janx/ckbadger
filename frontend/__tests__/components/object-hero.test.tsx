@@ -179,6 +179,9 @@ it('tells a move without a duration when the later header time runs backwards', 
 // over how many moves, never a difference the page computed ("so the cell grew by 13 CKB when it
 // moved", which named one move over several); and it says what is true of the state the cell is
 // in: a live cell "holds", a consumed one "held … when it was consumed", nothing in the present.
+// Re-pinned on purpose (polish lane L's fix round, READ-L L7): the sentence is drawn, so its counts
+// are units (`unitText`), each one unbreakable with a plain space inside (they were formatCount's
+// no-break spaces in a plain string)
 describe('the cell’s life in one sentence, in the state it is in', () => {
   const cell = (capacity: number, lockBytes: number, over: Partial<ItemCellVersion> = {}) =>
     v({
@@ -202,7 +205,7 @@ describe('the cell’s life in one sentence, in the state it is in', () => {
       isLive: true,
     });
     expect(said([a, b], 'object')).toBe(
-      'The object’s cell holds 320 CKB. At minting it held 307 CKB, its lock 53\u00a0bytes; after 1\u00a0move its lock is 66\u00a0bytes.'
+      'The object’s cell holds 320 CKB. At minting it held 307 CKB, its lock 53 bytes; after 1 move its lock is 66 bytes.'
     );
     expect(
       said([v({ capacity: '13400000000', occupiedCapacity: '13300000000', isLive: true })], 'token')
@@ -258,7 +261,7 @@ describe('the cell’s life in one sentence, in the state it is in', () => {
     const a = cell(307, 53);
     const b = cell(320, 66, { consumedByTx: `0x${'56'.repeat(32)}`, consumedAtBlock: 101 });
     expect(said([a, b], 'object')).toBe(
-      'The object’s last cell held 320 CKB when it was consumed. At minting it held 307 CKB, its lock 53\u00a0bytes; after 1\u00a0move its lock was 66\u00a0bytes.'
+      'The object’s last cell held 320 CKB when it was consumed. At minting it held 307 CKB, its lock 53 bytes; after 1 move its lock was 66 bytes.'
     );
     expect(said([a, b], 'object')).not.toMatch(/holds| is /);
   });
@@ -278,7 +281,7 @@ describe('the cell’s life in one sentence, in the state it is in', () => {
   it('says two growths over two moves as what minting held and what now holds, no difference', () => {
     const versions = [cell(307, 53), cell(313, 59), cell(320, 66, { isLive: true })];
     expect(said(versions, 'object')).toBe(
-      'The object’s cell holds 320 CKB. At minting it held 307 CKB, its lock 53\u00a0bytes; after 2\u00a0moves its lock is 66\u00a0bytes.'
+      'The object’s cell holds 320 CKB. At minting it held 307 CKB, its lock 53 bytes; after 2 moves its lock is 66 bytes.'
     );
     // no figure the page subtracted: neither 13 CKB nor 13 bytes, nor either step's 6 or 7
     expect(said(versions, 'object')).not.toMatch(/\b(13|6|7)\b/);
@@ -287,11 +290,11 @@ describe('the cell’s life in one sentence, in the state it is in', () => {
   it('says moves that changed no part of the cell by their count alone', () => {
     const versions = [cell(320, 53), cell(320, 53), cell(320, 53, { isLive: true })];
     expect(said(versions, 'object')).toBe(
-      'The object’s cell holds 320 CKB. At minting it held 320 CKB; it has moved 2\u00a0times since.'
+      'The object’s cell holds 320 CKB. At minting it held 320 CKB; it has moved 2 times since.'
     );
     const gone = [cell(320, 53), cell(320, 53)];
     expect(said(gone, 'token')).toBe(
-      'The token’s last cell held 320 CKB when it was consumed. At issue it held 320 CKB; it moved 1\u00a0time before its last cell was consumed.'
+      'The token’s last cell held 320 CKB when it was consumed. At issue it held 320 CKB; it moved 1 time before its last cell was consumed.'
     );
   });
 });
