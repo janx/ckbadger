@@ -16,6 +16,16 @@ describe('WhenBlock', () => {
       '/mainnet/blocks/6140203'
     );
   });
+
+  // polish lane L's fix round (READ-L L8): no separator ends a line. The dot stands with the
+  // block, so where the pair must break, it breaks before the dot ("2026-11-25 ·" over the block
+  // read as a dangling dot on every versions row)
+  it('keeps the separator with the block, never at a line’s end', () => {
+    render(<WhenBlock timestamp="1700000000000" block={6_140_203} />);
+    const tail = screen.getByRole('link', { name: '#6,140,203' }).closest('[data-nobreak]');
+    expect(tail).not.toBeNull();
+    expect(tail).toHaveTextContent(/^· #6,140,203$/);
+  });
 });
 
 describe('createdTime', () => {

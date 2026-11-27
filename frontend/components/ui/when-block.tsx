@@ -20,10 +20,15 @@ export const WHEN_BLOCK_PX = textPx(`2026-11-25 · ${WIDEST_BLOCK_NUMBER}`.lengt
 export function WhenBlock({ timestamp, block }: { timestamp: string; block: number }) {
   return (
     <span data-when-block="">
-      <NoBreak title={formatUtc8DateTime(timestamp)}>{formatUtc8Date(timestamp)}</NoBreak> ·{' '}
-      <AppLink look="inline" href={`/blocks/${block}`}>
-        {formatBlockNumber(block)}
-      </AppLink>
+      <NoBreak title={formatUtc8DateTime(timestamp)}>{formatUtc8Date(timestamp)}</NoBreak>{' '}
+      {/* the separator stands with the block: where the pair breaks, it breaks before the dot,
+          never leaving one at a line's end (polish lane L's fix round, READ-L L8) */}
+      <NoBreak>
+        ·{' '}
+        <AppLink look="inline" href={`/blocks/${block}`}>
+          {formatBlockNumber(block)}
+        </AppLink>
+      </NoBreak>
     </span>
   );
 }

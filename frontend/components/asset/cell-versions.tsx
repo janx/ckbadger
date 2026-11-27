@@ -1,11 +1,11 @@
 'use client';
 import { unitText } from '@/components/ui/units';
 import { eventHeadword, type ThingProtocol } from '@/lib/event-words';
-import { WhenBlock } from '@/components/ui/when-block';
+import { WHEN_BLOCK_PX, WhenBlock } from '@/components/ui/when-block';
 import { formatCount } from '@/lib/format-count';
 import { FoldToggle } from '@/components/ui/fold-toggle';
 import { transactionAtCellHref } from '@/lib/tx-cell-link';
-import { useId, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode, type CSSProperties } from 'react';
 import type { ItemCellVersions, ItemCellVersion } from '@/lib/api';
 import { AppLink } from '@/components/ui/app-link';
 import { CellBar } from '@/components/ui/cell-bar';
@@ -124,9 +124,12 @@ export function CellVersions({
         onFocus={() => setActive(key)}
         onBlur={() => setActive(null)}
         className={cn(
-          'border-row-rule text-small grid min-w-0 gap-3 border-b py-3 sm:grid-cols-[130px_minmax(0,1fr)_160px]',
+          'border-row-rule text-small grid min-w-0 gap-3 border-b py-3 sm:grid-cols-[var(--version-cols)]',
           active && active !== key && 'opacity-35'
         )}
+        // the first column at the width of "date · #block" at its widest, so the pair stands on one
+        // line (polish lane L's fix round, READ-L L8: at 130 px it broke on every row)
+        style={{ '--version-cols': `${WHEN_BLOCK_PX}px minmax(0,1fr) 160px` } as CSSProperties}
       >
         <div className="min-w-0">
           <AppLink look="key" href={`/cell/${v.txHash}-${v.outputIndex}`}>

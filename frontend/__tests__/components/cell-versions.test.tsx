@@ -1,5 +1,6 @@
 import { render, screen } from '@/__tests__/utils/test-utils';
 import { CellVersions } from '@/components/asset/cell-versions';
+import { WHEN_BLOCK_PX } from '@/components/ui/when-block';
 import { dotbitV4ProtocolProducer } from '@/__tests__/msw/fixtures/item-producer';
 import { expectPrompt } from '@/__tests__/utils/prompt-heading';
 import { ckbAddress } from '@/__tests__/utils/ckb-address';
@@ -73,6 +74,24 @@ it('names the first version by its protocol’s word for being made (lane L, 6.2
 
 // Rubbing × Song print, phase 5 (D13, D12): the default section is the versions, run on their
 // count; a caller that names the section (the boards' "CKB held") gives the heading whole.
+// polish lane L's fix round (READ-L L8): "2026-11-25 · #15,027,141" broke as "2026-11-25 ·" over
+// the block on every row, its column 130 px: the column takes the pair's width
+it('gives the first column the width of "date · #block" at its widest (lane L, L8)', () => {
+  const { container } = render(
+    <CellVersions
+      history={{ data: [dotbitV4ProtocolProducer.versions[0].cell], total: 1 }}
+      subject="alice.bit"
+      title="Cell versions"
+      protocol="dotbit"
+    />
+  );
+  const row = container.querySelector('[data-when-block]')!.closest('[tabindex]') as HTMLElement;
+  expect(row).toHaveClass('sm:grid-cols-[var(--version-cols)]');
+  expect(row.style.getPropertyValue('--version-cols')).toBe(
+    `${WHEN_BLOCK_PX}px minmax(0,1fr) 160px`
+  );
+});
+
 it('runs "cell versions" on the count of versions, and a named section on nothing', () => {
   const cells = dotbitV4ProtocolProducer.versions.map((version) => version.cell);
   const history = { data: cells, total: cells.length };
