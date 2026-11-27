@@ -23,6 +23,7 @@ import resolveConfig from 'tailwindcss/resolveConfig';
 import tailwindConfig from '@/tailwind.config';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { activityRead, ITEM_TYPE, unsentRow } from '@/__tests__/utils/activity-read';
+import { ALTERNATING_RUNS, alternatingKinds } from '@/__tests__/utils/alternating-kinds';
 
 vi.mock('@/src/navigation', async (importOriginal) => await importOriginal());
 vi.mock('@/lib/api', async (importOriginal) => {
@@ -1275,5 +1276,118 @@ describe('what a feed tells its runs (polish rulings 2 and 3)', () => {
     rerender(feed(asRows([newer, older, transfer]).map((r, i) => ({ ...r, fresh: i === 0 }))));
     expect(parts()).toEqual(['run of 2: 2 transactions → · 1 sender', 'row 99']);
     expect(document.querySelector('[data-role="activity-run"]')).toHaveClass('bg-jade/5');
+  });
+});
+
+// Polish 2026-11-27, the owner's ruling on ask 3 (lane F2): on the home feed the routine calls and
+// the transfers alternate, so its rows said one sentence three or four times. The home feed, and
+// only it, tells the runs to join a key's runs among the rows it read (`oneRunPerKey`): one row a
+// key, its counts over all its rows read, standing where its newest row stands. A key's rows read
+// are not its rows on chain: older rows of any key may stand past the read, so while they do every
+// run's counts say "so far", not only the last's. /activities and every asset's feed keep the
+// consecutive rule (Gate B's) exactly as they draw it.
+describe('one run per key, the home feed’s alone (ruling on ask 3)', () => {
+  const asRows = (rows: GlobalActivity[]) =>
+    rows.map((a) => ({
+      key: a.txHash,
+      subject: runSubject(a, activityTitleText(a)),
+      activity: a,
+      title: <ActivityTitle activity={a} />,
+      row: <ActivityRow activity={a} />,
+    }));
+  /** Each part drawn: a folded run by its count and its words, a row by its transaction. */
+  const parts = () =>
+    [...document.querySelectorAll('[data-role="activity-run"], article[data-feed-row]')].map(
+      (el) =>
+        el.getAttribute('data-role') === 'activity-run'
+          ? `run of ${el.getAttribute('data-run-count')}: ${el.querySelector('[data-role="run-count"]')!.textContent!.replace(/\s+/g, ' ')}`
+          : `row ${el.getAttribute('data-feed-row')}`
+    );
+  /** How many rows each part drawn holds, in order (a folded run its count, a row one). */
+  const runLengths = () =>
+    [...document.querySelectorAll('[data-role="activity-run"], article[data-feed-row]')].map(
+      (el) =>
+        el.getAttribute('data-role') === 'activity-run'
+          ? Number(el.getAttribute('data-run-count'))
+          : 1
+    );
+  // the first block of the alternating read: oracle, oracle, transfer, oracle × 3, script 1, transfer
+  const block = alternatingKinds(NOW).slice(0, 8);
+
+  it('joins a key’s runs into one row where its newest stands; every run so far while older rows stand', () => {
+    // a live feed's age, as the home feed draws it
+    render(<ActivityRuns age more onward="/activities" oneRunPerKey rows={asRows(block)} />);
+    expect(parts()).toEqual([
+      // the oracles' rows 0, 1, 3, 4 and 5, by its three oracles
+      'run of 5: 5 transactions so far → · 3 senders so far',
+      // the transfers' rows 2 and 7, each from its own sender
+      'run of 2: 2 transactions so far → · 2 senders so far',
+      `row ${block[6].txHash}`,
+    ]);
+    // each run's head is its newest row's: the oracles' row 0, the transfers' row 2
+    const heads = [
+      ...document.querySelectorAll('[data-role="activity-run"] [data-role="evidence"]'),
+    ];
+    expect(heads.map((e) => e.textContent)).toEqual([
+      `newest ${formatTimeAgo(block[0].timestamp, NOW)}`,
+      `newest ${formatTimeAgo(block[2].timestamp, NOW)}`,
+    ]);
+  });
+
+  it('counts each run whole when the rows given are every row there is', () => {
+    render(<ActivityRuns more={false} onward="/activities" oneRunPerKey rows={asRows(block)} />);
+    expect(parts()).toEqual([
+      'run of 5: 5 transactions → · 3 senders',
+      'run of 2: 2 transactions → · 2 senders',
+      `row ${block[6].txHash}`,
+    ]);
+  });
+
+  it('draws the first maxRuns of the joined runs, each holding all its rows read', () => {
+    const read = alternatingKinds(NOW);
+    render(<ActivityRuns more onward="/activities" oneRunPerKey maxRuns={3} rows={asRows(read)} />);
+    // the oracles' 40 rows, the transfers' 16, script 1's rows 6 and 62: the rows of the keys not
+    // drawn (scripts 2 to 7) are read, not drawn
+    expect(runLengths()).toEqual([40, 16, 2]);
+  });
+
+  it('refuses to join runs on a feed that opens runs in place: their rows do not stand together', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() => render(<ActivityRuns more={false} oneRunPerKey rows={asRows(block)} />)).toThrow(
+      'a feed that joins a key’s runs opens none in place: a joined run’s rows do not stand together in time'
+    );
+  });
+
+  // The guards: the same 64 rows on /activities and on a token's feed fold as they did, each
+  // consecutive run one row (2, 1, 3, 1, 1 in each of eight blocks), nothing joined.
+  it('leaves /activities as it was: the same read folds its consecutive runs', async () => {
+    const read = alternatingKinds(NOW);
+    vi.mocked(api.getGlobalActivities).mockResolvedValue(
+      pagedRead({ data: read, limit: 64, hasMore: false, nextCursor: null })
+    );
+    render(<ActivitiesStreamExplorer />);
+    await screen.findAllByRole('article');
+    expect(runLengths()).toEqual(ALTERNATING_RUNS);
+    expect(document.querySelector('[data-role="activity-run"]')).toHaveTextContent(
+      /all 2 transactions ↓ · 2 senders/
+    );
+  });
+
+  it('leaves a token’s own feed as it was: rows that did not move its token fold consecutively', async () => {
+    const read = alternatingKinds(NOW);
+    render(
+      <AssetFeed
+        queryKey="alternating-token"
+        scope="Every transaction that moved X"
+        plain
+        mark="tokens"
+        token={{ typeHash: `0x${'ee'.repeat(32)}`, symbol: 'X', decimals: 0 }}
+        loadActivities={async () =>
+          pagedRead({ data: read, total: read.length, limit: 64, hasMore: false, nextCursor: null })
+        }
+        loadTransactions={vi.fn()}
+      />
+    );
+    await waitFor(() => expect(runLengths()).toEqual(ALTERNATING_RUNS));
   });
 });

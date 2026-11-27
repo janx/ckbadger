@@ -372,6 +372,66 @@ describe('foldRuns: a row that stands alone (ruling 3)', () => {
   });
 });
 
+// Polish 2026-11-27, the owner's ruling on ask 3 (lane F2): on the home feed the routine calls and
+// the transfers alternate, so its rows said one sentence three or four times. There, and only there,
+// a key's runs among the rows given are one run (`oneRunPerKey`): it holds every row of the key and
+// stands where its first row, the newest, stands; a row that stands alone keeps its place and is
+// joined to nothing. The five points of the key do not move, and without the option nothing changes.
+describe('foldRuns: one run per key (the home feed, ruling on ask 3)', () => {
+  const key = (row: string) => row[0];
+  const moved = (row: string) => row.endsWith('*');
+  const joined = (rows: string[], alone?: (row: string) => boolean) =>
+    foldRuns(rows, key, alone, { oneRunPerKey: true });
+
+  it('joins the runs of a key wherever they stand: A B A B A is A, then B, in the order of their newest', () => {
+    expect(joined(['a1', 'b1', 'a2', 'b2', 'a3'])).toEqual([
+      ['a1', 'a2', 'a3'],
+      ['b1', 'b2'],
+    ]);
+    // the run whose newest row is first stands first
+    expect(joined(['b1', 'a1', 'a2', 'b2', 'c1', 'a3'])).toEqual([
+      ['b1', 'b2'],
+      ['a1', 'a2', 'a3'],
+      ['c1'],
+    ]);
+  });
+
+  it('joins nothing to a row that stands alone, which keeps its place between nothing', () => {
+    // an alone row between two runs of A: the two are one run, at A's newest; the row after it
+    expect(joined(['a1', 'a2', 'x1*', 'a3'], moved)).toEqual([['a1', 'a2', 'a3'], ['x1*']]);
+    // two alone rows of one key are never one run, and each keeps its place among the others
+    expect(joined(['a1*', 'b1', 'a2*', 'b2'], moved)).toEqual([['a1*'], ['b1', 'b2'], ['a2*']]);
+  });
+
+  it('never asks the key of a row that stands alone', () => {
+    const asked: string[] = [];
+    foldRuns(
+      ['a1', 'b1*', 'a2'],
+      (row) => {
+        asked.push(row);
+        return row[0];
+      },
+      moved,
+      { oneRunPerKey: true }
+    );
+    expect(asked).toEqual(['a1', 'a2']);
+  });
+
+  it('holds every row once, in its order within its run', () => {
+    const rows = ['a1', 'b1', 'c1', 'a2', 'c2', 'b2', 'a3', 'd1', 'c3'];
+    const runs = joined(rows);
+    expect(runs.flat().sort()).toEqual([...rows].sort());
+    for (const run of runs) expect(run).toEqual(rows.filter((r) => r[0] === run[0][0]));
+    expect(runs.map((run) => run[0][0])).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('folds consecutive rows only, as before, without the option', () => {
+    const rows = ['a1', 'b1', 'a2', 'b2', 'a3'];
+    expect(foldRuns(rows, key, undefined, { oneRunPerKey: false })).toEqual(rows.map((r) => [r]));
+    expect(foldRuns(rows, key, undefined, {})).toEqual(foldRuns(rows, key));
+  });
+});
+
 // The live feeds (re-captured for the P3 follow-up, and again at the third read's head, 574cb27d,
 // after the item resolver of 0ab62b48 (T NOTE-7); the capture is said in the fixture: the first
 // page of /activities and of its token, object, identity and DAO filters, read through this lane's
@@ -388,6 +448,7 @@ describe('foldRuns: a row that stands alone (ruling 3)', () => {
 // only where the number of Godwoken Withdrawal Lock outputs changed, 2 to 5); the run, #21,016,902
 // to #21,016,521, holds transactions that moved six sets of five tokens of the one standard.
 const LIVE_ALL_RUNS = [2, 3, 1, 3, 2, 6, 2, 6, 5, 12, 2, 6];
+const LIVE_ALL_JOINED = [4, 36, 10];
 const LIVE_TOKEN_RUNS = [29];
 const LIVE_TOKEN_MIXED = new Set([
   'USDC',
@@ -427,6 +488,23 @@ describe('the rule on the live feeds', () => {
     expect(feeds.all).toHaveLength(50);
     const runs = runsOf(feeds.all);
     expect(runs.map((r) => r.length)).toEqual(LIVE_ALL_RUNS);
+  });
+
+  // The home feed's join (ruling on ask 3): the same 50 rows, a key one run. Their twelve runs are
+  // three keys: the two pairs of Bitcoin SPV Type Lock calls (the page's first rows), the .bit time
+  // cells' 36 rows and the 10 CKB transfers between them; each run where its newest row stands.
+  it('joins the first page of the whole feed into one run per key', () => {
+    const keyOf = (a: GlobalActivity) => runKey(subject(a));
+    const runs = foldRuns(feeds.all, keyOf, undefined, { oneRunPerKey: true });
+    const keys = runs.map((run) => keyOf(run[0]));
+    expect(new Set(keys).size).toBe(runs.length);
+    expect(runs.flat()).toHaveLength(50);
+    for (const run of runs)
+      expect(run).toEqual(feeds.all.filter((a) => keyOf(a) === keyOf(run[0])));
+    expect(runs.map((run) => feeds.all.indexOf(run[0]))).toEqual(
+      [...new Set(feeds.all.map(keyOf))].map((k) => feeds.all.findIndex((a) => keyOf(a) === k))
+    );
+    expect(runs.map((r) => r.length)).toEqual(LIVE_ALL_JOINED);
   });
 
   it('folds transfers of different tokens of one standard into one run, naming the standard', () => {

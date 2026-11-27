@@ -154,7 +154,8 @@ function standsAlone(r: FeedRow): boolean {
  * A feed of a fixed number of rows (the home feed, the owner's ruling 2 of the polish review,
  * 2026-11-26) reads more rows than it draws and draws its first `maxRuns` runs, a run one row; it
  * opens no run in place (`onward`): its count goes on to the whole list, so the feed's row count
- * never changes under a poll or a click.
+ * never changes under a poll or a click. It also says a kind once (`oneRunPerKey`, the owner's
+ * ruling on ask 3, 2026-11-27): a key's runs among the rows read are one.
  */
 export function ActivityRuns({
   rows,
@@ -163,6 +164,7 @@ export function ActivityRuns({
   showScriptDetails = true,
   maxRuns,
   onward,
+  oneRunPerKey = false,
 }: {
   rows: readonly FeedRow[];
   /**
@@ -181,15 +183,28 @@ export function ActivityRuns({
   maxRuns?: number;
   /**
    * Where a run's count goes on to, for a feed that opens no run in place (the home feed's
-   * /activities, where the same run stands folded by the same rule and opens): its runs are never
-   * drawn open. A run opened there would grow the page beside its neighbour, and the read a poll
-   * slides could take the opened run out of the rows drawn, under the reader. Absent: a run opens
-   * in place.
+   * /activities, where the same transactions stand in their places, their consecutive runs folded
+   * by the same rule and opened there): its runs are never drawn open. A run opened there would
+   * grow the page beside its neighbour, and the read a poll slides could take the opened run out of
+   * the rows drawn, under the reader. Absent: a run opens in place.
    */
   onward?: string;
+  /**
+   * Whether a key's runs among the rows given are one (`foldRuns`'s `oneRunPerKey`): the home feed
+   * alone, which says a kind once (the owner's ruling on ask 3 of the polish review, 2026-11-27).
+   * A joined run counts every row of its key given and stands where its newest stands. Its rows do
+   * not stand together in time, so it never opens in place: such a feed goes `onward`. And a run of
+   * any key may go on in the rows older than the given, so with `more` every run says "so far",
+   * not only the last.
+   */
+  oneRunPerKey?: boolean;
 }) {
   if (maxRuns !== undefined && (!Number.isSafeInteger(maxRuns) || maxRuns <= 0))
     throw new Error(`a feed draws a positive whole number of runs, not ${maxRuns}`);
+  if (oneRunPerKey && onward === undefined)
+    throw new Error(
+      'a feed that joins a key’s runs opens none in place: a joined run’s rows do not stand together in time'
+    );
   // the list the rows stand in, which each run's toggle names (aria-controls)
   const listId = useId();
   // the rows of the runs the reader opened, by their keys
@@ -199,10 +214,12 @@ export function ActivityRuns({
   // a row's run's head, by the row's key: the first of its rows the run was drawn with
   const heads = useRef(new Map<string, string>());
   const taken = new Set<string>();
-  const everyRun = foldRuns(rows, (r) => runKey(subjectOf(r)), standsAlone);
+  const everyRun = foldRuns(rows, (r) => runKey(subjectOf(r)), standsAlone, { oneRunPerKey });
   const shown = maxRuns === undefined ? everyRun : everyRun.slice(0, maxRuns);
-  // the last run drawn may go on past the rows read only when no run of the rows read follows it
-  const lastGoesOn = more && shown.length === everyRun.length;
+  // which run drawn may go on past the rows read, while older rows are unread: consecutive, the
+  // last drawn only when no run of the rows read follows it; one run per key, every one
+  const goesOn = (at: number) =>
+    more && (oneRunPerKey || (shown.length === everyRun.length && at === shown.length - 1));
   const runs = shown.map((run) => {
     if (run.length === 1) return { run, head: null, isOpen: true };
     const head =
@@ -255,7 +272,7 @@ export function ActivityRuns({
             age={age}
             className={lead.className}
             fresh={run.some((r) => r.fresh)}
-            final={!(lastGoesOn && at === runs.length - 1)}
+            final={!goesOn(at)}
             {...(onward === undefined
               ? { open: isOpen, controls: listId, onToggle: () => toggle(run, isOpen) }
               : { onward })}

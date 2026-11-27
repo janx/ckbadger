@@ -42,13 +42,20 @@
  * shows none of them. Nothing is summed: a run counts its rows, the parties that sent
  * (`runSenders`, read from every party's tags in the route's `partyIds`, drawn or not) and, a run
  * of token rows, its tokens (`runTokens`, ruling 6 of gate P), and its newest time is its first
- * row's (a feed is newest first). A run is consecutive by definition: it never crosses a row whose
- * key differs, so a row that says something else ends it.
+ * row's (a feed is newest first). A run is consecutive by definition (on every feed but the home
+ * feed, below): it never crosses a row whose key differs, so a row that says something else ends
+ * it.
  *
  * A run folds within the rows a feed has loaded. A cursor-paginated feed folds within its page: a
  * run that goes on into the next page is a second run there; a feed that appends older pages to
  * the rows it shows (the activities stream) folds across what it has appended, because those rows
  * are consecutive on the screen.
+ *
+ * One feed joins a key's runs (`foldRuns`'s `oneRunPerKey`): the home feed, which draws a few rows
+ * of the latest it read (the owner's ruling on ask 3 of the polish review, 2026-11-27: the routine
+ * calls and the transfers alternate on chain, so its rows said one sentence three or four times).
+ * There a run is every row of its key among the rows read, standing where its newest stands; the
+ * key is the same five points.
  *
  * A row a feed says stands alone is never folded, whatever its key: its own run, and the end of the
  * run before it (`foldRuns`'s `alone`). That is a fact the feed has of the row, not a sixth point of
@@ -151,30 +158,52 @@ export function runTokens(subjects: readonly RunSubject[]): number | null {
   return ids.size;
 }
 
+/** How `foldRuns` gathers the rows of a key. */
+export interface FoldOptions {
+  /**
+   * One run per key among the rows given, wherever its rows stand: a key's runs are joined into
+   * one, which stands where its first row stands (in a feed, newest first, its newest), and every
+   * other run keeps its place. A row that stands alone is joined to nothing and keeps its place.
+   * The home feed alone gives it (the owner's ruling on ask 3 of the polish review, 2026-11-27):
+   * the routine calls and the transfers alternate on chain, so its few rows said one sentence three
+   * or four times. Every other feed folds consecutive rows only (Gate B's rule): absent or false.
+   */
+  oneRunPerKey?: boolean;
+}
+
 /**
  * The feed's rows in runs, in order: consecutive rows with one key are one run (a run of one is an
- * ordinary row). Every row is in exactly one run, in its place. A row `alone` says stands alone is
- * a run of its own and is never compared (its key is not asked): the rows before and after it are
- * not consecutive, so they never fold across it.
+ * ordinary row); with `oneRunPerKey`, every row of a key, consecutive or not. Every row is in
+ * exactly one run, in its order within it, and a run stands where its first row stands. A row
+ * `alone` says stands alone is a run of its own and is never compared (its key is not asked):
+ * consecutive, the rows before and after it are not, so they never fold across it.
  */
 export function foldRuns<T>(
   rows: readonly T[],
   keyOf: (row: T) => string,
-  alone: (row: T) => boolean = () => false
+  alone: (row: T) => boolean = () => false,
+  { oneRunPerKey = false }: FoldOptions = {}
 ): T[][] {
   const runs: T[][] = [];
-  // the key of the run the next row may continue; null after a row that stands alone
-  let last: string | null = null;
+  // the run the next row of a key continues, by its key: consecutive, only the last run's (none
+  // after a row that stands alone); one run per key, every key's
+  const open = new Map<string, T[]>();
   for (const row of rows) {
     if (alone(row)) {
       runs.push([row]);
-      last = null;
+      if (!oneRunPerKey) open.clear();
       continue;
     }
     const key = keyOf(row);
-    if (last !== null && key === last) runs[runs.length - 1].push(row);
-    else runs.push([row]);
-    last = key;
+    const run = open.get(key);
+    if (run !== undefined) {
+      run.push(row);
+      continue;
+    }
+    const started = [row];
+    runs.push(started);
+    if (!oneRunPerKey) open.clear();
+    open.set(key, started);
   }
   return runs;
 }
