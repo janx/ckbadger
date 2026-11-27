@@ -208,10 +208,10 @@ export function CompositionSet({
           <span className="text-text-bright font-medium tabular-nums">
             {!totalStated
               ? `${n(fully)} of ${n(total)}`
-              : fully === total
-                ? 'all'
-                : fully === 0
-                  ? 'none'
+              : fully === 0
+                ? 'none'
+                : fully === total
+                  ? 'all'
                   : n(fully)}
           </span>{' '}
           <span className="text-text">

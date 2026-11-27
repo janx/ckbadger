@@ -81,6 +81,16 @@ describe('CompositionSet under a figure that states the set’s size (2.3)', () 
     expect(set).toHaveTextContent(/^40 fully on-chain/);
     expect(set).not.toHaveTextContent(/of 100/);
   });
+  // Fix round (READ-F F3): a set with no member makes no positive statement. A cluster with no
+  // live object read "0 objects live" over "all fully on-chain" (0 === 0).
+  it('says "none fully on-chain" of an empty set, never "all"', () => {
+    const empty = { ...counts, btc_ckb: 0 };
+    render(<CompositionSet counts={empty} total={0} totalStated />);
+    const set = screen.getByRole('group', { name: 'Object composition' });
+    expect(set).toHaveTextContent(/^none fully on-chain/);
+    expect(set).not.toHaveTextContent(/\ball\b/);
+  });
+
   it('keeps "N of M" where no figure states the size (the inventory, an address)', () => {
     render(<CompositionSet counts={counts} total={5040} />);
     expect(screen.getByRole('group', { name: 'Object composition' })).toHaveTextContent(
