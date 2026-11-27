@@ -386,7 +386,8 @@ describe('ParticipantRefView: a party is a link, its roles and "unresolved" are 
     address: p.address ?? null,
     lockHash: p.lockHash ?? null,
     lockHashPrefix: p.lockHashPrefix ?? null,
-    roles: ['owner'],
+    // re-pinned on purpose (polish lane H, 2.4): a role the API sends, said in words
+    roles: ['owner_to'],
     sent: false,
   });
 
@@ -395,7 +396,7 @@ describe('ParticipantRefView: a party is a link, its roles and "unresolved" are 
       <ParticipantRefView size="row" compact participant={party({ lockHash: LOCK })} />
     );
     expect(inkOf(screen.getByRole('link'))).toBe(READING);
-    expect(inkOf(screen.getByText('owner'))).toBe(QUIET);
+    expect(inkOf(screen.getByText('new owner'))).toBe(QUIET);
     unmount();
     render(<ParticipantRefView size="row" participant={party({ lockHash: LOCK })} />);
     expect(inkOf(screen.getByRole('link'))).toBe(READING);
