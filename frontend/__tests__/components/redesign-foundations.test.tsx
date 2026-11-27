@@ -161,7 +161,20 @@ describe('exact capacity and cell anatomy', () => {
       backgroundColor: 'var(--c-gold)',
     });
     expect(screen.getByText('61.00%')).toBeInTheDocument();
-    expect(container.textContent).toContain('61.00000000 CKB');
+    // re-pinned on purpose (polish lane L, 6.1; R5: the column form is a table column's, and this is
+    // a legend of figures): the summary form, exact in the title (it was "61.00000000 CKB")
+    expect(container.textContent).toContain('61 CKB');
+    expect(container.textContent).not.toContain('61.00000000');
+  });
+  // Polish lane L (6.1): the parts are a partition of the total: their shares read as parts of 100
+  it('writes its parts’ shares as parts of 100 (lane L, 6.1)', () => {
+    render(<CapacityPartition subject="Bob" total="3" occupied="1" free="1" daoFree="1" />);
+    // thirds: no third may take the one hundredth alone, so each keeps its cut 33.33 (the
+    // standing rules; the case is with the owner)
+    expect(screen.getAllByText('33.33%')).toHaveLength(3);
+    render(<CapacityPartition subject="Carol" total="1000000" occupied="571666" free="428334" />);
+    expect(screen.getByText('57.17%')).toBeInTheDocument();
+    expect(screen.getByText('42.83%')).toBeInTheDocument();
   });
   it('fails with subject context instead of repairing a broken capacity partition', () => {
     expect(() =>
