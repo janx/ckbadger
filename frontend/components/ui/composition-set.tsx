@@ -285,7 +285,9 @@ export function CompositionSet({
               !filter.selected ? 'border-jade text-text-bright' : 'border-base-border text-text-dim'
             )}
           >
-            All <span className="text-text-bright tabular-nums">{n(total)}</span>
+            {/* the whole the inventory's class tab counts, its one home (polish lane H2, 2.3: "All
+                5,653" under "objects 5,653"); the tiers' chips carry their split */}
+            All
           </button>
           {legend.map((tier) => (
             <button

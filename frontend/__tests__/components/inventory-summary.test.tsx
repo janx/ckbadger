@@ -25,9 +25,10 @@ describe('Inventory global summary', () => {
   // Re-pinned on purpose (I2, READ-E E1, E8): the objects' figures are the notes under the list,
   // visible (they were the class tab's title, and the composition's undrawn caption)
   it('keeps global item, collection and pending coverage distinct from one result page', () => {
-    render(<InventoryNotes summary={summary} assetType="object" />);
+    render(<InventoryNotes summary={summary} assetType="object" list={summary.anchor} />);
+    // re-pinned on purpose (polish lane H2): each figure's block, and the collections' count is the class tab's
     expect(screen.getByTestId('inventory-notes')).toHaveTextContent(
-      '90 of 200 collections are fully on-chain, so are 4,200 live objects; 17 await DOB decoding.'
+      '90 collections are fully on-chain, so are 4,200 live objects; 17 await DOB decoding.'
     );
   });
 
@@ -37,20 +38,23 @@ describe('Inventory global summary', () => {
   // notes are built from its own fields only)
   it('says each class’s own words and its totals’ canonical anchor under the list', () => {
     const words = (assetType: 'token' | 'object' | 'identity', s = summary) => {
-      const { unmount } = render(<InventoryNotes summary={s} assetType={assetType} />);
+      const { unmount } = render(
+        <InventoryNotes summary={s} assetType={assetType} list={s.anchor} />
+      );
       const notes = screen.getByTestId('inventory-notes');
       const text = notes.textContent!.replace(/\u00a0/g, ' ');
       const link = within(notes).queryByRole('link');
       unmount();
       return { text, href: link?.getAttribute('href') ?? null };
     };
-    const totals = 'Canonical totals at block #123; the list can lag behind them.';
+    // re-pinned on purpose (polish lane H2): each figure's block, and the collections' count is the class tab's
+    const totals = 'Canonical totals and the list at block #123.';
     expect(words('token')).toEqual({ text: totals, href: '/mainnet/blocks/123' });
     expect(words('identity').text).toBe(
       `4 naming systems: every identity’s record lives in its cell on CKB. ${totals}`
     );
     expect(words('object').text).toBe(
-      `90 of 200 collections are fully on-chain, so are 4,200 live objects; 17 await DOB decoding. ${totals}`
+      `90 collections are fully on-chain, so are 4,200 live objects; 17 await DOB decoding. ${totals}`
     );
     expect(words('token', { ...summary, anchor: null })).toEqual({
       text: 'Canonical totals of an empty index; the list can lag behind them.',
@@ -108,6 +112,55 @@ it('consumes a real cached pending-page and independent canonical summary respon
 });
 
 it('says the pending items of a real summary in its notes', () => {
-  render(<InventoryNotes summary={inventoryProducer.summary} assetType="object" />);
+  render(
+    <InventoryNotes
+      summary={inventoryProducer.summary}
+      assetType="object"
+      list={inventoryProducer.summary.anchor}
+    />
+  );
   expect(screen.getByTestId('inventory-notes')).toHaveTextContent('2 await DOB decoding');
+});
+
+// Polish lane H2 (finding 2.4, BRIEF-H2 point 2): "Canonical totals at block #N; the list can lag
+// behind them." told a reader to doubt the list and not how far. The API serves both blocks: the
+// totals' (the summary's anchor) and the list's (its page's anchor, null where its rows span more
+// than one block). And (2.3) the objects' sentence said the collections' count the class tab says.
+describe('Inventory notes · each figure’s block (polish H2)', () => {
+  const notesOf = (
+    assetType: 'token' | 'object' | 'identity',
+    list: { blockNumber: number; blockHash: string } | null
+  ) => {
+    const { unmount } = render(
+      <InventoryNotes summary={summary} assetType={assetType} list={list} />
+    );
+    const notes = screen.getByTestId('inventory-notes');
+    const text = notes.textContent!.replace(/ /g, ' ');
+    const links = within(notes)
+      .queryAllByRole('link')
+      .map((a) => a.getAttribute('href'));
+    unmount();
+    return { text, links };
+  };
+
+  it('says the totals’ block and the list’s, each a link', () => {
+    expect(notesOf('token', { blockNumber: 120, blockHash: '0x02' })).toEqual({
+      text: 'Canonical totals at block #123, the list as of #120.',
+      links: ['/mainnet/blocks/123', '/mainnet/blocks/120'],
+    });
+    expect(notesOf('token', { blockNumber: 123, blockHash: '0x01' })).toEqual({
+      text: 'Canonical totals and the list at block #123.',
+      links: ['/mainnet/blocks/123'],
+    });
+    expect(notesOf('token', null)).toEqual({
+      text: 'Canonical totals at block #123; the list’s counts span more than one block.',
+      links: ['/mainnet/blocks/123'],
+    });
+  });
+
+  it('says how many collections are fully on-chain without the count the class tab states', () => {
+    expect(notesOf('object', { blockNumber: 123, blockHash: '0x01' }).text).toBe(
+      '90 collections are fully on-chain, so are 4,200 live objects; 17 await DOB decoding. Canonical totals and the list at block #123.'
+    );
+  });
 });

@@ -337,7 +337,11 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
                     <div className="space-y-3">
                       {assetsAt && <Pager mode="pages" label={classLabel} {...assetsAt} />}
                       {summary.data && (
-                        <InventoryNotes summary={summary.data} assetType={assetType} />
+                        <InventoryNotes
+                          summary={summary.data}
+                          assetType={assetType}
+                          list={assets.data.anchor}
+                        />
                       )}
                     </div>
                   </div>
