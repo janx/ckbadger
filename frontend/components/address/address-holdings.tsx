@@ -863,8 +863,10 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
                             </Link>{' '}
                             · <Utc8Date timestamp={eventTimestamp} />
                           </span>
+                          {/* a list of rows, not a table column (R5; polish lane L, 6.1): the
+                              summary form, exact in its title */}
                           <CkbAmount
-                            form="column"
+                            form="summary"
                             shannons={BigInt(cell.capacity)}
                             signed={false}
                             tone="plain"
@@ -919,7 +921,7 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
                         )}
                       </span>
                       <span className="text-text-bright max-w-full text-right tabular-nums [overflow-wrap:anywhere]">
-                        <TokenAmount form="column" amount={t.balance} decimals={t.decimals} />{' '}
+                        <TokenAmount form="summary" amount={t.balance} decimals={t.decimals} />{' '}
                         <span className="text-text-dim">{t.symbol}</span>
                       </span>
                     </div>

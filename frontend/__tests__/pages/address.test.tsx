@@ -1732,6 +1732,29 @@ describe('Address board · F2 blocks', () => {
     expect(balance).toHaveTextContent('9,590,000 CKB in 5 deposits');
   });
 
+  // Polish lane L (6.1, R5): the holdings' DAO cells and tokens are lists of rows, not table
+  // columns: each amount in the summary form, its exact value in its title where it is cut. They
+  // were the padded column form ("360,095.99998462 CKB", "670,734,836.00000000 CKB").
+  it('writes the DAO cells’ and the tokens’ amounts in the summary form (lane L, 6.1)', async () => {
+    render(<AddressDetailPage />);
+    const tokens = await section(/Tokens$/);
+    await within(tokens).findAllByText('iCKB');
+    const tokenAmounts = Array.from(
+      tokens.querySelectorAll<HTMLElement>('[data-token-row] [data-token-amount]')
+    );
+    expect(tokenAmounts.length).toBeGreaterThan(0);
+    for (const a of tokenAmounts) expect(a).toHaveAttribute('data-form', 'summary');
+    const dao = await section(/Nervos DAO deposits$/);
+    await waitFor(() => expect(dao.querySelectorAll('[data-dao-cell]').length).toBeGreaterThan(0));
+    const daoAmounts = Array.from(
+      dao.querySelectorAll<HTMLElement>('[data-dao-cell] [data-ckb-amount]')
+    );
+    for (const a of daoAmounts) {
+      expect(a).toHaveAttribute('data-form', 'summary');
+      expect(a.textContent).not.toMatch(/\.\d{3}/);
+    }
+  });
+
   it('shows a token type hash only beside names that occur twice (BA-32)', async () => {
     render(<AddressDetailPage />);
     const tokens = await section(/Tokens$/);
@@ -1796,9 +1819,11 @@ describe('Address board · F2 blocks', () => {
     ]);
     const dao = await section(/Nervos DAO deposits$/);
     await waitFor(() => expect(dao.querySelectorAll('[data-dao-cell]').length).toBe(5));
+    // re-pinned on purpose (polish lane L, 6.1): a DAO cell's row is the summary form, so a whole
+    // amount reads "5,240,000 CKB" (it was the padded column form, "5,240,000.00000000 CKB")
     expect(
       Array.from(dao.querySelectorAll('[data-dao-cell] [data-ckb-amount]')).map(
-        (amount) => amount.textContent?.match(/^([\d,]+)\.0+ CKB$/)?.[1]
+        (amount) => amount.textContent?.match(/^([\d,]+) CKB$/)?.[1]
       )
     ).toEqual(['5,240,000', '3,500,000', '600,000', '200,000', '50,000']);
     expect(
@@ -2004,9 +2029,11 @@ describe('Address board · F2 blocks', () => {
       limit: 20,
       cursor: undefined,
     });
+    // re-pinned on purpose (polish lane L, 6.1): a DAO cell's row is the summary form, so a whole
+    // amount reads "5,240,000 CKB" (it was the padded column form, "5,240,000.00000000 CKB")
     expect(
       Array.from(dao.querySelectorAll('[data-dao-cell] [data-ckb-amount]')).map(
-        (amount) => amount.textContent?.match(/^([\d,]+)\.0+ CKB$/)?.[1]
+        (amount) => amount.textContent?.match(/^([\d,]+) CKB$/)?.[1]
       )
     ).toEqual(['50,000', '200,000', '600,000', '3,500,000', '5,240,000']);
   });
