@@ -276,7 +276,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
             </p>
           ) : (
             <p className="text-text text-body max-w-measure">
-              Issued in{' '}
+              {eventHeadword('m-nft', 'create')} in{' '}
               <AppLink href={classHref} look="inline">
                 {className}
               </AppLink>{' '}
@@ -316,7 +316,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               <dd className="text-text-bright">
                 #<AssetCount value={item.tokenIndex} />{' '}
                 <span className="text-text-dim">
-                  of <AssetCount value={item.class.issued} /> issued ·{' '}
+                  of <AssetCount value={item.class.issued} /> {eventWord('m-nft', 'create')} ·{' '}
                   <AssetCount value={item.class.total} /> planned
                 </span>
               </dd>
@@ -659,7 +659,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                 <CompositionBadge tier={collection.data.composition.tier} size="sm" />
               )}
               <span>
-                issued by{' '}
+                {eventWord('m-nft', 'create')} by{' '}
                 {item.issuer === null
                   ? 'no m-NFT issuer this index reads'
                   : (item.issuer.name ?? 'an unnamed issuer')}

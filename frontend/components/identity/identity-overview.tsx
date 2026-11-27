@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { eventHeadword } from '@/lib/event-words';
+import { eventHeadword, eventWord } from '@/lib/event-words';
 import { HeadId } from '@/components/ui/head-id';
 import { PartReadError, readPart } from '@/components/read-failure';
 import type { DotbitBitCellRef, DotCellItem, DotCellPartyRef, ItemProtocol } from '@/lib/api';
@@ -415,7 +415,7 @@ export function identityFacts({
         ownerFact(protocol, physicalSince(protocol, 'creation')),
         blockFact(eventHeadword('did_ckb', 'create'), first.timestamp, first.blockNumber),
         ...(protocol.versions.length > 1
-          ? [blockFact('Last updated', last.timestamp, last.blockNumber)]
+          ? [blockFact(`Last ${eventWord('did_ckb', 'update')}`, last.timestamp, last.blockNumber)]
           : []),
         { label: 'Expiry', size: 'body', value: <span className="text-text">none</span> },
         heldFact(protocol, isLive),
@@ -552,7 +552,7 @@ export function IdentitySummary({
           ) : (
             <>
               {/* the account cell's own registered_at, named as its (READ-L L11) */}
-              Its account cell says it was registered on{' '}
+              Its account cell says it was {eventWord('dotbit', 'create')} on{' '}
               <B>
                 <NoBreak>{formatUtc8Date(registered * 1000)}</NoBreak>
               </B>
@@ -612,7 +612,7 @@ export function IdentitySummary({
       };
       body = (
         <>
-          Minted on{' '}
+          {eventHeadword('bit_cell', 'create')} on{' '}
           <B>
             <NoBreak>{formatUtc8Date(mint.timestamp)}</NoBreak>
           </B>{' '}
@@ -666,7 +666,7 @@ export function IdentitySummary({
       ];
       body = (
         <>
-          A Web5 identity, created on{' '}
+          A Web5 identity, {eventWord('did_ckb', 'create')} on{' '}
           <B>
             <NoBreak>{formatUtc8Date(versions[0].cell.timestamp)}</NoBreak>
           </B>
@@ -674,7 +674,8 @@ export function IdentitySummary({
           {versions.length > 1 && (
             <>
               {' '}
-              Its document was updated {times(versions.length - 1)}, most recently on{' '}
+              Its document was {eventWord('did_ckb', 'update')} {times(versions.length - 1)}, most
+              recently on{' '}
               <B>
                 <NoBreak>{formatUtc8Date(last.cell.timestamp)}</NoBreak>
               </B>
@@ -697,7 +698,7 @@ export function IdentitySummary({
       ).addresses.map((a) => a.coin);
       body = (
         <>
-          Registered on{' '}
+          {eventHeadword('dotcell', 'create')} on{' '}
           <B>
             <NoBreak>{formatUtc8Date(versions[0].cell.timestamp)}</NoBreak>
           </B>

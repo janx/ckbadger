@@ -600,7 +600,8 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
                   {cluster.data.createdAtBlock !== null && (
                     <>
                       {' '}
-                      · created at <BlockLink look="inline" number={cluster.data.createdAtBlock} />
+                      · {eventWord('cluster', 'create')} at{' '}
+                      <BlockLink look="inline" number={cluster.data.createdAtBlock} />
                     </>
                   )}
                 </p>
