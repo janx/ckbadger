@@ -1863,6 +1863,12 @@ describe('Transaction board, R2b-a fields', () => {
     const amount = summary.querySelector('[data-ckb-amount]')!;
     expect(amount).toHaveAttribute('data-form', 'summary');
     expect(amount).toHaveAttribute('title', '669.59123456 CKB');
+    // polish lane L (widows): the sentence's last line is never the receiver alone (a pool
+    // transaction's at 390 was): "to", the one receiver and the full stop are one unit
+    const tail = [...summary.querySelectorAll<HTMLElement>('[data-nobreak]')]
+      .filter((unit) => !unit.parentElement!.closest('[data-nobreak]'))
+      .at(-1)!;
+    expect(tail).toHaveTextContent(new RegExp(`^to ${row('shp3hr')}\\.$`));
     // the exact value stands in the balance table, the receiver's row
     const balance = (await screen.findByRole('heading', { name: 'Balance changes' })).closest(
       'section'
