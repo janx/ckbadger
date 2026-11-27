@@ -14,6 +14,7 @@ import { containerContentPx } from '@/__tests__/utils/tailwind-box';
 import { sectionsWithManyHints } from '@/__tests__/utils/hints';
 import { MINUS } from '@/lib/chart-ticks';
 import type { CkbytesAllocation } from '@/lib/api';
+import { PAGE_COLUMNS, PAGE_COLUMNS_LG, SMALL_MULTIPLES_CLASS } from '@/components/home/section';
 
 const API = '/api/:network/v1';
 
@@ -195,35 +196,39 @@ describe('CkbytesSection', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'supply' })).toBeInTheDocument();
   });
 
-  // The Main board's composition: from lg a 7 / 3 grid, 48 px apart — the figure, the bar, the
-  // legend and the change figures at the left, the note (the comment, then the formula) at the
-  // right; below lg one column in the order it always had: the note after the legend.
-  it('lays the body out as the board: the 7 / 3 grid from lg, the note after the legend below', async () => {
+  // The Main board's composition: the figure, the bar, the legend and the change figures at the
+  // left, the note (the comment, then the formula) at the right; below lg one column in the order
+  // it always had: the note after the legend. Re-pinned on purpose (polish 2026-11-26, 3.6): from
+  // lg it was a 7 / 3 grid of its own, 48 px apart, so the bar ended at x 933 and the note began
+  // at 984 where every other row of the page stands on 104 / 422 / 740 / 1058; now the body takes
+  // the page's own column tracks (the small multiples' grid, one definition), the allocation
+  // across three of them and the note in the fourth.
+  it('lays the body out on the page’s column lines from lg, the note after the legend below', async () => {
     render(<CkbytesSection />);
     await screen.findByTestId('ckbytes-circulating');
     const body = screen.getByTestId('ckbytes-body');
-    expect(body).toHaveClass(
-      'grid',
-      'grid-cols-1',
-      'lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]',
-      'lg:gap-x-12'
+    expect(body).toHaveClass('grid', 'grid-cols-1', ...PAGE_COLUMNS_LG.split(' '));
+    // the page's columns are the small multiples' tracks: one definition
+    expect(PAGE_COLUMNS_LG.split(' ').map((c) => c.replace(/^lg:/, ''))).toEqual(
+      PAGE_COLUMNS.split(' ')
     );
+    for (const c of PAGE_COLUMNS.split(' ')) expect(SMALL_MULTIPLES_CLASS.split(' ')).toContain(c);
     const [allocation, note, changes] = Array.from(body.children) as HTMLElement[];
     expect(body.children).toHaveLength(3);
     expect(allocation).toContainElement(screen.getByTestId('ckbytes-circulating'));
     expect(allocation).toContainElement(screen.getByRole('img', { name: /^Knowledge/ }));
     expect(allocation).toContainElement(screen.getByRole('button', { name: /^DAO free/ }));
-    expect(allocation).toHaveClass('lg:col-start-1', 'lg:row-start-1');
+    expect(allocation).toHaveClass('lg:col-span-3');
     expect(note).toBe(screen.getByRole('complementary', { name: 'Note' }));
     expect(note.tagName).toBe('ASIDE');
-    expect(note).toHaveClass('lg:col-start-2', 'lg:row-start-1');
+    // the note takes the track after the allocation's three: the fourth
+    expect(note.className).not.toMatch(/col-start|row-start|col-span/);
     expect(note).not.toHaveClass('lg:row-span-2');
     expect(changes).toContainElement(screen.getByTestId('home-knowledge-change'));
     expect(changes).toContainElement(screen.getByTestId('home-dao-change'));
     expect(changes).toContainElement(screen.getByTestId('home-dao'));
-    // the change row keeps the full width under the 7 / 3 split: the DAO block stands beside
-    // the change figures, nothing is left empty under the note
-    expect(changes).toHaveClass('lg:col-span-2', 'lg:col-start-1', 'lg:row-start-2');
+    // the change row keeps the full width under the allocation and its note
+    expect(changes).toHaveClass('lg:col-span-full');
   });
 
   it('writes the formula under the comment: C − burnt − S from the DAO header of the block', async () => {

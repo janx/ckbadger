@@ -46,9 +46,17 @@ export const SECTION_HINT_CLASS = 'text-text-dim text-meta whitespace-nowrap';
  */
 export const ACTIVITY_HEAD_CLASS = 'flex min-h-11 flex-col justify-center';
 
-/** The small-multiples grid: same-size charts, as many per row as fit at 220 px. */
-export const SMALL_MULTIPLES_CLASS =
-  'grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-x-10 gap-y-8';
+/**
+ * The page's column tracks: as many as fit at 220 px, 40 px apart (at 1440: 104 / 422 / 740 /
+ * 1058). The small multiples stand on them, and from lg the supply's body (polish 2026-11-26, 3.6:
+ * its own 7 / 3 grid put its bar's end at 933 and its note at 984); one definition, a literal for
+ * Tailwind in each form.
+ */
+export const PAGE_COLUMNS = 'grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-x-10';
+export const PAGE_COLUMNS_LG = 'lg:grid-cols-[repeat(auto-fit,minmax(220px,1fr))] lg:gap-x-10';
+
+/** The small-multiples grid: same-size charts on the page's column tracks. */
+export const SMALL_MULTIPLES_CLASS = `grid ${PAGE_COLUMNS} gap-y-8`;
 
 /** What a figure shows: its data is loading, failed, empty, or derived into a view. */
 export type Derived<V> =

@@ -20,6 +20,7 @@ import {
   SECTION_HEAD_CLASS,
   SECTION_HINT_CLASS,
   SMALL_MULTIPLES_CLASS,
+  PAGE_COLUMNS_LG,
   bodyOf,
   derive,
   viewOf,
@@ -55,7 +56,8 @@ const CHANGE_DAYS = 30;
 /**
  * The supply: CKBytes in circulation, the exact total, where it sits, and how knowledge and the DAO
  * move. Rubbing × Song print, phase 5 (H3, the Main board): the heading is `■ supply` with the
- * block the allocation was read at as its note; from `lg` the body is the board's 7 / 3 grid — the
+ * block the allocation was read at as its note; from `lg` the body stands on the page's column
+ * tracks (polish 2026-11-26, 3.6; it was the board's 7 / 3 grid of its own) — the
  * figure, the bar, the legend and the change figures at the left, the comment and the formula as
  * an aside at the right; below `lg` the aside follows the legend, as the comment did.
  */
@@ -109,7 +111,9 @@ export function CkbytesSection() {
       </div>
       <div
         data-testid="ckbytes-body"
-        className="grid grid-cols-1 gap-y-3.5 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)] lg:gap-x-12"
+        // from lg the page's column tracks: the allocation across three, the note in the fourth,
+        // so the bar ends and the note begins on the lines every other row stands on (3.6)
+        className={cn('grid grid-cols-1 gap-y-3.5', PAGE_COLUMNS_LG)}
       >
         <Allocation d={d} />
         {view !== null && <SupplyNote view={view} />}
@@ -121,13 +125,13 @@ export function CkbytesSection() {
 
 /**
  * The two daily-change figures and the DAO block, under the allocation: the section's last row,
- * across both columns from `lg` (the 7 / 3 split is the allocation beside its note; the figures
+ * across every track from `lg` (the allocation across three tracks beside its note; the figures
  * keep the full width they had, so the DAO block stands beside the change figures and nothing is
  * left empty under the note).
  */
 function ChangeFigures() {
   return (
-    <div className="mt-[18px] grid grid-cols-[repeat(auto-fit,minmax(min(100%,520px),1fr))] gap-x-10 gap-y-8 lg:col-span-2 lg:col-start-1 lg:row-start-2">
+    <div className="mt-[18px] grid grid-cols-[repeat(auto-fit,minmax(min(100%,520px),1fr))] gap-x-10 gap-y-8 lg:col-span-full">
       <div className={SMALL_MULTIPLES_CLASS}>
         <ChangeFigure
           testId="home-knowledge-change"
@@ -224,11 +228,7 @@ export function supplyFormula(view: AllocationView): string {
  */
 function SupplyNote({ view }: { view: AllocationView }) {
   return (
-    <aside
-      aria-label="Note"
-      data-testid="ckbytes-note"
-      className="lg:col-start-2 lg:row-start-1 lg:self-start lg:pt-1"
-    >
+    <aside aria-label="Note" data-testid="ckbytes-note" className="lg:self-start lg:pt-1">
       <Comment lines={supplyComment(view)} />
       <p
         data-testid="ckbytes-formula"
@@ -273,7 +273,7 @@ function Allocation({ d }: { d: Derived<AllocationView> }) {
 }
 
 /** The allocation's place in the section's grid: the first row of the left column from `lg`. */
-const ALLOCATION_CLASS = 'lg:col-start-1 lg:row-start-1';
+const ALLOCATION_CLASS = 'lg:col-span-3';
 
 type Part = 'knowledge' | 'free' | 'dao';
 
