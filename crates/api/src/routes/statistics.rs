@@ -674,7 +674,8 @@ fn build_tx_stats_response(
     let mut daily_data = Vec::with_capacity(daily.len());
     for (date, stats) in &daily {
         daily_data.push(TxStatsDataPoint {
-            label: date.format("%m/%d").to_string(),
+            // a UTC+8 day without its year keeps the date's separator (polish lane L, 6.2)
+            label: date.format("%m-%d").to_string(),
             value: i64::from(stats.transactions_count),
             complete: chain.is_day_complete(*date)?,
         });
@@ -710,7 +711,7 @@ pub struct TxStatsDataPoint {
 ///   starting less than 24 h before it — labelled with their UTC start hour
 ///   (`HH:00`).
 /// - `daily_data`: UTC+8 daily buckets — the newest one and the 13 days before
-///   it — labelled `MM/DD`.
+///   it — labelled `MM-DD`.
 /// - `current_hour` / `current_day`: the counts of the newest hourly and daily
 ///   bucket — the natural hour and day so far, not the rolling per-day rate
 ///   that `/statistics/network` serves as `transactionsPerDay`.

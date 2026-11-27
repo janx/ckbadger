@@ -838,6 +838,8 @@ status.
 | GET    | `/api/v1/stats/activity-summary-24h`          | `get_activity_summary_24h`               | The same counts over the exact rolling 24h chain-time window                                                  |
 | GET    | `/api/v1/statistics/asset-ecosystem`          | `get_asset_ecosystem`                    | Top tokens + capacity-category breakdown (tokens/objects/DAO/other, shares of total live capacity `C - S`)    |
 
+`/statistics/tx-stats` labels an hourly bucket `HH:00` (UTC) and a daily one `MM-DD` (UTC+8), a day without its year keeping the date's separator.
+
 `/statistics/network` names its tip block whole: beside `latestBlock` it serves `latestBlockHash`
 (`0x` + 64 lowercase hex) and `latestBlockTransactionsCount` (a number, the cellbase included), the
 values `/blocks/{latestBlock}` serves as `hash` and `transactionsCount`, from the one tip header the
