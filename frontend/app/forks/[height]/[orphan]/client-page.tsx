@@ -526,10 +526,32 @@ function ForkEvidence({ data }: { data: ReorgDetail }) {
   const onMain = (hash: string) => model.main.some((tile) => tile.hash === hash);
   const where = (hash: string) =>
     onMain(hash) ? 'on what is the main chain today' : 'on a branch that lost';
-  // a block's one name in the steps: today's chain's its link, a block that lost its height and
-  // prime (lane K, 4.4)
-  const stepName = (number: number, hash: string) =>
-    onMain(hash) ? <BlockLink number={number} look="inline" /> : forkBlockName(number, true);
+  // a block's one name in the steps, asked by its hash (lane K, 4.4; READ-K K2): a block on
+  // today's chain its link, any other its height and prime. A step that names two blocks of one
+  // height writes each one's short hash beside its name: the names alone cannot tell them apart
+  // (a switch a later switch reversed drops a block that is back on today's chain and takes one
+  // that was dropped since, both of one height)
+  const stepNames = (blocks: readonly { number: number; hash: string }[]): ReactNode[] => {
+    const heights = blocks.map((b) => b.number);
+    const shared = (n: number) => heights.filter((h) => h === n).length > 1;
+    return blocks.map((b) => (
+      <span key={b.hash}>
+        {onMain(b.hash) ? (
+          <BlockLink number={b.number} look="inline" />
+        ) : (
+          forkBlockName(b.number, true)
+        )}
+        {shared(b.number) && (
+          <>
+            {' '}
+            <ShortId value={b.hash} kind="hash" size="row" />
+          </>
+        )}
+      </span>
+    ));
+  };
+  const joined = (names: ReactNode[]) =>
+    names.flatMap((name, i) => (i === 0 ? [name] : [' and ', name]));
   const rows = blockRows(data);
   const inclusions = [
     ...new Set(
@@ -583,7 +605,8 @@ function ForkEvidence({ data }: { data: ReorgDetail }) {
                 before {unitNode(formatUtc8Time(event.detectedAt))}
               </span>
               <span className="text-text col-span-2 sm:col-span-1">
-                this node’s tip is {stepName(event.oldTipNumber, event.oldTipHash)}{' '}
+                this node’s tip is{' '}
+                {stepNames([{ number: event.oldTipNumber, hash: event.oldTipHash }])}{' '}
                 {where(event.oldTipHash)}
               </span>
             </li>
@@ -591,8 +614,17 @@ function ForkEvidence({ data }: { data: ReorgDetail }) {
               <span className="text-text-bright">{TIP_MARKS[2]}</span>
               <span className="text-text-dim">{unitNode(formatUtc8Time(event.detectedAt))}</span>
               <span className="text-text col-span-2 sm:col-span-1">
-                the node switches to {stepName(event.newTipNumber, event.newTipHash)} and drops{' '}
-                {orphanedBlocks.map((block) => forkBlockName(block.number, true)).join(' and ')}{' '}
+                {(() => {
+                  const [taken, ...dropped] = stepNames([
+                    { number: event.newTipNumber, hash: event.newTipHash },
+                    ...orphanedBlocks,
+                  ]);
+                  return (
+                    <>
+                      the node switches to {taken} and drops {joined(dropped)}
+                    </>
+                  );
+                })()}{' '}
                 {/* the dot goes with its item to a new line (PA-25) */}
                 {/* the depth is a value, the line's reading ink; "· depth" its label */}
                 <NoBreak>
@@ -606,8 +638,7 @@ function ForkEvidence({ data }: { data: ReorgDetail }) {
                 <span className="text-text-dim">later</span>
                 <span className="text-text col-span-2 sm:col-span-1">
                   <EventRef target={event.revertedByEvent} text="a later switch" /> moves this node
-                  to{' '}
-                  {stepName(event.revertedByEvent.newTip.number, event.revertedByEvent.newTip.hash)}{' '}
+                  to {stepNames([event.revertedByEvent.newTip])}{' '}
                   {where(event.revertedByEvent.newTip.hash)}
                 </span>
               </li>
