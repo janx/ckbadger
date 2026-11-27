@@ -140,8 +140,10 @@ export function RewardBreakdown({
   const noFees = parts[2].value === BigInt(0) && parts[3].value === BigInt(0);
   return (
     <div className="text-small space-y-3">
+      {/* the evidence tier's full precision: the exact form (R5; polish lane L, 6.1), its trailing
+          zeros dropped; the column form is a table column's only */}
       <div data-testid="reward-total" className="text-text-bright text-body font-medium">
-        <CkbAmount form="column" shannons={total} signed={false} tone="plain" />
+        <CkbAmount form="exact" shannons={total} signed={false} tone="plain" />
         {block.minerAddress && (
           <>
             <span className="text-text-dim text-small font-normal"> to </span>
@@ -189,13 +191,7 @@ export function RewardBreakdown({
             />
             <dt>{p.label}</dt>
             <dd className="text-right">
-              <CkbAmount
-                form="column"
-                shannons={p.value}
-                signed={false}
-                tone="plain"
-                unit={false}
-              />
+              <CkbAmount form="exact" shannons={p.value} signed={false} tone="plain" unit={false} />
             </dd>
             <dd className="text-text max-w-measure col-span-3 col-start-2 md:col-span-1 md:col-start-auto">
               {notes[p.key]}

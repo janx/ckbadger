@@ -661,6 +661,27 @@ describe('Block board · second tier', () => {
     expect(section).toHaveTextContent('the rest goes to DAO depositors or is burnt');
   });
 
+  // Polish lane L (6.1, R5): the evidence tier restates a figure at full precision, in the exact
+  // form (its trailing zeros dropped); R5's column form, padded to 8 decimals, is a table column's
+  // only. The reward breakdown and the decoded DAO header were the column form outside a table
+  // ("5,191,101,386.00000000 CKB" in a sentence of the header's fields).
+  it('writes the reward breakdown and the decoded DAO header in the exact form (lane L, 6.1)', async () => {
+    render(<BlockDetailPage />);
+    const section = (await screen.findByRole('heading', { name: 'Reward breakdown' })).closest(
+      'section'
+    )!;
+    const reward = Array.from(section.querySelectorAll<HTMLElement>('[data-ckb-amount]'));
+    expect(reward.length).toBeGreaterThan(1);
+    for (const a of reward) expect(a).toHaveAttribute('data-form', 'exact');
+    const header = await screen.findByLabelText('Decoded DAO header');
+    const fields = Array.from(header.querySelectorAll<HTMLElement>('[data-ckb-amount]'));
+    expect(fields).toHaveLength(3);
+    for (const a of fields) {
+      expect(a).toHaveAttribute('data-form', 'exact');
+      expect(a.textContent).not.toMatch(/\.\d*0 CKB$/);
+    }
+  });
+
   it('shows the facts without a "Block evidence" title: difficulty, epoch bar, the bars on the consensus limits, client (BA-17)', async () => {
     render(<BlockDetailPage />);
     const facts = await screen.findByTestId('block-tier2-facts');
