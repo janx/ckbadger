@@ -164,3 +164,21 @@ describe('what is not an off-chain picture', () => {
     expect(pictureAt('none')).toBeNull();
   });
 });
+
+// Fix round (READ-M M3): chain text does not crash a page. An address is parsed once, in a try;
+// only http: and https: become a web file, carried as the parsed address; anything else is said.
+describe('an address anyone can mint', () => {
+  it('takes a parsed http(s) address, its scheme and host as the URL parser writes them', () => {
+    expect(pictureAt('HTTPS://Example.com/x.png')).toEqual({
+      kind: 'web',
+      url: 'https://example.com/x.png',
+      host: 'example.com',
+    });
+  });
+  it('says an address that does not parse, never throwing', () => {
+    for (const bad of ['http://', 'https://example.com:99999/x.png', 'http://[::1']) {
+      expect(() => pictureAt(bad), bad).not.toThrow();
+      expect(pictureAt(bad), bad).toEqual({ kind: 'elsewhere', uri: bad });
+    }
+  });
+});

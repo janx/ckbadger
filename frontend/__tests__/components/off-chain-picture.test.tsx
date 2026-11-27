@@ -1,8 +1,13 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { act, fireEvent, render, screen } from '@/__tests__/utils/test-utils';
 import { OffChainPicture } from '@/components/asset/off-chain-picture';
+import { MnftRenderer } from '@/components/asset/mnft-detail';
 import { bytes, envelope, transaction } from '@/__tests__/utils/bitcoin-tx';
 import type { ObjectPicture } from '@/lib/object-picture';
+
+const MnftRendererPlate = ({ renderer }: { renderer: string }) => (
+  <MnftRenderer renderer={renderer} subject="Class #1" />
+);
 
 // Ruling 5 (2026-11-26), the owner's words: the page itself still fetches nothing off-chain; the
 // reader clicks once, the image loads in the page; the choice is not remembered.
@@ -209,5 +214,22 @@ describe('the plate of a picture that is not on CKB', () => {
     expect(screen.getByRole('figure')).toHaveTextContent(
       'The Bitcoin network of testnet inscriptions is not established, so it is not loaded here.'
     );
+  });
+});
+
+// Fix round (READ-M M3): a plate draws whatever address chain text names; none crashes it.
+describe('the plate with addresses anyone can mint', () => {
+  it('draws an upper-case scheme as its parsed address, and an unparsable one as text', () => {
+    render(<MnftRendererPlate renderer="HTTPS://Example.com/x.png" />);
+    expect(screen.getByRole('link', { name: 'https://example.com/x.png ↗' })).toHaveAttribute(
+      'href',
+      'https://example.com/x.png'
+    );
+  });
+  it.each(['http://', 'https://example.com:99999/x.png'])('says %s as text', (renderer) => {
+    render(<MnftRendererPlate renderer={renderer} />);
+    expect(screen.getByText(renderer)).toBeInTheDocument();
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
   });
 });

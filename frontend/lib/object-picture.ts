@@ -45,7 +45,19 @@ export function pictureAt(uri: string): ObjectPicture | null {
   if (ON_CKB.test(value)) return null;
   const inscription = parseBtcfsUri(value);
   if (inscription) return { kind: 'inscription', inscription };
-  if (/^https?:\/\//i.test(value)) return { kind: 'web', url: value, host: new URL(value).host };
+  // an http(s) address is parsed once (fix round, READ-M M3: `http://` alone, a port of 99999 or
+  // an upper-case scheme threw in render and took the page down); one that does not parse is said
+  if (/^https?:/i.test(value)) {
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      return { kind: 'elsewhere', uri: value };
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:')
+      return { kind: 'elsewhere', uri: value };
+    return { kind: 'web', url: url.href, host: url.host };
+  }
   if (ELSEWHERE.test(value)) return { kind: 'elsewhere', uri: value };
   return null;
 }
