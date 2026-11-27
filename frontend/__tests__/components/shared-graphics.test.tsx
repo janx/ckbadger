@@ -287,7 +287,9 @@ describe('IciclePartition rows and words inside the boxes (hierarchy v3, R9, R12
     // re-pinned (lane P4: a part too narrow for its name and share is named on a line under the
     // icicle): 134 px of rows, then 8 px and the two named parts, miners and still owed, a 15 px
     // line each 4 px apart: 134 + 8 + 15 + 4 + 15 = 176 (it was 134)
-    expect(container.querySelector('svg')!.getAttribute('viewBox')).toBe('0 0 1200 176');
+    // re-pinned on purpose (polish 2026-11-26, 3.8): its two parts named under it share the
+    // legend's one line (they were a line each, 19 px more)
+    expect(container.querySelector('svg')!.getAttribute('viewBox')).toBe('0 0 1200 157');
     const box = (key: string) => container.querySelector(`[data-node="${key}"]`)!;
     expect(['total', 'm', 'p'].map((k) => box(k).getAttribute('y'))).toEqual(['0', '51', '102']);
     expect(['total', 'm', 'p'].map((k) => box(k).getAttribute('height'))).toEqual([
@@ -334,7 +336,13 @@ describe('IciclePartition rows and words inside the boxes (hierarchy v3, R9, R12
     expect(label('p')).toHaveAttribute('font-size', '12');
     expect(label('o')).toBeNull();
     expect(under('o')!.textContent).toBe('still owed 50.0%');
-    expect(under('o')!.querySelector('rect')!.getAttribute('x')).toBe('243.3');
+    // re-pinned on purpose (polish 2026-11-26, 3.8: one line a part, each at its box, stood as a
+    // staircase): the parts named under the icicle are one legend line in their order, each 16 px
+    // after the one before it ("miners 10.00%" runs 9 + 6 + 13 × 7.2 = 108.6 px), on one baseline
+    expect(Number(under('o')!.querySelector('rect')!.getAttribute('x'))).toBeCloseTo(124.6, 6);
+    expect(under('o')!.querySelector('rect')!.getAttribute('y')).toBe(
+      under('m')!.querySelector('rect')!.getAttribute('y')
+    );
     // ink: the ink each fill calls for (inkOnFill, re-pinned on purpose: the dark ink was the page
     // ground picked by hand): by night the bright ink on the slate; under the icicle a part's words
     // stand on the page ground in the reading ink

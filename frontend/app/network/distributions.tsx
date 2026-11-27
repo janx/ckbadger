@@ -347,22 +347,6 @@ const VERIFIED_BASE = 'every verified node';
 
 /** The segments of the hosting bar stand this far apart (`gap-0.5`). */
 const SEGMENT_GAP_PX = 2;
-/** A part's swatch under the bar and the room after it (`h-[9px] w-[9px]`, `mr-1.5`). */
-const SWATCH_PX = 9;
-const SWATCH_GAP_PX = 6;
-
-/**
- * Where a part named under the bar stands (readability plan 2026-11-18, P4: "a split bar names
- * every segment in place"): its line starts at the part's left edge where its words fit from there
- * to the bar's end, else it ends at the part's right edge, else (words wider than the bar up to the
- * part's end, a narrow phone) it starts at the bar's start and wraps inside the bar's width. Never
- * before the bar's start, never past its end.
- */
-function underLineLeft(left: number, right: number, words: number, bar: number): number {
-  if (left + words <= bar) return left;
-  if (words <= right) return right - words;
-  return 0;
-}
 
 /** The section once its counts are known, so the bar measures its own width from mount. */
 function HostingSection({
@@ -376,8 +360,8 @@ function HostingSection({
   const { resolved: theme } = useTheme();
   const counts = segments.map(([, count]) => BigInt(count));
   // The segments grow by their parts from no width (`flex-grow`), so the bar's width less its gaps
-  // is shared by the parts exactly as `partitionSpans` shares it: the lines under the bar stand at
-  // the segments' own edges.
+  // is shared by the parts exactly as `partitionSpans` shares it: a segment holds its words where
+  // they fit its own width.
   const weights = partitionSpans(counts, BigInt(total), 0, 100, 'hosting networks');
   const gaps = SEGMENT_GAP_PX * (segments.length - 1);
   const spans =
@@ -400,12 +384,7 @@ function HostingSection({
   const under =
     spans === null
       ? []
-      : segments.flatMap(([org, count], i) => {
-          if (inside(org, count, i)) return [];
-          const line = SWATCH_PX + SWATCH_GAP_PX + wordsPx(org, count);
-          const { left, width: part } = spans[i];
-          return [{ org, count, i, left: underLineLeft(left, left + part, line, width!) }];
-        });
+      : segments.flatMap(([org, count], i) => (inside(org, count, i) ? [] : [{ org, count, i }]));
   return (
     // its base in words: the count of verified nodes is the hero's ("57 of 90"; polish lane H,
     // 2.3: "90 nodes" stood on both splits' headings beside it)
@@ -436,15 +415,19 @@ function HostingSection({
         ))}
       </div>
       {under.length > 0 && (
-        // Each part that does not hold its words is named on a line of its own under the bar, at
-        // the part, after a swatch of its own fill: one line a part, in the bar's order.
-        <ul aria-label="Hosting networks named under the bar" className="text-small mt-1.5">
-          {under.map(({ org, count, i, left }) => (
+        // The parts that do not hold their words, named in one legend under the bar (polish
+        // 2026-11-26, 3.8: a line a part, each at its part, stood as a staircase of five starts):
+        // in the bar's order, each after a swatch of its own fill, the line wrapping between
+        // parts (inside one only where it alone is wider than the bar).
+        <ul
+          aria-label="Hosting networks named under the bar"
+          className="text-small mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5"
+        >
+          {under.map(({ org, count, i }) => (
             <li
               key={org}
               data-provider-line={org}
-              className="text-text w-fit [overflow-wrap:anywhere]"
-              style={{ marginLeft: `${left}px`, maxWidth: `${width! - left}px` }}
+              className="text-text min-w-0 max-w-full [overflow-wrap:anywhere]"
             >
               <span
                 aria-hidden="true"

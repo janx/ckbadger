@@ -113,10 +113,10 @@ describe('NetworkDistributions', () => {
     expect(segment.textContent).toBe('');
     const line = container.querySelector('[data-provider-line="中国电信"]') as HTMLElement;
     expect(line.textContent).toBe('中国电信 50.00% · 5 nodes');
-    // two parts of 5 rank by their names, Hetzner first: from its part's left edge, 121 px (119
-    // and the 2 px gap), its line, 9 + 6 + 197.6 = 212.6 px, would run past the bar's end, so it
-    // ends at its part's right edge, the bar's end: 240 − 212.6
-    expect(parseFloat(line.style.marginLeft)).toBeCloseTo(240 - 212.6, 6);
+    // re-pinned on purpose (polish 2026-11-26, 3.8): it ended at its part's right edge (240 −
+    // 212.6); a part named under the bar is now an item of the one legend line, at no offset
+    expect(line.style.marginLeft).toBe('');
+    expect(line.parentElement).toHaveClass('flex', 'flex-wrap');
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });

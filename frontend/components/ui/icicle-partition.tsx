@@ -95,15 +95,17 @@ const LABELS = Math.ceil(
 );
 const ROW = BOX + LABELS + 4;
 /**
- * The lines under the icicle that name a part too narrow for its words (lane P4): 8 px under the
- * last row, each a tight line of the label size (15 px) and 4 px apart, its 9 px swatch centred
- * on the line and its words 6 px after the swatch.
+ * The legend under the icicle that names the parts too narrow for their words (lane P4; polish
+ * 2026-11-26, 3.8: one line a part, each at its box, stood as a staircase): 8 px under the last
+ * row, its lines a tight line of the label size (15 px) and 4 px apart, a part its 9 px swatch
+ * centred on the line, its words 6 px after the swatch, and 16 px before the next part.
  */
 const UNDER_GAP = 8;
 const UNDER_LINE = tightLinePx(SVG_TEXT.label);
 const UNDER_PITCH = UNDER_LINE + 4;
 const UNDER_SWATCH = 9;
 const UNDER_WORDS_X = UNDER_SWATCH + 6;
+const UNDER_ITEM_GAP = 16;
 /** A named part's words under the icicle: its name, its share and its unit, and its note. */
 const underWords = (label: NonNullable<IcicleNode['boxLabel']>) =>
   `${label.name} ${label.share}${label.unit ? ` ${label.unit}` : ''}${label.note ? ` · ${label.note}` : ''}`;
@@ -188,11 +190,8 @@ export function IciclePartition({
   }
   const lastBelow = placed.some((p) => p.depth === depth && p.node.align !== 'inside');
   // In rows (the DAO page, lane P4: a split bar names every segment in place): a part whose name
-  // and share do not fit inside its box writes nothing inside it, and is named on a line of its own
-  // under the icicle, at its box: its paint's swatch at the box's left edge and its words after it,
-  // or, where they would run past the drawing, ending at the box's right edge (or, narrower still,
-  // from the drawing's left edge). One line a part, in the order the parts are placed, so no two
-  // meet.
+  // and share do not fit inside its box writes nothing inside it, and is named in the legend under
+  // the icicle: its paint's swatch and its words after it, in the order the parts are placed.
   const fittedOf = (p: Placed) =>
     !hideLabels && p.node.boxLabel
       ? fittedLabel(
@@ -210,27 +209,29 @@ export function IciclePartition({
         return fitted === null || fitted === 'share';
       })
     : [];
-  // Each named part's place and lines: at its box's left edge where its words run on to the
-  // drawing's end, else ending at its box's right edge, else from the drawing's left edge,
-  // wrapped between words to the drawing's width (a whole wider than a 358 px phone: "secondary
-  // issuance since genesis 9,314,713,506 CKB", 50 glyphs, 360 px and the swatch).
+  // Each named part's place in the legend: after the part before it, 16 px on, where its run fits
+  // the drawing's width; else at the start of the next line; a part wider than the drawing on
+  // lines of its own from the left edge, wrapped between words to the drawing's width (a whole
+  // wider than a 358 px phone: "secondary issuance since genesis 9,314,713,506 CKB", 50 glyphs,
+  // 360 px and the swatch). `next` is the top of the line after the legend's last.
   const underTop = rowY[depth] + boxH(depth) + UNDER_GAP;
   let next = underTop;
+  /** Where the legend's current line ends (null: no part on it yet). */
+  let lineEnd: number | null = null;
   const underPlaced = under.map((p) => {
     const words = underWords(p.node.boxLabel!);
     const run = UNDER_WORDS_X + textPx(words.length, SVG_TEXT.label);
+    if (lineEnd !== null && lineEnd + UNDER_ITEM_GAP + run <= total) {
+      const x = lineEnd + UNDER_ITEM_GAP;
+      lineEnd = x + run;
+      return { p, lines: [words], x, top: next - UNDER_PITCH };
+    }
     const lines = run <= total ? [words] : wrapWords(words, SVG_TEXT.label, total - UNDER_WORDS_X);
-    const x =
-      run > total
-        ? 0
-        : p.x + run <= total
-          ? p.x
-          : p.x + p.width - run >= 0
-            ? p.x + p.width - run
-            : 0;
     const top = next;
     next = top + lines.length * UNDER_LINE + (UNDER_PITCH - UNDER_LINE);
-    return { p, lines, x, top };
+    // a part wrapped to the drawing's width ends its line
+    lineEnd = lines.length === 1 ? run : total;
+    return { p, lines, x: 0, top };
   });
   const height =
     rowY[depth] +

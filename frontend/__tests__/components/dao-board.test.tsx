@@ -2194,7 +2194,7 @@ describe('DaoBoard: what the page says first (readability P4)', () => {
     expect(keys).not.toHaveTextContent(/interest|earn/i);
   });
 
-  it('names every part of the issuance in place: a part too narrow for its words is named under the icicle, at its box', () => {
+  it('names every part of the issuance: a part too narrow for its words is named in one legend line under the icicle (3.8)', () => {
     stubChartWidth(1232);
     render(<DaoBoard statistics={mainnet} evidence={evidence} />);
     const issuance = screen.getByRole('region', { name: 'Where secondary issuance goes' });
@@ -2211,13 +2211,21 @@ describe('DaoBoard: what the page says first (readability P4)', () => {
       ['paid', 'claimed 47.63%'],
       ['owed', 'unclaimed 52.37%'],
     ]);
-    for (const g of under) {
-      const key = g.getAttribute('data-under-label')!;
-      const box = svg.querySelector(`[data-node="${key}"]`)!;
-      // its swatch stands at its box's left edge, and the box holds no words of its own
-      expect(g.querySelector('rect')!.getAttribute('x')).toBe(box.getAttribute('x'));
-      expect(svg.querySelector(`[data-label="${key}"]`)).toBeNull();
-    }
+    // re-pinned on purpose (polish 2026-11-26, finding 3.8: each line at its box's left edge, one
+    // a line, stood as a staircase, and the brightest part, miners, read as unlabelled): the three
+    // are one legend line under the icicle, in the parts' order from its left edge, each 16 px
+    // after the one before it, on one baseline; a box named there holds no words of its own
+    const swatches = under.map((g) => g.querySelector('rect')!);
+    const run = (words: string) => 9 + 6 + words.length * 7.2;
+    const xs = [
+      0,
+      run('miners 10.32%') + 16,
+      run('miners 10.32%') + 16 + run('claimed 47.63%') + 16,
+    ];
+    swatches.forEach((r, i) => expect(Number(r.getAttribute('x'))).toBeCloseTo(xs[i], 6));
+    expect(new Set(swatches.map((r) => r.getAttribute('y'))).size).toBe(1);
+    for (const g of under)
+      expect(svg.querySelector(`[data-label="${g.getAttribute('data-under-label')}"]`)).toBeNull();
   });
 
   it('writes the issuance amounts under the icicle in the summary form, whole CKB, each titled exactly', () => {

@@ -608,7 +608,11 @@ describe('Where they run and which software (hierarchy v3 R12, R14, R15; lane N,
   // its words is named on its own line under the bar, after a swatch of its own fill, the words
   // starting at the part's left edge, or ending at its right edge where they would run past the
   // bar's end: a line is the 9 px swatch, 6 px and its words at 13 px, 7.8 px a character.
-  it('names each part at its place under the bar, starting at it or ending at it (P4)', async () => {
+  // Re-pinned on purpose (polish 2026-11-26, finding 3.8): each line started at its part's left
+  // edge or ended at its right edge, one a line, so they stood as a staircase with five starts.
+  // The parts not holding their words are now one legend under the bar, in the bar's order, each
+  // after the one before it, wrapping between parts where the line is full.
+  it('names the parts it cannot hold in one legend line under the bar, in the bar’s order (3.8)', async () => {
     stubChartWidth(1232);
     server.use(
       http.get(`${API_BASE}/network/distributions`, () =>
@@ -642,27 +646,21 @@ describe('Where they run and which software (hierarchy v3 R12, R14, R15; lane N,
       '',
       '',
     ]);
-    const node = (1232 - 5 * 2) / 80;
-    // a part's left edge: the nodes before it and the gaps before it
-    const leftOf = (before: number, gaps: number) => before * node + gaps * 2;
-    const line = (chars: number) => 9 + 6 + chars * 7.8;
-    // the three networks of 5 rank by their names
-    const expected = [
-      // from 765.75 its 202.2 px end at 967.95, inside the bar
-      ['Chinanet 6.25% · 5 nodes', leftOf(50, 1)],
-      ['DigitalOcean, LLC 6.25% · 5 nodes', leftOf(55, 2)],
-      // from 922.5 its 288 px end at 1,210.5
-      ['Hetzner Online GmbH 6.25% · 5 nodes', leftOf(60, 3)],
-      // from 1,000.875 its 311.4 px would end at 1,312.3, past the bar: it ends at its part's
-      // right edge, 1,061.975, and starts at 750.575
-      ['Akamai Connected Cloud 5.00% · 4 nodes', leftOf(69, 4) - line(38)],
-      // from 1,063.975 its 264.6 px would end past the bar: it ends at the bar's end, 967.4
-      ['other networks 13.75% · 11 nodes', 1232 - line(32)],
-    ] as const;
     const lines = [...section.querySelectorAll('[data-provider-line]')] as HTMLElement[];
-    expect(lines.map((l) => l.textContent)).toEqual(expected.map(([words]) => words));
+    // the three networks of 5 rank by their names
+    expect(lines.map((l) => l.textContent)).toEqual([
+      'Chinanet 6.25% · 5 nodes',
+      'DigitalOcean, LLC 6.25% · 5 nodes',
+      'Hetzner Online GmbH 6.25% · 5 nodes',
+      'Akamai Connected Cloud 5.00% · 4 nodes',
+      'other networks 13.75% · 11 nodes',
+    ]);
+    // one legend: a row that wraps between its parts, no part placed at its own offset
+    const legend = section.querySelector('[aria-label="Hosting networks named under the bar"]')!;
+    expect(legend).toHaveClass('flex', 'flex-wrap');
     lines.forEach((l, i) => {
-      expect(parseFloat(l.style.marginLeft), expected[i][0]).toBeCloseTo(expected[i][1], 1);
+      expect(l.parentElement).toBe(legend);
+      expect(l.style.marginLeft).toBe('');
       // the swatch is the part's own fill
       const segment = bar.querySelectorAll('[data-provider]')[i + 1] as HTMLElement;
       const swatch = l.querySelector('[data-role="swatch"]') as HTMLElement;
