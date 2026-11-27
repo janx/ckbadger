@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { CHART_BY_SLUG } from '@/components/charts/chart-catalogue';
 import { capNote, chartHead } from '@/components/charts/chart-head';
+import { levelCut } from '@/components/charts/chart-axis';
 import {
-  axisOutliers,
   chartModel,
   cutShare,
   formatChartHover,
@@ -228,7 +228,7 @@ describe('a whole a chart page states is the API’s figure (item 2)', () => {
     // the spike's activities, one more than its bands, shows where the note reads its whole
     payload.data[50].values.activityCount = '1000699';
     const model = chartModel(definition('activity-type-breakdown'), payload as never);
-    const outliers = axisOutliers(model.points, model.series, model.kind)!;
+    const outliers = levelCut(model.points, model.series, model.kind)!;
     expect(outliers.indexes).toEqual([50]);
     expect(capNote(model, model.points, outliers.indexes, (label) => label, 'day')).toBe(
       // re-pinned on purpose (F-6 merged): the stack's whole is the day's activities (it was

@@ -418,8 +418,11 @@ describe('the chart pages on the chart-hero board (lane D1)', () => {
       'Others',
     ]);
     const data = history.data as { values: Record<string, string> }[];
-    // the rest is the API's figure (ranks six and seven and its remainder), never a page's sum
-    expect(data.at(-1)!.values.rest).toBe('200');
+    // the rest is the API's figure (ranks six and seven and its remainder), never a page's sum;
+    // re-pinned on purpose (polish 2026-11-26, 3.2): a ranking's history is a share stack, drawn
+    // first as each band's share of the API's whole: 200 of 2,200 CKB, cut at six places
+    expect(data.at(-1)!.values.rest).toBe('9.090909');
+    expect(history.unit).toBe('%');
     expect(history.bandEnds).toMatchObject({ rest: '9.09%' });
   });
 });

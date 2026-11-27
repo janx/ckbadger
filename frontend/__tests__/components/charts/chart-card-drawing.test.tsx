@@ -3,12 +3,14 @@ import { screen } from '@testing-library/react';
 import { render } from '../../utils/test-utils';
 import { ChartSmallMultiple } from '@/components/charts/chart-small-multiple';
 import { CHART_BY_SLUG } from '@/components/charts/chart-catalogue';
-import { days } from './chart-hero-fixtures';
 
 /**
  * The D1 hand-back, item 3: an index card draws its page's default scale and its cap (rule 6), so
  * a series that spans orders of magnitude, or one spike, does not draw a flat line under a spike on
- * the index while its page draws its shape; the card's axis says which (the plot's name).
+ * the index while its page draws its shape. Re-pinned on purpose (polish 2026-11-26): the axis is
+ * the chart's question's (3.2: a share stack in shares, a deviation centred on its target), and a
+ * tile's own policy (3.3): no line of its own for the unit (its values carry it, a count's noun
+ * being the tile's title), and its cap one ▲ (the tile mode), its words the mark's title.
  */
 
 vi.mock('@/lib/api', async () => {
@@ -24,13 +26,23 @@ vi.mock('@/components/ui/chart', () => ({
     title: string;
     yScale?: string;
     plotUnit?: string;
-    axisCap?: { value: number; note: string };
+    axisUnit?: string;
+    unit: string;
+    tile?: boolean;
+    yDomain?: readonly [number, number];
+    yAnchor?: number;
+    axisCap?: { value: number; floor?: number; note: string };
   }) => (
     <div
       role="img"
       aria-label={props.title}
       data-y-scale={props.yScale ?? 'linear'}
-      data-plot-name={props.plotUnit}
+      data-plot-name={props.plotUnit ?? ''}
+      data-axis-unit={props.axisUnit}
+      data-unit={props.unit}
+      data-tile={String(!!props.tile)}
+      data-domain={props.yDomain?.join(' – ') ?? ''}
+      data-anchor={props.yAnchor ?? ''}
       data-cap={props.axisCap?.note ?? ''}
     />
   ),
@@ -43,31 +55,42 @@ async function drawn(slug: string) {
 }
 
 describe('an index card draws its page’s default scale and cap (item 3)', () => {
-  it('Transactions: the page’s log scale, said on the axis', async () => {
+  it('Transactions: the page’s log scale, a tile, its values bare under its noun', async () => {
     const chart = await drawn('transaction-count');
     expect(chart).toHaveAttribute('data-y-scale', 'log');
-    expect(chart).toHaveAttribute('data-plot-name', 'transactions · log scale');
+    expect(chart).toHaveAttribute('data-tile', 'true');
+    expect(chart).toHaveAttribute('data-plot-name', '');
+    expect(chart).toHaveAttribute('data-axis-unit', '');
     expect(chart).toHaveAttribute('data-cap', '');
   });
 
-  it('Activities: the page’s log scale, said on the axis', async () => {
+  it('Activities: the page’s log scale', async () => {
     const chart = await drawn('activity-volume');
     expect(chart).toHaveAttribute('data-y-scale', 'log');
-    // re-pinned on purpose (F-6 merged): the series is the day's activities again (lane D1's
-    // second follow-up had named it "kind counts" while the kinds overlapped)
-    expect(chart).toHaveAttribute('data-plot-name', 'activities · log scale');
+    expect(chart).toHaveAttribute('data-plot-name', '');
   });
 
-  it('Activity by type: linear, its spike named above the scale with the day’s whole', async () => {
+  it('Activity by type: a share stack, drawn in shares of the day’s activities, uncut', async () => {
     const chart = await drawn('activity-type-breakdown');
     expect(chart).toHaveAttribute('data-y-scale', 'linear');
-    expect(chart).toHaveAttribute('data-plot-name', 'activities');
-    // day 50 of 120: 1,000,000 script calls and 698 more of the other kinds, the API's figure
-    expect(chart).toHaveAttribute(
-      'data-cap',
-      // re-pinned on purpose (F-6 merged): the stack's whole is the day's activities (it was
-      // "kind counts" while the kinds overlapped)
-      `${days(120)[50]} · 1,000,698 activities, above this scale`
-    );
+    expect(chart).toHaveAttribute('data-unit', '%');
+    expect(chart).toHaveAttribute('data-axis-unit', '%');
+    expect(chart).toHaveAttribute('data-domain', '0 – 100');
+    // the spike of day 50 sets nothing: every day is a whole of 100 %
+    expect(chart).toHaveAttribute('data-cap', '');
+  });
+
+  it('CKB moved: a level, its spike cut at a robust top, its values in CKB', async () => {
+    const chart = await drawn('ckb-volume');
+    expect(chart).toHaveAttribute('data-axis-unit', 'CKB');
+    expect(chart.getAttribute('data-cap')).toMatch(/above this scale/);
+  });
+
+  it('Uncle rate: a deviation, centred on its 2.50 % target', async () => {
+    const chart = await drawn('uncle-rate');
+    expect(chart).toHaveAttribute('data-anchor', '2.5');
+    const [lo, hi] = chart.getAttribute('data-domain')!.split(' – ').map(Number);
+    expect(2.5 - lo).toBeCloseTo(hi - 2.5, 9);
+    expect(chart).toHaveAttribute('data-axis-unit', '%');
   });
 });

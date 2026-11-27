@@ -1,8 +1,6 @@
 import type { ChartPoint } from '@/components/ui/chart';
 import type { ChartDefinition } from '@/components/charts/chart-catalogue';
 import {
-  axisOutliers,
-  axisStyle,
   cutDecimal,
   cutRatio,
   cutShare,
@@ -728,18 +726,21 @@ export function chartHead(definition: ChartDefinition, model: ChartModel): Chart
 }
 
 /**
- * What a chart page writes over its axis where outliers leave it (rule 6): the one point above the
- * scale by its label and exact value, or how many and the largest. Each value is cut for display;
- * on a chart of two series the series is named.
+ * What a chart page writes over its axis where outliers leave it (rule 6; polish 2026-11-26, 3.2):
+ * the one point above the scale by its label and exact value, or how many and the largest; on an
+ * axis cut at both ends (a deviation's, centred on its target) how many above and below, and the
+ * largest and the smallest. Each value is cut for display; on a chart of two series the series is
+ * named.
  */
 export function capNote(
-  model: ChartModel,
+  model: Pick<ChartModel, 'title' | 'kind' | 'series' | 'unit'>,
   points: readonly ChartPoint[],
   indexes: readonly number[],
   label: (label: string) => string,
-  noun: string
+  noun: string,
+  below: readonly number[] = []
 ): string {
-  const valueAt = (point: ChartPoint) => {
+  const valueAt = (point: ChartPoint, pick: 'largest' | 'smallest') => {
     // a stack is above the scale by its whole, the day's, as the route states it
     if (model.kind === 'stacked') {
       const whole = wholeAt(point, `${model.title} cap`);
@@ -748,75 +749,32 @@ export function capNote(
         text: stated(whole, model.unit, true),
       };
     }
-    const key = model.series.reduce((best, entry) =>
-      compare(at(point, entry.key), at(point, best.key)) > 0 ? entry : best
-    );
+    const key = model.series.reduce((best, entry) => {
+      const c = compare(at(point, entry.key), at(point, best.key));
+      return (pick === 'largest' ? c > 0 : c < 0) ? entry : best;
+    });
     const named = model.series.length > 1 ? `${key.label.toLowerCase()} ` : '';
     return {
       ratio: at(point, key.key),
       text: `${named}${stated(point.values[key.key], model.unit, true)}`,
     };
   };
-  const shown = indexes.map((index) => ({ point: points[index], ...valueAt(points[index]) }));
-  const largest = shown.reduce((best, entry) =>
-    compare(entry.ratio, best.ratio) > 0 ? entry : best
-  );
-  const named = `${label(largest.point.label)} · ${largest.text}`;
-  return shown.length === 1
-    ? `${named}, above this scale`
-    : `${formatCount(shown.length, noun)} above this scale; the largest, ${named}`;
-}
-
-/**
- * How a chart is drawn until its reader changes it (the chart-hero board, CH-08 and rule 6; the D1
- * hand-back, item 3), for its page and its index card alike: the catalogue's log scale where a line
- * spans orders of magnitude and every value is above zero, else linear, its outliers left off the
- * axis and named over the plot. `points` and `series` are the ones drawn (a range, a card's);
- * `scale` is the reader's choice where the page offers one.
- */
-export function chartDrawing(
-  definition: ChartDefinition,
-  model: ChartModel,
-  points: readonly ChartPoint[],
-  series: ChartModel['series'],
-  scale?: 'linear' | 'log'
-): {
-  supportsLog: boolean;
-  yScale: 'linear' | 'log';
-  axisCap: { value: number; note: string } | undefined;
-} {
-  const supportsLog =
-    model.kind === 'line' &&
-    model.points.length > 0 &&
-    model.points.every((point) =>
-      model.series.every(
-        (entry) =>
-          exactSignedDecimalRatio(point.values[entry.key], `${definition.slug} log scale`)[0] >
-          BigInt(0)
-      )
-    );
-  const chosen = scale ?? (definition.logScale ? 'log' : 'linear');
-  const yScale = supportsLog && chosen === 'log' ? 'log' : 'linear';
-  const style = axisStyle(definition);
-  // Rule 6: an outlier does not set a linear axis; its value is named over the plot.
-  const outliers =
-    yScale === 'linear' && !model.yDomain && (style === 'date' || style === 'epoch')
-      ? axisOutliers(points, series, model.kind)
-      : null;
-  return {
-    supportsLog,
-    yScale,
-    axisCap: outliers
-      ? {
-          value: outliers.cap,
-          note: capNote(
-            model,
-            points,
-            outliers.indexes,
-            (label) => (style === 'epoch' ? `#${formatEpochLabel(label, definition.slug)}` : label),
-            style === 'epoch' ? 'epoch' : 'day'
-          ),
-        }
-      : undefined,
+  const extreme = (list: readonly number[], pick: 'largest' | 'smallest') => {
+    const shown = list.map((index) => ({ point: points[index], ...valueAt(points[index], pick) }));
+    const found = shown.reduce((best, entry) => {
+      const c = compare(entry.ratio, best.ratio);
+      return (pick === 'largest' ? c > 0 : c < 0) ? entry : best;
+    });
+    return `${label(found.point.label)} · ${found.text}`;
   };
+  if (!indexes.length && !below.length) throw new Error(`${model.title}: a cap note of no point`);
+  if (!below.length)
+    return indexes.length === 1
+      ? `${extreme(indexes, 'largest')}, above this scale`
+      : `${formatCount(indexes.length, noun)} above this scale; the largest, ${extreme(indexes, 'largest')}`;
+  if (!indexes.length)
+    return below.length === 1
+      ? `${extreme(below, 'smallest')}, below this scale`
+      : `${formatCount(below.length, noun)} below this scale; the smallest, ${extreme(below, 'smallest')}`;
+  return `${formatCount(indexes.length, noun)} above this scale and ${below.length.toLocaleString('en-US')} below; the largest, ${extreme(indexes, 'largest')}; the smallest, ${extreme(below, 'smallest')}`;
 }

@@ -1,0 +1,196 @@
+import { describe, expect, it } from 'vitest';
+import { render, screen } from '@/__tests__/utils/test-utils';
+import { stubChartWidth } from '@/__tests__/utils/chart-width';
+import { Chart } from '@/components/ui/chart';
+
+/**
+ * Polish 2026-11-26, findings 3.2 and 3.3: the shared drawing's tile policy, its axis cut at both
+ * ends of a centred domain, and a value the axis keeps on a mark drawn over it.
+ */
+
+const days = (values: readonly number[]) =>
+  values.map((value, i) => ({
+    label: `2026-01-${String(i + 1).padStart(2, '0')}`,
+    values: { v: String(value) },
+  }));
+const series = [{ key: 'v', label: 'v' }];
+
+/** The svg's children in document order: what is drawn after what. */
+const order = (svg: Element) => [...svg.querySelectorAll('*')];
+
+describe('a tile (3.3)', () => {
+  const tile = (extra: Partial<Parameters<typeof Chart>[0]> = {}) =>
+    render(
+      <Chart
+        title="Tile"
+        subtitle="x"
+        data={days([10, 12, 11, 400, 13, 12])}
+        series={series}
+        unit="CKB"
+        height={160}
+        formatValue={(v) => v}
+        tile
+        insideYTicks
+        axisUnit="CKB"
+        axisCap={{ value: 13, note: '2026-01-04 · 400 CKB, above this scale' }}
+        {...extra}
+      />
+    );
+
+  it('marks a cut once with ▲, its words the mark’s title, never a sentence in the plot', () => {
+    stubChartWidth(268);
+    const { container } = tile();
+    const cap = container.querySelector('[data-role="axis-cap"]')!;
+    expect(cap.querySelectorAll('[data-role="cap-mark"]')).toHaveLength(1);
+    expect(cap.querySelector('title')).toHaveTextContent('2026-01-04 · 400 CKB, above this scale');
+    expect(cap.querySelector('text')).toBeNull();
+  });
+
+  it('stands exactly its height, whatever its target key takes', () => {
+    stubChartWidth(268);
+    const { container } = tile({
+      referenceLines: [{ value: 12, label: 'target 12 CKB' }],
+    });
+    expect(container.querySelector('svg')).toHaveAttribute('height', '160');
+  });
+
+  it('writes its values at its left end only, with their unit', () => {
+    stubChartWidth(268);
+    const { container } = tile();
+    const ticks = [...container.querySelectorAll('[data-role="y-tick"]')];
+    expect(ticks.length).toBeGreaterThan(0);
+    for (const tick of ticks) {
+      expect(tick).toHaveAttribute('text-anchor', 'start');
+      expect(tick.textContent).toMatch(/\u00a0?CKB$/);
+    }
+  });
+
+  it('names a log tile’s newest value’s decade by both its ends', () => {
+    stubChartWidth(268);
+    const { container } = render(
+      <Chart
+        title="Log tile"
+        subtitle="x"
+        data={days([100, 1_000_000, 20_000, 9_000, 6_000, 6_177])}
+        series={series}
+        unit="activities"
+        yScale="log"
+        height={160}
+        formatValue={(v) => v}
+        tile
+        insideYTicks
+        axisUnit=""
+      />
+    );
+    const said = [...container.querySelectorAll('[data-role="y-tick"]')].map((t) => t.textContent);
+    expect(said).toContain('1k');
+    expect(said).toContain('10k');
+  });
+});
+
+describe('a value kept on a mark is drawn over it (3.3)', () => {
+  it('draws a grounded value after the bars, so no bar covers it', () => {
+    stubChartWidth(268);
+    // two buckets fill the plot from its left end: no clear place for the axis's least number
+    const { container } = render(
+      <Chart
+        title="Buckets"
+        subtitle="x"
+        data={[
+          { label: 'a', values: { v: '942710' } },
+          { label: 'b', values: { v: '501412' } },
+          { label: 'c', values: { v: '181' } },
+        ]}
+        series={series}
+        unit="cells"
+        kind="bars"
+        slotBars
+        height={160}
+        formatValue={(v) => v}
+        tile
+        insideYTicks
+        axisUnit=""
+      />
+    );
+    const svg = container.querySelector('svg')!;
+    const grounded = [...svg.querySelectorAll('[data-role="y-tick"][data-grounded]')];
+    expect(grounded.length).toBeGreaterThan(0);
+    const all = order(svg);
+    const lastBar = Math.max(...[...svg.querySelectorAll('rect')].map((r) => all.indexOf(r)));
+    for (const tick of grounded) expect(all.indexOf(tick)).toBeGreaterThan(lastBar);
+  });
+});
+
+describe('an axis cut at both ends of a centred domain (3.2)', () => {
+  it('cuts a mark under the floor at the plot’s foot, a gold tick under it', () => {
+    stubChartWidth(480);
+    const { container } = render(
+      <Chart
+        title="Deviation"
+        subtitle="x"
+        data={days([4, 4.1, 3.9, 50, 2, 4])}
+        series={series}
+        unit="h"
+        height={220}
+        formatValue={(v) => v}
+        plotName="h each epoch took"
+        insideYTicks
+        bareTicks
+        yDomain={[3.5, 4.5]}
+        yAnchor={4}
+        axisCap={{ value: 4.5, floor: 3.5, note: '1 day above this scale and 1 below' }}
+      />
+    );
+    const svg = container.querySelector('svg')!;
+    const bottom = Number(svg.getAttribute('data-plot-bottom'));
+    const top = Number(svg.getAttribute('data-plot-top'));
+    const cut = [...svg.querySelectorAll('[data-cut]')];
+    expect(cut.map((c) => c.getAttribute('data-cut'))).toEqual(['2026-01-04', '2026-01-05']);
+    expect(Number(cut[0].getAttribute('y2'))).toBe(top);
+    expect(Number(cut[1].getAttribute('y1'))).toBe(bottom);
+  });
+
+  it('refuses a floor that is not its domain’s foot', () => {
+    stubChartWidth(480);
+    expect(() =>
+      render(
+        <Chart
+          title="Bad"
+          subtitle="x"
+          data={days([4, 4.1, 3.9])}
+          series={series}
+          unit="h"
+          formatValue={(v) => v}
+          plotName="h"
+          insideYTicks
+          bareTicks
+          yDomain={[3, 5]}
+          axisCap={{ value: 4.5, floor: 3.5, note: 'n' }}
+        />
+      )
+    ).toThrow(/both ends of its domain/);
+  });
+});
+
+describe('the idle readout (2.4)', () => {
+  it('reads the chart’s last point, as a hover reads one, where no idle words are given', () => {
+    stubChartWidth(480);
+    render(
+      <Chart
+        title="Idle"
+        subtitle="x"
+        data={days([1, 2, 3])}
+        series={series}
+        unit="blocks"
+        formatValue={(v) => v}
+        plotName="blocks a day"
+        insideYTicks
+        bareTicks
+        pinnedReadout={{ label: 'Idle readout' }}
+      />
+    );
+    expect(screen.getByRole('status', { name: 'Idle readout' })).toHaveTextContent(
+      '2026-01-03 · 3 blocks'
+    );
+  });
+});

@@ -196,7 +196,10 @@ describe('ChartSmallMultiple', () => {
   });
 
   // F2 charts group (CH-06, CH-07): classed bands carry a legend; Assets rows carry class marks.
-  it('lists every band of a composition card with its class colour and share (CH-07)', async () => {
+  // Re-pinned on purpose (polish 2026-11-26, 3.3): a tile draws no legend (a five-line key made its
+  // row taller than the tiles beside it); its bands' names and shares are on its page. 3.2: a share
+  // stack draws its bands as shares of the day's whole.
+  it('draws a composition card in shares, with no legend (3.2, 3.3)', async () => {
     const kind = CHART_BY_SLUG.get('common-knowledge-composition')!;
     render(
       <ChartSmallMultiple
@@ -227,19 +230,8 @@ describe('ChartSmallMultiple', () => {
         }}
       />
     );
-    const legend = await screen.findByRole('list', { name: 'Knowledge by kind legend' });
-    const items = [...legend.querySelectorAll('li')];
-    // Re-pinned for CH-14 (UI review 2026-11-14): one percent form, no space before the sign.
-    expect(items.map((item) => item.textContent)).toEqual([
-      'Nervos DAO60.00%',
-      'Plain CKB20.00%',
-      'Tokens10.00%',
-      'Objects8.00%',
-      'Other scripts2.00%',
-    ]);
-    expect(items[0].querySelector('span[aria-hidden]')).toHaveStyle({
-      backgroundColor: 'var(--c-gold)',
-    });
+    await screen.findByRole('img', { name: 'Knowledge by kind, %' });
+    expect(screen.queryByRole('list', { name: 'Knowledge by kind legend' })).toBeNull();
     // Re-pinned for lane D1 (rule 9, CH-07): the page's figure, the largest kind's CKB, its
     // caption the page's words (was its share under "nervos dao")
     const readout = screen.getByRole('group', { name: 'Knowledge by kind current readout' });

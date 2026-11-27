@@ -1688,51 +1688,6 @@ export function chartSpan(points: readonly ChartPoint[], style: AxisStyle): stri
     : `${formatScaledInteger(years, per, 2)} years`;
 }
 
-/** How many times its 99th percentile a value must be to leave a chart page's axis (rule 6). */
-const OUTLIER_FACTOR = 3;
-
-/**
- * The points a chart page's axis leaves out (lane D1, the chart-hero board, rule 6): a point whose
- * value is more than three times the 99th percentile of the drawn values (nearest rank) — the
- * genesis epochs, the launch days, a one-day spike — does not set the axis. The plot is cut at
- * `cap`, the largest value of the other points, and the page names what is above it with its exact
- * value. Geometry only: no figure changes and no point is dropped. Under 100 values the 99th
- * percentile is the largest, so there is none.
- */
-export function axisOutliers(
-  points: readonly ChartPoint[],
-  series: readonly ChartSeries[],
-  kind: ChartModel['kind']
-): { cap: number; indexes: number[] } | null {
-  const height = points.map((point) => {
-    const values = series.map((entry) => {
-      const [n, d] = exactSignedDecimalRatio(point.values[entry.key], `axis at ${point.label}`);
-      return Number(n) / Number(d);
-    });
-    return kind === 'stacked' ? values.reduce((sum, v) => sum + v, 0) : Math.max(...values);
-  });
-  const pooled =
-    kind === 'stacked'
-      ? [...height]
-      : points.flatMap((point) =>
-          series.map((entry) => {
-            const [n, d] = exactSignedDecimalRatio(
-              point.values[entry.key],
-              `axis at ${point.label}`
-            );
-            return Number(n) / Number(d);
-          })
-        );
-  if (pooled.length < 100) return null;
-  const sorted = [...pooled].sort((a, b) => a - b);
-  const limit = OUTLIER_FACTOR * sorted[Math.floor(0.99 * sorted.length)];
-  if (!(limit > 0)) return null;
-  const indexes = height.flatMap((value, index) => (value > limit ? [index] : []));
-  if (!indexes.length) return null;
-  const cap = Math.max(...height.filter((value) => value <= limit));
-  return { cap, indexes };
-}
-
 /** How a chart's x labels read (CH-24, CH-35). */
 export function axisStyle(definition: ChartDefinition): AxisStyle {
   if (definition.slug === 'epoch-time-length') return 'epoch';

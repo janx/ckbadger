@@ -40,8 +40,33 @@ export type ChartSource =
   | 'scripts'
   | 'assets';
 
+/**
+ * The question a chart answers (polish 2026-11-26, finding 3.2), stated in its definition: the one
+ * module that gives a chart its y axis reads it (`components/charts/chart-axis.ts`).
+ *
+ * - `level`: how much (a count, an amount, a rate): the axis fits the usual values, a value far
+ *   above them cut at the top and named (▲).
+ * - `share`: how a whole divides: a stack drawn as each band's share of its whole, 0–100 %, first;
+ *   `of` says the whole and how it is split, in the plot's words (`% of …`).
+ * - `deviation`: how far from its target (the consensus target the route sends): the axis centred
+ *   on the target, the target drawn over the data.
+ * - `distribution`: how a count spreads over buckets: one linear scale from 0, nothing cut.
+ */
+export type ChartQuestion =
+  | { kind: 'level' }
+  | { kind: 'share'; of: string }
+  | { kind: 'deviation' }
+  | { kind: 'distribution' };
+
+const LEVEL: ChartQuestion = { kind: 'level' };
+const DEVIATION: ChartQuestion = { kind: 'deviation' };
+const DISTRIBUTION: ChartQuestion = { kind: 'distribution' };
+const share = (of: string): ChartQuestion => ({ kind: 'share', of });
+
 export interface ChartDefinition {
   slug: string;
+  /** The question the chart answers, which gives its y axis (`ChartQuestion`). */
+  question: ChartQuestion;
   title: string;
   subtitle: string;
   /**
@@ -99,6 +124,7 @@ const section = {
 export const CHARTS: readonly ChartDefinition[] = [
   {
     slug: 'transaction-count',
+    question: LEVEL,
     title: 'Transactions',
     subtitle: 'Confirmed transactions per day',
     cardSubtitle: 'confirmed a day',
@@ -117,6 +143,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'active-addresses',
+    question: LEVEL,
     title: 'Active addresses',
     subtitle: 'Addresses taking part, per day',
     cardSubtitle: 'active a day',
@@ -134,6 +161,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'ckb-volume',
+    question: LEVEL,
     title: 'CKB moved',
     subtitle: 'CKB moved per day',
     cardSubtitle: 'CKB moved a day',
@@ -151,6 +179,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'activity-volume',
+    question: LEVEL,
     title: 'Activities',
     subtitle: 'Activities per day',
     cardSubtitle: 'activities a day',
@@ -169,6 +198,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'activity-type-breakdown',
+    question: share("the day's activities, by kind"),
     title: 'Activity by type',
     subtitle: 'Activities per day, by kind',
     cardSubtitle: 'largest kind a day',
@@ -187,6 +217,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'cell-count',
+    question: LEVEL,
     title: 'Live cells',
     subtitle: 'Live cells, count',
     cardSubtitle: 'live cells',
@@ -209,6 +240,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'hodl-wave',
+    question: share('all CKB, by time since it last moved'),
     title: 'HODL wave',
     subtitle: 'CKB by time since it last moved',
     cardSubtitle: 'unmoved 3 y or more',
@@ -231,6 +263,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'total-supply',
+    question: share('CKB issued, by where it is'),
     title: 'Supply',
     subtitle: 'CKB issued, by where it is',
     cardSubtitle: 'circulating',
@@ -248,6 +281,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'total-deposit',
+    question: LEVEL,
     title: 'DAO deposits',
     subtitle: 'CKB locked in Nervos DAO',
     cardSubtitle: 'deposited in the DAO',
@@ -271,6 +305,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'daily-deposit',
+    question: LEVEL,
     title: 'Deposited per day',
     subtitle: 'CKB deposited into Nervos DAO per day',
     // CH-13 (Charts.dc.html): the card shows the last 60 complete days; the detail all of them.
@@ -296,6 +331,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'nominal-apc',
+    question: LEVEL,
     title: 'Nominal APC',
     subtitle: '% a year, by year since genesis',
     cardSubtitle: 'a year, the model today',
@@ -313,6 +349,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'inflation-rate',
+    question: LEVEL,
     title: 'Inflation',
     subtitle: 'Trailing 365 days, %, real dashed',
     cardSubtitle: 'nominal, trailing 365 d',
@@ -331,6 +368,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'secondary-issuance',
+    question: share('CKB issued since genesis, by destination'),
     title: 'Secondary issuance',
     subtitle: 'CKB since genesis, by destination',
     cardSubtitle: 'issued since genesis',
@@ -348,6 +386,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'circulation-ratio',
+    question: LEVEL,
     title: 'DAO / circulation',
     subtitle: 'Current DAO deposits as share of circulating CKB',
     cardSubtitle: 'of circulating CKB',
@@ -365,6 +404,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'knowledge-size',
+    question: LEVEL,
     title: 'Knowledge size',
     subtitle: 'CKB occupied by live cells',
     cardSubtitle: 'occupied by live cells',
@@ -393,6 +433,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'common-knowledge-composition',
+    question: share('CKB occupied, by what the cell holds'),
     title: 'Knowledge by kind',
     subtitle: 'CKB occupied, by what the cell holds',
     cardSubtitle: 'largest kind',
@@ -415,6 +456,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'most-utilized-scripts',
+    question: share('CKB occupied, by script'),
     title: 'Scripts',
     subtitle: 'Share of common knowledge, top scripts',
     cardSubtitle: 'largest script',
@@ -437,6 +479,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'most-utilized-assets',
+    question: share('CKB occupied, by asset'),
     title: 'Assets',
     subtitle: 'Share of common knowledge, top assets',
     cardSubtitle: 'largest asset',
@@ -459,6 +502,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'cell-size-distribution',
+    question: DISTRIBUTION,
     title: 'Cell size',
     subtitle: 'Live cells by occupied size, CKB',
     cardSubtitle: 'live cells, most common size',
@@ -487,6 +531,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'capacity-turnover-ratio',
+    question: LEVEL,
     title: 'Capacity turnover',
     subtitle: 'Weekly share of live capacity moved',
     cardSubtitle: 'weekly, of live capacity',
@@ -507,6 +552,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'address-cohort-retention',
+    question: LEVEL,
     title: 'Cohort retention',
     subtitle: 'Common knowledge / balance, % by first-seen month',
     cardSubtitle: 'occupied share, last cohort',
@@ -530,6 +576,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'hash-rate',
+    question: LEVEL,
     title: 'Hash rate',
     subtitle: 'Daily network estimate, PH/s',
     cardSubtitle: 'daily estimate',
@@ -547,6 +594,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'difficulty',
+    question: LEVEL,
     title: 'Difficulty',
     subtitle: 'Daily average difficulty, P',
     cardSubtitle: 'daily average',
@@ -564,6 +612,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'uncle-rate',
+    question: DEVIATION,
     title: 'Uncle rate',
     subtitle: 'Daily, %, against the consensus target',
     cardSubtitle: 'daily, against its target',
@@ -581,6 +630,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'miner-address-distribution',
+    question: share('blocks found, by miner'),
     title: 'Miners',
     subtitle: 'Share of blocks mined over the last 7 days',
     cardSubtitle: 'largest',
@@ -598,6 +648,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'average-block-time',
+    question: LEVEL,
     title: 'Block time',
     subtitle: 'Daily average, seconds',
     cardSubtitle: 'daily average',
@@ -615,6 +666,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'epoch-time-length',
+    question: DEVIATION,
     title: 'Epoch length',
     subtitle: 'Hours each completed epoch took',
     cardSubtitle: 'hours an epoch took',
@@ -638,6 +690,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'block-time-distribution',
+    question: DISTRIBUTION,
     title: 'Block intervals',
     // the route clamps the window to the complete epochs there are; the head names how many (S4)
     subtitle: 'Share of blocks by seconds since their parent, up to the last 42 complete epochs',
@@ -656,6 +709,7 @@ export const CHARTS: readonly ChartDefinition[] = [
   },
   {
     slug: 'epoch-time-distribution',
+    question: DISTRIBUTION,
     title: 'Epoch durations',
     subtitle: 'Completed epochs by hours taken',
     cardSubtitle: 'most common duration',

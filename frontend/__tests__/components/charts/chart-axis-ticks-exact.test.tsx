@@ -6,6 +6,7 @@ import { ChartSmallMultiple } from '@/components/charts/chart-small-multiple';
 import { CHARTS } from '@/components/charts/chart-catalogue';
 import type { ChartValueAxisInput } from '@/components/ui/chart';
 import { MINUS } from '@/lib/chart-ticks';
+import { unitAfter } from '@/lib/format-unit';
 
 /**
  * The D1 lane's second follow-up, item 3 (the lead's ruling): an axis tick is a mark at a value the
@@ -92,9 +93,15 @@ function offTicks(name: string, props: Record<string, unknown>): string[] {
   return views.flatMap(([scale, view]) => {
     const axis = actualChartValueAxis(view);
     if (!axis.ticks) return out;
+    // a tile's values carry their unit (polish 2026-11-26, 3.3): the label is the value and
+    // exactly that unit after it
+    const unit = view.axisUnit ? unitAfter(view.axisUnit) : '';
     return axis.ticks.values.flatMap((value, i) => {
       const tick = scale === 'log' ? 10 ** value : value;
-      const said = labelValue(axis.labels[i].replace(MINUS, '−'));
+      const label = axis.labels[i];
+      if (unit && !label.endsWith(unit))
+        return [`${name} ${String(input.title)} (${scale}): ${label} lacks its unit "${unit}"`];
+      const said = labelValue(label.slice(0, label.length - unit.length).replace(MINUS, '−'));
       return said === exactDecimal(String(tick))
         ? []
         : [`${name} ${String(input.title)} (${scale}): ${String(tick)} → ${axis.labels[i]}`];

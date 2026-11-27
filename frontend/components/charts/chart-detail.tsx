@@ -38,7 +38,8 @@ import {
   type ChartModel,
   type SubChart,
 } from '@/components/charts/chart-model';
-import { chartDrawing, chartHead, type ChartHead } from '@/components/charts/chart-head';
+import { chartHead, type ChartHead } from '@/components/charts/chart-head';
+import { chartDrawing, type ChartDrawing, type StackView } from '@/components/charts/chart-axis';
 import { getChartDescription } from '@/components/charts/chart-calculation-descriptions';
 import { chartAxisFormat, unitAfter, withUnit } from '@/lib/format-unit';
 import { api } from '@/lib/api';
@@ -275,16 +276,17 @@ function DetailBody({
   const [range, setRange] = useState<ChartRange>('all');
   const points = useMemo(() => rangePoints(model.points, range), [model.points, range]);
   // The default scale is the one in which the series has shape (CH-08): the catalogue's log where
-  // a series spans orders of magnitude, else linear with its outliers named (rule 6). The index
-  // card draws the same (chartDrawing, the D1 hand-back's item 3).
+  // a series spans orders of magnitude, else linear; the axis is the question's (chart-axis.ts):
+  // a share stack in shares first, its amounts the reader's second view. The index tile draws the
+  // same (the D1 hand-back's item 3).
   const [scale, setScale] = useState<Scale | undefined>(undefined);
-  const { supportsLog, yScale, axisCap } = chartDrawing(
-    definition,
-    model,
-    points,
-    model.series,
-    scale
-  );
+  const [view, setView] = useState<StackView>('share');
+  const ranked = model.kind === 'ranked';
+  const drawing: ChartDrawing | null = ranked
+    ? null
+    : chartDrawing(definition, model, points, model.series, { scale, view });
+  const supportsLog = drawing?.supportsLog ?? false;
+  const yScale = drawing?.yScale ?? 'linear';
   const markers = chartHardforkMarkers(definition, points, events);
   // Every activated hardfork the full history crosses, linked from the evidence (CH-23).
   const crossed = chartHardforkMarkers(definition, model.points, events).flatMap((marker) =>
@@ -318,7 +320,6 @@ function DetailBody({
       : style === 'bucket'
         ? bucketName(label, xUnit)
         : label;
-  const ranked = model.kind === 'ranked';
   // Rule 8: one controls row of the controls library. The range and the scale stand at the title
   // row's right end from 640 and with the chart below it; a ranking's range belongs to its
   // histories. The help mark keeps the title row at every width.
@@ -328,10 +329,27 @@ function DetailBody({
   const scaleControl = supportsLog && (
     <FilterChips label="scale" values={SCALES} value={yScale} onChange={setScale} />
   );
-  const controls = (rangeControl || scaleControl) && (
+  // A share stack whose whole is an amount reads in shares first; its amounts are the second view
+  // (finding 3.2): one chip control, `%` or the unit (a ranking's histories take it too).
+  const shareStack =
+    (drawing?.view ?? null) !== null ||
+    (ranked && definition.question.kind === 'share' && !!model.historicalShares?.length);
+  const viewControl = shareStack && (
+    <FilterChips
+      label="scale"
+      values={[
+        { key: 'share', label: '%' },
+        { key: 'amount', label: model.unit },
+      ]}
+      value={view}
+      onChange={setView}
+    />
+  );
+  const controls = (rangeControl || scaleControl || viewControl) && (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
       {rangeControl}
       {scaleControl}
+      {viewControl}
     </div>
   );
   const help = (
@@ -342,6 +360,7 @@ function DetailBody({
       returns to the latest reading.
       {hasDatedHistory && ' 30 d, 90 d and 1 y zoom to the most recent days.'}
       {supportsLog && ' Log spreads a series that grew by orders of magnitude.'}
+      {shareStack && ' % draws each band as its share of the whole; the unit draws the amounts.'}
     </HelpPopover>
   );
   const titleRow = (
@@ -444,56 +463,98 @@ function DetailBody({
       </DetailSection>
     </div>
   );
+  /**
+   * A plot under the main one, on its own axis from its question (chart-axis.ts): a ranking's
+   * history is a share stack (each band's share of the day's whole first); a second unit a level,
+   * its robust top; the knowledge flow, a signed change, as drawn.
+   */
+  const subDrawing = (
+    history: SubChart,
+    shown: readonly ChartPoint[],
+    shownStyle: AxisStyle,
+    kind: 'line' | 'bars' | 'stacked',
+    question: 'share' | 'level' | 'flow'
+  ): ChartDrawing | null =>
+    question === 'flow'
+      ? null
+      : chartDrawing(
+          definition,
+          {
+            title: history.title,
+            kind,
+            series: history.series,
+            unit: history.unit,
+            points: history.points,
+          },
+          shown,
+          history.series,
+          // a plot under the main one is linear: the reader's log is the main chart's
+          { scale: 'linear', view },
+          question === 'share' ? { kind: 'share', of: history.caption } : { kind: 'level' },
+          shownStyle
+        );
   const sub = (
     history: SubChart,
     shown: readonly ChartPoint[],
     shownStyle: AxisStyle,
     kind: 'line' | 'bars' | 'stacked',
     height: number,
-    extra: { actions?: ReactNode } = {}
-  ) => (
-    <DetailSection
-      key={history.title}
-      title={history.title}
-      args={chartSpan(shown, shownStyle)}
-      actions={extra.actions}
-    >
-      <SubChartHead sub={history} />
-      {history.points.length ? (
-        <Chart
-          title={history.title}
-          subtitle={`${history.caption} · ${chartSpan(shown, shownStyle)}`}
-          reading={history.reading?.point}
-          hideCaption
-          data={shown}
-          series={history.series}
-          unit={history.unit}
-          kind={kind}
-          height={height}
-          formatValue={(value) => formatChartHover(value, history.unit)}
-          xTicks={axisTicks(shown, shownStyle, 8, shownStyle === 'bucket' ? xUnit : undefined)}
-          formatAxis={chartAxisFormat(history.unit)}
-          formatLabel={shownStyle === 'date' ? undefined : pointLabel}
-          pointDots
-          slotBars={shownStyle === 'bucket' || shownStyle === 'month'}
-          categoricalX={shownStyle === 'bucket' && categoricalAxis(definition)}
-          pinnedReadout={readout(history.title)}
-          // Rule 4: ticks inside the plot, the unit once in its name; rule 7: a quiet line.
-          plotName={plotName(history.caption, shown, shownStyle)}
-          insideYTicks
-          bareTicks
-          quiet
-          // Rule 5: a ranked history's five and the rest, named at their right ends.
-          bandEnds={kind === 'stacked' ? history.bandEnds : undefined}
-          solidBands={kind === 'stacked'}
-        />
-      ) : (
-        <p className="text-text text-small max-w-measure py-8">
-          No indexed observations for this scope.
-        </p>
-      )}
-    </DetailSection>
-  );
+    extra: { actions?: ReactNode; question: 'share' | 'level' | 'flow' }
+  ) => {
+    const subAxis = subDrawing(history, shown, shownStyle, kind, extra.question);
+    const subPoints = subAxis?.points ?? [...shown];
+    const subUnit = subAxis?.unit ?? history.unit;
+    return (
+      <DetailSection
+        key={history.title}
+        title={history.title}
+        args={chartSpan(shown, shownStyle)}
+        actions={extra.actions}
+      >
+        <SubChartHead sub={history} />
+        {history.points.length ? (
+          <Chart
+            title={history.title}
+            subtitle={`${history.caption} · ${chartSpan(shown, shownStyle)}`}
+            // a history drawn in shares reads its last day, in shares (its figure is the amount's)
+            reading={subAxis?.view === 'share' ? undefined : history.reading?.point}
+            hideCaption
+            data={subPoints}
+            series={history.series}
+            unit={subUnit}
+            kind={kind}
+            height={height}
+            formatValue={(value) => formatChartHover(value, subUnit)}
+            xTicks={axisTicks(shown, shownStyle, 8, shownStyle === 'bucket' ? xUnit : undefined)}
+            formatAxis={chartAxisFormat(subUnit)}
+            formatLabel={shownStyle === 'date' ? undefined : pointLabel}
+            pointDots
+            slotBars={shownStyle === 'bucket' || shownStyle === 'month'}
+            categoricalX={shownStyle === 'bucket' && categoricalAxis(definition)}
+            pinnedReadout={readout(history.title)}
+            // Rule 4: ticks inside the plot, the unit once in its name; rule 7: a quiet line.
+            plotName={plotName(
+              subAxis?.view === 'share' ? subAxis.plotUnit : history.caption,
+              shown,
+              shownStyle
+            )}
+            insideYTicks
+            bareTicks
+            quiet
+            yDomain={subAxis?.yDomain}
+            axisCap={subAxis?.axisCap}
+            // Rule 5: a ranked history's five and the rest, named at their right ends.
+            bandEnds={kind === 'stacked' ? history.bandEnds : undefined}
+            solidBands={kind === 'stacked'}
+          />
+        ) : (
+          <p className="text-text text-small max-w-measure py-8">
+            No indexed observations for this scope.
+          </p>
+        )}
+      </DetailSection>
+    );
+  };
   return (
     <>
       <nav aria-label="Breadcrumb" className="text-small mb-3">
@@ -535,9 +596,9 @@ function DetailBody({
               <Chart
                 title={definition.title}
                 subtitle={`${definition.subtitle} · ${chartSpan(points, style)}`}
-                data={points}
+                data={drawing!.points}
                 series={model.series}
-                unit={model.unit}
+                unit={drawing!.unit}
                 kind={model.kind}
                 yScale={yScale}
                 height={360}
@@ -547,27 +608,29 @@ function DetailBody({
                 projectedAfter={range === 'all' ? model.projectedAfter : undefined}
                 // A histogram reads its most common bucket, cohorts the last complete one, a model
                 // its today (CH-30, CH-19, CH-03).
+                // (a share stack reads its last point: it has no reading of its own)
                 reading={model.reading ?? model.today}
-                formatValue={(value) => formatChartHover(value, model.unit)}
+                formatValue={(value) => formatChartHover(value, drawing!.unit)}
                 // F2 charts: the board's detail grammar (CH-12, CH-15, CH-22, CH-23, CH-24, CH-35).
                 xTicks={axisTicks(points, style, 8, xUnit, model.bucketRun)}
-                formatAxis={chartAxisFormat(model.unit)}
+                formatAxis={chartAxisFormat(drawing!.unit)}
                 pointDots
                 slotBars={style === 'bucket' || style === 'month'}
                 categoricalX={categoricalAxis(definition)}
                 hideMarkerLegend
-                yDomain={model.yDomain}
+                yDomain={drawing!.yDomain}
+                yAnchor={drawing!.yAnchor}
                 referenceLines={model.referenceLines}
                 formatLabel={(label) =>
                   style === 'epoch' ? `epoch ${pointLabel(label)}` : pointLabel(label)
                 }
                 pinnedReadout={readout(definition.title)}
                 // Rule 4: ticks inside the plot, bare; the unit said once, in the plot's name.
-                plotName={plotName(definition.plotUnit, points, style)}
+                plotName={plotName(drawing!.plotUnit, points, style)}
                 insideYTicks
                 bareTicks
                 // Rule 6: an outlier is named over the plot instead of setting the axis.
-                axisCap={axisCap}
+                axisCap={drawing!.axisCap}
                 // Rule 5: a stack's bands named at their right ends, in solid fills; two lines of
                 // one unit keep their key under the plot.
                 bandEnds={model.kind === 'stacked' ? model.bandEnds : undefined}
@@ -598,8 +661,9 @@ function DetailBody({
         </div>
         {model.historicalShares?.map((history, index) =>
           sub(history, rangePoints(history.points, range), 'date', 'stacked', 260, {
-            // a ranking's range is its histories' (the ranking itself is one day)
+            // a ranking's range and view are its histories' (the ranking itself is one day)
             actions: index === 0 ? controls : undefined,
+            question: 'share',
           })
         )}
         {model.secondary &&
@@ -609,11 +673,14 @@ function DetailBody({
             rangePoints(model.secondary.points, range),
             style,
             definition.visual === 'bars' ? 'bars' : 'line',
-            220
+            220,
+            { question: 'level' }
           )}
         {model.dailyFlow &&
           model.dailyFlow.points.length > 0 &&
-          sub(model.dailyFlow, rangePoints(model.dailyFlow.points, range), 'date', 'line', 220)}
+          sub(model.dailyFlow, rangePoints(model.dailyFlow.points, range), 'date', 'line', 220, {
+            question: 'flow',
+          })}
         <DetailSection title="Related charts">
           <div className="grid min-w-0 gap-x-10 gap-y-8 sm:grid-cols-2 xl:grid-cols-4">
             {definition.related.map((slug) => {

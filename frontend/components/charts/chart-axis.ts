@@ -1,0 +1,298 @@
+import type { ChartPoint, ChartSeries } from '@/components/ui/chart';
+import type { ChartDefinition, ChartQuestion } from '@/components/charts/chart-catalogue';
+import {
+  axisStyle,
+  formatEpochLabel,
+  type AxisStyle,
+  type ChartModel,
+} from '@/components/charts/chart-model';
+import { capNote } from '@/components/charts/chart-head';
+import { cutScaledInteger, exactDecimalRatio, exactSignedDecimalRatio } from '@/lib/exact-integer';
+import { niceTicks } from '@/lib/chart-ticks';
+
+/**
+ * A chart's y axis, from the question the chart answers (polish 2026-11-26, finding 3.2). Every
+ * chart declares its question in its definition (`ChartDefinition.question`); this module is the
+ * one place that turns it into an axis, for a chart page, the plots under it and its index tile:
+ *
+ * - `share`, how a whole divides: a stack is drawn as each band's share of its point's whole, the
+ *   route's, 0–100 %, as its first reading (Activity by type drawn in activities left the last two
+ *   years 10–20 px high under its spikes); the page offers the amounts as the second.
+ * - `deviation`, how far a series stands from its target: the axis is centred on the target and
+ *   reaches as far either side as the usual deviation does; the target is drawn over the data
+ *   (Epoch length, Uncle rate: a 40 px band of noise with the target buried in it).
+ * - `level`, how much: the axis fits the usual values, a robust top; a value far above them is cut
+ *   at the plot's top and named (▲), never let set the scale (Active addresses: the last day was
+ *   3 px under a 75k scale).
+ * - `distribution`, how a count spreads over buckets: every bucket on one linear scale from 0, its
+ *   shape the answer, nothing cut.
+ *
+ * "Far above the usual" is one rule for every question: Tukey's far-out fence, the third quartile
+ * and three times the spread between the quartiles, of the quantity the question measures (a value
+ * for a level, a distance from the target for a deviation). It cuts nothing on a smooth series
+ * (hash rate, knowledge size) and only the spikes of a bursty one. Geometry only: no figure changes
+ * and no point is dropped; every cut value is written exactly in the page's note.
+ */
+
+/** How far past the third quartile, in quartile spreads, a value is far out (Tukey). */
+export const FAR_OUT = 3;
+/** Under this many values there are no quartiles to speak of: nothing is far out. */
+export const ROBUST_MIN_POINTS = 20;
+
+/** The nearest-rank quantile of sorted values. */
+function quantile(sorted: readonly number[], p: number): number {
+  return sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
+}
+
+/**
+ * The far-out fence of `values` (Tukey): Q3 + 3 × the spread, nearest rank, the spread being the
+ * quartiles' (Q3 − Q1) and at least a tenth of Q3, so a series that barely moves cuts nothing less
+ * than 30 % above its usual (a flat week of 5,700 a day does not cut a day of 6,100). Null where
+ * there are fewer than `ROBUST_MIN_POINTS` values, and where the third quartile is nothing: a
+ * series that is mostly zero has no usual level for its days of activity to stand above.
+ */
+export function farOutFence(values: readonly number[]): number | null {
+  if (values.length < ROBUST_MIN_POINTS) return null;
+  for (const value of values)
+    if (!Number.isFinite(value)) throw new Error(`far-out fence: ${value} is not a number`);
+  const sorted = [...values].sort((a, b) => a - b);
+  const q1 = quantile(sorted, 0.25);
+  const q3 = quantile(sorted, 0.75);
+  if (!(q3 > 0)) return null;
+  return q3 + FAR_OUT * Math.max(q3 - q1, q3 / 10);
+}
+
+/** A point's value of `key` as plot geometry (a drawing, never a figure). */
+function plotted(point: ChartPoint, key: string): number {
+  const raw = point.values[key];
+  if (raw === undefined) throw new Error(`chart axis: no ${key} at ${point.label}`);
+  const [n, d] = exactSignedDecimalRatio(raw, `chart axis at ${point.label}`);
+  return Number(n) / Number(d);
+}
+
+/**
+ * A level's robust top: the points far above the usual (`farOutFence` of every drawn value; a
+ * stack by its height, the sum of its bands) and the top the others set, the largest of them.
+ * Null where none is far out.
+ */
+export function levelCut(
+  points: readonly ChartPoint[],
+  series: readonly ChartSeries[],
+  kind: ChartModel['kind']
+): { cap: number; indexes: number[] } | null {
+  const rows = points.map((point) => series.map((entry) => plotted(point, entry.key)));
+  const height = rows.map((row) =>
+    kind === 'stacked' ? row.reduce((sum, v) => sum + v, 0) : Math.max(...row)
+  );
+  const fence = farOutFence(kind === 'stacked' ? height : rows.flat());
+  if (fence === null) return null;
+  const indexes = height.flatMap((value, index) => (value > fence ? [index] : []));
+  if (!indexes.length) return null;
+  return { cap: Math.max(...height.filter((value) => value <= fence)), indexes };
+}
+
+/**
+ * A deviation's axis: centred on `target`, as far either side as the usual distance from it (the
+ * largest distance at or under `farOutFence` of every distance), widened to round values with the
+ * target one of them; the points beyond either end, by index. A series that never leaves its
+ * target is drawn a round step either side of it.
+ */
+export function deviationAxis(
+  values: readonly number[],
+  target: number
+): { domain: readonly [number, number]; above: number[]; below: number[] } {
+  if (!Number.isFinite(target)) throw new Error(`deviation axis: target ${target}`);
+  const distances = values.map((value) => Math.abs(value - target));
+  const fence = farOutFence(distances);
+  const usual = distances.filter((d) => fence === null || d <= fence);
+  const reach = Math.max(0, ...usual);
+  // a series at its target throughout still has a scale: a tenth of the target either side
+  const half = reach > 0 ? reach : Math.abs(target) / 10 || 1;
+  const ticks = niceTicks(target - half, target + half, 4, target);
+  const domain = [ticks.values[0], ticks.values[ticks.values.length - 1]] as const;
+  return {
+    domain,
+    above: values.flatMap((v, i) => (v > domain[1] ? [i] : [])),
+    below: values.flatMap((v, i) => (v < domain[0] ? [i] : [])),
+  };
+}
+
+/**
+ * A stack as shares: each band's value as a percentage of its point's stated whole (the route's,
+ * `ChartPoint.whole`), cut at six places (a drawing and a reading at the rate units' two places;
+ * the page's figures stay the route's). A point whose whole is zero has no share: every band 0,
+ * an empty column, as the band ends write a dash.
+ */
+export function sharePoints(
+  points: readonly ChartPoint[],
+  series: readonly ChartSeries[],
+  context: string
+): ChartPoint[] {
+  return points.map((point) => {
+    if (point.whole === undefined)
+      throw new Error(`${context}: a share needs the stated whole at ${point.label}`);
+    const [wn, wd] = exactDecimalRatio(point.whole, `${context} whole at ${point.label}`);
+    const values: Record<string, string> = {};
+    for (const entry of series) {
+      const raw = point.values[entry.key];
+      if (raw === undefined) throw new Error(`${context}: no ${entry.key} at ${point.label}`);
+      const [pn, pd] = exactDecimalRatio(raw, `${context} ${entry.key} at ${point.label}`);
+      values[entry.key] =
+        wn === BigInt(0) ? '0' : cutScaledInteger(pn * wd * BigInt(100), pd * wn, 6);
+    }
+    return { label: point.label, values, whole: point.whole };
+  });
+}
+
+/** How a share stack is shown: as shares (the first reading) or as the amounts its whole is in. */
+export type StackView = 'share' | 'amount';
+
+/** A cut of the value axis: where it stops at the top (and, centred, at the bottom), in words. */
+export interface AxisCut {
+  value: number;
+  floor?: number;
+  note: string;
+}
+
+/** A chart's drawing: what is drawn, in which unit, on which axis. */
+export interface ChartDrawing {
+  /** The question's stack view, where it has one (a share stack whose whole is an amount). */
+  view: StackView | null;
+  /** Whether the reader may draw the series on a log scale (a line above zero throughout). */
+  supportsLog: boolean;
+  yScale: 'linear' | 'log';
+  points: ChartPoint[];
+  unit: string;
+  /** The plot's unit in words, before its span: the share view's `% of …`. */
+  plotUnit: string;
+  yDomain?: readonly [number, number];
+  /** A tick every round value is counted from: a deviation's target. */
+  yAnchor?: number;
+  axisCap?: AxisCut;
+}
+
+/** The words of a cut: which points stand beyond the scale, the largest (and smallest) exactly. */
+function cutNote(
+  model: Pick<ChartModel, 'title' | 'kind' | 'series' | 'unit'>,
+  points: readonly ChartPoint[],
+  above: readonly number[],
+  below: readonly number[],
+  style: AxisStyle,
+  slug: string
+): string {
+  const label = (text: string) => (style === 'epoch' ? `#${formatEpochLabel(text, slug)}` : text);
+  const noun = style === 'epoch' ? 'epoch' : 'day';
+  return capNote(model, points, above, label, noun, below);
+}
+
+/**
+ * How a chart, or a plot under it, is drawn until its reader changes it, for its page and its index
+ * tile alike: from its question, the series drawn (`points`, `series`: a range, a tile's window)
+ * and the reader's choices where the page offers them (`scale`, a line's log; `view`, a share
+ * stack's amounts).
+ */
+export function chartDrawing(
+  definition: ChartDefinition,
+  model: Pick<
+    ChartModel,
+    'title' | 'kind' | 'series' | 'unit' | 'points' | 'target' | 'referenceLines' | 'yDomain'
+  >,
+  points: readonly ChartPoint[],
+  series: readonly ChartSeries[],
+  choice: { scale?: 'linear' | 'log'; view?: StackView } = {},
+  question: ChartQuestion = definition.question,
+  style: AxisStyle = axisStyle(definition)
+): ChartDrawing {
+  const supportsLog =
+    question.kind === 'level' &&
+    model.kind === 'line' &&
+    model.points.length > 0 &&
+    model.points.every((point) =>
+      model.series.every(
+        (entry) =>
+          exactSignedDecimalRatio(point.values[entry.key], `${definition.slug} log scale`)[0] >
+          BigInt(0)
+      )
+    );
+  const chosen = choice.scale ?? (definition.logScale ? 'log' : 'linear');
+  const yScale = supportsLog && chosen === 'log' ? 'log' : 'linear';
+  const base: ChartDrawing = {
+    view: null,
+    supportsLog,
+    yScale,
+    points: [...points],
+    unit: model.unit,
+    plotUnit: definition.plotUnit,
+  };
+  const timed = style === 'date' || style === 'epoch';
+  switch (question.kind) {
+    case 'share': {
+      if (model.kind !== 'stacked')
+        throw new Error(`${definition.slug}: a share is a stack, not a ${model.kind} chart`);
+      // a stack already in shares of its whole (HODL wave) has no other view
+      if (model.unit === '%')
+        return { ...base, plotUnit: `% of ${question.of}`, yDomain: [0, 100] };
+      const view = choice.view ?? 'share';
+      if (view === 'share')
+        return {
+          ...base,
+          view,
+          points: sharePoints(points, series, definition.slug),
+          unit: '%',
+          plotUnit: `% of ${question.of}`,
+          yDomain: [0, 100],
+        };
+      const cut = timed ? levelCut(points, series, model.kind) : null;
+      return {
+        ...base,
+        view,
+        axisCap: cut
+          ? {
+              value: cut.cap,
+              note: cutNote(model, points, cut.indexes, [], style, definition.slug),
+            }
+          : undefined,
+      };
+    }
+    case 'deviation': {
+      const target = model.target;
+      if (!target || series.length !== 1)
+        throw new Error(`${definition.slug}: a deviation is one series against its target`);
+      const [n, d] = target.ratio;
+      const at = Number(n) / Number(d);
+      const values = points.map((point) => plotted(point, series[0].key));
+      const { domain, above, below } = deviationAxis(values, at);
+      return {
+        ...base,
+        yDomain: domain,
+        yAnchor: at,
+        axisCap:
+          above.length || below.length
+            ? {
+                value: domain[1],
+                floor: domain[0],
+                note: cutNote(model, points, above, below, style, definition.slug),
+              }
+            : undefined,
+      };
+    }
+    case 'level': {
+      const cut =
+        yScale === 'linear' && !model.yDomain && timed
+          ? levelCut(points, series, model.kind)
+          : null;
+      return {
+        ...base,
+        yDomain: model.yDomain,
+        axisCap: cut
+          ? {
+              value: cut.cap,
+              note: cutNote(model, points, cut.indexes, [], style, definition.slug),
+            }
+          : undefined,
+      };
+    }
+    case 'distribution':
+      return { ...base, yDomain: model.yDomain };
+  }
+}
