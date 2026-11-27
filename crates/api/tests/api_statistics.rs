@@ -385,6 +385,66 @@ async fn network_stats_name_the_tip_blocks_hash_and_transaction_count() {
     );
 }
 
+/// Ask 5 (the owner, 2026-11-27): the tip a page shows (the status line, the header strip, the
+/// first page of `/blocks` and `/transactions`, all read from this answer every 10 s) trails the
+/// indexer by at most the answer's cache life plus that interval, and the life is 5 s (it was
+/// 10 s, so ~20 s behind at worst). Within its life the answer is the one computed: a block
+/// written meanwhile is not in it. Five seconds after it was computed, the next request computes
+/// it again and names the new tip. The 5 s is written here, not read from the constant, so a
+/// longer life fails the test. With `--nocapture` it prints what the uncached and the cached
+/// answers took on this store.
+#[tokio::test]
+async fn network_stats_answer_names_a_new_tip_five_seconds_after_it_was_computed() {
+    const LIFE: std::time::Duration = std::time::Duration::from_secs(5);
+    let store = test_store();
+    seed_block_headers_at(
+        &store,
+        &[(499, 1_700_000_000_000), (500, 1_700_000_010_000)],
+    );
+    let mut config = test_config(store.clone());
+    let _rpc = mock_node_tip(&mut config, 501).await;
+    let app = create_router(config).await;
+
+    let started = std::time::Instant::now();
+    let (status, first) = get_json(&app, "/statistics/network").await;
+    let uncached = started.elapsed();
+    // The answer was cached before this instant, so it has expired 5 s after it.
+    let answered = std::time::Instant::now();
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(first["latestBlock"], 500, "{first}");
+
+    seed_block_headers_at(&store, &[(501, 1_700_000_020_000)]);
+    let cached_started = std::time::Instant::now();
+    let (status, within) = get_json(&app, "/statistics/network").await;
+    let cached = cached_started.elapsed();
+    assert_eq!(status, StatusCode::OK, "{within}");
+    assert!(
+        started.elapsed() < LIFE,
+        "the test's premise: the second request came within 5 s of the first ({:?})",
+        started.elapsed()
+    );
+    assert_eq!(
+        within["latestBlock"], 500,
+        "within its life the answer is the cached one: {within}"
+    );
+
+    tokio::time::sleep_until(tokio::time::Instant::from_std(
+        answered + LIFE + std::time::Duration::from_millis(50),
+    ))
+    .await;
+    let (status, after) = get_json(&app, "/statistics/network").await;
+    assert_eq!(status, StatusCode::OK, "{after}");
+    assert_eq!(
+        after["latestBlock"], 501,
+        "5 s after it was computed the answer is computed again: {after}"
+    );
+    println!(
+        "network stats on the test store: uncached answer {} us, cached answer {} us",
+        uncached.as_micros(),
+        cached.as_micros()
+    );
+}
+
 /// The tip's header with its epoch set to `(number, index, length)`, as the indexer stores it.
 fn set_epoch(store: &CkbadgerStore, block: i64, (number, index, length): (i64, i32, i32)) {
     let mut header = store.get_block_header(block).unwrap().unwrap();

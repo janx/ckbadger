@@ -4865,7 +4865,7 @@ async fn get_daily_activity_stats(
     if !result.is_empty() {
         // Small day counts (homepage widget) use a short TTL; full chart data uses CHART TTL.
         let ttl = if days > 0 && days <= 7 {
-            CacheTtl::NETWORK_STATS
+            CacheTtl::RECENT_ACTIVITY
         } else {
             CacheTtl::CHART
         };
@@ -4934,7 +4934,7 @@ async fn get_activity_summary_24h(
     if let Some(key) = cache_key {
         state
             .cache
-            .set(&key, &result, CacheTtl::NETWORK_STATS)
+            .set(&key, &result, CacheTtl::RECENT_ACTIVITY)
             .await;
     }
     ok(result)

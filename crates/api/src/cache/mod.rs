@@ -87,7 +87,17 @@ impl CacheKeys {
 pub struct CacheTtl;
 
 impl CacheTtl {
-    pub const NETWORK_STATS: Duration = Duration::from_secs(10);
+    /// The network statistics answer (`/statistics/network`). The tip every page shows (the
+    /// status line, the header strip, the first page of `/blocks` and `/transactions`) is this
+    /// answer's, which a page reads every 10 s, so that tip trails the indexer by at most this
+    /// life plus the page's interval: 5 + 10 s (the owner's ask of 2026-11-27; it was 10 + 10).
+    /// The answer is computed only when a request finds no live entry: nothing computes it in
+    /// the background.
+    pub const NETWORK_STATS: Duration = Duration::from_secs(5);
+    /// The recent-activity counts: `/stats/daily-activities` for 7 days or fewer, and
+    /// `/stats/activity-summary-24h` (keyed by the tip block's hash besides). 10 s, the life they
+    /// had while they borrowed [`Self::NETWORK_STATS`], which became 5 s for the tip alone.
+    pub const RECENT_ACTIVITY: Duration = Duration::from_secs(10);
     pub const LATEST_BLOCKS: Duration = Duration::from_secs(5);
     pub const BLOCK: Duration = Duration::from_secs(300);
     pub const TRANSACTION: Duration = Duration::from_secs(300);
@@ -199,6 +209,15 @@ mod tests {
     fn test_cache_ttl_chart_is_six_hours() {
         assert_eq!(CacheTtl::CHART.as_secs(), 21600);
         assert_eq!(CacheTtl::CHART.as_secs() / 3600, 6);
+    }
+
+    /// The tip a page shows trails the indexer by at most the statistics answer's life plus the
+    /// page's 10 s read: the life is 5 s (ask 5, 2026-11-27; it was 10). The recent-activity
+    /// counts, which shared the constant, keep their 10 s.
+    #[test]
+    fn test_cache_ttl_network_stats_is_five_seconds_and_recent_activity_keeps_ten() {
+        assert_eq!(CacheTtl::NETWORK_STATS, Duration::from_secs(5));
+        assert_eq!(CacheTtl::RECENT_ACTIVITY, Duration::from_secs(10));
     }
 
     #[test]
