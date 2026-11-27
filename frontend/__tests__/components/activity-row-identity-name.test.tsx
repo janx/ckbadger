@@ -123,3 +123,23 @@ describe('dotcellNames', () => {
     ).toThrow(/both "a\.cell" and "b\.cell"/);
   });
 });
+
+// Fix round (READ-F F6): a name is minted by anyone, any length, no break point: it breaks inside
+// its item rather than push the row sideways (measured in Chrome: impl/lane-h/heads.cjs, a
+// 60-character name at 360 and 390)
+describe('a long .cell name in a row', () => {
+  it('may break anywhere inside its item', () => {
+    const long = 'anameanyonecouldregisterwithnobreakopportunityanywhere0.cell';
+    const { container } = render(
+      <ActivityRow
+        activity={row(
+          [party('dotcell', ID, 1)],
+          [action({ label: long.slice(0, -5), name: long, id: ID, changes: '[]' })],
+          'dotcell'
+        )}
+      />
+    );
+    const link = [...container.querySelectorAll('a')].find((a) => a.textContent === long)!;
+    expect(link).toHaveClass('[overflow-wrap:anywhere]');
+  });
+});

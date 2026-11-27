@@ -326,6 +326,9 @@ export function ItemDeltaFact({
           <Link
             href={getIdentityItemDetailHref(item.standard, item.identityId)}
             look="inline"
+            // a name anyone mints, of any length and no break point, breaks inside its item rather
+            // than push the row sideways (fix round, READ-F F6)
+            className={name === undefined ? undefined : '[overflow-wrap:anywhere]'}
             onClick={(e) => e.stopPropagation()}
           >
             {name ?? <ShortId value={item.identityId} kind="hash" size={size} />}
