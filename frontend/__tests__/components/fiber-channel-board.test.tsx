@@ -346,14 +346,16 @@ describe('FiberChannelBoard', () => {
       <FiberChannelBoard channel={forceClosed as FiberChannelDetail} evidence={waitingEvidence} />
     );
     expect(screen.getByText('Delay · 8 bytes, LE').nextElementSibling).toHaveTextContent(
-      '0x01000000000100a0 = 0xa000010000000001 · relative · 1 + 0 / 1 epoch'
+      // polish lane L's fix round (READ-L L10): a delay is a length of time, written as it was;
+      // the header's position form ("770 / 1,313") is for a position in an epoch
+      '0x01000000000100a0 = 0xa000010000000001 · relative · 1 + 0/1 epoch'
     );
     expect(screen.queryByText('11529216145580097537')).toBeNull();
     // Re-sync round B, rule 5 (H3, re-pinned: an absolute epoch was "absolute · 180 + 3/10
     // epochs"): a decoded epoch delay is relative by its shape (an absolute epoch is a
     // `delaySince`, worded by `sinceDelayWords`); the same assertion of the fraction stands.
     expect(formatEpochDelay({ epochs: 180, index: 3, length: 10 }, 'x')).toBe(
-      'relative · 180 + 3 / 10 epochs'
+      'relative · 180 + 3/10 epochs'
     );
     expect(() =>
       formatEpochDelay({ epochs: 1, index: 2, length: 2 }, '11529216145580097537')
