@@ -10,6 +10,7 @@ import type { TxHover, TxLinkSets } from '@/lib/tx-detail-model';
 import { cn } from '@/lib/utils';
 import { unitNode } from '@/components/ui/units';
 import { cutNames } from '@/lib/name-cut';
+import { CkbAmount } from '@/components/ui/ckb-amount';
 import { fontPx } from '@/lib/type-metrics';
 
 export interface MatrixColumn {
@@ -17,8 +18,11 @@ export interface MatrixColumn {
   /** What the cell holds, one word (`Spore`, `plain`). */
   top: string;
   label: string;
-  /** Short capacity; null while the cell's capacity is not known (a pending input). */
-  cap: string | null;
+  /**
+   * The cell's capacity in shannons, drawn in R5's summary form with its exact value its title (READ-O
+   * O13: a cut `2,612.1…`); null while it is not known (a pending input).
+   */
+  cap: bigint | null;
   /** Lane L (L1): the cell's page; the label links to it. Absent: the label is text. */
   href?: string;
   /** The label's hover title: the full out point, or why the label is not a link. */
@@ -284,7 +288,18 @@ export function ScriptGroupMatrix({
                   ) : (
                     <span title={c.title}>{c.label}</span>
                   )}
-                  <span className="text-text-dim text-meta">{c.cap ?? ''}</span>
+                  <span className="text-text-dim text-meta">
+                    {/* the head names no unit; a capacity's figure as a summary writes it */}
+                    {c.cap !== null && (
+                      <CkbAmount
+                        form="summary"
+                        shannons={c.cap}
+                        signed={false}
+                        tone="inherit"
+                        unit={false}
+                      />
+                    )}
+                  </span>
                 </span>
               ) : (
                 <span key={`arrow-${i}`} aria-hidden="true" className="text-text-ghost text-center">
