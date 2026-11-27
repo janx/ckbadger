@@ -49,6 +49,9 @@ import { unitText } from '@/components/ui/units';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { PartReadBoundary } from '@/components/read-failure';
 import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
+import { WHEN_BLOCK_PX, WhenBlock } from '@/components/ui/when-block';
+import { createdTime } from '@/lib/created-time';
+import { eventHeadword, eventWord } from '@/lib/event-words';
 import { useFromMd } from '@/hooks/useFromMd';
 import { fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 
@@ -250,16 +253,14 @@ function ClusterObjectPhoneRow({
                       ...(shared.minted
                         ? []
                         : [
-                            <span key="minted" className="whitespace-nowrap">
-                              <Labelled label="minted at">
-                                <AppLink href={`/blocks/${item.createdAtBlock}`} look="inline">
-                                  {formatBlockNumber(item.createdAtBlock)}
-                                </AppLink>
-                              </Labelled>{' '}
-                              <Labelled label="on">
-                                <Utc8Date timestamp={item.chainTime} />
-                              </Labelled>
-                            </span>,
+                            // when it was minted as its siblings say it: the date first, its block
+                            // after it, the block's own time (polish lane L's fix round, READ-L L11)
+                            <Labelled key="minted" label={eventWord('spore', 'create')}>
+                              <WhenBlock
+                                timestamp={item.createdBlockTimestamp}
+                                block={item.createdAtBlock}
+                              />
+                            </Labelled>,
                           ]),
                     ]}
                   />
@@ -345,7 +346,15 @@ function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObject
   };
   const gallery = useQuery({
     queryKey: ['collection-gallery', id, traits, pages.cursor],
-    queryFn: pages.ask((cursor) => api.getCollectionGallery(id, { limit: NEWEST, cursor, traits })),
+    queryFn: pages.ask((cursor) =>
+      api.getCollectionGallery(id, { limit: NEWEST, cursor, traits }).then((page) => {
+        // every row says when it was minted, its block's own time (READ-L L11): an answer without
+        // it is refused
+        for (const item of page.data)
+          createdTime(item.createdBlockTimestamp, `cluster ${id} object ${item.sporeId}`);
+        return page;
+      })
+    ),
   });
   const items = gallery.data?.data ?? [];
   const shown = gallery.data?.total;
@@ -376,7 +385,7 @@ function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObject
   const shared = {
     // the owner as its cell writes it: its address, else its lock hash, else none
     owner: onEveryRow(items, (item) => item.ownerAddress ?? item.ownerLockHash),
-    minted: onEveryRow(items, (item) => formatUtc8Date(item.chainTime)),
+    minted: onEveryRow(items, (item) => formatUtc8Date(item.createdBlockTimestamp)),
   };
   const total = genetics.eligibleItems;
   // Each gene column is at least as wide as its widest cell (lane A follow-up); the object and
@@ -386,7 +395,7 @@ function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObject
     ...columns.map((lane, i) => `minmax(${geneColumnCh(lane)}ch,${i === 0 ? 1.1 : 0.8}fr)`),
     '88px',
     ...(shared.owner ? [] : ['minmax(0,1.6fr)']),
-    ...(shared.minted ? [] : ['88px']),
+    ...(shared.minted ? [] : [`${WHEN_BLOCK_PX}px`]),
   ].join(' ');
   // One line per object from md up (the share text needs the room); below it the cells pair up.
   const grid = cn(ROW_GRID, 'md:grid-cols-[var(--object-cols)]');
@@ -517,8 +526,8 @@ function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObject
               ...(shared.minted
                 ? [
                     <span key="minted" className="whitespace-nowrap">
-                      <span className="text-text-dim">minted on</span>{' '}
-                      <Utc8Date timestamp={items[0].chainTime} />
+                      <span className="text-text-dim">{eventWord('spore', 'create')} on</span>{' '}
+                      <Utc8Date timestamp={items[0].createdBlockTimestamp} />
                     </span>,
                   ]
                 : []),
@@ -573,7 +582,7 @@ function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObject
                         {!shared.owner && <span role="columnheader">Owner</span>}
                         {!shared.minted && (
                           <span role="columnheader" className="text-right">
-                            Minted
+                            {eventHeadword('spore', 'create')}
                           </span>
                         )}
                       </div>
@@ -601,7 +610,7 @@ function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObject
                               item.sporeId,
                               ...genes,
                               owner,
-                              `minted ${formatUtc8DateTime(item.chainTime)} in block ${formatBlockNumber(item.createdAtBlock)}`,
+                              `${eventWord('spore', 'create')} ${formatUtc8DateTime(item.createdBlockTimestamp)} in block ${formatBlockNumber(item.createdAtBlock)}`,
                               ...(item.dnaHex === null ? [] : [`DNA ${item.dnaHex}`]),
                             ].join(' · ')}
                             data-active={lit ? 'true' : undefined}
@@ -717,15 +726,12 @@ function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObject
                             )}
                             {!shared.minted && (
                               <span role="cell" className="tabular-nums md:text-right">
-                                {/* R-2: the minting block's chain time, on the site's UTC+8 clock;
-                                    a cell's value, its link in the link's look (ink roles) */}
-                                <AppLink
-                                  look="inline"
-                                  href={`/blocks/${item.createdAtBlock}`}
-                                  title={`${formatBlockNumber(item.createdAtBlock)} · ${formatUtc8DateTime(item.chainTime)}`}
-                                >
-                                  <Utc8Date timestamp={item.chainTime} />
-                                </AppLink>
+                                {/* the date first, its block after it, the block's own time, as
+                                    its siblings write it (polish lane L's fix round, READ-L L11) */}
+                                <WhenBlock
+                                  timestamp={item.createdBlockTimestamp}
+                                  block={item.createdAtBlock}
+                                />
                               </span>
                             )}
                           </div>

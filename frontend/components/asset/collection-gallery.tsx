@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState, type ReactNode } from 'react';
-import { WhenBlock } from '@/components/ui/when-block';
+import { WHEN_BLOCK_PX, WhenBlock } from '@/components/ui/when-block';
 import { createdTime } from '@/lib/created-time';
 import { eventHeadword, eventWord, type ThingProtocol } from '@/lib/event-words';
 import { useQuery } from '@tanstack/react-query';
@@ -25,7 +25,7 @@ import { PHONE_LINE_PX, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-m
 import { CELL_GAP_PX, ListTable, type ListColumn } from '@/components/ui/list-table';
 import { wordHeads } from '@/components/asset/inventory-table';
 import { SHORT_FORMS } from '@/lib/shorten';
-import { WIDEST_BLOCK_NUMBER, shortChars } from '@/lib/list-bounds';
+import { shortChars } from '@/lib/list-bounds';
 import type { CompositionTier } from '@/lib/asset-utils';
 // F2 objects (round 2, OB-C3): the 24-card gallery was replaced by the Collection board's
 // Newest list (`collection-objects.tsx`).
@@ -373,10 +373,9 @@ export function CollectionItems({
     {
       key: 'created',
       label: eventHeadword(protocol, 'create'),
-      // when it was made, the date first and the block after it (polish lane L, 6.3): a date,
-      // " · " and a block of eight digits, "2026-11-25 · #99,999,999" (23 characters at 13 px,
-      // 179.4); the last column
-      minWidth: columnPx(textPx(`2026-11-25 · ${WIDEST_BLOCK_NUMBER}`.length, fontPx('small'))),
+      // when it was made, the date first and the block after it (polish lane L, 6.3), at the
+      // pair's widest (`WHEN_BLOCK_PX`); the last column
+      minWidth: columnPx(WHEN_BLOCK_PX),
       numeric: true,
       render: (item) => (
         <WhenBlock timestamp={item.createdBlockTimestamp} block={item.createdAtBlock} />

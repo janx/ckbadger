@@ -2074,6 +2074,12 @@ export interface GalleryObject extends SporeNft {
   decodeStatus: string;
   /** Round 3 (contracts R-A · R-2): the minting block's indexed chain time, ms (string). */
   chainTime: string;
+  /**
+   * Polish lane L's fix round (READ-L L11): the minting block's own header time, ms as a decimal
+   * string, what the row's "date · #block" says (as an item row's `createdBlockTimestamp`); an
+   * answer without it is older than this page and refused.
+   */
+  createdBlockTimestamp: string;
   /** Round 3 (contracts R-A · R-2): the live cell's lock code hash (the owner in `ownerAddress`). */
   lockCodeHash: string;
   /** The lock's hash type beside its code hash (lane rd/api-lock-names). */

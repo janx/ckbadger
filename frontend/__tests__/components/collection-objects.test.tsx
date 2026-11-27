@@ -117,7 +117,10 @@ it('names the owner lock kind and dates the mint in UTC+8 on each Newest row', a
       // B4 fix round: each owner's address spells the lock the row names (the lock is read off it)
       {
         ...base,
+        // polish lane L's fix round (READ-L L11): the minting block's own time, 2023-11-14 19:06:40
+        // UTC+8, a day before the chain time the calendar files it under
         chainTime: '1700000000100',
+        createdBlockTimestamp: '1699960000000',
         ownerAddress: seededAddress('joyid1', JOYID_CODE_HASH),
         lockCodeHash: JOYID_CODE_HASH,
         lockKind: 'JoyID',
@@ -128,11 +131,17 @@ it('names the owner lock kind and dates the mint in UTC+8 on each Newest row', a
         ...base,
         sporeId: `0x${'03'.repeat(32)}`,
         chainTime: '1700100000100',
+        createdBlockTimestamp: '1700100000100',
         ownerAddress: seededAddress('unreg1', `0x${'43'.repeat(32)}`),
         lockCodeHash: `0x${'43'.repeat(32)}`,
         lockKind: null,
       },
-      { ...base, sporeId: `0x${'04'.repeat(32)}`, chainTime: '1700200000100' },
+      {
+        ...base,
+        sporeId: `0x${'04'.repeat(32)}`,
+        chainTime: '1700200000100',
+        createdBlockTimestamp: '1700200000100',
+      },
     ])
   );
   render(<CollectionObjects id="collection" title="Genes" insights={collectionInsightsProducer} />);
@@ -144,9 +153,31 @@ it('names the owner lock kind and dates the mint in UTC+8 on each Newest row', a
   // An unnamed lock shows its code hash, never a guessed kind.
   // U-09 (re-pinned): the row size
   expect(unnamed).toHaveTextContent('lock 0x43434343…434343');
-  const minted = within(named).getByRole('link', { name: '2023-11-15' });
-  expect(minted).toHaveAttribute('href', '/mainnet/blocks/100');
-  expect(minted).toHaveAttribute('title', '#100 · 2023-11-15 06:13:20 UTC+8');
+  // re-pinned on purpose (polish lane L's fix round, READ-L L11): "date · #block" as its siblings
+  // write it, the date the block's own time (it was the chain time's date, linked to the block)
+  const when = named.querySelector('[data-when-block]') as HTMLElement;
+  expect(when).toHaveTextContent('2023-11-14 · #100');
+  expect(within(when).getByRole('link', { name: '#100' })).toHaveAttribute(
+    'href',
+    '/mainnet/blocks/100'
+  );
+  expect(within(when).getByText('2023-11-14')).toHaveAttribute(
+    'title',
+    '2023-11-14 19:06:40 UTC+8'
+  );
+});
+
+// polish lane L's fix round (READ-L L11): every row says when it was minted from its block's own
+// time; a gallery answer without it is older than this page and refused by name, in its place
+it('refuses a gallery page whose rows do not say their minting block’s time', async () => {
+  const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { createdBlockTimestamp: _gone, ...older } = collectionGalleryFilteredProducer.data[0];
+  vi.mocked(api.getCollectionGallery).mockResolvedValue(emptyPage([older as never]));
+  render(<CollectionObjects id="collection" title="Genes" insights={collectionInsightsProducer} />);
+  expect(
+    await screen.findByText(/the API sends no createdBlockTimestamp: it is older than this page/)
+  ).toBeInTheDocument();
+  spy.mockRestore();
 });
 
 it('counts genes from the pattern and says a decoder output is not drawn as one (V2)', async () => {
@@ -304,6 +335,7 @@ it('writes each Newest row on one line with the name bright and the rest in its 
         ownerAddress: seededAddress('owner05'),
         ownerLockHash: `0x${'05'.repeat(32)}`,
         chainTime: '1700100000100',
+        createdBlockTimestamp: '1700100000100',
         traits: base.traits.map((t) => (t.name === 'Face' ? { ...t, value: 'Red' } : t)),
       },
     ])
@@ -637,6 +669,7 @@ describe('a cluster’s newest objects on a phone (lane D4, PB-10)', () => {
         {
           ...base,
           chainTime: '1700000000100',
+          createdBlockTimestamp: '1700000000100',
           ownerAddress: joy,
           lockCodeHash: JOYID_CODE_HASH,
           lockKind: 'JoyID',
@@ -656,6 +689,7 @@ describe('a cluster’s newest objects on a phone (lane D4, PB-10)', () => {
           // re-pinned on purpose (lane P2's follow-up, item 3): minted on its own day, so each
           // row says its mint (the same day on every row is said once over the list)
           chainTime: '1700100000100',
+          createdBlockTimestamp: '1700100000100',
         },
       ])
     );
@@ -667,7 +701,9 @@ describe('a cluster’s newest objects on a phone (lane D4, PB-10)', () => {
     expect(phoneLines(held).map((l) => [l.key, l.tone, l.left, l.right])).toEqual([
       ['name', 'head', '#18,446,744,073,709,551,614', null],
       ['holder', 'body', `held by ${shortenAddress(joy, 'row')} JoyID`, 'Pure CKB'],
-      ['minted', 'quiet', 'Face Blue · minted at #100 on 2023-11-15', null],
+      // re-pinned on purpose (polish lane L's fix round, READ-L L11): the mint as its siblings say
+      // it, the date first and its block after it (it was "minted at #100 on 2023-11-15")
+      ['minted', 'quiet', 'Face Blue · minted 2023-11-15 · #100', null],
     ]);
     // the chip holds the holder's line's right edge; the lock is words, never a tag cut to "…"
     // re-pinned on purpose (lane p-assets, review of C and D logic SHOULD 4): a held line wraps by
@@ -680,14 +716,14 @@ describe('a cluster’s newest objects on a phone (lane D4, PB-10)', () => {
     expect(held.querySelector('[data-line="holder"] [data-row-tag]')).toBeNull();
     expect(dottedItems(held.querySelector('[data-line="minted"]')!)).toEqual([
       'Face Blue',
-      'minted at #100 on 2023-11-15',
+      'minted 2023-11-15 · #100',
     ]);
     const labels = Array.from(held.querySelectorAll('[data-role="figure-label"]'));
-    expect(labels.map((l) => l.textContent)).toEqual(['held by', 'Face', 'minted at', 'on']);
+    expect(labels.map((l) => l.textContent)).toEqual(['held by', 'Face', 'minted']);
     expect(phoneLines(ownerless).map((l) => [l.key, l.left, l.right])).toEqual([
       ['name', '0x04040404…040404', null],
       ['holder', 'No live owner', 'not recorded'],
-      ['minted', 'Face Red · minted at #100 on 2023-11-16', null],
+      ['minted', 'Face Red · minted 2023-11-16 · #100', null],
     ]);
     // line 1 is the name alone at its widest: the mark and its gap and a u64 object number
     expect(statedHeadPx(held)).toBe(246.8);
