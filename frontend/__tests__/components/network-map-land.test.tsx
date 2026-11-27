@@ -86,6 +86,29 @@ describe('the network map: its land (3.7, ruling 6)', () => {
     expect(landDots(330, 256).r).toBeGreaterThan(0.3);
   });
 
+  // READ-N N9: the land and the clusters must be one projection; a land dot within 6 px of a
+  // German node could not see the land shifted a whole cell. A node alone at a coastal land cell's
+  // centre stands exactly on that cell's dot, and the sea cell beside it has none.
+  it('puts a node alone at a coastal land cell’s centre exactly on that cell’s dot', () => {
+    const [width, height] = [880, 431];
+    // the first land cell east of a sea cell on the row of 38°N–40°N (centre 39°N), from 30°W
+    const lat = 39;
+    const row = Math.floor((90 - lat) / LAND_MASK_STEP);
+    const isLand = (col: number) =>
+      (parseInt(LAND_MASK_ROWS[row][col >> 2], 16) & (8 >> (col & 3))) !== 0;
+    let col = Math.floor((-30 + 180) / LAND_MASK_STEP);
+    while (!(isLand(col) && !isLand(col - 1))) col++;
+    const lon = -180 + LAND_MASK_STEP * (col + 0.5);
+    const node = layoutCountryClusters([point('pt1', 'PT', lat, lon)], width, height).dots[0];
+    const { dots } = landDots(width, height);
+    const on = dots.filter(([x, y]) => Math.abs(x - node.x) < 1e-9 && Math.abs(y - node.y) < 1e-9);
+    expect(on, `the land dot at ${lon}°, ${lat}°N`).toHaveLength(1);
+    const seaX = node.x - (width * LAND_MASK_STEP) / 360;
+    expect(dots.some(([x, y]) => Math.abs(x - seaX) < 0.5 && Math.abs(y - node.y) < 0.5)).toBe(
+      false
+    );
+  });
+
   it('refuses a map with no room', () => {
     expect(() => landDots(0, 256)).toThrow('invalid network map size');
   });

@@ -71,9 +71,10 @@ function mapProjection(
   height: number
 ): (lon: number, lat: number) => [number, number] {
   if (!(width > 0 && height > 0)) throw new Error(`invalid network map size ${width}×${height}`);
+  // multiplied before divided: whole degrees on a box of whole pixels land on exact numbers
   return (lon, lat) => [
-    ((lon + 180) / 360) * width,
-    ((LAT_TOP - Math.max(LAT_BOTTOM, Math.min(LAT_TOP, lat))) / (LAT_TOP - LAT_BOTTOM)) * height,
+    ((lon + 180) * width) / 360,
+    ((LAT_TOP - Math.max(LAT_BOTTOM, Math.min(LAT_TOP, lat))) * height) / (LAT_TOP - LAT_BOTTOM),
   ];
 }
 
@@ -99,13 +100,18 @@ export const LAND_INK = 'var(--c-base-border)';
 /** A land dot's radius, as a share of the smaller of a cell's two sides on the map. */
 const LAND_DOT_SHARE = 0.25;
 
-/** The land cells inside the band, as [longitude from 180°W, latitude down from the band's top]. */
-const LAND_IN_BAND: readonly (readonly [number, number])[] = LAND_CELLS.flatMap((row, i) => {
+/**
+ * The map's degrees: the one projection (`mapProjection`) on a box 360 wide and as tall as the
+ * band is in degrees, where it maps a place to [its longitude from 180°W, its latitude down from
+ * the band's top]. Any box is this one scaled (`landScale`): the projection is linear.
+ */
+const DEGREES = mapProjection(360, LAT_TOP - LAT_BOTTOM);
+
+/** The land cells' centres inside the band, in the map's degrees. */
+const LAND_IN_BAND: readonly [number, number][] = LAND_CELLS.flatMap((row, i) => {
   const lat = 90 - LAND_MASK_STEP * (i + 0.5);
   if (lat >= LAT_TOP || lat <= LAT_BOTTOM) return [];
-  return row.flatMap((land, j) =>
-    land ? [[LAND_MASK_STEP * (j + 0.5), LAT_TOP - lat] as const] : []
-  );
+  return row.flatMap((land, j) => (land ? [DEGREES(-180 + LAND_MASK_STEP * (j + 0.5), lat)] : []));
 });
 
 /**
@@ -115,7 +121,7 @@ const LAND_IN_BAND: readonly (readonly [number, number])[] = LAND_CELLS.flatMap(
  */
 const LAND_PATH = LAND_IN_BAND.map(([x, y]) => `M${x} ${y}h0`).join('');
 
-/** The scale from the map's degrees to its box, across and down (`mapProjection`'s). */
+/** The scale from the map's degrees to a box, across and down: `mapProjection`'s for that box. */
 function landScale(width: number, height: number): [number, number] {
   if (!(width > 0 && height > 0)) throw new Error(`invalid network map size ${width}×${height}`);
   return [width / 360, height / (LAT_TOP - LAT_BOTTOM)];
