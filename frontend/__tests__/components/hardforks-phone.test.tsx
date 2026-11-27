@@ -27,13 +27,18 @@ const lanes: HardforkHashTypeLaneF2[] = [
 const genesisMs = Date.parse('2019-11-15T21:49:50.812Z');
 const tipMs = Date.parse('2026-10-30T00:00:00.000Z');
 const base = producer.scriptDeployments[0];
-const dep = (name: string, hex: string, iso: string, hashTypes: ('type' | 'data1' | 'data')[]) => ({
+const dep = (
+  name: string,
+  hex: string,
+  iso: string,
+  liveHashTypes: ('type' | 'data1' | 'data')[]
+) => ({
   ...base,
   versionName: name,
   familyName: name,
   versionHash: `0x${hex.repeat(64)}`,
   timestampMs: Date.parse(iso),
-  hashTypes,
+  liveHashTypes,
 });
 const deployments = [
   dep('Default Lock', 'a', '2019-11-16T00:00:00Z', ['type']),

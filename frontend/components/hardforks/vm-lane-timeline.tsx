@@ -151,9 +151,10 @@ function laneDotRows(xs: readonly number[]): number[] {
 
 /**
  * Which VM runs a script, over time (CH-40): genesis to now with the two edition lines, one lane
- * per hash type with its VM segments, each registered script version as a dot on the lane of every
- * hash type it is registered under (R2b-b), and each lane's live references from R11 (CH-41).
- * Versions with no registered reference sit on a strip below. Lanes follow the protocol rule —
+ * per hash type with its VM segments, each known script version as a dot on the lane of every
+ * hash type live cells use it with (R2b-b; polish lane O: it was every hash type the registry
+ * declares it under), and each lane's live references from R11 (CH-41). Versions no live cell uses
+ * sit on a strip below. Lanes follow the protocol rule —
  * `type` follows the newest VM, each data hash type pins one — and nothing more. Below 640 px the
  * labels move above each lane so the time axis keeps the full width.
  */
@@ -176,8 +177,8 @@ export function VmLaneTimeline({
   if (lanes.map((lane) => lane.hashType).join() !== LANE_ORDER.join())
     throw new Error(`hash-type lanes out of VM order: ${lanes.map((l) => l.hashType).join()}`);
   for (const deployment of deployments)
-    if (!deployment.hashTypes)
-      throw new Error(`script deployment ${deployment.versionHash} has no registered hash types`);
+    if (!deployment.liveHashTypes)
+      throw new Error(`script deployment ${deployment.versionHash} states no live hash types`);
   const [vm1, vm2] = editions;
   const t1 = dayStartMs(vm1.activationDate);
   const t2 = dayStartMs(vm2.activationDate);
@@ -294,8 +295,8 @@ export function VmLaneTimeline({
   const byTime = [...deployments].sort(
     (a, b) => a.timestampMs - b.timestampMs || a.versionHash.localeCompare(b.versionHash)
   );
-  const unregistered = byTime.filter((deployment) => deployment.hashTypes!.length === 0);
-  // The versions under no hash type are a count under the lanes; their strip opens on demand.
+  const unused = byTime.filter((deployment) => deployment.liveHashTypes!.length === 0);
+  // The versions no live cell uses are a count under the lanes; their strip opens on demand.
   const selected = deployments.find((d) => d.versionHash === readout.active) ?? null;
   // A reading names a version on the timeline: one the deployments no longer hold lets go.
   if (readout.active !== null && selected === null) readout.clear();
@@ -408,7 +409,9 @@ export function VmLaneTimeline({
             const noteFrom = hashType === 'data2' ? t1 : genesisMs;
             const live = formatExactDecimal(lane.liveReferences, `${hashType} live references`);
             const versions = `${lane.knownVersions.toLocaleString('en-US')} known ${countNoun(lane.knownVersions, 'version')}`;
-            const dots = byTime.filter((deployment) => deployment.hashTypes!.includes(hashType));
+            const dots = byTime.filter((deployment) =>
+              deployment.liveHashTypes!.includes(hashType)
+            );
             const rows = laneDotRows(dots.map((deployment) => x(deployment.timestampMs)));
             return (
               <g key={hashType} data-lane={hashType}>
@@ -588,9 +591,9 @@ export function VmLaneTimeline({
           </text>
         </svg>
       )}
-      {unregistered.length > 0 && (
+      {unused.length > 0 && (
         <Unplaced
-          deployments={unregistered}
+          deployments={unused}
           domain={[genesisMs, tipMs]}
           inset={{ left, right }}
           readout={readout}
@@ -641,7 +644,8 @@ function LanesKey() {
 }
 
 /**
- * The known script versions registered under no hash type (the review: "no registered reference ·
+ * The known script versions no live cell uses (polish lane O; they were the ones registered under
+ * no hash type, 204 on mainnet; the review before: "no registered reference ·
  * 174", a heap of hollow dots stacked by the strip's columns, the heaviest mass on the screen and
  * the least explained; its height said only how many fell in a column): one count in a sentence
  * under the lanes, the API's list's length; their strip, every one at its deployment, opens on
@@ -663,8 +667,8 @@ function Unplaced({
   return (
     <div className="mt-2 min-w-0">
       <p className="text-text text-body max-w-measure">
-        {unitNode(formatCount(n, 'known script version'))} {countNoun(n, 'is', 'are')} registered
-        under no hash type, so no lane holds {countNoun(n, 'it', 'them')}.
+        {unitNode(formatCount(n, 'known script version'))} {countNoun(n, 'is', 'are')} used by no
+        live cell, so no lane holds {countNoun(n, 'it', 'them')}.
       </p>
       {open ? (
         <div className="mt-2">
@@ -672,7 +676,7 @@ function Unplaced({
             deployments={deployments}
             domain={domain}
             inset={inset}
-            label={`no hash type · ${n.toLocaleString('en-US')}`}
+            label={`no live cell · ${n.toLocaleString('en-US')}`}
             readout={readout}
             hideEvidence
           />

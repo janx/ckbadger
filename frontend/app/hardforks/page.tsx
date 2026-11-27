@@ -79,7 +79,7 @@ const NOT_REACHED = 'The index has not reached this edition yet.';
 
 /**
  * What each edition changed for scripts, in plain words (CH-42), with the registry's facts: the
- * first script registered under data1 and how long data2 has waited (R2b-b `hashTypes`, R11).
+ * first script live cells use with data1 and how long data2 has waited (R2b-b `liveHashTypes`, R11).
  * Hierarchy v3 (H3): at most two sentences; that type-hash scripts moved to the new VM, and what
  * the Spawn syscalls do, are tier 2's (`HowHashTypePicksAVm`). An edition the index has not reached
  * (its `status`, the tip's epoch against the activation epoch) counts no days to the tip and says
@@ -93,7 +93,7 @@ function editionStory(event: Edition, timeline: Timeline, tipMs: number | null):
   const notReached = reached ? '' : ` ${NOT_REACHED}`;
   if (event.id === 'mirana-2021') {
     const first = timeline.scriptDeployments
-      .filter((deployment) => deployment.hashTypes!.includes('data1'))
+      .filter((deployment) => deployment.liveHashTypes!.includes('data1'))
       .sort((a, b) => a.timestampMs - b.timestampMs)[0];
     return `Added CKB-VM version 1 and the hash type data1 to pin it.${
       first ? ` ${firstData1(first, since)}` : ''
@@ -336,8 +336,8 @@ export default function HardforksPage() {
   const lanes = data?.hashTypeLanes;
   const lanesValid =
     lanes !== undefined && lanes.map((lane) => lane.hashType).join() === LANE_ORDER.join();
-  // R2b-b: every deployment says which hash types it is registered under.
-  const unlaned = data?.scriptDeployments.find((deployment) => !deployment.hashTypes);
+  // R2b-b: every deployment says which hash types live cells use it with (polish lane O).
+  const unlaned = data?.scriptDeployments.find((deployment) => !deployment.liveHashTypes);
   // The consensus rows: the RFCs no edition switches on. An edition's own RFCs stand on its card,
   // their one home in tier 1 (polish lane H2, 2.3: every RFC stood again here with its epoch, an
   // edition's epoch three times).

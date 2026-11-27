@@ -211,7 +211,7 @@ describe.each(WIDTHS)('history plot names at %i px', (width) => {
           { shortName: 'Meepo', activationEpoch: 12293, activationDate: '2025-07-01' },
         ]}
         lanes={lanes}
-        deployments={producer.scriptDeployments.map((d) => ({ ...d, hashTypes: [] }))}
+        deployments={producer.scriptDeployments.map((d) => ({ ...d, liveHashTypes: [] }))}
         genesisMs={Date.parse('2019-11-15T21:49:50.812Z')}
         tipMs={Date.parse('2026-10-30T00:00:00.000Z')}
         tipEpoch={15292}

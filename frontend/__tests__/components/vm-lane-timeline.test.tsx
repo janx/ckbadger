@@ -41,20 +41,20 @@ const lanes: HardforkHashTypeLaneF2[] = [
 const genesisMs = Date.parse('2019-11-15T21:49:50.812Z');
 const tipMs = Date.parse('2026-10-30T00:00:00.000Z');
 // R2b-b: each version carries the hash types it is registered under.
-const unregistered = producer.scriptDeployments.map((d) => ({ ...d, hashTypes: [] }));
+const unregistered = producer.scriptDeployments.map((d) => ({ ...d, liveHashTypes: [] }));
 const base = producer.scriptDeployments[0];
 const dep = (
   name: string,
   hash: string,
   iso: string,
-  hashTypes: ('type' | 'data1' | 'data')[]
+  liveHashTypes: ('type' | 'data1' | 'data')[]
 ) => ({
   ...base,
   versionName: name,
   familyName: name,
   versionHash: hash,
   timestampMs: Date.parse(iso),
-  hashTypes,
+  liveHashTypes,
 });
 const laned = [
   dep('Default Lock', `0x${'a'.repeat(64)}`, '2019-11-16T00:00:00Z', ['type']),
@@ -201,13 +201,16 @@ describe('VmLaneTimeline', () => {
         (_, el) =>
           el?.tagName === 'P' &&
           el.textContent!.replace(/\u00a0/g, ' ') ===
-            '1 known script version is registered under no hash type, so no lane holds it.'
+            // re-pinned on purpose (polish lane O): the lanes hold what live cells use, so the
+            // versions off them are the ones no live cell uses (it said "registered under no hash
+            // type", the registry's word)
+            '1 known script version is used by no live cell, so no lane holds it.'
       )
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^all \d+\s+versions? ↓$/ }));
     const strip = screen.getByRole('list', { name: 'Known script-version deployment timeline' });
     expect(within(strip).getAllByRole('button')).toHaveLength(1);
-    expect(screen.getByText('no hash type · 1')).toBeInTheDocument();
+    expect(screen.getByText('no live cell · 1')).toBeInTheDocument();
     // A lane dot and a strip dot share one evidence panel.
     fireEvent.focus(svg.querySelector('[data-lane-dot="data1"]')!);
     const evidence = screen.getByRole('complementary', {
