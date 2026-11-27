@@ -580,10 +580,7 @@ function ObjectDnaReading({
               minWidth: geneText(),
               header: <span className="text-meta">gene</span>,
               render: (g) => (
-                <span
-                  className="leading-row block truncate"
-                  style={{ color: g.owns ? g.color : undefined }}
-                >
+                <span className="leading-row block" style={{ color: g.owns ? g.color : undefined }}>
                   {g.name}
                 </span>
               ),
@@ -595,7 +592,7 @@ function ObjectDnaReading({
               minWidth: geneSpanPx(`${WIDEST_DNA_SPAN} · clipped`),
               header: <span className="text-meta">bytes</span>,
               render: (g) => (
-                <span className="text-text leading-row block truncate tabular-nums">
+                <span className="text-text leading-row block tabular-nums">
                   {span(g.offset, g.length)}
                   {g.truncated ? ' · clipped' : ''}
                 </span>
@@ -606,7 +603,7 @@ function ObjectDnaReading({
               label: 'rule',
               minWidth: geneText(),
               header: <span className="text-meta">rule</span>,
-              render: (g) => <span className="text-text leading-row block truncate">{g.rule}</span>,
+              render: (g) => <span className="text-text leading-row block">{g.rule}</span>,
             },
             {
               key: 'value',
@@ -615,13 +612,10 @@ function ObjectDnaReading({
               width: 'auto',
               header: <span className="text-meta">this object</span>,
               render: (g) => (
-                // a cut value carries the whole of it in its title (the lead's finding)
-                <span
-                  className="text-text leading-row block truncate"
-                  title={g.value ?? `0x${g.raw}`}
-                >
-                  {g.value ?? `0x${g.raw}`}
-                </span>
+                // whole, as the phone row prints it (polish lane M, 6.4: it was cut at 1440, its
+                // whole in a title, and whole at 390); only a run no line can hold, raw bytes of
+                // 40 characters or more, is clipped in its cell, the whole of it its title
+                <WholeValue text={g.value ?? `0x${g.raw}`} />
               ),
             },
           ]}
@@ -784,7 +778,9 @@ function PatternReading({
       .join(' · ');
   const steps = pattern.steps;
   const foundHead = genetics?.complete ? `found across ${count(genetics.eligibleItems)}` : 'found';
-  const cell = 'block truncate leading-row';
+  // a cell prints its words whole, wrapping where it must (polish lane M, 6.4: "options · G…" at
+  // 1440, whole in the phone row at 390)
+  const cell = 'block leading-row';
   // Responsive R1: a table while its columns fit the measured column, else one phone row a gene.
   const geneTable = (shown: readonly GeneRow[], label: string) => (
     <ListTable
@@ -1122,6 +1118,23 @@ function PatternReading({
       )}
       {status}
     </section>
+  );
+}
+
+/**
+ * A gene table's value, whole: its words wrap between them, as every list-table cell's do; a run
+ * of 40 characters or more (raw bytes as hex), wider than any column, is clipped in its cell and is
+ * its own title (the list table's rule for a whole id).
+ */
+function WholeValue({ text }: { text: string }) {
+  const run = /\S{40,}/.test(text);
+  return (
+    <span
+      className={cn('text-text leading-row block', run && 'truncate')}
+      title={run ? text : undefined}
+    >
+      {text}
+    </span>
   );
 }
 

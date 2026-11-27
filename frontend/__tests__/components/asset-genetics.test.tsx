@@ -854,3 +854,33 @@ describe('DNA ruler labels (Nervape Headwear at 560 px)', () => {
     expect(parts[2]).toMatch(/^(Entity 8|8)$/);
   });
 });
+
+// Polish lane M, with 6.4's line on these pages: the gene tables cut a cell at 1440 ("options · G…",
+// "COPPER for 4,788 · SIL…") that the phone rows at 390 print whole: a wide window never shows less
+// than a narrow one. Their cells wrap between words, as every list-table cell does; only a run of
+// 40 characters or more, wider than any column, is clipped, its title the whole of it.
+describe('the gene tables print every cell whole', () => {
+  beforeEach(() => stubChartWidth(1200));
+  afterEach(() => vi.unstubAllGlobals());
+  it('cuts no cell of the blueprint table or of an object’s DNA table', () => {
+    const { container } = render(
+      <>
+        <CurrentPatternEvidence pattern={objectGeneticsProducer.currentPattern} />
+        <ObjectGeneticsEvidence evidence={objectGeneticsProducer} subject="Spore" />
+      </>
+    );
+    const tables = [
+      screen.getByRole('table', { name: 'DOB blueprint' }),
+      screen.getByRole('table', { name: 'DNA genes' }),
+    ];
+    for (const table of tables) {
+      const cells = within(table).getAllByRole('cell');
+      expect(cells.length).toBeGreaterThan(3);
+      for (const cell of cells) expect(cell.querySelector('.truncate')).toBeNull();
+    }
+    expect(container.querySelectorAll('[role="table"] .truncate')).toHaveLength(0);
+    expect(within(tables[0]).getByRole('row', { name: /^Face/ })).toHaveTextContent(
+      'options · Red, Blue'
+    );
+  });
+});
