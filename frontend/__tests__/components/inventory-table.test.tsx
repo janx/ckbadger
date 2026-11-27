@@ -1283,14 +1283,46 @@ describe('a supply is never cut (polish 6.4)', () => {
     expect(Number.parseFloat(cols[3].minWidth)).toBe(Math.ceil(at('100,000,000,000,000', 13) + 16));
   });
 
+  // re-pinned on purpose (READ-O O12): its supply is one under the column's bound (it was 36
+  // characters, past the bound the case below holds)
   it('budgets a raw supply as it is written, " (raw)" with it', () => {
-    const raw: Asset = { ...clown, decimals: null, totalSupply: '12345678901234567890123' };
+    const raw: Asset = { ...clown, decimals: null, totalSupply: '123456789012345' };
     render(<InventoryRows assetType="token" rows={[raw]} />);
     const table = screen.getByRole('table', { name: 'Tokens' });
     const cols = Array.from(table.querySelectorAll('col')).map((c) => (c as HTMLElement).style);
-    const written = '12,345,678,901,234,567,890,123 (raw)';
+    const written = '123,456,789,012,345 (raw)';
     expect(cellUnder(table, 1, 'Supply')).toHaveTextContent(written);
     expect(Number.parseFloat(cols[3].minWidth)).toBe(Math.ceil(at(written, 13) + 16));
+  });
+
+  // READ-O O12: the column had no bound. A raw supply is written whole with " (raw)": a u128 at its
+  // largest is 57 characters, 461 px with the gap, and one such row decided the form of a page of
+  // fifty (its table's minimum past a 1280 window's container: phone rows). The column stops at a
+  // 27-character figure; a longer one breaks after a thousands separator, every digit kept, and
+  // the other rows are as they were.
+  it('stops at a 27-character figure; past it the one long figure breaks after a separator', () => {
+    const huge: Asset = {
+      ...clown,
+      id: '0x' + 'ab'.repeat(32),
+      decimals: null,
+      totalSupply: '340282366920938463463374607431768211455',
+    };
+    render(<InventoryRows assetType="token" rows={[clown, huge]} />);
+    const table = screen.getByRole('table', { name: 'Tokens' });
+    const cols = Array.from(table.querySelectorAll('col')).map((c) => (c as HTMLElement).style);
+    expect(Number.parseFloat(cols[3].minWidth)).toBe(
+      Math.ceil(at('100,000,000,000,000,000,000', 13) + 16)
+    );
+    const long = cellUnder(table, 2, 'Supply');
+    expect(long).toHaveTextContent('340,282,366,920,938,463,463,374,607,431,768,211,455 (raw)');
+    expect(long).toHaveClass('!whitespace-normal');
+    const figure = long.querySelector('[data-token-amount]')!;
+    const breaks = Array.from(figure.querySelectorAll('wbr'));
+    expect(breaks).toHaveLength(12);
+    for (const wbr of breaks) expect(wbr.previousSibling?.textContent).toMatch(/,$/);
+    expect(figure.closest('.truncate')).toBeNull();
+    // Clown's, shorter than the bound, keeps its one line in the same column
+    expect(cellUnder(table, 1, 'Supply')).toHaveTextContent(/^10,096,027,612,331,894$/);
   });
 });
 

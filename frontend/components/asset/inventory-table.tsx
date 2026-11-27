@@ -513,6 +513,16 @@ function tokenTitle(a: Asset): string {
  * beside a name column with room to spare; a number takes room from its neighbour, never an
  * ellipsis, and the name column is the flexible one).
  */
+/**
+ * The supply column's bound (READ-O O12): a 27-character figure, nine groups. A raw supply is
+ * written whole with " (raw)" (a u128 at its largest, 57 characters), and the unbounded column let
+ * one such row push its page's table past a 1280 window's container into phone rows. Bounded, one
+ * row adds at most 62.4 px to the table's minimum over the 19-character floor, which moves no
+ * standard viewport's form; a longer figure breaks after a thousands separator (`TokenAmount`'s
+ * `wrap`, the cell `!whitespace-normal`), every digit kept, the other rows unaffected.
+ */
+const SUPPLY_BOUND = '100,000,000,000,000,000,000';
+
 function supplyColumnPx(rows: readonly Asset[]): number {
   const widest = Math.max(
     cell('100,000,000,000,000'),
@@ -524,7 +534,7 @@ function supplyColumnPx(rows: readonly Asset[]): number {
       )
     )
   );
-  return columnPx(widest + CELL_GAP_PX);
+  return columnPx(Math.min(widest, cell(SUPPLY_BOUND)) + CELL_GAP_PX);
 }
 
 function tokenColumns(rows: readonly Asset[]): ListColumn<Asset>[] {
@@ -567,15 +577,17 @@ function tokenColumns(rows: readonly Asset[]): ListColumn<Asset>[] {
       label: 'Supply',
       minWidth: supplyColumnPx(rows),
       numeric: true,
-      // One line, every digit (the column is as wide as its widest supply), its exact value in its
-      // title where the summary form shortened it. A figure in a cell, the reading ink
+      // Every digit: on one line up to the column's bound (the column is as wide as its widest
+      // supply under it), past it broken after a thousands separator (READ-O O12); its exact value
+      // in its title where the summary form shortened it. A figure in a cell, the reading ink
       // (BRIEF-ink-size-roles item 1: the column was quiet).
+      className: '!whitespace-normal',
       render: (a) =>
         a.totalSupply === null ? (
           <span>Unavailable</span>
         ) : (
           <span>
-            <TokenAmount form="summary" amount={a.totalSupply} decimals={a.decimals} />
+            <TokenAmount form="summary" amount={a.totalSupply} decimals={a.decimals} wrap />
           </span>
         ),
     },
