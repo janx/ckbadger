@@ -5,7 +5,14 @@
 // scripts with their args and the parties with their roles, which left the live feed unfolded,
 // 100 activities 99 rows).
 import { describe, expect, it } from 'vitest';
-import { foldRuns, runKey, runSenders, runTokens, type RunSubject } from '@/lib/activity-runs';
+import {
+  foldRuns,
+  movesOnlyCkb,
+  runKey,
+  runSenders,
+  runTokens,
+  type RunSubject,
+} from '@/lib/activity-runs';
 import { partyIds } from '@/lib/activity-parties';
 import { liveFeeds } from '@/__tests__/utils/live-activities';
 import { TAG_INPUT, type GlobalActivity, type PartyId } from '@/lib/api';
@@ -372,6 +379,135 @@ describe('foldRuns: a row that stands alone (ruling 3)', () => {
   });
 });
 
+// Polish 2026-11-27, the owner's ruling on ask 3 (lane F2): on the home feed the routine calls and
+// the transfers alternate, so its rows said one sentence three or four times. There, and only there,
+// a routine kind's runs among the rows given are one run (`saidOnce`, here said of every row): it
+// holds every row of the key and stands where its first row, the newest, stands; a row that stands
+// alone keeps its place and is joined to nothing. The five points of the key do not move, and
+// without the option nothing changes.
+describe('foldRuns: every kind said once, one run per key (ruling on ask 3)', () => {
+  const key = (row: string) => row[0];
+  const moved = (row: string) => row.endsWith('*');
+  const joined = (rows: string[], alone?: (row: string) => boolean) =>
+    foldRuns(rows, key, alone, { saidOnce: () => true });
+
+  it('joins the runs of a key wherever they stand: A B A B A is A, then B, in the order of their newest', () => {
+    expect(joined(['a1', 'b1', 'a2', 'b2', 'a3'])).toEqual([
+      ['a1', 'a2', 'a3'],
+      ['b1', 'b2'],
+    ]);
+    // the run whose newest row is first stands first
+    expect(joined(['b1', 'a1', 'a2', 'b2', 'c1', 'a3'])).toEqual([
+      ['b1', 'b2'],
+      ['a1', 'a2', 'a3'],
+      ['c1'],
+    ]);
+  });
+
+  it('joins nothing to a row that stands alone, which keeps its place between nothing', () => {
+    // an alone row between two runs of A: the two are one run, at A's newest; the row after it
+    expect(joined(['a1', 'a2', 'x1*', 'a3'], moved)).toEqual([['a1', 'a2', 'a3'], ['x1*']]);
+    // two alone rows of one key are never one run, and each keeps its place among the others
+    expect(joined(['a1*', 'b1', 'a2*', 'b2'], moved)).toEqual([['a1*'], ['b1', 'b2'], ['a2*']]);
+  });
+
+  it('never asks the key of a row that stands alone', () => {
+    const asked: string[] = [];
+    foldRuns(
+      ['a1', 'b1*', 'a2'],
+      (row) => {
+        asked.push(row);
+        return row[0];
+      },
+      moved,
+      { saidOnce: () => true }
+    );
+    expect(asked).toEqual(['a1', 'a2']);
+  });
+
+  it('holds every row once, in its order within its run', () => {
+    const rows = ['a1', 'b1', 'c1', 'a2', 'c2', 'b2', 'a3', 'd1', 'c3'];
+    const runs = joined(rows);
+    expect(runs.flat().sort()).toEqual([...rows].sort());
+    for (const run of runs) expect(run).toEqual(rows.filter((r) => r[0] === run[0][0]));
+    expect(runs.map((run) => run[0][0])).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('folds consecutive rows only, as before, without the option', () => {
+    const rows = ['a1', 'b1', 'a2', 'b2', 'a3'];
+    expect(foldRuns(rows, key, undefined, { saidOnce: () => false })).toEqual(rows.map((r) => [r]));
+    expect(foldRuns(rows, key, undefined, {})).toEqual(foldRuns(rows, key));
+  });
+});
+
+// Polish 2026-11-27, the rulings side by side (the lead's correction to lane F2): ruling 2 folds the
+// home feed by Gate B's rule, the consecutive fold; ask 3 adds only that a ROUTINE kind is said once
+// across the feed, every other row as it is. So `saidOnce` says which rows join their key's one run
+// wherever they stand; every other row folds with its neighbours only, as on /activities.
+describe('foldRuns: a kind said once beside the consecutive fold (ruling on ask 3)', () => {
+  const key = (row: string) => row[0];
+  // "t" rows are transfers, folded consecutively; every other key is said once
+  const routine = (row: string) => row[0] !== 't';
+  const fold = (rows: string[], alone?: (row: string) => boolean) =>
+    foldRuns(rows, key, alone, { saidOnce: routine });
+
+  it('joins a routine kind wherever it stands and folds transfers with their neighbours only', () => {
+    expect(fold(['t1', 't2', 't3', 'a1', 't4', 'a2', 'a3', 't5', 't6', 'b1', 'a4', 't7'])).toEqual([
+      // three transfers one after another: one run, in its place
+      ['t1', 't2', 't3'],
+      ['a1', 'a2', 'a3', 'a4'],
+      // a lone transfer, then two separated from it by a routine call: two runs, each in its place
+      ['t4'],
+      ['t5', 't6'],
+      ['b1'],
+      ['t7'],
+    ]);
+  });
+
+  it('ends a run of transfers at a row that stands alone, and joins the routine rows across it', () => {
+    const moved = (row: string) => row.endsWith('*');
+    expect(fold(['t1', 'x1*', 't2', 'a1', 'x2*', 'a2'], moved)).toEqual([
+      ['t1'],
+      ['x1*'],
+      ['t2'],
+      ['a1', 'a2'],
+      ['x2*'],
+    ]);
+  });
+});
+
+// Polish 2026-11-27, the ruling on ask 3 as the owner approved it (the lead, to lane F2): on the home
+// feed one kind of ROUTINE activity is one row, and every other row keeps its place in time. A row
+// that only moved CKB is no routine kind: who moved how much is its whole content, the feed's
+// reason to be. It is told from the subject's own lists, the ones the key is made of: no protocol
+// action, no type script that ran (recognised or not), not a cellbase. A lock call is a
+// non-standard lock attached to an output: it did not run, it names where the CKB went.
+describe('movesOnlyCkb: a row that only moved CKB (the home feed, ruling on ask 3)', () => {
+  const transfer = (over: Partial<RunSubject> = {}) =>
+    oracle({ title: 'CKB Transfer', typeCalls: [], ...over });
+
+  it('is a transaction that took no protocol action and ran no type script', () => {
+    expect(movesOnlyCkb(transfer())).toBe(true);
+    // CKB sent to a lock the indexer does not count standard: the lock did not run
+    expect(movesOnlyCkb(transfer({ lockCalls: [lockCall('4e')] }))).toBe(true);
+    // in the pool as committed
+    expect(movesOnlyCkb(transfer({ blockNumber: null }))).toBe(true);
+  });
+
+  it('is not a row that ran a type script, took a protocol action or is a cellbase', () => {
+    expect(movesOnlyCkb(oracle())).toBe(false);
+    expect(movesOnlyCkb(transfer({ recognizedTypes: [recognizedType('50')] }))).toBe(false);
+    expect(
+      movesOnlyCkb(
+        transfer({
+          protocolActions: [{ protocol: 'fiber', action: 'channel_close' }],
+        })
+      )
+    ).toBe(false);
+    expect(movesOnlyCkb(transfer({ isCellbase: true }))).toBe(false);
+  });
+});
+
 // The live feeds (re-captured for the P3 follow-up, and again at the third read's head, 574cb27d,
 // after the item resolver of 0ab62b48 (T NOTE-7); the capture is said in the fixture: the first
 // page of /activities and of its token, object, identity and DAO filters, read through this lane's
@@ -388,6 +524,7 @@ describe('foldRuns: a row that stands alone (ruling 3)', () => {
 // only where the number of Godwoken Withdrawal Lock outputs changed, 2 to 5); the run, #21,016,902
 // to #21,016,521, holds transactions that moved six sets of five tokens of the one standard.
 const LIVE_ALL_RUNS = [2, 3, 1, 3, 2, 6, 2, 6, 5, 12, 2, 6];
+const LIVE_ALL_JOINED = [4, 36, 10];
 const LIVE_TOKEN_RUNS = [29];
 const LIVE_TOKEN_MIXED = new Set([
   'USDC',
@@ -427,6 +564,23 @@ describe('the rule on the live feeds', () => {
     expect(feeds.all).toHaveLength(50);
     const runs = runsOf(feeds.all);
     expect(runs.map((r) => r.length)).toEqual(LIVE_ALL_RUNS);
+  });
+
+  // The home feed's join (ruling on ask 3): the same 50 rows, a key one run. Their twelve runs are
+  // three keys: the two pairs of Bitcoin SPV Type Lock calls (the page's first rows), the .bit time
+  // cells' 36 rows and the 10 CKB transfers between them; each run where its newest row stands.
+  it('joins the first page of the whole feed into one run per key', () => {
+    const keyOf = (a: GlobalActivity) => runKey(subject(a));
+    const runs = foldRuns(feeds.all, keyOf, undefined, { saidOnce: () => true });
+    const keys = runs.map((run) => keyOf(run[0]));
+    expect(new Set(keys).size).toBe(runs.length);
+    expect(runs.flat()).toHaveLength(50);
+    for (const run of runs)
+      expect(run).toEqual(feeds.all.filter((a) => keyOf(a) === keyOf(run[0])));
+    expect(runs.map((run) => feeds.all.indexOf(run[0]))).toEqual(
+      [...new Set(feeds.all.map(keyOf))].map((k) => feeds.all.findIndex((a) => keyOf(a) === k))
+    );
+    expect(runs.map((r) => r.length)).toEqual(LIVE_ALL_JOINED);
   });
 
   it('folds transfers of different tokens of one standard into one run, naming the standard', () => {
