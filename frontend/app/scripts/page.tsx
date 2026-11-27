@@ -456,8 +456,8 @@ function ScriptsSummary({ summary }: { summary: ScriptsListApi }) {
   return (
     // the bar under its sentence, on one line (polish 2026-11-26, finding 2.5: the sentence and
     // the bar took three lines between the lede and the list): the sentence is the bar's label; the
-    // counts that opened it are the role tabs' (`roleCountsTitle`, the overlap the "all" tab's
-    // title). On a line too narrow for both the bar goes under its label.
+    // counts that opened it are the role tabs' (`roleOverlap`, their overlap, at the role row's
+    // end). On a line too narrow for both the bar goes under its label.
     <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5">
       <p data-role="summary" className="text-text text-body">
         Who can change the locks’ code, by the CKB under them
@@ -470,12 +470,14 @@ function ScriptsSummary({ summary }: { summary: ScriptsListApi }) {
 }
 
 /**
- * What all the scripts are, the route's counts and their overlap (the page-phase review's SHOULD
- * 3: "41 locks and 34 types" of 70 read as a partition; a family that is both is in both): the
- * "all" tab's title (polish 2.5: it opened the sentence over the bar). A family's role is its use,
- * or, with no cell yet, the registry's declaration (the third read's La N5).
+ * What the role counts need to sum (the page-phase review's SHOULD 3: "41 locks and 34 types" of 70
+ * read as a partition; a family that is both is in both): the overlap and the rest, the role row's
+ * aside, visible (I2, READ-E E1: it was the "all" tab's title; polish 2.5: it opened the sentence
+ * over the bar). Read of the role-less summary, so a tab that filters the table never moves it. A
+ * family's role is its use, or, with no cell yet, the registry's declaration (the third read's La
+ * N5). Nothing where the counts sum.
  */
-function roleCountsTitle(summary: ScriptsListApi): string | undefined {
+function roleOverlap(summary: ScriptsListApi): string | undefined {
   if (!summary.roleCounts) return undefined;
   const counts = summary.roleCounts;
   // the overlap and the rest this plan added to the route, refused by name where an older API sends
@@ -483,7 +485,11 @@ function roleCountsTitle(summary: ScriptsListApi): string | undefined {
   const both = sentField(counts.both, 'Scripts', 'roleCounts.both');
   const neither = sentField(counts.neither, 'Scripts', 'roleCounts.neither');
   const n = (count: number) => count.toLocaleString('en-US');
-  return `${formatCount(counts.all, 'script')}: ${n(counts.locks)} are locks, ${n(counts.types)} are types, ${n(both)} are both${neither > 0 ? `, ${n(neither)} are neither` : ''}`;
+  const words = [
+    ...(both > 0 ? [`${n(both)} are both`] : []),
+    ...(neither > 0 ? [`${n(neither)} are neither`] : []),
+  ];
+  return words.length ? words.join(', ') : undefined;
 }
 
 const SCRIPTS_TITLE = ['Scripts'] as const;
@@ -787,12 +793,12 @@ export default function ScriptsPage() {
                       key: 'all',
                       label: 'all',
                       count: data?.roleCounts?.all,
-                      title: summary.data ? roleCountsTitle(summary.data) : undefined,
                     },
                     { key: 'lock', label: 'locks', count: data?.roleCounts?.locks },
                     { key: 'type', label: 'types', count: data?.roleCounts?.types },
                   ]}
                   value={role ?? 'all'}
+                  aside={summary.data ? roleOverlap(summary.data) : undefined}
                   onChange={(next: Role) => {
                     setRole(next === 'all' ? undefined : next);
                   }}

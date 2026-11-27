@@ -1,7 +1,7 @@
 import { inventoryProducer } from '@/__tests__/msw/fixtures/asset-producer';
 import { InventoryRows } from '@/components/asset/inventory-table';
 import { render, screen, within } from '@/__tests__/utils/test-utils';
-import { inventoryClassTitle, ObjectComposition } from '@/components/asset/inventory-summary';
+import { InventoryNotes, ObjectComposition } from '@/components/asset/inventory-summary';
 import type { InventorySummary } from '@/lib/api';
 export const summary: InventorySummary = {
   source: 'canonical_asset_indexes',
@@ -22,40 +22,48 @@ export const summary: InventorySummary = {
 };
 describe('Inventory global summary', () => {
   // F2 objects (IV-09): the Objects view leads with composition; the totals line keeps the anchor.
+  // Re-pinned on purpose (I2, READ-E E1, E8): the objects' figures are the notes under the list,
+  // visible (they were the class tab's title, and the composition's undrawn caption)
   it('keeps global item, collection and pending coverage distinct from one result page', () => {
-    render(<ObjectComposition summary={summary} selected={undefined} onSelect={() => {}} />);
-    const comp = screen.getByRole('region', { name: 'Object composition' });
-    expect(comp).toHaveTextContent(
-      '90 of 200 collections are fully on-chain · so are 4,200 live objects · 17 await DOB decoding'
+    render(<InventoryNotes summary={summary} assetType="object" />);
+    expect(screen.getByTestId('inventory-notes')).toHaveTextContent(
+      '90 of 200 collections are fully on-chain, so are 4,200 live objects; 17 await DOB decoding.'
     );
   });
 
-  // Re-pinned on purpose (polish 2026-11-26, finding 2.5): the totals' line ("Canonical asset
-  // totals at block #123. The list refreshes separately …", with the identities' and the
-  // objects' sentences) stood between the class tabs and the list; it is each class tab's title.
-  // The block it names is a figure of the title now, not a link (the tabs' row holds links only).
-  it('says each class and its totals’ canonical anchor in its tab’s title', () => {
-    const totals =
-      'Canonical totals at block #123; the list refreshes separately from a cached snapshot and can lag behind them';
-    // a count and its noun hold together (formatCount's no-break spaces); read here as spaces
-    const title = (...args: Parameters<typeof inventoryClassTitle>) =>
-      inventoryClassTitle(...args).replace(/\u00a0/g, ' ');
-    expect(title(summary, 'token')).toBe(`500 tokens. ${totals}`);
-    expect(title(summary, 'identity')).toBe(
+  // Re-pinned on purpose (polish 2026-11-26, finding 2.5): the totals' line stood between the class
+  // tabs and the list; (I2, READ-E E1) it is visible again, under the list where the reader meets
+  // the lag it explains, its block a link again, each class's own words beside it (E8: a class's
+  // notes are built from its own fields only)
+  it('says each class’s own words and its totals’ canonical anchor under the list', () => {
+    const words = (assetType: 'token' | 'object' | 'identity', s = summary) => {
+      const { unmount } = render(<InventoryNotes summary={s} assetType={assetType} />);
+      const notes = screen.getByTestId('inventory-notes');
+      const text = notes.textContent!.replace(/\u00a0/g, ' ');
+      const link = within(notes).queryByRole('link');
+      unmount();
+      return { text, href: link?.getAttribute('href') ?? null };
+    };
+    const totals = 'Canonical totals at block #123; the list can lag behind them.';
+    expect(words('token')).toEqual({ text: totals, href: '/mainnet/blocks/123' });
+    expect(words('identity').text).toBe(
       `4 naming systems: every identity’s record lives in its cell on CKB. ${totals}`
     );
-    expect(title(summary, 'object')).toBe(
-      `200 object collections: 90 of 200 are fully on-chain, so are 4,200 live objects; 17 await DOB decoding. ${totals}`
+    expect(words('object').text).toBe(
+      `90 of 200 collections are fully on-chain, so are 4,200 live objects; 17 await DOB decoding. ${totals}`
     );
-    expect(title({ ...summary, anchor: null }, 'token')).toBe(
-      '500 tokens. Canonical totals of an empty index; the list refreshes separately from a cached snapshot and can lag behind them'
-    );
+    expect(words('token', { ...summary, anchor: null })).toEqual({
+      text: 'Canonical totals of an empty index; the list can lag behind them.',
+      href: null,
+    });
+    // E8: a fault of the objects' figures is the objects' alone
+    const broken = { ...summary, objectComposition: summary.objectComposition.slice(0, 1) };
+    expect(words('token', broken).text).toBe(totals);
+    expect(words('identity', broken).text).toMatch(/^4 naming systems/);
   });
 
-  it('draws the inventory’s composition without its sentence, which its tab says', () => {
-    render(
-      <ObjectComposition summary={summary} selected={undefined} onSelect={() => {}} line={false} />
-    );
+  it('draws the inventory’s composition without its sentence, which the notes say', () => {
+    render(<ObjectComposition summary={summary} selected={undefined} onSelect={() => {}} />);
     const comp = screen.getByRole('region', { name: 'Object composition' });
     expect(comp).not.toHaveTextContent('fully on-chain');
     expect(within(comp).getByRole('group', { name: 'Filter by composition' })).toBeInTheDocument();
@@ -96,7 +104,10 @@ it('consumes a real cached pending-page and independent canonical summary respon
       .getAllByRole('row')[1]
       .getAttribute('title')
   ).toMatch(/ live of 2 minted · /);
-  expect(screen.getByRole('region', { name: 'Object composition' })).toHaveTextContent(
-    '2 await DOB decoding'
-  );
+  expect(screen.getByRole('region', { name: 'Object composition' })).toBeInTheDocument();
+});
+
+it('says the pending items of a real summary in its notes', () => {
+  render(<InventoryNotes summary={inventoryProducer.summary} assetType="object" />);
+  expect(screen.getByTestId('inventory-notes')).toHaveTextContent('2 await DOB decoding');
 });

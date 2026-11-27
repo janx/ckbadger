@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
 import { stubViewportFromMd } from '@/__tests__/utils/viewport';
 import { screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { atContainerWidth } from '@/__tests__/utils/phone-row';
+import { atViewportWidth } from '@/__tests__/utils/viewport';
 import { render, createTestQueryClient } from '@/__tests__/utils/test-utils';
 import { QueryClientProvider } from '@tanstack/react-query';
 import TokensPage, { firstReads as tokensFirstReads } from '@/app/inventory/tokens/page';
@@ -1039,13 +1040,11 @@ describe('Inventory snapshot and pagination lifecycle', () => {
     await waitFor(() =>
       expect(screen.getByRole('navigation', { name: 'Inventory classes' })).toHaveTextContent('500')
     );
-    // re-pinned on purpose (polish 2026-11-26, finding 2.5): the totals' note is the class tab's
-    // title, no line between the tabs and the list
-    expect(
-      within(screen.getByRole('navigation', { name: 'Inventory classes' })).getByRole('link', {
-        name: /^tokens/,
-      })
-    ).toHaveAttribute('title', expect.stringContaining('cached snapshot and can lag'));
+    // re-pinned on purpose (polish 2026-11-26, finding 2.5; I2, READ-E E1): the totals' note is no
+    // line between the tabs and the list: it stands under the list
+    expect(await screen.findByTestId('inventory-notes')).toHaveTextContent(
+      'the list can lag behind them'
+    );
   });
   // Re-pinned on purpose (controls lane C2): the controls board's pager and chips — "next →",
   // the radio "sudt 100" (they were the buttons "Next" and "sUDT 100"); the fixture's total says
@@ -1135,7 +1134,8 @@ describe('Inventory snapshot and pagination lifecycle', () => {
 // titles.
 describe('Inventory: the first row stands high (polish 2.5)', () => {
   /** An element's title, its counts' no-break spaces (formatCount's) read as spaces. */
-  const spaced = (el: HTMLElement) => el.getAttribute('title')!.replace(/\u00a0/g, ' ');
+  // a count and its noun hold together (formatCount's no-break spaces); read here as spaces
+  const spaced = (el: HTMLElement) => el.textContent!.replace(/\u00a0/g, ' ');
   const summary = {
     source: 'canonical_asset_indexes' as const,
     anchor: { blockNumber: 99, blockHash: '0xaa' },
@@ -1175,14 +1175,19 @@ describe('Inventory: the first row stands high (polish 2.5)', () => {
     const chips = screen.getByRole('radiogroup', { name: 'standard' });
     expect(tabs.compareDocumentPosition(chips) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(chips.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // the totals' note is the class tabs' title, no line of its own
-    expect(screen.queryByText(/Canonical asset totals/)).toBeNull();
-    expect(spaced(within(tabs).getByRole('link', { name: /^tokens/ }))).toBe(
-      '500 tokens. Canonical totals at block #99; the list refreshes separately from a cached snapshot and can lag behind them'
+    // re-pinned on purpose (I2, READ-E E1): the totals' note is no line between the tabs and the
+    // list and no tab's title: it stands under the list, by the pager, its block a link
+    expect(within(tabs).getByRole('link', { name: /^tokens/ })).not.toHaveAttribute('title');
+    const notes = screen.getByTestId('inventory-notes');
+    expect(table.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(notes).toHaveTextContent('Canonical totals at block #99; the list can lag behind them.');
+    expect(within(notes).getByRole('link', { name: '#99' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/99'
     );
   });
 
-  it('draws the objects’ composition as its bar and its chips, its sentence the tab’s title', async () => {
+  it('draws the objects’ composition as its bar and its chips, its figures under the list', async () => {
     window.history.replaceState(null, '', '/inventory/objects');
     render(<ObjectsPage />);
     await screen.findByRole('table', { name: 'Object collections' });
@@ -1194,30 +1199,40 @@ describe('Inventory: the first row stands high (polish 2.5)', () => {
       within(composition).getByRole('group', { name: 'Filter by composition' })
     ).toBeInTheDocument();
     expect(composition).not.toHaveTextContent('fully on-chain');
+    // re-pinned on purpose (I2, READ-E E1): the figures are visible, under the list (they were the
+    // class tab's title)
     expect(
-      spaced(
-        within(screen.getByRole('navigation', { name: 'Inventory classes' })).getByRole('link', {
-          name: /^objects/,
-        })
-      )
-    ).toBe(
-      '200 object collections: 20 of 200 are fully on-chain, so are 1,000 live objects; 3 await DOB decoding; 120 Spore clusters · 80 m-NFT classes. Canonical totals at block #99; the list refreshes separately from a cached snapshot and can lag behind them'
+      within(screen.getByRole('navigation', { name: 'Inventory classes' })).getByRole('link', {
+        name: /^objects/,
+      })
+    ).not.toHaveAttribute('title');
+    expect(spaced(screen.getByTestId('inventory-notes'))).toBe(
+      '20 of 200 collections are fully on-chain, so are 1,000 live objects; 3 await DOB decoding; 120 Spore clusters · 80 m-NFT classes. Canonical totals at block #99; the list can lag behind them.'
     );
   });
 
-  it('says what the identities are on their tab, with no line between it and the list', async () => {
+  // re-pinned on purpose (I2, READ-E E1): visible under the list (it was the tab's title)
+  it('says what the identities are under their list, with no line between the tab and the list', async () => {
     window.history.replaceState(null, '', '/inventory/identities');
     render(<IdentitiesPage />);
-    await screen.findByRole('table', { name: 'Identity systems' });
-    expect(screen.queryByText(/naming systems/)).toBeNull();
-    expect(
-      spaced(
-        within(screen.getByRole('navigation', { name: 'Inventory classes' })).getByRole('link', {
-          name: /^identities/,
-        })
-      )
-    ).toBe(
-      '4 naming systems: every identity’s record lives in its cell on CKB. Canonical totals at block #99; the list refreshes separately from a cached snapshot and can lag behind them'
+    const table = await screen.findByRole('table', { name: 'Identity systems' });
+    const notes = screen.getByTestId('inventory-notes');
+    expect(table.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(spaced(notes)).toBe(
+      '4 naming systems: every identity’s record lives in its cell on CKB. Canonical totals at block #99; the list can lag behind them.'
     );
+  });
+
+  // I2 (READ-E E1): the phone form says the same, under its rows.
+  it('says the objects’ figures under the phone rows too', async () => {
+    window.history.replaceState(null, '', '/inventory/objects');
+    atViewportWidth(390);
+    atContainerWidth(358);
+    render(<ObjectsPage />);
+    const rows = await screen.findByRole('list', { name: 'Object collections, compact' });
+    const notes = screen.getByTestId('inventory-notes');
+    expect(rows.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(notes).toHaveTextContent('20 of 200 collections are fully on-chain');
+    vi.unstubAllGlobals();
   });
 });

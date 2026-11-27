@@ -448,7 +448,8 @@ describe('ActivitiesStreamExplorer', () => {
     const { unmount } = render(<ActivitiesStreamExplorer />);
     const dividers = () =>
       Array.from(document.querySelectorAll('[data-testid^="activity-day-divider"]')).map(
-        (d) => d.textContent
+        // each day's label (I2: the first divider adds the list's order and its days' clock)
+        (d) => d.textContent!.replace(' · newest first, by UTC+8 day', '')
       );
     await loadUnderStillClock(() => dividers().length === 2);
     expect(dividers()).toEqual(['Today', 'Yesterday']);
@@ -510,7 +511,8 @@ describe('ActivitiesStreamExplorer', () => {
     const { unmount } = render(<ActivitiesStreamExplorer />);
     const dividers = () =>
       Array.from(document.querySelectorAll('[data-testid^="activity-day-divider"]')).map(
-        (d) => d.textContent
+        // each day's label (I2: the first divider adds the list's order and its days' clock)
+        (d) => d.textContent!.replace(' · newest first, by UTC+8 day', '')
       );
     await loadUnderStillClock(() => dividers().length === 2);
     const toggle = screen.getByRole('button', { name: /^all 2\stransactions ↓$/ });
@@ -566,7 +568,8 @@ describe('ActivitiesStreamExplorer', () => {
 
     const row = await screen.findByRole('article');
 
-    expect(screen.getByText('Today')).toBeInTheDocument();
+    // (I2) the first divider adds the list's order and its days' clock to its label
+    expect(screen.getByTestId('activity-day-divider-today')).toHaveTextContent(/^Today · /);
     // T7 (option A): the tx hash is the row's hover; the headline is the link to the tx.
     // Consistency C3: the age joins the hash in that hover.
     expect(row).toHaveAttribute('title', expect.stringMatching(/^0xscriptca.* · \d+s ago$/));
@@ -1399,7 +1402,10 @@ describe('the first row stands under the filter (polish 2.5)', () => {
       'title',
       `tokens: none on ${when} (UTC+8)`
     );
-    expect(divider).toHaveAttribute('title', 'The latest activities, newest first, by UTC+8 day');
+    // re-pinned on purpose (I2, READ-E E1): the order and the days' clock are the first divider's
+    // own words, visible once (they were its title, which a phone and a keyboard never read)
+    expect(divider).toHaveTextContent(/^Today · newest first, by UTC\+8 day$/);
+    expect(divider).not.toHaveAttribute('title');
   });
 });
 

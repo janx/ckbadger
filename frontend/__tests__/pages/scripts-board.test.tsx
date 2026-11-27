@@ -9,6 +9,7 @@ import { inkOf } from '@/__tests__/utils/ink-role';
 import { PHONE_LINE_PX } from '@/lib/type-metrics';
 import { PHONE_SHARE_TRACK } from '@/components/ui/share-bar';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
+import { atViewportWidth } from '@/__tests__/utils/viewport';
 import { expectTier1Budget } from '@/__tests__/utils/hierarchy';
 import { screen, waitFor, within, fireEvent } from '@testing-library/react';
 import { render } from '../utils/test-utils';
@@ -431,12 +432,30 @@ describe('Scripts index hero (hierarchy v3, C0 / C1 / C3)', () => {
       roleCounts: { all: 72, locks: 41, types: 34, both: 5, neither: 2 },
     });
     render(<ScriptsPage />);
-    // re-pinned on purpose (polish 2026-11-26, finding 2.5): the counts are the role tabs', their
-    // overlap and the rest the "all" tab's title (they opened the sentence over the bar)
+    // re-pinned on purpose (polish 2026-11-26, finding 2.5): the counts are the role tabs' (they
+    // opened the sentence over the bar); re-pinned again (I2, READ-E E1): their overlap and the
+    // rest are visible at the role row's end (they were the "all" tab's title)
     const all = await screen.findByRole('tab', { name: 'all 72' });
-    expect(all.getAttribute('title')).toMatch(
-      /^72\sscripts: 41 are locks, 34 are types, 5 are both, 2 are neither$/
+    expect(all).not.toHaveAttribute('title');
+    expect(screen.getByText('5 are both, 2 are neither')).toBeInTheDocument();
+  });
+
+  // I2 (READ-E E1): the overlap is visible on a phone too, the counts beside it (the row's fit
+  // makes room for the aside: "all 70 · locks 41 · types 34 · 5 are both", 312.4 of 328 px)
+  it('keeps the counts and their overlap in the role row on a 360 px phone', async () => {
+    atViewportWidth(360);
+    stubChartWidth(PHONE_LINE_PX[360]);
+    render(<ScriptsPage />);
+    const tabs = await screen.findByRole('tablist', { name: 'Role' });
+    await waitFor(() =>
+      expect(
+        within(tabs)
+          .getAllByRole('tab')
+          .map((t) => t.textContent)
+      ).toEqual(['all 70', 'locks 41', 'types 34'])
     );
+    expect(screen.getByText('5 are both')).toBeInTheDocument();
+    vi.unstubAllGlobals();
   });
 
   it('says what all the scripts are in one sentence: the API’s counts, no total summed in the page', async () => {
@@ -447,13 +466,13 @@ describe('Scripts index hero (hierarchy v3, C0 / C1 / C3)', () => {
     // re-pinned on purpose (the page-phase review's SHOULD 3): "70 scripts: 41 locks and 34 types"
     // read as a partition (75 parts of 70); the sentence says what each count is, the overlap the
     // route's. Re-pinned again (polish 2026-11-26, finding 2.5): the counts and their overlap are
-    // the "all" tab's title, the role tabs' counts beside it; the sentence over the bar is the
-    // bar's label on its line, the reading ink at the body step
+    // the role tabs' counts, their overlap at the role row's end (I2, READ-E E1: it was the "all"
+    // tab's title); the sentence over the bar is the bar's label on its line, the reading ink at
+    // the body step
     expect(sentence).toHaveTextContent(/^Who can change the locks’ code, by the CKB under them$/);
     expect(sentence).toHaveClass('text-body', 'text-text');
-    expect(screen.getByRole('tab', { name: /^all/ }).getAttribute('title')).toMatch(
-      /^70\sscripts: 41 are locks, 34 are types, 5 are both$/
-    );
+    expect(screen.getByRole('tab', { name: /^all/ })).not.toHaveAttribute('title');
+    expect(screen.getByText('5 are both')).toBeInTheDocument();
     expect(figure()).toBeNull();
     expect(tier1().textContent).not.toContain('49,794,300,000');
   });
@@ -564,11 +583,9 @@ describe('Scripts index hero (hierarchy v3, C0 / C1 / C3)', () => {
     for (const [params] of vi.mocked(api.getScripts).mock.calls)
       if (params?.limit === 1) expect(params.role).toBeUndefined();
     expect(sentence).toHaveTextContent(/^Who can change the locks’ code, by the CKB under them$/);
-    // re-pinned on purpose (polish 2.5): the counts of every script are the "all" tab's title, read
-    // of the role-less summary, so a tab that filters the table never moves them
-    expect(screen.getByRole('tab', { name: /^all/ }).getAttribute('title')).toMatch(
-      /^70\sscripts: 41 are locks, 34 are types, 5 are both$/
-    );
+    // re-pinned on purpose (polish 2.5; I2, READ-E E1): the overlap of every script, visible at the
+    // role row's end, read of the role-less summary, so a tab that filters the table never moves it
+    expect(screen.getByText('5 are both')).toBeInTheDocument();
   });
 
   it('writes no coloured text in tier 1: the figure is bright and the bar keeps its colours (R11)', async () => {
@@ -645,11 +662,13 @@ describe('Scripts: the first row stands high (polish 2.5)', () => {
     const tabs = screen.getByRole('tablist', { name: 'Role' });
     expect(bar.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(tabs.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // no count line at the sort's right: the "all" tab is the count, its title the overlap
+    // no count line at the sort's right: the "all" tab is the count, the overlap at the role
+    // row's end (I2, READ-E E1)
     expect(screen.queryByText(/^72\sscripts$/)).toBeNull();
-    expect(screen.getByRole('tab', { name: 'all 72' }).getAttribute('title')).toMatch(
-      /^72\sscripts: 41 are locks, 34 are types, 5 are both, 2 are neither$/
-    );
+    const aside = screen.getByText('5 are both, 2 are neither');
+    expect(tabs).not.toContainElement(aside);
+    expect(tabs.compareDocumentPosition(aside) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(aside.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
 

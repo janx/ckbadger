@@ -201,16 +201,15 @@ describe('Objects view: composition first (IV-09, IV-10, IV-11)', () => {
     render(<ObjectsPage />);
     const comp = await screen.findByRole('region', { name: 'Object composition' });
     // Re-pinned on purpose (polish 2026-11-26, finding 2.5): the sentence and the standards' counts
-    // stood as a line between the class tabs and the list; they are the objects tab's title, the
-    // bar and its chips stand under the tabs alone
+    // stood as a line between the class tabs and the list; the bar and its chips stand under the
+    // tabs alone. Re-pinned again (I2, READ-E E1): the figures are visible, under the list (they
+    // were the objects tab's title)
     expect(comp).not.toHaveTextContent('fully on-chain');
-    const tab = within(screen.getByRole('navigation', { name: 'Inventory classes' })).getByRole(
-      'link',
-      { name: /^objects/ }
-    );
     // its counts' nouns held to them by formatCount's no-break spaces, read here as spaces
-    const title = tab.getAttribute('title')!.replace(/\u00a0/g, ' ');
-    expect(title).toContain('357 of 5,653 are fully on-chain, so are 26,880 live objects');
+    const title = screen.getByTestId('inventory-notes').textContent!.replace(/\u00a0/g, ' ');
+    expect(title).toContain(
+      '357 of 5,653 collections are fully on-chain, so are 26,880 live objects'
+    );
     // Responsive fix plan 2026-11-01 (A12b, report B#27): the sentence no longer stops at "are".
     expect(title).not.toMatch(/live objects are\b/);
     expect(title).toContain('444 Spore clusters · 5,209 m-NFT classes');
@@ -351,17 +350,10 @@ describe('Identities view (IV-12, IV-02)', () => {
     expect(name).toHaveClass('text-body');
     expect(screen.queryByRole('group', { name: 'Standard filters' })).not.toBeInTheDocument();
     expect(within(table).getAllByText('.bit')).toHaveLength(1);
-    // re-pinned on purpose (polish 2026-11-26, finding 2.5): the identities' line is their class
-    // tab's title, no line between the tabs and the list
-    expect(
-      within(screen.getByRole('navigation', { name: 'Inventory classes' })).getByRole('link', {
-        name: /^identities/,
-      })
-    ).toHaveAttribute(
-      'title',
-      expect.stringMatching(
-        /^4\snaming\ssystems: every identity’s record lives in its cell on CKB\./
-      )
+    // re-pinned on purpose (polish 2026-11-26, finding 2.5; I2, READ-E E1): the identities' line
+    // is no line between the tabs and the list: it stands under the list, visible
+    expect(screen.getByTestId('inventory-notes')).toHaveTextContent(
+      /^4\snaming\ssystems: every identity’s record lives in its cell on CKB\./
     );
     expect(table.querySelector('[data-segment]')).toBeNull();
   });

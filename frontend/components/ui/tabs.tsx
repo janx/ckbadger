@@ -6,6 +6,7 @@ import { useFromSm } from '@/hooks/useFromMd';
 import { rovingTarget } from '@/lib/roving-focus';
 import { groupCount } from '@/lib/format-count';
 import {
+  tabAsidePx,
   tabRowForm,
   tabRowShowsCounts,
   type TabRowItem,
@@ -18,11 +19,6 @@ import { cn } from '@/lib/utils';
 /** One tab: its key, the name it writes and its count where it has one. */
 export interface Tab<K extends string> extends TabRowItem {
   key: K;
-  /**
-   * What the view is, on hover (polish 2026-11-26, finding 2.5): the sentence that explained the
-   * view stands inside the label it explains, not as a line between the row and the list.
-   */
-  title?: string;
 }
 
 interface TabsProps<K extends string> {
@@ -42,6 +38,12 @@ interface TabsProps<K extends string> {
   /** The current tab's panel. */
   children: ReactNode;
   className?: string;
+  /**
+   * Words the row's counts need, at its end in the counts' ink and step, outside the tablist (I2,
+   * READ-E E1: "5 are both", without which `all 70 · locks 41 · types 34` does not sum); the fit
+   * makes room for them before it keeps the counts.
+   */
+  aside?: string;
 }
 
 /**
@@ -74,13 +76,17 @@ const rowStep = (command: boolean, fromSm: boolean): TabRowStep =>
 /** The prompt square before the first name of a command line, pulled toward it. */
 const TAB_SQUARE = 'section-mark -mr-2 self-center sm:-mr-3';
 
-/** A count after its tab's name: 12 px in the quiet ink, at every state of its tab. */
-function TabCount({ count }: { count: TabRowItem['count'] }) {
-  if (count === undefined || count === null) return null;
+/**
+ * A count after its tab's name: 12 px in the quiet ink, at every state of its tab; or the row's
+ * aside, words of the counts' (`words`), drawn the same.
+ */
+function TabCount({ count, words }: { count?: TabRowItem['count']; words?: string }) {
+  const said = words ?? (count === undefined || count === null ? null : groupCount(count));
+  if (said === null) return null;
   return (
     <>
       <span className="sr-only"> </span>
-      <span className="text-meta text-text-dim ml-1.5 font-normal">{groupCount(count)}</span>
+      <span className="text-meta text-text-dim ml-1.5 font-normal">{said}</span>
     </>
   );
 }
@@ -111,6 +117,7 @@ export function Tabs<K extends string>({
   command = false,
   children,
   className,
+  aside,
 }: TabsProps<K>) {
   const id = useId();
   const fromSm = useFromSm();
@@ -118,7 +125,14 @@ export function Tabs<K extends string>({
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const index = tabs.findIndex((tab) => tab.key === value);
   if (index < 0) throw new Error(`Tabs "${label}": no tab ${value}`);
-  const form = tabRowForm(tabs, rowStep(command, fromSm), command, linePx);
+  const step = rowStep(command, fromSm);
+  const form = tabRowForm(
+    tabs,
+    step,
+    command,
+    linePx,
+    aside === undefined ? 0 : tabAsidePx(aside, step)
+  );
   const counts = form === 'counts';
   const tabId = (key: K) => `${id}-tab-${key}`;
   const panelId = `${id}-panel`;
@@ -149,57 +163,69 @@ export function Tabs<K extends string>({
             options={tabs.map((tab) => ({ value: tab.key, label: tab.label }))}
             onChange={onChange}
           />
+          {aside !== undefined && <TabCount words={aside} />}
         </div>
         <div role="tabpanel" id={panelId} aria-label={tabs[index].label} tabIndex={0}>
           {children}
         </div>
       </div>
     );
+  const rowGap = TAB_STEP[command ? 'command' : 'plain'].row;
+  const tablist = (
+    <div
+      role="tablist"
+      aria-label={label}
+      onKeyDown={onKeyDown}
+      // with an aside the rule is the row's, around the tablist and the aside
+      className={aside === undefined ? cn(TAB_ROW, rowGap) : cn('flex items-baseline', rowGap)}
+    >
+      {command && <span aria-hidden="true" className={TAB_SQUARE} />}
+      {tabs.map((tab, i) => {
+        const selected = i === index;
+        return (
+          <button
+            key={tab.key}
+            ref={(el) => {
+              refs.current[i] = el;
+            }}
+            type="button"
+            role="tab"
+            id={tabId(tab.key)}
+            aria-selected={selected}
+            aria-controls={selected ? panelId : undefined}
+            tabIndex={selected ? 0 : -1}
+            onClick={() => onChange(tab.key)}
+            className={cn(
+              TAB_BOX,
+              TAB_STEP[command ? 'command' : 'plain'].box,
+              command && 'lowercase',
+              selected
+                ? 'border-jade text-text-bright font-semibold'
+                : cn(
+                    'hover:text-jade border-transparent font-normal',
+                    tab.count === 0 ? 'text-text-dim' : 'text-text'
+                  )
+            )}
+          >
+            <span>
+              {tab.label}
+              {counts && <TabCount count={tab.count} />}
+            </span>
+          </button>
+        );
+      })}
+    </div>
+  );
   return (
     <div ref={lineRef} className={className}>
-      <div
-        role="tablist"
-        aria-label={label}
-        onKeyDown={onKeyDown}
-        className={cn(TAB_ROW, TAB_STEP[command ? 'command' : 'plain'].row)}
-      >
-        {command && <span aria-hidden="true" className={TAB_SQUARE} />}
-        {tabs.map((tab, i) => {
-          const selected = i === index;
-          return (
-            <button
-              key={tab.key}
-              ref={(el) => {
-                refs.current[i] = el;
-              }}
-              type="button"
-              role="tab"
-              id={tabId(tab.key)}
-              aria-selected={selected}
-              aria-controls={selected ? panelId : undefined}
-              tabIndex={selected ? 0 : -1}
-              title={tab.title}
-              onClick={() => onChange(tab.key)}
-              className={cn(
-                TAB_BOX,
-                TAB_STEP[command ? 'command' : 'plain'].box,
-                command && 'lowercase',
-                selected
-                  ? 'border-jade text-text-bright font-semibold'
-                  : cn(
-                      'hover:text-jade border-transparent font-normal',
-                      tab.count === 0 ? 'text-text-dim' : 'text-text'
-                    )
-              )}
-            >
-              <span>
-                {tab.label}
-                {counts && <TabCount count={tab.count} />}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {aside === undefined ? (
+        tablist
+      ) : (
+        <div className={cn(TAB_ROW, rowGap)}>
+          {tablist}
+          <TabCount words={aside} />
+        </div>
+      )}
       <div role="tabpanel" id={panelId} aria-labelledby={tabId(value)} tabIndex={0}>
         {children}
       </div>
@@ -264,7 +290,6 @@ export function TabLinks<K extends string>({
             key={tab.key}
             href={tab.href}
             look="block"
-            title={tab.title}
             aria-current={selected ? 'page' : undefined}
             className={cn(
               TAB_BOX,

@@ -33,7 +33,8 @@ export default function ActivitiesPage() {
           }
         >
           {/* What the page says first (lists lane P3): yesterday's activities, a count with its
-              noun and its period; the list below is the latest, by day (its own line says so). */}
+              noun and its period; the list below is the latest, by day (its first day divider says
+              so, and that the days are UTC+8 days). */}
           {summary && count !== undefined ? (
             <p data-role="lede" className="text-text text-body max-w-measure">
               <NoBreak>

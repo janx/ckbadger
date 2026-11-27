@@ -13,7 +13,7 @@ import { Pager } from '@/components/ui/pager';
 import { Select } from '@/components/ui/select';
 import { TabLinks } from '@/components/ui/tabs';
 import { TextField } from '@/components/ui/text-field';
-import { inventoryClassTitle, ObjectComposition } from '@/components/asset/inventory-summary';
+import { InventoryNotes, ObjectComposition } from '@/components/asset/inventory-summary';
 import { InventoryRows } from '@/components/asset/inventory-table';
 import { AddressLoadState, AddressStaleNotice } from '@/components/address/address-holdings';
 import { formatStandard } from '@/components/activity-event-row';
@@ -288,8 +288,8 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
           {/* The controls board's inventory head: the classes are the command line, then the
               class's filter, then the list. Each class is its own address, so the row is the tab
               row's links (a step of history, a class opens in a new tab; lane c2-finish, item 3).
-              What stood as lines between the tabs and the list is each class tab's title: what the
-              class counts and the totals' canonical anchor (`inventoryClassTitle`). */}
+              What stood as lines between the tabs and the list (what the class counts, the totals'
+              canonical anchor) stands under the list, by its pager (`InventoryNotes`). */}
           <div>
             <TabLinks
               label="Inventory classes"
@@ -298,7 +298,6 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
                 key,
                 label,
                 count: summary.data?.counts[key],
-                title: summary.data ? inventoryClassTitle(summary.data, key) : undefined,
                 href: `/inventory/${label}`,
               }))}
               current={assetType}
@@ -315,7 +314,6 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
                     summary={summary.data}
                     selected={compositionTier}
                     onSelect={(tier) => filter('compositionTier', tier)}
-                    line={false}
                   />
                 )}
                 {assetType === 'token' && summary.data && (
@@ -334,7 +332,12 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
                   <div className="space-y-8">
                     <AddressStaleNotice error={assets.error} label="inventory" />
                     <InventoryRows rows={assets.data.data} assetType={assetType} />
-                    {assetsAt && <Pager mode="pages" label={classLabel} {...assetsAt} />}
+                    <div className="space-y-3">
+                      {assetsAt && <Pager mode="pages" label={classLabel} {...assetsAt} />}
+                      {summary.data && (
+                        <InventoryNotes summary={summary.data} assetType={assetType} />
+                      )}
+                    </div>
                   </div>
                 ) : (
                   <AddressLoadState error={assets.error} read={assets} label="inventory" />

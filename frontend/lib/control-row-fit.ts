@@ -125,12 +125,23 @@ export function tabRowForm(
   items: readonly TabRowItem[],
   step: TabRowStep,
   command: boolean,
-  linePx: number | null
+  linePx: number | null,
+  asidePx = 0
 ): TabRowForm {
   if (linePx === null) return 'counts';
+  const room = hundredth(linePx - asidePx);
   const row = tabRowPx(items, step, command);
-  if (row.withCounts <= linePx) return 'counts';
-  return row.bare <= linePx ? 'names' : 'select';
+  if (row.withCounts <= room) return 'counts';
+  return row.bare <= room ? 'names' : 'select';
+}
+
+/**
+ * The room a tab row's aside takes at `step` (I2, READ-E E1): its words at the counts' step and
+ * margin (`TabCount`), after the row's gap. "5 are both" (the scripts' overlap, which their role
+ * counts need to sum) is 94 px at the body step.
+ */
+export function tabAsidePx(words: string, step: TabRowStep): number {
+  return hundredth(COUNT_GAP_PX + textPx([...words].length, COUNT_PX) + GAP_PX[step]);
 }
 
 /** A filter chip as the row writes it: its label, its count and its mark where it has them. */

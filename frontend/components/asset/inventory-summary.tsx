@@ -4,44 +4,8 @@ import { CompositionSet } from '@/components/ui/composition-set';
 import { COMPOSITION_TIER_LABELS, type CompositionTier } from '@/lib/asset-utils';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
-
-/**
- * What a class's tab says on hover (polish 2026-11-26, finding 2.5): what the class counts and the
- * canonical anchor of the totals, which stood as lines of their own between the tabs and the list
- * ("Canonical asset totals at block #N. The list refreshes separately …", the identities' "N naming
- * systems · …", the objects' composition sentence and their standards' counts). The tab is the
- * label they explain: its count is the total.
- */
-export function inventoryClassTitle(
-  summary: InventorySummary,
-  assetType: 'token' | 'object' | 'identity'
-): string {
-  const n = (count: number) => count.toLocaleString('en-US');
-  const totals = `Canonical totals ${
-    summary.anchor
-      ? `at block ${formatBlockNumber(summary.anchor.blockNumber)}`
-      : 'of an empty index'
-  }; the list refreshes separately from a cached snapshot and can lag behind them`;
-  if (assetType === 'token') return `${formatCount(summary.counts.token, 'token')}. ${totals}`;
-  if (assetType === 'identity')
-    return `${formatCount(summary.counts.identity, 'naming system')}: every identity’s record lives in its cell on CKB. ${totals}`;
-  const { fully, total } = objectCounts(summary);
-  const spore = summary.objectStandards.find((s) => s.standard === 'spore');
-  const mnft = summary.objectStandards.find((s) => s.standard === 'm-nft');
-  return [
-    `${formatCount(total, 'object collection')}: ${n(fully)} of ${n(total)} are fully on-chain, so are ${formatCount(summary.fullyOnchainObjectsCount, 'live object')}`,
-    ...(summary.pendingItemsCount > 0
-      ? [`${n(summary.pendingItemsCount)} await DOB decoding`]
-      : []),
-    ...(spore && mnft
-      ? [
-          `${formatCount(spore.collectionsCount, 'Spore cluster')} · ${formatCount(mnft.collectionsCount, 'm-NFT class', 'm-NFT classes')}`,
-        ]
-      : []),
-  ]
-    .join('; ')
-    .concat(`. ${totals}`);
-}
+import Link from '@/components/ui/link';
+import { unitNode } from '@/components/ui/units';
 
 // ── F2 objects (round 2, IV-09): the Objects view leads with composition. Consistency round C8:
 // drawn by the shared CompositionSet ("N of M fully on-chain", the set bar, the five tiers with
@@ -54,13 +18,8 @@ export interface ObjectCompositionProps {
   summary: InventorySummary;
   selected: string | undefined;
   onSelect: (tier: string) => void;
-  /** Its sentence drawn (CompositionSet's `line`); the inventory states it in its tab's title. */
-  line?: boolean;
 }
-/**
- * "N of M collections are fully on-chain", a share bar of collections by composition, and the
- * composition chips (every tier with its count) that filter the list.
- */
+
 /** The summary's composition as tier counts, checked against its object count once. */
 function objectCounts(summary: InventorySummary): {
   counts: Record<CompositionTier, number>;
@@ -84,16 +43,14 @@ function objectCounts(summary: InventorySummary): {
   return { counts, total, fully: counts.pure_ckb + counts.btc_ckb };
 }
 
-export function ObjectComposition({
-  summary,
-  selected,
-  onSelect,
-  line = true,
-}: ObjectCompositionProps) {
+/**
+ * A share bar of collections by composition and the composition chips (every tier with its count)
+ * that filter the list; the sentence "N of M collections are fully on-chain" and the objects'
+ * figures are the notes under the list (`InventoryNotes`; polish 2026-11-26, finding 2.5: the
+ * sentence stood between the class tabs and the list).
+ */
+export function ObjectComposition({ summary, selected, onSelect }: ObjectCompositionProps) {
   const { counts, total } = objectCounts(summary);
-  const standards = summary.objectStandards;
-  const spore = standards.find((s) => s.standard === 'spore');
-  const mnft = standards.find((s) => s.standard === 'm-nft');
   return (
     <section aria-label="Object composition" className="space-y-3">
       <CompositionSet
@@ -101,32 +58,72 @@ export function ObjectComposition({
         total={total}
         noun="collections"
         label="Collections by composition"
-        caption={
-          <>
-            so are{' '}
-            <span className="text-text-bright">
-              <AssetCount value={summary.fullyOnchainObjectsCount} />
-            </span>{' '}
-            live objects
-            {summary.pendingItemsCount > 0 && (
-              <>
-                {' '}
-                · <AssetCount value={summary.pendingItemsCount} /> await DOB decoding
-              </>
-            )}
-          </>
-        }
-        aside={
-          spore && mnft ? (
-            <span className="text-small">
-              <AssetCount value={spore.collectionsCount} /> Spore clusters ·{' '}
-              <AssetCount value={mnft.collectionsCount} /> m-NFT classes
-            </span>
-          ) : null
-        }
-        line={line}
+        line={false}
         filter={{ selected, onSelect, label: 'Filter by composition' }}
       />
     </section>
+  );
+}
+
+/**
+ * What a class's list counts, said under the list by its pager (I2, READ-E E1: a fact a reader
+ * needs is on the page; it was the class tab's title, which a phone and a keyboard never read):
+ * the objects' figures, the identities' sentence, and for every class the totals' canonical anchor,
+ * its block a link, where the reader meets the lag it explains. Each class's words are built from
+ * its own fields (E8: the objects' composition check runs on the objects' page alone).
+ */
+export function InventoryNotes({
+  summary,
+  assetType,
+}: {
+  summary: InventorySummary;
+  assetType: 'token' | 'object' | 'identity';
+}) {
+  return (
+    <p data-testid="inventory-notes" className="text-text text-small max-w-measure">
+      {assetType === 'object' && <ObjectFigures summary={summary} />}
+      {assetType === 'identity' && (
+        <>
+          {unitNode(formatCount(summary.counts.identity, 'naming system'))}: every identity’s record
+          lives in its cell on CKB.{' '}
+        </>
+      )}
+      {summary.anchor ? (
+        <>
+          Canonical totals at block{' '}
+          <Link href={`/blocks/${summary.anchor.blockNumber}`} look="inline">
+            {formatBlockNumber(summary.anchor.blockNumber)}
+          </Link>
+          ; the list can lag behind them.
+        </>
+      ) : (
+        'Canonical totals of an empty index; the list can lag behind them.'
+      )}
+    </p>
+  );
+}
+
+/** The objects' figures: how many collections are fully on-chain, their live objects, and more. */
+function ObjectFigures({ summary }: { summary: InventorySummary }) {
+  const { fully, total } = objectCounts(summary);
+  const spore = summary.objectStandards.find((s) => s.standard === 'spore');
+  const mnft = summary.objectStandards.find((s) => s.standard === 'm-nft');
+  return (
+    <>
+      <AssetCount value={fully} /> of <AssetCount value={total} /> collections are fully on-chain,
+      so are <AssetCount value={summary.fullyOnchainObjectsCount} /> live objects
+      {summary.pendingItemsCount > 0 && (
+        <>
+          ; <AssetCount value={summary.pendingItemsCount} /> await DOB decoding
+        </>
+      )}
+      {spore && mnft && (
+        <>
+          ; <AssetCount value={spore.collectionsCount} /> Spore clusters ·{' '}
+          <AssetCount value={mnft.collectionsCount} /> m-NFT classes
+        </>
+      )}
+      .{' '}
+    </>
   );
 }

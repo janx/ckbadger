@@ -283,19 +283,20 @@ function ActivityStreamToolbar({
 }
 
 /**
- * The list's order and its days, on its day divider's hover (polish 2026-11-26, finding 2.5): the
- * line "the latest · newest first · by day (UTC+8)" stood between the filter and the first row.
+ * The list's order and its days' clock, the first day divider's own words, once (I2, READ-E E1:
+ * they were every divider's title, which a phone and a keyboard never read; before polish 2.5, the
+ * line "the latest · newest first · by day (UTC+8)" between the filter and the first row).
  */
-const DIVIDER_TITLE = 'The latest activities, newest first, by UTC+8 day';
+const FIRST_DIVIDER_WORDS = ' · newest first, by UTC+8 day';
 
-function ActivityDayDivider({ label }: { label: string }) {
+function ActivityDayDivider({ label, first }: { label: string; first: boolean }) {
   return (
     <div
       className="text-text-dim border-row-rule text-meta mt-5 border-b py-2"
       data-testid={getDayDividerTestId(label)}
-      title={DIVIDER_TITLE}
     >
       {label}
+      {first && FIRST_DIVIDER_WORDS}
     </div>
   );
 }
@@ -507,7 +508,7 @@ export function ActivitiesStreamExplorer({
               // under the filter too: another filter shows another set of rows, and its runs'
               // state starts anew (a run the reader never opened under it is never drawn open)
               <div key={`${selectedFilter}:${key}`}>
-                <ActivityDayDivider label={label} />
+                <ActivityDayDivider label={label} first={at === 0} />
                 <ActivityRuns
                   age
                   // the last day's last run, older pages unread, is not final
