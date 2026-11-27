@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import fixture from '@/__tests__/fixtures/scripts/joyid-family-detail.json';
-import { factRows, factsOf } from '@/__tests__/utils/facts';
 import { ScriptHistoryReading } from '@/components/scripts/script-family-board';
 import type { ScriptFamilyDetail, StackedAreaChartResponse } from '@/lib/api';
 import { typeLineage, versionNumbers } from '@/lib/script-lineage';
@@ -33,24 +32,25 @@ function reading(active: number) {
     <ScriptHistoryReading chart={chart} lineage={lineage} numbers={numbers} active={active} />
   );
   const el = screen.getByTestId('script-history-reading');
+  // re-pinned on purpose (polish 2026-11-26, 3.4): two short lines, the code's its own (it was a
+  // fact grid whose code row was reserved, unseen, on a day of none)
+  const code = el.querySelector('[data-role="readout-code"]');
   const out = {
-    labels: factsOf(el).map(([label]) => label),
-    rows: factRows(el),
-    reserved: Array.from(el.querySelectorAll('dl > [aria-hidden="true"]')),
+    lines: el.querySelectorAll('[data-role^="readout-"]').length,
+    code: code?.textContent ?? null,
   };
   view.unmount();
   return out;
 }
 
 describe('ScriptHistoryReading', () => {
-  it('stands as tall with and without its code fact, below md and from md', () => {
+  it('stands as tall with and without its code fact: the code’s line keeps its place', () => {
     expect('2023-10-01' < first).toBe(true);
     const before = reading(0);
     const after = reading(1);
-    expect(after.labels).toContain('code');
-    expect(before.labels).not.toContain('code');
-    expect(before.rows).toEqual(after.rows);
-    expect(before.reserved).toHaveLength(1);
-    expect(after.reserved).toHaveLength(0);
+    expect(after.code).toMatch(/^code v\d+ held by /);
+    expect(before.code).toBe('\u00a0');
+    expect(before.lines).toBe(after.lines);
+    expect(after.lines).toBe(2);
   });
 });

@@ -6,7 +6,6 @@ import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { atContainerWidth, phoneLines } from '@/__tests__/utils/phone-row';
 import { atViewportWidth } from '@/__tests__/utils/viewport';
 import { yTickLabels, plotLeftOf } from '@/__tests__/utils/y-ticks';
-import { factsOf } from '@/__tests__/utils/facts';
 import { germanDefaultLocale } from '@/__tests__/utils/german-locale';
 const daily = [
   {
@@ -153,7 +152,10 @@ describe('Asset history', () => {
   // Lane P (Main.dc.html "the readout row"): one row under the plots — the day, held, occupied
   // with its share, free, then the week and the peak — and what occupied and free mean is their
   // hover, not two sentences under the chart.
-  it('reads the day in one row under the plots, as the board words it', () => {
+  // Re-pinned on purpose (polish 2026-11-26, 3.4): two short lines at the head's precision (it
+  // was a grid of label / value pairs, their amounts to eight decimals), each figure's exact value
+  // its title.
+  it('reads the day in two short lines under the plots, at the head’s precision', () => {
     stubChartWidth(1248);
     try {
       const { container } = render(
@@ -171,18 +173,15 @@ describe('Asset history', () => {
         plots.at(-1)!.compareDocumentPosition(readout) & Node.DOCUMENT_POSITION_FOLLOWING
       ).toBeTruthy();
       expect(readout).toHaveClass('border-t');
-      // re-pinned with readability R4 (lane B7): the reading is labelled facts, the detail pages' dl rows (was one line of facts joined by "·")
-      expect(factsOf(readout)).toEqual([
-        ['day', '2024-01-08'],
-        ['held', '200.00000001 CKB'],
-        // re-pinned on purpose (lane P2's follow-up, item 5): the readout's exact form, no padding (it was
-        // "61.00000000 CKB")
-        // re-pinned for lane exactness, part B2 (one percentage, cut): 61 of 200.00000001 CKB is 30.4999998…%, 30.49% (half up 30.50%)
-        ['occupied', '61 CKB 30.49%'],
-        ['free', '139.00000001 CKB'],
-        ['week', 'Latest complete week, from 2024-01-01: 3 transfers'],
-        ['peak', '200.00000001 CKB on 2024-01-08'],
+      // 61 of 200.00000001 CKB is 30.4999998…%, cut 30.49% (lane exactness, part B2)
+      // and 139.00000001 of it, 69.5000…%, free
+      expect(
+        [...readout.querySelectorAll('[data-role^="readout-"]')].map((p) => p.textContent)
+      ).toEqual([
+        '2024-01-08 · held 200 CKB · occupied 30.49% · free 69.50%',
+        'Latest complete week, from 2024-01-01: 3 transfers · peak 200 CKB on 2024-01-08',
       ]);
+      expect(readout.querySelectorAll('[title="200.00000001 CKB"]')).toHaveLength(2);
       // the name of a part says what it means on hover (it was the word's title in the line)
       expect(within(readout).getByText('occupied')).toHaveAttribute(
         'title',
@@ -241,7 +240,9 @@ describe('Asset history', () => {
       vi.unstubAllGlobals();
     }
   });
-  it('keeps exact tier-one readouts, complete-day scope and the actual peak date', () => {
+  // Re-pinned on purpose (polish 2026-11-26, 3.4): the head's precision on the line, the exact
+  // value its title (it was "keeps exact tier-one readouts …")
+  it('keeps each figure’s exact value in its title, the complete-day scope and the peak date', () => {
     render(
       <AssetHistory
         assetClass="tokens"
@@ -254,14 +255,17 @@ describe('Asset history', () => {
       />
     );
     const readout = screen.getByLabelText('History readout');
-    expect(readout).toHaveTextContent('200.00000001');
-    expect(readout).toHaveTextContent('0.00000026');
+    expect(readout).toHaveTextContent('held 200 CKB');
+    expect(readout.querySelector('[title="200.00000001 CKB"]')).not.toBeNull();
+    expect(readout).toHaveTextContent('supply 0.00000026 T');
     // F2 objects (OB-C6, visual pass): before any hover, today's week is incomplete, so the
     // reading names the latest complete week instead of "No completed weekly total".
     expect(readout).toHaveTextContent('Latest complete week, from 2024-01-01: 3 transfers');
     // Lane P (Main.dc.html): the peak is the readout row's last item, not a sentence of its own.
     // re-pinned with readability R4 (lane B7): the reading is labelled facts, the detail pages' dl rows (was one line of facts joined by "·")
-    expect(factsOf(readout).at(-1)).toEqual(['peak', '200.00000001 CKB on 2024-01-08']);
+    expect(readout.querySelector('[data-role="readout-week"]')).toHaveTextContent(
+      /· peak 200 CKB on 2024-01-08$/
+    );
     expect(screen.queryByText(/CKB held peaked/)).toBeNull();
     // Lane P (Main.dc.html): the scope is the hover of the reading's day, not a line of its own.
     expect(screen.queryByText(/Complete UTC\+8 days through/)).toBeNull();
@@ -888,11 +892,14 @@ describe('Asset history', () => {
       const held = screen.getByRole('img', { name: 'CKB held in its cells, CKB' });
       expect(yTickLabels(held).map((t) => t.textContent)).toEqual(['0', '10k', '20k']);
       for (const plot of [supply, held]) expect(plot.outerHTML).not.toMatch(/NaN|Infinity/);
-      // what a reader is told is grouped the site's way, not the browser's
-      const facts = new Map(factsOf(screen.getByLabelText('History readout')));
-      expect(facts.get('supply')).toBe('2,469,134 T');
-      expect(facts.get('held')).toBe('20,000.000001 CKB');
-      expect(facts.get('free')).toBe('13,900.000001 CKB');
+      // what a reader is told is grouped the site's way, not the browser's (re-pinned on purpose,
+      // polish 2026-11-26, 3.4: at the head's precision, two lines)
+      const day = screen
+        .getByLabelText('History readout')
+        .querySelector('[data-role="readout-day"]')!;
+      expect(day).toHaveTextContent('held 20,000 CKB');
+      expect(day.querySelector('[title="20,000.000001 CKB"]')).not.toBeNull();
+      expect(day).toHaveTextContent(/supply 2,469,134 T$/);
     } finally {
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
@@ -932,9 +939,14 @@ describe('Asset history', () => {
       // the gutter the plots share is the least one: no tick of the page is longer than 4 glyphs
       expect(new Set(screen.getAllByRole('img').map(plotLeftOf))).toEqual(new Set([48]));
       expect(supply.outerHTML).not.toMatch(/NaN|Infinity/);
-      expect(new Map(factsOf(screen.getByLabelText('History readout'))).get('supply')).toBe(
-        '6,805,647,338,418,769,269,267,492,148,635.3642291 T'
-      );
+      // re-pinned on purpose (polish 2026-11-26, 3.4): the readout's supply at the head's
+      // precision, its exact value its title
+      const day = screen
+        .getByLabelText('History readout')
+        .querySelector('[data-role="readout-day"]')!;
+      expect(
+        day.querySelector('[title*="6,805,647,338,418,769,269,267,492,148,635.3642291"]')
+      ).not.toBeNull();
       first.unmount();
       // no decimals, u128::MAX then three times it: 3.4e38 to 1.02e39 tokens, 40 digits
       render(
@@ -957,9 +969,10 @@ describe('Asset history', () => {
       ]);
       // "1.25e39", 7 glyphs at 7.2 px and the 8 px to the plot: it was 32 glyphs, 238.4 px
       expect(new Set(screen.getAllByRole('img').map(plotLeftOf))).toEqual(new Set([58.4]));
-      expect(new Map(factsOf(screen.getByLabelText('History readout'))).get('supply')).toBe(
-        '1,020,847,100,762,815,390,390,123,822,295,304,634,365 T'
-      );
+      // re-pinned on purpose (3.4): at the head's precision a whole supply is every digit of it
+      expect(
+        screen.getByLabelText('History readout').querySelector('[data-role="readout-day"]')
+      ).toHaveTextContent(/supply 1,020,847,100,762,815,390,390,123,822,295,304,634,365 T$/);
     } finally {
       vi.restoreAllMocks();
       vi.unstubAllGlobals();

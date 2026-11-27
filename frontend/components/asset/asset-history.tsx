@@ -3,8 +3,13 @@ import { sentField } from '@/lib/api-fields';
 import { DATA_COLOR, CLASS_COLORS } from '@/lib/design-tokens';
 import { formatUtc8Date } from '@/lib/utils';
 import { Fragment, useState, type ReactNode } from 'react';
-import { Chart, alignedPlotLeft, type ChartValueAxisInput } from '@/components/ui/chart';
-import { DetailFacts, DetailSection, type DetailFact } from '@/components/ui/detail-layout';
+import {
+  Chart,
+  alignedPlotLeft,
+  type ChartProps,
+  type ChartValueAxisInput,
+} from '@/components/ui/chart';
+import { DetailSection } from '@/components/ui/detail-layout';
 import { CELL_GAP_PX, ListTable, type ListColumn } from '@/components/ui/list-table';
 import { SectionDisclosure } from '@/components/ui/section-disclosure';
 import { Dotted, PhoneRow } from '@/components/ui/phone-row';
@@ -26,6 +31,9 @@ import { WIDEST_BLOCK_NUMBER, WIDEST_COUNT_DIGITS, shortChars } from '@/lib/list
 import { PartReadBoundary } from '@/components/read-failure';
 import { seriesShape } from '@/lib/series-shape';
 import { RangeSelect, type RangeOption } from '@/components/ui/range-select';
+import { levelCut, type AxisCut } from '@/components/charts/chart-axis';
+import { capNote } from '@/components/charts/chart-head';
+import { axisTicks } from '@/components/charts/chart-model';
 
 /** A run of characters at the cells' 13 px (readability F3-e: every column budgets what it holds). */
 const cell = (chars: number) => textPx(chars, fontPx('small'));
@@ -168,6 +176,48 @@ function time(date: string) {
     throw new Error(`Invalid indexed history date ${date}`);
   return value;
 }
+/**
+ * A history plot's robust top, from the charts' one rule (`levelCut`): its spikes far above its
+ * usual days cut at the plot's top and named exactly over it; none where nothing is far out.
+ */
+export function historyCut(axis: ChartValueAxisInput, noun: string): AxisCut | undefined {
+  const kind = axis.kind === 'stacked' ? 'stacked' : axis.kind === 'bars' ? 'bars' : 'line';
+  const cut = levelCut(axis.data, axis.series, kind);
+  if (!cut) return undefined;
+  return {
+    value: cut.cap,
+    note: capNote(
+      { title: axis.title, kind, series: [...axis.series], unit: axis.unit },
+      axis.data,
+      cut.indexes,
+      (label) => label,
+      noun
+    ),
+  };
+}
+
+/**
+ * Weeks with almost nothing in them, in one sentence (polish 2026-11-26, 3.4): each week with any
+ * and its count, and how many complete weeks had none.
+ */
+export function weeksSentence(
+  busy: readonly { weekStart: string; count: number }[],
+  weeks: number,
+  noun: 'transfers' | 'transactions'
+): string {
+  const one = WEEKLY_ONE[noun];
+  const Noun = `${noun[0].toUpperCase()}${noun.slice(1)}`;
+  const quiet = weeks - busy.length;
+  if (busy.length === 0)
+    return `No ${noun} in any of the ${weeks.toLocaleString('en-US')} complete weeks.`;
+  const said = busy
+    .map((w) => `${formatCount(w.count, one, noun)} in the week of ${w.weekStart}`)
+    .join(' and ');
+  return `${Noun}: ${said}${
+    quiet > 0 ? `; none in the other ${formatCount(quiet, 'complete week')}` : ''
+  }.`;
+}
+
 /** The page of supply events a table draws, by its first and last event. */
 function eventsWhere(rows: readonly { txHash: string; transferSequence: number }[]): string {
   if (rows.length === 0) return 'no events';
@@ -258,6 +308,8 @@ export function AssetHistory({
       occupied: decimalByPower(p.occupiedCapacity, 8, `${p.date} occupied`),
       free: decimalByPower(p.freeCapacity, 8, `${p.date} free`),
     },
+    // the day's held CKB, the route's whole (a cut names a stack by it)
+    whole: decimalByPower(p.capacity, 8, `${p.date} capacity`),
   }));
   // The three plots share one time axis, so one gutter: the one their longest tick needs.
   const capacityAxis: ChartValueAxisInput = {
@@ -290,9 +342,12 @@ export function AssetHistory({
     : null;
   // Lane P2's third round (item 7): a series of one complete week (or none) in the range is said
   // in words, the readout's week line, and no chart is drawn of one bar: one mark says nothing a
-  // figure does not, and its axis invites a wrong reading
+  // figure does not, and its axis invites a wrong reading. Polish 2026-11-26, 3.4: nor of weeks
+  // with one week of any in them (a 60 px panel with one bar of 1 among a year of empty weeks):
+  // the weeks are one sentence (`sparseWeeks`).
+  const busyWeeks = weeks.filter((w) => w.count > 0);
   const weeklyAxis: ChartValueAxisInput | null =
-    weeklyUnavailable === null && weeks.length > 1
+    weeklyUnavailable === null && busyWeeks.length >= 2
       ? {
           title: `${weeklyNoun === 'transfers' ? 'Transfers' : 'Transactions'} per week`,
           data: weeks.map((w) => ({
@@ -314,12 +369,33 @@ export function AssetHistory({
           integerTicks: true,
         }
       : null;
+  const sparseWeeks =
+    weeklyUnavailable === null && weeklyAxis === null && weeks.length > 1
+      ? weeksSentence(busyWeeks, weeks.length, weeklyNoun)
+      : null;
+  // Every plot of a history is a level: its top fits the usual days, a spike cut and named over it
+  // (polish 2026-11-26, 3.4: a few days' spike set dCKB's scale at 10M, today's 798,964 CKB a 7 px
+  // band), by the charts' one rule (components/charts/chart-axis.ts).
+  const withCut = (axis: ChartValueAxisInput | null, noun: string): ChartValueAxisInput | null =>
+    axis && { ...axis, axisCap: historyCut(axis, noun) };
+  const capacityPlot: ChartValueAxisInput = {
+    ...capacityAxis,
+    axisCap: historyCut(capacityAxis, 'day'),
+  };
+  const supplyPlot = withCut(supplyAxis, 'day');
+  const weeklyPlot = withCut(weeklyAxis, 'week');
+  const plots = [capacityPlot, supplyPlot, weeklyPlot];
+  // the one time axis, under the last plot: years where the history runs across them, else months,
+  // else days (polish 2026-11-26, 3.4: its two dates, first and last, could not place a peak)
+  const lastPlot = plots.filter((a): a is ChartValueAxisInput => a !== null).at(-1)!;
+  const timeAxis = (axis: ChartValueAxisInput): Pick<ChartProps, 'xTicks' | 'hideXAxis'> =>
+    axis === lastPlot
+      ? { xTicks: axisTicks(axis.data, 'date', 8), hideXAxis: false }
+      : { hideXAxis: true };
   // U-19 / DY-05 (UI review 2026-11-14): the round values sit in one gutter left of the plots, in
   // the dim ink — inside a plot the line crossed them, the bars stood in front of them and, by day,
   // the filled area buried them — and the three plots share it, as they share the time axis.
-  const plotLeft = alignedPlotLeft(
-    [capacityAxis, supplyAxis, weeklyAxis].filter((a): a is ChartValueAxisInput => a !== null)
-  );
+  const plotLeft = alignedPlotLeft(plots.filter((a): a is ChartValueAxisInput => a !== null));
   // Readability F3-e: every column budgeted from what it holds, the 13 px cells and 12 px notes at
   // 0.6 em a glyph and the 16 px gap after every column but the last. The amounts hold one line
   // under a billion whole units at the token's own decimals; a larger one breaks after a thousands
@@ -449,102 +525,67 @@ export function AssetHistory({
         selectedDate === null && weekly.length > 0
         ? `Latest complete week, from ${weekly[weekly.length - 1].weekStart}: ${formatCount(weekly[weekly.length - 1].count, WEEKLY_ONE[weeklyNoun], weeklyNoun)}`
         : 'No completed weekly total for this day');
-  // The reading as labelled facts, the detail pages' dl rows (readability R4, lane B7): up to seven
-  // facts joined by "·" ran 1,180 px on a collection's page. A series' swatch leads its value.
-  const readoutFacts: DetailFact[] = point
-    ? [
-        {
-          label: 'day',
-          // Lane P (Main.dc.html): the scope is the hover of the day, not a line of its own.
-          value: (
-            <span
-              className="text-text-bright"
-              title={`complete UTC+8 days through ${completeThrough} · indexed chain time`}
-            >
-              {unitNode(point.date)}
-            </span>
-          ),
-        },
-        {
-          label: 'held',
-          value: (
-            <CkbAmount form="exact" shannons={BigInt(point.capacity)} signed={false} tone="plain" />
-          ),
-        },
-        {
-          label: 'occupied',
-          title: 'Occupied pays for the state kept on CKB.',
-          value: (
-            <>
-              <Swatch color={DATA_COLOR} />
-              <CkbAmount
-                form="exact"
-                shannons={BigInt(point.occupiedCapacity)}
-                signed={false}
-                tone="plain"
-              />
-              {BigInt(point.capacity) > BigInt(0) && (
-                <span className="text-text-dim">
-                  {' '}
-                  {percentOf(BigInt(point.occupiedCapacity), BigInt(point.capacity))}
-                </span>
-              )}
-            </>
-          ),
-        },
-        {
-          label: 'free',
-          title: 'Free is CKB held in the same cells beyond that byte cost.',
-          value: (
-            <>
-              <Swatch color={CLASS_COLORS.ckb} />
-              <CkbAmount
-                form="exact"
-                shannons={BigInt(point.freeCapacity)}
-                signed={false}
-                tone="plain"
-              />
-            </>
-          ),
-        },
-        ...(token
-          ? [
-              {
-                label: 'supply',
-                value: (
-                  <>
-                    <Swatch color={CLASS_COLORS.tokens} />
-                    <span className="text-text">
-                      <TokenAmount form="exact" amount={point.supply!} decimals={token.decimals} />
-                    </span>{' '}
-                    <span className="text-text-dim">{token.symbol}</span>
-                  </>
-                ),
-              },
-            ]
-          : []),
-        { label: 'week', value: <span className="text-text">{unitNode(weekText)}</span> },
-        ...(peak
-          ? [
-              {
-                label: 'peak',
-                value: (
-                  <span title="the most CKB its cells held on any complete day">
-                    <CkbAmount
-                      form="exact"
-                      shannons={BigInt(peak.capacity)}
-                      signed={false}
-                      tone="plain"
-                    />{' '}
-                    <span className="text-text-dim">on</span>{' '}
-                    <span className="text-text">{unitNode(peak.date)}</span>
-                  </span>
-                ),
-              },
-            ]
-          : []),
-      ]
-    : [];
+  // The reading in two short lines at the head's precision (polish 2026-11-26, 3.4: it was a grid
+  // of seven label and value pairs, its amounts to eight decimals): the day, what its cells held and
+  // the share occupied (and a token's supply); the week and the peak. Each figure is cut as the
+  // sentence over the plots cuts it, its exact value its title; the words are labels, quiet.
+  const word = (text: string, title?: string) => (
+    <span className="text-text-dim" title={title}>
+      {text}
+    </span>
+  );
+  const readout = point && (
+    <>
+      <div data-role="readout-day" className="text-text">
+        <span
+          className="text-text-bright"
+          title={`complete UTC+8 days through ${completeThrough} · indexed chain time`}
+        >
+          {unitNode(point.date)}
+        </span>
+        {' · '}
+        {word('held')}{' '}
+        <CkbAmount form="summary" shannons={BigInt(point.capacity)} signed={false} tone="plain" />
+        {BigInt(point.capacity) > BigInt(0) && (
+          <>
+            {' · '}
+            <Swatch color={DATA_COLOR} />
+            {word('occupied', 'Occupied pays for the state kept on CKB.')}{' '}
+            {percentOf(BigInt(point.occupiedCapacity), BigInt(point.capacity))}
+            {' · '}
+            <Swatch color={CLASS_COLORS.ckb} />
+            {word('free', 'Free is CKB held in the same cells beyond that byte cost.')}{' '}
+            {percentOf(BigInt(point.freeCapacity), BigInt(point.capacity))}
+          </>
+        )}
+        {token && (
+          <>
+            {' · '}
+            <Swatch color={CLASS_COLORS.tokens} />
+            {word('supply')}{' '}
+            <TokenAmount form="summary" amount={point.supply!} decimals={token.decimals} />
+            {token.symbol && <> {word(token.symbol)}</>}
+          </>
+        )}
+      </div>
+      <div data-role="readout-week" className="text-text">
+        {unitNode(weekText)}
+        {peak && (
+          <span title="the most CKB its cells held on any complete day">
+            {' · '}
+            {word('peak')}{' '}
+            <CkbAmount
+              form="summary"
+              shannons={BigInt(peak.capacity)}
+              signed={false}
+              tone="plain"
+            />{' '}
+            {word('on')} {unitNode(peak.date)}
+          </span>
+        )}
+      </div>
+    </>
+  );
   return (
     <DetailSection
       title="History"
@@ -576,7 +617,8 @@ export function AssetHistory({
       {point ? (
         <>
           <Chart
-            {...capacityAxis}
+            {...capacityPlot}
+            {...timeAxis(capacityPlot)}
             subtitle="Occupied and free"
             // R7: 160 px under its sentence, its name inside it
             height={HISTORY_PLOT_HEIGHT}
@@ -588,12 +630,12 @@ export function AssetHistory({
             activeIndex={active}
             onActiveIndexChange={onDaily}
             hideCaption
-            hideXAxis
             cursorX={selectedDate === null ? null : time(selectedDate)}
           />
-          {supplyAxis && (
+          {supplyPlot && (
             <Chart
-              {...supplyAxis}
+              {...supplyPlot}
+              {...timeAxis(supplyPlot)}
               subtitle="Exact total supply"
               // the unit once, as the ticks are bare (U-19)
               // a fixed form: the symbol has no length bound, the page's h1 names the token
@@ -605,13 +647,13 @@ export function AssetHistory({
               activeIndex={active}
               onActiveIndexChange={onDaily}
               hideCaption
-              hideXAxis
               cursorX={selectedDate === null ? null : time(selectedDate)}
             />
           )}
-          {weeklyAxis && (
+          {weeklyPlot && (
             <Chart
-              {...weeklyAxis}
+              {...weeklyPlot}
+              {...timeAxis(weeklyPlot)}
               subtitle="Completed UTC+8 weeks"
               // the unit once, as the ticks are bare (U-19)
               plotName={`${weeklyNoun} per week`}
@@ -625,14 +667,19 @@ export function AssetHistory({
               cursorX={selectedDate === null ? null : time(selectedDate)}
             />
           )}
-          {/* Lane P (Main.dc.html): the reading under the plots — the day, held, occupied with
-              its share, free, the week, then the peak among complete days — as labelled facts. */}
+          {/* 3.4: weeks with almost nothing in them, said in one sentence where their panel stood */}
+          {sparseWeeks && (
+            <p data-role="sparse-weeks" className="text-text text-small max-w-measure mt-2">
+              {sparseWeeks}
+            </p>
+          )}
+          {/* Lane P (Main.dc.html): the reading under the plots, in two short lines (3.4). */}
           <div
             aria-live="polite"
             aria-label="History readout"
             className="border-row-rule text-small mt-2 border-t pt-2"
           >
-            <DetailFacts facts={readoutFacts} />
+            {readout}
           </div>
         </>
       ) : (

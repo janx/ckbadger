@@ -661,9 +661,10 @@ function singleChart(
     });
     // a bucket of a tenth of a second ends a tenth after its label (`7.3` holds 7.300–7.399 s)
     const end = (label: string) => {
-      if (!/^\d+\.\d$/.test(label))
+      const [n, d] = exactDecimalRatio(label, `${definition.slug} bucket`);
+      if (d !== BigInt(10))
         throw new Error(`${definition.slug}: bucket ${label} is no tenth of a second`);
-      return formatScaledInteger(BigInt(label.replace('.', '')) + BigInt(1), BigInt(10), 1);
+      return formatScaledInteger(n + BigInt(1), d, 1);
     };
     model.halfWithin = intervals === 0 || at < 0 ? null : end(payload.data[at].date);
   }
