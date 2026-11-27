@@ -59,6 +59,9 @@ import { titleAddress, titleHash } from '@/lib/use-document-title';
 import { ScriptByteMap, ScriptNames } from '@/components/ui/script-byte-map';
 import { unitNode } from '@/components/ui/units';
 
+/** How many of an address's Fiber channels the page reads (one read, no pager). */
+const FIBER_CHANNELS_READ = 100;
+
 const activityFilters = [
   ['all', 'All'],
   ['ckb', 'CKB'],
@@ -154,7 +157,7 @@ const dotCellNamesQuery = (lockHash: string | undefined, pageSize: number) =>
 const fiberChannelsQuery = (lockHash: string | undefined) =>
   queryOptions({
     queryKey: ['address-fiber-channels', lockHash] as const,
-    queryFn: () => api.getAddressFiberChannels(lockHash!, { limit: 100 }),
+    queryFn: () => api.getAddressFiberChannels(lockHash!, { limit: FIBER_CHANNELS_READ }),
   });
 
 /**
@@ -490,9 +493,13 @@ function AddressDetailPageContent({ addr }: { addr: string }) {
                   title="Fiber channels"
                   args={fiber.data.length.toLocaleString('en-US')}
                 >
-                  <p className="text-text text-small mb-3">
-                    Up to 100 indexed channels associated with this address.
-                  </p>
+                  {/* the heading counts the channels listed; only a list the read's 100 filled
+                      can stop short (polish lane H2, 2.4: "Up to 100 indexed channels") */}
+                  {fiber.data.length >= FIBER_CHANNELS_READ && (
+                    <p className="text-text text-small mb-3">
+                      The first {FIBER_CHANNELS_READ} channels; it may have more.
+                    </p>
+                  )}
                   {fiber.data.map((c) => (
                     <div
                       key={c.channelId}

@@ -252,6 +252,29 @@ describe('Address v3', () => {
     expect(api.getAddressFiberChannels).toHaveBeenCalledWith(addressHash, { limit: 100 });
   });
 
+  // Polish lane H2 (2.4): "Up to 100 indexed channels associated with this address." said the
+  // indexer's word and a cap over a list of one; the heading counts the channels listed, and only a
+  // list the cap filled says there may be more.
+  it('says a Fiber list may hold more only where it fills the read’s 100, and never “indexed”', async () => {
+    vi.mocked(api.getAddressFiberChannels).mockResolvedValue([fiberOpenDetail] as never);
+    const { unmount } = render(<AddressDetailPage />);
+    const one = (await screen.findByRole('heading', { name: 'Fiber channels 1' })).closest(
+      'section'
+    )!;
+    expect(one).not.toHaveTextContent(/indexed|Up to 100/);
+    unmount();
+    const full = Array.from({ length: 100 }, (_, i) => ({
+      ...fiberOpenDetail,
+      channelId: `0x${i.toString(16).padStart(64, '0')}`,
+    }));
+    vi.mocked(api.getAddressFiberChannels).mockResolvedValue(full as never);
+    render(<AddressDetailPage />);
+    const hundred = (await screen.findByRole('heading', { name: 'Fiber channels 100' })).closest(
+      'section'
+    )!;
+    expect(hundred).toHaveTextContent('The first 100 channels; it may have more.');
+  });
+
   it('shows typed 404 evidence only when the address endpoint actually returns 404', async () => {
     vi.mocked(api.getAddress).mockRejectedValue(new ApiRequestError(404, 'not_found', 'absent'));
     render(<AddressDetailPage />);

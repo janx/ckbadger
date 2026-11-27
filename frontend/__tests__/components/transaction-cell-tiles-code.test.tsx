@@ -74,7 +74,9 @@ describe('cellTiles code cells (R-9)', () => {
         codeCell: { scriptName: 'JoyID', versionHash: `0x${'11'.repeat(32)}`, version: null },
       })
     );
-    expect(tile).toHaveTextContent(/^code JoyID, new version, not indexed yet$/);
+    // re-pinned on purpose (polish lane H2, 2.4): the chain's fact, a new version; "not indexed
+    // yet" said the indexer's delay
+    expect(tile).toHaveTextContent(/^code JoyID, new version$/);
   });
 
   it('keeps the type script wording for an output that is no registry code', () => {
