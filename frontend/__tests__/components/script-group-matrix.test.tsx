@@ -491,7 +491,9 @@ describe('the matrix head keeps the word that tells two names apart (polish 6.4)
       />
     );
     const tops = [...document.querySelectorAll('[data-column] > span:first-child')];
-    expect(tops.map((t) => t.textContent)).toEqual(['…Index…', '…Info', 'plain']);
+    // re-pinned on purpose (READ-O O8): `.bit…Info` where the 68 px hold the first word beside the
+    // differing one (it read `…Info`)
+    expect(tops.map((t) => t.textContent)).toEqual(['…Index…', '.bit…Info', 'plain']);
     expect(tops.map((t) => t.getAttribute('title'))).toEqual([
       '.bit Time Index State',
       '.bit Time Info',

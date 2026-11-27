@@ -20,16 +20,20 @@ describe('cutNames (polish 6.4)', () => {
     expect(cut.get('.bit Time Info')).toBe('.bit Time Info');
   });
 
-  it('drops the words a longer name shares with another, one ellipsis in their place', () => {
+  // re-pinned on purpose (READ-O O8): the first word, the family, stays where the room holds it
+  // beside the differing word (it read `…Index State`)
+  it('drops the words a longer name shares with another, keeping its first word', () => {
     const cut = cutNames(TIME, 12, room(14));
     expect(cut.get('.bit Time Info')).toBe('.bit Time Info');
-    expect(cut.get('.bit Time Index State')).toBe(`${ELLIPSIS}Index State`);
+    expect(cut.get('.bit Time Index State')).toBe(`.bit${ELLIPSIS}Index${ELLIPSIS}`);
   });
 
+  // re-pinned on purpose (READ-O O8): `.bit…Info` where the room holds the first word beside the
+  // differing one (it read `…Info`); `…Index…` where it does not
   it('keeps the first word that differs whole and cuts after it (the matrix head, 9 glyphs)', () => {
     const cut = cutNames(TIME, 12, 68);
     expect(cut.get('.bit Time Index State')).toBe(`${ELLIPSIS}Index${ELLIPSIS}`);
-    expect(cut.get('.bit Time Info')).toBe(`${ELLIPSIS}Info`);
+    expect(cut.get('.bit Time Info')).toBe(`.bit${ELLIPSIS}Info`);
     // the two read apart
     expect(new Set(cut.values()).size).toBe(2);
   });
@@ -70,5 +74,47 @@ describe('cutNames (polish 6.4)', () => {
 
   it('refuses a room that cannot hold one grapheme and its ellipses', () => {
     expect(() => cutNames(TIME, 12, 10)).toThrow('cannot hold');
+  });
+});
+
+// READ-O O8: the rule's cases a scratch port found (68 px at 12 px unless said)
+describe('cutNames: the reading’s cases (READ-O O8)', () => {
+  const room = (chars: number) => textPx(chars, 12);
+
+  it('never draws an ellipsis alone: a name that ends in a space is the name without it', () => {
+    const cut = cutNames(['Default Lock ', 'Default Lock'], 12, room(12));
+    expect(cut.get('Default Lock')).toBe('Default Lock');
+    expect(cut.get('Default Lock ')).toBe(`Default Loc${ELLIPSIS}`);
+    for (const shown of cut.values()) expect(shown.replaceAll(ELLIPSIS, '').trim()).not.toBe('');
+  });
+
+  it('keeps a code hash’s start beside the hash type an unnamed script is told apart by', () => {
+    const cut = cutNames(
+      [`0x1234${ELLIPSIS}abcd by type`, `0x1234${ELLIPSIS}abcd by data1`],
+      12,
+      room(13)
+    );
+    expect(cut.get(`0x1234${ELLIPSIS}abcd by type`)).toBe(`0x1234${ELLIPSIS}type`);
+    expect(cut.get(`0x1234${ELLIPSIS}abcd by data1`)).toBe(`0x1234${ELLIPSIS}data1`);
+  });
+
+  it('cuts a long differing word at its head where two names share its head', () => {
+    const cut = cutNames(['Pool Bravocharliedelta1', 'Pool Bravocharliedelta2'], 12, room(9));
+    expect(cut.get('Pool Bravocharliedelta1')).toBe(`${ELLIPSIS}iedelta1`);
+    expect(cut.get('Pool Bravocharliedelta2')).toBe(`${ELLIPSIS}iedelta2`);
+  });
+
+  it('tells a chain of three prefixes apart, the shortest by its last word', () => {
+    const chain = ['.bit Time Index', '.bit Time Index State', '.bit Time Index State Extra Long'];
+    expect([...cutNames(chain, 12, 68).values()]).toEqual([
+      `${ELLIPSIS}Index`,
+      `${ELLIPSIS}State`,
+      `${ELLIPSIS}Extra${ELLIPSIS}`,
+    ]);
+    expect([...cutNames(chain, 12, room(14)).values()]).toEqual([
+      `.bit${ELLIPSIS}Index`,
+      `.bit${ELLIPSIS}State`,
+      `.bit${ELLIPSIS}Extra${ELLIPSIS}`,
+    ]);
   });
 });

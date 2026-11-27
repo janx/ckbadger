@@ -2,6 +2,9 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { cutNames } from '@/lib/name-cut';
+import { ELLIPSIS } from '@/lib/shorten';
+import { textPx } from '@/lib/type-metrics';
 
 /**
  * Gate for the one rule that cuts names shown together where their difference is kept (polish
@@ -146,4 +149,44 @@ describe('one rule cuts names shown together (polish 6.4)', () => {
     }
     expect(failures).toEqual([]);
   });
+});
+
+/**
+ * The rule's promises over the sets an independent reading built to break it (READ-O O8), at the
+ * rooms its sites give (the matrix head's 68 px, the home labels' 109 px at 13 px) and tighter:
+ * a name drawn is never wider than its room, never an ellipsis alone, and two names whose words
+ * differ never read the same.
+ */
+describe('the name rule keeps its promises (READ-O O8)', () => {
+  const SETS: readonly (readonly string[])[] = [
+    ['.bit Time Index State', '.bit Time Info'],
+    ['.bit Time Index', '.bit Time Index State', '.bit Time Index State Extra Long'],
+    ['Pool Bravocharliedelta1', 'Pool Bravocharliedelta2'],
+    [`0x1234${ELLIPSIS}abcd by type`, `0x1234${ELLIPSIS}abcd by data1`],
+    ['xUDT · by data2', 'xUDT'],
+    ['Default Lock ', 'Default Lock'],
+    ['.bit Time Index State', '.bit Time Info', 'Default Lock', 'plain', 'Spore Cluster'],
+  ];
+  const ROOMS: readonly [number, number][] = [
+    [12, 68],
+    [13, 109.2],
+    [12, textPx(12, 12)],
+    [12, textPx(10, 12)],
+  ];
+  const sameWords = (a: string, b: string) =>
+    a.split(' ').filter(Boolean).join(' ') === b.split(' ').filter(Boolean).join(' ');
+
+  for (const set of SETS)
+    for (const [px, room] of ROOMS)
+      it(`${set.join(' | ')} at ${room.toFixed(1)} px`, () => {
+        const cut = cutNames(set, px, room);
+        for (const [name, shown] of cut) {
+          expect(textPx([...shown].length, px), name).toBeLessThanOrEqual(room + 1e-9);
+          expect(shown.replaceAll(ELLIPSIS, '').trim(), name).not.toBe('');
+        }
+        const names = [...cut.keys()];
+        for (const a of names)
+          for (const b of names)
+            if (a !== b && !sameWords(a, b)) expect(cut.get(a), `${a} / ${b}`).not.toBe(cut.get(b));
+      });
 });

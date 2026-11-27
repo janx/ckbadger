@@ -139,7 +139,9 @@ describe('RankedBars names cut where their difference is kept (polish 6.4)', () 
     );
     const label = (key: string) =>
       document.querySelector(`[data-rank-row="${key}"] [data-role="rank-label"]`) as HTMLElement;
-    expect(label('a')).toHaveTextContent(/^…Index State$/);
+    // re-pinned on purpose (READ-O O8): the first word stays where the room holds it beside the
+    // differing one (it read `…Index State`)
+    expect(label('a')).toHaveTextContent(/^\.bit…Index…$/);
     expect(label('b')).toHaveTextContent(/^\.bit Time Info$/);
     expect(label('c')).toHaveTextContent(/^Default Lock$/);
     expect(label('a')).toHaveAttribute('title', '.bit Time Index State');
