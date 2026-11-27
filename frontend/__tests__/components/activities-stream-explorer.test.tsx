@@ -1485,8 +1485,18 @@ describe('the activities list states each row’s value in a column (lane K, 4.4
     );
     const figures = [...document.querySelectorAll<HTMLElement>('[data-role="row-figure"]')];
     // the summary form (ruling R5: the column form is a table column's), right-aligned, in one box
-    // width on every row
-    expect(figures.map((f) => f.textContent)).toEqual(['6,400,000', '0', '61']);
+    // width on every row; its words for a reader around it (fix round, READ-K K5), the number
+    // alone shown
+    expect(figures.map((f) => f.textContent)).toEqual([
+      'received 6,400,000 CKB',
+      'received 0 CKB',
+      'received 61 CKB',
+    ]);
+    for (const f of figures)
+      expect([...f.querySelectorAll('.sr-only')].map((e) => e.textContent?.trim())).toEqual([
+        'received',
+        'CKB',
+      ]);
     for (const f of figures) {
       expect(f).toHaveClass('text-right');
       expect(f.style.width).toBe(figures[0].style.width);

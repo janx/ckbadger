@@ -117,6 +117,15 @@ function RowDate({ timestamp, age }: { timestamp: string; age: boolean }) {
  * characters, 202.8), so the column holds its place on every row.
  */
 export const ROW_FIGURE_HEAD = 'Received, CKB';
+/**
+ * A row's figure (lane K): its value, and the words it is read with where no column head stands
+ * over it, a phone's line and a screen reader: its label ("received") and its unit ("CKB").
+ */
+export interface RowFigure {
+  label: string;
+  unit: string;
+  value: ReactNode;
+}
 /** The box holds the widest value and its column's head over it, on one line each. */
 export const ROW_FIGURE_PX = Math.ceil(
   Math.max(
@@ -167,9 +176,10 @@ export function ActivityRowHead({
 }: {
   /**
    * Lane K (4.4): the row's one comparable number, in a right-aligned column before the evidence
-   * (both boxes fixed, so the column holds on every row); on a phone a line of its own, right.
+   * (both boxes fixed, so the column holds on every row); on a phone a line of its own, right, with
+   * its words ("received 61 CKB", READ-K K5); its words its accessible name at every width.
    */
-  figure?: ReactNode;
+  figure?: RowFigure;
   /** F2 blocks: replaces the default "#block · hash · age" (a block page names the tx index). */
   evidence?: ReactNode;
   title: ReactNode;
@@ -263,7 +273,10 @@ export function ActivityRowHead({
             className="text-small shrink-0 text-right tabular-nums"
             style={{ width: ROW_FIGURE_PX }}
           >
-            {figure}
+            {/* the column's head says its words; a reader that does not see the head hears them */}
+            <span className="sr-only">{figure.label} </span>
+            {figure.value}
+            <span className="sr-only"> {figure.unit}</span>
           </span>
           <span
             data-role="evidence"
@@ -348,7 +361,11 @@ export function ActivityRowHead({
   const phoneFigure = phone && figure !== undefined && (
     // a phone's figure: a line of its own, at the right, under the head and its names (lane K, 4.4)
     <div data-role="row-figure" className="text-small leading-row text-right tabular-nums">
-      {figure}
+      {/* its words on its line, as a list's phone row labels a figure (READ-K K5: a bare number
+          between the head and the party lines, its meaning on the day's divider alone) */}
+      <Labelled label={figure.label}>
+        {figure.value} <span className="text-text-dim">{figure.unit}</span>
+      </Labelled>
     </div>
   );
   if (!phone || !details || details.length === 0)
@@ -1526,7 +1543,7 @@ export type ActivityRowProps = {
   /** PA-22: a row of a live feed says its age, the date-time its hover; else the date. */
   age?: boolean;
   /** Lane K (4.4): the row's one comparable number, in its column (`ActivityRowHead`'s). */
-  figure?: ReactNode;
+  figure?: RowFigure;
 } & (
   | { mode?: 'cross-user'; participant?: never }
   | { mode: 'participant'; participant: ParticipantInfo }

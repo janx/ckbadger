@@ -583,7 +583,11 @@ export function ActivitiesStreamExplorer({
                           fresh={live.fresh.has(key)}
                           age
                           // the row's one comparable number in its column (lane K, 4.4)
-                          figure={<RowValue activity={activity} />}
+                          figure={{
+                            label: 'received',
+                            unit: 'CKB',
+                            value: <RowValue activity={activity} />,
+                          }}
                         />
                       ),
                     };
