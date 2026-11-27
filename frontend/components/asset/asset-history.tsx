@@ -197,6 +197,34 @@ export function historyCut(axis: ChartValueAxisInput, noun: string): AxisCut | u
 }
 
 /**
+ * A history's cuts, said once for the figure, outside its plots (fix round, G2: a cut note of two or
+ * three lines inside a 96 to 160 px plot took the plot's height, the script page's lower plot to
+ * nothing): a line a plot, its gold ▲ as on the plot, the plot's name and the cut's words.
+ */
+export function HistoryCutNote({
+  cuts,
+}: {
+  cuts: readonly { plot: string; cut: AxisCut | undefined }[];
+}) {
+  const said = cuts.filter(
+    (entry): entry is { plot: string; cut: AxisCut } => entry.cut !== undefined
+  );
+  if (!said.length) return null;
+  return (
+    <div data-role="cut-note" className="text-small max-w-measure mb-2">
+      {said.map(({ plot, cut }) => (
+        <p key={plot} className="text-text m-0">
+          <span aria-hidden className="text-gold">
+            ▲
+          </span>{' '}
+          <span className="text-text-dim">{plot}:</span> {cut.note}.
+        </p>
+      ))}
+    </div>
+  );
+}
+
+/**
  * Weeks with almost nothing in them, in one sentence (polish 2026-11-26, 3.4): each week with any
  * and its count, and how many complete weeks had none.
  */
@@ -621,8 +649,19 @@ export function AssetHistory({
       )}
       {point ? (
         <>
+          <HistoryCutNote
+            cuts={[
+              { plot: 'CKB held', cut: capacityPlot.axisCap },
+              { plot: 'Supply', cut: supplyPlot?.axisCap },
+              {
+                plot: `${weeklyNoun === 'transfers' ? 'Transfers' : 'Transactions'} per week`,
+                cut: weeklyPlot?.axisCap,
+              },
+            ]}
+          />
           <Chart
             {...capacityPlot}
+            capNoteOutside
             {...timeAxis(capacityPlot)}
             subtitle="Occupied and free"
             // R7: 160 px under its sentence, its name inside it
@@ -641,6 +680,7 @@ export function AssetHistory({
             <Chart
               {...supplyPlot}
               {...timeAxis(supplyPlot)}
+              capNoteOutside
               subtitle="Exact total supply"
               // the unit once, as the ticks are bare (U-19)
               // a fixed form: the symbol has no length bound, the page's h1 names the token
@@ -659,6 +699,7 @@ export function AssetHistory({
             <Chart
               {...weeklyPlot}
               {...timeAxis(weeklyPlot)}
+              capNoteOutside
               subtitle="Completed UTC+8 weeks"
               // the unit once, as the ticks are bare (U-19)
               plotName={`${weeklyNoun} per week`}

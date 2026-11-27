@@ -48,7 +48,9 @@ describe('a history over five years (3.4)', () => {
     expect(labels).toEqual(['2022', '2023', '2024', '2025', '2026']);
   });
 
-  it('keeps its scale for its usual days, a few days’ spike cut and named over the plot', () => {
+  // re-pinned on purpose (fix round, G2): the cut's words stand once for the figure, outside its
+  // plots (they stood in the plot's name band, which a 96 px plot cannot spare)
+  it('keeps its scale for its usual days, a few days’ spike cut and named over the plots', () => {
     stubChartWidth(1248);
     const spiked = days(400, (i) => (i >= 100 && i < 104 ? 10_000_000 : 800_000 + (i % 5) * 1_000));
     render(
@@ -61,9 +63,9 @@ describe('a history over five years (3.4)', () => {
       />
     );
     const plot = screen.getByRole('img', { name: 'CKB held in its cells, CKB' });
-    const cap = plot.querySelector('[data-role="axis-cap"]')!;
-    expect(cap).toHaveTextContent(
-      /4 days above this scale; the largest, 2022-02-02 · 10,000,000 CKB/
+    expect(plot.querySelectorAll('[data-role="axis-cap"] [data-cut]')).toHaveLength(4);
+    expect(document.querySelector('[data-role="cut-note"]')).toHaveTextContent(
+      /CKB held: 4 days above this scale; the largest, 2022-02-02 · 10,000,000 CKB/
     );
     // the usual days fill the plot: the newest stands in its upper half
     const top = Number(plot.getAttribute('data-plot-top'));

@@ -186,6 +186,12 @@ export interface ChartProps {
    */
   barLabels?: readonly string[];
   /**
+   * The figure says the cut's words once, outside its plots (fix round, G2: a history's plots are
+   * 96 to 160 px, and a note of three lines took the lower one's top under its foot): this plot
+   * draws the cut's marks and no note.
+   */
+  capNoteOutside?: boolean;
+  /**
    * The index tile's policy (polish 2026-11-26, 3.3): the svg is exactly `height` tall, whatever
    * its target key and x label rows take (a row of tiles stands even); an axis cap is one ▲ over
    * the largest cut mark, its words its hover title, never a sentence in the plot; the values stand
@@ -217,6 +223,12 @@ export function lineHalo(
         style: { '--halo-color': `color-mix(in srgb, ${color} 55%, transparent)` } as CSSProperties,
       };
 }
+/**
+ * The least height a plot's marks keep (fix round, G2): the script page's lower history plot, 96 px
+ * with a one-line name, keeps 36 px for its area. Where a plot's name, its key and its note take
+ * more of its height than leaves that, its svg grows by the difference; a tile keeps its height.
+ */
+export const MIN_PLOT_HEIGHT = 36;
 /**
  * The narrowest box a chart can draw in (polish 2026-11-26, lane J). Measured on the site's chart
  * forms (a page chart with its in-plot scale and its name, an index tile, a bucket chart named
@@ -587,6 +599,7 @@ export function Chart({
   quiet = false,
   axisCap,
   barLabels,
+  capNoteOutside = false,
   tile = false,
   axisUnit,
 }: ChartProps) {
@@ -682,7 +695,7 @@ export function Chart({
   const nameLine = tightLinePx(namePx);
   if (bareTicks && plotName === undefined)
     throw new Error(`${title}: bare ticks need the plot's name to say the unit`);
-  if (axisCap && plotName === undefined && !tile)
+  if (axisCap && plotName === undefined && !tile && !capNoteOutside)
     throw new Error(`${title}: an axis cap's note stands under the plot's name`);
   if (
     barLabels &&
@@ -752,7 +765,7 @@ export function Chart({
   const capY =
     nameY + nameLines.length * nameLine + (referenceLines.length ? REFERENCE_KEY_BAND : 0);
   const capLines =
-    axisCap === undefined || tile
+    axisCap === undefined || tile || capNoteOutside
       ? []
       : right === null
         ? [axisCap.note]
@@ -793,11 +806,18 @@ export function Chart({
   // its own and the plot gives the rows and the key band their room (3.3: a row of tiles stands
   // even).
   const extraRows = (xLabels?.rows ?? 1) - 1;
-  const axisY = tile
-      ? height - X_AXIS_FOOT - extraRows * X_LABEL_ROW
-      : height + keyBand - X_AXIS_FOOT,
+  // A plot keeps its marks' least height (fix round, G2): where its name, key and note take more of
+  // its height than leaves that, the svg grows by the difference (a tile keeps its own height: it
+  // has no name and no note).
+  const naturalAxisY = tile
+    ? height - X_AXIS_FOOT - extraRows * X_LABEL_ROW
+    : height + keyBand - X_AXIS_FOOT;
+  const grow = tile
+    ? 0
+    : Math.max(0, MIN_PLOT_HEIGHT - (naturalAxisY - (X_AXIS_BAND - X_AXIS_FOOT) - top));
+  const axisY = naturalAxisY + grow,
     bottom = axisY - (X_AXIS_BAND - X_AXIS_FOOT),
-    svgHeight = tile ? height : height + keyBand + extraRows * X_LABEL_ROW;
+    svgHeight = tile ? height : height + keyBand + extraRows * X_LABEL_ROW + grow;
   const y = (v: number) =>
     bottom -
     (((yScale === 'log' ? Math.log10(v) : v) - (lo as number)) /
@@ -1552,7 +1572,7 @@ export function Chart({
                             </path>
                           )}
                         </>
-                      ) : (
+                      ) : capNoteOutside ? null : (
                         <>
                           {/* the gold mark and the note under the plot's name (the board's outlier) */}
                           <path d={`M${left + 8} ${capY} l5 -10 l5 10 Z`} fill="var(--c-gold)" />

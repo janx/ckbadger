@@ -43,6 +43,7 @@ import {
   HISTORY_PLOT_HEIGHT,
   HeldSentence,
   historyCut,
+  HistoryCutNote,
 } from '@/components/asset/asset-history';
 import { axisTicks } from '@/components/charts/chart-model';
 import { NoteCount, unitNode, unitText } from '@/components/ui/units';
@@ -585,6 +586,13 @@ export function ScriptHistoryFigure({
           <HeldSentence days={days} />
         </div>
       )}
+      {/* fix round, G2: the cuts said once for the figure, outside its plots */}
+      <HistoryCutNote
+        cuts={[
+          { plot: 'CKB held', cut: held.axisCap },
+          { plot: 'Occupied', cut: occupied.axisCap },
+        ]}
+      />
       <div ref={ref} data-testid="script-history" className="relative min-w-0">
         <UpgradeLines
           upgradeList={upgradeList}
@@ -604,6 +612,7 @@ export function ScriptHistoryFigure({
           {...held}
           subtitle="Occupied and free capacity, indexed chain day"
           plotName={plotName}
+          capNoteOutside
           height={HISTORY_PLOT_HEIGHT}
           // the one time axis is the lower plot's
           hideXAxis
@@ -614,6 +623,7 @@ export function ScriptHistoryFigure({
             {...occupied}
             subtitle="Occupied capacity on its own scale"
             plotName="CKB occupied by those cells' own bytes"
+            capNoteOutside
             height={96}
             // the shared time axis: years where the history runs across them, else months, else
             // days (3.4: its first and last dates alone could not place a peak)
