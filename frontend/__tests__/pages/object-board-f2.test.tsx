@@ -197,7 +197,7 @@ it('keeps tier 1 within the prose budget: one lede and captions under the eviden
   expectTier1Budget(container, { maxProseBlocks: 3, maxChars: 160 });
 });
 
-it('draws the sequencing gel and the collection allele gel with "this one" (OB-4, OB-7)', async () => {
+it('draws the sequencing gel and the collection’s lanes with this object’s variants (OB-4, OB-7)', async () => {
   const { container } = await page();
   // Phase 5 (A13): the size and the genes are the DNA command's args, and name its section.
   const dna = screen.getByRole('region', { name: 'DNA 53 bytes · 6 genes' });
@@ -232,7 +232,10 @@ it('draws the sequencing gel and the collection allele gel with "this one" (OB-4
   expect(among).toHaveTextContent(
     'Among Nervape 3x · its variant in each gene, and how common it is'
   );
-  expect(container.querySelector('[data-overlay="me"]')!.textContent).toContain('this one');
+  // re-pinned on purpose (polish lane M, 4.7): each lane says this object's variant and its share
+  // in words (the allele gel's "this one" outline went with the gel)
+  for (const lane of within(among).getAllByRole('listitem'))
+    expect(lane).toHaveTextContent(/this object: .+ · \d+\.\d\d%/);
   expect(within(among).getByRole('link', { name: 'Open the collection' })).toHaveAttribute(
     'href',
     expect.stringContaining(`/clusters/${NERVAPE3X_CLUSTER}`)
@@ -244,8 +247,17 @@ it('draws the sequencing gel and the collection allele gel with "this one" (OB-4
   expect(among.querySelector('[data-role="caption"]')).toHaveTextContent(
     'Type is image, relief is NERVAPE 3X and Note is empty for every object, so none of them gets a lane.'
   );
-  // C10: one hint in each section that draws a gel (tier 1's DNA caption holds none now)
-  for (const section of [among, evidence]) {
+  // C10: one hint in each section that draws a gel (tier 1's DNA caption holds none now);
+  // re-pinned on purpose (polish lane M, 4.7): the lanes say their readings in words and hold no
+  // readout, so no hint; the evidence's gel keeps its one
+  expect(
+    [...among.querySelectorAll('*')].filter((el) =>
+      [...el.childNodes].some(
+        (n) => n.nodeType === Node.TEXT_NODE && /\b(tap|hover)\b/i.test(n.textContent ?? '')
+      )
+    )
+  ).toHaveLength(0);
+  for (const section of [evidence]) {
     const hints = [...section.querySelectorAll('*')].filter((el) =>
       [...el.childNodes].some(
         (n) => n.nodeType === Node.TEXT_NODE && /\b(tap|hover)\b/i.test(n.textContent ?? '')
@@ -257,8 +269,9 @@ it('draws the sequencing gel and the collection allele gel with "this one" (OB-4
 
 // Lane P2's fourth round (item 1, MUST): at a 320 px window the page was the crash page, "Nervape
 // 3x: a 244 px DNA map cannot hold 16 lanes of 14 px (38 px ruler)". Its gels measure 244 px there
-// (the copper plate's box: 320 − 32 − 12 − 32): the DNA map wraps its lanes 8 a row and the
-// collection's allele gel takes its rows, and the page stands.
+// (the copper plate's box: 320 − 32 − 12 − 32): the DNA map wraps its lanes 8 a row, and the
+// page stands. Re-pinned on purpose (polish lane M, 4.7, 7.3): the collection's lanes are rows
+// across the box at every width (the allele gel took its rows of SVG lanes).
 it('stands at a 320 px window: its gels drawn in the 244 px box the copper plate gives them', async () => {
   vi.unstubAllGlobals();
   stubChartWidth(244);
@@ -273,14 +286,17 @@ it('stands at a 320 px window: its gels drawn in the 244 px box the copper plate
   expect(screen.queryByText(/cannot hold/)).toBeNull();
 });
 
+// Re-pinned on purpose (polish lane M, 4.7): a lit gene's lane is the lit row (`data-active`, the
+// surface behind it); the others keep their ink (the gel faded them to 0.2)
 it('links trait ↔ gene ↔ lane on hover, in every direction (OB-5)', async () => {
   const { container } = await page();
   const color = screen.getByLabelText('Traits').querySelector('[data-trait="Color"]')!;
   fireEvent.mouseEnter(color);
   expect(container.querySelector('[data-gene="Serial"]')).toHaveAttribute('opacity', '0.12');
   expect(container.querySelector('[data-gene="Color"]')).toHaveAttribute('opacity', '1');
-  expect(container.querySelector('[data-lane="Serial"]')).toHaveAttribute('opacity', '0.2');
-  expect(container.querySelector('[data-lane="Color"]')).toHaveAttribute('opacity', '1');
+  expect(container.querySelector('[data-lane="Serial"]')).not.toHaveAttribute('data-active');
+  expect(container.querySelector('[data-lane="Color"]')).toHaveAttribute('data-active', 'true');
+  expect(container.querySelector('[data-lane="Color"]')).toHaveClass('bg-base-surface');
   fireEvent.mouseLeave(color);
   fireEvent.mouseEnter(container.querySelector('[data-lane="Serial"]')!);
   expect(screen.getByLabelText('Traits').querySelector('[data-trait="Serial"]')).toHaveAttribute(
@@ -294,7 +310,7 @@ it('links trait ↔ gene ↔ lane on hover, in every direction (OB-5)', async ()
     'data-active',
     'true'
   );
-  expect(container.querySelector('[data-lane="Color"]')).toHaveAttribute('opacity', '0.2');
+  expect(container.querySelector('[data-lane="Color"]')).not.toHaveAttribute('data-active');
 });
 
 it('shows its cell at minting and now, to scale, with what changed (OB-9)', async () => {

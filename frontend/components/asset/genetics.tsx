@@ -272,7 +272,7 @@ export function ObjectGeneticsView({
                 />
                 <p className="text-text text-small max-w-measure">
                   A bar is the collection’s variants of one gene, each as wide as its share; this
-                  object’s is lit. A run of numbered genes is one lane, its variant all its values.
+                  object’s is lit.
                 </p>
                 <NotGenesNote
                   traits={traitsOutsidePattern(

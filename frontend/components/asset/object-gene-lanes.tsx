@@ -183,7 +183,9 @@ export function ObjectGeneLanes({
         return (
           <li
             key={row.label}
-            data-lane={row.label}
+            // a gene's lane by the gene's name, as the gel's lanes were; a run by its label
+            data-lane={run ? row.label : row.genes[0]}
+            data-active={lit ? 'true' : undefined}
             onMouseEnter={() => onGeneHover?.(row.genes[0])}
             onMouseLeave={() => onGeneHover?.(null)}
             className={cn(
