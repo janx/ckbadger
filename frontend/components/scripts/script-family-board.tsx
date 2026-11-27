@@ -698,12 +698,21 @@ export function ScriptHistoryReading({
             <CkbAmount form="summary" shannons={held} signed={false} tone="plain" />
             {held > BigInt(0) && (
               <>
+                {/* fix round, G8: each part's amount beside its share, written as "held" is */}
                 {' · '}
                 {swatch(DATA_COLOR)}
-                <span className="text-text-dim">occupied</span> {percentOf(used, held)}
+                <span className="text-text-dim">occupied</span>{' '}
+                <span data-role="held-part">
+                  <CkbAmount form="summary" shannons={used} signed={false} tone="plain" />
+                </span>
+                , {percentOf(used, held)}
                 {' · '}
                 {swatch(HELD_CAPACITY_COLOR)}
-                <span className="text-text-dim">free</span> {percentOf(unused, held)}
+                <span className="text-text-dim">free</span>{' '}
+                <span data-role="held-part">
+                  <CkbAmount form="summary" shannons={unused} signed={false} tone="plain" />
+                </span>
+                , {percentOf(unused, held)}
               </>
             )}
           </div>

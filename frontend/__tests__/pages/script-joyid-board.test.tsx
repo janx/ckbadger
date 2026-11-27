@@ -187,6 +187,10 @@ describe('JoyID script page against the ScriptJoyid board', () => {
     expect(reading.querySelector('[data-role="readout-day"]')).toHaveTextContent(
       /held 456,002,179 CKB/
     );
+    // fix round, G8: the occupied and free amounts beside their shares, each exact its title
+    expect(
+      reading.querySelector('[data-role="readout-day"]')!.textContent!.replace(/\u00a0/g, ' ')
+    ).toMatch(/occupied [\d,]+ CKB, [\d.]+% · .*free [\d,]+ CKB, [\d.]+%/);
     expect(reading.querySelector('[title^="456,002,179.57"]')).not.toBeNull();
     expect(reading.querySelector('[data-role="readout-code"]')).toHaveTextContent(
       'code v5 held by multisig 0x6598…d696'

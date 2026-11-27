@@ -178,7 +178,8 @@ describe('Asset history', () => {
       expect(
         [...readout.querySelectorAll('[data-role^="readout-"]')].map((p) => p.textContent)
       ).toEqual([
-        '2024-01-08 · held 200 CKB · occupied 30.49% · free 69.50%',
+        // re-pinned on purpose (fix round, G8): each part's amount beside its share
+        '2024-01-08 · held 200 CKB · occupied 61 CKB, 30.49% · free 139 CKB, 69.50%',
         'Latest complete week, from 2024-01-01: 3 transfers · peak 200 CKB on 2024-01-08',
       ]);
       expect(readout.querySelectorAll('[title="200.00000001 CKB"]')).toHaveLength(2);
@@ -899,6 +900,22 @@ describe('Asset history', () => {
         .querySelector('[data-role="readout-day"]')!;
       expect(day).toHaveTextContent('held 20,000 CKB');
       expect(day.querySelector('[title="20,000.000001 CKB"]')).not.toBeNull();
+      // fix round, G8: the occupied and free amounts beside their shares, in the summary form,
+      // each exact value its title (they were gone: the reading gave the shares alone)
+      const words = day.textContent!.replace(/\u00a0/g, ' ');
+      expect(words).toMatch(/occupied [\d,]+ CKB, [\d.]+% · .*free [\d,]+ CKB, [\d.]+%/);
+      const last = thousands.at(-1)!;
+      for (const shannons of [last.occupiedCapacity, last.freeCapacity])
+        expect(
+          [...day.querySelectorAll('[data-role="held-part"]')].some((el) =>
+            el
+              .textContent!.replace(/\u00a0/g, ' ')
+              .startsWith(
+                `${BigInt(shannons) / BigInt(100_000_000)}`.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+              )
+          ),
+          shannons
+        ).toBe(true);
       expect(day).toHaveTextContent(/supply 2,469,134 T$/);
     } finally {
       vi.restoreAllMocks();

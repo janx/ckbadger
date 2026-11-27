@@ -581,14 +581,31 @@ export function AssetHistory({
         <CkbAmount form="summary" shannons={BigInt(point.capacity)} signed={false} tone="plain" />
         {BigInt(point.capacity) > BigInt(0) && (
           <>
+            {/* fix round, G8: each part's amount beside its share, written as "held" is */}
             {' · '}
             <Swatch color={DATA_COLOR} />
             {word('occupied', 'Occupied pays for the state kept on CKB.')}{' '}
-            {percentOf(BigInt(point.occupiedCapacity), BigInt(point.capacity))}
+            <span data-role="held-part">
+              <CkbAmount
+                form="summary"
+                shannons={BigInt(point.occupiedCapacity)}
+                signed={false}
+                tone="plain"
+              />
+            </span>
+            , {percentOf(BigInt(point.occupiedCapacity), BigInt(point.capacity))}
             {' · '}
             <Swatch color={CLASS_COLORS.ckb} />
             {word('free', 'Free is CKB held in the same cells beyond that byte cost.')}{' '}
-            {percentOf(BigInt(point.freeCapacity), BigInt(point.capacity))}
+            <span data-role="held-part">
+              <CkbAmount
+                form="summary"
+                shannons={BigInt(point.freeCapacity)}
+                signed={false}
+                tone="plain"
+              />
+            </span>
+            , {percentOf(BigInt(point.freeCapacity), BigInt(point.capacity))}
           </>
         )}
         {token && (
