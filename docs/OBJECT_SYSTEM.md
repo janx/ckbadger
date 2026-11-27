@@ -271,7 +271,10 @@ reader's loads it in place, and nothing is remembered (`frontend/components/asse
 the owner's ruling of 2026-11-26). An inscription is read out of its Bitcoin transaction, fetched
 from mempool.space with no referrer, no credentials and no cache, as that host sends it: CKB names
 the Bitcoin transaction, and the page cannot check the picture against Bitcoin (a txid does not
-cover the witness the picture is in). A web file is an `<img>` made on the click, with no referrer. A picture on IPFS or
+cover the witness the picture is in). A web file is an `<img>` made on the click, with no referrer.
+What the host learns from a click: the reader's network address, the transaction id or file it is
+asked for, and, for an inscription, this site's `Origin` (the read is a cross-origin request; a web
+file's `<img>` sends no `Origin`, but its server's own cookies if the reader holds any). A picture on IPFS or
 Arweave is named, not loaded: the page names no gateway. An m-NFT class's renderer is read the
 same way. Without a picture it shows a placeholder ("Decode pending · awaiting DOB execution."
 while a DOB waits for its decoder, else "No renderable media available.").
