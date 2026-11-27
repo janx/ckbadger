@@ -117,10 +117,20 @@ interface Placed {
   depth: number;
   x: number;
   width: number;
+  /** The whole it is a part of (the node above it); null for the root. */
+  parent: IcicleNode | null;
 }
 
-function place(node: IcicleNode, depth: number, x: number, width: number, out: Placed[], gap = 0) {
-  out.push({ node, depth, x, width });
+function place(
+  node: IcicleNode,
+  depth: number,
+  x: number,
+  width: number,
+  out: Placed[],
+  gap = 0,
+  parent: IcicleNode | null = null
+) {
+  out.push({ node, depth, x, width, parent });
   if (!node.children?.length) return;
   // Siblings share the parent's width less the gaps between them, each shifted by its gaps.
   const n = node.children.length;
@@ -132,7 +142,7 @@ function place(node: IcicleNode, depth: number, x: number, width: number, out: P
     node.label
   );
   node.children.forEach((child, i) =>
-    place(child, depth + 1, round2(spans[i].x + gap * i), spans[i].width, out, gap)
+    place(child, depth + 1, round2(spans[i].x + gap * i), spans[i].width, out, gap, node)
   );
 }
 
@@ -209,18 +219,35 @@ export function IciclePartition({
         return fitted === null || fitted === 'share';
       })
     : [];
-  // Each named part's place in the legend: after the part before it, 16 px on, where its run fits
-  // the drawing's width; else at the start of the next line; a part wider than the drawing on
-  // lines of its own from the left edge, wrapped between words to the drawing's width (a whole
-  // wider than a 358 px phone: "secondary issuance since genesis 9,314,713,506 CKB", 50 glyphs,
-  // 360 px and the swatch). `next` is the top of the line after the legend's last.
+  // Each named part's place in the legend (READ-N N3: one line held miners, a share of all the
+  // issuance, beside claimed and unclaimed, shares of the depositors' part, reading as 110 %): a
+  // line holds the parts of one whole, in the order the parts are placed; a whole's parts start a
+  // line, after the whole's name and a colon where the whole is not the bar itself ("depositors:").
+  // In a line a part stands 16 px after the one before it where its run fits the drawing's width,
+  // else at the start of the next line; a part wider than the drawing on lines of its own from the
+  // left edge, wrapped between words to the drawing's width (a whole wider than a 358 px phone:
+  // "secondary issuance since genesis 9,314,713,506 CKB", 50 glyphs, 360 px and the swatch).
+  // `next` is the top of the line after the legend's last.
   const underTop = rowY[depth] + boxH(depth) + UNDER_GAP;
   let next = underTop;
   /** Where the legend's current line ends (null: no part on it yet). */
   let lineEnd: number | null = null;
+  let whole: IcicleNode | null | undefined = undefined;
+  const wholes: { node: IcicleNode; top: number; text: string }[] = [];
   const underPlaced = under.map((p) => {
     const words = underWords(p.node.boxLabel!);
     const run = UNDER_WORDS_X + textPx(words.length, SVG_TEXT.label);
+    if (p.parent !== whole) {
+      // a new whole: a new line, its name first where it is a part of the bar
+      whole = p.parent;
+      lineEnd = null;
+      if (p.parent && p.parent !== root && p.parent.boxLabel) {
+        const text = `${p.parent.boxLabel.name}:`;
+        wholes.push({ node: p.parent, top: next, text });
+        next += UNDER_PITCH;
+        lineEnd = textPx(text.length, SVG_TEXT.label) + 8 - UNDER_ITEM_GAP;
+      }
+    }
     if (lineEnd !== null && lineEnd + UNDER_ITEM_GAP + run <= total) {
       const x = lineEnd + UNDER_ITEM_GAP;
       lineEnd = x + run;
@@ -247,7 +274,7 @@ export function IciclePartition({
       width="100%"
       className="block overflow-visible font-mono"
     >
-      {placed.map(({ node, depth: d, x, width }) => {
+      {placed.map(({ node, depth: d, x, width, parent }) => {
         const paint = icicleNodePaint(node);
         // Words inside the box: the one ink its fill calls for in this theme, every word of them
         // (a box is a fill, so no word on it is dim or thinned; A5's fill-ink rule, DY-03).
@@ -258,7 +285,7 @@ export function IciclePartition({
         const px = h >= 40 ? SVG_TEXT.reading : SVG_TEXT.label;
         const pad = h >= 40 ? 12 : 6;
         const named = under.some((p) => p.node === node);
-        const fitted = named ? null : fittedOf({ node, depth: d, x, width });
+        const fitted = named ? null : fittedOf({ node, depth: d, x, width, parent });
         const end = node.align === 'end';
         const tx = end ? x + width - 10 : x + 2;
         const anchor = end ? 'end' : 'start';
@@ -378,6 +405,18 @@ export function IciclePartition({
           </g>
         );
       })}
+      {wholes.map(({ node, top, text }) => (
+        <text
+          key={`whole-${node.key}`}
+          data-legend-whole={node.key}
+          x={0}
+          y={top + lineAscentPx(SVG_TEXT.label)}
+          fontSize={SVG_TEXT.label}
+          className="fill-text-dim"
+        >
+          {text}
+        </text>
+      ))}
       {underPlaced.map(({ p, lines, x, top }) => {
         const paint = icicleNodePaint(p.node);
         return (

@@ -2215,15 +2215,22 @@ describe('DaoBoard: what the page says first (readability P4)', () => {
     // a line, stood as a staircase, and the brightest part, miners, read as unlabelled): the three
     // are one legend line under the icicle, in the parts' order from its left edge, each 16 px
     // after the one before it, on one baseline; a box named there holds no words of its own
+    // re-pinned on purpose (READ-N N3): one line held miners (a share of all issuance) beside
+    // claimed and unclaimed (shares of the depositors' part), reading as 110 %; now a legend line
+    // holds the parts of one whole: the issuance's on the first, the depositors' on the next,
+    // named after their whole in words
     const swatches = under.map((g) => g.querySelector('rect')!);
+    const ys = swatches.map((r) => Number(r.getAttribute('y')));
+    expect(ys[1]).toBeGreaterThan(ys[0]);
+    expect(ys[2]).toBe(ys[1]);
+    const whole = svg.querySelector('[data-legend-whole="compensation"]')!;
+    expect(whole.textContent).toBe('depositors:');
+    expect(whole).toHaveClass('fill-text-dim');
     const run = (words: string) => 9 + 6 + words.length * 7.2;
-    const xs = [
-      0,
-      run('miners 10.32%') + 16,
-      run('miners 10.32%') + 16 + run('claimed 47.63%') + 16,
-    ];
-    swatches.forEach((r, i) => expect(Number(r.getAttribute('x'))).toBeCloseTo(xs[i], 6));
-    expect(new Set(swatches.map((r) => r.getAttribute('y'))).size).toBe(1);
+    const lead = 'depositors:'.length * 7.2 + 8;
+    expect(Number(swatches[0].getAttribute('x'))).toBe(0);
+    expect(Number(swatches[1].getAttribute('x'))).toBeCloseTo(lead, 6);
+    expect(Number(swatches[2].getAttribute('x'))).toBeCloseTo(lead + run('claimed 47.63%') + 16, 6);
     for (const g of under)
       expect(svg.querySelector(`[data-label="${g.getAttribute('data-under-label')}"]`)).toBeNull();
   });
