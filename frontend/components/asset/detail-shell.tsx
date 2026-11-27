@@ -262,7 +262,8 @@ export function AssetMetrics({ items }: { items: readonly AssetMetric[] }) {
   // decided from the figure's own measure (its glyphs at its step, lib/type-metrics) against the
   // grid's measured half (polish lane H fix round, READ-F F5: a token's raw supply was cut inside
   // its digits in a 148 px column). A fact whose note is a sentence is given the row by its caller.
-  const [grid, width] = useElementWidth<HTMLDListElement>();
+  // (1: it draws at any width; it only compares its figures with the half it measures.)
+  const [grid, width] = useElementWidth<HTMLDListElement>(1);
   const [tooWide, setTooWide] = useState<ReadonlySet<string>>(() => new Set());
   useLayoutEffect(() => {
     const dl = grid.current;
