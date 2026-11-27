@@ -362,14 +362,21 @@ export function CollectionItems({ id, kind, tier = null, onFirstAnswer }: Collec
   // Lane K (4.4): the table ends with its data. Its name column takes what a name needs, up to 40
   // characters at the key's 14 px (336 and the gap; a longer one wraps between its words), not
   // the section's slack: the name stood at x = 104 and its holder at x = 1,097, nothing between.
-  // The pager stands under the table, in its box.
+  // The pager stands under the table, in its box, and the heading row with the search and the
+  // status chips over it (READ-K K6: a control stands with what it controls; it spanned the
+  // section, the controls 240 px beyond the list's end at 1440): the section is the box.
   const nameColumn = columns[0];
   const listMaxPx =
     columns.reduce((sum, c) => sum + c.minWidth, 0) -
     nameColumn.minWidth +
     columnPx(textPx(NAME_ROOM_CHARS, fontPx('body')) + CELL_GAP_PX);
   return (
-    <section aria-label="Collection items" className="space-y-4">
+    <section
+      aria-label="Collection items"
+      data-list-box
+      className="min-w-0 space-y-4"
+      style={{ maxWidth: listMaxPx }}
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         {/* Rubbing × Song print, phase 5 (A12): the items, run on the chosen status. How many it
             holds is the pager's ("1–24 of 2,408"), and the live count the page's figure too: said
@@ -394,7 +401,7 @@ export function CollectionItems({ id, kind, tier = null, onFirstAnswer }: Collec
         </div>
       </div>
       {query.data ? (
-        <div data-list-box className="min-w-0 space-y-4" style={{ maxWidth: listMaxPx }}>
+        <div className="space-y-4">
           {/* the list's order, said (lane K, 4.4: nothing said what it was sorted by): the route
               walks a collection's items by their ids, which no reader sees as an order */}
           {/* a label of the list, as a cluster's "Newest first" (collection-objects) */}
