@@ -1,6 +1,6 @@
 'use client';
 
-import type { RefObject } from 'react';
+import { useMemo, type RefObject } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import { LAND_MASK_ROWS, LAND_MASK_STEP } from '@/app/network/land-mask';
 import { POLLED_RETRY } from '@/lib/query-client';
@@ -134,10 +134,13 @@ function landScale(width: number, height: number): [number, number] {
  */
 export function landDots(width: number, height: number): { dots: [number, number][]; r: number } {
   const [sx, sy] = landScale(width, height);
-  return {
-    dots: LAND_IN_BAND.map(([x, y]) => [x * sx, y * sy]),
-    r: LAND_DOT_SHARE * LAND_MASK_STEP * Math.min(sx, sy),
-  };
+  return { dots: LAND_IN_BAND.map(([x, y]) => [x * sx, y * sy]), r: landRadius(width, height) };
+}
+
+/** A land dot's radius on a map `width` × `height`: from its scale alone (READ-N N12). */
+export function landRadius(width: number, height: number): number {
+  const [sx, sy] = landScale(width, height);
+  return LAND_DOT_SHARE * LAND_MASK_STEP * Math.min(sx, sy);
 }
 
 /** The land's path element for a map `width` × `height` under a name band `band` px tall. */
@@ -151,7 +154,7 @@ function Land({ width, height, band }: { width: number; height: number; band: nu
       transform={`translate(0 ${band}) scale(${sx} ${sy})`}
       fill="none"
       stroke={LAND_INK}
-      strokeWidth={2 * landDots(width, height).r}
+      strokeWidth={2 * landRadius(width, height)}
       strokeLinecap="round"
       vectorEffect="non-scaling-stroke"
       aria-hidden="true"
@@ -584,10 +587,14 @@ export function useNetworkMap(neverVerified: number): NetworkMapState {
   // awaited, not isLoading: a read paused offline or between retries is still awaited
   const awaited = isAwaited(read);
   const ready = !awaited && !error && data ? data : null;
-  const placed =
-    ready && width !== null && height !== null
-      ? layoutCountryClusters(ready.points, width, height)
-      : null;
+  // laid out once a read and a size, not on every render (a pointer naming nodes renders it)
+  const placed = useMemo(
+    () =>
+      ready && width !== null && height !== null
+        ? layoutCountryClusters(ready.points, width, height)
+        : null,
+    [ready, width, height]
+  );
   const selectedId = readout.active;
   if (selectedId !== null && ready && !ready.points.some((point) => point.peerId === selectedId))
     readout.clear();

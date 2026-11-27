@@ -5,7 +5,7 @@ import { http, HttpResponse } from 'msw';
 import { server } from '@/__tests__/msw/server';
 import { NetworkMapView } from '@/__tests__/utils/network-map-view';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
-import { LAND_INK, landDots, layoutCountryClusters } from '@/app/network/network-map';
+import { LAND_INK, landDots, landRadius, layoutCountryClusters } from '@/app/network/network-map';
 import { LAND_MASK_ROWS, LAND_MASK_STEP } from '@/app/network/land-mask';
 import { DATA_COLOR } from '@/lib/design-tokens';
 import type { NetworkMap } from '@/lib/api';
@@ -107,6 +107,14 @@ describe('the network map: its land (3.7, ruling 6)', () => {
     expect(dots.some(([x, y]) => Math.abs(x - seaX) < 0.5 && Math.abs(y - node.y) < 0.5)).toBe(
       false
     );
+  });
+
+  // READ-N N12: the land's radius is read from the map's scale alone (the picture read it through
+  // landDots, which built every dot's position on each render, each hover over a node)
+  it('reads a land dot’s radius from the map’s scale alone', () => {
+    expect(landRadius(880, 431)).toBe(0.25 * 2 * Math.min(880 / 360, 431 / 120));
+    expect(landRadius(330, 256)).toBe(0.25 * 2 * Math.min(330 / 360, 256 / 120));
+    expect(landDots(880, 431).r).toBe(landRadius(880, 431));
   });
 
   it('refuses a map with no room', () => {
