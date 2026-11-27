@@ -412,10 +412,19 @@ describe('Network board (F2 charts)', () => {
     ]);
     // one scale for every bar: the largest release fills its track
     const fill = (li: Element) =>
-      parseFloat((li.querySelector('[data-version-bar]') as HTMLElement).style.width);
+      parseFloat((li.querySelector(':scope > * [data-version-bar]') as HTMLElement).style.width);
     expect(fill(top[0])).toBe(100);
-    expect(fill(builds.children[0])).toBeCloseTo((100 * 39) / 52, 6);
     expect(fill(top[5])).toBeCloseTo((100 * 7) / 52, 6);
+    // READ-N N10: a release's builds draw no bar of their own (one of 39 had the list's second
+    // longest bar, and the drawn bars added up to 142 under the 90): what is drawn is the head
+    for (const build of builds.children) {
+      expect(build.querySelector('[data-version-bar]')).toBeNull();
+      expect(build.querySelector('.bg-bar-track')).toBeNull();
+    }
+    const drawn = [...list.querySelectorAll('[data-version-bar]')].map((bar) =>
+      Number(bar.closest('li')!.children[2].textContent)
+    );
+    expect(drawn.reduce((sum, n) => sum + n, 0)).toBe(90);
   });
 
   it('refuses releases that are not every verified node, or a release its builds do not make', () => {

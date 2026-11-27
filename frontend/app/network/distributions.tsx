@@ -89,7 +89,11 @@ function BarCells({
   max: number;
   attr: string;
   leader: boolean;
-  /** A part of the row above it (a release's build): its name set in by two glyphs. */
+  /**
+   * A part of the row above it (a release's build): its name set in by two glyphs, and no bar of
+   * its own, so the bars drawn are the head's parts (READ-N N10: a build's bar read as a release's,
+   * and the drawn bars added up to 142 under the 90 verified nodes).
+   */
   inset?: boolean;
 }) {
   return (
@@ -100,17 +104,21 @@ function BarCells({
       >
         {label}
       </span>
-      <span aria-hidden="true" className="bg-bar-track flex h-1.5">
-        <span
-          {...{ [attr]: '' }}
-          className="scan-fill"
-          style={{
-            width: `${(100 * count) / max}%`,
-            backgroundColor: DATA_COLOR,
-            opacity: leader ? 0.9 : 0.5,
-          }}
-        />
-      </span>
+      {inset ? (
+        <span aria-hidden="true" />
+      ) : (
+        <span aria-hidden="true" className="bg-bar-track flex h-1.5">
+          <span
+            {...{ [attr]: '' }}
+            className="scan-fill"
+            style={{
+              width: `${(100 * count) / max}%`,
+              backgroundColor: DATA_COLOR,
+              opacity: leader ? 0.9 : 0.5,
+            }}
+          />
+        </span>
+      )}
       <span className="text-text text-right tabular-nums">{count.toLocaleString('en-US')}</span>
     </>
   );
