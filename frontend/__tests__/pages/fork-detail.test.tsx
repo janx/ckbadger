@@ -70,12 +70,9 @@ describe('ForkDetailPage (D7 route /forks/<height>/<orphan8>)', () => {
     vi.mocked(api.getForkAt).mockResolvedValue(fixture(uncleFixture));
     render(<ForkDetailPage />);
     const story = await screen.findByTestId('fork-narrative');
-    // re-pinned on purpose (lane K, 4.4): the pair at the fork point's next height says so; the h1
-    // names the fork point, the tree, the steps and the table name the height's two blocks (it
-    // stood four times in tier 1)
-    expect(story).toHaveTextContent(
-      'On 2023-11-15 two blocks were found at the next height, 50 ms apart.'
-    );
+    // lane K's fix round (the lead's decision): the story names the height again; "at the next
+    // height" was written for a gate's count and had no antecedent in its sentence
+    expect(story).toHaveTextContent('On 2023-11-15 two blocks were found at #11, 50 ms apart.');
     expect(story).toHaveTextContent(
       'This node had followed the block that lost and switched to the other branch.'
     );
@@ -537,8 +534,7 @@ describe('ForkDetailPage (D7 route /forks/<height>/<orphan8>)', () => {
       // U-09 (re-pinned): an unnamed miner is its address at the place's size, head and tail (it
       // was the tail alone): the narrative's head size, the table's row size, the tree's tight;
       // R9 (re-pinned): an address is `ckb1…` and its last 8 at the head and row sizes
-      // re-pinned (lane K, 4.4): "at the next height", the fork point's
-      'On 2023-11-15 two blocks were found at the next height, 50 ms apart, both by the same miner (ckb1…qw93hhsj).'
+      'On 2023-11-15 two blocks were found at #11, 50 ms apart, both by the same miner (ckb1…qw93hhsj).'
     );
     const table = screen.getByRole('table', { name: 'Blocks' });
     expect(within(table).getAllByRole('link', { name: 'ckb1…qw93hhsj' })).toHaveLength(3);

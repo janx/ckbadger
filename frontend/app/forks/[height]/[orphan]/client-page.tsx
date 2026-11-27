@@ -281,16 +281,9 @@ function narrative(data: ReorgDetail): SentencePart[][] {
           ? `, both by the same miner (${minerName(minerAddressOf(block), block.minerPool, 'row')})`
           : ', again both by it'
         : '';
-      // the first pair at the fork point's next height says so (lane K, 4.4): the h1 names the
-      // fork point, and the height's two blocks are named in the tree, the steps and the table
-      // (#21,119,397 stood four times in tier 1)
-      const at =
-        block.number === event.forkPointNumber + 1
-          ? 'at the next height'
-          : `at ${formatBlockNumber(block.number)}`;
       push(
         i === 0
-          ? `On ${formatUtc8Date(block.timestamp)} two blocks were found ${at}, ${gap}${miner}.`
+          ? `On ${formatUtc8Date(block.timestamp)} two blocks were found at ${formatBlockNumber(block.number)}, ${gap}${miner}.`
           : `At ${formatBlockNumber(block.number)} two more, ${gap}${miner}.`
       );
     });
