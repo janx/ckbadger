@@ -1,16 +1,10 @@
 import type { ActivityProtocolAction, CollectionFeedContext, ItemFeedContext } from '@/lib/api';
-import { dotcellActionWord, eventHeadword, type ThingProtocol } from '@/lib/event-words';
-
-/** `.bit` ActionData actions in the identity boards' words (IdentityBit, ID-C1 / ID-C4). */
-export const DOTBIT_ACTION_HEADLINES: Record<string, string> = {
-  confirm_proposal: 'Registered',
-  renew_account: 'Renewed',
-  edit_records: 'Records edited',
-  edit_manager: 'Manager changed',
-  transfer_account: 'Transferred',
-  enable_sub_account: 'Sub-accounts enabled',
-  recycle_expired_account: 'Recycled',
-};
+import {
+  dotbitActionWord,
+  dotcellActionWord,
+  eventHeadword,
+  type ThingProtocol,
+} from '@/lib/event-words';
 
 const NEIGHBOUR_HEADLINES: Record<NonNullable<ItemFeedContext['ringRelink']>['by'], string> = {
   register: 'Neighbour registered',
@@ -63,7 +57,7 @@ function dotbitHeadline(
     const label =
       action === 'transfer_account' && sameOwner
         ? 'Transferred to the same owner'
-        : DOTBIT_ACTION_HEADLINES[action];
+        : dotbitActionWord(action);
     if (label) known.push(label);
     else raw.push(`dotbit:${action}`);
   }

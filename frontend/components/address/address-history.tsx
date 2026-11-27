@@ -47,6 +47,7 @@ import { formatCount } from '@/lib/format-count';
 import { SHORT_FORMS, type ShortSize } from '@/lib/shorten';
 import { PHONE_PART_GAP_PX, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { formatUtc8Date } from '@/lib/utils';
+import { eventWord, type ThingProtocol } from '@/lib/event-words';
 import {
   LARGEST_TX_BYTES,
   MAX_BLOCK_CYCLES,
@@ -69,6 +70,37 @@ interface AddressActivityProps {
 
 const plural = (n: number, noun: string) => formatCount(n, noun);
 
+/** What an object is (`role`) as the protocol whose words name its events. */
+const ROLE_PROTOCOL: Record<'spore' | 'cluster' | 'mnft_token', ThingProtocol> = {
+  spore: 'spore',
+  cluster: 'cluster',
+  mnft_token: 'm-nft',
+};
+
+/**
+ * Objects made or ended in one transaction, each protocol's in its own word from the one vocabulary
+ * (polish lane L's fix round, READ-L L2: "Minted 3 objects" for any protocol): "Minted 2 objects",
+ * "Minted 2 objects, created 1 object" where a Spore cluster was made beside its Spores. An object
+ * the index has not read yet (a pool row's: no `role`) has no protocol to name it by, and says so.
+ */
+function madeOrEnded(
+  objects: readonly RowItemDelta[],
+  event: 'create' | 'end',
+  txHash: string
+): string {
+  const counts = new Map<string, number>();
+  for (const o of objects) {
+    if (o.kind !== 'object') throw new Error(`transaction ${txHash}: ${o.kind} among its objects`);
+    const word = o.role ? eventWord(ROLE_PROTOCOL[o.role], event) : 'not indexed yet';
+    counts.set(word, (counts.get(word) ?? 0) + 1);
+  }
+  const parts = [...counts].map(([word, n]) =>
+    word === 'not indexed yet' ? `${plural(n, 'object')} ${word}` : `${word} ${plural(n, 'object')}`
+  );
+  const text = parts.join(', ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /**
  * What this address's object changes were, as Address.dc.html → History heads them: "Received 9
  * objects · Nervape Special", "Sent 2 objects", "Received 2, sent 1 objects" — counted from this
@@ -90,9 +122,9 @@ function objectHeadline(
   const only = moved.size === 1 ? [...moved][0] : null;
   const movement =
     only === 'mint'
-      ? `Minted ${plural(objects.length, 'object')}`
+      ? madeOrEnded(objects, 'create', txHash)
       : only === 'burn'
-        ? `Burnt ${plural(objects.length, 'object')}`
+        ? madeOrEnded(objects, 'end', txHash)
         : departed === 0
           ? `Received ${plural(arrived, 'object')}`
           : arrived === 0

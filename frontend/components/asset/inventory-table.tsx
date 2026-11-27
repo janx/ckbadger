@@ -23,6 +23,7 @@ import { formatCompositionTier } from '@/lib/asset-utils';
 import type { CSSProperties, ReactNode } from 'react';
 import { COMPOSITION_BADGES } from '@/lib/design-tokens';
 import { cn } from '@/lib/utils';
+import { eventWord, standardProtocol } from '@/lib/event-words';
 import { UNSERVED } from '@/lib/column-rule';
 import { percentOf } from '@/lib/format-unit';
 import {
@@ -205,11 +206,18 @@ const IDENTITY_COUNTS_PX = held(
   counted(widest(WIDEST_ROW_COUNT), 'live'),
   counted(WIDEST_ROW_COUNT, 'holders')
 );
-/** Unavailable ever registered | its standard, at its widest ".bit Cell": 317.4 px. */
+/**
+ * An identity system's count of all it ever made, in its own word (polish lane L's fix round,
+ * READ-L L2: every system said "ever registered", a did:ckb identity is created, a .bit Cell
+ * minted): "ever registered", "ever created", "ever minted" from the one vocabulary.
+ */
+const IDENTITY_STANDARDS = ['dotbit', 'bit_cell', 'dotcell', 'did_ckb'] as const;
+const everMade = (standard: string) => `ever ${eventWord(standardProtocol(standard), 'create')}`;
+/** Unavailable ever registered (the widest word) | its standard, at its widest ".bit Cell": 317.4 px. */
 const IDENTITY_REGISTERED_PX = held(
   'identity registered',
-  counted(widest(WIDEST_ROW_COUNT), 'ever registered'),
-  Math.max(...['dotbit', 'bit_cell', 'dotcell', 'did_ckb'].map((s) => tagPx(formatStandard(s))))
+  Math.max(...IDENTITY_STANDARDS.map((s) => counted(widest(WIDEST_ROW_COUNT), everMade(s)))),
+  Math.max(...IDENTITY_STANDARDS.map((s) => tagPx(formatStandard(s))))
 );
 
 /**
@@ -333,7 +341,7 @@ function InventoryPhoneRow({
     },
     {
       key: 'registered',
-      start: <Counted value={a.totalSupply} noun="ever registered" />,
+      start: <Counted value={a.totalSupply} noun={everMade(a.standard)} />,
       end: a.name !== standard && <RowTag>{standard}</RowTag>,
       budget: IDENTITY_REGISTERED_PX,
     },
@@ -625,7 +633,8 @@ function objectTitle(a: Asset): string {
     a.name || a.id,
     formatStandard(a.standard),
     a.id,
-    `${countText(a.liveCount, 'live', 'live')} of ${countText(a.totalSupply, 'minted', 'minted')}`,
+    // its items' making in their own word: a Spore cluster's minted, an m-NFT class's issued
+    `${countText(a.liveCount, 'live', 'live')} of ${countText(a.totalSupply, eventWord(standardProtocol(a.standard), 'create'), eventWord(standardProtocol(a.standard), 'create'))}`,
     heldTitle(a),
     a.hMultiplier === null
       ? 'CKB held ÷ occupied unavailable'
@@ -701,7 +710,7 @@ function identityTitle(a: Asset): string {
     a.name || a.id,
     ...(a.name === standard ? [] : [standard]),
     countText(a.liveCount, 'live', 'live'),
-    `${countText(a.totalSupply, 'ever registered', 'ever registered')}`,
+    countText(a.totalSupply, everMade(a.standard), everMade(a.standard)),
     countText(a.holdersCount, 'holder', 'holders'),
     heldTitle(a),
   ].join(' · ');
@@ -719,7 +728,9 @@ function identityColumns(): ListColumn<Asset>[] {
       render: (a) => <SystemName asset={a} />,
     },
     countColumn('live', 'Live now', (a) => a.liveCount),
-    countColumn('minted', 'Ever registered', (a) => a.totalSupply),
+    // a column of four systems, each with its own word for being made: its label is none of them
+    // (polish lane L's fix round, READ-L L2); each row's title says its own ("656 ever minted")
+    countColumn('minted', 'All time', (a) => a.totalSupply),
     countColumn('holders', 'Holders', (a) => a.holdersCount),
     HELD_COLUMN,
     {

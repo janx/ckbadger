@@ -33,12 +33,10 @@ export interface CellVersionsProps {
    * largest cell with its free part, as the Object and Mnft boards do.
    */
   life?: boolean;
-  /** The first cell's label in `life` mode ("At minting"; "Issued" for an m-NFT token). */
-  firstLabel?: string;
   /**
    * In `life` mode, versions that are not one cell handed on (an m-NFT token id issued more than
-   * once; re-sync round E, round 7, P2): each is labelled by its own state alone, the first
-   * `firstLabel`, any other "Created", each "· live" or "· spent", and no "Now" / "Moved".
+   * once; re-sync round E, round 7, P2): each is labelled by its own state alone, each by its
+   * protocol's word for being made ("Issued"), each "· live" or "· spent", and no "Now" / "Moved".
    */
   eachByItsState?: boolean;
   /**
@@ -47,11 +45,12 @@ export interface CellVersionsProps {
    */
   lockAddressLabel?: string;
   /**
-   * Outside `life` mode, the protocol whose word for being made names the first cell ("Registered
-   * cell" for a .cell name; `lib/event-words.ts`, polish lane L, 6.2: it read "Minted cell" for every
-   * identity). Required there; `life` mode's labels are its caller's (`firstLabel`).
+   * The protocol whose word for being made names the first cell (`lib/event-words.ts`, polish lane
+   * L, 6.2): "Registered cell" for a .cell name (it read "Minted cell" for every identity); in `life`
+   * mode the first cell is "Minted" for a Spore, "Issued" for an m-NFT token (its fix round, READ-L
+   * L2: they were its callers' "At minting" and "Issued").
    */
-  protocol?: ThingProtocol;
+  protocol: ThingProtocol;
 }
 export function CellVersions({
   history,
@@ -60,13 +59,10 @@ export function CellVersions({
   actions,
   intro,
   life = false,
-  firstLabel = 'At minting',
   eachByItsState = false,
   lockAddressLabel = 'Owner',
   protocol,
 }: CellVersionsProps) {
-  if (!life && protocol === undefined)
-    throw new Error(`${subject} cell versions: no protocol to name its first cell by`);
   const [active, setActive] = useState<string | null>(null);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const foldId = useId();
@@ -104,16 +100,17 @@ export function CellVersions({
     largest === BigInt(0)
       ? '0%'
       : `${Number(((BigInt(capacity) * BigInt(200000)) / largest + BigInt(1)) / BigInt(2)) / 1000}%`;
+  const made = eventHeadword(protocol, 'create');
   const label = (v: ItemCellVersion, i: number) =>
     life && eachByItsState
-      ? `${i === 0 ? firstLabel : 'Created'} · ${v.isLive ? 'live' : 'spent'}`
+      ? `${made} · ${v.isLive ? 'live' : 'spent'}`
       : life
         ? i === 0
-          ? firstLabel
+          ? made
           : v.isLive
             ? 'Now'
             : 'Moved'
-        : `${i === 0 ? `${eventHeadword(protocol!, 'create')} cell` : `Version ${i + 1}`}${v.isLive ? ' · current' : ''}`;
+        : `${i === 0 ? `${made} cell` : `Version ${i + 1}`}${v.isLive ? ' · current' : ''}`;
   const row = (v: ItemCellVersion, i: number) => {
     const key = `${v.txHash}:${v.outputIndex}`;
     // the version's free part, the route's (lane exactness, part B5: it was capacity − occupied, here)

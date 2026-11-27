@@ -32,7 +32,6 @@ const dotbitConfig: IdentityItemDetailConfig = {
     backHref: '/identities/dotbit',
     defaultTitle: '.bit account',
     notFoundMsg: '.bit item not found',
-    recycledMsg: 'Recycled .bit account has no live cell.',
     showExpiry: true,
   },
 };
@@ -50,7 +49,6 @@ const didCkbConfig: IdentityItemDetailConfig = {
     backHref: '/identities/did:ckb',
     defaultTitle: 'did:ckb identity',
     notFoundMsg: 'did:ckb item not found',
-    recycledMsg: 'Recycled did:ckb identity has no live cell.',
     showExpiry: false,
   },
 };

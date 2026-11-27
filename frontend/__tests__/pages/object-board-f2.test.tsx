@@ -322,7 +322,8 @@ it('shows its cell at minting and now, to scale, with what changed (OB-9)', asyn
     'Lock: secp256k1 throughout. Type and data never changed.'
   );
   const rows = within(cell).getAllByRole('article');
-  expect(rows.map((r) => r.querySelector('a')!.textContent)).toEqual(['At minting', 'Now']);
+  // re-pinned on purpose (polish lane L's fix round, READ-L L2): the first cell in Spore's own word
+  expect(rows.map((r) => r.querySelector('a')!.textContent)).toEqual(['Minted', 'Now']);
   expect(rows[0].querySelector('[data-scaled]')).toHaveStyle({ width: '95.938%' });
   expect(rows[1].querySelector('[data-scaled]')).toHaveStyle({ width: '100%' });
 });

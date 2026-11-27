@@ -52,10 +52,11 @@ export function eventWord(protocol: string, event: ThingEvent): string {
   return word;
 }
 
+const headword = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+
 /** The same word as a head or a column label says it: "Minted", "Registered". */
 export function eventHeadword(protocol: string, event: ThingEvent): string {
-  const word = eventWord(protocol, event);
-  return word.charAt(0).toUpperCase() + word.slice(1);
+  return headword(eventWord(protocol, event));
 }
 
 /** An item standard the API serves (`CollectionItem.standard`) as its protocol. */
@@ -79,17 +80,17 @@ export function standardProtocol(standard: string): ThingProtocol {
  * crates/indexer/src/db/writer/dotcell_detector.rs), a word each; an unknown one is an error.
  */
 export const DOTCELL_ACTION_WORDS = {
-  register: 'Registered',
+  register: headword(EVENT_WORDS.dotcell.create),
   register_subname: 'Sub-name registered',
   list: 'Listed for sale',
   cancel_sale: 'Sale cancelled',
   buy: 'Bought',
-  transfer: 'Transferred',
+  transfer: headword(EVENT_WORDS.dotcell.transfer),
   takeover: 'Taken over',
   renew: 'Renewed',
   edit_records: 'Records edited',
   edit_manager: 'Manager changed',
-  recycle: 'Recycled',
+  recycle: headword(EVENT_WORDS.dotcell.end),
   touch: 'Rewritten',
   ring_relink: 'Ring pointer changed',
 } as const satisfies Record<string, string>;
@@ -99,4 +100,26 @@ export function dotcellActionWord(action: string): string {
   if (!Object.prototype.hasOwnProperty.call(DOTCELL_ACTION_WORDS, action))
     throw new Error(`event words: unknown .cell action "${action}"`);
   return DOTCELL_ACTION_WORDS[action as keyof typeof DOTCELL_ACTION_WORDS];
+}
+
+/**
+ * A `.bit` account's DAS actions (ActionData, the witness's own name) in the boards' voice, in the
+ * item feed and the global feed alike (polish lane L's fix round, READ-L L2: the global feed printed
+ * ".bit · confirm proposal" beside its item feed's "Registered"). DAS defines more actions than these;
+ * the set is open, so an action with no word here has none, and its caller says it verbatim, visibly.
+ */
+export const DOTBIT_ACTION_WORDS = {
+  confirm_proposal: headword(EVENT_WORDS.dotbit.create),
+  renew_account: 'Renewed',
+  edit_records: 'Records edited',
+  edit_manager: 'Manager changed',
+  transfer_account: headword(EVENT_WORDS.dotbit.transfer),
+  enable_sub_account: 'Sub-accounts enabled',
+  recycle_expired_account: headword(EVENT_WORDS.dotbit.end),
+} as const satisfies Record<string, string>;
+
+/** A `.bit` DAS action's word, or null for an action the vocabulary has no word for. */
+export function dotbitActionWord(action: string): string | null {
+  if (!Object.prototype.hasOwnProperty.call(DOTBIT_ACTION_WORDS, action)) return null;
+  return DOTBIT_ACTION_WORDS[action as keyof typeof DOTBIT_ACTION_WORDS];
 }

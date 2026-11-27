@@ -21,6 +21,7 @@ import { unitText } from '@/components/ui/units';
 import { ShortId } from '@/components/ui/short-id';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
+import { eventWord } from '@/lib/event-words';
 
 /**
  * "The cluster cell, byte by byte" (consistency C5, Main board tier 2): the current cluster cell's
@@ -230,7 +231,7 @@ export function MnftClassEvidence({
           start: 0,
           end: 20,
           valueHex: issuer,
-          meaning: 'The issuer that created the class.',
+          meaning: `The issuer that ${eventWord('m-nft-class', 'create')} the class.`,
         },
         {
           name: `Class index · big-endian = ${Number.parseInt(index, 16)}`,
@@ -245,7 +246,7 @@ export function MnftClassEvidence({
         aria-label="The class"
         className="text-small grid grid-cols-[88px_minmax(0,1fr)] gap-x-4 gap-y-1.5"
       >
-        <dt className="text-text-dim">issued</dt>
+        <dt className="text-text-dim">{eventWord('m-nft', 'create')}</dt>
         <dd className="text-text m-0">
           {classDetail.issued.toLocaleString('en-US')} · planned{' '}
           {classDetail.total.toLocaleString('en-US')}

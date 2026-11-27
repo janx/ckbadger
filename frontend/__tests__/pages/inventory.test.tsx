@@ -1191,6 +1191,9 @@ describe('Inventory: the first row stands high (polish 2.5)', () => {
 
   it('draws the objects’ composition as its bar and its chips, its figures under the list', async () => {
     window.history.replaceState(null, '', '/inventory/objects');
+    // the objects' own rows (polish lane L's fix round: a row's count is said in its standard's
+    // word, and a token's "xudt" served as an object row has none)
+    vi.mocked(api.getAssets).mockResolvedValue(mockMixedObjectAssets);
     render(<ObjectsPage />);
     await screen.findByRole('table', { name: 'Object collections' });
     const composition = screen.getByRole('group', { name: 'Collections by composition' });
@@ -1217,6 +1220,7 @@ describe('Inventory: the first row stands high (polish 2.5)', () => {
   // re-pinned on purpose (I2, READ-E E1): visible under the list (it was the tab's title)
   it('says what the identities are under their list, with no line between the tab and the list', async () => {
     window.history.replaceState(null, '', '/inventory/identities');
+    vi.mocked(api.getAssets).mockResolvedValue(mockDotbitIdentityAssets);
     render(<IdentitiesPage />);
     const table = await screen.findByRole('table', { name: 'Identity systems' });
     const notes = screen.getByTestId('inventory-notes');
@@ -1246,6 +1250,7 @@ describe('Inventory: the first row stands high (polish 2.5)', () => {
     window.history.replaceState(null, '', '/inventory/objects');
     atViewportWidth(390);
     atContainerWidth(358);
+    vi.mocked(api.getAssets).mockResolvedValue(mockMixedObjectAssets);
     render(<ObjectsPage />);
     const rows = await screen.findByRole('list', { name: 'Object collections, compact' });
     const notes = screen.getByTestId('inventory-notes');

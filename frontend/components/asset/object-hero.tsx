@@ -16,12 +16,15 @@ import { TapOrHoverHint } from '@/components/ui/tap-or-hover-hint';
 import { formatCount, countNoun } from '@/lib/format-count';
 import { ageSeconds, CLOCK_BEHIND } from '@/lib/format-age';
 import { useClockText } from '@/components/ui/utc8-date';
+import { eventHeadword, type ThingProtocol } from '@/lib/event-words';
 
 /**
  * One status pill for an item page: jade while live, the reading ink once gone (OB-15; readability
- * R8: it was the quiet ink on a border near the ground, the head's weakest mark).
+ * R8: it was the quiet ink on a border near the ground, the head's weakest mark). Gone, it says its
+ * protocol's own end from the one vocabulary (polish lane L's fix round, READ-L L2).
  */
-export function LiveBadge({ live, gone }: { live: boolean; gone: 'Melted' | 'Burned' }) {
+export function LiveBadge({ live, protocol }: { live: boolean; protocol: ThingProtocol }) {
+  const gone = eventHeadword(protocol, 'end');
   return (
     <span
       className={cn(
@@ -181,10 +184,12 @@ function timeOf(v: ItemCellVersion): number {
  */
 export function itemLifeSentence(
   versions: readonly ItemCellVersion[],
-  verb: 'Minted' | 'Issued' = 'Minted',
+  protocol: ThingProtocol,
   by?: string,
   lede = false
 ): string {
+  // its making in its protocol's own word, from the one vocabulary (polish lane L's fix round)
+  const verb = eventHeadword(protocol, 'create');
   const first = versions[0];
   const last = versions.at(-1);
   if (!first || !last) throw new Error('item life sentence needs at least one cell version');
@@ -218,8 +223,9 @@ export function itemLifeSentence(
 export function itemLifeAges(
   versions: readonly ItemCellVersion[],
   now: number,
-  verb: 'Minted' | 'Issued' = 'Minted'
+  protocol: ThingProtocol
 ): string {
+  const verb = eventHeadword(protocol, 'create');
   const first = versions[0];
   const last = versions.at(-1);
   if (!first || !last) throw new Error('item life ages need at least one cell version');
@@ -241,19 +247,20 @@ export function itemLifeAges(
  */
 export function ItemLife({
   versions,
-  verb = 'Minted',
+  protocol,
   by,
   lede = false,
 }: {
   versions: readonly ItemCellVersion[];
-  verb?: 'Minted' | 'Issued';
+  /** Whose words its making takes (`lib/event-words.ts`): "Minted" for a Spore, "Issued" for an m-NFT. */
+  protocol: ThingProtocol;
   by?: string;
   /** The page's lede (R8): its path and its state, no figure (`itemLifeSentence`). */
   lede?: boolean;
 }) {
-  const ages = useClockText((now) => itemLifeAges(versions, now, verb));
+  const ages = useClockText((now) => itemLifeAges(versions, now, protocol));
   // a lock the decision refuses fails the sentence in its place, said with the refusal (ruling D7)
-  const read = readPart(() => itemLifeSentence(versions, verb, by, lede));
+  const read = readPart(() => itemLifeSentence(versions, protocol, by, lede));
   if (read.error !== undefined)
     return (
       <PartReadError what="the item’s life" where="the lock it sits under" error={read.error} />

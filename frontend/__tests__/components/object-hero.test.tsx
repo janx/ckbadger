@@ -42,14 +42,16 @@ it('spells durations and lock phrases for prose', () => {
 // default lock's name and is its code hash by data.
 it('says the lock a cell sits under through the decision’s sentence form', () => {
   const at = (lockName: string | null) => v({ timestamp: '0', lockName, isLive: true });
-  expect(itemLifeSentence([at('Nervape Shadow Lock')])).toBe(
+  expect(itemLifeSentence([at('Nervape Shadow Lock')], 'spore')).toBe(
     'Minted to a Nervape Shadow Lock, where it sits now.'
   );
-  expect(itemLifeSentence([at('secp256k1')])).toBe(
+  expect(itemLifeSentence([at('secp256k1')], 'spore')).toBe(
     'Minted to a secp256k1 lock, where it sits now.'
   );
-  expect(itemLifeSentence([at('Omnilock')])).toBe('Minted to an Omnilock, where it sits now.');
-  expect(itemLifeSentence([at(null)])).toBe(
+  expect(itemLifeSentence([at('Omnilock')], 'spore')).toBe(
+    'Minted to an Omnilock, where it sits now.'
+  );
+  expect(itemLifeSentence([at(null)], 'spore')).toBe(
     'Minted to a lock 0x41414141…414141, where it sits now.'
   );
   const args = `0x${'01'.repeat(20)}`;
@@ -62,7 +64,7 @@ it('says the lock a cell sits under through the decision’s sentence form', () 
     lockName: null,
     ownerAddress: ckbAddress({ codeHash: DEFAULT_LOCK_CODE_HASH, hashType: 'data', args }),
   });
-  expect(itemLifeSentence([byData])).toBe(
+  expect(itemLifeSentence([byData], 'spore')).toBe(
     'Minted to a lock 0x9bd7e06f…a3cce8 by data, where it sits now.'
   );
   // the footnote says the same words without the article
@@ -71,7 +73,7 @@ it('says the lock a cell sits under through the decision’s sentence form', () 
   );
   // a cell whose address spells another lock is refused, the cell named
   expect(() =>
-    itemLifeSentence([{ ...byData, lock: { ...byData.lock, hashType: 'type' } }])
+    itemLifeSentence([{ ...byData, lock: { ...byData.lock, hashType: 'type' } }], 'spore')
   ).toThrow(`cell ${byData.txHash}:${byData.outputIndex}`);
 });
 
@@ -81,21 +83,21 @@ it('says the lock a cell sits under through the decision’s sentence form', () 
 it('tells an item’s life from its cell versions', () => {
   const minted = v({ timestamp: '0', lockName: 'secp256k1', isLive: false });
   const moved = v({ timestamp: '30000', lockName: 'Nervape Shadow Lock', isLive: true });
-  expect(itemLifeSentence([{ ...moved, timestamp: '0' }])).toBe(
+  expect(itemLifeSentence([{ ...moved, timestamp: '0' }], 'spore')).toBe(
     'Minted to a Nervape Shadow Lock, where it sits now.'
   );
-  expect(itemLifeSentence([minted, moved])).toBe(
+  expect(itemLifeSentence([minted, moved], 'spore')).toBe(
     'Minted to a secp256k1 lock, then moved 30\u00a0seconds later to a Nervape Shadow Lock, where it sits now.'
   );
   expect(
-    itemLifeSentence([minted, { ...moved, isLive: false, consumedAtBlock: 12 }], 'Issued', 'X')
+    itemLifeSentence([minted, { ...moved, isLive: false, consumedAtBlock: 12 }], 'm-nft', 'X')
   ).toBe('Issued by X to a secp256k1 lock, moved 1 time; its last cell was consumed at block 12.');
   const third = v({ timestamp: String(8 * 86_400_000), lockName: 'JoyID', isLive: true });
-  expect(itemLifeSentence([minted, { ...moved, isLive: false }, third])).toBe(
+  expect(itemLifeSentence([minted, { ...moved, isLive: false }, third], 'spore')).toBe(
     'Minted to a secp256k1 lock, then moved 2 times; the last move put it under a JoyID lock, where it sits now.'
   );
-  expect(itemLifeSentence([minted, moved])).not.toMatch(/ ago/);
-  expect(() => itemLifeSentence([])).toThrow('at least one cell version');
+  expect(itemLifeSentence([minted, moved], 'spore')).not.toMatch(/ ago/);
+  expect(() => itemLifeSentence([], 'spore')).toThrow('at least one cell version');
 });
 
 // Readability R8 (lane p-assets): as an object page's lede the sentence says what it is and
@@ -106,7 +108,7 @@ it('tells an item’s life as a lede: its path and its state, no figure', () => 
   const moved = v({ timestamp: '30000', lockName: 'Nervape Shadow Lock', isLive: true });
   const third = v({ timestamp: String(8 * 86_400_000), lockName: 'JoyID', isLive: true });
   const lede = (versions: ItemCellVersion[]) =>
-    itemLifeSentence(versions, 'Minted', undefined, true);
+    itemLifeSentence(versions, 'spore', undefined, true);
   expect(lede([{ ...moved, timestamp: '0' }])).toBe(
     'Minted to a Nervape Shadow Lock, where it sits now.'
   );
@@ -131,8 +133,8 @@ it('keeps how long ago an item was minted and last moved for the sentence’s ho
   const now = 10 * 86_400_000;
   const minted = v({ timestamp: '0', lockName: 'secp256k1', isLive: false });
   const third = v({ timestamp: String(8 * 86_400_000), lockName: 'JoyID', isLive: true });
-  expect(itemLifeAges([minted], now)).toBe('minted 10\u00a0days ago');
-  expect(itemLifeAges([minted, third], now, 'Issued')).toBe(
+  expect(itemLifeAges([minted], now, 'spore')).toBe('minted 10\u00a0days ago');
+  expect(itemLifeAges([minted, third], now, 'm-nft')).toBe(
     'issued 10\u00a0days ago · last moved 2\u00a0days ago'
   );
 });
@@ -144,18 +146,18 @@ it('reads an age through the one age rule when this device’s clock is behind',
   const minted = v({ timestamp: '600000', lockName: 'secp256k1', isLive: false });
   const moved = v({ timestamp: '900000', lockName: 'JoyID', isLive: true });
   // a minute behind the mint: no age, the clock-behind sentence
-  expect(itemLifeAges([minted], 540_000)).toBe("minted: this device's clock is behind");
-  expect(itemLifeAges([minted, moved], 660_000, 'Issued')).toBe(
+  expect(itemLifeAges([minted], 540_000, 'spore')).toBe("minted: this device's clock is behind");
+  expect(itemLifeAges([minted, moved], 660_000, 'm-nft')).toBe(
     "issued 1 minute ago · last moved: this device's clock is behind"
   );
   // within the 15 s consensus allows: age zero
-  expect(itemLifeAges([minted], 590_000)).toBe('minted under a second ago');
+  expect(itemLifeAges([minted], 590_000, 'spore')).toBe('minted under a second ago');
 });
 
 it('tells a move without a duration when the later header time runs backwards', () => {
   const minted = v({ timestamp: '900000', lockName: 'secp256k1', isLive: false });
   const moved = v({ timestamp: '880000', lockName: 'Nervape Shadow Lock', isLive: true });
-  expect(itemLifeSentence([minted, moved])).toBe(
+  expect(itemLifeSentence([minted, moved], 'spore')).toBe(
     'Minted to a secp256k1 lock, then moved to a Nervape Shadow Lock, where it sits now.'
   );
 });
@@ -253,13 +255,14 @@ describe('the cell’s life in one sentence, in the state it is in', () => {
 
 it('pairs every composition tier with one sentence and keeps Live one style', () => {
   expect(Object.keys(COMPOSITION_SENTENCES)).toHaveLength(6);
-  const { rerender } = render(<LiveBadge live gone="Melted" />);
+  const { rerender } = render(<LiveBadge live protocol="spore" />);
   expect(screen.getByText('Live')).toHaveClass('text-jade');
-  rerender(<LiveBadge live={false} gone="Melted" />);
+  rerender(<LiveBadge live={false} protocol="spore" />);
   // Re-pinned on purpose (readability R8, lane p-assets): a gone object's state reads in the
   // reading ink on a border that shows (it was the quiet ink on a border near the ground)
-  expect(screen.getByText('Melted')).toHaveClass('text-text', 'border-text-dim');
-  expect(screen.getByText('Melted').className).not.toMatch(/text-text-dim|border-base-border/);
+  // polish lane L's fix round (READ-L L2): the gone pill says its protocol's end, the vocabulary's
+  expect(screen.getByText('Burned')).toHaveClass('text-text', 'border-text-dim');
+  expect(screen.getByText('Burned').className).not.toMatch(/text-text-dim|border-base-border/);
 });
 
 it('lists readable traits only and reports hover', () => {

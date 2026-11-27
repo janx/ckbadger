@@ -475,7 +475,8 @@ describe('Objects table on the row rules (table-rows L2-2)', () => {
     const table = mount();
     expect(within(table).getAllByRole('row')[2]).toHaveAttribute(
       'title',
-      `Santa · m-NFT · ${mnft.id} · 2,712 live of 2,811 minted · 400 CKB held · 400 CKB occupied (100.00%) · CKB held ÷ occupied ×1.00`
+      // re-pinned on purpose (polish lane L's fix round, READ-L L2): an m-NFT class's items are issued
+      `Santa · m-NFT · ${mnft.id} · 2,712 live of 2,811 issued · 400 CKB held · 400 CKB occupied (100.00%) · CKB held ÷ occupied ×1.00`
     );
   });
 });
@@ -516,7 +517,7 @@ describe('Identity systems table on the row rules (table-rows L2-3)', () => {
     expect(within(table).getAllByRole('columnheader').map(headText)).toEqual([
       'System',
       'Live now',
-      'Ever registered',
+      'All time',
       'Holders',
       'CKB held in its cells',
       'Occupied',
@@ -550,14 +551,17 @@ describe('Identity systems table on the row rules (table-rows L2-3)', () => {
     expect(occupied).toHaveTextContent(/^133$/);
     expect(occupied.querySelector('[data-ckb-amount]')).toHaveAttribute('title', '133.0000005 CKB');
     expect(occupied.querySelector('[data-ckb-amount]')).toHaveClass('whitespace-nowrap');
-    expect(cellUnder(table, 2, 'Ever registered')).toHaveTextContent('656');
+    // re-pinned on purpose (polish lane L's fix round, READ-L L2): the column holds four systems,
+    // each with its own word for being made, so its label is none of them
+    expect(cellUnder(table, 2, 'All time')).toHaveTextContent('656');
   });
 
   it('keeps every digit in the row title', () => {
     const table = mount();
     expect(within(table).getAllByRole('row')[2]).toHaveAttribute(
       'title',
-      'Cellula .bit · .bit Cell · 541 live · 656 ever registered · 366 holders · 400 CKB held · 133.0000005 CKB occupied (33.25%)'
+      // re-pinned on purpose (polish lane L's fix round): a .bit Cell is minted, in its own word
+      'Cellula .bit · .bit Cell · 541 live · 656 ever minted · 366 holders · 400 CKB held · 133.0000005 CKB occupied (33.25%)'
     );
   });
 });
@@ -571,6 +575,12 @@ describe('Identity systems table on the row rules (table-rows L2-3)', () => {
 // gap after every column but the last. The name column is the flexible one: its marks and tags at
 // their widest and 12 characters of the name at its minimum, the rest of the container beyond it;
 // a longer name ends in the one ellipsis (the row's title holds it whole).
+/**
+ * A row of `assetType` with a standard of its class (polish lane L's fix round: an object row's and
+ * an identity row's count is said in its standard's own word, and a token's "xudt" has none).
+ */
+const standardOf = (assetType: string) =>
+  assetType === 'object' ? 'spore' : assetType === 'identity' ? 'dotbit' : 'xudt';
 describe('inventory columns budgeted from what they hold (readability F3-e)', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
@@ -650,7 +660,7 @@ describe('inventory columns budgeted from what they hold (readability F3-e)', ()
     (assetType, label, budgets, numbers) => {
       expect(budgets).toEqual(numbers);
       const sum = budgets.reduce((s: number, w: number) => s + w, 0);
-      const rows = [{ ...asset, assetType }];
+      const rows = [{ ...asset, assetType, standard: standardOf(assetType) }];
       const { unmount } = render(<InventoryRows assetType={assetType} rows={rows} />);
       const table = screen.getByRole('table', { name: label });
       const cols = Array.from(table.querySelectorAll('col')).map((c) => (c as HTMLElement).style);
@@ -698,8 +708,8 @@ describe('CKB held is a right-aligned figure under its head, with no bar (readab
       <InventoryRows
         assetType={assetType}
         rows={[
-          { ...asset, assetType },
-          { ...rich, assetType },
+          { ...asset, assetType, standard: standardOf(assetType) },
+          { ...rich, assetType, standard: standardOf(assetType) },
         ]}
       />
     );

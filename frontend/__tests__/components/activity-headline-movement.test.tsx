@@ -166,6 +166,24 @@ it('names a .cell ring_relink as the ring pointer it changed, without throwing',
     })
   );
 });
+
+// polish lane L's fix round (READ-L L2): a .bit action in the global feed takes the vocabulary's
+// word, the one its item's own feed says (it printed the raw action, ".bit · confirm proposal",
+// beside "Registered"); a DAS action the vocabulary has no word for is said verbatim, as there
+it('names a .bit action in the vocabulary’s words, an unknown DAS action verbatim', () => {
+  const dotbit = (action: string) => ({
+    protocol: 'dotbit',
+    protocolName: '.bit',
+    action,
+    metadata: {},
+  });
+  expect(protocolActionLabel(dotbit('confirm_proposal'))).toBe('.bit · Registered');
+  expect(protocolActionLabel(dotbit('recycle_expired_account'))).toBe('.bit · Recycled');
+  expect(protocolActionLabel(dotbit('transfer_account'))).toBe('.bit · Transferred');
+  expect(protocolActionLabel(dotbit('lock_account_for_cross_chain'))).toBe(
+    '.bit · lock account for cross chain'
+  );
+});
 it('shows a register beside the ring_relink it caused in one transaction', () => {
   const activity: GlobalActivity = activityRead<GlobalActivity>({
     ...feedSamples.tokenTransfer,

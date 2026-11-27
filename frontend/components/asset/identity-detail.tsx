@@ -162,10 +162,12 @@ function identityState(
 ): IdentityState | null {
   if (kind === 'dotcell') {
     if (!dotcell) throw new Error('.cell page without its name detail');
-    return dotcell.state;
+    // a recycled name is the .cell's end (polish lane L's fix round, READ-L L2)
+    return dotcell.state === 'recycled' ? 'ended' : dotcell.state;
   }
-  if (kind === 'did') return isLive ? 'live' : 'inactive';
-  if (!isLive) return kind === 'dotbit' ? 'recycled' : 'inactive';
+  // no live cell: the protocol's own end, worded by the badge from the one vocabulary
+  if (!isLive) return 'ended';
+  if (kind === 'did') return 'live';
   if (!term) return null;
   return term.kind === 'term' && now >= term.expiresAt ? 'expired' : 'live';
 }
@@ -323,7 +325,7 @@ export function CanonicalIdentityDetail({
       status={
         <>
           {kind === 'bit-cell' && <span className="text-text-dim text-small">.bit Cell</span>}
-          {state && <IdentityStatusBadge state={state} />}
+          {state && <IdentityStatusBadge state={state} protocol={KIND_PROTOCOL[kind]} />}
         </>
       }
       identity={

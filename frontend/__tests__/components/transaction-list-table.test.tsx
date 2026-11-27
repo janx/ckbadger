@@ -445,7 +445,9 @@ describe('TransactionListTable (Transactions board, TX-25 / TX-26 / D5)', () => 
           {
             protocol: 'dotbit',
             protocolName: '.bit',
-            action: 'recycle_expired_account',
+            // a DAS action the vocabulary has no word for, said verbatim (polish lane L's fix round:
+            // recycle_expired_account now reads "Recycled", too short to wrap)
+            action: 'lock_account_for_cross_chain',
             metadata: { accountId: '0x' + 'da'.repeat(20) },
           },
         ],
@@ -456,10 +458,10 @@ describe('TransactionListTable (Transactions board, TX-25 / TX-26 / D5)', () => 
     const [, first, second] = within(table).getAllByRole('row');
     const headline = (row: HTMLElement) =>
       row.querySelectorAll('td')[2].querySelector('.flex-wrap')!.firstElementChild as HTMLElement;
-    expect(headline(first)).toHaveTextContent('.bit · recycle expired account');
+    expect(headline(first)).toHaveTextContent('.bit · lock account for cross chain');
     expect(
       Array.from(headline(first).querySelectorAll('[data-dotted-item]')).map((p) => p.textContent)
-    ).toEqual(['.bit', ' · recycle expired account']);
+    ).toEqual(['.bit', ' · lock account for cross chain']);
     expect(headline(second)).toHaveTextContent('CKB Transfer');
     for (const row of [first, second]) {
       expect(headline(row)).not.toHaveClass('whitespace-nowrap');

@@ -1,9 +1,6 @@
+import { dotbitActionWord } from '@/lib/event-words';
 import { describe, expect, it } from 'vitest';
-import {
-  collectionFeedHeadline,
-  itemFeedHeadline,
-  DOTBIT_ACTION_HEADLINES,
-} from '@/lib/feed-headlines';
+import { collectionFeedHeadline, itemFeedHeadline } from '@/lib/feed-headlines';
 import type { ActivityProtocolAction, CollectionFeedContext, ItemFeedContext } from '@/lib/api';
 
 const TX = '0x' + 'f9'.repeat(32);
@@ -106,7 +103,8 @@ describe('itemFeedHeadline · .bit board wording (ID-C1, ID-C4)', () => {
     ['enable_sub_account', 'Sub-accounts enabled'],
     ['recycle_expired_account', 'Recycled'],
   ])('dotbit:%s reads "%s"', (action, text) => {
-    expect(DOTBIT_ACTION_HEADLINES[action]).toBe(text);
+    // polish lane L's fix round (READ-L L2): the words are the vocabulary's, one place
+    expect(dotbitActionWord(action)).toBe(text);
     expect(
       itemFeedHeadline(
         itemCtx({ protocolActions: [`dotbit:${action}`] }),

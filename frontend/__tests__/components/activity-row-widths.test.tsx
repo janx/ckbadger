@@ -233,9 +233,9 @@ describe('activity detail lines (A12c: repeats collapse, long call runs fold)', 
     const { container } = render(<ActivityRow activity={dotbitRegistration()} />);
     const lines = [...container.querySelectorAll('[data-role="detail"]')].map((l) => l.textContent);
     // PA-25 (re-pinned): a run carries the separator before it, hidden when the run starts a line
-    expect(lines.filter((t) => t?.includes('confirm proposal'))).toEqual([
-      ' · .bit · confirm proposal ×18',
-    ]);
+    // re-pinned on purpose (polish lane L's fix round, READ-L L2): the vocabulary's word for a
+    // .bit confirm_proposal (it printed the raw action, "confirm proposal")
+    expect(lines.filter((t) => t?.includes('Registered'))).toEqual([' · .bit · Registered ×18']);
   });
 
   it('says 29 calls of one lock once, ×29, every call with its args in the hover', () => {

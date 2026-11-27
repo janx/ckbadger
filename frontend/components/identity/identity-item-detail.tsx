@@ -35,7 +35,6 @@ export interface IdentityItemDetailConfig {
     backHref: string;
     defaultTitle: string;
     notFoundMsg: string;
-    recycledMsg: string;
     showExpiry: boolean;
     showVisualization?: boolean;
   };
