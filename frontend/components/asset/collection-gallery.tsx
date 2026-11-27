@@ -249,6 +249,9 @@ const STATUS_VALUES: readonly FilterValue<ItemStatusFilter>[] = (
   ['all', 'live', 'recycled'] as const
 ).map((key) => ({ key, label: STATUS_WORDS[key] }));
 
+/** The characters of a name the list's name column holds on one line before it wraps (lane K). */
+const NAME_ROOM_CHARS = 40;
+
 export function CollectionItems({ id, kind, tier = null, onFirstAnswer }: CollectionItemsProps) {
   const [search, setSearch] = useState(''),
     // Live first: live cells are the state (DATA_DESIGN); a .bit collection is 97 % recycled names,
@@ -356,6 +359,15 @@ export function CollectionItems({ id, kind, tier = null, onFirstAnswer }: Collec
       ),
     },
   ]);
+  // Lane K (4.4): the table ends with its data. Its name column takes what a name needs, up to 40
+  // characters at the key's 14 px (336 and the gap; a longer one wraps between its words), not
+  // the section's slack: the name stood at x = 104 and its holder at x = 1,097, nothing between.
+  // The pager stands under the table, in its box.
+  const nameColumn = columns[0];
+  const listMaxPx =
+    columns.reduce((sum, c) => sum + c.minWidth, 0) -
+    nameColumn.minWidth +
+    columnPx(textPx(NAME_ROOM_CHARS, fontPx('body')) + CELL_GAP_PX);
   return (
     <section aria-label="Collection items" className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -382,7 +394,10 @@ export function CollectionItems({ id, kind, tier = null, onFirstAnswer }: Collec
         </div>
       </div>
       {query.data ? (
-        <>
+        <div data-list-box className="min-w-0 space-y-4" style={{ maxWidth: listMaxPx }}>
+          {/* the list's order, said (lane K, 4.4: nothing said what it was sorted by): the route
+              walks a collection's items by their ids, which no reader sees as an order */}
+          <p className="text-text-dim text-small">In id order</p>
           <AssetReadState label="collection items" error={query.error} retained />
           {/* Readability P2: a list with its column heads (its rows were three bare values, the
               block a lone number at the far right), each row once what differs: the standard is
@@ -410,7 +425,7 @@ export function CollectionItems({ id, kind, tier = null, onFirstAnswer }: Collec
               {...itemsAt}
             />
           )}
-        </>
+        </div>
       ) : (
         <AssetReadState label="collection items" error={query.error} read={query} />
       )}
