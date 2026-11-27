@@ -11,10 +11,13 @@ import { ckbAmountText } from '@/lib/amount-form';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
 import { percentFigure } from '@/lib/format-unit';
+import { rewardPayment } from '@/lib/block-reward';
+import { unitText } from '@/components/ui/units';
 
 type RewardBlock = Pick<
   Block,
   | 'number'
+  | 'confirmations'
   | 'miningReward'
   | 'miningRewardTxHash'
   | 'rewardBreakdown'
@@ -69,28 +72,23 @@ export function RewardBreakdown({
   proposalFeesError?: Error | null;
 }) {
   const context = `Block ${block.number} reward`;
-  if (!block.rewardBreakdown || block.miningReward === null) {
-    // statements: genesis has no reward, or which block's cellbase pays it (R3; lane P1 follow-up)
+  const payment = rewardPayment(block);
+  if (payment.kind !== 'paid') {
+    // statements: genesis has no reward, or which block's cellbase pays it and in how many blocks,
+    // that block no link while it is not mined (polish lane H, 2.4: "it is not indexed yet" said
+    // the protocol's delay as the indexer's)
     return (
       <p className="text-text text-small max-w-measure">
-        {block.number === 0 ? (
-          'Genesis has no mining reward.'
-        ) : (
-          <>
-            The reward is paid by the cellbase of{' '}
-            {block.rewardFinalizesAt === null ? (
-              'a later block'
-            ) : (
-              <Link look="inline" href={`/blocks/${block.rewardFinalizesAt}`}>
-                {formatBlockNumber(block.rewardFinalizesAt)}
-              </Link>
+        {payment.kind === 'none'
+          ? 'Genesis has no mining reward.'
+          : unitText(
+              `The reward is paid by the cellbase of ${formatBlockNumber(payment.at)}, in ${formatCount(payment.inBlocks, 'block')}.`
             )}
-            ; it is not indexed yet.
-          </>
-        )}
       </p>
     );
   }
+  if (!block.rewardBreakdown || block.miningReward === null)
+    throw new Error(`${context}: paid in ${formatBlockNumber(payment.at)} with no breakdown`);
   const total = parseShannons(block.miningReward, `${context} total`);
   const fees = parseShannons(block.totalFees, `${context} fees`);
   const parts = (

@@ -1,0 +1,61 @@
+import type { Block } from '@/lib/api';
+import { formatBlockNumber } from '@/lib/format-block';
+import { parseShannons } from '@/lib/ckb-decimal';
+
+/**
+ * Where a block's reward is paid, in the chain's terms (polish 2026-11-26, finding 2.4, lane H).
+ *
+ * CKB pays block N's reward in the cellbase of a later block: the finalization delay is the
+ * proposal window's farthest distance plus one (`finalization_delay_length`, 10 + 1 on mainnet;
+ * ckb-reward-calculator's `finalize_block_reward` pays the target `number − 11`), so block N + 11
+ * pays block N. The API serves that height as `rewardFinalizesAt` (from the network's consensus
+ * window), the reward once the node has finalized it and its paying cellbase is in the store, and
+ * the store's tip in the block's `confirmations` (tip − N + 1), all in one read view.
+ *
+ * - `none`: genesis, which nobody mined.
+ * - `paid`: the reward, and the block whose cellbase paid it.
+ * - `pending`: the block whose cellbase will pay it, not mined yet, and how many blocks remain
+ *   (that block − the tip). A block not mined yet is never a link.
+ *
+ * A reward not served when the paying block is already at or below the tip is a broken invariant
+ * (the node finalizes a block exactly when its N + 11 is on the chain, which the store follows),
+ * and so is a payer other than the one the protocol names: both are refused, naming the block.
+ */
+export type RewardPayment =
+  | { kind: 'none' }
+  | { kind: 'paid'; at: number; reward: bigint }
+  | { kind: 'pending'; at: number; inBlocks: number };
+
+export type RewardBlock = Pick<
+  Block,
+  'number' | 'confirmations' | 'miningReward' | 'rewardPaidAtBlock' | 'rewardFinalizesAt'
+>;
+
+export function rewardPayment(block: RewardBlock): RewardPayment {
+  const where = `Block ${formatBlockNumber(block.number).slice(1)}`;
+  if (block.number === 0) {
+    if (block.miningReward !== null || block.rewardFinalizesAt !== null)
+      throw new Error(`${where}: genesis is mined by no one, yet a reward is served for it`);
+    return { kind: 'none' };
+  }
+  const at = block.rewardFinalizesAt;
+  if (at === null) throw new Error(`${where}: no block named to pay its reward`);
+  if (block.miningReward === null) {
+    if (block.rewardPaidAtBlock !== null)
+      throw new Error(
+        `${where}: a paying block but no reward (${formatBlockNumber(block.rewardPaidAtBlock)})`
+      );
+    const tip = block.number + block.confirmations - 1;
+    const inBlocks = at - tip;
+    if (inBlocks <= 0)
+      throw new Error(
+        `${where}: its reward is not served, though ${formatBlockNumber(at)}, whose cellbase pays it, is at or below the tip ${formatBlockNumber(tip)}`
+      );
+    return { kind: 'pending', at, inBlocks };
+  }
+  if (block.rewardPaidAtBlock !== at)
+    throw new Error(
+      `${where}: its reward is paid in ${block.rewardPaidAtBlock === null ? 'no block' : formatBlockNumber(block.rewardPaidAtBlock)}, where the protocol pays it in ${formatBlockNumber(at)}`
+    );
+  return { kind: 'paid', at, reward: parseShannons(block.miningReward, `${where} reward`) };
+}

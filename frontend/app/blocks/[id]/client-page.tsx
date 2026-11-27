@@ -24,6 +24,7 @@ import { BlockPosition } from '@/components/blocks/block-position';
 import { BlockTransactionsTable } from '@/components/blocks/block-transactions-table';
 import { RewardBreakdown, RewardPaidBy } from '@/components/blocks/reward-breakdown';
 import { decodeDaoHeader } from '@/lib/dao-header';
+import { rewardPayment } from '@/lib/block-reward';
 import { DaoHeaderFields } from '@/components/blocks/dao-header-fields';
 import { getUncleDetailHref } from '@/lib/detail-routes';
 import { Pager } from '@/components/ui/pager';
@@ -308,6 +309,7 @@ export default function BlockDetailPage() {
     dao: block.rawHeader.dao,
   };
   const dao = decodeDaoHeader(block.rawHeader.dao, `Block ${block.number}`);
+  const reward = rewardPayment(block);
   // Proposals are a second read: an uncle this block read does not list (a reorg between the
   // two) is shown as text, not linked by a guessed position (#6).
   const uncleIndex = (hash: string) => block.uncles.findIndex((uncle) => uncle.hash === hash);
@@ -416,28 +418,34 @@ export default function BlockDetailPage() {
               },
               {
                 label: 'reward',
-                // genesis is mined by no one: its reward is not pending, there is none
+                // In the chain's words (polish lane H, 2.4): genesis has none; a paid reward, and
+                // the block whose cellbase paid it; else the block whose cellbase will pay it and
+                // the blocks still to be mined, that block no link while it is not mined (it said
+                // "Not finalized yet", as if the protocol's delay were the indexer's).
                 value:
-                  block.miningReward !== null ? (
+                  reward.kind === 'paid' ? (
                     <CkbAmount
                       form="exact"
-                      shannons={parseShannons(block.miningReward, `block ${block.number} reward`)}
+                      shannons={reward.reward}
                       signed={false}
                       tone="inherit"
                     />
-                  ) : block.number === 0 ? (
-                    'None: genesis has no miner'
+                  ) : reward.kind === 'pending' ? (
+                    `paid by the cellbase of ${formatBlockNumber(reward.at)}`
                   ) : (
-                    'Not finalized yet'
+                    'None: genesis has no miner'
                   ),
-                note: block.rewardPaidAtBlock !== null && (
-                  <>
-                    paid in{' '}
-                    <Link look="inline" href={`/blocks/${block.rewardPaidAtBlock}`}>
-                      {formatBlockNumber(block.rewardPaidAtBlock)}
-                    </Link>
-                  </>
-                ),
+                note:
+                  reward.kind === 'paid' ? (
+                    <>
+                      paid in{' '}
+                      <Link look="inline" href={`/blocks/${reward.at}`}>
+                        {formatBlockNumber(reward.at)}
+                      </Link>
+                    </>
+                  ) : reward.kind === 'pending' ? (
+                    unitNode(`in ${formatCount(reward.inBlocks, 'block')}`)
+                  ) : undefined,
               },
             ],
           }}

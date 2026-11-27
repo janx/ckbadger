@@ -195,6 +195,32 @@ describe('BlockDetailPage', () => {
     );
   });
 
+  // Polish lane H (2.4): a reward not paid yet is said in the chain's words — the cellbase of the
+  // block that pays it (N + 11, the API's `rewardFinalizesAt`) and how many blocks until it is
+  // mined — and a block not mined yet is no link. It said "Not finalized yet", and the evidence
+  // tier "it is not indexed yet", as if the rule were the indexer's delay.
+  it('says where a reward not paid yet is paid, in the chain’s words, and links no block not mined', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({
+      ...mockBlock,
+      confirmations: 3, // the tip is #8,775,640, nine blocks before #8,775,649 pays the reward
+      miningReward: null,
+      miningRewardTxHash: null,
+      rewardBreakdown: null,
+      rewardPaidAtBlock: null,
+    });
+    render(<BlockDetailPage />);
+    const strip = await screen.findByRole('group', { name: 'Block status' });
+    expect(factsOf(strip)[3]).toEqual([
+      'reward',
+      'paid by the cellbase of #8,775,649 · in 9 blocks',
+    ]);
+    expect(screen.queryByRole('link', { name: '#8,775,649' })).toBeNull();
+    expect(document.body).not.toHaveTextContent(/not finalized|not indexed/i);
+    expect(screen.getByText(/The reward is paid by the cellbase of/)).toHaveTextContent(
+      'The reward is paid by the cellbase of #8,775,649, in 9 blocks.'
+    );
+  });
+
   // Lane D2b: the block's strip stands in one row at 1280 (its content is 1,232 px): the note "N s
   // after its parent" made it 1,327.6 px and two rows; it is a fact of the evidence tier now. The
   // arithmetic, from the strip as drawn, with the widest real values: a 20,000,000-confirmation
@@ -206,6 +232,9 @@ describe('BlockDetailPage', () => {
       ...mockBlock,
       confirmations: 20_000_000,
       rewardPaidAtBlock: 21_000_011,
+      // re-pinned on purpose (polish lane H, 2.4): the page refuses a payer other than the one the
+      // protocol names, so the API's two fields agree
+      rewardFinalizesAt: 21_000_011,
     });
     render(<BlockDetailPage />);
     const strip = await screen.findByRole('group', { name: 'Block status' });
