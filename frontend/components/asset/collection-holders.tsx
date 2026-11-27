@@ -28,7 +28,7 @@ import { CLASS_COLORS, type AssetClass } from '@/lib/design-tokens';
 import { ConcentrationBar } from '@/components/ui/concentration-bar';
 import {
   HolderBoard,
-  holderGroupNames,
+  holderGroups,
   holderShare,
   holderShareColumn,
   holderShareScale,
@@ -445,17 +445,17 @@ function ScopedCollectionHolders({
     const topTen = held.reduce((sum, n) => sum + n, BigInt(0));
     if (topTen > total)
       throw new Error(`${ranked}: the top ten hold ${topTen} of ${total} live ${words.many}`);
-    const [largest, nextNine, others] = holderGroupNames(listTotal(read, ranked));
+    const largest = held[0] ?? BigInt(0);
     return (
       <ConcentrationBar
         label={`Share of ${words.many}`}
         assetClass={assetClass}
         total={total}
-        groups={[
-          { label: largest, value: held[0] ?? BigInt(0) },
-          { label: nextNine, value: topTen - (held[0] ?? BigInt(0)) },
-          { label: others, value: total - topTen },
-        ]}
+        groups={holderGroups(
+          listTotal(read, ranked),
+          [largest, topTen - largest, total - topTen],
+          ranked
+        )}
       />
     );
   };

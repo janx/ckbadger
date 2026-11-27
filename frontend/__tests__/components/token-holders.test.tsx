@@ -42,6 +42,16 @@ const distribution: TokenDistribution = {
   ],
 };
 describe('Token distribution', () => {
+  // Lane K fix round (READ-K K8): two holders are the largest and the next one; no "Others 0.00%"
+  it('draws no group of no holders in the share of supply', () => {
+    render(<TokenDistributionView where="token 0xabc" distribution={distribution} symbol="T" />);
+    const bar = screen.getByRole('img', { name: /^Share of supply:/ });
+    expect(bar.getAttribute('aria-label')).toMatch(
+      /^Share of supply: Largest holder \S+, Next 1 \S+$/
+    );
+    expect(bar.querySelectorAll('[data-segment]')).toHaveLength(2);
+  });
+
   it('uses exact same-response totals and keeps raw bucket boundaries honest', () => {
     const { rerender } = render(
       <TokenDistributionView where="token 0xabc" distribution={distribution} symbol="T" />

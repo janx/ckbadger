@@ -1,7 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import {
   HolderBoard,
-  holderGroupNames,
+  holderGroups,
   holderShare,
   holderShareColumn,
   holderShareScale,
@@ -25,11 +25,36 @@ describe('who holds it: the one board', () => {
     );
   });
 
-  it('names the share bar’s groups by how many hold it', () => {
-    expect(holderGroupNames(219)).toEqual(['Largest holder', 'Next 9', 'Other 209']);
-    expect(holderGroupNames(4)).toEqual(['Largest holder', 'Next 3', 'Others']);
-    expect(holderGroupNames(1)).toEqual(['Largest holder', 'Next 0', 'Others']);
-    expect(() => holderGroupNames(-1)).toThrow(/not a count of holders/);
+  // re-pinned (lane K fix round, READ-K K8): a group of no holders is no group. One holder read
+  // "Largest holder 100.00% · Next 0 0.00% · Others 0.00%", three "· Others 0.00%".
+  it('names the share bar’s groups by how many hold it, and draws no group of no holders', () => {
+    const b = (n: number) => BigInt(n);
+    expect(holderGroups(219, [b(50), b(30), b(20)], 'refused')).toEqual([
+      { label: 'Largest holder', value: b(50) },
+      { label: 'Next 9', value: b(30) },
+      { label: 'Other 209', value: b(20) },
+    ]);
+    expect(holderGroups(11, [b(5), b(4), b(1)], 'refused').map((g) => g.label)).toEqual([
+      'Largest holder',
+      'Next 9',
+      'Other 1',
+    ]);
+    expect(holderGroups(4, [b(5), b(3), b(0)], 'refused')).toEqual([
+      { label: 'Largest holder', value: b(5) },
+      { label: 'Next 3', value: b(3) },
+    ]);
+    expect(holderGroups(1, [b(5), b(0), b(0)], 'refused')).toEqual([
+      { label: 'Largest holder', value: b(5) },
+    ]);
+    expect(holderGroups(0, [b(0), b(0), b(0)], 'refused')).toEqual([]);
+    expect(() => holderGroups(-1, [b(0), b(0), b(0)], 'refused')).toThrow(/not a count of holders/);
+    // a group of no holders that holds an amount is refused, never dropped
+    expect(() => holderGroups(4, [b(5), b(3), b(2)], 'a token')).toThrow(
+      'a token: no holder past the first 4, yet the others hold 2'
+    );
+    expect(() => holderGroups(1, [b(5), b(1), b(0)], 'a token')).toThrow(
+      'a token: no holder past the first 1, yet the next hold 1'
+    );
   });
 
   it('draws the share bar and the line said once over the two tables, which stand on one grid', () => {

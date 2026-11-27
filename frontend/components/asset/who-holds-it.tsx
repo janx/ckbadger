@@ -49,18 +49,36 @@ export function holderShareScale(shares: readonly HolderShare[]): number {
 }
 
 /**
- * The share bar's three groups' names, by how many hold it: the largest holder, the next nine (or
- * as many as there are), the others ("Other 209" past ten holders).
+ * The share bar's groups, by how many hold it: the largest holder, the next nine (or as many as
+ * there are), the others ("Other 209" past ten holders). A group of no holders is no group (READ-K
+ * K8: one holder read "Largest holder 100.00% · Next 0 0.00% · Others 0.00%"): it is not drawn and
+ * not named, for a token and a collection alike; one that holds an amount is refused.
  */
-export function holderGroupNames(holders: number): readonly [string, string, string] {
+export function holderGroups(
+  holders: number,
+  [largest, next, others]: readonly [bigint, bigint, bigint],
+  refusal: string
+): { label: string; value: bigint }[] {
   if (!Number.isSafeInteger(holders) || holders < 0)
     throw new Error(`Who holds it: ${holders} is not a count of holders`);
-  const next = Math.max(Math.min(9, holders - 1), 0);
-  return [
-    'Largest holder',
-    `Next ${next}`,
-    holders > 10 ? `Other ${(holders - 10).toLocaleString('en-US')}` : 'Others',
+  const nextHolders = Math.min(9, Math.max(holders - 1, 0));
+  const otherHolders = Math.max(holders - 10, 0);
+  const groups = [
+    { holders: Math.min(holders, 1), label: 'Largest holder', words: 'largest', value: largest },
+    { holders: nextHolders, label: `Next ${nextHolders}`, words: 'next', value: next },
+    {
+      holders: otherHolders,
+      label: `Other ${otherHolders.toLocaleString('en-US')}`,
+      words: 'others',
+      value: others,
+    },
   ];
+  for (const group of groups)
+    if (group.holders === 0 && group.value !== BigInt(0))
+      throw new Error(
+        `${refusal}: no holder past the first ${holders}, yet the ${group.words} hold ${group.value}`
+      );
+  return groups.filter((group) => group.holders > 0).map(({ label, value }) => ({ label, value }));
 }
 
 /**

@@ -123,9 +123,16 @@ describe('Collection holders', () => {
     // live objects its ranking holds (6 and 2 of 8), and the share bar the largest holder's once
     expect(rows[1]).toHaveTextContent('75.00%');
     expect(rows[2]).toHaveTextContent('25.00%');
+    // two holders: the largest and the next one, no group of nobody (fix round, READ-K K8: it
+    // read "· Others 0.00%")
     expect(
-      screen.getByRole('img', { name: /^Share of objects: Largest holder 75\.00%/ })
+      screen.getByRole('img', {
+        name: 'Share of objects: Largest holder 75.00%, Next 1 25.00%',
+      })
     ).toBeInTheDocument();
+    expect(document.querySelector('[data-role="concentration-legend"]')).toHaveTextContent(
+      /^Largest holder 75\.00%\s*Next 1 25\.00%$/
+    );
     const buckets = screen.getByRole('table', { name: 'Holders by how many objects they hold' });
     expect(within(buckets).getAllByRole('row')).toHaveLength(5);
   });

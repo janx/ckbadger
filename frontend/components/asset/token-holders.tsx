@@ -22,7 +22,7 @@ import { HolderPhoneRow } from '@/components/asset/holder-phone-row';
 import { formatShareTick } from '@/components/ui/share-bar';
 import {
   HolderBoard,
-  holderGroupNames,
+  holderGroups,
   holderShare as sharedHolderShare,
   holderShareColumn,
   holderShareScale,
@@ -151,16 +151,15 @@ export function TokenDistributionView({
  */
 function distributionParts(d: TokenDistribution, symbol: string | null) {
   const total = exactUnsignedInteger(d.totalSupply, 'distribution supply');
-  // F2 objects (IV-18): the board's names for the three groups (lane K: one board's).
-  const [largest, nextNine, others] = holderGroupNames(d.holdersCount);
-  const groups = [
-    [largest, d.largestHolderBalance],
-    [nextNine, d.nextNineBalance],
-    [others, d.remainingBalance],
+  // F2 objects (IV-18): the board's three groups (lane K: one board's), none of no holders
+  const groupAmounts = [
+    exactUnsignedInteger(d.largestHolderBalance, 'largest holder balance'),
+    exactUnsignedInteger(d.nextNineBalance, 'next nine balance'),
+    exactUnsignedInteger(d.remainingBalance, 'remaining balance'),
   ] as const;
-  const groupAmounts = groups.map(([name, value]) => exactUnsignedInteger(value, name));
   if (groupAmounts.reduce((a, b) => a + b, BigInt(0)) !== total)
     throw new Error('Token distribution concentration does not equal supply');
+  const groups = holderGroups(d.holdersCount, groupAmounts, 'Token distribution');
   const bucketBalance = d.buckets.reduce(
     (sum, b) => sum + exactUnsignedInteger(b.balance, 'bucket balance'),
     BigInt(0)
@@ -280,7 +279,7 @@ function distributionParts(d: TokenDistribution, symbol: string | null) {
   );
   return {
     total,
-    groups: groups.map(([label], i) => ({ label, value: groupAmounts[i] })),
+    groups,
     bands,
   };
 }
