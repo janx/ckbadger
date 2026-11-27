@@ -12,7 +12,8 @@ export interface SlotLine {
   /**
    * The line's width at the widest values its list can show, where it holds an end (`slotLine`,
    * lib/type-metrics.ts; I2, READ-E E4): two parts that do not share a 360 px phone's line at their
-   * widest are two lines on every row, so where the end lands never depends on a row's strings.
+   * widest are two lines on every row, so where the end lands never depends on a row's strings. A
+   * line of one part held to one line states it too (the blocks' reward, polish lane H2).
    * Written on the line (`data-budget-px`), so a test reads what the row draws against it.
    */
   budget?: number;
@@ -171,7 +172,7 @@ export function SlotRow({
           right: drawn(line.end) ? slot(line.end, line.back === 'end') : undefined,
           hold: true,
           grow: line.grow,
-          budget: drawn(line.end) ? line.budget : undefined,
+          budget: line.budget,
         })
       ),
   ];

@@ -1078,8 +1078,9 @@ describe('BlocksPage · Blocks v3 board', () => {
       // A reward not yet paid says where it is paid, in the block page's words (re-pinned on
       // purpose, polish lane H2: "reward pays at #20,828,904"); its paying block is the tip here,
       // mined, so a link
+      // re-pinned again (READ-H H4): the table cell's words, one line
       expect(phoneLines(cards[1]).find((l) => l.key === 'reward')!.left).toBe(
-        'reward paid by the cellbase of #20,828,904'
+        'reward in #20,828,904'
       );
     });
 
@@ -1107,7 +1108,13 @@ describe('BlocksPage · Blocks v3 board', () => {
       render(<BlocksPage />);
       const [row] = await screen.findAllByTestId('block-row-mobile');
       const held = Array.from(row.querySelectorAll('[data-budget-px]'));
-      expect(held.map((l) => l.getAttribute('data-line'))).toEqual(['miner', 'hash', 'counts']);
+      // the reward's one line is held to its budget too (READ-H H4, polish lane H2's fix round)
+      expect(held.map((l) => l.getAttribute('data-line'))).toEqual([
+        'miner',
+        'hash',
+        'counts',
+        'reward',
+      ]);
       expect(row.querySelector('[data-line="miner"]')).toHaveTextContent('fees 0.12345678 CKB');
       for (const line of held) {
         expect(heldLinePx(line, 360), line.getAttribute('data-line')!).toBeLessThanOrEqual(
@@ -1737,18 +1744,22 @@ describe('BlocksPage · a reward in the chain’s words (polish H2)', () => {
     expect(rewardCell(done)).toHaveTextContent('684.32120795');
   });
 
-  it('writes the reward’s line on a phone in the block page’s words, its paying block a link only once mined', async () => {
+  // Re-pinned on purpose (READ-H H4, the lead's fix of BRIEF-H2's words): the block page's sentence
+  // is 56 glyphs and took two lines on the newest eleven rows, so each new block moved every row
+  // under it; the row says what the table's cell says, with the column's name, one line held to
+  // its budget in every state.
+  it('writes the reward’s line on a phone in the table cell’s words, one line, its paying block a link only once mined', async () => {
     atContainerWidth(358);
     render(<BlocksPage />);
     const [p, d, done] = await screen.findAllByTestId('block-row-mobile');
     const line = (row: HTMLElement) => row.querySelector(':scope > [data-line="reward"]')!;
-    expect(phoneLines(p).find((l) => l.key === 'reward')!.left).toBe(
-      'reward paid by the cellbase of #20,828,904 · in 9 blocks'
-    );
+    expect(phoneLines(p).find((l) => l.key === 'reward')!.left).toBe('reward in 9 blocks');
     expect(within(line(p) as HTMLElement).queryByRole('link')).toBeNull();
-    expect(phoneLines(d).find((l) => l.key === 'reward')!.left).toBe(
-      'reward paid by the cellbase of #20,828,891'
-    );
+    expect(phoneLines(d).find((l) => l.key === 'reward')!.left).toBe('reward in #20,828,891');
+    for (const row of [p, d, done]) {
+      const reward = line(row) as HTMLElement;
+      expect(heldLinePx(reward, 360)).toBeLessThanOrEqual(statedLinePx(reward));
+    }
     expect(
       within(line(d) as HTMLElement).getByRole('link', { name: '#20,828,891' })
     ).toHaveAttribute('href', '/mainnet/blocks/20828891');

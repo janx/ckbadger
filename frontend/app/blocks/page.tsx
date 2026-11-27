@@ -40,15 +40,9 @@ import { formatCount } from '@/lib/format-count';
 import { useState } from 'react';
 import { FRESH_ROW_CLASS, useLiveHead } from '@/hooks/useLiveHead';
 import { NewRowsOver, NewRowsTop } from '@/components/ui/new-rows-line';
-import { unitNode, unitText } from '@/components/ui/units';
+import { unitNode } from '@/components/ui/units';
 import { rewardPayment } from '@/lib/block-reward';
-import {
-  inBlocksWords,
-  paidByWords,
-  PayingBlock,
-  RewardInBlocks,
-  PaidByCellbase,
-} from '@/components/blocks/reward-payment';
+import { PayingBlock, RewardInBlocks } from '@/components/blocks/reward-payment';
 import {
   PHONE_PART_GAP_PX,
   charPx,
@@ -489,11 +483,11 @@ function sizeText(block: Block): string {
 }
 
 /**
- * The reward's line of a phone row, in the block page's words from its one reading
- * (`rewardPayment`; polish lane H2): "reward 684.32 CKB"; "reward paid by the cellbase of #N · in
- * K blocks" while that block is above the tip (no link); "reward paid by the cellbase of #N", a
- * link, once it is mined and the reward not served yet. The line has no end, so it breaks between
- * its words, a height and a count whole, never after its dot.
+ * The reward's line of a phone row, in the table cell's words with the column's name, from its
+ * one reading (`rewardPayment`): "reward 684.32 CKB"; "reward in 11 blocks" while the paying block
+ * is above the tip (no link); "reward in #N+11", a link, once it is mined and the reward not served
+ * yet. One line in every state, held to its budget (READ-H H4: the block page's 56-glyph sentence
+ * took two lines on the newest eleven rows, and each new block moved every row under it).
  */
 function reward(block: Block) {
   const payment = rewardPayment(block);
@@ -507,12 +501,16 @@ function reward(block: Block) {
         </span>
       );
     case 'pending':
-      return unitText(`reward ${paidByWords(payment)} · ${inBlocksWords(payment)}`);
+      return (
+        <span className="whitespace-nowrap">
+          reward <RewardInBlocks payment={payment} />
+        </span>
+      );
     case 'due':
       return (
-        <>
-          reward <PaidByCellbase payment={payment} />
-        </>
+        <span className="whitespace-nowrap">
+          reward in <PayingBlock payment={payment} />
+        </span>
       );
   }
 }
@@ -560,6 +558,19 @@ const BLOCK_HASH_PX = slotLine(
     textPx(shortChars(SHORT_FORMS.tight.hash), fontPx('small')) +
     PHONE_PART_GAP_PX +
     textPx(`${MAX_BLOCK_CYCLES.toLocaleString('en-US')} cycles`.length, fontPx('small'))
+);
+/*
+ * The reward's line at its widest (READ-H H4): "reward " and the widest paid reward in the summary
+ * form, "9,999.99999999" (WIDEST_BLOCK_REWARD, the first epochs paid 1,917 CKB; 21 characters at
+ * 13 px, 163.8), and " CKB" at 12 px (28.8), beside the stone (24): 216.6 px. "reward in
+ * #99,999,999" (21 characters, 163.8) and "reward in 11 blocks" (19) are narrower.
+ */
+const BLOCK_REWARD_PX = slotLine(
+  'blocks',
+  'reward',
+  ROW_SEAL.block.footprint +
+    textPx(`reward ${WIDEST_BLOCK_REWARD}`.length, fontPx('small')) +
+    textPx(' CKB'.length, fontPx('meta'))
 );
 const BLOCK_COUNTS_PX = slotLine(
   'blocks',
@@ -643,7 +654,7 @@ function BlockPhoneRow({ block }: { block: Block }) {
           ),
           budget: BLOCK_COUNTS_PX,
         },
-        { key: 'reward', tone: 'quiet', start: reward(block) },
+        { key: 'reward', tone: 'quiet', start: reward(block), budget: BLOCK_REWARD_PX },
         {
           key: 'hardfork',
           tone: 'quiet',
