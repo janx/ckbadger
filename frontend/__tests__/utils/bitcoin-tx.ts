@@ -39,8 +39,15 @@ export const envelope = (contentType: string, body: Uint8Array, chunk = 520) => 
     0x68,
   ];
 };
-/** A one-input taproot spend whose script carries `envelopes`; returns its raw hex and its id. */
-export function transaction(scriptEnvelopes: number[][]) {
+/**
+ * A one-input taproot script-path spend whose script carries `envelopes`; returns its raw hex and
+ * its id. Its witness is the signature, `stack` (further items before the script, none by
+ * default), the script, its control block and, with `annex`, an annex (0x50…) last.
+ */
+export function transaction(
+  scriptEnvelopes: number[][],
+  { stack = [], annex = false }: { stack?: number[][]; annex?: boolean } = {}
+) {
   const tapscript = Uint8Array.from([
     ...push(new Uint8Array(32).fill(7)),
     0xac,
@@ -49,12 +56,14 @@ export function transaction(scriptEnvelopes: number[][]) {
   const version = le32(2);
   const inputs = [1, ...new Array(32).fill(0x11), ...le32(0), 0x00, ...le32(0xffffffff)];
   const outputs = [1, ...new Array(8).fill(0), ...withLength(new Array(22).fill(0x51))];
-  const witness = [
-    3,
-    ...withLength(new Array(64).fill(0x22)),
-    ...withLength(tapscript),
-    ...withLength(new Array(33).fill(0xc1)),
+  const items = [
+    new Array(64).fill(0x22),
+    ...stack,
+    Array.from(tapscript),
+    new Array(33).fill(0xc1),
+    ...(annex ? [[0x50, 1, 2, 3]] : []),
   ];
+  const witness = [items.length, ...items.flatMap((item) => withLength(item))];
   const locktime = le32(0);
   const raw = bytes(version, [0x00, 0x01], inputs, outputs, witness, locktime);
   const stripped = bytes(version, inputs, outputs, locktime);

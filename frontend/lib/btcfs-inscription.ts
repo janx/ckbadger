@@ -152,12 +152,25 @@ const DOB_TAG = ascii('DOB');
 const OP_IF = 0x63;
 const OP_ENDIF = 0x68;
 
-/** Every DOB envelope in a witness item, in order: its content type and its body. */
-function envelopes(
-  item: Uint8Array,
-  txid: string
-): { contentType: string; body: Uint8Array<ArrayBuffer> }[] {
-  const ops = scriptOps(item);
+/**
+ * The script a taproot input ran, from its witness (fix round, READ-M M9: every stack item was
+ * read as a script, so an envelope planted in a signature or an argument was counted): an annex
+ * (a last item starting 0x50, with two items or more) is dropped, the control block is the last
+ * item, the script the one before it. A key-path spend (one item) ran no script.
+ */
+function scriptThatRan(stack: readonly Uint8Array[]): Uint8Array | null {
+  const items =
+    stack.length >= 2 && stack[stack.length - 1][0] === 0x50 ? stack.slice(0, -1) : stack;
+  return items.length >= 2 ? items[items.length - 2] : null;
+}
+
+/**
+ * Every DOB envelope in a script, in order: its content type and its body. An envelope holding an
+ * operation that is no push, or one left unclosed, is no envelope (READ-M M9: it failed the whole
+ * transaction, whichever inscription was asked for); the scan goes on after it.
+ */
+function envelopes(script: Uint8Array): { contentType: string; body: Uint8Array<ArrayBuffer> }[] {
+  const ops = scriptOps(script);
   if (!ops) return [];
   const found: { contentType: string; body: Uint8Array<ArrayBuffer> }[] = [];
   for (let i = 0; i + 2 < ops.length; i++) {
@@ -174,19 +187,26 @@ function envelopes(
     const parts: Uint8Array[] = [];
     let j = i + 3;
     let inBody = false;
+    let valid = true;
     for (; j < ops.length && ops[j].op !== OP_ENDIF; j++) {
       const data = ops[j].data;
-      if (data === null)
-        throw new Error(`${txid}: a DOB envelope holds operation 0x${ops[j].op.toString(16)}`);
+      if (data === null) {
+        valid = false;
+        break;
+      }
       if (inBody) parts.push(data);
       else if (data.length === 0) inBody = true;
       else {
-        const value = ops[++j]?.data;
-        if (!value) throw new Error(`${txid}: a DOB envelope's field ${hexOf(data)} has no value`);
+        const value = ops[j + 1]?.data;
+        if (!value) {
+          valid = false;
+          break;
+        }
+        j += 1;
         if (data.length === 1 && data[0] === 1) contentType = new TextDecoder().decode(value);
       }
     }
-    if (j >= ops.length) throw new Error(`${txid}: a DOB envelope is not closed`);
+    if (!valid || j >= ops.length) continue;
     const body = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
     parts.reduce((at, p) => (body.set(p, at), at + p.length), 0);
     found.push({ contentType, body });
@@ -208,7 +228,11 @@ export function readInscription(rawHex: string, inscription: BtcfsInscription): 
   // covers no byte of the witness the picture is in (see this file's head)
   if (txid !== inscription.txid)
     throw new Error(`the transaction sent is ${txid}, not ${inscription.txid}`);
-  const all = witnesses.flat().flatMap((item) => envelopes(item, txid));
+  // per input, in the script that ran, in input order (READ-M M9)
+  const all = witnesses.flatMap((stack) => {
+    const script = scriptThatRan(stack);
+    return script ? envelopes(script) : [];
+  });
   const file = all[inscription.index];
   if (!file)
     throw new Error(

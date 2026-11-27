@@ -136,3 +136,27 @@ describe('what the id comparison is, and is not', () => {
     }
   });
 });
+
+// Fix round (READ-M M9): the n-th envelope is counted where inscriptions are counted: per input, in
+// the script that ran (the item before the control block, an annex dropped), never in a signature
+// or another stack item; and an envelope with an operation that is no push is no envelope, and
+// does not fail the others.
+describe('where envelopes are counted', () => {
+  it('counts only the script that ran, not an envelope planted in another stack item', () => {
+    const planted = envelope('image/jpeg', JPEG);
+    const tx = transaction([envelope('image/png', PNG)], { stack: [planted] });
+    expect(readInscription(tx.raw, { txid: tx.txid, index: 0 }).mediaType).toBe('image/png');
+    expect(() => readInscription(tx.raw, { txid: tx.txid, index: 1 })).toThrow(
+      'it holds no inscription i1 (1 DOB envelope)'
+    );
+  });
+  it('drops an annex and finds the script before the control block', () => {
+    const tx = transaction([envelope('image/png', PNG)], { annex: true });
+    expect(readInscription(tx.raw, { txid: tx.txid, index: 0 }).mediaType).toBe('image/png');
+  });
+  it('takes an envelope holding a non-push operation for no envelope, and reads the next', () => {
+    const broken = [0x00, 0x63, 3, ...bytes('DOB'), 0xac, 0x68];
+    const tx = transaction([broken, envelope('image/png', PNG)]);
+    expect(readInscription(tx.raw, { txid: tx.txid, index: 0 }).mediaType).toBe('image/png');
+  });
+});
