@@ -496,14 +496,10 @@ describe('shared chart detail', () => {
     render(<ChartDetail slug="epoch-time-length" />);
     // re-pinned for lane D1: waits for the figure (the readings group is gone)
     await screen.findByTestId('figure-value');
-    expect(lastChart('Epoch length').pinnedReadout).toEqual({
-      label: 'Epoch length readout',
-      idle: 'A point on the chart reads its value here.',
-    });
-    expect(lastChart('Epoch blocks').pinnedReadout).toEqual({
-      label: 'Epoch blocks readout',
-      idle: 'A point on the chart reads its value here.',
-    });
+    // re-pinned on purpose (polish 2026-11-26, 2.4): no idle sentence about the line; idle, the
+    // line reads the chart's own reading, the last epoch (the chart's default, its `idle` omitted)
+    expect(lastChart('Epoch length').pinnedReadout).toEqual({ label: 'Epoch length readout' });
+    expect(lastChart('Epoch blocks').pinnedReadout).toEqual({ label: 'Epoch blocks readout' });
     fireEvent.click(screen.getByRole('button', { name: 'How to read and zoom this chart' }));
     expect(
       screen.getByText(/select it to keep it there, select it again to let it go/)

@@ -307,11 +307,9 @@ function DetailBody({
   });
   if (!description) throw new Error(`${definition.slug}: no calculation description`);
   // Every chart here pins a tapped point in a readout line under it (R6). The row's own "tap or
-  // hover" is the section's one hint (C10), so its idle words say what it will read, not how.
-  const readout = (title: string) => ({
-    label: `${title} readout`,
-    idle: `A ${style === 'date' ? 'day' : 'point'} on the chart reads its value here.`,
-  });
+  // hover" is the page's one hint (C10); idle, the line reads the chart's own reading, the last
+  // complete day (polish 2026-11-26, 2.4: it said "A day on the chart reads its value here.").
+  const readout = (title: string) => ({ label: `${title} readout` });
   // A point read on the page: an epoch numbered, a bucket with its unit (CH-12, CH-35).
   const xUnit = bucketUnit(definition);
   const pointLabel = (label: string) =>
