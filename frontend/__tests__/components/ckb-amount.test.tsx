@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { render } from '../utils/test-utils';
-import { CkbAmount } from '@/components/ui/ckb-amount';
+import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import { MINUS } from '@/lib/chart-ticks';
 import { exactCkbText } from '@/lib/ckb-decimal';
 
@@ -305,5 +305,26 @@ describe('the forms of a CKB amount (R5)', () => {
     // signed, it is written with its minus sign
     const { container } = render(<CkbAmount form="summary" shannons={BigInt(-123456789)} />);
     expect(amountOf(container)).toHaveTextContent(`${MINUS}1.23 CKB`);
+  });
+});
+
+// Polish lane H fix round (READ-F F5): a long integer may break after a thousands separator, and
+// nowhere else, in every form: the summary form of a raw token supply (no decimals known) is the
+// whole integer, 56 glyphs on mainnet, and was cut inside its digit groups in a phone's column.
+describe('TokenAmount: where a long integer may break', () => {
+  it('lets a summary integer it may wrap break after each separator, never inside a group', () => {
+    const { container, unmount } = render(
+      <TokenAmount form="summary" amount="999999899700000000" decimals={null} />
+    );
+    // unwrapped (a row's amount) it stays one word
+    expect(container.querySelectorAll('wbr')).toHaveLength(0);
+    unmount();
+    render(<TokenAmount form="summary" amount="999999899700000000" decimals={null} wrap />);
+    const amount = document.querySelector('[data-token-amount]') as HTMLElement;
+    expect(amount).toHaveTextContent(/^999,999,899,700,000,000 \(raw\)$/);
+    // a break opportunity after each of the five separators, and nowhere else
+    expect(amount.querySelectorAll('wbr')).toHaveLength(5);
+    for (const wbr of amount.querySelectorAll('wbr'))
+      expect(wbr.previousSibling?.textContent).toMatch(/,$/);
   });
 });

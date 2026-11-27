@@ -201,7 +201,7 @@ export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
         <span>
           maximum{' '}
           <span className="text-text">
-            <TokenAmount form="summary" amount={t.maximumSupply} decimals={t.decimals} />
+            <TokenAmount form="summary" amount={t.maximumSupply} decimals={t.decimals} wrap />
           </span>
         </span>
       )
@@ -325,7 +325,10 @@ export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
           items={[
             {
               label: 'Supply',
-              value: <TokenAmount form="summary" amount={t.totalSupply} decimals={t.decimals} />,
+              // a head figure: it may break after a separator, never inside a group (lane H, F5)
+              value: (
+                <TokenAmount form="summary" amount={t.totalSupply} decimals={t.decimals} wrap />
+              ),
               note: [t.symbol, maximum],
             },
             {

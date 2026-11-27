@@ -1,4 +1,6 @@
-import { useId, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useState, type ReactNode } from 'react';
+import { useElementWidth } from '@/hooks/useElementWidth';
+import { fontPx, textPx } from '@/lib/type-metrics';
 import { STICKY_RAIL } from '@/components/layout/sticky-header';
 import { ClassMark } from '@/components/ui/class-mark';
 import { AppLink } from '@/components/ui/app-link';
@@ -243,6 +245,9 @@ export interface AssetMetric {
    */
   wide?: boolean;
 }
+/** The head grid's gap between its two columns below lg (`gap-x-8`). */
+const METRICS_GAP_PX = 32;
+
 /**
  * Consistency round C7: the facts rail as one row under the hero (R13: a meta label over a
  * section-size value and its inline dim note) — two columns below lg, the phone too (polish lane
@@ -253,13 +258,39 @@ export interface AssetMetric {
  * as wide as itself, and words and notes wrap inside it.
  */
 export function AssetMetrics({ items }: { items: readonly AssetMetric[] }) {
+  // Below lg the facts stand two by two; a figure its half column cannot hold takes the whole row,
+  // decided from the figure's own measure (its glyphs at its step, lib/type-metrics) against the
+  // grid's measured half (polish lane H fix round, READ-F F5: a token's raw supply was cut inside
+  // its digits in a 148 px column). A fact whose note is a sentence is given the row by its caller.
+  const [grid, width] = useElementWidth<HTMLDListElement>();
+  const [tooWide, setTooWide] = useState<ReadonlySet<string>>(() => new Set());
+  useLayoutEffect(() => {
+    const dl = grid.current;
+    if (!dl || width === null) return;
+    const half = (width - METRICS_GAP_PX) / 2;
+    const next = new Set<string>();
+    for (const value of dl.querySelectorAll<HTMLElement>('[data-metric-value]')) {
+      const step = value.dataset.step === 'body' ? 'body' : 'section';
+      if (textPx((value.textContent ?? '').length, fontPx(step)) > half)
+        next.add(value.dataset.metricValue!);
+    }
+    setTooWide((prev) =>
+      prev.size === next.size && [...next].every((label) => prev.has(label)) ? prev : next
+    );
+  });
   return (
     <section aria-label="Metrics" data-role="metrics" className="min-w-0">
-      <dl className="grid min-w-0 grid-cols-2 gap-x-8 gap-y-4 lg:auto-cols-[minmax(min-content,1fr)] lg:grid-flow-col lg:grid-cols-none">
+      <dl
+        ref={grid}
+        className="grid min-w-0 grid-cols-2 gap-x-8 gap-y-4 lg:auto-cols-[minmax(min-content,1fr)] lg:grid-flow-col lg:grid-cols-none"
+      >
         {items.map((m) => (
           <div
             key={m.label}
-            className={cn('min-w-0', m.wide && 'col-span-2 lg:col-span-1')}
+            className={cn(
+              'min-w-0',
+              (m.wide || tooWide.has(m.label)) && 'col-span-2 lg:col-span-1'
+            )}
             title={m.title}
           >
             <dt className="text-text-dim text-meta">{m.label}</dt>
@@ -275,7 +306,12 @@ export function AssetMetrics({ items }: { items: readonly AssetMetric[] }) {
               <Dotted
                 className="text-small"
                 parts={[
-                  <span key="value" className={m.size === 'body' ? 'text-body' : 'text-section'}>
+                  <span
+                    key="value"
+                    data-metric-value={m.label}
+                    data-step={m.size === 'body' ? 'body' : 'section'}
+                    className={m.size === 'body' ? 'text-body' : 'text-section'}
+                  >
                     {unitNode(m.value)}
                   </span>,
                   m.note !== undefined &&
