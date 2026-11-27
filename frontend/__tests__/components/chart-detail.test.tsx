@@ -236,10 +236,15 @@ describe('shared chart detail', () => {
     // its blocks, under the window (was a "Leading miner" fact under the lede); the fact, with its
     // share, stands in the evidence tier, and the ranking follows the figure with no command line
     // (was "Distribution").
+    // re-pinned on purpose (polish 2026-11-26, 3.5): the figure is the window's whole, every block
+    // found; the leading miner, in short form, is named in the lede
     expect(await screen.findByTestId('figure-eyebrow')).toHaveTextContent(
-      'ckb1…4s93hhsj, the largest miner · 2026-10-21 → 2026-10-27'
+      'blocks found in the window · 2026-10-21 → 2026-10-27'
     );
-    expect(screen.getByTestId('figure-value')).toHaveTextContent('41,743 blocks');
+    expect(screen.getByTestId('figure-value')).toHaveTextContent(/^[\d,]+ blocks$/);
+    expect(
+      screen.getByText(/^The largest miner, ckb1…4s93hhsj, found 62\.79% of them/)
+    ).toBeInTheDocument();
     const fact = screen.getByText(/^Leading miner:/);
     expect(fact).toHaveTextContent('Leading miner: ckb1…4s93hhsj · 41,743 blocks · 62.79%');
     expect(fact.closest('[data-tier="2"]')).not.toBeNull();

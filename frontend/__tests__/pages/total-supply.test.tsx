@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@/__tests__/utils/test-utils';
+import { fireEvent, render, screen, waitFor } from '@/__tests__/utils/test-utils';
 import TotalSupplyPage from '@/app/charts/total-supply/page';
 import { api } from '@/lib/api';
 
@@ -53,6 +53,12 @@ describe('TotalSupplyPage', () => {
       'href',
       '/mainnet/charts#nervos-dao-economics'
     );
+    await waitFor(() => expect(chartMock).toHaveBeenCalled());
+    // re-pinned on purpose (polish 2026-11-26, 3.2): a share stack opens in shares; its amounts,
+    // exact, are the reader's second view, read below
+    expect(chartMock.mock.calls[0][0]).toMatchObject({ unit: '%' });
+    chartMock.mockClear();
+    fireEvent.click(screen.getByRole('radio', { name: 'CKB' }));
     await waitFor(() => expect(chartMock).toHaveBeenCalled());
     expect(chartMock.mock.calls[0][0]).toMatchObject({
       kind: 'stacked',

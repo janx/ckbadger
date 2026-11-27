@@ -84,7 +84,7 @@ describe('ChartSmallMultiple', () => {
   });
 
   // F2 charts (Charts board): a ranked card is headed by its leader's name over its share.
-  it('renders top five script rows plus exact Others, headed by the leader share', async () => {
+  it('renders top five script rows plus exact Others, headed by the five’s share', async () => {
     const ranked = CHART_BY_SLUG.get('most-utilized-scripts')!;
     const keys = ['top0', 'top1', 'top2', 'top3', 'top4', 'top5', 'others'];
     const share = {
@@ -124,14 +124,14 @@ describe('ChartSmallMultiple', () => {
     const list = await screen.findByRole('list', { name: 'Scripts ranked preview' });
     expect(list.querySelectorAll('li')).toHaveLength(6);
     expect(list).toHaveTextContent('Others');
-    // Re-pinned for lane D1 (rule 9, CH-07): the card heads with the page's own figure, the
-    // largest script's CKB (was its share, 25.00%, in a headline of the card's own); the shares
-    // stay on the rows.
-    expect(screen.getByTitle('7 CKB')).toBeInTheDocument();
+    // Re-pinned for lane D1 (rule 9, CH-07): the card heads with the page's own figure. Re-pinned on
+    // purpose (polish 2026-11-26, 3.5): the concentration, the five largest's 25 of the day's 28
+    // CKB, cut (it was the largest script's 7 CKB, its first row again); the shares stay on the rows
+    expect(screen.getByTitle('25 of 28 CKB occupied')).toBeInTheDocument();
     const readout = screen.getByRole('group', { name: 'Scripts current readout' });
-    expect(readout.textContent).toBe('7\u00a0CKB');
+    expect(readout.textContent).toBe('89.28%');
     expect(list).toHaveTextContent('top025.00%');
-    expect(screen.getByText('largest script')).toBeInTheDocument();
+    expect(screen.getByText('five largest')).toBeInTheDocument();
   });
 
   it('names the leading miner in the short head…tail form on the card (CH-04)', async () => {
@@ -183,15 +183,17 @@ describe('ChartSmallMultiple', () => {
     expect(miner).toHaveAttribute('href', `/mainnet/address/${address}`);
     expect(miner).toHaveAttribute('title', address);
     expect(within(list).queryByRole('link', { name: 'Others' })).toBeNull();
-    // Re-pinned for lane D1 (rule 9, CH-07): the page's own figure, the largest miner's blocks
-    // under its title (was its share under "top"); the window is the head's date.
+    // Re-pinned for lane D1 (rule 9, CH-07): the page's own figure; the window is the head's date.
+    // Re-pinned on purpose (polish 2026-11-26, 3.5): the figure is the window's whole, its 100
+    // blocks (it was the largest miner's 60, the ranking's first row again)
     const readout = screen.getByRole('group', { name: 'Miners current readout' });
-    expect(readout.textContent).toBe('60');
+    expect(readout.textContent).toBe('100');
     // Re-pinned on purpose (BRIEF-roles-rest part F; it was "largest miner"): the card's date
     // reads at 13 px by the owner's ruling, and "largest miner · 2026-11-12 → 2026-11-18" was
     // 13 × 7.2 + 10 + 23 × 7.8 = 283 px of the 278 px card; "largest" under the title "Miners" says
     // the same, 50.4 + 10 + 179.4 = 239.8 px
-    expect(screen.getByText('largest')).toBeInTheDocument();
+    // re-pinned on purpose (3.5): "found", every block of the window under the title "Miners"
+    expect(screen.getByText('found')).toBeInTheDocument();
     expect(screen.getByText('2026-10-21 → 2026-10-27')).toBeInTheDocument();
   });
 
@@ -232,11 +234,12 @@ describe('ChartSmallMultiple', () => {
     );
     await screen.findByRole('img', { name: 'Knowledge by kind, %' });
     expect(screen.queryByRole('list', { name: 'Knowledge by kind legend' })).toBeNull();
-    // Re-pinned for lane D1 (rule 9, CH-07): the page's figure, the largest kind's CKB, its
-    // caption the page's words (was its share under "nervos dao")
+    // Re-pinned for lane D1 (rule 9, CH-07): the page's figure, its caption the page's words.
+    // Re-pinned on purpose (polish 2026-11-26, 3.5): the whole, occupied CKB (it was the largest
+    // kind's 300 CKB)
     const readout = screen.getByRole('group', { name: 'Knowledge by kind current readout' });
-    expect(readout.textContent).toBe('300\u00a0CKB');
-    expect(screen.getByText('largest kind')).toBeInTheDocument();
+    expect(readout.textContent).toBe('500\u00a0CKB');
+    expect(screen.getByText('occupied, every kind')).toBeInTheDocument();
   });
 
   // Lane L: two assets that share a name are told apart by a short id; the link to each keeps

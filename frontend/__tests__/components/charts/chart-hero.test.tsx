@@ -88,9 +88,11 @@ const EXPECT: Record<string, Expect> = {
     figure: '6,177 activities',
     sentence: `The fewest in a day on record; the peak was 1,111,902 on ${d400[100]}.`,
   },
+  // re-pinned on purpose (polish 2026-11-26, 3.5): the figure is the whole the shares divide, the
+  // day's activities (it was the largest kind, script calls, 5,425)
   'activity-type-breakdown': {
-    eyebrow: 'script calls, the largest kind in a day · 2026-11-18',
-    figure: '5,425 activities',
+    eyebrow: 'activities in a day, every kind · 2026-11-18',
+    figure: '6,132 activities',
     // re-pinned on purpose (F-6 merged): the whole is the day's activities, which the kinds
     // partition (it was "… of the day's kind counts, …" with the overlap's note, and before that
     // "of the day's kind occurrences")
@@ -117,7 +119,9 @@ const EXPECT: Record<string, Expect> = {
     sentence:
       // re-pinned for lane exactness, part B1: of what circulates, the deposits and the withdrawing apart (100 of
       // 8,000 is 1.25 %)
-      'Of the 12,000 CKB issued, 66.66% circulates, 37.50% of it deposited in the Nervos DAO and 1.25% withdrawing from it; 29.16% is burnt.',
+      // re-pinned on purpose (polish 2026-11-26, 3.5): every share on the chart's one base, the
+      // issued CKB, as the bands state them (the deposits were 37.50 % of what circulates)
+      'Of the 12,000 CKB issued, 40.83% is outside the Nervos DAO, 25.00% deposited in it, 0.83% withdrawing from it and 4.16% unclaimed compensation; 29.16% is burnt.',
   },
   'total-deposit': {
     eyebrow: 'deposited in the Nervos DAO · 2026-11-18',
@@ -161,20 +165,23 @@ const EXPECT: Record<string, Expect> = {
     sentence:
       '17.34% under its peak of 180,360,561 CKB on 2026-11-16, and 76,490 CKB up on the day before.',
   },
+  // re-pinned on purpose (3.5): the whole, occupied CKB (it was "other scripts", a rest bucket)
   'common-knowledge-composition': {
-    eyebrow: 'other scripts, the largest kind · 2026-11-18',
-    figure: '44 CKB',
+    eyebrow: 'occupied by live cells, every kind · 2026-11-18',
+    figure: '100 CKB',
     sentence: 'Other scripts hold 44.00% of occupied CKB, plain CKB 40.00%.',
   },
+  // re-pinned on purpose (3.5): the figure is the concentration, the five largest's share (it was
+  // the largest's CKB, the ranking's first row again); the sentence the whole and the largest
   'most-utilized-scripts': {
-    eyebrow: 'Default Lock, the largest script · 2026-11-18',
-    figure: '600 CKB',
-    sentence: 'The five largest scripts hold 90.90% of occupied CKB.',
+    eyebrow: 'held by the five largest scripts · 2026-11-18',
+    figure: '90.90% of occupied CKB',
+    sentence: 'Of the 2,200 CKB occupied by live cells, Default Lock holds the most, 27.27%.',
   },
   'most-utilized-assets': {
-    eyebrow: 'RUSD, the largest asset · 2026-11-18',
-    figure: '600 CKB',
-    sentence: 'The five largest assets hold 90.90% of occupied CKB.',
+    eyebrow: 'held by the five largest assets · 2026-11-18',
+    figure: '90.90% of occupied CKB',
+    sentence: 'Of the 2,200 CKB occupied by live cells, RUSD holds the most, 27.27%.',
   },
   'cell-size-distribution': {
     eyebrow: 'live cells of < 100 CKB',
@@ -182,14 +189,17 @@ const EXPECT: Record<string, Expect> = {
     sentence: 'The most occupied CKB is in cells of 100k – 1M CKB, 33.90% of it.',
   },
   'capacity-turnover-ratio': {
-    eyebrow: 'live capacity moved in the week · 2026-11-18',
+    // re-pinned on purpose (3.5): the weekly series named for what it is
+    eyebrow: 'live capacity moved a day, 7-day average · 2026-11-18',
     figure: '2.17%',
     sentence: 'The lowest on record; the peak was 29.51% on 2026-11-15.',
   },
+  // re-pinned on purpose (3.5): the figure is the largest share a cohort keeps (it was the newest
+  // complete cohort's, its bar unseen); the sentence the newest
   'address-cohort-retention': {
-    eyebrow: 'occupied share of its balance, the 2026-10 cohort',
-    figure: '0.01%',
-    sentence: 'The 2024-06 cohort keeps the largest share, 7.89%.',
+    eyebrow: 'occupied share of its balance, the largest, the 2024-06 cohort',
+    figure: '7.89%',
+    sentence: 'The newest complete cohort, 2026-10, keeps 0.01% of its balance occupied.',
   },
   'hash-rate': {
     eyebrow: 'hash rate · 2026-11-18',
@@ -207,10 +217,12 @@ const EXPECT: Record<string, Expect> = {
     figure: '2.00%',
     sentence: `Over the 2.50% target on 12 of the last 30 days; the peak was 3.00% on ${days(40)[10]}.`,
   },
+  // re-pinned on purpose (3.5): the figure is the window's whole (it was the largest miner's
+  // blocks, the ranking's first row again)
   'miner-address-distribution': {
-    eyebrow: 'F2Pool, the largest miner · 2026-11-12 → 2026-11-18',
-    figure: '41,816 blocks',
-    sentence: "Of the window's 60,583 blocks, the next largest miner, ckb1…cdefghij, found 9,000.",
+    eyebrow: 'blocks found in the window · 2026-11-12 → 2026-11-18',
+    figure: '60,583 blocks',
+    sentence: 'The largest miner, F2Pool, found 69.02% of them; the next, ckb1…cdefghij, 14.85%.',
   },
   'average-block-time': {
     eyebrow: "block time, the day's average · 2026-11-18",
@@ -223,9 +235,11 @@ const EXPECT: Record<string, Expect> = {
     // lane D1's third round (M1): counted from the exact ms, epoch 298's 17 s over the target too (it was 21)
     sentence: 'Over the 4.00 h target in 22 of the last 42 epochs.',
   },
+  // re-pinned on purpose (3.5): the figure is where half of the blocks had come (it was the most
+  // common tenth of a second); the sentence keeps the most common one
   'block-time-distribution': {
-    eyebrow: 'the most common interval · last 42 epochs',
-    figure: '1.3 s',
+    eyebrow: 'half of blocks came in under · last 42 epochs',
+    figure: '2.6 s',
     // lane D1's third round (S4): what lies past the drawn 50 s is said
     sentence:
       '1.03% of blocks came 1.3 s after their parent, more than at any other tenth of a second; 12 blocks came more than 50 s after it.',

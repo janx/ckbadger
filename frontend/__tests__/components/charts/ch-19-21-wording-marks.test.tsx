@@ -81,12 +81,15 @@ describe('chart wording and marks (CH-19, CH-21)', () => {
         chartModel(def('address-cohort-retention'), payload)
       )
     ).toMatchObject({
-      eyebrow: 'occupied share of its balance, the 2026-10 cohort',
-      figure: { display: '3.25', unit: '%' },
+      // re-pinned on purpose (polish 2026-11-26, 3.5): the figure is the largest share of the
+      // complete cohorts (the newest, still filling, never), and the sentence the newest complete
+      eyebrow: 'occupied share of its balance, the largest, the 2026-09 cohort',
+      figure: { display: '7.50', unit: '%' },
+      sentence: 'The newest complete cohort, 2026-10, keeps 3.25% of its balance occupied.',
     });
     vi.mocked(api.getAddressCohortRetentionChart).mockResolvedValue(payload);
     render(<ChartDetail slug="address-cohort-retention" />);
-    expect(await screen.findByTestId('figure-value')).toHaveTextContent('3.25%');
+    expect(await screen.findByTestId('figure-value')).toHaveTextContent('7.50%');
     expect(screen.getByRole('group', { name: 'Common knowledge reading' })).toHaveTextContent(
       '2026-10200 CKB'
     );
@@ -148,10 +151,9 @@ describe('chart wording and marks (CH-19, CH-21)', () => {
       y2AxisLabel: 'Weekly Turnover (%)',
       data: [{ date: '2026-11-13', value: '0.5', value2: '1.86' }],
     });
-    expect(turnover.series.map((series) => series.label)).toEqual([
-      'Weekly turnover',
-      'Daily turnover',
-    ]);
+    // re-pinned on purpose (polish 2026-11-26, 3.5): the weekly series is a 7-day average of the
+    // share moved a day, named for what it is
+    expect(turnover.series.map((series) => series.label)).toEqual(['7-day average', 'Daily']);
     const inflation = chartModel(def('inflation-rate'), {
       title: 'Inflation Rate',
       yAxisLabel: 'Nominal Inflation (%)',

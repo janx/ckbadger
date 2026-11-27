@@ -152,16 +152,18 @@ describe('Charts index encodings (F2 charts)', () => {
     ).toThrow(/total-supply: unknown series transfer/);
   });
 
-  it('heads knowledge by kind with the leading share and lists every kind in a legend (CH-07)', () => {
+  it('heads knowledge by kind with its whole and names every kind’s share (CH-07)', () => {
     const model = chartModel(def('common-knowledge-composition'), composition);
-    // Re-pinned for lane D1 (rule 9, CH-07): the card heads with the page's own head — the largest
-    // kind named in words, its CKB, and the sentence its share (was a card headline of its own).
+    // Re-pinned for lane D1 (rule 9, CH-07): the card heads with the page's own head. Re-pinned on
+    // purpose (polish 2026-11-26, 3.5): the figure is the whole the shares divide, occupied CKB (it
+    // was the largest kind's CKB, 300), the sentence the largest kind's share.
     const head = chartHead(def('common-knowledge-composition'), model);
-    expect(head.eyebrow).toBe('the Nervos DAO, the largest kind');
-    expect(head.figure).toMatchObject({ display: '300', unit: 'CKB' });
+    expect(head.eyebrow).toBe('occupied by live cells, every kind');
+    expect(head.figure).toMatchObject({ display: '500', unit: 'CKB' });
     expect(head.sentence).toBe('The Nervos DAO holds 60.00% of occupied CKB, plain CKB 20.00%.');
     // Re-pinned for CH-14 (UI review 2026-11-14): one percent form, no space before the sign.
-    expect(model.card?.legend.map((l) => `${l.label} ${l.value}`)).toEqual([
+    // Re-pinned on purpose (3.3): the card has no key; the bands' shares are their ends
+    expect(model.series.map((s) => `${s.label} ${model.bandEnds![s.key]}`)).toEqual([
       'Nervos DAO 60.00%',
       'Plain CKB 20.00%',
       'Tokens 10.00%',
@@ -233,8 +235,9 @@ describe('Charts index encodings (F2 charts)', () => {
       ],
     });
     // Re-pinned for lane D1 (rule 9, CH-07): the card's bands are the page's, in the page's class
-    // order (was the card's own order, script calls first); still fixed, not by size.
-    expect(model.card?.legend.map((l) => `${l.label} ${l.value}`)).toEqual([
+    // order (was the card's own order, script calls first); still fixed, not by size. Re-pinned on
+    // purpose (3.3): no key on the card; the bands' shares are their ends.
+    expect(model.card?.series.map((s) => `${s.label} ${model.bandEnds![s.key]}`)).toEqual([
       'CKB transfers 40.00%',
       'Nervos DAO 22.00%',
       'Tokens 3.00%',
@@ -243,12 +246,13 @@ describe('Charts index encodings (F2 charts)', () => {
       'Script calls 20.00%',
       'Protocols 10.00%',
     ]);
-    // the head names the largest kind in words (was the first kind of the card's order)
+    // re-pinned on purpose (polish 2026-11-26, 3.5): the head's figure is the day's whole, the
+    // activities every kind partitions (it named the largest kind, CKB transfers, 40); the
+    // sentence names the largest kind in words
     const head = chartHead(def('activity-type-breakdown'), model);
-    expect(head.eyebrow).toBe('CKB transfers, the largest kind in a day');
-    // re-pinned on purpose (F-6 merged): the protocols' 10 are a band of their own, out of the
-    // transfers' 50, so the largest kind is 40
-    expect(head.figure).toMatchObject({ display: '40', unit: 'activities' });
+    expect(head.eyebrow).toBe('activities in a day, every kind');
+    expect(head.figure).toMatchObject({ display: '100', unit: 'activities' });
+    expect(head.sentence).toMatch(/^CKB transfers were 40\.00% of the day's activities/);
   });
 
   it('draws live cells as one live count, consumed cells kept apart (CH-08)', () => {
@@ -317,10 +321,11 @@ describe('Charts index encodings (F2 charts)', () => {
         { date: '2026-09', value: '1.5', value2: '3' },
       ],
     });
-    // Re-pinned for CH-19 (UI review 2026-11-14): the newest cohort is the month still filling;
-    // the headline is the last complete cohort, the one before it (was 2026-09).
+    // Re-pinned for CH-19 (UI review 2026-11-14): the newest cohort is the month still filling.
+    // Re-pinned on purpose (polish 2026-11-26, 3.5): the headline is the largest share of the
+    // complete cohorts (here the one, 2024-06), the sentence the newest complete.
     expect(chartHead(def('address-cohort-retention'), cohort)).toMatchObject({
-      eyebrow: 'occupied share of its balance, the 2024-06 cohort',
+      eyebrow: 'occupied share of its balance, the largest, the 2024-06 cohort',
       figure: { display: '7.90', unit: '%' },
     });
   });
@@ -356,9 +361,11 @@ describe('Charts index encodings (F2 charts)', () => {
     // miner's blocks grouped (was its share in a headline of the card's own); its share stays on
     // its row, 42,705 of 67,791 blocks cut, 62.99% (re-pinned for the D1 hand-back, item 1: it was
     // half up, 63.00%).
+    // Re-pinned on purpose (polish 2026-11-26, 3.5): the figure is the window's whole, every
+    // block found (it was the leading miner's, the ranking's first row again)
     expect(chartHead(def('miner-address-distribution'), miners)).toMatchObject({
       at: '2026-10-23 → 2026-10-29',
-      figure: { display: '42,705', unit: 'blocks' },
+      figure: { display: '67,791', unit: 'blocks' },
     });
     expect(miners.rankedRows?.[0].share).toBe('62.99%');
   });

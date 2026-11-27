@@ -44,14 +44,6 @@ export interface RankedPreviewRow {
 }
 
 // --- F2 charts group ---
-export interface ChartLegendEntry {
-  key: string;
-  label: string;
-  color: string;
-  /** The entry's reading on the last returned day, with its unit. */
-  value: string;
-}
-
 export interface ChartFact {
   label: string;
   /** A named leader (a miner, a script), written first and never broken (CH-03, CH-18). */
@@ -202,9 +194,9 @@ export interface ChartModel {
   // --- F2 charts group ---
   /**
    * What the index card draws, where it is not the page's own points: a window of the newest days,
-   * the weekly series alone; a stack's key with its band figures (CH-07: the page's own names).
+   * the weekly series alone (a tile draws no key: polish 2026-11-26, 3.3).
    */
-  card?: { points: ChartPoint[]; series: ChartSeries[]; legend: ChartLegendEntry[] };
+  card?: { points: ChartPoint[]; series: ChartSeries[] };
   /**
    * Lane D1: each drawn band's figure at the last point (its latest share), written at the band's
    * right end on the page and on the card's key, from one place.
@@ -224,6 +216,13 @@ export interface ChartModel {
   readingTies?: string[];
   /** Block intervals' window, the route's (S4). */
   intervalWindow?: { epochs: number; intervals: number; beyondRange: number };
+  /**
+   * Block intervals: the tenth of a second by which half of the window's intervals had come, the
+   * end of the bucket whose running count, the route's, first reaches half of every interval
+   * (polish 2026-11-26, 3.5: the figure was the most common bucket, 0.99 % of blocks); null where
+   * half came more than 50 s after their parent, past every bucket.
+   */
+  halfWithin?: string | null;
   /** Lane D1: the window a ranking of blocks counts (miners). */
   window?: { from: string; to: string; totalBlocks: number };
   /** A fixed value domain: a share chart runs 0–100 (CH-15). */
@@ -648,6 +647,25 @@ function singleChart(
         `${definition.slug}: the API sends no epochs, intervals or beyondRange: it is older than this page`
       );
     model.intervalWindow = { epochs, intervals, beyondRange };
+    // the route's counts, bucket by bucket from 0.0 s; half of every interval reached exactly. The
+    // buckets and the intervals past 50 s make the window's intervals, or the route is broken.
+    const counted = bucketCounts!.reduce((sum, count) => sum + count, beyondRange);
+    if (counted !== intervals)
+      throw new Error(
+        `${definition.slug}: ${counted} intervals in the buckets and past 50 s, the window says ${intervals}`
+      );
+    let running = 0;
+    const at = bucketCounts!.findIndex((count) => {
+      running += count;
+      return 2 * running >= intervals;
+    });
+    // a bucket of a tenth of a second ends a tenth after its label (`7.3` holds 7.300–7.399 s)
+    const end = (label: string) => {
+      if (!/^\d+\.\d$/.test(label))
+        throw new Error(`${definition.slug}: bucket ${label} is no tenth of a second`);
+      return formatScaledInteger(BigInt(label.replace('.', '')) + BigInt(1), BigInt(10), 1);
+    };
+    model.halfWithin = intervals === 0 || at < 0 ? null : end(payload.data[at].date);
   }
   // Cell size's shares divide by the route's wholes: its live cells and the CKB they occupy.
   if (definition.slug === 'cell-size-distribution') {
@@ -700,7 +718,7 @@ function singleChart(
   }
   // The weekly share alone on the card; the daily share stays on the detail (CH-12).
   if (definition.slug === 'capacity-turnover-ratio')
-    model.card = { points, series: series.filter((entry) => entry.key === 'primary'), legend: [] };
+    model.card = { points, series: series.filter((entry) => entry.key === 'primary') };
   return model;
 }
 
@@ -937,16 +955,7 @@ function stackedChart(definition: ChartDefinition, payload: StackedPayload): Cha
       value: withUnit(cutDecimal(read(lastPoint, entry.key), 2), '%'),
     }));
   }
-  model.card = {
-    points,
-    series,
-    legend: series.map((entry) => ({
-      key: entry.key,
-      label: entry.label,
-      color: entry.color!,
-      value: model.bandEnds![entry.key],
-    })),
-  };
+  model.card = { points, series };
   return model;
 }
 
@@ -1445,11 +1454,7 @@ export function chartModel(definition: ChartDefinition, payload: ChartPayload): 
   const model = singleChart(definition, payload);
   if (definition.cardDays !== undefined) {
     if (model.card) throw new Error(`${definition.slug}: a card window over a card model`);
-    model.card = {
-      points: model.points.slice(-definition.cardDays),
-      series: model.series,
-      legend: [],
-    };
+    model.card = { points: model.points.slice(-definition.cardDays), series: model.series };
   }
   // A histogram's run indexes the points it draws (`model.points`); a tile draws a card's points
   // where it has one, so a histogram has none (N1).

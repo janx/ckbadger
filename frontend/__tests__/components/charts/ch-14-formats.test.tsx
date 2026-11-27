@@ -116,7 +116,9 @@ describe('one form per quantity in the chart pages and cards (CH-14)', () => {
         },
       ],
     });
-    expect(kind.card!.legend.map((entry) => entry.value)).toEqual([
+    // re-pinned on purpose (polish 2026-11-26, 3.3): a card has no key; the bands' figures are
+    // their ends, from one place
+    expect(kind.series.map((entry) => kind.bandEnds![entry.key])).toEqual([
       '60.00%',
       '20.00%',
       '10.00%',

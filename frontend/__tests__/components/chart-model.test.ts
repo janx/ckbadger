@@ -212,7 +212,8 @@ function payloadFor(definition: ChartDefinition): ChartPayload {
       ...single,
       data: single.data.map((p, i) => ({ ...p, date: ['7.8', '7.9'][i] })),
       epochs: 42,
-      intervals: 100,
+      // re-pinned on purpose (polish 2026-11-26, 3.5): the buckets make the window's intervals
+      intervals: 4,
       beyondRange: 0,
       // each bucket's count, the route's (lane exactness, part A2, N5)
       bucketCounts: [1, 3],
@@ -725,10 +726,11 @@ describe('29 chart variants', () => {
     // re-pinned for the D1 hand-back, item 1: cut, 99.9999% reads 99.99% and is true (half up it
     // read 100.00%, bounded as '>99.99%'); a share that cuts to nothing stays under a hundredth
     expect(model.rankedRows?.map((row) => row.share)).toEqual(['99.99%', '<0.01%']);
-    // Re-pinned for lane D1 (rule 9, CH-07): the card heads with the page's own figure, the
-    // leading miner's blocks (was its share in a card headline of its own); the share stays here.
+    // Re-pinned for lane D1 (rule 9, CH-07): the card heads with the page's own figure. Re-pinned
+    // on purpose (polish 2026-11-26, 3.5): the window's whole, every block found (it was the
+    // leading miner's 999,999, the first row again); the share stays here.
     expect(chartHead(CHART_BY_SLUG.get('miner-address-distribution')!, model).figure).toMatchObject(
-      { display: '999,999', unit: 'blocks' }
+      { display: '1,000,000', unit: 'blocks' }
     );
     // the leading miner's fact ends on the same share (its count's form is the review's item C)
     expect(model.facts?.[0].value).toMatch(/ · 99\.99%$/);
