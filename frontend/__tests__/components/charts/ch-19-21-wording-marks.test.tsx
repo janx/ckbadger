@@ -253,6 +253,14 @@ describe('chart wording and marks (CH-19, CH-21)', () => {
     expect(rows[2]).toHaveTextContent(/^Others beyond the top 2/);
     expect(fill(rows[2])).toBeNull();
     expect(rows[2]).toHaveAttribute('data-remainder', 'true');
+    // Lane K fix round (READ-K K10): from sm each row is a subgrid of the board's columns and
+    // takes the board's own gutter, so its bar spans the column the scale line spans; a row gap of
+    // its own (16 px under the board's 24) grew each track 4 px into the gutters at both ends
+    const gutters = (el: Element) => el.className.split(/\s+/).filter((c) => /gap-x-/.test(c));
+    expect(gutters(board)).toEqual(['sm:gap-x-6']);
+    for (const row of rows) expect(gutters(row)).toEqual(['max-sm:gap-x-4']);
+    // the remainder's rule and its padding, no margin the list's spacing outranks
+    expect(rows[2].className).not.toMatch(/(^|\s)mt-/);
   });
 
   it('draws the target line over the data, keyed by the same drawn dash', () => {

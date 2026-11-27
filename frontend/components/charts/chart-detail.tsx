@@ -188,10 +188,12 @@ function RankedDetail({ model, definition }: { model: ChartModel; definition: Ch
             <li
               key={`${row.label}:${index}`}
               data-remainder={row.remainder || undefined}
+              // from sm a subgrid on the board's own gutter (READ-K K10: a gap of its own grew
+              // each bar's track 4 px past the scale line at both ends); below sm a wrapping line
               className={cn(
-                'flex min-w-0 flex-wrap items-baseline gap-x-4',
+                'flex min-w-0 flex-wrap items-baseline max-sm:gap-x-4',
                 grid,
-                row.remainder && 'border-row-rule mt-1 border-t pt-3'
+                row.remainder && 'border-row-rule border-t pt-3'
               )}
             >
               <span
