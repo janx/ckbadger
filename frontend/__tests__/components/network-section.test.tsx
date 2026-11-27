@@ -88,9 +88,12 @@ describe('NetworkSection', () => {
       expect(within(caption).queryByRole('radiogroup'), id).toBeNull();
       expect(caption.lastElementChild!.children, id).toHaveLength(1);
     }
-    // the range is a control of the chart, at the right of its readout line
+    // the range is a control of the chart, at the right of its readout line: beside the live
+    // region on its rule, not in it (re-pinned on purpose, READ-N N11)
     const row = screen.getByRole('status', { name: 'Transactions readout' });
-    expect(within(row).getByRole('radiogroup', { name: 'Transactions range' })).toBeInTheDocument();
+    const range = screen.getByRole('radiogroup', { name: 'Transactions range' });
+    expect(row).not.toContainElement(range);
+    expect(row.parentElement).toContainElement(range);
     // its hours are bars from zero on a y axis that names its scale, as the page's daily activity
     const svg = within(figure('home-transactions')).getByRole('img');
     const bars = [...svg.querySelectorAll('[data-bar]')];
