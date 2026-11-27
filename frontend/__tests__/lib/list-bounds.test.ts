@@ -158,6 +158,8 @@ describe('every bound says its kind (reviews fb-tests 6, fb-logic 6)', () => {
         'MAX_TX_INPUTS',
         'MAX_BLOCK_BYTES',
         'MAX_BLOCK_CYCLES',
+        // I2 (READ-E E4): the proposals as a number, for a block row's budget written with formatCount
+        'MAX_BLOCK_PROPOSALS',
         'WIDEST_COMPACT_TICK',
       ].sort(),
       'of record': [

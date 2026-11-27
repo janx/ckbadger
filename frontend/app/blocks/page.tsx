@@ -61,6 +61,7 @@ import {
   WIDEST_BLOCK_REWARD,
   WIDEST_COUNT,
   WIDEST_COUNT_DIGITS,
+  MAX_BLOCK_PROPOSALS,
   WIDEST_PROPOSALS,
   shortChars,
 } from '@/lib/list-bounds';
@@ -541,10 +542,7 @@ const BLOCK_COUNTS_PX = slotLine(
   'blocks',
   'counts',
   ROW_SEAL.block.footprint +
-    textPx(
-      formatCount(Number(WIDEST_PROPOSALS.replaceAll(',', '')), 'proposal').length,
-      fontPx('small')
-    ) +
+    textPx(formatCount(MAX_BLOCK_PROPOSALS, 'proposal').length, fontPx('small')) +
     PHONE_PART_GAP_PX +
     // a block's uncles, two at most (consensus: `max_uncles_num`)
     textPx(formatCount(2, 'uncle').length, fontPx('small'))
