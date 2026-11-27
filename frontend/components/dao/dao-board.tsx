@@ -46,7 +46,7 @@ import { formatCount } from '@/lib/format-count';
 import { ShortId } from '@/components/ui/short-id';
 import { HeadId } from '@/components/ui/head-id';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
-import { partitionPercents } from '@/lib/format-unit';
+import { decimalPercentFigure, partitionPercents } from '@/lib/format-unit';
 import { NoteCount, unitNode } from '@/components/ui/units';
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
 import { LockWordsView, rowLock } from '@/components/ui/lock-kind';
@@ -313,7 +313,11 @@ function Hero({
         </div>
       )}
       <dl className="mt-7 grid grid-cols-2 gap-x-8 gap-y-4 lg:grid-cols-4">
-        <Metric label="Estimated APC">{statistics.estimatedApc}%</Metric>
+        {/* the two rates in one precision (polish lane L, 6.1: "1.98%" stood beside "2.1030%"):
+            the one percentage of a decimal the route states */}
+        <Metric label="Estimated APC">
+          {decimalPercentFigure(statistics.estimatedApc, 'Estimated APC')}%
+        </Metric>
         <Metric
           label="Compensation, last 365 days"
           // a metric's note is quiet (R13); its values read (BRIEF-roles-rest part G): the
@@ -322,7 +326,9 @@ function Hero({
             year ? undefined : <span className="text-text">the chain is younger than 365 days</span>
           }
         >
-          {year ? `${year.observedGrowthPercent}%` : '—'}
+          {year
+            ? `${decimalPercentFigure(year.observedGrowthPercent, 'Compensation, last 365 days')}%`
+            : '—'}
         </Metric>
         <Metric
           label="Depositors"
@@ -811,7 +817,7 @@ function Windows({ evidence }: { evidence: DaoEvidence }) {
     <>
       claimable now{' '}
       <span className={onFill ? undefined : 'text-text-bright'}>
-        <Amount form="exact" value={ready.capacity} /> CKB
+        <Amount form="summary" value={ready.capacity} /> CKB
       </span>{' '}
       <span>· {plural(ready.count, 'cell')}</span>
     </>
@@ -887,7 +893,7 @@ function Windows({ evidence }: { evidence: DaoEvidence }) {
           idle={
             <>
               <span className="text-text-bright">
-                <Amount form="exact" value={first.capacity} /> CKB
+                <Amount form="summary" value={first.capacity} /> CKB
               </span>{' '}
               in {plural(first.count, 'deposit')} ends its cycle within a day
             </>
@@ -900,7 +906,7 @@ function Windows({ evidence }: { evidence: DaoEvidence }) {
                 return (
                   <span className="text-text-bright">
                     Nominal day {selectedDay} · epochs +{row.fromEpochOffset} through +
-                    {row.throughEpochOffset} · <Amount form="exact" value={row.capacity} /> CKB in{' '}
+                    {row.throughEpochOffset} · <Amount form="summary" value={row.capacity} /> CKB in{' '}
                     {unitNode(formatCount(row.count, 'deposit'))}
                   </span>
                 );
@@ -941,7 +947,7 @@ function Windows({ evidence }: { evidence: DaoEvidence }) {
               <span>
                 waiting for its window{' '}
                 <span className="text-text">
-                  <Amount form="exact" value={waiting.capacity} /> CKB
+                  <Amount form="summary" value={waiting.capacity} /> CKB
                 </span>{' '}
                 · {plural(waiting.count, 'cell')}
               </span>

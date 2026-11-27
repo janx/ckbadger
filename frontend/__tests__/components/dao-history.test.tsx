@@ -7,7 +7,7 @@ import {
   DaoHistoryReading,
   MAIN_PLOT_H,
   MULTIPLE_H,
-  cutShare,
+  dayShare,
   historySeries,
   type HistoryRange,
 } from '@/components/dao/dao-history';
@@ -195,7 +195,9 @@ describe('DaoHistory picture (hierarchy v3, R13; DAO-11, DAO-18)', () => {
     expect(factsOf(reading)).toEqual([
       ['last close', date(154)],
       ['deposited', '101,190'],
-      ['share', '11.5400%'],
+      // re-pinned on purpose (polish lane L, 6.1): one row, one precision; the share is the one
+      // percentage, two decimals cut, as the share line's end label writes it (was "11.5400%")
+      ['share', '11.54%'],
       ['depositors', '254'],
       ['week from', `${date(148)} +10`],
       ['peak', `101,190 on ${date(154)}`],
@@ -213,7 +215,11 @@ describe('DaoHistory picture (hierarchy v3, R13; DAO-11, DAO-18)', () => {
   // amount, the summary form, a cut figure titled with its exact value; still no opacity.
   // Renamed (lane P4; it was "sets each reading amount in one ink, cut and titled, never at an
   // opacity"): a chart's readout is exact (the ruling of 2026-11-19), so nothing is cut or titled
-  it('sets each reading amount in one ink, exact, never at an opacity', () => {
+  // Renamed and re-pinned on purpose (polish lane L, 6.1; the owner's ruling 4 of 2026-11-26: at
+  // most one exact amount in a page's tier 1, every other the summary form): the reading's
+  // deposited is the DAO page's one exact amount; the week's net and the peak are the summary form,
+  // a cut figure titled with its exact value (it was "..., exact, never at an opacity")
+  it('sets each reading amount in one ink, deposited exact, the week and the peak summary, never at an opacity', () => {
     stubChartWidth(1200);
     const { deposited, ratio } = series();
     const last = deposited.data.length - 1;
@@ -225,10 +231,13 @@ describe('DaoHistory picture (hierarchy v3, R13; DAO-11, DAO-18)', () => {
     expect(factsOf(reading)).toContainEqual(['deposited', '101,190.25']);
     expect(factsOf(reading)).toContainEqual(['week from', `${date(148)} +10.25`]);
     const amounts = [...reading.querySelectorAll('[data-ckb-amount]')];
-    expect(amounts.map((a) => a.textContent)).toEqual(['101,190.25', '+10.25', '101,190.25']);
-    // re-pinned (lane P4, the ruling of 2026-11-19: a chart's readout is exact): every amount is
-    // written whole, so none is titled (it was '101,190' titled '101,190.25 CKB')
-    expect(amounts.map((a) => a.getAttribute('title'))).toEqual([null, null, null]);
+    expect(amounts.map((a) => a.textContent)).toEqual(['101,190.25', '+10.25', '101,190']);
+    expect(amounts.map((a) => a.getAttribute('data-form'))).toEqual([
+      'exact',
+      'summary',
+      'summary',
+    ]);
+    expect(amounts.map((a) => a.getAttribute('title'))).toEqual([null, null, '101,190.25 CKB']);
     // deposited and the peak take the reading line's ink, the week's net its sign's
     expect(amounts[1]).toHaveClass('text-positive');
     for (const a of amounts) {
@@ -348,8 +357,9 @@ describe('DaoHistory picture (hierarchy v3, R13; DAO-11, DAO-18)', () => {
     // re-pinned with readability R4 (lane B7): the reading is labelled facts, the detail pages' dl rows (was one line of facts joined by "·")
     expect(factsOf(screen.getByRole('status', { name: 'History reading' }))).toContainEqual([
       'week from',
-      // re-pinned (lane P4, the ruling of 2026-11-19: a chart's readout is exact; it was −12.34)
-      '2024-05-28 −12.34567891',
+      // re-pinned (lane P4, the ruling of 2026-11-19: a chart's readout is exact; it was −12.34);
+      // re-pinned on purpose again (polish lane L, 6.1, ruling 4): the week's net is the summary form
+      '2024-05-28 −12.34',
     ]);
   });
 
@@ -509,7 +519,9 @@ describe('DaoHistory reading: yesterday’s close, exact (P4)', () => {
     vi.unstubAllGlobals();
   });
 
-  it('names the last complete day “yesterday’s close” while it is yesterday, and reads every amount exactly', () => {
+  // renamed (polish lane L, 6.1, ruling 4): the peak is the summary form (it was "... and reads
+  // every amount exactly")
+  it('names the last complete day “yesterday’s close” while it is yesterday, its deposited exact', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     // 10:00 UTC+8 on the day after the series' last day (date(154))
     vi.setSystemTime(new Date(START + 155 * DAY + 2 * 3_600_000));
@@ -525,7 +537,7 @@ describe('DaoHistory reading: yesterday’s close, exact (P4)', () => {
       ['deposited', '101,190.25'],
     ]);
     expect(factsOf(reading)).toContainEqual(['week from', `${date(148)} +10.25`]);
-    expect(factsOf(reading)).toContainEqual(['peak', `101,190.25 on ${date(154)}`]);
+    expect(factsOf(reading)).toContainEqual(['peak', `101,190 on ${date(154)}`]);
   });
 
   it('names an older last day “last close”, never “yesterday’s”', () => {
@@ -557,14 +569,15 @@ describe('DaoHistory reading units', () => {
   });
 });
 
-describe('cutShare', () => {
-  it('cuts a share to two decimals without rounding', () => {
-    expect(cutShare('16.3507')).toBe('16.35');
-    expect(cutShare('16.3599')).toBe('16.35');
-    expect(cutShare('1.25')).toBe('1.25');
-    expect(cutShare('1,234.5')).toBe('1,234.5');
-    expect(cutShare('7')).toBe('7');
-    expect(() => cutShare('7%')).toThrow('is not a decimal');
+// Polish lane L (6.1): the DAO page's local `cutShare` went; a day's share is the one percentage of
+// a decimal the route states (`decimalPercentFigure`, its cases in __tests__/lib/format-unit.test.ts),
+// written by `dayShare` at the share line's end and in the reading alike.
+describe('dayShare', () => {
+  it('writes a day’s share as the one percentage, two decimals cut', () => {
+    expect(dayShare({ date: '2026-11-26', share: '16.4904' })).toBe('16.49%');
+    expect(dayShare({ date: '2026-11-26', share: '16.3599' })).toBe('16.35%');
+    expect(dayShare({ date: '2026-11-26', share: '7' })).toBe('7.00%');
+    expect(() => dayShare({ date: '2026-11-26', share: '7%' })).toThrow(/2026-11-26/);
   });
 });
 

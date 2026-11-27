@@ -615,7 +615,9 @@ describe('DaoBoard hero (DAO-9, DAO-10; hierarchy v3 R11, R13)', () => {
       expect(t.nextElementSibling).toHaveClass('text-section', 'text-text-bright');
     }
     expect(metric('Estimated APC')).toHaveTextContent(/^1\.99%$/);
-    expect(metric('Compensation, last 365 days')).toHaveTextContent(/^2\.0000%$/);
+    // re-pinned on purpose (polish lane L, 6.1): one row, one precision; both rates are the one
+    // percentage, two decimals cut (it was "2.0000%" beside "1.99%")
+    expect(metric('Compensation, last 365 days')).toHaveTextContent(/^2\.00%$/);
     // depositorsChange24h, signed (−3 in the fixture), inline and quiet.
     expect(metric('Depositors')).toHaveTextContent(/^2 · −3 in 24 h$/);
     expect(metric('Deposits')).toHaveTextContent(/^2 · 2 withdrawals requested$/);
@@ -1061,6 +1063,9 @@ describe('DaoBoard how a deposit grows (DAO-8, DAO-9)', () => {
         // "+200.00000000")
       ).toHaveTextContent(/^\+200 CKB$/)
     );
+    // polish lane L (6.1, ruling 4): the calculator's answer is the summary form, not the page's
+    // one exact amount (it was exact: "+2,066.05173333")
+    expect(reading.querySelector('[data-ckb-amount]')).toHaveAttribute('data-form', 'summary');
     // Board v3: one line, the owed amount white (R11: the figure is the page's one gold text).
     expect(reading).toHaveTextContent(
       '10,000 CKB deposited 2019-11-16 → +200 CKB compensation by #5tap or hover'
@@ -1093,16 +1098,17 @@ describe('DaoBoard how a deposit grows (DAO-8, DAO-9)', () => {
       expect(
         within(reading).getByText((_, el) => el?.getAttribute('data-role') === 'owed')
         // the summary form, cut (readability R5, re-pinned on purpose: was "+98.01980198");
-        // re-pinned again (lane P4, the ruling of 2026-11-19: a chart's readout is exact)
-      ).toHaveTextContent(/^\+98\.01980198 CKB$/)
+        // re-pinned again (lane P4, the ruling of 2026-11-19: a chart's readout is exact); and
+        // again on purpose (polish lane L, 6.1, the owner's ruling 4 of 2026-11-26: the DAO page's
+        // one exact amount is its history reading's deposited): the summary form, cut
+      ).toHaveTextContent(/^\+98\.01 CKB$/)
     );
-    // re-pinned (lane P4): an exact figure is written whole, so it carries no title (it was
-    // titled '+98.01980198 CKB' under its cut form)
+    // its exact value in its title (re-pinned on purpose, polish lane L: it carried none)
     expect(
       within(reading)
         .getByText((_, el) => el?.getAttribute('data-role') === 'owed')
         .querySelector('[data-ckb-amount]')
-    ).not.toHaveAttribute('title');
+    ).toHaveAttribute('title', '+98.01980198 CKB');
     expect(api.calculateDaoCompensation).toHaveBeenCalledWith('1000000000000', 3, 5);
     const years = within(grows()).getByRole('img', {
       name: 'Compensation on free capacity in each year since launch',
@@ -1215,6 +1221,27 @@ describe('DaoBoard when deposits can leave (DAO-14; hierarchy v3 V4)', () => {
     vi.unstubAllGlobals();
   });
   const windows = () => screen.getByRole('region', { name: 'When deposits can leave' });
+
+  // Polish lane L (6.1; the owner's ruling 4 of 2026-11-26: at most one exact amount in a page's
+  // tier 1, every other the summary form): the DAO page's one exact amount is its reading's
+  // deposited; what can leave, what waits and the cycle reading are the summary form, cut, each
+  // titled with its exact value (they were exact: "826,354,208.55223099", "37,207,140.0950885").
+  it('writes what can leave, what waits and the cycle reading in the summary form (lane L, 6.1)', () => {
+    stubCalculator();
+    const split = {
+      ...evidence,
+      phase1ReadyByEpochLock: { ...evidence.phase1ReadyByEpochLock, capacity: '40012345678' },
+      phase1WaitingForEpochLock: { ...evidence.phase1WaitingForEpochLock, capacity: '49987654322' },
+    };
+    render(<DaoBoard statistics={stats} evidence={split} />);
+    const amounts = Array.from(windows().querySelectorAll<HTMLElement>('[data-ckb-amount]'));
+    expect(amounts.length).toBeGreaterThan(2);
+    for (const a of amounts) expect(a).toHaveAttribute('data-form', 'summary');
+    expect(windows()).toHaveTextContent('claimable now 400.12 CKB · 1 cell');
+    expect(windows()).toHaveTextContent('waiting for its window 499.87 CKB · 1 cell');
+    expect(within(windows()).getByTitle('400.12345678 CKB')).toBeInTheDocument();
+    expect(within(windows()).getByTitle('499.87654322 CKB')).toBeInTheDocument();
+  });
 
   it('draws 200 px bars named inside the plot, one axis line and one reading row (V4)', () => {
     stubCalculator();
