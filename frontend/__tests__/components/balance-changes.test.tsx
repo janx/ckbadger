@@ -421,4 +421,10 @@ describe('BalanceChanges · one fact, once (polish H2)', () => {
       'Net+999.99935881 CKB+26 BNervos DAO compensation, less the fee'
     );
   });
+
+  it('draws its rules no wider than its columns: the table is as wide as what it holds', () => {
+    renderAt(912);
+    const table = screen.getByRole('table', { name: 'Balance changes by participant' });
+    expect(table).toHaveClass('w-fit', 'max-w-full');
+  });
 });

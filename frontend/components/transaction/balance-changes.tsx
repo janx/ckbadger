@@ -208,7 +208,13 @@ export function BalanceChanges({
       {readable(activity.txHash, () => (
         <div ref={ref} className="min-w-0">
           {form === 'table' ? (
-            <div role="table" aria-label="Balance changes by participant">
+            // as wide as what it holds, so its rules end with its data (polish lane H2, 4.4:
+            // four columns in the left 590 px, the rules drawn across the measure)
+            <div
+              role="table"
+              aria-label="Balance changes by participant"
+              className="w-fit max-w-full"
+            >
               <div
                 role="row"
                 style={BALANCE_TRACKS}
