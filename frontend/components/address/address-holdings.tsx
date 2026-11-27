@@ -517,9 +517,12 @@ function HoldingSection({
         if (!e.currentTarget.contains(e.relatedTarget)) onActive(null);
       }}
     >
+      {/* the note stands on the heading's baseline (polish lane H2, 4.9: it stood 4 px off): the
+          heading's baseline is its words', its mark centred beside them (a flex box centred on
+          its items took the mark's foot as its baseline) */}
       <div className="border-row-rule flex flex-wrap items-baseline justify-between gap-2 border-b pb-2">
-        <h3 className="text-text-bright text-body flex items-center gap-2 font-medium">
-          <ClassMark kind={cls.mark} size={16} />
+        <h3 className="text-text-bright text-body flex items-baseline gap-2 font-medium">
+          <ClassMark kind={cls.mark} size={16} className="self-center" />
           {kind === 'dao' ? 'Nervos DAO deposits' : cls.label}
         </h3>
         <span className="text-text text-small max-w-full">{summary}</span>
@@ -616,6 +619,14 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
   // heading, the classes it does not hold one dim line at its right — never an empty section.
   const lines = HOLDING_LINE.map((c) => ({ ...c, count: holdings.holdings[c.key] }));
   const held = lines.filter((c) => c.count > 0);
+  // The Nervos DAO, token and identity sections stand two by two from lg; one that stands alone
+  // takes the row, and its list flows in two columns, each a row as long as in a pair (polish
+  // lane H2, 4.4: the DAO panel alone took the left half, the right half empty).
+  const alone =
+    [holdings.holdings.dao, holdings.holdings.token, holdings.holdings.identity].filter(
+      (n) => n > 0
+    ).length === 1;
+  const listFlow = alone ? 'lg:columns-2 lg:gap-x-12' : undefined;
   const missing = lines.filter((c) => c.count === 0);
   return (
     <section aria-labelledby="holdings-heading" className="space-y-7">
@@ -768,30 +779,24 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
           <AddressCollections holdings={holdings} />
         </HoldingSection>
       )}
-      <div className="grid items-start gap-x-12 gap-y-9 lg:grid-cols-2">
+      <div className={cn('grid items-start gap-x-12 gap-y-9', !alone && 'lg:grid-cols-2')}>
         {holdings.holdings.dao > 0 && (
-          <HoldingSection kind="dao" summary={summary('dao')} active={active} onActive={setActive}>
-            <>
-              <p className="text-text text-small max-w-measure pt-3">
+          <HoldingSection
+            kind="dao"
+            // its cells by kind; the CKB they hold is the balance's part "in Nervos DAO cells",
+            // its one home in tier 1 (polish lane H2, 2.3: the head said it, then "Deposited")
+            summary={
+              <>
                 {unitNode(formatCount(holdings.depositCellsCount, 'deposit'))} ·{' '}
                 {unitNode(formatCount(holdings.withdrawalRequestCellsCount, 'withdrawal request'))}
-              </p>
+              </>
+            }
+            active={active}
+            onActive={setActive}
+          >
+            <>
               {/* its unclaimed compensation stands beside the balance, said once (lane P1) */}
-              <dl className="text-small grid gap-3 py-3 sm:grid-cols-2">
-                <div>
-                  <dt className="text-text-dim">
-                    {holdings.withdrawalRequestCellsCount === 0 ? 'Deposited' : 'CKB held'}
-                  </dt>
-                  <dd className="mt-1">
-                    <CkbAmount
-                      form="summary"
-                      shannons={BigInt(holdings.classes.dao.capacity)}
-                      signed={false}
-                      tone="plain"
-                      wrap
-                    />
-                  </dd>
-                </div>
+              <dl className="text-small grid gap-3 py-3">
                 <div>
                   <dt className="text-text-dim">Estimated APC</dt>
                   <dd className="mt-1">
@@ -802,54 +807,58 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
               {deposits.data && <AddressStaleNotice error={deposits.error} label="DAO holdings" />}
               {deposits.data ? (
                 <>
-                  {deposits.data.data.map((cell) => {
-                    const d = cell.dao;
-                    if (!d)
-                      throw new Error(
-                        `DAO cell ${cell.txHash}:${cell.outputIndex} has no deposit evidence`
+                  <div className={listFlow}>
+                    {deposits.data.data.map((cell) => {
+                      const d = cell.dao;
+                      if (!d)
+                        throw new Error(
+                          `DAO cell ${cell.txHash}:${cell.outputIndex} has no deposit evidence`
+                        );
+                      if (d.status !== 'deposited' && d.status !== 'withdrawing')
+                        throw new Error(
+                          `Live DAO cell ${cell.txHash}:${cell.outputIndex} has invalid phase ${d.status}`
+                        );
+                      const eventBlock =
+                        d.status === 'withdrawing' ? d.withdrawRequestBlock : d.depositBlockNumber;
+                      const eventTimestamp =
+                        d.status === 'withdrawing'
+                          ? d.withdrawRequestTimestamp
+                          : d.depositTimestamp;
+                      if (eventBlock === null || eventTimestamp === null)
+                        throw new Error(
+                          `DAO cell ${cell.txHash}:${cell.outputIndex} is missing ${d.status} evidence`
+                        );
+                      return (
+                        <div
+                          key={`${cell.txHash}:${cell.outputIndex}`}
+                          data-dao-cell
+                          className="border-row-rule text-small flex break-inside-avoid flex-wrap items-baseline justify-between gap-2 border-t py-2"
+                        >
+                          <span className="text-text">
+                            <Link look="inline" href={`/cell/${cell.txHash}-${cell.outputIndex}`}>
+                              {d.status === 'deposited'
+                                ? 'deposited'
+                                : d.status === 'withdrawing'
+                                  ? 'withdraw requested'
+                                  : 'withdrawn'}
+                            </Link>{' '}
+                            at{' '}
+                            <Link look="inline" href={`/blocks/${eventBlock}`}>
+                              {formatBlockNumber(eventBlock)}
+                            </Link>{' '}
+                            · <Utc8Date timestamp={eventTimestamp} />
+                          </span>
+                          <CkbAmount
+                            form="column"
+                            shannons={BigInt(cell.capacity)}
+                            signed={false}
+                            tone="plain"
+                            wrap
+                          />
+                        </div>
                       );
-                    if (d.status !== 'deposited' && d.status !== 'withdrawing')
-                      throw new Error(
-                        `Live DAO cell ${cell.txHash}:${cell.outputIndex} has invalid phase ${d.status}`
-                      );
-                    const eventBlock =
-                      d.status === 'withdrawing' ? d.withdrawRequestBlock : d.depositBlockNumber;
-                    const eventTimestamp =
-                      d.status === 'withdrawing' ? d.withdrawRequestTimestamp : d.depositTimestamp;
-                    if (eventBlock === null || eventTimestamp === null)
-                      throw new Error(
-                        `DAO cell ${cell.txHash}:${cell.outputIndex} is missing ${d.status} evidence`
-                      );
-                    return (
-                      <div
-                        key={`${cell.txHash}:${cell.outputIndex}`}
-                        data-dao-cell
-                        className="border-row-rule text-small flex flex-wrap items-baseline justify-between gap-2 border-t py-2"
-                      >
-                        <span className="text-text">
-                          <Link look="inline" href={`/cell/${cell.txHash}-${cell.outputIndex}`}>
-                            {d.status === 'deposited'
-                              ? 'deposited'
-                              : d.status === 'withdrawing'
-                                ? 'withdraw requested'
-                                : 'withdrawn'}
-                          </Link>{' '}
-                          at{' '}
-                          <Link look="inline" href={`/blocks/${eventBlock}`}>
-                            {formatBlockNumber(eventBlock)}
-                          </Link>{' '}
-                          · <Utc8Date timestamp={eventTimestamp} />
-                        </span>
-                        <CkbAmount
-                          form="column"
-                          shannons={BigInt(cell.capacity)}
-                          signed={false}
-                          tone="plain"
-                          wrap
-                        />
-                      </div>
-                    );
-                  })}
+                    })}
+                  </div>
                   <AddressPagination pagination={daoPage} read={deposits.data} label="DAO cells" />
                 </>
               ) : (
@@ -873,31 +882,33 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
             {tokens.data && <AddressStaleNotice error={tokens.error} label="tokens" />}
             {tokens.data ? (
               <>
-                {tokens.data.data.map((t) => (
-                  <div
-                    key={t.typeScriptHash}
-                    data-token-row={t.typeScriptHash}
-                    className="border-row-rule text-small flex flex-wrap items-baseline justify-between gap-2 border-b py-2"
-                  >
-                    <span className="min-w-0">
-                      <Link look="key" href={`/tokens/${t.typeScriptHash}`}>
-                        {tokenName(t) ?? (
-                          <Hash hash={t.typeScriptHash} size="row" className="text-small" />
+                <div className={listFlow}>
+                  {tokens.data.data.map((t) => (
+                    <div
+                      key={t.typeScriptHash}
+                      data-token-row={t.typeScriptHash}
+                      className="border-row-rule text-small flex break-inside-avoid flex-wrap items-baseline justify-between gap-2 border-b py-2"
+                    >
+                      <span className="min-w-0">
+                        <Link look="key" href={`/tokens/${t.typeScriptHash}`}>
+                          {tokenName(t) ?? (
+                            <Hash hash={t.typeScriptHash} size="row" className="text-small" />
+                          )}
+                        </Link>{' '}
+                        <span className="text-text-dim">{formatStandard(t.standard)}</span>
+                        {sharedNames(tokens.data.data).has(tokenName(t) ?? '') && (
+                          <span data-type-hash className="ml-2">
+                            <Hash hash={t.typeScriptHash} size="row" className="text-small" />
+                          </span>
                         )}
-                      </Link>{' '}
-                      <span className="text-text-dim">{formatStandard(t.standard)}</span>
-                      {sharedNames(tokens.data.data).has(tokenName(t) ?? '') && (
-                        <span data-type-hash className="ml-2">
-                          <Hash hash={t.typeScriptHash} size="row" className="text-small" />
-                        </span>
-                      )}
-                    </span>
-                    <span className="text-text-bright max-w-full text-right tabular-nums [overflow-wrap:anywhere]">
-                      <TokenAmount form="column" amount={t.balance} decimals={t.decimals} />{' '}
-                      <span className="text-text-dim">{t.symbol}</span>
-                    </span>
-                  </div>
-                ))}
+                      </span>
+                      <span className="text-text-bright max-w-full text-right tabular-nums [overflow-wrap:anywhere]">
+                        <TokenAmount form="column" amount={t.balance} decimals={t.decimals} />{' '}
+                        <span className="text-text-dim">{t.symbol}</span>
+                      </span>
+                    </div>
+                  ))}
+                </div>
                 <AddressPagination pagination={tokensPage} read={tokens.data} label="token kinds" />
               </>
             ) : (
@@ -915,46 +926,48 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
             {identities.data && <AddressStaleNotice error={identities.error} label="identities" />}
             {identities.data ? (
               <>
-                {identities.data.data.map((c) => {
-                  const d = c.display;
-                  if (!d || d.kind !== 'identity' || c.heldSinceBlock === null)
-                    throw new Error(
-                      `Identity cell ${c.txHash}:${c.outputIndex} has no identity descriptor`
-                    );
-                  return (
-                    <div
-                      key={`${c.txHash}:${c.outputIndex}`}
-                      className="border-row-rule space-y-1 border-b py-3"
-                    >
-                      <div className="flex flex-wrap justify-between gap-2">
-                        <Link
-                          look="key"
-                          href={getIdentityItemDetailHref(d.standard, d.id)}
-                          className="text-body"
-                        >
-                          {d.name ?? <Hash hash={d.id} size="row" />}
-                        </Link>
-                        <span className="text-text-dim text-small">
-                          {formatStandard(d.standard)}
-                        </span>
-                      </div>
-                      <div className="text-text text-small flex flex-wrap justify-between gap-2">
-                        <span>
-                          {unitNode(
-                            c.expiresAt === null
-                              ? 'Expiry unavailable'
-                              : `expires ${formatUtc8Date(c.expiresAt * 1000)}`
-                          )}{' '}
-                          · held since{' '}
-                          <Link look="inline" href={`/blocks/${c.heldSinceBlock!}`}>
-                            {formatBlockNumber(c.heldSinceBlock!)}
+                <div className={listFlow}>
+                  {identities.data.data.map((c) => {
+                    const d = c.display;
+                    if (!d || d.kind !== 'identity' || c.heldSinceBlock === null)
+                      throw new Error(
+                        `Identity cell ${c.txHash}:${c.outputIndex} has no identity descriptor`
+                      );
+                    return (
+                      <div
+                        key={`${c.txHash}:${c.outputIndex}`}
+                        className="border-row-rule break-inside-avoid space-y-1 border-b py-3"
+                      >
+                        <div className="flex flex-wrap justify-between gap-2">
+                          <Link
+                            look="key"
+                            href={getIdentityItemDetailHref(d.standard, d.id)}
+                            className="text-body"
+                          >
+                            {d.name ?? <Hash hash={d.id} size="row" />}
                           </Link>
-                        </span>
-                        <span>live</span>
+                          <span className="text-text-dim text-small">
+                            {formatStandard(d.standard)}
+                          </span>
+                        </div>
+                        <div className="text-text text-small flex flex-wrap justify-between gap-2">
+                          <span>
+                            {unitNode(
+                              c.expiresAt === null
+                                ? 'Expiry unavailable'
+                                : `expires ${formatUtc8Date(c.expiresAt * 1000)}`
+                            )}{' '}
+                            · held since{' '}
+                            <Link look="inline" href={`/blocks/${c.heldSinceBlock!}`}>
+                              {formatBlockNumber(c.heldSinceBlock!)}
+                            </Link>
+                          </span>
+                          <span>live</span>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
                 <AddressPagination
                   pagination={identitiesPage}
                   read={identities.data}
