@@ -198,10 +198,12 @@ function AssetTxPhoneRow({
     </span>,
     token ? (
       <Labelled key="moved" label={`${token.symbol ?? 'token'} moved`} after>
+        {/* a raw amount breaks after a separator, never pushing a phone page sideways (lane L) */}
         <TokenAmount
           form="summary"
           amount={tokenMoved(r, token.typeHash)}
           decimals={token.decimals}
+          wrap
         />
       </Labelled>
     ) : null,

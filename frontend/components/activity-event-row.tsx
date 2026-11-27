@@ -287,6 +287,10 @@ export function ItemDeltaFact({
               decimals={item.decimals ?? null}
               signed
               tone={tone}
+              // a raw change (no decimals known) is written whole, its whole integer, 56 glyphs
+              // on mainnet: it breaks after a separator, never pushing a phone page sideways
+              // (polish lane L); a known token's summary is short and stays one word
+              wrap={item.decimals === null || item.decimals === undefined}
             />{' '}
             {label}
           </Link>

@@ -668,7 +668,8 @@ export function AssetHistory({
             {' · '}
             <Swatch color={CLASS_COLORS.tokens} />
             {word('supply')}{' '}
-            <TokenAmount form="summary" amount={point.supply!} decimals={token.decimals} />
+            {/* a raw supply breaks after a separator, never pushing a phone page sideways (lane L) */}
+            <TokenAmount form="summary" amount={point.supply!} decimals={token.decimals} wrap />
             {token.symbol && <> {word(token.symbol)}</>}
           </>
         )}
@@ -843,10 +844,19 @@ export function AssetHistory({
                   rowKey={(e) => `${e.txHash}:${e.transferSequence}`}
                   empty="No supply changes."
                   mobileRow={(e, wide) => {
+                    // a raw amount (no decimals known) is its whole integer, 56 glyphs on mainnet:
+                    // it breaks after a thousands separator, never inside a group, so a phone page
+                    // never scrolls sideways (polish lane L; TokenAmount's wrap)
                     const change = (
-                      <span className="whitespace-nowrap">
-                        {eventColumns[1].render(e)} {e.kind === 'mint' ? '+' : '−'}
-                        <TokenAmount form="summary" amount={e.amount} decimals={token.decimals} />
+                      <span>
+                        <span className="whitespace-nowrap">{eventColumns[1].render(e)}</span>{' '}
+                        {e.kind === 'mint' ? '+' : '−'}
+                        <TokenAmount
+                          form="summary"
+                          amount={e.amount}
+                          decimals={token.decimals}
+                          wrap
+                        />
                       </span>
                     );
                     const after = (
@@ -856,6 +866,7 @@ export function AssetHistory({
                           form="summary"
                           amount={e.supplyAfter}
                           decimals={token.decimals}
+                          wrap
                         />
                       </span>
                     );

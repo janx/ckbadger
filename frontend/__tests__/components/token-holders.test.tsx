@@ -52,6 +52,39 @@ describe('Token distribution', () => {
     expect(bar.querySelectorAll('[data-segment]')).toHaveLength(2);
   });
 
+  // Polish lane L (5): a raw bound (no decimals known) is its whole integer, 56 glyphs on mainnet;
+  // on a phone the range breaks after a thousands separator, never inside a group, so the page
+  // never scrolls sideways (it made a token page 486 px wide at 360)
+  it('lets a raw range break after a separator on a phone (lane L)', () => {
+    atContainerWidth(358);
+    const raw = '10000000000000000000000000000000000000000000000';
+    render(
+      <TokenDistributionView
+        where="token 0xabc"
+        distribution={{
+          ...distribution,
+          totalSupply: raw,
+          largestHolderBalance: raw,
+          nextNineBalance: '0',
+          holdersCount: 1,
+          unit: 'raw',
+          decimals: null,
+          buckets: [{ lowerBound: raw, upperBound: null, holdersCount: 1, balance: raw }],
+        }}
+        symbol="T"
+      />
+    );
+    const [row] = screen.getAllByTestId('holder-bucket-row-mobile');
+    const amount = row.querySelector<HTMLElement>('[data-token-amount]')!;
+    const grouped = BigInt(raw).toLocaleString('en-US');
+    expect(amount).toHaveTextContent(`${grouped} (raw)`);
+    // a break opportunity after each separator, and nowhere else
+    expect(amount.querySelectorAll('wbr').length).toBe(grouped.split(',').length - 1);
+    expect(amount.closest('.whitespace-nowrap')).toBeNull();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
   it('uses exact same-response totals and keeps raw bucket boundaries honest', () => {
     const { rerender } = render(
       <TokenDistributionView where="token 0xabc" distribution={distribution} symbol="T" />
