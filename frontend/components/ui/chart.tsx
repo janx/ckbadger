@@ -178,6 +178,14 @@ export interface ChartProps {
    */
   axisCap?: AxisCapProp;
   /**
+   * A categorical bar chart's exact value over each bar, in its order (fix round, the author's
+   * question 1, option b: four of Cell size's six buckets stood a pixel tall): each over its bar,
+   * clear of the values and of the others, raised a line where it would touch one; where no place
+   * over its bar is free under the plot's top, it stands just under the bar's top, on a plate of
+   * the page's ground. Data, not ornament: no scale bends for it.
+   */
+  barLabels?: readonly string[];
+  /**
    * The index tile's policy (polish 2026-11-26, 3.3): the svg is exactly `height` tall, whatever
    * its target key and x label rows take (a row of tiles stands even); an axis cap is one ▲ over
    * the largest cut mark, its words its hover title, never a sentence in the plot; the values stand
@@ -578,6 +586,7 @@ export function Chart({
   solidBands = false,
   quiet = false,
   axisCap,
+  barLabels,
   tile = false,
   axisUnit,
 }: ChartProps) {
@@ -675,6 +684,11 @@ export function Chart({
     throw new Error(`${title}: bare ticks need the plot's name to say the unit`);
   if (axisCap && plotName === undefined && !tile)
     throw new Error(`${title}: an axis cap's note stands under the plot's name`);
+  if (
+    barLabels &&
+    (kind !== 'bars' || !categoricalX || series.length !== 1 || barLabels.length !== data.length)
+  )
+    throw new Error(`${title}: bar labels name each bar of a one-series categorical bar chart`);
   if (bandEnds && (kind !== 'stacked' || series.some((s) => bandEnds[s.key] === undefined)))
     throw new Error(`${title}: band ends name every band of a stack`);
   for (const marker of markers)
@@ -864,6 +878,8 @@ export function Chart({
   // G9: two values a decade apart read as a linear axis, the plot's middle as 5.5k where it is
   // 3.16k); the word is part of that value's label, inside the tile's own height.
   let loggedTick: number | null = null;
+  // the in-plot values' boxes, which a bar's count keeps clear of
+  const tickBoxes: { x0: number; x1: number; y0: number; y1: number }[] = [];
   const insideLabel = (v: number, step: number) =>
     v === loggedTick ? `${tickLabel(v, step)} log` : tickLabel(v, step);
   if (insideYTicks && ticks && right !== null) {
@@ -887,7 +903,7 @@ export function Chart({
     const lines = ticks.values
       .filter((v, i) => (i > 0 || decade.includes(v)) && yTick(v) >= top + INSIDE_TICK_ROOM)
       .sort((a, b) => b - a);
-    const boxes: { x0: number; x1: number; y0: number; y1: number }[] = [];
+    const boxes = tickBoxes;
     // `onMarks`: the place may cross the plot's marks (the least the axis keeps, drawn on a ground)
     const stand = (v: number, onMarks = false): boolean => {
       const label = insideLabel(v, ticks.step);
@@ -1035,6 +1051,45 @@ export function Chart({
       </Fragment>
     );
   };
+  // each bar's count: over its bar, raised a line at a time clear of the values and the counts
+  // placed before it while it stays under the plot's top; else just under the bar's top, grounded
+  const countPlaces =
+    barLabels && right !== null && ticks
+      ? (() => {
+          const placed: { x0: number; x1: number; y0: number; y1: number }[] = [...tickBoxes];
+          const ascent = lineAscentPx(SVG_TEXT.label);
+          const line = tightLinePx(SVG_TEXT.label);
+          return barLabels.map((label, i) => {
+            const w = textPx(label.length, SVG_TEXT.label);
+            const cx = Math.min((right as number) - w / 2, Math.max(left + w / 2, x(i)));
+            const barTop = y(Math.max(0, values[i][0]));
+            const boxAt = (baseline: number) => ({
+              x0: cx - w / 2,
+              x1: cx + w / 2,
+              y0: baseline - ascent,
+              y1: baseline + descentPx(SVG_TEXT.label),
+            });
+            const clear = (b: { x0: number; x1: number; y0: number; y1: number }) =>
+              !placed.some(
+                (o) =>
+                  b.x0 < o.x1 + TICK_CLEAR &&
+                  o.x0 < b.x1 + TICK_CLEAR &&
+                  b.y0 < o.y1 + TICK_CLEAR &&
+                  o.y0 < b.y1 + TICK_CLEAR
+              );
+            for (let baseline = barTop - 4; baseline - ascent >= top; baseline -= line) {
+              const b = boxAt(baseline);
+              if (clear(b)) {
+                placed.push(b);
+                return { x: cx, y: baseline, grounded: false };
+              }
+            }
+            const baseline = barTop + 4 + ascent;
+            placed.push(boxAt(baseline));
+            return { x: cx, y: baseline, grounded: true };
+          });
+        })()
+      : null;
   /** The point nearest a pointer at `clientX` over the plot (`el`, the chart's svg). */
   const pointAt = (clientX: number, el: Element): number => {
     const px = clientX - el.getBoundingClientRect().left;
@@ -1406,6 +1461,36 @@ export function Chart({
                   );
                 })}
               </g>
+              {/* each bar's count over it, after the bars, so no bar covers it */}
+              {countPlaces &&
+                barLabels!.map((label, i) => {
+                  const place = countPlaces[i];
+                  const w = textPx(label.length, SVG_TEXT.label);
+                  return (
+                    <Fragment key={`count:${i}`}>
+                      {place.grounded && (
+                        <rect
+                          data-role="count-ground"
+                          x={place.x - w / 2 - 2}
+                          y={place.y - lineAscentPx(SVG_TEXT.label) - 1}
+                          width={w + 4}
+                          height={tightLinePx(SVG_TEXT.label) + 2}
+                          fill="var(--c-base-bg)"
+                        />
+                      )}
+                      <text
+                        data-role="bar-count"
+                        x={place.x}
+                        y={place.y}
+                        textAnchor="middle"
+                        fontSize={SVG_TEXT.label}
+                        fill="var(--c-text)"
+                      >
+                        {label}
+                      </text>
+                    </Fragment>
+                  );
+                })}
               {/* over the marks: every value of an 'over' axis, and a value kept on the marks */}
               {ticks.values.map((v) =>
                 insideYTicks === 'over' || insidePlaces.get(v)?.grounded ? insideTickLabel(v) : null

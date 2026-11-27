@@ -42,6 +42,8 @@ import { chartHead, type ChartHead } from '@/components/charts/chart-head';
 import { chartDrawing, type ChartDrawing, type StackView } from '@/components/charts/chart-axis';
 import { getChartDescription } from '@/components/charts/chart-calculation-descriptions';
 import { chartAxisFormat, unitAfter, withUnit } from '@/lib/format-unit';
+import { groupCount } from '@/lib/format-count';
+import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { api } from '@/lib/api';
 import { useActiveNetwork } from '@/hooks/useActiveNetwork';
 import { useFromSm } from '@/hooks/useFromMd';
@@ -615,6 +617,20 @@ function DetailBody({
                 pointDots
                 slotBars={style === 'bucket' || style === 'month'}
                 categoricalX={categoricalAxis(definition)}
+                // a bucket chart's exact counts over its bars (fix round, the author's question 1:
+                // four of Cell size's six buckets stood a pixel tall)
+                barLabels={
+                  categoricalAxis(definition) && model.kind === 'bars'
+                    ? drawing!.points.map((point) =>
+                        groupCount(
+                          exactUnsignedInteger(
+                            point.values[model.series[0].key],
+                            `${definition.slug} ${point.label}`
+                          )
+                        )
+                      )
+                    : undefined
+                }
                 hideMarkerLegend
                 yDomain={drawing!.yDomain}
                 centred={drawing!.centred}
