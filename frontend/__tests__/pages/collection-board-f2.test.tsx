@@ -370,7 +370,10 @@ it('gives the metrics row the board facts (OB-C8, C7) and the history its mintin
   );
 });
 
-it('says "burned" for the objects no longer live, Spore\'s "melted" kept in the title (C12)', async () => {
+// Renamed and re-pinned on purpose (polish lane L, 6.2, and the title rule: a title repeats only
+// what is visible): the word is the vocabulary's, Spore's end "burned" there, and no hover carries
+// a word the page does not show (it said "melted, in Spore's words" in a title)
+it('says "burned" for the objects no longer live, the vocabulary’s word for Spore, with no title (C12)', async () => {
   const before = await api.getObjectCollection(NERVAPE3X_CLUSTER);
   vi.mocked(api.getObjectCollection).mockResolvedValue({
     ...before,
@@ -382,7 +385,7 @@ it('says "burned" for the objects no longer live, Spore\'s "melted" kept in the 
   const { container } = await page();
   const figure = container.querySelector('[data-role="figure"]') as HTMLElement;
   const line = within(figure).getByText('of 90 minted · 2 burned');
-  expect(line).toHaveAttribute('title', 'melted, in Spore’s words');
+  expect(line).not.toHaveAttribute('title');
   expect(container.textContent).not.toMatch(/melted/);
 });
 

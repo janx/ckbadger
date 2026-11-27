@@ -37,10 +37,12 @@ it('shows identities, exact created/live counts, capacity history and parallel r
   // re-pinned on purpose (polish lane H, 2.3): the names' heading runs on their status; the
   // count is the pager's and the page's figure
   expect(await screen.findByRole('heading', { name: 'Identities live' })).toBeInTheDocument();
-  // C7: the rail is the metrics row. Re-pinned on purpose (lane D2, PB-13): "minted / created" is
-  // the head's figure's note, beside the live count (it was the Live metric's note)
+  // C7: the rail is the metrics row. Re-pinned on purpose (lane D2, PB-13): what was made is the
+  // head's figure's note, beside the live count (it was the Live metric's note); re-pinned on
+  // purpose again (polish lane L, 6.2): in the protocol's own word, a .bit account is registered
+  // (it was the slash pair "minted / created")
   expect(screen.getByText('identities live').closest('[data-role="figure"]')).toHaveTextContent(
-    'of 2 minted / created'
+    'of 2 registered'
   );
   // re-pinned (PB-28, lane c2-assets): the two layers open from the last five, in place (the page
   // opened on them); re-pinned on purpose (lane P2's follow-up, item 10): the newest rows open into the whole feed in place, a fold, by the one disclosure control (FoldToggle): "all 3
@@ -146,7 +148,9 @@ it('shows inactive identity state without manufacturing a live owner', async () 
   const region = await screen.findByRole('region', { name: 'Collection items' });
   // re-pinned on purpose (lane p-assets): the list says "inactive" under a name no longer live
   // (each row said "<standard> · Live" or "· Inactive")
-  expect(await within(region).findByText('inactive')).toBeInTheDocument();
+  // re-pinned on purpose (polish lane L, 6.2): a .bit account no longer live is recycled, its
+  // protocol's word (it was "inactive")
+  expect(await within(region).findByText('recycled')).toBeInTheDocument();
   expect(within(region).getByText('No live owner')).toBeInTheDocument();
 });
 it('keeps holders visible independently of the records tabs and handles empty pages', async () => {
@@ -252,13 +256,13 @@ it('heads the collection with its figure over the figure’s own bar, and the CK
   const eyebrow = await screen.findByText('identities live');
   expect(eyebrow).toHaveClass('eyebrow', 'text-meta', 'text-text-dim');
   const figure = eyebrow.closest('[data-role="figure"]') as HTMLElement;
-  expect(figure).toHaveTextContent(
-    /^identities live1 of 2 minted \/ created · 1 inactive \/ burned$/
-  );
+  // re-pinned on purpose (polish lane L, 6.2): the protocol's own words, a .bit account
+  // registered and recycled (it was "minted / created" and "inactive / burned")
+  expect(figure).toHaveTextContent(/^identities live1 of 2 registered · 1 recycled$/);
   // the bar under the figure: its numerator the figure (1 live), its whole the figure's own
   // denominator (2 minted)
   const live = within(figure).getByRole('img', {
-    name: 'identities live: live 50.00% of minted / created',
+    name: 'identities live: live 50.00% of registered',
   });
   const parts = Array.from(live.querySelectorAll<HTMLElement>('[data-part]'));
   expect(parts).toHaveLength(1);
@@ -332,9 +336,10 @@ it('draws a collection with every identity live as a whole bar under its figure 
   const figure = (await screen.findByText('identities live')).closest(
     '[data-role="figure"]'
   ) as HTMLElement;
-  expect(figure).toHaveTextContent(/^identities live2 all live · none inactive \/ burned$/);
+  // re-pinned on purpose (polish lane L, 6.2): did:ckb's own words, created and burned
+  expect(figure).toHaveTextContent(/^identities live2 all live · none burned$/);
   const live = within(figure).getByRole('img', {
-    name: 'identities live: live 100.00% of minted / created',
+    name: 'identities live: live 100.00% of created',
   });
   expect(parseFloat((live.querySelector('[data-part]') as HTMLElement).style.width)).toBe(100);
 });

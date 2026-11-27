@@ -23,7 +23,7 @@ export interface FigureBarProps {
   value: bigint;
   /** The bar's whole, its scale: the figure's own denominator (the figure itself for a partition). */
   of: bigint;
-  /** What the whole is, in the bar's accessible name ("minted / created"). */
+  /** What the whole is, in the bar's accessible name ("minted", "registered"). */
   ofLabel?: string;
   /** What the figure is made of, in bar order; their sum is the figure. */
   parts: readonly FigureBarPart[];

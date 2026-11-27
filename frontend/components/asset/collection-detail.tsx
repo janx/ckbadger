@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useState } from 'react';
+import { eventWord, standardProtocol, type ThingProtocol } from '@/lib/event-words';
 import { useQuery } from '@tanstack/react-query';
 import {
   api,
@@ -156,15 +157,17 @@ function permanence(counts: CompositionCounts): string | null {
   return null;
 }
 /**
- * The words of a collection's figure by what it collects: an object collection's are the feed's
- * (C12: "burned" for every kind, Spore's own word in the title); an identity collection's are the
- * ones its metrics row wrote (a name may be created as well as minted, and inactive as well as
- * burned).
+ * The words of a collection's figure: what it collects ("objects live", "identities live") and its
+ * items' own words for being made and for ending, from the one vocabulary (`lib/event-words.ts`;
+ * polish lane L, 6.2: an identity collection wrote "minted / created" and "inactive / burned").
  */
-const FIGURE_WORDS = {
-  objects: { live: 'objects live', minted: 'minted', gone: 'burned' },
-  identities: { live: 'identities live', minted: 'minted / created', gone: 'inactive / burned' },
-} as const;
+function figureWords(collects: 'objects' | 'identities', protocol: ThingProtocol) {
+  return {
+    live: `${collects} live`,
+    minted: eventWord(protocol, 'create'),
+    gone: eventWord(protocol, 'end'),
+  };
+}
 
 /**
  * The page's one figure (R13): the live objects or identities, with the CKB their cells hold
@@ -175,28 +178,24 @@ function CollectionFigure({
   live,
   total,
   held,
-  spore,
-  collects,
+  protocol,
 }: {
   live: number;
   total: number;
   held: bigint | null;
-  spore: boolean;
-  collects: keyof typeof FIGURE_WORDS;
+  protocol: ThingProtocol;
 }) {
   const burned = total - live;
-  const words = FIGURE_WORDS[collects];
+  const words = figureWords('objects', protocol);
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
       <div data-role="figure" className="min-w-0">
         <div className="eyebrow text-text-dim text-meta mb-1.5">{words.live}</div>
         <div className="text-index sm:text-display text-text-bright tabular-nums">
           {live.toLocaleString('en-US')}{' '}
-          {/* C12: the feed's word, "burned", for every kind; Spore's own word stays in the title. */}
-          <span
-            className="text-body text-text-dim font-normal"
-            title={spore ? 'melted, in Spore’s words' : undefined}
-          >
+          {/* the items' own words (polish lane L, 6.2); a title repeats only what is visible, so
+              Spore's "melted" is the vocabulary's to choose, not a hover's */}
+          <span className="text-body text-text-dim font-normal">
             {burned === 0
               ? `all live · none ${words.gone}`
               : `of ${total.toLocaleString('en-US')} ${words.minted} · ${burned.toLocaleString('en-US')} ${words.gone}`}
@@ -230,13 +229,15 @@ function IdentityHead({
   total,
   held,
   occupied,
+  protocol,
 }: {
   live: number;
   total: number;
   held: bigint | null;
   occupied: bigint | null;
+  protocol: ThingProtocol;
 }) {
-  const words = FIGURE_WORDS.identities;
+  const words = figureWords('identities', protocol);
   const gone = total - live;
   const cell = 'lg:row-span-4 lg:grid-rows-subgrid';
   // the figure's parts, not a table column (R5; polish lane L, 6.1): the summary form, exact in
@@ -670,8 +671,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
               live={data.liveCount}
               total={data.totalCount}
               held={held}
-              spore={kind === 'spore'}
-              collects="objects"
+              protocol={kind === 'spore' ? 'spore' : 'm-nft'}
             />
             {counts && (
               <CompositionSet
@@ -691,6 +691,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
             total={data.totalCount}
             held={held}
             occupied={occupied}
+            protocol={standardProtocol(data.standard)}
           />
         )
       }
@@ -836,7 +837,12 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           <AssetReadState label="collection insights" error={insights.error} read={insights} />
         ))}
       {kind === 'object' && (
-        <CollectionItems id={id} kind={kind} tier={sharedTier(counts, data.liveCount)} />
+        <CollectionItems
+          id={id}
+          kind={kind}
+          protocol="m-nft"
+          tier={sharedTier(counts, data.liveCount)}
+        />
       )}
       {kind !== 'spore' && (
         <AssetReadState
@@ -846,7 +852,14 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           read={insights}
         />
       )}
-      {kind === 'identity' && <CollectionItems id={id} kind={kind} onFirstAnswer={namesDrawn} />}
+      {kind === 'identity' && (
+        <CollectionItems
+          id={id}
+          kind={kind}
+          protocol={standardProtocol(data.standard)}
+          onFirstAnswer={namesDrawn}
+        />
+      )}
       {kind === 'identity' && namesAnswered && history}
       {kind === 'identity' && namesAnswered && isDidCkbCollectionAlias(id) && (
         <section aria-label="PDS distribution" className="space-y-4">

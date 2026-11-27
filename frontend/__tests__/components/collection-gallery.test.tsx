@@ -1,3 +1,6 @@
+// Re-pinned on purpose throughout (polish lane L, 6.2): the list says its items' own words, from
+// the one vocabulary (lib/event-words.ts): a .bit account is registered and recycled, a .bit Cell
+// burned, an m-NFT issued and burned (it said "Created", "minted at" and "inactive" for all).
 import { render, screen, fireEvent, waitFor, within } from '@/__tests__/utils/test-utils';
 import { CollectionItems } from '@/components/asset/collection-gallery';
 import { api } from '@/lib/api';
@@ -28,7 +31,7 @@ it('resets server pagination when search or status changes and preserves item-sp
       nextCursor: 'later',
     })
   );
-  render(<CollectionItems id="bit-cell" kind="identity" />);
+  render(<CollectionItems id="bit-cell" kind="identity" protocol="bit_cell" />);
   const item = identityItem('bit-cell');
   expect(await screen.findByRole('link', { name: item.name! })).toHaveAttribute(
     'href',
@@ -54,7 +57,7 @@ it('resets server pagination when search or status changes and preserves item-sp
   );
   fireEvent.click(
     within(screen.getByRole('radiogroup', { name: 'status' })).getByRole('radio', {
-      name: 'inactive',
+      name: 'burned',
     })
   );
   await waitFor(() =>
@@ -71,7 +74,7 @@ it('resets server pagination when search or status changes and preserves item-sp
 // on a screen of names with no live owner. Live cells are the state: the list opens on live items.
 it('opens on live items, and keeps All and Inactive one choice away', async () => {
   vi.mocked(api.getIdentityCollectionItems).mockResolvedValue(emptyPage([identityItem('dotbit')]));
-  render(<CollectionItems id="dotbit" kind="identity" />);
+  render(<CollectionItems id="dotbit" kind="identity" protocol="dotbit" />);
   await waitFor(() =>
     expect(api.getIdentityCollectionItems).toHaveBeenCalledWith('dotbit', {
       limit: 24,
@@ -89,7 +92,7 @@ it('opens on live items, and keeps All and Inactive one choice away', async () =
     within(status)
       .getAllByRole('radio')
       .map((r) => r.textContent)
-  ).toEqual(['all', 'live', 'inactive']);
+  ).toEqual(['all', 'live', 'recycled']);
   fireEvent.click(within(status).getByRole('radio', { name: 'all' }));
   await waitFor(() =>
     expect(api.getIdentityCollectionItems).toHaveBeenLastCalledWith(
@@ -109,7 +112,7 @@ it('runs the items command on the chosen status, the controls beside it, the cou
       ? { ...emptyPage([identityItem('dotbit')]), total: undefined }
       : { ...emptyPage([identityItem('dotbit')]), total: params?.status === 'live' ? 1204 : 37 }
   );
-  render(<CollectionItems id="dotbit" kind="identity" />);
+  render(<CollectionItems id="dotbit" kind="identity" protocol="dotbit" />);
   // once the list (and its total) has answered, the heading still names the status alone
   await screen.findByRole('table', { name: 'Identities' });
   const heading = screen.getByRole('heading', { name: 'Identities live' });
@@ -121,8 +124,8 @@ it('runs the items command on the chosen status, the controls beside it, the cou
   expect(heading).not.toContainElement(
     screen.getByRole('searchbox', { name: 'Search collection' })
   );
-  fireEvent.click(within(status).getByRole('radio', { name: 'inactive' }));
-  expect(await screen.findByRole('heading', { name: 'Identities inactive' })).toBeInTheDocument();
+  fireEvent.click(within(status).getByRole('radio', { name: 'recycled' }));
+  expect(await screen.findByRole('heading', { name: 'Identities recycled' })).toBeInTheDocument();
   fireEvent.click(within(status).getByRole('radio', { name: 'all' }));
   expect(await screen.findByRole('heading', { name: 'Identities all' })).toBeInTheDocument();
   fireEvent.change(screen.getByRole('searchbox', { name: 'Search collection' }), {
@@ -144,13 +147,13 @@ it('lists its items under column heads, without the sub-line every row repeated'
     ...emptyPage([live, gone]),
     total: 2,
   });
-  render(<CollectionItems id="dotbit" kind="identity" />);
+  render(<CollectionItems id="dotbit" kind="identity" protocol="dotbit" />);
   const table = await screen.findByRole('table', { name: 'Identities' });
   expect(
     within(table)
       .getAllByRole('columnheader')
       .map((h) => h.textContent)
-  ).toEqual(['Name', 'Held by', 'Created']);
+  ).toEqual(['Name', 'Held by', 'Registered']);
   expect(table).not.toHaveTextContent('.bit · Live');
   expect(table).not.toHaveTextContent('Live');
   // the block is the Created column's
@@ -159,12 +162,12 @@ it('lists its items under column heads, without the sub-line every row repeated'
     within(first).getByRole('link', { name: `#${live.createdAtBlock.toLocaleString('en-US')}` })
   ).toHaveAttribute('href', `/mainnet/blocks/${live.createdAtBlock}`);
   // a name no longer live says so; the live one says nothing
-  expect(first).not.toHaveTextContent('inactive');
-  expect(second).toHaveTextContent('inactive');
+  expect(first).not.toHaveTextContent('recycled');
+  expect(second).toHaveTextContent('recycled');
   // where the filter shows inactive names only, the filter says it: no row repeats it
   fireEvent.click(
     within(screen.getByRole('radiogroup', { name: 'status' })).getByRole('radio', {
-      name: 'inactive',
+      name: 'recycled',
     })
   );
   await waitFor(() =>
@@ -174,20 +177,20 @@ it('lists its items under column heads, without the sub-line every row repeated'
     )
   );
   await waitFor(() =>
-    expect(screen.getByRole('table', { name: 'Identities' })).not.toHaveTextContent('inactive')
+    expect(screen.getByRole('table', { name: 'Identities' })).not.toHaveTextContent('recycled')
   );
 });
 
 it('heads a class’s objects with their composition, the owner’s rule on every row', async () => {
   atContainerWidth(1248);
   vi.mocked(api.getObjectCollectionItems).mockResolvedValue(emptyPage([identityItem('dotbit')]));
-  render(<CollectionItems id="0xabc" kind="object" tier="centralized_mixture" />);
+  render(<CollectionItems id="0xabc" kind="object" protocol="m-nft" tier="centralized_mixture" />);
   const table = await screen.findByRole('table', { name: 'Objects' });
   expect(
     within(table)
       .getAllByRole('columnheader')
       .map((h) => h.textContent)
-  ).toEqual(['Name', 'Held by', 'Composition', 'Created']);
+  ).toEqual(['Name', 'Held by', 'Composition', 'Issued']);
   expect(within(table).getAllByRole('row')[1]).toHaveTextContent('Centralized mix');
 });
 
@@ -196,7 +199,7 @@ it('names an object collection by its objects', async () => {
     ...emptyPage([identityItem('dotbit')]),
     total: 8,
   });
-  render(<CollectionItems id="0xabc" kind="object" />);
+  render(<CollectionItems id="0xabc" kind="object" protocol="m-nft" />);
   // re-pinned on purpose (polish lane H, 2.3): the status alone; the count is the pager's
   await screen.findByRole('table', { name: 'Objects' });
   expect(screen.getByRole('heading', { name: 'Objects live' })).toBeInTheDocument();
@@ -217,7 +220,7 @@ it('names m-NFT class rows by the class name and the token index', async () => {
   vi.mocked(api.getObjectCollectionItems).mockResolvedValue(
     emptyPage([mnft(0, 'Santa Claus'), mnft(1, null)])
   );
-  render(<CollectionItems id="class" kind="object" />);
+  render(<CollectionItems id="class" kind="object" protocol="m-nft" />);
   expect(await screen.findByRole('link', { name: 'Santa Claus #0' })).toHaveAttribute(
     'href',
     `/mainnet/objects/mnft/${mnft(0, null).nftId}`
@@ -241,7 +244,7 @@ it('refuses an m-NFT row without its token index', async () => {
     ])
   );
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
-  render(<CollectionItems id="class" kind="object" />);
+  render(<CollectionItems id="class" kind="object" protocol="m-nft" />);
   expect(await screen.findByText(/m-NFT item 0x8f67.* has no tokenIndex/)).toBeInTheDocument();
   log.mockRestore();
 });
@@ -275,12 +278,14 @@ describe('collection items on a phone (lane D4, PB-03)', () => {
   it('writes a class’s item as name · holder and composition · where it was minted', async () => {
     atContainerWidth(358);
     vi.mocked(api.getObjectCollectionItems).mockResolvedValue(emptyPage([mnft(0), mnft(2, false)]));
-    render(<CollectionItems id="class" kind="object" tier="centralized_mixture" />);
+    render(
+      <CollectionItems id="class" kind="object" protocol="m-nft" tier="centralized_mixture" />
+    );
     const [live, gone] = await screen.findAllByTestId('collection-item-row-mobile');
     expect(phoneLines(live).map((l) => [l.key, l.tone, l.left, l.right])).toEqual([
       ['name', 'head', 'Non-Fungible Santa Claus #0', null],
       ['holder', 'body', `held by ${shortenAddress(owner, 'row')}`, 'Centralized mix'],
-      ['minted', 'quiet', 'minted at #6,140,203', null],
+      ['minted', 'quiet', 'issued at #6,140,203', null],
     ]);
     // the chip holds the holder's line's right edge, whatever the holder's length
     // re-pinned on purpose (lane p-assets, review of C and D logic SHOULD 4): a held line wraps by
@@ -293,7 +298,7 @@ describe('collection items on a phone (lane D4, PB-03)', () => {
     expect(phoneLines(gone).map((l) => [l.key, l.left, l.right])).toEqual([
       ['name', 'Non-Fungible Santa Claus #2', null],
       ['holder', 'No live owner', 'Centralized mix'],
-      ['minted', 'minted at #6,140,203 · inactive', null],
+      ['minted', 'issued at #6,140,203 · burned', null],
     ]);
     // the name is the row's key: never cut, it wraps between its words
     const name = live.querySelector('[data-line="name"] [data-part="left"] a')!;
@@ -305,7 +310,7 @@ describe('collection items on a phone (lane D4, PB-03)', () => {
     atContainerWidth(358);
     const item = identityItem('dotbit');
     vi.mocked(api.getIdentityCollectionItems).mockResolvedValue(emptyPage([item]));
-    render(<CollectionItems id="dotbit" kind="identity" />);
+    render(<CollectionItems id="dotbit" kind="identity" protocol="dotbit" />);
     const [row] = await screen.findAllByTestId('collection-item-row-mobile');
     expect(phoneLines(row).map((l) => [l.key, l.left, l.right])).toEqual([
       ['name', item.name, null],
@@ -314,7 +319,7 @@ describe('collection items on a phone (lane D4, PB-03)', () => {
         item.ownerAddress ? `held by ${shortenAddress(item.ownerAddress, 'row')}` : 'No live owner',
         null,
       ],
-      ['minted', `minted at #${item.createdAtBlock.toLocaleString('en-US')}`, null],
+      ['minted', `registered at #${item.createdAtBlock.toLocaleString('en-US')}`, null],
     ]);
   });
 });
@@ -338,7 +343,7 @@ it('pages counted by its own total, and a search page as a list with no count', 
       nextCursor: `${params?.cursor ?? ''}n`,
     })
   );
-  render(<CollectionItems id="dotbit" kind="identity" />);
+  render(<CollectionItems id="dotbit" kind="identity" protocol="dotbit" />);
   const counted = await screen.findByRole('navigation', { name: 'identities' });
   expect(counted).toHaveTextContent(/^1–24 of 250 · 24 a page/);
   expect(within(counted).getByText('page 1 of 11')).toBeInTheDocument();
@@ -373,7 +378,7 @@ describe('a collection’s items list ends with its data and says its order (lan
     vi.mocked(api.getIdentityCollectionItems).mockResolvedValue(
       emptyPage([identityItem('dotbit')])
     );
-    render(<CollectionItems id="dotbit" kind="identity" />);
+    render(<CollectionItems id="dotbit" kind="identity" protocol="dotbit" />);
     await screen.findByRole('table', { name: 'Identities' });
     const box = document.querySelector<HTMLElement>('[data-list-box]')!;
     // a name of 40 characters at 14 px and its gap (336 + 16), the holder (153) and the block (86)
@@ -389,7 +394,7 @@ describe('a collection’s items list ends with its data and says its order (lan
     vi.mocked(api.getIdentityCollectionItems).mockResolvedValue(
       emptyPage([identityItem('dotbit')])
     );
-    render(<CollectionItems id="dotbit" kind="identity" />);
+    render(<CollectionItems id="dotbit" kind="identity" protocol="dotbit" />);
     await screen.findByRole('table', { name: 'Identities' });
     const box = document.querySelector<HTMLElement>('[data-list-box]')!;
     expect(box).toContainElement(screen.getByRole('searchbox', { name: 'Search collection' }));
@@ -401,7 +406,9 @@ describe('a collection’s items list ends with its data and says its order (lan
 
   it('gives an object list its composition column in the box too', async () => {
     vi.mocked(api.getObjectCollectionItems).mockResolvedValue(emptyPage([identityItem('dotbit')]));
-    render(<CollectionItems id="0xabc" kind="object" tier="centralized_mixture" />);
+    render(
+      <CollectionItems id="0xabc" kind="object" protocol="m-nft" tier="centralized_mixture" />
+    );
     await screen.findByRole('table', { name: 'Objects' });
     const box = document.querySelector<HTMLElement>('[data-list-box]')!;
     // and the composition chip, "Decentralized mix" at 12 px with its mark (12 + 6 + 122.4 + 16)
