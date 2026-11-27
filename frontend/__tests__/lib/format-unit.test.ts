@@ -6,7 +6,9 @@ import { ckbAmountText } from '@/lib/amount-form';
 import { formatTick } from '@/lib/chart-ticks';
 import {
   decimalPercentFigure,
-  partitionFigures,
+  pairFigures,
+  pairPercents,
+  partitionShares,
   percentFigure,
   percentOf,
   withUnit,
@@ -91,66 +93,73 @@ describe('percent: one form (CH-14)', () => {
 });
 
 /**
- * Polish lane L (6.1): a whole split in parts reads as parts of 100. Each part's share was cut by
- * itself, so a split read 57.16 · 35.71 · 7.12 (99.99), 95.00 + 4.99, 99.56 + 0.43. One function
- * writes a partition's shares: each cut to hundredths, then the hundredths the cuts left go one
- * each to the parts with the largest remainders, so the figures sum to 100.00 — under the standing
- * rules: a part above nothing never reads 0.00, a part below the whole never reads 100.00, and no
- * part is rounded up past a neighbour that is not smaller than it. Where those rules and the sum
- * cannot all hold, each part keeps its own cut figure (the standing rules), and the sum is what it
- * is: a case for the owner (the hand-back).
+ * Polish lane L (6.1), the owner's words whole: "一行一个精度；成对的百分比相加为 100" — one precision a
+ * row; percentages IN A PAIR add up to 100 (his examples: 95.00 + 4.99, 99.56 + 0.43). Every share is
+ * the cut, and a part above nothing never reads 0.00 (`<0.01`). A pair is two parts of one whole: its
+ * first part is the cut (so it equals every other statement of it), its second what is left of
+ * 100.00 after it; where either cuts to nothing, both are the standing rule's and the pair claims no
+ * sum. Three parts or more are each the cut and claim no sum (the lead's fix brief, §1).
  */
-describe('a partition’s shares read as parts of 100 (polish lane L, 6.1)', () => {
+describe('a pair’s shares read as 100; three parts or more are each the cut (polish lane L, 6.1)', () => {
   const W = BigInt(1_000_000);
-  const sum = (figures: readonly string[]) =>
-    figures.reduce((s, f) => s + Math.round(parseFloat(f) * 100), 0);
   const big = (...xs: number[]) => xs.map((x) => BigInt(x));
 
-  it('gives the hundredths the cuts left to the largest remainders: 57.17 · 35.71 · 7.12', () => {
-    const figures = partitionFigures(big(571_666, 357_133, 71_201), W, 'holders');
-    expect(figures).toEqual(['57.17', '35.71', '7.12']);
-    expect(sum(figures)).toBe(10_000);
-    expect(partitionFigures(big(950_040, 49_960), W, 'genes')).toEqual(['95.00', '5.00']);
-    expect(partitionFigures(big(995_640, 4_360), W, 'kinds')).toEqual(['99.56', '0.44']);
+  it('writes a pair’s first part by its cut and its second as what is left of 100.00', () => {
+    expect(pairFigures(BigInt(950_040), BigInt(49_960), W, 'genes')).toEqual(['95.00', '5.00']);
+    expect(pairFigures(BigInt(995_640), BigInt(4_360), W, 'kinds')).toEqual(['99.56', '0.44']);
+    // 2 of 3: the first is its cut 66.66 (as percentOf writes it anywhere), the second 33.34
+    expect(pairFigures(BigInt(2), BigInt(1), BigInt(3), 'thirds')).toEqual(['66.66', '33.34']);
+    expect(pairFigures(BigInt(1), BigInt(2), BigInt(3), 'thirds')).toEqual(['33.33', '66.67']);
+    expect(pairFigures(BigInt(2), BigInt(1), BigInt(3), 'thirds')[0]).toBe(
+      percentFigure(BigInt(2), BigInt(3))
+    );
+    expect(pairPercents(BigInt(571_666), BigInt(428_334), W, 'held')).toEqual(['57.16%', '42.84%']);
   });
 
-  it('writes a part above nothing as at least 0.01 and a part below the whole under 100.00', () => {
-    expect(partitionFigures(big(999_990, 10), W, 'tiny')).toEqual(['99.99', '0.01']);
-    expect(partitionFigures(big(999_999, 1), W, 'tinier')).toEqual(['99.99', '0.01']);
-    expect(partitionFigures(big(1_000_000, 0), W, 'whole')).toEqual(['100.00', '0.00']);
+  it('claims no sum where either part cuts to nothing: <0.01 and the other’s own cut', () => {
+    expect(pairFigures(BigInt(999_999), BigInt(1), W, 'tiny second')).toEqual(['99.99', '<0.01']);
+    expect(pairFigures(BigInt(1), BigInt(999_999), W, 'tiny first')).toEqual(['<0.01', '99.99']);
+    expect(pairFigures(BigInt(999_950), BigInt(50), W, 'dust')).toEqual(['99.99', '<0.01']);
+    // exact nothing and the exact whole are what they are, and read as 100
+    expect(pairFigures(BigInt(0), BigInt(5), BigInt(5), 'none')).toEqual(['0.00', '100.00']);
+    expect(pairFigures(BigInt(5), BigInt(0), BigInt(5), 'all')).toEqual(['100.00', '0.00']);
   });
 
-  it('never rounds a part up past a neighbour that is not smaller', () => {
-    // three equal thirds: one hundredth is left and no third may take it alone
-    expect(partitionFigures(big(1, 1, 1), BigInt(3), 'thirds')).toEqual([
-      '33.33',
-      '33.33',
-      '33.33',
+  it('refuses a pair that is not the whole', () => {
+    expect(() => pairFigures(BigInt(1), BigInt(2), BigInt(4), 'short')).toThrow(
+      /short.*1 \+ 2.*not the whole 4/
+    );
+    expect(() => pairFigures(BigInt(-1), BigInt(5), BigInt(4), 'negative')).toThrow(/negative/);
+    expect(() => pairFigures(BigInt(0), BigInt(0), BigInt(0), 'nothing')).toThrow(/nothing/);
+  });
+
+  it('writes three parts or more each by its cut, claiming no sum', () => {
+    // the who-holds-it bar of the lane's fixture: 57.16 · 35.71 · 7.12 (99.99), each the cut, so
+    // the largest holder reads 57.16% on the bar and in the row under it
+    expect(partitionShares(big(571_666, 357_133, 71_201), W, 'holders')).toEqual([
+      '57.16%',
+      '35.71%',
+      '7.12%',
     ]);
-    // order is kept on every split: a smaller part never reads above a larger one
-    const parts = big(333_336, 333_334, 333_330);
-    const figures = partitionFigures(parts, W, 'near thirds');
-    expect(sum(figures)).toBe(10_000);
-    for (let i = 0; i < parts.length; i++)
-      for (let j = 0; j < parts.length; j++)
-        if (parts[i] < parts[j])
-          expect(parseFloat(figures[i])).toBeLessThanOrEqual(parseFloat(figures[j]));
+    expect(partitionShares(big(1, 1, 1), BigInt(3), 'thirds')).toEqual([
+      '33.33%',
+      '33.33%',
+      '33.33%',
+    ]);
+    // a part of 0.0001 % reads the true bound, never a hundredth a hundred times the truth
+    expect(partitionShares(big(999_998, 1, 1), W, 'dust')).toEqual(['99.99%', '<0.01%', '<0.01%']);
   });
 
-  it('keeps the standing rules where they and the sum cannot all hold: two parts above nothing, one hundredth', () => {
-    // 99.998 + 0.001 + 0.001: one hundredth left, two parts that must not read 0.00
-    expect(partitionFigures(big(999_980, 10, 10), W, 'two tiny')).toEqual([
-      '99.99',
-      '<0.01',
-      '<0.01',
-    ]);
+  it('writes a split of two through the pair, of one as the whole', () => {
+    expect(partitionShares(big(2, 1), BigInt(3), 'two')).toEqual(['66.66%', '33.34%']);
+    expect(partitionShares(big(3), BigInt(3), 'one')).toEqual(['100.00%']);
   });
 
   it('refuses parts that are not a partition of the whole', () => {
-    expect(() => partitionFigures(big(1, 2), BigInt(4), 'short')).toThrow(/short.*sum to 3.*4/);
-    expect(() => partitionFigures(big(-1, 5), BigInt(4), 'negative')).toThrow(/negative/);
-    expect(() => partitionFigures(big(0, 0), BigInt(0), 'nothing')).toThrow(/nothing/);
-    expect(() => partitionFigures([], BigInt(1), 'empty')).toThrow(/empty/);
+    expect(() => partitionShares(big(1, 2, 0), BigInt(4), 'short')).toThrow(/short.*sum to 3.*4/);
+    expect(() => partitionShares(big(-1, 3, 2), BigInt(4), 'negative')).toThrow(/negative/);
+    expect(() => partitionShares(big(0, 0, 0), BigInt(0), 'nothing')).toThrow(/nothing/);
+    expect(() => partitionShares([], BigInt(1), 'empty')).toThrow(/empty/);
   });
 });
 

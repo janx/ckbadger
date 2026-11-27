@@ -46,7 +46,7 @@ import { formatCount } from '@/lib/format-count';
 import { ShortId } from '@/components/ui/short-id';
 import { HeadId } from '@/components/ui/head-id';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
-import { decimalPercentFigure, partitionPercents } from '@/lib/format-unit';
+import { decimalPercentFigure, pairPercents, percentOf } from '@/lib/format-unit';
 import { NoteCount, unitNode } from '@/components/ui/units';
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
 import { LockWordsView, rowLock } from '@/components/ui/lock-kind';
@@ -422,23 +422,20 @@ function Issuance({ statistics }: Pick<Props, 'statistics'>) {
   const { mining, compensation, burnt, claimed, unclaimed, total, liveCells } =
     issuanceParts(statistics);
   const issuanceEmpty = total === BigInt(0);
-  // two partitions, the issuance three ways and the compensation two: their shares read as parts
-  // of 100 (polish lane L, 6.1; the one writer, `partitionFigures`)
+  // the issuance three ways, each the cut, claiming no sum; the compensation two ways, a pair that
+  // reads as 100, claimed first as the page names it (polish lane L, 6.1; `issuanceParts` refuses
+  // parts that are not their wholes)
   const shares = () => {
-    const [miners, depositors, burntShare] = partitionPercents(
-      [mining, compensation, burnt],
-      total,
-      'Secondary issuance since genesis'
-    );
-    const [claimedShare, unclaimedShare] = partitionPercents(
-      [claimed, unclaimed],
+    const [claimedShare, unclaimedShare] = pairPercents(
+      claimed,
+      unclaimed,
       compensation,
       'Compensation for depositors'
     );
     return {
-      miners,
-      depositors,
-      burnt: burntShare,
+      miners: percentOf(mining, total),
+      depositors: percentOf(compensation, total),
+      burnt: percentOf(burnt, total),
       claimed: claimedShare,
       unclaimed: unclaimedShare,
     };
@@ -694,12 +691,8 @@ function CapacityUse({ statistics }: { statistics: DaoStatistics }) {
     },
     { key: 'other', title: 'Everything else', value: other, color: DAO_ISSUANCE_COLORS.burnt },
   ];
-  // a partition of all CKB issued: its shares read as parts of 100 (polish lane L, 6.1)
-  const useShares = partitionPercents(
-    use.map((u) => u.value),
-    issued,
-    'Current capacity use'
-  );
+  // all CKB issued three ways: each the cut, claiming no sum (polish lane L, 6.1)
+  const useShares = use.map((u) => percentOf(u.value, issued));
   return (
     <div ref={ref} className="mt-3.5 flex min-w-0 flex-col">
       {/* the bar's caption, a sentence over the figure, on the measure (R4): the reading ink at

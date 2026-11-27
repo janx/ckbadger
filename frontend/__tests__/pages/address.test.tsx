@@ -1,3 +1,4 @@
+import { percentOf } from '@/lib/format-unit';
 import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
 import { chooseView } from '@/__tests__/utils/tab-row';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -473,11 +474,15 @@ describe('Address v3', () => {
     );
     expect(amounts.length).toBeGreaterThan(1);
     for (const a of amounts) expect(a).toHaveAttribute('data-form', 'summary');
+    // polish lane L's fix round (§1): the balance's three parts are each the cut and claim no sum
+    // (two would be a pair): every share the bar states is its part's cut of the balance
     const bar = within(screen.getByLabelText('Address capacity partition')).getByRole('img');
-    const shares = [...(bar.getAttribute('aria-label') ?? '').matchAll(/\(([\d.]+)%\)/g)].map((m) =>
-      Math.round(parseFloat(m[1]) * 100)
-    );
-    expect(shares.reduce((a, b) => a + b, 0)).toBe(10_000);
+    const stated = [
+      ...(bar.getAttribute('aria-label') ?? '').matchAll(/ ([\d,]+\.\d{8}) CKB \(([^)]+)\)/g),
+    ].map((m) => ({ shannons: BigInt(m[1].replace(/[,.]/g, '')), share: m[2] }));
+    expect(stated).toHaveLength(3);
+    const whole = stated.reduce((s, p) => s + p.shannons, BigInt(0));
+    for (const p of stated) expect(p.share).toBe(percentOf(p.shannons, whole));
   });
 
   it('shows all four holdings classes with exact distinct counts', async () => {
@@ -2337,9 +2342,9 @@ describe('Address · space legend (lane A follow-up)', () => {
       // re-pinned on purpose (lane P1, the plan: the bar says its unit; review chain-b
       // address-miner: "102 / 122" with no unit read as CKB): bytes, "3,761 B"
       // lane exactness, part B2: 3,761 of 3,887 B is 96.758…%, 96.75% (half up 96.76%); 126 3.2415…%, 3.24%
-      // re-pinned on purpose (polish lane L, 6.1): the classes' shares are a partition, so they
-      // read as parts of 100: the hundredth the cuts leave goes to the larger remainder, Objects'
-    ).toEqual(['Objects3,761\u00a0B96.76%', 'Plain CKB126\u00a0B3.24%']);
+      // re-pinned on purpose (polish lane L, 6.1; the owner: percentages in a pair add up to 100):
+      // the two classes it holds are a pair, Objects (drawn first) its cut, Plain CKB what is left
+    ).toEqual(['Objects3,761\u00a0B96.75%', 'Plain CKB126\u00a0B3.25%']);
     const rest = within(legend).getByText('nothing in DAO, tokens, identities or other scripts');
     // re-pinned on purpose (lane P1, the ink and size roles: a sentence outside a <p> takes the
     // reading ink; it was the quiet ink)

@@ -74,9 +74,9 @@ describe('FigureBar', () => {
     expect(group).toHaveTextContent('free50 CKB5.00%');
   });
 
-  // Polish lane L (6.1): a partition's shares read as parts of 100 (the one writer,
-  // `partitionFigures`): a cluster's CKB held read occupied 99.98% · free 0.01% (99.99).
-  it('writes a partition’s shares as parts of 100, the bar’s name and its legend alike (lane L, 6.1)', () => {
+  // Polish lane L (6.1; the owner: percentages in a pair add up to 100): a cluster's CKB held read
+  // occupied 99.98% · free 0.01% (99.99). Occupied and free are a pair (`pairPercents`).
+  it('writes a pair’s shares as 100, the bar’s name and its legend alike (lane L, 6.1)', () => {
     render(
       <FigureBar
         label="CKB held"
@@ -96,8 +96,7 @@ describe('FigureBar', () => {
         size="section"
       />
     );
-    // occupied is 99.9829…%, free 0.0170…%: each cut (99.98, 0.01) leaves one hundredth, which goes
-    // to the larger remainder, free's (0.70 against 0.29)
+    // occupied is 99.9829…%, its cut 99.98 (as every other statement of it); free what is left
     expect(screen.getByRole('img')).toHaveAccessibleName('CKB held: occupied 99.98%, free 0.02%');
     expect(screen.getByRole('group')).toHaveTextContent('occupieda99.98%freeb0.02%');
   });

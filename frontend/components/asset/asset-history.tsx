@@ -21,7 +21,7 @@ import { decimalByPower, exactUnsignedInteger, formatExactDecimal } from '@/lib/
 import type { TokenSupplyEvent } from '@/lib/api';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
-import { partitionPercents } from '@/lib/format-unit';
+import { pairPercents } from '@/lib/format-unit';
 import { unitNode } from '@/components/ui/units';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
 import { widestTokenAmount } from '@/components/asset/asset-feed';
@@ -158,17 +158,18 @@ export interface AssetHistoryProps {
 }
 /** A small colour swatch for the readout (Token board), the same ink as its chart. */
 /**
- * A day's occupied and free shares of what its cells hold: a partition, read as parts of 100
- * (polish lane L, 6.1; the one writer, `partitionFigures`; the route's free part is held − occupied).
+ * A day's occupied and free shares of what its cells hold: a pair, read as 100, occupied first
+ * (polish lane L, 6.1; `pairPercents`; the route's free part is held − occupied, refused otherwise).
  */
 function heldShares(point: {
   date: string;
   capacity: string;
   occupiedCapacity: string;
   freeCapacity: string;
-}): string[] {
-  return partitionPercents(
-    [BigInt(point.occupiedCapacity), BigInt(point.freeCapacity)],
+}): [string, string] {
+  return pairPercents(
+    BigInt(point.occupiedCapacity),
+    BigInt(point.freeCapacity),
     BigInt(point.capacity),
     `CKB held on ${point.date}`
   );

@@ -37,7 +37,7 @@ import {
 } from '@/lib/script-lineage';
 import type { ShortSize } from '@/lib/shorten';
 import { HeroFigure, HeroMetric } from '@/components/scripts/script-hero';
-import { percentOf } from '@/lib/format-unit';
+import { pairPercents, percentOf } from '@/lib/format-unit';
 import {
   HELD_PLOT_NAME,
   HISTORY_PLOT_HEIGHT,
@@ -667,6 +667,12 @@ export function ScriptHistoryReading({
   const unused = parts ? BigInt(parts.freeCapacity) : null;
   // the whole the day's cells hold, as the route states it (the page sums nothing)
   const held = parts ? BigInt(parts.capacity) : null;
+  // occupied and free of what the day's cells hold: a pair that reads as 100, occupied first
+  // (polish lane L, READ-L L5; refused where they are not the whole)
+  const pair =
+    point && used !== null && unused !== null && held !== null && held > BigInt(0)
+      ? pairPercents(used, unused, held, `history ${point.date}`)
+      : null;
   const retiredOnDay = Boolean(retiredAt && point && point.date >= retiredAt.indexedDay);
   const deployment =
     point && lineage && !retiredOnDay ? deploymentOnDay(lineage, point.date) : null;
@@ -701,7 +707,7 @@ export function ScriptHistoryReading({
             {' · '}
             <span className="text-text-dim">held</span>{' '}
             <CkbAmount form="summary" shannons={held} signed={false} tone="plain" />
-            {held > BigInt(0) && (
+            {pair && (
               <>
                 {/* fix round, G8: each part's amount beside its share, written as "held" is */}
                 {' · '}
@@ -710,14 +716,14 @@ export function ScriptHistoryReading({
                 <span data-role="held-part">
                   <CkbAmount form="summary" shannons={used} signed={false} tone="plain" />
                 </span>
-                , {percentOf(used, held)}
+                , {pair[0]}
                 {' · '}
                 {swatch(HELD_CAPACITY_COLOR)}
                 <span className="text-text-dim">free</span>{' '}
                 <span data-role="held-part">
                   <CkbAmount form="summary" shannons={unused} signed={false} tone="plain" />
                 </span>
-                , {percentOf(unused, held)}
+                , {pair[1]}
               </>
             )}
           </div>

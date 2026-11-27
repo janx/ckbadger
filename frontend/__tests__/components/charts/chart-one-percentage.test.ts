@@ -57,13 +57,9 @@ describe('one form of a percentage on a chart page: cut (item 1)', () => {
     );
     // 9,000 of 60,583 blocks is 14.8556…%: half up 14.86, cut 14.85
     expect(model.rankedRows![1].share).toBe('14.85%');
-    // re-pinned on purpose (polish lane L, 6.1): the card's five and its "Others" are a partition
-    // of the window's blocks, so they read as parts of 100: the hundredths the cuts leave go to the
-    // largest remainders, 14.8556…'s among them (the page's rows list at most a hundred miners and
-    // no remainder, so each keeps its own cut)
-    expect(model.rankedPreview!.rows[1].share).toBe('14.86%');
-    const card = model.rankedPreview!.rows.map((row) => Math.round(parseFloat(row.share) * 100));
-    expect(card.reduce((a, b) => a + b, 0)).toBe(10_000);
+    // polish lane L's fix round (READ-L L1): one miner, one figure, on its page and its card; the
+    // card's five and its "Others" are each the cut and claim no sum
+    expect(model.rankedPreview!.rows[1].share).toBe('14.85%');
   });
 
   it('cuts a script ranking’s rows, its preview and its leader’s fact', () => {
@@ -71,15 +67,10 @@ describe('one form of a percentage on a chart page: cut (item 1)', () => {
       definition('most-utilized-scripts'),
       fixture('getMostUtilizedScriptsChart') as never
     );
-    // 500 of the day's 2,200 CKB is 22.7272…%: half up 22.73, cut 22.72; re-pinned on purpose
-    // (polish lane L, 6.1): the ranks and their "Others" are a partition of the day's total, so
-    // they read as parts of 100, and 22.7272… takes one of the hundredths the cuts leave
-    expect(model.rankedRows![1].share).toBe('22.73%');
-    expect(model.rankedPreview!.rows[1].share).toBe('22.73%');
-    for (const rows of [model.rankedRows!, model.rankedPreview!.rows])
-      expect(rows.reduce((sum, row) => sum + Math.round(parseFloat(row.share) * 100), 0)).toBe(
-        10_000
-      );
+    // 500 of the day's 2,200 CKB is 22.7272…%: half up 22.73, cut 22.72, on the row, the card and
+    // the band's end alike (polish lane L's fix round, READ-L L1: a ranking claims no sum)
+    expect(model.rankedRows![1].share).toBe('22.72%');
+    expect(model.rankedPreview!.rows[1].share).toBe('22.72%');
   });
 });
 
@@ -133,9 +124,9 @@ describe('a whole a chart page states is the API’s figure (item 2)', () => {
     );
   });
 
-  // Re-pinned on purpose (polish lane L, 6.1): a ranking's rows and its "Others" are a partition
-  // of the day's total, the route's; a total its parts do not make is a broken answer, refused by
-  // name, never divided by (it divided by a total twice the ranks' sum and wrote shares of 50 %)
+  // Re-pinned on purpose (polish lane L, 6.1; kept by its fix round): a ranking's rows and its
+  // "Others" make the day's total, the route's; a total its parts do not make is a broken answer,
+  // refused by name, never divided by (it divided by a total twice the ranks' sum)
   it('refuses a ranking whose ranks and Others are not the day’s total the route sends', () => {
     const broken = fixture<{ usedShare: StackedFixture; capacityShare: StackedFixture }>(
       'getMostUtilizedScriptsChart'
@@ -143,7 +134,7 @@ describe('a whole a chart page states is the API’s figure (item 2)', () => {
     for (const scope of [broken.usedShare, broken.capacityShare])
       scope.data.at(-1)!.values.total = '440000000000';
     expect(() => chartModel(definition('most-utilized-scripts'), broken as never)).toThrow(
-      /most-utilized-scripts ranking at .*parts sum to 220000000000, not the whole 440000000000/
+      /most-utilized-scripts ranking at .*the ranks and Others sum to 220000000000, not the total 440000000000/
     );
   });
 
@@ -163,20 +154,19 @@ describe('a whole a chart page states is the API’s figure (item 2)', () => {
     });
   });
 
-  // Re-pinned on purpose (polish lane L, 6.1): the card's five and its "Others" are a partition of
-  // the day's total; a rest the five do not complete to the total is refused by name (it was
-  // written as 35.31% beside five ranks of 90.90 %)
+  // Re-pinned on purpose (polish lane L, 6.1; kept by its fix round): the card's five and its
+  // "Others" make the day's total; a rest the five do not complete to the total is refused by name
+  // (it was written as 35.31% beside five ranks of 90.90 %)
   it('writes the card’s "Others" as the route’s rest, and refuses one that is not the total’s', () => {
     const payload = fixture<{ usedShare: StackedFixture; capacityShare: StackedFixture }>(
       'getMostUtilizedScriptsChart'
     );
     const model = chartModel(definition('most-utilized-scripts'), payload as never);
-    // the route's rest, 200 of 2,200 CKB: 9.0909…%, cut 9.09 (the two hundredths the cuts leave
-    // go to 22.7272… and 13.6363…, the largest remainders)
+    // the route's rest, 200 of 2,200 CKB: 9.0909…%, cut 9.09
     expect(model.rankedPreview!.rows.at(-1)).toMatchObject({ title: 'Others', share: '9.09%' });
     payload.usedShare.data.at(-1)!.values.rest = '77700000000';
     expect(() => chartModel(definition('most-utilized-scripts'), payload as never)).toThrow(
-      /most-utilized-scripts preview: parts sum to 277700000000, not the whole 220000000000/
+      /most-utilized-scripts preview: the ranks and Others sum to 277700000000, not the total 220000000000/
     );
   });
 
@@ -206,14 +196,14 @@ describe('a whole a chart page states is the API’s figure (item 2)', () => {
   // figure that differs from that difference shows which one the card states
   it('writes the miners card’s "Others" as the route’s restBlocks', () => {
     const payload = fixture<{ restBlocks?: number }>('getMinerAddressDistributionChart');
-    // re-pinned on purpose (polish lane L, 6.1): the card's five and its "Others" are a partition
-    // of the window's blocks: the route's 767 of 60,583 (1.2660…%), and a restBlocks the five do
-    // not complete to the total is refused by name (it read 6,058, 9.99%)
+    // re-pinned on purpose (polish lane L, 6.1; kept by its fix round): the card's five and its
+    // "Others" make the window's blocks: the route's 767 of 60,583 (1.2660…%, cut 1.26), and a
+    // restBlocks the five do not complete to the total is refused by name (it read 6,058, 9.99%)
     const model = chartModel(definition('miner-address-distribution'), payload as never);
-    expect(model.rankedPreview!.rows.at(-1)).toMatchObject({ title: 'Others', share: '1.27%' });
+    expect(model.rankedPreview!.rows.at(-1)).toMatchObject({ title: 'Others', share: '1.26%' });
     payload.restBlocks = 6_058;
     expect(() => chartModel(definition('miner-address-distribution'), payload as never)).toThrow(
-      /miner-address-distribution preview: parts sum to 65874, not the whole 60583/
+      /miner-address-distribution preview: the ranks and Others sum to 65874, not the total 60583/
     );
     delete payload.restBlocks;
     expect(() => chartModel(definition('miner-address-distribution'), payload as never)).toThrow(

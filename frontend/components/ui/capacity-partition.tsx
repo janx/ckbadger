@@ -3,7 +3,7 @@ import { useState, type ReactNode } from 'react';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { DATA_COLOR, CLASS_COLORS } from '@/lib/design-tokens';
-import { partitionPercents } from '@/lib/format-unit';
+import { partitionShares } from '@/lib/format-unit';
 
 export interface CapacityPartitionProps {
   subject: string;
@@ -65,11 +65,12 @@ export function CapacityPartition({
   ];
   if (parts.reduce((s, p) => s + p.value, BigInt(0)) !== sum)
     throw new Error(`${subject}: capacity partition does not equal total ${total}`);
-  // a legend of figures, not a table column: the summary form, exact in its title (R5); the parts
-  // are a partition of the total, so their shares read as parts of 100 (polish lane L, 6.1)
+  // a legend of figures, not a table column: the summary form, exact in its title (R5); occupied
+  // and free are a pair and read as 100, occupied first; with DAO free, three parts, each the cut
+  // (polish lane L, 6.1; `partitionShares`)
   const shares =
     sum > BigInt(0)
-      ? partitionPercents(
+      ? partitionShares(
           parts.map((p) => p.value),
           sum,
           `${subject} capacity partition`

@@ -6,7 +6,7 @@ import { useTheme } from '@/hooks/useTheme';
 import { partitionSpans } from '@/lib/partition-geometry';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { cn } from '@/lib/utils';
-import { partitionPercents } from '@/lib/format-unit';
+import { percentOf } from '@/lib/format-unit';
 import { fontPx, textPx } from '@/lib/type-metrics';
 
 export interface ConcentrationGroup {
@@ -57,14 +57,11 @@ export function ConcentrationBar({
     100,
     label
   );
-  // the groups are a partition of the whole: their shares read as parts of 100 (polish lane L,
-  // 6.1; the one writer, `partitionFigures`)
-  const percents = partitionPercents(
-    groups.map((g) => g.value),
-    total,
-    label
-  );
-  const share = (g: ConcentrationGroup) => percents[groups.indexOf(g)];
+  // a ranking's groups (the largest, the next, the others): each the cut, as the table under it
+  // states its rows, so they claim no sum, even when there are two (a whole of two holders, whose
+  // groups are its two rows) — the lead's fix brief for lane L, §1; `partitionSpans` above refuses
+  // groups that are not the whole
+  const share = (g: ConcentrationGroup) => percentOf(g.value, total);
   const words = (g: ConcentrationGroup, i: number) =>
     i === 0 ? `${g.label} ${share(g)}` : `${g.label} · ${share(g)}`;
   const fits = (text: string, i: number) =>

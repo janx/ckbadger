@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { partitionPercents, percentOf } from '@/lib/format-unit';
+import { partitionShares, percentOf } from '@/lib/format-unit';
 import { cn } from '@/lib/utils';
 
 export interface FigureBarPart {
@@ -70,13 +70,14 @@ export function FigureBar({
   const legend = parts.filter((p) => p.printed !== undefined);
   // geometry: a part's width in % of the whole; every figure printed stays exact
   const widthOf = (part: bigint) => (Number(part) / Number(of)) * 100;
-  // a bar whose parts are its whole is a partition: its shares read as parts of 100 (polish lane L,
-  // 6.1; `partitionFigures`); a figure below its whole states each part's share of that whole
+  // a bar whose parts are its whole is a partition: a pair of parts reads as 100, the first as
+  // listed first (polish lane L, 6.1; `partitionShares`), three or more are each the cut; a figure
+  // below its whole states each part's share of that whole
   const shares =
     of === BigInt(0)
       ? []
       : value === of
-        ? partitionPercents(
+        ? partitionShares(
             parts.map((p) => p.value),
             of,
             label

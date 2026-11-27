@@ -120,7 +120,7 @@ describe('Address v3 components', () => {
       // none is "spendable", and a DAO part is drawn where it holds DAO cells
       expect(bar).toHaveAccessibleName(
         // lane exactness, part B2: free 28,256.66879443 of 319,742.66879443 CKB is 8.8373…%, 8.83% (half up 8.83%)
-        // re-pinned on purpose (polish lane L, 6.1): the parts' shares read as parts of 100 (91.16 + 8.83 left a hundredth, free's)
+        // re-pinned on purpose (polish lane L, 6.1; the owner: percentages in a pair add up to 100): occupied and free are a pair, occupied its cut, free what is left (8.84)
         'Balance partition: occupied 291,486.00000000 CKB (91.16%), free 28,256.66879443 CKB (8.84%)'
       );
       expect(bar).toHaveClass('h-[18px]');

@@ -40,7 +40,7 @@ import { useElementWidth } from '@/hooks/useElementWidth';
 import { charPx } from '@/lib/type-metrics';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { Dotted, dottedGroup } from '@/components/ui/phone-row';
-import { partitionPercents } from '@/lib/format-unit';
+import { partitionShares } from '@/lib/format-unit';
 import { isAwaited, type ReadState } from '@/lib/query-state';
 import { unitNode } from '@/components/ui/units';
 
@@ -241,17 +241,17 @@ export function AddressBalance({ holdings }: { holdings: AddressHoldings }) {
   // "other" only beside a DAO part: the cells that are not Nervos DAO cells; an address with no
   // DAO cell says "its cells" (lane P1, the lead's look after the third round)
   const cells = daoCells > BigInt(0) ? 'its other cells' : 'its cells';
-  // the parts are a partition of the balance: their shares read as parts of 100 (polish lane L,
-  // 6.1; the one writer, `partitionFigures`)
+  // the parts drawn are a partition of the balance: two read as 100, the first as drawn first;
+  // three are each the cut and claim no sum (polish lane L, 6.1; `partitionShares`)
   const shares =
     sum === BigInt(0)
       ? []
-      : partitionPercents(
+      : partitionShares(
           parts.map((p) => p.value),
           sum,
           'Balance'
         );
-  const share = (v: bigint) => shares[parts.findIndex((p) => p.value === v)];
+  const share = (p: (typeof parts)[number]) => shares[parts.indexOf(p)];
   const exact = (v: bigint) => `${formatCkbAmount(v).full} CKB`;
   const zero = sum === BigInt(0);
   // The bar's width less its 2 px gaps, shared out as the parts' flex-grow does.
@@ -294,11 +294,11 @@ export function AddressBalance({ holdings }: { holdings: AddressHoldings }) {
           <div
             ref={barRef}
             role="img"
-            aria-label={`Balance partition: ${parts.map((p) => `${p.key} ${exact(p.value)} (${share(p.value)})`).join(', ')}`}
+            aria-label={`Balance partition: ${parts.map((p) => `${p.key} ${exact(p.value)} (${share(p)})`).join(', ')}`}
             className="text-meta flex h-[18px] gap-0.5"
           >
             {parts.map((p) => {
-              const label = `${p.key} ${share(p.value)}`;
+              const label = `${p.key} ${share(p)}`;
               const width = room === null ? 0 : (room * Number(p.value)) / Number(sum);
               const fits = width >= label.length * charPx('meta') + 16;
               return (
@@ -320,7 +320,7 @@ export function AddressBalance({ holdings }: { holdings: AddressHoldings }) {
                   {fits && (
                     // the label is text on a graphic: its own box, not the part's
                     <span>
-                      {p.key} <span className="ml-2 font-medium">{share(p.value)}</span>
+                      {p.key} <span className="ml-2 font-medium">{share(p)}</span>
                     </span>
                   )}
                 </div>
@@ -604,16 +604,20 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
     ) !== occupied
   )
     throw new Error('Address class occupied capacities do not equal total');
-  // the classes' occupied capacities are a partition of the whole: their shares read as parts of
-  // 100 (polish lane L, 6.1; the one writer, `partitionFigures`)
+  // the classes the legend draws, those that take space, in its order (their sum refused above
+  // where it is not the whole): two read as 100, the first drawn first; three or more are each the
+  // cut and claim no sum (polish lane L, 6.1; `partitionShares`)
+  const drawnSpace = spaceOrder(holdings).filter(
+    (c) => BigInt(holdings.classes[c.key].occupiedCapacity) > BigInt(0)
+  );
   const spaceShares = new Map<AddressCellClass, string>(
     occupied === BigInt(0)
       ? []
-      : partitionPercents(
-          ADDRESS_CLASSES.map((c) => BigInt(holdings.classes[c.key].occupiedCapacity)),
+      : partitionShares(
+          drawnSpace.map((c) => BigInt(holdings.classes[c.key].occupiedCapacity)),
           occupied,
           `Address ${holdings.lockScriptHash} occupied capacity by class`
-        ).map((share, i) => [ADDRESS_CLASSES[i].key, share])
+        ).map((share, i) => [drawnSpace[i].key, share])
   );
   // The Address board's class headers: "5 cells · X CKB held", "9 kinds in 15 cells · X CKB held",
   // "14 in 7 collections · X CKB held" (the cells; an object is its own cell but for an m-NFT

@@ -166,15 +166,18 @@ describe('exact capacity and cell anatomy', () => {
     expect(container.textContent).toContain('61 CKB');
     expect(container.textContent).not.toContain('61.00000000');
   });
-  // Polish lane L (6.1): the parts are a partition of the total: their shares read as parts of 100
-  it('writes its parts’ shares as parts of 100 (lane L, 6.1)', () => {
+  // Polish lane L (6.1, the owner: percentages in a pair add up to 100; its fix round, §1):
+  // occupied and free are a pair, occupied the cut and free what is left; with DAO free, three
+  // parts, each the cut, claiming no sum
+  it('writes occupied and free as a pair that reads as 100, three parts each by its cut (lane L, 6.1)', () => {
     render(<CapacityPartition subject="Bob" total="3" occupied="1" free="1" daoFree="1" />);
-    // thirds: no third may take the one hundredth alone, so each keeps its cut 33.33 (the
-    // standing rules; the case is with the owner)
     expect(screen.getAllByText('33.33%')).toHaveLength(3);
     render(<CapacityPartition subject="Carol" total="1000000" occupied="571666" free="428334" />);
-    expect(screen.getByText('57.17%')).toBeInTheDocument();
-    expect(screen.getByText('42.83%')).toBeInTheDocument();
+    expect(screen.getByText('57.16%')).toBeInTheDocument();
+    expect(screen.getByText('42.84%')).toBeInTheDocument();
+    render(<CapacityPartition subject="Dan" total="1000000" occupied="999999" free="1" />);
+    expect(screen.getByText('99.99%')).toBeInTheDocument();
+    expect(screen.getByText('<0.01%')).toBeInTheDocument();
   });
   it('fails with subject context instead of repairing a broken capacity partition', () => {
     expect(() =>

@@ -139,18 +139,13 @@ describe('the fact row under the lede (CH-18)', () => {
     );
     const figure = screen.getByTestId('figure-value');
     expect(figure).toHaveTextContent(/^24\.78%$/);
-    // re-pinned on purpose (polish lane L, 6.1): the leader's share is its row's in the ranking, a
-    // partition of the day's total read as parts of 100 (24.7887…% and the rest's 75.2112…% cut to
-    // 99.99, the hundredth to the larger remainder, Default Lock's); the figure above is the drawn
-    // ranks' own share, cut, which with one rank drawn is the same quantity: a case with the owner
-    expect(screen.getByText(/Default Lock holds the most, 24\.79%\./)).toBeInTheDocument();
+    expect(screen.getByText(/Default Lock holds the most, 24\.78%\./)).toBeInTheDocument();
     expect(figure).toHaveClass('text-text-bright');
     expect(screen.getByRole('banner').querySelector('dl')).toBeNull();
     const tier2 = document.querySelector('[data-tier="2"]') as HTMLElement;
-    // re-pinned for the D1 hand-back, item 1: 24.7887…% cut (was half up, 24.79%); re-pinned again
-    // (polish lane L, 6.1): the ranking's figure, a partition's
+    // re-pinned for the D1 hand-back, item 1: 24.7887…% cut (was half up, 24.79%)
     expect(within(tier2).getByText(/^Largest script:/)).toHaveTextContent(
-      'Largest script: Default Lock · 59,190,464 CKB · 24.79%'
+      'Largest script: Default Lock · 59,190,464 CKB · 24.78%'
     );
   });
 

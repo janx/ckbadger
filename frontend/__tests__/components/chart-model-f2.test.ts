@@ -551,8 +551,7 @@ describe('visual pass fixes (F2 charts, 2026-10-30 services)', () => {
                 .reduce((sum, _, i) => sum + (9 - i) * 100, 0)
             ),
             // the route's rest past the five drawn (it sends it on every day; polish lane L: the
-            // card's five and its "Others" are a partition of the total, so a card without it
-            // left the sixth rank out of 100)
+            // card's five and its "Others" make the total, or the page refuses the answer)
             rest: String(
               entries.reduce((sum, _, i) => sum + (9 - i) * 100, 0) -
                 entries

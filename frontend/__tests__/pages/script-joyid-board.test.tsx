@@ -191,6 +191,13 @@ describe('JoyID script page against the ScriptJoyid board', () => {
     expect(
       reading.querySelector('[data-role="readout-day"]')!.textContent!.replace(/\u00a0/g, ' ')
     ).toMatch(/occupied [\d,]+ CKB, [\d.]+% · .*free [\d,]+ CKB, [\d.]+%/);
+    // polish lane L (READ-L L5): occupied and free of what the cells hold are a pair and read as
+    // 100, occupied the cut (each was cut alone, 99.99 in all)
+    const pairShares = [
+      ...reading.querySelector('[data-role="readout-day"]')!.textContent!.matchAll(/, ([\d.]+)%/g),
+    ].map((m) => m[1]);
+    expect(pairShares).toHaveLength(2);
+    expect(pairShares.reduce((s, f) => s + Number(f.replace('.', '')), 0)).toBe(10_000);
     expect(reading.querySelector('[title^="456,002,179.57"]')).not.toBeNull();
     expect(reading.querySelector('[data-role="readout-code"]')).toHaveTextContent(
       'code v5 held by multisig 0x6598…d696'
