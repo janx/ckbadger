@@ -62,13 +62,32 @@ function committedBlock(block: number | null, txHash: string): number {
   return block;
 }
 
-/** The block itself (asked again every 3 s while its cycles are being calculated). */
+/**
+ * The block itself, asked again every 3 s while its cycles are being calculated, and every
+ * second while its paying block is mined but its reward not served yet (`rewardDue`: the node a
+ * block ahead of the store; fix round, READ-F F2).
+ */
 const blockQuery = (id: string) =>
   queryOptions({
     queryKey: ['block', id] as const,
     queryFn: () => api.getBlock(id),
-    refetchInterval: (query) => (query.state.data?.cyclesStatus === 'pending' ? 3000 : false),
+    refetchInterval: (query) =>
+      query.state.data && rewardDue(query.state.data)
+        ? 1000
+        : query.state.data?.cyclesStatus === 'pending'
+          ? 3000
+          : false,
   });
+
+/** Its paying block is at or below the tip and its reward not served yet (`rewardPayment`'s due). */
+function rewardDue(block: Block): boolean {
+  return (
+    block.number > 0 &&
+    block.miningReward === null &&
+    block.rewardFinalizesAt !== null &&
+    block.rewardFinalizesAt <= block.number + block.confirmations - 1
+  );
+}
 
 /** A page of the block's transactions, at the walk's stand. */
 const blockTransactionsQuery = (
@@ -431,6 +450,14 @@ export default function BlockDetailPage() {
                     />
                   ) : reward.kind === 'pending' ? (
                     `paid by the cellbase of ${formatBlockNumber(reward.at)}`
+                  ) : reward.kind === 'due' ? (
+                    // the paying block is mined, its reward not served yet: the block, a link
+                    <>
+                      paid by the cellbase of{' '}
+                      <Link look="inline" href={`/blocks/${reward.at}`}>
+                        {formatBlockNumber(reward.at)}
+                      </Link>
+                    </>
                   ) : (
                     'None: genesis has no miner'
                   ),

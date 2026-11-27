@@ -40,12 +40,22 @@ describe('rewardPayment', () => {
     ).toEqual({ kind: 'none' });
   });
 
-  it('refuses a reward not served when the block that pays it is already in the store', () => {
-    expect(() => rewardPayment({ ...block, confirmations: 12 })).toThrow(
-      /Block 21,120,342: its reward is not served, though #21,120,353, whose cellbase pays it, is at or below the tip #21,120,353/
-    );
+  // Fix round (READ-F F2): the paying block at or below the tip with the reward not served yet is
+  // a state the API reports faithfully (the node a block ahead of the store, a tip reorg being
+  // followed), not a contradiction: the protocol's fact is said, with the paying block, and the
+  // page asks again. It was refused, the whole page an error.
+  it('says which block pays a reward the store has not served yet, at or below the tip', () => {
+    expect(rewardPayment({ ...block, confirmations: 12 })).toEqual({
+      kind: 'due',
+      at: 21_120_353,
+    });
+    expect(rewardPayment({ ...block, confirmations: 40 })).toEqual({
+      kind: 'due',
+      at: 21_120_353,
+    });
   });
 
+  // only an answer that contradicts itself is refused, naming the block
   it('refuses a payer the protocol does not name', () => {
     expect(() =>
       rewardPayment({

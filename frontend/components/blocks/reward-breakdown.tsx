@@ -79,11 +79,22 @@ export function RewardBreakdown({
     // the protocol's delay as the indexer's)
     return (
       <p className="text-text text-small max-w-measure">
-        {payment.kind === 'none'
-          ? 'Genesis has no mining reward.'
-          : unitText(
-              `The reward is paid by the cellbase of ${formatBlockNumber(payment.at)}, in ${formatCount(payment.inBlocks, 'block')}.`
-            )}
+        {payment.kind === 'none' ? (
+          'Genesis has no mining reward.'
+        ) : payment.kind === 'due' ? (
+          // the paying block is mined: a link; its reward is not served yet (READ-F F2)
+          <>
+            The reward is paid by the cellbase of{' '}
+            <Link look="inline" href={`/blocks/${payment.at}`}>
+              {formatBlockNumber(payment.at)}
+            </Link>
+            .
+          </>
+        ) : (
+          unitText(
+            `The reward is paid by the cellbase of ${formatBlockNumber(payment.at)}, in ${formatCount(payment.inBlocks, 'block')}.`
+          )
+        )}
       </p>
     );
   }

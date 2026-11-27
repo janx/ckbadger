@@ -221,6 +221,30 @@ describe('BlockDetailPage', () => {
     );
   });
 
+  // Fix round (READ-F F2): #N+11 is in the store but the reward is not served yet (the node a
+  // block ahead of the store): the page says the protocol's fact with the paying block as a link,
+  // no amount, and never the error page.
+  it('names the paying block, linked, while its reward is not served yet, and draws the page', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({
+      ...mockBlock,
+      confirmations: 12, // the tip is #8,775,649, the paying block itself
+      miningReward: null,
+      miningRewardTxHash: null,
+      rewardBreakdown: null,
+      rewardPaidAtBlock: null,
+    });
+    render(<BlockDetailPage />);
+    const strip = await screen.findByRole('group', { name: 'Block status' });
+    expect(factsOf(strip)[3]).toEqual(['reward', 'paid by the cellbase of #8,775,649']);
+    expect(within(strip).getByRole('link', { name: '#8,775,649' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/8775649'
+    );
+    expect(screen.getByText(/The reward is paid by the cellbase of/)).toHaveTextContent(
+      /^The reward is paid by the cellbase of #8,775,649\.$/
+    );
+  });
+
   // Lane D2b: the block's strip stands in one row at 1280 (its content is 1,232 px): the note "N s
   // after its parent" made it 1,327.6 px and two rows; it is a fact of the evidence tier now. The
   // arithmetic, from the strip as drawn, with the widest real values: a 20,000,000-confirmation
