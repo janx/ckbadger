@@ -6114,10 +6114,12 @@ mod tests {
         assert_eq!(response.current_hour, 5);
         assert_eq!(
             points(&response.daily_data),
+            // MM-DD, a day without its year keeping the date's separator (polish lane L, a6d1ec1d;
+            // these unit tests were missed by it: they read "10/11")
             vec![
-                ("10/11", 16_000, true),
-                ("10/23", 17_000, true),
-                ("10/24", 40, false),
+                ("10-11", 16_000, true),
+                ("10-23", 17_000, true),
+                ("10-24", 40, false),
             ]
         );
         assert_eq!(response.current_day, 40);
@@ -6142,7 +6144,7 @@ mod tests {
         );
         assert_eq!(
             points(&response.daily_data),
-            vec![("10/24", 40, false), ("10/25", 1, false)]
+            vec![("10-24", 40, false), ("10-25", 1, false)]
         );
         assert_eq!((response.current_hour, response.current_day), (1, 1));
     }
