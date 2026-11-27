@@ -66,7 +66,10 @@ describe("a name's activity names the name (polish lane H, 2.4)", () => {
       />
     );
     const line = container.querySelector('[data-role="participant"]') as HTMLElement;
-    expect(line).toHaveTextContent('.cell verification.cell arrived');
+    // re-pinned on purpose (fix round, READ-F F7): the name ends in its standard, so the leading
+    // standard goes (".cell verification.cell" said .cell twice in three words)
+    expect(line).toHaveTextContent('verification.cell arrived');
+    expect(line).not.toHaveTextContent('.cell verification.cell');
     expect(line).not.toHaveTextContent('0x0b340d49');
     // still the name's page, by its id
     const link = [...line.querySelectorAll('a')].find((a) => a.textContent === 'verification.cell');

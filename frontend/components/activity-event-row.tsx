@@ -319,9 +319,10 @@ export function ItemDeltaFact({
       return (
         <span className="text-text-bright">
           <ClassMark kind="identities" size={12} className="mr-1.5" />
-          {/* the id is the unit (ShortId); the standard's name is words (A4 Chrome sweep); the
-              name itself where the row's action states it (polish lane H, 2.4) */}
-          {`${formatStandard(item.standard)} `}
+          {/* the id is the unit (ShortId), the standard's name words before it (A4 Chrome sweep);
+              the name itself where the row's action states it (polish lane H, 2.4), which ends in
+              its standard, so the standard is not said before it (fix round, READ-F F7) */}
+          {name === undefined && `${formatStandard(item.standard)} `}
           <Link
             href={getIdentityItemDetailHref(item.standard, item.identityId)}
             look="inline"

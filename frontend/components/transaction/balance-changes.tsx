@@ -1,5 +1,6 @@
 'use client';
 import { ItemDeltaFact, readable } from '@/components/activity-event-row';
+import { dotcellNames } from '@/lib/protocol-action-meta';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { formatOccupiedDelta } from '@/lib/occupied';
 import { orderParticipants } from '@/lib/participant-order';
@@ -83,11 +84,31 @@ function LockLabel({
   );
 }
 
-function Items({ participant, size }: { participant: ParticipantInfo; size: ShortSize }) {
+function Items({
+  participant,
+  size,
+  names,
+}: {
+  participant: ParticipantInfo;
+  size: ShortSize;
+  /** The names the transaction's own `.cell` actions state, by id (`dotcellNames`). */
+  names: ReadonlyMap<string, string>;
+}) {
   return (
     <>
       {participant.itemDeltas.map((item, j) => (
-        <ItemDeltaFact key={j} item={item} size={size} />
+        <ItemDeltaFact
+          key={j}
+          item={item}
+          size={size}
+          // a .cell change by the name its action states, as the activity rows write it (polish
+          // lane H fix round, READ-F F7)
+          name={
+            item.kind === 'identity' && item.standard === 'dotcell'
+              ? names.get(item.identityId.toLowerCase())
+              : undefined
+          }
+        />
       ))}
     </>
   );
@@ -151,6 +172,7 @@ export function BalanceChanges({
 }) {
   const [ref, width] = useElementWidth<HTMLDivElement>();
   const form = balanceForm(width);
+  const names = dotcellNames(activity.protocolActions);
   // the order a reader needs (lane P1 follow-up; review chain-b): who gave, then who got, each
   // the largest first, as the feed and What moved order them; the Net row, with the fee, last. Read
   // in the section's boundary, so a value it cannot read fails the section in place.
@@ -209,7 +231,7 @@ export function BalanceChanges({
                     )}
                   </span>
                   <span role="cell" className="flex min-w-0 flex-wrap gap-x-3.5 gap-y-0.5">
-                    <Items participant={p} size="row" />
+                    <Items participant={p} size="row" names={names} />
                   </span>
                 </div>
               ))}
@@ -291,7 +313,7 @@ export function BalanceChanges({
                         data-line="items"
                         className="text-small flex flex-wrap items-baseline gap-x-3.5 gap-y-0.5"
                       >
-                        <Items participant={p} size={size} />
+                        <Items participant={p} size={size} names={names} />
                       </div>
                     )}
                   </li>
@@ -317,7 +339,7 @@ export function BalanceChanges({
                       data-role="items"
                       className="text-small flex min-w-0 flex-wrap items-baseline gap-x-3.5 gap-y-0.5"
                     >
-                      <Items participant={p} size={size} />
+                      <Items participant={p} size={size} names={names} />
                     </div>
                     <div
                       data-role="occupied"
