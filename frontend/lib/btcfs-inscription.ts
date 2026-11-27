@@ -45,13 +45,18 @@ const startsWith = (b: Uint8Array, prefix: readonly number[], at = 0) =>
   prefix.every((x, i) => b[at + i] === x);
 const ascii = (s: string) => Array.from(s, (c) => c.charCodeAt(0));
 
+/** An image media type as a type, never markup: `image/` and a name of the type's own characters. */
+const MEDIA_TYPE = /^image\/[a-z0-9.+-]+$/;
+
 /**
  * The image type of a file: its declared type where that is an image's, else the type its first
  * bytes name (PNG, JPEG, GIF, WebP, SVG); null for a file that is no image a browser draws.
  */
 export function imageType(declared: string, bytes: Uint8Array): string | null {
   const type = declared.split(';')[0].trim().toLowerCase();
-  if (type.startsWith('image/')) return type;
+  // a declared type is taken only where it is a media type (fix round, READ-M M6: any string after
+  // "image/" was taken, quotes and all, and written into a DOB/1 SVG); else the bytes say
+  if (MEDIA_TYPE.test(type)) return type;
   if (startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png';
   if (startsWith(bytes, [0xff, 0xd8, 0xff])) return 'image/jpeg';
   if (startsWith(bytes, ascii('GIF87a')) || startsWith(bytes, ascii('GIF89a'))) return 'image/gif';

@@ -129,11 +129,8 @@ export async function fetchPicture(
   picture: Extract<ObjectPicture, { kind: 'inscription' | 'layered' }>,
   network: string,
   signal: AbortSignal
-): Promise<Blob> {
-  if (picture.kind === 'inscription') {
-    const file = await fetchInscription(picture.inscription, network, signal);
-    return new Blob([file.bytes], { type: file.mediaType });
-  }
+): Promise<PictureFile> {
+  if (picture.kind === 'inscription') return fetchInscription(picture.inscription, network, signal);
   const files = await Promise.all(
     picture.layers.map((layer) => fetchInscription(layer, network, signal))
   );
@@ -144,7 +141,29 @@ export async function fetchPicture(
       (l) => l.txid === inscription.txid && l.index === inscription.index
     );
     if (at < 0) throw new Error(`a layer ${href} is not among the picture's layers`);
-    return whole.replace(href, dataUrl(files[at].mediaType, files[at].bytes));
+    // a replacement by function: nothing in it is read as a pattern (`$&`; READ-M M6)
+    return whole.replace(href, () => dataUrl(files[at].mediaType, files[at].bytes));
   });
-  return new Blob([svg], { type: 'image/svg+xml' });
+  return { mediaType: 'image/svg+xml', bytes: new TextEncoder().encode(svg) };
+}
+
+/** A picture's file, as the plate draws it: its image media type and its bytes. */
+export interface PictureFile {
+  mediaType: string;
+  bytes: Uint8Array<ArrayBuffer>;
+}
+
+/**
+ * The address the plate's `<img>` draws a file from (fix round, READ-M M6): an SVG as a `data:`
+ * address, never a `blob:` URL of this site (opened in a tab by the browser's own menu, a `blob:`
+ * URL is a document of this origin and its script runs; a `data:` address is no origin's); a raster
+ * file as a `blob:` URL, which the plate revokes (`objectUrl`).
+ */
+export function pictureSrc(file: PictureFile): { src: string; objectUrl: boolean } {
+  if (file.mediaType === 'image/svg+xml')
+    return { src: dataUrl(file.mediaType, file.bytes), objectUrl: false };
+  return {
+    src: URL.createObjectURL(new Blob([file.bytes], { type: file.mediaType })),
+    objectUrl: true,
+  };
 }

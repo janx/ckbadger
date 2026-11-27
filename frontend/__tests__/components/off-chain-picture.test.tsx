@@ -138,14 +138,16 @@ describe('the plate of a picture that is not on CKB', () => {
       'its decoder draws it from 2 Bitcoin inscriptions'
     );
     fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
-    await screen.findByRole('img');
+    const img = await screen.findByRole('img');
     expect(fetchSpy).toHaveBeenCalledTimes(2);
-    expect(made[0].type).toBe('image/svg+xml');
-    const svg = await new Promise<string>((done) => {
-      const reader = new FileReader();
-      reader.onload = () => done(String(reader.result));
-      reader.readAsText(made[0]);
-    });
+    // re-pinned on purpose (fix round, READ-M M6): the SVG is drawn from a data: address, never a
+    // blob: URL of this site
+    expect(made).toHaveLength(0);
+    const src = img.getAttribute('src')!;
+    expect(src).toMatch(/^data:image\/svg\+xml;base64,/);
+    const svg = new TextDecoder().decode(
+      Uint8Array.from(atob(src.slice(src.indexOf(',') + 1)), (c) => c.charCodeAt(0))
+    );
     expect(svg).not.toContain('btcfs://');
     expect(svg).toContain(`href='data:image/png;base64,`);
     expect(svg).toContain(`href='data:image/jpeg;base64,`);
@@ -231,5 +233,30 @@ describe('the plate with addresses anyone can mint', () => {
     expect(screen.getByText(renderer)).toBeInTheDocument();
     expect(screen.queryByRole('link')).toBeNull();
     expect(screen.queryByRole('button')).toBeNull();
+  });
+});
+
+// Fix round (READ-M M6): an SVG another host sent is drawn by the <img> as a data: address, never
+// as a blob: URL of this site (a blob: URL opened in a tab by the browser's own menu is a document
+// of this origin, and its script runs); a raster file may stay a blob, revoked with the plate.
+describe('the plate’s address for what it draws', () => {
+  it('draws an SVG as a data: address and makes no blob of it', async () => {
+    const svg = transaction([
+      envelope(
+        'image/svg+xml',
+        bytes('<svg xmlns="http://www.w3.org/2000/svg"><script>x</script></svg>')
+      ),
+    ]);
+    answer({ [svg.txid]: svg.raw });
+    render(
+      <OffChainPicture
+        picture={{ kind: 'inscription', inscription: { txid: svg.txid, index: 0 } }}
+        subject="Object #3"
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    const img = await screen.findByRole('img');
+    expect(img.getAttribute('src')).toMatch(/^data:image\/svg\+xml;base64,/);
+    expect(made).toHaveLength(0);
   });
 });

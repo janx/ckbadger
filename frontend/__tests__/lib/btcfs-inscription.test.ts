@@ -160,3 +160,19 @@ describe('where envelopes are counted', () => {
     expect(readInscription(tx.raw, { txid: tx.txid, index: 0 }).mediaType).toBe('image/png');
   });
 });
+
+// Fix round (READ-M M6): untrusted bytes never become a document of this site. A declared type is
+// taken only where it is a media type (`image/<name>`); anything else is no type, and the bytes
+// say what they are: "image/png' onload='alert(1)" was taken whole and written into a DOB/1 SVG.
+describe('a declared type', () => {
+  const PNG = bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], [1, 2, 3]);
+  it('is taken only where it is a media type, never markup', () => {
+    expect(imageType("image/png' onload='alert(1)", PNG)).toBe('image/png');
+    expect(imageType('image/png$&', PNG)).toBe('image/png');
+    expect(imageType('image/svg+xml" onload="x', bytes('{"a":1}'))).toBeNull();
+    expect(imageType('IMAGE/SVG+XML; charset=utf-8', bytes('<svg/>'))).toBe('image/svg+xml');
+    expect(imageType('image/vnd.microsoft.icon', bytes([0, 0, 1, 0]))).toBe(
+      'image/vnd.microsoft.icon'
+    );
+  });
+});

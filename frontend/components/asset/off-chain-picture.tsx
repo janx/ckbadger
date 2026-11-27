@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useActiveNetwork } from '@/hooks/useActiveNetwork';
 import { bitcoinTxHref, type BtcfsInscription } from '@/lib/btcfs';
 import { INSCRIPTION_HOST, inscriptionTxUrl } from '@/lib/btcfs-inscription';
-import { fetchPicture, type ObjectPicture } from '@/lib/object-picture';
+import { fetchPicture, pictureSrc, type ObjectPicture } from '@/lib/object-picture';
 import { formatCount } from '@/lib/format-count';
 import { inscriptionList } from '@/lib/dob-genes';
 import { ExternalLink } from '@/components/ui/external-link';
@@ -158,10 +158,11 @@ export function OffChainPicture({ picture, subject, note }: OffChainPictureProps
     const controller = new AbortController();
     reading.current = controller;
     fetchPicture(picture, network, controller.signal).then(
-      (blob) => {
+      (file) => {
         if (controller.signal.aborted) return;
-        made.current = URL.createObjectURL(blob);
-        setLoad({ state: 'loaded', src: made.current });
+        const { src, objectUrl } = pictureSrc(file);
+        if (objectUrl) made.current = src;
+        setLoad({ state: 'loaded', src });
       },
       (error: unknown) => {
         if (controller.signal.aborted) return;
