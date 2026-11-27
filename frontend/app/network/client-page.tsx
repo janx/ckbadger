@@ -206,9 +206,18 @@ function RoundFigures({ lastRound }: { lastRound: NetworkLastRound }) {
       </Metric>
       <Metric
         label="Heard of"
-        // every peer the round heard of; how many of them were never verified is the map's strip
-        // under the hero ("239 more peers were only heard of"), not said again here (polish lane
-        // H, 2.3)
+        // every peer the round heard of, and how many of them were never verified: both the
+        // round's own read, said once here (the strip under the map draws them with no number;
+        // polish lane H fix round, READ-F F8: the count stood only in the strip, drawn only once
+        // the map's read had answered). A metric's note is quiet (R13); its count reads.
+        note={
+          <>
+            <span className="text-text">
+              {lastRound.peerOutcomes.exhausted.withoutRetainedVerification.toLocaleString('en-US')}
+            </span>{' '}
+            never verified
+          </>
+        }
       >
         {lastRound.candidatePeers.toLocaleString('en-US')}
       </Metric>

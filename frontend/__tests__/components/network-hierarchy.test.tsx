@@ -180,7 +180,7 @@ describe('the Network page states each count once in tier 1 (polish lane H, 2.3)
     const times = (re: RegExp) => (text.match(re) ?? []).length;
     // a number not inside a longer one (textContent joins the words: "of 66answered")
     expect(times(/(?<![\d,.])66(?![\d,.])/g)).toBe(1); // "62 of 66"
-    expect(times(/(?<![\d,.])115(?![\d,.])/g)).toBe(1); // "115 more peers were only heard of…"
+    expect(times(/(?<![\d,.])115(?![\d,.])/g)).toBe(1); // "Heard of 181 · 115 never verified"
     expect(times(/#97(?!\d)/g)).toBe(1); // "Latest round #97"
   });
 });
@@ -291,9 +291,9 @@ describe('Network page hero (hierarchy v3 R11, R13; lane N, N1)', () => {
     expect(values).toHaveLength(3);
     for (const d of values) expect(d).toHaveClass('text-section', 'text-text-bright');
     expect(values[0]).toHaveTextContent(/^4$/);
-    // re-pinned on purpose (polish lane H, 2.3): the never-verified count is the map's strip's ("115 more peers
-    // were only heard of"), not said again beside the count heard of
-    expect(values[1]).toHaveTextContent(/^181$/);
+    // re-pinned on purpose (polish lane H fix round, READ-F F8): the never-verified count beside the count heard of, from the round's own read
+    // (the strip under the map draws them and says no number)
+    expect(values[1]).toHaveTextContent(/^181 · 115 never verified$/);
     // re-pinned for lane exactness, part A (A8): the round's 840 s in the site's one span form, cut (it was its
     // minutes rounded, "14 min": a round of 869 s read 14 and one of 870 s read 15)
     expect(values[2]).toHaveTextContent(/^#97 · \d\d-\d\d \d\d:\d\d UTC\+8 · 14m · 2,345 dials$/);
@@ -473,7 +473,8 @@ describe('Network map, under the picture (hierarchy v3 R12–R14; lane N, N2)', 
     const readout = screen.getByRole('status', { name: 'Node readout' });
     // The idle reading is the map's own reach; the hint is the row's, once (R14). re-pinned on purpose (polish lane H, 2.3):
     // where the map places every verified node it names no count, the hero's "of 4" being it
-    expect(readout).toHaveTextContent(/^every verified node, in 2 countriestap or hover$/);
+    // re-pinned on purpose (polish lane H fix round, READ-F F8): "in 2 countries" alone
+    expect(readout).toHaveTextContent(/^in 2 countriestap or hover$/);
     expect(view.querySelectorAll('[data-hint="tap-or-hover"]')).toHaveLength(1);
     const strip = screen.getByRole('img', { name: '115\u00a0peers only heard of' });
     const caption = view.querySelector('[data-role="caption"]') as HTMLElement;

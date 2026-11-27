@@ -216,7 +216,8 @@ describe('NetworkMap: the countries ranked beside the map (readability P4)', () 
     const readout = await screen.findByRole('status', { name: 'Node readout' });
     // re-pinned on purpose (polish lane H, 2.3): every verified node is placed, so the reading names no count (the hero's)
     expect(readout).toHaveTextContent(
-      /^every verified node, in 5 countries, 2 with no country known/
+      // re-pinned on purpose (polish lane H fix round, READ-F F8): no "every verified node" beside the caption that says it
+      /^in 5 countries, 2 with no country known/
     );
   });
 

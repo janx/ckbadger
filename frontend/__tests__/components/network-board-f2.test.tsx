@@ -130,9 +130,10 @@ describe('Network board (F2 charts)', () => {
     await waitFor(() => expect(document.title).toBe('Where the nodes are · CKBadger'));
     const figures = screen.getByRole('group', { name: 'Latest crawler round' });
     expect(figures).toHaveTextContent(/Verified before, not now\s*4/);
-    // re-pinned on purpose (polish lane H, 2.3): the never-verified count is the map strip's, said once
-    expect(figures).toHaveTextContent(/Heard of\s*181\s*Latest round/);
-    expect(figures).not.toHaveTextContent('never verified');
+    // re-pinned on purpose (polish lane H fix round, READ-F F8): the never-verified count stands beside the count heard of, from the
+    // round's read; the strip under the map draws them and says no number (it was the strip's
+    // alone, drawn only when the map's read had answered)
+    expect(figures).toHaveTextContent(/Heard of\s*181 · 115 never verified/);
     // re-pinned for lane exactness, part A (A8): the span form, cut (was "14 min", rounded)
     expect(figures).toHaveTextContent(/Latest round\s*#97 · .*UTC\+8 · 14m · 2,345 dials/);
     for (const el of [hero, figures])
@@ -200,7 +201,8 @@ describe('Network board (F2 charts)', () => {
     expect(readout.parentElement!.previousElementSibling!.contains(svg)).toBe(true);
     // re-pinned on purpose (polish lane H, 2.3): every verified node is placed, so the reading
     // names no count (the hero's "of 4")
-    expect(readout).toHaveTextContent(/^every verified node, in 2 countriestap or hover$/);
+    // re-pinned on purpose (polish lane H fix round, READ-F F8): "in 2 countries" alone; the caption under says whose places they are
+    expect(readout).toHaveTextContent(/^in 2 countriestap or hover$/);
     // a tap: the emulated hover and focus, then the click; the pin outlasts the pointer
     fireEvent.mouseEnter(dot);
     fireEvent.focus(dot);
@@ -216,7 +218,7 @@ describe('Network board (F2 charts)', () => {
     fireEvent.click(dot);
     // re-pinned on purpose (polish lane H, 2.3): every verified node is placed, so the reading
     // names no count (the hero's "of 4")
-    expect(readout).toHaveTextContent(/^every verified node, in 2 countriestap or hover$/);
+    expect(readout).toHaveTextContent(/^in 2 countriestap or hover$/);
     expect(within(panel).getByRole('img', { name: /^Key:/ })).toBeInTheDocument();
   });
 
@@ -236,7 +238,7 @@ describe('Network board (F2 charts)', () => {
       client.setQueryData(['network', 'map'], gone);
     });
     // re-pinned on purpose (polish lane H, 2.3): the reading names no count the hero states
-    await waitFor(() => expect(readout).toHaveTextContent(/^every verified node, in 2 countries/));
+    await waitFor(() => expect(readout).toHaveTextContent(/^in 2 countries/));
   });
 
   it('says nothing of an alias or a session the API does not give (R-13)', async () => {
@@ -254,10 +256,9 @@ describe('Network board (F2 charts)', () => {
     render(wrap(<NetworkMapView neverVerified={115} />));
     const strip = await screen.findByRole('img', { name: '115\u00a0peers only heard of' });
     expect(strip.querySelectorAll('[data-unlocated]')).toHaveLength(115);
+    // re-pinned on purpose (polish lane H fix round, READ-F F8): the strip's words carry no number (the round's row states it)
     expect(
-      screen.getByText(
-        '115 more peers were only heard of: never verified, so their place is unknown'
-      )
+      screen.getByText('More peers were only heard of: never verified, so their place is unknown')
     ).toBeInTheDocument();
   });
 

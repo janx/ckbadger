@@ -240,15 +240,17 @@ export function mapCounts(map: NetworkMap): {
  * The located nodes and their countries in words, one sentence for the reading row and the notes
  * ("4 verified nodes in 2 countries"; ", 2 with no country known" where there are such). The
  * reading row, in tier 1, names no count the hero states (polish lane H, 2.3): where the map
- * places every verified node it says "every verified node", the count being the hero's "of 90".
+ * places every verified node it says "in 22 countries" alone, the count being the hero's "of 90".
  */
 function locatedWords(map: NetworkMap, tier: 1 | 2): string {
   const { countries, noCountry } = mapCounts(map);
+  // tier 1, every verified node placed: "in 22 countries" alone (the caption under the map says
+  // whose places they are; fix round, READ-F F8: "every verified node, in 22 countries" said it too)
   const nodes =
     tier === 1 && map.located === map.verifiedRetained
-      ? 'every verified node,'
-      : `${map.located.toLocaleString('en-US')} verified nodes`;
-  return `${nodes} in ${countries.toLocaleString('en-US')} countries${
+      ? ''
+      : `${map.located.toLocaleString('en-US')} verified nodes `;
+  return `${nodes}in ${countries.toLocaleString('en-US')} countries${
     noCountry ? `, ${noCountry.toLocaleString('en-US')} with no country known` : ''
   }`;
 }
@@ -662,9 +664,10 @@ export function NetworkMapFootnotes({ map }: { map: NetworkMapState }) {
       </ReadoutRow>
       {neverVerified > 0 && (
         <div className="flex flex-col gap-1.5">
+          {/* the strip draws them; their count is the round's row's ("Heard of 329 · 239 never
+              verified"), said once (polish lane H fix round, READ-F F8) */}
           <span className="text-text text-small">
-            {neverVerified.toLocaleString('en-US')} more peers were only heard of: never verified,
-            so their place is unknown
+            More peers were only heard of: never verified, so their place is unknown
           </span>
           <svg
             role="img"
