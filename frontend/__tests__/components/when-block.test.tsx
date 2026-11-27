@@ -22,7 +22,7 @@ describe('createdTime', () => {
   it('reads a creating block’s time the API states, and refuses an answer without it', () => {
     expect(createdTime('1700000000000', 'item 0xab')).toBe('1700000000000');
     expect(() => createdTime(undefined, 'item 0xab')).toThrow(
-      'item 0xab: the API sends no createdTimestamp: it is older than this page'
+      'item 0xab: the API sends no createdBlockTimestamp: it is older than this page'
     );
     expect(() => createdTime('2023-11-15', 'item 0xab')).toThrow(/item 0xab.*not a time in ms/);
   });

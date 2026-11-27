@@ -2720,10 +2720,10 @@ interface SporeCluster {
   createdAtBlock: number | null;
   /**
    * Polish lane L (6.3): the header timestamp of `createdAtBlock`, ms as a decimal string (a cell
-   * version's `timestamp` form); null exactly when `createdAtBlock` is. An answer without it is
-   * older than this page and refused.
+   * version's `timestamp` form; not a cell's RFC 3339 `createdTimestamp`); null exactly when
+   * `createdAtBlock` is. An answer without it is older than this page and refused.
    */
-  createdTimestamp: string | null;
+  createdBlockTimestamp: string | null;
   /** Shannons; null when the index holds no aggregate for the cluster. */
   ownedCapacity: string | null;
   /** Shannons; null when the index holds no aggregate for the cluster. */
@@ -2911,9 +2911,10 @@ interface CollectionItem {
   createdAtBlock: number;
   /**
    * Polish lane L (6.3): the header timestamp of `createdAtBlock`, ms as a decimal string (a cell
-   * version's `timestamp` form). An answer without it is older than this page and refused.
+   * version's `timestamp` form; not a cell's RFC 3339 `createdTimestamp`). An answer without it is
+   * older than this page and refused.
    */
-  createdTimestamp: string;
+  createdBlockTimestamp: string;
   expiredAt?: number | null;
   /**
    * `.bit` accounts only: the account's registration as its stored row has it (Unix seconds),

@@ -6,8 +6,8 @@
  */
 export function createdTime(value: unknown, what: string): string {
   if (value === undefined)
-    throw new Error(`${what}: the API sends no createdTimestamp: it is older than this page`);
+    throw new Error(`${what}: the API sends no createdBlockTimestamp: it is older than this page`);
   if (typeof value !== 'string' || !/^\d+$/.test(value))
-    throw new Error(`${what}: createdTimestamp ${JSON.stringify(value)} is not a time in ms`);
+    throw new Error(`${what}: createdBlockTimestamp ${JSON.stringify(value)} is not a time in ms`);
   return value;
 }

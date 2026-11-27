@@ -324,8 +324,8 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
     // the cluster says when it was made (polish lane L, 6.3): an answer without it is refused
     queryFn: () =>
       api.getSporeCluster(id).then((c) => {
-        if (c.createdAtBlock !== null) createdTime(c.createdTimestamp, `cluster ${id}`);
-        else if (c.createdTimestamp !== null)
+        if (c.createdAtBlock !== null) createdTime(c.createdBlockTimestamp, `cluster ${id}`);
+        else if (c.createdBlockTimestamp !== null)
           throw new Error(`cluster ${id}: a creating time with no creating block`);
         return c;
       }),
@@ -516,11 +516,12 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
             label: eventHeadword('cluster', 'create'),
             // when: the date first, the block after it (polish lane L, 6.3: "#15,027,141")
             value:
-              cluster.data.createdAtBlock === null || cluster.data.createdTimestamp === null ? (
+              cluster.data.createdAtBlock === null ||
+              cluster.data.createdBlockTimestamp === null ? (
                 'Not recorded'
               ) : (
                 <WhenBlock
-                  timestamp={cluster.data.createdTimestamp}
+                  timestamp={cluster.data.createdBlockTimestamp}
                   block={cluster.data.createdAtBlock}
                 />
               ),

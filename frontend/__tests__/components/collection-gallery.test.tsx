@@ -76,11 +76,11 @@ it('resets server pagination when search or status changes and preserves item-sp
 // Polish lane L (6.3): every row says when its item was made; an answer without the time is older
 // than this page and refused in the list's place, never a row with its date missing.
 it('refuses an items page whose rows do not say when they were made', async () => {
-  const { createdTimestamp: _, ...older } = identityItem('dotbit');
+  const { createdBlockTimestamp: _, ...older } = identityItem('dotbit');
   vi.mocked(api.getIdentityCollectionItems).mockResolvedValue(emptyPage([older as never]));
   render(<CollectionItems id="dotbit" kind="identity" protocol="dotbit" />);
   expect(
-    await screen.findByText(/the API sends no createdTimestamp: it is older than this page/)
+    await screen.findByText(/the API sends no createdBlockTimestamp: it is older than this page/)
   ).toBeInTheDocument();
   expect(screen.queryByRole('table', { name: 'Identities' })).toBeNull();
 });
@@ -229,7 +229,7 @@ it('names m-NFT class rows by the class name and the token index', async () => {
     tokenIndex,
     isLive: true,
     createdAtBlock: 7_000_000,
-    createdTimestamp: '1700000000000',
+    createdBlockTimestamp: '1700000000000',
   });
   vi.mocked(api.getObjectCollectionItems).mockResolvedValue(
     emptyPage([mnft(0, 'Santa Claus'), mnft(1, null)])
@@ -254,7 +254,7 @@ it('refuses an m-NFT row without its token index', async () => {
         ownerAddress: null,
         isLive: false,
         createdAtBlock: 7_000_000,
-        createdTimestamp: '1700000000000',
+        createdBlockTimestamp: '1700000000000',
       },
     ])
   );
@@ -286,7 +286,7 @@ describe('collection items on a phone (lane D4, PB-03)', () => {
     tokenIndex,
     isLive,
     createdAtBlock: 6_140_203,
-    createdTimestamp: '1700000000000',
+    createdBlockTimestamp: '1700000000000',
   });
 
   // re-pinned on purpose (lane p-assets): the list is a table with its heads, its phone row drawn
@@ -337,7 +337,7 @@ describe('collection items on a phone (lane D4, PB-03)', () => {
       ],
       [
         'minted',
-        `registered ${formatUtc8Date(item.createdTimestamp)} · #${item.createdAtBlock.toLocaleString('en-US')}`,
+        `registered ${formatUtc8Date(item.createdBlockTimestamp)} · #${item.createdAtBlock.toLocaleString('en-US')}`,
         null,
       ],
     ]);

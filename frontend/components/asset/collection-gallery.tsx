@@ -211,7 +211,7 @@ function CollectionItemPhoneRow({
               parts={[
                 // when it was made: the date first, the block after it (polish lane L, 6.3)
                 <Labelled key="minted" label={eventWord(protocol, 'create')}>
-                  <WhenBlock timestamp={item.createdTimestamp} block={item.createdAtBlock} />
+                  <WhenBlock timestamp={item.createdBlockTimestamp} block={item.createdAtBlock} />
                 </Labelled>,
                 !item.isLive && <span key="state">{eventWord(protocol, 'end')}</span>,
               ]}
@@ -298,7 +298,7 @@ export function CollectionItems({
           })
       ).then((page) => {
         // every row says when it was made (polish lane L, 6.3): an answer without it is refused
-        for (const item of page.data) createdTime(item.createdTimestamp, `item ${item.nftId}`);
+        for (const item of page.data) createdTime(item.createdBlockTimestamp, `item ${item.nftId}`);
         return page;
       })
     ),
@@ -378,7 +378,9 @@ export function CollectionItems({
       // 179.4); the last column
       minWidth: columnPx(textPx(`2026-11-25 · ${WIDEST_BLOCK_NUMBER}`.length, fontPx('small'))),
       numeric: true,
-      render: (item) => <WhenBlock timestamp={item.createdTimestamp} block={item.createdAtBlock} />,
+      render: (item) => (
+        <WhenBlock timestamp={item.createdBlockTimestamp} block={item.createdAtBlock} />
+      ),
     },
   ]);
   // Lane K (4.4): the table ends with its data. Its name column takes what a name needs, up to 40

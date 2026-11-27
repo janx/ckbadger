@@ -688,7 +688,7 @@ export const clusterDetailProducer = {
     unknownCount: 8,
   },
   createdAtBlock: 99,
-  createdTimestamp: '1700000000000',
+  createdBlockTimestamp: '1700000000000',
   description:
     '{"dob":{"decoder":{"hash":"13cac78ad8482202f18f9df4ea707611c35f994375fa03ae79121312dda9925c","type":"code_hash"},"pattern":[["Face","String",0,1,"options",["Red","Blue"]]],"ver":0}}',
   holdersCount: 2,

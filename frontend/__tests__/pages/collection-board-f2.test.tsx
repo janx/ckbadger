@@ -61,7 +61,7 @@ beforeEach(() => {
     holdersCount: 90,
     activitiesCount: 184,
     createdAtBlock: 17222190,
-    createdTimestamp: '1700000000000',
+    createdBlockTimestamp: '1700000000000',
   });
   vi.spyOn(api, 'getObjectCollection').mockResolvedValue({
     ...objectCollectionDetailProducer,

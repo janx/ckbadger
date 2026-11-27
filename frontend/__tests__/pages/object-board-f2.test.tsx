@@ -100,7 +100,7 @@ beforeEach(() => {
     sporesCount: 90,
     holdersCount: 90,
     createdAtBlock: 17222190,
-    createdTimestamp: '1700000000000',
+    createdBlockTimestamp: '1700000000000',
     ownedCapacity: '2892000000000',
   });
   vi.spyOn(api, 'getObjectCollection').mockResolvedValue({
