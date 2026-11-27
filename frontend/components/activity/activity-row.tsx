@@ -1289,21 +1289,44 @@ function splitFocus<T extends ActivityParticipant>(
   return { focus: participants[at], others: participants.filter((_, i) => i !== at) };
 }
 
+/** A party whose every change is nothing: no CKB, no bytes, no item (polish lane O, 7.3). */
+function changedNothing(p: ActivityParticipant): boolean {
+  return (
+    BigInt(p.ckbDelta) === BigInt(0) && BigInt(p.usedDelta) === BigInt(0) && !p.itemDeltas.length
+  );
+}
+
 /**
  * The parties a row's head shows, the one rule for an ordinary row and a folded run (lane B4 fix
  * round, review NOTE 2): the focus first, always shown (consistency C3), then the others by
  * `participantsToShow` (over six, the five largest, in the feed's order), and how many are folded.
+ * A party whose every change is nothing is not one of them (polish lane O, 7.3: every UTXOSwap row
+ * ended with a party of 0 CKB): it is `unchanged`, said once and opened in place; the focus never
+ * is.
  */
 function partiesShown<T extends ActivityParticipant>(
   participants: T[],
   focusLockHash: string | undefined,
   txHash: string,
   expanded: boolean
-): { focus: (T & { key: string }) | null; shown: (T & { key: string })[]; hidden: number } {
+): {
+  focus: (T & { key: string }) | null;
+  shown: (T & { key: string })[];
+  hidden: number;
+  unchanged: (T & { key: string })[];
+} {
   const indexed = participants.map((p, i) => ({ ...p, key: partyKey(p, i) }));
   const { focus, others } = splitFocus(indexed, focusLockHash, txHash);
-  const { shown, hidden } = participantsToShow(others, expanded);
-  return { focus, shown: focus === null ? shown : [focus, ...shown], hidden };
+  const { shown, hidden } = participantsToShow(
+    others.filter((p) => !changedNothing(p)),
+    expanded
+  );
+  return {
+    focus,
+    shown: focus === null ? shown : [focus, ...shown],
+    hidden,
+    unchanged: others.filter(changedNothing),
+  };
 }
 
 /** How much of the page's token a row moved, said where it draws no party holding it. */
@@ -1390,8 +1413,15 @@ function Participants({
   notes?: ReadonlyMap<string, string>;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [unchangedOpen, setUnchangedOpen] = useState(false);
   const listId = useId();
-  const { focus, shown, hidden } = partiesShown(participants, focusLockHash, txHash, expanded);
+  const unchangedId = useId();
+  const { focus, shown, hidden, unchanged } = partiesShown(
+    participants,
+    focusLockHash,
+    txHash,
+    expanded
+  );
   const foldable = expanded || hidden > 0;
   const rest = participantCount === null ? 0 : participantCount - participants.length;
   if (rest < 0)
@@ -1429,13 +1459,46 @@ function Participants({
           notes={notes}
         />
       ))}
+      {/* the parties that changed nothing, said once (polish lane O, 7.3), their lines opened in
+          place above the fold's words */}
+      {unchanged.length > 0 && (
+        <div id={unchangedId} className="contents">
+          {unchangedOpen &&
+            unchanged.map((p) => (
+              <ParticipantLine
+                key={p.key}
+                p={p}
+                txHash={txHash}
+                focus={false}
+                fee={false}
+                foldObjects={foldObjects}
+                focusItemId={focusItemId}
+                focusTokenTypeHash={focusTokenTypeHash}
+                itemTone={itemTone}
+                notes={notes}
+              />
+            ))}
+          <div className="text-small leading-row self-start pl-[18px]">
+            <FoldToggle
+              form="inline"
+              open={unchangedOpen}
+              count={unchanged.length}
+              singular="participant"
+              words={`+${formatCount(unchanged.length, 'participant')} with no change`}
+              controls={unchangedId}
+              onToggle={setUnchangedOpen}
+            />
+          </div>
+        </div>
+      )}
       {/* the participants' way to go under their lines: FoldToggle's box, "all 8 participants ↓"
           and "fewer ↑" on one button (the lead's final round, item 3) */}
       {foldable && (
         <div className="self-start pl-[18px]">
           <FoldToggle
             open={expanded}
-            count={participants.length}
+            // what it opens: the parties that changed (the ones that did not have their own line)
+            count={participants.length - unchanged.length}
             singular="participant"
             controls={listId}
             onToggle={setExpanded}

@@ -262,8 +262,19 @@ describe('option A: every participant, one line each (D1)', () => {
     ['5', swap],
   ])('draws all %s participants, one line each, every address shown', (_n, activity) => {
     const { container } = render(<ActivityRow activity={activity} />);
-    const shown = lines(container);
-    expect(shown).toHaveLength(activity.participants.length);
+    // re-pinned on purpose (polish lane O, 7.3): a party that changed nothing (the swap's zero
+    // party) is said once, "+1 participant with no change", its line opened in place
+    const nothing = activity.participants.filter(
+      (p) => p.ckbDelta === '0' && p.usedDelta === '0' && !p.itemDeltas.length
+    ).length;
+    expect(lines(container)).toHaveLength(activity.participants.length - nothing);
+    if (nothing)
+      fireEvent.click(
+        within(container).getByRole('button', {
+          name: new RegExp(`^\\+${nothing}\\sparticipants? with no change$`),
+        })
+      );
+    expect(lines(container)).toHaveLength(activity.participants.length);
     expect(container.querySelectorAll('[data-party]')).toHaveLength(activity.participants.length);
     // R9 (re-pinned): a row address is `ckb1…` and its last 8 characters
     for (const p of activity.participants)
@@ -297,7 +308,11 @@ describe('option A: every participant, one line each (D1)', () => {
       `occupied ${MINUS}231`
     );
     // A party on the default lock has no tag (B4, re-pinned: was "no registered lock"), and its
-    // zero is still its fact.
+    // zero is still its fact, behind the line that says it once (re-pinned on purpose, polish lane
+    // O, 7.3)
+    fireEvent.click(
+      within(container).getByRole('button', { name: /^\+1\sparticipant with no change$/ })
+    );
     const zero = lineOf(container, zeroParty);
     expect(zero.querySelector('[data-role="lock-kind"]')).toBeNull();
     // Consistency plan C4: a ghost "0 CKB" (was "0.00000000 CKB").
@@ -362,13 +377,19 @@ describe('option A: every participant, one line each (D1)', () => {
 
   // re-pinned on purpose (the lead's final round, item 3): the fold is FoldToggle's box under the
   // lines, "all 8 participants ↓" and "fewer ↑" on one button (it read "+3 participants")
+  // re-pinned on purpose (polish lane O, 7.3): the party that changed nothing (p3) is said once on
+  // its own line; the fold opens the seven that changed
   it('keeps the over-six fold: the five largest and "all N participants ↓" that opens the rest', () => {
     const { container } = render(<ActivityRow activity={feedSamples.eightParties} />);
     expect(lines(container)).toHaveLength(5);
-    const more = within(container).getByRole('button', { name: /^all 8\sparticipants ↓$/ });
+    const more = within(container).getByRole('button', { name: /^all 7\sparticipants ↓$/ });
     fireEvent.click(more);
-    expect(lines(container)).toHaveLength(8);
+    expect(lines(container)).toHaveLength(7);
     expect(within(container).getByRole('button', { name: 'fewer ↑' })).toBe(more);
+    fireEvent.click(
+      within(container).getByRole('button', { name: /^\+1\sparticipant with no change$/ })
+    );
+    expect(lines(container)).toHaveLength(8);
   });
 
   it('pads the row 8 px and keeps the fresh tint', () => {

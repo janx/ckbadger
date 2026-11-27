@@ -8,7 +8,7 @@
 // party is the one whose CKB changed, downward: then CKB is conserved and its change is the fee
 // exactly. Nothing is summed to find it.
 import { describe, expect, it } from 'vitest';
-import { render } from '@/__tests__/utils/test-utils';
+import { fireEvent, render, within } from '@/__tests__/utils/test-utils';
 import { seededAddress } from '@/__tests__/utils/ckb-address';
 import { addressActivitiesFixture, addressFixture } from '@/__tests__/msw/fixtures/address';
 import { inkOf, QUIET, READING } from '@/__tests__/utils/ink-role';
@@ -97,6 +97,10 @@ describe('a line whose only movement is the fee (B4 item 3)', () => {
       <ActivityRow activity={row([party('payer1', '-9030'), party('named1', '0')])} />
     );
     expect(ckbOf(container, 0)).toHaveTextContent(/^fee 0\.0000903 CKB$/);
+    // re-pinned on purpose (polish lane O, 7.3): the zero party is said once and opens in place
+    fireEvent.click(
+      within(container).getByRole('button', { name: /^\+1\sparticipant with no change$/ })
+    );
     expect(ckbOf(container, 1)).not.toHaveAttribute('data-fee');
   });
 
