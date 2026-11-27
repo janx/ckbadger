@@ -1,7 +1,8 @@
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { AddressObjectComposition, ObjectCollection } from '@/lib/api';
 import { COMPOSITION_TIER_LABELS, type CompositionTier } from '@/lib/asset-utils';
-import { COMPOSITION_BADGES, COMPOSITION_COLORS } from '@/lib/design-tokens';
+import { COMPOSITION_BADGES } from '@/lib/design-tokens';
+import { color, type PaletteKey } from '@/lib/palette';
 import { CompositionMark } from '@/components/ui/composition-mark';
 import { cn } from '@/lib/utils';
 
@@ -14,32 +15,61 @@ import { cn } from '@/lib/utils';
 /** How many members of the set sit in each tier (every tier present, zeros included). */
 export type CompositionCounts = Readonly<Record<CompositionTier, number>>;
 
-/** Legend order (the boards): the two fully on-chain tiers, then the off-chain ones. */
-const LEGEND: readonly CompositionTier[] = [
+/**
+ * The tiers in their one order, the bar's and the legend's alike (polish 2026-11-26, lane C;
+ * READ-B B2): the permanence scale as the chain's index declares it (`CompositionTier` in
+ * crates/ckbadger-store/src/types.rs), the label table and the inventory's filter chips — the two
+ * fully on-chain tiers (Pure CKB, BTC+CKB), then Decentralized mix, Centralized mix, Unknown, and
+ * Decode pending while any object awaits decoding. The bar drew BTC+CKB first and Unknown before
+ * Centralized mix (an earlier board's order), so a reader matching a grey segment to the legend by
+ * its place got two of them swapped.
+ */
+const TIERS: readonly CompositionTier[] = [
   'pure_ckb',
   'btc_ckb',
   'decentralized_mixture',
   'centralized_mixture',
   'unknown',
-];
-/** Bar order (InventoryObjects board): the fully on-chain tiers first, BTC+CKB leading. */
-const BAR: readonly CompositionTier[] = [
-  'btc_ckb',
-  'pure_ckb',
-  'decentralized_mixture',
-  'unknown',
-  'centralized_mixture',
   'decode_pending',
 ];
-/** The off-chain tiers share the dim ink, told apart by how much of it shows. */
-const OFFCHAIN_SHADE: Record<string, number> = {
-  decentralized_mixture: 0.55,
-  unknown: 0.35,
-  centralized_mixture: 0.22,
-  decode_pending: 0.15,
+/**
+ * The off-chain tiers are one ink, told apart by how much of it shows: the more permanent, the
+ * more. The ink is the reading ink (`text`): the dim ink's range by day (5.0 : 1 from the paper)
+ * holds no four steps of 1.5 : 1. Laid over the page ground (a composition bar has no track) the
+ * shades meet, in both themes (`__tests__/components/composition-set.test.tsx`):
+ * - every two tiers side by side in `TIERS` at least 1.5 : 1 apart, the palette's rule for a
+ *   stack's neighbouring fills (palette.ts, the DAO bands): a segment is told from its neighbour
+ *   by its tone, not only by the 2 px gap;
+ * - the faintest at least 1.5 : 1 from the ground, and every one at least 1.3 : 1 from the bar
+ *   track's tone, a track's own step from the ground (palette.ts `bar-track`), so a bar of one
+ *   off-chain tier is never taken for an empty rail. (Lane C's first shades, 0.85 to 0.55 of the
+ *   dim ink, stood 1.09 to 1.37 : 1 apart; the old ones, 0.55 to 0.15, 1.10 to 1.66, and
+ *   Centralized mix in the track's own tone.)
+ */
+export const OFFCHAIN_INK: PaletteKey = 'text';
+export const OFFCHAIN_SHADE: Readonly<
+  Record<Exclude<CompositionTier, 'btc_ckb' | 'pure_ckb'>, number>
+> = {
+  decentralized_mixture: 0.93,
+  centralized_mixture: 0.73,
+  unknown: 0.55,
+  decode_pending: 0.34,
 };
 const onchain = (tier: CompositionTier) => tier === 'btc_ckb' || tier === 'pure_ckb';
 const n = (v: number) => v.toLocaleString('en-US');
+
+/**
+ * A tier's fill: the bar's segment and the legend's swatch take this one style, so a segment is
+ * matched to its tier by its tone as well as by its place.
+ */
+function tierFill(tier: CompositionTier): CSSProperties {
+  return onchain(tier)
+    ? { backgroundImage: COMPOSITION_BADGES[tier as 'btc_ckb' | 'pure_ckb'].bar }
+    : {
+        backgroundColor: color(OFFCHAIN_INK),
+        opacity: OFFCHAIN_SHADE[tier as keyof typeof OFFCHAIN_SHADE],
+      };
+}
 
 /** The address holdings payload (camelCase keys) as tier counts. */
 export function compositionCountsFromAddress(c: AddressObjectComposition): CompositionCounts {
@@ -123,14 +153,21 @@ export function CompositionSet({
   if (sum !== total)
     throw new Error(`${label}: composition counts ${n(sum)} ${noun}, the set has ${n(total)}`);
   const fully = counts.btc_ckb + counts.pure_ckb;
-  const legend = counts.decode_pending > 0 ? [...LEGEND, 'decode_pending' as const] : LEGEND;
-  const shares = BAR.filter((t) => counts[t] > 0);
+  const legend = TIERS.filter((t) => t !== 'decode_pending' || counts.decode_pending > 0);
+  const shares = TIERS.filter((t) => counts[t] > 0);
   const said = caption === undefined ? defaultCaption(counts) : caption;
   const entry = (tier: CompositionTier) => {
     const v = counts[tier];
     const zero = v === 0;
     return (
       <>
+        {/* its swatch, in the segment's own fill (READ-B B2): 12 × 8, the bar's height */}
+        <span
+          data-swatch={tier}
+          aria-hidden="true"
+          className="inline-block h-2 w-3 shrink-0"
+          style={tierFill(tier)}
+        />
         <CompositionMark tier={tier} size={16} className={cn(!onchain(tier) && 'opacity-50')} />
         <span
           className={cn(zero ? 'text-text-dim' : onchain(tier) ? 'font-medium' : 'text-text')}
@@ -170,31 +207,26 @@ export function CompositionSet({
         </span>
         {aside && <span className="text-text-dim text-meta">{aside}</span>}
       </div>
-      <div
-        role="img"
-        aria-label={`Composition of the ${n(total)} ${noun}: ${
-          shares.length
-            ? shares.map((t) => `${COMPOSITION_TIER_LABELS[t]} ${n(counts[t])}`).join(', ')
-            : 'none'
-        }`}
-        className="bg-base-surface mt-2 flex h-2 gap-0.5 overflow-hidden"
-      >
-        {total > 0 &&
-          shares.map((t) => (
+      {/* an empty set has no bar: nothing to draw, and no empty container in its place */}
+      {total > 0 && (
+        <div
+          role="img"
+          aria-label={`Composition of the ${n(total)} ${noun}: ${shares
+            .map((t) => `${COMPOSITION_TIER_LABELS[t]} ${n(counts[t])}`)
+            .join(', ')}`}
+          // no track: a composition fills its whole bar, so nothing under it can show as empty
+          className="mt-2 flex h-2 gap-0.5 overflow-hidden"
+        >
+          {shares.map((t) => (
             <span
               key={t}
               data-tier-share={t}
               className="h-full"
-              style={{
-                width: `${(counts[t] / total) * 100}%`,
-                minWidth: 2,
-                ...(onchain(t)
-                  ? { backgroundImage: COMPOSITION_BADGES[t as 'btc_ckb' | 'pure_ckb'].bar }
-                  : { backgroundColor: COMPOSITION_COLORS.offchain, opacity: OFFCHAIN_SHADE[t] }),
-              }}
+              style={{ width: `${(counts[t] / total) * 100}%`, minWidth: 2, ...tierFill(t) }}
             />
           ))}
-      </div>
+        </div>
+      )}
       {filter ? (
         <div
           role="group"

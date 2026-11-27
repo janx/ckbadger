@@ -122,6 +122,36 @@ describe('Link: the look a caller names', () => {
     expect(before.textContent).toMatch(/[^\s-]$/);
   });
 
+  // Polish 2026-11-26, 4.5: "How it is / computed ↓" was cut in two at the end of 9 of the 28
+  // chart pages' sentences. A way onward is one unit of its line where the line holds it: an
+  // inline block, which moves to the next line whole (as a count does, components/ui/units.tsx),
+  // as wide as its line at most (`max-w-full`), inside which it still wraps between its words where
+  // it is wider than the line (the hardfork note above), its arrow glued to its last word.
+  it('keeps a way onward one unit of its line, wrapping inside only where it is wider than the line', () => {
+    render(
+      <p>
+        The series rose.{' '}
+        <Link href="#how-it-is-computed" look="onward">
+          How it is computed
+        </Link>
+      </p>
+    );
+    const link = screen.getByRole('link', { name: 'How it is computed' });
+    expect(link).toHaveClass('inline-block', 'max-w-full');
+    for (const w of [1280, 360]) expect(wrapsAt(link, w), `at ${w}`).toBe(true);
+    expect(link.lastElementChild!.textContent).toBe('\u00a0↓');
+    // ExternalLink's way onward is the same unit
+    render(
+      <ExternalLink href="https://ckb2021.example" look="onward">
+        ckb2021 overview
+      </ExternalLink>
+    );
+    expect(screen.getByRole('link', { name: 'ckb2021 overview ↗' })).toHaveClass(
+      'inline-block',
+      'max-w-full'
+    );
+  });
+
   it('points a way onward to a place further down this page downward', () => {
     render(
       <Link href="#its-cells" look="onward">
@@ -150,7 +180,11 @@ describe('Link: the look a caller names', () => {
     expect(nav).toHaveClass('text-text', 'lowercase');
   });
 
-  it('leaves a link within this page to the browser, which goes to the place', () => {
+  // Re-pinned on purpose (lane A5): the window's restoration is the router's now, so a place on this
+  // page is a step of the router's history: the router brings its element into view at the commit,
+  // and back returns to where the reader was (left to the browser, the router saved the position
+  // after the browser had jumped, and back went nowhere).
+  it('follows a link within this page through the router, to the place', () => {
     function Here() {
       return <output data-testid="at">{useLocation().pathname + useLocation().hash}</output>;
     }
@@ -165,9 +199,9 @@ describe('Link: the look a caller names', () => {
     const link = screen.getByRole('link');
     expect(link).toHaveAttribute('href', '#its-cells');
     const followed = fireEvent.click(link);
-    // not prevented: the browser follows the fragment; the router is not asked
-    expect(followed).toBe(true);
-    expect(screen.getByTestId('at')).toHaveTextContent('/mainnet/scripts/x');
+    // prevented: the router takes the step, on this page
+    expect(followed).toBe(false);
+    expect(screen.getByTestId('at')).toHaveTextContent('/mainnet/scripts/x#its-cells');
   });
 });
 

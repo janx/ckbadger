@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import tailwindConfig from '@/tailwind.config';
 import { cn } from '@/lib/utils';
-import { NODE_H, PITCH } from '@/components/transaction/what-moved';
+import { NODE_H, SLOT_GAP } from '@/components/transaction/what-moved';
 import { LONG_PLACEHOLDER_PX } from '@/components/search-bar';
 import { DUMP_CHAR_PX } from '@/lib/cell-byte-layout';
 import { LABEL_PX as CONCENTRATION_LABEL_PX } from '@/components/ui/concentration-bar';
@@ -138,9 +138,11 @@ const BUDGETS: [file: string, name: string, ruled: number, drawn: number][] = [
   // as Tailwind's theme draws them (leading-row, leading-label)
   ['tailwind.config.ts', 'lineHeight.row', 20, parseFloat(TAILWIND_LINE.row)],
   ['tailwind.config.ts', 'lineHeight.label', 15, parseFloat(TAILWIND_LINE.label)],
-  // a node of the tx page's ribbon: two row lines and 4 px, and its pitch, 10 px more
+  // a node of the tx page's ribbon: at least two row lines and 4 px, and 10 px between two
+  // (re-pinned on purpose, polish lane G, 4.2: a slot is as tall as its lines, so there is no one
+  // pitch; the gap between slots is what was the pitch's 10 px)
   ['components/transaction/what-moved.tsx', 'NODE_H', 44, NODE_H],
-  ['components/transaction/what-moved.tsx', 'PITCH', 54, PITCH],
+  ['components/transaction/what-moved.tsx', 'SLOT_GAP', 10, SLOT_GAP],
   // the chart renderer's bands and baselines: the plot's name line, a sentence, a tight line at
   // the sentence size, 13 + 3, its band two of them (re-pinned, the ink and size roles, finished:
   // 15 and 30 at the label size); a plot's unit alone a tight label line, 12 + 3, its band two of

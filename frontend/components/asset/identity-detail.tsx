@@ -2,10 +2,14 @@
 import { useState, useCallback, type ReactNode } from 'react';
 import { useSearchParams, usePathname, useRouter } from '@/src/navigation';
 import { parseActivityCursor } from '@/lib/asset-utils';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
+import type { Warm } from '@/lib/first-reads';
+import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { api, type DotbitBitCellRef, type DotCellItem } from '@/lib/api';
 import { AssetDetailShell, AssetMetrics, AssetReadState } from '@/components/asset/detail-shell';
 import { DetailSection } from '@/components/ui/detail-layout';
+import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { AssetFeed } from '@/components/asset/asset-feed';
 import { ItemEvidence, ItemTransactionContext } from '@/components/asset/item-evidence';
@@ -48,6 +52,43 @@ import { formatCount, countNoun } from '@/lib/format-count';
 import { versionFree } from '@/lib/held-point';
 
 type IdentityKind = IdentityItemKind;
+/** An identity cell's versions: what it held, version by version (CKB held). */
+const identityVersionsQuery = (kind: IdentityKind, id: string) =>
+  queryOptions({
+    queryKey: ['item-versions', kind, id] as const,
+    queryFn: () => api.getItemCellVersions(kind, id),
+  });
+
+/** An identity's protocol reading: its state, its facts, its term and its records. */
+const identityProtocolQuery = (kind: IdentityKind, id: string) =>
+  queryOptions({
+    queryKey: ['item-protocol', kind, id] as const,
+    queryFn: () => api.getItemProtocol(kind, id),
+    retry: retryTransientOnly,
+  });
+
+/** The did:ckb documents' servers, a did:ckb page's "among" line. */
+const didPdsQuery = queryOptions({
+  queryKey: ['did-pds'] as const,
+  queryFn: () => api.getDidPdsDistribution(),
+});
+
+/**
+ * Asks the reads an identity's first draw waits for (lane A3: warmed by its route): its protocol,
+ * its cell's versions, and a did:ckb's servers, as `CanonicalIdentityDetail` asks them.
+ */
+export async function askIdentityReads(
+  kind: IdentityKind,
+  id: string,
+  { ask }: Pick<Warm, 'ask'>
+): Promise<void> {
+  await Promise.all([
+    ask(identityVersionsQuery(kind, id)),
+    ask(identityProtocolQuery(kind, id)),
+    kind === 'did' ? ask(didPdsQuery) : undefined,
+  ]);
+}
+
 export interface CanonicalIdentityDetailProps {
   kind: IdentityKind;
   id: string;
@@ -177,24 +218,13 @@ export function CanonicalIdentityDetail({
       if (cursor) params.set('activity_cursor', cursor);
       else params.delete('activity_cursor');
       if (params.toString() !== search.toString())
-        router.replace(params.size ? `${pathname}?${params}` : pathname, { scroll: false });
+        router.replace(params.size ? `${pathname}?${params}` : pathname);
     },
     [search, pathname, router]
   );
-  const versions = useQuery({
-    queryKey: ['item-versions', kind, id],
-    queryFn: () => api.getItemCellVersions(kind, id),
-  });
-  const protocol = useQuery({
-    queryKey: ['item-protocol', kind, id],
-    queryFn: () => api.getItemProtocol(kind, id),
-    retry: retryTransientOnly,
-  });
-  const pds = useQuery({
-    queryKey: ['did-pds'],
-    queryFn: () => api.getDidPdsDistribution(),
-    enabled: kind === 'did',
-  });
+  const versions = useQuery(identityVersionsQuery(kind, id));
+  const protocol = useQuery(identityProtocolQuery(kind, id));
+  const pds = useQuery({ ...didPdsQuery, enabled: kind === 'did' });
   if (protocol.data && protocol.data.kind !== standard)
     throw new Error(`${id}: expected ${standard} protocol, got ${protocol.data.kind}`);
   const p = protocol.data as IdentityProtocol | undefined;
@@ -202,6 +232,13 @@ export function CanonicalIdentityDetail({
   // The term's state, its days to or since the expiry and the term bar's now mark read the page's
   // one clock (lane E4): the page renders again when what it writes from the time changes.
   const now = useClockTime((t) => termClock(term, t));
+  // The page's skeleton stands until the reads that decide its sections have answered (polish
+  // 2026-11-26, M1 step 4; finding 1.2): the protocol (the lede's state, the facts, the term, the
+  // records, tier 2) and the cell's versions (CKB held); a did:ckb's servers too. Drawn as each
+  // came, they pushed the feed and the evidence down the first screen (0.25–0.35). All three are
+  // fast reads (43–72 ms on the review's run).
+  const firstDraw = useAnsweredOnce([protocol, versions, pds].some(isAwaited));
+  if (!firstDraw) return <DetailSkeletonPage />;
   const state = identityState(kind, isLive, term, now, dotcell);
   const parts = identityTitleParts(kind, title, p);
   const subject = parts.full;

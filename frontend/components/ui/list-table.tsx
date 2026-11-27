@@ -3,7 +3,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { unitNode } from '@/components/ui/units';
-import { BELOW_STICKY_HEADER } from '@/components/layout/sticky-header';
 
 export interface ListColumn<T> {
   key: string;
@@ -110,7 +109,16 @@ const HEAD_CLASS = [
   'sticky z-20 bg-[var(--m-header-strip)] text-text-dim text-meta py-3 font-normal after:absolute after:inset-x-0 after:bottom-0 after:h-px after:bg-row-rule',
   ...CELL_HORIZONTAL_CLASSES,
 ].join(' ');
-const HEAD_TOP = { page: BELOW_STICKY_HEADER, box: 'top-0' } as const;
+/**
+ * What stands between the site header and a list's stuck column heads while it is drawn, as a CSS
+ * variable a box around the list sets (the new-rows line, components/ui/new-rows-line.tsx): the
+ * heads then stick that much lower, right under it, and return when it goes. Unset, nothing: the
+ * heads stick right under the header. Only a stuck head moves; no row does.
+ */
+export const LIST_HEAD_OVER_VAR = '--list-head-over';
+/** `top` of a head that sticks to the page: under the header and whatever stands over the list. */
+export const LIST_HEAD_TOP = 'top-[calc(var(--sticky-header-h)_+_var(--list-head-over,0px))]';
+const HEAD_TOP = { page: LIST_HEAD_TOP, box: 'top-0' } as const;
 
 /** `td` classes per density; `th` is the same in both. */
 const CELL_CLASS: Record<ListTableDensity, string> = {

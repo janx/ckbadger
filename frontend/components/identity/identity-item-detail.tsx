@@ -1,5 +1,6 @@
 'use client';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
+import type { FirstReads } from '@/lib/first-reads';
 import type {
   CursorPaginatedResponse,
   MnftItemActivity,
@@ -9,7 +10,7 @@ import type {
 import { isNotFoundApiError } from '@/lib/api';
 import { isBadRequestApiError } from '@/lib/api-errors';
 import { normalizeAssetId } from '@/lib/asset-utils';
-import { CanonicalIdentityDetail } from '@/components/asset/identity-detail';
+import { askIdentityReads, CanonicalIdentityDetail } from '@/components/asset/identity-detail';
 import { AssetDetailShell } from '@/components/asset/detail-shell';
 import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { NotFoundPage } from '@/components/not-found-page';
@@ -57,12 +58,32 @@ export function IdentityItemDetail({ config, identityId }: Props) {
   const id = normalizeAssetId(identityId);
   return <ScopedIdentity key={id} config={config} identityId={id} />;
 }
-function ScopedIdentity({ config, identityId }: Props) {
-  const detail = useQuery({
-    queryKey: [`${config.standard}-item-detail`, identityId],
+/** An identity item's detail, by its standard's fetcher. */
+const itemDetailQuery = (config: IdentityItemDetailConfig, identityId: string) =>
+  queryOptions({
+    queryKey: [`${config.standard}-item-detail`, identityId] as const,
     queryFn: () => config.fetchDetail(identityId),
     retry: retryTransientOnly,
   });
+
+/** The identity's kind, as its standard names it. */
+const identityKindOf = (standard: IdentityItemDetailConfig['standard']) =>
+  standard === 'did_ckb' ? 'did' : standard === 'bit_cell' ? 'bit-cell' : 'dotbit';
+
+/**
+ * The reads an identity item page's first draw waits for (lane A3: warmed by its route before the
+ * navigation commits): the item's detail, then its identity's protocol, versions and servers.
+ */
+export function identityItemFirstReads(config: IdentityItemDetailConfig): FirstReads {
+  return async ({ identityId = '' }, warm) => {
+    const item = await warm.ask(itemDetailQuery(config, normalizeAssetId(identityId)));
+    if (item !== undefined)
+      await askIdentityReads(identityKindOf(config.standard), item.nftId, warm);
+  };
+}
+
+function ScopedIdentity({ config, identityId }: Props) {
+  const detail = useQuery(itemDetailQuery(config, identityId));
   const item = detail.data;
   if (!item && isNotFoundApiError(detail.error)) {
     return (
@@ -91,13 +112,7 @@ function ScopedIdentity({ config, identityId }: Props) {
   }
   return (
     <CanonicalIdentityDetail
-      kind={
-        config.standard === 'did_ckb'
-          ? 'did'
-          : config.standard === 'bit_cell'
-            ? 'bit-cell'
-            : 'dotbit'
-      }
+      kind={identityKindOf(config.standard)}
       id={item.nftId}
       title={item.name ?? config.labels.defaultTitle}
       isLive={item.isLive}

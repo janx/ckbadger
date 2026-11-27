@@ -1,8 +1,9 @@
 'use client';
 
 import { Fragment, useState, type ReactNode } from 'react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import Link from '@/components/ui/link';
 import { DetailSection, DetailTier2 } from '@/components/ui/detail-layout';
 import { Prose } from '@/components/ui/prose';
@@ -14,10 +15,12 @@ import { ClockText, useClockTime } from '@/components/ui/utc8-date';
 import { ForkDaysPlot, ForkDaysReading, useForkDaysPin } from '@/components/forks/fork-days-chart';
 import { ForkGlyph } from '@/components/forks/fork-glyph';
 import { MinerLink } from '@/components/forks/miner-link';
-import { useCursorPagination } from '@/hooks/useCursorPagination';
+import { firstPageWalk, useCursorPagination } from '@/hooks/useCursorPagination';
+import type { FirstReads } from '@/lib/first-reads';
+import type { CursorWalk } from '@/lib/pagination';
 import { api, type ForkNodeRecord, type ReorgEvent } from '@/lib/api';
 import { DEFAULT_PAGE_SIZE, timePageAt } from '@/lib/pagination';
-import { usePageSize } from '@/hooks/usePageSize';
+import { pageSizeNow, usePageSize } from '@/hooks/usePageSize';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
 import { SHORT_FORMS, type ShortSize } from '@/lib/shorten';
@@ -446,22 +449,40 @@ function ShapeKey() {
   );
 }
 
+/** The last 30 days of forks: the days' plot and its figures. */
+const overviewQuery = queryOptions({
+  queryKey: ['forks-overview', 30] as const,
+  queryFn: () => api.getForkOverview(30),
+});
+
+/** A page of the branch switches at the walk's stand. */
+const forksQuery = (walk: Pick<CursorWalk, 'cursor' | 'ask'>, limit: number) =>
+  queryOptions({
+    queryKey: ['forks', walk.cursor, limit] as const,
+    queryFn: walk.ask((cursor) => api.getForks({ cursor, limit })),
+  });
+
+/** The reads the page's first draw waits for, warmed by its route (lane A3). */
+export const firstReads: FirstReads = async (_params, { ask }) => {
+  const limit = pageSizeNow(DEFAULT_PAGE_SIZE);
+  await Promise.all([ask(overviewQuery), ask(forksQuery(firstPageWalk(limit), limit))]);
+};
+
 export default function ForksPage() {
   const limit = usePageSize(DEFAULT_PAGE_SIZE);
   // a change of page size at md starts the walk again (lane c2-finish, 1d)
   const walk = useCursorPagination(limit);
-  const { cursor, hasPrevious } = walk;
+  const { hasPrevious } = walk;
   const pin = useForkDaysPin();
   const [expanded, setExpanded] = useState(false);
-  const overview = useQuery({
-    queryKey: ['forks-overview', 30],
-    queryFn: () => api.getForkOverview(30),
-  });
-  const events = useQuery({
-    queryKey: ['forks', cursor, limit],
-    queryFn: walk.ask((cursor) => api.getForks({ cursor, limit })),
-    placeholderData: keepPreviousData,
-  });
+  const overview = useQuery(overviewQuery);
+  const events = useQuery({ ...forksQuery(walk, limit), placeholderData: keepPreviousData });
+  // The page draws what its two reads decide once both have answered (polish 2026-11-26, M1 step
+  // 4; finding 1.2): drawn as each came, the days' plot (325 px where its loading line stood)
+  // pushed the branch switches and the evidence down the first screen, and the switches' rows
+  // pushed the evidence again (0.28 on the review's run). Both are fast reads (62 and 20 ms
+  // there); a later page of the list keeps its rows while the next loads (keepPreviousData).
+  const firstAnswer = !useAnsweredOnce(isAwaited(overview) || isAwaited(events));
   const data = overview.data;
   const switches = data?.days.reduce((sum, day) => sum + day.nodeSwitches, 0);
   if (data && switches !== data.nodeSwitchesInWindow)
@@ -504,11 +525,11 @@ export default function ForksPage() {
                 </Link>
               </>
             }
-            figure={data ? uncleRate(data) : undefined}
+            figure={!firstAnswer && data ? uncleRate(data) : undefined}
             picture={
-              isAwaited(overview) ? (
+              firstAnswer ? (
                 <p role="status" className="text-text text-small">
-                  Loading fork history…
+                  Loading fork history and branch switches…
                 </p>
               ) : overview.error ? (
                 <p role="alert" className="text-rouge text-small max-w-measure">
@@ -521,6 +542,7 @@ export default function ForksPage() {
               )
             }
             reading={
+              !firstAnswer &&
               data &&
               data.days.length > 0 && (
                 <div data-role="reading">
@@ -531,199 +553,204 @@ export default function ForksPage() {
                 </div>
               )
             }
-            figures={data ? nodeFigures(data) : undefined}
+            figures={!firstAnswer && data ? nodeFigures(data) : undefined}
           />
-          <section aria-labelledby="fork-switches-heading" className="mt-16 min-w-0">
-            <div className="mb-4 flex flex-wrap items-baseline justify-between gap-3">
-              {/* Phase 5 (B8): the list as a command run on its count, once the list has counted
+          {!firstAnswer && (
+            <section aria-labelledby="fork-switches-heading" className="mt-16 min-w-0">
+              <div className="mb-4 flex flex-wrap items-baseline justify-between gap-3">
+                {/* Phase 5 (B8): the list as a command run on its count, once the list has counted
                   it, and on whose view it is; the shape key stays the row's control. */}
-              <PromptHeading
-                id="fork-switches-heading"
-                command="branch switches"
-                args={
-                  total === undefined ? undefined : `${total.toLocaleString('en-US')} · this node`
-                }
-              />
-              <ShapeKey />
-            </div>
-            {isAwaited(events) && <p role="status">Loading branch switches…</p>}
-            {events.error && (
-              <p role="alert" className="text-rouge text-small max-w-measure">
-                Branch switches unavailable: {(events.error as Error).message}
-              </p>
-            )}
-            {events.data && (
-              <>
-                <ListTable
-                  label="Branch switches on this node"
-                  rows={shown}
-                  rowKey={(event) => String(event.id)}
-                  rowTitle={(event) => switchTitle(event, now)}
-                  empty="No branch switches observed by this node. Chain uncles above can still exist."
-                  columns={spanHeads<ReorgEvent>([
-                    {
-                      key: 'seen',
-                      className: ROW,
-                      label: 'Seen (UTC+8)',
-                      // the time to the second (19 characters at 14 px, 159.6) and the gap; it
-                      // was 160, the gap uncounted
-                      minWidth: columnPx(body(SEEN_CHARS) + CELL_GAP_PX),
-                      render: (e) => <Seen event={e} compact />,
-                    },
-                    {
-                      key: 'fork',
-                      className: ROW,
-                      label: 'Fork point',
-                      // the fork point, "#99,999,999" (92.4; its depth a meta line under it), and
-                      // the gap; it was 120
-                      minWidth: columnPx(body(WIDEST_BLOCK_NUMBER.length) + CELL_GAP_PX),
-                      render: (e) => <ForkPoint event={e} />,
-                    },
-                    {
-                      key: 'shape',
-                      className: ROW,
-                      label: 'Shape',
-                      // the 210 px glyph and the gap
-                      minWidth: columnPx(FORK_GLYPH_PX + CELL_GAP_PX),
-                      render: (e) => <Shape event={e} />,
-                    },
-                    {
-                      key: 'miners',
-                      className: ROW,
-                      label: 'Dropped block’s miner vs winner’s',
-                      // The flexible column (readability F3-e: a pool name has no bound): two
-                      // unnamed miners at the row size, 13 + " vs " + 13 characters at the row's
-                      // 14 px (252), and the gap; it takes what the container gives beyond the
-                      // sum. It was 250, budgeted at 13 px.
-                      minWidth: columnPx(
-                        body(2 * shortChars(SHORT_FORMS.row.address) + ' vs '.length) + CELL_GAP_PX
-                      ),
-                      width: 'auto',
-                      render: (e) => <Miners event={e} size="row" />,
-                    },
-                    {
-                      key: 'apart',
-                      className: ROW,
-                      label: 'Found apart',
-                      // "999,999 ms" at 13 px (78), wider than the head's words, and the gap; it
-                      // was 100
-                      minWidth: columnPx(
-                        textPx(WIDEST_SIBLING_GAP.length, fontPx('small')) + CELL_GAP_PX
-                      ),
-                      numeric: true,
-                      render: (e) => <FoundApart event={e} />,
-                    },
-                    {
-                      key: 'fate',
-                      className: ROW,
-                      label: 'What became of it',
-                      // The widest of its lines: the fate "uncle inclusion still possible"
-                      // (252 at 14 px), a deep switch's "indexed #99,999,999 → node
-                      // #99,999,999" on its meta line (38 characters at 12 px, 273.6), or the
-                      // statement "held no transaction but its cellbase" at 13 px (36 characters,
-                      // 280.8, the widest; BRIEF-roles-rest part G: it was 12 px and quiet, and
-                      // the column 273.6); "9,999 of 9,999 tx committed later" is 33 at 13 px,
-                      // 257.4; the last column, no gap. It was 210, which broke both lines.
-                      minWidth: columnPx(
-                        Math.max(
-                          body('uncle inclusion still possible'.length),
-                          textPx(
-                            `indexed ${WIDEST_BLOCK_NUMBER} → node ${WIDEST_BLOCK_NUMBER}`.length,
-                            fontPx('meta')
-                          ),
-                          textPx('held no transaction but its cellbase'.length, fontPx('small')),
-                          textPx(
-                            `${WIDEST_COUNT} of ${WIDEST_COUNT} tx committed later`.length,
-                            fontPx('small')
-                          )
-                        )
-                      ),
-                      render: (e) => <Fate event={e} />,
-                    },
-                  ])}
-                  mobileRow={(event) => (
-                    <div className="text-small min-w-0 space-y-2">
-                      <div className="flex flex-wrap justify-between gap-2">
-                        <Seen event={event} />
-                        <ForkPoint event={event} />
-                      </div>
-                      <Shape event={event} />
-                      <div>
-                        <Miners event={event} size="tight" /> · <FoundApart event={event} />
-                      </div>
-                      <Fate event={event} />
-                    </div>
-                  )}
+                <PromptHeading
+                  id="fork-switches-heading"
+                  command="branch switches"
+                  args={
+                    total === undefined ? undefined : `${total.toLocaleString('en-US')} · this node`
+                  }
                 />
-                {/* The controls board's pager: the short list's own form while the first five
+                <ShapeKey />
+              </div>
+              {isAwaited(events) && <p role="status">Loading branch switches…</p>}
+              {events.error && (
+                <p role="alert" className="text-rouge text-small max-w-measure">
+                  Branch switches unavailable: {(events.error as Error).message}
+                </p>
+              )}
+              {events.data && (
+                <>
+                  <ListTable
+                    label="Branch switches on this node"
+                    rows={shown}
+                    rowKey={(event) => String(event.id)}
+                    rowTitle={(event) => switchTitle(event, now)}
+                    empty="No branch switches observed by this node. Chain uncles above can still exist."
+                    columns={spanHeads<ReorgEvent>([
+                      {
+                        key: 'seen',
+                        className: ROW,
+                        label: 'Seen (UTC+8)',
+                        // the time to the second (19 characters at 14 px, 159.6) and the gap; it
+                        // was 160, the gap uncounted
+                        minWidth: columnPx(body(SEEN_CHARS) + CELL_GAP_PX),
+                        render: (e) => <Seen event={e} compact />,
+                      },
+                      {
+                        key: 'fork',
+                        className: ROW,
+                        label: 'Fork point',
+                        // the fork point, "#99,999,999" (92.4; its depth a meta line under it), and
+                        // the gap; it was 120
+                        minWidth: columnPx(body(WIDEST_BLOCK_NUMBER.length) + CELL_GAP_PX),
+                        render: (e) => <ForkPoint event={e} />,
+                      },
+                      {
+                        key: 'shape',
+                        className: ROW,
+                        label: 'Shape',
+                        // the 210 px glyph and the gap
+                        minWidth: columnPx(FORK_GLYPH_PX + CELL_GAP_PX),
+                        render: (e) => <Shape event={e} />,
+                      },
+                      {
+                        key: 'miners',
+                        className: ROW,
+                        label: 'Dropped block’s miner vs winner’s',
+                        // The flexible column (readability F3-e: a pool name has no bound): two
+                        // unnamed miners at the row size, 13 + " vs " + 13 characters at the row's
+                        // 14 px (252), and the gap; it takes what the container gives beyond the
+                        // sum. It was 250, budgeted at 13 px.
+                        minWidth: columnPx(
+                          body(2 * shortChars(SHORT_FORMS.row.address) + ' vs '.length) +
+                            CELL_GAP_PX
+                        ),
+                        width: 'auto',
+                        render: (e) => <Miners event={e} size="row" />,
+                      },
+                      {
+                        key: 'apart',
+                        className: ROW,
+                        label: 'Found apart',
+                        // "999,999 ms" at 13 px (78), wider than the head's words, and the gap; it
+                        // was 100
+                        minWidth: columnPx(
+                          textPx(WIDEST_SIBLING_GAP.length, fontPx('small')) + CELL_GAP_PX
+                        ),
+                        numeric: true,
+                        render: (e) => <FoundApart event={e} />,
+                      },
+                      {
+                        key: 'fate',
+                        className: ROW,
+                        label: 'What became of it',
+                        // The widest of its lines: the fate "uncle inclusion still possible"
+                        // (252 at 14 px), a deep switch's "indexed #99,999,999 → node
+                        // #99,999,999" on its meta line (38 characters at 12 px, 273.6), or the
+                        // statement "held no transaction but its cellbase" at 13 px (36 characters,
+                        // 280.8, the widest; BRIEF-roles-rest part G: it was 12 px and quiet, and
+                        // the column 273.6); "9,999 of 9,999 tx committed later" is 33 at 13 px,
+                        // 257.4; the last column, no gap. It was 210, which broke both lines.
+                        minWidth: columnPx(
+                          Math.max(
+                            body('uncle inclusion still possible'.length),
+                            textPx(
+                              `indexed ${WIDEST_BLOCK_NUMBER} → node ${WIDEST_BLOCK_NUMBER}`.length,
+                              fontPx('meta')
+                            ),
+                            textPx('held no transaction but its cellbase'.length, fontPx('small')),
+                            textPx(
+                              `${WIDEST_COUNT} of ${WIDEST_COUNT} tx committed later`.length,
+                              fontPx('small')
+                            )
+                          )
+                        ),
+                        render: (e) => <Fate event={e} />,
+                      },
+                    ])}
+                    mobileRow={(event) => (
+                      <div className="text-small min-w-0 space-y-2">
+                        <div className="flex flex-wrap justify-between gap-2">
+                          <Seen event={event} />
+                          <ForkPoint event={event} />
+                        </div>
+                        <Shape event={event} />
+                        <div>
+                          <Miners event={event} size="tight" /> · <FoundApart event={event} />
+                        </div>
+                        <Fate event={event} />
+                      </div>
+                    )}
+                  />
+                  {/* The controls board's pager: the short list's own form while the first five
                     stand for the list ("all 18 branch switches ↓", or "next 45 ↓" where the list
                     is longer than a page), then a cursor in time, newest first (switchesAt). */}
-                {collapsed ? (
-                  <div className="mt-3">
-                    <Pager {...firstPageMore(events.data, () => setExpanded(true))} />
-                  </div>
-                ) : (
-                  switchesAt && (
-                    <div className="mt-5">
-                      <Pager
-                        mode="time"
-                        label="branch switches"
-                        order="newest first"
-                        {...switchesAt}
-                      />
+                  {collapsed ? (
+                    <div className="mt-3">
+                      <Pager {...firstPageMore(events.data, () => setExpanded(true))} />
                     </div>
-                  )
-                )}
-              </>
-            )}
-          </section>
-        </div>
-        <div id="evidence" className="scroll-mt-4">
-          <DetailTier2 className="grid items-start gap-x-14 gap-y-10 space-y-0 lg:grid-cols-2">
-            <div className="min-w-0">
-              <DetailSection title="How forks are counted">
-                <Prose>
-                  <p>
-                    Two miners sometimes find a block at the same height, a fraction of a second
-                    apart. The chain keeps one. The other is not lost: a later block includes it as
-                    an uncle, and CKB counts uncles to measure how often this happens and set the
-                    difficulty, aiming at one in 40 blocks.
-                  </p>
-                  {data && data.days.length > 0 && (
-                    <p>
-                      The chain recorded {unitNode(formatCount(data.unclesInWindow, 'uncle'))} in
-                      these {unitNode(formatCount(data.days.length, 'day'))}; this node switched
-                      branches {unitNode(formatCount(data.nodeSwitchesInWindow, 'time'))} in the
-                      same days. It only notices a fork when the losing block reached it first and
-                      it had to switch. The uncles are the complete record, and they are on chain
-                      for anyone to recount.
-                    </p>
+                  ) : (
+                    switchesAt && (
+                      <div className="mt-5">
+                        <Pager
+                          mode="time"
+                          label="branch switches"
+                          order="newest first"
+                          {...switchesAt}
+                        />
+                      </div>
+                    )
                   )}
-                </Prose>
-              </DetailSection>
-            </div>
-            <div className="min-w-0 space-y-8">
-              <DetailSection title="How the chart is drawn">
-                <Prose>
-                  <p>
-                    In the chart each grey bar is a day&apos;s uncle rate, its uncles over its
-                    blocks, against the dashed target of one in 40; under it, in jade on a scale of
-                    its own, this node&apos;s branch switches that day. Point at a day, or focus the
-                    chart and use ← → to step through the days.
-                  </p>
-                  {data && <p>Days: {data.scope}.</p>}
-                </Prose>
-              </DetailSection>
-              {competing && (
-                <DetailSection title="This node’s branch switches, compared">
+                </>
+              )}
+            </section>
+          )}
+        </div>
+        {!firstAnswer && (
+          <div id="evidence" className="scroll-mt-4">
+            <DetailTier2 className="grid items-start gap-x-14 gap-y-10 space-y-0 lg:grid-cols-2">
+              <div className="min-w-0">
+                <DetailSection title="How forks are counted">
                   <Prose>
-                    <p>{competing}</p>
+                    <p>
+                      Two miners sometimes find a block at the same height, a fraction of a second
+                      apart. The chain keeps one. The other is not lost: a later block includes it
+                      as an uncle, and CKB counts uncles to measure how often this happens and set
+                      the difficulty, aiming at one in 40 blocks.
+                    </p>
+                    {data && data.days.length > 0 && (
+                      <p>
+                        The chain recorded {unitNode(formatCount(data.unclesInWindow, 'uncle'))} in
+                        these {unitNode(formatCount(data.days.length, 'day'))}; this node switched
+                        branches {unitNode(formatCount(data.nodeSwitchesInWindow, 'time'))} in the
+                        same days. It only notices a fork when the losing block reached it first and
+                        it had to switch. The uncles are the complete record, and they are on chain
+                        for anyone to recount.
+                      </p>
+                    )}
                   </Prose>
                 </DetailSection>
-              )}
-            </div>
-          </DetailTier2>
-        </div>
+              </div>
+              <div className="min-w-0 space-y-8">
+                <DetailSection title="How the chart is drawn">
+                  <Prose>
+                    <p>
+                      In the chart each grey bar is a day&apos;s uncle rate, its uncles over its
+                      blocks, against the dashed target of one in 40; under it, in jade on a scale
+                      of its own, this node&apos;s branch switches that day. Point at a day, or
+                      focus the chart and use ← → to step through the days.
+                    </p>
+                    {data && <p>Days: {data.scope}.</p>}
+                  </Prose>
+                </DetailSection>
+                {competing && (
+                  <DetailSection title="This node’s branch switches, compared">
+                    <Prose>
+                      <p>{competing}</p>
+                    </Prose>
+                  </DetailSection>
+                )}
+              </div>
+            </DetailTier2>
+          </div>
+        )}
       </main>
     </div>
   );

@@ -21,7 +21,9 @@ interface CommentProps {
  * between the lines, so they are not run together, which the line breaks do not show on screen).
  * A note's paragraph stands on the measure (`max-w-measure`, readability R4, lane B7: 76 of its
  * characters, 0.6 em each in the voice as in the face), so a caller gives it no width of its own;
- * the 404 verse is a title, set on its own width.
+ * the 404 verse is a title, set on its own width. A line is a short sentence: it wraps `balance`
+ * (app/globals.css, the one rule of how a sentence breaks); its counts hold by their formatter's
+ * no-break spaces (`formatCount`).
  */
 export function Comment({ lines, size = 'body', as: Tag = 'div', className }: CommentProps) {
   if (lines.length === 0) throw new Error('Comment: a comment has at least one line');

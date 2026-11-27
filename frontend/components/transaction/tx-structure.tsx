@@ -119,11 +119,13 @@ export interface TxStructureProps {
   onClearFocus?: () => void;
   onCellHover?: (id: string | null) => void;
   /**
-   * txviz `me_out`: the output this page follows. It stays lit and a dashed bridge carries it
-   * past the outputs to the next step (Cell "Its transactions", Fiber channel steps).
+   * txviz `me_out`: the output this page follows (Cell "Its transactions", Fiber channel steps).
+   * It stays lit, and the legend says what its dashed line states; the line itself is the page's
+   * `Connector` (polish lane G), drawn from this tile to what it went on to, which the sheets do
+   * not hold. The sheets keep no column for it: the cell page's two transactions are one width.
    */
   meOut?: string;
-  /** txviz `onward`: the legend for that bridge. */
+  /** txviz `onward`: the legend for that line. */
   onward?: string;
   // F2-tx (round 2, Main.dc.html v5 / D4): the three props below are additive; their defaults keep
   // every other page's behaviour.
@@ -137,8 +139,8 @@ export interface TxStructureProps {
   inflow?: TxInflow;
   /** `false` when the page draws the continuity legend itself (in its section header). */
   continuityList?: boolean;
-  // group scripts (F2-5): what the bridge leads to (Cell page "Not spent yet" box), drawn right
-  // under the bridge legend instead of after the script groups.
+  // group scripts (F2-5): what the line leads to (Cell page "Not spent yet" box), drawn right
+  // under its legend instead of after the script groups.
   afterOnward?: ReactNode;
   /**
    * The transaction page's seam seal (`SEAM_SEAL`): the same stone its head presses, in the same
@@ -188,7 +190,7 @@ export function TxStructure({
   useLayoutEffect(() => {
     const root = canvas.current;
     if (!root) return;
-    // the tiles' middles, for the continuity links and the onward bridge
+    // the tiles' middles, for the continuity links
     const measure = () => {
       const top = root.getBoundingClientRect().top;
       const next: Record<string, number> = {};
@@ -250,8 +252,16 @@ export function TxStructure({
   );
   const sheet = (side: Side, cells: readonly CellTileData[], total: string | undefined) => {
     const { shown, folded } = sheets[side];
+    // A sheet that draws no cell (the cell page's embed: its rows only the fold's count, and the
+    // fee) is as tall as its rows, not stretched to its pair: a 340 px frame round one line read as
+    // a place for cells (polish 4.1). Every sheet of the transaction page draws its first cells.
+    const bare = shown.length === 0 && !(side === 'consumed' && inflow);
     return (
-      <TerminalPanel data-sheet={side} className="min-w-0">
+      <TerminalPanel
+        data-sheet={side}
+        data-sheet-bare={bare ? '' : undefined}
+        className={cn('min-w-0', bare && 'lg:self-start')}
+      >
         {/* the sheet's lane on its seam side (SHEETS.lane: 35 px and the 1 px border); 12 px on
           the outer side, above and under its rows, which stay at the top (the fee directly under
           the last created tile) when the sheet stretches to its pair */}
@@ -295,7 +305,11 @@ export function TxStructure({
   // The overlay's x, px: the consumed tiles' edge and the created tiles' edge (lane, seam, lane).
   const [tilesIn, tilesOut] = [0, 2 * SHEETS.lane + SHEETS.seam];
   return (
-    <div className="min-w-0 space-y-6" aria-label={`Transaction ${txHash} structure`}>
+    <div
+      data-tx-structure={txHash}
+      className="min-w-0 space-y-6"
+      aria-label={`Transaction ${txHash} structure`}
+    >
       {/* Two sheets and the seam (seals by kind, C11; the board's two sheets of one contract):
           each sheet an instrument frame, its head its eyebrow; the prose and lists under them
           stay flat. From lg they lie side by side, one size (stretched to the taller), with the
@@ -308,12 +322,7 @@ export function TxStructure({
         role="group"
         aria-label="Cells consumed and created"
         data-testid="tx-cells-frame"
-        className={cn(
-          'relative grid min-w-0 grid-cols-1 items-stretch',
-          meOut === undefined
-            ? 'lg:grid-cols-[minmax(0,1fr)_4px_minmax(0,1fr)]'
-            : 'lg:grid-cols-[minmax(0,1fr)_4px_minmax(0,1fr)_96px]'
-        )}
+        className="relative grid min-w-0 grid-cols-1 items-stretch lg:grid-cols-[minmax(0,1fr)_4px_minmax(0,1fr)]"
       >
         {sheet('consumed', inputs, consumedCapacity)}
         <div data-seam="" className="relative h-1 self-stretch lg:h-auto">
@@ -350,30 +359,9 @@ export function TxStructure({
           )}
         </div>
         {sheet('created', outputs, createdCapacity)}
-        {meOut !== undefined && (
-          <div
-            data-onward-bridge
-            data-onward-from={meOut}
-            aria-hidden="true"
-            className="relative hidden self-stretch lg:block"
-          >
-            <svg className="pointer-events-none absolute inset-0 z-20 h-full w-full overflow-visible">
-              {centers[meOut] !== undefined && (
-                // from the followed tile's right edge, inside the sheet's 12 px padding and its
-                // 1 px border, out of the sheet
-                <path
-                  d={`M-13 ${centers[meOut]}H96`}
-                  className="stroke-text-bright"
-                  strokeWidth="1.2"
-                  strokeDasharray="3 3"
-                />
-              )}
-            </svg>
-          </div>
-        )}
       </div>
       {meOut !== undefined && (
-        <p className="text-text-dim text-meta flex items-center gap-1.5">
+        <p data-onward-legend={meOut} className="text-text-dim text-meta flex items-center gap-1.5">
           <svg aria-hidden="true" width="22" height="6">
             <path
               d="M0 3h22"

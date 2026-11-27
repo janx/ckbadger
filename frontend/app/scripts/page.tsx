@@ -2,8 +2,9 @@
 
 import { TopicCharts } from '@/components/charts/topic-charts';
 import { useEffect, useState } from 'react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { AppLink } from '@/components/ui/app-link';
 import { Pager } from '@/components/ui/pager';
 import { Select } from '@/components/ui/select';
@@ -29,12 +30,14 @@ import {
   scriptClassLabel,
 } from '@/components/scripts/script-code-evidence';
 import { CkbAmount } from '@/components/ui/ckb-amount';
-import { useCursorPagination } from '@/hooks/useCursorPagination';
+import { firstPageWalk, useCursorPagination } from '@/hooks/useCursorPagination';
+import type { FirstReads } from '@/lib/first-reads';
+import type { CursorWalk } from '@/lib/pagination';
 import { api, type KnownScript, type ScriptsListApi } from '@/lib/api';
 import { sentField } from '@/lib/api-fields';
 import { getScriptDetailHref } from '@/lib/detail-routes';
 import { DEFAULT_PAGE_SIZE, rankedPageAt } from '@/lib/pagination';
-import { usePageSize } from '@/hooks/usePageSize';
+import { pageSizeNow, usePageSize } from '@/hooks/usePageSize';
 import { getScriptRefBadgeLabel, normalizeScriptRefHashType } from '@/lib/script-ref';
 import { formatCkbAmount, formatUtc8Date } from '@/lib/utils';
 import { shortenHash } from '@/lib/shorten';
@@ -476,6 +479,59 @@ function ScriptsSummary({ summary }: { summary: ScriptsListApi }) {
 
 const SCRIPTS_TITLE = ['Scripts'] as const;
 
+/** What the list shows: its page size, its search, its role tab and its sort. */
+interface ScriptsList {
+  pageSize: number;
+  search: string | undefined;
+  role: 'lock' | 'type' | undefined;
+  sortKey: SortKey;
+  sortDirection: SortDirection;
+}
+
+/** How the list opens: no search, every role, the most capacity first. */
+const OPENING = {
+  search: undefined,
+  role: undefined,
+  sortKey: 'capacity',
+  sortDirection: 'desc',
+} as const satisfies Omit<ScriptsList, 'pageSize'>;
+
+/** A page of the scripts at the walk's stand, as the list shows them. */
+const scriptsQuery = (
+  walk: Pick<CursorWalk, 'cursor' | 'ask'>,
+  { pageSize, search, role, sortKey, sortDirection }: ScriptsList
+) =>
+  queryOptions({
+    queryKey: ['scripts', walk.cursor, pageSize, search, role, sortKey, sortDirection] as const,
+    queryFn: walk.ask((cursor) =>
+      api.getScripts({
+        limit: pageSize,
+        cursor,
+        decoderType: undefined,
+        search,
+        role,
+        sortKey,
+        sortDirection,
+      })
+    ),
+  });
+
+/** The hero's figure and bar: every script the search matches, so one row is enough. */
+const summaryQuery = (search: string | undefined) =>
+  queryOptions({
+    queryKey: ['scripts-summary', search] as const,
+    queryFn: () => api.getScripts({ limit: 1, search }),
+  });
+
+/** The reads the page's first draw waits for, warmed by its route (lane A3): the list as it opens. */
+export const firstReads: FirstReads = async (_params, { ask }) => {
+  const opening: ScriptsList = { pageSize: pageSizeNow(DEFAULT_PAGE_SIZE), ...OPENING };
+  const walk = firstPageWalk(opening.pageSize, {
+    list: [opening.search, opening.role, opening.sortKey, opening.sortDirection],
+  });
+  await Promise.all([ask(scriptsQuery(walk, opening)), ask(summaryQuery(opening.search))]);
+};
+
 export default function ScriptsPage() {
   useDocumentTitle(SCRIPTS_TITLE);
   const pageSize = usePageSize(DEFAULT_PAGE_SIZE);
@@ -491,9 +547,9 @@ export default function ScriptsPage() {
     }, 250);
     return () => clearTimeout(timer);
   }, [searchInput, search]);
-  const [role, setRole] = useState<'lock' | 'type' | undefined>();
-  const [sortKey, setSortKey] = useState<SortKey>('capacity');
-  const [sortDirection, setSortDirection] = useState<SortDirection>('desc');
+  const [role, setRole] = useState<'lock' | 'type' | undefined>(OPENING.role);
+  const [sortKey, setSortKey] = useState<SortKey>(OPENING.sortKey);
+  const [sortDirection, setSortDirection] = useState<SortDirection>(OPENING.sortDirection);
   // a change of page size at md starts the walk again (lane c2-finish, 1d), and so does a change of the list it pages (lane cd-fixes-controls): its search,
   // role and sort
   const pagination = useCursorPagination(pageSize, {
@@ -504,36 +560,25 @@ export default function ScriptsPage() {
   // next one loads (keepPreviousData), and the pager writes that page's figures, not the next's.
   // The walk's `ask` stamps it, the one owner of that rule (lane cd-fixes-controls, item 1: this
   // page carried its own `page` field, a second owner).
-  const askScripts = pagination.ask((cursor) =>
-    api.getScripts({
-      limit: pageSize,
-      cursor,
-      decoderType: undefined,
-      search,
-      role,
-      sortKey,
-      sortDirection,
-    })
-  );
   const read = useQuery({
-    queryKey: ['scripts', pagination.cursor, pageSize, search, role, sortKey, sortDirection],
-    queryFn: askScripts,
+    ...scriptsQuery(pagination, { pageSize, search, role, sortKey, sortDirection }),
     placeholderData: keepPreviousData,
   });
   const { data, isError, error } = read;
   // The hero's figure and bar (hierarchy v3): every script the search matches, never the role tab
   // under it (the API's class summary follows the role filter), so one row is enough.
-  const summary = useQuery({
-    queryKey: ['scripts-summary', search],
-    queryFn: () => api.getScripts({ limit: 1, search }),
-    placeholderData: keepPreviousData,
-  });
+  const summary = useQuery({ ...summaryQuery(search), placeholderData: keepPreviousData });
 
   function sortBy(next: SortKey, direction: SortDirection) {
     setSortKey(next);
     setSortDirection(direction);
   }
 
+  // The page draws what is under its lede once the hero's summary and the list's first page have
+  // both answered (polish 2026-11-26, M1 step 4; finding 1.2): drawn as each came, the figure and
+  // then the rows pushed the list, the evidence and the charts line down the first screen (0.25).
+  // Both are fast reads (5 and 47 ms on the review's run); a later page or tab keeps its rows.
+  const firstAnswer = !useAnsweredOnce(isAwaited(read) || isAwaited(summary));
   const rows = data?.data ?? [];
   // the shown page's figures (lib/pagination.ts), at the page it was asked as; nothing for one page,
   // an empty page past the end its place and a way back (lane c2-finish, 1b)
@@ -668,7 +713,9 @@ export default function ScriptsPage() {
                   How it works
                 </AppLink>
               </p>
-              {summary.isError ? (
+              {firstAnswer ? (
+                <div className="text-text text-small mt-6">Loading scripts…</div>
+              ) : summary.isError ? (
                 <div role="alert" className="text-negative text-small mt-9">
                   <strong>Failed to load the script summary</strong>:{' '}
                   {summary.error instanceof Error ? summary.error.message : 'Unknown error'}
@@ -679,110 +726,114 @@ export default function ScriptsPage() {
                 <div className="text-text text-small mt-6">Loading the script summary…</div>
               )}
             </section>
-            {summary.data?.classSummary && (
+            {!firstAnswer && summary.data?.classSummary && (
               <div className="mt-2.5">
                 <ScriptCodeClassLegend classes={summary.data.classSummary} />
               </div>
             )}
             {/* the list 40 px under the summary (it stood 64 under a figure and a caption) */}
-            <section aria-label="Script list" className="mt-10 min-w-0">
-              {/* The section's command line (the controls board's tab row): the role the table
+            {!firstAnswer && (
+              <section aria-label="Script list" className="mt-10 min-w-0">
+                {/* The section's command line (the controls board's tab row): the role the table
                   lists; the hero above never follows it. */}
-              <Tabs
-                label="Role"
-                command
-                tabs={[
-                  { key: 'all', label: 'all', count: data?.roleCounts?.all },
-                  { key: 'lock', label: 'locks', count: data?.roleCounts?.locks },
-                  { key: 'type', label: 'types', count: data?.roleCounts?.types },
-                ]}
-                value={role ?? 'all'}
-                onChange={(next: Role) => {
-                  setRole(next === 'all' ? undefined : next);
-                }}
-              >
-                <div className="text-text-dim text-small mb-3 mt-[18px] flex flex-wrap items-center gap-2">
-                  <Select
-                    label="sorted by"
-                    value={sortKey}
-                    options={SORTS}
-                    onChange={(next) => sortBy(next, next === 'name' ? 'asc' : 'desc')}
-                  />
-                  {/* the direction, the inventory's one form (the placement lane's note): an
+                <Tabs
+                  label="Role"
+                  command
+                  tabs={[
+                    { key: 'all', label: 'all', count: data?.roleCounts?.all },
+                    { key: 'lock', label: 'locks', count: data?.roleCounts?.locks },
+                    { key: 'type', label: 'types', count: data?.roleCounts?.types },
+                  ]}
+                  value={role ?? 'all'}
+                  onChange={(next: Role) => {
+                    setRole(next === 'all' ? undefined : next);
+                  }}
+                >
+                  <div className="text-text-dim text-small mb-3 mt-[18px] flex flex-wrap items-center gap-2">
+                    <Select
+                      label="sorted by"
+                      value={sortKey}
+                      options={SORTS}
+                      onChange={(next) => sortBy(next, next === 'name' ? 'asc' : 'desc')}
+                    />
+                    {/* the direction, the inventory's one form (the placement lane's note): an
                       arrow and, from sm, its words */}
-                  <button
-                    type="button"
-                    aria-label="Reverse sort direction"
-                    onClick={() => sortBy(sortKey, sortDirection === 'asc' ? 'desc' : 'asc')}
-                    className="text-text hover:text-text-bright whitespace-nowrap"
-                  >
-                    {sortDirection === 'desc' ? '↓' : '↑'}
-                    <span className="hidden sm:inline">
-                      {sortKey === 'name'
-                        ? sortDirection === 'asc'
-                          ? ' a to z'
-                          : ' z to a'
-                        : sortDirection === 'desc'
-                          ? ' largest first'
-                          : ' smallest first'}
-                    </span>
-                  </button>
-                  {data?.total !== undefined && data.total !== null && (
-                    <span className="ml-auto">{unitNode(formatCount(data.total, 'script'))}</span>
-                  )}
-                </div>
-                {isAwaited(read) ? (
-                  <div className="text-text text-small py-8">Loading scripts…</div>
-                ) : isError ? (
-                  <div role="alert" className="text-negative text-small py-8">
-                    <strong>Failed to load scripts</strong>:{' '}
-                    {error instanceof Error ? error.message : 'Unknown error'}
+                    <button
+                      type="button"
+                      aria-label="Reverse sort direction"
+                      onClick={() => sortBy(sortKey, sortDirection === 'asc' ? 'desc' : 'asc')}
+                      className="text-text hover:text-text-bright whitespace-nowrap"
+                    >
+                      {sortDirection === 'desc' ? '↓' : '↑'}
+                      <span className="hidden sm:inline">
+                        {sortKey === 'name'
+                          ? sortDirection === 'asc'
+                            ? ' a to z'
+                            : ' z to a'
+                          : sortDirection === 'desc'
+                            ? ' largest first'
+                            : ' smallest first'}
+                      </span>
+                    </button>
+                    {data?.total !== undefined && data.total !== null && (
+                      <span className="ml-auto">{unitNode(formatCount(data.total, 'script'))}</span>
+                    )}
                   </div>
-                ) : (
-                  <ListTable
-                    label="Scripts"
-                    columns={columns}
-                    rows={rows}
-                    rowKey={(s) => s.codeHash}
-                    empty="No scripts."
-                    density="row"
-                    rowTitle={scriptRowTitle}
-                    // T5: body ink for the row, the name alone bright.
-                    rowClassName={() => 'text-text'}
-                    mobileRow={(s) => <ScriptPhoneRow script={s} />}
+                  {isAwaited(read) ? (
+                    <div className="text-text text-small py-8">Loading scripts…</div>
+                  ) : isError ? (
+                    <div role="alert" className="text-negative text-small py-8">
+                      <strong>Failed to load scripts</strong>:{' '}
+                      {error instanceof Error ? error.message : 'Unknown error'}
+                    </div>
+                  ) : (
+                    <ListTable
+                      label="Scripts"
+                      columns={columns}
+                      rows={rows}
+                      rowKey={(s) => s.codeHash}
+                      empty="No scripts."
+                      density="row"
+                      rowTitle={scriptRowTitle}
+                      // T5: body ink for the row, the name alone bright.
+                      rowClassName={() => 'text-text'}
+                      mobileRow={(s) => <ScriptPhoneRow script={s} />}
+                    />
+                  )}
+                  {data && (data.data.length > 0 || scriptsAt) && (
+                    <div className="border-base-border mt-4 border-t pt-4">
+                      {scriptsAt && <Pager mode="pages" label="scripts" {...scriptsAt} />}
+                    </div>
+                  )}
+                </Tabs>
+              </section>
+            )}
+          </div>
+          {!firstAnswer && (
+            <div id="evidence" className="scroll-mt-4">
+              <DetailTier2 className="grid items-start gap-x-14 gap-y-10 space-y-0 lg:grid-cols-2">
+                <DetailSection title="How scripts work">
+                  <Prose>
+                    <p>{LEAD}</p>
+                    {/* the bar's rule in words: it stood in tier 1, under the bar (readability P3) */}
+                    <p data-role="caption">
+                      Code pinned by its data hash, or held in a code cell no one can spend, can
+                      never change; whoever can spend any other code cell can replace its code.
+                    </p>
+                  </Prose>
+                </DetailSection>
+                {summary.data?.classSummary && summary.data.roleCounts && (
+                  <ScriptCodeClassSummary
+                    title="Who can change the code, class by class"
+                    classes={summary.data.classSummary}
+                    lockScriptCount={summary.data.roleCounts.locks}
                   />
                 )}
-                {data && (data.data.length > 0 || scriptsAt) && (
-                  <div className="border-base-border mt-4 border-t pt-4">
-                    {scriptsAt && <Pager mode="pages" label="scripts" {...scriptsAt} />}
-                  </div>
-                )}
-              </Tabs>
-            </section>
-          </div>
-          <div id="evidence" className="scroll-mt-4">
-            <DetailTier2 className="grid items-start gap-x-14 gap-y-10 space-y-0 lg:grid-cols-2">
-              <DetailSection title="How scripts work">
-                <Prose>
-                  <p>{LEAD}</p>
-                  {/* the bar's rule in words: it stood in tier 1, under the bar (readability P3) */}
-                  <p data-role="caption">
-                    Code pinned by its data hash, or held in a code cell no one can spend, can never
-                    change; whoever can spend any other code cell can replace its code.
-                  </p>
-                </Prose>
-              </DetailSection>
-              {summary.data?.classSummary && summary.data.roleCounts && (
-                <ScriptCodeClassSummary
-                  title="Who can change the code, class by class"
-                  classes={summary.data.classSummary}
-                  lockScriptCount={summary.data.roleCounts.locks}
-                />
-              )}
-            </DetailTier2>
-          </div>
+              </DetailTier2>
+            </div>
+          )}
         </div>
-        <TopicCharts topic="/scripts" />
+        {!firstAnswer && <TopicCharts topic="/scripts" />}
       </main>
     </div>
   );

@@ -33,9 +33,102 @@ pub struct SearchParams {
 pub struct SearchResult {
     pub result_type: String,
     pub id: String,
+    /// What the result is called. No number is written into it: a number is a
+    /// field of its own (`block_number`, `fact`), which the reader's formats
+    /// write (`#21,000,000`, `3,441,770 transactions`).
     pub label: String,
+    /// The block the label names last, as `Block #…` and `Transaction in
+    /// Block #…` read: a block's own number, a committed transaction's block.
+    pub block_number: Option<i64>,
     pub url: String,
     pub match_kind: String,
+    /// The one fact the row carries, as a number: for a name match the fact
+    /// that tells it from a row of the same name, for an address the
+    /// transactions its page counts (or the pool's pending ones), for a cell
+    /// its capacity. The order of name matches: tokens, clusters and
+    /// collections by this fact (holders); script families by name, the
+    /// families of one name by this fact (live cells); spores, which carry
+    /// none, by their block, the newest first. Read from what the route
+    /// already holds (a cache, the row it looked up), never by a scan of its
+    /// own; a kind with nothing at hand has none.
+    pub fact: Option<SearchFact>,
+}
+
+impl SearchResult {
+    fn new(
+        result_type: &str,
+        id: impl Into<String>,
+        label: impl Into<String>,
+        url: impl Into<String>,
+        match_kind: &str,
+    ) -> Self {
+        Self {
+            result_type: result_type.to_string(),
+            id: id.into(),
+            label: label.into(),
+            block_number: None,
+            url: url.into(),
+            match_kind: match_kind.to_string(),
+            fact: None,
+        }
+    }
+
+    fn in_block(mut self, block_number: i64) -> Self {
+        self.block_number = Some(block_number);
+        self
+    }
+
+    fn with_fact(mut self, fact: SearchFact) -> Self {
+        self.fact = Some(fact);
+        self
+    }
+}
+
+/// A row's one fact (`SearchResult::fact`): a count and what it counts, or a
+/// cell's capacity in shannons (a decimal string, as every amount the API
+/// writes).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum SearchFact {
+    /// A token's holders, or a collection's (the cached asset lists' `holdersCount`).
+    Holders { count: i64 },
+    /// A script family's live cells (the scripts list's `liveCellsCount`).
+    LiveCells { count: i64 },
+    /// An address's transactions on chain (the figure its page shows).
+    Transactions { count: i64 },
+    /// The node's pool's transactions of an address the chain has not seen.
+    PendingTransactions { count: usize },
+    /// A cell's capacity.
+    Capacity { shannons: String },
+}
+
+/// An address's row, from its one presence rule: what the chain has (its
+/// transactions, the page's figure) or else what the node's pool has. Never a
+/// count of the cells it ever owned, which no page states (the label once
+/// read `Address (3441770 cells)` for an address whose page counts 1,827 live
+/// cells and 3,441,770 transactions). An address neither knows has no number
+/// to state: its label says so, and it carries no fact (`0 transactions`
+/// read like a count that failed).
+fn address_result(
+    presence: AddressPresence,
+    id: String,
+    url: String,
+    match_kind: &str,
+) -> SearchResult {
+    let fact = match presence {
+        AddressPresence::OnChain { txs } => SearchFact::Transactions { count: txs },
+        AddressPresence::PoolOnly { pending } => SearchFact::PendingTransactions { count: pending },
+        AddressPresence::None => {
+            return SearchResult::new(
+                "address",
+                id,
+                "Address (no on-chain activity)",
+                url,
+                match_kind,
+            );
+        }
+    };
+    SearchResult::new("address", id, "Address", url, match_kind).with_fact(fact)
 }
 
 #[derive(Debug, Serialize)]
@@ -69,6 +162,8 @@ fn cached_token_name_symbol_match(entry: &CachedAssetEntry, pattern: &str) -> Op
     Some((name_match, symbol_match))
 }
 
+/// A cluster whose name holds `pattern`: its id, its name and its holders (the
+/// row's fact, which orders the matches).
 fn cached_cluster_match(entry: &CachedAssetEntry, pattern: &str) -> Option<(String, String, i64)> {
     if entry.standard != "spore" {
         return None;
@@ -78,7 +173,7 @@ fn cached_cluster_match(entry: &CachedAssetEntry, pattern: &str) -> Option<(Stri
         return None;
     }
     let cluster_id = entry.cluster_id.clone().unwrap_or_else(|| entry.id.clone());
-    Some((cluster_id, name, entry.transfers_count))
+    Some((cluster_id, name, entry.holders_count))
 }
 
 fn cached_object_collection_match(
@@ -130,6 +225,18 @@ fn object_collection_href(standard: &str, collection_hex: &str) -> String {
 /// the item endpoints use (spec §1.2).
 fn dotcell_label_from_query(query: &str) -> Option<String> {
     super::identities::parse_dotcell_label(query.trim()).ok()
+}
+
+/// The `.bit` name a query is, if it is one: the account's name as the
+/// protocol hashes it, `.bit` included, its bytes as typed (the parser folds
+/// no case, so `Alice.bit` is another name than `alice.bit`). A query without
+/// the suffix is not a `.bit` name (`21523` is a block number); a sub-account
+/// (`sub.alice.bit`) is a name of its own, which no AccountCell the index reads
+/// holds.
+fn dotbit_name_from_query(query: &str) -> Option<&str> {
+    let name = query.trim();
+    let account = name.strip_suffix(".bit")?;
+    (!account.is_empty()).then_some(name)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -327,13 +434,40 @@ async fn search(
             .map_err(|e| ApiError::internal(e.to_string()))?;
             if entry.is_some() {
                 let id_hex = format!("0x{}", hex::encode(identity_id));
-                results.push(SearchResult {
-                    result_type: "identity".to_string(),
-                    id: id_hex.clone(),
-                    label: format!("{label}.cell"),
-                    url: format!("/identities/dotcell/{id_hex}"),
-                    match_kind: "exact".to_string(),
-                });
+                results.push(SearchResult::new(
+                    "identity",
+                    id_hex.clone(),
+                    format!("{label}.cell"),
+                    format!("/identities/dotcell/{id_hex}"),
+                    "exact",
+                ));
+            }
+        }
+    }
+
+    // 0b) `.bit` name — the name hashes to its account id by the parser's own
+    //     function, and the account's identity row is keyed by that id: one
+    //     point lookup, the read the identity page answers by (an account that
+    //     is no longer live, as `21523.bit` on mainnet, has its page too).
+    if scope_allows(scope, &[SearchScope::Asset]) {
+        if let Some(name) = dotbit_name_from_query(scoped_query) {
+            let account_id = ckbadger_indexer::parser::dotbit::dotbit_account_id(name);
+            let store = state.store.clone();
+            let entry = tokio::task::spawn_blocking(move || {
+                store.get_identity(ckbadger_store::types::IdentityStandard::DotBit, &account_id)
+            })
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?
+            .map_err(|e| ApiError::internal(e.to_string()))?;
+            if entry.is_some() {
+                let id_hex = format!("0x{}", hex::encode(account_id));
+                results.push(SearchResult::new(
+                    "identity",
+                    id_hex.clone(),
+                    name,
+                    format!("/identities/dotbit/{id_hex}"),
+                    "exact",
+                ));
             }
         }
     }
@@ -355,13 +489,16 @@ async fn search(
                 .map_err(|e| ApiError::internal(e.to_string()))?;
 
             if block.is_some() {
-                results.push(SearchResult {
-                    result_type: "block".to_string(),
-                    id: block_num.to_string(),
-                    label: format!("Block #{}", block_num),
-                    url: format!("/blocks/{}", block_num),
-                    match_kind: "exact_number".to_string(),
-                });
+                results.push(
+                    SearchResult::new(
+                        "block",
+                        block_num.to_string(),
+                        "Block",
+                        format!("/blocks/{}", block_num),
+                        "exact_number",
+                    )
+                    .in_block(block_num),
+                );
             }
         }
     }
@@ -462,37 +599,43 @@ async fn search(
 
             if scope_allows(scope, &[SearchScope::Transaction]) {
                 if let Some((block_num, _)) = tx_loc {
-                    results.push(SearchResult {
-                        result_type: "transaction".to_string(),
-                        id: hash_query.clone(),
-                        label: format!("Transaction in Block #{}", block_num),
-                        url: format!("/tx/{}", hash_query),
-                        match_kind: "exact_hash".to_string(),
-                    });
+                    results.push(
+                        SearchResult::new(
+                            "transaction",
+                            hash_query.clone(),
+                            "Transaction in Block",
+                            format!("/tx/{}", hash_query),
+                            "exact_hash",
+                        )
+                        .in_block(block_num),
+                    );
                 } else if let Ok(Some(tx_lookup)) =
                     fetch_transaction_lookup(&state.ckb_rpc_url, &hash_query).await
                 {
                     if tx_lookup.is_pending_like() {
-                        results.push(SearchResult {
-                            result_type: "transaction".to_string(),
-                            id: hash_query.clone(),
-                            label: tx_lookup.pending_label().to_string(),
-                            url: format!("/tx/{}", hash_query),
-                            match_kind: "exact_hash".to_string(),
-                        });
+                        results.push(SearchResult::new(
+                            "transaction",
+                            hash_query.clone(),
+                            tx_lookup.pending_label(),
+                            format!("/tx/{}", hash_query),
+                            "exact_hash",
+                        ));
                     }
                 }
             }
 
             if scope_allows(scope, &[SearchScope::Block]) {
                 if let Some(block_num) = block_num_result {
-                    results.push(SearchResult {
-                        result_type: "block".to_string(),
-                        id: block_num.to_string(),
-                        label: format!("Block #{}", block_num),
-                        url: format!("/blocks/{}", hash_query),
-                        match_kind: "exact_hash".to_string(),
-                    });
+                    results.push(
+                        SearchResult::new(
+                            "block",
+                            block_num.to_string(),
+                            "Block",
+                            format!("/blocks/{}", hash_query),
+                            "exact_hash",
+                        )
+                        .in_block(block_num),
+                    );
                 }
             }
 
@@ -507,13 +650,12 @@ async fn search(
                     )
                 })?;
                 if presence.is_known() {
-                    results.push(SearchResult {
-                        result_type: "address".to_string(),
-                        id: hash_query.clone(),
-                        label: presence.label(),
-                        url: format!("/address/{}", hash_query),
-                        match_kind: "exact_hash".to_string(),
-                    });
+                    results.push(address_result(
+                        presence,
+                        hash_query.clone(),
+                        format!("/address/{}", hash_query),
+                        "exact_hash",
+                    ));
                 }
             }
 
@@ -530,22 +672,22 @@ async fn search(
                         let label = name
                             .map(|name| format!("Script {}", name))
                             .unwrap_or_else(|| "Script".to_string());
-                        results.push(SearchResult {
-                            result_type: "script".to_string(),
-                            id: hash_query.clone(),
+                        results.push(SearchResult::new(
+                            "script",
+                            hash_query.clone(),
                             label,
-                            url: format!("/script/{}", hash_query),
-                            match_kind: "exact_hash".to_string(),
-                        });
+                            format!("/script/{}", hash_query),
+                            "exact_hash",
+                        ));
                     }
                     CurrentScriptVersionResolution::Ambiguous(_) => {
-                        results.push(SearchResult {
-                            result_type: "script".to_string(),
-                            id: hash_query.clone(),
-                            label: "Script (ambiguous reference)".to_string(),
-                            url: format!("/script/{}", hash_query),
-                            match_kind: "exact_hash".to_string(),
-                        });
+                        results.push(SearchResult::new(
+                            "script",
+                            hash_query.clone(),
+                            "Script (ambiguous reference)",
+                            format!("/script/{}", hash_query),
+                            "exact_hash",
+                        ));
                     }
                     CurrentScriptVersionResolution::NotFound => {
                         // No binary resolves it. It is a script result only as a retired Type
@@ -571,15 +713,15 @@ async fn search(
                             None
                         };
                         if let Some(named) = named {
-                            results.push(SearchResult {
-                                result_type: "script".to_string(),
-                                id: hash_query.clone(),
-                                label: format!("Script {}", named.name),
+                            results.push(SearchResult::new(
+                                "script",
+                                hash_query.clone(),
+                                format!("Script {}", named.name),
                                 // the name is the pair's by `type`: its page, which goes to
                                 // the family's (P1)
-                                url: format!("/script/{}?hashType=type", hash_query),
-                                match_kind: "exact_hash".to_string(),
-                            });
+                                format!("/script/{}?hashType=type", hash_query),
+                                "exact_hash",
+                            ));
                         }
                     }
                 }
@@ -592,13 +734,13 @@ async fn search(
                         .as_deref()
                         .or(ti.name.as_deref())
                         .unwrap_or("Unknown token");
-                    results.push(SearchResult {
-                        result_type: "token".to_string(),
-                        id: hash_query.clone(),
-                        label: format!("Token {}", label_name),
-                        url: format!("/tokens/{}", hash_query),
-                        match_kind: "exact_hash".to_string(),
-                    });
+                    results.push(SearchResult::new(
+                        "token",
+                        hash_query.clone(),
+                        format!("Token {}", label_name),
+                        format!("/tokens/{}", hash_query),
+                        "exact_hash",
+                    ));
                 }
             }
 
@@ -608,16 +750,16 @@ async fn search(
             ) {
                 if let Some(entry) = spore_entry {
                     if entry.standard.is_cluster() {
-                        results.push(SearchResult {
-                            result_type: "cluster".to_string(),
-                            id: hash_query.clone(),
-                            label: format!(
+                        results.push(SearchResult::new(
+                            "cluster",
+                            hash_query.clone(),
+                            format!(
                                 "Cluster {}",
                                 entry.name.as_deref().unwrap_or("Unnamed cluster")
                             ),
-                            url: format!("/clusters/{}", hash_query),
-                            match_kind: "exact_hash".to_string(),
-                        });
+                            format!("/clusters/{}", hash_query),
+                            "exact_hash",
+                        ));
                     } else {
                         let label = match entry.name.as_deref() {
                             Some(name) => format!("Spore {}", name),
@@ -628,13 +770,13 @@ async fn search(
                                 None => format!("Spore {}", short_hash(&hash_query)),
                             },
                         };
-                        results.push(SearchResult {
-                            result_type: "spore".to_string(),
-                            id: hash_query.clone(),
+                        results.push(SearchResult::new(
+                            "spore",
+                            hash_query.clone(),
                             label,
-                            url: format!("/objects/{}", hash_query),
-                            match_kind: "exact_hash".to_string(),
-                        });
+                            format!("/objects/{}", hash_query),
+                            "exact_hash",
+                        ));
                     }
                 }
             }
@@ -674,13 +816,12 @@ async fn search(
         .map_err(|e| ApiError::internal(e.to_string()))?
         .map_err(|e| ApiError::internal(e.to_string()))?;
 
-        results.push(SearchResult {
-            result_type: "address".to_string(),
-            id: canonical.clone(),
-            label: presence.label(),
-            url: format!("/address/{}", canonical),
-            match_kind: "exact_address".to_string(),
-        });
+        results.push(address_result(
+            presence,
+            canonical.clone(),
+            format!("/address/{}", canonical),
+            "exact_address",
+        ));
     }
 
     // 4) Cell outpoint lookup
@@ -703,26 +844,22 @@ async fn search(
             .map_err(|e| ApiError::internal(e.to_string()))?
             .map_err(|e| ApiError::internal(e.to_string()))?;
 
-            match (live, consumed) {
-                (Some(cell), _) => {
-                    results.push(SearchResult {
-                        result_type: "cell".to_string(),
-                        id: outpoint.normalized.clone(),
-                        label: format!("Cell (Live, {} CKB)", format_capacity(cell.capacity)?),
-                        url: format!("/cell/{}", outpoint.normalized),
-                        match_kind: "outpoint".to_string(),
-                    });
-                }
-                (None, Some(cell)) => {
-                    results.push(SearchResult {
-                        result_type: "cell".to_string(),
-                        id: outpoint.normalized.clone(),
-                        label: format!("Cell (Dead, {} CKB)", format_capacity(cell.capacity)?),
-                        url: format!("/cell/{}", outpoint.normalized),
-                        match_kind: "outpoint".to_string(),
-                    });
-                }
-                _ => {}
+            let found = match (live, consumed) {
+                (Some(cell), _) => Some(("Live cell", cell.capacity)),
+                (None, Some(cell)) => Some(("Dead cell", cell.capacity)),
+                _ => None,
+            };
+            if let Some((label, capacity)) = found {
+                results.push(
+                    SearchResult::new(
+                        "cell",
+                        outpoint.normalized.clone(),
+                        label,
+                        format!("/cell/{}", outpoint.normalized),
+                        "outpoint",
+                    )
+                    .with_fact(capacity_fact(capacity, &outpoint.normalized)?),
+                );
             }
         }
     }
@@ -737,29 +874,36 @@ async fn search(
             let cached = cached_scripts.as_ref().ok_or_else(|| {
                 ApiError::warmup_pending("named script cache unavailable; warmup in progress")
             })?;
-            let mut script_matches: Vec<(String, String)> = cached
+            let mut script_matches: Vec<&CachedScriptEntry> = cached
                 .iter()
-                .filter_map(|entry| {
-                    if !is_known_script_name(Some(&entry.name)) {
-                        return None;
-                    }
-                    if !entry.name.to_ascii_lowercase().contains(&pattern) {
-                        return None;
-                    }
-                    Some((entry.family_id.clone(), entry.name.clone()))
+                .filter(|entry| {
+                    is_known_script_name(Some(&entry.name))
+                        && entry.name.to_ascii_lowercase().contains(&pattern)
                 })
                 .collect();
 
-            script_matches.sort_by(|a, b| a.1.cmp(&b.1));
+            // by name, as before; the families of one name (two `RGB++` rows) the most used
+            // first, told apart by their live cells
+            script_matches.sort_by(|a, b| {
+                a.name
+                    .cmp(&b.name)
+                    .then_with(|| b.live_cells_count.cmp(&a.live_cells_count))
+                    .then_with(|| a.family_id.cmp(&b.family_id))
+            });
             // one row a family, its id the family id (last round, Q1)
-            for (family_id, name) in script_matches.into_iter().take(NAME_MATCH_LIMIT) {
-                results.push(SearchResult {
-                    result_type: "script".to_string(),
-                    id: family_id,
-                    label: format!("Script {}", name),
-                    url: format!("/scripts/{}", name.replace(' ', "%20")),
-                    match_kind: "name_contains".to_string(),
-                });
+            for entry in script_matches.into_iter().take(NAME_MATCH_LIMIT) {
+                results.push(
+                    SearchResult::new(
+                        "script",
+                        entry.family_id.clone(),
+                        format!("Script {}", entry.name),
+                        format!("/scripts/{}", entry.name.replace(' ', "%20")),
+                        "name_contains",
+                    )
+                    .with_fact(SearchFact::LiveCells {
+                        count: entry.live_cells_count,
+                    }),
+                );
             }
         }
 
@@ -784,26 +928,30 @@ async fn search(
                 .collect();
 
             token_matches.sort_by_key(|item| std::cmp::Reverse(item.5));
-            for (type_hash_hex, name, symbol, name_match, symbol_match, _) in
+            for (type_hash_hex, name, symbol, name_match, symbol_match, holders) in
                 token_matches.into_iter().take(NAME_MATCH_LIMIT)
             {
                 let display = symbol
                     .as_deref()
                     .or(name.as_deref())
                     .unwrap_or("Unknown token");
-                results.push(SearchResult {
-                    result_type: "token".to_string(),
-                    id: type_hash_hex.clone(),
-                    label: format!("Token {}", display),
-                    url: format!("/tokens/{}", type_hash_hex),
-                    match_kind: if name_match {
-                        "name_contains".to_string()
-                    } else if symbol_match {
-                        "symbol_contains".to_string()
-                    } else {
-                        "name_contains".to_string()
-                    },
-                });
+                let match_kind = if name_match {
+                    "name_contains"
+                } else if symbol_match {
+                    "symbol_contains"
+                } else {
+                    "name_contains"
+                };
+                results.push(
+                    SearchResult::new(
+                        "token",
+                        type_hash_hex.clone(),
+                        format!("Token {}", display),
+                        format!("/tokens/{}", type_hash_hex),
+                        match_kind,
+                    )
+                    .with_fact(SearchFact::Holders { count: holders }),
+                );
             }
         }
 
@@ -817,14 +965,17 @@ async fn search(
                 .collect();
 
             cluster_matches.sort_by_key(|item| std::cmp::Reverse(item.2));
-            for (cluster_hex, name, _) in cluster_matches.into_iter().take(NAME_MATCH_LIMIT) {
-                results.push(SearchResult {
-                    result_type: "cluster".to_string(),
-                    id: cluster_hex.clone(),
-                    label: format!("Cluster {}", name),
-                    url: format!("/clusters/{}", cluster_hex),
-                    match_kind: "name_contains".to_string(),
-                });
+            for (cluster_hex, name, holders) in cluster_matches.into_iter().take(NAME_MATCH_LIMIT) {
+                results.push(
+                    SearchResult::new(
+                        "cluster",
+                        cluster_hex.clone(),
+                        format!("Cluster {}", name),
+                        format!("/clusters/{}", cluster_hex),
+                        "name_contains",
+                    )
+                    .with_fact(SearchFact::Holders { count: holders }),
+                );
             }
         }
 
@@ -838,16 +989,19 @@ async fn search(
                 .collect();
 
             object_collection_matches.sort_by_key(|item| std::cmp::Reverse(item.3));
-            for (collection_hex, name, href, _) in
+            for (collection_hex, name, href, holders) in
                 object_collection_matches.into_iter().take(NAME_MATCH_LIMIT)
             {
-                results.push(SearchResult {
-                    result_type: "object".to_string(),
-                    id: collection_hex,
-                    label: format!("Object Collection {}", name),
-                    url: href,
-                    match_kind: "name_contains".to_string(),
-                });
+                results.push(
+                    SearchResult::new(
+                        "object",
+                        collection_hex,
+                        format!("Object Collection {}", name),
+                        href,
+                        "name_contains",
+                    )
+                    .with_fact(SearchFact::Holders { count: holders }),
+                );
             }
         }
 
@@ -872,13 +1026,13 @@ async fn search(
             spore_matches.sort_by_key(|item| std::cmp::Reverse(item.2));
             for (spore_id, name, _) in spore_matches.into_iter().take(NAME_MATCH_LIMIT) {
                 let spore_hex = format!("0x{}", hex::encode(spore_id));
-                results.push(SearchResult {
-                    result_type: "spore".to_string(),
-                    id: spore_hex.clone(),
-                    label: format!("Spore {}", name),
-                    url: format!("/objects/{}", spore_hex),
-                    match_kind: "name_contains".to_string(),
-                });
+                results.push(SearchResult::new(
+                    "spore",
+                    spore_hex.clone(),
+                    format!("Spore {}", name),
+                    format!("/objects/{}", spore_hex),
+                    "name_contains",
+                ));
             }
         }
     }
@@ -892,25 +1046,17 @@ async fn search(
     })
 }
 
-fn format_capacity(capacity: i64) -> Result<String, ApiRouteError> {
+/// A cell's capacity as its row's fact, in shannons: the reader's amount form
+/// writes it. A negative capacity is a broken row, named by its out point.
+fn capacity_fact(capacity: i64, outpoint: &str) -> Result<SearchFact, ApiRouteError> {
     if capacity < 0 {
         return Err(ApiError::internal(format!(
-            "negative cell capacity {capacity}"
+            "negative cell capacity {capacity} at {outpoint}"
         )));
     }
-    let (unit, divisor) = if capacity >= 100_000_000_000_000 {
-        ("M", 100_000_000_000_000_i128)
-    } else if capacity >= 100_000_000_000 {
-        ("K", 100_000_000_000_i128)
-    } else {
-        ("", 100_000_000_i128)
-    };
-    let hundredths = (i128::from(capacity) * 100 + divisor / 2) / divisor;
-    Ok(format!(
-        "{}.{:02}{unit}",
-        hundredths / 100,
-        hundredths % 100
-    ))
+    Ok(SearchFact::Capacity {
+        shannons: capacity.to_string(),
+    })
 }
 
 #[cfg(test)]
@@ -950,24 +1096,102 @@ mod tests {
         );
     }
 
+    /// A cell's capacity is its row's fact in shannons, whole; the reader's amount form
+    /// writes it. A negative one fails, naming the out point.
     #[test]
-    fn test_format_capacity_small() {
-        assert_eq!(format_capacity(10_000_000_000).unwrap(), "100.00");
-        assert_eq!(format_capacity(100_000_000_000).unwrap(), "1.00K");
-        assert_eq!(format_capacity(i64::MAX).unwrap(), "92233.72M");
-        assert!(format_capacity(-1).is_err());
+    fn test_capacity_fact_is_the_shannons_and_refuses_a_negative_capacity() {
+        assert_eq!(
+            capacity_fact(10_000_000_000, "0xab-1").unwrap(),
+            SearchFact::Capacity {
+                shannons: "10000000000".to_string()
+            }
+        );
+        assert_eq!(
+            capacity_fact(i64::MAX, "0xab-1").unwrap(),
+            SearchFact::Capacity {
+                shannons: i64::MAX.to_string()
+            }
+        );
+        let error = capacity_fact(-1, "0xab-1").unwrap_err();
+        assert!(format!("{error:?}").contains("0xab-1"), "{error:?}");
+    }
+
+    /// An address's row says what its page counts, from its one presence rule: the
+    /// transactions the chain has, else the pool's pending ones; never the cells it ever
+    /// owned.
+    #[test]
+    fn test_address_result_states_transactions_or_pending_ones() {
+        let row = |presence| {
+            address_result(
+                presence,
+                "ckb1x".to_string(),
+                "/address/ckb1x".to_string(),
+                "exact_address",
+            )
+        };
+        let on_chain = row(AddressPresence::OnChain { txs: 5 });
+        assert_eq!(on_chain.label, "Address");
+        assert_eq!(on_chain.fact, Some(SearchFact::Transactions { count: 5 }));
+        let pool_only = row(AddressPresence::PoolOnly { pending: 1 });
+        assert_eq!(pool_only.label, "Address");
+        assert_eq!(
+            pool_only.fact,
+            Some(SearchFact::PendingTransactions { count: 1 })
+        );
+        // nothing knows it: no number to state, and the label says why
+        let unseen = row(AddressPresence::None);
+        assert_eq!(unseen.label, "Address (no on-chain activity)");
+        assert_eq!(unseen.fact, None);
+    }
+
+    #[test]
+    fn test_dotbit_name_from_query_takes_a_name_with_its_suffix_as_typed() {
+        assert_eq!(dotbit_name_from_query(" 21523.bit "), Some("21523.bit"));
+        assert_eq!(dotbit_name_from_query("Alice.bit"), Some("Alice.bit"));
+        assert_eq!(
+            dotbit_name_from_query("sub.alice.bit"),
+            Some("sub.alice.bit")
+        );
+        assert_eq!(dotbit_name_from_query("21523"), None);
+        assert_eq!(dotbit_name_from_query(".bit"), None);
+        assert_eq!(dotbit_name_from_query("alice.BIT"), None);
     }
 
     #[test]
     fn test_search_response_serialization() {
         let resp = SearchResponse {
-            results: vec![SearchResult {
-                result_type: "block".to_string(),
-                id: "100".to_string(),
-                label: "Block #100".to_string(),
-                url: "/blocks/100".to_string(),
-                match_kind: "exact_number".to_string(),
-            }],
+            results: vec![
+                SearchResult::new("block", "100", "Block", "/blocks/100", "exact_number")
+                    .in_block(100),
+                SearchResult::new(
+                    "token",
+                    "0x01",
+                    "Token RGB++",
+                    "/tokens/0x01",
+                    "name_contains",
+                )
+                .with_fact(SearchFact::Holders { count: 7 }),
+                SearchResult::new(
+                    "script",
+                    "rgbpp",
+                    "Script RGB++",
+                    "/scripts/RGB++",
+                    "name_contains",
+                )
+                .with_fact(SearchFact::LiveCells { count: 3 }),
+                SearchResult::new(
+                    "address",
+                    "ckb1x",
+                    "Address",
+                    "/address/ckb1x",
+                    "exact_address",
+                )
+                .with_fact(SearchFact::PendingTransactions { count: 1 }),
+                SearchResult::new("cell", "0xab-1", "Live cell", "/cell/0xab-1", "outpoint")
+                    .with_fact(SearchFact::Capacity {
+                        shannons: "10000000000".to_string(),
+                    }),
+            ],
             query: "100".to_string(),
             normalized_query: "100".to_string(),
             ambiguous: false,
@@ -979,6 +1203,26 @@ mod tests {
         assert_eq!(json["ambiguous"], false);
         assert_eq!(json["results"][0]["resultType"], "block");
         assert_eq!(json["results"][0]["matchKind"], "exact_number");
+        assert_eq!(json["results"][0]["label"], "Block");
+        assert_eq!(json["results"][0]["blockNumber"], 100);
+        assert!(json["results"][0]["fact"].is_null());
+        assert!(json["results"][1]["blockNumber"].is_null());
+        let facts: Vec<_> = json["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .skip(1)
+            .map(|row| row["fact"].clone())
+            .collect();
+        assert_eq!(
+            facts,
+            vec![
+                serde_json::json!({ "kind": "holders", "count": 7 }),
+                serde_json::json!({ "kind": "liveCells", "count": 3 }),
+                serde_json::json!({ "kind": "pendingTransactions", "count": 1 }),
+                serde_json::json!({ "kind": "capacity", "shannons": "10000000000" }),
+            ]
+        );
     }
 
     #[test]
@@ -1080,7 +1324,8 @@ mod tests {
 
         let cluster = cached_cluster_match(&cluster_entry, "genesis").unwrap();
         assert_eq!(cluster.0, "0xcluster");
-        assert_eq!(cluster.2, 9);
+        // its holders, the row's fact, not its items (transfers_count 9)
+        assert_eq!(cluster.2, 3);
         assert!(cached_cluster_match(&object_entry, "dotbit").is_none());
 
         let object_result = cached_object_collection_match(&object_entry, "dotbit").unwrap();

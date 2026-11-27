@@ -35,6 +35,7 @@
   "rewardFinalizesAt": 15,
   "rewardPaidAtBlock": null,
   "size": 828,
+  "sizeWithoutUncleProposals": 828,
   "timestamp": "2026-09-22T01:40:00+00:00",
   "totalFees": "100000000",
   "transactionSizes": [

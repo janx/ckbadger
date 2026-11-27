@@ -178,6 +178,7 @@ describe('renderMarkdownPage', () => {
             maxBlockCycles: '3500000000',
             minerMessageText: null,
             size: 1000,
+            sizeWithoutUncleProposals: 1000,
             userTransactionsSize: 600,
             overheadSize: 400,
             totalFees: '1000',

@@ -1912,6 +1912,58 @@ function columnNext(s: PipelineSnapshot, next: PipelineNext, w: number): SceneNe
   };
 }
 
+/** A column's rows' heights, top to bottom: the two wells, NEXT's row, the chain's rows. */
+interface ColumnRowHeights {
+  pending: number;
+  proposed: number;
+  next: number;
+  chain: readonly number[];
+}
+
+/**
+ * A column's rows stacked top to bottom with their gaps (18 px between the wells, 30 between the
+ * pool and NEXT, 18 from NEXT on), and the canvas's height: down to the last row (NEXT's when the
+ * chain has no row of its own) and the room for the strap's tail under it.
+ */
+function stackColumn(h: ColumnRowHeights): {
+  pending: Band;
+  proposed: Band;
+  next: Band;
+  chain: Band[];
+  H: number;
+} {
+  let y: number = COL.top;
+  const band = (rowH: number, gap: number): Band => {
+    const out = { y, h: rowH };
+    y += rowH + gap;
+    return out;
+  };
+  const pending = band(h.pending, COL.wellGap);
+  const proposed = band(h.proposed, COL.frontierGap);
+  const next = band(h.next, COL.blockGap);
+  const chain = h.chain.map((rowH, i) => band(rowH, i + 1 < h.chain.length ? COL.blockGap : 0));
+  const last = chain.length > 0 ? chain[chain.length - 1] : next;
+  return { pending, proposed, next, chain, H: last.y + last.h + COL.bottom };
+}
+
+/**
+ * The canvas's height at `viewW` before any snapshot has come (polish 2026-11-26, M1 step 4): what
+ * the loading line holds, so the canvas takes its place without moving the page. A row's height is
+ * fixed (`G.H`). A column's rows are 44 px unless a 3×3 or 4×4 square or a line of uncles makes
+ * one taller, so its least height is that of its rows, the tip and three older blocks among them,
+ * all at 44 px: a canvas is never shorter, and most are exactly that.
+ */
+export function restingSceneH(viewW: number): number {
+  if (viewW >= G.minViewW) return G.H;
+  const base = columnRowH(1);
+  return stackColumn({
+    pending: base,
+    proposed: base,
+    next: base,
+    chain: Array.from({ length: COL.blocks }, () => base),
+  }).H;
+}
+
 /**
  * The pipeline stood on end: mempool, proposed, NEXT, the tip and three older blocks, top to
  * bottom, each a row as wide as the canvas. Rows are 44 px unless a 3×3 or 4×4 square makes one
@@ -1955,22 +2007,18 @@ function columnScene(
   ];
 
   const base = columnRowH(1);
-  let y: number = COL.top;
-  const band = (h: number, gap: number): Band => {
-    const out = { y, h };
-    y += h + gap;
-    return out;
-  };
-  const pending = band(lines ? lines.pending.h : base, COL.wellGap);
-  const proposed = band(lines ? lines.proposed.h : base, COL.frontierGap);
-  const nextBand = band(landing ? rows[0].h : next ? next.h : base, COL.blockGap);
-  const cards = rows.map((c, i) => {
-    if (c.slot === 'landing') return { ...c, y: nextBand.y };
-    const at = { ...c, y };
-    y += c.h + (i + 1 < rows.length ? COL.blockGap : 0);
-    return at;
+  const chainRows = rows.slice(i0);
+  const stack = stackColumn({
+    pending: lines ? lines.pending.h : base,
+    proposed: lines ? lines.proposed.h : base,
+    next: landing ? rows[0].h : next ? next.h : base,
+    chain: chainRows.map((c) => c.h),
   });
-  const last = cards[cards.length - 1];
+  const { pending, proposed, next: nextBand } = stack;
+  const cards = [
+    ...(landing ? [{ ...rows[0], y: nextBand.y }] : []),
+    ...chainRows.map((c, i) => ({ ...c, y: stack.chain[i].y })),
+  ];
 
   const grid = (stage: PoolStage, line: NonNullable<typeof lines>['pending'], at: Band) => ({
     squares: line.pos.map((q) =>
@@ -1989,7 +2037,7 @@ function columnScene(
   });
   return {
     orientation: 'column',
-    H: last.y + last.h + COL.bottom,
+    H: stack.H,
     pool:
       stages && lines
         ? {

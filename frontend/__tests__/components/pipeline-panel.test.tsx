@@ -27,6 +27,7 @@ import {
 } from '@/__tests__/msw/fixtures/pipeline-snapshot';
 import type { PipelineSnapshot } from '@/lib/api';
 import { PipelineCanvas, PipelinePanel } from '@/components/pipeline/pipeline-panel';
+import { poolHeadAt } from '@/components/pipeline/pool-zone';
 import Link from '@/components/ui/link';
 import {
   blockTip,
@@ -1043,8 +1044,10 @@ describe('PipelinePanel static render', () => {
       expect(Number(nameText.getAttribute('y'))).toBe(G.headY + 3.5);
       const count = well.querySelector('[data-count]') as SVGTextElement;
       expect(count.textContent).toBe(w.total);
-      expect(Number(count.getAttribute('x'))).toBe(w.x + G.cardW - G.poolHeadPad);
-      expect(count).toHaveAttribute('text-anchor', 'end');
+      // re-pinned on purpose (polish 2026-11-26, lane C; finding 3.1, A10): the total stands at
+      // its own name (`poolHeadAt`), not at the well's right edge, where it read with the next name
+      expect(Number(count.getAttribute('x'))).toBe(poolHeadAt(w.x, w.title).countX);
+      expect(count).toHaveAttribute('text-anchor', 'start');
     }
     // mempool ⇢ proposed ⇢ NEXT (direction G, Strap.dc.html `.fw`): arrowheads, two in the 18 px
     // gap and four in the 30 px gap, filled in the muted ink.
@@ -1484,6 +1487,64 @@ describe('PipelinePanel static render', () => {
     for (const gone of ['Tip', 'Mempool', 'Proposed', 'Next']) {
       expect(tip).not.toHaveTextContent(gone);
     }
+  });
+
+  // Polish 2026-11-26, M1 step 4 (finding 1.2): the loading line was a row's height at every
+  // width, and a column's canvas, at a phone's width, is three times that: the page below it was
+  // pushed down when the snapshot came. The line holds the canvas's own height at the width: a
+  // row's, fixed; a column's least (its rows all at 44 px), which most snapshots draw exactly.
+  it.each([
+    ['a row', VIEW_W],
+    ['a column, at a phone’s width', 358],
+  ])(
+    'holds the canvas’s own height while the first snapshot is on its way: %s',
+    async (_, width) => {
+      viewW = width;
+      let answer!: (response: Response) => void;
+      server.use(
+        http.get(
+          '/api/:network/v1/pipeline',
+          () =>
+            new Promise<Response>((done) => {
+              answer = done;
+            })
+        )
+      );
+      render(<PipelinePanel />);
+      const held = screen.getByTestId('pipeline-loading');
+      expect(held).toHaveTextContent('Loading pipeline…');
+      const heldH = parseFloat(held.style.height);
+      await waitFor(() => expect(answer).toBeTypeOf('function'));
+      answer(HttpResponse.json(withSmallTxs(buildPipelineSnapshot())));
+      const svg = await screen.findByTestId('pipeline-svg');
+      expect(svg).toHaveAttribute(
+        'aria-label',
+        width === VIEW_W
+          ? expect.stringMatching(/^One row/)
+          : expect.stringMatching(/^A transaction lifetime read top to bottom/)
+      );
+      expect(heldH).toBe(parseFloat(svg.style.height));
+    }
+  );
+
+  it('holds no more than a column will take: a taller row only adds to it', async () => {
+    viewW = 358;
+    let answer!: (response: Response) => void;
+    server.use(
+      http.get(
+        '/api/:network/v1/pipeline',
+        () =>
+          new Promise<Response>((done) => {
+            answer = done;
+          })
+      )
+    );
+    render(<PipelinePanel />);
+    const heldH = parseFloat(screen.getByTestId('pipeline-loading').style.height);
+    await waitFor(() => expect(answer).toBeTypeOf('function'));
+    answer(HttpResponse.json(buildPipelineSnapshot()));
+    const svg = await screen.findByTestId('pipeline-svg');
+    expect(heldH).toBeLessThanOrEqual(parseFloat(svg.style.height));
   });
 
   it('writes --tip with a dash, never a number, until the first snapshot', async () => {

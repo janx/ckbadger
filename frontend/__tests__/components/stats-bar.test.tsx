@@ -513,7 +513,18 @@ describe('VitalsStrip', () => {
     expect(block).toHaveClass('col-span-2', 'sm:col-span-3');
     expect(epoch).toHaveTextContent('Epoch');
     expect(epoch).toHaveClass('col-span-3', 'sm:col-span-4');
-    expect(mining.map((m) => m.textContent)).toEqual(['Block time', 'Hash rate', 'Difficulty']);
+    // re-pinned (polish 2026-11-26, 2.1): a loading vital is the loaded one's markup, its value a
+    // pulsing run, and it states the window it knows before its value in its title
+    expect(mining.map((m) => m.firstElementChild!.textContent)).toEqual([
+      'Block time',
+      'Hash rate',
+      'Difficulty',
+    ]);
+    expect(mining.map((m) => m.getAttribute('title'))).toEqual([
+      'Block time over the last 600 blocks',
+      'Hash rate over the last 600 blocks',
+      'Difficulty in this epoch',
+    ]);
     for (const m of mining) expect(m).toHaveClass('flex-col', 'sm:flex-row');
   });
 
@@ -683,7 +694,150 @@ describe('VitalsStrip below md: three lines on the home page, one line elsewhere
     expect(block).toHaveTextContent('Tip');
     expect(epoch).toHaveTextContent('Epoch');
     for (const el of [block, epoch]) expect(el.className).not.toMatch(/max-md:hidden|col-span/);
-    expect(mining.map((m) => m.textContent)).toEqual(['Block time', 'Hash rate', 'Difficulty']);
+    expect(mining.map((m) => m.firstElementChild!.textContent)).toEqual([
+      'Block time',
+      'Hash rate',
+      'Difficulty',
+    ]);
     for (const m of mining) expect(m).toHaveClass('max-md:hidden');
+  });
+});
+
+/**
+ * The classes that set a line's box: its step, its line height, its weight, its display. Two
+ * elements with the same of these lay the same line box (jsdom lays nothing out: the classes are
+ * what the component gives).
+ */
+const lineBox = (el: Element) =>
+  [...el.classList].filter((c) =>
+    /^(?:(?:sm|md):)?(?:text-(?:meta|small|body|section|hero|index|entity)|leading-.+|font-(?:normal|medium|semibold)|block|inline|inline-block|flex|grid|flex-col|hidden)$/.test(
+      c
+    )
+  );
+
+// Lane A's finding (polish 2026-11-26): the strip grew 45 → 48 px when the stats answered, every
+// page under it moving 3 px — the loading items were 20 px, the loaded 22 (a 12 px pulse bar where
+// the value's 14 px line stands). A loading vital is the loaded vital's markup: the same box, the
+// same parts in the same places, each part's line box the loaded part's, the window the loaded
+// window (a vital knows its window before its value), so the strip's height holds at every width.
+describe('VitalsStrip while the stats load: the loaded strip’s boxes (polish 2026-11-26)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    nav.pathname = '/';
+    useRealtimeStore.setState({ socketStatus: 'down', isConnected: false, socketHeld: false });
+  });
+  afterEach(() => act(() => useRealtimeStore.getState().reset()));
+
+  for (const pathname of ['/', '/tx/0xabc']) {
+    it(`draws each loading vital in the loaded vital's box and line boxes (${pathname})`, async () => {
+      nav.pathname = pathname;
+      vi.mocked(api.getNetworkStats).mockImplementation(() => new Promise(() => {}));
+      const loading = render(<VitalsStrip />);
+      const loadingItems = Array.from(
+        loading.getByRole('region', { name: 'Chain vitals' }).children
+      );
+      const shapes = (items: Element[]) =>
+        items.map((item) => ({
+          box: item.className,
+          parts: Array.from(item.children).map((part) => ({
+            line: lineBox(part),
+            // a group's own parts (the epoch's two groups) that set a line box of their own (a
+            // value's link sets none: it takes its value's)
+            inner: Array.from(part.children)
+              .map((inner) =>
+                inner.matches('[data-testid="vitals-epoch-bar"], .invisible.shrink-0')
+                  ? 'bar'
+                  : lineBox(inner)
+              )
+              .filter((x) => x === 'bar' || x.length > 0),
+          })),
+        }));
+      const before = shapes(loadingItems);
+      loading.unmount();
+
+      vi.mocked(api.getNetworkStats).mockResolvedValue(stats());
+      render(<VitalsStrip />);
+      const strip = await screen.findByRole('region', { name: 'Chain vitals' });
+      await waitFor(() => expect(strip).toHaveTextContent('#20,819,143'));
+      const after = shapes(Array.from(strip.children));
+      expect(before.map((v) => v.box)).toEqual(after.map((v) => v.box));
+      before.forEach((vital, i) => expect(vital.parts, `vital ${i}`).toEqual(after[i].parts));
+    });
+  }
+
+  it('gives a loading value the value’s voice, its words a pulsing run of figure spaces', () => {
+    vi.mocked(api.getNetworkStats).mockImplementation(() => new Promise(() => {}));
+    render(<VitalsStrip />);
+    const values = document.querySelectorAll('[data-loading-value]');
+    expect(values).toHaveLength(5);
+    for (const v of values) {
+      expect(v).toHaveClass('text-body', 'font-medium', 'bg-base-elevated', 'animate-pulse');
+      expect(v.textContent).toMatch(/^\u2007+$/);
+      expect(v).toHaveAttribute('aria-hidden', 'true');
+    }
+  });
+});
+
+// Polish 2026-11-26, 2.1, the lead's follow-up A: a vital's window is a required field, stated in
+// words — `windowWords`, the words a home tile prints under its headline — in the item's `title` and
+// as the accessible description of the item, a group named by its label. The strip prints no second
+// line: one line per item, on every page.
+describe('VitalsStrip states each vital’s window in words, and draws none (polish 2026-11-26)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    nav.pathname = '/';
+    useRealtimeStore.setState({ socketStatus: 'down', isConnected: false, socketHeld: false });
+  });
+  afterEach(() => act(() => useRealtimeStore.getState().reset()));
+
+  it('names each window in the vital’s title and description', async () => {
+    vi.mocked(api.getNetworkStats).mockResolvedValue(stats());
+    render(<VitalsStrip />);
+    const strip = await screen.findByRole('region', { name: 'Chain vitals' });
+    await waitFor(() => expect(strip).toHaveTextContent('#20,819,143'));
+    const said = [
+      ['Tip', 'Tip #20,819,143 now', 'now'],
+      ['Block time', 'Block time 8.43 s over the last 600 blocks', 'over the last 600 blocks'],
+      ['Hash rate', 'Hash rate 93.91 PH/s over the last 600 blocks', 'over the last 600 blocks'],
+      ['Difficulty', 'Difficulty 850.46 P in this epoch', 'in this epoch'],
+    ] as const;
+    for (const [label, title, words] of said) {
+      const group = within(strip).getByRole('group', { name: label });
+      expect(group).toHaveAttribute('title', title);
+      expect(group).toHaveAccessibleDescription(words);
+    }
+    // nothing drawn: no window note in the strip, the words only in the hidden node described by
+    for (const [label, , words] of said) {
+      const group = within(strip).getByRole('group', { name: label });
+      const node = group.querySelector(`[id="${group.getAttribute('aria-describedby')}"]`)!;
+      expect(node).toHaveAttribute('hidden');
+      expect(node).toHaveTextContent(words);
+      const drawn = [...group.children].filter((c) => !c.hasAttribute('hidden'));
+      expect(drawn.map((c) => c.textContent).join(' '), label).not.toContain(words);
+    }
+    expect(strip.querySelector('[data-window]')).toBeNull();
+  });
+
+  // The lead's follow-up B, the narrow-width rule: the home page's epoch line at its widest real
+  // content (340.8 px) needs 372.8 px of window; below 375 the position is not drawn, by a width,
+  // never by the data, so the line never wraps and the strip's height never follows the data.
+  it('draws the epoch’s position from 375 px up, loading and loaded alike', async () => {
+    vi.mocked(api.getNetworkStats).mockImplementation(() => new Promise(() => {}));
+    const loading = render(<VitalsStrip />);
+    const placeholder = loading.container.querySelector('[data-vital-loading="Epoch"]')!;
+    expect(within(placeholder as HTMLElement).getByText('000 / 0,000')).toHaveClass(
+      'hidden',
+      'min-[375px]:inline'
+    );
+    loading.unmount();
+    vi.mocked(api.getNetworkStats).mockResolvedValue(stats());
+    render(<VitalsStrip />);
+    const epoch = await screen.findByTestId('vitals-epoch');
+    expect(within(epoch).getByText('246 / 1,590')).toHaveClass('hidden', 'min-[375px]:inline');
+    // the time left stays at every width, and the link still names the position
+    expect(within(epoch).getByText('≈ 3h 8m left')).not.toHaveClass('hidden');
+    expect(within(epoch).getByRole('link')).toHaveAccessibleName(
+      'Epoch 15,168, block 246 of 1,590, about 3h 8m left'
+    );
   });
 });

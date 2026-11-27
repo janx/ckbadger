@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
@@ -413,6 +413,30 @@ describe('Network board (F2 charts)', () => {
     expect([...tier2.querySelectorAll('.uppercase, .eyebrow')].map((el) => el.textContent)).toEqual(
       ['Evidence · for developers']
     );
+  });
+
+  // Polish 2026-11-26, lane A3 (the shift gate's /network at 1,790 ms): the relaxation measured
+  // each cluster's label inside its 400 rounds of pairs, formatting the count (`toLocaleString`)
+  // 2 × 231 × 400 times for 22 countries; in Chrome, which builds a number format for each call, a
+  // layout took 1.1 s, and the map came that late after its read had answered in 5 ms. A cluster's
+  // footprint is measured once.
+  it('measures each cluster’s footprint once, not in every round of the relaxation', () => {
+    const countries = 'AE AU BG BR CA CL CN DE FR GB HK ID IN JP KR LT MO PL SG TW US ZA'.split(
+      ' '
+    );
+    const points = countries.flatMap((country, c) =>
+      Array.from({ length: (c % 5) + 1 }, (_, i) => ({
+        ...point(`${country}${i}`, country, i % 2 === 0, i === 0),
+        lat: 60 - c * 4,
+        lon: -150 + c * 13,
+      }))
+    );
+    const format = vi.spyOn(Number.prototype, 'toLocaleString');
+    onTestFinished(() => format.mockRestore());
+    const { dots, labels } = layoutCountryClusters(points, 880, 430);
+    expect(dots).toHaveLength(points.length);
+    expect(labels).toHaveLength(countries.length);
+    expect(format.mock.calls.length).toBeLessThanOrEqual(countries.length);
   });
 
   it('keeps country clusters and their labels apart, as the board relaxes them (visual pass)', () => {

@@ -91,7 +91,7 @@ export function CellTile({ cell, highlighted, dimmed, onHover, onClick }: CellTi
           widest, the cell's 18 px stone (readability R6: it was the 30 px stone's 30; the owner's
           stone is 13.5 wide, the class mark 16), and the text, 10 px apart, in four rows — the
           cell's stone with its label and out point, the owner's stone with the owner, the class
-          mark with the content, then the occupied bar. Each mark stands alone, centred in the
+          mark with the content, then the occupied bytes. Each mark stands alone, centred in the
           column, on its row's first line (the row line, 20 px): the cell's 18 px stone centred on
           it, 1 px clear above and below (RowSeal), and the owner's 18 px stone the same, as high
           as the cell's (Gate B; it was 20 px and overhung the line by 1 px); the 16 px class mark
@@ -156,28 +156,24 @@ export function CellTile({ cell, highlighted, dimmed, onHover, onClick }: CellTi
       </div>
       <div data-tile-row="occupied" className="contents">
         <span data-tile-mark />
-        {/* the bar, its bytes and the state at 12 px on one line (lane D3): the bar's track 40 px
-            (it was 56). The widest state is an output's "spent later" (lane P1; 79.2 px), so a
-            cell under 1,000,000 bytes, "occupied 999,999 B" (129.6 px), holds 40 + 6 + 129.6 + 6 +
-            79.2 = 260.8 px from 390 up (278 px stacked; 383 at 1024 and 511 at 1280 on the
-            transaction page, 335 at 1024 on the cell page beside its onward bridge), and so does
-            the widest of record (LARGEST_TX_BYTES, genesis's cellbase, "occupied 1,236,271 B",
-            144 px), 275.2 px; at 360, 248 px of text where the sheets stack, a cell under 10,000
-            bytes (246.4 px). Where it does not fit, the state wraps under the bar at the right */}
+        {/* its occupied bytes and the state at 12 px on one line (lane D3). The cell's anatomy, where
+            the tile has it, is its labelled bar (CellBar: its parts and their legend). Polish
+            2026-11-26, lane C (finding 3.1, B14): the tile drew a 40 px bar of its occupied capacity
+            over its capacity, said nowhere — the same 61 B full on a 62 CKB cell, a fifth on a 299
+            CKB one, nothing on a 56,393 CKB one; the tile states the fact in words instead, its
+            capacity on the row above and its occupied bytes here (1 B occupies 1 CKB). The widest
+            state is an output's "spent later" (lane P1; 79.2 px), so a cell under 1,000,000 bytes,
+            "occupied 999,999 B" (129.6 px), holds 129.6 + 8 + 79.2 = 216.8 px, and so does the
+            widest of record (LARGEST_TX_BYTES, genesis's cellbase, "occupied 1,236,271 B", 144 px),
+            231.2 px: one line in the 248 px of text a tile keeps at 360. Where it does not fit, the
+            state wraps under the words at the right */}
         <TileText
-          align="center"
+          align={cell.anatomy ? 'center' : 'baseline'}
           // the cell's state is a value: the reading ink (R3)
           end={<span className="text-text text-meta">{cell.state}</span>}
         >
-          {cell.anatomy ? (
+          {cell.anatomy && (
             <CellBar subject={cell.id} anatomy={cell.anatomy} className="min-w-0 flex-1" />
-          ) : (
-            <div aria-hidden="true" className="bg-bar-track h-1 w-10 shrink-0">
-              <div
-                className="bg-jade scan-fill h-full"
-                style={{ width: `${(Number(occupiedShannons) / Number(capacity)) * 100}%` }}
-              />
-            </div>
           )}
           {/* F2-tx (TX-19): occupied capacity is bytes, written whole with its unit by the one
               writer, "occupied 195 B" (B4). R3: "occupied" is the label, quiet; its figure is a

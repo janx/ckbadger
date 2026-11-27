@@ -626,6 +626,7 @@ describe('Blocks list pieces', () => {
     const row = {
       number: 1,
       size: 600,
+      sizeWithoutUncleProposals: 600,
       cycles: null,
       maxBlockBytes: 597_000,
       maxBlockCycles: '3500000000',
@@ -635,6 +636,31 @@ describe('Blocks list pieces', () => {
     ).toThrow('consensus limits differ');
     render(<BlocksLimitsNote blocks={[row]} />);
     expect(screen.getByText(/cycles not run yet for these blocks/)).toBeInTheDocument();
+  });
+  // Polish 2026-11-26, lane C (READ-B B1): a share of the byte limit is a share of what the
+  // limit counts, the size without the uncles' proposals; where that differs from the block's
+  // size, the note says which it states.
+  it('states the fullest block as the byte limit counts it, and says so where it is not its size', () => {
+    const row = (number: number, size: number, counted: number) => ({
+      number,
+      size,
+      sizeWithoutUncleProposals: counted,
+      cycles: null,
+      maxBlockBytes: 10_000,
+      maxBlockCycles: '3500000000',
+    });
+    // #2 is the larger block, #1 the fuller one as consensus counts them
+    const { unmount } = render(
+      <BlocksLimitsNote blocks={[row(2, 6_010, 5_960), row(1, 6_000, 6_000)]} />
+    );
+    expect(screen.getByText(/Fullest of these 2/)).toHaveTextContent(
+      /Fullest of these 2: 6,000 bytes, 60\.00% of the 10,000-byte limit/
+    );
+    unmount();
+    render(<BlocksLimitsNote blocks={[row(2, 6_010, 6_000)]} />);
+    expect(screen.getByText(/Fullest of these 1/)).toHaveTextContent(
+      /Fullest of these 1: 6,000 bytes as the limit counts them, 60\.00% of the 10,000-byte limit/
+    );
   });
 });
 

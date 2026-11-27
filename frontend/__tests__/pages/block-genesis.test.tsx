@@ -143,16 +143,30 @@ describe('the genesis block page', () => {
   });
 
   // 1,236,271 bytes against the 597,000-byte block limit: consensus never checks genesis against
-  // it. The share is stated exactly and the bar is on the neighbours' scale, which holds it.
-  it('states the genesis size beyond the block limit exactly', async () => {
+  // it (ckb-verification: `GenesisVerifier`, "not limited by block size"). Re-pinned (polish
+  // 2026-11-26, lane C; finding 3.1): the bar is drawn on the limit, so genesis runs past the
+  // limit's mark to twice its length (it was drawn 82 % full on the neighbours' 1.5M scale, under
+  // "207.08% of 597,000"), and one sentence says why it may.
+  it('draws the genesis size past the block limit, states it exactly and says why it may', async () => {
     render(<BlockDetailPage />);
     expect(
-      await screen.findByText(/^207\.08% of 597,000 · overhead 1,235,678/)
+      await screen.findByText(/^207\.08% of the limit · overhead 1,235,678 · transactions 593$/)
     ).toBeInTheDocument();
+    const bar = await screen.findByRole('img', {
+      name: 'Size, bytes: 1,236,271 of the 597,000 limit, 207.08%: 1,235,678 overhead, 593 user transactions',
+    });
+    const fill = Array.from(bar.querySelectorAll<HTMLElement>('[data-part]')).reduce(
+      (sum, part) => sum + parseFloat(part.style.width),
+      0
+    );
+    expect(fill).toBeCloseTo(100, 6);
+    const mark = bar.parentElement!.querySelector('[data-limit-mark]') as HTMLElement;
+    expect(parseFloat(mark.style.left)).toBeCloseTo((597_000 / 1_236_271) * 100, 6);
+    expect(screen.getByTestId('block-size-genesis')).toHaveTextContent(
+      'The limit does not apply to genesis: the chain spec defines block 0, and consensus checks no size for it.'
+    );
     expect(
-      await screen.findByRole('img', {
-        name: 'Size, bytes: 1,236,271, 1,235,678 overhead, 593 user transactions',
-      })
+      screen.getByText('No script runs in genesis: consensus accepts block 0 without running them.')
     ).toBeInTheDocument();
   });
 

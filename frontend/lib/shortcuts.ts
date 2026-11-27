@@ -19,7 +19,7 @@ export const SHORTCUT_HINTS: readonly ShortcutHint[] = [
   { keys: 'g i', description: 'Go to Inventory' },
   { keys: 'g s', description: 'Go to Scripts' },
   { keys: 'g c', description: 'Go to Charts' },
-  { keys: 'g p', description: 'Go to Peers' },
+  { keys: 'g p', description: 'Go to Network' },
   { keys: 'g h', description: 'Go to Home' },
   { keys: 'Esc', description: 'Close panel' },
 ];

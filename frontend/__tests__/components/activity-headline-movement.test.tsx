@@ -189,7 +189,9 @@ it('shows a register beside the ring_relink it caused in one transaction', () =>
   render(<ActivityRow activity={activity} />);
   expect(screen.getByText('.cell · register')).toBeInTheDocument();
   // re-pinned on purpose (NOTE 6): the name in the action's note, not its label
-  expect(screen.getByText(/ring pointer changed/)).toBeInTheDocument();
+  // re-pinned (polish 2026-11-26, 4.5): the separator dot is one unit with the word after it
+  // (`· ring`), so the words stand in two elements; the row reads them as one line
+  expect(screen.getByRole('article')).toHaveTextContent('.cell · ring pointer changed');
   expect(screen.getByText('for apt.cell')).toBeInTheDocument();
   expect(screen.queryByTestId('activity-read-error')).not.toBeInTheDocument();
 });

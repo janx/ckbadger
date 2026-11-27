@@ -27,6 +27,7 @@ import {
   inWindow,
   pick,
   pickTargets,
+  restingSceneH,
   rewardTarget,
   windowLabel,
   type BlockSpan,
@@ -115,15 +116,47 @@ function PipelineTip({ snapshot }: { snapshot: PipelineSnapshot | undefined }) {
   );
 }
 
-function StatusRow({ testId, tone, children }: { testId: string; tone: string; children: string }) {
+function StatusRow({
+  testId,
+  tone,
+  height = G.H,
+  children,
+}: {
+  testId: string;
+  tone: string;
+  height?: number;
+  children: string;
+}) {
   return (
     <div
       data-testid={testId}
       role={testId === 'pipeline-error' ? 'alert' : undefined}
       className={`text-body flex items-center px-3 font-mono ${tone}`}
-      style={{ height: G.H }}
+      style={{ height }}
     >
       {children}
+    </div>
+  );
+}
+
+/**
+ * While the first snapshot is on its way (polish 2026-11-26, M1 step 4): the loading line holds
+ * the canvas's own height at the measured width (`restingSceneH`: a row's, fixed; a column's
+ * least), so the canvas takes its place without pushing the page down. Measured before the first
+ * paint, as the canvas is.
+ */
+function PipelineLoading() {
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const viewW = useMeasuredWidth(wrapRef);
+  return (
+    <div ref={wrapRef}>
+      <StatusRow
+        testId="pipeline-loading"
+        tone="text-text"
+        height={viewW === null ? G.H : restingSceneH(viewW)}
+      >
+        Loading pipeline…
+      </StatusRow>
     </div>
   );
 }
@@ -652,10 +685,10 @@ function SceneSvg({ scene, ctx, reduced }: SceneSvgProps) {
       window.open(url, '_blank', 'noopener,noreferrer');
       return;
     }
-    if (!link.navigator) {
+    if (!link.go) {
       throw new Error(`pipeline: a click opens ${url} through the router, and there is none`);
     }
-    link.navigator.push(url);
+    link.go(url);
   };
   const onPointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
     downType.current = e.pointerType;
@@ -1017,9 +1050,7 @@ export function PipelinePanel() {
       ) : data ? (
         <PipelineCanvas snapshot={data} />
       ) : (
-        <StatusRow testId="pipeline-loading" tone="text-text">
-          Loading pipeline…
-        </StatusRow>
+        <PipelineLoading />
       )}
       <div className="mt-3.5">
         <PipelineFooter snapshot={data} />

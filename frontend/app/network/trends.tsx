@@ -1,7 +1,8 @@
 'use client';
 
 import { ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
+import { POLLED_RETRY } from '@/lib/query-client';
 import { api, type LabelCount, type NetworkHistory } from '@/lib/api';
 import { Chart, type ChartGap, type ChartPoint, type ChartSeries } from '@/components/ui/chart';
 import {
@@ -379,18 +380,20 @@ function ShareTrend({
 
 /** The daily peer histories, shared by the chart and its notes (one fetch each, react-query). */
 function usePeerHistories() {
-  const verifiedPeers = useQuery({
-    queryKey: ['network', 'history', 'verifiedPeers', 'day'],
-    queryFn: () => api.getNetworkHistory('verifiedPeers', 'day', undefined, nowSeconds()),
-    refetchInterval: 60000,
-  });
-  const reachablePeers = useQuery({
-    queryKey: ['network', 'history', 'reachablePeers', 'day'],
-    queryFn: () => api.getNetworkHistory('reachablePeers', 'day', undefined, nowSeconds()),
-    refetchInterval: 60000,
-  });
+  const verifiedPeers = useQuery(peerHistoryQuery('verifiedPeers'));
+  const reachablePeers = useQuery(peerHistoryQuery('reachablePeers'));
   return { verifiedPeers, reachablePeers };
 }
+
+/** A daily peer history to now ("Over time"), read again every minute. */
+export const peerHistoryQuery = (metric: 'verifiedPeers' | 'reachablePeers') =>
+  queryOptions({
+    queryKey: ['network', 'history', metric, 'day'] as const,
+    queryFn: () => api.getNetworkHistory(metric, 'day', undefined, nowSeconds()),
+    refetchInterval: 60000,
+    // the dashboard's first draw waits for it, and the minute's poll is its retry (READ-D D1)
+    ...POLLED_RETRY,
+  });
 
 /** The board: reachable an area in the data colour, verified a line in the bright ink over it (CH-58). */
 const PEER_SERIES: ChartSeries[] = [

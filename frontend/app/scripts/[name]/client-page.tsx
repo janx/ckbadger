@@ -1,6 +1,7 @@
 'use client';
 import React, { useEffect, useMemo, useState } from 'react';
-import { useQuery, useQueries, keepPreviousData } from '@tanstack/react-query';
+import { keepPreviousData, queryOptions, useQueries, useQuery } from '@tanstack/react-query';
+import type { FirstReads } from '@/lib/first-reads';
 import { useSearchParams } from '@/src/navigation';
 import Link from '@/components/ui/link';
 import { ExternalLink } from '@/components/ui/external-link';
@@ -34,6 +35,7 @@ import { distinctScriptPairs, scriptLookupKey } from '@/lib/script-pair';
 import { isBadRequestApiError } from '@/lib/api-errors';
 import { ReadFailure } from '@/components/read-failure';
 import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import {
   CAPACITY_RANGE_OPTIONS,
   getCapacityRangeParams,
@@ -425,6 +427,51 @@ function collectObservedUsageReferences(
     });
   }
 }
+/** A script family's detail: its versions and their deployments. */
+const familyDetailQuery = (name: string | null) =>
+  queryOptions({
+    queryKey: ['script-family-detail', name] as const,
+    queryFn: () => {
+      if (!name) throw new Error('script name is required');
+      return api.getScriptFamilyDetail(name);
+    },
+  });
+
+/** A script family's usage: its cells, its capacity and its users. */
+const usageQuery = (name: string | null) =>
+  queryOptions({
+    queryKey: ['script-usage', name] as const,
+    queryFn: () => {
+      if (!name) throw new Error('script name is required');
+      return api.getScriptUsage(name);
+    },
+  });
+
+/** A family's capacity history over a range (tier 1, the owner's rule for every script page). */
+const familyCapacityChartQuery = (name: string | null, range: CapacityRangeKey) =>
+  queryOptions({
+    queryKey: ['script-capacity-chart', 'family', name, range] as const,
+    queryFn: () => api.getScriptCapacityChart(name!, getCapacityRangeParams(range) ?? undefined),
+  });
+
+/** The range the capacity history opens on. */
+const OPENING_RANGE: CapacityRangeKey = 'all';
+
+/**
+ * The reads a family page's first draw waits for (lane A3: warmed by its route before the
+ * navigation commits): the family's detail and its usage; and its capacity history, started beside
+ * them (READ-D D6). The reads derived from the detail and the usage (the deployments' names and
+ * code cells, the versions' and the newest cells) are left at mount: they are the page's own
+ * derivations, not a read a route can name. The reference page by code hash (`/script/:codeHash`)
+ * resolves its pair first and is not warmed.
+ */
+export const firstReads: FirstReads = async ({ name: routeName }, { ask, start }) => {
+  if (!routeName) return;
+  const name = decodeURIComponent(routeName);
+  start(familyCapacityChartQuery(name, OPENING_RANGE));
+  await Promise.all([ask(familyDetailQuery(name)), ask(usageQuery(name))]);
+};
+
 export interface ScriptDetailPageProps {
   name?: string;
   codeHash?: string;
@@ -447,7 +494,7 @@ export default function ScriptDetailPage({
       ? `0x${selectedRefParam.trim().slice(2).toLowerCase()}`
       : null;
   const selectedRefHashType = normalizeScriptRefHashType(searchParams.get('hashType'));
-  const [capacityRange, setCapacityRange] = useState<CapacityRangeKey>('all');
+  const [capacityRange, setCapacityRange] = useState<CapacityRangeKey>(OPENING_RANGE);
   const [selectedVersion, setSelectedVersion] = useState<SelectedVersion | null>(null);
   const [selectedDeploymentOutpoint, setSelectedDeploymentOutpoint] = useState<string | null>(null);
   // The board pages a family's cells 12 at a time; a raw reference page keeps the list size.
@@ -468,26 +515,14 @@ export default function ScriptDetailPage({
   });
   const capacityRangeParams = getCapacityRangeParams(capacityRange);
   const namedScriptDetailRead = useQuery({
-    queryKey: ['script-family-detail', name],
-    queryFn: () => {
-      if (!name) throw new Error('script name is required');
-      return api.getScriptFamilyDetail(name);
-    },
+    ...familyDetailQuery(name),
     enabled: Boolean(name) && !isCodeHashMode,
   });
   const { data: namedScriptDetail, error: namedScriptDetailError } = namedScriptDetailRead;
-  const usageRead = useQuery({
-    queryKey: ['script-usage', name],
-    queryFn: () => {
-      if (!name) throw new Error('script name is required');
-      return api.getScriptUsage(name);
-    },
-    enabled: Boolean(name) && !isCodeHashMode,
-  });
+  const usageRead = useQuery({ ...usageQuery(name), enabled: Boolean(name) && !isCodeHashMode });
   const { data: usage, error: usageError } = usageRead;
   const familyCapacityChartRead = useQuery({
-    queryKey: ['script-capacity-chart', 'family', name, capacityRange],
-    queryFn: () => api.getScriptCapacityChart(name!, capacityRangeParams ?? undefined),
+    ...familyCapacityChartQuery(name, capacityRange),
     enabled: Boolean(name) && !isCodeHashMode,
   });
   const { data: familyCapacityChart, error: familyCapacityChartError } = familyCapacityChartRead;
@@ -1117,9 +1152,14 @@ export default function ScriptDetailPage({
   // merged page counts none), null for one page.
   const versionCellsAt =
     selectedVersionCellsData && rankedPageAt('cells', selectedVersionCellsData, cellsPagination);
-  const isAwaiting = isCodeHashMode
-    ? isAwaited(codeHashLookupRead) || isAwaited(codeHashCodeCellsRead)
-    : isAwaited(namedScriptDetailRead) || isAwaited(usageRead);
+  // Once (polish 2026-11-26, the independent reading A6: one rule for a page's first draw): a
+  // later refetch of a read that holds no data goes back to pending and would drop the drawn page
+  // to its skeleton.
+  const isAwaiting = !useAnsweredOnce(
+    isCodeHashMode
+      ? isAwaited(codeHashLookupRead) || isAwaited(codeHashCodeCellsRead)
+      : isAwaited(namedScriptDetailRead) || isAwaited(usageRead)
+  );
   if (isAwaiting) {
     return (
       <div className="min-h-screen">

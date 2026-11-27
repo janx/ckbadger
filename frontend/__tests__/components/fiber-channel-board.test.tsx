@@ -13,7 +13,19 @@ import twoParties from '../fixtures/fiber-open.json';
 import { fullText } from '@/__tests__/utils/full-text';
 import { MEASURE_CHARS } from '@/lib/type-metrics';
 
+// The steps' reads are the step's, mocked away with it: the board's wait for them (polish
+// 2026-11-26, lane A follow-up C) has nothing to wait for here, so it draws at once.
 vi.mock('@/components/fiber/fiber-channel-step', () => ({
+  stepTransactionQuery: (txHash: string) => ({
+    queryKey: ['test-step-transaction', txHash],
+    queryFn: async () => null,
+    enabled: false,
+  }),
+  stepLookupQuery: (_tx: unknown, txHash: string) => ({
+    queryKey: ['test-step-lookup', txHash],
+    queryFn: async () => ({}),
+    enabled: false,
+  }),
   FiberChannelStep: (props: {
     n: number;
     title: string;

@@ -5,7 +5,8 @@ import { screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { atContainerWidth } from '@/__tests__/utils/phone-row';
 import { render, createTestQueryClient } from '@/__tests__/utils/test-utils';
 import { QueryClientProvider } from '@tanstack/react-query';
-import TokensPage from '@/app/inventory/tokens/page';
+import TokensPage, { firstReads as tokensFirstReads } from '@/app/inventory/tokens/page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import ObjectsPage from '@/app/inventory/objects/page';
 import IdentitiesPage from '@/app/inventory/identities/page';
 import { api } from '@/lib/api';
@@ -429,6 +430,28 @@ describe('Tokens Inventory Page', () => {
     });
   });
 
+  // Lane A3: the route warms the totals and the class's first page, with the standard its URL
+  // names; the page then draws at once on them, asking none again.
+  it('draws at once on its warmed first reads, each asked once', async () => {
+    vi.mocked(api.getAssets).mockResolvedValue(mockTokenAssets);
+    const before = window.location.href;
+    window.history.replaceState(null, '', '/mainnet/inventory/tokens?standard=xudt');
+    onTestFinished(() => window.history.replaceState(null, '', before));
+    await renderWarmed(
+      tokensFirstReads,
+      {},
+      <TokensPage />,
+      new URL(window.location.href).searchParams
+    );
+    expect(screen.getByRole('table', { name: 'Tokens' })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.getInventorySummary).toHaveBeenCalledTimes(1);
+    expect(api.getAssets).toHaveBeenCalledTimes(1);
+    expect(api.getAssets).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'token', standard: 'xudt' })
+    );
+  });
+
   it('marks total supply as raw when token decimals are unknown', async () => {
     // An unknown-decimals token must never render like a real 0-decimals
     // token: 1000000 base units is not "1,000,000 tokens".
@@ -571,14 +594,45 @@ describe('Tokens Inventory Page', () => {
     });
   });
 
+  // Polish 2026-11-26, M1 step 4 (finding 1.2): drawn as each read came, the totals' parts stood
+  // above the list and pushed it down, and the rows pushed the charts line down.
+  it('draws the controls, the list and the charts line once the totals and the list have answered', async () => {
+    let answer!: (page: typeof mockTokenAssets) => void;
+    vi.mocked(api.getAssets).mockReturnValue(
+      new Promise((done) => {
+        answer = done;
+      })
+    );
+    render(<TokensPage />);
+    await waitFor(() => expect(api.getInventorySummary).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText('Loading inventory…')).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText('search by name')).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Charts of these numbers' })).toBeNull();
+    answer(mockTokenAssets);
+    expect(await screen.findByPlaceholderText('search by name')).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'Charts of these numbers' })).toBeInTheDocument();
+    expect(screen.queryByText('Loading inventory…')).toBeNull();
+    // a later search says it is loading in the list's place; the controls and the charts stay
+    vi.mocked(api.getAssets).mockReturnValue(new Promise(() => {}));
+    fireEvent.change(screen.getByPlaceholderText('search by name'), { target: { value: 'zz' } });
+    await waitFor(() =>
+      expect(api.getAssets).toHaveBeenCalledWith(expect.objectContaining({ search: 'zz' }))
+    );
+    expect(screen.getByPlaceholderText('search by name')).toBeInTheDocument();
+    expect(screen.getByRole('navigation', { name: 'Charts of these numbers' })).toBeInTheDocument();
+  });
+
   it('handles search functionality', async () => {
     vi.mocked(api.getAssets).mockResolvedValue(mockTokenAssets);
 
     render(<TokensPage />);
 
     // F2 objects (IV-07): the board's search box filters as you type; there is no button. Its
-    // placeholder is lowercase without dots, as the header's (U-01, R2).
-    const searchInput = screen.getByPlaceholderText('search by name');
+    // placeholder is lowercase without dots, as the header's (U-01, R2). Re-pinned on purpose
+    // (polish 2026-11-26, M1 step 4): the controls are drawn with the list, once the page's first
+    // reads have answered.
+    const searchInput = await screen.findByPlaceholderText('search by name');
     fireEvent.change(searchInput, { target: { value: 'test' } });
 
     await waitFor(() => {

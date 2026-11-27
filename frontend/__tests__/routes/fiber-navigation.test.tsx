@@ -1,7 +1,6 @@
-import { MemoryRouter, useLocation, useRoutes } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@/__tests__/utils/test-utils';
-import { createAppRouter } from '@/src/routes/router';
+import { screen, waitFor, within } from '@/__tests__/utils/test-utils';
+import { renderAppRoutes } from '@/__tests__/utils/app-routes';
 
 vi.mock('@/components/command-palette', () => ({
   CommandPalette: () => null,
@@ -31,26 +30,10 @@ vi.mock('@/app/fiber/channels/page', () => ({
   default: () => <div>fiber channels page</div>,
 }));
 
-function AppHarness() {
-  const location = useLocation();
-  const element = useRoutes(createAppRouter());
-
-  return (
-    <>
-      <div data-testid="pathname">{location.pathname}</div>
-      {/* the frame renders the header (visual finish V6) */}
-      {element}
-    </>
-  );
-}
-
+// the frame renders the header (visual finish V6)
 describe('fiber navigation', () => {
   it('renders the fiber channels route instead of the 404 page', async () => {
-    render(
-      <MemoryRouter initialEntries={['/mainnet/fiber/channels']}>
-        <AppHarness />
-      </MemoryRouter>
-    );
+    renderAppRoutes('/mainnet/fiber/channels');
 
     expect(await screen.findByText('fiber channels page')).toBeInTheDocument();
     expect(screen.getByTestId('pathname')).toHaveTextContent('/mainnet/fiber/channels');
@@ -58,11 +41,7 @@ describe('fiber navigation', () => {
   });
 
   it('does not expose a stale Fiber header link after the nav refresh', async () => {
-    render(
-      <MemoryRouter initialEntries={['/mainnet']}>
-        <AppHarness />
-      </MemoryRouter>
-    );
+    renderAppRoutes('/mainnet');
 
     await screen.findByText('home page');
     await waitFor(() => {

@@ -350,6 +350,38 @@ describe('ScriptsPage', () => {
   });
 });
 
+// Polish 2026-11-26, M1 step 4 (finding 1.2): drawn as each read came, the hero's figure and then
+// the list's rows pushed the list, the evidence and the charts line down the first screen.
+describe('ScriptsPage while its first reads are on their way', () => {
+  it('draws nothing under its lede until the summary and the list have both answered', async () => {
+    let answerList!: (page: typeof mockScriptsResponse) => void;
+    vi.mocked(api.getScripts).mockImplementation((params = {}) =>
+      params.limit === 1
+        ? Promise.resolve(mockScriptsResponse)
+        : new Promise((done) => {
+            answerList = done;
+          })
+    );
+    render(<ScriptsPage />);
+    expect(screen.getByRole('heading', { level: 1, name: 'Scripts' })).toBeInTheDocument();
+    await waitFor(() => expect(answerList).toBeTypeOf('function'));
+    // the summary has answered; the list has not
+    await waitFor(() => expect(vi.mocked(api.getScripts).mock.results[0]?.type).toBe('return'));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText('Loading scripts…')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Script list' })).toBeNull();
+    expect(screen.queryByText('Loading the script summary…')).toBeNull();
+    expect(document.getElementById('evidence')).toBeNull();
+    expect(screen.queryByRole('navigation', { name: 'Charts of these numbers' })).toBeNull();
+
+    answerList(mockScriptsResponse);
+    expect(await screen.findByRole('region', { name: 'Script list' })).toBeInTheDocument();
+    expect(document.getElementById('evidence')).not.toBeNull();
+    expect(screen.getByRole('navigation', { name: 'Charts of these numbers' })).toBeInTheDocument();
+    expect(screen.queryByText('Loading scripts…')).toBeNull();
+  });
+});
+
 // A1 review fix, round 2: a read paused offline, or in a hidden tab between retries, is still
 // awaited; the section says it is loading, never "no …" or "failed", and resumes with the data.
 describe('ScriptsPage while its read is paused', () => {

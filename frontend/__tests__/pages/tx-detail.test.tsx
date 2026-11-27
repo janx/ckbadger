@@ -6,9 +6,16 @@ import { act, screen, waitFor, fireEvent, within } from '@testing-library/react'
 import { render } from '@/__tests__/utils/test-utils';
 import { loadUnderStillClock, T0, tick } from '@/__tests__/utils/still-clock';
 import { feedSamples } from '@/__tests__/msw/fixtures/home';
-import TransactionDetailPage from '@/app/tx/[hash]/client-page';
+import TransactionDetailPage, { firstReads } from '@/app/tx/[hash]/client-page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import { ErrorBoundary } from '@/components/error-boundary';
-import { api, ApiRequestError, type TransactionCellDisplay } from '@/lib/api';
+import {
+  api,
+  ApiRequestError,
+  type GlobalActivity,
+  type TransactionCellDisplay,
+  type TransactionDetailWithActivity,
+} from '@/lib/api';
 import { scriptLookupKey } from '@/lib/script-pair';
 import { useCyclesCalculation } from '@/hooks/useCyclesCalculation';
 import { TYPE_ID_CODE_HASH } from '@/lib/tx-continuity';
@@ -53,8 +60,13 @@ const mockReplace = vi.fn((url: string) => {
   mockSearchParams = new URLSearchParams(query);
 });
 
-function createCommittedTransactionDetail(): Awaited<ReturnType<typeof api.getTransactionDetail>> {
+/**
+ * The page's one read (lane A2): the committed transaction with its activity, an object transfer
+ * (`activity=true` carries the activity route's answer).
+ */
+function createCommittedTransactionDetail(): TransactionDetailWithActivity {
   return {
+    activity: { ...feedSamples.objectTransfer, txHash: TX_HASH },
     hash: TX_HASH,
     status: 'committed',
     blockNumber: 18661531,
@@ -190,7 +202,7 @@ function createCommittedTransactionDetail(): Awaited<ReturnType<typeof api.getTr
     headerDeps: [],
     cellbaseWitness: null,
     feePaidBy: [],
-  } as Awaited<ReturnType<typeof api.getTransactionDetail>>;
+  } as Awaited<ReturnType<typeof api.getTransactionWithActivity>>;
 }
 
 const GENESIS_DEP_GROUP_TX_HASH =
@@ -207,7 +219,7 @@ const ZERO_LOCK_ADDRESS = 'ckb1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
  * 8 + 33 + 76 bytes).
  */
 function createGenesisDepGroupTransactionDetail(): Awaited<
-  ReturnType<typeof api.getTransactionDetail>
+  ReturnType<typeof api.getTransactionWithActivity>
 > {
   const tx = createCommittedTransactionDetail();
   const zeroLock = { codeHash: `0x${'0'.repeat(64)}`, hashType: 'data', args: '0x' };
@@ -222,6 +234,7 @@ function createGenesisDepGroupTransactionDetail(): Awaited<
   };
   return {
     ...tx,
+    activity: GENESIS_DEP_GROUP_ACTIVITY,
     hash: GENESIS_DEP_GROUP_TX_HASH,
     blockNumber: 0,
     index: 1,
@@ -273,7 +286,7 @@ function createGenesisDepGroupTransactionDetail(): Awaited<
     ],
     witnessDetails: [],
     witnesses: [],
-  } as Awaited<ReturnType<typeof api.getTransactionDetail>>;
+  } as Awaited<ReturnType<typeof api.getTransactionWithActivity>>;
 }
 
 /**
@@ -283,7 +296,7 @@ function createGenesisDepGroupTransactionDetail(): Awaited<
  */
 const GENESIS_DEP_GROUP_ACTIVITY = JSON.parse(
   '{"txHash":"0x71a7ba8fc96349fea0ed3a5c47992e3b4084b031a42264a018e0072e8172e46c","blockNumber":0,"txIndex":1,"timestamp":"1573852190812","isCellbase":false,"protocolActions":[],"typeCalls":[],"lockCalls":[{"lockCodeHash":"0x0000000000000000000000000000000000000000000000000000000000000000","lockHashType":"data","lockArgs":"0x","scriptHash":"0x77c93b0632b5b6c3ef922c5b7cea208fb0a7c427a13d50e13d3fefad17e0c590","lockScriptName":"Zero Lock","decoded":null,"decodeError":null}],"participants":[{"address":"ckb1qpcf7076zt6krnavly3883t6nrlduxy28ud9nv0c3rg387wvuzryjq9h89s7gmv7kyvd8hsar68npva00wlnzcqgh76tz","lockHash":"0x64b2aa1eadd2ad55a37296d7624c1c822156eee760506a9b67db51badebfdea2","lockHashPrefix":null,"lockKind":null,"roles":[],"ckbDelta":"-23400000000","usedDelta":"-6100000000","itemDeltas":[],"tags":128},{"address":"ckb1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq4maw7d","lockHash":"0x77c93b0632b5b6c3ef922c5b7cea208fb0a7c427a13d50e13d3fefad17e0c590","lockHashPrefix":null,"lockKind":"Zero Lock","roles":[],"ckbDelta":"23400000000","usedDelta":"23400000000","itemDeltas":[],"tags":0}],"participantCount":2,"partyIds":[["0x64b2aa1eadd2ad55a37296d7624c1c822156eee7",128],["0x77c93b0632b5b6c3ef922c5b7cea208fb0a7c427",0]],"feePayer":null,"items":[]}'
-) as Awaited<ReturnType<typeof api.getTransactionActivity>>;
+) as GlobalActivity;
 
 /** The keys the API omits (never nulls) for a transaction it has not indexed (TX-06). */
 const UNINDEXED_KEYS = [
@@ -298,16 +311,20 @@ const UNINDEXED_KEYS = [
   'outputsCommonKnowledgeSize',
 ] as const;
 
-function createPendingTransactionDetail(): Awaited<ReturnType<typeof api.getTransactionDetail>> {
+function createPendingTransactionDetail(): Awaited<
+  ReturnType<typeof api.getTransactionWithActivity>
+> {
   // Match the API wire shape for pending txs: `skip_serializing_if` omits these keys
   // (undefined), not JSON null — that previously crashed the page.
   const detail = {
     ...createCommittedTransactionDetail(),
+    // no committed activity exists yet (lane A2)
+    activity: null,
     status: 'pending',
     pendingSince: '2026-03-12T12:00:00Z',
     feeRate: null,
     txSize: null,
-  } as Awaited<ReturnType<typeof api.getTransactionDetail>>;
+  } as Awaited<ReturnType<typeof api.getTransactionWithActivity>>;
   for (const key of UNINDEXED_KEYS) delete detail[key];
   return detail;
 }
@@ -318,15 +335,17 @@ function createPendingTransactionDetail(): Awaited<ReturnType<typeof api.getTran
  * block time, confirmations and tx index are not.
  */
 function createCommittedAwaitingIndexTransactionDetail(): Awaited<
-  ReturnType<typeof api.getTransactionDetail>
+  ReturnType<typeof api.getTransactionWithActivity>
 > {
   const detail = {
     ...createCommittedTransactionDetail(),
+    // no committed activity exists yet (lane A2)
+    activity: null,
     status: 'committed',
     poolStatus: 'committed_awaiting_index',
     blockNumber: 123,
     blockHash: '0xcccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc',
-  } as Awaited<ReturnType<typeof api.getTransactionDetail>>;
+  } as Awaited<ReturnType<typeof api.getTransactionWithActivity>>;
   for (const key of ['index', 'timestamp', 'confirmations'] as const) delete detail[key];
   return detail;
 }
@@ -338,9 +357,8 @@ vi.mock('@/lib/api', async () => {
   return {
     ...actual,
     api: {
-      getTransactionDetail: vi.fn(),
+      getTransactionWithActivity: vi.fn(),
       getTransactionGraph: vi.fn(),
-      getTransactionActivity: vi.fn(),
       getTransactionCellDeps: vi.fn(),
       getTransactionLifecycle: vi.fn(),
       lookupScripts: vi.fn(),
@@ -399,7 +417,7 @@ describe('TransactionDetailPage', () => {
     });
     mockSearchParams = new URLSearchParams();
 
-    vi.mocked(api.getTransactionDetail).mockResolvedValue(createCommittedTransactionDetail());
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue(createCommittedTransactionDetail());
 
     // the registry's names, each by its script's pair (lane rd/api-lock-names)
     vi.mocked(api.lookupScripts).mockResolvedValue({
@@ -435,10 +453,6 @@ describe('TransactionDetailPage', () => {
       },
     });
 
-    vi.mocked(api.getTransactionActivity).mockResolvedValue({
-      ...feedSamples.objectTransfer,
-      txHash: TX_HASH,
-    });
     vi.mocked(api.getTransactionGraph).mockResolvedValue({ nodes: [], links: [] });
     vi.mocked(api.getTransactionCellDeps).mockResolvedValue([]);
     vi.mocked(api.getTransactionLifecycle).mockResolvedValue({
@@ -461,7 +475,7 @@ describe('TransactionDetailPage', () => {
   // Visual finish V8: the page loads as the shared detail skeleton, not a bare block.
   it('shows the detail skeleton while the transaction loads, then the page', async () => {
     let resolve!: (value: ReturnType<typeof createCommittedTransactionDetail>) => void;
-    vi.mocked(api.getTransactionDetail).mockReturnValue(
+    vi.mocked(api.getTransactionWithActivity).mockReturnValue(
       new Promise((done) => {
         resolve = done;
       })
@@ -487,6 +501,190 @@ describe('TransactionDetailPage', () => {
       // re-pinned on purpose (lane D2, "said once"): no fee line; the fee is in the status strip
       'common knowledge unchanged.',
     ]);
+  });
+
+  /** Every text the page's h1 had, in order, from now on. */
+  function h1Texts() {
+    const texts: string[] = [];
+    const note = () => {
+      const h1 = document.querySelector('h1');
+      if (h1 && h1.textContent !== texts[texts.length - 1]) texts.push(h1.textContent ?? '');
+    };
+    const watch = new MutationObserver(note);
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    return { texts, stop: () => watch.disconnect() };
+  }
+
+  // Polish 2026-11-26, M1 step 3 (finding 1.2): a committed transaction's head is its activity's
+  // headline; it was drawn `Transaction` while the activity was on its way, then renamed, and the
+  // sections the activity decides were inserted above the cells. The skeleton stands until the read
+  // that decides the head has answered: since lane A2 one read, the transaction with its activity
+  // (re-pinned on purpose: it waited for the activity's own read, after the transaction's).
+  it('heads a committed transaction once its activity has answered: never "Transaction" first', async () => {
+    let answer!: (read: TransactionDetailWithActivity) => void;
+    vi.mocked(api.getTransactionWithActivity).mockReturnValue(
+      new Promise((done) => {
+        answer = done;
+      })
+    );
+    const h1 = h1Texts();
+    render(<TransactionDetailPage />);
+    // the read is on its way: the skeleton stands
+    await waitFor(() => expect(api.getTransactionWithActivity).toHaveBeenCalledWith(TX_HASH));
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    expect(screen.queryByTestId('tx-cells-frame')).toBeNull();
+
+    answer(createCommittedTransactionDetail());
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Object transfer' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+    h1.stop();
+    expect(h1.texts).toEqual(['Object transfer']);
+  });
+
+  // Lane A2 (polish 2026-11-26, M1 step 3; finding 1.2): a pool transaction that commits while its
+  // page is open is news, not a load. The poll's answer that first says committed carries the
+  // activity too, so the page stays mounted: its head changes in place, in one render, nothing under
+  // the head is drawn again (a reader scrolled down stays where they were) and no skeleton shows.
+  // It went pool page → skeleton (its activity read) → committed page, and back to the top.
+  it('changes the head of a pool transaction that commits under the reader in place: no skeleton, the page kept', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(api.getTransactionWithActivity)
+      .mockResolvedValueOnce(createPendingTransactionDetail())
+      .mockResolvedValue(createCommittedTransactionDetail());
+    render(<TransactionDetailPage />);
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Waiting in the pool' });
+    const witnesses = screen.getByTestId('tx-witness-tab');
+    const h1 = h1Texts();
+    let skeletons = 0;
+    const watch = new MutationObserver(() => {
+      if (screen.queryByRole('status', { name: 'Loading …' })) skeletons += 1;
+    });
+    watch.observe(document.body, { childList: true, subtree: true });
+
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    await waitFor(() => expect(screen.getByTestId('tx-cells-frame')).toBeInTheDocument());
+    watch.disconnect();
+    h1.stop();
+    expect(skeletons).toBe(0);
+    expect(h1.texts).toEqual(['Object transfer']);
+    // the same nodes: the head's h1 and the evidence under it, not drawn again
+    expect(screen.getByRole('heading', { level: 1 })).toBe(heading);
+    expect(screen.getByTestId('tx-witness-tab')).toBe(witnesses);
+  });
+
+  // Re-pinned on purpose (lane A2): the activity no longer fails apart from the transaction, which
+  // carries it (an activity the API cannot build fails the one read, as the page's read failure).
+  // A committed answer that does not carry it (an API that does not know `activity=true`) is the
+  // failure the page can still meet: it keeps its word and says so in the summary's place.
+  // READ-C C3 (after lane A2): a pool transaction that leaves the pool without committing (evicted,
+  // rejected, replaced) is answered 404 by the next poll. The query kept the old pending answer as
+  // its data, so the poll went on every 3 s for ever and the page went on saying "Waiting in the
+  // pool". What the page shows is what the API answers now: the poll's 404 stops the polling and
+  // the page is what this URL shows on a fresh load, the not-found page for a transaction hash.
+  it('stops polling a pool transaction the next poll does not find, and is the not-found page a fresh load is', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(api.getTransactionWithActivity)
+      .mockResolvedValueOnce(createPendingTransactionDetail())
+      .mockRejectedValue(new ApiRequestError(404, 'not_found', 'transaction absent'));
+    render(<TransactionDetailPage />);
+    await screen.findByRole('heading', { level: 1, name: 'Waiting in the pool' });
+
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    await waitFor(() => expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(2));
+    // the fresh load's page (the 404 test below): its words and its checked endpoint, once
+    expect(await screen.findByText('no transaction with this hash.')).toBeInTheDocument();
+    expect(document.querySelector('.error-facts [data-endpoint]')).toHaveTextContent(
+      `/transactions/${TX_HASH.slice(0, 10)}…${TX_HASH.slice(-6)}/detail`
+    );
+    // nothing of the pool answer stays on screen
+    expect(screen.queryByText('Waiting in the pool')).toBeNull();
+    expect(screen.queryByText(/Unable to refresh transaction/)).toBeNull();
+    expect(screen.queryByTestId('tx-witness-tab')).toBeNull();
+    // and it asks no more
+    await act(() => vi.advanceTimersByTimeAsync(5 * 3000));
+    expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(2);
+  });
+
+  // READ-C C3's neighbour (a): a poll the node or the API cannot answer for now (a 5xx, the
+  // awaiting-inputs 503 has its own test below) is no answer about the transaction: the page keeps
+  // what it shows, says the refresh failed, and keeps asking.
+  it('keeps a pool transaction and keeps polling through a poll that fails with a 5xx', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.mocked(api.getTransactionWithActivity)
+      .mockResolvedValueOnce(createPendingTransactionDetail())
+      .mockRejectedValueOnce(new ApiRequestError(502, 'bad_gateway', 'the node did not answer'))
+      .mockResolvedValue(createPendingTransactionDetail());
+    render(<TransactionDetailPage />);
+    const heading = await screen.findByRole('heading', { level: 1, name: 'Waiting in the pool' });
+
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    await waitFor(() => expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(2));
+    expect(await screen.findByText(/Unable to refresh transaction/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toBe(heading);
+
+    await act(() => vi.advanceTimersByTimeAsync(3000));
+    await waitFor(() => expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.queryByText(/Unable to refresh transaction/)).toBeNull());
+    expect(screen.getByRole('heading', { level: 1 })).toBe(heading);
+  });
+
+  it('heads a committed transaction answered without its activity with its word, the failure said in its place', async () => {
+    const { activity: _carried, ...answer } = createCommittedTransactionDetail();
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue(
+      answer as TransactionDetailWithActivity
+    );
+    render(<TransactionDetailPage />);
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Transaction');
+    expect(screen.getByTestId('tx-cells-frame')).toBeInTheDocument();
+    expect(screen.getByText(/Cannot read activity for/)).toHaveTextContent(
+      'the transaction was answered without it'
+    );
+  });
+
+  it('heads a pool transaction and one being indexed at once: they have no activity to wait for', async () => {
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue(createPendingTransactionDetail());
+    const view = render(<TransactionDetailPage />);
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(
+      'Waiting in the pool'
+    );
+    view.unmount();
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue(
+      createCommittedAwaitingIndexTransactionDetail()
+    );
+    render(<TransactionDetailPage />);
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(
+      'Committed, being indexed'
+    );
+    // one read each, nothing more to wait for
+    expect(vi.mocked(api.getTransactionWithActivity).mock.calls).toEqual([[TX_HASH], [TX_HASH]]);
+  });
+
+  // Lane A3: the route warms the page's one read before the navigation commits; the page then
+  // draws at once on it, and asks it no more.
+  it('draws at once on its warmed read, asked once', async () => {
+    // READ-D D6: the first screen's other reads (the scripts' names, the cell deps, the lifecycle)
+    // are STARTED by the warm-up beside the awaited one, as they were asked before it
+    const started = () => {
+      expect(api.lookupScripts).toHaveBeenCalledTimes(1);
+      expect(api.getTransactionCellDeps).toHaveBeenCalledTimes(1);
+      expect(api.getTransactionLifecycle).toHaveBeenCalledTimes(1);
+    };
+    await renderWarmed(
+      firstReads,
+      { hash: TX_HASH },
+      <TransactionDetailPage />,
+      new URLSearchParams(),
+      started
+    );
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(1);
+    started();
   });
 
   it('requests missing executed-group cycles without discarding the measured transaction total', async () => {
@@ -517,7 +715,7 @@ describe('TransactionDetailPage', () => {
       confirmations: 4,
     });
     const detail = createCommittedTransactionDetail();
-    vi.mocked(api.getTransactionDetail).mockResolvedValue({
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue({
       ...detail,
       index: 1,
       blockNumber: 101,
@@ -596,7 +794,7 @@ describe('TransactionDetailPage', () => {
   it('renders a pool transaction whose pendingSince is 2 s after this device’s now', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date('2026-03-12T11:59:58Z'));
-    vi.mocked(api.getTransactionDetail).mockResolvedValue(createPendingTransactionDetail());
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue(createPendingTransactionDetail());
     render(<TransactionDetailPage />);
     expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(
       'Waiting in the pool'
@@ -624,10 +822,10 @@ describe('TransactionDetailPage', () => {
     async (_, label, patch) => {
       vi.useFakeTimers({ now: T0 });
       try {
-        vi.mocked(api.getTransactionDetail).mockResolvedValue({
+        vi.mocked(api.getTransactionWithActivity).mockResolvedValue({
           ...createCommittedTransactionDetail(),
           ...patch,
-        } as Awaited<ReturnType<typeof api.getTransactionDetail>>);
+        } as Awaited<ReturnType<typeof api.getTransactionWithActivity>>);
         const { unmount } = render(<TransactionDetailPage />);
         const fact = () => screen.queryByText(label, { selector: 'dt' })?.parentElement;
         await loadUnderStillClock(() => fact() != null);
@@ -662,7 +860,7 @@ describe('TransactionDetailPage', () => {
   });
   it('marks genesis transactions as outside canonical replay and keeps zero cycles', async () => {
     const tx = createCommittedTransactionDetail();
-    vi.mocked(api.getTransactionDetail).mockResolvedValue({
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue({
       ...tx,
       blockNumber: 0,
       cycles: 0,
@@ -678,8 +876,9 @@ describe('TransactionDetailPage', () => {
   // Review 45fd finding 5 (ruling D6): issuance happens in a cellbase, not in "a transaction of
   // block 0"; the genesis dep-group transaction conserves and pays no fee.
   it('reads the genesis dep-group transaction as a conserving transfer with no fee', async () => {
-    vi.mocked(api.getTransactionDetail).mockResolvedValue(createGenesisDepGroupTransactionDetail());
-    vi.mocked(api.getTransactionActivity).mockResolvedValue(GENESIS_DEP_GROUP_ACTIVITY);
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue(
+      createGenesisDepGroupTransactionDetail()
+    );
     render(<TransactionDetailPage />);
     expect(await screen.findByRole('heading', { name: 'What moved' })).toBeInTheDocument();
     expect(screen.queryByTestId('activity-read-error')).toBeNull();
@@ -724,8 +923,9 @@ describe('TransactionDetailPage', () => {
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const [first, ...rest] = feedSamples.objectTransfer.participants;
-      vi.mocked(api.getTransactionActivity).mockResolvedValue(
-        activityRead({
+      vi.mocked(api.getTransactionWithActivity).mockResolvedValue({
+        ...createCommittedTransactionDetail(),
+        activity: activityRead({
           ...feedSamples.objectTransfer,
           recognizedTypes: [],
           txHash: TX_HASH,
@@ -735,8 +935,8 @@ describe('TransactionDetailPage', () => {
             itemDeltas: [],
             ...(i === 0 ? { ckbDelta: 'abc' } : {}),
           })),
-        })
-      );
+        }),
+      });
       render(
         <ErrorBoundary fallback={<p>page-level boundary</p>}>
           <TransactionDetailPage />
@@ -780,7 +980,7 @@ describe('TransactionDetailPage', () => {
   });
 
   it('renders pending placeholders while committed-only queries stay disabled', async () => {
-    vi.mocked(api.getTransactionDetail).mockResolvedValue(createPendingTransactionDetail());
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue(createPendingTransactionDetail());
 
     render(<TransactionDetailPage />);
 
@@ -792,7 +992,7 @@ describe('TransactionDetailPage', () => {
     expect(screen.getByText('Cell graph')).toBeInTheDocument();
 
     await waitFor(() => {
-      expect(api.getTransactionDetail).toHaveBeenCalledWith(TX_HASH);
+      expect(api.getTransactionWithActivity).toHaveBeenCalledWith(TX_HASH);
     });
 
     expect(api.getTransactionGraph).not.toHaveBeenCalled();
@@ -804,7 +1004,7 @@ describe('TransactionDetailPage', () => {
 
   it('serves a committed-but-unindexed transaction provisionally and polls until it is indexed', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    vi.mocked(api.getTransactionDetail)
+    vi.mocked(api.getTransactionWithActivity)
       .mockResolvedValueOnce(createCommittedAwaitingIndexTransactionDetail())
       .mockResolvedValueOnce(createCommittedAwaitingIndexTransactionDetail())
       .mockResolvedValue(createCommittedTransactionDetail());
@@ -823,19 +1023,19 @@ describe('TransactionDetailPage', () => {
     ).toEqual(['status', 'block', 'fee']);
     expect(screen.getAllByText('pending…').length).toBeGreaterThan(0);
     expect(screen.queryByText(/confirmations?$/i)).not.toBeInTheDocument();
-    expect(api.getTransactionDetail).toHaveBeenCalledTimes(1);
+    expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(1);
     // C2: in a block the store has not indexed yet, its stone is dashed; no cells, no seam seal.
     expectHeadStone('unpressed');
     expect(document.querySelector('[data-seam-seal]')).toBeNull();
 
     // Still provisional: the page keeps asking until the store has it.
     await act(() => vi.advanceTimersByTimeAsync(3000));
-    await waitFor(() => expect(api.getTransactionDetail).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(2));
     expect(screen.getAllByRole('link', { name: '#123' }).length).toBeGreaterThan(0);
 
     // Indexed: `poolStatus` is gone, the committed view renders, polling stops.
     await act(() => vi.advanceTimersByTimeAsync(3000));
-    await waitFor(() => expect(api.getTransactionDetail).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(3));
     expect(await screen.findByText(fullText(/4\s+confirmations/))).toBeInTheDocument();
     expect(screen.queryByText('confirming')).not.toBeInTheDocument();
     // Indexed: the same stone, pressed, and pressed again across its cells (C11: its two halves,
@@ -849,12 +1049,12 @@ describe('TransactionDetailPage', () => {
       ).toHaveLength(2);
 
     await act(() => vi.advanceTimersByTimeAsync(9000));
-    expect(api.getTransactionDetail).toHaveBeenCalledTimes(3);
+    expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(3);
   });
 
   it('keeps polling through a transient 503 for unresolvable inputs, then renders the transaction', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    vi.mocked(api.getTransactionDetail)
+    vi.mocked(api.getTransactionWithActivity)
       .mockRejectedValueOnce(inputsNotYetResolvable())
       .mockResolvedValue(createPendingTransactionDetail());
 
@@ -872,10 +1072,10 @@ describe('TransactionDetailPage', () => {
     // C2: no transaction yet, so no stone.
     expectNoSeal();
     expect(screen.queryByText('Failed to load transaction')).not.toBeInTheDocument();
-    expect(api.getTransactionDetail).toHaveBeenCalledTimes(1);
+    expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(1);
 
     await act(() => vi.advanceTimersByTimeAsync(3000));
-    await waitFor(() => expect(api.getTransactionDetail).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(2));
 
     // re-pinned on purpose (lane D2): the strip's label, lowercase (the rail's "Pending since")
     expect(await screen.findByText('pending since')).toBeInTheDocument();
@@ -887,7 +1087,7 @@ describe('TransactionDetailPage', () => {
 
   it('keeps showing a pending transaction when a later poll answers 503 for its inputs', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    vi.mocked(api.getTransactionDetail)
+    vi.mocked(api.getTransactionWithActivity)
       .mockResolvedValueOnce(createPendingTransactionDetail())
       .mockRejectedValueOnce(inputsNotYetResolvable())
       .mockResolvedValue(createPendingTransactionDetail());
@@ -897,17 +1097,17 @@ describe('TransactionDetailPage', () => {
     expect(await screen.findByText('pending since')).toBeInTheDocument();
 
     await act(() => vi.advanceTimersByTimeAsync(3000));
-    await waitFor(() => expect(api.getTransactionDetail).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(2));
     expect(screen.getByText('pending since')).toBeInTheDocument();
     expect(screen.queryByText('Failed to load transaction')).not.toBeInTheDocument();
 
     // Still polling after the 503.
     await act(() => vi.advanceTimersByTimeAsync(3000));
-    await waitFor(() => expect(api.getTransactionDetail).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(3));
   });
 
   it('treats any other 503 as a failure, not as a pending transaction', async () => {
-    vi.mocked(api.getTransactionDetail).mockRejectedValueOnce(
+    vi.mocked(api.getTransactionWithActivity).mockRejectedValueOnce(
       new ApiRequestError(503, 'unknown_error', 'upstream down')
     );
 
@@ -927,7 +1127,7 @@ describe('TransactionDetailPage', () => {
     render(<TransactionDetailPage />);
 
     await waitFor(() => {
-      expect(api.getTransactionDetail).toHaveBeenCalled();
+      expect(api.getTransactionWithActivity).toHaveBeenCalled();
     });
 
     fireEvent.click(await screen.findByText('Raw data'));
@@ -944,7 +1144,7 @@ describe('TransactionDetailPage', () => {
     render(<TransactionDetailPage />);
 
     await waitFor(() => {
-      expect(api.getTransactionDetail).toHaveBeenCalled();
+      expect(api.getTransactionWithActivity).toHaveBeenCalled();
     });
 
     const fallbackLabel = `type: ${TYPE_CODE_HASH.slice(0, 10)}...${TYPE_CODE_HASH.slice(-8)}`;
@@ -1001,7 +1201,7 @@ describe('TransactionDetailPage', () => {
   });
 
   it('links a pool transaction’s inputs to the cells it spends; its outputs are not cells yet (L1)', async () => {
-    vi.mocked(api.getTransactionDetail).mockResolvedValue(createPendingTransactionDetail());
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue(createPendingTransactionDetail());
     render(<TransactionDetailPage />);
     const matrix = await screen.findByRole('table', { name: 'Script groups' });
     const input = within(matrix).getByRole('link', { name: 'in #0' });
@@ -1102,7 +1302,7 @@ describe('TransactionDetailPage', () => {
 
     it('asks for the graph only while it is open and Raw data around it is too', async () => {
       vi.useFakeTimers({ shouldAdvanceTime: true });
-      vi.mocked(api.getTransactionDetail)
+      vi.mocked(api.getTransactionWithActivity)
         .mockResolvedValueOnce(createCommittedAwaitingIndexTransactionDetail())
         .mockResolvedValue(createCommittedTransactionDetail());
       render(<TransactionDetailPage />);
@@ -1115,7 +1315,7 @@ describe('TransactionDetailPage', () => {
       await waitFor(() => expect(details('Raw data')).not.toHaveAttribute('open'));
       // indexed: the graph could be read now, but nothing shows it
       await act(() => vi.advanceTimersByTimeAsync(3000));
-      await waitFor(() => expect(api.getTransactionDetail).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(2));
       expect(await screen.findByText(fullText(/4\s+confirmations/))).toBeInTheDocument();
       expect(api.getTransactionGraph).not.toHaveBeenCalled();
       // Raw data opened again: the graph is open inside it, and asked for
@@ -1151,7 +1351,7 @@ describe('TransactionDetailPage', () => {
     render(<TransactionDetailPage />);
 
     await waitFor(() => {
-      expect(api.getTransactionDetail).toHaveBeenCalled();
+      expect(api.getTransactionWithActivity).toHaveBeenCalled();
     });
 
     expect(await screen.findByTestId('tx-witness-tab')).toBeInTheDocument();
@@ -1214,7 +1414,7 @@ describe('TransactionDetailPage', () => {
   // inside it whether there is a note at all; a witness with nothing to name gets no empty line.
   it('draws no empty note under a witness that has nothing to name', async () => {
     const tx = createCommittedTransactionDetail();
-    vi.mocked(api.getTransactionDetail).mockResolvedValue({
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue({
       ...tx,
       witnessDetails: [tx.witnessDetails![0], { index: 1, size: 0, kind: 'empty', fields: [] }],
       witnesses: [tx.witnesses[0], '0x'],
@@ -1231,7 +1431,7 @@ describe('TransactionDetailPage', () => {
   });
 
   it('labels unavailable witness bytes without claiming the transaction has zero witnesses', async () => {
-    vi.mocked(api.getTransactionDetail).mockResolvedValue({
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue({
       ...createCommittedTransactionDetail(),
       witnesses: [],
       witnessesAvailable: false,
@@ -1246,7 +1446,7 @@ describe('TransactionDetailPage', () => {
   it('decodes .cell records next to the witness that carries them', async () => {
     const address =
       'ckt1qrfrwcdnvssswdwpn3s9v8fp87emat306ctjwsm3nmlkjg8qyza2cqgqq9x75zu4l7gld606r6eyd00m4lzy3zkxkq4nywzu';
-    vi.mocked(api.getTransactionDetail).mockResolvedValue({
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue({
       ...createCommittedTransactionDetail(),
       dotcellNames: [
         {
@@ -1317,7 +1517,7 @@ describe('TransactionDetailPage', () => {
     render(<TransactionDetailPage />);
 
     await waitFor(() => {
-      expect(api.getTransactionDetail).toHaveBeenCalled();
+      expect(api.getTransactionWithActivity).toHaveBeenCalled();
     });
 
     expect(await screen.findByTestId('tx-witness-tab')).toBeInTheDocument();
@@ -1381,7 +1581,7 @@ describe('TransactionDetailPage', () => {
     ).toHaveTextContent('attached, runs when spent');
     expect(screen.getByTestId('tx-groups-ran')).toHaveTextContent('2 ran, 4,446,651 cycles');
     expect(await screen.findByRole('heading', { name: 'Balance changes' })).toBeInTheDocument();
-    expect(api.getTransactionActivity).toHaveBeenCalledWith(TX_HASH);
+    expect(api.getTransactionWithActivity).toHaveBeenCalledWith(TX_HASH);
   });
 
   it('links expanded dep groups and highlights their exact script members', async () => {
@@ -1419,7 +1619,7 @@ describe('TransactionDetailPage', () => {
   it('keeps a same-hash output lock separate from the executed input lock during hover', async () => {
     const tx = createCommittedTransactionDetail();
     tx.scriptGroups![2].scriptHash = tx.scriptGroups![0].scriptHash;
-    vi.mocked(api.getTransactionDetail).mockResolvedValue(tx);
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue(tx);
     render(<TransactionDetailPage />);
     fireEvent.mouseEnter(await screen.findByTestId('tx-io-input-0'));
     expect(document.querySelector(`[data-group-row="lock:run:${INPUT_LOCK}"]`)).toHaveAttribute(
@@ -1450,7 +1650,7 @@ describe('TransactionDetailPage', () => {
     };
     tx.inputs![0].display = display;
     tx.outputs![0].display = display;
-    vi.mocked(api.getTransactionDetail).mockResolvedValue(tx);
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue(tx);
     render(<TransactionDetailPage />);
 
     const continuity = await screen.findByRole('button', { name: 'same file cell continues' });
@@ -1486,7 +1686,7 @@ describe('TransactionDetailPage', () => {
     tx.inputs![0].type = typeId;
     tx.outputs![0].type = typeId;
     tx.scriptGroups![1].script = typeId;
-    vi.mocked(api.getTransactionDetail).mockResolvedValue(tx);
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue(tx);
     render(<TransactionDetailPage />);
 
     const continuity = await screen.findByRole('button', { name: 'same type id continues' });
@@ -1533,7 +1733,7 @@ describe('TransactionDetailPage', () => {
         // the pushed output's lock is the first output's: the same group lists it
         tx.scriptGroups![2].outputIndices = [0, 1];
       }
-      vi.mocked(api.getTransactionDetail).mockResolvedValue(tx);
+      vi.mocked(api.getTransactionWithActivity).mockResolvedValue(tx);
       render(<TransactionDetailPage />);
       await screen.findByTestId('tx-io-input-0');
       expect(screen.queryByRole('list', { name: 'Cell continuity' })).not.toBeInTheDocument();
@@ -1625,7 +1825,7 @@ describe('TransactionDetailPage', () => {
     const tx = createCommittedTransactionDetail();
     tx.inputs![0].display = display;
     tx.outputs![0].display = display;
-    vi.mocked(api.getTransactionDetail).mockResolvedValue(tx);
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue(tx);
     render(<TransactionDetailPage />);
     const input = await screen.findByTestId('tx-io-input-0');
     const output = screen.getByTestId('tx-io-output-0');
@@ -1650,7 +1850,7 @@ describe('TransactionDetailPage', () => {
   });
 
   it('shows not found message for 404 transaction errors', async () => {
-    vi.mocked(api.getTransactionDetail).mockRejectedValueOnce(
+    vi.mocked(api.getTransactionWithActivity).mockRejectedValueOnce(
       new ApiRequestError(404, 'not_found', 'transaction absent')
     );
 
@@ -1681,12 +1881,12 @@ describe('TransactionDetailPage', () => {
     tx.outputs![0] = { ...output, lock: { ...output.lock!, args: longArgs }, address: longAddress };
     const outputLock = tx.scriptGroups![2];
     tx.scriptGroups![2] = { ...outputLock, script: { ...outputLock.script, args: longArgs } };
-    vi.mocked(api.getTransactionDetail).mockResolvedValue(tx);
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue(tx);
     const activity = { ...feedSamples.objectTransfer, txHash: TX_HASH };
     activity.participants = activity.participants.map((p, i) =>
       i === 1 ? { ...p, address: longAddress } : p
     );
-    vi.mocked(api.getTransactionActivity).mockResolvedValue(activity);
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValue({ ...tx, activity });
 
     render(<TransactionDetailPage />);
     expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument();
@@ -1720,7 +1920,7 @@ describe('TransactionDetailPage', () => {
   });
 
   it('does not infer HTTP 404 from a transport error message containing 404', async () => {
-    vi.mocked(api.getTransactionDetail).mockRejectedValueOnce(
+    vi.mocked(api.getTransactionWithActivity).mockRejectedValueOnce(
       new Error('upstream request 404 timed out')
     );
     render(<TransactionDetailPage />);
@@ -1731,7 +1931,7 @@ describe('TransactionDetailPage', () => {
   });
 
   it('shows detailed message for non-404 transaction errors', async () => {
-    vi.mocked(api.getTransactionDetail).mockRejectedValueOnce(
+    vi.mocked(api.getTransactionWithActivity).mockRejectedValueOnce(
       new Error(
         'API error: 500 - transaction exists in CKB RocksDB but tx index mapping is missing: tx_hash=0xabc, block_number=42'
       )
@@ -1758,10 +1958,10 @@ describe('TransactionDetailPage', () => {
       );
       expect(await screen.findByRole('status', { name: 'Loading …' })).toBeInTheDocument();
       expect(screen.queryByText(/^crashed:/)).toBeNull();
-      expect(api.getTransactionDetail).not.toHaveBeenCalled();
+      expect(api.getTransactionWithActivity).not.toHaveBeenCalled();
       act(() => onlineManager.setOnline(true));
       expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument();
-      expect(api.getTransactionDetail).toHaveBeenCalledTimes(1);
+      expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(1);
       expect(screen.queryByText(/^crashed:/)).toBeNull();
     } finally {
       onlineManager.setOnline(true);
@@ -1769,7 +1969,7 @@ describe('TransactionDetailPage', () => {
   });
 
   it('still fails loudly when its read completes with no transaction', async () => {
-    vi.mocked(api.getTransactionDetail).mockResolvedValueOnce(null as never);
+    vi.mocked(api.getTransactionWithActivity).mockResolvedValueOnce(null as never);
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       render(

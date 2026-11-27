@@ -566,7 +566,10 @@ describe('the vitals strip per width, at its widest real content', () => {
     expect(stripLine(320, widest)).toEqual([{ items: ['block', 'epoch'], px: 266.4 }]);
   });
 
-  it('holds the home page’s three lines below md; the epoch takes two from 360 down', () => {
+  // Re-pinned (polish 2026-11-26, the lead's follow-up B): the epoch took two lines from 360 down
+  // at its widest (340.8 px), and so, with an index of four digits, the strip grew 22 px when the
+  // stats answered. Below 375 the position is not drawn, by the width: one line at every width.
+  it('holds the home page’s three lines below md; the epoch one line at every width', () => {
     const at = Object.fromEntries([640, 390, 360, 320].map((w) => [w, stripLines(w)]));
     for (const [w, s] of Object.entries(at)) {
       // line 1: the block in its tracks, Live in the last
@@ -582,11 +585,14 @@ describe('the vitals strip per width, at its widest real content', () => {
     expect(at[390].epoch).toEqual([
       { items: ['epoch and bar', 'position and time left'], px: 340.8 },
     ]);
-    for (const w of [360, 320])
-      expect(at[w].epoch).toEqual([
-        { items: ['epoch and bar'], px: 134.4 },
-        { items: ['position and time left'], px: 200.4 },
-      ]);
+    // the widest line stands whole from 375 (340.8 of 343 px) …
+    expect(stripLines(375).epoch).toEqual([
+      { items: ['epoch and bar', 'position and time left'], px: 340.8 },
+    ]);
+    expect(340.8).toBeLessThanOrEqual(contentPx(375));
+    // … and below it the position gives way: the epoch, its bar and the time left, one line
+    for (const w of [374, 360, 320])
+      expect(stripLines(w).epoch).toEqual([{ items: ['epoch and bar', 'time left'], px: 241.2 }]);
     // at 320 the hash rate's value (92.4) is wider than a third of the line (85.33): its track
     // keeps it and the other two share the rest, 81.8 each
     expect(at[320].mining.tracks).toEqual([81.8, 92.4, 81.8]);

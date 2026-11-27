@@ -251,11 +251,15 @@ export function Header() {
 
         {/* The menu (the phone's, drawn in the menu form: below md, and from md wherever the row
             cannot hold the nav beside the field's floor): the nav's entries, in its lowercase
-            (U-01). */}
+            (U-01). Its ground is the page's, opaque, closed by a line above and below (review
+            2026-11-26, 5.3: a 95 % ground blurred inside the header's own backdrop filter, whose
+            blur never takes, let the page's text show through; the language has no glass and no
+            drop shadow). */}
         {isMenuOpen && (
           <div
+            data-testid="menu-panel"
             className={cn(
-              'border-base-border bg-base-bg/95 absolute z-50 w-full border-t shadow-xl backdrop-blur-sm',
+              'border-base-border bg-base-bg absolute z-50 w-full border-y',
               form === 'menu' ? 'block' : 'hidden'
             )}
           >

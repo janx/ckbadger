@@ -133,6 +133,12 @@ pub struct BlockMetricsResponse {
     /// The block's molecule-serialized size in bytes (`block.data()` as the
     /// node stores it) — the "Block bytes" of the block page (BA-19).
     pub size: usize,
+    /// The size consensus limits (`max_block_bytes`): ckb's own
+    /// `serialized_size_without_uncle_proposals`, the bytes
+    /// `BlockBytesVerifier` compares with the limit — `size` less every
+    /// uncle's proposal ids. Equal to `size` for a block whose uncles propose
+    /// nothing. Genesis is not limited by it (`GenesisVerifier`).
+    pub size_without_uncle_proposals: usize,
     pub user_transactions_size: usize,
     pub overhead_size: usize,
     pub total_fees: String,
@@ -839,6 +845,9 @@ fn read_block_evidence(
         .map(|uncle| uncle_summary(&uncle))
         .collect::<Vec<_>>();
     let size = block.data().as_slice().len();
+    // What the byte limit counts, by ckb's own measure (polish 2026-11-26,
+    // lane C): a share of `max_block_bytes` is a share of this, never of `size`.
+    let size_without_uncle_proposals = block.data().serialized_size_without_uncle_proposals();
     let overhead_size = size
         .checked_sub(user_transactions_size)
         .ok_or_else(|| error("user transaction bytes exceed block size".into()))?;
@@ -850,6 +859,7 @@ fn read_block_evidence(
             max_block_cycles: consensus.max_block_cycles.to_string(),
             miner_message_text,
             size,
+            size_without_uncle_proposals,
             user_transactions_size,
             overhead_size,
             total_fees: total_fees.to_string(),
@@ -2093,6 +2103,7 @@ mod tests {
             max_block_cycles: "3500000000".into(),
             miner_message_text: None,
             size: 640,
+            size_without_uncle_proposals: 640,
             user_transactions_size: 0,
             overhead_size: 640,
             total_fees: "0".into(),

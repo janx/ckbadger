@@ -5115,3 +5115,296 @@ async fn the_pool_route_serves_a_pending_token_delta_above_u128_exactly() {
         "the pending transaction's token delta and item: {body}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Lane A2 (polish 2026-11-26, M1 step 3; finding 1.2): the transaction page
+// reads once. `/transactions/{hash}/detail?activity=true` carries the
+// transaction's activity, read in the request's own view: exactly what
+// `/transactions/{hash}/activity` answers for the hash, and `null` exactly
+// where that route answers "not found" (a transaction the store has not
+// indexed: in the pool, or committed and awaiting its index). Without the
+// parameter the answer is what it always was, with no `activity` key.
+// ---------------------------------------------------------------------------
+
+/// GET `path` (relative to `/api/v1`): status and the raw body.
+async fn get_body(app: &axum::Router, path: &str) -> (StatusCode, axum::body::Bytes) {
+    let request = Request::builder()
+        .uri(format!("/api/v1{path}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    (
+        status,
+        response.into_body().collect().await.unwrap().to_bytes(),
+    )
+}
+
+/// A committed transfer the store has indexed whole: 2,000 CKB of lock A in;
+/// 1,500 CKB to lock B, 499.99999 CKB back to A, a fee of 1,000 shannons. Its
+/// `activities` row names both parties, whose lock scripts the store knows.
+async fn committed_transfer_fixture() -> (axum::Router, String) {
+    use ckb_types::bytes::Bytes;
+    use ckb_types::core::{BlockBuilder, EpochNumberWithFraction, TransactionBuilder};
+    use ckb_types::packed;
+    use ckb_types::prelude::*;
+    use ckbadger_store::types::{LockScriptEntry, ParticipantDelta, ParticipantId, TAG_INPUT};
+
+    let store = test_store();
+    seed_genesis_baseline(&store);
+    let secp = default_lock_code_hash();
+    let (a_args, b_args) = (vec![0xa1u8; 20], vec![0xb2u8; 20]);
+    let lock = |args: &[u8]| {
+        packed::Script::new_builder()
+            .code_hash(packed::Byte32::from_slice(&secp).unwrap())
+            .hash_type(ckb_types::core::ScriptHashType::Type.into())
+            .args(Bytes::copy_from_slice(args).pack())
+            .build()
+    };
+    let output = |capacity: u64, args: &[u8]| {
+        packed::CellOutput::new_builder()
+            .capacity(capacity.pack())
+            .lock(lock(args))
+            .build()
+    };
+    let prev = packed::OutPoint::new_builder()
+        .tx_hash(packed::Byte32::new([0x44; 32]))
+        .index(0u32.pack())
+        .build();
+    let tx = TransactionBuilder::default()
+        .input(packed::CellInput::new(prev, 0))
+        .output(output(150_000_000_000, &b_args))
+        .output(output(49_999_999_000, &a_args))
+        .output_data(Bytes::new().pack())
+        .output_data(Bytes::new().pack())
+        .build();
+    let tx_hash: [u8; 32] = tx.hash().unpack();
+    let block = BlockBuilder::default()
+        .number(7u64.pack())
+        .epoch(EpochNumberWithFraction::new(1, 0, 1800).pack())
+        .transaction(tx)
+        .build();
+    let block_hash: [u8; 32] = block.hash().unpack();
+    let chain = seed_ckb_chain(&[block]);
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_block_header(7, &detail_fixture_header(block_hash, 1_700_000_000_000));
+    batch.put_tx_hash_map(&tx_hash, 7, 0);
+    batch.put_tx_index(
+        7,
+        0,
+        &TxIndexEntry {
+            tx_hash,
+            is_cellbase: false,
+            timestamp: 1_700_000_000_000,
+            inputs_count: 1,
+            outputs_count: 2,
+            fee: 1_000,
+            tx_size: 300,
+            cycles: None,
+            semantic_tags: 0,
+        },
+    );
+    batch.put_cell(
+        &[0x44; 32],
+        0,
+        &LiveCellInfo {
+            capacity: 200_000_000_000,
+            lock_code_hash: secp.clone().try_into().unwrap(),
+            lock_hash_type: 1,
+            lock_args: a_args.clone(),
+            type_code_hash: None,
+            type_hash_type: None,
+            type_args: None,
+            data_size: 0,
+            udt_amount: None,
+            data_hash: None,
+        },
+        5,
+    );
+    for output in 0..2 {
+        batch.put_live_cell_marker_by_outpoint(&tx_hash, output, 7);
+    }
+    let mut participants = Vec::new();
+    for (args, ckb_delta, tags) in [
+        (&a_args, -150_000_001_000i128, TAG_INPUT),
+        (&b_args, 150_000_000_000, 0),
+    ] {
+        let lock_hash = compute_script_hash(&secp, 1, args);
+        batch.put_lock_script(
+            &lock_hash,
+            &LockScriptEntry {
+                code_hash: secp.clone(),
+                hash_type: 1,
+                args: args.clone(),
+            },
+        );
+        participants.push(ParticipantDelta {
+            id: ParticipantId::lock(&lock_hash).unwrap(),
+            ckb_delta,
+            used_delta: 0,
+            item_deltas: vec![],
+            tags,
+            roles: 0,
+        });
+    }
+    batch.put_tx_actions(&TxActions {
+        tx_hash: tx_hash.to_vec(),
+        block_hash: block_hash.to_vec(),
+        block_number: 7,
+        tx_index: 0,
+        timestamp: 1_700_000_000_000,
+        is_cellbase: false,
+        protocol_actions: vec![],
+        type_calls: vec![],
+        lock_calls: vec![],
+        recognized_type_codes: vec![],
+        participants,
+    });
+    batch.commit().unwrap();
+    let app = create_router(test_config_with_ckb_db_path(
+        store.clone(),
+        store,
+        chain.path.clone(),
+        Some(chain.cleanup.clone()),
+    ))
+    .await;
+    (app, format!("0x{}", hex::encode(tx_hash)))
+}
+
+/// What `?activity=true` must carry for `hash`: the activity route's 200
+/// answer, which it carries verbatim.
+async fn assert_detail_carries_the_activity_route_answer(app: &axum::Router, hash: &str) {
+    let (status, activity) = get_json(app, &format!("/transactions/{hash}/activity")).await;
+    assert_eq!(status, StatusCode::OK, "{activity}");
+    assert!(
+        activity.is_object(),
+        "the route answers an activity: {activity}"
+    );
+    let (status, detail) =
+        get_json(app, &format!("/transactions/{hash}/detail?activity=true")).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["hash"], hash, "{detail}");
+    assert_eq!(detail["activity"], activity, "{detail}");
+}
+
+#[tokio::test]
+async fn detail_asked_for_its_activity_carries_a_committed_transfer_s_activity() {
+    let (app, hash) = committed_transfer_fixture().await;
+    assert_detail_carries_the_activity_route_answer(&app, &hash).await;
+    // what it is: the transfer's two parties, every one drawn
+    let (_, detail) = get_json(&app, &format!("/transactions/{hash}/detail?activity=true")).await;
+    let parties: Vec<(&str, bool)> = detail["activity"]["participants"]
+        .as_array()
+        .expect("participants")
+        .iter()
+        .map(|p| (p["ckbDelta"].as_str().unwrap(), p["address"].is_string()))
+        .collect();
+    assert_eq!(
+        parties,
+        vec![("-150000001000", true), ("150000000000", true)],
+        "{detail}"
+    );
+}
+
+#[tokio::test]
+async fn detail_asked_for_its_activity_carries_a_cellbase_s_activity() {
+    let (app, cellbase, plain) = cellbase_pays_fixture().await;
+    let hash = format!("0x{}", hex::encode(cellbase));
+    assert_detail_carries_the_activity_route_answer(&app, &hash).await;
+    let (_, detail) = get_json(&app, &format!("/transactions/{hash}/detail?activity=true")).await;
+    assert_eq!(detail["isCellbase"], true, "{detail}");
+    assert_eq!(detail["activity"]["isCellbase"], true, "{detail}");
+    // the block's other, plain transaction too
+    assert_detail_carries_the_activity_route_answer(&app, &format!("0x{}", hex::encode(plain)))
+        .await;
+}
+
+#[tokio::test]
+async fn detail_asked_for_its_activity_carries_null_for_a_transaction_not_indexed_yet() {
+    for status_of_the_node in ["pending", "committed"] {
+        let store = test_store();
+        seed_genesis_baseline(&store);
+        let server = MockServer::start().await;
+        let hash = pending_tx_hash_hex();
+        let mut response = pending_transaction_rpc_response(&hash, status_of_the_node);
+        if status_of_the_node == "committed" {
+            response["result"]["tx_status"]["block_number"] = serde_json::json!("0x1092");
+            response["result"]["tx_status"]["block_hash"] =
+                serde_json::json!(format!("0x{}", "33".repeat(32)));
+        }
+        mount_transaction_rpc(&server, response).await;
+        mount_transaction_rpc(
+            &server,
+            funding_transaction_rpc_response("0x174876e974", &format!("0x{}", "33".repeat(20))),
+        )
+        .await;
+        let mut config = test_config(store);
+        config.ckb_rpc_url = server.uri();
+        let app = create_router(config).await;
+
+        // the activity route answers "not found" for it ...
+        let (status, body) = get_json(&app, &format!("/transactions/{hash}/activity")).await;
+        assert_eq!(
+            status,
+            StatusCode::NOT_FOUND,
+            "{status_of_the_node}: {body}"
+        );
+        // ... and the detail asked for its activity carries null, plainly
+        let (status, detail) =
+            get_json(&app, &format!("/transactions/{hash}/detail?activity=true")).await;
+        assert_eq!(status, StatusCode::OK, "{status_of_the_node}: {detail}");
+        assert!(
+            detail["poolStatus"].is_string(),
+            "{status_of_the_node}: {detail}"
+        );
+        let object = detail.as_object().unwrap();
+        assert!(
+            object.contains_key("activity") && object["activity"].is_null(),
+            "{status_of_the_node}: activity is present and null: {detail}"
+        );
+        // without the parameter the key is absent, the rest the same
+        let (status, plain) = get_json(&app, &format!("/transactions/{hash}/detail")).await;
+        assert_eq!(status, StatusCode::OK, "{status_of_the_node}: {plain}");
+        assert!(
+            plain.get("activity").is_none(),
+            "{status_of_the_node}: {plain}"
+        );
+        let mut asked = detail.clone();
+        asked.as_object_mut().unwrap().remove("activity");
+        assert_eq!(asked, plain, "{status_of_the_node}");
+    }
+}
+
+#[tokio::test]
+async fn detail_not_asked_for_its_activity_answers_as_before() {
+    let (app, hash) = committed_transfer_fixture().await;
+    let (status, plain) = get_body(&app, &format!("/transactions/{hash}/detail")).await;
+    assert_eq!(status, StatusCode::OK);
+    let plain: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+    assert!(plain.get("activity").is_none(), "{plain}");
+    // the parameter adds the one key and changes nothing else
+    let (status, mut asked) =
+        get_json(&app, &format!("/transactions/{hash}/detail?activity=true")).await;
+    assert_eq!(status, StatusCode::OK, "{asked}");
+    assert!(asked["activity"].is_object(), "{asked}");
+    asked.as_object_mut().unwrap().remove("activity");
+    assert_eq!(asked, plain);
+}
+
+#[tokio::test]
+async fn detail_refuses_an_unknown_value_of_its_activity_parameter() {
+    let (app, hash) = committed_transfer_fixture().await;
+    for value in ["yes", "1", "false", "TRUE", ""] {
+        let (status, body) = get_json(
+            &app,
+            &format!("/transactions/{hash}/detail?activity={value}"),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "activity={value}: {body}");
+        assert_eq!(body["error"], "bad_request", "activity={value}: {body}");
+        assert!(
+            body["message"].as_str().unwrap().contains("activity"),
+            "activity={value}: {body}"
+        );
+    }
+}

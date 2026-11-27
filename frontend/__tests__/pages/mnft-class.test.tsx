@@ -61,10 +61,14 @@ beforeEach(() => {
   mockItemReads();
   vi.mocked(api.getObjectCollection).mockResolvedValue(mockCollection);
 });
+// Re-pinned on purpose (polish 2026-11-26, M1 step 4): a collection loads as the entity pages'
+// skeleton (visual finish V8), until the reads that decide its head have answered; it was a head
+// titled by the id with a "Loading collection…" line, then renamed.
 it('keeps a loading state until the collection is read', () => {
   vi.mocked(api.getObjectCollection).mockReturnValue(new Promise(() => {}));
   render(<Page classId={mockClassId} />);
-  expect(screen.getByRole('status')).toHaveTextContent('Loading collection');
+  expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
 });
 // Review fix: a read paused between retries (a hidden tab, the browser offline) is pending
 // without fetching, so isLoading is false: the page said "collection unavailable." while it
@@ -73,7 +77,7 @@ it('keeps its loading state while the read is paused offline, then shows the cla
   onlineManager.setOnline(false);
   try {
     render(<Page classId={mockClassId} />);
-    expect(await screen.findByText('Loading collection…')).toHaveAttribute('role', 'status');
+    expect(await screen.findByRole('status', { name: 'Loading …' })).toBeInTheDocument();
     expect(screen.queryByText(/collection unavailable/)).toBeNull();
     act(() => onlineManager.setOnline(true));
     expect(await screen.findByRole('heading', { name: 'Test mNFT Class' })).toBeInTheDocument();
@@ -98,6 +102,20 @@ it('renders exact class counts and configured permissions, not legacy bit meanin
   expect(screen.getByRole('region', { name: 'mNFT permissions' })).toHaveTextContent('Claim');
   expect(screen.getByRole('region', { name: 'mNFT permissions' })).toHaveTextContent('Forbidden');
   expect(screen.queryByText('transferable, burnable')).not.toBeInTheDocument();
+});
+// Polish 2026-11-26, lane C (finding 3.1): the class head's "0 of N fully on-chain" stood over
+// one whole bar in the track's own tone, which read as an empty rail; it is all of the class in one
+// off-chain tier. The bar draws what is there, on no track.
+it('draws a class with none fully on-chain as the tier it holds, on no track (lane C, 3.1)', async () => {
+  render(<Page classId={mockClassId} />);
+  await screen.findByRole('heading', { name: 'Test mNFT Class' });
+  const set = screen.getByRole('group', { name: 'Object composition' });
+  expect(set).toHaveTextContent('0 of 80 fully on-chain');
+  const bar = within(set).getByRole('img', { name: 'Composition of the 80 objects: Unknown 80' });
+  expect(bar.className).not.toMatch(/(^|\s)bg-/);
+  const parts = Array.from(bar.querySelectorAll<HTMLElement>('[data-tier-share]'));
+  expect(parts.map((p) => [p.dataset.tierShare, p.style.width])).toEqual([['unknown', '100%']]);
+  expect(Number(parts[0].style.opacity)).toBeGreaterThanOrEqual(0.55);
 });
 it('retains class and issuer raw evidence and separate full transaction history', async () => {
   render(<Page classId={mockClassId} />);

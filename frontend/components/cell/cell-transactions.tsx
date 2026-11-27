@@ -1,8 +1,10 @@
 'use client';
 import type { ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
+import type { Warm } from '@/lib/first-reads';
 import { isAwaited } from '@/lib/query-state';
 import Link from '@/components/ui/link';
+import { Connector } from '@/components/ui/connector';
 import { BlockLink } from '@/components/ui/block-link';
 import { DetailSection } from '@/components/ui/detail-layout';
 import { TxStructure } from '@/components/transaction/tx-structure';
@@ -22,7 +24,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { formatCount } from '@/lib/format-count';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
-import { unitNode } from '@/components/ui/units';
+import { Separated, unitNode } from '@/components/ui/units';
 import { transactionAtCellHref } from '@/lib/tx-cell-link';
 
 /** Which of the cell's transactions: the one that created it, or the one that spent it. */
@@ -34,29 +36,61 @@ type Role = 'Created' | 'Spent';
  * embed in tier 1 and the script groups in tier 2 share the reads).
  */
 function useCellTransaction(hash: string) {
-  const transaction = useQuery({
-    queryKey: ['cell-transaction-detail', hash],
+  const transaction = useQuery(transactionQuery(hash));
+  const scripts = scriptsOf(transaction.data);
+  const lookup = useQuery({ ...lookupQuery(scripts, hash), enabled: scripts.length > 0 });
+  const dependencies = useQuery(depsQuery(hash));
+  return { transaction, lookup, dependencies };
+}
+
+/** One of the cell's transactions, its detail. */
+const transactionQuery = (hash: string) =>
+  queryOptions({
+    queryKey: ['cell-transaction-detail', hash] as const,
     queryFn: () => api.getTransactionDetail(hash),
   });
-  // Each script by its pair (code hash, hash type): lane rd/api-lock-names.
-  const scripts = distinctScriptPairs(
-    [...(transaction.data?.inputs ?? []), ...(transaction.data?.outputs ?? [])]
+
+/** Each script of a transaction by its pair (code hash, hash type): lane rd/api-lock-names. */
+const scriptsOf = (tx: TransactionDetail | undefined) =>
+  distinctScriptPairs(
+    [...(tx?.inputs ?? []), ...(tx?.outputs ?? [])]
       .flatMap((cell) => [cell.lock, cell.type])
-      .concat((transaction.data?.scriptGroups ?? []).map((group) => group.script))
+      .concat((tx?.scriptGroups ?? []).map((group) => group.script))
       .filter((script) => script && script.codeHash !== TYPE_ID_CODE_HASH)
   );
-  // The transaction page's naming path: one lookup of the tx's script references.
-  const lookup = useQuery({
-    queryKey: ['scriptLookup', scripts, hash],
+
+/** The transaction page's naming path: one lookup of the tx's script references. */
+const lookupQuery = (scripts: ReturnType<typeof distinctScriptPairs>, hash: string) =>
+  queryOptions({
+    queryKey: ['scriptLookup', scripts, hash] as const,
     queryFn: () => api.lookupScripts(scripts, hash),
-    enabled: scripts.length > 0,
     staleTime: Infinity,
   });
-  const dependencies = useQuery({
-    queryKey: ['cell-transaction-deps', hash],
+
+/** A transaction's cell deps. */
+const depsQuery = (hash: string) =>
+  queryOptions({
+    queryKey: ['cell-transaction-deps', hash] as const,
     queryFn: () => api.getTransactionCellDeps(hash),
   });
-  return { transaction, lookup, dependencies };
+
+/**
+ * Starts the reads of the cell's transactions (READ-D D6: a route's warm-up of the cell page): the
+ * one that created it and, once spent, the one that spent it, each its detail, its cell deps and,
+ * once its detail answers, its scripts' names; never waited for.
+ */
+export function startCellTransactionReads(cell: Cell, { ask, start }: Warm): void {
+  const hashes = [
+    cell.txHash,
+    ...(cell.status === 'dead' && cell.consumedByTx ? [cell.consumedByTx] : []),
+  ];
+  for (const hash of hashes) {
+    start(depsQuery(hash));
+    void ask(transactionQuery(hash)).then((tx) => {
+      const scripts = scriptsOf(tx);
+      if (tx !== undefined && scripts.length > 0) start(lookupQuery(scripts, hash));
+    });
+  }
 }
 
 /**
@@ -127,9 +161,9 @@ export function TransactionEvidence({
   focus: string;
   /** This cell's out point: the link opens the transaction at it (`transactionAtCellHref`). */
   cell: { txHash: string; index: number };
-  /** Drawn under the onward bridge (the dashed "Not spent yet" box). */
+  /** Drawn under the onward legend (the dashed "Not spent yet" box, where the line arrives). */
   afterOnward?: ReactNode;
-  /** The focused output's txviz bridge label (the cell carries on past this transaction). */
+  /** The focused output's onward legend (the cell carries on past this transaction). */
   onward?: string;
 }) {
   const read = useCellTransaction(hash);
@@ -146,7 +180,8 @@ export function TransactionEvidence({
   const side = label === 'Created' ? tx.outputs! : tx.inputs!;
   const verb = label === 'Created' ? 'created' : 'consumed';
   return (
-    <div className="space-y-3">
+    // which of the cell's transactions this is: the page's connector finds this cell's tile in it
+    <div data-cell-evidence={label} className="space-y-3">
       {/* "one of 2 cells created by 0x1422d49b…6e4c02 · 2026-11-14 12:54:57 UTC+8 · open the
           transaction →": a sentence, the reading ink (R3) */}
       <p data-testid="cell-transaction-line" className="text-text text-small max-w-measure">
@@ -162,15 +197,16 @@ export function TransactionEvidence({
           <ShortId value={hash} kind="hash" size="row" />
         </span>
         {tx.timestamp && (
-          <>
-            {' · '}
+          <Separated>
             <Utc8DateTime timestamp={tx.timestamp} dateTime={tx.timestamp} />
-          </>
+          </Separated>
         )}
-        {' · '}
-        <Link href={transactionAtCellHref(hash, cell)} look="onward">
-          open the transaction
-        </Link>
+        {/* polish 4.5: the dot stays with what it introduces, never at a line's end */}
+        <Separated>
+          <Link href={transactionAtCellHref(hash, cell)} look="onward">
+            open the transaction
+          </Link>
+        </Separated>
       </p>
       {tilesRead.error !== undefined ? (
         <CellTilesError tx={tx} error={tilesRead.error} />
@@ -356,7 +392,7 @@ export function CellTransactions({
     // Rubbing × Song print, phase 5 (D11): the transactions it shows — the one that created it,
     // and the one that spent it once it is spent (its consumedByTx, required above).
     <DetailSection title="Transactions" args={spent ? '2' : '1'}>
-      <div className="space-y-8">
+      <div data-cell-transactions="" className="relative space-y-8">
         <TransactionEvidence
           hash={cell.txHash}
           label="Created"
@@ -377,6 +413,29 @@ export function CellTransactions({
             cell={outPoint}
           />
         )}
+        {/* Polish 4.1: the page's one line, this cell → where it went next, drawn from its tile to
+            the input that spent it, or to the box that says it is not spent yet; not drawn until
+            both are (the two transactions, one width and one seam, are read apart). */}
+        <Connector
+          relation={spent ? 'this cell, spent by' : 'this cell, not spent yet'}
+          from={(frame) =>
+            frame.querySelector(
+              `[data-cell-evidence="Created"] [data-cell-id="out:${cell.outputIndex}"]`
+            )
+          }
+          to={(frame) =>
+            frame.querySelector(
+              spent
+                ? `[data-cell-evidence="Spent"] [data-cell-id="in:${cell.consumingInputIndex}"]`
+                : '[data-testid="not-spent-yet"]'
+            )
+          }
+          enter={
+            spent
+              ? (frame) => frame.querySelector('[data-cell-evidence="Spent"] [data-tx-structure]')
+              : undefined
+          }
+        />
       </div>
     </DetailSection>
   );

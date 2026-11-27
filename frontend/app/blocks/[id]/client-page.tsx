@@ -1,8 +1,11 @@
 'use client';
 
 import { Fragment, useEffect, useState, type ReactNode } from 'react';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { queryOptions, useQueries, useQuery } from '@tanstack/react-query';
+import type { FirstReads } from '@/lib/first-reads';
+import type { CursorWalk } from '@/lib/pagination';
 import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import Link from '@/components/ui/link';
 import { ExternalLink } from '@/components/ui/external-link';
 import { useParams, useRouter } from '@/src/navigation';
@@ -16,7 +19,7 @@ import { DetailSkeleton } from '@/components/ui/detail-skeleton';
 import { ActivityRow } from '@/components/activity/activity-row';
 import { participantCount } from '@/lib/activity-parties';
 import { CkbAmount } from '@/components/ui/ckb-amount';
-import { ResourceBar, resourceScale } from '@/components/blocks/block-visual';
+import { LimitBar } from '@/components/blocks/block-visual';
 import { BlockPosition } from '@/components/blocks/block-position';
 import { BlockTransactionsTable } from '@/components/blocks/block-transactions-table';
 import { RewardBreakdown, RewardPaidBy } from '@/components/blocks/reward-breakdown';
@@ -25,8 +28,8 @@ import { DaoHeaderFields } from '@/components/blocks/dao-header-fields';
 import { getUncleDetailHref } from '@/lib/detail-routes';
 import { Pager } from '@/components/ui/pager';
 import { Tabs } from '@/components/ui/tabs';
-import { useCursorPagination } from '@/hooks/useCursorPagination';
-import { usePageSize } from '@/hooks/usePageSize';
+import { firstPageWalk, useCursorPagination } from '@/hooks/useCursorPagination';
+import { pageSizeNow, usePageSize } from '@/hooks/usePageSize';
 import { rankedPageAt } from '@/lib/pagination';
 import {
   api,
@@ -50,7 +53,6 @@ import { ShortId } from '@/components/ui/short-id';
 import { Utc8Age, Utc8DateTime } from '@/components/ui/utc8-date';
 import { HeadId } from '@/components/ui/head-id';
 import { RowSeal } from '@/components/ui/row-seal';
-import { percentOf } from '@/lib/format-unit';
 import { unitNode } from '@/components/ui/units';
 
 /** A proposal with a committing tx was committed in a block; a missing number is a contract bug. */
@@ -60,72 +62,160 @@ function committedBlock(block: number | null, txHash: string): number {
   return block;
 }
 
-export default function BlockDetailPage() {
-  const { id } = useParams();
-  const router = useRouter();
-  const [view, setView] = useState<'activities' | 'transactions'>('activities');
-  const pageSize = usePageSize(100);
-  // a change of page size at md starts each walk again (lane c2-finish, 1d)
-  const pagination = useCursorPagination(pageSize);
-  const activityPagination = useCursorPagination(pageSize);
-  const read = useQuery({
-    queryKey: ['block', id],
-    queryFn: () => api.getBlock(id as string),
+/** The block itself (asked again every 3 s while its cycles are being calculated). */
+const blockQuery = (id: string) =>
+  queryOptions({
+    queryKey: ['block', id] as const,
+    queryFn: () => api.getBlock(id),
     refetchInterval: (query) => (query.state.data?.cyclesStatus === 'pending' ? 3000 : false),
   });
-  const { data: block, error } = read;
-  const transactions = useQuery({
-    queryKey: ['block-transactions', id, block?.number, pagination.cursor, pageSize],
-    queryFn: pagination.ask((cursor) =>
+
+/** A page of the block's transactions, at the walk's stand. */
+const blockTransactionsQuery = (
+  id: string,
+  blockNumber: number | undefined,
+  walk: Pick<CursorWalk, 'cursor' | 'ask'>,
+  pageSize: number
+) =>
+  queryOptions({
+    queryKey: ['block-transactions', id, blockNumber, walk.cursor, pageSize] as const,
+    queryFn: walk.ask((cursor) =>
       api.getTransactions({
-        blockNumber: block!.number,
+        blockNumber: blockNumber!,
         limit: pageSize,
         ...(cursor ? { cursor } : {}),
       })
     ),
-    enabled: !!block,
   });
-  const activities = useQuery({
-    queryKey: ['block-activities', block?.number, activityPagination.cursor, pageSize],
-    queryFn: activityPagination.ask((cursor) =>
+
+/** A page of the block's activities, in block order, at the walk's stand. */
+const blockActivitiesQuery = (
+  blockNumber: number | undefined,
+  walk: Pick<CursorWalk, 'cursor' | 'ask'>,
+  pageSize: number
+) =>
+  queryOptions({
+    queryKey: ['block-activities', blockNumber, walk.cursor, pageSize] as const,
+    queryFn: walk.ask((cursor) =>
       api.getGlobalActivities({
-        blockNumber: block!.number,
+        blockNumber: blockNumber!,
         limit: pageSize,
         cursor,
         // R2b-a 3 (BA-14): the block in tx order, cellbase first, paged forward by the API.
         order: 'asc',
       })
     ),
+  });
+
+/** The block's proposals and its uncles' (the proposal window's evidence). */
+const proposalsQuery = (id: string) =>
+  queryOptions({
+    queryKey: ['block-proposals', id] as const,
+    queryFn: () => api.getBlockProposals(id),
+  });
+const asksProposals = (block: Block) => block.proposalsCount > 0 || block.unclesCount > 0;
+
+/** The blocks list around this block: its neighbours' tiles in the position strip. */
+const neighboursQuery = (blockNumber: number | undefined) =>
+  queryOptions({
+    queryKey: ['block-neighbours', blockNumber] as const,
+    queryFn: () => api.getBlocks({ cursor: String(blockNumber! + 3), limit: 50 }),
+  });
+
+/** The fees of the proposals this block's reward pays for. */
+const proposalFeesQuery = (blockNumber: number | undefined) =>
+  queryOptions({
+    queryKey: ['block-proposal-fees', blockNumber] as const,
+    queryFn: () => api.getBlockProposalFees(blockNumber!),
+  });
+const asksProposalFees = (block: Block) => block.rewardBreakdown !== null;
+
+/** One of the block's uncles, by its index. */
+const uncleQuery = (blockNumber: number | undefined, index: number) =>
+  queryOptions({
+    queryKey: ['block-uncle', String(blockNumber), index] as const,
+    queryFn: () => api.getBlockUncle(blockNumber!, index),
+  });
+
+/** The hardfork timeline, for a block that activates one whose resources its read does not carry. */
+const hardforksQuery = (activationId: string | undefined) =>
+  queryOptions({
+    queryKey: ['hardforks-for-block', activationId] as const,
+    queryFn: () => api.getHardforks(),
+  });
+const asksHardforks = (block: Block) =>
+  !!block.hardforkActivation && !block.hardforkActivation.resources?.length;
+
+/** The block page's list size from md (a phone's twenty below). */
+const BLOCK_PAGE_SIZE = 100;
+
+/**
+ * The reads the page's first draw waits for (lane A3: warmed by its route before the navigation
+ * commits): the block, then its contents' first pages, with the same query options its hooks use.
+ */
+export const firstReads: FirstReads = async ({ id = '' }, { ask, start }) => {
+  const block = await ask(blockQuery(id));
+  if (block === undefined) return;
+  // the first screen's other reads, started beside the awaited ones (READ-D D6): the position
+  // strip, the reward's proposal fees, the proposals, the uncles, the hardfork timeline
+  start(neighboursQuery(block.number));
+  if (asksProposalFees(block)) start(proposalFeesQuery(block.number));
+  if (asksProposals(block)) start(proposalsQuery(id));
+  block.uncles.forEach((_, index) => start(uncleQuery(block.number, index)));
+  if (asksHardforks(block)) start(hardforksQuery(block.hardforkActivation?.id));
+  const pageSize = pageSizeNow(BLOCK_PAGE_SIZE);
+  const walk = firstPageWalk(pageSize);
+  await Promise.all([
+    ask(blockActivitiesQuery(block.number, walk, pageSize)),
+    ask(blockTransactionsQuery(id, block.number, walk, pageSize)),
+  ]);
+};
+
+export default function BlockDetailPage() {
+  const { id } = useParams();
+  const router = useRouter();
+  const [view, setView] = useState<'activities' | 'transactions'>('activities');
+  const pageSize = usePageSize(BLOCK_PAGE_SIZE);
+  // a change of page size at md starts each walk again (lane c2-finish, 1d)
+  const pagination = useCursorPagination(pageSize);
+  const activityPagination = useCursorPagination(pageSize);
+  const read = useQuery(blockQuery(id as string));
+  const { data: block, error } = read;
+  const transactions = useQuery({
+    ...blockTransactionsQuery(id as string, block?.number, pagination, pageSize),
+    enabled: !!block,
+  });
+  const activities = useQuery({
+    ...blockActivitiesQuery(block?.number, activityPagination, pageSize),
     enabled: !!block,
   });
   const { data: proposals, error: proposalsError } = useQuery({
-    queryKey: ['block-proposals', id],
-    queryFn: () => api.getBlockProposals(id as string),
-    enabled: !!block && (block.proposalsCount > 0 || block.unclesCount > 0),
+    ...proposalsQuery(id as string),
+    enabled: !!block && asksProposals(block),
   });
-  // The blocks list around this block: its neighbours' tiles and the list's shared bar scale.
-  const neighbours = useQuery({
-    queryKey: ['block-neighbours', block?.number],
-    queryFn: () => api.getBlocks({ cursor: String(block!.number + 3), limit: 50 }),
-    enabled: !!block,
-  });
+  const neighbours = useQuery({ ...neighboursQuery(block?.number), enabled: !!block });
   const proposalFees = useQuery({
-    queryKey: ['block-proposal-fees', block?.number],
-    queryFn: () => api.getBlockProposalFees(block!.number),
-    enabled: !!block && block.rewardBreakdown !== null,
+    ...proposalFeesQuery(block?.number),
+    enabled: !!block && asksProposalFees(block),
   });
   const uncleDetails = useQueries({
-    queries: (block?.uncles ?? []).map((uncle, index) => ({
-      queryKey: ['block-uncle', String(block!.number), index],
-      queryFn: () => api.getBlockUncle(block!.number, index),
+    queries: (block?.uncles ?? []).map((_, index) => ({
+      ...uncleQuery(block?.number, index),
       enabled: !!block,
     })),
   });
   const { data: hardforkTimeline } = useQuery({
-    queryKey: ['hardforks-for-block', block?.hardforkActivation?.id],
-    queryFn: () => api.getHardforks(),
-    enabled: !!block?.hardforkActivation && !block.hardforkActivation.resources?.length,
+    ...hardforksQuery(block?.hardforkActivation?.id),
+    enabled: !!block && asksHardforks(block),
   });
+  // The page's skeleton stands until the reads that size its first screen have answered once
+  // (polish 2026-11-26, lane A follow-up B; finding 1.2): the block and its contents' first pages,
+  // the activities shown and the transactions (the line above the list counts their proposals).
+  // Drawn as each came, the contents' rows pushed the evidence tier down (block-busy 0.064 in one
+  // load of two on the gate). Both are fast reads (8–20 ms on 2026-11-27). The Size and Cycles
+  // bars are drawn on the block's own consensus limits, which its read carries (lane C), so no
+  // other read decides them. Once: a later tab or page says it is loading in the list's place.
+  const firstScreen = useAnsweredOnce([read, activities, transactions].some(isAwaited));
   useEffect(() => {
     if (!block) return;
     const navigate = (event: KeyboardEvent) => {
@@ -155,7 +245,7 @@ export default function BlockDetailPage() {
 
   // Awaited, fetching or paused (offline, or a hidden tab between retries): isLoading is pending
   // AND fetching, so a paused read would fall through as if it had completed.
-  if (isAwaited(read))
+  if (!firstScreen)
     return (
       <div>
         <main className="container mx-auto py-8">
@@ -222,16 +312,12 @@ export default function BlockDetailPage() {
   // two) is shown as text, not linked by a guessed position (#6).
   const uncleIndex = (hash: string) => block.uncles.findIndex((uncle) => uncle.hash === hash);
   const listed = neighbours.data?.data;
-  // The bars reuse the blocks list's scale: the round number above the 50 blocks up to #N+2.
-  const sizeScale = listed ? resourceScale([block.size, ...listed.map((b) => b.size)]) : null;
-  const cyclesScale = listed
-    ? resourceScale(
-        [block, ...listed].flatMap((b) => (b.cycles === null ? [] : [Number(b.cycles)]))
-      )
-    : null;
-  const scaleNote = listed?.length
-    ? `on the blocks list's scale for ${formatBlockNumber(listed[0].number)} to ${formatBlockNumber(listed[listed.length - 1].number)}`
-    : undefined;
+  // What the byte limit counts is the block less its uncles' proposals: never more than the block.
+  if (block.sizeWithoutUncleProposals > block.size)
+    throw new Error(
+      `Block ${block.number}: the API counts ${block.sizeWithoutUncleProposals} bytes against the limit, more than the block's ${block.size}`
+    );
+  const wholeSizeDiffers = block.sizeWithoutUncleProposals !== block.size;
   // Block and proposals are two reads (a reorg may fall between them, #6): the summary counts
   // the proposals read itself.
   const ownProposals = proposals?.filter((p) => p.uncle === null);
@@ -249,7 +335,6 @@ export default function BlockDetailPage() {
       : new Date(block.timestamp).getTime() - new Date(block.parentTimestamp).getTime();
   if (parentElapsedMs !== null && !Number.isSafeInteger(parentElapsedMs))
     throw new Error(`Block ${block.number}: invalid parent timestamp interval`);
-  const cycles = block.cycles === null ? null : Number(block.cycles);
   return (
     <div className="min-h-screen">
       <main className="container mx-auto min-w-0 py-8">
@@ -455,46 +540,66 @@ export default function BlockDetailPage() {
                     {BigInt(block.difficulty).toLocaleString('en-US')}
                   </dd>
                 </div>
+                {/* Size and cycles on the consensus limits (polish 2026-11-26, lane C; finding
+                    3.1): each bar is drawn on the limit its line states, and prints that share
+                    itself (`LimitBar`); they were drawn on the blocks list's scale of the ~50
+                    blocks around this one, named only in a hover title. The size is what the
+                    limit counts (READ-B B1): the block less its uncles' proposals, ckb's own
+                    measure, which the API serves beside the whole size; where the two differ,
+                    one line says which is which. A block other than genesis over its limit is a
+                    state consensus rejects: the bar refuses it. */}
                 <div>
                   <dt className="text-text-dim mb-1">Size, bytes</dt>
-                  <dd title={scaleNote}>
-                    {sizeScale === null ? (
-                      <ScalePending error={neighbours.error} value={block.size} />
-                    ) : (
-                      <ResourceBar
-                        label="Size, bytes"
-                        value={block.size}
-                        overhead={block.overheadSize}
-                        scale={sizeScale}
-                      />
-                    )}
+                  <dd>
+                    <LimitBar
+                      label="Size, bytes"
+                      subject={`Block ${block.number.toLocaleString('en-US')}`}
+                      value={BigInt(block.sizeWithoutUncleProposals)}
+                      limit={BigInt(block.maxBlockBytes)}
+                      transactions={BigInt(block.userTransactionsSize)}
+                      exempt={block.number === 0}
+                    />
                   </dd>
-                  <dd className="text-text mt-1">
-                    {percentOf(BigInt(block.size), BigInt(block.maxBlockBytes))} of{' '}
-                    {block.maxBlockBytes.toLocaleString('en-US')} · overhead{' '}
-                    {block.overheadSize.toLocaleString('en-US')} · transactions{' '}
-                    {block.userTransactionsSize.toLocaleString('en-US')}
-                  </dd>
+                  {wholeSizeDiffers && (
+                    <dd data-testid="block-size-whole" className="text-text max-w-measure mt-1">
+                      {unitNode(formatCount(block.size, 'byte'))} in full; the limit does not count
+                      its uncles’ proposals.
+                    </dd>
+                  )}
+                  {block.number === 0 && (
+                    // the chain's rule (ckb-verification: `GenesisVerifier`, "not limited by block
+                    // size"; `BlockBytesVerifier` returns early for block 0), so genesis stands
+                    // past its mark
+                    <dd data-testid="block-size-genesis" className="text-text max-w-measure mt-1">
+                      The limit does not apply to genesis: the chain spec defines block 0, and
+                      consensus checks no size for it.
+                    </dd>
+                  )}
                 </div>
                 <div>
                   <dt className="text-text-dim mb-1">Cycles</dt>
-                  <dd title={scaleNote}>
-                    {cycles === null ? (
+                  <dd>
+                    {block.cycles === null ? (
                       block.cyclesStatus === 'failed' ? (
                         'Replay failed'
                       ) : (
                         'Not yet run'
                       )
-                    ) : cyclesScale === null ? (
-                      <ScalePending error={neighbours.error} value={cycles} />
                     ) : (
-                      <ResourceBar label="Cycles" value={cycles} scale={cyclesScale} />
+                      <LimitBar
+                        label="Cycles"
+                        subject={`Block ${block.number.toLocaleString('en-US')}`}
+                        value={BigInt(block.cycles)}
+                        limit={BigInt(block.maxBlockCycles)}
+                        exempt={block.number === 0}
+                      />
                     )}
                   </dd>
-                  {block.cycles !== null && (
-                    <dd className="text-text mt-1">
-                      {percentOf(BigInt(block.cycles), BigInt(block.maxBlockCycles))} of{' '}
-                      {BigInt(block.maxBlockCycles).toLocaleString('en-US')}
+                  {block.number === 0 && (
+                    // consensus accepts genesis without running its scripts (the API refuses a
+                    // nonzero cycle count for block 0)
+                    <dd className="text-text max-w-measure mt-1">
+                      No script runs in genesis: consensus accepts block 0 without running them.
                     </dd>
                   )}
                 </div>
@@ -880,18 +985,6 @@ function EpochBar({
       className="bg-base-border flex h-1 w-[72px] shrink-0 overflow-hidden"
     >
       <span className="bg-text h-full" style={{ width: `${((index + 1) / length) * 100}%` }} />
-    </span>
-  );
-}
-
-function ScalePending({ error, value }: { error: Error | null; value: number }) {
-  return (
-    <span className="text-text-bright">
-      {value.toLocaleString('en-US')}
-      {/* a sentence, the reading ink at 13 px (lane P1, the ink and size roles: quiet, 12 px) */}
-      <span className="text-text text-small ml-2">
-        {error ? `bar scale unavailable: ${error.message}` : 'reading the list scale…'}
-      </span>
     </span>
   );
 }

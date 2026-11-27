@@ -1,7 +1,8 @@
 'use client';
 
 import type { RefObject } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
+import { POLLED_RETRY } from '@/lib/query-client';
 import { isAwaited } from '@/lib/query-state';
 import { api, type NetworkMap } from '@/lib/api';
 import { useElementWidth } from '@/hooks/useElementWidth';
@@ -133,15 +134,22 @@ export function layoutCountryClusters(
     })
   );
   const centre = new Map(countries.map((country) => [country, [...home.get(country)!]]));
-  /** A cluster's footprint: its dots plus the label under it, when it has one. */
-  const extent = (country: string) => {
-    const r = radius(groups.get(country)!.length);
-    if (!labelled(country)) return { r, half: r, below: r };
-    // a place's label, at the tick size
-    const label = `${country} ${groups.get(country)!.length.toLocaleString('en-US')}`;
-    const half = Math.max(r, textPx(label.length, SVG_TEXT.tick) / 2);
-    return { r, half, below: r + PLACE_FOOT };
-  };
+  /**
+   * A cluster's footprint: its dots plus the label under it, when it has one. Measured once per
+   * country, before the rounds (lane A3): measured in each round of pairs, the label's count was
+   * formatted 2 × 231 × 400 times for 22 countries, 1.1 s a layout in Chrome.
+   */
+  const footprints = new Map(
+    countries.map((country) => {
+      const r = radius(groups.get(country)!.length);
+      if (!labelled(country)) return [country, { r, half: r, below: r }];
+      // a place's label, at the tick size
+      const label = `${country} ${groups.get(country)!.length.toLocaleString('en-US')}`;
+      const half = Math.max(r, textPx(label.length, SVG_TEXT.tick) / 2);
+      return [country, { r, half, below: r + PLACE_FOOT }];
+    })
+  );
+  const extent = (country: string) => footprints.get(country)!;
   for (let round = 0; round < 400; round++) {
     for (let i = 0; i < countries.length; i++)
       for (let j = i + 1; j < countries.length; j++) {
@@ -438,6 +446,15 @@ export interface NetworkMapState {
   selected: Point | null;
 }
 
+/** The verified peers at their GeoIP places, read again every 30 s; one read the page's parts share. */
+export const networkMapQuery = queryOptions({
+  queryKey: ['network', 'map'] as const,
+  queryFn: api.getNetworkMap,
+  refetchInterval: 30000,
+  // the dashboard's first draw waits for it, and the 30 s poll is its retry (READ-D D1)
+  ...POLLED_RETRY,
+});
+
 /**
  * The map's state, for a page that places the picture and the lines under it apart (the hero's
  * section holds the picture; its reading follows the section). A refetched map without the pinned
@@ -447,11 +464,7 @@ export function useNetworkMap(neverVerified: number): NetworkMapState {
   // A named node stays named until the pointer leaves the map (sticky), as before R6.
   const readout = usePinnedReadout<string>(String, { sticky: true });
   const [ref, measured] = useElementWidth<HTMLDivElement>();
-  const read = useQuery({
-    queryKey: ['network', 'map'],
-    queryFn: api.getNetworkMap,
-    refetchInterval: 30000,
-  });
+  const read = useQuery(networkMapQuery);
   if (!Number.isSafeInteger(neverVerified) || neverVerified < 0)
     throw new Error(`invalid never-verified peer count ${neverVerified}`);
   const width = measured ?? 720;
@@ -693,11 +706,7 @@ export function NetworkMapFootnotes({ map }: { map: NetworkMapState }) {
  * place, why close dots move, and why no link is drawn. Shares the map's query (one fetch).
  */
 export function NetworkMapNotes() {
-  const read = useQuery({
-    queryKey: ['network', 'map'],
-    queryFn: api.getNetworkMap,
-    refetchInterval: 30000,
-  });
+  const read = useQuery(networkMapQuery);
   const { data, error } = read;
   // awaited, not isLoading: a read paused offline or between retries is still awaited
   if (isAwaited(read)) return null;

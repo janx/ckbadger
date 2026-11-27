@@ -1,7 +1,7 @@
-import { MemoryRouter, useLocation, useRoutes } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@/__tests__/utils/test-utils';
-import { createAppRouter } from '@/src/routes/router';
+import { renderAppRoutes } from '@/__tests__/utils/app-routes';
 import { RouteErrorBoundary } from '@/components/route-error-boundary';
 
 const routeError = vi.hoisted(() => ({
@@ -12,17 +12,14 @@ vi.mock('react-router-dom', async (original) => ({
   useRouteError: () => routeError.current,
 }));
 
-function Harness() {
+function Location() {
   const location = useLocation();
   return (
-    <>
-      <p data-testid="location">
-        {location.pathname}
-        {location.search}
-        {location.hash}
-      </p>
-      {useRoutes(createAppRouter())}
-    </>
+    <p data-testid="location">
+      {location.pathname}
+      {location.search}
+      {location.hash}
+    </p>
   );
 }
 
@@ -54,11 +51,7 @@ describe('redesign routes', () => {
     // F2 objects (IV-25): the bare Inventory path opens its first view.
     ['inventory', 'inventory/tokens'],
   ])('redirects legacy %s preserving network, query and fragment', async (legacy, target) => {
-    render(
-      <MemoryRouter initialEntries={[`/testnet/${legacy}?range=30d#history`]}>
-        <Harness />
-      </MemoryRouter>
-    );
+    renderAppRoutes(`/testnet/${legacy}?range=30d#history`, <Location />);
     await waitFor(() =>
       expect(screen.getByTestId('location')).toHaveTextContent(
         `/testnet/${target}?range=30d#history`

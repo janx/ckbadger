@@ -15,6 +15,7 @@ import {
 import { activityTypeShares, scriptShares } from '@/lib/activity-stats';
 import { api, dayActivityCount, type ActivitySummary24h, type DailyActivityStats } from '@/lib/api';
 import { dayLabel } from '@/lib/daily-series';
+import { dayWindow } from '@/lib/figure-window';
 import { getScriptDetailHref } from '@/lib/detail-routes';
 import { usePhosphor } from '@/hooks/usePhosphor';
 import { cn } from '@/lib/utils';
@@ -131,8 +132,10 @@ function Summary({ view }: { view: SummaryView }) {
   const n = (x: number) => x.toLocaleString('en-US');
   return (
     <>
+      {/* polish 2026-11-26, 2.1: no "Activities" here. The last 24 h's count (rolling, at the tip)
+          stood over the daily figure's last full day (`6,404` under `Daily activity 6,525`); the
+          day stays, as its chart draws days. The 24 h count is the type bars' whole, below. */}
       <dl className="m-0 flex flex-wrap gap-x-11 gap-y-3">
-        <Kpi label="Activities">{n(view.activities)}</Kpi>
         <Kpi label="Addresses">{n(view.addresses)}</Kpi>
         <Kpi label="CKB moved" title={view.ckbMoved.title}>
           {view.ckbMoved.text}
@@ -211,7 +214,8 @@ function DailyActivityFigure() {
       testId="home-daily-activity"
       title="Daily activity"
       href="/charts/activity-volume"
-      subtitle={v ? `activities per day, ${v.first} to ${v.last.label}` : 'activities per day'}
+      subtitle="activities per day"
+      window={v ? dayWindow(v.last.label) : null}
       headline={v ? n(v.last.value) : undefined}
       body={bodyOf(d, (view) => (
         <BarChart

@@ -2,6 +2,7 @@
 
 import {
   IdentityItemDetail,
+  identityItemFirstReads,
   type IdentityItemDetailConfig,
 } from '@/components/identity/identity-item-detail';
 import { api } from '@/lib/api';
@@ -24,6 +25,9 @@ const dotbitConfig: IdentityItemDetailConfig = {
     showExpiry: true,
   },
 };
+
+/** The reads its first draw waits for, warmed by its route (lane A3). */
+export const firstReads = identityItemFirstReads(dotbitConfig);
 
 export interface DotbitItemDetailPageProps {
   identityId: string;

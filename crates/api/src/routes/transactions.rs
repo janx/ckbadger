@@ -1052,6 +1052,14 @@ pub struct TransactionDetailResponse {
     /// lock's balance fell — a cellbase, or a DAO withdrawal whose fee comes
     /// out of its compensation.
     pub fee_paid_by: Vec<FeePayerResponse>,
+    /// Present only when the detail is asked for it (`activity=true`; lane A2):
+    /// exactly what `/transactions/{hash}/activity` answers for the hash, read
+    /// in the same request's view — a cellbase's too — and `null` exactly where
+    /// that route answers "not found": no committed activity exists yet (a
+    /// transaction in the pool, or committed and awaiting its index). Absent
+    /// otherwise, so a reader that does not ask pays nothing for it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity: Option<Option<super::activities::GlobalActivityResponse>>,
 }
 
 /// One lock that paid (part of) a transaction's fee.
@@ -1485,16 +1493,41 @@ async fn node_cellbase_pays(
     }))
 }
 
+/// `/transactions/{hash}/detail`'s one parameter (lane A2: the transaction page
+/// reads once): `activity=true` asks for the transaction's activity beside its
+/// detail ([`TransactionDetailResponse::activity`]).
+#[derive(Debug, Deserialize)]
+pub struct DetailParams {
+    activity: Option<String>,
+}
+
+impl DetailParams {
+    /// Whether the detail is asked for its activity. The parameter's one value
+    /// is `true`; any other value is refused, never read as "no".
+    fn activity(&self) -> Result<bool, ApiRouteError> {
+        match self.activity.as_deref() {
+            None => Ok(false),
+            Some("true") => Ok(true),
+            Some(other) => Err(ApiError::bad_request(format!(
+                "invalid activity '{other}'; expected true (leave the parameter out to read the \
+                 detail without its activity)"
+            ))),
+        }
+    }
+}
+
 #[instrument(skip(state, read_view), level = "debug")]
 async fn get_transaction_detail(
     State(state): State<Arc<AppState>>,
     Path(hash): Path<String>,
+    Query(params): Query<DetailParams>,
     // Optional so the handler still works in routers built without the
     // read-view middleware (unit tests mounting `routes()` directly).
     read_view: Option<Extension<RequestReadView>>,
 ) -> ApiResult<TransactionDetailResponse> {
     let network = state.network();
     let hash_bytes = parse_hash32(&hash, "transaction hash")?;
+    let with_activity = params.activity()?;
 
     let store = state.store.clone();
     let hash_c = hash_bytes.clone();
@@ -1768,6 +1801,9 @@ async fn get_transaction_detail(
             witnesses: io.witnesses,
             witnesses_available: io.witnesses_available,
             dotcell_names: io.dotcell_names,
+            // No committed activity exists yet: the activity route answers
+            // "not found" for this hash.
+            activity: with_activity.then_some(None),
         });
     };
 
@@ -1980,7 +2016,20 @@ async fn get_transaction_detail(
         &outputs,
     )
     .map_err(|e| ApiError::internal(format!("transaction {tx_hash_hex} CoBuild actions: {e:#}")))?;
+    // Asked for, its activity, read in this request's view: the activity
+    // route's one computation, so the two never disagree.
+    let activity = if with_activity {
+        let activity =
+            super::activities::committed_transaction_activity(&state, block_number, tx_idx, &entry)
+                .map_err(|e| {
+                    ApiError::internal(format!("transaction {tx_hash_hex} activity: {e:#}"))
+                })?;
+        Some(Some(activity))
+    } else {
+        None
+    };
     ok(TransactionDetailResponse {
+        activity,
         pays,
         fee_paid_by,
         hash: tx_hash_hex,
@@ -3729,6 +3778,7 @@ mod tests {
             dotcell_names: vec![],
             header_deps: vec![],
             cellbase_witness: None,
+            activity: None,
         };
 
         let json = serde_json::to_value(&detail).unwrap();
@@ -3736,6 +3786,36 @@ mod tests {
         assert_eq!(json["witnessesAvailable"], true);
         assert_eq!(json["witnesses"][0], "0x");
         assert_eq!(json["witnesses"][1], "0x1234");
+        // not asked for its activity (lane A2): no key at all
+        assert!(json.get("activity").is_none(), "{json}");
+        // asked for it where none exists yet: the key, null
+        let json = serde_json::to_value(TransactionDetailResponse {
+            activity: Some(None),
+            ..detail
+        })
+        .unwrap();
+        assert!(json["activity"].is_null() && json.get("activity").is_some());
+    }
+
+    #[test]
+    fn detail_params_ask_for_the_activity_by_true_alone() {
+        let params = |value: Option<&str>| DetailParams {
+            activity: value.map(str::to_string),
+        };
+        assert!(!params(None).activity().unwrap());
+        assert!(params(Some("true")).activity().unwrap());
+        for refused in ["false", "1", "yes", "True", ""] {
+            let (status, body) = params(Some(refused)).activity().unwrap_err();
+            assert_eq!(
+                status,
+                axum::http::StatusCode::BAD_REQUEST,
+                "activity={refused}"
+            );
+            assert!(
+                body.0.message.contains("invalid activity"),
+                "activity={refused}"
+            );
+        }
     }
 
     #[test]

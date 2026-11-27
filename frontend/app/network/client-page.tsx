@@ -1,20 +1,39 @@
 'use client';
 
 import { ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQueries, useQuery } from '@tanstack/react-query';
+import type { FirstReads } from '@/lib/first-reads';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { isAwaited } from '@/lib/query-state';
-import { api, LabelCount, NetworkActiveRound, NetworkLastRound } from '@/lib/api';
+import {
+  api,
+  LabelCount,
+  NetworkActiveRound,
+  NetworkLastRound,
+  type NetworkSummary,
+} from '@/lib/api';
 import { formatTimeAgo, formatUtc8DateTime } from '@/lib/utils';
 import { formatSpan } from '@/lib/format-age';
 import { useActiveNetwork } from '@/hooks/useActiveNetwork';
-import { HostingBar, NetworkDistributions, NetworkProtocols } from '@/app/network/distributions';
-import { NetworkShareHistory, NetworkTrendNotes, NetworkTrends } from '@/app/network/trends';
+import {
+  HostingBar,
+  NetworkDistributions,
+  NetworkProtocols,
+  networkDistributionsQuery,
+} from '@/app/network/distributions';
+import {
+  NetworkShareHistory,
+  NetworkTrendNotes,
+  NetworkTrends,
+  peerHistoryQuery,
+} from '@/app/network/trends';
 import { PeersTable } from '@/app/network/nodes-table';
 import { AdvertisementGraph } from '@/app/network/advertisement-graph';
 import {
   NetworkMapFootnotes,
   NetworkMapNotes,
   NetworkMapPicture,
+  networkMapQuery,
   useNetworkMap,
 } from '@/app/network/network-map';
 import { DetailLayout, DetailSection, DetailTier2 } from '@/components/ui/detail-layout';
@@ -129,14 +148,10 @@ function hasGeoData(countries: LabelCount[]): boolean {
   });
 }
 
-// Shares the ['network', 'distributions'] query key with <NetworkDistributions/>, so this is a
-// single fetch (react-query dedupes) rather than a second request or a divergent geo signal.
+// Shares its read with <NetworkDistributions/>, so this is a single fetch rather than a second
+// request or a divergent geo signal.
 function MaxMindAttribution() {
-  const { data } = useQuery({
-    queryKey: ['network', 'distributions'],
-    queryFn: api.getNetworkDistributions,
-    refetchInterval: 30000,
-  });
+  const { data } = useQuery(networkDistributionsQuery);
 
   if (!data || !hasGeoData(data.countries)) return null;
 
@@ -416,16 +431,56 @@ function PeersDashboard({
 
 const NETWORK_TITLE = [PAGE_TITLE] as const;
 
+/** The crawler's state and its last completed round: what the page is. */
+const summaryQuery = queryOptions({
+  queryKey: ['network', 'summary'] as const,
+  queryFn: api.getNetworkSummary,
+  refetchInterval: 30000,
+});
+
+/** Whether a summary is the dashboard's: a completed round with its evidence. */
+const isDashboard = (summary: NetworkSummary | undefined) =>
+  summary !== undefined && summary.hasData && summary.lastRound !== null;
+
+/**
+ * The reads the dashboard's first draw waits for besides the summary: the map, the distributions
+ * (the hosting bar, the versions) and the peer histories ("Over time"), what tier 1 draws. Each
+ * answers in about 5 ms on a warm API, and one that fails answers at once: each is polled, and its
+ * poll is its retry (`POLLED_RETRY`, READ-D D1). Tier 2's reads (who named whom, the peers, the
+ * daily shares) are below the first screen and keep their own loading forms.
+ */
+const TIER_ONE_READS = [
+  networkMapQuery,
+  networkDistributionsQuery,
+  peerHistoryQuery('verifiedPeers'),
+  peerHistoryQuery('reachablePeers'),
+] as const;
+
+/**
+ * The reads the page's first draw waits for (lane A3: warmed by its route before the navigation
+ * commits): the summary, then, for a dashboard, tier 1's reads.
+ */
+export const firstReads: FirstReads = async (_params, { ask }) => {
+  if (!isDashboard(await ask(summaryQuery))) return;
+  const [map, distributions, verified, reachable] = TIER_ONE_READS;
+  await Promise.all([ask(map), ask(distributions), ask(verified), ask(reachable)]);
+};
+
 export function NetworkClientPage() {
   // C1: the dashboard has its own hero, not a shared header; every state of the page is this one
   // topic, so the page names the tab (it renders no NotFoundPage).
   useDocumentTitle(NETWORK_TITLE);
-  const read = useQuery({
-    queryKey: ['network', 'summary'],
-    queryFn: api.getNetworkSummary,
-    refetchInterval: 30000,
-  });
+  const read = useQuery(summaryQuery);
   const { data: summary, error } = read;
+  // The dashboard is drawn once tier 1's reads have answered too (polish 2026-11-26, lane A3; the
+  // shift gate: /network 0.061 at 255 ms, 0.143 at 1,790 ms): drawn on the summary alone, the map,
+  // the hosting bar and the peer history each came after it in place of a line or of nothing, and
+  // pushed every section under them down. Asked once the summary says there is a dashboard.
+  const dashboard = isDashboard(summary);
+  const tierOne = useQueries({
+    queries: TIER_ONE_READS.map((query) => ({ ...query, enabled: dashboard })),
+  });
+  const firstDraw = useAnsweredOnce([read, ...tierOne].some(isAwaited));
 
   let content: ReactNode;
   if (error) {
@@ -436,7 +491,7 @@ export function NetworkClientPage() {
         </p>
       </DetailLayout>
     );
-  } else if (isAwaited(read) || !summary) {
+  } else if (!firstDraw || !summary) {
     content = <LoadingSkeleton />;
   } else if (!summary.hasData || !summary.lastRound) {
     content = (

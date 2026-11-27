@@ -11,10 +11,13 @@ import {
   statedHeadPx,
 } from '@/__tests__/utils/phone-row';
 import { contentPx, gapPx } from '@/__tests__/utils/tailwind-box';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
+import userEvent from '@testing-library/user-event';
 import { resourceScale } from '@/components/blocks/block-visual';
 import { formatTick } from '@/lib/chart-ticks';
-import { render } from '../utils/test-utils';
+import { createTestQueryClient, render } from '../utils/test-utils';
+import { FRESH_ROW_CLASS } from '@/hooks/useLiveHead';
 import BlocksPage from '@/app/blocks/page';
 import { api, type Block } from '@/lib/api';
 import { ErrorBoundary } from '@/components/error-boundary';
@@ -304,6 +307,7 @@ describe('BlocksPage · Blocks v3 board', () => {
     data: [
       row(20_828_894, {
         size: 3917,
+        sizeWithoutUncleProposals: 3917,
         overheadSize: 640,
         userTransactionsSize: 3277,
         cycles: '6831940',
@@ -312,6 +316,7 @@ describe('BlocksPage · Blocks v3 board', () => {
       }),
       row(20_828_893, {
         size: 641,
+        sizeWithoutUncleProposals: 641,
         overheadSize: 641,
         userTransactionsSize: 0,
         cycles: '0',
@@ -983,6 +988,7 @@ describe('BlocksPage · Blocks v3 board', () => {
           pageOf([
             row(100_000_000, {
               size: 641,
+              sizeWithoutUncleProposals: 641,
               overheadSize: 641,
               userTransactionsSize: 0,
               cycles: '0',
@@ -1444,5 +1450,160 @@ describe('BlocksPage while its read is paused', () => {
     resume();
     expect(await screen.findByRole('table', { name: 'Latest blocks' })).toBeInTheDocument();
     expect(screen.queryByText('Loading blocks…')).toBeNull();
+  });
+});
+
+// Polish M2, the one clock (finding 1.3): the first page follows the chain's tip the page already
+// knows (the vitals the status line reads, `['network-stats']`): when it moves the page is read
+// again, and new blocks enter at the top, highlighted; down the page one line counts them and the
+// rows in view stay; a later page does not move. No poll of its own.
+describe('BlocksPage · the one clock (polish M2)', () => {
+  const miner = 'ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsq4s93hhsj';
+  const hashOf = (number: number) => `0x${number.toString(16).padStart(64, '0')}`;
+  const block = (number: number, size = 641) => ({
+    ...mockBlocksResponse.data[0],
+    number,
+    hash: hashOf(number),
+    hardforkActivation: null,
+    minerAddress: miner,
+    minerPool: null,
+    miningReward: '68432120795',
+    totalFees: '5060000',
+    size,
+    overheadSize: 641,
+    userTransactionsSize: size - 641,
+    cycles: '1000',
+    cyclesStatus: 'complete' as const,
+    transactionSizes: [355],
+    transactionsCount: 1,
+    proposalsCount: 0,
+  });
+  /** The chain as the API serves its newest end: three blocks a page, the tip first. */
+  let chain: Block[] = [];
+  const pageAt = (cursor: string | undefined) => {
+    const from = cursor === undefined ? 0 : chain.findIndex((b) => b.number === Number(cursor));
+    const data = chain.slice(from, from + 3);
+    const next = chain[from + 3];
+    return pagedRead({
+      ...mockBlocksResponse,
+      data,
+      total: chain.length,
+      limit: 3,
+      hasMore: next !== undefined,
+      nextCursor: next === undefined ? null : String(next.number),
+    });
+  };
+  const tipAt = (number: number) => ({ latestBlock: number, latestBlockHash: hashOf(number) });
+  const rows = () =>
+    within(screen.getByRole('table', { name: 'Latest blocks' }))
+      .getAllByRole('row')
+      .slice(1);
+  const heights = () => rows().map((tr) => within(tr).getAllByRole('link')[0].textContent);
+
+  beforeEach(() => {
+    // the reads of the tests before are not this page's
+    vi.clearAllMocks();
+    chain = [104, 103, 102, 101, 100, 99].map((n) => block(n));
+    vi.mocked(api.getBlocks).mockImplementation(async ({ cursor } = {}) => pageAt(cursor));
+    Object.defineProperty(window, 'scrollY', { value: 0, writable: true, configurable: true });
+  });
+
+  function renderAtTip(tip: number) {
+    const client = createTestQueryClient();
+    client.setQueryData(['network-stats'], tipAt(tip));
+    render(
+      <QueryClientProvider client={client}>
+        <BlocksPage />
+      </QueryClientProvider>
+    );
+    // the tip moves: the indexer wrote a block, the vitals say so
+    const advance = (number: number, size = 641) =>
+      act(() => {
+        chain = [block(number, size), ...chain];
+        client.setQueryData(['network-stats'], tipAt(number));
+      });
+    return { client, advance };
+  }
+
+  it('reads its first page again when the tip moves: the new block enters at the top, highlighted', async () => {
+    const { advance } = renderAtTip(104);
+    await waitFor(() => expect(heights()).toEqual(['#104', '#103', '#102']));
+    expect(api.getBlocks).toHaveBeenCalledTimes(1);
+    // a block of 3,000 bytes: the Size scale grows with it
+    advance(105, 3000);
+    await waitFor(() => expect(heights()).toEqual(['#105', '#104', '#103']));
+    expect(api.getBlocks).toHaveBeenCalledTimes(2);
+    expect(api.getBlocks).toHaveBeenLastCalledWith({ cursor: undefined, limit: 50 });
+    // the row that entered is highlighted, the others are not; the page keeps its three rows
+    expect(rows()[0]).toHaveClass(FRESH_ROW_CLASS);
+    expect(rows()[1]).not.toHaveClass(FRESH_ROW_CLASS);
+    // the scale head is one truth with the bars: it says the new scale
+    const size = within(screen.getByRole('table', { name: 'Latest blocks' }))
+      .getAllByRole('columnheader')
+      .find((th) => th.textContent?.startsWith('Size, bytes'))!;
+    const scale = resourceScale([3000, 641, 641]);
+    expect(size).toHaveTextContent('Size, bytes0' + formatTick(scale, scale));
+    expect(screen.queryByRole('button', { name: /new block/ })).toBeNull();
+  });
+
+  it('down the page, holds the rows in view and counts the new blocks on one line that lets them in', async () => {
+    Object.defineProperty(window, 'scrollY', { value: 600, writable: true, configurable: true });
+    const { advance } = renderAtTip(104);
+    await waitFor(() => expect(heights()).toEqual(['#104', '#103', '#102']));
+    advance(105);
+    const line = await screen.findByRole('button', { name: '1 new block' });
+    expect(line).toHaveTextContent('1 new block ↑');
+    expect(heights()).toEqual(['#104', '#103', '#102']);
+    advance(106);
+    expect(await screen.findByRole('button', { name: '2 new blocks' })).toBeInTheDocument();
+    expect(heights()).toEqual(['#104', '#103', '#102']);
+    fireEvent.click(screen.getByRole('button', { name: '2 new blocks' }));
+    expect(heights()).toEqual(['#106', '#105', '#104']);
+    expect(rows()[0]).toHaveClass(FRESH_ROW_CLASS);
+    expect(rows()[1]).toHaveClass(FRESH_ROW_CLASS);
+    expect(screen.queryByRole('button', { name: /new block/ })).toBeNull();
+  });
+
+  // READ-A A3: the line unmounts when it is used; focus stands at the list's top, which says what
+  // entered, and the next Tab goes into the first row.
+  it('puts focus at the list’s top when the line lets the blocks in, and Tab reaches the first row', async () => {
+    Object.defineProperty(window, 'scrollY', { value: 600, writable: true, configurable: true });
+    const user = userEvent.setup();
+    const { advance } = renderAtTip(104);
+    await waitFor(() => expect(heights()).toEqual(['#104', '#103', '#102']));
+    advance(105);
+    advance(106);
+    await user.click(await screen.findByRole('button', { name: '2 new blocks' }));
+    const top = screen.getByTestId('new-rows-focus');
+    expect(document.activeElement).toBe(top);
+    expect(top).toHaveTextContent('2 new blocks entered at the top of the list');
+    await user.tab();
+    expect(document.activeElement).toHaveAttribute('href', '/mainnet/blocks/106');
+  });
+
+  it('does not move on page 2 when the tip moves', async () => {
+    const { advance } = renderAtTip(104);
+    await waitFor(() => expect(heights()).toEqual(['#104', '#103', '#102']));
+    fireEvent.click(screen.getByRole('button', { name: /^older/i }));
+    await waitFor(() => expect(heights()).toEqual(['#101', '#100', '#99']));
+    const reads = vi.mocked(api.getBlocks).mock.calls.length;
+    advance(105);
+    // give the page every chance to read: nothing is asked, nothing moves
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(vi.mocked(api.getBlocks).mock.calls.length).toBe(reads);
+    expect(heights()).toEqual(['#101', '#100', '#99']);
+  });
+
+  it('keeps its rows and says the error when the read the tip asked for fails', async () => {
+    const { advance } = renderAtTip(104);
+    await waitFor(() => expect(heights()).toEqual(['#104', '#103', '#102']));
+    vi.mocked(api.getBlocks).mockRejectedValueOnce(new Error('the store is away'));
+    advance(105);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Unable to read blocks: the store is away'
+    );
+    expect(heights()).toEqual(['#104', '#103', '#102']);
   });
 });

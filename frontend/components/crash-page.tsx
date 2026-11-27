@@ -24,10 +24,20 @@ interface CrashPageProps {
   contextSafe?: boolean;
   /** Drawn in place of AppFrame (the frame route's error boundary): its own header and footer. */
   standalone?: boolean;
+  /**
+   * The page's code did not load (a `PageChunkError`): only a reload of the site asks for it again,
+   * so the way out is said as one.
+   */
+  reload?: boolean;
 }
 
 /** A failed read/render is not evidence that a chain entity does not exist. */
-export function CrashPage({ message, contextSafe = false, standalone = false }: CrashPageProps) {
+export function CrashPage({
+  message,
+  contextSafe = false,
+  standalone = false,
+  reload = false,
+}: CrashPageProps) {
   const pathname = usePathname();
   const locationContext = useContext(UNSAFE_LocationContext);
   const location = locationContext?.location;
@@ -93,7 +103,8 @@ export function CrashPage({ message, contextSafe = false, standalone = false }: 
           className="text-jade focus-visible:outline-jade underline-offset-4 hover:underline focus-visible:outline"
           onClick={() => window.location.reload()}
         >
-          <span className="whitespace-nowrap">↻ </span>try again
+          <span className="whitespace-nowrap">↻ </span>
+          {reload ? 'reload the page' : 'try again'}
         </button>
         {/* a way onward, its arrow the look's (no typed "←") */}
         <Link href={recovery.href} look="onward">

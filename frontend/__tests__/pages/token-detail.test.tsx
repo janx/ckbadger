@@ -4,7 +4,8 @@ import { tokenProducer } from '@/__tests__/msw/fixtures/asset-producer';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { render } from '@/__tests__/utils/test-utils';
-import TokenDetailPage from '@/app/tokens/[typeHash]/client-page';
+import TokenDetailPage, { firstReads } from '@/app/tokens/[typeHash]/client-page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import { expectHeadId } from '@/__tests__/utils/head-id';
 import {
   api,
@@ -238,6 +239,70 @@ describe('TokenDetailPage', () => {
     render(<TokenDetailPage typeHash={hash} />);
     expect(await screen.findByRole('heading', { name: 'TEST' })).toBeInTheDocument();
     expectHeadId(hash);
+  });
+
+  // Polish 2026-11-26, M1 step 4 (finding 1.2): the holders' rows and the history came after the
+  // head was drawn and pushed what stood under them down the first screen.
+  // Lane A3: the route warms the page's first reads before the navigation commits; the page then
+  // draws at once on them, and asks none of them again.
+  it('draws at once on its warmed first reads, each asked once', async () => {
+    // READ-D D6: the history and its supply events, asked by the page's first render beside the
+    // awaited reads, are STARTED by the warm-up, so they keep the timing they had before it
+    const started = () => {
+      expect(api.getTokenHistory).toHaveBeenCalledTimes(1);
+      expect(api.getTokenSupplyEvents).toHaveBeenCalledTimes(1);
+    };
+    await renderWarmed(
+      firstReads,
+      { typeHash: hash },
+      <TokenDetailPage typeHash={hash} />,
+      new URLSearchParams(),
+      started
+    );
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+    expect(screen.getByRole('heading', { name: 'TEST' })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.getToken).toHaveBeenCalledTimes(1);
+    expect(api.getTokenDistribution).toHaveBeenCalledTimes(1);
+    expect(
+      vi.mocked(api.getTokenHolders).mock.calls.filter(([, p]) => p?.limit === 10)
+    ).toHaveLength(1);
+    expect(
+      vi.mocked(api.getTokenActivityFeed).mock.calls.filter(([, p]) => p?.limit === 1)
+    ).toHaveLength(1);
+    started();
+  });
+
+  it('stands on its skeleton until the holders have answered', async () => {
+    const holders = await api.getTokenHolders(hash, { limit: 10 });
+    let answer!: (h: typeof holders) => void;
+    vi.mocked(api.getTokenHolders).mockReturnValue(
+      new Promise((done) => {
+        answer = done;
+      })
+    );
+    render(<TokenDetailPage typeHash={hash} />);
+    await waitFor(() => expect(api.getTokenHolders).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'TEST' })).toBeNull();
+    answer(holders);
+    expect(await screen.findByRole('heading', { name: 'TEST' })).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+  });
+
+  // The holders' table reads the distribution too and asks again for one that failed when it
+  // mounts: the page, drawn, does not fall back to its skeleton (which unmounted the table and
+  // started the read over, for ever).
+  it('draws once when the distribution fails: the table’s second ask does not bring the skeleton back', async () => {
+    vi.mocked(api.getTokenDistribution).mockRejectedValue(
+      new ApiRequestError(500, 'internal', 'distribution broke')
+    );
+    render(<TokenDetailPage typeHash={hash} />);
+    expect(await screen.findByRole('heading', { name: 'TEST' })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 100));
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+    expect(vi.mocked(api.getTokenDistribution).mock.calls.length).toBeLessThanOrEqual(2);
   });
 
   it('keeps the token visible and names the distribution endpoint when that secondary read fails', async () => {

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { linkLookClass, ONWARD_GLUE, type LinkLook } from '@/components/ui/link';
+import { linkLookClass, ONWARD_GLUE, onwardUnit, type LinkLook } from '@/components/ui/link';
 
 /**
  * A link that leaves the site (UI review 2026-11-14, U-20): its words, then ` ↗` held to the last
@@ -24,7 +24,12 @@ export function ExternalLink({
   if (!/^https?:\/\//.test(href))
     throw new Error(`ExternalLink: ${JSON.stringify(href)} is not an http(s) address`);
   return (
-    <a href={href} target="_blank" rel="noreferrer" className={linkLookClass(look, className)}>
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer"
+      className={linkLookClass(look, onwardUnit(look, className))}
+    >
       {children}
       {/* held to the last word by a no-break space, as a way onward's arrow is */}
       <span className="whitespace-nowrap">{ONWARD_GLUE}↗</span>

@@ -10,7 +10,8 @@ import {
 import { atViewportWidth } from '@/__tests__/utils/viewport';
 import { render, screen, waitFor, fireEvent, within } from '../utils/test-utils';
 import { expectTier1Budget } from '@/__tests__/utils/hierarchy';
-import FiberChannelsPage from '@/app/fiber/channels/client-page';
+import FiberChannelsPage, { firstReads } from '@/app/fiber/channels/client-page';
+import { askedRequests, askedTwice, renderWarmed } from '@/__tests__/utils/warmed';
 import { server } from '../msw/server';
 import { http, HttpResponse } from 'msw';
 import network from '../fixtures/fiber-network.json';
@@ -56,6 +57,20 @@ describe('FiberChannelsPage', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Channels' })).toBeInTheDocument();
     releaseAll?.();
     expect(await screen.findByTitle(closedChannel.channelId)).toBeInTheDocument();
+  });
+
+  // Lane A3: the route warms the network and the open channels' first page; the page draws at once.
+  it('draws at once on its warmed first reads, each asked once', async () => {
+    server.use(
+      http.get('/api/:network/v1/fiber/network', () => HttpResponse.json(network)),
+      http.get('/api/:network/v1/fiber/channels', () => HttpResponse.json(page([channel])))
+    );
+    const asked = askedRequests(server);
+    await renderWarmed(firstReads, {}, <FiberChannelsPage />);
+    expect(screen.getByRole('table', { name: /channels/i })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(asked.filter((a) => a.startsWith('/fiber/'))).toHaveLength(2);
+    expect(askedTwice(asked)).toEqual([]);
   });
 
   it('leads with open now as the one jade figure, the picture under it, and the other figures in one quiet row (FF-F5, FF-F9, R11, R13)', async () => {
@@ -521,6 +536,59 @@ describe('Fiber channel phone row (board L8)', () => {
   });
 });
 
+// Polish 2026-11-26, M1 step 4 (finding 1.2): drawn as each read came, the network's picture
+// stood where its loading line had been and pushed the channels and the evidence down.
+describe('FiberChannelsPage while its first reads are on their way', () => {
+  it('draws the picture, the channels and the evidence once both reads have answered', async () => {
+    let answerList!: () => void;
+    const listAnswered = new Promise<void>((done) => {
+      answerList = done;
+    });
+    server.use(
+      http.get('/api/:network/v1/fiber/network', () => HttpResponse.json(network)),
+      http.get('/api/:network/v1/fiber/channels', async () => {
+        await listAnswered;
+        return HttpResponse.json(page([channel]));
+      })
+    );
+    render(<FiberChannelsPage />);
+    expect(screen.getByRole('heading', { level: 1, name: 'Fiber channels' })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.getByText('Loading indexed Fiber network and channels…')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: /Channels/ })).toBeNull();
+    expect(document.getElementById('evidence')).toBeNull();
+
+    answerList();
+    expect(await screen.findByTitle(channel.channelId)).toBeInTheDocument();
+    expect(document.getElementById('evidence')).not.toBeNull();
+    expect(screen.queryByText('Loading indexed Fiber network and channels…')).toBeNull();
+  });
+
+  it('keeps the page drawn when the state changes: the list alone says it is loading', async () => {
+    let answerClosed!: () => void;
+    const closedAnswered = new Promise<void>((done) => {
+      answerClosed = done;
+    });
+    server.use(
+      http.get('/api/:network/v1/fiber/network', () => HttpResponse.json(network)),
+      http.get('/api/:network/v1/fiber/channels', async ({ request }) => {
+        if (new URL(request.url).searchParams.get('state') === 'open')
+          return HttpResponse.json(page([channel]));
+        await closedAnswered;
+        return HttpResponse.json(page([closedChannel]));
+      })
+    );
+    render(<FiberChannelsPage />);
+    expect(await screen.findByTitle(channel.channelId)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('radio', { name: /^all/ }));
+    expect(await screen.findByText('Loading channels…')).toBeInTheDocument();
+    expect(document.getElementById('evidence')).not.toBeNull();
+    expect(screen.queryByText('Loading indexed Fiber network and channels…')).toBeNull();
+    answerClosed();
+    expect(await screen.findByTitle(closedChannel.channelId)).toBeInTheDocument();
+  });
+});
+
 // A1 review fix, round 2: a read paused offline, or in a hidden tab between retries, is still
 // awaited; the section says it is loading, never "no …" or "failed", and resumes with the data.
 describe('FiberChannelsPage while its read is paused', () => {
@@ -530,9 +598,15 @@ describe('FiberChannelsPage while its read is paused', () => {
       http.get('/api/:network/v1/fiber/channels', () => HttpResponse.json(page([channel])))
     );
     const { resume } = renderPaused(<FiberChannelsPage />);
-    expect(await screen.findByText('Loading channels…')).toBeInTheDocument();
+    // Re-pinned on purpose (polish 2026-11-26, M1 step 4): the page's first draw waits for the
+    // network and the list together, and says so in the picture's place; the list's own line is
+    // a later state's or page's
+    expect(
+      await screen.findByText('Loading indexed Fiber network and channels…')
+    ).toBeInTheDocument();
     resume();
     expect(await screen.findByTitle(channel.channelId)).toBeInTheDocument();
+    expect(screen.queryByText('Loading indexed Fiber network and channels…')).toBeNull();
     expect(screen.queryByText('Loading channels…')).toBeNull();
   });
 });

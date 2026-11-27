@@ -193,6 +193,37 @@ body * {
   }
 }
 
+/*
+ * How a sentence breaks (polish 2026-11-26, finding 4.5): one rule for the whole site, here and
+ * nowhere else; no page writes a wrap of its own (`__tests__/lib/sentence-wrap-gate.test.tsx`).
+ * - Running text wraps `pretty`: the browser re-breaks a paragraph's last lines so the last one
+ *   does not hold a single word (`…and 10 / more.`). Running text is what the site already marks
+ *   as such: a paragraph, a page's lede (DetailLayout's `data-detail-lede`, the asset shell's and a
+ *   list's `data-role="lede"`), and anything set on the measure (`max-w-measure`, readability R4:
+ *   the one width of running text).
+ * - A short sentence wraps `balance`: a heading (h1, h2, h3) and a `#` comment's line (Comment: a
+ *   sentence to a line, a line and a bit at most), cut into even lines, never a full line and a
+ *   word. Chrome's `pretty` keeps a one-word last line where the line before it is full to the
+ *   pixel ("together they are every ckbyte in / circulation." at 337 px); `balance` does not.
+ * The longhand `text-wrap-style`, inherited, so it never resets a unit's `white-space: nowrap` (the
+ * `text-wrap` shorthand would). The units a line never breaks inside are `NoBreak`'s and
+ * `components/ui/units.tsx`'s; a way onward's arrow is held by `Link`.
+ */
+@layer base {
+  p,
+  .max-w-measure,
+  [data-detail-lede],
+  [data-role='lede'] {
+    text-wrap-style: pretty;
+  }
+  h1,
+  h2,
+  h3,
+  [data-comment-line] {
+    text-wrap-style: balance;
+  }
+}
+
 @layer utilities {
   .tabular-nums {
     font-feature-settings: 'tnum';

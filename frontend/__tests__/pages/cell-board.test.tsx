@@ -1,7 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import CellDetailPage from '@/app/cell/[outpoint]/client-page';
+import CellDetailPage, { firstReads } from '@/app/cell/[outpoint]/client-page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import { api, type Cell } from '@/lib/api';
 import { scriptLookupKey } from '@/lib/script-pair';
 import sporeCell from '@/__tests__/fixtures/d5/cell-spore-board.json';
@@ -24,7 +25,9 @@ vi.mock('@/src/navigation', () => ({
   usePathname: () => '/cell',
   useRouter: () => ({ push: vi.fn() }),
 }));
-vi.mock('@/components/cell/cell-transactions', () => ({
+vi.mock('@/components/cell/cell-transactions', async (importOriginal) => ({
+  // the route's warm-up starts the transactions' reads by the module's own starter (READ-D D6)
+  ...(await importOriginal<typeof import('@/components/cell/cell-transactions')>()),
   CellTransactions: (props: { lockLabel: string | null; typeName: string | null }) => {
     transactionsProps(props);
     return <div data-testid="transactions" />;
@@ -40,6 +43,9 @@ vi.mock('@/lib/api', () => ({
     // Lane U (U6): the hero's inventory line reads the object and its cluster.
     getSporeObject: vi.fn(),
     getSporeCluster: vi.fn(),
+    // READ-D D6: the transactions' reads the warm-up starts
+    getTransactionDetail: vi.fn(() => new Promise(() => {})),
+    getTransactionCellDeps: vi.fn(() => new Promise(() => {})),
   },
   isNotFoundApiError: () => false,
 }));
@@ -83,6 +89,33 @@ describe('Cell page against the Cell board', () => {
   // created, the block that created it and its capacity stand in the status strip under the id
   // line (the state was on the kind line, the rest in the facts after the lede); the other facts
   // stay in the cell's facts section, none deleted.
+  // Lane A3: the route warms the page's read before the navigation commits; the page then draws
+  // at once on it, and asks it no more.
+  it('draws at once on its warmed read, asked once', async () => {
+    // READ-D D6: the first screen's other reads (the scripts' names, the inventory line's object
+    // and cluster, the transaction that created the cell) are STARTED by the warm-up beside the
+    // awaited one: asked at mount, they came after the first draw and moved what is under them
+    const started = () => {
+      expect(api.lookupScripts).toHaveBeenCalledTimes(1);
+      expect(api.getSporeObject).toHaveBeenCalledTimes(1);
+      expect(api.getSporeCluster).toHaveBeenCalledTimes(1);
+      expect(api.getTransactionDetail).toHaveBeenCalledWith(cell.txHash);
+      expect(api.getTransactionCellDeps).toHaveBeenCalledWith(cell.txHash);
+    };
+    await renderWarmed(
+      firstReads,
+      { outpoint },
+      <CellDetailPage />,
+      new URLSearchParams(),
+      started
+    );
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.getCell).toHaveBeenCalledTimes(1);
+    started();
+  });
+
   it('states status, created, block and capacity in one strip under the id line (lane D2)', async () => {
     const { container } = view();
     const strip = await screen.findByRole('group', { name: 'Cell status' });

@@ -5,7 +5,7 @@ import {
   useDocumentTitle,
   type DocumentTitleProps,
 } from '@/lib/use-document-title';
-import { unitNode } from '@/components/ui/units';
+import { unitNode, Units } from '@/components/ui/units';
 
 // F2 group `fiber`: the hero of the Fiber and Forks boards (V65, V67) — title and a one-sentence
 // lede on the left, a 2 × 2 grid of figures on the right (hierarchy plan R1: index title, body
@@ -34,7 +34,10 @@ export interface TopicDisplayFigure {
 }
 
 interface TopicHeroBaseProps {
-  /** One sentence under the title; the concept prose belongs in tier 2. */
+  /**
+   * One sentence under the title; the concept prose belongs in tier 2. A paragraph on the measure:
+   * it wraps by the site's one rule (app/globals.css), a string's units held (`unitNode`).
+   */
   lede: ReactNode;
   /** Undefined while the data loads: no empty grid (or, in the figure layout, no quiet row). */
   figures: readonly TopicFigure[] | undefined;
@@ -66,7 +69,9 @@ function GridHero({ title, lede, figures, breadcrumb }: TopicHeroProps) {
       <div className="flex min-w-0 flex-col gap-2.5">
         {breadcrumb}
         <h1 className="text-text-bright text-index">{title}</h1>
-        <p className="text-text text-body max-w-measure leading-relaxed">{lede}</p>
+        <p className="text-text text-body max-w-measure leading-relaxed">
+          <Units>{lede}</Units>
+        </p>
       </div>
       {figures && (
         <dl className="grid min-w-0 grid-cols-2 gap-x-7 gap-y-4">
@@ -122,7 +127,9 @@ function FigureHero({
         </div>
         {/* A sentence that explains: the reading ink (R3). The eyebrow, the unit and the notes
             below are labels and notes: quiet. */}
-        <p className="text-text text-body max-w-measure mt-1.5">{lede}</p>
+        <p className="text-text text-body max-w-measure mt-1.5">
+          <Units>{lede}</Units>
+        </p>
         {figure && (
           <div data-role="figure" className="mt-9 min-w-0">
             <div className="eyebrow text-text-dim text-meta mb-1.5 w-fit">

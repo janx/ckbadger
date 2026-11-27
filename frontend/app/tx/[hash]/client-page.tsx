@@ -1,6 +1,7 @@
 'use client';
 import { Fragment, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
+import type { FirstReads } from '@/lib/first-reads';
 import { isAwaited } from '@/lib/query-state';
 import {
   useParams,
@@ -76,6 +77,7 @@ import {
   isNotFoundApiError,
   isServiceUnavailableError,
   type TransactionDetail,
+  type TransactionDetailWithActivity,
   type TransactionWitness,
   type ScriptLookupResponse,
   type GlobalActivity,
@@ -130,6 +132,18 @@ function provisional(tx: TransactionDetail | undefined): boolean {
       tx.status === 'proposed' ||
       tx.poolStatus === 'committed_awaiting_index')
   );
+}
+/**
+ * Whether the page asks its read again, decided on the read's CURRENT answer (READ-C C3). A
+ * transaction not indexed yet is asked until it is; the awaiting-inputs 503 until the node knows
+ * the parents; a poll the node or the API could not answer for now (a 5xx, the network) keeps the
+ * polling it interrupted, the page keeping what it shows. A 404 is the answer now, whatever data
+ * the query kept beside it: no such transaction (a pool transaction that left the pool without
+ * committing), nothing to ask again.
+ */
+function pollsAgain(state: { data?: TransactionDetail; error: unknown }): boolean {
+  if (isNotFoundApiError(state.error)) return false;
+  return provisional(state.data) || isServiceUnavailableError(state.error);
 }
 function required<T>(value: T | null | undefined, hash: string, field: string): T {
   if (value === null || value === undefined)
@@ -873,39 +887,96 @@ function EvidenceHeading({ title, note }: { title: string; note?: ReactNode }) {
   );
 }
 
+/**
+ * The page's one read (lane A2): the transaction with its activity, asked again while it waits in
+ * the pool or for its inputs.
+ */
+const transactionQuery = (hash: string) =>
+  queryOptions({
+    queryKey: ['transaction', hash] as const,
+    queryFn: (): Promise<TransactionDetailWithActivity> => api.getTransactionWithActivity(hash),
+    refetchInterval: (q) => (pollsAgain(q.state) ? POLL_MS : false),
+    refetchIntervalInBackground: true,
+  });
+
+/** The cell deps of a committed transaction. */
+const cellDepsQuery = (hash: string) =>
+  queryOptions({
+    queryKey: ['txCellDeps', hash] as const,
+    queryFn: () => api.getTransactionCellDeps(hash),
+  });
+
+/** A cellbase's block (what it pays). */
+const cellbaseBlockQuery = (blockNumber: number | undefined) =>
+  queryOptions({
+    queryKey: ['block', blockNumber] as const,
+    queryFn: () => api.getBlock(blockNumber!),
+  });
+const asksCellbaseBlock = (tx: TransactionDetailWithActivity) =>
+  tx.isCellbase && !provisional(tx) && tx.blockNumber !== undefined;
+
+/** A committed transaction's lifecycle: its proposal and its commitment. */
+const lifecycleQuery = (hash: string) =>
+  queryOptions({
+    queryKey: ['txLifecycle', hash] as const,
+    queryFn: () => api.getTransactionLifecycle(hash),
+  });
+
+/** Each script of the transaction, by its pair (code hash, hash type): lane rd/api-lock-names. */
+const scriptPairsOf = (tx: TransactionDetailWithActivity | undefined) =>
+  distinctScriptPairs(
+    [...(tx?.inputs ?? []), ...(tx?.outputs ?? [])]
+      .flatMap((c) => [c.lock, c.type])
+      .concat(tx?.cellbaseWitness ? [tx.cellbaseWitness.lock] : [])
+  );
+
+/** The scripts' names, in one read. */
+const scriptLookupQuery = (scripts: ReturnType<typeof distinctScriptPairs>, hash: string) =>
+  queryOptions({
+    queryKey: ['scriptLookup', scripts, hash] as const,
+    queryFn: () => api.lookupScripts(scripts, hash),
+    staleTime: Infinity,
+  });
+
+/**
+ * The read the page's first draw waits for, warmed by its route (lane A3), and the first screen's
+ * other reads, started beside it (READ-D D6): the scripts' names, the cell deps, the lifecycle, a
+ * cellbase's block.
+ */
+export const firstReads: FirstReads = async ({ hash = '' }, { ask, start }) => {
+  const tx = await ask(transactionQuery(hash));
+  if (tx === undefined) return;
+  const scripts = scriptPairsOf(tx);
+  if (scripts.length > 0) start(scriptLookupQuery(scripts, hash));
+  if (!provisional(tx)) start(cellDepsQuery(hash));
+  if (asksCellbaseBlock(tx)) start(cellbaseBlockQuery(tx.blockNumber));
+  if (!provisional(tx) && !tx.isCellbase) start(lifecycleQuery(hash));
+};
+
 export default function TransactionDetailPage() {
   const { hash } = useParams() as { hash: string };
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const router = useRouter();
-  const read = useQuery<TransactionDetail>({
-    queryKey: ['transaction', hash],
-    queryFn: () => api.getTransactionDetail(hash),
-    refetchInterval: (q) =>
-      provisional(q.state.data) || isServiceUnavailableError(q.state.error) ? POLL_MS : false,
-    refetchIntervalInBackground: true,
-  });
+  // The page's one read (lane A2): the transaction with its activity, read in one view. A committed
+  // transaction's head is its activity's (the h1 is the headline, the summary its sentence, what
+  // moved its flows), so the head waits for this read alone; a pool transaction carries `null` and
+  // is asked again until it commits, and the answer that first says committed carries the activity
+  // too: the page changes in place, in one render.
+  const read = useQuery(transactionQuery(hash));
   const { data: tx, error } = read;
   const isProvisional = provisional(tx);
   const awaitingInputs = isServiceUnavailableError(error);
-  const { data: activity, error: activityError } = useQuery({
-    queryKey: ['transaction-activity', hash],
-    queryFn: () => api.getTransactionActivity(hash),
-    enabled: !!tx && !isProvisional && !tx.isCellbase,
-  });
   const { data: deps, error: depsError } = useQuery({
-    queryKey: ['txCellDeps', hash],
-    queryFn: () => api.getTransactionCellDeps(hash),
+    ...cellDepsQuery(hash),
     enabled: !!tx && !isProvisional,
   });
   const { data: cellbaseBlock } = useQuery({
-    queryKey: ['block', tx?.blockNumber],
-    queryFn: () => api.getBlock(tx!.blockNumber!),
-    enabled: !!tx && tx.isCellbase && !provisional(tx) && tx.blockNumber !== undefined,
+    ...cellbaseBlockQuery(tx?.blockNumber),
+    enabled: !!tx && asksCellbaseBlock(tx),
   });
   const { data: lifecycle } = useQuery({
-    queryKey: ['txLifecycle', hash],
-    queryFn: () => api.getTransactionLifecycle(hash),
+    ...lifecycleQuery(hash),
     enabled: !!tx && !isProvisional && !tx.isCellbase,
   });
   // Each disclosure owns what it shows (lane cd-fixes-controls, the lead's ruling on the sweep):
@@ -921,21 +992,10 @@ export default function TransactionDetailPage() {
     queryFn: () => api.getTransactionGraph(hash),
     enabled: !!tx && !isProvisional && graphOpen && rawOpen,
   });
-  // Each script by its pair (code hash, hash type): lane rd/api-lock-names.
-  const scripts = useMemo(
-    () =>
-      distinctScriptPairs(
-        [...(tx?.inputs ?? []), ...(tx?.outputs ?? [])]
-          .flatMap((c) => [c.lock, c.type])
-          .concat(tx?.cellbaseWitness ? [tx.cellbaseWitness.lock] : [])
-      ),
-    [tx]
-  );
+  const scripts = useMemo(() => scriptPairsOf(tx), [tx]);
   const { data: lookup } = useQuery({
-    queryKey: ['scriptLookup', scripts, hash],
-    queryFn: () => api.lookupScripts(scripts, hash),
+    ...scriptLookupQuery(scripts, hash),
     enabled: scripts.length > 0,
-    staleTime: Infinity,
   });
   const { cycles, hasCycles, isCalculating, hasFailed, isPaused } = useCyclesCalculation(
     hash,
@@ -995,7 +1055,7 @@ export default function TransactionDetailPage() {
     else next.set('witness', String(index));
     if (group === null) next.delete('wg');
     else next.set('wg', group);
-    router.replace(urlWith(next), { scroll: false });
+    router.replace(urlWith(next));
   };
   // The address holds one truth of the graph: `tab=graph` while it is open, written in place as it
   // opens or folds (a disclosure is no step of the history); it says nothing of Raw data.
@@ -1005,7 +1065,7 @@ export default function TransactionDetailPage() {
     const next = new URLSearchParams(searchParams.toString());
     if (open) next.set('tab', 'graph');
     else next.delete('tab');
-    router.replace(urlWith(next), { scroll: false });
+    router.replace(urlWith(next));
   };
   // The fold (lane D3): which sheets are drawn whole, from the URL; opening or folding one is a
   // step of the history, so back walks it.
@@ -1015,7 +1075,7 @@ export default function TransactionDetailPage() {
     const value = cellsValue({ ...openSheets, [side]: open });
     if (value === null) next.delete(CELLS_PARAM);
     else next.set(CELLS_PARAM, value);
-    router.push(urlWith(next), { scroll: false });
+    router.push(urlWith(next));
   };
   const shell = (children: ReactNode) => (
     <div className="min-h-screen">
@@ -1023,7 +1083,10 @@ export default function TransactionDetailPage() {
     </div>
   );
   // Awaited, fetching or paused (offline, or a hidden tab between retries): isLoading is pending
-  // AND fetching, so a paused read would fall through as if it had completed.
+  // AND fetching, so a paused read would fall through as if it had completed. The page's head
+  // waits for the read that decides it (polish 2026-11-26, M1 step 3; finding 1.2): the
+  // transaction with its activity, so its h1 never says `Transaction` and then its headline, and
+  // what moved is not inserted above the cells. A poll's refetch is not awaited: the page stays.
   if (isAwaited(read)) return shell(<DetailSkeleton />);
   if (awaitingInputs && !tx)
     return shell(
@@ -1041,7 +1104,11 @@ export default function TransactionDetailPage() {
         </div>
       </DetailLayout>
     );
-  if (error && !tx && isNotFoundApiError(error)) {
+  // The read's current answer, not what it answered before (READ-C C3): a 404 says no such
+  // transaction NOW, even after a pool answer (a pool transaction that left the pool without
+  // committing: evicted, rejected, replaced), and the page is then what a fresh load of this URL
+  // shows. The query keeps its last data beside a failed refetch; a 404 does not leave it on screen.
+  if (isNotFoundApiError(error)) {
     return (
       <NotFoundPage
         entity={{
@@ -1098,6 +1165,10 @@ export default function TransactionDetailPage() {
         );
   if (selectedGroup !== null && !groups.some((g) => groupKey(g) === selectedGroup))
     throw new Error(`Transaction ${hash}: unknown script group ${selectedGroup}`);
+  // The activity the read carried: what moved and the balance changes draw it. A cellbase's is
+  // carried too and not drawn (its head is the block it pays); a committed answer without the key is
+  // an API that did not honour `activity=true`, said in the summary's place (`undefined`).
+  const activity = tx.isCellbase ? null : tx.activity;
   // the cells' tiles; a cell the lock decision refuses fails the Cells section in its place (D7)
   const tilesRead = isProvisional ? null : readCellTiles(tx, lookup);
   const tiles = tilesRead?.value ?? null;
@@ -1271,12 +1342,10 @@ export default function TransactionDetailPage() {
         })
       )}
     </p>
-  ) : activityError ? (
-    <p role="alert" className="text-small max-w-measure">
-      Cannot read activity for {hash}: {activityError.message}
-    </p>
   ) : activity === undefined ? (
-    <div className="bg-base-surface h-5 w-96 max-w-full animate-pulse" />
+    <p role="alert" className="text-small max-w-measure">
+      Cannot read activity for {hash}: the transaction was answered without it.
+    </p>
   ) : activity === null ? (
     <p role="alert" className="text-small max-w-measure">
       Transaction {hash} has no indexed activity.
@@ -1305,11 +1374,7 @@ export default function TransactionDetailPage() {
       = out
     </>
   ) : compensation === undefined ? (
-    activityError ? (
-      <span className="text-text">unreadable without the transaction&rsquo;s activity</span>
-    ) : (
-      <span className="text-text">Reading…</span>
-    )
+    <span className="text-text">unreadable without the transaction&rsquo;s activity</span>
   ) : (
     readable(hash, () => {
       const eq = capacityEquation({

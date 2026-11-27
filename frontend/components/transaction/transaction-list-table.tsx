@@ -6,6 +6,7 @@ import { CELL_GAP_PX, ListTable, minimumWidth, type ListColumn } from '@/compone
 import { Hash } from '@/components/ui/hash';
 import { NoBreak } from '@/components/ui/no-break';
 import { ROW_SEAL, RowSeal } from '@/components/ui/row-seal';
+import { FRESH_ROW_CLASS } from '@/hooks/useLiveHead';
 import { ClassMark } from '@/components/ui/class-mark';
 import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
 import {
@@ -456,6 +457,8 @@ function checkResources(tx: Transaction) {
     throw new Error(`Transaction ${tx.hash} has inconsistent cycle evidence`);
 }
 
+const NONE_FRESH: ReadonlySet<string> = new Set();
+
 /**
  * The committed user transactions of the Transactions board (TX-25 / TX-26; lists lane P3): which
  * transaction and when, what it did, its value and fee, its cells. A cellbase is not one of them
@@ -465,9 +468,15 @@ export function TransactionListTable({
   transactions,
   label = 'Committed transactions',
   formWidth = TRANSACTION_LIST_MIN_PX,
+  fresh = NONE_FRESH,
 }: {
   transactions: readonly Transaction[];
   label?: string;
+  /**
+   * The hashes of the rows that just entered at the list's top (hooks/useLiveHead.ts), drawn on
+   * the ground of a row that just entered; none on a list that does not follow the head.
+   */
+  fresh?: ReadonlySet<string>;
   /**
    * The width this list changes form at, at least its own sum: the page that draws it beside
    * other lists gives the largest of their sums, and What it did keeps the difference.
@@ -489,6 +498,7 @@ export function TransactionListTable({
       rows={transactions}
       columns={committedColumns(sameWidth)}
       rowKey={(tx) => tx.hash}
+      rowClassName={(tx) => (fresh.has(tx.hash) ? FRESH_ROW_CLASS : '')}
       empty="No transactions."
       mobileRow={(tx, wide) => <TransactionPhoneRow tx={tx} wide={wide} />}
     />
@@ -503,10 +513,13 @@ export function TransactionListTable({
 export function CellbaseListTable({
   transactions,
   formWidth = CELLBASE_LIST_MIN_PX,
+  fresh = NONE_FRESH,
 }: {
   transactions: readonly Transaction[];
   /** As `TransactionListTable`'s: Pays keeps what this is over the list's own sum. */
   formWidth?: number;
+  /** As `TransactionListTable`'s: the rows that just entered at the list's top. */
+  fresh?: ReadonlySet<string>;
 }) {
   const label = 'Cellbases';
   const sameWidth = checkedFormWidth(label, formWidth, CELLBASE_LIST_MIN_PX);
@@ -522,6 +535,7 @@ export function CellbaseListTable({
       rows={transactions}
       columns={cellbaseColumns(sameWidth)}
       rowKey={(tx) => tx.hash}
+      rowClassName={(tx) => (fresh.has(tx.hash) ? FRESH_ROW_CLASS : '')}
       empty="No cellbases."
       mobileRow={(tx, wide) => <TransactionPhoneRow tx={tx} wide={wide} />}
     />

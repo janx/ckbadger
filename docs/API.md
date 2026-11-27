@@ -77,7 +77,9 @@ activity and transaction lists, and the address detail's `pendingSummary`).
 - `CursorPaginatedResponse<GlobalActivityResponse>` — tx-level global activity: a row
 - `Vec<GlobalActivityResponse>` — plain vector for latest: rows
 - `GET /transactions/{hash}/activity` (in `transactions.rs`'s family, built here) answers the same
-  `GlobalActivityResponse` with EVERY party drawn: the transaction's page lists each one's change
+  `GlobalActivityResponse` with EVERY party drawn, a cellbase's too; `404` for a hash the store has
+  not indexed. `/transactions/{hash}/detail?activity=true` carries exactly this answer, computed
+  by the same function (`committed_transaction_activity`); the transaction's page reads it there
 
 **The parties a row draws** (lane feed, ruling 14 of gate P: `/activities?filter=token` answered
 8.25 MB for one page of 50, every field of each of a Godwoken row's 600 to 770 parties)
@@ -407,7 +409,12 @@ absent while none has stated them. Its `protocol` evidence decodes the same enti
 **Responses**
 
 - `CursorPaginatedResponse<BlockResponse>` — block metadata + miner/hardfork activation
-- `BlockResponse` — single block
+- `BlockResponse` — single block. `size` is the whole serialized block (`block.data()`), which
+  `overheadSize` and `userTransactionsSize` split; `sizeWithoutUncleProposals` is the size consensus
+  limits (`maxBlockBytes`): ckb's `serialized_size_without_uncle_proposals`, the bytes
+  `BlockBytesVerifier` compares, the block less every uncle's proposal ids (10 bytes each), equal to
+  `size` when its uncles propose nothing. A share of the byte limit is a share of it. Genesis is not
+  limited by size (`GenesisVerifier`). Every list row carries both, as the detail does.
 - `BlockFeeStatsResponse` — total_size, total_cycles, fee-rate stats, `cycles_pending`
 - `UncleDetailResponse` — the uncle's header as the including block embeds it (`number`, `hash`,
   `parentHash`, `timestamp`, `timestampMs`, `epoch`/`epochNumber`/`epochIndex`/`epochLength`,
@@ -458,6 +465,8 @@ absent while none has stated them. Its `protocol` evidence decodes the same enti
   same values; there `user` names every pool transaction (none is a cellbase), a partly read one
   too.
 - `Path(hash): Path<String>` — tx hash (with or without `0x`)
+- `DetailParams` — `activity` (`/transactions/{hash}/detail` only): `true` adds the
+  transaction's activity, see below
 
 **Responses**
 
@@ -469,6 +478,15 @@ absent while none has stated them. Its `protocol` evidence decodes the same enti
   cellbase's null input, which spends no cell (and then `lock` and `capacity` are `null` too). A
   lock that is no CKB script (an unknown hash type, a code hash that is not 32 bytes) is a `500`
   naming the cell and its lock hash. The same for a pending transaction's inputs and outputs.
+- `?activity=true` (the detail's one parameter) adds `activity`: exactly what
+  `/transactions/{hash}/activity` answers for the hash (a cellbase's too), read in the same
+  request's view, so a committed transaction and its activity never disagree; `null` exactly
+  where that route answers `404`: no committed activity exists yet (a transaction in the pool, or
+  committed and awaiting its index). Without the parameter there is no `activity` key and the
+  answer is unchanged, so a reader that does not draw the activity pays nothing for it (building
+  one costs about as much as the detail of an ordinary transaction). Its one value is `true`; any
+  other value (`false` too) is a `400`. The transaction's page asks with it: one read for its head,
+  and the poll that first sees a pool transaction committed brings its activity in the same answer.
 - `Vec<CellDepResponse>` — out_point + dep_type. Fail-fast: `500` when the CKB RocksDB reader is
   unavailable (the endpoint's only data source), `400` for a pending/proposed mempool tx, `404`
   when the tx exists nowhere — never a silent `200 []` for those states
@@ -1125,9 +1143,9 @@ network store too), no re-sync:
 
 ### search (crates/api/src/routes/search.rs)
 
-| Method | Path             | Handler  | Purpose                                                                                                                                                                                                                  |
-| ------ | ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| GET    | `/api/v1/search` | `search` | Universal search across blocks/tx/address/cell/script/token/spore/cluster/asset (supports `scope:term` prefixes). A `.cell` name (`alice` or `alice.cell`) hashes straight to its id and returns an exact `identity` hit |
+| Method | Path             | Handler  | Purpose                                                                                                                                                                                                                                                                                                                  |
+| ------ | ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| GET    | `/api/v1/search` | `search` | Universal search across blocks/tx/address/cell/script/token/spore/cluster/asset (supports `scope:term` prefixes). A `.cell` name (`alice` or `alice.cell`) hashes straight to its id and returns an exact `identity` hit; so does a `.bit` name (`21523.bit`, by `parser::dotbit::dotbit_account_id`, the name as typed) |
 
 **Params**
 
@@ -1136,11 +1154,21 @@ network store too), no re-sync:
 **Responses**
 
 - `SearchResponse` — `results: Vec<SearchResult>`, `query`, `normalized_query`, `ambiguous`
+- `SearchResult` — `result_type`, `id`, `label`, `block_number`, `url`, `match_kind`, `fact`. The
+  label carries no number: a block's number and a committed transaction's block are
+  `block_number` (`Block`, `Transaction in Block`), and `fact` is the row's one number, tagged by
+  `kind`: `holders` (a token, a cluster, a collection), `liveCells` (a script family),
+  `transactions` (an address: its page's figure), `pendingTransactions` (an address only the
+  pool holds), `capacity` (a cell, `shannons` as a decimal string); `null` where the route has
+  none at hand (an exact hash's token, cluster or spore, a spore by name, an identity) and for an
+  address neither the chain nor the pool knows, whose label says so:
+  `Address (no on-chain activity)`. The client writes the numbers (`frontend/lib/search-result.ts`).
 - A script found by its name is one row a family the scripts list shows (`is_listed_family`),
-  its `id` the family id and its `url` the family's page, the first six by name; a script found
-  by a hash is its own arm (`id` the hash). A 64-hex query that resolves no binary reads the
-  script registry only when it is a declared retired Type ID reference (registry 14's last
-  round, Q1 and C1).
+  its `id` the family id and its `url` the family's page, the first six by name, the families of
+  one name by their live cells; tokens, clusters and collections found by name are the first six
+  by holders; a script found by a hash is its own arm (`id` the hash). A 64-hex query that
+  resolves no binary reads the script registry only when it is a declared retired Type ID
+  reference (registry 14's last round, Q1 and C1).
 
 ---
 

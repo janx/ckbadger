@@ -60,6 +60,11 @@ const UNSENT: Readonly<Record<string, { count: number; reason: string }>> = {
     reason:
       'runSubject refuses a row whose recognised codes are no list (null), by name (T MUST-2, carried to C7)',
   },
+  '__tests__/components/asset-feed.test.tsx': {
+    count: 1,
+    reason:
+      'a token feed row refuses, in its place, a row that draws every party and none holding the token its items say it moved (polish lane F, follow-up B)',
+  },
 };
 
 const ROOT = join(__dirname, '..', '..');

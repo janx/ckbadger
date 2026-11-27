@@ -91,9 +91,9 @@ it('hydrates the explicit activity cursor and advances full-record pagination', 
       cursor: '90:0',
     })
   );
-  expect(replace).toHaveBeenCalledWith('/identities/bit-cell/item?activity_cursor=90%3A0', {
-    scroll: false,
-  });
+  // re-pinned (lane A5): no `scroll` option; a URL on its own page leaves the window where it is,
+  // by the path (lib/navigation-scroll.ts)
+  expect(replace).toHaveBeenCalledWith('/identities/bit-cell/item?activity_cursor=90%3A0');
 });
 it('uses the independent Transactions layer, without a Cycles column (ID-C8)', async () => {
   vi.mocked(api.getItemTransactions).mockResolvedValue({
@@ -208,7 +208,11 @@ it('shows an expired .bit Cell as expired, grey and dashed, while its cell remai
   );
   expect(screen.getByTestId('identity-summary')).not.toHaveTextContent("name's its");
   expect(screen.getByRole('region', { name: 'Metrics' })).toHaveTextContent('Expired');
-  expect(screen.getByText('held from minting · not renewed')).toBeInTheDocument();
+  // re-pinned (polish 2026-11-26, 4.5): the separator dot is one unit with the word after it
+  // (`· not`), so the note's words stand in two elements; the note reads them as one line
+  expect(screen.getByText(/held from minting/)).toHaveTextContent(
+    /^held from minting · not renewed$/
+  );
   // The cell itself is still live and holds CKB.
   const held = screen.getByRole('region', { name: 'CKB held in its cell' });
   expect(held).toHaveTextContent('pay for its bytes');
@@ -216,4 +220,31 @@ it('shows an expired .bit Cell as expired, grey and dashed, while its cell remai
   const heading = within(held).getByRole('heading', { name: 'CKB held' });
   expectPrompt(heading, 'CKB held');
   expect(promptNote(heading)).toHaveTextContent(/^1 CKB per byte$/);
+});
+
+// Polish 2026-11-26, M1 step 4 (finding 1.2): the page was drawn once its item answered, and the
+// protocol and the cell's versions, answering after, drew the facts, the term, the CKB held and
+// tier 2 above the feed and the evidence, pushing them down the first screen (0.35).
+it('stands on its skeleton until the protocol and the cell’s versions have answered', async () => {
+  let answerProtocol!: (protocol: typeof evidence) => void;
+  vi.mocked(api.getItemProtocol).mockReturnValue(
+    new Promise((done) => {
+      answerProtocol = done;
+    })
+  );
+  render(<Page identityId={evidence.itemId} />);
+  await waitFor(() =>
+    expect(api.getItemProtocol).toHaveBeenCalledWith('bit-cell', evidence.itemId)
+  );
+  await waitFor(() => expect(api.getItemCellVersions).toHaveBeenCalled());
+  await new Promise((r) => setTimeout(r, 20));
+  expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'CKB held in its cell' })).toBeNull();
+
+  answerProtocol(evidence);
+  expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'CKB held in its cell' })).toBeInTheDocument();
+  expect(screen.getByLabelText('Raw item evidence')).toBeInTheDocument();
+  expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
 });

@@ -186,7 +186,14 @@ interface Block {
   maxBlockBytes: number;
   maxBlockCycles: string;
   minerMessageText: string | null;
+  /** The whole serialized block, in bytes (`block.data()`): what `overheadSize` and `userTransactionsSize` split. */
   size: number;
+  /**
+   * The size consensus limits (`maxBlockBytes`): ckb's `serialized_size_without_uncle_proposals`, the
+   * whole block less every uncle's proposal ids (10 bytes each); equal to `size` when its uncles
+   * propose nothing. A share of the byte limit is a share of this, never of `size` (polish lane C).
+   */
+  sizeWithoutUncleProposals: number;
   userTransactionsSize: number;
   overheadSize: number;
   totalFees: string;
@@ -894,6 +901,17 @@ interface TransactionDetail extends Omit<
   cellbaseWitness: TransactionCellbaseWitness | null;
   /** F2-tx (R2b-a 36): input locks whose balance fell, largest outflow first; `[]` when none. */
   feePaidBy: TransactionFeePayer[];
+}
+
+/**
+ * `/transactions/{hash}/detail?activity=true` (lane A2: the transaction page reads once): the
+ * detail with its activity, read in the same view, so a committed transaction and its activity
+ * never disagree. `activity` is exactly what `/transactions/{hash}/activity` answers for the hash (a
+ * cellbase's too), and `null` exactly where that route answers 404: no committed activity exists
+ * yet (in the pool, or committed and awaiting its index).
+ */
+interface TransactionDetailWithActivity extends TransactionDetail {
+  activity: GlobalActivity | null;
 }
 
 /** A `.cell` name a transaction creates, with the records its witness carries. */
@@ -1794,12 +1812,31 @@ interface CellQueryParams {
   cursor?: string;
 }
 
+/**
+ * A search row's one fact (`GET /search`): for a name match the fact that tells it from a row of
+ * the same name, for an address the transactions its page counts (or, the chain having none, the
+ * pool's pending ones), for a cell its capacity in shannons. The route orders name matches so:
+ * tokens, clusters and collections by this fact; script families by name, the families of one
+ * name by this fact; spores (no fact) by their block. A number, which the site's formats write (`lib/search-result.ts`). An address neither
+ * the chain nor the pool knows has none: its label says so (`Address (no on-chain activity)`).
+ */
+type SearchFact =
+  | { kind: 'holders'; count: number }
+  | { kind: 'liveCells'; count: number }
+  | { kind: 'transactions'; count: number }
+  | { kind: 'pendingTransactions'; count: number }
+  | { kind: 'capacity'; shannons: string };
+
 interface SearchResult {
   resultType: string;
   id: string;
+  /** What the result is called, with no number in it (a number is `blockNumber` or `fact`). */
   label: string;
+  /** The block the label names last: `Block #…`, `Transaction in Block #…`. */
+  blockNumber?: number | null;
   url: string;
   matchKind?: string;
+  fact?: SearchFact | null;
 }
 
 interface SearchResponse {
@@ -4291,6 +4328,7 @@ export type {
   Transaction,
   TransactionStatus,
   TransactionDetail,
+  TransactionDetailWithActivity,
   TransactionCellDisplay,
   TransactionScriptGroup,
   TransactionWitness,
@@ -4308,6 +4346,7 @@ export type {
   ActiveAddress,
   AddressTransaction,
   AddressToken,
+  SearchFact,
   SearchResult,
   SearchResponse,
   Asset,
@@ -4910,15 +4949,17 @@ export const api = {
     return fetchApi(`/transactions/pool?${query}`);
   },
 
-  getTransactionActivity: (hash: string): Promise<GlobalActivity | null> =>
-    fetchApi(`/transactions/${hash}/activity`),
-
   getTransaction: (hash: string): Promise<Transaction> => {
     return fetchApi(`/transactions/${hash}`);
   },
 
   getTransactionDetail: (hash: string): Promise<TransactionDetail> => {
     return fetchApi(`/transactions/${hash}/detail`);
+  },
+
+  /** The transaction page's one read: the detail with its activity (lane A2). */
+  getTransactionWithActivity: (hash: string): Promise<TransactionDetailWithActivity> => {
+    return fetchApi(`/transactions/${hash}/detail?activity=true`);
   },
 
   getTransactionCellDeps: (hash: string): Promise<CellDep[]> => {

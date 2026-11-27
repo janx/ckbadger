@@ -1,8 +1,11 @@
 'use client';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
-import { useCursorPagination } from '@/hooks/useCursorPagination';
-import { usePageSize } from '@/hooks/usePageSize';
-import { ENTITY_PAGE_SIZE, timePageAt } from '@/lib/pagination';
+import { keepPreviousData, queryOptions, useQuery } from '@tanstack/react-query';
+import type { FirstReads } from '@/lib/first-reads';
+import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
+import { firstPageWalk, useCursorPagination } from '@/hooks/useCursorPagination';
+import { pageSizeNow, usePageSize } from '@/hooks/usePageSize';
+import { type CursorWalk, ENTITY_PAGE_SIZE, timePageAt } from '@/lib/pagination';
 import { Pager } from '@/components/ui/pager';
 import { api, isNotFoundApiError, type Token } from '@/lib/api';
 import { isBadRequestApiError } from '@/lib/api-errors';
@@ -13,7 +16,11 @@ import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { AssetHistory } from '@/components/asset/asset-history';
 import { AssetFeed } from '@/components/asset/asset-feed';
 import { AssetCount } from '@/components/asset/inventory-table';
-import { TokenHolders } from '@/components/asset/token-holders';
+import {
+  TokenHolders,
+  tokenDistributionQuery,
+  topHoldersQuery,
+} from '@/components/asset/token-holders';
 import { DetailSection } from '@/components/ui/detail-layout';
 import { Hash } from '@/components/ui/hash';
 import { HeadId } from '@/components/ui/head-id';
@@ -61,32 +68,81 @@ function provenanceText(metadata: Token['metadata']): string {
     : `${source}; its Unique Cell on chain says the same.`;
 }
 
-export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
-  const token = useQuery({ queryKey: ['token', typeHash], queryFn: () => api.getToken(typeHash) });
-  const history = useQuery({
-    queryKey: ['token-history', typeHash],
+/** The token itself: the page's head. */
+const tokenQuery = (typeHash: string) =>
+  queryOptions({ queryKey: ['token', typeHash] as const, queryFn: () => api.getToken(typeHash) });
+
+/** The token's history (supply and holders over time). */
+const historyQuery = (typeHash: string) =>
+  queryOptions({
+    queryKey: ['token-history', typeHash] as const,
     queryFn: () => api.getTokenHistory(typeHash),
   });
+
+/** A page of the token's supply events, at the walk's stand. */
+const supplyEventsQuery = (
+  typeHash: string,
+  walk: Pick<CursorWalk, 'cursor' | 'ask'>,
+  pageSize: number
+) =>
+  queryOptions({
+    queryKey: ['token-supply-events', typeHash, walk.cursor, pageSize] as const,
+    queryFn: walk.ask((cursor) => api.getTokenSupplyEvents(typeHash, { limit: pageSize, cursor })),
+  });
+
+/** The latest activity the head's line states. */
+const latestActivityQuery = (typeHash: string) =>
+  queryOptions({
+    queryKey: ['token-latest-activity', typeHash] as const,
+    queryFn: () => api.getTokenActivityFeed(typeHash, { limit: 1 }),
+  });
+
+/**
+ * The reads the page's first draw waits for (lane A3: warmed by its route before the navigation
+ * commits): the token, its top holders, its distribution and its latest activity, with the same
+ * query options the page's hooks use.
+ */
+export const firstReads: FirstReads = async ({ typeHash = '' }, { ask, start }) => {
+  // the history and its supply events' first page, started beside the awaited reads (READ-D D6):
+  // the page's first render asks them, under the first screen
+  start(historyQuery(typeHash));
+  const supplyPageSize = pageSizeNow(ENTITY_PAGE_SIZE);
+  start(supplyEventsQuery(typeHash, firstPageWalk(supplyPageSize), supplyPageSize));
+  await Promise.all([
+    ask(tokenQuery(typeHash)),
+    ask(topHoldersQuery(typeHash)),
+    ask(tokenDistributionQuery(typeHash)),
+    ask(latestActivityQuery(typeHash)),
+  ]);
+};
+
+export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
+  const token = useQuery(tokenQuery(typeHash));
+  const history = useQuery(historyQuery(typeHash));
   // F2 objects (IV-27): the supply events are paged at the source, 50 at a time.
   const supplyPageSize = usePageSize(ENTITY_PAGE_SIZE);
   // a change of page size at md starts the walk again (lane c2-finish, 1d)
   const supplyPages = useCursorPagination(supplyPageSize);
   const supplyEvents = useQuery({
-    queryKey: ['token-supply-events', typeHash, supplyPages.cursor, supplyPageSize],
-    queryFn: supplyPages.ask((cursor) =>
-      api.getTokenSupplyEvents(typeHash, { limit: supplyPageSize, cursor })
-    ),
+    ...supplyEventsQuery(typeHash, supplyPages, supplyPageSize),
     // keep the open list on screen while the next page loads
     placeholderData: keepPreviousData,
   });
-  const latest = useQuery({
-    queryKey: ['token-latest-activity', typeHash],
-    queryFn: () => api.getTokenActivityFeed(typeHash, { limit: 1 }),
-  });
-  const concentration = useQuery({
-    queryKey: ['token-distribution', typeHash],
-    queryFn: () => api.getTokenDistribution(typeHash),
-  });
+  const latest = useQuery(latestActivityQuery(typeHash));
+  const concentration = useQuery(tokenDistributionQuery(typeHash));
+  // the holders' table's own first read, the page's first section (TokenHolders reads it too)
+  const topHolders = useQuery(topHoldersQuery(typeHash));
+  // The page's skeleton stands until the reads that decide its first screen have answered once
+  // (polish 2026-11-26, M1 step 4; finding 1.2): the holders (the first section), the
+  // concentration and the latest activity. Drawn as each came, the holders' rows pushed what stood
+  // under them down the first screen (token-sudt 0.13, token-old-sample 0.06 on the gates). All
+  // are fast reads (10–17 ms on 2026-11-27). The history and its supply events stand under the
+  // holders, below the first screen (y ≈ 1,250 at 1440 × 900), and are drawn when they come, so
+  // the first draw is not the whole page's render (the blank gate: 102 ms with them). Once: the
+  // holders' table reads the concentration and the top holders too, and asks again for one that
+  // failed when it mounts; the page does not fall back to its skeleton then (it would unmount the
+  // table, for ever).
+  const firstScreen = useAnsweredOnce([topHolders, concentration, latest].some(isAwaited));
   // where the open page of supply events stands (the route always counts them)
   const supplyAt = supplyEvents.data
     ? timePageAt(
@@ -121,6 +177,7 @@ export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
       </AssetDetailShell>
     );
   }
+  if (!firstScreen) return <DetailSkeletonPage />;
   // the issuer's lock beside its address, or null where none is written (the one decision, B4);
   // a lock the decision refuses fails the note's part in its place, not the page (D7)
   const issuerLock = t.issuer ? readPart(() => rowLock(t.issuer!, 'inline')) : null;

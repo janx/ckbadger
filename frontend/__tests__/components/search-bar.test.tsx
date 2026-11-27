@@ -2,9 +2,9 @@ import { readFileSync } from 'node:fs';
 import { renderPaused } from '@/__tests__/utils/paused-read';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, fireEvent, render, screen, waitFor } from '../utils/test-utils';
+import { act, fireEvent, render, screen, waitFor, within } from '../utils/test-utils';
 import { stubViewportFromMd } from '@/__tests__/utils/viewport';
-import { api } from '@/lib/api';
+import { api, type SearchFact, type SearchResult } from '@/lib/api';
 
 /** U-01 / R2 (the boards' header, lib.js `header()`): lowercase, no dots. */
 const SHARED_PLACEHOLDER = 'search block / tx / address / cell';
@@ -84,7 +84,7 @@ vi.mock('@/lib/api', () => ({
   },
 }));
 
-import { SearchBar } from '@/components/search-bar';
+import { PAGE_RESULT_LIMIT, SEARCH_EMPTY_LINE, SearchBar } from '@/components/search-bar';
 import { WELL_MATERIAL } from '@/components/ui/text-field';
 
 describe('SearchBar', () => {
@@ -479,8 +479,11 @@ describe('SearchBar', () => {
         {
           resultType: 'address',
           id: address,
-          label: 'Address (0 cells, 1 pending)',
+          label: 'Address',
+          blockNumber: null,
           url: `/address/${address}`,
+          matchKind: 'exact_address',
+          fact: { kind: 'pendingTransactions', count: 1 },
         },
       ],
     });
@@ -492,11 +495,58 @@ describe('SearchBar', () => {
     fireEvent.change(input, { target: { value: address } });
 
     await waitFor(() => {
-      expect(screen.getByText('Address (0 cells, 1 pending)')).toBeInTheDocument();
+      expect(screen.getByText('1 pending transaction')).toBeInTheDocument();
     });
 
     fireEvent.submit(input.closest('form')!);
     expect(pushMock).toHaveBeenCalledWith(`/address/${address}`);
+  });
+
+  // Follow-up A (lane D): the three address rows as the route gives them since dda3438b. One the
+  // chain knows states its transactions, one only the pool knows its pending ones, and one neither
+  // knows says so in its label and carries no number: never `0 transactions`.
+  it('writes the three address rows: transactions, pending ones, or no activity and no number', async () => {
+    const row = (id: string, label: string, fact: SearchFact | null): SearchResult => ({
+      resultType: 'address',
+      id,
+      label,
+      blockNumber: null,
+      url: `/address/${id}`,
+      matchKind: 'exact_address',
+      fact,
+    });
+    const known = `ckb1${'q'.repeat(40)}known1`;
+    const pooled = `ckb1${'q'.repeat(40)}pool01`;
+    const unseen = `ckb1${'q'.repeat(40)}unseen`;
+    vi.mocked(api.search).mockResolvedValueOnce({
+      query: 'ckb1',
+      results: [
+        row(known, 'Address', { kind: 'transactions', count: 3442051 }),
+        row(pooled, 'Address', { kind: 'pendingTransactions', count: 1 }),
+        row(unseen, 'Address (no on-chain activity)', null),
+      ],
+    });
+    render(<SearchBar variant="compact" />);
+    const input = screen.getByPlaceholderText(SHARED_PLACEHOLDER);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'ckb1' } });
+
+    const rows = await screen.findAllByRole('button', { name: /^Address/ });
+    expect(rows).toHaveLength(3);
+    const [knownRow, pooledRow, unseenRow] = rows;
+    expect(within(knownRow).getByTestId('search-row-title')).toHaveTextContent(/^Address$/);
+    expect(within(knownRow).getByTestId('search-row-fact')).toHaveTextContent(
+      '3,442,051 transactions'
+    );
+    expect(within(pooledRow).getByTestId('search-row-fact')).toHaveTextContent(
+      '1 pending transaction'
+    );
+    expect(within(unseenRow).getByTestId('search-row-title')).toHaveTextContent(
+      'Address (no on-chain activity)'
+    );
+    expect(within(unseenRow).queryByTestId('search-row-fact')).toBeNull();
+    expect(within(unseenRow).getByTestId('search-row-id')).toHaveTextContent('ckb1…qqunseen');
+    expect(unseenRow).not.toHaveTextContent(/0\s+transactions/);
   });
 
   it('shows no-match feedback instead of navigating on empty result set', async () => {
@@ -514,9 +564,12 @@ describe('SearchBar', () => {
     await waitFor(() => {
       expect(api.search).toHaveBeenCalledWith('not-found');
     });
+    // review 2026-11-26, 5.2: it says what a search takes, in the comment voice, not `No results.`
     await waitFor(() => {
-      expect(screen.getByText('No results.')).toBeInTheDocument();
+      expect(screen.getByText(SEARCH_EMPTY_LINE)).toBeInTheDocument();
     });
+    expect(screen.getByText(SEARCH_EMPTY_LINE).closest('.comment')).not.toBeNull();
+    expect(screen.queryByText('No results.')).toBeNull();
 
     fireEvent.submit(input.closest('form')!);
     expect(pushMock).not.toHaveBeenCalled();
@@ -578,11 +631,321 @@ describe('SearchBar', () => {
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: 'not-found' } });
     expect(await screen.findByText('Searching…')).toBeInTheDocument();
-    expect(screen.queryByText('No results.')).toBeNull();
+    expect(screen.queryByText(SEARCH_EMPTY_LINE)).toBeNull();
     fireEvent.submit(input.closest('form')!);
     expect(screen.queryByText('No matches.')).toBeNull();
     expect(pushMock).not.toHaveBeenCalled();
     resume();
-    expect(await screen.findByText('No results.')).toBeInTheDocument();
+    expect(await screen.findByText(SEARCH_EMPTY_LINE)).toBeInTheDocument();
+  });
+
+  // Review 2026-11-26, 5.2: the rows printed `Block #21000000` and `Address (3441770 cells)`; the
+  // route gives numbers as numbers, the site's formats write them.
+  it('writes a row’s numbers in the site’s formats: the block grouped, the fact a count', async () => {
+    vi.mocked(api.search).mockResolvedValueOnce({
+      query: '21000000',
+      results: [
+        {
+          resultType: 'block',
+          id: '21000000',
+          label: 'Block',
+          blockNumber: 21000000,
+          url: '/blocks/21000000',
+          matchKind: 'exact_number',
+          fact: null,
+        },
+        {
+          resultType: 'address',
+          id: `0x${'ab'.repeat(32)}`,
+          label: 'Address',
+          blockNumber: null,
+          url: `/address/0x${'ab'.repeat(32)}`,
+          matchKind: 'exact_hash',
+          fact: { kind: 'transactions', count: 3441770 },
+        },
+      ],
+    });
+    render(<SearchBar variant="compact" />);
+    const input = screen.getByPlaceholderText(SHARED_PLACEHOLDER);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '21000000' } });
+
+    expect(await screen.findByText('Block #21,000,000')).toBeInTheDocument();
+    // the block's number is its title's, not written again under it
+    const dropdown = screen.getByTestId('search-results-dropdown');
+    expect(within(dropdown).queryByText('21000000')).toBeNull();
+    expect(screen.getByText('3,441,770 transactions')).toBeInTheDocument();
+    // the address's lock hash by the one shortening rule, after its fact
+    const row = screen.getByText('3,441,770 transactions').closest('button') as HTMLElement;
+    expect(row.textContent).toMatch(/0xabababab…ababab/);
+  });
+
+  it('tells same-named rows apart by their fact', async () => {
+    vi.mocked(api.search).mockResolvedValueOnce({
+      query: 'rgb',
+      results: [
+        {
+          resultType: 'token',
+          id: `0x${'01'.repeat(32)}`,
+          label: 'Token RGB++',
+          url: `/tokens/0x${'01'.repeat(32)}`,
+          fact: { kind: 'holders', count: 1234 },
+        },
+        {
+          resultType: 'token',
+          id: `0x${'02'.repeat(32)}`,
+          label: 'Token RGB++',
+          url: `/tokens/0x${'02'.repeat(32)}`,
+          fact: { kind: 'holders', count: 1 },
+        },
+        {
+          resultType: 'script',
+          id: 'rgbpp-lock',
+          label: 'Script RGB++',
+          url: '/scripts/RGB++',
+          fact: { kind: 'liveCells', count: 5000 },
+        },
+      ],
+    });
+    render(<SearchBar variant="compact" />);
+    const input = screen.getByPlaceholderText(SHARED_PLACEHOLDER);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'rgb' } });
+
+    await waitFor(() => expect(screen.getAllByText('Token RGB++')).toHaveLength(2));
+    expect(screen.getAllByTestId('search-row-fact').map((el) => el.textContent)).toEqual([
+      '1,234\u00a0holders',
+      '1\u00a0holder',
+      '5,000\u00a0live\u00a0cells',
+    ]);
+    // a script family's id is its name, written whole
+    expect(screen.getByText('rgbpp-lock')).toBeInTheDocument();
+  });
+
+  // Review 2026-11-26, 5.2 / M6: the site's pages are results too, from the list Ctrl+K reads;
+  // the network page, which the nav does not hold (ruling 1), is found by its footer name.
+  it('finds the site’s pages before the API answers, and goes to the one page a word names', async () => {
+    let answer: (value: { query: string; results: [] }) => void = () => {};
+    vi.mocked(api.search).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        })
+    );
+    render(<SearchBar variant="compact" />);
+    const input = screen.getByPlaceholderText(SHARED_PLACEHOLDER);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'network' } });
+
+    // the page is there at once, the API still searching
+    expect(await screen.findByText('Network')).toBeInTheDocument();
+    expect(screen.getByText('Searching…')).toBeInTheDocument();
+    const row = screen.getByText('Network').closest('button') as HTMLElement;
+    expect(row).toHaveTextContent('page');
+    expect(row).toHaveTextContent('/network');
+    expect(within(row).getByTestId('search-result-icon-page')).toBeInTheDocument();
+    // the first row: the page a word names comes before one a keyword finds (Hardforks)
+    expect(screen.getAllByTestId('search-row-title')[0]).toHaveTextContent('Network');
+
+    await act(async () => answer({ query: 'network', results: [] }));
+    await waitFor(() => expect(screen.queryByText('Searching…')).toBeNull());
+    // Enter on a word that is a page's name goes to that page, the pages a keyword finds
+    // (Hardforks: a network upgrade; the hash rate chart) beside it
+    const titles = screen.getAllByTestId('search-row-title').map((el) => el.textContent);
+    expect(titles[0]).toBe('Network');
+    expect(titles).toContain('Hardforks');
+    fireEvent.submit(input.closest('form')!);
+    expect(pushMock).toHaveBeenCalledWith('/network');
+  });
+
+  it('goes to a page by its name on Enter even before the API answers', () => {
+    vi.mocked(api.search).mockImplementationOnce(() => new Promise(() => {}));
+    render(<SearchBar variant="compact" />);
+    const input = screen.getByPlaceholderText(SHARED_PLACEHOLDER);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'Fiber channels' } });
+    fireEvent.submit(input.closest('form')!);
+    expect(pushMock).toHaveBeenCalledWith('/fiber/channels');
+  });
+
+  it('finds a chart by its title, tagged as a chart, and at most a handful of pages', async () => {
+    vi.mocked(api.search).mockResolvedValue({ query: 'chart', results: [] });
+    render(<SearchBar variant="compact" />);
+    const input = screen.getByPlaceholderText(SHARED_PLACEHOLDER);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'hash rate' } });
+    const title = await screen.findByText('Hash rate');
+    expect(title.closest('button')).toHaveTextContent('chart');
+    fireEvent.click(title);
+    expect(pushMock).toHaveBeenCalledWith('/charts/hash-rate');
+
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'chart' } });
+    await waitFor(() =>
+      expect(screen.getAllByTestId('search-row-title')).toHaveLength(PAGE_RESULT_LIMIT)
+    );
+  });
+
+  it('lets the list hang wider than a phone’s field: the content width, from the field’s right edge', async () => {
+    render(<SearchBar variant="compact" />);
+    const input = screen.getByPlaceholderText(SHARED_PLACEHOLDER);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '12' } });
+    const dropdown = await screen.findByTestId('search-results-dropdown');
+    expect(dropdown).toHaveClass('absolute', 'right-0', 'w-full');
+    expect(dropdown).toHaveClass('min-w-[min(calc(100vw_-_2rem),28rem)]');
+    expect(dropdown).not.toHaveClass('left-0');
+  });
+
+  // At 390 the review saw `Token RG…`; a phone's row has room for about 26 characters of a name
+  // beside its kind, and `Object Collection NexisDAO-AMPL` has 31: it wraps, it is not cut.
+  it('never cuts a name: a long one takes a second line', async () => {
+    vi.mocked(api.search).mockResolvedValueOnce({
+      query: 'nexis',
+      results: [
+        {
+          resultType: 'object',
+          id: `0x${'3e'.repeat(24)}`,
+          label: 'Object Collection NexisDAO-AMPL',
+          url: `/classes/0x${'3e'.repeat(24)}`,
+          fact: { kind: 'holders', count: 12 },
+        },
+      ],
+    });
+    render(<SearchBar variant="compact" />);
+    const input = screen.getByPlaceholderText(SHARED_PLACEHOLDER);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: 'nexis' } });
+    const title = await screen.findByText('Object Collection NexisDAO-AMPL');
+    expect(title).not.toHaveClass('truncate');
+    expect(title).toHaveClass('[overflow-wrap:anywhere]');
+    expect(title.className).not.toMatch(/whitespace-nowrap|line-clamp/);
+    expect(screen.getByTestId('search-row-fact')).not.toHaveClass('truncate');
+  });
+
+  // READ-C C1: the site's pages stand while the API is still searching; its answer gave the list a
+  // new identity, which cleared the highlight although the page rows had not moved, and Enter went
+  // to `/dao` (the word's page), not the chart the reader had chosen.
+  describe('the highlighted row, held by its key', () => {
+    const token = {
+      resultType: 'token',
+      id: `0x${'d0'.repeat(32)}`,
+      label: 'Token DAO',
+      blockNumber: null,
+      url: `/tokens/0x${'d0'.repeat(32)}`,
+      matchKind: 'name_contains',
+      fact: { kind: 'holders', count: 7 },
+    } satisfies SearchResult;
+    const row = (title: string) =>
+      screen
+        .getAllByTestId('search-row-title')
+        .find((el) => el.textContent === title)!
+        .closest('button') as HTMLElement;
+    const highlighted = () =>
+      screen
+        .getAllByTestId('search-row-title')
+        .filter((el) => (el.closest('button') as HTMLElement).classList.contains('text-jade'))
+        .map((el) => el.textContent);
+
+    async function chooseDaoDepositsBeforeTheAnswer() {
+      let answer: (value: { query: string; results: SearchResult[] }) => void = () => {};
+      vi.mocked(api.search).mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            answer = resolve;
+          })
+      );
+      render(<SearchBar variant="compact" />);
+      const input = screen.getByPlaceholderText(SHARED_PLACEHOLDER);
+      fireEvent.focus(input);
+      fireEvent.change(input, { target: { value: 'dao' } });
+      await screen.findByText('DAO deposits');
+      expect(screen.getByText('Searching…')).toBeInTheDocument();
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      fireEvent.keyDown(input, { key: 'ArrowDown' });
+      expect(highlighted()).toEqual(['DAO deposits']);
+      return { input, answer: (results: SearchResult[]) => answer({ query: 'dao', results }) };
+    }
+
+    it('keeps it when the API answers with rows below it, and Enter opens it', async () => {
+      const { input, answer } = await chooseDaoDepositsBeforeTheAnswer();
+      await act(async () => answer([token]));
+      await screen.findByText('Token DAO');
+      expect(screen.queryByText('Searching…')).toBeNull();
+      expect(highlighted()).toEqual(['DAO deposits']);
+      expect(row('DAO deposits')).toHaveStyle({ backgroundColor: 'var(--c-search-selected)' });
+      fireEvent.submit(input.closest('form')!);
+      expect(pushMock).toHaveBeenCalledWith('/charts/total-deposit');
+      expect(pushMock).not.toHaveBeenCalledWith('/dao');
+    });
+
+    it('moves on from it by the keys after the answer, through the rows the answer added', async () => {
+      const { input, answer } = await chooseDaoDepositsBeforeTheAnswer();
+      await act(async () => answer([token]));
+      await screen.findByText('Token DAO');
+      for (let i = 0; i < 10; i += 1) fireEvent.keyDown(input, { key: 'ArrowDown' });
+      expect(highlighted()).toEqual(['Token DAO']);
+      fireEvent.keyDown(input, { key: 'ArrowUp' });
+      expect(highlighted()).not.toEqual(['Token DAO']);
+      expect(highlighted()).toHaveLength(1);
+    });
+
+    it('clears it when the query changes', async () => {
+      const { input, answer } = await chooseDaoDepositsBeforeTheAnswer();
+      await act(async () => answer([token]));
+      fireEvent.change(input, { target: { value: 'dao deposits' } });
+      await screen.findByText('DAO deposits');
+      expect(highlighted()).toEqual([]);
+    });
+
+    it('keeps Escape and the return of focus as they were: closed, then the same row lit', async () => {
+      const { input, answer } = await chooseDaoDepositsBeforeTheAnswer();
+      await act(async () => answer([token]));
+      await screen.findByText('Token DAO');
+      fireEvent.keyDown(input, { key: 'Escape' });
+      expect(screen.queryByTestId('search-results-dropdown')).toBeNull();
+      fireEvent.focus(input);
+      expect(await screen.findByTestId('search-results-dropdown')).toBeInTheDocument();
+      expect(highlighted()).toEqual(['DAO deposits']);
+      fireEvent.submit(input.closest('form')!);
+      expect(pushMock).toHaveBeenCalledWith('/charts/total-deposit');
+    });
+  });
+
+  // READ-C C2: "42" added the block-time chart beside block 42, so Enter said "Multiple matches";
+  // a number finds no page, and Enter opens the block.
+  it('opens block 42 for "42": a number finds no page', async () => {
+    vi.mocked(api.search).mockResolvedValueOnce({
+      query: '42',
+      results: [
+        {
+          resultType: 'block',
+          id: '42',
+          label: 'Block',
+          blockNumber: 42,
+          url: '/blocks/42',
+          matchKind: 'exact_number',
+          fact: null,
+        },
+      ],
+    });
+    render(<SearchBar variant="compact" />);
+    const input = screen.getByPlaceholderText(SHARED_PLACEHOLDER);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: '42' } });
+    await screen.findByText('Block #42');
+    expect(screen.getAllByTestId('search-row-title').map((el) => el.textContent)).toEqual([
+      'Block #42',
+    ]);
+    fireEvent.submit(input.closest('form')!);
+    expect(pushMock).toHaveBeenCalledWith('/blocks/42');
+  });
+
+  it('takes what is typed as typed: no capital, no correction', () => {
+    render(<SearchBar variant="compact" />);
+    const input = screen.getByPlaceholderText(SHARED_PLACEHOLDER);
+    expect(input).toHaveAttribute('autocapitalize', 'none');
+    expect(input).toHaveAttribute('autocorrect', 'off');
+    expect(input).toHaveAttribute('spellcheck', 'false');
   });
 });

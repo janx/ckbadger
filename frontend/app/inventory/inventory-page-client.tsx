@@ -1,7 +1,10 @@
 'use client';
 import { TopicCharts } from '@/components/charts/topic-charts';
 import { useEffect, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
+import type { FirstReads } from '@/lib/first-reads';
+import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { usePathname, useRouter, useSearchParams } from '@/src/navigation';
 import { DetailLayout } from '@/components/ui/detail-layout';
 import { FilterChips, type FilterValue } from '@/components/ui/filter-chips';
@@ -14,11 +17,11 @@ import { InventorySummaryNotice, ObjectComposition } from '@/components/asset/in
 import { InventoryRows } from '@/components/asset/inventory-table';
 import { AddressLoadState, AddressStaleNotice } from '@/components/address/address-holdings';
 import { formatStandard } from '@/components/activity-event-row';
-import { useCursorPagination } from '@/hooks/useCursorPagination';
+import { firstPageWalk, useCursorPagination } from '@/hooks/useCursorPagination';
 import { api, type Asset, type InventorySummary } from '@/lib/api';
 import type { CompositionTier } from '@/lib/asset-utils';
-import { DEFAULT_PAGE_SIZE, rankedPageAt } from '@/lib/pagination';
-import { usePageSize } from '@/hooks/usePageSize';
+import { type CursorWalk, DEFAULT_PAGE_SIZE, rankedPageAt } from '@/lib/pagination';
+import { pageSizeNow, usePageSize } from '@/hooks/usePageSize';
 
 export type AssetType = Asset['assetType'];
 type AssetSortKey = NonNullable<NonNullable<Parameters<typeof api.getAssets>[0]>['sortKey']>;
@@ -84,6 +87,93 @@ const INVENTORY_CLASSES: readonly { key: AssetType; label: string }[] = [
   { key: 'object', label: 'objects' },
   { key: 'identity', label: 'identities' },
 ];
+/** The standard a URL's query names, as the list filters by it. */
+const standardOf = (query: Pick<URLSearchParams, 'get'>) =>
+  query.get('standard')?.trim().toLowerCase() || undefined;
+/** The composition tier a URL's query names. */
+const tierOf = (query: Pick<URLSearchParams, 'get'>) => query.get('compositionTier') || undefined;
+/** How the list opens: the most capacity first. */
+const OPENING_SORT = { sortKey: 'capacity', sortDirection: 'desc' } as const;
+
+/** The totals of every class: the objects' composition and the classes' counts. */
+const summaryQuery = queryOptions({
+  queryKey: ['inventory-summary'] as const,
+  queryFn: api.getInventorySummary,
+  staleTime: 60_000,
+  refetchInterval: 60_000,
+});
+
+/** What the list shows: its class, page size, search, standard, tier and sort. */
+interface AssetsList {
+  assetType: AssetType;
+  pageSize: number;
+  search: string | undefined;
+  standard: string | undefined;
+  compositionTier: string | undefined;
+  sortKey: AssetSortKey;
+  sortDirection: 'asc' | 'desc';
+}
+
+/** A page of a class's assets at the walk's stand, as the list shows them. */
+const assetsQuery = (walk: Pick<CursorWalk, 'cursor' | 'ask'>, list: AssetsList) => {
+  const { assetType, pageSize, search, standard, compositionTier, sortKey, sortDirection } = list;
+  return queryOptions({
+    queryKey: [
+      'assets',
+      assetType,
+      walk.cursor,
+      pageSize,
+      search,
+      standard,
+      compositionTier,
+      sortKey,
+      sortDirection,
+    ] as const,
+    queryFn: walk.ask((cursor) =>
+      api.getAssets({
+        type: assetType,
+        limit: pageSize,
+        cursor,
+        search,
+        standard,
+        compositionTier:
+          assetType === 'object' ? (compositionTier as CompositionTier | undefined) : undefined,
+        sortKey,
+        sortDirection,
+      })
+    ),
+  });
+};
+
+/**
+ * The reads a class's inventory page's first draw waits for (lane A3: warmed by its route before
+ * the navigation commits): the totals and the list's first page as it opens, with the standard and
+ * the tier its URL names.
+ */
+export function inventoryFirstReads(assetType: AssetType): FirstReads {
+  return async (_params, { ask }, query) => {
+    const list: AssetsList = {
+      assetType,
+      pageSize: pageSizeNow(DEFAULT_PAGE_SIZE),
+      search: undefined,
+      standard: standardOf(query),
+      compositionTier: tierOf(query),
+      ...OPENING_SORT,
+    };
+    const walk = firstPageWalk(list.pageSize, {
+      list: [
+        assetType,
+        list.search,
+        list.standard,
+        list.compositionTier,
+        list.sortKey,
+        list.sortDirection,
+      ],
+    });
+    await Promise.all([ask(summaryQuery), ask(assetsQuery(walk, list))]);
+  };
+}
+
 interface InventoryPageClientProps {
   assetType: AssetType;
   title?: string;
@@ -113,51 +203,34 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
     }, 250);
     return () => clearTimeout(timer);
   }, [searchInput, search]);
-  const [standard, setStandard] = useState<string | undefined>(
-    params.get('standard')?.trim().toLowerCase() || undefined
-  );
-  const [compositionTier, setCompositionTier] = useState<string | undefined>(
-    params.get('compositionTier') || undefined
-  );
-  const [sortKey, setSortKey] = useState<AssetSortKey>('capacity');
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('desc');
+  const [standard, setStandard] = useState<string | undefined>(standardOf(params));
+  const [compositionTier, setCompositionTier] = useState<string | undefined>(tierOf(params));
+  const [sortKey, setSortKey] = useState<AssetSortKey>(OPENING_SORT.sortKey);
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>(OPENING_SORT.sortDirection);
   // a change of page size at md starts the walk again (lane c2-finish, 1d), and so does a change of the list it pages (lane cd-fixes-controls): its class,
   // search, standard, tier and sort
   const pagination = useCursorPagination(pageSize, {
     list: [assetType, search, standard, compositionTier, sortKey, sortDirection],
   });
-  const summary = useQuery({
-    queryKey: ['inventory-summary'],
-    queryFn: api.getInventorySummary,
-    staleTime: 60_000,
-    refetchInterval: 60_000,
-  });
-  const assets = useQuery({
-    queryKey: [
-      'assets',
+  const summary = useQuery(summaryQuery);
+  const assets = useQuery(
+    assetsQuery(pagination, {
       assetType,
-      pagination.cursor,
       pageSize,
       search,
       standard,
       compositionTier,
       sortKey,
       sortDirection,
-    ],
-    queryFn: pagination.ask((cursor) =>
-      api.getAssets({
-        type: assetType,
-        limit: pageSize,
-        cursor,
-        search,
-        standard,
-        compositionTier:
-          assetType === 'object' ? (compositionTier as CompositionTier | undefined) : undefined,
-        sortKey,
-        sortDirection,
-      })
-    ),
-  });
+    })
+  );
+  // The page draws what stands under its class tabs once the totals and the list's first page have
+  // both answered (polish 2026-11-26, M1 step 4; finding 1.2): drawn as each came, the objects'
+  // composition (the totals') stood above the list and pushed it down, and the list's rows pushed
+  // the charts line down the first screen (0.06 on the review's run). Both are fast reads (69 and
+  // 10 ms there). Only the page's first draw waits: a later class, filter, sort, search or page
+  // says it is loading in the list's place, as before.
+  const firstAnswer = !useAnsweredOnce(isAwaited(summary) || isAwaited(assets));
   const classLabel = INVENTORY_CLASSES.find((c) => c.key === assetType)!.label;
   // the shown page's figures (lib/pagination.ts); nothing for one page, an empty page past the
   // end its place and a way back (lane c2-finish, 1b)
@@ -169,7 +242,7 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
     const query = new URLSearchParams(params.toString());
     if (next) query.set(key, next);
     else query.delete(key);
-    router.replace(query.size ? `${pathname}?${query}` : pathname, { scroll: false });
+    router.replace(query.size ? `${pathname}?${query}` : pathname);
   };
   return (
     <div className="min-h-screen">
@@ -195,70 +268,76 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
             }))}
             current={assetType}
           />
-          <div className="mt-8 space-y-8">
-            <AddressStaleNotice error={summary.error} label="inventory totals" />
-            {assetType === 'object' && summary.data && (
-              <ObjectComposition
-                summary={summary.data}
-                selected={compositionTier}
-                onSelect={(tier) => filter('compositionTier', tier)}
-              />
-            )}
-            <div className="flex flex-wrap items-center gap-2.5">
-              {assetType === 'token' && summary.data && (
-                <FilterChips
-                  label="standard"
-                  values={standardValues(summary.data, standard)}
-                  value={standard ?? ALL_STANDARDS}
-                  onChange={(next) => filter('standard', next)}
-                  counted
+          {firstAnswer ? (
+            <p role="status" className="text-text text-small mt-8">
+              Loading inventory…
+            </p>
+          ) : (
+            <div className="mt-8 space-y-8">
+              <AddressStaleNotice error={summary.error} label="inventory totals" />
+              {assetType === 'object' && summary.data && (
+                <ObjectComposition
+                  summary={summary.data}
+                  selected={compositionTier}
+                  onSelect={(tier) => filter('compositionTier', tier)}
                 />
               )}
-              <TextField
-                label="Search the inventory"
-                search
-                id="inventory-search"
-                placeholder="search by name"
-                value={searchInput}
-                onChange={setSearchInput}
-                className="min-w-[160px] flex-1 sm:ml-auto sm:w-40 sm:flex-none"
-              />
-            </div>
-            <div
-              data-testid="inventory-controls"
-              className="text-text-dim text-meta sm:text-small flex flex-wrap items-center gap-x-1.5 gap-y-1 sm:gap-x-2"
-            >
-              <Select label="sorted by" value={sortKey} options={SORTS} onChange={setSortKey} />
-              <button
-                type="button"
-                aria-label="Reverse sort direction"
-                className="text-text hover:text-text-bright whitespace-nowrap"
-                onClick={() => setSortDirection(sortDirection === 'desc' ? 'asc' : 'desc')}
+              <div className="flex flex-wrap items-center gap-2.5">
+                {assetType === 'token' && summary.data && (
+                  <FilterChips
+                    label="standard"
+                    values={standardValues(summary.data, standard)}
+                    value={standard ?? ALL_STANDARDS}
+                    onChange={(next) => filter('standard', next)}
+                    counted
+                  />
+                )}
+                <TextField
+                  label="Search the inventory"
+                  search
+                  id="inventory-search"
+                  placeholder="search by name"
+                  value={searchInput}
+                  onChange={setSearchInput}
+                  className="min-w-[160px] flex-1 sm:ml-auto sm:w-40 sm:flex-none"
+                />
+              </div>
+              <div
+                data-testid="inventory-controls"
+                className="text-text-dim text-meta sm:text-small flex flex-wrap items-center gap-x-1.5 gap-y-1 sm:gap-x-2"
               >
-                {sortDirection === 'desc' ? '↓' : '↑'}
-                <span className="hidden sm:inline">
-                  {sortDirection === 'desc' ? ' largest first' : ' smallest first'}
-                </span>
-              </button>
-              {assetType !== 'identity' && <HMulHelpPopover />}
+                <Select label="sorted by" value={sortKey} options={SORTS} onChange={setSortKey} />
+                <button
+                  type="button"
+                  aria-label="Reverse sort direction"
+                  className="text-text hover:text-text-bright whitespace-nowrap"
+                  onClick={() => setSortDirection(sortDirection === 'desc' ? 'asc' : 'desc')}
+                >
+                  {sortDirection === 'desc' ? '↓' : '↑'}
+                  <span className="hidden sm:inline">
+                    {sortDirection === 'desc' ? ' largest first' : ' smallest first'}
+                  </span>
+                </button>
+                {assetType !== 'identity' && <HMulHelpPopover />}
+              </div>
+              {summary.data ? (
+                <InventorySummaryNotice summary={summary.data} assetType={assetType} />
+              ) : (
+                <AddressLoadState error={summary.error} read={summary} label="inventory totals" />
+              )}
+              {assets.data ? (
+                <>
+                  <AddressStaleNotice error={assets.error} label="inventory" />
+                  <InventoryRows rows={assets.data.data} assetType={assetType} />
+                  {assetsAt && <Pager mode="pages" label={classLabel} {...assetsAt} />}
+                </>
+              ) : (
+                <AddressLoadState error={assets.error} read={assets} label="inventory" />
+              )}
             </div>
-            {summary.data ? (
-              <InventorySummaryNotice summary={summary.data} assetType={assetType} />
-            ) : (
-              <AddressLoadState error={summary.error} read={summary} label="inventory totals" />
-            )}
-            {assets.data ? (
-              <>
-                <AddressStaleNotice error={assets.error} label="inventory" />
-                <InventoryRows rows={assets.data.data} assetType={assetType} />
-                {assetsAt && <Pager mode="pages" label={classLabel} {...assetsAt} />}
-              </>
-            ) : (
-              <AddressLoadState error={assets.error} read={assets} label="inventory" />
-            )}
-          </div>
+          )}
         </DetailLayout>
-        <TopicCharts topic="/inventory" />
+        {!firstAnswer && <TopicCharts topic="/inventory" />}
       </main>
     </div>
   );

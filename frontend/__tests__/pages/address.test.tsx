@@ -20,7 +20,8 @@ import {
   addressProducerCells,
   addressProducerHoldings,
 } from '@/__tests__/msw/fixtures/address-producer';
-import AddressDetailPage from '@/app/address/[addr]/client-page';
+import AddressDetailPage, { firstReads } from '@/app/address/[addr]/client-page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import fiberOpenDetail from '@/__tests__/fixtures/fiber-open-detail.json';
 import {
   api,
@@ -934,23 +935,105 @@ describe('Address v3', () => {
   });
 
   // Lane P1 (the placement lane's note: the class filter appeared only once the holdings had
-  // loaded, its counts coming from them, and pushed the list down when it did): the filter stands
-  // from the first draw, its classes without counts until the holdings answer, so nothing jumps.
-  it('draws the class filter before the holdings answer, its counts added in place (P1)', async () => {
+  // loaded, its counts coming from them, and pushed the list down when it did): nothing jumps.
+  // Re-pinned on purpose (polish 2026-11-26, M1 step 4): the page's skeleton stands until the
+  // holdings, the names, the channels and the history's first page have answered, so the filter is
+  // drawn once, with its counts (it was drawn without them while the holdings were on their way,
+  // the counts added in place).
+  // Polish 2026-11-26, M1 step 4 (finding 1.2): the history's rows, the names and the channels
+  // came after the page was drawn and pushed the evidence tier down the first screen.
+  // Lane A3: the route warms the page's first reads (the address, then its holdings, its
+  // history's first page, its names and its channels); the page then draws at once on them.
+  it('draws at once on its warmed first reads, each asked once', async () => {
+    // Re-pinned (READ-D D6): the same request twice, on purpose. The history's first page and the
+    // tab's count keep their own entries (the page a response was asked for travels with it, the
+    // hook's rule), and the warm-up asks the one and STARTS the other: both are sent before the
+    // page mounts, so the count is there at the first draw (it came after it, and moved the tab
+    // names sideways). The chips' counts ask one row each, after the first screen.
+    const historyPages = () =>
+      vi
+        .mocked(api.getAddressActivities)
+        .mock.calls.filter(([, p]) => p?.filter === 'all' && p?.limit !== 1);
+    await renderWarmed(
+      firstReads,
+      { addr: route },
+      <AddressDetailPage />,
+      new URLSearchParams(),
+      () => expect(historyPages()).toHaveLength(2)
+    );
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.getAddress).toHaveBeenCalledTimes(1);
+    expect(api.getAddressHoldings).toHaveBeenCalledTimes(1);
+    expect(api.getAddressDotCellNames).toHaveBeenCalledTimes(1);
+    expect(api.getAddressFiberChannels).toHaveBeenCalledTimes(1);
+    expect(historyPages()).toHaveLength(2);
+  });
+
+  it('stands on its skeleton until the history’s first page has answered', async () => {
+    const pending: (() => void)[] = [];
+    vi.mocked(api.getAddressActivities).mockImplementation((_lock, params) =>
+      params?.limit === 1
+        ? Promise.resolve(pageFixture(addressActivitiesFixture))
+        : new Promise((done) => {
+            pending.push(() => done(pageFixture(addressActivitiesFixture)));
+          })
+    );
+    render(<AddressDetailPage />);
+    await waitFor(() => expect(pending.length).toBeGreaterThan(0));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    pending.forEach((answer) => answer());
+    await loaded();
+    expect(screen.getByRole('heading', { level: 1 })).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+  });
+
+  // Polish 2026-11-26, M1 step 4: a filter's count is a slow read on an address with many
+  // activities, and seven at once held the browser's six connections: the reads the first screen
+  // waits for queued behind them. The counts are asked once the first screen has answered.
+  it('asks the filter chips’ counts once its first screen has answered', async () => {
     let answer: (h: typeof holdingsFixture) => void = () => {};
     vi.mocked(api.getAddressHoldings).mockReturnValue(
       new Promise<typeof holdingsFixture>((resolve) => {
         answer = resolve;
       })
     );
-    vi.mocked(api.getAddressCells).mockResolvedValue(pageFixture(addressObjectsFixture));
+    const counts = () =>
+      vi.mocked(api.getAddressActivities).mock.calls.filter(([, p]) => p?.limit === 1);
     render(<AddressDetailPage />);
-    await tab('Live cells');
-    const filter = await screen.findByRole('radiogroup', { name: 'class' });
-    expect(within(filter).getByRole('radio', { name: /^objects$/ })).toBeInTheDocument();
+    await waitFor(() => expect(api.getAddressHoldings).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(counts()).toHaveLength(0);
     answer(holdingsFixture);
     await loaded();
-    expect(screen.getByRole('radiogroup', { name: 'class' })).toBe(filter);
+    // one count a filter but "all": ckb, token, object, identity, dao, script, RGB++
+    await waitFor(() =>
+      expect(new Set(counts().map(([, p]) => p?.filter))).toEqual(
+        new Set(['ckb', 'token', 'object', 'identity', 'dao', 'script', 'protocol:rgbpp'])
+      )
+    );
+  });
+
+  it('draws the class filter once, with its counts: the page waits for the holdings (P1)', async () => {
+    let answer: (h: typeof holdingsFixture) => void = () => {};
+    vi.mocked(api.getAddressHoldings).mockReturnValue(
+      new Promise<typeof holdingsFixture>((resolve) => {
+        answer = resolve;
+      })
+    );
+    // the cells as the suite's default answers them, by class (the holdings' sections read theirs)
+    render(<AddressDetailPage />);
+    await waitFor(() => expect(api.getAddressHoldings).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    answer(holdingsFixture);
+    await loaded();
+    await tab('Live cells');
+    const filter = await screen.findByRole('radiogroup', { name: 'class' });
     expect(within(filter).getByRole('radio', { name: /^objects\s*14$/ })).toBeInTheDocument();
   });
 

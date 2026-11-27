@@ -4,8 +4,9 @@ import type { ReactNode } from 'react';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { render } from '@testing-library/react';
-import { NoteCount, unitText, unitNode } from '@/components/ui/units';
+import { NoteCount, Separated, unitText, unitNode } from '@/components/ui/units';
 import { formatCount } from '@/lib/format-count';
+import { formatBlockNumber } from '@/lib/format-block';
 import { shortenAddress, shortenHash, shortenOutpoint, type ShortSize } from '@/lib/shorten';
 
 /**
@@ -43,7 +44,9 @@ describe('unitText: the units a composed string carries', () => {
 
   it('keeps a shortened id whole, an out point with its index', () => {
     expect(units('pubkey hash 0x4a33…d637').whole).toEqual(['0x4a33…d637']);
-    expect(units('MEMES · 0x5cb3…b4fa').whole).toEqual(['0x5cb3…b4fa']);
+    // re-pinned (polish 2026-11-26, 4.5; READ-B B4): the separator dot is held to the id after it,
+    // which never breaks
+    expect(units('MEMES · 0x5cb3…b4fa').whole).toEqual(['· 0x5cb3…b4fa']);
     // R9 (re-pinned): an address is `ckb1…` and its tail at every size, 8 or 6 characters
     expect(units('by the same miner (ckb1…4s93hhsj).').whole).toEqual(['ckb1…4s93hhsj']);
     expect(units('miner ckb1…93hhsj').whole).toEqual(['ckb1…93hhsj']);
@@ -54,7 +57,9 @@ describe('unitText: the units a composed string carries', () => {
     const { counts, whole, container } = units(
       'one type id, 0x9bd7e06f…a3cce8, 1\u00a0binary · then 30\u00a0days of grace, to 2027-10-21'
     );
-    expect(whole).toEqual(['0x9bd7e06f…a3cce8', '2027-10-21']);
+    // re-pinned (polish 2026-11-26, 4.5; READ-B B4): the separator dot is held to the first
+    // character after it
+    expect(whole).toEqual(['0x9bd7e06f…a3cce8', '· t', '2027-10-21']);
     expect(counts.map((c) => c.textContent)).toEqual(['1 binary', '30 days']);
     for (const count of counts)
       expect(count).toHaveClass('inline-block', 'max-w-full', '[overflow-wrap:normal]');
@@ -90,6 +95,117 @@ describe('unitText: the units a composed string carries', () => {
     expect(cells.firstChild!.textContent).toBe('795,441 ');
     expect(units('1\u00a0DAO\u00a0cell').counts.map((c) => c.textContent)).toEqual(['1 DAO cell']);
     expect(units('85\u00a0B · fee').counts.map((c) => c.textContent)).toEqual(['85 B']);
+  });
+
+  // Polish 2026-11-26, 4.5: a page's first sentence broke "597,000- / byte limit" and
+  // "3,500,000,000- / cycle limit" at the hyphen. A number joined to its noun by a hyphen is one
+  // unit; a hyphen between words, or a chain of them, is not.
+  it('keeps a number with its hyphened noun whole', () => {
+    expect(units('0.32% of the 3,500,000,000-cycle limit').whole).toEqual(['3,500,000,000-cycle']);
+    expect(units('of its 597,000-byte limit').whole).toEqual(['597,000-byte']);
+    expect(units('a 180-epoch cycle, 20-byte args').whole).toEqual(['180-epoch', '20-byte']);
+    // a date stays a date, and is not read as a number and a word
+    expect(units('on 2020-07-03.').whole).toEqual(['2020-07-03']);
+    // no unit inside a longer run: a chain of hyphens, a word before the number, a capital
+    expect(units('a 1-of-2 multisig').whole).toEqual([]);
+    expect(units('sha2-256 and x86-64').whole).toEqual([]);
+    expect(units('the 64-Bit word').whole).toEqual([]);
+  });
+
+  // Polish 2026-11-26, 4.5 ("a `#` with its number"): a block's height needs no unit of its own.
+  // formatBlockNumber writes `#` and the grouped digits, nothing else, and Unicode line breaking
+  // offers no break between `#` and a digit or inside a grouped number (LB23, LB25; Chrome laid
+  // `#21,114,698` in a 1 px box on one line, where it cut `2020-07-03` at both hyphens): it is one
+  // word already, and unitText leaves it as text.
+  it('leaves a block height as text: formatBlockNumber writes it with no break inside', () => {
+    for (const n of [0, 7, 21_114_698, Number.MAX_SAFE_INTEGER])
+      expect(formatBlockNumber(n)).toMatch(/^#\d{1,3}(?:,\d{3})*$/);
+    expect(units('unclaimed compensation, at block #21,116,160').whole).toEqual([]);
+  });
+
+  // Polish 2026-11-26, 4.5: a line ended on a dangling "·" (`… UTC+8 · / open the transaction →`).
+  // The break falls before the dot: the dot and its space are held to the FIRST character of what
+  // follows (re-pinned after the independent reading, READ-B B4: they were held to the whole run
+  // after them, which could not break however long it was), so no line ends on the dot and the
+  // run wraps as its container allows; the space before the dot is a plain space; nothing in the
+  // text changes.
+  it('holds a separator dot to the first character after it, so a line breaks before the dot', () => {
+    const plain = units('blocks · uncles · no fork');
+    expect(plain.whole).toEqual(['· u', '· n']);
+    expect(plain.container.textContent).toBe('blocks · uncles · no fork');
+    // the space before each dot is outside its unit: the line's one break there
+    for (const unit of plain.container.querySelectorAll('[data-nobreak]'))
+      expect(unit.previousSibling!.textContent).toMatch(/ $/);
+    // a dot before a unit that never breaks (a date, an id, a hyphened number) is held to the unit
+    const before = units('mined 2026-11-14 · 2026-11-14 12:03:29 UTC+8 · 3\u00a0cells');
+    expect(before.whole).toEqual(['2026-11-14', '· 2026-11-14 12:03:29 UTC+8', '· 3']);
+    expect(before.container.textContent).toBe(
+      'mined 2026-11-14 · 2026-11-14 12:03:29 UTC+8 · 3 cells'
+    );
+    // a dot with no space on a side is no separator, and a dot that ends the string stays as it is
+    expect(unitText('a·b, a ·b, a· b')).toBe('a·b, a ·b, a· b');
+    expect(units('ends here · ').container.textContent).toBe('ends here · ');
+    expect(units('ends here · ').whole).toEqual([]);
+  });
+
+  // READ-B B4: `unitText` reads chain text (a name, a trait value, a miner's message). A run after
+  // a dot that has no space in it must still break as its container allows: a CJK name between its
+  // characters, a hex string in an `overflow-wrap: anywhere` cell anywhere. The unit holds the dot
+  // and ONE character (a grapheme: a letter with its marks, an emoji with its joiners); the rest
+  // of the run is plain text in the line.
+  it('holds the dot to one character of a long run, never the run', () => {
+    const name =
+      '这是一个很长的中文名字，它比三百九十像素的一行还要长得多，所以必须能在字与字之间折行';
+    const cjk = units(`A · ${name}`);
+    expect(cjk.whole).toEqual(['· 这']);
+    const held = cjk.container.querySelector('[data-nobreak]')!;
+    expect(held.nextSibling!.nodeType).toBe(Node.TEXT_NODE);
+    expect(held.nextSibling!.textContent).toBe(name.slice(1));
+    expect(cjk.container.textContent).toBe(`A · ${name}`);
+
+    const hex = `0x${'ab'.repeat(32)}`;
+    const { container } = render(
+      <p className="[overflow-wrap:anywhere]">{unitText(`A · ${hex}`)}</p>
+    );
+    const unit = container.querySelector('[data-nobreak]')!;
+    expect(unit.textContent).toBe('· 0');
+    expect(unit.nextSibling!.textContent).toBe(hex.slice(1));
+    // one grapheme, not one code unit: an emoji with its joiner and a letter with its mark
+    expect(units('A · 👩‍💻 dev').whole).toEqual(['· 👩‍💻']);
+    expect(units('A · e\u0301tude').whole).toEqual(['· e\u0301']);
+    // chain text may begin with a stray mark: it is held, never thrown on
+    expect(units('A · \u0301x').whole).toEqual(['· \u0301']);
+  });
+
+  it('keeps a count after a dot its own unit, the dot held to its number', () => {
+    const { container, counts } = units(`12 · ${formatCount(3, 'transaction')}`);
+    expect(counts).toHaveLength(1);
+    const [count] = counts;
+    expect(count.textContent).toBe('· 3 transactions');
+    expect(count).toHaveClass('inline-block', 'max-w-full', '[overflow-wrap:normal]');
+    // the dot with the number, the noun apart: the count's one break, between them, stays
+    const number = count.querySelector('[data-nobreak]')!;
+    expect(number.textContent).toBe('· 3');
+    const noun = count.lastElementChild!;
+    expect(noun.textContent).toBe('transactions');
+    expect(noun).toHaveClass('whitespace-nowrap');
+    expect(number.contains(noun)).toBe(false);
+    expect(container.textContent).toBe('12 · 3 transactions');
+  });
+
+  it('holds a dot before an element as one unit (Separated)', () => {
+    const { container } = render(
+      <p>
+        2026-11-14 12:54:57 UTC+8
+        <Separated>
+          <a href="/tx">open the transaction</a>
+        </Separated>
+      </p>
+    );
+    const unit = container.querySelector('[data-nobreak]')!;
+    expect(unit.textContent).toBe('· open the transaction');
+    expect(unit.querySelector('a')).not.toBeNull();
+    expect(container.textContent).toBe('2026-11-14 12:54:57 UTC+8 · open the transaction');
   });
 
   it('leaves a string with no unit as it is, and a node it is not given as text', () => {

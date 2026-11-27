@@ -1,4 +1,5 @@
 'use client';
+import { useCallback, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   api,
@@ -28,7 +29,8 @@ import {
 } from '@/components/asset/collection-evidence';
 import { MnftPermissions } from '@/components/asset/identity-document';
 import { CapacityHistory } from '@/components/asset/capacity-history';
-import { CapacityPartition } from '@/components/ui/capacity-partition';
+import { FigureBar } from '@/components/ui/figure-bar';
+import { CLASS_COLORS, DATA_COLOR } from '@/lib/design-tokens';
 import { HeadId } from '@/components/ui/head-id';
 import { AppLink } from '@/components/ui/app-link';
 import { PromptHeading } from '@/components/ui/prompt-heading';
@@ -53,6 +55,9 @@ import { collectionFeedHeadline } from '@/lib/feed-headlines';
 import { readErrorText } from '@/lib/read-error';
 import { IdentityPositioning, type IdentityStandard } from '@/components/identity/identity-header';
 import { retryTransientOnly } from '@/lib/query-client';
+import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
+import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { Dotted } from '@/components/ui/phone-row';
 import { NoBreak } from '@/components/ui/no-break';
 import { NoteCount, unitNode } from '@/components/ui/units';
@@ -207,6 +212,89 @@ function CollectionFigure({
     </div>
   );
 }
+/**
+ * An identity collection's head (polish 2026-11-26, lane C; finding 3.1): two figures, each over
+ * its own bar (`FigureBar`, the bar's numerator is the figure) — the live identities over their
+ * share of what was minted, and the CKB their cells hold, a cell of its own under its own title,
+ * over the bar of what that CKB is (occupied and free). The head drew the live count over the
+ * occupied / free bar, its title far away at the top right: 2.3 % live read as 95 %. Side by side
+ * from lg on one subgrid of rows (eyebrow, figure, bar, legend), so the two bars stand on one line;
+ * one under the other below lg.
+ */
+function IdentityHead({
+  live,
+  total,
+  held,
+  occupied,
+}: {
+  live: number;
+  total: number;
+  held: bigint | null;
+  occupied: bigint | null;
+}) {
+  const words = FIGURE_WORDS.identities;
+  const gone = total - live;
+  const cell = 'lg:row-span-4 lg:grid-rows-subgrid';
+  const ckb = (shannons: bigint) => (
+    <CkbAmount form="column" shannons={shannons} signed={false} tone="plain" />
+  );
+  return (
+    <div
+      data-identity-head
+      className="grid gap-x-16 gap-y-[22px] lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] lg:gap-y-0"
+    >
+      <FigureBar
+        role="figure"
+        label={words.live}
+        figure={live.toLocaleString('en-US')}
+        note={
+          gone === 0
+            ? `all live · none ${words.gone}`
+            : `of ${total.toLocaleString('en-US')} ${words.minted} · ${gone.toLocaleString('en-US')} ${words.gone}`
+        }
+        value={BigInt(live)}
+        of={BigInt(total)}
+        ofLabel={words.minted}
+        parts={[
+          { key: 'live', label: 'live', value: BigInt(live), color: CLASS_COLORS.identities },
+        ]}
+        size="display"
+        className={cell}
+      />
+      {held !== null && occupied !== null ? (
+        <FigureBar
+          label="CKB held in their cells"
+          figure={<CkbAmount form="summary" shannons={held} signed={false} tone="plain" wrap />}
+          value={held}
+          of={held}
+          parts={[
+            {
+              key: 'occupied',
+              label: 'occupied',
+              value: occupied,
+              color: DATA_COLOR,
+              printed: ckb(occupied),
+            },
+            {
+              key: 'free',
+              label: 'free',
+              value: held - occupied,
+              color: CLASS_COLORS.ckb,
+              printed: ckb(held - occupied),
+            },
+          ]}
+          size="section"
+          className={cell}
+        />
+      ) : (
+        <div role="group" aria-label="CKB held in their cells" className="min-w-0">
+          <div className="eyebrow text-text-dim text-meta mb-1.5">CKB held in their cells</div>
+          <p className="text-text text-small">Not recorded.</p>
+        </div>
+      )}
+    </div>
+  );
+}
 export interface CollectionDetailProps {
   id: string;
   kind: 'spore' | 'object' | 'identity';
@@ -249,6 +337,12 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           ? api.getIdentityCollectionCapacityChart(id)
           : api.getObjectCollectionCapacityChart(id),
   });
+  // An identity collection's names stand above its history, its servers, its holders and its
+  // feed: those are drawn once the names' first page has answered, so its rows do not push them
+  // down the first screen (polish 2026-11-26, M1 step 4; 0.13–0.15 on the gate's baseline). The
+  // names' read is the list's own (CollectionItems), a fast one (60–71 ms on the review's run).
+  const [namesAnswered, setNamesAnswered] = useState(false);
+  const namesDrawn = useCallback(() => setNamesAnswered(true), []);
   const pds = useQuery({
     queryKey: ['did-pds'],
     queryFn: () => api.getDidPdsDistribution(),
@@ -283,6 +377,12 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
     title,
     kind === 'spore' ? 'cluster' : kind === 'object' ? 'class' : 'collection',
   ];
+  // the first draw's wait (see where the skeleton is returned), counted once: computed before the
+  // not-found answers, which return early
+  const firstDraw = useAnsweredOnce(
+    (!data && !detail.error) ||
+      (!!data && [cluster, protocol, insights, chart, pds].some(isAwaited))
+  );
   if (!data && isNotFoundApiError(detail.error)) {
     const path = kind === 'identity' ? 'identities' : 'objects';
     return (
@@ -297,6 +397,14 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
   }
   if (!data && isBadRequestApiError(detail.error))
     return <NotFoundPage notAnId={{ kind: 'collection', reason: detail.error.apiMessage }} />;
+  // The page's skeleton stands until the reads that decide its head and its first screen have
+  // answered (polish 2026-11-26, M1 step 4; finding 1.2): the collection (its name is the h1: the
+  // head was drawn with the id, then renamed), the insights (the facts), the capacity history, and a
+  // cluster's metadata and cell, a did:ckb collection's servers. Drawn as each came, the h1
+  // changed and the sections were pushed down (0.19–0.20 on the review's run). All are fast reads
+  // (8–71 ms there); a read not asked for this kind is not awaited. A paused read is awaited too.
+  // (and while the collection itself holds no answer: without it there is no head to draw)
+  if (!firstDraw || (!data && !detail.error)) return <DetailSkeletonPage />;
   if (!data)
     return (
       <AssetDetailShell
@@ -310,12 +418,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           },
         ]}
       >
-        {detail.error ? (
-          <ReadFailure what="collection" error={detail.error} />
-        ) : (
-          // the read state asks isAwaited: a read paused offline or between retries is awaited
-          <AssetReadState label="collection" error={null} read={detail} />
-        )}
+        <ReadFailure what="collection" error={detail.error} />
       </AssetDetailShell>
     );
   // ── Consistency round C7 (Main.dc.html): the rail's facts as the metrics row. For a cluster or
@@ -566,29 +669,14 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
             )}
           </div>
         ) : (
-          // Lane D2 (PB-13): an identity collection is headed as a cluster or a class is — the
-          // eyebrow and the figure with the CKB its cells hold, then the bar of what that CKB is,
-          // occupied and free (its partition, which states no total: the figure said it)
-          <div className="space-y-[22px]">
-            <CollectionFigure
-              live={data.liveCount}
-              total={data.totalCount}
-              held={held}
-              spore={false}
-              collects="identities"
-            />
-            {held !== null && occupied !== null ? (
-              <CapacityPartition
-                subject={title}
-                total={held.toString()}
-                occupied={occupied.toString()}
-                free={(held - occupied).toString()}
-                showTotal={false}
-              />
-            ) : (
-              <p className="text-text text-small">Collection capacity is not recorded.</p>
-            )}
-          </div>
+          // Lane D2 (PB-13): an identity collection is headed as a cluster or a class is, by the
+          // eyebrow over its one figure; lane C (3.1): each figure over its own bar
+          <IdentityHead
+            live={data.liveCount}
+            total={data.totalCount}
+            held={held}
+            occupied={occupied}
+          />
         )
       }
       metrics={<AssetMetrics items={objectsKind ? objectMetrics : identityMetrics} />}
@@ -624,29 +712,32 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
             />
           </div>
         ) : (
-          <AssetFeed
-            queryKey={`${kind}:${id}`}
-            scope="This collection"
-            collection
-            plain={false}
-            // PB-28: a collection page's feed takes one form, the cluster's and the class's — the
-            // last five and the ways onward to the whole feed, opened in place
-            recent={{ rows: 5, transactions: data.activitiesCount }}
-            loadActivities={(p) => api.getCollectionActivityFeed(kind, id, p)}
-            loadTransactions={(p) => api.getCollectionTransactions(kind, id, p)}
-            context={{
-              label: title,
-              placement: 'after-cells',
-              render: (tx) => (
-                <span className="text-text-bright">
-                  {collectionFeedHeadline(
-                    (tx as CollectionFeedTransaction).collectionContext,
-                    tx.hash
-                  )}
-                </span>
-              ),
-            }}
-          />
+          // an identity collection's feed stands under its names: drawn once they have answered
+          namesAnswered && (
+            <AssetFeed
+              queryKey={`${kind}:${id}`}
+              scope="This collection"
+              collection
+              plain={false}
+              // PB-28: a collection page's feed takes one form, the cluster's and the class's — the
+              // last five and the ways onward to the whole feed, opened in place
+              recent={{ rows: 5, transactions: data.activitiesCount }}
+              loadActivities={(p) => api.getCollectionActivityFeed(kind, id, p)}
+              loadTransactions={(p) => api.getCollectionTransactions(kind, id, p)}
+              context={{
+                label: title,
+                placement: 'after-cells',
+                render: (tx) => (
+                  <span className="text-text-bright">
+                    {collectionFeedHeadline(
+                      (tx as CollectionFeedTransaction).collectionContext,
+                      tx.hash
+                    )}
+                  </span>
+                ),
+              }}
+            />
+          )
         )
       }
       tier2={
@@ -739,9 +830,9 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           read={insights}
         />
       )}
-      {kind === 'identity' && <CollectionItems id={id} kind={kind} />}
-      {kind === 'identity' && history}
-      {kind === 'identity' && isDidCkbCollectionAlias(id) && (
+      {kind === 'identity' && <CollectionItems id={id} kind={kind} onFirstAnswer={namesDrawn} />}
+      {kind === 'identity' && namesAnswered && history}
+      {kind === 'identity' && namesAnswered && isDidCkbCollectionAlias(id) && (
         <section aria-label="PDS distribution" className="space-y-4">
           <PromptHeading command="Personal data servers" />
           {pds.data ? (
@@ -771,7 +862,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           )}
         </section>
       )}
-      {!objectsKind && holdersRegion}
+      {!objectsKind && namesAnswered && holdersRegion}
     </AssetDetailShell>
   );
 }

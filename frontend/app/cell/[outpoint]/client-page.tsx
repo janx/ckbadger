@@ -1,6 +1,7 @@
 'use client';
 import type { ReactNode } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
+import type { FirstReads } from '@/lib/first-reads';
 import { IdCopyRow } from '@/components/ui/head-id';
 import { isAwaited } from '@/lib/query-state';
 import Link from '@/components/ui/link';
@@ -8,8 +9,12 @@ import { DetailLayout, DetailSection } from '@/components/ui/detail-layout';
 import { DetailSkeleton } from '@/components/ui/detail-skeleton';
 import { CellMicroscope } from '@/components/cell/cell-microscope';
 import { CodeCellBoard } from '@/components/cell/code-cell-board';
-import { CellScriptGroups, CellTransactions } from '@/components/cell/cell-transactions';
-import { CellInventoryLine } from '@/components/cell/inventory-line';
+import {
+  CellScriptGroups,
+  CellTransactions,
+  startCellTransactionReads,
+} from '@/components/cell/cell-transactions';
+import { CellInventoryLine, startCellInventoryReads } from '@/components/cell/inventory-line';
 import { kindOf } from '@/components/transaction/transaction-cell-tiles';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { parseShannons } from '@/lib/ckb-decimal';
@@ -105,20 +110,27 @@ function DaoCompensationAt({ cell, dao }: { cell: Cell; dao: NonNullable<Cell['d
 
 const TYPE_ID_CODE_HASH = '0x00000000000000000000000000000000000000000000000000545950455f4944';
 
-/** Registry names of the cell's lock and type, the way the transaction page names its tiles. */
-function useScriptNames(cell: Cell | undefined) {
-  // Each script by its pair (code hash, hash type): lane rd/api-lock-names.
-  const isTypeId = (script: { codeHash: string; hashType: string }) =>
-    script.codeHash === TYPE_ID_CODE_HASH && script.hashType === 'type';
-  const scripts = cell
+const isTypeId = (script: { codeHash: string; hashType: string }) =>
+  script.codeHash === TYPE_ID_CODE_HASH && script.hashType === 'type';
+
+/** The cell's lock and type, by their pairs (code hash, hash type): lane rd/api-lock-names. */
+const cellScriptsOf = (cell: Cell | undefined) =>
+  cell
     ? distinctScriptPairs([cell.lock, cell.type].filter((script) => script && !isTypeId(script)))
     : [];
-  const lookup = useQuery({
-    queryKey: ['scriptLookup', scripts, cell?.txHash],
-    queryFn: () => api.lookupScripts(scripts, cell!.txHash),
-    enabled: scripts.length > 0,
+
+/** The registry's names of the cell's scripts, in one read. */
+const cellNamesQuery = (cell: Cell | undefined) =>
+  queryOptions({
+    queryKey: ['scriptLookup', cellScriptsOf(cell), cell?.txHash] as const,
+    queryFn: () => api.lookupScripts(cellScriptsOf(cell), cell!.txHash),
     staleTime: Infinity,
   });
+
+/** Registry names of the cell's lock and type, the way the transaction page names its tiles. */
+function useScriptNames(cell: Cell | undefined) {
+  const scripts = cellScriptsOf(cell);
+  const lookup = useQuery({ ...cellNamesQuery(cell), enabled: scripts.length > 0 });
   const name = (script: { codeHash: string; hashType: string } | null | undefined) => {
     if (!script) return null;
     if (isTypeId(script)) return 'Type ID';
@@ -553,14 +565,32 @@ function CellBody({ cell, refreshError }: { cell: Cell; refreshError: Error | nu
   );
 }
 
+/** The cell at an out point: the page's head. */
+const cellQuery = (parts: { hash: string; index: number } | null) =>
+  queryOptions({
+    queryKey: ['cell', parts?.hash, parts?.index] as const,
+    queryFn: () => api.getCell(parts!.hash, parts!.index),
+  });
+
+/**
+ * The read the page's first draw waits for, warmed by its route (lane A3), and the first screen's
+ * other reads, started beside it (READ-D D6): the scripts' names, the inventory line's item, the
+ * cell's transactions (the one that created it, the one that spent it).
+ */
+export const firstReads: FirstReads = async ({ outpoint }, warm) => {
+  const parts = outpoint === undefined ? null : outpointParts(outpoint);
+  if (parts === null) return;
+  const cell = await warm.ask(cellQuery(parts));
+  if (cell === undefined) return;
+  if (cellScriptsOf(cell).length > 0) warm.start(cellNamesQuery(cell));
+  startCellInventoryReads(cell, warm.start);
+  startCellTransactionReads(cell, warm);
+};
+
 export default function CellDetailPage() {
   const { outpoint } = useParams();
   const parts = typeof outpoint === 'string' ? outpointParts(outpoint) : null;
-  const query = useQuery({
-    queryKey: ['cell', parts?.hash, parts?.index],
-    queryFn: () => api.getCell(parts!.hash, parts!.index),
-    enabled: parts !== null,
-  });
+  const query = useQuery({ ...cellQuery(parts), enabled: parts !== null });
   if (parts && !query.data && isNotFoundApiError(query.error)) {
     return (
       <NotFoundPage

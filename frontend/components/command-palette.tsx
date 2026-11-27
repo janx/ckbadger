@@ -12,77 +12,9 @@ import { resolveSearchRoute } from '@/lib/search-routing';
 import { zoned } from '@/lib/clock';
 import { releaseOf, resolveBuildVersion } from '@/lib/runtime-config';
 import { SHORTCUT_HINTS } from '@/lib/shortcuts';
+import { isIdShaped, matchSitePages, type SitePage } from '@/lib/site-pages';
 import { cn } from '@/lib/utils';
 import { WELL_MATERIAL } from '@/components/ui/text-field';
-
-interface CommandItem {
-  id: string;
-  label: string;
-  keywords: string[];
-  href: string;
-}
-
-const COMMANDS: CommandItem[] = [
-  { id: 'go-home', label: 'Go to Home', keywords: ['home', 'index'], href: '/' },
-  { id: 'go-blocks', label: 'Go to Blocks', keywords: ['block', 'blocks'], href: '/blocks' },
-  {
-    id: 'go-transactions',
-    label: 'Go to Transactions',
-    keywords: ['tx', 'transaction', 'transactions'],
-    href: '/transactions',
-  },
-  {
-    id: 'go-activities',
-    label: 'Go to Activities',
-    keywords: ['activity', 'activities'],
-    href: '/activities',
-  },
-  { id: 'go-dao', label: 'Go to DAO', keywords: ['dao', 'deposit'], href: '/dao' },
-  {
-    id: 'go-inventory-tokens',
-    label: 'Go to Tokens',
-    keywords: ['inventory', 'token', 'tokens', 'asset'],
-    href: '/inventory/tokens',
-  },
-  {
-    id: 'go-inventory-objects',
-    label: 'Go to Objects',
-    keywords: ['inventory', 'object', 'objects', 'spore', 'dob'],
-    href: '/inventory/objects',
-  },
-  {
-    id: 'go-inventory-identities',
-    label: 'Go to Identities',
-    keywords: ['inventory', 'identity', 'identities', 'dotbit', 'did', 'cell', 'dotcell'],
-    href: '/inventory/identities',
-  },
-  {
-    id: 'go-dotcell-names',
-    label: 'Go to .cell Names',
-    keywords: ['cell', 'dotcell', 'name', 'names', 'identity', 'identities'],
-    href: '/identities/dotcell',
-  },
-  {
-    id: 'go-fiber',
-    label: 'Go to Fiber',
-    keywords: ['fiber', 'channel', 'channels', 'payment'],
-    href: '/fiber/channels',
-  },
-  { id: 'go-scripts', label: 'Go to Scripts', keywords: ['script'], href: '/scripts' },
-  { id: 'go-charts', label: 'Go to Charts', keywords: ['chart', 'stats'], href: '/charts' },
-  {
-    id: 'go-hardforks',
-    label: 'Go to Hardforks',
-    keywords: ['hardfork', 'hard fork', 'upgrade', 'network upgrade'],
-    href: '/hardforks',
-  },
-  {
-    id: 'go-peers',
-    label: 'Go to Peers',
-    keywords: ['peers', 'network', 'nodes', 'node', 'p2p', 'crawler'],
-    href: '/network',
-  },
-];
 
 const GOTO_CHORD_TIMEOUT_MS = 1200;
 
@@ -103,10 +35,13 @@ function normalize(value: string): string {
   return value.trim().toLowerCase();
 }
 
-function matchesCommand(command: CommandItem, query: string): boolean {
-  if (!query) return true;
-  const haystack = [command.label, ...command.keywords].join(' ').toLowerCase();
-  return haystack.includes(query);
+/**
+ * A command goes to a page: the site's one list of pages (`lib/site-pages.ts`, which the header's
+ * search reads too), each by its one name, `Go to Network` as the footer names it. A command is
+ * found by the words it shows (`go to dao`), by the list's one rule (`matchSitePages`).
+ */
+function commandLabel(page: SitePage): string {
+  return `Go to ${page.name}`;
 }
 
 export function CommandPalette() {
@@ -122,7 +57,7 @@ export function CommandPalette() {
   const normalizedQuery = normalize(query);
 
   const matchingCommands = useMemo(
-    () => COMMANDS.filter((command) => matchesCommand(command, normalizedQuery)),
+    () => matchSitePages(normalizedQuery, commandLabel),
     [normalizedQuery]
   );
 
@@ -268,6 +203,16 @@ export function CommandPalette() {
   const execute = () => {
     if (mode !== 'commands') return;
 
+    // an id (a block number, a hash, an address, an out point) is the search's, as the field's
+    // placeholder says: it goes where the search routes it, never to a page (READ-C C2)
+    if (isIdShaped(query)) {
+      const route = resolveSearchRoute(query);
+      if (!route) return;
+      router.push(route);
+      closePalette();
+      return;
+    }
+
     const command =
       matchingCommands[selectedIndex] ?? (matchingCommands.length > 0 ? matchingCommands[0] : null);
 
@@ -353,7 +298,7 @@ export function CommandPalette() {
                     <li key={command.id}>
                       <button
                         type="button"
-                        className={`text-body w-full px-3 py-2 text-left font-mono transition-colors ${
+                        className={`text-body flex w-full items-center gap-3 px-3 py-2 text-left font-mono transition-colors ${
                           index === selectedIndex
                             ? 'text-jade bg-base-elevated'
                             : 'text-text hover:bg-base-elevated/60'
@@ -364,7 +309,13 @@ export function CommandPalette() {
                           closePalette();
                         }}
                       >
-                        {command.label}
+                        <span className="min-w-0 flex-1 truncate">{commandLabel(command)}</span>
+                        {/* a chart named as a page is (Transactions) says it is the chart */}
+                        {command.kind === 'chart' && (
+                          <span className="bg-base-elevated text-text-dim text-small shrink-0 px-2 py-0.5">
+                            chart
+                          </span>
+                        )}
                       </button>
                     </li>
                   ))}

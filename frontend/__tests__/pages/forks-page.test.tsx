@@ -6,7 +6,8 @@ import { expectTier1Budget } from '@/__tests__/utils/hierarchy';
 import { atContainerWidth } from '@/__tests__/utils/phone-row';
 import { loadUnderStillClock, T0, tick } from '@/__tests__/utils/still-clock';
 import { rects, roundedRects } from '@/__tests__/utils/square-corners';
-import ForksPage from '@/app/forks/page';
+import ForksPage, { firstReads } from '@/app/forks/page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import { api } from '@/lib/api';
 import listFixture from '@/__tests__/fixtures/fork-api-producer/fork-list.json';
 import overviewFixture from '@/__tests__/fixtures/fork-api-producer/fork-overview.json';
@@ -119,6 +120,17 @@ describe('ForksPage', () => {
     expect(tier2).toHaveTextContent(/aiming at one in 40 blocks\./);
     expect(tier1).not.toHaveTextContent(/aiming at one in 40 blocks/);
     expect(api.getForkOverview).toHaveBeenCalledWith(30);
+  });
+
+  // Lane A3: the route warms the overview and the list's first page; the page then draws at once.
+  it('draws at once on its warmed first reads, each asked once', async () => {
+    vi.mocked(api.getForks).mockResolvedValue(list());
+    vi.mocked(api.getForkOverview).mockResolvedValue(overview());
+    await renderWarmed(firstReads, {}, <ForksPage />);
+    expect(table()).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(api.getForkOverview).toHaveBeenCalledTimes(1);
+    expect(api.getForks).toHaveBeenCalledTimes(1);
   });
 
   it('claims nothing about orphans before the node has switched at all (visual pass, live empty store)', async () => {
@@ -766,6 +778,32 @@ describe('ForksPage · branch switches budgeted from what they hold (readability
   });
 });
 
+// Polish 2026-11-26, M1 step 4 (finding 1.2): drawn as each read came, the days' plot stood where
+// its loading line had been and pushed the branch switches and the evidence down.
+describe('ForksPage while its first reads are on their way', () => {
+  it('draws the plot, the switches and the evidence once both reads have answered', async () => {
+    vi.mocked(api.getForkOverview).mockResolvedValue(overview());
+    let answer!: (page: ReturnType<typeof list>) => void;
+    vi.mocked(api.getForks).mockReturnValue(
+      new Promise((done) => {
+        answer = done;
+      })
+    );
+    render(<ForksPage />);
+    await waitFor(() => expect(api.getForkOverview).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByText('Loading fork history and branch switches…')).toBeInTheDocument();
+    expect(screen.queryByText('250.00')).toBeNull();
+    expect(document.getElementById('evidence')).toBeNull();
+    answer(list());
+    expect(
+      await screen.findByRole('table', { name: 'Branch switches on this node' })
+    ).toBeInTheDocument();
+    expect(screen.getByText('250.00')).toBeInTheDocument();
+    expect(document.getElementById('evidence')).not.toBeNull();
+  });
+});
+
 // A1 review fix, round 2: a read paused offline, or in a hidden tab between retries, is still
 // awaited; the section says it is loading, never "no …" or "failed", and resumes with the data.
 describe('ForksPage while its reads are paused', () => {
@@ -773,8 +811,14 @@ describe('ForksPage while its reads are paused', () => {
     vi.mocked(api.getForks).mockResolvedValue(list());
     vi.mocked(api.getForkOverview).mockResolvedValue(overview());
     const { resume } = renderPaused(<ForksPage />);
-    expect(await screen.findByText('Loading fork history…')).toHaveAttribute('role', 'status');
-    expect(screen.getByText('Loading branch switches…')).toHaveAttribute('role', 'status');
+    // Re-pinned on purpose (polish 2026-11-26, M1 step 4): the page's first draw waits for both
+    // reads and says so once, in the picture's place (each section said it in its own place, and
+    // the plot then pushed the list down)
+    expect(await screen.findByText('Loading fork history and branch switches…')).toHaveAttribute(
+      'role',
+      'status'
+    );
+    expect(screen.queryByRole('heading', { name: /branch switches/ })).toBeNull();
     expect(screen.queryByText('No completed fork days are indexed.')).toBeNull();
     resume();
     expect(await screen.findByText('250.00')).toBeInTheDocument();

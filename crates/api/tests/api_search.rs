@@ -73,6 +73,22 @@ async fn test_search_hash_without_0x_returns_ambiguous_block_and_transaction() {
         .collect();
     assert!(result_types.contains(&"block"));
     assert!(result_types.contains(&"transaction"));
+
+    // the block's number is a field of its own, never digits in the label: the reader's format
+    // writes it (`Block #123`, `Transaction in Block #123`)
+    let row = |kind: &str| {
+        json["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["resultType"] == kind)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(row("block")["label"], "Block");
+    assert_eq!(row("block")["blockNumber"], 123);
+    assert_eq!(row("transaction")["label"], "Transaction in Block");
+    assert_eq!(row("transaction")["blockNumber"], 123);
 }
 
 #[tokio::test]
@@ -292,6 +308,19 @@ async fn test_search_name_matches_script_token_and_cluster_assets() {
         .map(|row| row["id"].as_str().unwrap())
         .collect();
     assert_eq!(cluster_order, expected_cluster_order);
+    // a cluster's fact is its holders (its owners), which orders the clusters of a name
+    let cluster_facts: Vec<_> = rows
+        .iter()
+        .filter(|row| row["resultType"] == "cluster")
+        .map(|row| row["fact"].clone())
+        .collect();
+    assert_eq!(
+        cluster_facts,
+        vec![
+            serde_json::json!({ "kind": "holders", "count": 4 }),
+            serde_json::json!({ "kind": "holders", "count": 2 }),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -429,6 +458,11 @@ async fn test_search_cell_prefix_supports_colon_and_hex_output_index() {
         json["results"][0]["id"],
         serde_json::Value::from(format!("0x{}-1", hex::encode(&tx_hash)))
     );
+    assert_eq!(json["results"][0]["label"], "Live cell");
+    assert_eq!(
+        json["results"][0]["fact"],
+        serde_json::json!({ "kind": "capacity", "shannons": "10000000000" })
+    );
 }
 
 #[tokio::test]
@@ -501,7 +535,10 @@ async fn test_search_valid_address_with_no_presence_returns_one_address_result()
         "a valid address must yield exactly one result so the search bar navigates: {json:?}"
     );
     assert_eq!(results[0]["resultType"], "address");
+    // nothing knows it: the label says so in the route's old words, and the row carries no
+    // number (a `0 transactions` read like a count that failed)
     assert_eq!(results[0]["label"], "Address (no on-chain activity)");
+    assert!(results[0]["fact"].is_null(), "{json}");
     assert_eq!(results[0]["url"], format!("/address/{UNUSED_ADDRESS}"));
 }
 
@@ -540,12 +577,18 @@ async fn test_search_pool_only_address_is_labelled_pending() {
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let results = json["results"].as_array().unwrap();
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0]["label"], "Address (0 cells, 1 pending)");
+    assert_eq!(results[0]["label"], "Address");
+    assert_eq!(
+        results[0]["fact"],
+        serde_json::json!({ "kind": "pendingTransactions", "count": 1 })
+    );
 }
 
-/// An address the chain knows is labelled by its cell count, as before.
+/// An address the chain knows says its transactions, the figure its page states. The row once
+/// said `Address (3441770 cells)`: the cells the address ever owned, live and spent, which no page
+/// states (its page: 1,827 live cells, 3,441,770 transactions).
 #[tokio::test]
-async fn test_search_on_chain_address_reports_its_cell_count() {
+async fn test_search_on_chain_address_reports_its_transactions() {
     let store = test_store();
     let lock_hash = ckbadger_api::utils::address::address_to_lock_script_hash(UNUSED_ADDRESS)
         .expect("fixture address decodes");
@@ -583,7 +626,11 @@ async fn test_search_on_chain_address_reports_its_cell_count() {
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let results = json["results"].as_array().unwrap();
     assert_eq!(results.len(), 1);
-    assert_eq!(results[0]["label"], "Address (3 cells)");
+    assert_eq!(results[0]["label"], "Address");
+    assert_eq!(
+        results[0]["fact"],
+        serde_json::json!({ "kind": "transactions", "count": 5 })
+    );
 }
 
 /// The result URL is the canonical encoding for the serving network, not the
@@ -804,6 +851,10 @@ async fn dotcell_collection_hit_links_to_the_identities_route() {
         )
     );
     assert_eq!(hit["url"], "/identities/dotcell");
+    assert_eq!(
+        hit["fact"],
+        serde_json::json!({ "kind": "holders", "count": 2 })
+    );
 }
 
 /// A bare 32-byte lock hash known only to the tx pool is an address hit
@@ -847,6 +898,282 @@ async fn pool_only_lock_hash_is_an_address_hit_through_the_shared_presence_rule(
         .iter()
         .find(|r| r["resultType"] == "address")
         .unwrap_or_else(|| panic!("no address hit: {json}"));
-    assert_eq!(hit["label"], "Address (0 cells, 1 pending)");
+    assert_eq!(hit["label"], "Address");
+    assert_eq!(
+        hit["fact"],
+        serde_json::json!({ "kind": "pendingTransactions", "count": 1 })
+    );
     assert_eq!(hit["url"], format!("/address/0x{}", hex::encode(lock_hash)));
+}
+
+/// `21523.bit`'s account id on mainnet: `blake2b("21523.bit")[..20]` (CKB's personalization), the
+/// key of its identity row, read from the mainnet store on 2026-11-27, where the account is not
+/// live (its page answers all the same).
+const DOTBIT_21523_ID: &str = "0x0000006c18b43833ffdfbdd5aba20c28c9affdc6";
+/// `metastrike.bit`'s, which its live mainnet AccountCell states at `data[32..52]` (the parser's
+/// fixture `MAINNET_ACCOUNT_CELL_ID`).
+const DOTBIT_METASTRIKE_ID: &str = "0x1e957e9874ee9607d3e04641a55759a1661d0d18";
+
+/// A `.bit` account's identity row as the indexer leaves it, keyed by its account id.
+fn put_dotbit_account(store: &CkbadgerStore, id_hex: &str, name: &str, is_live: bool) {
+    let id = hex::decode(id_hex.trim_start_matches("0x")).unwrap();
+    let mut batch = StoreBatch::new(store);
+    batch.put_identity(
+        &id,
+        &IdentityEntry {
+            standard: IdentityStandard::DotBit,
+            owner_lock_hash: None,
+            name: Some(name.to_string()),
+            is_live,
+            created_at_block: 8_864_628,
+            created_at_tx: vec![0xB1; 32],
+            extra: IdentityExtra::DotBit {
+                expired_at: Some(1_703_943_088),
+                registered_at: Some(1_672_407_088),
+                status: Some(0),
+            },
+        },
+    );
+    batch.commit().unwrap();
+}
+
+/// The identity rows a search for `query` answers.
+async fn identity_hits(app: &axum::Router, query: &str) -> Vec<serde_json::Value> {
+    // a space is the one character of these queries a URI does not take as it is
+    let encoded = query.replace(' ', "%20");
+    let (status, json) = get_json(app, &format!("/search?q={encoded}")).await;
+    assert_eq!(status, StatusCode::OK, "{query}: {json}");
+    json["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["resultType"] == "identity")
+        .cloned()
+        .collect()
+}
+
+/// A `.bit` name hashes to its account id by the parser's own function, so a registered name is
+/// one point lookup, as a `.cell` name is (review 2026-11-26, 5.2: `21523.bit` and `888899.bit`
+/// returned nothing). The hit opens the identity page: the page's read of the item by the hit's id
+/// answers, for an account no longer live too (`21523.bit` on mainnet).
+#[tokio::test]
+async fn test_search_dotbit_name_hashes_to_its_account_and_opens_its_page() {
+    let store = test_store();
+    put_dotbit_account(&store, DOTBIT_21523_ID, "21523.bit", false);
+    put_dotbit_account(&store, DOTBIT_METASTRIKE_ID, "metastrike.bit", true);
+    let app = create_router(test_config(store)).await;
+
+    for (query, id) in [
+        ("21523.bit", DOTBIT_21523_ID),
+        ("metastrike.bit", DOTBIT_METASTRIKE_ID),
+        (" metastrike.bit ", DOTBIT_METASTRIKE_ID),
+    ] {
+        let hits = identity_hits(&app, query).await;
+        assert_eq!(hits.len(), 1, "{query}: {hits:?}");
+        let hit = &hits[0];
+        assert_eq!(hit["id"], id, "{query}");
+        assert_eq!(hit["label"], query.trim(), "{query}");
+        assert_eq!(hit["url"], format!("/identities/dotbit/{id}"), "{query}");
+        assert_eq!(hit["matchKind"], "exact", "{query}");
+    }
+
+    // the page `/identities/dotbit/{id}` reads its item by that id
+    let (status, item) = get_json(
+        &app,
+        &format!("/assets/identities/dotbit/items/{DOTBIT_21523_ID}"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{item}");
+    assert_eq!(item["name"], "21523.bit");
+    assert_eq!(item["isLive"], false);
+}
+
+/// A query is the name it hashes, as the protocol hashes it: the name's bytes as written, `.bit`
+/// included. Another case is another name (the parser folds none), a sub-account is a name of
+/// its own that no AccountCell the index reads holds, a bare word is not a `.bit` name, and a name
+/// nobody registered is not a hit.
+#[tokio::test]
+async fn test_search_dotbit_name_finds_only_the_name_it_hashes() {
+    let store = test_store();
+    put_dotbit_account(&store, DOTBIT_METASTRIKE_ID, "metastrike.bit", true);
+    let app = create_router(test_config(store)).await;
+
+    for query in [
+        "MetaStrike.bit",
+        "METASTRIKE.BIT",
+        "sub.metastrike.bit",
+        "metastrike",
+        "21523.bit",
+        ".bit",
+    ] {
+        let hits = identity_hits(&app, query).await;
+        assert!(hits.is_empty(), "{query} is not metastrike.bit: {hits:?}");
+    }
+}
+
+/// Rows of one name are told apart by one fact, a number (review 2026-11-26, 5.2: `Token RGB++` and
+/// `Script RGB++` twice, with nothing but their hashes): two tokens of one name by their holders,
+/// ordered by them (tokens are by holders across names too), and two script families of one name
+/// by their live cells, ordered by them within the name (across names, families keep name order:
+/// `test_search_script_families_keep_name_order_and_a_names_families_order_by_live_cells`).
+#[tokio::test]
+async fn test_search_same_named_tokens_and_script_families_carry_their_fact_and_order_by_it() {
+    let store = test_store();
+    let token = |n: u8| TokenInfo {
+        type_code_hash: vec![0x44; 32],
+        hash_type: 1,
+        type_args: vec![n; 32],
+        standard: "xudt".to_string(),
+        name: Some("RGB++".to_string()),
+        symbol: Some("RGB++".to_string()),
+        decimals: Some(8),
+        max_supply: None,
+        first_seen_block: 0,
+        icon_url: None,
+        description: None,
+        transfers_count: 0,
+        metadata_source: Some(ckbadger_store::types::TokenMetadataSource::Label),
+        chain_metadata: None,
+    };
+    let (few, many) = (vec![0x71; 32], vec![0x72; 32]);
+    put_token_as_indexed(&store, &few, &token(0x01)).unwrap();
+    put_token_as_indexed(&store, &many, &token(0x02)).unwrap();
+    for (family_id, live) in [("rgbpp-lock", 9), ("rgbpp-type", 5_000)] {
+        let version = family_id.as_bytes()[6];
+        store
+            .put_script_version(
+                &[version; 32],
+                &ScriptVersionInfo {
+                    version_hash: vec![version; 32],
+                    name: Some("RGB++".to_string()),
+                    family_id: Some(family_id.to_string()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store
+            .put_script_family_direct(
+                family_id,
+                &ckbadger_store::types::ScriptFamilyInfo {
+                    family_id: family_id.to_string(),
+                    name: "RGB++".to_string(),
+                    versions_count: 1,
+                    live_cells_count: live,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_token_holder(&few, &[0x61; 32], 100u128);
+    for holder in [0x62u8, 0x63, 0x64] {
+        batch.put_token_holder(&many, &[holder; 32], 100u128);
+    }
+    batch.commit().unwrap();
+    let app = create_router(test_config(store)).await;
+
+    let (status, json) = get_json(&app, "/search?q=rgb").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let rows = |kind: &str| -> Vec<(String, serde_json::Value)> {
+        json["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|row| row["resultType"] == kind)
+            .map(|row| (row["id"].as_str().unwrap().to_string(), row["fact"].clone()))
+            .collect()
+    };
+    assert_eq!(
+        rows("token"),
+        vec![
+            (
+                format!("0x{}", hex::encode(&many)),
+                serde_json::json!({ "kind": "holders", "count": 3 })
+            ),
+            (
+                format!("0x{}", hex::encode(&few)),
+                serde_json::json!({ "kind": "holders", "count": 1 })
+            ),
+        ]
+    );
+    assert_eq!(
+        rows("script"),
+        vec![
+            (
+                "rgbpp-type".to_string(),
+                serde_json::json!({ "kind": "liveCells", "count": 5_000 })
+            ),
+            (
+                "rgbpp-lock".to_string(),
+                serde_json::json!({ "kind": "liveCells", "count": 9 })
+            ),
+        ]
+    );
+}
+
+/// A script family found by its name keeps the name order across names, and the families of one
+/// name are ordered by their live cells, the most used first (`7bc98367`). `d6d103ca` ordered
+/// every match by live cells (`Order Beta`, 10,000, first); the name order alone left one name's
+/// two families in their id order.
+#[tokio::test]
+async fn test_search_script_families_keep_name_order_and_a_names_families_order_by_live_cells() {
+    let store = test_store();
+    for (version, family_id, name, live) in [
+        (0x81u8, "order-alpha-a", "Order Alpha", 5i64),
+        (0x82, "order-alpha-b", "Order Alpha", 500),
+        (0x83, "order-beta", "Order Beta", 10_000),
+    ] {
+        store
+            .put_script_version(
+                &[version; 32],
+                &ScriptVersionInfo {
+                    version_hash: vec![version; 32],
+                    name: Some(name.to_string()),
+                    family_id: Some(family_id.to_string()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store
+            .put_script_family_direct(
+                family_id,
+                &ckbadger_store::types::ScriptFamilyInfo {
+                    family_id: family_id.to_string(),
+                    name: name.to_string(),
+                    versions_count: 1,
+                    live_cells_count: live,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let app = create_router(test_config(store)).await;
+
+    let (status, json) = get_json(&app, "/search?q=order").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let scripts: Vec<(String, serde_json::Value)> = json["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["resultType"] == "script")
+        .map(|row| (row["id"].as_str().unwrap().to_string(), row["fact"].clone()))
+        .collect();
+    assert_eq!(
+        scripts,
+        vec![
+            (
+                "order-alpha-b".to_string(),
+                serde_json::json!({ "kind": "liveCells", "count": 500 })
+            ),
+            (
+                "order-alpha-a".to_string(),
+                serde_json::json!({ "kind": "liveCells", "count": 5 })
+            ),
+            (
+                "order-beta".to_string(),
+                serde_json::json!({ "kind": "liveCells", "count": 10_000 })
+            ),
+        ],
+        "{json}"
+    );
 }

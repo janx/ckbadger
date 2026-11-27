@@ -18,6 +18,8 @@ import { clipToCap, formatTick, niceTicks, signedAxisCap } from '@/lib/chart-tic
 import { usePhosphor } from '@/hooks/usePhosphor';
 import { sparkline } from '@/lib/blocks-text';
 import { cn } from '@/lib/utils';
+import type { FigureWindow } from '@/lib/figure-window';
+import { WindowNote } from '@/components/ui/window-note';
 import { CHART_GRID_COLOR } from '@/lib/chart-colors';
 import { MONO_ADVANCE_EM, MONO_DESCENT_EM, descentPx, textPx } from '@/lib/type-metrics';
 import { SVG_TEXT, centreShift } from '@/lib/chart-type';
@@ -111,7 +113,14 @@ interface ChartFigureProps {
   title: string;
   /** Where the title links to: the full chart. */
   href?: string;
+  /** What the figure counts (`daily average`, `daily change, CKB`): never its window. */
   subtitle: string;
+  /**
+   * What the headline covers (polish 2026-11-26, 2.1; lib/figure-window): required, printed under
+   * the headline as the header strip's vitals print theirs (`WindowNote`). Null while the series
+   * that names it loads; the note keeps its line.
+   */
+  window: FigureWindow | null;
   /** The headline value, right-aligned in the caption. */
   headline?: string;
   /**
@@ -136,6 +145,7 @@ export function ChartFigure({
   title,
   href,
   subtitle,
+  window,
   headline,
   unit,
   controls,
@@ -161,22 +171,28 @@ export function ChartFigure({
             <span className="text-text-bright text-body block max-w-full truncate">{title}</span>
           )}
           <span data-testid={tid('subtitle')} className="text-text-dim text-small">
-            {readout ? readout.label : subtitle}
+            {subtitle}
           </span>
         </span>
         <span className="flex shrink-0 items-center gap-2.5">
-          {(readout || headline !== undefined) && (
+          {/* the headline and, under it, its window: a readout's bucket names its own (its day
+              or hour); while the series loads both keep their lines, so nothing moves */}
+          <span className="flex flex-col items-end">
             <span
               data-testid={tid('headline')}
+              aria-hidden={readout || headline !== undefined ? undefined : 'true'}
               className={cn(
                 'text-text-bright text-hero font-medium tabular-nums leading-tight',
                 !readout && flare
               )}
             >
-              {readout ? readout.value : headline}
-              {unit && <span className="text-text-dim text-small font-normal"> {unit}</span>}
+              {readout ? readout.value : (headline ?? '\u00a0')}
+              {unit && (readout || headline !== undefined) && (
+                <span className="text-text-dim text-small font-normal"> {unit}</span>
+              )}
             </span>
-          )}
+            <WindowNote window={window} words={readout ? readout.label : undefined} />
+          </span>
           {controls}
         </span>
       </figcaption>

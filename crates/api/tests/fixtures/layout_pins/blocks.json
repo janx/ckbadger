@@ -37,6 +37,7 @@
       "rewardFinalizesAt": 17,
       "rewardPaidAtBlock": null,
       "size": 595,
+      "sizeWithoutUncleProposals": 595,
       "timestamp": "2026-09-22T02:00:00+00:00",
       "totalFees": "0",
       "transactionSizes": [
@@ -86,6 +87,7 @@
       "rewardFinalizesAt": 16,
       "rewardPaidAtBlock": null,
       "size": 828,
+      "sizeWithoutUncleProposals": 828,
       "timestamp": "2026-09-22T01:50:00+00:00",
       "totalFees": "100000000",
       "transactionSizes": [
@@ -136,6 +138,7 @@
       "rewardFinalizesAt": 15,
       "rewardPaidAtBlock": null,
       "size": 828,
+      "sizeWithoutUncleProposals": 828,
       "timestamp": "2026-09-22T01:40:00+00:00",
       "totalFees": "100000000",
       "transactionSizes": [
@@ -186,6 +189,7 @@
       "rewardFinalizesAt": 14,
       "rewardPaidAtBlock": null,
       "size": 1310,
+      "sizeWithoutUncleProposals": 1310,
       "timestamp": "2026-09-22T01:30:00+00:00",
       "totalFees": "200000000",
       "transactionSizes": [
@@ -237,6 +241,7 @@
       "rewardFinalizesAt": 13,
       "rewardPaidAtBlock": null,
       "size": 1528,
+      "sizeWithoutUncleProposals": 1528,
       "timestamp": "2026-09-22T01:20:00+00:00",
       "totalFees": "200000000",
       "transactionSizes": [
@@ -288,6 +293,7 @@
       "rewardFinalizesAt": 12,
       "rewardPaidAtBlock": null,
       "size": 1409,
+      "sizeWithoutUncleProposals": 1409,
       "timestamp": "2026-09-22T01:10:00+00:00",
       "totalFees": "200000000",
       "transactionSizes": [
@@ -339,6 +345,7 @@
       "rewardFinalizesAt": null,
       "rewardPaidAtBlock": null,
       "size": 1358,
+      "sizeWithoutUncleProposals": 1358,
       "timestamp": "2026-09-22T01:00:00+00:00",
       "totalFees": "0",
       "transactionSizes": [

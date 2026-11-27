@@ -12,7 +12,8 @@ import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { expectTier1Budget } from '@/__tests__/utils/hierarchy';
 import { screen, waitFor, within, fireEvent } from '@testing-library/react';
 import { render } from '../utils/test-utils';
-import ScriptsPage from '@/app/scripts/page';
+import ScriptsPage, { firstReads } from '@/app/scripts/page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import { DEPRECATED_TITLE } from '@/components/scripts/script-code-evidence';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { api, type KnownScript } from '@/lib/api';
@@ -120,6 +121,22 @@ describe('Scripts list against the Scripts board', () => {
     vi.mocked(api.getScripts).mockResolvedValue(response);
   });
 
+  // Lane A3: the route warms the list's first page and the hero's summary, as the list opens; the
+  // page then draws at once on them, asking neither again.
+  it('draws at once on its warmed first reads, each asked once', async () => {
+    await renderWarmed(firstReads, {}, <ScriptsPage />);
+    expect(screen.getByRole('table', { name: 'Scripts' })).toBeInTheDocument();
+    await new Promise((r) => setTimeout(r, 50));
+    const calls = vi.mocked(api.getScripts).mock.calls.map(([params]) => params);
+    // the summary's one row and the list's first page, once each
+    expect(calls.filter((p) => p?.limit === 1)).toHaveLength(1);
+    expect(calls.filter((p) => p?.limit !== 1)).toHaveLength(1);
+    expect(calls.find((p) => p?.limit !== 1)).toMatchObject({
+      sortKey: 'capacity',
+      sortDirection: 'desc',
+    });
+  });
+
   // Responsive fix plan 2026-11-01 (A12d, report C#12): one clamped line cut the description
   // mid-sentence on narrow widths. Table-rows L1-1 (D3): the table row no longer shows it — the
   // whole sentence is the row's title, and the phone row writes it in full (never clamped).
@@ -134,10 +151,12 @@ describe('Scripts list against the Scripts board', () => {
     expect(table.querySelector('[class*="line-clamp"]')).toBeNull();
   });
 
+  // Re-pinned on purpose (polish 2026-11-26, M1 step 4): tier 2 is drawn with tier 1, once the
+  // page's first reads have answered (it stood under the lede while they loaded, and moved down).
   it('keeps the board lead sentence (tier 2 since v3) and a name search (SC-L5)', async () => {
     render(<ScriptsPage />);
     expect(
-      screen.getByText(
+      await screen.findByText(
         'Every cell runs one lock script, which decides who can spend it, and may run one type script, which decides what the cell is and how it may change.'
       )
     ).toBeInTheDocument();

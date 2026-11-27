@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
 import Link from '@/components/ui/link';
 import { TxStructure, type TxContinuity } from '@/components/transaction/tx-structure';
+import { Connector } from '@/components/ui/connector';
 import { cellTiles, sheetTotals } from '@/components/transaction/transaction-cell-tiles';
 import { api, type ScriptPair, type TransactionDetail } from '@/lib/api';
 import { distinctScriptPairs } from '@/lib/script-pair';
@@ -34,6 +35,11 @@ interface Props {
   /** The output that carries the channel to the next step. */
   carries?: { index: number; role: string };
   box: FiberStepBox;
+  /**
+   * While another step's transaction is still on its way: this step says it is loading too, so
+   * every step's transaction is drawn in the same render (polish 2026-11-26, lane A follow-up C).
+   */
+  held?: boolean;
 }
 
 /** The transaction's scripts, each by its pair (code hash, hash type): lane rd/api-lock-names. */
@@ -44,9 +50,28 @@ function scriptsOf(tx: TransactionDetail | undefined): ScriptPair[] {
   );
 }
 
+/** A step's transaction: the step reads it, and the board waits for every step's (one query). */
+export function stepTransactionQuery(txHash: string) {
+  return {
+    queryKey: ['cell-transaction-detail', txHash] as const,
+    queryFn: () => api.getTransactionDetail(txHash),
+  };
+}
+
+/** The names of a step's scripts, once its transaction has answered (the step and the board). */
+export function stepLookupQuery(tx: TransactionDetail | undefined, txHash: string) {
+  const scripts = scriptsOf(tx);
+  return {
+    queryKey: ['scriptLookup', scripts, txHash] as const,
+    queryFn: () => api.lookupScripts(scripts, txHash),
+    enabled: scripts.length > 0,
+    staleTime: Infinity,
+  };
+}
+
 /**
  * One on-chain step of a Fiber channel in the approved txviz structure (FiberChannel board V66):
- * lock names on the tiles, the channel cell named by its role, and the `onward` bridge.
+ * lock names on the tiles, the channel cell named by its role, and the `onward` line to the box.
  */
 export function FiberChannelStep({
   n,
@@ -59,18 +84,10 @@ export function FiberChannelStep({
   consumes,
   carries,
   box,
+  held = false,
 }: Props) {
-  const transaction = useQuery({
-    queryKey: ['cell-transaction-detail', txHash],
-    queryFn: () => api.getTransactionDetail(txHash),
-  });
-  const scripts = scriptsOf(transaction.data);
-  const lookup = useQuery({
-    queryKey: ['scriptLookup', scripts, txHash],
-    queryFn: () => api.lookupScripts(scripts, txHash),
-    enabled: scripts.length > 0,
-    staleTime: Infinity,
-  });
+  const transaction = useQuery(stepTransactionQuery(txHash));
+  const lookup = useQuery(stepLookupQuery(transaction.data, txHash));
   const header = (
     <h3 className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1 font-normal">
       <span className="text-text-bright text-body">
@@ -93,7 +110,7 @@ export function FiberChannelStep({
     </h3>
   );
   let body: ReactNode;
-  if (isAwaited(transaction) || isAwaited(lookup)) {
+  if (held || isAwaited(transaction) || isAwaited(lookup)) {
     body = (
       <p className="text-text text-small max-w-measure">
         Loading the {title.toLowerCase()} transaction…
@@ -149,7 +166,10 @@ export function FiberChannelStep({
             ]
           : [];
       body = (
-        <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(200px,300px)]">
+        <div
+          data-step-body=""
+          className="relative grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(200px,300px)]"
+        >
           <TxStructure
             txHash={txHash}
             inputs={inputs}
@@ -162,6 +182,7 @@ export function FiberChannelStep({
             onward="the channel, onward"
           />
           <div
+            data-step-box=""
             className="text-small flex flex-col items-start gap-1 border border-dashed px-3 py-2.5"
             style={{ borderColor: BOARD_INKS.quiet }}
           >
@@ -172,6 +193,16 @@ export function FiberChannelStep({
               </span>
             ))}
           </div>
+          {/* Polish 4.1: the channel cell this step carries, drawn on to the box that says what
+              came next (beside the transaction from lg, under it below); a step that carries the
+              channel nowhere draws no line. */}
+          {carries && (
+            <Connector
+              relation="the channel, onward"
+              from={(frame) => frame.querySelector(`[data-cell-id="out:${carries.index}"]`)}
+              to={(frame) => frame.querySelector('[data-step-box]')}
+            />
+          )}
         </div>
       );
     }

@@ -1,12 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { MemoryRouter, useRoutes } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ckbAddress, JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
 import { render, screen, within } from '@/__tests__/utils/test-utils';
 import { Atmosphere } from '@/components/layout/atmosphere';
 import { ActivityRow, type ActivityRowData } from '@/components/activity/activity-row';
 import { ChartFigure } from '@/components/home/mini-chart';
+import { NOW } from '@/lib/figure-window';
 import { ParticipantRefView } from '@/components/participant-ref';
 import { DetailLayout, DetailSection, DetailTier2 } from '@/components/ui/detail-layout';
 import { LockKind } from '@/components/ui/lock-kind';
@@ -15,7 +15,7 @@ import { TerminalPanel } from '@/components/ui/terminal-panel';
 import { TintedJson } from '@/components/ui/tinted-json';
 import { TopicHero } from '@/components/ui/topic-hero';
 import type { ParticipantInfo } from '@/lib/api';
-import { createAppRouter } from '@/src/routes/router';
+import { renderAppRoutes } from '@/__tests__/utils/app-routes';
 import tailwindConfig from '@/tailwind.config';
 import { activityRead } from '@/__tests__/utils/activity-read';
 
@@ -295,10 +295,6 @@ describe('move 1 on the page root', () => {
     delete window.__CKBADGER_RUNTIME_CONFIG__;
   });
 
-  function Harness() {
-    return useRoutes(createAppRouter());
-  }
-
   it('mounts the four atmosphere layers: sky, vignette, grain, scanlines', () => {
     const { container } = render(<Atmosphere />);
     const layers = [...container.children].map((e) => e.className);
@@ -309,11 +305,7 @@ describe('move 1 on the page root', () => {
   });
 
   it('tints the page root from the route and paints the atmosphere once', async () => {
-    render(
-      <MemoryRouter initialEntries={['/mainnet/dao']}>
-        <Harness />
-      </MemoryRouter>
-    );
+    renderAppRoutes('/mainnet/dao', null);
     await screen.findByText(/dao page/);
     const root = document.querySelector('[data-tint]') as HTMLElement;
     expect(root).toHaveAttribute('data-tint', 'gold');
@@ -324,21 +316,13 @@ describe('move 1 on the page root', () => {
   });
 
   it('is jade on the home page, and lets one tap-or-hover hint per page through', async () => {
-    render(
-      <MemoryRouter initialEntries={['/mainnet']}>
-        <Harness />
-      </MemoryRouter>
-    );
+    renderAppRoutes('/mainnet', null);
     await screen.findByText('home page');
     expect(document.querySelector('[data-tint]')).toHaveAttribute('data-tint', 'jade');
   });
 
   it('renders the first hint of the DAO page only (move 5: once per page)', async () => {
-    render(
-      <MemoryRouter initialEntries={['/mainnet/dao']}>
-        <Harness />
-      </MemoryRouter>
-    );
+    renderAppRoutes('/mainnet/dao', null);
     await screen.findByText(/dao page/);
     const hints = [...document.querySelectorAll('[data-hint="tap-or-hover"]')];
     expect(hints.map((h) => h.textContent)).toEqual(['tap or hover a point']);
@@ -418,17 +402,38 @@ describe('move 4 on a home figure', () => {
   it('flares the headline when its served value changes, not on mount, not for a readout', () => {
     const body = { state: 'ready', chart: <svg /> } as const;
     const { rerender } = render(
-      <ChartFigure testId="fig" title="Block time" subtitle="daily" headline="8.96" body={body} />
+      <ChartFigure
+        testId="fig"
+        title="Block time"
+        subtitle="daily"
+        window={NOW}
+        headline="8.96"
+        body={body}
+      />
     );
     const headline = () => screen.getByTestId('fig-headline');
     expect(headline()).not.toHaveClass('phosphor-flare');
     rerender(
-      <ChartFigure testId="fig" title="Block time" subtitle="daily" headline="9.01" body={body} />
+      <ChartFigure
+        testId="fig"
+        title="Block time"
+        subtitle="daily"
+        window={NOW}
+        headline="9.01"
+        body={body}
+      />
     );
     expect(headline()).toHaveClass('phosphor-flare');
     vi.advanceTimersByTime(1200);
     rerender(
-      <ChartFigure testId="fig" title="Block time" subtitle="daily" headline="9.01" body={body} />
+      <ChartFigure
+        testId="fig"
+        title="Block time"
+        subtitle="daily"
+        window={NOW}
+        headline="9.01"
+        body={body}
+      />
     );
     expect(headline()).not.toHaveClass('phosphor-flare');
   });

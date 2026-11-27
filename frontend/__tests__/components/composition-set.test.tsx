@@ -1,10 +1,13 @@
 import { fireEvent, render, screen, within } from '@/__tests__/utils/test-utils';
 import {
   CompositionSet,
+  OFFCHAIN_INK,
+  OFFCHAIN_SHADE,
   compositionCountsFromAddress,
   compositionCountsFromCollection,
   type CompositionCounts,
 } from '@/components/ui/composition-set';
+import { PALETTE, THEMES, contrastRatio, overGround } from '@/lib/palette';
 
 // Consistency round C8: a set's composition is first-class information — "N of M fully
 // on-chain", the 8 px set bar, and the five-tier legend with every tier's count, zeros kept dim.
@@ -16,6 +19,11 @@ const allBtc: CompositionCounts = {
   unknown: 0,
   decode_pending: 0,
 };
+
+/** The palette's least contrast between neighbouring fills of a stack (palette.ts, the DAO bands). */
+const STACK_STEP = 1.5;
+/** A track's own step from the page ground (palette.ts `bar-track`, 1.30 : 1 by night). */
+const TRACK_STEP = 1.3;
 
 const legendCounts = (group: HTMLElement) =>
   within(group)
@@ -52,13 +60,15 @@ describe('CompositionSet', () => {
     );
     const bar = screen.getByRole('img', { name: /Composition of the 1,000 objects/ });
     expect(bar).toHaveClass('h-2');
+    // re-pinned on purpose (polish lane C, READ-B B2): the bar's order is the legend's, the
+    // permanence scale (it drew BTC+CKB first)
     expect(bar).toHaveAccessibleName(
-      'Composition of the 1,000 objects: BTC+CKB 600, Pure CKB 200, Centralized mix 200'
+      'Composition of the 1,000 objects: Pure CKB 200, BTC+CKB 600, Centralized mix 200'
     );
     const parts = [...bar.querySelectorAll<HTMLElement>('[data-tier-share]')];
     expect(parts.map((p) => [p.dataset.tierShare, p.style.width])).toEqual([
-      ['btc_ckb', '60%'],
       ['pure_ckb', '20%'],
+      ['btc_ckb', '60%'],
       ['centralized_mixture', '20%'],
     ]);
     expect(screen.getByRole('group')).toHaveTextContent('800 of 1,000 fully on-chain');
@@ -169,5 +179,108 @@ describe('CompositionSet', () => {
         onchainRatio: null,
       })
     ).toThrow('on-chain count 1 is below its Pure CKB count 3');
+  });
+
+  // Polish 2026-11-26, lane C (finding 3.1): an m-NFT class of 2,408 objects, all Centralized
+  // mix, read "0 of 2,408 fully on-chain" over one whole bar in the track's own tone (1.19 : 1 to
+  // it by night, 1.02 by day): an empty rail. What is there is drawn: no track under the bar, and
+  // every off-chain tier a fill that cannot pass for one.
+  it('draws a set with none fully on-chain as what it holds, never as an empty track (0 of 2,408)', () => {
+    render(
+      <CompositionSet
+        counts={{ ...allBtc, btc_ckb: 0, centralized_mixture: 2408 }}
+        total={2408}
+        caption={null}
+      />
+    );
+    expect(screen.getByRole('group')).toHaveTextContent('0 of 2,408 fully on-chain');
+    const bar = screen.getByRole('img', {
+      name: 'Composition of the 2,408 objects: Centralized mix 2,408',
+    });
+    // no track: nothing under the parts that could show as an empty rail
+    expect(bar.className).not.toMatch(/(^|\s)bg-/);
+    const parts = [...bar.querySelectorAll<HTMLElement>('[data-tier-share]')];
+    expect(parts.map((p) => [p.dataset.tierShare, p.style.width])).toEqual([
+      ['centralized_mixture', '100%'],
+    ]);
+    const shade = Number(parts[0].style.opacity);
+    for (const theme of THEMES)
+      expect(
+        contrastRatio(overGround(theme, OFFCHAIN_INK, shade), PALETTE[theme]['bar-track']),
+        theme
+      ).toBeGreaterThanOrEqual(TRACK_STEP);
+  });
+
+  // READ-B B2: with no track under the bar, the off-chain tiers are told apart from EACH OTHER by
+  // tone: every two side by side at least the palette's 1.5 : 1 for a stack's neighbouring fills,
+  // each 1.5 : 1 from the ground and a track's step (1.3 : 1) from the track's tone. Lane C's first
+  // shades stood 1.09 to 1.37 : 1 apart.
+  it('tells every off-chain tier from its neighbour, the ground and an empty track, in both themes', () => {
+    const order = ['decentralized_mixture', 'centralized_mixture', 'unknown', 'decode_pending'];
+    expect(Object.keys(OFFCHAIN_SHADE)).toEqual(order);
+    const shades = order.map((t) => OFFCHAIN_SHADE[t as keyof typeof OFFCHAIN_SHADE]);
+    // told apart by how much of the ink shows: the more permanent, the more
+    expect([...shades].sort((a, b) => b - a)).toEqual(shades);
+    for (const theme of THEMES) {
+      const fills = shades.map((shade) => overGround(theme, OFFCHAIN_INK, shade));
+      for (let i = 1; i < fills.length; i++)
+        expect(
+          contrastRatio(fills[i - 1], fills[i]),
+          `${theme} ${order[i - 1]} / ${order[i]}`
+        ).toBeGreaterThanOrEqual(STACK_STEP);
+      for (const [i, fill] of fills.entries()) {
+        expect(
+          contrastRatio(fill, PALETTE[theme]['base-bg']),
+          `${theme} ${order[i]} on the ground`
+        ).toBeGreaterThanOrEqual(STACK_STEP);
+        expect(
+          contrastRatio(fill, PALETTE[theme]['bar-track']),
+          `${theme} ${order[i]} against the track`
+        ).toBeGreaterThanOrEqual(TRACK_STEP);
+      }
+    }
+  });
+
+  // READ-B B2: ONE order for the bar and its legend, the permanence scale as the chain's index
+  // declares it, and each legend entry a swatch in its segment's own fill.
+  it('draws the bar and its legend in one order, each entry with a swatch in its segment’s fill', () => {
+    const counts = {
+      pure_ckb: 1,
+      btc_ckb: 2,
+      decentralized_mixture: 3,
+      centralized_mixture: 4,
+      unknown: 5,
+      decode_pending: 6,
+    };
+    render(<CompositionSet counts={counts} total={21} />);
+    const group = screen.getByRole('group', { name: 'Object composition' });
+    const bar = within(group).getByRole('img', { name: /^Composition of/ });
+    const segments = [...bar.querySelectorAll<HTMLElement>('[data-tier-share]')];
+    const entries = within(group).getAllByRole('listitem');
+    const order = [
+      'pure_ckb',
+      'btc_ckb',
+      'decentralized_mixture',
+      'centralized_mixture',
+      'unknown',
+      'decode_pending',
+    ];
+    expect(segments.map((p) => p.dataset.tierShare)).toEqual(order);
+    expect(entries.map((li) => li.getAttribute('data-tier'))).toEqual(order);
+    for (const [i, segment] of segments.entries()) {
+      const swatch = entries[i].querySelector(`[data-swatch="${order[i]}"]`) as HTMLElement;
+      expect(swatch, order[i]).not.toBeNull();
+      expect(swatch).toHaveAttribute('aria-hidden', 'true');
+      for (const prop of ['background-color', 'background-image', 'opacity'])
+        expect(swatch.style.getPropertyValue(prop), `${order[i]} ${prop}`).toBe(
+          segment.style.getPropertyValue(prop)
+        );
+    }
+  });
+
+  it('draws no bar for an empty set: no empty container in its place', () => {
+    render(<CompositionSet counts={{ ...allBtc, btc_ckb: 0 }} total={0} />);
+    expect(screen.getByRole('group')).toHaveTextContent('0 of 0 fully on-chain');
+    expect(screen.queryByRole('img', { name: /^Composition of/ })).toBeNull();
   });
 });

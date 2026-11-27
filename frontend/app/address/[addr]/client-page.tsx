@@ -1,10 +1,21 @@
 'use client';
 
 import { useId, useState } from 'react';
-import { useInfiniteQuery, useQueries, useQuery, keepPreviousData } from '@tanstack/react-query';
+import {
+  infiniteQueryOptions,
+  keepPreviousData,
+  queryOptions,
+  useInfiniteQuery,
+  useQueries,
+  useQuery,
+} from '@tanstack/react-query';
+import type { FirstReads } from '@/lib/first-reads';
+import type { CursorWalk } from '@/lib/pagination';
 import { NotFoundPage } from '@/components/not-found-page';
 import { DetailLayout, DetailSection } from '@/components/ui/detail-layout';
 import { DetailSkeleton } from '@/components/ui/detail-skeleton';
+import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { Hash } from '@/components/ui/hash';
 import { HeadId } from '@/components/ui/head-id';
 import Link from '@/components/ui/link';
@@ -29,7 +40,7 @@ import {
 } from '@/components/address/address-history';
 import { PoolTruncatedNotice, PoolUnavailableNotice } from '@/components/ui/pool-status';
 import { CkbAmount } from '@/components/ui/ckb-amount';
-import { useCursorPagination } from '@/hooks/useCursorPagination';
+import { firstPageWalk, useCursorPagination } from '@/hooks/useCursorPagination';
 import { api, isNotFoundApiError, type AddressCellClass } from '@/lib/api';
 import { isBadRequestApiError } from '@/lib/api-errors';
 import { ReadFailure } from '@/components/read-failure';
@@ -42,7 +53,7 @@ import type { PaletteKey } from '@/lib/palette';
 import { shortenAddress, shortenHash } from '@/lib/shorten';
 import { apiBaseFor } from '@/lib/active-network';
 import { useActiveNetwork } from '@/hooks/useActiveNetwork';
-import { usePageSize } from '@/hooks/usePageSize';
+import { pageSizeNow, usePageSize } from '@/hooks/usePageSize';
 import { ENTITY_PAGE_SIZE } from '@/lib/pagination';
 import { titleAddress, titleHash } from '@/lib/use-document-title';
 import { ScriptByteMap, ScriptNames } from '@/components/ui/script-byte-map';
@@ -96,6 +107,79 @@ const activityPageQuery = (
   queryKey: ['address-activities', lockHash, cursor, filter, limit] as const,
   queryFn: () => api.getAddressActivities(lockHash!, { limit, cursor, filter }),
 });
+/** The address: its lock and its counts (asked again for the pool, but never for an id that is not one). */
+const addressQuery = (addr: string) =>
+  queryOptions({
+    queryKey: ['address', addr] as const,
+    queryFn: () => api.getAddress(addr),
+    // R11: an id that is not one never becomes one; its 400 is not polled
+    refetchInterval: (query) =>
+      isBadRequestApiError(query.state.error) ? false : POOL_POLL_INTERVAL_MS,
+  });
+
+/** The address's holdings: the balance, its partition and the holdings' classes. */
+const holdingsQuery = (lockHash: string | undefined) =>
+  queryOptions({
+    queryKey: ['address-holdings', lockHash] as const,
+    queryFn: () => api.getAddressHoldings(lockHash!),
+    staleTime: 60000,
+    refetchInterval: 60000,
+  });
+
+/** A page of the history's activities at the walk's stand (its own entry beside the count's). */
+const activitiesPageQuery = (
+  lockHash: string | undefined,
+  walk: Pick<CursorWalk, 'cursor' | 'ask'>,
+  filter: ActivityFilter,
+  pageSize: number
+) =>
+  queryOptions({
+    queryKey: [...activityPageQuery(lockHash, walk.cursor, filter, pageSize).queryKey, 'page'],
+    queryFn: walk.ask((cursor) =>
+      api.getAddressActivities(lockHash!, { limit: pageSize, cursor, filter })
+    ),
+  });
+
+/** The .cell names, a short list read in name order, each load added under the names shown. */
+const dotCellNamesQuery = (lockHash: string | undefined, pageSize: number) =>
+  infiniteQueryOptions({
+    queryKey: ['address-dotcell-names', lockHash, pageSize] as const,
+    queryFn: ({ pageParam }) =>
+      api.getAddressDotCellNames(lockHash!, { limit: pageSize, cursor: pageParam }),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (page) => (page.hasMore && page.nextCursor ? page.nextCursor : undefined),
+  });
+
+/** The Fiber channels the address is a party of. */
+const fiberChannelsQuery = (lockHash: string | undefined) =>
+  queryOptions({
+    queryKey: ['address-fiber-channels', lockHash] as const,
+    queryFn: () => api.getAddressFiberChannels(lockHash!, { limit: 100 }),
+  });
+
+/**
+ * The reads the page's first draw waits for (lane A3: warmed by its route before the navigation
+ * commits): the address, then its holdings, its history's first page (the activities, unfiltered),
+ * its .cell names and its Fiber channels, with the same query options its hooks use; and the tab's
+ * count, started (READ-D D6). The holdings' own lists (tokens, deposits, identities) stand under the
+ * first screen and keep their timing at mount.
+ */
+export const firstReads: FirstReads = async ({ addr = '' }, { ask, askPages, start }) => {
+  const address = await ask(addressQuery(addr));
+  if (address === undefined) return;
+  const lockHash = address.lockScriptHash;
+  const pageSize = pageSizeNow(ENTITY_PAGE_SIZE);
+  // the Activities tab's count, started beside the awaited reads (READ-D D6): asked at mount, it
+  // came after the first draw and moved the tab names sideways
+  start(activityPageQuery(lockHash, undefined, 'all', pageSize));
+  await Promise.all([
+    ask(holdingsQuery(lockHash)),
+    ask(activitiesPageQuery(lockHash, firstPageWalk(pageSize, { list: ['all'] }), 'all', pageSize)),
+    askPages(dotCellNamesQuery(lockHash, pageSize)),
+    ask(fiberChannelsQuery(lockHash)),
+  ]);
+};
+
 export default function AddressDetailPage() {
   const params = useParams();
   const addr = params.addr as string;
@@ -135,31 +219,13 @@ function AddressDetailPageContent({ addr }: { addr: string }) {
     txPage = useCursorPagination(pageSize),
     cellPage = useCursorPagination(pageSize, { list: [cellClass] });
   const historyId = useId();
-  const address = useQuery({
-    queryKey: ['address', addr],
-    queryFn: () => api.getAddress(addr),
-    // R11: an id that is not one never becomes one; its 400 is not polled
-    refetchInterval: (query) =>
-      isBadRequestApiError(query.state.error) ? false : POOL_POLL_INTERVAL_MS,
-  });
+  const address = useQuery(addressQuery(addr));
   const lockHash = address.data?.lockScriptHash;
-  const holdings = useQuery({
-    queryKey: ['address-holdings', lockHash],
-    queryFn: () => api.getAddressHoldings(lockHash!),
-    enabled: !!lockHash,
-    staleTime: 60000,
-    refetchInterval: 60000,
-  });
+  const holdings = useQuery({ ...holdingsQuery(lockHash), enabled: !!lockHash });
   // the list's page is asked by its walk (lane cd-fixes-controls, item 1: the page a response was
   // asked for travels with it), so it keeps a cache entry of its own beside the count's
   const activities = useQuery({
-    queryKey: [
-      ...activityPageQuery(lockHash, activityPage.cursor, filter, pageSize).queryKey,
-      'page',
-    ],
-    queryFn: activityPage.ask((cursor) =>
-      api.getAddressActivities(lockHash!, { limit: pageSize, cursor, filter })
-    ),
+    ...activitiesPageQuery(lockHash, activityPage, filter, pageSize),
     enabled: !!lockHash && tab === 'activities',
     placeholderData: keepPreviousData,
     refetchInterval: poolRefetchInterval({
@@ -173,15 +239,6 @@ function AddressDetailPageContent({ addr }: { addr: string }) {
     ...activityPageQuery(lockHash, undefined, 'all', pageSize),
     enabled: !!lockHash,
     select: (page) => page.total,
-  });
-  // C14 (Address.dc.html): every filter chip carries its count — one one-row page per filter.
-  const chipPages = useQueries({
-    queries: activityFilters
-      .filter(([value]) => value !== 'all')
-      .map(([value]) => ({
-        ...activityPageQuery(lockHash, undefined, value, 1),
-        enabled: !!lockHash,
-      })),
   });
   const transactions = useQuery({
     queryKey: ['address-transactions', lockHash, txPage.cursor, pageSize],
@@ -209,19 +266,34 @@ function AddressDetailPageContent({ addr }: { addr: string }) {
   });
   // The .cell names are a short list the API sends no total of, read in name order: the pager's
   // short-list form, each load added under the names already shown (`next 20 ↓`).
-  const names = useInfiniteQuery({
-    queryKey: ['address-dotcell-names', lockHash, pageSize],
-    queryFn: ({ pageParam }) =>
-      api.getAddressDotCellNames(lockHash!, { limit: pageSize, cursor: pageParam }),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (page) => (page.hasMore && page.nextCursor ? page.nextCursor : undefined),
-    enabled: !!lockHash,
-  });
+  const names = useInfiniteQuery({ ...dotCellNamesQuery(lockHash, pageSize), enabled: !!lockHash });
   const nameRows = names.data?.pages.flatMap((page) => page.data);
-  const fiber = useQuery({
-    queryKey: ['address-fiber-channels', lockHash],
-    queryFn: () => api.getAddressFiberChannels(lockHash!, { limit: 100 }),
-    enabled: !!lockHash,
+  const fiber = useQuery({ ...fiberChannelsQuery(lockHash), enabled: !!lockHash });
+  // The page's skeleton stands until the reads that decide its first screen have answered (polish
+  // 2026-11-26, M1 step 4; finding 1.2): the holdings (the balance and its partition), the .cell
+  // names, the Fiber channels and the history's first page. Drawn as each came, they stood above the
+  // evidence tier and pushed it down (0.11–0.13 on the review's run). They are fast reads. Only the
+  // first draw waits for the history: a later tab, filter or page keeps its rows while the next
+  // loads.
+  const historyRead =
+    tab === 'activities' ? activities : tab === 'transactions' ? transactions : cells;
+  // the address read first: the others are asked once it has answered
+  const firstScreenAwaited = !useAnsweredOnce(
+    [address, historyRead, holdings, names, fiber].some(isAwaited)
+  );
+  // C14 (Address.dc.html): every filter chip carries its count — one one-row page per filter.
+  // Asked once the first screen has answered: a filter's count is a slow read on an address with
+  // many activities (1.1–1.5 s each for ckb1…hqqsv05e, 2026-11-27), and seven of them at once held
+  // the browser's six connections, so the names and the channels the page waits for queued behind
+  // them (answered at 2.0 s where they take 20 ms). The chips stand from the first draw; each count
+  // is added in place.
+  const chipPages = useQueries({
+    queries: activityFilters
+      .filter(([value]) => value !== 'all')
+      .map(([value]) => ({
+        ...activityPageQuery(lockHash, undefined, value, 1),
+        enabled: !!lockHash && !firstScreenAwaited,
+      })),
   });
   const pool =
     tab === 'activities' && !activityPage.cursor
@@ -251,7 +323,7 @@ function AddressDetailPageContent({ addr }: { addr: string }) {
       <main className="container mx-auto py-8">
         {!a && address.error ? (
           <ReadFailure what="address" error={address.error} />
-        ) : !a ? (
+        ) : !a || firstScreenAwaited ? (
           <DetailSkeleton />
         ) : (
           <DetailLayout

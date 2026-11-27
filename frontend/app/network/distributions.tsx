@@ -1,6 +1,7 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
+import { POLLED_RETRY } from '@/lib/query-client';
 import { sentField } from '@/lib/api-fields';
 import { readPart } from '@/components/read-failure';
 import { isAwaited } from '@/lib/query-state';
@@ -36,13 +37,18 @@ function dataHue(alpha: number): string {
  * between retries), which isLoading leaves out — and only then read its error or data.
  */
 function useDistributions() {
-  // Shares the ['network', 'distributions'] key with the MaxMind attribution: one fetch.
-  return useQuery({
-    queryKey: ['network', 'distributions'],
-    queryFn: api.getNetworkDistributions,
-    refetchInterval: 30000,
-  });
+  // Shares its read with the MaxMind attribution and the page's first draw: one fetch.
+  return useQuery(networkDistributionsQuery);
 }
+
+/** The verified peers' versions, countries, hosting and protocols, read again every 30 s. */
+export const networkDistributionsQuery = queryOptions({
+  queryKey: ['network', 'distributions'] as const,
+  queryFn: api.getNetworkDistributions,
+  refetchInterval: 30000,
+  // the dashboard's first draw waits for it, and the 30 s poll is its retry (READ-D D1)
+  ...POLLED_RETRY,
+});
 
 /**
  * A grouping the distributions route states for this page (lane exactness, part A, A5 iii); an API older than the
