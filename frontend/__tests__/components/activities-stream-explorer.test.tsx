@@ -1492,7 +1492,13 @@ describe('the activities list states each row’s value in a column (lane K, 4.4
       expect(f.style.width).toBe(figures[0].style.width);
     }
     const divider = document.querySelector('[data-testid^="activity-day-divider"]')!;
-    expect(divider.querySelector('[data-role="value-head"]')).toHaveTextContent('Received, CKB');
+    const head = divider.querySelector<HTMLElement>('[data-role="value-head"]')!;
+    expect(head).toHaveTextContent('Received, CKB');
+    // its head on one line in the figure's box, which holds it whole ("Received, CKB" at 12 px,
+    // 93.6; the summary's widest value, "999,999,999" at 13 px, 85.8): the divider stays one line
+    expect(head).toHaveClass('whitespace-nowrap');
+    expect(head.style.width).toBe(figures[0].style.width);
+    expect(Number.parseFloat(head.style.width)).toBeGreaterThanOrEqual(93.6);
     // the evidence after it in a box of its widest, its list held at the box's right end, so the
     // value column stands at one x on every row and the evidence ends where a run's does
     for (const f of figures) {

@@ -112,10 +112,18 @@ function RowDate({ timestamp, age }: { timestamp: string; age: boolean }) {
  * A feed's figure column (lane K, 4.4; /activities): a row's one comparable number, the CKB its
  * transaction moved, in the summary form (R5: a feed is no table), right-aligned in a box of the
  * widest value it writes (WIDEST_TX_VALUE_SUMMARY at 13 px), so a 6.4M CKB transfer and a 61 CKB
- * one stand in one column; the evidence after it in a box of its widest, "#99,999,999 · 10y 364d
- * ago" (26 characters, 202.8), so the column holds its place on every row.
+ * one stand in one column, its head "Received, CKB" (the transaction list's word, 93.6 at 12 px) on
+ * one line over it; the evidence after it in a box of its widest, "#99,999,999 · 10y 364d ago" (26
+ * characters, 202.8), so the column holds its place on every row.
  */
-export const ROW_FIGURE_PX = Math.ceil(textPx(WIDEST_TX_VALUE_SUMMARY.length, fontPx('small')));
+export const ROW_FIGURE_HEAD = 'Received, CKB';
+/** The box holds the widest value and its column's head over it, on one line each. */
+export const ROW_FIGURE_PX = Math.ceil(
+  Math.max(
+    textPx(WIDEST_TX_VALUE_SUMMARY.length, fontPx('small')),
+    textPx(ROW_FIGURE_HEAD.length, fontPx('meta'))
+  )
+);
 export const ROW_EVIDENCE_PX = Math.ceil(
   textPx(`${WIDEST_BLOCK_NUMBER} · ${WIDEST_AGE}`.length, fontPx('small'))
 );

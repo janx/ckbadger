@@ -6,6 +6,7 @@ import {
   ActivityRow,
   ActivityTitle,
   ROW_EVIDENCE_PX,
+  ROW_FIGURE_HEAD,
   ROW_FIGURE_PX,
   activityTitleText,
 } from '@/components/activity/activity-row';
@@ -329,12 +330,6 @@ function RowValue({ activity }: { activity: GlobalActivity }) {
   );
 }
 
-/**
- * The value column's head (lane K, 4.4), in the column form's words of /transactions: "Received,
- * CKB", over the rows' figures, the evidence's box after it (as a row's), so it stands over them.
- */
-const VALUE_HEAD = 'Received, CKB';
-
 function ActivityDayDivider({ label, first }: { label: string; first: boolean }) {
   const fromSm = useFromSm();
   return (
@@ -346,12 +341,14 @@ function ActivityDayDivider({ label, first }: { label: string; first: boolean })
         {label}
         {first && FIRST_DIVIDER_WORDS}
       </span>
+      {/* the value column's head, the transaction list's words, over the rows' figures, one line,
+          the evidence's box after it as a row's (lane K, 4.4) */}
       <span
         data-role="value-head"
-        className="ml-auto shrink-0 text-right"
+        className="ml-auto shrink-0 whitespace-nowrap text-right"
         style={fromSm ? { width: ROW_FIGURE_PX } : undefined}
       >
-        {VALUE_HEAD}
+        {ROW_FIGURE_HEAD}
       </span>
       {fromSm && (
         <span aria-hidden="true" className="shrink-0" style={{ width: ROW_EVIDENCE_PX }} />
