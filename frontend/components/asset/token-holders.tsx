@@ -15,11 +15,18 @@ import { Pager } from '@/components/ui/pager';
 import { FoldToggle } from '@/components/ui/fold-toggle';
 import { AppLink } from '@/components/ui/app-link';
 import { Hash } from '@/components/ui/hash';
-import { exactUnsignedInteger, formatScaledInteger } from '@/lib/exact-integer';
+import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { ConcentrationBar } from '@/components/ui/concentration-bar';
 import { PhoneRow } from '@/components/ui/phone-row';
 import { HolderPhoneRow } from '@/components/asset/holder-phone-row';
-import { SHARE_TRACK_PX, formatShareTick } from '@/components/ui/share-bar';
+import { formatShareTick } from '@/components/ui/share-bar';
+import {
+  HolderBoard,
+  holderGroupNames,
+  holderShare as sharedHolderShare,
+  holderShareColumn,
+  holderShareScale,
+} from '@/components/asset/who-holds-it';
 import { CLASS_COLORS } from '@/lib/design-tokens';
 import { LockKind, LockWordsView, lockWordsText, rowLock } from '@/components/ui/lock-kind';
 import { resourceScale } from '@/components/blocks/block-visual';
@@ -54,22 +61,15 @@ const NAME_CHARS = 12;
 const BALANCE_CHARS = 11;
 const cell = (chars: number) => textPx(chars, fontPx('small'));
 /**
- * The holders-per-range bar of "Holders by balance", and the share bar of the holder list: each
- * track holds its head's ticks whole. The count's ("0" … "750M", the tick form) are under the 48 px
- * a bar keeps at least, so 48 (the bands' was 40); the share's widest is "0" … "0.75%" (a top ten
- * under 1 % each), 50.4 px (review fb-logic 7: it was measured from "100%", 48).
+ * The holders-per-range bar of "Holders by balance": its track holds its head's ticks whole. The
+ * count's ("0" … "750M", the tick form) are under the 48 px a bar keeps at least, so 48 (the bands'
+ * was 40). The holder list's share bar is the one board's (`holderShareColumn`, who-holds-it.tsx:
+ * the share's widest tick "0" … "0.75%", 50.4 px, and "100.00%" beside it, 54.6, its box its text
+ * exactly so the column rounds once, 115 px).
  */
 const BUCKET_TRACK = COUNT_TRACK_PX;
-const SHARE_TRACK = SHARE_TRACK_PX;
-/**
- * The figures right of those bars: a range's holder count, "99,999" (it was 44, five
- * characters), and a holder's share, "100.00%" (it was 48, "41.23%").
- */
+/** The figure right of that bar: a range's holder count, "99,999" (it was 44, five characters). */
 const BUCKET_FIGURE = columnPx(cell(WIDEST_TOKEN_HOLDERS.length));
-// the share's box is its text exactly (54.6): its column rounds once, the 50.4 px track, the gap
-// and the figure together, 115 px (two roundings, 55 and then 116, made the table 555 px, a pixel
-// wider than the token page's 554 px column at 1280)
-const SHARE_FIGURE = cell('100.00%'.length);
 /** "Under 1", "1 – under 10", "100,000 and above": exact bounds, trailing zeros dropped. */
 function bucketRange(lowerBound: string, upperBound: string | null, decimals: number | null) {
   const bound = (amount: string) => formatTokenBalanceWithRawMarker(amount, decimals);
@@ -112,49 +112,36 @@ export function TokenDistributionView({
   where,
 }: TokenDistributionViewProps) {
   const read = readPart(() => distributionParts(d, symbol));
+  // the one board of who holds it (lane K, 4.3): a collection's draws the same
   return (
-    <div className="space-y-4">
-      {read.value !== undefined && read.value.total > BigInt(0) && (
-        // F2 objects (IV-18): the shared concentration bar, in the token colour.
-        <PartReadBoundary
-          what="the share of supply"
-          where={where}
-          render={() => (
-            <ConcentrationBar
-              label="Share of supply"
-              assetClass="tokens"
-              total={read.value.total}
-              groups={read.value.groups}
-            />
-          )}
-        />
-      )}
-      {/* Two tables, never one row grid (readability B5): from xl, where they stand side by side
-          on rows of one height, a 32 px gutter, a rule in the row-rule ink and 32 px more lie
-          between them (a column gap inside a table is 16 px), so a holder's row does not read on
-          into a band's. Below xl they stack. The bands list sits in a column of its own, so it
-          measures its own width without the gutter. */}
-      <div
-        className={
-          holders
-            ? 'grid min-w-0 gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:gap-x-8'
-            : 'min-w-0'
-        }
-      >
-        {holders}
-        <div className={holders ? 'xl:border-row-rule min-w-0 xl:border-l xl:pl-8' : 'min-w-0'}>
-          {read.error !== undefined ? (
-            <PartReadError what="the holder distribution" where={where} error={read.error} />
-          ) : (
-            <PartReadBoundary
-              what="the holders by balance"
-              where={where}
-              render={read.value.bands}
-            />
-          )}
-        </div>
-      </div>
-    </div>
+    <HolderBoard
+      share={
+        read.value !== undefined &&
+        read.value.total > BigInt(0) && (
+          // F2 objects (IV-18): the shared concentration bar, in the token colour.
+          <PartReadBoundary
+            what="the share of supply"
+            where={where}
+            render={() => (
+              <ConcentrationBar
+                label="Share of supply"
+                assetClass="tokens"
+                total={read.value.total}
+                groups={read.value.groups}
+              />
+            )}
+          />
+        )
+      }
+      holders={holders}
+      bands={
+        read.error !== undefined ? (
+          <PartReadError what="the holder distribution" where={where} error={read.error} />
+        ) : (
+          <PartReadBoundary what="the holders by balance" where={where} render={read.value.bands} />
+        )
+      }
+    />
   );
 }
 
@@ -164,15 +151,12 @@ export function TokenDistributionView({
  */
 function distributionParts(d: TokenDistribution, symbol: string | null) {
   const total = exactUnsignedInteger(d.totalSupply, 'distribution supply');
-  // F2 objects (IV-18): the board's names for the three groups.
-  const next = Math.max(Math.min(9, d.holdersCount - 1), 0);
+  // F2 objects (IV-18): the board's names for the three groups (lane K: one board's).
+  const [largest, nextNine, others] = holderGroupNames(d.holdersCount);
   const groups = [
-    ['Largest holder', d.largestHolderBalance],
-    [`Next ${next}`, d.nextNineBalance],
-    [
-      d.holdersCount > 10 ? `Other ${(d.holdersCount - 10).toLocaleString('en-US')}` : 'Others',
-      d.remainingBalance,
-    ],
+    [largest, d.largestHolderBalance],
+    [nextNine, d.nextNineBalance],
+    [others, d.remainingBalance],
   ] as const;
   const groupAmounts = groups.map(([name, value]) => exactUnsignedInteger(value, name));
   if (groupAmounts.reduce((a, b) => a + b, BigInt(0)) !== total)
@@ -380,24 +364,20 @@ export function TokenHolders({ typeHash, symbol, decimals }: TokenHoldersProps) 
    * the bar's width is drawing, the share in hundredths cut by `formatScaledInteger`, never a
    * figure on the page (review of phases C and D, charts NOTE 9: this said "the same rounding").
    */
-  const holderShare = (h: TokenHolder) => {
-    const total = exactUnsignedInteger(holders.data!.totalSupply, 'holder-page supply'),
-      amount = exactUnsignedInteger(h.balance, 'holder balance');
-    if (amount > total) throw new Error('Holder balance exceeds same-response supply');
-    if (total === BigInt(0)) return { text: '—', hundredths: 0 };
-    const hundredths = Number(formatScaledInteger(amount * BigInt(10000), total, 0));
-    return { text: percentOf(amount, total), hundredths };
-  };
+  const holderShare = (h: TokenHolder) =>
+    sharedHolderShare(
+      exactUnsignedInteger(h.balance, 'holder balance'),
+      exactUnsignedInteger(holders.data!.totalSupply, 'holder-page supply'),
+      'Holder balance exceeds same-response supply'
+    );
   // Board L5 on the row rules (table-rows L2-4): rank and address bright, the lock its words (a
   // tag before lane p-assets), the amount to 2 dp and the share as an 8 px bar on the page's scale
   // — 549 px of minimums (rank 55, address 159, lock 110, balance 110, share 115; the lock was a
   // 115 px tag, 554 in all), so the table holds in the token page's 554 px
   // column at 1280; the two-line phone row takes over below it. Every digit of the amount is in the row's title.
   /** R7: the one scale of the page's share bars, the table's and the phone rows' alike. */
-  const shareScaleOf = (rows: readonly TokenHolder[]) =>
-    resourceScale(rows.map((h) => holderShare(h).hundredths));
+  const shareScaleOf = (rows: readonly TokenHolder[]) => holderShareScale(rows.map(holderShare));
   const holderColumns = (rows: readonly TokenHolder[]): ListColumn<TokenHolder>[] => {
-    const shareScale = shareScaleOf(rows);
     return [
       {
         key: 'rank',
@@ -476,36 +456,7 @@ export function TokenHolders({ typeHash, symbol, decimals }: TokenHoldersProps) 
           </span>
         ),
       },
-      {
-        key: 'share',
-        label: 'Share',
-        // The track, the bar's 10 px gap and the share; the last column, no gap after it (it
-        // counted 16).
-        minWidth: columnPx(SHARE_TRACK + BAR_FIGURE_GAP + SHARE_FIGURE),
-        header: (
-          <ScaleHeader
-            label="Share"
-            scale={shareScale}
-            trackWidth={SHARE_TRACK}
-            format={formatShareTick}
-            figureWidth={SHARE_FIGURE}
-          />
-        ),
-        render: (h) => {
-          const share = holderShare(h);
-          return (
-            <AlignedBar
-              label="Share of supply"
-              scale={shareScale}
-              trackWidth={SHARE_TRACK}
-              minFill={2}
-              segments={[{ key: 'share', label: 'share', value: share.hundredths, tone: 'tokens' }]}
-              display={<span>{share.text}</span>}
-              displayWidth={SHARE_FIGURE}
-            />
-          );
-        },
-      },
+      holderShareColumn({ rows, share: holderShare, of: 'supply', tone: 'tokens' }),
     ];
   };
   /** A holder's lock beside it on a phone row, or null where none is written (B4). */
