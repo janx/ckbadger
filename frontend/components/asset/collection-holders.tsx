@@ -10,7 +10,7 @@ import {
   rowLockFacts,
 } from '@/components/ui/lock-kind';
 import { SaidOnce, onEveryRow } from '@/components/asset/said-once';
-import { useQuery } from '@tanstack/react-query';
+import { queryOptions, useQuery } from '@tanstack/react-query';
 import type { CollectionHolder, CollectionHoldersPage } from '@/lib/api';
 import { useCursorPagination } from '@/hooks/useCursorPagination';
 import { usePageSize } from '@/hooks/usePageSize';
@@ -58,11 +58,29 @@ import { PartReadBoundary, readPart } from '@/components/read-failure';
 /** A run of characters at the cells' 13 px (readability F3-e: every column budgets what it holds). */
 const cell = (chars: number) => textPx(chars, fontPx('small'));
 
+/** A collection's holders' route, asked a page. */
+export type HoldersLoad = (params: {
+  limit?: number;
+  cursor?: string;
+}) => Promise<CollectionHoldersPage<CollectionHolder>>;
+
+/**
+ * A collection's top ten holders: the board's share bar and its first rows. One read for the
+ * board and for the page's first draw, which waits for it (READ-K K7a: the board, answering after
+ * the first draw, pushed "Recent activity" down), as the token page's waits for its top holders.
+ */
+export function collectionTopHoldersQuery(queryKey: string, load: HoldersLoad) {
+  return queryOptions({
+    queryKey: ['collection-holders', queryKey, 'top'] as const,
+    queryFn: () =>
+      load({ limit: 10, cursor: undefined }).then((r) =>
+        holdersRead(r, `the holders of collection ${queryKey}`)
+      ),
+  });
+}
+
 export interface CollectionHoldersProps {
-  load: (params: {
-    limit?: number;
-    cursor?: string;
-  }) => Promise<CollectionHoldersPage<CollectionHolder>>;
+  load: HoldersLoad;
   queryKey: string;
   distribution?: readonly { range: string; holders: number; items: number }[];
   /** F2 objects (OB-C7), PB-12: the counts are bars in the collection's class colour. */
@@ -207,10 +225,7 @@ function ScopedCollectionHolders({
   // each page ranked by its route (lane exactness, part B5: `firstRank`, refused where missing),
   // and its whole, the live items the ranking holds (lane K: `liveItems`, refused where missing)
   const ranked = `the holders of collection ${queryKey}`;
-  const top = useQuery({
-    queryKey: ['collection-holders', queryKey, 'top'],
-    queryFn: () => load({ limit: 10, cursor: undefined }).then((r) => holdersRead(r, ranked)),
-  });
+  const top = useQuery(collectionTopHoldersQuery(queryKey, load));
   // all holders, in pages of the walk
   const allHolders = useQuery({
     queryKey: ['collection-holders', queryKey, 'all', pagination.cursor, limit],

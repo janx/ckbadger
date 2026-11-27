@@ -19,7 +19,11 @@ import {
 } from '@/components/asset/detail-shell';
 import { AssetFeed } from '@/components/asset/asset-feed';
 import { CollectionItems } from '@/components/asset/collection-gallery';
-import { CollectionHolders } from '@/components/asset/collection-holders';
+import {
+  CollectionHolders,
+  collectionTopHoldersQuery,
+  type HoldersLoad,
+} from '@/components/asset/collection-holders';
 import { CollectionObjects } from '@/components/asset/collection-objects';
 import {
   ClusterCellEvidence,
@@ -343,6 +347,16 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
   // names' read is the list's own (CollectionItems), a fast one (60–71 ms on the review's run).
   const [namesAnswered, setNamesAnswered] = useState(false);
   const namesDrawn = useCallback(() => setNamesAnswered(true), []);
+  // the holders' route of this kind, and its top ten: the board's share bar and first rows, which
+  // the first draw waits for (READ-K K7a)
+  const loadHolders: HoldersLoad = (p) =>
+    kind === 'spore'
+      ? api.getSporeClusterHolders(id, p)
+      : kind === 'object'
+        ? api.getObjectCollectionHolders(id, p)
+        : api.getIdentityCollectionHolders(id, p);
+  const holdersKey = `${kind}:${id}`;
+  const topHolders = useQuery(collectionTopHoldersQuery(holdersKey, loadHolders));
   const pds = useQuery({
     queryKey: ['did-pds'],
     queryFn: () => api.getDidPdsDistribution(),
@@ -381,7 +395,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
   // not-found answers, which return early
   const firstDraw = useAnsweredOnce(
     (!data && !detail.error) ||
-      (!!data && [cluster, protocol, insights, chart, pds].some(isAwaited))
+      (!!data && [cluster, protocol, insights, chart, pds, topHolders].some(isAwaited))
   );
   if (!data && isNotFoundApiError(detail.error)) {
     const path = kind === 'identity' ? 'identities' : 'objects';
@@ -400,9 +414,12 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
   // The page's skeleton stands until the reads that decide its head and its first screen have
   // answered (polish 2026-11-26, M1 step 4; finding 1.2): the collection (its name is the h1: the
   // head was drawn with the id, then renamed), the insights (the facts), the capacity history, and a
-  // cluster's metadata and cell, a did:ckb collection's servers. Drawn as each came, the h1
-  // changed and the sections were pushed down (0.19–0.20 on the review's run). All are fast reads
-  // (8–71 ms there); a read not asked for this kind is not awaited. A paused read is awaited too.
+  // cluster's metadata and cell, a did:ckb collection's servers, and the top holders (READ-K K7a:
+  // the "who holds it" board stands over the feed from lg; answering later, it pushed "Recent
+  // activity" down). Drawn as each came, the h1 changed and the sections were pushed down
+  // (0.19–0.20 on the review's run). All are fast reads (8–71 ms there); a read not asked for this
+  // kind is not awaited. A paused read is awaited too. (These pages have no warm-up: `firstReads`
+  // is not theirs, so only this wait changes.)
   // (and while the collection itself holds no answer: without it there is no head to draw)
   if (!firstDraw || (!data && !detail.error)) return <DetailSkeletonPage />;
   if (!data)
@@ -575,17 +592,11 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
   const holdersRegion = (
     <div role="region" aria-label="Who holds it" className="min-w-0">
       <CollectionHolders
-        queryKey={`${kind}:${id}`}
+        queryKey={holdersKey}
         distribution={insights.data?.holderDistribution}
         assetClass={collectionClass}
         unit={kind === 'identity' ? 'identities' : 'objects'}
-        load={(p) =>
-          kind === 'spore'
-            ? api.getSporeClusterHolders(id, p)
-            : kind === 'object'
-              ? api.getObjectCollectionHolders(id, p)
-              : api.getIdentityCollectionHolders(id, p)
-        }
+        load={loadHolders}
       />
     </div>
   );
