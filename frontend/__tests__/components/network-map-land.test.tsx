@@ -1,0 +1,158 @@
+import { render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { http, HttpResponse } from 'msw';
+import { server } from '@/__tests__/msw/server';
+import { NetworkMapView } from '@/__tests__/utils/network-map-view';
+import { stubChartWidth } from '@/__tests__/utils/chart-width';
+import {
+  LAND_INK,
+  LAND_MAP_BAND,
+  landDots,
+  layoutCountryClusters,
+} from '@/app/network/network-map';
+import { LAND_MASK_ROWS, LAND_MASK_STEP } from '@/app/network/land-mask';
+import { DATA_COLOR } from '@/lib/design-tokens';
+import type { NetworkMap } from '@/lib/api';
+
+// Polish 2026-11-26, finding 3.7 and the owner's ruling 6 ("随包的 2° 陆地掩码，结构线的墨，运行时不
+// 取外部数据": a bundled 2° land mask, in the structure lines' ink, no outside data at run time). The
+// nodes were a scatter on an empty grid, country codes the only geography. The land is the
+// bundled mask's cells, drawn as dots on the clusters' own projection, quieter than every node and
+// under them, never a mark a reader can take for a node.
+
+const point = (
+  peerId: string,
+  country: string,
+  lat: number,
+  lon: number
+): NetworkMap['points'][number] => ({
+  peerId,
+  country,
+  lat,
+  lon,
+  reachable: true,
+  clientVersion: 'ckb/0.119',
+  asn: null,
+  firstSeen: 100,
+  lastSeen: 200,
+  advertiserCount: 1,
+  localSessionObserved: false,
+});
+const points = [
+  point('de1', 'DE', 51, 10),
+  point('us1', 'US', 40, -100),
+  point('hk1', 'HK', 22.3, 114.2),
+];
+
+/** Whether the mask says the 2° cell holding (lon, lat) is land. */
+function maskLand(lon: number, lat: number): boolean {
+  const row = Math.floor((90 - lat) / LAND_MASK_STEP);
+  const col = Math.floor((lon + 180) / LAND_MASK_STEP);
+  const digit = parseInt(LAND_MASK_ROWS[row][col >> 2], 16);
+  return (digit & (8 >> (col & 3))) !== 0;
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe('the network map: its land (3.7, ruling 6)', () => {
+  it('places a dot at the centre of every land cell inside the map band, on the clusters’ projection', () => {
+    const [width, height] = [880, 431];
+    const { dots, r } = landDots(width, height);
+    const [top, bottom] = LAND_MAP_BAND;
+    let expected = 0;
+    for (let lat = 90 - LAND_MASK_STEP / 2; lat > -90; lat -= LAND_MASK_STEP)
+      for (let lon = -180 + LAND_MASK_STEP / 2; lon < 180; lon += LAND_MASK_STEP)
+        if (lat < top && lat > bottom && maskLand(lon, lat)) expected++;
+    expect(dots.length).toBe(expected);
+    expect(dots.length).toBeGreaterThan(2000);
+    for (const [x, y] of dots) {
+      expect(x).toBeGreaterThan(0);
+      expect(x).toBeLessThan(width);
+      expect(y).toBeGreaterThan(0);
+      expect(y).toBeLessThan(height);
+    }
+    // a land dot at Germany's cell (centre 11°E 51°N) where a cluster of one German node is placed
+    // when nothing pushes it: the land and the clusters share one projection
+    const germany = layoutCountryClusters([points[0]], width, height).dots[0];
+    const near = dots.filter(([x, y]) => Math.hypot(x - germany.x, y - germany.y) < 6);
+    expect(near.length).toBeGreaterThan(0);
+    // the open Atlantic at 31°W 31°N: no dot
+    const atlanticX = ((-31 + 180) / 360) * width;
+    const atlanticY = ((top - 31) / (top - bottom)) * height;
+    expect(dots.some(([x, y]) => Math.hypot(x - atlanticX, y - atlanticY) < 1)).toBe(false);
+    // a dot is far smaller than a node (r 3.6) at every width, a phone's too
+    expect(r).toBeLessThan(1.6);
+    expect(landDots(330, 256).r).toBeLessThan(r);
+    expect(landDots(330, 256).r).toBeGreaterThan(0.3);
+  });
+
+  it('refuses a map with no room', () => {
+    expect(() => landDots(0, 256)).toThrow('invalid network map size');
+  });
+
+  describe('drawn', () => {
+    beforeEach(() => stubChartWidth(880));
+
+    const renderMap = async () => {
+      server.use(
+        http.get('/api/:network/v1/network/map', () =>
+          HttpResponse.json({
+            roundId: 5,
+            verifiedRetained: points.length,
+            located: points.length,
+            locationUnavailable: 0,
+            points,
+          })
+        )
+      );
+      const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+      render(
+        <QueryClientProvider client={client}>
+          <NetworkMapView neverVerified={0} />
+        </QueryClientProvider>
+      );
+      return screen.findByRole('img', {
+        name: 'Approximate GeoIP locations of retained verified CKB peers',
+      });
+    };
+
+    it('draws the land as one quiet path in a structure ink, under the labels and the nodes', async () => {
+      const svg = await renderMap();
+      const land = svg.querySelectorAll('[data-land]');
+      expect(land).toHaveLength(1);
+      const path = land[0];
+      expect(path.tagName.toLowerCase()).toBe('path');
+      // the structure lines' ink: a frame line of the palette, never the nodes' data hue nor the
+      // quiet slate the key gives "heard of, never verified"
+      expect(LAND_INK).toBe('var(--c-base-border)');
+      expect(path).toHaveAttribute('fill', LAND_INK);
+      expect(LAND_INK).not.toBe(DATA_COLOR);
+      // context, not data: nothing a pointer or a screen reader stops on
+      expect(path).toHaveAttribute('aria-hidden', 'true');
+      expect(path).toHaveAttribute('pointer-events', 'none');
+      // one dot a subpath: as many as the land cells in the band
+      const height = Math.max(256, Math.round(880 * 0.49));
+      expect((path.getAttribute('d') ?? '').match(/M/g)).toHaveLength(
+        landDots(880, height).dots.length
+      );
+      // under everything that names or is data: every place label and every node comes after it
+      const order = [...svg.querySelectorAll('[data-land], [data-country-label], [data-peer]')];
+      expect(order[0]).toBe(path);
+      expect(order.length).toBe(1 + 3 + points.length);
+    });
+
+    it('fetches nothing for the land: the map reads only its own route', async () => {
+      const requests: string[] = [];
+      server.events.on('request:start', ({ request }) => {
+        requests.push(new URL(request.url).pathname);
+      });
+      await renderMap();
+      expect(requests).toEqual(['/api/mainnet/v1/network/map']);
+      server.events.removeAllListeners();
+    });
+  });
+});

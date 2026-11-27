@@ -1,7 +1,8 @@
 'use client';
 
-import type { RefObject } from 'react';
+import { useMemo, type RefObject } from 'react';
 import { queryOptions, useQuery } from '@tanstack/react-query';
+import { LAND_MASK_ROWS, LAND_MASK_STEP } from '@/app/network/land-mask';
 import { POLLED_RETRY } from '@/lib/query-client';
 import { isAwaited } from '@/lib/query-state';
 import { api, type NetworkMap } from '@/lib/api';
@@ -59,7 +60,75 @@ const MIN_MAP_HEIGHT = 256;
 const SPACING = 9.2;
 const LAT_TOP = 72;
 const LAT_BOTTOM = -48;
+/** The latitudes the map draws, north and south (`landDots`, its tests). */
+export const LAND_MAP_BAND = [LAT_TOP, LAT_BOTTOM] as const;
 const GOLDEN_ANGLE = Math.PI * (3 - Math.sqrt(5));
+
+/**
+ * The map's one projection, for the clusters and the land alike: longitude across the width,
+ * the band's latitudes down the height (a place outside the band stands on its edge).
+ */
+function mapProjection(
+  width: number,
+  height: number
+): (lon: number, lat: number) => [number, number] {
+  if (!(width > 0 && height > 0)) throw new Error(`invalid network map size ${width}×${height}`);
+  return (lon, lat) => [
+    ((lon + 180) / 360) * width,
+    ((LAT_TOP - Math.max(LAT_BOTTOM, Math.min(LAT_TOP, lat))) / (LAT_TOP - LAT_BOTTOM)) * height,
+  ];
+}
+
+/**
+ * The land (polish 2026-11-26, finding 3.7; the owner's ruling 6: "a bundled 2° land mask, in the
+ * structure lines' ink, no outside data at run time"). The mask is `land-mask.ts`, written once by
+ * `make-land-mask.mjs` from Natural Earth's public-domain land polygons; decoded here once, a row of
+ * cells from the north, a cell from the antimeridian.
+ */
+const LAND_CELLS: readonly (readonly boolean[])[] = LAND_MASK_ROWS.map((row, i) => {
+  if (row.length * 4 * LAND_MASK_STEP !== 360 || !/^[0-9a-f]+$/.test(row))
+    throw new Error(`land mask row ${i} is not ${360 / LAND_MASK_STEP} cells in hex`);
+  return [...row].flatMap((digit) => [8, 4, 2, 1].map((bit) => (parseInt(digit, 16) & bit) !== 0));
+});
+if (LAND_CELLS.length * LAND_MASK_STEP !== 180)
+  throw new Error(`land mask has ${LAND_CELLS.length} rows, not ${180 / LAND_MASK_STEP}`);
+
+/**
+ * The land's ink: the frame line's (`base-border`), a structure ink of the palette in both themes —
+ * not the nodes' data hue, and not the quiet slate the key gives "heard of, never verified".
+ */
+export const LAND_INK = 'var(--c-base-border)';
+/** A land dot's radius, as a share of the smaller of a cell's two sides on the map. */
+const LAND_DOT_SHARE = 0.25;
+
+/**
+ * The land the map draws: a dot at the centre of every land cell whose centre is inside the band,
+ * on the clusters' projection, and the dots' radius (a quarter of a cell's smaller side: 1.2 px on
+ * the 880 px board, under half a pixel on a phone; a node's dot is 3.6).
+ */
+export function landDots(width: number, height: number): { dots: [number, number][]; r: number } {
+  const proj = mapProjection(width, height);
+  const dots: [number, number][] = [];
+  LAND_CELLS.forEach((row, i) => {
+    const lat = 90 - LAND_MASK_STEP * (i + 0.5);
+    if (lat >= LAT_TOP || lat <= LAT_BOTTOM) return;
+    row.forEach((land, j) => {
+      if (land) dots.push(proj(-180 + LAND_MASK_STEP * (j + 0.5), lat));
+    });
+  });
+  const cellX = (width * LAND_MASK_STEP) / 360;
+  const cellY = (height * LAND_MASK_STEP) / (LAT_TOP - LAT_BOTTOM);
+  return { dots, r: LAND_DOT_SHARE * Math.min(cellX, cellY) };
+}
+
+/** The land as one path, a circle a dot (two arcs), to tenths of a pixel. */
+function landPath(width: number, height: number): string {
+  const { dots, r } = landDots(width, height);
+  const f = (n: number) => n.toFixed(1);
+  const d = f(2 * r);
+  const arcs = `a${f(r)} ${f(r)} 0 1 0 ${d} 0a${f(r)} ${f(r)} 0 1 0 -${d} 0`;
+  return dots.map(([x, y]) => `M${f(x - r)} ${f(y)}${arcs}`).join('');
+}
 /**
  * Below this map width a country with a single verified node is not labelled on the map: its
  * "XX 1" labels crowd the dense regions (390 px: CN, TW, MO, IN, HK, SG, ID ran together). Every
@@ -121,11 +190,7 @@ export function layoutCountryClusters(
   labels: CountryLabel[];
   listed: { country: string; count: number }[];
 } {
-  if (!(width > 0 && height > 0)) throw new Error(`invalid network map size ${width}×${height}`);
-  const proj = (lon: number, lat: number): [number, number] => [
-    ((lon + 180) / 360) * width,
-    ((LAT_TOP - Math.max(LAT_BOTTOM, Math.min(LAT_TOP, lat))) / (LAT_TOP - LAT_BOTTOM)) * height,
-  ];
+  const proj = mapProjection(width, height);
   const groups = byCountry(points);
   const countries = [...groups.keys()].sort();
   const radius = (n: number) => SPACING * (0.6 + Math.sqrt(n) * 0.62);
@@ -513,6 +578,11 @@ export function NetworkMapPicture({ map }: { map: NetworkMapState }) {
   const counts = ready ? mapCounts(ready) : null;
   const nameLines = width === null ? [] : wrapPhrases(NAME_PHRASES, SVG_TEXT.label, width - 16);
   const band = nameBand(nameLines.length);
+  // the land for this size, built once a size (a pointer naming nodes redraws the map, not this)
+  const land = useMemo(
+    () => (width === null || height === null ? null : landPath(width, height)),
+    [width, height]
+  );
   return (
     <div className="min-w-0">
       <div className="grid min-w-0 gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
@@ -557,6 +627,17 @@ export function NetworkMapPicture({ map }: { map: NetworkMapState }) {
                       stroke={k === 3 ? 'var(--c-base-border-subtle)' : 'var(--c-grid-faint)'}
                     />
                   ))}
+                  {/* the land: context under every label and node, nothing to point at */}
+                  {land !== null && (
+                    <path
+                      data-land
+                      d={land}
+                      transform={`translate(0 ${band})`}
+                      fill={LAND_INK}
+                      aria-hidden="true"
+                      pointerEvents="none"
+                    />
+                  )}
                   <text
                     data-role="chart-name"
                     x="8"
