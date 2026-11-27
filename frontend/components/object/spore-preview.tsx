@@ -206,10 +206,18 @@ function MediaUrlPreview({ url, mediaType }: { url: string; mediaType: string })
   return null;
 }
 
+/**
+ * The policy an on-chain SVG's document opens with (fix round, READ-M M5): the API's own render
+ * route's (`crates/api/src/routes/spore.rs`). The frame's empty sandbox stops script, not requests:
+ * without it an SVG anyone can mint loaded `<image href="//host/p.png">`, an address written with a
+ * character reference, or a CSS `@import`, as the page opened, under a "fully on CKB" badge.
+ */
+export const ON_CHAIN_SVG_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:";
+
 function SvgPreview({ markup }: { markup: string }) {
   const srcDoc = useMemo(
     () =>
-      `<!DOCTYPE html><html><head><style>*{margin:0;padding:0;box-sizing:border-box}html,body{height:100%;background:transparent;display:flex;align-items:center;justify-content:center;overflow:hidden}svg{display:block;max-width:100%;max-height:100%;height:100%}</style></head><body>${markup}</body></html>`,
+      `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="${ON_CHAIN_SVG_POLICY}"><style>*{margin:0;padding:0;box-sizing:border-box}html,body{height:100%;background:transparent;display:flex;align-items:center;justify-content:center;overflow:hidden}svg{display:block;max-width:100%;max-height:100%;height:100%}</style></head><body>${markup}</body></html>`,
     [markup]
   );
 
