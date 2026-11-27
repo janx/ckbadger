@@ -749,7 +749,7 @@ describe('ScriptByCodeHashPage', () => {
 
   // the table's three columns take 343 px: a 390 phone's 358 px line holds the table, a 360 phone's
   // 328 px the rows
-  it('writes each script on a 360 phone as its name and its live cells, its hash type under them', async () => {
+  it('writes each script on a 360 phone as its name and its live cells, by its hash type under them', async () => {
     currentSearch = new URLSearchParams();
     vi.mocked(api.lookupScripts).mockResolvedValue({
       [scriptLookupKey(mockCodeHash, 'type')]: pairEntry('type', 'Default Lock', 849644),
@@ -760,8 +760,8 @@ describe('ScriptByCodeHashPage', () => {
       render(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
       const rows = await screen.findAllByTestId('code-hash-script-row-mobile');
       expect(rows.map((row) => row.textContent)).toEqual([
-        'Default Lock849,644 livehash type type',
-        'Unlabeled385 livehash type data',
+        'Default Lock849,644 liveby type',
+        'Unlabeled385 liveby data',
       ]);
       expect(screen.queryByRole('table', { name: 'Scripts on this code hash' })).toBeNull();
     } finally {

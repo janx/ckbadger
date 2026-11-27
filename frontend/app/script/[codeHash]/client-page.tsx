@@ -219,6 +219,9 @@ function CodeHashPairs({
             ) : (
               <ListTable
                 label="Scripts on this code hash"
+                // a list of a few rows and three columns, its rules ending with its data on the
+                // measure's width (lane K's rule), not across the page
+                className="max-w-measure"
                 columns={pairColumns(codeHash)}
                 rows={pairs!}
                 rowKey={(pair) => pair.hashType}
@@ -235,7 +238,7 @@ function CodeHashPairs({
                         {formatNumber(pair.liveCellsCount)}
                       </Labelled>
                     }
-                    facts={[{ key: 'hashType', start: <>hash type {pair.hashType}</> }]}
+                    facts={[{ key: 'hashType', start: <>by {pair.hashType}</> }]}
                   />
                 )}
               />
