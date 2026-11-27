@@ -948,7 +948,10 @@ describe('Block board · R2b-a fields', () => {
   // chain-a block-busy and block-with-uncle: two near-equal rewards, this block's in the strip and
   // the cellbase's in its row, told apart only by a quiet note): the row says whose reward it
   // pays and to whom. It read "Cellbase pays the reward of #20,827,921".
-  it('says which block the cellbase pays and to whom (BA-12, P1)', async () => {
+  // Re-pinned on purpose again (polish lane H, 7.2): the headline says whose reward the cellbase
+  // pays; to whom is the party line right under it, which names the payee with its amount. The
+  // headline's "to ckb1…" repeated that address one line above itself (five lines on a phone).
+  it('says which block the cellbase pays; its party line, under it, says to whom (BA-12, P1, H)', async () => {
     const payee = seededAddress('ratvu9');
     vi.mocked(api.getGlobalActivities).mockResolvedValue(
       pagedRead({
@@ -980,19 +983,16 @@ describe('Block board · R2b-a fields', () => {
     render(<BlockDetailPage />);
     const row = (await screen.findByText('Cellbase')).closest('[data-feed-row]') as HTMLElement;
     expect(row.querySelector('[data-role="headline"]')).toHaveTextContent(
-      `Cellbase reward for #20,827,921, to ckb1…${payee.slice(-8)}`
+      /^Cellbase reward for #20,827,921$/
     );
     expect(within(row).getByRole('link', { name: '#20,827,921' }).getAttribute('href')).toMatch(
       new RegExp(`/blocks/${h('ec')}$`)
     );
-    // lane P1 follow-up (item 3): the payee is a name inside the line, the inline look, no ink
-    // written by hand
-    const party = within(row.querySelector('[data-role="headline"]') as HTMLElement).getByRole(
-      'link',
-      { name: `ckb1…${payee.slice(-8)}` }
-    );
-    expect(party).toHaveClass('underline', 'decoration-[color:var(--c-ink-muted)]');
-    expect(party).not.toHaveClass('hover:text-jade');
+    // the payee once: on its party line, with what it was paid
+    expect(within(row).getAllByText(`ckb1…${payee.slice(-8)}`)).toHaveLength(1);
+    const line = row.querySelector('[data-role="participant"]') as HTMLElement;
+    expect(line).toHaveTextContent(`ckb1…${payee.slice(-8)}`);
+    expect(line).toHaveTextContent(/\+559\.51 CKB/);
   });
 
   // A cellbase that pays a block's reward has one output at most (CKB's consensus), and its

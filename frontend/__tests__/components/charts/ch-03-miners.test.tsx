@@ -81,9 +81,14 @@ describe('Miners ranking (CH-03)', () => {
   it('keeps the leading miner whole and writes the window with an arrow', async () => {
     render(<ChartDetail slug="miner-address-distribution" />);
     await screen.findByRole('list', { name: 'Miners ranking' });
+    // re-pinned on purpose (polish 2026-11-26, 3.5): the figure is the window's whole; the leading
+    // miner, whole, is named in the lede and in the fact
     expect(screen.getByTestId('figure-eyebrow')).toHaveTextContent(
-      'ckb1…4s93hhsj, the largest miner · 2026-11-07 → 2026-11-13'
+      'blocks found in the window · 2026-11-07 → 2026-11-13'
     );
+    expect(
+      screen.getByText(/^The largest miner, ckb1…4s93hhsj, found 67\.83% of them/)
+    ).toBeInTheDocument();
     expect(screen.getByText(/^Leading miner:/)).toHaveTextContent(
       'Leading miner: ckb1…4s93hhsj · 41,870 blocks · 67.83%'
     );

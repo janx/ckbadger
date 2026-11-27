@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { unitNode } from '@/components/ui/units';
+import { columnVoice, type ColumnSays, type ColumnVoice } from '@/lib/column-rule';
 
 export interface ListColumn<T> {
   key: string;
@@ -22,6 +23,14 @@ export interface ListColumn<T> {
   className?: string;
   /** F2 blocks: a richer column header (e.g. a bar column's 0 … scale ticks); `label` stays the plain name. */
   header?: ReactNode;
+  /**
+   * What the column says of a row, as text, for the table's one rule of the quiet and the empty
+   * (polish 2.6, lib/column-rule.ts `columnVoice`), null where the row says nothing: over the rows
+   * drawn, a column where no row says anything is not drawn, and the cells of a value more than
+   * half of the rows say step back (the `quiet` class), so a row that says another stands out. A
+   * column that states nothing is drawn as it renders.
+   */
+  says?: (row: T) => ColumnSays;
 }
 
 /**
@@ -43,9 +52,12 @@ export interface ListTableProps<T> {
   empty?: ReactNode;
   /**
    * The designed phone row (R7): two or three lines that keep every column. `wide` is true from
-   * `WIDE_ROW_MIN_WIDTH`, where the row takes its two-line arrangement.
+   * `WIDE_ROW_MIN_WIDTH`, where the row takes its two-line arrangement. `common(key)` says whether
+   * the row's value of the column `key` is that column's own over the rows drawn (the table's one
+   * rule of the quiet, lib/column-rule.ts; polish 2.6), so the phone row sets it back as the table
+   * does its cell.
    */
-  mobileRow: (row: T, wide: boolean) => ReactNode;
+  mobileRow: (row: T, wide: boolean, common: (key: string) => boolean) => ReactNode;
   rowClassName?: (row: T) => string;
   onRowHover?: (row: T | null) => void;
   className?: string;
@@ -164,6 +176,12 @@ const COLUMN_CLASS_FAMILIES: readonly RegExp[] = [
   /^truncate$/,
 ];
 
+/**
+ * A cell whose value is its column's own (lib/column-rule.ts): set back, every word in it the dim
+ * ink (app/globals.css `.quiet`, the colour guide's "Set back"), never faded and never the ghost.
+ */
+const COMMON_CELL = 'quiet';
+
 /** Every class the table writes on its heads and cells itself. */
 const TABLE_CELL_CLASSES: ReadonlySet<string> = new Set(
   [
@@ -171,6 +189,7 @@ const TABLE_CELL_CLASSES: ReadonlySet<string> = new Set(
     ...Object.values(HEAD_TOP),
     ...Object.values(CELL_CLASS),
     NUMERIC_CELL,
+    COMMON_CELL,
     'text-left',
     'text-right',
   ].flatMap((classes) => classes.split(/\s+/))
@@ -286,7 +305,21 @@ export function ListTable<T>({
   onForm,
   headSticksTo = 'page',
 }: ListTableProps<T>) {
-  const [minimum, narrowMinimum] = minimumWidths(label, columns, narrowColumns);
+  // the one rule of the quiet and the empty, over the rows drawn (lib/column-rule.ts): a voice per
+  // column object (a key in both tables is two columns, READ-E E9). A column of nothing is not
+  // drawn and takes no room; the form is chosen from the columns drawn (the owner's ruling;
+  // BRIEF-I3: I2 kept its room, a hole on the page). A list's shape follows the page shown.
+  const voices = new Map<ListColumn<T>, ColumnVoice>();
+  for (const c of [...columns, ...(narrowColumns ?? [])])
+    if (c.says) voices.set(c, columnVoice(rows.map((row) => c.says!(row))));
+  const drawn = (list: readonly ListColumn<T>[]) => list.filter((c) => !voices.get(c)?.empty);
+  const drawnColumns = drawn(columns);
+  const drawnNarrow = narrowColumns && drawn(narrowColumns);
+  const common = (c: ListColumn<T>, row: T) => {
+    const value = voices.get(c)?.common;
+    return c.says !== undefined && typeof value === 'string' && c.says(row) === value;
+  };
+  const [minimum, narrowMinimum] = minimumWidths(label, drawnColumns, drawnNarrow);
   const titleOf = (row: T): string | undefined => {
     if (!rowTitle) return undefined;
     const title = rowTitle(row);
@@ -298,8 +331,8 @@ export function ListTable<T>({
   // the container and replaces it before the first paint; a hidden container (a closed details)
   // shows nothing either way, and re-measures when it opens.
   const form: ListTableForm =
-    width === null ? 'table' : listTableForm(label, width, columns, narrowColumns);
-  const shown = form === 'narrow-table' ? narrowColumns! : columns;
+    width === null ? 'table' : listTableForm(label, width, drawnColumns, drawnNarrow);
+  const shown = form === 'narrow-table' ? drawnNarrow! : drawnColumns;
   useLayoutEffect(() => onForm?.(form), [form, onForm]);
   return (
     <div
@@ -320,7 +353,11 @@ export function ListTable<T>({
               title={titleOf(row)}
               className={cn('border-row-rule border-b py-2.5', rowClassName?.(row))}
             >
-              {mobileRow(row, width! >= WIDE_ROW_MIN_WIDTH)}
+              {mobileRow(row, width! >= WIDE_ROW_MIN_WIDTH, (key) => {
+                const column = columns.find((c) => c.key === key);
+                if (!column) throw new Error(`${label}: a phone row asks for no column ${key}`);
+                return common(column, row);
+              })}
             </div>
           ))}
         </div>
@@ -370,7 +407,13 @@ export function ListTable<T>({
                 {shown.map((c) => (
                   <td
                     key={c.key}
-                    className={cn(CELL_CLASS[density], c.numeric && NUMERIC_CELL, c.className)}
+                    data-common={common(c, row) || undefined}
+                    className={cn(
+                      CELL_CLASS[density],
+                      c.numeric && NUMERIC_CELL,
+                      c.className,
+                      common(c, row) && COMMON_CELL
+                    )}
                   >
                     {unitNode(c.render(row))}
                   </td>

@@ -249,6 +249,15 @@ function layoutComponent(
 }
 
 /**
+ * The narrowest canvas the graph can be laid out on (fix round, G5): its widest party's footprint,
+ * which the layout refuses a canvas under. A box narrower than it is no room to draw yet
+ * (`useElementWidth`'s minimum).
+ */
+export function fiberGraphMinimum(data: FiberGraphData): number {
+  return Math.max(1, ...data.parties.map((party) => 2 * reachX(radius(party))));
+}
+
+/**
  * Where every party goes on a canvas `width` px wide (R4): the main component fills the width,
  * and the islands either keep a strip at its right (wide canvases, the desktop board) or sink into
  * a row under it, wrapping to further rows. Nothing is scaled and nothing reaches past the width.
@@ -258,7 +267,7 @@ export function fiberGraphLayout(data: FiberGraphData, width: number): FiberGrap
     throw new Error(`Fiber graph: invalid canvas width ${width}`);
   const { byId, links, components } = data;
   const r = (id: string) => radius(byId.get(id)!);
-  const widest = Math.max(0, ...data.parties.map((party) => 2 * reachX(radius(party))));
+  const widest = fiberGraphMinimum(data);
   if (widest > width)
     throw new Error(
       `Fiber graph: a ${width} px canvas cannot hold its biggest party (${Math.ceil(widest)} px)`

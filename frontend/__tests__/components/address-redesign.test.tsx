@@ -815,11 +815,13 @@ describe('Address activity is the shared activity row (C3)', () => {
     const { container } = render(
       <AddressActivity
         address={addressFixture}
-        activity={{ ...addressActivitiesFixture[0], roles: ['owner'] }}
+        // re-pinned on purpose (polish lane H, 2.4): `owner` is no role the API sends; a role is
+        // words through the one vocabulary (lib/participant-roles)
+        activity={{ ...addressActivitiesFixture[0], roles: ['owner_to'] }}
       />
     );
     const party = container.querySelector('[data-role="party"]') as HTMLElement;
-    expect(party).toHaveTextContent('owner');
+    expect(party).toHaveTextContent('new owner');
     expect(container).not.toHaveTextContent('Roles:');
   });
 });

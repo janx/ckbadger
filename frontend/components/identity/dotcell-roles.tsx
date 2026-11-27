@@ -1,7 +1,6 @@
 import type { ItemProtocol, DotCellPartyRef } from '@/lib/api';
 import { PartyLockWords } from '@/components/ui/lock-kind';
 import Link from '@/components/ui/link';
-import { PartyLine } from '@/components/identity/identity-overview';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { ownerRun, ownerRuns } from '@/lib/identity-term';
 import { shortenAddress, shortenHash } from '@/lib/shorten';
@@ -62,17 +61,19 @@ export function DotcellRoles({
   const owner = ownerRun(versions, (v) => v.decoded.owner.hashPrefix);
   const manager = ownerRun(versions, (v) => v.decoded.manager.hashPrefix);
   const runs = ownerRuns(versions, (v) => v.decoded.owner.hashPrefix);
+  // What each role does and since when; who holds it is the page's Owner (and Manager) fact, and
+  // is not written again here (polish lane H, 2.3). The owner's count is of live `.cell` names
+  // (`ownerNameCount`, the owner's holders-list item count): it said "this address holds 53
+  // cells".
   const cards = [
     {
       label: 'Owner · holds the name',
-      party: current.decoded.owner,
       since: owner.since.cell.timestamp,
-      note: `this address holds ${ownerNameCount.toLocaleString('en-US')} ${countNoun(ownerNameCount, 'cell', 'cells')}`,
+      note: `holds ${ownerNameCount.toLocaleString('en-US')} .cell ${countNoun(ownerNameCount, 'name', 'names')} in all`,
       accent: true,
     },
     {
       label: 'Manager · edits its records',
-      party: current.decoded.manager,
       since: manager.since.cell.timestamp,
       note: recordEditsLine(protocol, current.decoded.manager),
       accent: false,
@@ -97,9 +98,6 @@ export function DotcellRoles({
             )}
           >
             <span className="text-text-dim text-small">{c.label}</span>
-            <span>
-              <PartyLine party={c.party} size="row" />
-            </span>
             {/* "since" a label, the day and the note's statement values, the reading ink
                 (BRIEF-roles-rest part E: the line was quiet whole) */}
             <span className="text-text-dim text-small">

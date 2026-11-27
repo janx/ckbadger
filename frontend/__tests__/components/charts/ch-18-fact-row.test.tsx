@@ -75,7 +75,8 @@ describe('the fact row under the lede (CH-18)', () => {
       ],
       // the window the route counts (lane D1's third round, S4)
       epochs: 42,
-      intervals: 75_000,
+      // re-pinned on purpose (polish 2026-11-26, 3.5): the buckets make the window's intervals
+      intervals: 1_455,
       beyondRange: 0,
       // each bucket's count, the route's (lane exactness, part A2, N5)
       bucketCounts: [675, 780],
@@ -131,11 +132,14 @@ describe('the fact row under the lede (CH-18)', () => {
       capacityShare: share,
     });
     render(<ChartDetail slug="most-utilized-scripts" />);
+    // re-pinned on purpose (polish 2026-11-26, 3.5): the figure is the concentration, the share
+    // the ranks drawn hold (here the one), its parts its title; the leader is named in the lede
     expect(await screen.findByTestId('figure-eyebrow')).toHaveTextContent(
-      'Default Lock, the largest script · 2026-11-13'
+      'held by the largest script · 2026-11-13'
     );
     const figure = screen.getByTestId('figure-value');
-    expect(figure).toHaveTextContent('59,190,464 CKB');
+    expect(figure).toHaveTextContent(/^24\.78%$/);
+    expect(screen.getByText(/Default Lock holds the most, 24\.78%\./)).toBeInTheDocument();
     expect(figure).toHaveClass('text-text-bright');
     expect(screen.getByRole('banner').querySelector('dl')).toBeNull();
     const tier2 = document.querySelector('[data-tier="2"]') as HTMLElement;

@@ -197,12 +197,9 @@ function Summary({
   const other = channel.closeCommitmentChannelId;
   const story: ReactNode =
     channel.state === 'open' ? (
-      // Re-sync round E, round 4, J6: payments are said only where the row shows the two.
-      saysWhoActed(channel) ? (
-        `It has been open for ${lifetime}; the payments inside it never touch the chain.`
-      ) : (
-        `It has been open for ${lifetime}; its funding cell holds the channel.`
-      )
+      // what the funding cell does; what the chain sees of a payment is the next paragraph's
+      // (polish lane H, 2.3: "the payments inside it never touch the chain" stood beside it)
+      `It has been open for ${lifetime}; its funding cell holds the channel.`
     ) : !saysWhoActed(channel) ? (
       // R6: what happened to the funding cell, and no more
       channel.state === 'cooperativelyClosed' ? (
@@ -256,6 +253,15 @@ function Summary({
 }
 
 /**
+ * Whether the lede says the channel's payments never touch the chain: an open channel whose row
+ * shows its two parties (`saysWhoActed`). Tier 1 says it once (polish lane H, 2.3): the caption
+ * under the timeline says it where the lede does not (READ-F F10).
+ */
+function ledeSaysOffChain(channel: FiberChannelDetail): boolean {
+  return channel.state === 'open' && saysWhoActed(channel);
+}
+
+/**
  * The hero's lede (hierarchy v3, R13): the channel's story in one line (≤ 76 characters fill the
  * measure, readability R4); the full story, with what each side put in, is the tier-2 `Summary`.
  */
@@ -269,7 +275,7 @@ function ledeSentence(channel: FiberChannelDetail): string {
   switch (channel.state) {
     case 'open':
       // Re-sync round E, round 4, J6: payments are said only where the row shows the two.
-      return saysWhoActed(channel)
+      return ledeSaysOffChain(channel)
         ? `Open for ${lifetime}; its payments never touch the chain.`
         : `Open for ${lifetime}; its funding cell holds the channel.`;
     case 'cooperativelyClosed':
@@ -676,7 +682,8 @@ function delayRuleWords(tracked: TrackedCommitment): string {
   const rule = tracked.epochLock;
   switch (rule) {
     case 'firstSettlementDelay':
-      return `first settlement delay ${tracked.epochLockMetAtTip ? 'met' : 'waiting'}: ready at epoch ${tracked.readyEpoch}; indexed tip at ${tracked.tipEpoch}`;
+      // the chain's tip, in the chain's words (polish lane H, 2.4: "indexed tip at …")
+      return `first settlement delay ${tracked.epochLockMetAtTip ? 'met' : 'waiting'}: ready at epoch ${tracked.readyEpoch}; the tip is at epoch ${tracked.tipEpoch}`;
     case 'firstSettlementDelayNotRelativeEpoch':
       return 'First settlement delay: not a relative epoch, so whether it is met is not computed.';
     case 'subsequentSettlementNoReappliedDelay':
@@ -883,9 +890,6 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                       />
                     )}
                   </div>
-                  <p data-role="caption" className="text-text text-body max-w-measure mt-3.5">
-                    The chain sees no Fiber payment, only the split at the open and the close.
-                  </p>
                 </>
               )}
             </DetailSection>
@@ -944,6 +948,15 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
             }
           >
             <FiberChannelTimeline channel={channel} />
+            {/* The page's one statement that payments are off chain (polish lane H, 2.3): the lede
+                where the lede says it, else here, under the timeline every channel draws, so it
+                does not wait on a split being drawable (fix round, READ-F F10: it stood under the
+                splits, and a channel with none said it nowhere). */}
+            {!ledeSaysOffChain(channel) && (
+              <p data-role="caption" className="text-text text-body max-w-measure mt-3.5">
+                The chain sees no Fiber payment, only the split at the open and the close.
+              </p>
+            )}
           </DetailSection>
         </div>
       </div>

@@ -263,7 +263,7 @@ export function ByteScaleMap({
   }
   if (cursor !== total)
     throw new Error(`${label}: byte map parts end at ${cursor}, not ${total} bytes`);
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(1);
   // Many parts (a 72-gene DNA ruler) share 1 px gaps, so the gaps do not eat a phone column.
   const options = { ...SCALE_DEFAULTS, gap: segments.length > 24 ? 1 : SCALE_DEFAULTS.gap };
   const room = (text: string) => text.length * charPx('meta') + 2 * LABEL_PAD_PX;

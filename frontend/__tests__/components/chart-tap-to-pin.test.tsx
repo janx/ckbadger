@@ -89,7 +89,25 @@ describe('Chart tap to pin (R6)', () => {
     unmount();
     render(<Chart {...two} seriesLegend pinnedReadout={{ label: 'Hash rate readout' }} />);
     fireEvent.click(plot(), { clientX: LAST });
-    expect(readout()).toHaveTextContent(/^selected 2026-10-30 · values in the key below/);
+    // re-pinned on purpose (fix round, G12): a keyed chart's line reads the day alone (its values
+    // are in the key under it); it said "values in the key below", a sentence about the interface
+    expect(readout()).toHaveTextContent(/^selected 2026-10-30(?! ·)/);
+    expect(readout()).not.toHaveTextContent(/key below/);
+  });
+
+  // Fix round, G12: idle, a keyed chart's line reads the day the key reads, and no sentence
+  it('reads the day alone at idle on a keyed chart', () => {
+    const two = {
+      ...base,
+      data: points.map((p) => ({ ...p, values: { rate: p.values.rate, peak: '9' } })),
+      series: [
+        { key: 'rate', label: 'Rate', color: 'var(--c-jade)' },
+        { key: 'peak', label: 'Peak', color: 'var(--c-aqua)' },
+      ],
+    };
+    render(<Chart {...two} seriesLegend pinnedReadout={{ label: 'Hash rate readout' }} />);
+    expect(readout().textContent).toMatch(/2026-10-30(?! ·)/);
+    expect(readout()).not.toHaveTextContent(/key below/);
   });
 
   it('does not pin without a readout line: a click is only a hover there', () => {

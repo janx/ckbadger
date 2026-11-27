@@ -19,7 +19,7 @@ export interface TenureBarProps {
   /** End of a grace period after expiry (`.cell`: 30 days), drawn dashed. */
   graceEnd?: number;
   now: number;
-  /** F2 identities (round 2): a caption beside the title, e.g. "3 years paid · 2 renewals". */
+  /** F2 identities (round 2): a caption beside the title, e.g. "paid at registration · 2 renewals". */
   note?: string;
 }
 
@@ -114,13 +114,10 @@ export function TenureBar({ name, periods, graceEnd, now, note }: TenureBarProps
   const lapsed = expired && graceEnd === undefined && now > end;
   return (
     <section className="min-w-0 space-y-3">
-      {/* Rubbing × Song print, phase 5 (A1): the term is the command, its state and end its args;
-          the caption is the right-prompt note. */}
-      <PromptHeading
-        command="Term"
-        args={expired ? `expired on ${endDate}` : `held until ${endDate}`}
-        note={note}
-      />
+      {/* Rubbing × Song print, phase 5 (A1): the term is the command, the caption the right-prompt
+          note. Its state and end date are the page's Expires fact and the bar's own end label
+          (polish lane H, 2.3: the heading said them a third time, "expired on 2023-12-30"). */}
+      <PromptHeading command="Term" note={note} />
       <svg
         role="img"
         aria-label={`${name} is held from ${formatUtc8Date(first)} to ${endDate}${graceEnd ? `, then a grace period to ${formatUtc8Date(graceEnd)}` : ''}; ${expired ? `expired ${days} ago` : `${days} remain`}`}
@@ -220,9 +217,10 @@ export function TenureBar({ name, periods, graceEnd, now, note }: TenureBarProps
               strokeOpacity="0.7"
               strokeDasharray="3 3"
             />
-            {fit('lapsed · not renewed', x(now) - x(end) - 8) && (
+            {/* "lapsed": that it was never renewed is the page's Expired fact (polish lane H) */}
+            {fit('lapsed', x(now) - x(end) - 8) && (
               <text x={x(end) + 4} y={LABEL_Y} fontSize={SVG_TEXT.label} className="fill-text">
-                {fit('lapsed · not renewed', x(now) - x(end) - 8)}
+                lapsed
               </text>
             )}
           </>

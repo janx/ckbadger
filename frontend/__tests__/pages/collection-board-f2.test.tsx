@@ -130,9 +130,10 @@ async function page() {
 it('makes Objects the gel of the genes that vary beside the 20 newest (OB-C1, C9, C11)', async () => {
   const { container } = await page();
   const objects = screen.getByRole('region', { name: 'Objects' });
-  // Phase 5 (A14): the live count and the genes that vary are the objects command's args.
+  // Phase 5 (A14): the genes that vary are the objects command's args; re-pinned on purpose (polish lane H, 2.3): the live
+  // count is the page's figure, not said again here
   expect(within(objects).getByRole('heading', { level: 2 })).toHaveAccessibleName(
-    'Objects 90 live · three genes vary'
+    'Objects three genes vary'
   );
   expect(
     within(objects).getByRole('img', { name: /allele gel of 90\sobjects/ })
@@ -316,8 +317,9 @@ it('opens with the cluster kind, its on-chain description, its composition and a
   expect(hero).toHaveTextContent('28,920 CKB held in their cells');
   expect(
     within(hero as HTMLElement).getByRole('group', { name: 'Object composition' })
+    // re-pinned on purpose (polish lane H, 2.3): the set's size is the figure above it, so "all", not "90 of 90"
   ).toHaveTextContent(
-    '90 of 90 fully on-chain · permanent and verifiable, as long as CKB and Bitcoin exist'
+    'all fully on-chain · permanent and verifiable, as long as CKB and Bitcoin exist'
   );
   expect(screen.getByRole('region', { name: 'Metrics' })).toHaveTextContent(
     'Holders90 · 90 hold one'
@@ -355,7 +357,9 @@ it('gives the metrics row the board facts (OB-C8, C7) and the history its mintin
     'Mints, transfers and burns are counted by complete week through 2026-10-24. A transaction counts once in each of them its items took (a recycle is a burn), and one whose items were only updated or renewed counts in none, so they need not add up to the transactions.'
   );
   const history = screen.getByRole('region', { name: 'History' });
-  expect(history).toHaveTextContent('Minted in 90 transactions · 94 transfers since');
+  // re-pinned on purpose (polish lane H, 2.3): the mints and transfers are the Transactions fact's ("90 mints · 94 transfers"),
+  // not said again under the history
+  expect(history).not.toHaveTextContent(/Minted in|transfers since/);
   // Consistency plan C12: the H-multiplier is never bare; its definition reads with it.
   expect(history.querySelector('[data-role="h-multiplier-reading"]')).toHaveTextContent(
     'H-multiplier ×1.00: CKB held ÷ occupied'

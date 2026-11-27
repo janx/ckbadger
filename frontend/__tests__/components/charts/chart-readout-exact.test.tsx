@@ -91,6 +91,10 @@ describe('a CKB chart’s readouts state the exact value', () => {
       ],
     });
     render(<ChartDetail slug="total-supply" />);
+    // a share stack opens in shares (polish 2026-11-26, 3.2); its amounts are the reader's second
+    // view, and that view reads each band exactly
+    await screen.findByRole('img', { name: 'Supply, %' });
+    fireEvent.click(screen.getByRole('radio', { name: 'CKB' }));
     const plot = await screen.findByRole('img', { name: 'Supply, CKB' });
     fireEvent.keyDown(plot, { key: 'ArrowLeft' });
     expect(screen.getByRole('status', { name: 'Supply readout' })).toHaveTextContent(

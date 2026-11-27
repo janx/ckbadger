@@ -1,7 +1,8 @@
 import { vi } from 'vitest';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
-import { contentPx, gapPx } from '@/__tests__/utils/tailwind-box';
+import { contentPx, gapPx, insetsPx, outerPx } from '@/__tests__/utils/tailwind-box';
 import { ROW_SEAL } from '@/components/ui/row-seal';
+import { PHONE_PART_GAP_PX } from '@/lib/type-metrics';
 import type { SealKind } from '@/lib/seal/stones';
 
 /**
@@ -108,4 +109,43 @@ export function stubLayoutWidths({ chart, list }: { chart: number; list: number 
       toJSON: () => ({}),
     } as DOMRect;
   });
+}
+
+/**
+ * A held line of a phone row as drawn at a viewport (I2, READ-E E4), measured from its classes as
+ * `phoneHeadPx` measures line 1: the stone's footprint where the row leads with one, the start, the
+ * line's gap and the end. The start at its natural width (a row drawn with one unit there, its
+ * widest value), or, given `units` (a selector inside the start), its widest unit and the indent
+ * before it: a start that wraps between its parts by design (the scripts' code words) holds its
+ * widest part beside the end.
+ */
+export function heldLinePx(line: Element, viewport: number, units?: string): number {
+  const left = line.querySelector(':scope > [data-part="left"]');
+  const right = line.querySelector(':scope > [data-part="right"]');
+  if (!left || !right)
+    throw new Error(`phone-row: line ${line.getAttribute('data-line')} holds no end`);
+  const row = line.closest('[data-phone-row]')!;
+  const seal = row.querySelector(':scope > [data-part="mark"] [data-seal]');
+  const mark = seal ? ROW_SEAL[seal.getAttribute('data-seal') as SealKind].footprint : 0;
+  const read = { capped: true };
+  const start = units
+    ? insetsPx(left.firstElementChild!, viewport).margin +
+      Math.max(
+        ...Array.from(left.querySelectorAll(units)).map(
+          (unit) => outerPx(unit, viewport, read) ?? 0
+        )
+      )
+    : contentPx(left, viewport, read);
+  // the line's gap is PhoneRow's gap-x-3 (phone-row.test pins it against PHONE_PART_GAP_PX); a quiet
+  // line's arbitrary variant ([&_[data-ckb-amount]]:…) is not a class the box reader reads
+  const px = mark + start + PHONE_PART_GAP_PX + contentPx(right, viewport, read);
+  return Math.round(px * 100) / 100;
+}
+
+/** A held line's width as its list states it (`budget`, `data-budget-px`); none is refused. */
+export function statedLinePx(line: Element): number {
+  const stated = line.getAttribute('data-budget-px');
+  if (stated === null)
+    throw new Error(`phone-row: line ${line.getAttribute('data-line')} states no budget`);
+  return Number(stated);
 }

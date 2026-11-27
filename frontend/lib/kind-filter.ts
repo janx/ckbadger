@@ -1,6 +1,7 @@
 import type { FilterValue } from '@/components/ui/filter-chips';
 import { CLASS_KEYS, DATA_KEY } from '@/lib/design-tokens';
 import { color, type PaletteKey } from '@/lib/palette';
+import { windowWords, type FigureWindow } from '@/lib/figure-window';
 
 /**
  * The kind filter (UI review 2026-11-14, PA-15: the same filter is the same control on sibling
@@ -37,18 +38,34 @@ export const KIND_FILTER_LABEL = 'kind';
 
 /**
  * A list's kind filter values: its kinds in its order, each in the filter's words with its mark,
- * and with its count where the list has one (yesterday's, on both lists).
+ * and with its count where the list has one (yesterday's, on both lists). The counts' `window`
+ * (polish 2026-11-26, finding 2.5: they are a day's, the list under them today's) is each counted
+ * chip's title, in the figure-window words (lib/figure-window.ts): "ckb transfers: 1,054 on 11/26
+ * (UTC+8)", a zero "tokens: none on …"; it repeats what the page shows (the lede's "yesterday
+ * (UTC+8)", the chip's count) in its exact form. `unread`: the counts are asked and not answered
+ * yet, so no value is taken for a zero (I2, READ-E E6).
  */
 export function kindFilterValues<K extends FilterKind>(
   kinds: readonly K[],
-  counts: Partial<Record<K, number>>
+  counts: Partial<Record<K, number>>,
+  { window, unread }: { window?: FigureWindow; unread?: boolean } = {}
 ): FilterValue<K>[] {
-  return kinds.map((key) => ({
-    key,
-    label: KINDS[key].label,
-    mark: markOf(key),
-    count: counts[key],
-  }));
+  return kinds.map((key) => {
+    const count = counts[key];
+    const label = KINDS[key].label;
+    const title =
+      window === undefined || count === undefined
+        ? undefined
+        : `${label}: ${count === 0 ? 'none' : count.toLocaleString('en-US')} on ${windowWords(window)} (UTC+8)`;
+    return {
+      key,
+      label,
+      mark: markOf(key),
+      count,
+      ...(title && { title }),
+      ...(unread && { unread }),
+    };
+  });
 }
 
 /** A kind in the filter's words: a figure of the kinds names its parts by them. */

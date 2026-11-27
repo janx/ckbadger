@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, onTestFinished } from 'vitest';
 import { stubViewportFromMd } from '@/__tests__/utils/viewport';
 import { screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { atContainerWidth } from '@/__tests__/utils/phone-row';
+import { atViewportWidth } from '@/__tests__/utils/viewport';
 import { render, createTestQueryClient } from '@/__tests__/utils/test-utils';
 import { QueryClientProvider } from '@tanstack/react-query';
 import TokensPage, { firstReads as tokensFirstReads } from '@/app/inventory/tokens/page';
@@ -607,10 +608,14 @@ describe('Tokens Inventory Page', () => {
     await waitFor(() => expect(api.getInventorySummary).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 20));
     expect(screen.getByText('Loading inventory…')).toBeInTheDocument();
-    expect(screen.queryByPlaceholderText('search by name')).toBeNull();
+    // re-pinned on purpose (polish 2026-11-26, finding 2.5): the sort and the search stand in the
+    // head, at the h1's right, drawn with it at once (nothing pushes them); what stands under the
+    // class tabs, the filter and the list, waits for both reads as before
+    expect(screen.getByPlaceholderText('search by name')).toBeInTheDocument();
+    expect(screen.queryByRole('radiogroup', { name: 'standard' })).toBeNull();
     expect(screen.queryByRole('navigation', { name: 'Charts of these numbers' })).toBeNull();
     answer(mockTokenAssets);
-    expect(await screen.findByPlaceholderText('search by name')).toBeInTheDocument();
+    expect(await screen.findByRole('radiogroup', { name: 'standard' })).toBeInTheDocument();
     expect(screen.getByRole('navigation', { name: 'Charts of these numbers' })).toBeInTheDocument();
     expect(screen.queryByText('Loading inventory…')).toBeNull();
     // a later search says it is loading in the list's place; the controls and the charts stay
@@ -680,12 +685,16 @@ describe('Tokens Inventory Page', () => {
       within(chips)
         .getAllByRole('radio')
         .map((r) => r.textContent)
-    ).toEqual(['all 500', 'xudt 398', 'sudt 100', 'xudt-compatible 2', 'spore 0']);
-    expect(within(chips).getByRole('radio', { name: 'spore 0' })).toHaveAttribute(
+      // re-pinned on purpose (polish 2026-11-26, finding 2.6): its none writes no number
+      // (I2, READ-E E6: its none said to a reader)
+    ).toEqual(['all 500', 'xudt 398', 'sudt 100', 'xudt-compatible 2', 'spore (none)']);
+    expect(within(chips).getByRole('radio', { name: 'spore (none)' })).toHaveAttribute(
       'aria-checked',
       'true'
     );
-    expect(within(chips).getByRole('radio', { name: 'spore 0' })).toHaveClass('text-text-bright');
+    expect(within(chips).getByRole('radio', { name: 'spore (none)' })).toHaveClass(
+      'text-text-bright'
+    );
     fireEvent.click(within(chips).getByRole('radio', { name: 'all 500' }));
     await waitFor(() =>
       expect(api.getAssets).toHaveBeenLastCalledWith(
@@ -693,7 +702,7 @@ describe('Tokens Inventory Page', () => {
       )
     );
     expect(window.location.search).toBe('');
-    expect(within(chips).queryByRole('radio', { name: 'spore 0' })).toBeNull();
+    expect(within(chips).queryByRole('radio', { name: /^spore/ })).toBeNull();
   });
 
   it('renders the HMul column and supports sorting by HMul', async () => {
@@ -1031,8 +1040,10 @@ describe('Inventory snapshot and pagination lifecycle', () => {
     await waitFor(() =>
       expect(screen.getByRole('navigation', { name: 'Inventory classes' })).toHaveTextContent('500')
     );
-    expect(screen.getByLabelText('Inventory totals')).toHaveTextContent(
-      'cached snapshot and can lag'
+    // re-pinned on purpose (polish 2026-11-26, finding 2.5; I2, READ-E E1): the totals' note is no
+    // line between the tabs and the list: it stands under the list
+    expect(await screen.findByTestId('inventory-notes')).toHaveTextContent(
+      'the list can lag behind them'
     );
   });
   // Re-pinned on purpose (controls lane C2): the controls board's pager and chips — "next →",
@@ -1113,5 +1124,129 @@ describe('Inventory snapshot and pagination lifecycle', () => {
     await client.invalidateQueries({ queryKey: ['assets'] });
     expect(await screen.findByRole('alert')).toHaveTextContent('Showing previously loaded');
     expect(screen.getAllByText('Test Token').length).toBeGreaterThan(0);
+  });
+});
+
+// Polish 2026-11-26, finding 2.5: the objects' first row stood at 692 px (the class tabs, the
+// composition, the search on a row of its own, the sort on another, the totals' note, the head).
+// The sort and the search stand at the h1's right, as the scripts' search does; under the class
+// tabs only the class's filter; the notes are inside the labels they explain, the class tabs'
+// titles.
+describe('Inventory: the first row stands high (polish 2.5)', () => {
+  /** An element's title, its counts' no-break spaces (formatCount's) read as spaces. */
+  // a count and its noun hold together (formatCount's no-break spaces); read here as spaces
+  const spaced = (el: HTMLElement) => el.textContent!.replace(/\u00a0/g, ' ');
+  const summary = {
+    source: 'canonical_asset_indexes' as const,
+    anchor: { blockNumber: 99, blockHash: '0xaa' },
+    counts: { token: 500, object: 200, identity: 4 },
+    objectStandards: [
+      { standard: 'spore', collectionsCount: 120, liveCount: 600 },
+      { standard: 'm-nft', collectionsCount: 80, liveCount: 400 },
+    ],
+    objectComposition: [
+      { tier: 'pure_ckb' as const, collectionsCount: 20, liveCount: 100 },
+      { tier: 'centralized_mixture' as const, collectionsCount: 180, liveCount: 900 },
+    ],
+    fullyOnchainObjectsCount: 1000,
+    tokenStandards: [
+      { standard: 'sudt', count: 100 },
+      { standard: 'xudt', count: 398 },
+      { standard: 'xudt_compatible', count: 2 },
+    ],
+    pendingItemsCount: 3,
+  };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(api.getInventorySummary).mockResolvedValue(summary);
+    vi.mocked(api.getAssets).mockResolvedValue(mockTokenAssets);
+  });
+
+  it('stands the sort and the search on the h1’s row, the filter alone under the tabs', async () => {
+    window.history.replaceState(null, '', '/inventory/tokens');
+    render(<TokensPage />);
+    const table = await screen.findByRole('table', { name: 'Tokens' });
+    const head = screen.getByRole('heading', { level: 1, name: 'Inventory' }).closest('header')!;
+    expect(within(head).getByRole('combobox', { name: 'sorted by' })).toBeInTheDocument();
+    expect(
+      within(head).getByRole('searchbox', { name: 'Search the inventory' })
+    ).toBeInTheDocument();
+    const tabs = screen.getByRole('navigation', { name: 'Inventory classes' });
+    const chips = screen.getByRole('radiogroup', { name: 'standard' });
+    expect(tabs.compareDocumentPosition(chips) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(chips.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // re-pinned on purpose (I2, READ-E E1): the totals' note is no line between the tabs and the
+    // list and no tab's title: it stands under the list, by the pager, its block a link
+    expect(within(tabs).getByRole('link', { name: /^tokens/ })).not.toHaveAttribute('title');
+    const notes = screen.getByTestId('inventory-notes');
+    expect(table.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(notes).toHaveTextContent('Canonical totals at block #99; the list can lag behind them.');
+    expect(within(notes).getByRole('link', { name: '#99' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/99'
+    );
+  });
+
+  it('draws the objects’ composition as its bar and its chips, its figures under the list', async () => {
+    window.history.replaceState(null, '', '/inventory/objects');
+    render(<ObjectsPage />);
+    await screen.findByRole('table', { name: 'Object collections' });
+    const composition = screen.getByRole('group', { name: 'Collections by composition' });
+    expect(
+      within(composition).getByRole('img', { name: /^Composition of the/ })
+    ).toBeInTheDocument();
+    expect(
+      within(composition).getByRole('group', { name: 'Filter by composition' })
+    ).toBeInTheDocument();
+    expect(composition).not.toHaveTextContent('fully on-chain');
+    // re-pinned on purpose (I2, READ-E E1): the figures are visible, under the list (they were the
+    // class tab's title)
+    expect(
+      within(screen.getByRole('navigation', { name: 'Inventory classes' })).getByRole('link', {
+        name: /^objects/,
+      })
+    ).not.toHaveAttribute('title');
+    expect(spaced(screen.getByTestId('inventory-notes'))).toBe(
+      '20 of 200 collections are fully on-chain, so are 1,000 live objects; 3 await DOB decoding; 120 Spore clusters · 80 m-NFT classes. Canonical totals at block #99; the list can lag behind them.'
+    );
+  });
+
+  // re-pinned on purpose (I2, READ-E E1): visible under the list (it was the tab's title)
+  it('says what the identities are under their list, with no line between the tab and the list', async () => {
+    window.history.replaceState(null, '', '/inventory/identities');
+    render(<IdentitiesPage />);
+    const table = await screen.findByRole('table', { name: 'Identity systems' });
+    const notes = screen.getByTestId('inventory-notes');
+    expect(table.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(spaced(notes)).toBe(
+      '4 naming systems: every identity’s record lives in its cell on CKB. Canonical totals at block #99; the list can lag behind them.'
+    );
+  });
+
+  // I2 (READ-E E12): the direction's words hold one width, so the sort's select does not move.
+  it('sets both directions’ words in one 15 ch box', async () => {
+    window.history.replaceState(null, '', '/inventory/tokens');
+    render(<TokensPage />);
+    const reverse = await screen.findByRole('button', { name: 'Reverse sort direction' });
+    expect(reverse.querySelector('span')).toHaveClass(
+      'sm:inline-block',
+      'sm:w-[15ch]',
+      'whitespace-pre'
+    );
+    for (const said of [' largest first', ' smallest first'])
+      expect(said.length).toBeLessThanOrEqual(15);
+  });
+
+  // I2 (READ-E E1): the phone form says the same, under its rows.
+  it('says the objects’ figures under the phone rows too', async () => {
+    window.history.replaceState(null, '', '/inventory/objects');
+    atViewportWidth(390);
+    atContainerWidth(358);
+    render(<ObjectsPage />);
+    const rows = await screen.findByRole('list', { name: 'Object collections, compact' });
+    const notes = screen.getByTestId('inventory-notes');
+    expect(rows.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(notes).toHaveTextContent('20 of 200 collections are fully on-chain');
+    vi.unstubAllGlobals();
   });
 });

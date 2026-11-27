@@ -21,6 +21,12 @@ export interface CapacityPartitionProps {
   minSegmentWidth?: number;
   /** F2 blocks (BA-37): what the DAO free part is, e.g. "free part of 5 deposits". */
   daoFreeNote?: ReactNode;
+  /**
+   * False where a figure above already states the amounts (an identity's "CKB held in its cell"
+   * fact; polish lane H, 2.3): the partition is the split to scale alone — the bar, each part's
+   * name and its share — and writes no amount and no total.
+   */
+  figures?: boolean;
 }
 export function CapacityPartition({
   subject,
@@ -32,6 +38,7 @@ export function CapacityPartition({
   showTotal = true,
   minSegmentWidth,
   daoFreeNote,
+  figures = true,
 }: CapacityPartitionProps) {
   const [active, setActive] = useState<string | null>(null);
   const sum = exactUnsignedInteger(total, `${subject}: total`);
@@ -60,7 +67,7 @@ export function CapacityPartition({
     throw new Error(`${subject}: capacity partition does not equal total ${total}`);
   return (
     <div className={className} aria-label={`${subject} capacity partition`}>
-      {showTotal && (
+      {showTotal && figures && (
         <div className="text-small mb-3 flex flex-wrap justify-between gap-2">
           {/* a label: quiet (R3) */}
           <span className="text-text-dim">CKB held</span>
@@ -119,8 +126,14 @@ export function CapacityPartition({
             {/* R3: the part's name is a label and its note a note, quiet; its share a number */}
             <dt className="text-text-dim">{p.label}</dt>
             <dd>
-              <CkbAmount form="column" shannons={p.value} signed={false} tone="plain" />
-              {sum > BigInt(0) && <span className="text-text ml-2">{percentOf(p.value, sum)}</span>}
+              {figures && (
+                <CkbAmount form="column" shannons={p.value} signed={false} tone="plain" />
+              )}
+              {sum > BigInt(0) && (
+                <span className={figures ? 'text-text ml-2' : 'text-text'}>
+                  {percentOf(p.value, sum)}
+                </span>
+              )}
               {p.label === 'DAO free' && daoFreeNote && (
                 <span className="text-text-dim"> · {daoFreeNote}</span>
               )}

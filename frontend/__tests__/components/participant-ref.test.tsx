@@ -100,7 +100,9 @@ describe('ParticipantRefView', () => {
     const { unmount } = render(
       <ParticipantRefView
         size="row"
-        participant={makeRef({ address, lockHash: LOCK_HASH, roles: ['owner'] })}
+        // re-pinned on purpose (polish lane H, 2.4): `owner` is no role the API sends, and a role
+        // the vocabulary does not know is refused; the store's `owner_to` stands in its place
+        participant={makeRef({ address, lockHash: LOCK_HASH, roles: ['owner_to'] })}
         compact
         linked={false}
       />
@@ -109,7 +111,7 @@ describe('ParticipantRefView', () => {
     const text = screen.getByTitle(address);
     expect(text).toHaveTextContent(/^ckb1…d9wj5clj$/); // R9 (re-pinned): 4…8 at the row size
     expect(text).toHaveClass('text-text-dim', 'font-mono');
-    expect(screen.getByText('owner')).toBeInTheDocument();
+    expect(screen.getByText('new owner')).toBeInTheDocument();
     unmount();
     render(
       <ParticipantRefView
@@ -129,15 +131,29 @@ describe('ParticipantRefView', () => {
     ).toThrow(/compact/);
   });
 
-  it('shows the protocol roles it was given', () => {
+  // Polish lane H (2.4): the roles are words through the one vocabulary (lib/participant-roles),
+  // never the store's field names ("owner_to, manager_to" stood on a name's activity).
+  it('says the protocol roles it was given in words, never as field names', () => {
     render(
       <ParticipantRefView
         size="row"
         participant={makeRef({ lockHashPrefix: '0xdead', roles: ['owner_to', 'manager_to'] })}
       />
     );
-    expect(screen.getByText(/owner_to/)).toBeInTheDocument();
-    expect(screen.getByText(/manager_to/)).toBeInTheDocument();
+    expect(screen.getByText('new owner and manager')).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/owner_to|manager_to/);
+  });
+
+  it('refuses a role the vocabulary does not know, naming it', () => {
+    expect(() =>
+      render(
+        <ParticipantRefView
+          size="row"
+          look="inline"
+          participant={makeRef({ address, lockHash: '0xabcd', roles: ['holder'] })}
+        />
+      )
+    ).toThrow(/the API sent the role "holder", which has no words/);
   });
 
   // Lane P1 follow-up (the link-look gate's participant-ref entry): a caller states the party's

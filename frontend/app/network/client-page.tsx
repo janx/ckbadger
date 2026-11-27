@@ -206,8 +206,10 @@ function RoundFigures({ lastRound }: { lastRound: NetworkLastRound }) {
       </Metric>
       <Metric
         label="Heard of"
-        // a metric's note is quiet (R13); its values read (BRIEF-roles-rest part G): the count,
-        // the round's end, its span and its dials; "never verified" and "dials" stay quiet
+        // every peer the round heard of, and how many of them were never verified: both the
+        // round's own read, said once here (the strip under the map draws them with no number;
+        // polish lane H fix round, READ-F F8: the count stood only in the strip, drawn only once
+        // the map's read had answered). A metric's note is quiet (R13); its count reads.
         note={
           <>
             <span className="text-text">
@@ -285,9 +287,10 @@ function Hero({
       <section aria-label={PAGE_TITLE} className="min-w-0">
         <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
           <NetworkHeading />
-          {/* the round, its age and a round in progress are values: the reading ink */}
+          {/* its age and a round in progress are values: the reading ink. The latest round's
+              number is the round's figures' "Latest round #…" (polish lane H, 2.3) */}
           <p className="text-text text-small max-w-measure">
-            Round #{lastRound.roundId} · updated {updatedAgo}
+            updated {updatedAgo}
             {activeRound &&
               (activeRound.blockedReason
                 ? ` · round #${activeRound.roundId} blocked`

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { render, screen, within } from '@testing-library/react';
 import { TabLinks, Tabs, type Tab, type TabLink } from '@/components/ui/tabs';
-import { tabRowPx } from '@/lib/control-row-fit';
+import { tabAsidePx, tabRowForm, tabRowPx } from '@/lib/control-row-fit';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { atViewportWidth } from '@/__tests__/utils/viewport';
 import { inkOf, BRIGHT, QUIET, READING } from '@/__tests__/utils/ink-role';
@@ -96,6 +96,27 @@ describe('Tabs: roles, names and the panel', () => {
         </Tabs>
       )
     ).toThrow('Tabs "address": no tab names');
+  });
+});
+
+// Re-pinned on purpose (I2, READ-E E1): a tab carried a sentence in its title (polish 2.5); a
+// title reaches no phone and no keyboard, and a fact a reader needs is on the page, so a tab has no
+// title (the sentences stand in their panels, the counts' overlap in the row's aside).
+describe('Tabs and TabLinks: a tab says what it is in its own words', () => {
+  it('writes no title on a tab or a linked tab', () => {
+    render(<Row tabs={ADDRESS} />);
+    for (const tab of screen.getAllByRole('tab')) expect(tab).not.toHaveAttribute('title');
+    render(
+      <TabLinks
+        label="classes"
+        current="a"
+        tabs={[
+          { key: 'a', label: 'tokens', count: 2, href: '/a' },
+          { key: 'b', label: 'objects', count: 3, href: '/b' },
+        ]}
+      />
+    );
+    for (const link of screen.getAllByRole('link')) expect(link).not.toHaveAttribute('title');
   });
 });
 
@@ -529,5 +550,42 @@ describe('Tabs and TabLinks: a plain row takes the body step at every width', ()
       expect(link).toHaveClass('text-body');
       expect(link.className).not.toMatch(/sm:text-section/);
     }
+  });
+});
+
+// I2 (READ-E E1): a fact the row's counts need ("5 are both": all 70 · locks 41 · types 34 does
+// not sum) stands visible at the row's end, a quiet count of its own, outside the tablist; the
+// fit makes room for it before it keeps the counts.
+describe('a tab row’s aside (I2)', () => {
+  const roles = [
+    { key: 'all', label: 'all', count: 70 },
+    { key: 'lock', label: 'locks', count: 41 },
+    { key: 'type', label: 'types', count: 34 },
+  ] as const;
+  it('draws its words after the tabs, outside the tablist, in the counts’ ink and step', () => {
+    render(
+      <Tabs label="Role" tabs={roles} value="all" onChange={() => {}} command aside="5 are both">
+        <p>the list</p>
+      </Tabs>
+    );
+    const tablist = screen.getByRole('tablist', { name: 'Role' });
+    const aside = screen.getByText('5 are both');
+    expect(tablist).not.toContainElement(aside);
+    expect(tablist.compareDocumentPosition(aside) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(aside).toHaveClass('text-meta', 'text-text-dim');
+    expect(
+      within(tablist)
+        .getAllByRole('tab')
+        .map((t) => t.textContent)
+    ).toEqual(['all 70', 'locks 41', 'types 34']);
+  });
+
+  it('counts its width in the row’s fit: the counts leave first where both cannot stand', () => {
+    const asidePx = tabAsidePx('5 are both', 'body');
+    // 6 px after the last count, ten glyphs at 12 px, the row's 16 px gap
+    expect(asidePx).toBe(6 + 72 + 16);
+    const row = tabRowPx(roles, 'body', true);
+    expect(tabRowForm(roles, 'body', true, row.withCounts + asidePx, asidePx)).toBe('counts');
+    expect(tabRowForm(roles, 'body', true, row.withCounts + asidePx - 1, asidePx)).toBe('names');
   });
 });

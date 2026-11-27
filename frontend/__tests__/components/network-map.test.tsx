@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/__tests__/msw/server';
 import {
@@ -44,6 +44,11 @@ afterEach(() => {
 });
 
 describe('NetworkMapView', () => {
+  // Re-pinned on purpose (polish 2026-11-26, fix round G10): the map is drawn for its measured box
+  // and nothing until then (it drew 720 px wide before it was measured); jsdom measures nothing, so
+  // the map's box is given the board's 880 px.
+  beforeEach(() => stubChartWidth(880));
+
   it('renders the API producer map payload with retained scope and unknown location count', async () => {
     server.use(http.get('/api/:network/v1/network/map', () => HttpResponse.json(producerMap)));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -214,7 +219,11 @@ describe('NetworkMap: the countries ranked beside the map (readability P4)', () 
       </QueryClientProvider>
     );
     const readout = await screen.findByRole('status', { name: 'Node readout' });
-    expect(readout).toHaveTextContent(/^11 verified nodes in 5 countries, 2 with no country known/);
+    // re-pinned on purpose (polish lane H, 2.3): every verified node is placed, so the reading names no count (the hero's)
+    expect(readout).toHaveTextContent(
+      // re-pinned on purpose (polish lane H fix round, READ-F F8): no "every verified node" beside the caption that says it
+      /^in 5 countries, 2 with no country known/
+    );
   });
 
   it('ranks the countries by their nodes, then by their code', () => {

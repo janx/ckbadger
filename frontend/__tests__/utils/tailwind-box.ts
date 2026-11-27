@@ -186,6 +186,12 @@ function levelAt(
       if (!outOfFlow && bearsOnWidth())
         throw new Error(`tailwind-box: ${cls} sets a width of the ${v} box, which is not read`);
       applies = false;
+    } else if (/^\[&_.+\]$/.test(v)) {
+      // a descendant's variant (PhoneRow's quiet line, `[&_[data-ckb-amount]]:[color:inherit]`):
+      // read where it sets no width; one that sets a width is a class the reader cannot place
+      if (bearsOnWidth())
+        throw new Error(`tailwind-box: ${cls} sets a width of a descendant, which is not read`);
+      applies = false;
     } else throw new Error(`tailwind-box: cannot read the variant ${v}: of ${cls}`);
   }
   return applies ? level : null;

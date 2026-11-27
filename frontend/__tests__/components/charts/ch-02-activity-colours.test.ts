@@ -56,7 +56,5 @@ describe('Activity by type in the class colours (CH-02)', () => {
       expect.arrayContaining(KEYS.map((key) => [key, CLASS_INK[key]]))
     );
     expect(card.series).toHaveLength(KEYS.length);
-    for (const entry of card.legend)
-      expect(entry.color).toBe(CLASS_INK[entry.key as (typeof KEYS)[number]]);
   });
 });

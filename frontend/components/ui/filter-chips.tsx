@@ -3,7 +3,14 @@
 import { useRef, type KeyboardEvent } from 'react';
 import { Select } from '@/components/ui/select';
 import { useFromSm } from '@/hooks/useFromMd';
-import { chipFormFits, chipRowShowsCounts, type ChipRowItem } from '@/lib/control-row-fit';
+import {
+  chipFormFits,
+  chipRowShowsCounts,
+  countShown,
+  UNREAD_WORDS,
+  ZERO_WORDS,
+  type ChipRowItem,
+} from '@/lib/control-row-fit';
 import { groupCount } from '@/lib/format-count';
 import { color, type PaletteKey } from '@/lib/palette';
 import { rovingTarget } from '@/lib/roving-focus';
@@ -19,6 +26,11 @@ export interface FilterValue<K extends string> extends ChipRowItem {
    * address page's activity kinds: a filtered page tells 0, 1 or more than one).
    */
   title?: string;
+  /**
+   * Its count is asked and not answered yet (I2, READ-E E6): told apart from a zero, to the eye by
+   * a quiet "…" where the count will stand and to a reader by "count not read yet".
+   */
+  unread?: boolean;
 }
 
 interface FilterChipsProps<K extends string> {
@@ -56,7 +68,8 @@ export function chipClass(checked: boolean, zero: boolean): string {
 
 /**
  * A filter's values as chips (the controls board, gate D0′; UI review 2026-11-14, phase C): the
- * count 12 px in the quiet ink after its words, an optional 7 px mark before them. A filter holds
+ * count 12 px in the quiet ink after its words (a zero writes none, its words quiet: `countShown`),
+ * an optional 7 px mark before them. A filter holds
  * one value at a time ("all" or one kind), so it is a radio group, not toggle buttons: a pressed
  * toggle reads as a switch that a second press turns off, which none of the site's filters does;
  * "one of N" is what it is, the phone's select says the same, and the arrows move between the
@@ -89,8 +102,15 @@ export function FilterChips<K extends string>({
     throw new Error(`FilterChips "${label}": ${(error as Error).message}`);
   }
   const chips = fromSm || fits;
+  // an option is its words: a count, a zero's none, a count on its way, or the words alone
   const words = (v: FilterValue<K>) =>
-    v.count === undefined || v.count === null ? v.label : `${v.label} ${groupCount(v.count)}`;
+    v.count === 0
+      ? `${v.label}${ZERO_WORDS}`
+      : countShown(v.count)
+        ? `${v.label} ${groupCount(v.count)}`
+        : v.unread
+          ? `${v.label} …`
+          : v.label;
 
   if (!chips)
     return (
@@ -144,11 +164,23 @@ export function FilterChips<K extends string>({
               />
             )}
             <span>{v.label}</span>
-            {showCounts && v.count !== undefined && v.count !== null && (
+            {showCounts && countShown(v.count) && (
               <>
                 <span className="sr-only"> </span>
                 {/* a count: 12 px in the quiet ink, at every state of its chip */}
                 <span className="text-meta text-text-dim">{groupCount(v.count)}</span>
+              </>
+            )}
+            {/* a zero says no number; its quiet words say it to the eye, these to a reader */}
+            {v.count === 0 && <span className="sr-only">{ZERO_WORDS}</span>}
+            {v.unread && (
+              <>
+                {/* where its count will stand: the "…" of a value being read, a loading line's
+                    reading ink by the site's rule (ink-role gate, LOADING_OR_EMPTY) */}
+                <span aria-hidden="true" className="text-meta text-text">
+                  …
+                </span>
+                <span className="sr-only">{UNREAD_WORDS}</span>
               </>
             )}
           </button>

@@ -118,19 +118,30 @@ export type TabRowForm = 'counts' | 'names' | 'select';
  * owner's phone rule) while its names do; else its narrow form, the library's Select, which never
  * clips, wraps or scrolls a row. Decided from its labels (and its counts, which leave first), as a
  * filter's chips are (`chipFormFits`). Before the line is measured (`null`) the row with its
- * counts. The cases: the transactions and address rows, 316.8 px without counts at the body step,
+ * counts. The cases: the address row, 316.8 px without counts at the body step,
  * are the Select in a 320 px window's 288 px line and tabs in a 360 px window's 328.
  */
 export function tabRowForm(
   items: readonly TabRowItem[],
   step: TabRowStep,
   command: boolean,
-  linePx: number | null
+  linePx: number | null,
+  asidePx = 0
 ): TabRowForm {
   if (linePx === null) return 'counts';
+  const room = hundredth(linePx - asidePx);
   const row = tabRowPx(items, step, command);
-  if (row.withCounts <= linePx) return 'counts';
-  return row.bare <= linePx ? 'names' : 'select';
+  if (row.withCounts <= room) return 'counts';
+  return row.bare <= room ? 'names' : 'select';
+}
+
+/**
+ * The room a tab row's aside takes at `step` (I2, READ-E E1): its words at the counts' step and
+ * margin (`TabCount`), after the row's gap. "5 are both" (the scripts' overlap, which their role
+ * counts need to sum) is 94 px at the body step.
+ */
+export function tabAsidePx(words: string, step: TabRowStep): number {
+  return hundredth(COUNT_GAP_PX + textPx([...words].length, COUNT_PX) + GAP_PX[step]);
 }
 
 /** A filter chip as the row writes it: its label, its count and its mark where it has them. */
@@ -167,14 +178,32 @@ function chipsPx(chips: readonly { label: string; mark?: string; countGlyphs: nu
   return hundredth(sum + Math.max(chips.length - 1, 0) * CHIP_GAP_PX);
 }
 
+/**
+ * Whether a chip writes its count (polish 2026-11-26, finding 2.6): a count it has, and not zero. A
+ * zero is said by the chip's quiet words (components/ui/filter-chips.tsx `chipClass`), never by a
+ * "0" beside them: a row of `tokens 0 · objects 0` stood as loud as the counts that say something.
+ * The chip still filters. A count that is no count (below zero) is still refused where it is
+ * written (`groupCount`).
+ */
+export function countShown(count: number | null | undefined): count is number {
+  return count !== undefined && count !== null && count !== 0;
+}
+
+/**
+ * What a reader hears after a zero chip's words (I2, READ-E E6): its zero, which the eye reads from
+ * its quiet ink. One for every filter chip, the composition filter's too.
+ */
+export const ZERO_WORDS = ' (none)';
+/** What a reader hears after the words of a value whose count is asked and not answered yet. */
+export const UNREAD_WORDS = ' (count not read yet)';
+
 /** The width a row of filter chips takes on one line as written, to the hundredth of a pixel. */
 export function chipRowPx(items: readonly ChipRowItem[]): number {
   return chipsPx(
     items.map((item) => ({
       label: item.label,
       mark: item.mark,
-      countGlyphs:
-        item.count === undefined || item.count === null ? null : groupCount(item.count).length,
+      countGlyphs: countShown(item.count) ? groupCount(item.count).length : null,
     }))
   );
 }

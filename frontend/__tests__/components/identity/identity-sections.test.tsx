@@ -56,10 +56,15 @@ describe('IdentityRecords (ID-DC1 / ID-DC5)', () => {
     expect(swatch.style.backgroundColor).toBe('rgb(71, 109, 225)');
     expect(section).toHaveTextContent('20,184 bytes, not text');
     expect(section).not.toHaveTextContent('abababab');
-    expect(section).toHaveTextContent('6 records · each cached for 300 s');
-    // Phase 5 (A5): the records, run on the name and their count; no note beside them.
-    const heading = within(section).getByRole('heading', { name: 'Records apt.cell · 6' });
-    expectPrompt(heading, 'Records', 'apt.cell · 6');
+    // Re-pinned on purpose (polish lane H): each record's own ttl field in the chain's word
+    // ("each cached for 300 s" read as this site's cache, 2.4), and no count: the page's Records
+    // fact states it (2.3)
+    // re-pinned on purpose (polish lane H fix round, READ-F F12): the field's words say what it is
+    expect(section).toHaveTextContent("each record's time to live (ttl): 300 s");
+    expect(section).not.toHaveTextContent(/cached|6 records/);
+    // Phase 5 (A5): the records' command. Re-pinned on purpose (polish lane H, 2.3): the name is
+    // the page's title and the count its Records fact, not said again on the heading.
+    const heading = within(section).getByRole('heading', { name: 'Records' });
     expect(heading.parentElement).toBe(section);
     expect(section).not.toHaveTextContent('its records');
   });
@@ -89,12 +94,18 @@ describe('IdentityRecords (ID-DC1 / ID-DC5)', () => {
     expect(screen.getByText('Bitcoin').closest('div')).not.toHaveTextContent('own');
   });
 
-  it('says plainly when no records are set', () => {
-    render(<IdentityRecords subject="valar.bit" records={[]} />);
-    expect(screen.getByRole('region', { name: 'What valar.bit points to' })).toHaveTextContent(
-      'No records.'
-    );
-    expect(screen.getByRole('heading', { name: 'Records valar.bit · 0' })).toBeInTheDocument();
+  // Fix round (READ-F F11): a page draws the section only where it has records (its Records fact
+  // says "none"), so the "No records." branch was dead, kept alive by its test; an empty list is
+  // now a caller's bug, refused by name.
+  it('refuses an empty list: a name with no records draws no records section', () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      expect(() => render(<IdentityRecords subject="valar.bit" records={[]} />)).toThrow(
+        /valar\.bit: a records section with no record/
+      );
+    } finally {
+      quiet.mockRestore();
+    }
   });
 });
 
@@ -163,15 +174,14 @@ describe('DotcellRoles (ID-DC4)', () => {
     );
     const owner = within(section).getByLabelText('Owner · holds the name');
     expect(owner).toHaveTextContent('since 2026-09-23');
-    // An unresolved owner prefix stays a prefix; it is never shown as an address.
-    expect(owner).toHaveTextContent('0x' + '69'.repeat(20));
+    // Re-pinned on purpose (polish lane H, 2.3): a card says what its role does and since when;
+    // who holds it is the page's Owner / Manager fact, not written again in the card (an unresolved
+    // prefix stays a prefix there: identity-overview.test.tsx).
+    expect(owner).not.toHaveTextContent('0x' + '69'.repeat(20));
     expect(within(owner).queryByRole('link')).not.toBeInTheDocument();
     const manager = within(section).getByLabelText('Manager · edits its records');
-    expect(within(manager).getByRole('link')).toHaveAttribute(
-      'href',
-      `/mainnet/address/${MANAGER}`
-    );
-    expect(manager).toHaveTextContent('JoyID');
+    expect(within(manager).queryByRole('link')).not.toBeInTheDocument();
+    expect(manager).not.toHaveTextContent('JoyID');
     const steps = within(section).getAllByRole('listitem');
     expect(steps.map((s) => s.getAttribute('data-owner-step'))).toEqual(['registered', '', 'now']);
     expect(steps[0]).toHaveTextContent('2026-09-20');
@@ -210,8 +220,10 @@ describe('DotcellRoles sub-lines (R-5)', () => {
   it('says how many names the owner holds and that the manager made the last edits', () => {
     render(<DotcellRoles protocol={withEdits(edit(managerParty, 2))} ownerNameCount={1} />);
     const section = screen.getByRole('region', { name: 'Owner and manager' });
+    // re-pinned on purpose (polish lane H): the count is of live .cell names (`ownerNameCount`),
+    // and the card names no address ("this address holds 1 cell")
     expect(within(section).getByLabelText('Owner · holds the name')).toHaveTextContent(
-      'since 2026-09-23 · this address holds 1 cell'
+      'since 2026-09-23 · holds 1 .cell name in all'
     );
     expect(within(section).getByLabelText('Manager · edits its records')).toHaveTextContent(
       /since \d{4}-\d{2}-\d{2} · made the last 2 record edits$/
@@ -220,7 +232,7 @@ describe('DotcellRoles sub-lines (R-5)', () => {
     // the reading ink (the line was quiet whole)
     const owner = within(section).getByLabelText('Owner · holds the name');
     expect(inkOf(within(owner).getByText('2026-09-23'))).toBe(READING);
-    expect(inkOf(within(owner).getByText('this address holds 1 cell'))).toBe(READING);
+    expect(inkOf(within(owner).getByText('holds 1 .cell name in all'))).toBe(READING);
     expect(inkOf(within(owner).getByText(/^since/))).toBe(QUIET);
   });
   it('names the earlier manager who made the last edit, and a name never edited', () => {
@@ -229,7 +241,7 @@ describe('DotcellRoles sub-lines (R-5)', () => {
       <DotcellRoles protocol={withEdits(edit(earlier, 1))} ownerNameCount={4} />
     );
     expect(screen.getByLabelText('Owner · holds the name')).toHaveTextContent(
-      'this address holds 4 cells'
+      'holds 4 .cell names in all'
     );
     expect(screen.getByLabelText('Manager · edits its records')).toHaveTextContent(
       'the last record edit was made by an earlier manager, ckb1old'
@@ -388,8 +400,15 @@ describe('AmongDidCkb (ID-D3)', () => {
       />
     );
     const section = screen.getByRole('region', { name: 'Among did:ckb' });
-    expect(section).toHaveTextContent('114 did:ckb identities live on CKB.');
-    expect(within(section).getByRole('link', { name: 'All 114' })).toHaveAttribute(
+    // re-pinned on purpose (polish lane H, 2.3): the live count once, on the way to them ("All
+    // 114"); the sentence says what the bar splits them by
+    // re-pinned on purpose (polish lane H fix round, READ-F F12): the count in the sentence, which the closing "the servers add up to …" is
+    // read against; the way to them names no count again
+    expect(section).toHaveTextContent(
+      'The 114 live did:ckb identities, by the personal data server their documents name:'
+    );
+    expect(section.textContent!.match(/114/g)).toHaveLength(1);
+    expect(within(section).getByRole('link', { name: 'Open the collection' })).toHaveAttribute(
       'href',
       '/mainnet/identities/did:ckb'
     );
@@ -397,10 +416,12 @@ describe('AmongDidCkb (ID-D3)', () => {
     const heading = within(section).getByRole('heading', { name: 'Among did:ckb' });
     expectPrompt(heading, 'Among did:ckb');
     expect(promptNote(heading)).toContainElement(
-      within(section).getByRole('link', { name: 'All 114' })
+      within(section).getByRole('link', { name: 'Open the collection' })
     );
     // BRIEF-roles-rest part B: a link is never 12 px; it took the note's text-meta
-    expect(within(section).getByRole('link', { name: 'All 114' })).toHaveClass('text-small');
+    expect(within(section).getByRole('link', { name: 'Open the collection' })).toHaveClass(
+      'text-small'
+    );
     const mine = within(section).getByText('web5.bbs.fans').closest('li')!;
     expect(mine).toHaveTextContent('99');
     expect(mine).toHaveTextContent('this one');

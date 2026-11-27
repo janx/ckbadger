@@ -14,7 +14,7 @@ import { seededAddress } from '@/__tests__/utils/ckb-address';
 import type { GlobalActivity } from '@/lib/api';
 import { WIDEST_OCCUPIED_CHANGE } from '@/lib/list-bounds';
 import { fontPx, textPx } from '@/lib/type-metrics';
-import { activityRead } from '@/__tests__/utils/activity-read';
+import { activityRead, ITEM_TYPE } from '@/__tests__/utils/activity-read';
 import { inkOf, QUIET, READING } from '@/__tests__/utils/ink-role';
 
 const UNNAMED_LOCK = `0x43b2924e${'00'.repeat(26)}895d`;
@@ -75,6 +75,25 @@ describe('BalanceChanges form by measured width', () => {
     expect(within(table).getAllByRole('row')).toHaveLength(5);
     // The table is drawn only where it fits, so nothing around it scrolls sideways.
     expect(document.querySelector('.overflow-x-auto')).toBeNull();
+  });
+
+  // Polish 2026-11-26, finding 2.6: a plain CKB transfer's `Items` was a column of nothing. By
+  // the lists' one rule (lib/column-rule.ts), a column no party says anything in is not drawn;
+  // the Net row's note keeps its place in the last track.
+  it('draws no Items column where no party moved an item, and keeps the Net row’s note', () => {
+    stubChartWidth(912);
+    const plain = activity();
+    plain.participants = plain.participants.map((p) => ({ ...p, itemDeltas: [] }));
+    render(<BalanceChanges activity={plain} fee="64119" compensation={null} />);
+    const table = screen.getByRole('table', { name: 'Balance changes by participant' });
+    expect(
+      within(table)
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent)
+    ).toEqual(['Participant', 'CKB', 'Occupied']);
+    const parties = within(table).getAllByRole('row').slice(1, -1);
+    for (const row of parties) expect(within(row).getAllByRole('cell')).toHaveLength(3);
+    expect(screen.getByTestId('tx-balance-net')).toHaveTextContent('the fee, paid to the miner');
   });
 
   // Lane B4 fix round (review-rules-logic NOTE 4, the coordinator's item 14): the Occupied
@@ -302,5 +321,62 @@ describe('BalanceChanges, the order a reader needs', () => {
     expect(rows.map((row) => tails.findIndex((tail) => row.textContent!.includes(tail)))).toEqual([
       0, 1, 2, -1,
     ]);
+  });
+});
+
+// Polish lane H fix round (READ-F F7): the transaction page names a .cell change as its activity
+// rows do, by the name its .cell action states ("verification.cell arrived"), not by its id
+describe('a .cell change in the balance changes', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  it('writes the name the transaction’s .cell action states', () => {
+    const ID = '0x0b340d49874bf09f050bf079b862d61a3e485ce4';
+    const [from, to, third] = feedSamples.objectTransfer.participants;
+    const named = activityRead({
+      ...feedSamples.objectTransfer,
+      protocolActions: [
+        {
+          protocol: 'dotcell',
+          protocolName: '.cell',
+          action: 'transfer',
+          metadata: { label: 'verification', name: 'verification.cell', id: ID, changes: '[]' },
+        },
+      ],
+      recognizedTypes: [ITEM_TYPE.dotcell],
+      participants: [
+        {
+          ...from,
+          itemDeltas: [
+            {
+              kind: 'identity',
+              standard: 'dotcell',
+              identityId: ID,
+              delta: -1,
+              movement: 'transfer',
+            },
+          ],
+        },
+        {
+          ...to,
+          itemDeltas: [
+            {
+              kind: 'identity',
+              standard: 'dotcell',
+              identityId: ID,
+              delta: 1,
+              movement: 'transfer',
+            },
+          ],
+        },
+        third,
+      ],
+    } as never);
+    stubChartWidth(912);
+    render(<BalanceChanges activity={named} fee="64119" compensation={null} />);
+    expect(screen.getAllByText('verification.cell')).toHaveLength(2);
+    expect(document.body).not.toHaveTextContent('0x0b340d49');
   });
 });

@@ -67,8 +67,11 @@ describe('chart page hints (C10)', () => {
     const { container } = render(<ChartDetail slug="hodl-wave" />);
     const readouts = await screen.findAllByRole('status', { name: /readout$/ });
     expect(readouts.length).toBeGreaterThanOrEqual(2);
+    // re-pinned on purpose (polish 2026-11-26, 2.4): idle, a readout reads the last complete day
+    // (it said "A day on the chart reads its value here.")
     for (const readout of readouts) {
-      expect(readout).toHaveTextContent(/^A day on the chart reads its value here\.tap or hover$/);
+      expect(readout).toHaveTextContent(/^2024-01-02 · .+tap or hover$/);
+      expect(readout).not.toHaveTextContent(/reads its value here/);
     }
     expect(sectionsWithManyHints(container)).toEqual([]);
     fireEvent.click(screen.getByRole('button', { name: 'How to read and zoom this chart' }));

@@ -4,6 +4,7 @@ import { COMPOSITION_TIER_LABELS, type CompositionTier } from '@/lib/asset-utils
 import { COMPOSITION_BADGES } from '@/lib/design-tokens';
 import { color, type PaletteKey } from '@/lib/palette';
 import { CompositionMark } from '@/components/ui/composition-mark';
+import { countShown, ZERO_WORDS } from '@/lib/control-row-fit';
 import { cn } from '@/lib/utils';
 
 // Consistency round C8 (Main.dc.html, Address.dc.html): what a set of objects is made of, on the
@@ -125,6 +126,20 @@ export interface CompositionSetProps {
   label?: string;
   /** The right-hand meta word on the first line. */
   aside?: ReactNode;
+  /**
+   * The page states the set's size above it (a collection's "objects live" figure): the line says
+   * how many are fully on-chain without "of M" ("all", "none" or the count), and a tier that holds
+   * the whole set reads "all" in the legend (polish lane H, 2.3: a cluster's 5,040 stood in its
+   * figure, "5,040 of 5,040 fully on-chain" and "BTC+CKB 5,040").
+   */
+  totalStated?: boolean;
+  /**
+   * Whether the set draws its first line, "N of M fully on-chain" with its caption and aside (the
+   * default). The inventory's objects view states it in its class tab's title instead (polish
+   * 2026-11-26, finding 2.5: the line stood between the tabs and the list), drawing the bar and its
+   * filter chips alone.
+   */
+  line?: boolean;
   /** The inventory filters by tier: the legend becomes the filter chips, "All" first. */
   filter?: {
     selected: string | undefined;
@@ -141,6 +156,8 @@ export function CompositionSet({
   caption,
   label = 'Object composition',
   aside = 'composition',
+  totalStated = false,
+  line = true,
   filter,
   className,
 }: CompositionSetProps) {
@@ -156,7 +173,11 @@ export function CompositionSet({
   const legend = TIERS.filter((t) => t !== 'decode_pending' || counts.decode_pending > 0);
   const shares = TIERS.filter((t) => counts[t] > 0);
   const said = caption === undefined ? defaultCaption(counts) : caption;
-  const entry = (tier: CompositionTier) => {
+  // `chip`: the entry is a filter chip, which follows the filter chips' one rule (lib/control-row-fit
+  // `countShown`; polish 2.6, I2): a zero writes no number, says "(none)" to a reader, is quiet
+  // unless chosen and still filters; the legend keeps its zeros, a datum. `chosen`: its chip is the
+  // filter's value, bright as a chosen chip is.
+  const entry = (tier: CompositionTier, chip = false, chosen = false) => {
     const v = counts[tier];
     const zero = v === 0;
     return (
@@ -170,7 +191,15 @@ export function CompositionSet({
         />
         <CompositionMark tier={tier} size={16} className={cn(!onchain(tier) && 'opacity-50')} />
         <span
-          className={cn(zero ? 'text-text-dim' : onchain(tier) ? 'font-medium' : 'text-text')}
+          className={cn(
+            zero
+              ? chosen
+                ? 'text-text-bright'
+                : 'text-text-dim'
+              : onchain(tier)
+                ? 'font-medium'
+                : 'text-text'
+          )}
           style={
             !zero && onchain(tier)
               ? {
@@ -183,30 +212,44 @@ export function CompositionSet({
           }
         >
           {COMPOSITION_TIER_LABELS[tier]}
-        </span>{' '}
-        <span
-          data-count
-          className={cn('tabular-nums', zero ? 'text-text-dim' : 'text-text-bright')}
-        >
-          {n(v)}
         </span>
+        {(!chip || countShown(v)) && (
+          <>
+            {' '}
+            <span
+              data-count
+              className={cn('tabular-nums', zero ? 'text-text-dim' : 'text-text-bright')}
+            >
+              {totalStated && v === total && total > 0 ? 'all' : n(v)}
+            </span>
+          </>
+        )}
+        {chip && zero && <span className="sr-only">{ZERO_WORDS}</span>}
       </>
     );
   };
   return (
     <div role="group" aria-label={label} className={cn('min-w-0', className)}>
-      <div className="text-body flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5">
-        <span>
-          <span className="text-text-bright font-medium tabular-nums">
-            {n(fully)} of {n(total)}
-          </span>{' '}
-          <span className="text-text">
-            {noun === 'objects' ? '' : `${noun} are `}fully on-chain
+      {line && (
+        <div className="text-body flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5">
+          <span>
+            <span className="text-text-bright font-medium tabular-nums">
+              {!totalStated
+                ? `${n(fully)} of ${n(total)}`
+                : fully === 0
+                  ? 'none'
+                  : fully === total
+                    ? 'all'
+                    : n(fully)}
+            </span>{' '}
+            <span className="text-text">
+              {noun === 'objects' ? '' : `${noun} are `}fully on-chain
+            </span>
+            {said && <span className="text-text-dim"> · {said}</span>}
           </span>
-          {said && <span className="text-text-dim"> · {said}</span>}
-        </span>
-        {aside && <span className="text-text-dim text-meta">{aside}</span>}
-      </div>
+          {aside && <span className="text-text-dim text-meta">{aside}</span>}
+        </div>
+      )}
       {/* an empty set has no bar: nothing to draw, and no empty container in its place */}
       {total > 0 && (
         <div
@@ -215,7 +258,7 @@ export function CompositionSet({
             .map((t) => `${COMPOSITION_TIER_LABELS[t]} ${n(counts[t])}`)
             .join(', ')}`}
           // no track: a composition fills its whole bar, so nothing under it can show as empty
-          className="mt-2 flex h-2 gap-0.5 overflow-hidden"
+          className={cn('flex h-2 gap-0.5 overflow-hidden', line && 'mt-2')}
         >
           {shares.map((t) => (
             <span
@@ -251,14 +294,13 @@ export function CompositionSet({
               data-tier={tier}
               data-zero={counts[tier] === 0 || undefined}
               aria-pressed={filter.selected === tier}
-              disabled={counts[tier] === 0 && filter.selected !== tier}
               onClick={() => filter.onSelect(tier)}
               className={cn(
-                'inline-flex h-7 items-center gap-1.5 border px-2.5 disabled:cursor-default',
+                'inline-flex h-7 items-center gap-1.5 border px-2.5',
                 filter.selected === tier ? 'border-jade' : 'border-base-border'
               )}
             >
-              {entry(tier)}
+              {entry(tier, true, filter.selected === tier)}
             </button>
           ))}
         </div>

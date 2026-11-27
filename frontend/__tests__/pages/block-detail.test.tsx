@@ -4,7 +4,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { onlineManager } from '@tanstack/react-query';
 import { ErrorBoundary } from '@/components/error-boundary';
-import { render } from '@/__tests__/utils/test-utils';
+import { render, createTestQueryClient } from '@/__tests__/utils/test-utils';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { loadUnderStillClock, T0, tick } from '@/__tests__/utils/still-clock';
 import { factsOf } from '@/__tests__/utils/facts';
 import { textPx } from '@/lib/type-metrics';
@@ -195,6 +196,120 @@ describe('BlockDetailPage', () => {
     );
   });
 
+  // Polish lane H (2.4): a reward not paid yet is said in the chain's words — the cellbase of the
+  // block that pays it (N + 11, the API's `rewardFinalizesAt`) and how many blocks until it is
+  // mined — and a block not mined yet is no link. It said "Not finalized yet", and the evidence
+  // tier "it is not indexed yet", as if the rule were the indexer's delay.
+  it('says where a reward not paid yet is paid, in the chain’s words, and links no block not mined', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({
+      ...mockBlock,
+      confirmations: 3, // the tip is #8,775,640, nine blocks before #8,775,649 pays the reward
+      miningReward: null,
+      miningRewardTxHash: null,
+      rewardBreakdown: null,
+      rewardPaidAtBlock: null,
+    });
+    render(<BlockDetailPage />);
+    const strip = await screen.findByRole('group', { name: 'Block status' });
+    expect(factsOf(strip)[3]).toEqual([
+      'reward',
+      'paid by the cellbase of #8,775,649 · in 9 blocks',
+    ]);
+    expect(screen.queryByRole('link', { name: '#8,775,649' })).toBeNull();
+    expect(document.body).not.toHaveTextContent(/not finalized|not indexed/i);
+    expect(screen.getByText(/The reward is paid by the cellbase of/)).toHaveTextContent(
+      'The reward is paid by the cellbase of #8,775,649, in 9 blocks.'
+    );
+  });
+
+  // Fix round (READ-F F1): "in K blocks" counts while the page is open. The block read follows
+  // the page's own tip (the status line's ['network-stats'], observed, no read of its own) while
+  // its reward is pending, so K falls with each block and the line turns into its paid form, with
+  // #N+11 a link, once that block pays it. It stood at its first answer for as long as the page
+  // was open.
+  it('counts the blocks to its reward down with the page’s tip, then says it paid', async () => {
+    const pending = (confirmations: number) => ({
+      ...mockBlock,
+      confirmations,
+      miningReward: null,
+      miningRewardTxHash: null,
+      rewardBreakdown: null,
+      rewardPaidAtBlock: null,
+    });
+    vi.mocked(api.getBlock).mockResolvedValue(pending(3));
+    const client = createTestQueryClient();
+    const tipAt = (height: number) =>
+      act(() => {
+        client.setQueryData(['network-stats'], {
+          latestBlock: height,
+          latestBlockHash: `0x${height.toString(16).padStart(64, '0')}`,
+        });
+      });
+    tipAt(8_775_640);
+    render(
+      <QueryClientProvider client={client}>
+        <BlockDetailPage />
+      </QueryClientProvider>
+    );
+    const strip = await screen.findByRole('group', { name: 'Block status' });
+    expect(factsOf(strip)[3]).toEqual([
+      'reward',
+      'paid by the cellbase of #8,775,649 · in 9 blocks',
+    ]);
+    // a block later
+    vi.mocked(api.getBlock).mockResolvedValue(pending(4));
+    tipAt(8_775_641);
+    await waitFor(() =>
+      expect(factsOf(screen.getByRole('group', { name: 'Block status' }))[3]).toEqual([
+        'reward',
+        'paid by the cellbase of #8,775,649 · in 8 blocks',
+      ])
+    );
+    // the paying block is mined and the reward served
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, confirmations: 12 });
+    tipAt(8_775_649);
+    await waitFor(() =>
+      expect(factsOf(screen.getByRole('group', { name: 'Block status' }))[3]).toEqual([
+        'reward',
+        '100 CKB · paid in #8,775,649',
+      ])
+    );
+    expect(
+      within(screen.getByRole('group', { name: 'Block status' })).getByRole('link', {
+        name: '#8,775,649',
+      })
+    ).toHaveAttribute('href', '/mainnet/blocks/8775649');
+    // paid: a new tip asks it no more
+    const asked = vi.mocked(api.getBlock).mock.calls.length;
+    tipAt(8_775_650);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(vi.mocked(api.getBlock).mock.calls.length).toBe(asked);
+  });
+
+  // Fix round (READ-F F2): #N+11 is in the store but the reward is not served yet (the node a
+  // block ahead of the store): the page says the protocol's fact with the paying block as a link,
+  // no amount, and never the error page.
+  it('names the paying block, linked, while its reward is not served yet, and draws the page', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({
+      ...mockBlock,
+      confirmations: 12, // the tip is #8,775,649, the paying block itself
+      miningReward: null,
+      miningRewardTxHash: null,
+      rewardBreakdown: null,
+      rewardPaidAtBlock: null,
+    });
+    render(<BlockDetailPage />);
+    const strip = await screen.findByRole('group', { name: 'Block status' });
+    expect(factsOf(strip)[3]).toEqual(['reward', 'paid by the cellbase of #8,775,649']);
+    expect(within(strip).getByRole('link', { name: '#8,775,649' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/8775649'
+    );
+    expect(screen.getByText(/The reward is paid by the cellbase of/)).toHaveTextContent(
+      /^The reward is paid by the cellbase of #8,775,649\.$/
+    );
+  });
+
   // Lane D2b: the block's strip stands in one row at 1280 (its content is 1,232 px): the note "N s
   // after its parent" made it 1,327.6 px and two rows; it is a fact of the evidence tier now. The
   // arithmetic, from the strip as drawn, with the widest real values: a 20,000,000-confirmation
@@ -206,6 +321,9 @@ describe('BlockDetailPage', () => {
       ...mockBlock,
       confirmations: 20_000_000,
       rewardPaidAtBlock: 21_000_011,
+      // re-pinned on purpose (polish lane H, 2.4): the page refuses a payer other than the one the
+      // protocol names, so the API's two fields agree
+      rewardFinalizesAt: 21_000_011,
     });
     render(<BlockDetailPage />);
     const strip = await screen.findByRole('group', { name: 'Block status' });
@@ -497,6 +615,100 @@ describe('BlockDetailPage', () => {
       .getByText('0x00112233445566778899')
       .closest('[data-testid="block-proposal-row"]') as HTMLElement;
     expect(ownRow).not.toHaveTextContent(/uncle/);
+  });
+
+  // Polish lane H (2.4): a proposal no transaction committed is said in the chain's words: its
+  // window (the block's height + 2 … + 10, which closes one block before the block that pays this
+  // block's reward) has closed with no commitment, or it runs on to a block not mined yet (no
+  // link). It said "No indexed commitment in its proposal window."
+  it('says a proposal is not committed in its window, or not yet, in the chain’s words', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 1 });
+    const proposal = {
+      proposalIndex: 0,
+      proposalId: '0x00112233445566778899',
+      committedTxHash: null,
+      committedBlockNumber: null,
+      uncle: null,
+    };
+    vi.mocked(api.getBlockProposals).mockResolvedValue([proposal]);
+    const { unmount } = render(<BlockDetailPage />);
+    const row = (await screen.findByText('0x00112233445566778899')).closest(
+      '[data-testid="block-proposal-row"]'
+    ) as HTMLElement;
+    // re-pinned on purpose (fix round, READ-F F9): the window's end is the API's (the proposal
+    // fees' `commitWindow.to`, here complete), one path; it was the page's `rewardFinalizesAt − 1`
+    await waitFor(() =>
+      expect(row).toHaveTextContent('Not committed in its proposal window, to #8,775,648.')
+    );
+    expect(document.body).not.toHaveTextContent(/indexed commitment/);
+    unmount();
+    vi.mocked(api.getBlockProposalFees).mockResolvedValue({
+      number: mockBlock.number,
+      hash: mockBlock.hash,
+      commitWindow: { from: mockBlock.number + 2, to: mockBlock.number + 10 },
+      complete: false,
+      fees: '0',
+      transactionsCount: 0,
+      committedIn: [],
+      transactions: [],
+    });
+    render(<BlockDetailPage />);
+    const open = (await screen.findByText('0x00112233445566778899')).closest(
+      '[data-testid="block-proposal-row"]'
+    ) as HTMLElement;
+    await waitFor(() =>
+      expect(open).toHaveTextContent('Not committed yet; its window runs to #8,775,648.')
+    );
+    expect(within(open).queryByRole('link', { name: '#8,775,648' })).toBeNull();
+  });
+
+  // Fix round (READ-F F9): the final sentence stands only on a proposals read taken after the
+  // window was known complete: a proposals answer older than the window's completion is asked
+  // again first, so a commitment in the window's last block is never said to be missing.
+  it('asks the proposals again before saying a window closed with no commitment', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 1 });
+    const proposal = {
+      proposalIndex: 0,
+      proposalId: '0x00112233445566778899',
+      committedTxHash: null,
+      committedBlockNumber: null,
+      uncle: null,
+    };
+    const committed = {
+      ...proposal,
+      committedTxHash: `0x${'5a'.repeat(32)}`,
+      committedBlockNumber: mockBlock.number + 10,
+    };
+    // the proposals answer first, from before the window's last block; the fees, later, say the
+    // window is complete
+    vi.mocked(api.getBlockProposals)
+      .mockResolvedValueOnce([proposal])
+      .mockResolvedValue([committed]);
+    let completeFees!: () => void;
+    vi.mocked(api.getBlockProposalFees).mockReturnValue(
+      new Promise((done) => {
+        completeFees = () =>
+          done({
+            number: mockBlock.number,
+            hash: mockBlock.hash,
+            commitWindow: { from: mockBlock.number + 2, to: mockBlock.number + 10 },
+            complete: true,
+            fees: '0',
+            transactionsCount: 0,
+            committedIn: [],
+            transactions: [],
+          });
+      })
+    );
+    render(<BlockDetailPage />);
+    const row = (await screen.findByText('0x00112233445566778899')).closest(
+      '[data-testid="block-proposal-row"]'
+    ) as HTMLElement;
+    expect(row).not.toHaveTextContent('Not committed in its proposal window');
+    await new Promise((r) => setTimeout(r, 5));
+    act(() => completeFees());
+    await waitFor(() => expect(row).toHaveTextContent(/→ .* in #8,775,648/));
+    expect(row).not.toHaveTextContent('Not committed');
   });
 
   it('lists uncle-carried proposals of a block with no proposals of its own', async () => {

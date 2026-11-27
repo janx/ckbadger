@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { render, screen, fireEvent, within } from '@/__tests__/utils/test-utils';
 import { SequencingGel } from '@/components/ui/sequencing-gel';
 import { AlleleGel } from '@/components/ui/allele-gel';
+import { alleleGelLayout, alleleGelMinimum } from '@/lib/allele-gel-layout';
 import { alleleLanes, geneOrder, genotypePoints, sequencingGenes } from '@/lib/dob-genes';
 import { BITCOIN_COLORS, GENE_COLORS } from '@/lib/design-tokens';
 import type { AlleleLane } from '@/lib/dob-genes';
@@ -143,8 +144,10 @@ describe('AlleleGel (Collection board, OB-4 / OB-C2)', () => {
       container.querySelector('[data-lane="Color"] [data-allele="Water Veins"] title')!.textContent
     ).toBe('Color = Water Veins: 20 of 90 (22.22%)');
     // the count is one unit (B3 round 4, task 3): the caption is read across its span
+    // re-pinned on purpose (fix round, READ-F F4): a gel the page states no figure for names its
+    // base (with the page's figure equal to it, "share of all objects": objects-visual-pass)
     expect(
-      screen.getByText(fullText(/band thickness = share of all 90 objects/))
+      screen.getByText(fullText(/band thickness = share of the 90 DOB objects, common/))
     ).toBeInTheDocument();
   });
 
@@ -469,7 +472,11 @@ describe('SequencingGel at the measured width (V3)', () => {
     expect(narrower.querySelectorAll('[data-gel-row]')).toHaveLength(2);
   });
 
-  it('refuses only a box that cannot hold one lane of 14 px beside its 38 px ruler', () => {
+  // Re-pinned on purpose (polish 2026-11-26, lane J): a box narrower than one lane of 14 px beside
+  // the 38 px ruler is no room to draw yet (the width hook's minimum, the map's own floor): the map
+  // holds its box and draws nothing, never throws (a full-page capture lays a page out in a 1 px
+  // viewport for a frame; it threw "a 51 px DNA map cannot hold …" and the page fell).
+  it('draws from one lane of 14 px beside its 38 px ruler, and holds its box under that', () => {
     stubChartWidth(52);
     const { container, unmount } = render(<ControlledGel />);
     expect(container.querySelectorAll('[data-gel-row]')).toHaveLength(16);
@@ -477,10 +484,8 @@ describe('SequencingGel at the measured width (V3)', () => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     stubChartWidth(51);
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    expect(() => render(<ControlledGel />)).toThrow(
-      /Nervape 3x: a 51 px DNA map cannot hold one lane of 14 px beside its 38 px ruler/
-    );
+    const narrow = render(<ControlledGel />).container;
+    expect(narrow.querySelectorAll('[data-gel-row]')).toHaveLength(0);
   });
 
   // Readability plan 2026-11-18, lane F3 (the figures' text budgets): at the 12 px floor every word
@@ -713,12 +718,17 @@ describe('AlleleGel at the measured width (R3, responsive V2)', () => {
   // Re-pinned with PB-04: with no tag always shown there is no left margin, so the narrowest box
   // that still holds a 12 px lane is 34 px (the 22 px right edge and one lane), not 96. Re-pinned
   // with readability F3: the floor is 16 px (a turned 12 px caption's line and a pixel), so 38 px.
-  it('throws on a box too narrow for one lane at the floor instead of drawing an empty gel', () => {
+  // Re-pinned on purpose (polish 2026-11-26, lane J): the gel's floor is its minimum, so a box
+  // under it is no room to draw yet: the gel draws nothing (never an empty gel) and does not throw;
+  // its layout still refuses a box it is given that cannot hold a lane.
+  it('holds its box under one lane at the floor instead of drawing an empty gel; its layout refuses it', () => {
     stubChartWidth(30);
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    expect(() => render(<AlleleGel lanes={lanes} total={90} subject="Nervape 3x" />)).toThrow(
-      /Nervape 3x: a 30 px allele gel cannot hold a 16 px lane/
-    );
+    const { container } = render(<AlleleGel lanes={lanes} total={90} subject="Nervape 3x" />);
+    expect(container.querySelector('svg')).toBeNull();
+    expect(alleleGelMinimum()).toBe(38);
+    expect(() =>
+      alleleGelLayout({ genes: lanes.map((l) => l.gene), width: 30, subject: 'Nervape 3x' })
+    ).toThrow(/Nervape 3x: a 30 px allele gel cannot hold a 16 px lane/);
   });
 });
 

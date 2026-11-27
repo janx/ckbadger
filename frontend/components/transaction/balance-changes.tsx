@@ -1,5 +1,6 @@
 'use client';
 import { ItemDeltaFact, readable } from '@/components/activity-event-row';
+import { dotcellNames } from '@/lib/protocol-action-meta';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { formatOccupiedDelta } from '@/lib/occupied';
 import { orderParticipants } from '@/lib/participant-order';
@@ -10,6 +11,7 @@ import { useElementWidth } from '@/hooks/useElementWidth';
 import type { GlobalActivity, ParticipantInfo } from '@/lib/api';
 import { balanceNet } from '@/lib/tx-detail-model';
 import { cn } from '@/lib/utils';
+import { columnVoice } from '@/lib/column-rule';
 import type { ShortSize } from '@/lib/shorten';
 import { shortChars, WIDEST_OCCUPIED_CHANGE } from '@/lib/list-bounds';
 import { SHORT_FORMS } from '@/lib/shorten';
@@ -83,11 +85,31 @@ function LockLabel({
   );
 }
 
-function Items({ participant, size }: { participant: ParticipantInfo; size: ShortSize }) {
+function Items({
+  participant,
+  size,
+  names,
+}: {
+  participant: ParticipantInfo;
+  size: ShortSize;
+  /** The names the transaction's own `.cell` actions state, by id (`dotcellNames`). */
+  names: ReadonlyMap<string, string>;
+}) {
   return (
     <>
       {participant.itemDeltas.map((item, j) => (
-        <ItemDeltaFact key={j} item={item} size={size} />
+        <ItemDeltaFact
+          key={j}
+          item={item}
+          size={size}
+          // a .cell change by the name its action states, as the activity rows write it (polish
+          // lane H fix round, READ-F F7)
+          name={
+            item.kind === 'identity' && item.standard === 'dotcell'
+              ? names.get(item.identityId.toLowerCase())
+              : undefined
+          }
+        />
       ))}
     </>
   );
@@ -149,12 +171,19 @@ export function BalanceChanges({
   fee: string;
   compensation: bigint | null;
 }) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(1);
   const form = balanceForm(width);
+  const names = dotcellNames(activity.protocolActions);
   // the order a reader needs (lane P1 follow-up; review chain-b): who gave, then who got, each
   // the largest first, as the feed and What moved order them; the Net row, with the fee, last. Read
   // in the section's boundary, so a value it cannot read fails the section in place.
   const parties = () => balanceOrder(activity.participants);
+  // the lists' one rule of the empty (polish 2.6, lib/column-rule.ts): a party says its items,
+  // none where it moved none; a transaction where no party moved one draws no Items column (its
+  // last track stays, for the Net row's note)
+  const itemsDrawn = !columnVoice(
+    activity.participants.map((p) => (p.itemDeltas.length > 0 ? String(p.itemDeltas.length) : null))
+  ).empty;
   const net = () =>
     balanceNet({
       hash: activity.txHash,
@@ -183,7 +212,7 @@ export function BalanceChanges({
                 <span role="columnheader" className="text-right">
                   Occupied
                 </span>
-                <span role="columnheader">Items</span>
+                {itemsDrawn && <span role="columnheader">Items</span>}
               </div>
               {parties().map((p, i) => (
                 <div
@@ -208,9 +237,11 @@ export function BalanceChanges({
                       `transaction ${activity.txHash}, party ${partyKey(p, i)}`
                     )}
                   </span>
-                  <span role="cell" className="flex min-w-0 flex-wrap gap-x-3.5 gap-y-0.5">
-                    <Items participant={p} size="row" />
-                  </span>
+                  {itemsDrawn && (
+                    <span role="cell" className="flex min-w-0 flex-wrap gap-x-3.5 gap-y-0.5">
+                      <Items participant={p} size="row" names={names} />
+                    </span>
+                  )}
                 </div>
               ))}
               <div
@@ -291,7 +322,7 @@ export function BalanceChanges({
                         data-line="items"
                         className="text-small flex flex-wrap items-baseline gap-x-3.5 gap-y-0.5"
                       >
-                        <Items participant={p} size={size} />
+                        <Items participant={p} size={size} names={names} />
                       </div>
                     )}
                   </li>
@@ -317,7 +348,7 @@ export function BalanceChanges({
                       data-role="items"
                       className="text-small flex min-w-0 flex-wrap items-baseline gap-x-3.5 gap-y-0.5"
                     >
-                      <Items participant={p} size={size} />
+                      <Items participant={p} size={size} names={names} />
                     </div>
                     <div
                       data-role="occupied"

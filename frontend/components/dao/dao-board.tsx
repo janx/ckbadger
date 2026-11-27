@@ -412,7 +412,7 @@ function issuanceParts(statistics: DaoStatistics) {
  * use — and the protocol notes are tier 2 ("How the Nervos DAO works").
  */
 function Issuance({ statistics }: Pick<Props, 'statistics'>) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(1);
   const { mining, compensation, burnt, claimed, unclaimed, total, liveCells } =
     issuanceParts(statistics);
   const issuanceEmpty = total === BigInt(0);
@@ -638,7 +638,7 @@ function DepositLife() {
  * inside the segments that fit (R9), a legend, and the line naming the block.
  */
 function CapacityUse({ statistics }: { statistics: DaoStatistics }) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(1);
   const issued = parseShannons(statistics.tipTotalIssuance, 'DAO C at statistics anchor');
   const occupied = parseShannons(
     statistics.tipProtocolOccupiedCapacity,
@@ -759,7 +759,7 @@ function plural(count: number, word: string): string {
  */
 function Windows({ evidence }: { evidence: DaoEvidence }) {
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
-  const [barRef, barWidth] = useElementWidth<HTMLDivElement>();
+  const [barRef, barWidth] = useElementWidth<HTMLDivElement>(1);
   const max = evidence.windows.reduce((largest, row) => {
     const value = parseShannons(row.capacity, 'window capacity');
     return value > largest ? value : largest;

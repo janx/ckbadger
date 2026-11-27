@@ -1,11 +1,12 @@
 'use client';
 
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
 import { queryOptions, useQueries, useQuery } from '@tanstack/react-query';
 import type { FirstReads } from '@/lib/first-reads';
 import type { CursorWalk } from '@/lib/pagination';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
+import { useKnownTip } from '@/hooks/useLiveHead';
 import Link from '@/components/ui/link';
 import { ExternalLink } from '@/components/ui/external-link';
 import { useParams, useRouter } from '@/src/navigation';
@@ -24,6 +25,7 @@ import { BlockPosition } from '@/components/blocks/block-position';
 import { BlockTransactionsTable } from '@/components/blocks/block-transactions-table';
 import { RewardBreakdown, RewardPaidBy } from '@/components/blocks/reward-breakdown';
 import { decodeDaoHeader } from '@/lib/dao-header';
+import { rewardPayment } from '@/lib/block-reward';
 import { DaoHeaderFields } from '@/components/blocks/dao-header-fields';
 import { getUncleDetailHref } from '@/lib/detail-routes';
 import { Pager } from '@/components/ui/pager';
@@ -39,7 +41,6 @@ import {
   type GlobalActivity,
   type Transaction,
 } from '@/lib/api';
-import { ParticipantRefView } from '@/components/participant-ref';
 import { isBadRequestApiError } from '@/lib/api-errors';
 import { ReadFailure } from '@/components/read-failure';
 import { isEditableElement } from '@/lib/search-focus';
@@ -62,13 +63,32 @@ function committedBlock(block: number | null, txHash: string): number {
   return block;
 }
 
-/** The block itself (asked again every 3 s while its cycles are being calculated). */
+/**
+ * The block itself, asked again every 3 s while its cycles are being calculated, and every
+ * second while its paying block is mined but its reward not served yet (`rewardDue`: the node a
+ * block ahead of the store; fix round, READ-F F2).
+ */
 const blockQuery = (id: string) =>
   queryOptions({
     queryKey: ['block', id] as const,
     queryFn: () => api.getBlock(id),
-    refetchInterval: (query) => (query.state.data?.cyclesStatus === 'pending' ? 3000 : false),
+    refetchInterval: (query) =>
+      query.state.data && rewardDue(query.state.data)
+        ? 1000
+        : query.state.data?.cyclesStatus === 'pending'
+          ? 3000
+          : false,
   });
+
+/** Its paying block is at or below the tip and its reward not served yet (`rewardPayment`'s due). */
+function rewardDue(block: Block): boolean {
+  return (
+    block.number > 0 &&
+    block.miningReward === null &&
+    block.rewardFinalizesAt !== null &&
+    block.rewardFinalizesAt <= block.number + block.confirmations - 1
+  );
+}
 
 /** A page of the block's transactions, at the walk's stand. */
 const blockTransactionsQuery = (
@@ -122,13 +142,19 @@ const neighboursQuery = (blockNumber: number | undefined) =>
     queryFn: () => api.getBlocks({ cursor: String(blockNumber! + 3), limit: 50 }),
   });
 
-/** The fees of the proposals this block's reward pays for. */
+/**
+ * The fees of the proposals this block's reward pays for, and their commitment window as the API
+ * states it (`commitWindow`, `complete`): asked for a paid reward's breakdown and for a block with
+ * proposals, whose rows say whether their window has closed (fix round, READ-F F9: the window's end
+ * was the page's own `rewardFinalizesAt − 1`, a second path).
+ */
 const proposalFeesQuery = (blockNumber: number | undefined) =>
   queryOptions({
     queryKey: ['block-proposal-fees', blockNumber] as const,
     queryFn: () => api.getBlockProposalFees(blockNumber!),
   });
-const asksProposalFees = (block: Block) => block.rewardBreakdown !== null;
+const asksProposalFees = (block: Block) =>
+  block.rewardBreakdown !== null || (block.number > 0 && asksProposals(block));
 
 /** One of the block's uncles, by its index. */
 const uncleQuery = (blockNumber: number | undefined, index: number) =>
@@ -189,10 +215,11 @@ export default function BlockDetailPage() {
     ...blockActivitiesQuery(block?.number, activityPagination, pageSize),
     enabled: !!block,
   });
-  const { data: proposals, error: proposalsError } = useQuery({
+  const proposalsRead = useQuery({
     ...proposalsQuery(id as string),
     enabled: !!block && asksProposals(block),
   });
+  const { data: proposals, error: proposalsError } = proposalsRead;
   const neighbours = useQuery({ ...neighboursQuery(block?.number), enabled: !!block });
   const proposalFees = useQuery({
     ...proposalFeesQuery(block?.number),
@@ -216,6 +243,48 @@ export default function BlockDetailPage() {
   // bars are drawn on the block's own consensus limits, which its read carries (lane C), so no
   // other read decides them. Once: a later tab or page says it is loading in the list's place.
   const firstScreen = useAnsweredOnce([read, activities, transactions].some(isAwaited));
+  // While its reward is pending (the paying block above the tip), the block is read again each
+  // time the page's tip moves: "in K blocks" counts down and turns into the paid form (fix round,
+  // READ-F F1). The tip is the status line's (`useKnownTip`, observed, no read of its own: one
+  // clock); a paid reward, or a due one (asked every second by its query), follows no tip.
+  const tip = useKnownTip();
+  const tipRead = useRef(tip);
+  const rewardPending =
+    !!block &&
+    block.number > 0 &&
+    block.miningReward === null &&
+    !rewardDue(block) &&
+    block.rewardFinalizesAt !== null;
+  // The proposals' window, as the proposal fees state it: while it is open the proposals and the
+  // window are read again on each tip too. A row says its window closed with no commitment only on
+  // a proposals read taken after the window was known complete; an older one is asked again first
+  // (READ-F F9: two reads of different moments made one final-sounding sentence).
+  const windowOpen = proposalFees.data !== undefined && !proposalFees.data.complete;
+  const windowClosedAsRead =
+    proposalFees.data?.complete === true &&
+    proposalsRead.dataUpdatedAt >= proposalFees.dataUpdatedAt &&
+    !proposalsRead.isFetching;
+  const { refetch } = read;
+  const { refetch: refetchProposals } = proposalsRead;
+  const { refetch: refetchFees } = proposalFees;
+  useEffect(() => {
+    const before = tipRead.current;
+    tipRead.current = tip;
+    if (before === null || tip === null || before === tip) return;
+    if (rewardPending) void refetch();
+    if (windowOpen) {
+      void refetchFees();
+      void refetchProposals();
+    }
+  }, [tip, rewardPending, windowOpen, refetch, refetchFees, refetchProposals]);
+  const proposalsOlderThanWindow =
+    proposalFees.data?.complete === true &&
+    proposalsRead.data !== undefined &&
+    proposalsRead.dataUpdatedAt < proposalFees.dataUpdatedAt &&
+    !proposalsRead.isFetching;
+  useEffect(() => {
+    if (proposalsOlderThanWindow) void refetchProposals();
+  }, [proposalsOlderThanWindow, refetchProposals]);
   useEffect(() => {
     if (!block) return;
     const navigate = (event: KeyboardEvent) => {
@@ -308,6 +377,7 @@ export default function BlockDetailPage() {
     dao: block.rawHeader.dao,
   };
   const dao = decodeDaoHeader(block.rawHeader.dao, `Block ${block.number}`);
+  const reward = rewardPayment(block);
   // Proposals are a second read: an uncle this block read does not list (a reorg between the
   // two) is shown as text, not linked by a guessed position (#6).
   const uncleIndex = (hash: string) => block.uncles.findIndex((uncle) => uncle.hash === hash);
@@ -416,28 +486,42 @@ export default function BlockDetailPage() {
               },
               {
                 label: 'reward',
-                // genesis is mined by no one: its reward is not pending, there is none
+                // In the chain's words (polish lane H, 2.4): genesis has none; a paid reward, and
+                // the block whose cellbase paid it; else the block whose cellbase will pay it and
+                // the blocks still to be mined, that block no link while it is not mined (it said
+                // "Not finalized yet", as if the protocol's delay were the indexer's).
                 value:
-                  block.miningReward !== null ? (
+                  reward.kind === 'paid' ? (
                     <CkbAmount
                       form="exact"
-                      shannons={parseShannons(block.miningReward, `block ${block.number} reward`)}
+                      shannons={reward.reward}
                       signed={false}
                       tone="inherit"
                     />
-                  ) : block.number === 0 ? (
-                    'None: genesis has no miner'
+                  ) : reward.kind === 'pending' ? (
+                    `paid by the cellbase of ${formatBlockNumber(reward.at)}`
+                  ) : reward.kind === 'due' ? (
+                    // the paying block is mined, its reward not served yet: the block, a link
+                    <>
+                      paid by the cellbase of{' '}
+                      <Link look="inline" href={`/blocks/${reward.at}`}>
+                        {formatBlockNumber(reward.at)}
+                      </Link>
+                    </>
                   ) : (
-                    'Not finalized yet'
+                    'None: genesis has no miner'
                   ),
-                note: block.rewardPaidAtBlock !== null && (
-                  <>
-                    paid in{' '}
-                    <Link look="inline" href={`/blocks/${block.rewardPaidAtBlock}`}>
-                      {formatBlockNumber(block.rewardPaidAtBlock)}
-                    </Link>
-                  </>
-                ),
+                note:
+                  reward.kind === 'paid' ? (
+                    <>
+                      paid in{' '}
+                      <Link look="inline" href={`/blocks/${reward.at}`}>
+                        {formatBlockNumber(reward.at)}
+                      </Link>
+                    </>
+                  ) : reward.kind === 'pending' ? (
+                    unitNode(`in ${formatCount(reward.inBlocks, 'block')}`)
+                  ) : undefined,
               },
             ],
           }}
@@ -743,7 +827,27 @@ export default function BlockDetailPage() {
                             </Link>
                           </p>
                         ) : (
-                          <p className="text-text">No indexed commitment in its proposal window.</p>
+                          // in the chain's words (polish lane H, 2.4: "No indexed commitment in
+                          // its proposal window"): its window closed with no commitment, or it
+                          // runs to a block not mined yet, which is no link
+                          <p className="text-text max-w-measure">
+                            {windowClosedAsRead ? (
+                              <>
+                                Not committed in its proposal window, to{' '}
+                                <Link
+                                  look="inline"
+                                  href={`/blocks/${proposalFees.data!.commitWindow.to}`}
+                                >
+                                  {formatBlockNumber(proposalFees.data!.commitWindow.to)}
+                                </Link>
+                                .
+                              </>
+                            ) : proposalFees.data ? (
+                              `Not committed yet; its window runs to ${formatBlockNumber(proposalFees.data.commitWindow.to)}.`
+                            ) : (
+                              'Not committed yet.'
+                            )}
+                          </p>
                         )}
                       </article>
                     ))
@@ -1148,12 +1252,12 @@ function UncleRow({
 }
 
 /**
- * "Cellbase  reward for #N, to ckb1…xxxxxxxx" (R2b-a 1, BA-12; lane P1, the plan's P1 paragraph):
- * the block whose reward this cellbase pays, and to whom — its parties, the cells it creates, in
- * the row form — so its amount is not read as this block's own reward, which the status strip
- * states. The words are the row's statement, the reading ink; its links are inside the line. A
- * cellbase that pays no block's reward (block 0's) is headed "Cellbase" alone: its row says whom
- * it pays.
+ * "Cellbase  reward for #N" (R2b-a 1, BA-12; lane P1, the plan's P1 paragraph): the block whose
+ * reward this cellbase pays, so its amount is not read as this block's own reward, which the
+ * status strip states. To whom is its party line, under it (polish lane H, 7.2: the headline named
+ * the payee too, the same address one line above itself). The words are the row's statement, the
+ * reading ink; its link is inside the line. A cellbase that pays no block's reward (block 0's) is
+ * headed "Cellbase" alone.
  */
 function CellbaseHeadline({
   block,
@@ -1163,28 +1267,20 @@ function CellbaseHeadline({
   activity: Pick<GlobalActivity, 'txHash' | 'participants' | 'participantCount'>;
 }) {
   const pays = block.cellbasePays;
-  const paid = pays ? partiesPaid(activity) : null;
+  // the payee is named once, by the row's party line under this headline, with what it was paid
+  // (polish lane H, 7.2: the headline's ", to ckb1…" repeated that address one line above itself);
+  // so the row must draw every party the cellbase pays
+  if (pays) partiesPaid(activity);
   return (
     <>
       Cellbase
-      {pays && paid && (
+      {pays && (
         <span className="text-text font-normal">
           {' '}
           reward for{' '}
           <Link look="inline" href={`/blocks/${pays.hash}`}>
             {formatBlockNumber(pays.number)}
           </Link>
-          {paid.length > 0 && (
-            <>
-              , to{' '}
-              {paid.map((party, i) => (
-                <Fragment key={party.lockHash ?? party.lockHashPrefix ?? i}>
-                  {i > 0 && (i === paid.length - 1 ? ' and ' : ', ')}
-                  <ParticipantRefView participant={party} size="row" compact quiet look="inline" />
-                </Fragment>
-              ))}
-            </>
-          )}
         </span>
       )}
     </>
@@ -1192,7 +1288,7 @@ function CellbaseHeadline({
 }
 
 /**
- * Every party a cellbase that pays a block's reward pays, which its headline names. Every cellbase
+ * Every party a cellbase that pays a block's reward pays, which its row's party lines name. Every cellbase
  * after block 0 has one output at most (CKB's consensus: the cellbase verifier refuses more), so
  * it has one party at most, and the route draws every party of a row of at most six: a row that
  * draws fewer than it counts is refused. Block 0's cellbase is outside this: consensus verifies no

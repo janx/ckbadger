@@ -14,7 +14,6 @@ import { TRANSACTIONS_FORM_PX } from '@/app/transactions/page';
 import type { Transaction } from '@/lib/api';
 import {
   atContainerWidth,
-  dottedItems,
   phoneHeadPx,
   phoneLines,
   statedHeadPx,
@@ -201,7 +200,7 @@ describe('TransactionListTable (Transactions board, TX-25 / TX-26 / D5)', () => 
       within(table)
         .getAllByRole('columnheader')
         .map((h) => h.textContent)
-    ).toEqual(['Transaction', 'Block · age', 'What it did', 'Value, CKB', 'Fee, CKB', 'Cells']);
+    ).toEqual(['Transaction', 'Block · age', 'What it did', 'Received, CKB', 'Fee, CKB', 'Cells']);
   });
 
   // Re-pinned on purpose (lists lane P3): the bars and their ScaleHeader heads left the list (they
@@ -223,7 +222,8 @@ describe('TransactionListTable (Transactions board, TX-25 / TX-26 / D5)', () => 
       <TransactionListTable transactions={[{ ...transfer, txSize: 597000, cycles: 750_000_000 }]} />
     );
     const [card] = screen.getAllByTestId('transaction-row-mobile');
-    expect(phoneLines(card)[2].left).toMatch(/ · 597,000 B · 750,000,000 cycles$/);
+    // (I2, READ-E E7) the card's last line
+    expect(phoneLines(card).at(-1)!.left).toBe('597,000 B · 750,000,000 cycles');
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -234,7 +234,8 @@ describe('TransactionListTable (Transactions board, TX-25 / TX-26 / D5)', () => 
     atContainerWidth(608);
     render(<TransactionListTable transactions={[{ ...transfer, cycles: 1000 }]} />);
     const [card] = screen.getAllByTestId('transaction-row-mobile');
-    expect(phoneLines(card)[2].left).toMatch(/ · 1,000 cycles$/);
+    // (I2, READ-E E7) the card's last line
+    expect(phoneLines(card).at(-1)!.left).toMatch(/ · 1,000 cycles$/);
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
@@ -415,7 +416,7 @@ describe('TransactionListTable (Transactions board, TX-25 / TX-26 / D5)', () => 
     expect(names).toHaveLength(ROWS.length);
     const past: { row: string; column: string; text: string; past: number }[] = [];
     for (const [r, tr] of Array.from(table.querySelectorAll('tbody tr')).entries())
-      for (const column of ['Value, CKB', 'Fee, CKB', 'Cells']) {
+      for (const column of ['Received, CKB', 'Fee, CKB', 'Cells']) {
         const at = heads.indexOf(column);
         expect(at, column).toBeGreaterThan(-1);
         const td = tr.querySelectorAll('td')[at] as HTMLElement;
@@ -591,7 +592,8 @@ describe('TransactionListTable (Transactions board, TX-25 / TX-26 / D5)', () => 
       />
     );
     const [card] = screen.getAllByTestId('transaction-row-mobile');
-    expect(phoneLines(card)[2].left).toMatch(/ · cycles not yet run$/);
+    // (I2, READ-E E7) the card's last line
+    expect(phoneLines(card).at(-1)!.left).toMatch(/ · cycles not yet run$/);
     expect(screen.queryByRole('img', { name: /^Cycles/ })).not.toBeInTheDocument();
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
@@ -1046,7 +1048,7 @@ describe('TransactionListTable phone row (board L2)', () => {
     vi.restoreAllMocks();
   });
 
-  // Re-pinned on purpose (lane D4, the phone-rows board): line 3 names each figure ("value 0 CKB",
+  // Re-pinned on purpose (lane D4, the phone-rows board): line 3 names each figure ("received 0 CKB",
   // was a bare "0 CKB", PA-09) and keeps the cells, the value and the fee; bytes and cycles left
   // the phone row (was "3 → 3 cells · 903 B · 1,704,957 cycles" at the right); a cellbase says
   // what it pays on line 2 and its reward on line 3, and no fee (was "Cellbase pays #20,829,764 ·
@@ -1074,22 +1076,20 @@ describe('TransactionListTable phone row (board L2)', () => {
         left: 'Script call · .bit Time Index State · .bit Time Info',
         right: null,
       },
-      {
-        key: 'figures',
-        tone: 'quiet',
-        // Consistency plan C4: a zero value is "0 CKB" (was "0.00000000 CKB"); readability R5: the
-        // summary form, below 1 CKB exact
-        left: '3 → 3\u00a0cells · value 0 CKB · fee 0.0003 CKB',
-        right: null,
-      },
+      // Consistency plan C4: a zero value is "0 CKB" (was "0.00000000 CKB"); readability R5: the
+      // summary form, below 1 CKB exact. Re-pinned (I2, READ-E E7): each figure its own line
+      { key: 'received', tone: 'quiet', left: 'received 0 CKB', right: null },
+      { key: 'fee', tone: 'quiet', left: 'fee 0.0003 CKB', right: null },
+      { key: 'cells', tone: 'quiet', left: '3 → 3\u00a0cells', right: null },
     ]);
     expect(call.querySelector('[data-line="what"] .truncate')).toBeNull();
     // re-pinned on purpose (lists lane P3): "reward for #…" (it was "pays #…"), not set back
     expect(phoneLines(base).map((l) => [l.key, l.left, l.right])).toEqual([
       ['identity', '0xc89d…2cd7', expect.stringMatching(/^#20,829,775 · /)],
       ['what', 'Cellbase · reward for #20,829,764', null],
-      // a phone row's summary form (readability R5: was "559.61739927")
-      ['figures', '0 → 1\u00a0cell · reward 559.61 CKB', null],
+      // a phone row's summary form (readability R5: was "559.61739927"); (I2, E7) its own line
+      ['paid', 'reward 559.61 CKB', null],
+      ['cells', '0 → 1\u00a0cell', null],
     ]);
     expect(base.closest('[role="listitem"]')).not.toHaveClass('quiet');
   });
@@ -1103,7 +1103,9 @@ describe('TransactionListTable phone row (board L2)', () => {
     expect(phoneLines(first).map((l) => [l.key, l.left])).toEqual([
       ['identity', '0x0e0e…0e0e'],
       ['what', 'Cellbase · the genesis issuance'],
-      ['figures', '0 → 1\u00a0cell · issued 33,600,000,000 CKB'],
+      // (I2, READ-E E7) each figure its own line
+      ['paid', 'issued 33,600,000,000 CKB'],
+      ['cells', '0 → 1\u00a0cell'],
     ]);
     expect(
       phoneLines(next)
@@ -1111,7 +1113,8 @@ describe('TransactionListTable phone row (board L2)', () => {
         .map((l) => [l.key, l.left])
     ).toEqual([
       ['what', 'Cellbase · no reward yet'],
-      ['figures', '0 → 1\u00a0cell · output 0 CKB'],
+      ['paid', 'output 0 CKB'],
+      ['cells', '0 → 1\u00a0cell'],
     ]);
   });
 
@@ -1125,10 +1128,14 @@ describe('TransactionListTable phone row (board L2)', () => {
     expect(phoneLines(call).map((l) => [l.key, l.left, l.right])).toEqual([
       ['identity', '0x00de…cbbc', expect.stringMatching(/^#20,829,775 · /)],
       ['what', 'Script call · .bit Time Index State · .bit Time Info', null],
+      // (I2, READ-E E7) each figure its own line, the bytes and the cycles the card's last
+      ['received', 'received 0 CKB', null],
+      ['fee', 'fee 0.0003 CKB', null],
+      ['cells', '3 → 3\u00a0cells', null],
       [
-        'figures',
+        'resources',
         // a phone row's summary form (readability R5: was "0.00030000")
-        '3 → 3\u00a0cells · value 0 CKB · fee 0.0003 CKB · 903 B · 1,704,957 cycles',
+        '903 B · 1,704,957 cycles',
         null,
       ],
     ]);
@@ -1158,14 +1165,18 @@ describe('the transactions phone row on the phone-rows board (lane D4)', () => {
     expect(phoneLines(call).map((l) => [l.key, l.tone, l.left, l.right])).toEqual([
       ['identity', 'head', '0x00de…cbbc', expect.stringMatching(/^#20,829,775 · \d+[smhdy] ago$/)],
       ['what', 'body', 'Script call · .bit Time Index State · .bit Time Info', null],
-      ['figures', 'quiet', '3 → 3\u00a0cells · value 0 CKB · fee 0.0003 CKB', null],
+      // re-pinned on purpose (I2, READ-E E7): each figure its own line, on every row
+      ['received', 'quiet', 'received 0 CKB', null],
+      ['fee', 'quiet', 'fee 0.0003 CKB', null],
+      ['cells', 'quiet', '3 → 3\u00a0cells', null],
     ]);
-    const figures = call.querySelector('[data-line="figures"]')!;
-    expect(dottedItems(figures)).toEqual(['3 → 3\u00a0cells', 'value 0 CKB', 'fee 0.0003 CKB']);
+    // no figure line is a separated list that breaks where its strings run out
+    for (const key of ['received', 'fee', 'cells'])
+      expect(call.querySelector(`[data-line="${key}"] [data-dotted]`)).toBeNull();
     // no value without its name: every amount on the row stands after its label, in the quiet ink
     for (const row of [call, sent, base])
       for (const amount of row.querySelectorAll('[data-ckb-amount]')) {
-        const item = amount.closest('[data-dotted-item]')!;
+        const item = amount.closest('[data-line]')!;
         const label = item.querySelector('[data-role="figure-label"]');
         expect(label, `${item.textContent}: an amount without its name`).not.toBeNull();
         expect(inkOf(label!)).toMatch(/text-text-dim|quiet/);
@@ -1175,12 +1186,13 @@ describe('the transactions phone row on the phone-rows board (lane D4)', () => {
     // line 2 is what it did, in the reading ink: the key on line 1 is the row's one bright thing
     const what = call.querySelector('[data-line="what"]')!;
     expect(what.querySelector('.text-text-bright')).toBeNull();
-    expect(phoneLines(sent)[2].left).toBe('3 → 3\u00a0cells · value 767.29 CKB · fee 0.0003 CKB');
+    expect(phoneLines(sent)[2].left).toBe('received 767.29 CKB');
     expect(phoneLines(base).map((l) => [l.key, l.left, l.right])).toEqual([
       ['identity', '0xc89d…2cd7', expect.stringMatching(/^#20,829,775 · /)],
       ['what', 'Cellbase · reward for #20,829,764', null],
       // a cellbase pays no fee: its row names the reward it pays and nothing else
-      ['figures', '0 → 1\u00a0cell · reward 559.61 CKB', null],
+      ['paid', 'reward 559.61 CKB', null],
+      ['cells', '0 → 1\u00a0cell', null],
     ]);
   });
 
@@ -1191,11 +1203,11 @@ describe('the transactions phone row on the phone-rows board (lane D4)', () => {
     expect(phoneLines(call).map((l) => [l.key, l.left, l.right])).toEqual([
       ['identity', '0x00de…cbbc', expect.stringMatching(/^#20,829,775 · /)],
       ['what', 'Script call · .bit Time Index State · .bit Time Info', null],
-      [
-        'figures',
-        '3 → 3\u00a0cells · value 0 CKB · fee 0.0003 CKB · 903 B · 1,704,957 cycles',
-        null,
-      ],
+      // (I2, READ-E E7) each figure its own line, the bytes and the cycles the card's last
+      ['received', 'received 0 CKB', null],
+      ['fee', 'fee 0.0003 CKB', null],
+      ['cells', '3 → 3\u00a0cells', null],
+      ['resources', '903 B · 1,704,957 cycles', null],
     ]);
   });
 

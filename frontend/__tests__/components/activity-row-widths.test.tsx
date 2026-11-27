@@ -86,10 +86,11 @@ describe('activity participant lines (A1 → T7: one wrapping line at every widt
     expect(classes.filter((c) => c.startsWith('sm:'))).toEqual([]);
     for (const line of container.querySelectorAll('[data-role="participant"]'))
       expect(line).toHaveClass('flex', 'flex-wrap');
-    // The role is whole text in the party cell, not a clipped prefix.
+    // The role is whole text in the party cell, not a clipped prefix; re-pinned on purpose (polish
+    // lane H, 2.4): the roles are words through the one vocabulary, not the store's field names.
     const parties = [...container.querySelectorAll('[data-party]')];
-    expect(parties[0]).toHaveTextContent('owner_from');
-    expect(parties[1]).toHaveTextContent('owner_to, manager_to');
+    expect(parties[0]).toHaveTextContent('previous owner');
+    expect(parties[1]).toHaveTextContent('new owner and manager');
   });
 });
 
@@ -136,8 +137,10 @@ describe('activity participant line (A3 → T7: party, tag, amount wrap as whole
 
   it('lets the roles wrap under the address instead of being clipped to "ow"', () => {
     // At md and up the party track is 136 px: "ckb1q…nunp36 owner_from" is 185 px (B#11 at 1280).
+    // Re-pinned on purpose (polish lane H, 2.4): the role is the words "previous owner".
     const cell = plainRow(party({ roles: ['owner_from'] })).querySelector('[data-party]')!;
-    const ref = within(cell as HTMLElement).getByText('owner_from').parentElement as HTMLElement;
+    const ref = within(cell as HTMLElement).getByText('previous owner')
+      .parentElement as HTMLElement;
     expect(ref).toHaveClass('flex-wrap');
     expect(ref).not.toHaveClass('shrink-0');
   });

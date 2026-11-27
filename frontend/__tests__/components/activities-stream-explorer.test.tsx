@@ -185,14 +185,24 @@ describe('ActivitiesStreamExplorer', () => {
     // buttons "All", "Tokens", "Nervos DAO", "Protocols", named by their words alone). All is the
     // day's activities, the summary's activityCount, which the kinds make (F-6).
     expect(screen.getByRole('radio', { name: 'all 100' })).toHaveTextContent('all 100');
-    expect(screen.getByRole('radio', { name: 'tokens 0' })).toHaveTextContent('tokens 0');
+    // re-pinned on purpose (polish 2026-11-26, finding 2.6): a zero writes no number, its words
+    // quiet; the chip still filters
+    // (I2, READ-E E6: its zero said to a reader, "(none)")
+    expect(screen.getByRole('radio', { name: 'tokens (none)' })).toBeInTheDocument();
     // DAO transactions, not the day's nine deposit actions.
     expect(screen.getByRole('radio', { name: 'nervos dao 6' })).toHaveTextContent('nervos dao 6');
     // F-6, re-pinned on purpose: the protocols are a kind with a count (they had none, being in no
     // kind's count), and no note says the kinds overlap or the DAO counts actions.
     expect(screen.getByRole('radio', { name: 'protocols 67' })).toHaveTextContent('protocols 67');
     expect(screen.queryByText(/overlap|DAO counts actions/)).not.toBeInTheDocument();
-    expect(screen.getByText('Yesterday’s counts (UTC+8).')).toBeInTheDocument();
+    // re-pinned on purpose (polish 2026-11-26, finding 2.5): the counts' day is each chip's title,
+    // in the figure-window words, not a line of its own
+    expect(screen.queryByText('Yesterday’s counts (UTC+8).')).toBeNull();
+    expect(screen.getByRole('radio', { name: 'all 100' })).toHaveAttribute(
+      'title',
+      // (I2, READ-E E13: the kind's name, then its count)
+      expect.stringMatching(/^all: 100 on \d\d\/\d\d \(UTC\+8\)$/)
+    );
     const bar = screen.getByRole('img', {
       name: `Activities by kind on ${dailyActivities[0].date}`,
     });
@@ -438,7 +448,8 @@ describe('ActivitiesStreamExplorer', () => {
     const { unmount } = render(<ActivitiesStreamExplorer />);
     const dividers = () =>
       Array.from(document.querySelectorAll('[data-testid^="activity-day-divider"]')).map(
-        (d) => d.textContent
+        // each day's label (I2: the first divider adds the list's order and its days' clock)
+        (d) => d.textContent!.replace(' · newest first, by UTC+8 day', '')
       );
     await loadUnderStillClock(() => dividers().length === 2);
     expect(dividers()).toEqual(['Today', 'Yesterday']);
@@ -500,7 +511,8 @@ describe('ActivitiesStreamExplorer', () => {
     const { unmount } = render(<ActivitiesStreamExplorer />);
     const dividers = () =>
       Array.from(document.querySelectorAll('[data-testid^="activity-day-divider"]')).map(
-        (d) => d.textContent
+        // each day's label (I2: the first divider adds the list's order and its days' clock)
+        (d) => d.textContent!.replace(' · newest first, by UTC+8 day', '')
       );
     await loadUnderStillClock(() => dividers().length === 2);
     const toggle = screen.getByRole('button', { name: /^all 2\stransactions ↓$/ });
@@ -556,7 +568,8 @@ describe('ActivitiesStreamExplorer', () => {
 
     const row = await screen.findByRole('article');
 
-    expect(screen.getByText('Today')).toBeInTheDocument();
+    // (I2) the first divider adds the list's order and its days' clock to its label
+    expect(screen.getByTestId('activity-day-divider-today')).toHaveTextContent(/^Today · /);
     // T7 (option A): the tx hash is the row's hover; the headline is the link to the tx.
     // Consistency C3: the age joins the hash in that hover.
     expect(row).toHaveAttribute('title', expect.stringMatching(/^0xscriptca.* · \d+s ago$/));
@@ -1352,5 +1365,60 @@ describe('the stream day groups anchors', () => {
     const next = drawnAnchors(groups, anchors);
     expect(next.get('0xa0')).toBe(firstKey);
     expect(next.get('0xc0')).toBe(firstKey);
+  });
+});
+
+// Polish 2026-11-26, finding 2.5: "yesterday" and "UTC+8" were read three times (the lede, the
+// counts' note under the chips, the list's line "the latest · newest first · by day (UTC+8)"), and
+// the chips' counts are a day's on a list of today. The list stands right under the filter: the
+// counts' window is each chip's title in the figure-window words (the page's lede states it once),
+// the list's order and its days the day divider's title.
+describe('the first row stands under the filter (polish 2.5)', () => {
+  it('draws no counts’ note and no list line; their facts stand in the chips’ and the divider’s titles', async () => {
+    vi.mocked(api.getGlobalActivities).mockResolvedValue(
+      pagedRead({
+        data: [makeActivity({ txHash: '0xnow', timestamp: String(Date.now()), participants: [] })],
+        hasMore: false,
+        nextCursor: null,
+        total: 1,
+        limit: 20,
+      })
+    );
+    const day = dailyActivities[0];
+    render(
+      <ActivitiesStreamExplorer
+        summary={{ ...day, kindCounts: { ...day.kindCounts, ckb: 12, token: 0 } }}
+      />
+    );
+    const divider = await screen.findByTestId('activity-day-divider-today');
+    expect(screen.queryByText('Yesterday’s counts (UTC+8).')).toBeNull();
+    expect(screen.queryByText(/the latest · newest first/)).toBeNull();
+    const when = `${day.date.slice(4, 6)}/${day.date.slice(6)}`;
+    expect(screen.getByRole('radio', { name: 'ckb transfers 12' })).toHaveAttribute(
+      'title',
+      `ckb transfers: 12 on ${when} (UTC+8)`
+    );
+    expect(screen.getByRole('radio', { name: 'tokens (none)' })).toHaveAttribute(
+      'title',
+      `tokens: none on ${when} (UTC+8)`
+    );
+    // re-pinned on purpose (I2, READ-E E1): the order and the days' clock are the first divider's
+    // own words, visible once (they were its title, which a phone and a keyboard never read)
+    expect(divider).toHaveTextContent(/^Today · newest first, by UTC\+8 day$/);
+    expect(divider).not.toHaveAttribute('title');
+  });
+});
+
+// I2 (READ-E E6): a count not read yet is not a zero.
+describe('the kind filter while the day’s counts are on their way (I2)', () => {
+  it('draws each chip’s count as on its way, never as none', async () => {
+    vi.mocked(api.getGlobalActivities).mockResolvedValue(
+      pagedRead({ data: [], hasMore: false, nextCursor: null, total: 0, limit: 20 })
+    );
+    render(<ActivitiesStreamExplorer countsUnread />);
+    expect(
+      await screen.findByRole('radio', { name: 'tokens (count not read yet)' })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('radio', { name: /\(none\)$/ })).toBeNull();
   });
 });

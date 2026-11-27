@@ -93,13 +93,20 @@ describe('the Supply chart’s five bands (lane exactness, part B1)', () => {
     expect(10 + 8 + longest + 8 + figure).toBeLessThanOrEqual(328);
   });
 
-  it('says the circulation, and of it the deposits and the withdrawing apart', () => {
+  // re-pinned on purpose (polish 2026-11-26, 3.5): one base a page, the issued CKB the chart's
+  // bands divide (the deposits were 37.50 % of what circulates here, the chart's 25.00 % of the
+  // issued, and the page read as if it had miscounted)
+  it('says every band as a share of the issued CKB, the chart’s one base', () => {
     const definition = CHART_BY_SLUG.get('total-supply')!;
-    // 8,000 of 12,000 circulates (66.66 %); of the 8,000, 3,000 deposited (37.50 %, the
-    // circulation-ratio chart's deposited ÷ circulating) and 100 withdrawing (1.25 %); 3,500 burnt
-    expect(chartHead(definition, supply()).sentence).toBe(
-      'Of the 12,000 CKB issued, 66.66% circulates, 37.50% of it deposited in the Nervos DAO and 1.25% withdrawing from it; 29.16% is burnt.'
+    // of 12,000 issued: 4,900 outside the DAO, 3,000 deposited, 100 withdrawing, 500 unclaimed
+    // compensation, 3,500 burnt
+    const sentence = chartHead(definition, supply()).sentence;
+    expect(sentence).toBe(
+      'Of the 12,000 CKB issued, 40.83% is outside the Nervos DAO, 25.00% deposited in it, 0.83% withdrawing from it and 4.16% unclaimed compensation; 29.16% is burnt.'
     );
+    // the band ends say the same shares, on the same base
+    const ends = supply().bandEnds!;
+    for (const share of Object.values(ends)) expect(sentence).toContain(share);
   });
 
   it('refuses the bands of an API older than this page, and says so', () => {

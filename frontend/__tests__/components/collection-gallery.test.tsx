@@ -99,17 +99,21 @@ it('opens on live items, and keeps All and Inactive one choice away', async () =
   );
 });
 
-// Rubbing × Song print, phase 5 (A12): the heading runs on the count the chosen status holds and
-// that status, in the chips' own words; a search page has no total, so the status stands alone.
-it('runs the items command on the total and the chosen status, the controls beside it', async () => {
+// Rubbing × Song print, phase 5 (A12): the heading runs on the chosen status, in the chips' own
+// words. Re-pinned on purpose (polish lane H, 2.3): the count the status holds is the pager's
+// ("1–24 of 2,408"), and for the live status the page's figure too; the heading said it a third
+// time ("Objects 2,408 live").
+it('runs the items command on the chosen status, the controls beside it, the count the pager’s', async () => {
   vi.mocked(api.getIdentityCollectionItems).mockImplementation(async (_id, params) =>
     params?.search
       ? { ...emptyPage([identityItem('dotbit')]), total: undefined }
       : { ...emptyPage([identityItem('dotbit')]), total: params?.status === 'live' ? 1204 : 37 }
   );
   render(<CollectionItems id="dotbit" kind="identity" />);
-  const heading = await screen.findByRole('heading', { name: 'Identities 1,204 live' });
-  expectPrompt(heading, 'Identities', '1,204 live');
+  // once the list (and its total) has answered, the heading still names the status alone
+  await screen.findByRole('table', { name: 'Identities' });
+  const heading = screen.getByRole('heading', { name: 'Identities live' });
+  expectPrompt(heading, 'Identities', 'live');
   // the search and the status chips stay the row's actions, outside the heading
   const row = heading.parentElement!;
   const status = screen.getByRole('radiogroup', { name: 'status' });
@@ -118,11 +122,9 @@ it('runs the items command on the total and the chosen status, the controls besi
     screen.getByRole('searchbox', { name: 'Search collection' })
   );
   fireEvent.click(within(status).getByRole('radio', { name: 'inactive' }));
-  expect(
-    await screen.findByRole('heading', { name: 'Identities 37 inactive' })
-  ).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'Identities inactive' })).toBeInTheDocument();
   fireEvent.click(within(status).getByRole('radio', { name: 'all' }));
-  expect(await screen.findByRole('heading', { name: 'Identities 37 all' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { name: 'Identities all' })).toBeInTheDocument();
   fireEvent.change(screen.getByRole('searchbox', { name: 'Search collection' }), {
     target: { value: 'alice' },
   });
@@ -195,7 +197,9 @@ it('names an object collection by its objects', async () => {
     total: 8,
   });
   render(<CollectionItems id="0xabc" kind="object" />);
-  expect(await screen.findByRole('heading', { name: 'Objects 8 live' })).toBeInTheDocument();
+  // re-pinned on purpose (polish lane H, 2.3): the status alone; the count is the pager's
+  await screen.findByRole('table', { name: 'Objects' });
+  expect(screen.getByRole('heading', { name: 'Objects live' })).toBeInTheDocument();
 });
 
 // Round 3 (contracts R-A · R-1, OB-K3): an m-NFT class row reads "<class name> #<token index>".

@@ -90,11 +90,11 @@ export const WIDEST_COUNT = nines(4).toLocaleString('en-US');
  */
 export const MAX_TX_INPUTS = Math.floor(MAX_BLOCK_BYTES / 44);
 
-/**
- * Consensus: a block's proposals, up to the protocol's `max_block_proposals_limit`, 1,500.
- * `1,500`.
- */
-export const WIDEST_PROPOSALS = (1_500).toLocaleString('en-US');
+/** Consensus: a block's proposals, up to the protocol's `max_block_proposals_limit`, 1,500. */
+export const MAX_BLOCK_PROPOSALS = 1_500;
+
+/** Consensus: MAX_BLOCK_PROPOSALS as a list writes it, `1,500`. */
+export const WIDEST_PROPOSALS = MAX_BLOCK_PROPOSALS.toLocaleString('en-US');
 
 /** Consensus: WIDEST_COUNT's four digits where a list writes a count ungrouped: `9999`. */
 export const WIDEST_COUNT_DIGITS = nines(4).toString();

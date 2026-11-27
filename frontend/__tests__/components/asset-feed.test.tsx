@@ -196,7 +196,16 @@ describe('Shared asset feeds', () => {
             protocol: 'dotcell',
             protocolName: '.cell',
             action: 'register_subname',
-            metadata: { relinked: aptId, parentId: aptId },
+            // re-pinned on purpose (polish lane H, 2.4): every .cell action the indexer writes
+            // states the name it acted on and its id (`protocol_actions_for`), which the row now
+            // reads to name the name; an action without them is refused
+            metadata: {
+              label: 'shop.v3-first-name',
+              name: 'shop.v3-first-name.cell',
+              id: '0x' + 'cc'.repeat(20),
+              relinked: aptId,
+              parentId: aptId,
+            },
           },
         ],
       }

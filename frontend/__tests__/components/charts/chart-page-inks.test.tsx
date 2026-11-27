@@ -36,15 +36,12 @@ const definition = (slug: string) => {
 };
 
 describe('the index card', () => {
-  it('writes its key’s band names and figures in the reading ink at 13 px', async () => {
+  // Re-pinned on purpose (polish 2026-11-26, 3.3): a tile has no key (it wrote its band names and
+  // figures in the reading ink at 13 px; five lines made its row uneven); they are on its page.
+  it('writes no key under a stack', async () => {
     render(<ChartSmallMultiple definition={definition('total-supply')} />);
-    const key = await screen.findByRole('list', { name: 'Supply legend' });
-    expect(key).toHaveClass('text-small');
-    expect(key).not.toHaveClass('text-meta');
-    expect(key).not.toHaveClass('text-text-dim');
-    for (const item of within(key).getAllByRole('listitem'))
-      for (const span of item.querySelectorAll('span:not([aria-hidden])'))
-        expect(span).toHaveClass('text-text');
+    await screen.findByRole('group', { name: 'Supply current readout' });
+    expect(screen.queryByRole('list', { name: 'Supply legend' })).toBeNull();
   });
 
   it('writes its date in the reading ink, its caption a label, both at the board’s 12 px', async () => {

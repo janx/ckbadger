@@ -303,7 +303,8 @@ describe('a whole of zero (S8)', () => {
       ],
     } as never);
     const empty = chartHead(definition, model);
-    expect(empty.eyebrow).toBe('the largest kind in a day');
+    // re-pinned on purpose (polish 2026-11-26, 3.5): the head's figure is the day's whole
+    expect(empty.eyebrow).toBe('activities in a day, every kind');
     expect(empty.figure).toBeNull();
     expect(empty.sentence).toBe('No activity of any kind on the day.');
     expect(Object.values(model.bandEnds!)).toEqual(kinds.map(() => '—'));
@@ -331,8 +332,11 @@ describe('a tie of the largest kinds (lane exactness, part A2, N9)', () => {
         data: [{ date: '2026-11-18', values }],
       } as never)
     );
-    // 3 CKB transfers and 3 token actions of 8: neither is "the largest kind" alone
-    expect(tied.eyebrow).toBe('CKB transfers and tokens, the largest kinds in a day');
+    // 3 CKB transfers and 3 token actions of 8: neither is "the largest kind" alone. Re-pinned on
+    // purpose (polish 2026-11-26, 3.5): the eyebrow names the whole, its 8 activities; the
+    // sentence names the tie
+    expect(tied.eyebrow).toBe('activities in a day, every kind');
+    expect(tied.figure?.display).toBe('8');
     expect(tied.sentence).toBe(
       // re-pinned on purpose (F-6 merged): "of the day's activities", which the kinds partition, and
       // no note (it was "of the day's kind counts" and "An activity of two kinds counts under both.")
@@ -351,7 +355,8 @@ describe('a tie at the top (S5)', () => {
         value: i === 12 || i === 13 ? '1.03' : '0.5',
       })),
       epochs: 42,
-      intervals: 75_000,
+      // re-pinned on purpose (polish 2026-11-26, 3.5): the buckets make the window's intervals
+      intervals: 19_921,
       beyondRange: 0,
       // each bucket's count, the route's (lane exactness, part A2, N5)
       bucketCounts: Array.from({ length: 51 }, (_, i) => (i === 12 || i === 13 ? 773 : 375)),
@@ -370,7 +375,9 @@ describe('a tie at the top (S5)', () => {
         value: i === 13 ? '1.03' : '0.5',
       })),
       epochs: 7,
-      intervals: 12_000,
+      // re-pinned on purpose (polish 2026-11-26, 3.5): the buckets and the 12 past 50 s make the
+      // window's intervals, as the route checks
+      intervals: 3_136,
       beyondRange: 12,
       // each bucket's count, the route's (lane exactness, part A2, N5)
       bucketCounts: Array.from({ length: 51 }, (_, i) => (i === 13 ? 124 : 60)),
@@ -422,14 +429,29 @@ describe('a tie at the top (S5)', () => {
       i === 12 ? 3_000 : i === 13 ? 3_001 : 2_879
     );
     const shares = counts.map((n) => (n === 2_879 ? '1.919' : '2.000'));
+    // re-pinned on purpose (polish 2026-11-26, 3.5): the buckets make the window's intervals
+    // (147,072, where it said 150,000), and the figure is where half of them had come, the end of
+    // the bucket whose running count first reaches half: 2.5 s holds the 73,536th, so 2.6
     const intervals = intervalsOf(counts, shares, {
       epochs: 42,
-      intervals: 150_000,
+      intervals: 147_072,
       beyondRange: 0,
     });
-    expect(intervals.figure?.display).toBe('1.3');
+    expect(intervals.figure?.display).toBe('2.6');
     expect(intervals.sentence).toBe(
       '2.00% of blocks came 1.3 s after their parent, more than at any other tenth of a second.'
+    );
+  });
+  // polish 2026-11-26, 3.5: the figure is where half of the window's blocks had come, read from
+  // the route's counts, which must make the window's intervals
+  it('reads where half the blocks had come from the counts, the end of that tenth', () => {
+    const counts = Array.from({ length: 51 }, (_, i) => (i === 7 ? 10 : i === 8 ? 1 : 0));
+    const shares = counts.map((n) => (n === 10 ? '90.909' : n === 1 ? '9.090' : '0.000'));
+    expect(
+      intervalsOf(counts, shares, { epochs: 1, intervals: 11, beyondRange: 0 }).figure
+    ).toMatchObject({ display: '0.8', unit: 's' });
+    expect(() => intervalsOf(counts, shares, { epochs: 1, intervals: 12, beyondRange: 0 })).toThrow(
+      /11 intervals in the buckets and past 50 s, the window says 12/
     );
   });
   it('names no window of 0 epochs on a chain in its first (N4)', () => {
@@ -467,23 +489,29 @@ describe('a tie at the top (S5)', () => {
 });
 
 describe('the cohorts (N6)', () => {
-  const cohorts = (data: [string, string][]) =>
+  const cohortHead = (data: [string, string][]) =>
     head('address-cohort-retention', {
       title: 'Cohorts',
       yAxisLabel: '%',
       y2AxisLabel: 'CKB',
       data: data.map(([date, value]) => ({ date, value, value2: '1' })),
-    }).sentence;
+    });
+  const cohorts = (data: [string, string][]) => cohortHead(data).sentence;
 
   it('finds the largest share among the complete cohorts only', () => {
-    // the newest cohort, 2026-11, is still filling: its 9.5 % is no complete cohort's
-    expect(
-      cohorts([
-        ['2024-06', '7.895999'],
-        ['2026-10', '0.013256'],
-        ['2026-11', '9.5'],
-      ])
-    ).toBe('The 2024-06 cohort keeps the largest share, 7.89%.');
+    // the newest cohort, 2026-11, is still filling: its 9.5 % is no complete cohort's.
+    // Re-pinned on purpose (polish 2026-11-26, 3.5): the largest share is the head's figure, the
+    // newest complete cohort the sentence
+    const cohort = cohortHead([
+      ['2024-06', '7.895999'],
+      ['2026-10', '0.013256'],
+      ['2026-11', '9.5'],
+    ]);
+    expect(cohort.figure?.display).toBe('7.89');
+    expect(cohort.eyebrow).toBe('occupied share of its balance, the largest, the 2024-06 cohort');
+    expect(cohort.sentence).toBe(
+      'The newest complete cohort, 2026-10, keeps 0.01% of its balance occupied.'
+    );
   });
   it('says there is no complete cohort where the one there is still filling', () => {
     expect(cohorts([['2026-11', '9.5']])).toBe('No complete cohort yet.');

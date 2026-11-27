@@ -570,7 +570,9 @@ describe('a live feed keeps what the reader opened and where their focus is (B4 
       [...document.querySelectorAll('[data-testid^="activity-day-divider"]')].map(
         (d) => d.textContent
       )
-    ).toEqual(['Yesterday', 'Today', 'Yesterday']);
+      // re-pinned on purpose (I2, READ-E E1): the first divider says the list's order and its
+      // days' clock, once
+    ).toEqual(['Yesterday · newest first, by UTC+8 day', 'Today', 'Yesterday']);
     expect(toggle.isConnected).toBe(true);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(document.activeElement).toBe(toggle);

@@ -236,10 +236,18 @@ describe('shared chart detail', () => {
     // its blocks, under the window (was a "Leading miner" fact under the lede); the fact, with its
     // share, stands in the evidence tier, and the ranking follows the figure with no command line
     // (was "Distribution").
+    // re-pinned on purpose (polish 2026-11-26, 3.5): the figure is the window's whole, every block
+    // found; the leading miner, in short form, is named in the lede
     expect(await screen.findByTestId('figure-eyebrow')).toHaveTextContent(
-      'ckb1…4s93hhsj, the largest miner · 2026-10-21 → 2026-10-27'
+      'blocks found in the window · 2026-10-21 → 2026-10-27'
     );
-    expect(screen.getByTestId('figure-value')).toHaveTextContent('41,743 blocks');
+    // fix round, G13: pinned to the fixture's own whole (a pattern let any number pass)
+    expect(screen.getByTestId('figure-value').textContent!.replace(/\u00a0/g, ' ')).toBe(
+      '66,477 blocks'
+    );
+    expect(
+      screen.getByText(/^The largest miner, ckb1…4s93hhsj, found 62\.79% of them/)
+    ).toBeInTheDocument();
     const fact = screen.getByText(/^Leading miner:/);
     expect(fact).toHaveTextContent('Leading miner: ckb1…4s93hhsj · 41,743 blocks · 62.79%');
     expect(fact.closest('[data-tier="2"]')).not.toBeNull();
@@ -496,14 +504,10 @@ describe('shared chart detail', () => {
     render(<ChartDetail slug="epoch-time-length" />);
     // re-pinned for lane D1: waits for the figure (the readings group is gone)
     await screen.findByTestId('figure-value');
-    expect(lastChart('Epoch length').pinnedReadout).toEqual({
-      label: 'Epoch length readout',
-      idle: 'A point on the chart reads its value here.',
-    });
-    expect(lastChart('Epoch blocks').pinnedReadout).toEqual({
-      label: 'Epoch blocks readout',
-      idle: 'A point on the chart reads its value here.',
-    });
+    // re-pinned on purpose (polish 2026-11-26, 2.4): no idle sentence about the line; idle, the
+    // line reads the chart's own reading, the last epoch (the chart's default, its `idle` omitted)
+    expect(lastChart('Epoch length').pinnedReadout).toEqual({ label: 'Epoch length readout' });
+    expect(lastChart('Epoch blocks').pinnedReadout).toEqual({ label: 'Epoch blocks readout' });
     fireEvent.click(screen.getByRole('button', { name: 'How to read and zoom this chart' }));
     expect(
       screen.getByText(/select it to keep it there, select it again to let it go/)

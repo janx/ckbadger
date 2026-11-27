@@ -498,8 +498,11 @@ describe('Token holders (board L5)', () => {
       // Re-pinned with ruling R7 (UI review 2026-11-14): the first row carries the page's axis
       // mark (41.23 % at most: 60 %, the table's), and the share's number sits right after its
       // fixed track.
+      // re-pinned on purpose (I2, READ-E E4): the lock is a line of its own on every row that
+      // names one (it stood at the bar line's right where it fitted, under the bar where not)
+      { key: 'lock', tone: 'quiet', left: 'JoyID', right: null },
       { key: 'axis', tone: 'quiet', left: '060%', right: null },
-      { key: 'share', tone: 'quiet', left: '2.32%', right: 'JoyID' },
+      { key: 'share', tone: 'quiet', left: '2.32%', right: null },
     ]);
     expect(first.querySelector('[data-share-bar]')).toHaveAttribute('data-share-bar', '3.87%');
     // re-pinned on purpose (lane D4): the rank's box is at least 22 px and grows with its digits
@@ -596,11 +599,11 @@ describe('Token holders name an unregistered lock by its code hash (U-15)', () =
     atViewportWidth(390);
     mount();
     const [named, unnamed, notIndexed] = await screen.findAllByTestId('holder-row-mobile');
-    // re-pinned on purpose (lane D4, PB-09): the lock stands at the bar line's right edge (it was
-    // after the address on line 1)
-    expect(phoneLines(named).at(-1)!.right).toBe('JoyID');
+    // re-pinned on purpose (lane D4, PB-09; I2, READ-E E4): the lock is its own line, under the
+    // holder (it was after the address on line 1, then at the bar line's right edge)
+    expect(phoneLines(named)[1].left).toBe('JoyID');
     expect(phoneLines(unnamed)[0].right).toBe('200 T');
-    expect(phoneLines(unnamed).at(-1)!.right).toBe('lock 0x4343…4343');
+    expect(phoneLines(unnamed)[1].left).toBe('lock 0x4343…4343');
     expect(within(unnamed).getByRole('link', { name: '0x4343…4343' })).toHaveAttribute(
       'href',
       scriptPage
@@ -656,24 +659,25 @@ describe('a token holder on a phone has one shape (lane D4, PB-09)', () => {
   };
 
   // Re-pinned on purpose (lane p-assets, review of C and D logic SHOULD 4; renamed, it was "…, whatever
-  // its length"): the bar and its share are 206.6 px that cannot wrap (202.4 with the share at 12
-  // px, before the ink and size roles round); a lock beside them on a 328 px line holds the right
-  // edge up to 109.4 px of words (113.6), 14 glyphs at 13 px either way, and a longer one
-  // ("UTXOSwap Proxy Lock", 148.2 px) goes under the bar at the right edge, where it was drawn under
-  // the share figure
-  it('keeps the balance on line 1 and the lock at the bar line’s right where it fits, else under the bar', async () => {
+  // its length"): the bar and its share are 206.6 px that cannot wrap; a lock beside them held the
+  // right edge up to 109.4 px of words and a longer one went under the bar: one list, two shapes by
+  // the length of a lock's name. Re-pinned again (I2, READ-E E4): the lock is a line of its own on
+  // every row that names one, the bar's line holds no end
+  it('keeps the balance on line 1, the lock on its own line on every row, and the bar alone', async () => {
     atContainerWidth(358);
     atViewportWidth(390);
     mount();
     const [named, unnamed] = await screen.findAllByTestId('holder-row-mobile');
     expect(phoneLines(named).map((l) => [l.key, l.left, l.right])).toEqual([
       ['holder', `1ckb1…${JOY_HOLDER.slice(-6)}`, '300 T'],
+      ['lock', 'JoyID', null],
       ['axis', '060%', null],
-      ['share', '50.00%', 'JoyID'],
+      ['share', '50.00%', null],
     ]);
     expect(phoneLines(unnamed).map((l) => [l.key, l.left, l.right])).toEqual([
       ['holder', `2ckb1…${UNREGISTERED_HOLDER.slice(-6)}`, '200 T'],
-      ['share', '33.33%', 'lock 0x4343…4343'],
+      ['lock', 'lock 0x4343…4343', null],
+      ['share', '33.33%', null],
     ]);
     // the page lane notes (B1): a phone row's value reads in the reading ink, its labels quiet:
     // the share beside the bar is a value (it was the quiet ink); the lock's words stay quiet
@@ -685,12 +689,9 @@ describe('a token holder on a phone has one shape (lane D4, PB-09)', () => {
     // the ink and size roles round: the share is a value, at 13 px (it was 12, text-meta)
     expect(share).toHaveClass('text-small');
     expect(share).not.toHaveClass('text-meta');
-    // the bar's line holds its right part where it fits beside the bar, by the row's own rule
+    // the bar's line holds no right part (I2, READ-E E4)
     for (const row of [named, unnamed])
-      expect(row.querySelector('[data-line="share"] > [data-part="left"]')).toHaveClass(
-        'basis-0',
-        'min-w-min'
-      );
+      expect(row.querySelector('[data-line="share"] > [data-part="right"]')).toBeNull();
     // a rank of three digits widens its box; it never runs into the address (it was a 22 px box)
     expect(named.querySelector('[data-role="rank"]')).toHaveClass('min-w-[22px]');
     expect(named.querySelector('[data-role="rank"]')).not.toHaveClass('w-[22px]');
@@ -803,9 +804,9 @@ describe('Token holders name a holder whose lock has 600 bytes of args by its ad
     const [row] = await screen.findAllByTestId('holder-row-mobile');
     expect(within(row).getAllByRole('link')[0]).toHaveAttribute('href', addressPage);
     expect(row).toHaveTextContent(short);
-    // re-pinned on purpose (lane D4, PB-09): the lock at the bar line's right edge (it was after
-    // the holder on line 1)
-    expect(phoneLines(row).at(-1)!.right).toBe('JoyID');
+    // re-pinned on purpose (lane D4, PB-09; I2, READ-E E4): the lock on its own line under the
+    // holder (it was after the holder on line 1, then at the bar line's right edge)
+    expect(phoneLines(row)[1].left).toBe('JoyID');
     expect(row).not.toHaveTextContent(/not indexed/);
   });
 });
@@ -860,8 +861,10 @@ describe('Token holders where the table does not fit (L5)', () => {
         left: `1ckb1…${seededAddress('11', JOYID_CODE_HASH).slice(-8)}`,
         right: '100 T',
       },
+      // re-pinned on purpose (I2, READ-E E4): the lock on its own line, the bar's line alone
+      { key: 'lock', tone: 'quiet', left: 'JoyID', right: null },
       { key: 'axis', tone: 'quiet', left: '010%', right: null },
-      { key: 'share', tone: 'quiet', left: '10.00%', right: 'JoyID' },
+      { key: 'share', tone: 'quiet', left: '10.00%', right: null },
     ]);
     expect(row.querySelector('[data-share-bar]')).toHaveAttribute('data-share-bar', '100%');
   });

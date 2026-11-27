@@ -263,7 +263,54 @@ describe('the channel page with its evidence (round 6, L6)', () => {
       <FiberChannelBoard channel={channel} evidence={openOneEvidence as FiberChannelEvidence} />
     );
     expect(lede(/^Open for /)).toHaveTextContent(/; its payments never touch the chain\.$/);
-    expect(summary()).toHaveTextContent(/; the payments inside it never touch the chain\.$/);
+    // re-pinned on purpose (polish lane H, 2.3): the tier-2 summary's next paragraph says what
+    // the chain sees of a Fiber payment, so its story says what the funding cell does
+    expect(summary()).toHaveTextContent(/; its funding cell holds the channel\.$/);
+  });
+
+  // Polish lane H (2.3): "payments never touch the chain" stood six times on the open channel's
+  // page (the lede, the splits' caption, the timeline's segment; in tier 2 the open step's box and
+  // the summary twice). Tier 1 says it once: in the lede where the lede says it, else as the
+  // splits' caption; the timeline names its segment by its length alone.
+  it('says the payments are off chain once in tier 1', () => {
+    const channel: FiberChannelDetail = {
+      ...(openOne as FiberChannelDetail),
+      observedParties: (twoParties as FiberChannel).observedParties,
+    };
+    const { container } = render(
+      <FiberChannelBoard channel={channel} evidence={openOneEvidence as FiberChannelEvidence} />
+    );
+    const tier1 = container.querySelector('[data-tier="1"]') as HTMLElement;
+    const said = tier1.textContent!.match(/touch the chain|off chain|sees no Fiber payment/g) ?? [];
+    expect(said).toHaveLength(1);
+    expect(timeline(container).textContent).not.toMatch(/payments/);
+  });
+
+  // Polish lane H (2.4): the commitment's delay rule names the chain's tip, in the chain's words
+  // (it said "indexed tip at 0+18/1800", the indexer's)
+  // Fix round (READ-F F10): the sentence has one home in tier 1 that does not depend on a split
+  // being drawable: the lede where the lede says it, else under the timeline, which every channel
+  // draws. A closed channel with no split to draw (here read without its evidence) said it nowhere.
+  it('says the chain sees no Fiber payment once in tier 1, with no split drawn', () => {
+    const channel = c07e.channel as FiberChannelDetail;
+    const { container } = render(<FiberChannelBoard channel={channel} />);
+    const tier1 = container.querySelector('[data-tier="1"]') as HTMLElement;
+    expect(tier1.querySelector('[data-split-bar]')).toBeNull();
+    const said = tier1.textContent!.match(/touch the chain|off chain|sees no Fiber payment/g) ?? [];
+    expect(said).toHaveLength(1);
+  });
+
+  it('says where the tip stands against the first settlement delay, in the chain’s words', () => {
+    render(
+      <FiberChannelBoard
+        channel={oneForceClosed as FiberChannelDetail}
+        evidence={oneForceClosedEvidence as FiberChannelEvidence}
+      />
+    );
+    expect(screen.getByText('delay rule').nextElementSibling).toHaveTextContent(
+      'first settlement delay waiting: ready at epoch 6+1/100; the tip is at epoch 0+18/1800'
+    );
+    expect(document.body).not.toHaveTextContent(/indexed tip/);
   });
 
   it('two observed parties, settled: the last agreed split paid out', () => {

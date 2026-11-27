@@ -214,8 +214,10 @@ describe('ListTable measures its container (R1, R7)', () => {
     // @ts-expect-error mobileRow is required: a table without a designed phone row fails type-check.
     const missing: ListTableProps<Row> = { ...props, mobileRow: undefined };
     expect(missing.mobileRow).toBeUndefined();
+    // re-pinned on purpose (polish 2026-11-26, finding 2.6): the row is told which of its values
+    // are their column's own (`common`), the table's one rule of the quiet
     expectTypeOf<ListTableProps<Row>['mobileRow']>().toEqualTypeOf<
-      (row: Row, wide: boolean) => ReactNode
+      (row: Row, wide: boolean, common: (key: string) => boolean) => ReactNode
     >();
   });
 });
@@ -593,5 +595,246 @@ describe('ListTable owns every horizontal pixel of a cell (review fb-tests 5)', 
       unmount();
       vi.restoreAllMocks();
     }
+  });
+});
+
+// Polish 2026-11-26, finding 2.6 (lib/column-rule.ts): a column that states what it says of a row
+// is drawn by the one rule, over the rows drawn: nothing in any row, no column; a value more than
+// half of the rows say steps back (the `quiet` class, the set-back ink), so the exception stands
+// out; a column that states nothing is drawn as it renders.
+describe('ListTable: the quiet and the empty of a column (polish 2.6)', () => {
+  type Asset = { name: string; ratio: string; items: string | null };
+  const said: ListColumn<Asset>[] = [
+    { key: 'name', label: 'Name', minWidth: 120, render: (a) => a.name },
+    {
+      key: 'ratio',
+      label: 'Ratio',
+      minWidth: 80,
+      numeric: true,
+      says: (a) => a.ratio,
+      render: (a) => <span>{a.ratio}</span>,
+    },
+    {
+      key: 'items',
+      label: 'Items',
+      minWidth: 100,
+      says: (a) => a.items,
+      render: (a) => a.items,
+    },
+  ];
+  const rows = (...ratios: string[]): Asset[] =>
+    ratios.map((ratio, i) => ({ name: `a${i}`, ratio, items: null }));
+  const draw = (data: Asset[]) => (
+    <ListTable
+      label="Assets"
+      columns={said}
+      rows={data}
+      rowKey={(a) => a.name}
+      mobileRow={(a) => <span>{a.name}</span>}
+    />
+  );
+  const ratioCells = () =>
+    within(screen.getByRole('table'))
+      .getAllByRole('row')
+      .slice(1)
+      .map((tr) => tr.querySelectorAll('td')[1] as HTMLElement);
+
+  // Re-pinned on purpose (BRIEF-I3): the owner's ruling, "a column of nothing is not drawn": no
+  // head, no words and no room; its width goes to the table. (I2 kept its room, the lead's error,
+  // not the ruling: a hole of ~300 px on Default Lock's cells at 1440.)
+  it('draws no column where no row says anything, and its width goes to the table', () => {
+    stubChartWidth(608);
+    render(draw(rows('×1.00', '×2.00')));
+    const t = screen.getByRole('table');
+    expect(
+      within(t)
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent)
+    ).toEqual(['Name', 'Ratio']);
+    expect(t.querySelectorAll('col')).toHaveLength(2);
+    expect(t).toHaveStyle({ minWidth: '200px' });
+    expect(t.querySelector('[data-empty-column]')).toBeNull();
+  });
+
+  it('steps back the cells of the value most rows say; the exceptions keep the column’s ink', () => {
+    stubChartWidth(608);
+    render(draw(rows('×1.00', '×1.00', '×736.24', '×1.00', '×13.38')));
+    const cells = ratioCells();
+    expect(cells.map((td) => td.classList.contains('quiet'))).toEqual([
+      true,
+      true,
+      false,
+      true,
+      false,
+    ]);
+    expect(cells[0]).toHaveAttribute('data-common');
+    expect(cells[2]).not.toHaveAttribute('data-common');
+    // the name column states nothing: drawn as it renders
+    const names = within(screen.getByRole('table'))
+      .getAllByRole('row')
+      .slice(1)
+      .map((tr) => tr.querySelector('td')!);
+    for (const td of names) expect(td).not.toHaveClass('quiet');
+  });
+
+  it('decides again for the next page: an exception that comes redraws the column', () => {
+    stubChartWidth(608);
+    const { rerender } = render(draw(rows('×1.00', '×1.00', '×1.00')));
+    expect(ratioCells().every((td) => td.classList.contains('quiet'))).toBe(true);
+    // a page where no value holds the half: drawn as it renders
+    rerender(draw(rows('×1.00', '×1.37', '×2.71', '×1.00')));
+    expect(ratioCells().some((td) => td.classList.contains('quiet'))).toBe(false);
+    // a page where a row says something under Items: the column is drawn
+    rerender(draw([...rows('×1.00', '×1.00'), { name: 'x', ratio: '×1.00', items: '1 token' }]));
+    expect(screen.getByRole('columnheader', { name: 'Items' })).toBeInTheDocument();
+  });
+
+  it('tells a phone row which of its values are their column’s own, by the same rule', () => {
+    // narrower than the 200 px the two drawn columns need: the phone rows
+    stubChartWidth(150);
+    const seen: Record<string, boolean>[] = [];
+    render(
+      <ListTable
+        label="Assets"
+        columns={said}
+        rows={rows('×1.00', '×1.00', '×736.24')}
+        rowKey={(a) => a.name}
+        mobileRow={(a, _wide, common) => {
+          seen.push({ ratio: common('ratio'), name: common('name') });
+          return <span>{a.name}</span>;
+        }}
+      />
+    );
+    expect(seen).toEqual([
+      { ratio: true, name: false },
+      { ratio: true, name: false },
+      { ratio: false, name: false },
+    ]);
+  });
+
+  it('writes the step back as a class the table owns', () => {
+    expect(cellClassOwner('quiet')).toBe('table');
+  });
+});
+
+// Polish 2026-11-26, finding 2.5: "Value is what the participants received." stood as a line
+// between the tab row and the table, and went into the head's title. Re-pinned on purpose (I2,
+// READ-E E1): a title reaches no phone and no keyboard; what a column counts is its head's own
+// words ("Received, CKB"), so a head carries no title.
+describe('ListTable: a column head says what its column is in its own words (I2)', () => {
+  it('writes no title on a head', () => {
+    stubChartWidth(608);
+    render(table({ columns: COLUMNS }));
+    for (const head of screen.getAllByRole('columnheader'))
+      expect(head).not.toHaveAttribute('title');
+  });
+});
+
+// I2 (READ-E E2, E9): the column rule does not reshape a list between its pages, and has one path.
+// I2 (READ-E E2, E9) kept a list's shape across its pages; re-pinned on purpose (BRIEF-I3): that
+// extended the owner's ruling ("a column of nothing is not drawn"), and drew the undrawn column as
+// a hole. A list's shape follows the page shown: a page with a typed cell draws one more column.
+describe('ListTable: a column of nothing is not drawn and takes no room (BRIEF-I3)', () => {
+  type Cell = { id: string; guard: string | null; size: string };
+  const cols: ListColumn<Cell>[] = [
+    { key: 'id', label: 'Cell', minWidth: 120, render: (c) => c.id },
+    {
+      key: 'guard',
+      label: 'Also guarded by',
+      minWidth: 100,
+      width: 'auto',
+      says: (c) => c.guard,
+      render: (c) => c.guard ?? '—',
+    },
+    {
+      key: 'size',
+      label: 'Occupied',
+      minWidth: 80,
+      numeric: true,
+      says: (c) => c.size,
+      render: (c) => c.size,
+    },
+  ];
+  const page = (guard: string | null): Cell[] => [
+    { id: 'a', guard: null, size: '61 B' },
+    { id: 'b', guard, size: '61 B' },
+  ];
+  const draw = (rows: Cell[]) => (
+    <ListTable
+      label="Cells"
+      columns={cols}
+      rows={rows}
+      rowKey={(c) => c.id}
+      mobileRow={(c) => <span>{c.id}</span>}
+    />
+  );
+
+  it('chooses its form from the columns it draws: a page of no guard is a table where its two fit', () => {
+    // 300 px with the guard; the page without one draws 200
+    stubChartWidth(250);
+    const { container, rerender } = render(draw(page(null)));
+    expect(container.firstElementChild).toHaveAttribute('data-list-form', 'table');
+    rerender(draw(page('xUDT')));
+    expect(container.firstElementChild).toHaveAttribute('data-list-form', 'rows');
+  });
+
+  it('draws the other columns at the widths they take with no such column in the model', () => {
+    stubChartWidth(1232);
+    const tracks = () => {
+      const t = screen.getByRole('table');
+      return {
+        min: (t as HTMLElement).style.minWidth,
+        cols: Array.from(t.querySelectorAll('col')).map((c) => (c as HTMLElement).style.cssText),
+        heads: within(t)
+          .getAllByRole('columnheader')
+          .map((h) => h.textContent),
+      };
+    };
+    const { unmount } = render(draw(page(null)));
+    const withEmpty = tracks();
+    unmount();
+    render(
+      <ListTable
+        label="Cells"
+        columns={cols.filter((c) => c.key !== 'guard')}
+        rows={page(null)}
+        rowKey={(c) => c.id}
+        mobileRow={(c) => <span>{c.id}</span>}
+      />
+    );
+    expect(withEmpty).toEqual(tracks());
+    expect(withEmpty.heads).toEqual(['Cell', 'Occupied']);
+  });
+
+  it('reads each column’s own voice: a key in both tables that one states says nothing of the other', () => {
+    stubChartWidth(250);
+    const full: ListColumn<Cell>[] = [
+      cols[0],
+      {
+        key: 'size',
+        label: 'Occupied',
+        minWidth: 200,
+        numeric: true,
+        says: (c) => c.size,
+        render: (c) => c.size,
+      },
+    ];
+    const narrow: ListColumn<Cell>[] = [
+      cols[0],
+      { key: 'size', label: 'Occ.', minWidth: 100, numeric: true, render: (c) => c.size },
+    ];
+    render(
+      <ListTable
+        label="Cells"
+        columns={full}
+        narrowColumns={narrow}
+        rows={page(null)}
+        rowKey={(c) => c.id}
+        mobileRow={(c) => <span>{c.id}</span>}
+      />
+    );
+    const t = screen.getByRole('table');
+    // the narrow table's column states nothing: drawn as it renders, nothing set back
+    expect(t.querySelectorAll('td.quiet')).toHaveLength(0);
   });
 });

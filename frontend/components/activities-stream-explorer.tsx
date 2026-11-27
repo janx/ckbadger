@@ -25,6 +25,8 @@ import { usePageSize } from '@/hooks/usePageSize';
 import { cn, formatUtc8Date } from '@/lib/utils';
 import { useClockTime } from '@/components/ui/utc8-date';
 import { NewRowsFocus, NewRowsLine, NewRowsTop } from '@/components/ui/new-rows-line';
+import { dayWindow } from '@/lib/figure-window';
+import { dayLabel } from '@/lib/daily-series';
 
 const PAGE_SIZE = DEFAULT_PAGE_SIZE;
 const POLL_INTERVAL_MS = 10_000;
@@ -226,10 +228,13 @@ function ActivityStreamToolbar({
   selectedFilter,
   onFilterChange,
   summary,
+  countsUnread,
 }: {
   selectedFilter: GlobalActivityFilter;
   onFilterChange: (value: GlobalActivityFilter) => void;
   summary?: DailyActivityStats;
+  /** The day's counts are asked and not answered yet (no chip is taken for a zero). */
+  countsUnread: boolean;
 }) {
   const counts = summary ? activityFilterCounts(summary) : null;
   // One kind per activity: the bar is a partition of the day's activities.
@@ -239,22 +244,20 @@ function ActivityStreamToolbar({
       data-testid="activities-stream-toolbar"
       className="bg-base-bg border-row-rule border-b py-3"
     >
-      {/* The controls board's kind filter (PA-15: the transactions list's, the same control) */}
+      {/* The controls board's kind filter (PA-15: the transactions list's, the same control).
+          Its counts are a day's, the list under it today's (polish 2026-11-26, finding 2.5): the
+          page's lede states their day once, and each chip's title says its count and its day, in
+          the figure-window words; "Yesterday's counts (UTC+8)." was a line of its own here. */}
       <FilterChips
         label={KIND_FILTER_LABEL}
-        values={kindFilterValues(ACTIVITY_KINDS, counts ?? {})}
+        values={kindFilterValues(ACTIVITY_KINDS, counts ?? {}, {
+          window: summary ? dayWindow(dayLabel(summary.date)) : undefined,
+          unread: countsUnread,
+        })}
         value={selectedFilter}
         onChange={onFilterChange}
         counted
       />
-      {/* the counts' period, said with them (lists lane P3: they are yesterday's, the list below
-          is the latest, which its own line says) */}
-      {summary && (
-        // a note that is a sentence, the reading ink at 13 px and the prose measure
-        // (BRIEF-ink-size-roles item 3: it was quiet at 12); its words are the one-kind counts'
-        // (resync/int: each activity in exactly one kind, so no kind overlaps)
-        <p className="text-small max-w-measure mt-2">Yesterday’s counts (UTC+8).</p>
-      )}
       {counts && activities > 0 && (
         <div
           role="img"
@@ -279,13 +282,21 @@ function ActivityStreamToolbar({
   );
 }
 
-function ActivityDayDivider({ label }: { label: string }) {
+/**
+ * The list's order and its days' clock, the first day divider's own words, once (I2, READ-E E1:
+ * they were every divider's title, which a phone and a keyboard never read; before polish 2.5, the
+ * line "the latest · newest first · by day (UTC+8)" between the filter and the first row).
+ */
+const FIRST_DIVIDER_WORDS = ' · newest first, by UTC+8 day';
+
+function ActivityDayDivider({ label, first }: { label: string; first: boolean }) {
   return (
     <div
       className="text-text-dim border-row-rule text-meta mt-5 border-b py-2"
       data-testid={getDayDividerTestId(label)}
     >
       {label}
+      {first && FIRST_DIVIDER_WORDS}
     </div>
   );
 }
@@ -320,7 +331,14 @@ function SkeletonRows() {
   ));
 }
 
-export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityStats }) {
+export function ActivitiesStreamExplorer({
+  summary,
+  countsUnread = false,
+}: {
+  summary?: DailyActivityStats;
+  /** The day's counts are asked and not answered yet (I2, READ-E E6). */
+  countsUnread?: boolean;
+}) {
   useEffect(() => ensureKeyframes(), []);
   // "Today" and "Yesterday" move on at UTC+8 midnight: the stream renders again when the date does
   const now = useClockTime((t) => formatUtc8Date(t));
@@ -457,6 +475,7 @@ export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityS
           <ActivityStreamToolbar
             selectedFilter={selectedFilter}
             summary={summary}
+            countsUnread={countsUnread}
             onFilterChange={handleFilterChange}
           />
         </div>
@@ -475,11 +494,6 @@ export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityS
           <p className="max-w-measure py-4">Nothing of this kind in the latest activities.</p>
         ) : (
           <div>
-            {/* the list's period, as the counts' above (lists lane P3): the latest activities, as
-                they arrive, under each day's divider */}
-            <div data-role="list-period" className="text-text-dim text-small pt-3">
-              the latest · newest first · by day (UTC+8)
-            </div>
             {/* the stream's top, right before its first row: focus stands here once the line has
                 let the rows in, so the next Tab goes into the first row (past the filter) */}
             <NewRowsFocus
@@ -494,7 +508,7 @@ export function ActivitiesStreamExplorer({ summary }: { summary?: DailyActivityS
               // under the filter too: another filter shows another set of rows, and its runs'
               // state starts anew (a run the reader never opened under it is never drawn open)
               <div key={`${selectedFilter}:${key}`}>
-                <ActivityDayDivider label={label} />
+                <ActivityDayDivider label={label} first={at === 0} />
                 <ActivityRuns
                   age
                   // the last day's last run, older pages unread, is not final

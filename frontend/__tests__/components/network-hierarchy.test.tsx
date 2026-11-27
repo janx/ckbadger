@@ -163,6 +163,28 @@ async function renderPage(activeRound: unknown = null) {
 const follows = (a: Node, b: Node) =>
   Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
+// Polish 2026-11-26, lane H (2.3): the Network page said its counts in the key, a sentence and the
+// round's row (57 / 89 / 242). Each is stated once in tier 1: the verified total in the hero ("62
+// of 66"), the never-verified count by the strip that draws them, the latest round's number in the
+// round's row; the key names the marks and the splits' headings their base in words.
+describe('the Network page states each count once in tier 1 (polish lane H, 2.3)', () => {
+  beforeEach(() => stubChartWidth(1248));
+  afterEach(() => vi.restoreAllMocks());
+
+  it('says the verified total, the never verified and the round once each', async () => {
+    const { tier1 } = await renderPage();
+    await within(tier1).findByRole('region', { name: 'Where they run' });
+    await within(tier1).findByRole('region', { name: 'Which software they run' });
+    // the text a reader reads: SVG words included (the key is drawn), the hover titles not
+    const text = tier1.textContent!;
+    const times = (re: RegExp) => (text.match(re) ?? []).length;
+    // a number not inside a longer one (textContent joins the words: "of 66answered")
+    expect(times(/(?<![\d,.])66(?![\d,.])/g)).toBe(1); // "62 of 66"
+    expect(times(/(?<![\d,.])115(?![\d,.])/g)).toBe(1); // "Heard of 181 · 115 never verified"
+    expect(times(/#97(?!\d)/g)).toBe(1); // "Latest round #97"
+  });
+});
+
 describe('Network page hero (hierarchy v3 R11, R13; lane N, N1)', () => {
   beforeEach(() => stubChartWidth(1248));
   afterEach(() => vi.restoreAllMocks());
@@ -175,8 +197,10 @@ describe('Network page hero (hierarchy v3 R11, R13; lane N, N1)', () => {
     expect(tier1.firstElementChild!.contains(hero)).toBe(true);
     const h1 = within(hero).getByRole('heading', { level: 1, name: 'Where the nodes are' });
     expect(h1).toHaveClass('text-index', 'text-text-bright');
-    // The round and its age sit on the title row.
-    const round = within(hero).getByText(/^Round #97 · updated /);
+    // The round's age sits on the title row; the round's number is the round's figures'
+    // ("Latest round #97"), not said again here (re-pinned on purpose (polish lane H, 2.3))
+    const round = within(hero).getByText(/^updated /);
+    expect(round).not.toHaveTextContent('#97');
     // Re-pinned on purpose (P4 topics, the ink-role gate's work list): the round and its age are
     // values, in the reading ink (it was text-text-dim)
     expect(round).toHaveClass('text-small', 'text-text');
@@ -245,8 +269,9 @@ describe('Network page hero (hierarchy v3 R11, R13; lane N, N1)', () => {
     expect(screen.queryByRole('heading', { name: 'Verified peers across the world' })).toBeNull();
     // The picture is at least 280 px tall at every width (the map's own floor is 220 + its band).
     expect(Number(mapSvg.getAttribute('height'))).toBeGreaterThanOrEqual(220);
+    // re-pinned on purpose (polish lane H, 2.3): the splits' base in words, the count being the hero's
     expect(container.querySelector('[data-tier="1"] h2')).toHaveAccessibleName(
-      /^(Where they run|Which software they run) 66\snodes$/
+      /^(Where they run|Which software they run) every verified node$/
     );
   });
 
@@ -266,13 +291,14 @@ describe('Network page hero (hierarchy v3 R11, R13; lane N, N1)', () => {
     expect(values).toHaveLength(3);
     for (const d of values) expect(d).toHaveClass('text-section', 'text-text-bright');
     expect(values[0]).toHaveTextContent(/^4$/);
+    // re-pinned on purpose (polish lane H fix round, READ-F F8): the never-verified count beside the count heard of, from the round's own read
+    // (the strip under the map draws them and says no number)
     expect(values[1]).toHaveTextContent(/^181 · 115 never verified$/);
     // re-pinned for lane exactness, part A (A8): the round's 840 s in the site's one span form, cut (it was its
     // minutes rounded, "14 min": a round of 869 s read 14 and one of 870 s read 15)
     expect(values[2]).toHaveTextContent(/^#97 · \d\d-\d\d \d\d:\d\d UTC\+8 · 14m · 2,345 dials$/);
-    // BRIEF-roles-rest part G: a metric's note is quiet (R13), its values read: the count heard of
-    // and never verified, the round's end, its span and its dials; "never verified" and "dials" quiet
-    expect(inkOf(within(values[1]).getByText('115'))).toBe(READING);
+    // BRIEF-roles-rest part G: a metric's note is quiet (R13), its values read: the round's end,
+    // its span and its dials; "dials" quiet
     expect(inkOf(within(values[2]).getByText(/UTC\+8$/))).toBe(READING);
     expect(inkOf(within(values[2]).getByText('14m'))).toBe(READING);
     const dials = values[2].querySelector('[data-note-count]') as HTMLElement;
@@ -315,7 +341,9 @@ describe('Network page hero (hierarchy v3 R11, R13; lane N, N1)', () => {
       addressAttempts: 90,
       blockedReason: null,
     });
-    await within(tier1).findByRole('heading', { name: 'Which software they run 66 nodes' });
+    await within(tier1).findByRole('heading', {
+      name: 'Which software they run every verified node',
+    });
     const figure = hero.querySelector('[data-role="reachable"]')!;
     const coloured = Array.from(tier1.querySelectorAll('[class]')).filter((el) =>
       el
@@ -402,14 +430,16 @@ describe('Network map, under the picture (hierarchy v3 R12–R14; lane N, N2)', 
     const panel = screen.getByRole('complementary', { name: 'Selected peer evidence' });
     const key = within(panel).getByRole('img', { name: /^Key:/ });
     expect(key.tagName.toLowerCase()).toBe('svg');
+    // re-pinned on purpose (polish lane H, 2.3): the key names the marks; their counts are the hero's ("3 of
+    // 4"), the round's ("Verified before, not now") and the strip's ("115 more peers…")
     expect(key).toHaveAccessibleName(
-      "Key: reachable now 3, verified before, not now 1, this node's 1 session peers, heard of, never verified 115"
+      "Key: reachable now, verified before, not now, this node's 1 session peers, heard of, never verified"
     );
     for (const words of [
-      'reachable now · 3',
-      'verified before, not now · 1',
+      'reachable now',
+      'verified before, not now',
       "this node's 1 session peers",
-      'heard of, never verified · 115',
+      'heard of, never verified',
     ])
       expect(within(key).getByText(words)).toBeInTheDocument();
     expect(panel).not.toHaveTextContent(/tap or hover/i);
@@ -441,8 +471,10 @@ describe('Network map, under the picture (hierarchy v3 R12–R14; lane N, N2)', 
     const { container } = await renderMap();
     const view = container.firstElementChild as HTMLElement;
     const readout = screen.getByRole('status', { name: 'Node readout' });
-    // The idle reading is the map's own count; the hint is the row's, once (R14).
-    expect(readout).toHaveTextContent(/^4 verified nodes in 2 countriestap or hover$/);
+    // The idle reading is the map's own reach; the hint is the row's, once (R14). re-pinned on purpose (polish lane H, 2.3):
+    // where the map places every verified node it names no count, the hero's "of 4" being it
+    // re-pinned on purpose (polish lane H fix round, READ-F F8): "in 2 countries" alone
+    expect(readout).toHaveTextContent(/^in 2 countriestap or hover$/);
     expect(view.querySelectorAll('[data-hint="tap-or-hover"]')).toHaveLength(1);
     const strip = screen.getByRole('img', { name: '115\u00a0peers only heard of' });
     const caption = view.querySelector('[data-role="caption"]') as HTMLElement;
@@ -501,12 +533,13 @@ describe('Where they run and which software (hierarchy v3 R12, R14, R15; lane N,
   it('heads its own section and draws a 28 px bar with names and shares inside the segments', async () => {
     const section = await renderHosting(1200);
     // Phase 5 (B10): the section runs on the verified nodes its bar partitions.
+    // re-pinned on purpose (polish lane H, 2.3): its base in words, the count being the hero's
     const h2 = within(section).getByRole('heading', {
       level: 2,
-      name: 'Where they run 66 nodes',
+      name: 'Where they run every verified node',
     });
     expect(h2).toHaveClass('prompt', 'text-section', 'text-text-bright');
-    expect(h2.lastElementChild).toHaveTextContent(/^66 nodes$/);
+    expect(h2.lastElementChild).toHaveTextContent(/^every verified node$/);
     expect(h2.lastElementChild).toHaveClass('text-text-dim');
     expect(h2.parentElement).toHaveClass('mb-[18px]');
     const bar = within(section).getByRole('img', { name: 'Verified nodes by hosting network' });
@@ -553,23 +586,19 @@ describe('Where they run and which software (hierarchy v3 R12, R14, R15; lane N,
   // Re-pinned on purpose (readability P4): it was "gathers the exact counts in one quiet line and
   // closes with one caption (R12, R15)"; every count is now said with its part, inside the bar or
   // on the part's line under it, and the quiet line in bar order went.
-  it('names its parts once, inside or under the bar, and closes with one caption (R15)', async () => {
+  // re-pinned on purpose (polish lane H, 2.3): no caption; "36 of the 66 verified nodes run on Amazon.com." said the
+  // bar's first part again, whose share and count stand in it
+  it('names its parts once, inside or under the bar, and says no part again under it (R15, H)', async () => {
     const section = await renderHosting(1200);
     expect(section.querySelector('[data-role="exact-amounts"]')).toBeNull();
     const lines = section.querySelector('[aria-label="Hosting networks named under the bar"]')!;
     expect([...lines.querySelectorAll('[data-provider-line]')].map((l) => l.textContent)).toEqual([
       'Unknown 15.15% · 10 nodes',
     ]);
-    const caption = section.lastElementChild as HTMLElement;
-    expect(caption).toHaveAttribute('data-role', 'caption');
-    expect(caption).toHaveTextContent(
-      // re-pinned for lane exactness, part A2 (NOTE 3): no second country count
-      /^36 of the 66 verified nodes run on Amazon\.com\.$/
-    );
-    // re-pinned with readability R4 (lane B7): on the measure, 76 characters (was max-w-[640px])
-    expect(caption).toHaveClass('text-body', 'text-text', 'max-w-measure');
-    // heading, bar, the lines of the parts named under it, caption: no legend row of its own.
-    expect(section.children).toHaveLength(4);
+    expect(section.querySelector('[data-role="caption"]')).toBeNull();
+    expect(section).not.toHaveTextContent(/verified nodes run on/);
+    // heading, bar, the lines of the parts named under it: no legend row of its own.
+    expect(section.children).toHaveLength(3);
   });
 
   // Readability P4 ("a split bar names every segment in place"; the review: only the leader was
@@ -647,11 +676,12 @@ describe('Where they run and which software (hierarchy v3 R12, R14, R15; lane N,
     stubChartWidth(1248);
     const { tier1, tier2 } = await renderPage();
     // Phase 5 (B11): the list runs on every verified node, reachable now or verified before.
+    // re-pinned on purpose (polish lane H, 2.3): its base in words, the count being the hero's
     const h2 = await within(tier1).findByRole('heading', {
-      name: 'Which software they run 66 nodes',
+      name: 'Which software they run every verified node',
     });
     expect(h2).toHaveClass('prompt', 'text-section');
-    expect(h2.lastElementChild).toHaveTextContent(/^66 nodes$/);
+    expect(h2.lastElementChild).toHaveTextContent(/^every verified node$/);
     expect(h2.parentElement).toHaveClass('mb-[18px]');
     expect(tier1).not.toHaveTextContent('reachable now or verified before');
     expect(tier2).toHaveTextContent(
@@ -762,7 +792,9 @@ describe('Network page rhythm, Over time and tier 2 (hierarchy v3 R6, R13, R14, 
     for (const section of Array.from(tier1.querySelectorAll('section')))
       expect(section.querySelectorAll('[data-hint="tap-or-hover"]').length).toBeLessThanOrEqual(1);
     const prose = Array.from(tier1.querySelectorAll('[data-role="caption"], [data-role="lede"]'));
-    expect(prose).toHaveLength(4);
+    // re-pinned on purpose (polish lane H, 2.3): the hosting bar's caption went (it said the bar's
+    // first part again)
+    expect(prose).toHaveLength(3);
     for (const p of prose) {
       // re-pinned with readability R4 (lane B7): the one measure, 76 characters (was 640 or 560 px)
       expect(p.className).toMatch(/(^|\s)max-w-measure(\s|$)/);

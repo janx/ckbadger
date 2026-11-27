@@ -8,6 +8,7 @@ import {
   type CompositionCounts,
 } from '@/components/ui/composition-set';
 import { PALETTE, THEMES, contrastRatio, overGround } from '@/lib/palette';
+import { inkOf, QUIET } from '@/__tests__/utils/ink-role';
 
 // Consistency round C8: a set's composition is first-class information — "N of M fully
 // on-chain", the 8 px set bar, and the five-tier legend with every tier's count, zeros kept dim.
@@ -115,20 +116,62 @@ describe('CompositionSet', () => {
     );
     const chips = screen.getByRole('group', { name: 'Filter by composition' });
     const buttons = within(chips).getAllByRole('button');
+    // re-pinned on purpose (polish 2026-11-26, finding 2.6): an empty tier's chip writes no number;
+    // re-pinned again (I2, READ-E E6): it says "(none)" to a reader and it filters, as a filter
+    // chip at zero does (the plan's ruling: quiet, no number, it still filters); it was disabled
     expect(buttons.map((b) => b.textContent)).toEqual([
       'All 200',
       'Pure CKB 90',
-      'BTC+CKB 0',
-      'Decentralized mix 0',
+      'BTC+CKB (none)',
+      'Decentralized mix (none)',
       'Centralized mix 110',
-      'Unknown 0',
+      'Unknown (none)',
     ]);
     expect(buttons[1]).toHaveAttribute('aria-pressed', 'true');
-    expect(buttons[2]).toBeDisabled();
+    expect(buttons[2]).toBeEnabled();
+    fireEvent.click(buttons[2]);
+    expect(onSelect).toHaveBeenCalledWith('btc_ckb');
     fireEvent.click(buttons[4]);
     expect(onSelect).toHaveBeenCalledWith('centralized_mixture');
     fireEvent.click(buttons[0]);
     expect(onSelect).toHaveBeenCalledWith('');
+  });
+
+  // Polish 2026-11-26, finding 2.6: a filter chip whose count is zero carries no number and is
+  // quiet, the filter chips' one rule (lib/control-row-fit.ts `countShown`); the legend that is no
+  // filter keeps its zeros, a datum (C8).
+  it('writes no number on an empty tier’s filter chip, its words quiet; the legend keeps its 0', () => {
+    const counts = { ...allBtc, btc_ckb: 0, pure_ckb: 90, centralized_mixture: 110 };
+    const { unmount } = render(
+      <CompositionSet
+        counts={counts}
+        total={200}
+        noun="collections"
+        filter={{ selected: undefined, onSelect: () => {}, label: 'Filter by composition' }}
+      />
+    );
+    const empty = within(screen.getByRole('group', { name: 'Filter by composition' })).getByRole(
+      'button',
+      { name: /^BTC\+CKB/ }
+    );
+    expect(empty.querySelector('[data-count]')).toBeNull();
+    expect(inkOf(within(empty).getByText('BTC+CKB'))).toBe(QUIET);
+    // I2 (READ-E E6): one rule with the filter chips: the zero said to a reader, and a chosen
+    // zero tier bright as a chosen chip is
+    expect(empty).toHaveAccessibleName(/BTC\+CKB \(none\)$/);
+    unmount();
+    const chosen = render(
+      <CompositionSet
+        counts={counts}
+        total={200}
+        noun="collections"
+        filter={{ selected: 'btc_ckb', onSelect: () => {}, label: 'Filter by composition' }}
+      />
+    );
+    expect(inkOf(within(chosen.container).getByText('BTC+CKB'))).toBe('text-text-bright');
+    chosen.unmount();
+    render(<CompositionSet counts={counts} total={200} noun="collections" />);
+    expect(screen.getAllByRole('listitem')[1]).toHaveTextContent('BTC+CKB 0');
   });
 
   it('reads the address and collection payloads into one count shape', () => {

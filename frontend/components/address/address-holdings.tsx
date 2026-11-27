@@ -211,7 +211,7 @@ function ExactParts({ shannons }: { shannons: bigint }) {
  * miner's immature rewards), and a part with nothing in it is not drawn.
  */
 export function AddressBalance({ holdings }: { holdings: AddressHoldings }) {
-  const [barRef, barWidth] = useElementWidth<HTMLDivElement>();
+  const [barRef, barWidth] = useElementWidth<HTMLDivElement>(1);
   const sum = exactUnsignedInteger(holdings.balance, 'Address balance');
   // the balance's three parts this plan added to the route, refused by name where an older API
   // sends none (the third read's La N6: it said "expected a non-negative decimal integer, received

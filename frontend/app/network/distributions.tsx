@@ -154,7 +154,7 @@ export function NetworkDistributions() {
     );
   // Its scope ("reachable now or verified before") is said in tier 2 (R14: no note beside the h2).
   return (
-    <TopicSection title="Which software they run" args={formatCount(data.verifiedRetained, 'node')}>
+    <TopicSection title="Which software they run" args={VERIFIED_BASE}>
       <Bars
         items={data.versions}
         attr="data-version-bar"
@@ -183,7 +183,7 @@ export function NetworkProtocols() {
  * "Where they run": verified nodes by hosting organisation, so one provider's several ASNs read
  * as one (Amazon's AS16509 and AS14618) — the real centralisation risk (CH-52). Hierarchy v3: a
  * 28 px bar with each organisation's name and share inside its segment where they fit (else the
- * share alone, else nothing), the exact counts in one quiet line under it, then one caption.
+ * share alone, else nothing), the exact counts in one quiet line under it.
  */
 export function HostingBar() {
   const read = useDistributions();
@@ -208,20 +208,18 @@ export function HostingBar() {
   const total = data.verifiedRetained;
   const shown = hosting.organisations.map((org) => [org.label, org.count] as const);
   const segments = hosting.rest > 0 ? [...shown, ['other networks', hosting.rest] as const] : shown;
-  const leader = shown.find(([org]) => org !== 'Unknown');
   // the countries are counted once, on the map, of its located nodes (lane exactness, part A2, the pages review's
-  // NOTE 3: this said "across C countries" of every verified node, beside the map's own count)
-  return (
-    <HostingSection
-      segments={segments}
-      total={total}
-      caption={
-        leader &&
-        `${leader[1].toLocaleString('en-US')} of the ${total.toLocaleString('en-US')} verified nodes run on ${leader[0]}.`
-      }
-    />
-  );
+  // NOTE 3: this said "across C countries" of every verified node, beside the map's own count).
+  // No caption: "57 of the 90 verified nodes run on Amazon.com, Inc." said the bar's first part
+  // again, its share and count stand in it (polish lane H, 2.3).
+  return <HostingSection segments={segments} total={total} />;
 }
+
+/**
+ * The base of the two splits, in words: every verified node, reachable now or verified before. Its
+ * count is the hero's figure ("57 of 90"), said once (polish lane H, 2.3).
+ */
+const VERIFIED_BASE = 'every verified node';
 
 /** The segments of the hosting bar stand this far apart (`gap-0.5`). */
 const SEGMENT_GAP_PX = 2;
@@ -246,13 +244,11 @@ function underLineLeft(left: number, right: number, words: number, bar: number):
 function HostingSection({
   segments,
   total,
-  caption,
 }: {
   segments: readonly (readonly [string, number])[];
   total: number;
-  caption: string | undefined;
 }) {
-  const [ref, width] = useElementWidth<HTMLDivElement>();
+  const [ref, width] = useElementWidth<HTMLDivElement>(1);
   const { resolved: theme } = useTheme();
   const counts = segments.map(([, count]) => BigInt(count));
   // The segments grow by their parts from no width (`flex-grow`), so the bar's width less its gaps
@@ -287,7 +283,9 @@ function HostingSection({
           return [{ org, count, i, left: underLineLeft(left, left + part, line, width!) }];
         });
   return (
-    <TopicSection title="Where they run" args={formatCount(total, 'node')}>
+    // its base in words: the count of verified nodes is the hero's ("57 of 90"; polish lane H,
+    // 2.3: "90 nodes" stood on both splits' headings beside it)
+    <TopicSection title="Where they run" args={VERIFIED_BASE}>
       <div
         ref={ref}
         role="img"
@@ -336,11 +334,6 @@ function HostingSection({
             </li>
           ))}
         </ul>
-      )}
-      {caption && (
-        <p data-role="caption" className="text-text text-body max-w-measure mt-3.5">
-          {caption}
-        </p>
       )}
     </TopicSection>
   );

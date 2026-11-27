@@ -5,7 +5,7 @@ import { AlignedBar } from '@/components/ui/aligned-bar';
 import { IciclePartition } from '@/components/ui/icicle-partition';
 import { ConcentrationBar } from '@/components/ui/concentration-bar';
 import { TenureBar } from '@/components/ui/tenure-bar';
-import { expectPrompt, promptNote } from '@/__tests__/utils/prompt-heading';
+import { promptNote } from '@/__tests__/utils/prompt-heading';
 import { CLASS_COLORS } from '@/lib/design-tokens';
 import { SharedGraphicsDemo } from '@/__tests__/fixtures/shared-graphics-demo';
 import { rects, roundedRects } from '@/__tests__/utils/square-corners';
@@ -493,12 +493,11 @@ describe('TenureBar (ID-C7)', () => {
     const nowMark = container.querySelector('[data-role="tenure-now"]')!;
     expect(nowMark.lastChild!.textContent).toMatch(/^now · \d{4}-\d\d-\d\d$/);
     expect(nowMark.querySelector('title')).toHaveTextContent('116 days left');
-    // Phase 5 (A1): the term is the command, its state and end date the args.
-    expectPrompt(
-      screen.getByRole('heading', { name: 'Term held until 2027-02-19' }),
-      'Term',
-      'held until 2027-02-19'
-    );
+    // Phase 5 (A1): the term is the command. Re-pinned on purpose (polish lane H, 2.3): its state
+    // and end date were the args, a third statement of the page's Expires fact; the end date is
+    // the bar's own end label.
+    expect(screen.getByRole('heading', { name: 'Term' })).toBeInTheDocument();
+    expect(screen.getByText('2027-02-19')).toBeInTheDocument();
     expect(container.querySelector('[data-remaining]')).toHaveAttribute(
       'fill',
       CLASS_COLORS.identities
@@ -523,11 +522,9 @@ describe('TenureBar (ID-C7)', () => {
         now={reg + 549 * day}
       />
     );
-    expectPrompt(
-      screen.getByRole('heading', { name: 'Term expired on 2025-02-19' }),
-      'Term',
-      'expired on 2025-02-19'
-    );
+    // re-pinned on purpose (polish lane H, 2.3): the heading states no date; the bar ends on it
+    expect(screen.getByRole('heading', { name: 'Term' })).toBeInTheDocument();
+    expect(screen.getByText('2025-02-19')).toBeInTheDocument();
     // Lane P: the now mark is dated; how long ago the term ended is its hover.
     const nowMark = container.querySelector('[data-role="tenure-now"]')!;
     expect(nowMark.lastChild!.textContent).toMatch(/^now · \d{4}-\d\d-\d\d$/);
@@ -544,12 +541,13 @@ describe('TenureBar (ID-C7)', () => {
         name="valar.bit"
         periods={[{ label: 'paid at registration', start: reg, end: reg + 365 * day }]}
         now={reg + 100 * day}
-        note="1 year paid at registration · not renewed"
+        note="paid at registration · 2 renewals"
       />
     );
-    const heading = screen.getByRole('heading', { name: 'Term held until 2025-02-19' });
+    // re-pinned on purpose (polish lane H, 2.3): the heading is "Term" alone
+    const heading = screen.getByRole('heading', { name: 'Term' });
     // Phase 5 (A1): the caption is the right-prompt note, outside the heading's name.
-    expect(promptNote(heading)).toHaveTextContent(/^1 year paid at registration · not renewed$/);
+    expect(promptNote(heading)).toHaveTextContent(/^paid at registration · 2 renewals$/);
   });
 });
 
@@ -600,7 +598,10 @@ describe('TenureBar at any width (ID-C7, visual pass)', () => {
     );
     const lapsed = container.querySelector('[data-lapsed]')!;
     expect(lapsed).toHaveAttribute('stroke-dasharray', '3 3');
-    expect(screen.getByText('lapsed · not renewed')).toBeInTheDocument();
+    // re-pinned on purpose (polish lane H, 2.3): "lapsed"; that it was never renewed is the
+    // page's Expired fact
+    expect(screen.getByText('lapsed')).toBeInTheDocument();
+    expect(screen.queryByText(/not renewed/)).toBeNull();
   });
   it('draws the paid, grace and lapsed spans with square ends (U-02, R1)', () => {
     const graced = render(

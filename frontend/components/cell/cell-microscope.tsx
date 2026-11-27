@@ -265,7 +265,7 @@ export function CellMicroscope({ cell, lockLabel, typeName }: CellMicroscopeProp
     onBlur: () => setActive(null),
     onClick: () => readout.toggle(target),
   });
-  const [bytesRef, bytesWidth] = useElementWidth<HTMLDivElement>();
+  const [bytesRef, bytesWidth] = useElementWidth<HTMLDivElement>(1);
   const [ranges, setRanges] = useState<[number, number][]>(() =>
     initialRanges(cell, dataParts, dataBytes.length)
   );

@@ -3,6 +3,7 @@
 import { Address } from '@/components/ui/address';
 import Link, { type LinkLook } from '@/components/ui/link';
 import type { ParticipantRef } from '@/lib/api';
+import { roleWords } from '@/lib/participant-roles';
 import { ShortId } from '@/components/ui/short-id';
 import type { ShortSize } from '@/lib/shorten';
 import { cn } from '@/lib/utils';
@@ -57,7 +58,12 @@ export function ParticipantRefView({
 }) {
   if (!linked && !compact)
     throw new Error('ParticipantRefView: linked={false} is the compact activity-row form only');
-  const roles = participant.roles.length > 0 ? participant.roles.join(', ') : null;
+  // the roles in words through the one vocabulary; a role it does not know is refused by name
+  // (polish lane H, 2.4: the store's field names, `owner_to, manager_to`, stood here)
+  const roles = roleWords(
+    participant.roles,
+    `party ${participant.address ?? participant.lockHash ?? participant.lockHashPrefix ?? '(none)'}`
+  );
   const address = participant.address;
 
   if (address !== null) {

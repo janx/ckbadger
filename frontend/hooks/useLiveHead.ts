@@ -210,7 +210,7 @@ export interface LiveHeadOptions<T> {
  * height and hash, so a reorg that replaces the tip at its height moves it too; null until the
  * vitals have answered.
  */
-function useKnownTip(): string | null {
+export function useKnownTip(): string | null {
   const { data } = useQuery({
     queryKey: ['network-stats'],
     queryFn: () => api.getNetworkStats(),
