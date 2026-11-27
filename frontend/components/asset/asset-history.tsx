@@ -21,7 +21,7 @@ import { decimalByPower, exactUnsignedInteger, formatExactDecimal } from '@/lib/
 import type { TokenSupplyEvent } from '@/lib/api';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
-import { percentOf } from '@/lib/format-unit';
+import { partitionPercents } from '@/lib/format-unit';
 import { unitNode } from '@/components/ui/units';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
 import { widestTokenAmount } from '@/components/asset/asset-feed';
@@ -157,6 +157,23 @@ export interface AssetHistoryProps {
   assetClass: 'tokens' | 'objects' | 'identities';
 }
 /** A small colour swatch for the readout (Token board), the same ink as its chart. */
+/**
+ * A day's occupied and free shares of what its cells hold: a partition, read as parts of 100
+ * (polish lane L, 6.1; the one writer, `partitionFigures`; the route's free part is held − occupied).
+ */
+function heldShares(point: {
+  date: string;
+  capacity: string;
+  occupiedCapacity: string;
+  freeCapacity: string;
+}): string[] {
+  return partitionPercents(
+    [BigInt(point.occupiedCapacity), BigInt(point.freeCapacity)],
+    BigInt(point.capacity),
+    `CKB held on ${point.date}`
+  );
+}
+
 function Swatch({ color }: { color: string }) {
   return (
     <span
@@ -631,7 +648,7 @@ export function AssetHistory({
                 tone="plain"
               />
             </span>
-            , {percentOf(BigInt(point.occupiedCapacity), BigInt(point.capacity))}
+            , {heldShares(point)[0]}
             {' · '}
             <Swatch color={CLASS_COLORS.ckb} />
             {word('free', 'Free is CKB held in the same cells beyond that byte cost.')}{' '}
@@ -643,7 +660,7 @@ export function AssetHistory({
                 tone="plain"
               />
             </span>
-            , {percentOf(BigInt(point.freeCapacity), BigInt(point.capacity))}
+            , {heldShares(point)[1]}
           </>
         )}
         {token && (

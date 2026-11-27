@@ -178,8 +178,10 @@ describe('Asset history', () => {
       expect(
         [...readout.querySelectorAll('[data-role^="readout-"]')].map((p) => p.textContent)
       ).toEqual([
-        // re-pinned on purpose (fix round, G8): each part's amount beside its share
-        '2024-01-08 · held 200 CKB · occupied 61 CKB, 30.49% · free 139 CKB, 69.50%',
+        // re-pinned on purpose (fix round, G8): each part's amount beside its share; re-pinned on
+        // purpose again (polish lane L, 6.1): occupied and free are a partition of what is held, so
+        // they read as parts of 100: 30.49 + 69.50 left a hundredth, occupied's (30.4999998…)
+        '2024-01-08 · held 200 CKB · occupied 61 CKB, 30.50% · free 139 CKB, 69.50%',
         'Latest complete week, from 2024-01-01: 3 transfers · peak 200 CKB on 2024-01-08',
       ]);
       expect(readout.querySelectorAll('[title="200.00000001 CKB"]')).toHaveLength(2);
