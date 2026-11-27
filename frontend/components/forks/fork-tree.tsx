@@ -253,13 +253,16 @@ function WideTree({ model, layout }: { model: ForkTreeModel; layout: ForkTreeWid
                 strokeDasharray="3 3"
               />
             ))}
+            {/* its name, ending inside the canvas (READ-K K3) */}
             <text
-              x={x(first.number)}
+              data-row-name
+              x={layout.rowNames[i].x}
               y={y - rowNameLift}
+              textAnchor={layout.rowNames[i].anchor === 'end' ? 'end' : undefined}
               fontSize={SVG_TEXT.label}
               fill={FORK_COLORS.tick}
             >
-              {LANE_NAMES[row.label]}
+              {layout.rowNames[i].text}
             </text>
           </g>
         );

@@ -182,6 +182,12 @@ export const FORK_TREE = {
      * over it (lane K, 4.4: it stood at its own width, 365 × 200 px in a 1,200 px section).
      */
     pitch: WIDE_TILE + 16,
+    /**
+     * The largest pitch, three tiles (lane K fix round, READ-K K3, settled on the picture at 1440):
+     * the common fork's four heights at it fill a 1,232 px section; two or three heights stand at
+     * it, at the section's left, not 920 px apart across it.
+     */
+    maxPitch: 3 * WIDE_TILE,
     tile: WIDE_TILE,
     inset: WIDE_INSET,
     /** 5 + 15 + 15 + 15 + 15 + 8 = 73 px: the name, the hash, the time and the miner. */
@@ -272,6 +278,11 @@ export interface ForkTreeWideLayout {
   x: (number: number) => number;
   /** The width a tile's time and miner may take: inside the tile, its width less its insets. */
   labelRoom: (tile: ForkTreeTile) => number;
+  /**
+   * Each branch row's name, over its row: from its first tile's left edge, or ending at the
+   * canvas's right edge where it would run past it (READ-K K3), as the column's lane names.
+   */
+  rowNames: { text: string; x: number; anchor: 'start' | 'end' }[];
 }
 
 /** One row of the column: a block, the lane of its branch (0 today's chain) and its top. */
@@ -324,19 +335,27 @@ export function forkTreeLayout(model: ForkTreeModel, width: number): ForkTreeLay
   if (wideWidth <= width) {
     const yMain = w.top + k * (w.tileH + w.rowGap);
     // the tree takes the box's width (lane K, 4.4): its heights spread over it, a tile at its
-    // words' width at each, the gaps between them grown; a fork of one height after its fork point
-    // has two
-    const pitch = (width - w.x0 - w.right - w.tile) / (heights - 1);
+    // words' width at each, the gaps between them grown, up to the largest pitch (READ-K K3)
+    const pitch = Math.min(w.maxPitch, (width - w.x0 - w.right - w.tile) / (heights - 1));
+    const canvas = w.x0 + (heights - 1) * pitch + w.tile + w.right;
+    const x = (n: number) => w.x0 + (n - model.first) * pitch;
     return {
       form: 'wide',
       tileW: w.tile,
       tileH: w.tileH,
-      width,
+      width: canvas,
       height: yMain + w.tileH + 30,
       yMain,
       rowY: model.rows.map((_, i) => yMain - (i + 1) * (w.tileH + w.rowGap)),
-      x: (n) => w.x0 + (n - model.first) * pitch,
+      x,
       labelRoom: () => w.tile - 2 * w.inset,
+      rowNames: model.rows.map((row) => {
+        const text = LANE_NAMES[row.label];
+        const start = x(row.tiles[0].number);
+        return start + textPx(text.length, SVG_TEXT.label) <= canvas - w.right
+          ? { text, x: start, anchor: 'start' as const }
+          : { text, x: canvas - w.right, anchor: 'end' as const };
+      }),
     };
   }
   return columnLayout(model, width);

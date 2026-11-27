@@ -112,18 +112,25 @@ const deep: ForkTreeModel = {
 describe('forkTreeLayout (responsive V4: the two branches drawn to the measured width)', () => {
   // Re-pinned on purpose (lane K, 4.4): it was "keeps the desktop tree, at its natural width,
   // wherever it fits" (30 + 3 × 126 + 110 + 30, 548 px in a 1,248 px box). The tree takes the box's
-  // width, its heights spread over it. A wide tile still holds a miner's 13-character address at
-  // 12 px, 8 + 93.6 + 8 → 110 px; the name whole ("#99,999,999′", 86.4) and the hash now stand on
-  // lines of their own.
-  it('keeps the desktop tree wherever it fits, across the whole box', () => {
+  // width, its heights spread over it, up to a largest pitch (lane K fix round, READ-K K3: three
+  // 110 px tiles, the common fork, a tile and two tiles' room apart; two heights spread over 1,232
+  // px stood 920 px apart, a figure stretched). A wide tile still holds a miner's 13-character
+  // address at 12 px, 8 + 93.6 + 8 → 110 px; the name whole and the hash on lines of their own.
+  it('keeps the desktop tree wherever it fits, spread over the box up to its largest pitch', () => {
     const layout = forkTreeLayout(live, 1248);
     if (layout.form !== 'wide') throw new Error(layout.form);
     expect(layout.tileW).toBe(110);
     expect(layout.tileH).toBe(73);
-    expect(layout.width).toBe(1248);
-    // the first height at the left inset, the last tile ending at the right one
+    expect(FORK_TREE.wide.maxPitch).toBe(330);
+    // four heights at the largest pitch: 30 + 3 × 330 + 110 + 30
+    expect(layout.width).toBe(1160);
     expect(layout.x(11)).toBe(30);
-    expect(layout.x(14) + 110).toBeCloseTo(1248 - 30, 6);
+    expect(layout.x(14)).toBe(30 + 3 * 330);
+    // under the largest pitch the heights spread over the whole box
+    const narrower = forkTreeLayout(live, 900);
+    if (narrower.form !== 'wide') throw new Error(narrower.form);
+    expect(narrower.width).toBe(900);
+    expect(narrower.x(14) + 110).toBeCloseTo(900 - 30, 6);
     // it fits from its least width up: four heights on the least pitch, a tile and 16 px
     expect(forkTreeLayout(live, 30 + 3 * 126 + 110 + 30).form).toBe('wide');
     expect(forkTreeLayout(live, 30 + 3 * 126 + 110 + 30 - 1).form).toBe('column');
@@ -293,5 +300,31 @@ describe('forkBlockName', () => {
     expect(() =>
       forkTreeLayout({ ...live, main: [live.main[0]], rows: [], first: 11, last: 11 }, 1248)
     ).toThrow(/no block after the fork point/);
+  });
+});
+
+// Lane K fix round (READ-K K3, K11): a branch row's name is part of the layout. The reentry fork
+// (a depth-1 switch a later switch reversed) is a tree of two heights whose row is "adopted then,
+// dropped since" (27 characters, 194.4 px at 12 px): drawn from its tile's left edge with the last
+// tile at the canvas's edge, it ran 54 px past the svg (38 px of sideways scroll at 390 and 360).
+describe('the reentry fork laid out at a width: every name inside the canvas (K3)', () => {
+  const model = forkTreeModel(detail(reentry));
+  it.each([358, 1232])('ends every row name inside the canvas at %i px', (width) => {
+    const layout = forkTreeLayout(model, width);
+    expect(layout.width).toBeLessThanOrEqual(width);
+    const names = layout.form === 'wide' ? layout.rowNames : layout.laneNames;
+    expect(names.map((n) => n.text)).toContain('adopted then, dropped since');
+    for (const n of names) {
+      const px = n.text.length * 12 * 0.6;
+      const [left, right] = n.anchor === 'end' ? [n.x - px, n.x] : [n.x, n.x + px];
+      expect(left, `${n.text} at ${width}`).toBeGreaterThanOrEqual(0);
+      expect(right, `${n.text} at ${width}`).toBeLessThanOrEqual(layout.width);
+    }
+  });
+  it('stands two heights at the largest pitch at 1,232 px, not across the section', () => {
+    const layout = forkTreeLayout(model, 1232);
+    if (layout.form !== 'wide') throw new Error(layout.form);
+    expect(layout.x(11) - layout.x(10)).toBe(330);
+    expect(layout.width).toBe(30 + 330 + 110 + 30);
   });
 });
