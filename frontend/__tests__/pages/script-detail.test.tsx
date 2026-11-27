@@ -576,7 +576,8 @@ describe('ScriptDetailPage', () => {
       within(tier1 as HTMLElement).getByRole('heading', { name: 'Versions 2' })
     ).toBeInTheDocument();
     expect(
-      within(tier1 as HTMLElement).getByRole('heading', { name: 'Cells 8 live' })
+      // re-pinned on purpose (polish lane H2, one fact, once): the live count is the hero's
+      within(tier1 as HTMLElement).getByRole('heading', { name: 'Cells live' })
     ).toBeInTheDocument();
     // A17: no single lineage and no immutable code: the question runs on nothing (the custody
     // figure says it in words).

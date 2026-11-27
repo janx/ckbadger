@@ -16,14 +16,12 @@ import { scriptActivityLink } from '@/lib/script-activity-link';
 import { NEWEST_CELLS_COUNT, type NewestCellsKind } from '@/lib/script-newest-cells';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatUtc8Date } from '@/lib/utils';
-import { formatCount } from '@/lib/format-count';
 import { ShortId } from '@/components/ui/short-id';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { SHORT_FORMS, shortenHash, type ShortSize } from '@/lib/shorten';
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
 import { WIDEST_BLOCK_NUMBER, WIDEST_COUNT_DIGITS, shortChars } from '@/lib/list-bounds';
 import { Utc8Date } from '@/components/ui/utc8-date';
-import { unitNode } from '@/components/ui/units';
 
 export interface NewestCellsState {
   /** The index the list reads (ruling 2); null when the family has no lock or type role. */
@@ -406,8 +404,9 @@ export function ScriptNewestCells({
           down this page and another page, each the onward look, its arrow the link's own ("↓" to
           a place on this page, "→" to another) */}
       <p data-role="newest-footer" className="text-small mt-1 flex flex-wrap gap-x-4 gap-y-1">
+        {/* the count is the hero's, its one home in tier 1 (polish lane H2, 2.3) */}
         <Link href="#its-cells" look="onward">
-          all {unitNode(formatCount(family.liveCellsCount, 'cell'))}
+          all cells
         </Link>
         {activity && (
           <Link href={activity.href} look="onward">
