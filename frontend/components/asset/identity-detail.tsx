@@ -46,7 +46,7 @@ import { IDENTITY_ACTION_WORDS, type ItemFeedSubject } from '@/lib/feed-headline
 import { identityTerm, termDays, type IdentityTerm } from '@/lib/identity-term';
 import { cn, formatUtc8Date } from '@/lib/utils';
 import { identityTitleParts, type IdentityItemKind } from '@/lib/identity-title';
-import { formatStandard } from '@/components/activity-event-row';
+import { formatStandard } from '@/lib/standard-words';
 import { retryTransientOnly } from '@/lib/query-client';
 import { countNoun } from '@/lib/format-count';
 import { versionFree } from '@/lib/held-point';

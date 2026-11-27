@@ -6,7 +6,7 @@ import { CompositionBadge } from '@/components/ui/composition-mark';
 import { LockWordsView, partyLock } from '@/components/ui/lock-kind';
 import { TapOrHoverHint } from '@/components/ui/tap-or-hover-hint';
 import { TerminalPanel } from '@/components/ui/terminal-panel';
-import { formatStandard } from '@/components/activity-event-row';
+import { formatStandard } from '@/lib/standard-words';
 import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import { ParticipantRefView } from '@/components/participant-ref';
 import { useElementWidth } from '@/hooks/useElementWidth';

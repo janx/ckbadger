@@ -1,7 +1,7 @@
 import Link from '@/components/ui/link';
 import { ShortId } from '@/components/ui/short-id';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
-import { formatStandard } from '@/components/activity-event-row';
+import { formatStandard } from '@/lib/standard-words';
 import { isItemDisplay } from '@/components/transaction/transaction-cell-content';
 import {
   kindOf,

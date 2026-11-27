@@ -26,11 +26,11 @@ import {
   ActivityReadError,
   activityClassMark,
   activityHeadline,
-  formatStandard,
   formatScriptRef,
   protocolActionNoteParts,
   readable,
 } from '@/components/activity-event-row';
+import { formatStandard } from '@/lib/standard-words';
 import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import {
   daoStepOwners,

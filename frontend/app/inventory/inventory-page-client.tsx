@@ -16,7 +16,7 @@ import { TextField } from '@/components/ui/text-field';
 import { InventoryNotes, ObjectComposition } from '@/components/asset/inventory-summary';
 import { InventoryRows } from '@/components/asset/inventory-table';
 import { AddressLoadState, AddressStaleNotice } from '@/components/address/address-holdings';
-import { formatStandard } from '@/components/activity-event-row';
+import { formatStandard } from '@/lib/standard-words';
 import { firstPageWalk, useCursorPagination } from '@/hooks/useCursorPagination';
 import { api, type Asset, type InventorySummary } from '@/lib/api';
 import type { CompositionTier } from '@/lib/asset-utils';

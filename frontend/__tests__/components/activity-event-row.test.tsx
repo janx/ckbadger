@@ -4,10 +4,10 @@ import {
   ItemDeltaFact,
   protocolActionNoteParts,
   activityHeadline,
-  formatStandard,
   globalTxEvents,
   readable,
 } from '@/components/activity-event-row';
+import { formatStandard } from '@/lib/standard-words';
 import { MINUS } from '@/lib/chart-ticks';
 import { expectBreaksOnlyAfterSeparators } from '@/__tests__/utils/raw-amount';
 import type { GlobalActivity } from '@/lib/api';

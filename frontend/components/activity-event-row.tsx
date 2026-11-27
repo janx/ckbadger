@@ -29,23 +29,11 @@ import { ShortId } from '@/components/ui/short-id';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import { errorWords } from '@/components/read-failure';
+import { formatStandard } from '@/lib/standard-words';
 
 // ---------------------------------------------------------------------------
 // Shared helpers (extracted from latest-activities.tsx)
 // ---------------------------------------------------------------------------
-
-export function formatStandard(standard: string): string {
-  if (standard === 'xudt') return 'xUDT';
-  if (standard === 'xudt_compatible') return 'xUDT-compatible';
-  if (standard === 'sudt') return 'sUDT';
-  if (standard === 'spore') return 'Spore';
-  if (standard === 'm-nft') return 'm-NFT'; // F2 objects (IV-11): the protocol's own spelling
-  if (standard === 'dotbit') return '.bit';
-  if (standard === 'bit_cell') return '.bit Cell';
-  if (standard === 'dotcell') return '.cell';
-  if (standard === 'did_ckb') return 'did:ckb';
-  return standard.charAt(0).toUpperCase() + standard.slice(1);
-}
 
 /**
  * A call's script as a reader names it: the registry name, else its code hash (what kind of
