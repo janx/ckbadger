@@ -17,7 +17,12 @@ import {
 } from '@/lib/exact-integer';
 import { MINUS, niceStep, stepDecimals } from '@/lib/chart-ticks';
 import { resourceScale } from '@/components/blocks/block-visual';
-import { cellSizeBucketLabel, formatDateWindow, withUnit } from '@/lib/format-unit';
+import {
+  cellSizeBucketLabel,
+  formatDateWindow,
+  partitionPercents,
+  withUnit,
+} from '@/lib/format-unit';
 import { formatCount } from '@/lib/format-count';
 import {
   ACTIVITY_KIND_COLORS,
@@ -1072,17 +1077,27 @@ function rankedPreviewRows(
   }[],
   total: bigint,
   remainder: bigint,
-  remainderShare: (remainder: bigint) => string,
   context: string
 ): RankedPreviewRow[] {
   const top = ranked.slice(0, PREVIEW_RANKS);
   if (remainder < BigInt(0) || remainder > total)
     throw new Error(`${context}: a remainder of ${remainder} outside the total ${total}`);
+  // the tile's rows and its "Others" are a partition of the total: their shares read as parts of
+  // 100 (polish lane L, 6.1; the one writer, `partitionFigures`); parts that are not the total are
+  // a broken answer, refused by name
+  const shares =
+    total === BigInt(0)
+      ? top.map(() => '—')
+      : partitionPercents(
+          [...top.map((entry) => entry.amount), ...(remainder > BigInt(0) ? [remainder] : [])],
+          total,
+          `${context} preview`
+        );
   return [
-    ...top.map((entry) => ({
+    ...top.map((entry, i) => ({
       label: entry.shortLabel,
       title: entry.fullId ? `${entry.label} · ${entry.fullId}` : entry.label,
-      share: entry.share,
+      share: shares[i],
       width: entry.width,
       ...(entry.href ? { href: entry.href } : {}),
     })),
@@ -1091,7 +1106,7 @@ function rankedPreviewRows(
           {
             label: 'Others',
             title: 'Others',
-            share: remainderShare(remainder),
+            share: shares[top.length],
             remainder: true as const,
             width: null,
           },
@@ -1235,14 +1250,23 @@ function shareRows(
   const stated = last.values.total;
   if (stated === undefined) throw new Error(`${definition.slug}: missing total at ${last.date}`);
   const total = exactUnsignedInteger(stated, `${definition.slug} total`);
-  const share = (shannons: bigint) =>
-    total === BigInt(0)
-      ? '—'
-      : cutShare(shannons.toString(), total.toString(), `${definition.slug} share`);
   // the route's order, ties broken as the route breaks them (N12: the page sorted ties by label)
   const othersKey = used.series.find((series) => series.key === 'others')?.label;
   const named = entries.filter((entry) => entry.label !== othersKey);
   const others = entries.filter((entry) => entry.label === othersKey);
+  // the ranks and their "Others" are a partition of the day's total: their shares read as parts of
+  // 100 (polish lane L, 6.1; the one writer, `partitionFigures`; they were each cut alone and read
+  // 99.89 in all); parts that are not the total are a broken answer, refused by name
+  const ranked = [...named, ...others];
+  const rowShares =
+    total === BigInt(0)
+      ? ranked.map(() => '—')
+      : partitionPercents(
+          ranked.map((entry) => entry.shannons),
+          total,
+          `${definition.slug} ranking at ${last.date}`
+        );
+  const share = (entry: (typeof entries)[number]) => rowShares[ranked.indexOf(entry)];
   // the card's "Others": the route's rest past the five drawn, else its own remainder (M2)
   const restRaw = last.values.rest ?? last.values.others;
   if (restRaw === undefined)
@@ -1265,20 +1289,20 @@ function shareRows(
     named.map((entry) => entry.shannons),
     total
   );
-  const rankedRows = [...named, ...others].map((entry) =>
+  const rankedRows = ranked.map((entry) =>
     entry.label === othersKey
       ? {
           label: `Others beyond the top ${named.length}`,
           // a remainder, not a rank: it is not numbered (CH-21), and draws no bar (lane K, 4.4)
           remainder: true,
           value: entry.value,
-          share: share(entry.shannons),
+          share: share(entry),
           width: null,
         }
       : {
           label: distinctLabel(entry),
           value: entry.value,
-          share: share(entry.shannons),
+          share: share(entry),
           width: bars.widths[named.indexOf(entry)],
           ...(entry.id ? { href: rankedSeriesHref(entry.id, entry.label) } : {}),
           ...(definition.source === 'assets'
@@ -1302,7 +1326,7 @@ function shareRows(
           label: entry.label,
           shortLabel: distinctLabel(entry),
           amount: entry.shannons,
-          share: share(entry.shannons),
+          share: share(entry),
           width: bars.widths[i],
           ...(entry.id
             ? {
@@ -1314,7 +1338,6 @@ function shareRows(
         })),
         total,
         rest,
-        share,
         definition.slug
       ).map((row) =>
         definition.source === 'assets' && row.title !== 'Others'
@@ -1327,7 +1350,7 @@ function shareRows(
       {
         label: `Largest ${entity}`,
         name: distinctLabel(leader),
-        value: `${formatChartExact(leader.value, 'CKB')} CKB · ${share(leader.shannons)}`,
+        value: `${formatChartExact(leader.value, 'CKB')} CKB · ${share(leader)}`,
       },
     ],
     historicalShares: histories,
@@ -1407,7 +1430,9 @@ function minerRows(
     throw new Error(`${definition.slug}: invalid restBlocks ${restBlocks}`);
   if (payload.data.length > 0 && payload.totalBlocks === 0)
     throw new Error(`${definition.slug}: ${payload.data.length} miners in a window of no blocks`);
-  // A row's share and the remainder's, from the exact block counts, cut (the D1 hand-back).
+  // A row's share of the window's blocks, from the exact block counts, cut (the D1 hand-back). The
+  // route lists at most a hundred miners and the page no remainder, so the rows are not a
+  // partition: each is its own share; the card's five and its "Others" are (`rankedPreviewRows`).
   const percent2 = (blocks: bigint) =>
     cutShare(blocks.toString(), String(payload.totalBlocks), `${definition.slug} share`);
   const miners = payload.data.map((miner) => {
@@ -1478,7 +1503,6 @@ function minerRows(
         })),
         BigInt(payload.totalBlocks),
         BigInt(restBlocks),
-        percent2,
         definition.slug
       ),
     },

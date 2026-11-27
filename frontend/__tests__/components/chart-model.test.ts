@@ -387,8 +387,13 @@ describe('29 chart variants', () => {
     ]);
     // 1,123 of 66,477 blocks at two decimals, the one share form (re-pinned for CH-03 / CH-14:
     // was floored at the API's four decimals, 1.6893%), cut (re-pinned for the D1 hand-back,
-    // item 1: was half up, 1.69%).
-    expect(preview.rows.at(-1)?.share).toBe('1.68%');
+    // item 1: was half up, 1.69%). Re-pinned on purpose (polish lane L, 6.1): the card's five and
+    // its "Others" are a partition of the window's blocks, read as parts of 100; 1.6893…% takes one
+    // of the hundredths the cuts leave
+    expect(preview.rows.at(-1)?.share).toBe('1.69%');
+    expect(
+      preview.rows.reduce((sum, row) => sum + Math.round(parseFloat(row.share) * 100), 0)
+    ).toBe(10_000);
     expect(preview.rows[0].title).toBe(rows[0].address);
     // The detail names the miner in the same short form as a fact and as its ranked row; the full
     // address is the row's link title (re-pinned for CH-03: the row printed all 97 characters).
