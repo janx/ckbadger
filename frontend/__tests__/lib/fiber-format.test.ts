@@ -30,7 +30,8 @@ describe('epochDelayWords', () => {
     const { epochDelayWords } = await import('@/lib/fiber-format');
     expect(epochDelayWords({ epochs: 6, index: 0, length: 1 })).toBe('6 epochs');
     expect(epochDelayWords({ epochs: 1, index: 0, length: 1 })).toBe('1 epoch');
-    expect(epochDelayWords({ epochs: 6, index: 1, length: 2 })).toBe('6 1/2 epochs');
+    // re-pinned on purpose (polish lane L, 6.2): an epoch's fraction in its one written form, the header's
+    expect(epochDelayWords({ epochs: 6, index: 1, length: 2 })).toBe('6 + 1 / 2 epochs');
     expect(() => epochDelayWords({ epochs: 1, index: 2, length: 2 })).toThrow(
       'invalid epoch delay'
     );

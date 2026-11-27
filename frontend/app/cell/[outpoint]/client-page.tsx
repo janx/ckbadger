@@ -1,5 +1,6 @@
 'use client';
 import type { ReactNode } from 'react';
+import { formatEpochPosition } from '@/lib/epoch';
 import { queryOptions, useQuery } from '@tanstack/react-query';
 import type { FirstReads } from '@/lib/first-reads';
 import { IdCopyRow } from '@/components/ui/head-id';
@@ -304,7 +305,8 @@ function CellFacts({
       {/* the epoch it was created in (the strip states its block and time) */}
       <Fact label="Epoch">
         {cell.createdEpoch ? (
-          `${cell.createdEpoch.number.toLocaleString('en-US')} · ${cell.createdEpoch.index}/${cell.createdEpoch.length}`
+          // the one written form of an epoch's position, the header's (polish lane L, 6.2)
+          formatEpochPosition(cell.createdEpoch, cell.createdAtBlock)
         ) : (
           <span role="alert" className="text-rouge">
             Cell {cell.txHash}:{cell.outputIndex} has no createdEpoch

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   checkHeaderEpoch,
   formatEpochFields,
+  epochFraction,
   formatEpochPosition,
   isGenesisEpoch,
   parseEpoch,
@@ -112,5 +113,21 @@ describe('isGenesisEpoch', () => {
     expect(isGenesisEpoch({ number: 0, index: 0, length: 0 })).toBe(true);
     expect(isGenesisEpoch({ number: 0, index: 0, length: 1743 })).toBe(false);
     expect(isGenesisEpoch({ number: 0, index: 1, length: 1743 })).toBe(false);
+  });
+});
+
+// Polish lane L (6.2): an epoch's position is written one way, as the header writes it,
+// "770 / 1,313": the cell page wrote "1375/1800" and the Fiber delays "1/2", ungrouped, unspaced.
+describe('one written form of an epoch’s fraction (polish lane L, 6.2)', () => {
+  it('writes index / length grouped, a space either side of the slash', () => {
+    expect(epochFraction(770, 1313)).toBe('770 / 1,313');
+    expect(epochFraction(1375, 1800)).toBe('1,375 / 1,800');
+    expect(formatEpochPosition({ number: 15367, index: 1375, length: 1800 }, 21_117_766)).toBe(
+      '15,367 · 1,375 / 1,800'
+    );
+  });
+  it('refuses a fraction that is no position in an epoch', () => {
+    expect(() => epochFraction(5, 0)).toThrow(/5 \/ 0/);
+    expect(() => epochFraction(1.5, 10)).toThrow(/1.5/);
   });
 });

@@ -1,6 +1,7 @@
 'use client';
 
 import { useId, type ReactNode } from 'react';
+import { epochFraction } from '@/lib/epoch';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
@@ -66,7 +67,7 @@ export function formatEpochDelay(delay: FiberEpochDelay, raw: string): string {
     index >= length
   )
     throw new Error(`Fiber delay ${raw}: invalid decoded epoch ${JSON.stringify(delay)}`);
-  return `relative · ${epochs.toLocaleString('en-US')} + ${index}/${length} epoch${epochs === 1 && index === 0 ? '' : 's'}`;
+  return `relative · ${epochs.toLocaleString('en-US')} + ${epochFraction(index, length)} epoch${epochs === 1 && index === 0 ? '' : 's'}`;
 }
 
 /**

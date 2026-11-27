@@ -1,6 +1,6 @@
 import type { FiberChannelState, FiberDelaySince, FiberEpochDelay } from '@/lib/api';
 import { formatDurationMs } from '@/lib/utils';
-import { formatEpochPosition } from '@/lib/epoch';
+import { epochFraction, formatEpochPosition } from '@/lib/epoch';
 import { formatBlockNumber } from '@/lib/format-block';
 
 /** The board's words for a channel's on-chain state (Fiber V65 / V66). */
@@ -47,7 +47,7 @@ export function epochDelayWords(delay: FiberEpochDelay): string {
     index >= length
   )
     throw new Error(`Fiber: invalid epoch delay ${JSON.stringify(delay)}`);
-  const amount = `${epochs.toLocaleString('en-US')}${index ? ` ${index}/${length}` : ''}`;
+  const amount = `${epochs.toLocaleString('en-US')}${index ? ` + ${epochFraction(index, length)}` : ''}`;
   return `${amount} epoch${epochs === 1 && index === 0 ? '' : 's'}`;
 }
 

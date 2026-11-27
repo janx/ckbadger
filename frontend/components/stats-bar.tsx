@@ -9,7 +9,7 @@ import { useRealtimeStore } from '@/hooks/useRealtimeStore';
 import type { NetworkStats } from '@/lib/api';
 import { BAR_EMPTY, BAR_FULL, blockBarCells } from '@/lib/blocks-text';
 import type { SocketStatus } from '@/lib/chain-mode';
-import { isGenesisEpoch, parseEpoch, type EpochInfo } from '@/lib/epoch';
+import { epochFraction, isGenesisEpoch, parseEpoch, type EpochInfo } from '@/lib/epoch';
 import { formatBlockNumber } from '@/lib/format-block';
 import { vitalsVerdict, type SyncVerdict } from '@/lib/sync-verdict';
 import { cn } from '@/lib/utils';
@@ -377,7 +377,7 @@ function EpochVital({
           them on every page) */}
       <span className={cn(EPOCH_GROUP, PLACE[form].homeOnly)}>
         <span className={cn(POSITION, POSITION_PLACE)}>
-          {index} / {length}
+          {genesis ? `${index} / ${length}` : epochFraction(epoch.index, epoch.length)}
         </span>
         <span className={POSITION}>{estimatedLeft === null ? '—' : `≈ ${estimatedLeft} left`}</span>
       </span>
