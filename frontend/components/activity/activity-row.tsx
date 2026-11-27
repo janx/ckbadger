@@ -866,7 +866,12 @@ function ItemOnLine({
         size="row"
         tone={tone}
         showComposition={showComposition}
-        name={item.kind === 'identity' ? names.get(item.identityId.toLowerCase()) : undefined}
+        // a .cell action's name names a .cell change only
+        name={
+          item.kind === 'identity' && item.standard === 'dotcell'
+            ? names.get(item.identityId.toLowerCase())
+            : undefined
+        }
       />
     </span>
   );

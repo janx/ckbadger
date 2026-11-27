@@ -83,6 +83,23 @@ describe("a name's activity names the name (polish lane H, 2.4)", () => {
   });
 });
 
+describe('a .cell name names only a .cell change', () => {
+  it('never writes a .cell action’s name on another standard’s change that shares its id', () => {
+    const { container } = render(
+      <ActivityRow
+        activity={row(
+          [party('dotbit', ID, 1)],
+          [action({ label: 'verification', name: 'verification.cell', id: ID, changes: '[]' })],
+          'dotbit'
+        )}
+      />
+    );
+    const line = container.querySelector('[data-role="participant"]') as HTMLElement;
+    expect(line).not.toHaveTextContent('verification.cell');
+    expect(line).toHaveTextContent(/\.bit 0x0b340d49…485ce4 arrived/);
+  });
+});
+
 describe('dotcellNames', () => {
   it('reads each .cell action’s name by the id it names, any case', () => {
     const names = dotcellNames([
