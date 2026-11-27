@@ -145,6 +145,19 @@ function AlsoGuardedBy({ cell, size }: { cell: Cell; size: ShortSize }) {
   );
 }
 
+/**
+ * What the Occupied column says of a cell, for the table's rule of the quiet (polish 2.6): the
+ * size it occupies, or a genesis burn cell's virtual size, or that the size is not served (an
+ * error the cell draws, never nothing).
+ */
+function occupiedSays(cell: Cell): string {
+  if (cell.cellType === 'genesis_special_burn')
+    return cell.virtualCommonKnowledgeSize === undefined
+      ? 'virtual size unavailable'
+      : `virtual ${cell.virtualCommonKnowledgeSize}`;
+  return cell.commonKnowledgeSize;
+}
+
 /** Occupied, in bytes (1 CKB of capacity pays for 1 byte): the board writes `63 B`, not CKB. */
 function OccupiedBytes({ cell }: { cell: Cell }) {
   const toBytes = (shannons: string) => {
@@ -1298,6 +1311,9 @@ export function ScriptFamilyPage({
                       // was 140 and 13 %.
                       minWidth: columnPx(small(ROW_HASH) + CELL_GAP_PX),
                       width: 'auto',
+                      // what guards it besides its lock, or nothing (the "—"): a page of cells no
+                      // type guards draws no column (polish 2.6, lib/column-rule.ts)
+                      says: (cell) => cell.typeScriptHash ?? null,
                       render: (cell) => <AlsoGuardedBy cell={cell} size="row" />,
                     },
                     {
@@ -1338,6 +1354,8 @@ export function ScriptFamilyPage({
                         Math.max(small(WIDEST_OCCUPIED), small(UNAVAILABLE)) + CELL_GAP_PX
                       ),
                       numeric: true,
+                      // its bytes: the size most cells of the page share steps back (polish 2.6)
+                      says: occupiedSays,
                       render: (cell) => <OccupiedBytes cell={cell} />,
                     },
                     {
@@ -1348,6 +1366,8 @@ export function ScriptFamilyPage({
                       // column, no gap after it (F3-e: it was 170 and 16 %)
                       minWidth: columnPx(small(`${WIDEST_BLOCK_NUMBER} · ${formatUtc8Date(0)}`)),
                       numeric: true,
+                      // its block: a page of cells all made in one block steps back (polish 2.6)
+                      says: (cell) => String(cell.createdAtBlock),
                       render: (cell) => (
                         <span className="text-text">
                           {blockLink(cell.createdAtBlock)}

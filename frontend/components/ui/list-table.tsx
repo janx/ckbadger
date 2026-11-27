@@ -3,6 +3,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { unitNode } from '@/components/ui/units';
+import { columnVoice } from '@/lib/column-rule';
 
 export interface ListColumn<T> {
   key: string;
@@ -22,6 +23,14 @@ export interface ListColumn<T> {
   className?: string;
   /** F2 blocks: a richer column header (e.g. a bar column's 0 … scale ticks); `label` stays the plain name. */
   header?: ReactNode;
+  /**
+   * What the column says of a row, as text, for the table's one rule of the quiet and the empty
+   * (polish 2.6, lib/column-rule.ts `columnVoice`), null where the row says nothing: over the rows
+   * drawn, a column where no row says anything is not drawn, and the cells of a value more than
+   * half of the rows say step back (the `quiet` class), so a row that says another stands out. A
+   * column that states nothing is drawn as it renders.
+   */
+  says?: (row: T) => string | null;
 }
 
 /**
@@ -164,6 +173,12 @@ const COLUMN_CLASS_FAMILIES: readonly RegExp[] = [
   /^truncate$/,
 ];
 
+/**
+ * A cell whose value is its column's own (lib/column-rule.ts): set back, every word in it the dim
+ * ink (app/globals.css `.quiet`, the colour guide's "Set back"), never faded and never the ghost.
+ */
+const COMMON_CELL = 'quiet';
+
 /** Every class the table writes on its heads and cells itself. */
 const TABLE_CELL_CLASSES: ReadonlySet<string> = new Set(
   [
@@ -171,6 +186,7 @@ const TABLE_CELL_CLASSES: ReadonlySet<string> = new Set(
     ...Object.values(HEAD_TOP),
     ...Object.values(CELL_CLASS),
     NUMERIC_CELL,
+    COMMON_CELL,
     'text-left',
     'text-right',
   ].flatMap((classes) => classes.split(/\s+/))
@@ -286,7 +302,20 @@ export function ListTable<T>({
   onForm,
   headSticksTo = 'page',
 }: ListTableProps<T>) {
-  const [minimum, narrowMinimum] = minimumWidths(label, columns, narrowColumns);
+  // the one rule of the quiet and the empty, over the rows drawn (lib/column-rule.ts)
+  const voices = new Map(
+    [...columns, ...(narrowColumns ?? [])]
+      .filter((c) => c.says)
+      .map((c) => [c.key, columnVoice(rows.map((row) => c.says!(row)))] as const)
+  );
+  const drawn = (list: readonly ListColumn<T>[]) => list.filter((c) => !voices.get(c.key)?.empty);
+  const drawnColumns = drawn(columns);
+  const drawnNarrow = narrowColumns && drawn(narrowColumns);
+  const common = (c: ListColumn<T>, row: T) => {
+    const value = voices.get(c.key)?.common;
+    return value !== undefined && value !== null && c.says!(row) === value;
+  };
+  const [minimum, narrowMinimum] = minimumWidths(label, drawnColumns, drawnNarrow);
   const titleOf = (row: T): string | undefined => {
     if (!rowTitle) return undefined;
     const title = rowTitle(row);
@@ -298,8 +327,8 @@ export function ListTable<T>({
   // the container and replaces it before the first paint; a hidden container (a closed details)
   // shows nothing either way, and re-measures when it opens.
   const form: ListTableForm =
-    width === null ? 'table' : listTableForm(label, width, columns, narrowColumns);
-  const shown = form === 'narrow-table' ? narrowColumns! : columns;
+    width === null ? 'table' : listTableForm(label, width, drawnColumns, drawnNarrow);
+  const shown = form === 'narrow-table' ? drawnNarrow! : drawnColumns;
   useLayoutEffect(() => onForm?.(form), [form, onForm]);
   return (
     <div
@@ -370,7 +399,13 @@ export function ListTable<T>({
                 {shown.map((c) => (
                   <td
                     key={c.key}
-                    className={cn(CELL_CLASS[density], c.numeric && NUMERIC_CELL, c.className)}
+                    data-common={common(c, row) || undefined}
+                    className={cn(
+                      CELL_CLASS[density],
+                      c.numeric && NUMERIC_CELL,
+                      c.className,
+                      common(c, row) && COMMON_CELL
+                    )}
                   >
                     {unitNode(c.render(row))}
                   </td>

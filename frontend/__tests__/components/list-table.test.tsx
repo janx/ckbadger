@@ -595,3 +595,95 @@ describe('ListTable owns every horizontal pixel of a cell (review fb-tests 5)', 
     }
   });
 });
+
+// Polish 2026-11-26, finding 2.6 (lib/column-rule.ts): a column that states what it says of a row
+// is drawn by the one rule, over the rows drawn: nothing in any row, no column; a value more than
+// half of the rows say steps back (the `quiet` class, the set-back ink), so the exception stands
+// out; a column that states nothing is drawn as it renders.
+describe('ListTable: the quiet and the empty of a column (polish 2.6)', () => {
+  type Asset = { name: string; ratio: string; items: string | null };
+  const said: ListColumn<Asset>[] = [
+    { key: 'name', label: 'Name', minWidth: 120, render: (a) => a.name },
+    {
+      key: 'ratio',
+      label: 'Ratio',
+      minWidth: 80,
+      numeric: true,
+      says: (a) => a.ratio,
+      render: (a) => <span>{a.ratio}</span>,
+    },
+    {
+      key: 'items',
+      label: 'Items',
+      minWidth: 100,
+      says: (a) => a.items,
+      render: (a) => a.items,
+    },
+  ];
+  const rows = (...ratios: string[]): Asset[] =>
+    ratios.map((ratio, i) => ({ name: `a${i}`, ratio, items: null }));
+  const draw = (data: Asset[]) => (
+    <ListTable
+      label="Assets"
+      columns={said}
+      rows={data}
+      rowKey={(a) => a.name}
+      mobileRow={(a) => <span>{a.name}</span>}
+    />
+  );
+  const ratioCells = () =>
+    within(screen.getByRole('table'))
+      .getAllByRole('row')
+      .slice(1)
+      .map((tr) => tr.querySelectorAll('td')[1] as HTMLElement);
+
+  it('draws no column where no row says anything, and its width goes to the table', () => {
+    stubChartWidth(608);
+    render(draw(rows('×1.00', '×2.00')));
+    const t = screen.getByRole('table');
+    expect(
+      within(t)
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent)
+    ).toEqual(['Name', 'Ratio']);
+    expect(t.querySelectorAll('col')).toHaveLength(2);
+    expect(t).toHaveStyle({ minWidth: '200px' });
+  });
+
+  it('steps back the cells of the value most rows say; the exceptions keep the column’s ink', () => {
+    stubChartWidth(608);
+    render(draw(rows('×1.00', '×1.00', '×736.24', '×1.00', '×13.38')));
+    const cells = ratioCells();
+    expect(cells.map((td) => td.classList.contains('quiet'))).toEqual([
+      true,
+      true,
+      false,
+      true,
+      false,
+    ]);
+    expect(cells[0]).toHaveAttribute('data-common');
+    expect(cells[2]).not.toHaveAttribute('data-common');
+    // the name column states nothing: drawn as it renders
+    const names = within(screen.getByRole('table'))
+      .getAllByRole('row')
+      .slice(1)
+      .map((tr) => tr.querySelector('td')!);
+    for (const td of names) expect(td).not.toHaveClass('quiet');
+  });
+
+  it('decides again for the next page: an exception that comes redraws the column', () => {
+    stubChartWidth(608);
+    const { rerender } = render(draw(rows('×1.00', '×1.00', '×1.00')));
+    expect(ratioCells().every((td) => td.classList.contains('quiet'))).toBe(true);
+    // a page where no value holds the half: drawn as it renders
+    rerender(draw(rows('×1.00', '×1.37', '×2.71', '×1.00')));
+    expect(ratioCells().some((td) => td.classList.contains('quiet'))).toBe(false);
+    // a page where a row says something under Items: the column is drawn
+    rerender(draw([...rows('×1.00', '×1.00'), { name: 'x', ratio: '×1.00', items: '1 token' }]));
+    expect(screen.getByRole('columnheader', { name: 'Items' })).toBeInTheDocument();
+  });
+
+  it('writes the step back as a class the table owns', () => {
+    expect(cellClassOwner('quiet')).toBe('table');
+  });
+});

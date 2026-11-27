@@ -813,7 +813,9 @@ describe('ScriptDetailPage', () => {
     render(<ScriptDetailPage name="SECP256K1_BLAKE160" />);
     const cells = await screen.findByRole('table', { name: 'Its cells' });
     expect(within(cells).getByText('Owner')).toBeInTheDocument();
-    expect(within(cells).getByText('Also guarded by')).toBeInTheDocument();
+    // re-pinned on purpose (polish 2026-11-26, finding 2.6): no cell of the page has a type, so
+    // `Also guarded by` says nothing on any row and is not drawn (it was a column of dashes)
+    expect(within(cells).queryByText('Also guarded by')).toBeNull();
     expect(within(cells).getByText('Occupied')).toBeInTheDocument();
     // re-pinned on purpose (lane c2-chain): the library's pager writes its range as the board does,
     // `1–1 of 8 · 5 a page` (was "Showing 1–1 of 8 cells · 5 per page"), still of the family total.
@@ -831,6 +833,55 @@ describe('ScriptDetailPage', () => {
       expect(api.getCellsByScriptRef).toHaveBeenCalledWith(
         expect.objectContaining({ codeHash, hashType, scriptKind: 'lock' })
       );
+  });
+
+  // Polish 2026-11-26, finding 2.6: three of the seven columns said one thing on every row of
+  // the default lock's page (no type, 61 B, #0). Over the rows drawn, a column of nothing is not
+  // drawn, and the value most rows say steps back so the exception stands out.
+  it('draws no column its cells leave empty, and sets back the value most of them say', async () => {
+    const cell = (i: number, size: string, block: number) => ({
+      txHash: `0x${String(i).repeat(64)}`,
+      outputIndex: i,
+      capacity: `${10000000000 + i}`,
+      commonKnowledgeSize: size,
+      lockScriptHash: `0xlive${i}`,
+      dataSize: 0,
+      createdAtBlock: block,
+    });
+    const page = pagedRead({
+      data: [cell(1, '6100000000', 0), cell(2, '6100000000', 0), cell(3, '9300000000', 0)],
+      total: 3,
+      limit: 50,
+      hasMore: false,
+      nextCursor: null,
+    });
+    vi.mocked(api.getCellsByScriptRef).mockImplementation(
+      byScript(({ codeHash, hashType }) =>
+        codeHash === sharedVersionCodeHash && hashType === 'type' ? page : emptyCells
+      )
+    );
+    render(<ScriptDetailPage name="SECP256K1_BLAKE160" />);
+    const cells = await screen.findByRole('table', { name: 'Its cells' });
+    const heads = within(cells)
+      .getAllByRole('columnheader')
+      .map((h) => h.textContent);
+    expect(heads).not.toContain('Also guarded by');
+    const column = (name: string) => {
+      const i = heads.indexOf(name);
+      return within(cells)
+        .getAllByRole('row')
+        .slice(1)
+        .map((tr) => tr.children[i] as HTMLElement);
+    };
+    expect(
+      column('Occupied').map((td) => [td.textContent, td.classList.contains('quiet')])
+    ).toEqual([
+      ['61 B', true],
+      ['61 B', true],
+      ['93 B', false],
+    ]);
+    expect(column('Created').every((td) => td.classList.contains('quiet'))).toBe(true);
+    expect(column('Capacity').some((td) => td.classList.contains('quiet'))).toBe(false);
   });
 
   it('says so when no live cell uses the script', async () => {

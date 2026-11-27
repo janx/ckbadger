@@ -77,6 +77,25 @@ describe('BalanceChanges form by measured width', () => {
     expect(document.querySelector('.overflow-x-auto')).toBeNull();
   });
 
+  // Polish 2026-11-26, finding 2.6: a plain CKB transfer's `Items` was a column of nothing. By
+  // the lists' one rule (lib/column-rule.ts), a column no party says anything in is not drawn;
+  // the Net row's note keeps its place in the last track.
+  it('draws no Items column where no party moved an item, and keeps the Net row’s note', () => {
+    stubChartWidth(912);
+    const plain = activity();
+    plain.participants = plain.participants.map((p) => ({ ...p, itemDeltas: [] }));
+    render(<BalanceChanges activity={plain} fee="64119" compensation={null} />);
+    const table = screen.getByRole('table', { name: 'Balance changes by participant' });
+    expect(
+      within(table)
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent)
+    ).toEqual(['Participant', 'CKB', 'Occupied']);
+    const parties = within(table).getAllByRole('row').slice(1, -1);
+    for (const row of parties) expect(within(row).getAllByRole('cell')).toHaveLength(3);
+    expect(screen.getByTestId('tx-balance-net')).toHaveTextContent('the fee, paid to the miner');
+  });
+
   // Lane B4 fix round (review-rules-logic NOTE 4, the coordinator's item 14): the Occupied
   // column holds the widest change a party can make in one transaction, with its unit
   // (WIDEST_OCCUPIED_CHANGE, "−8,101,332,271 B", 16 glyphs; re-pinned on purpose in the second

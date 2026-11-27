@@ -301,6 +301,31 @@ describe('Tokens table on the row rules (table-rows L2-1)', () => {
 // the standard and the composition as tags · Live items (a ghost "/ N" only when minted differs) ·
 // Holders · Activity · CKB held (its violet bar left with B5) · H-mult. Occupied and the collection id go to
 // the row's title (and the collection page).
+// Polish 2026-11-26, finding 2.6: `CKB held ÷ occupied` read ×1.00 on most rows and ×736.24 in
+// the same ink. The column states what it says, so the table's one rule (lib/column-rule.ts)
+// steps back the value most rows of the page say and leaves the exceptions in the column's ink.
+describe('the ratio column steps back its common value (polish 2.6)', () => {
+  const at = (id: string, hMultiplier: string): Asset => ({
+    ...asset,
+    id: '0x' + id.repeat(32),
+    name: `Token ${id}`,
+    hMultiplier,
+  });
+  it('draws ×1.00 set back where most rows say it, the exceptions in the column’s ink', () => {
+    for (const assetType of ['token', 'object'] as const) {
+      const rows = [at('a1', '1.00'), at('a2', '1.00'), at('a3', '736.24'), at('a4', '1.00')].map(
+        (a) => ({ ...a, assetType, ...(assetType === 'object' && { standard: 'spore' }) })
+      );
+      const { unmount } = render(<InventoryRows assetType={assetType} rows={rows} />);
+      const table = screen.getByRole('table');
+      const ratios = [1, 2, 3, 4].map((row) => cellUnder(table, row, 'CKB held ÷ occupied'));
+      expect(ratios.map((td) => td.textContent)).toEqual(['×1.00', '×1.00', '×736.24', '×1.00']);
+      expect(ratios.map((td) => td.classList.contains('quiet'))).toEqual([true, true, false, true]);
+      unmount();
+    }
+  });
+});
+
 describe('Objects table on the row rules (table-rows L2-2)', () => {
   const spore: Asset = {
     ...asset,

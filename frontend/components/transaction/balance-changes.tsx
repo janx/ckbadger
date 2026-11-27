@@ -10,6 +10,7 @@ import { useElementWidth } from '@/hooks/useElementWidth';
 import type { GlobalActivity, ParticipantInfo } from '@/lib/api';
 import { balanceNet } from '@/lib/tx-detail-model';
 import { cn } from '@/lib/utils';
+import { columnVoice } from '@/lib/column-rule';
 import type { ShortSize } from '@/lib/shorten';
 import { shortChars, WIDEST_OCCUPIED_CHANGE } from '@/lib/list-bounds';
 import { SHORT_FORMS } from '@/lib/shorten';
@@ -155,6 +156,12 @@ export function BalanceChanges({
   // the largest first, as the feed and What moved order them; the Net row, with the fee, last. Read
   // in the section's boundary, so a value it cannot read fails the section in place.
   const parties = () => balanceOrder(activity.participants);
+  // the lists' one rule of the empty (polish 2.6, lib/column-rule.ts): a party says its items,
+  // none where it moved none; a transaction where no party moved one draws no Items column (its
+  // last track stays, for the Net row's note)
+  const itemsDrawn = !columnVoice(
+    activity.participants.map((p) => (p.itemDeltas.length > 0 ? String(p.itemDeltas.length) : null))
+  ).empty;
   const net = () =>
     balanceNet({
       hash: activity.txHash,
@@ -183,7 +190,7 @@ export function BalanceChanges({
                 <span role="columnheader" className="text-right">
                   Occupied
                 </span>
-                <span role="columnheader">Items</span>
+                {itemsDrawn && <span role="columnheader">Items</span>}
               </div>
               {parties().map((p, i) => (
                 <div
@@ -208,9 +215,11 @@ export function BalanceChanges({
                       `transaction ${activity.txHash}, party ${partyKey(p, i)}`
                     )}
                   </span>
-                  <span role="cell" className="flex min-w-0 flex-wrap gap-x-3.5 gap-y-0.5">
-                    <Items participant={p} size="row" />
-                  </span>
+                  {itemsDrawn && (
+                    <span role="cell" className="flex min-w-0 flex-wrap gap-x-3.5 gap-y-0.5">
+                      <Items participant={p} size="row" />
+                    </span>
+                  )}
                 </div>
               ))}
               <div

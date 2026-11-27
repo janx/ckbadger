@@ -380,6 +380,21 @@ export const HELD_COLUMN: ListColumn<Asset> = {
   },
 };
 
+/**
+ * CKB held ÷ occupied, a token's and a collection's: a figure in a cell, the reading ink
+ * (BRIEF-ink-size-roles item 1: the column was quiet). It says its figure, so the table's one rule
+ * (lib/column-rule.ts, polish 2.6) sets back the value most rows of the page say, the `×1.00` of a
+ * cell that holds no CKB beyond what it occupies, and the rows that hold more stand out.
+ */
+const RATIO_COLUMN: ListColumn<Asset> = {
+  key: 'hm',
+  label: 'CKB held ÷ occupied',
+  minWidth: H_MULT_PX,
+  numeric: true,
+  says: (a) => (a.hMultiplier === null ? 'Unavailable' : hMultiplierText(a.hMultiplier)),
+  render: (a) => <HMultiplier value={a.hMultiplier} />,
+};
+
 /** Board tokens row: 16 px mark, the name bright, the symbol a tag, a set-back tag for sUDT. */
 function TokenName({ asset: a }: { asset: Asset }) {
   return (
@@ -466,14 +481,7 @@ function tokenColumns(): ListColumn<Asset>[] {
         ),
     },
     HELD_COLUMN,
-    {
-      key: 'hm',
-      label: 'CKB held ÷ occupied',
-      minWidth: H_MULT_PX,
-      numeric: true,
-      // a figure in a cell, the reading ink (BRIEF-ink-size-roles item 1: the column was quiet)
-      render: (a) => <HMultiplier value={a.hMultiplier} />,
-    },
+    RATIO_COLUMN,
   ];
 }
 
@@ -610,14 +618,7 @@ function objectColumns(): ListColumn<Asset>[] {
         ),
     },
     HELD_COLUMN,
-    {
-      key: 'hm',
-      label: 'CKB held ÷ occupied',
-      minWidth: H_MULT_PX,
-      numeric: true,
-      // a figure in a cell, the reading ink (BRIEF-ink-size-roles item 1: the column was quiet)
-      render: (a) => <HMultiplier value={a.hMultiplier} />,
-    },
+    RATIO_COLUMN,
   ];
 }
 
