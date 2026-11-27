@@ -1,5 +1,5 @@
 import type { ActivityProtocolAction, CollectionFeedContext, ItemFeedContext } from '@/lib/api';
-import { dotcellActionWord, eventHeadword } from '@/lib/event-words';
+import { dotcellActionWord, eventHeadword, type ThingProtocol } from '@/lib/event-words';
 
 /** `.bit` ActionData actions in the identity boards' words (IdentityBit, ID-C1 / ID-C4). */
 export const DOTBIT_ACTION_HEADLINES: Record<string, string> = {
@@ -170,17 +170,22 @@ export const IDENTITY_ACTION_WORDS = {
 } as const satisfies Record<string, Record<string, string>>;
 
 const COLLECTION_KINDS = [
-  ['minted', 'mint', 'Minted'],
-  ['transferred', 'transfer', 'Transferred'],
-  ['updated', 'update', 'Updated'],
-  ['burned', 'burn', 'Burned'],
+  ['minted', 'mint', 'create'],
+  ['transferred', 'transfer', 'transfer'],
+  ['updated', 'update', 'update'],
+  ['burned', 'burn', 'end'],
 ] as const;
 
 /**
  * Headline of a collection feed row from the API's `collectionContext` (OB-C13): what the tx did
- * to this collection's items only — "Minted 1", "Transferred 12 · burned 1".
+ * to this collection's items only, in their protocol's words (`lib/event-words.ts`; polish lane L,
+ * 6.2) — "Minted 1", "Registered 1", "Transferred 12 · burned 1".
  */
-export function collectionFeedHeadline(context: CollectionFeedContext | undefined, txHash: string) {
+export function collectionFeedHeadline(
+  context: CollectionFeedContext | undefined,
+  txHash: string,
+  protocol: ThingProtocol
+) {
   if (!context) throw new Error(`${txHash}: collection feed row has no collection context`);
   const present = COLLECTION_KINDS.filter(([count]) => {
     const n = context[count];
@@ -196,5 +201,7 @@ export function collectionFeedHeadline(context: CollectionFeedContext | undefine
     if (listed !== context[count])
       throw new Error(`${txHash}: ${listed} ${count} item listed for a count of ${context[count]}`);
   }
-  return sentence(present.map(([count, , word]) => `${word} ${context[count]}`)).join(' · ');
+  return sentence(
+    present.map(([count, , event]) => `${eventHeadword(protocol, event)} ${context[count]}`)
+  ).join(' · ');
 }

@@ -21,7 +21,7 @@ const items = (change: CollectionFeedContext['items'][number]['change'], n: numb
 
 describe('collectionFeedHeadline (OB-C13, OB-C14)', () => {
   it("names a row by what the tx did to THIS collection's items", () => {
-    expect(collectionFeedHeadline(ctx({ minted: 1, items: items('minted', 1) }), TX)).toBe(
+    expect(collectionFeedHeadline(ctx({ minted: 1, items: items('minted', 1) }), TX, 'spore')).toBe(
       'Minted 1'
     );
     // #18,883,769: Nervape transferred 12 and burned 1 — never "Object mint".
@@ -33,25 +33,46 @@ describe('collectionFeedHeadline (OB-C13, OB-C14)', () => {
           burned: 1,
           items: [...items('transferred', 12), ...items('burned', 1)],
         }),
-        TX
+        TX,
+        'spore'
       )
     ).toBe('Transferred 12 · burned 1');
     expect(
-      collectionFeedHeadline(ctx({ action: 'update', updated: 1, items: items('updated', 1) }), TX)
+      collectionFeedHeadline(
+        ctx({ action: 'update', updated: 1, items: items('updated', 1) }),
+        TX,
+        'm-nft'
+      )
     ).toBe('Updated 1');
+    // polish lane L (6.2): the counts take the collection's protocol's words, from the one
+    // vocabulary: a .bit collection's accounts are registered and recycled, an m-NFT's issued
+    expect(
+      collectionFeedHeadline(ctx({ minted: 1, items: items('minted', 1) }), TX, 'dotbit')
+    ).toBe('Registered 1');
+    expect(
+      collectionFeedHeadline(
+        ctx({ action: 'burn', burned: 2, items: items('burned', 2) }),
+        TX,
+        'dotbit'
+      )
+    ).toBe('Recycled 2');
+    expect(collectionFeedHeadline(ctx({ minted: 1, items: items('minted', 1) }), TX, 'm-nft')).toBe(
+      'Issued 1'
+    );
   });
 
   it('refuses a context whose action or items disagree with its counts', () => {
     expect(() =>
       collectionFeedHeadline(
         ctx({ action: 'mint', transferred: 2, items: items('transferred', 2) }),
-        TX
+        TX,
+        'spore'
       )
     ).toThrow(`${TX}: collection action "mint" disagrees with its counts`);
-    expect(() => collectionFeedHeadline(ctx({ minted: 2, items: items('minted', 1) }), TX)).toThrow(
-      `${TX}: 1 minted item listed for a count of 2`
-    );
-    expect(() => collectionFeedHeadline(ctx({ action: 'mixed' }), TX)).toThrow(
+    expect(() =>
+      collectionFeedHeadline(ctx({ minted: 2, items: items('minted', 1) }), TX, 'spore')
+    ).toThrow(`${TX}: 1 minted item listed for a count of 2`);
+    expect(() => collectionFeedHeadline(ctx({ action: 'mixed' }), TX, 'spore')).toThrow(
       `${TX}: collection action "mixed" disagrees with its counts`
     );
   });

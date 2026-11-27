@@ -592,6 +592,9 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
     </div>
   );
   const objectsKind = kind !== 'identity';
+  // the items' protocol, whose words the page says for their events (lib/event-words.ts)
+  const itemsProtocol: ThingProtocol =
+    kind === 'spore' ? 'spore' : kind === 'object' ? 'm-nft' : standardProtocol(data.standard);
   const holdersRegion = (
     <div role="region" aria-label="Who holds it" className="min-w-0">
       <CollectionHolders
@@ -671,7 +674,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
               live={data.liveCount}
               total={data.totalCount}
               held={held}
-              protocol={kind === 'spore' ? 'spore' : 'm-nft'}
+              protocol={itemsProtocol}
             />
             {counts && (
               <CompositionSet
@@ -691,7 +694,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
             total={data.totalCount}
             held={held}
             occupied={occupied}
-            protocol={standardProtocol(data.standard)}
+            protocol={itemsProtocol}
           />
         )
       }
@@ -706,7 +709,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
             <AssetFeed
               queryKey={`${kind}:${id}`}
               scope="This collection"
-              collection
+              collection={itemsProtocol}
               plain
               // visual pass: every row of a Spore cluster / m-NFT class feed is about objects
               mark="objects"
@@ -721,7 +724,8 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
                   <span className="text-text-bright">
                     {collectionFeedHeadline(
                       (tx as CollectionFeedTransaction).collectionContext,
-                      tx.hash
+                      tx.hash,
+                      itemsProtocol
                     )}
                   </span>
                 ),
@@ -734,7 +738,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
             <AssetFeed
               queryKey={`${kind}:${id}`}
               scope="This collection"
-              collection
+              collection={itemsProtocol}
               plain={false}
               // PB-28: a collection page's feed takes one form, the cluster's and the class's — the
               // last five and the ways onward to the whole feed, opened in place
@@ -748,7 +752,8 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
                   <span className="text-text-bright">
                     {collectionFeedHeadline(
                       (tx as CollectionFeedTransaction).collectionContext,
-                      tx.hash
+                      tx.hash,
+                      itemsProtocol
                     )}
                   </span>
                 ),
@@ -840,7 +845,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
         <CollectionItems
           id={id}
           kind={kind}
-          protocol="m-nft"
+          protocol={itemsProtocol}
           tier={sharedTier(counts, data.liveCount)}
         />
       )}
@@ -853,12 +858,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
         />
       )}
       {kind === 'identity' && (
-        <CollectionItems
-          id={id}
-          kind={kind}
-          protocol={standardProtocol(data.standard)}
-          onFirstAnswer={namesDrawn}
-        />
+        <CollectionItems id={id} kind={kind} protocol={itemsProtocol} onFirstAnswer={namesDrawn} />
       )}
       {kind === 'identity' && namesAnswered && history}
       {kind === 'identity' && namesAnswered && isDidCkbCollectionAlias(id) && (
