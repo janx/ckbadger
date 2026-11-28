@@ -8,7 +8,12 @@ import type {
   SporeDobDecoded,
 } from '@/lib/api';
 import { apiBaseFor, resolveActiveNetwork } from '@/lib/active-network';
-import { ObjectGeneLanes, type RunCount } from '@/components/asset/object-gene-lanes';
+import {
+  LANE_BANDS,
+  ObjectGeneLanes,
+  laneFolds,
+  type RunCount,
+} from '@/components/asset/object-gene-lanes';
 import { SectionDisclosure } from '@/components/ui/section-disclosure';
 import { SequencingGel } from '@/components/ui/sequencing-gel';
 import { TerminalPanel, TerminalPanelContent } from '@/components/ui/terminal-panel';
@@ -99,6 +104,11 @@ export interface ObjectGeneticsViewProps {
    */
   lanes?: { rows: LaneRow[]; dropped: DroppedGene[] } | null;
   runCounts?: ReadonlyMap<string, RunCount>;
+  /**
+   * The collection read's state (its failure, while it is awaited), in the lanes' place: the DNA
+   * section's body as the lanes' plate is (lane M, seventh round, READ-M6 M6-6).
+   */
+  collectionRead?: ReactNode;
 }
 function plateStyle(tier: CompositionTier | undefined): CSSProperties | undefined {
   if (tier !== 'btc_ckb' && tier !== 'pure_ckb') return undefined;
@@ -147,14 +157,15 @@ function dnaWords(
   subject: string,
   tier: CompositionTier | undefined,
   description: string | null | undefined
-): { bytes: number; pointer: string | null } {
+): { bytes: number; pointer: { label: string; name: string } | null } {
   const layout = sequencingGenes(evidence, subject, description);
   const pointer = layout.genes.find((g) => g.owns && /^btcfs/i.test(g.ruleName));
   return {
     bytes: layout.bytes.length,
-    // the gene by its one name, the lane's (sixth round, closing C8: "its prev.bg gene" stood over
-    // a lane named "Background")
-    pointer: pointer && tier === 'btc_ckb' ? geneLabel(pointer.name) : null,
+    // the gene by the lane's name in tier 1 (sixth round, closing C8: "its prev.bg gene" stood over
+    // a lane named "Background"), and by the pattern's beside it in tier 2, whose marks print it
+    pointer:
+      pointer && tier === 'btc_ckb' ? { label: geneLabel(pointer.name), name: pointer.name } : null,
   };
 }
 
@@ -173,14 +184,23 @@ export function DnaParagraph({
 }) {
   if (evidence.dnaHex === null) return null;
   const { bytes, pointer } = dnaWords(evidence, subject, tier, description);
-  // Set in the object page's "in words" Prose: the paragraph carries no classes of its own.
+  // Set in the object page's "in words" Prose: the paragraph carries no classes of its own. The
+  // gene by both its names where they differ, once: the lanes' word in tier 1, and the pattern's,
+  // which this tier's byte map, sequencing gel and gene table print (seventh round, READ-M6 M6-4:
+  // "Its Background gene" headed a column that says "prev.bg")
+  const gene =
+    pointer === null
+      ? null
+      : pointer.label === pointer.name
+        ? `Its ${pointer.name} gene`
+        : `Its ${pointer.label} gene (${pointer.name} in the pattern)`;
   return (
     <p>
       The object’s traits are not stored as text. It carries {unitText(formatCount(bytes, 'byte'))}{' '}
       of DNA, and the collection’s decoder reads each gene to express a trait.
-      {pointer
-        ? ` Its ${pointer} gene is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.`
-        : ''}
+      {gene === null
+        ? ''
+        : ` ${gene} is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.`}
     </p>
   );
 }
@@ -206,6 +226,7 @@ export function ObjectGeneticsView({
   description,
   lanes,
   runCounts,
+  collectionRead,
 }: ObjectGeneticsViewProps) {
   const [own, setOwn] = useState<string | null>(null);
   const active = controlled === undefined ? own : controlled;
@@ -214,45 +235,54 @@ export function ObjectGeneticsView({
     onActive?.(gene);
   };
   const { dnaHex, cachedVmTraits: cached } = evidence;
-  if (dnaHex === null) return <p className="text-text text-small">This object has no DOB DNA.</p>;
+  // with no DNA, the collection read's state still follows the line (lane M, seventh round: the
+  // page drew it after this view in every case before it moved into the DNA section)
+  if (dnaHex === null)
+    return (
+      <>
+        <p className="text-text text-small">This object has no DOB DNA.</p>
+        {collectionRead}
+      </>
+    );
   const layout = sequencingGenes(evidence, subject, description);
   const geneNames = [...new Set(layout.genes.map((g) => g.name))];
   const words = dnaWords(evidence, subject, tier, description);
   const among = collectionName ?? 'its collection';
   const values = new Map(cached.traits.map((t) => [t.name, t.value]));
   return (
-    <>
-      <section aria-labelledby="h-dna" className="min-w-0 space-y-3">
-        {/* Rubbing × Song print, phase 5 (A13): the DNA, run on its size, its genes and its
+    <section aria-labelledby="h-dna" className="min-w-0 space-y-3">
+      {/* Rubbing × Song print, phase 5 (A13): the DNA, run on its size, its genes and its
             number; the section is named by it, args and all. */}
-        <PromptHeading
-          id="h-dna"
-          command="DNA"
-          args={`${formatCount(layout.bytes.length, 'byte')} · ${formatCount(geneNames.length, 'gene')}${evidence.number !== null ? ` · number ${evidence.number}` : ''}`}
-        />
-        {cached.status === 'pending' && (
-          <p role="status" className="text-text">
-            Decode pending · awaiting DOB execution.
-          </p>
-        )}
-        {cached.status === 'failed' && (
-          <p className="max-w-measure" role="alert">
-            DOB execution failed: {cached.reason ?? 'Failure reason unavailable'}
-          </p>
-        )}
-        {/* Hierarchy v3 (F4): one caption; the paragraph and the bytes, gene by gene, are tier 2
+      <PromptHeading
+        id="h-dna"
+        command="DNA"
+        args={`${formatCount(layout.bytes.length, 'byte')} · ${formatCount(geneNames.length, 'gene')}${evidence.number !== null ? ` · number ${evidence.number}` : ''}`}
+      />
+      {cached.status === 'pending' && (
+        <p role="status" className="text-text">
+          Decode pending · awaiting DOB execution.
+        </p>
+      )}
+      {cached.status === 'failed' && (
+        <p className="max-w-measure" role="alert">
+          DOB execution failed: {cached.reason ?? 'Failure reason unavailable'}
+        </p>
+      )}
+      {/* Hierarchy v3 (F4): one caption; the paragraph and the bytes, gene by gene, are tier 2
             (the caption's 160-character budget holds no pointer to them). The heading says the
             bytes and the genes; the caption says only what it does not (sixth round, closing C8:
             "Its traits are read from 7 bytes of DNA." under "dna 7 bytes · 6 genes") */}
-        {words.pointer && (
-          <p data-role="caption" className="text-text text-body max-w-measure">
-            Its {words.pointer} gene points to a Bitcoin inscription, which makes it BTC+CKB.
-          </p>
-        )}
-      </section>
+      {words.pointer && (
+        <p data-role="caption" className="text-text text-body max-w-measure">
+          Its {words.pointer.label} gene points to a Bitcoin inscription, which makes it BTC+CKB.
+        </p>
+      )}
       {/* C10: the collection's lanes are their own section (and plate). Polish lane M (4.7, 7.3):
-          they say what each gene says about THIS object, in words on every lane, a run of
-          numbered genes one lane, the bands flat; the notes under them one size. */}
+            they say what each gene says about THIS object, in words on every lane, a run of
+            numbered genes one lane, the bands flat; the notes under them one size. They are the
+            DNA section's body, 12 px under its heading (lane M, seventh round, READ-M6 M6-6: the
+            heading stood alone, the plate a sibling section 40 px below it); where the collection
+            is not read, its read's state stands there */}
       {collection && (
         <section aria-label={`Among ${among}`} className="min-w-0 space-y-3">
           <GelPlate tier={tier} className="space-y-3 px-4 py-4 sm:px-5">
@@ -281,15 +311,22 @@ export function ObjectGeneticsView({
                   onGeneHover={setActive}
                 />
                 {/* the one key line: every mark by the gel's names, a gene's lane and its variants'
-                    bands, as the collection's gel names them (sixth round, closing C8: it said bar,
-                    lane and band of two marks); the tick at the start of this object's band named,
-                    by no colour: the gel's overlay ink is pale by night, dark by day (third fix
-                    round, the lead's item h); a run's lane is its own combination alone (how the
-                    others split is not read) */}
+                      bands, as the collection's gel names them (sixth round, closing C8: it said bar,
+                      lane and band of two marks); the tick at the start of this object's band named,
+                      by no colour: the gel's overlay ink is pale by night, dark by day (third fix
+                      round, the lead's item h); a run's lane is its own combination alone (how the
+                      others split is not read) */}
+                {/* and the band of a lane's rarest variants past LANE_BANDS, where one is drawn
+                    (seventh round, READ-M6 M6-8: the folded band had no word) */}
                 <p className="text-text text-small max-w-measure">
                   A lane is one gene, a band one of its variants, as wide as its share
                   {lanes.rows.some((row) => row.genes.length > 1) &&
                     '; a run’s lane, the objects that carry all its values'}
+                  {lanes.rows.some(laneFolds) && (
+                    <>
+                      ; past {unitText(formatCount(LANE_BANDS, 'variant'))}, the rarest are one band
+                    </>
+                  )}
                   ; this object’s band is lit, from its tick.
                 </p>
               </>
@@ -299,9 +336,9 @@ export function ObjectGeneticsView({
               </p>
             )}
             {/* what the lanes leave out, said once: the genes with nothing to compare and the
-                decoder outputs that are no genes (lane M, sixth round, closing C8: a second line,
-                "Not drawn: IMAGE, …", stood under the one that ended "so none of them gets a
-                lane") */}
+                  decoder outputs that are no genes (lane M, sixth round, closing C8: a second line,
+                  "Not drawn: IMAGE, …", stood under the one that ended "so none of them gets a
+                  lane") */}
             {lanes && (
               <DroppedGenesCaption
                 dropped={lanes.dropped}
@@ -315,7 +352,8 @@ export function ObjectGeneticsView({
           </GelPlate>
         </section>
       )}
-    </>
+      {collectionRead}
+    </section>
   );
 }
 /**

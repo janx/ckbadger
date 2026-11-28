@@ -493,15 +493,18 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
                 onActive={setActiveGene}
                 lanes={lanes}
                 runCounts={runs.counts}
+                // in the lanes' place, the DNA section's body (lane M, seventh round, READ-M6 M6-6)
+                collectionRead={
+                  object.clusterId && (
+                    <AssetReadState
+                      label="collection variants"
+                      error={collectionGenes.error}
+                      retained={!!collectionGenes.data}
+                      read={collectionGenes}
+                    />
+                  )
+                }
               />
-              {object.clusterId && (
-                <AssetReadState
-                  label="collection variants"
-                  error={collectionGenes.error}
-                  retained={!!collectionGenes.data}
-                  read={collectionGenes}
-                />
-              )}
             </>
           ) : (
             <AssetReadState label="DNA evidence" error={genetics.error} read={genetics} />

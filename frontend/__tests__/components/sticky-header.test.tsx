@@ -3,7 +3,11 @@ import { render } from '../utils/test-utils';
 import { Header } from '@/components/layout/header';
 import {
   BELOW_STICKY_HEADER,
+  RAIL_TOP_MD,
   STICKY_HEADER_VAR,
+  STICKY_RAIL,
+  STICKY_RAIL_MD,
+  railSeenWhole,
   stickyHeaderHeight,
 } from '@/components/layout/sticky-header';
 
@@ -63,5 +67,51 @@ describe('sticky header height', () => {
 
   it('is what every sticky offset below the header reads', () => {
     expect(BELOW_STICKY_HEADER).toBe(`top-[var(${STICKY_HEADER_VAR})]`);
+  });
+});
+
+// Lane M, seventh round (READ-M6 M6-5): a rail stuck under the header in a window shorter than
+// itself kept its foot under the status line for as long as it was stuck (the object page's picture
+// at 1280 × 720: its last sentence, Omiga and Media dependencies; on a phone on its side its button).
+// It sticks only where it is seen whole, from where it rests to the page's floor (the window less
+// the body's bottom padding, the status line's room).
+describe('a rail seen whole', () => {
+  const height = Object.getOwnPropertyDescriptor(window, 'innerHeight')!;
+  afterEach(() => {
+    vi.restoreAllMocks();
+    Object.defineProperty(window, 'innerHeight', height);
+    document.body.style.removeProperty('padding-bottom');
+  });
+  const rail = (top: string, tall: number) => {
+    const el = document.createElement('div');
+    el.style.top = top;
+    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(box(tall));
+    return el;
+  };
+  const windowOf = (px: number) =>
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: px });
+
+  it('is where it rests and its height reach no lower than the status line’s top', () => {
+    document.body.style.paddingBottom = '26px';
+    windowOf(900);
+    // 125 + 575 = 700, under the floor 900 − 26 = 874
+    expect(railSeenWhole(rail('125px', 575))).toBe(true);
+    // exactly to the floor: seen whole
+    expect(railSeenWhole(rail('125px', 749))).toBe(true);
+    // a 720 px window: its foot 6 px under the status line's top
+    windowOf(720);
+    expect(railSeenWhole(rail('125px', 575))).toBe(false);
+  });
+
+  it('does not stick where it has no resting place', () => {
+    document.body.style.paddingBottom = '26px';
+    windowOf(900);
+    // `top: auto`: below md, or before the header publishes its height
+    expect(railSeenWhole(rail('auto', 10))).toBe(false);
+  });
+
+  it('is STICKY_RAIL’s one form from md up', () => {
+    expect(STICKY_RAIL_MD).toBe(`md:sticky ${RAIL_TOP_MD}`);
+    expect(STICKY_RAIL).toBe(`lg:sticky ${RAIL_TOP_MD.replace(/^md:/, 'lg:')}`);
   });
 });

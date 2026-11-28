@@ -55,6 +55,15 @@ interface Band {
  */
 export const LANE_BANDS = 24;
 
+/**
+ * Whether a lane draws its rarest variants as one band (a one-gene lane past `LANE_BANDS`
+ * variants; a run's lane is its own band alone): the key line names that band where it is drawn
+ * (lane M, seventh round, READ-M6 M6-8).
+ */
+export function laneFolds(row: LaneRow): boolean {
+  return row.genes.length === 1 && row.lanes[0].bands.length > LANE_BANDS;
+}
+
 /** A lane's bands as drawn: at most `LANE_BANDS`, the rest one band, and how many that holds. */
 function drawnBands(bands: readonly Band[]): {
   drawn: Band[];

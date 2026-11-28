@@ -484,10 +484,11 @@ export function droppedGenesCaption(
 
 /**
  * The decoder outputs the pattern does not declare as genes, in the fewest true words: "IMAGE is a
- * decoder output, not a gene of the pattern". One wording for the left-out sentence and the
- * collection page's own note (`NotGenesNote`).
+ * decoder output, not a gene of the pattern", a clause of the left-out sentence on the object page
+ * and the collection page alike (lane M, seventh round, READ-M6 M6-2: the collection page said it
+ * as a note of its own, before a "Left out: …" that did not name it).
  */
-export function notGenesClause(traits: readonly string[]): string {
+function notGenesClause(traits: readonly string[]): string {
   if (traits.length === 0) throw new Error('notGenesClause: no traits to name');
   return traits.length > 1
     ? `${andList(traits)} are decoder outputs, not genes of the pattern`

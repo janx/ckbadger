@@ -10,7 +10,7 @@ import {
   ruleWords,
   runReading,
 } from '@/lib/dob-pattern';
-import type { AlleleLane } from '@/lib/dob-genes';
+import { droppedGenesCaption, type AlleleLane } from '@/lib/dob-genes';
 
 const gene = (
   index: number,
@@ -297,6 +297,55 @@ describe('the object page’s lanes from a collection’s counts (polish lane M,
     )!;
     expect(lanes.rows.map((r) => r.label)).toEqual(['palette', '_m0 – _m3']);
     expect(lanes.dropped.map((d) => d.gene)).toEqual(['_fit']);
+  });
+
+  // Lane M, seventh round (the lead's finding on `.cell deeds`): the lane "_m0 – _m65 · 66 genes"
+  // reads all 66 values, `_m18`'s 0 among them, and the sentence under it said "Left out: _fit is
+  // xl and _m18 is 0 for every object". A gene a drawn row holds is not left out: the dropped list
+  // names only genes no row holds; a run all of whose genes have no lane is no row, and all of its
+  // genes are named.
+  it('names no gene a drawn row holds among the genes without a lane', () => {
+    const genes = [
+      gene(0, 'palette', 0, 1, 'options', ['lime', 'amber']),
+      ...Array.from({ length: 4 }, (_, i) => gene(i + 1, `_m${i}`, 1 + i, 1)),
+      ...Array.from({ length: 3 }, (_, i) => gene(i + 5, `_q${i}`, 5 + i, 1)),
+      gene(8, '_fit', 8, 1, 'options', ['xl']),
+    ];
+    const varies: [string, number][] = [
+      ['0', 600],
+      ['1', 698],
+    ];
+    const lanes = objectLanes(
+      insights(genes, [
+        {
+          name: 'palette',
+          values: [
+            ['lime', 800],
+            ['amber', 498],
+          ],
+        },
+        // _m2 one value for all, inside a run whose other genes vary: its run is drawn
+        ...Array.from({ length: 4 }, (_, i) => ({
+          name: `_m${i}`,
+          values: i === 2 ? ([['0', 1298]] as [string, number][]) : varies,
+        })),
+        // a run all of whose genes are one value for all: not drawn, every gene named
+        ...Array.from({ length: 3 }, (_, i) => ({
+          name: `_q${i}`,
+          values: [['1', 1298]] as [string, number][],
+        })),
+        { name: '_fit', values: [['xl', 1298]] },
+      ]),
+      '.cell deeds'
+    )!;
+    expect(lanes.rows.map((r) => r.label)).toEqual(['palette', '_m0 – _m3']);
+    expect(lanes.rows[1].genes).toContain('_m2');
+    const held = new Set(lanes.rows.flatMap((r) => r.genes));
+    expect(lanes.dropped.filter((d) => held.has(d.gene))).toEqual([]);
+    expect(lanes.dropped.map((d) => d.gene)).toEqual(['_q0', '_q1', '_q2', '_fit']);
+    expect(droppedGenesCaption(lanes.dropped, 1298)).toBe(
+      'Left out: _q0 is 1, _q1 is 1, _q2 is 1 and _fit is xl for every object.'
+    );
   });
 
   it('draws no lanes before every object is decoded', () => {

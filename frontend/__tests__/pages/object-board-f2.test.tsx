@@ -3,7 +3,7 @@
 // (OB-4, OB-7), the three-way hover (OB-5), the cell over its life (OB-9), the collection (OB-10),
 // the facts rail (OB-11), one "Live" style (OB-15) and the provenance moved to tier 2 (OB-8).
 import { ckbAddress } from '@/__tests__/utils/ckb-address';
-import { render, screen, fireEvent, waitFor, within } from '@/__tests__/utils/test-utils';
+import { act, render, screen, fireEvent, waitFor, within } from '@/__tests__/utils/test-utils';
 import SporeDetailPage from '@/app/objects/[sporeId]/client-page';
 import { api, type ItemCellVersions } from '@/lib/api';
 import { mockItemReads } from '@/__tests__/utils/item-read-fixtures';
@@ -238,13 +238,21 @@ it('draws the sequencing gel and the collection’s lanes with this object’s v
   expect(evidence).toContainElement(plate as HTMLElement);
   expect(dna).not.toHaveTextContent('The object’s traits are not stored as text.');
   expect(container.querySelector('[data-tier="2"]')).toHaveTextContent(
-    // the gene by its one name (sixth round, closing C8)
-    'The object’s traits are not stored as text. It carries 53 bytes of DNA, and the collection’s decoder reads each gene to express a trait. Its Background gene is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.'
+    // the gene by its one name (sixth round, closing C8); re-pinned on purpose (seventh round,
+    // READ-M6 M6-4): the evidence tier names it as its own column does, so where the two names
+    // meet both are said, once (its byte map, sequencing gel and gene table say "prev.bg")
+    'The object’s traits are not stored as text. It carries 53 bytes of DNA, and the collection’s decoder reads each gene to express a trait. Its Background gene (prev.bg in the pattern) is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.'
   );
+  // the name the paragraph gives the pattern's gene is the one its column's marks print
+  const geneTable = within(evidence).getByRole('table', { name: /DOB blueprint|genes/i });
+  expect(geneTable).toHaveTextContent('prev.bg');
   expect(container.querySelectorAll('[data-nibble]')).toHaveLength(106);
-  // C10: the collection's gel is its own section beside the DNA, so each has one hint.
+  // C10: the collection's gel is its own section, so each has one hint. Re-pinned on purpose (lane
+  // M, seventh round, READ-M6 M6-6): it is the DNA section's body, 12 px under its heading as every
+  // section's content is (the heading stood alone, the plate a sibling 40 px below it)
   const among = screen.getByRole('region', { name: 'Among Nervape 3x' });
-  expect(dna.contains(among)).toBe(false);
+  expect(among.parentElement).toBe(dna);
+  expect(dna).toHaveClass('space-y-3');
   // re-pinned on purpose (polish lane H2, one fact, once): the gel's base is the Collection fact's 90, so the line does not restate it
   expect(among).toHaveTextContent(
     'Among Nervape 3x · its variant in each gene, and how common it is'
@@ -641,8 +649,54 @@ it('stands the facts row in the head beside the picture, after the lede and befo
   expect(metrics.compareDocumentPosition(media) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   // beside a picture the facts stand three a row from xl, two below
   expect(metrics.querySelector('dl')).toHaveClass('grid-cols-2', 'xl:grid-cols-3');
-  // and the picture stays beside a long title column, as the facts rail does
-  expect(media).toHaveClass('md:sticky');
+  // re-pinned on purpose (seventh round, READ-M6 M6-5): whether the picture stays beside a long
+  // title column is the window's height's, the test below
+});
+
+// Seventh round (READ-M6 M6-5): the picture's column sticks only where it is seen whole, from where
+// it rests under the header to the status line's top. Stuck in a window shorter than itself
+// (1280 × 720: about 575 px of column resting at 125 px, the status line 26 px) its foot (the last
+// sentence, Omiga, Media dependencies; a phone on its side, its button) stood under the status line
+// for as long as the title column was the longer. Measured in Chrome: the hand-back.
+it('sticks the picture beside the title column only in a window that shows its column whole', async () => {
+  const realStyle = window.getComputedStyle;
+  vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+    const style = realStyle(el, pseudo);
+    if ((el as Element).matches?.('[data-hero-media]'))
+      return { ...style, top: '125px' } as CSSStyleDeclaration;
+    if (el === document.body) return { ...style, paddingBottom: '26px' } as CSSStyleDeclaration;
+    return style;
+  });
+  const realBox = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return this.matches('[data-hero-media]')
+      ? ({ top: 0, bottom: 575, height: 575, left: 0, right: 300, width: 300 } as DOMRect)
+      : realBox.call(this);
+  });
+  const height = Object.getOwnPropertyDescriptor(window, 'innerHeight')!;
+  try {
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
+    await page();
+    const media = screen.getByRole('banner').querySelector('[data-hero-media]')!;
+    // 125 + 575 = 700, over the floor 874: it stays beside the traits as they scroll
+    expect(media).toHaveClass('md:sticky', 'md:top-[calc(var(--sticky-header-h)+1rem)]');
+    // the window shortened to 720 (its floor 694): it scrolls with its column
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 720 });
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(media).not.toHaveClass('md:sticky');
+    // and sticks again where the window shows it whole
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 768 });
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(media).toHaveClass('md:sticky');
+  } finally {
+    Object.defineProperty(window, 'innerHeight', height);
+  }
 });
 
 // Sixth round (closing review C11, C12): a fact's helper line is separated parts, each a phrase

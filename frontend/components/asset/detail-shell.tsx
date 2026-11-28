@@ -1,7 +1,13 @@
-import { useId, useLayoutEffect, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useElementWidth } from '@/hooks/useElementWidth';
-import { fontPx, textPx } from '@/lib/type-metrics';
-import { STICKY_RAIL } from '@/components/layout/sticky-header';
+import { useFromXl } from '@/hooks/useFromMd';
+import { fontPx, foreignTextPx } from '@/lib/type-metrics';
+import {
+  RAIL_TOP_MD,
+  STICKY_RAIL,
+  STICKY_RAIL_MD,
+  useRailSeenWhole,
+} from '@/components/layout/sticky-header';
 import { ClassMark } from '@/components/ui/class-mark';
 import { AppLink } from '@/components/ui/app-link';
 import { DetailTier2 } from '@/components/ui/detail-layout';
@@ -172,14 +178,7 @@ export function AssetDetailShell({
       {media ? (
         <div className="grid min-w-0 items-start gap-8 md:grid-cols-[300px_minmax(0,1fr)]">
           <div className="min-w-0 space-y-3 md:col-start-2 md:row-start-1">{titleBlock}</div>
-          {/* the picture stays beside a long title column (an object of many traits) as the facts
-              rail does beside tier 1 (lane M, sixth round, closing C1) */}
-          <div
-            data-hero-media
-            className="min-w-0 md:sticky md:top-[calc(var(--sticky-header-h)+1rem)] md:col-start-1 md:row-start-1"
-          >
-            {media}
-          </div>
+          <HeroMedia>{media}</HeroMedia>
         </div>
       ) : (
         titleBlock
@@ -241,6 +240,25 @@ export function AssetDetailShell({
     </div>
   );
 }
+/**
+ * The head's picture column (OB-14). It stays beside a long title column (an object of many
+ * traits) as the facts rail does beside tier 1 (lane M, sixth round, closing C1), where the window
+ * shows it whole; in a shorter one it scrolls with its column (seventh round, READ-M6 M6-5: stuck,
+ * its foot stood under the status line for as long as the title column was the longer).
+ */
+function HeroMedia({ children }: { children: ReactNode }) {
+  const column = useRef<HTMLDivElement>(null);
+  const whole = useRailSeenWhole(column);
+  return (
+    <div
+      ref={column}
+      data-hero-media
+      className={cn('min-w-0 md:col-start-1 md:row-start-1', whole ? STICKY_RAIL_MD : RAIL_TOP_MD)}
+    >
+      {children}
+    </div>
+  );
+}
 /** One metric of the asset metrics row (C7, R13). */
 export interface AssetMetric {
   label: string;
@@ -289,29 +307,33 @@ export function AssetMetrics({
   // (1: it draws at any width; it only compares its figures with the half it measures.)
   const [grid, width] = useElementWidth<HTMLDListElement>(1);
   const [tooWide, setTooWide] = useState<ReadonlySet<string>>(() => new Set());
+  // a column's room: half the row below lg; beside a picture, the row's own columns, two below xl
+  // and three from it, the breakpoint the grid's class uses (lane M, seventh round, READ-M6 M6-7:
+  // they were the words of the grid's computed tracks, which a grid with no box answers as
+  // "repeat(2, minmax(0px, 1fr))", three words)
+  const fromXl = useFromXl();
+  const columns = beside && fromXl ? 3 : 2;
   useLayoutEffect(() => {
     const dl = grid.current;
     if (!dl || width === null) return;
-    // a column's room: half the row below lg; beside a picture, the row's own columns (two, three
-    // from xl: read from the grid as laid out; a grid not laid out has none, and is measured as
-    // a row of no width is: not at all)
-    const columns = beside
-      ? getComputedStyle(dl).gridTemplateColumns.split(' ').filter(Boolean).length
-      : 2;
-    if (columns === 0) return;
     const room = (width - METRICS_GAP_PX * (columns - 1)) / columns;
     const next = new Set<string>();
+    // a value is counted as text that is not ours (a collection's name, a chain's text): its
+    // graphemes, those outside the served Latin subset at their fallback's advance, which is
+    // exactly the 0.6 em count for ours (lane M, seventh round, READ-M6 M6-8: its UTF-16 units at
+    // 0.6 em counted a 12-glyph CJK name 100.8 px, drawn about 170 to 210)
     for (const value of dl.querySelectorAll<HTMLElement>('[data-metric-value]')) {
       const step = value.dataset.step === 'body' ? 'body' : 'section';
-      if (textPx((value.textContent ?? '').length, fontPx(step)) > room)
+      if (foreignTextPx(value.textContent ?? '', fontPx(step)) > room)
         next.add(value.dataset.metricValue!);
     }
     // a note's phrase that stays whole (a `NoBreak` part: "1 transfer since minting") is measured
     // as the figure is: wider than its column, the fact takes the row rather than overflow it
-    // (lane M, sixth round, closing C11)
+    // (lane M, sixth round, closing C11); every caller's facts, beside a picture or not (the token,
+    // collection and identity pages' too)
     for (const unit of dl.querySelectorAll<HTMLElement>('[data-metric] [data-nobreak]')) {
       const label = unit.closest<HTMLElement>('[data-metric]')!.dataset.metric!;
-      if (textPx((unit.textContent ?? '').length, fontPx('small')) > room) next.add(label);
+      if (foreignTextPx(unit.textContent ?? '', fontPx('small')) > room) next.add(label);
     }
     // beside a picture, a half-row fact before one that takes the row would stand beside nothing
     // (the m-NFT's Owner ran three lines at 390 beside an empty half, its Class taking the next
