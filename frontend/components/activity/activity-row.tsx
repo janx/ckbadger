@@ -971,15 +971,18 @@ function partyKey(p: ParticipantInfo, i: number): string {
 }
 
 /**
- * The name a page gives the objects of its own entity, as its own list writes them (polish lane S,
+ * The name a page gives the objects of one collection, as its own list writes them (polish lane S,
  * item 2: an m-NFT class's page names its tokens "Non-Fungible Santa Claus #276", and its feed
- * wrote "object 0x8f67efed…000114"): in `full` from sm, its `number` alone below it (item 3: a
- * phone line keeps the object's number, the class's name being the page's title).
+ * wrote "object 0x8f67efed…000114"): every object whose collection is `collectionId` (an object's
+ * `collection.id`, the API's own) is named by `name`, in `full` from sm, its `number` alone below
+ * it (item 3: a phone line keeps the object's number, the class's name being the page's title). A
+ * class's page names its tokens so, and a token's page its class's, its own and the others the
+ * class issued with it (READ-S2 S2-5: they read "object 0x8f67efed…000115" beside its own name).
  */
-export type EntityItemName = (
-  item: Extract<ItemDelta, { kind: 'object' }>,
-  form: 'full' | 'number'
-) => string;
+export interface EntityItemName {
+  collectionId: string;
+  name: (item: Extract<ItemDelta, { kind: 'object' }>, form: 'full' | 'number') => string;
+}
 
 /** One Layer-2 fact as one item of the participant line: it wraps whole, never inside. */
 function ItemOnLine({
@@ -998,7 +1001,7 @@ function ItemOnLine({
   /** Its chip goes: it never changes on the page (`ParticipantLine`'s quiet objects). */
   quiet?: boolean;
   className?: string;
-  /** An object of the page's entity, by the name its page gives it (`EntityItemName`). */
+  /** An object of the collection the page names, by that name (`EntityItemName`). */
   name?: string;
   /** An object of the collection the page is about, on a phone: by its own number or id alone. */
   bare?: boolean;
@@ -1099,6 +1102,12 @@ function ItemsOnLine({
       )
     : [];
   const line = [...items.filter(own), ...items.filter((i) => !own(i) && !elsewhere.includes(i))];
+  // an object of the collection the page names (`EntityItemName`): by that name, in its number
+  // alone on a phone, as the page's own
+  const pageNamed = (i: ItemDelta): i is Extract<ItemDelta, { kind: 'object' }> =>
+    i.kind === 'object' &&
+    entityItemName !== undefined &&
+    i.collection?.id.toLowerCase() === entityItemName.collectionId.toLowerCase();
   const objects = line.filter((i) => i.kind === 'object');
   const foldable = foldObjects && objects.length >= 2;
   const folded = foldable && !open;
@@ -1115,12 +1124,8 @@ function ItemsOnLine({
           showComposition={showComposition}
           quiet={quiet(item)}
           className={className}
-          name={
-            item.kind === 'object' && own(item)
-              ? entityItemName?.(item, phone ? 'number' : 'full')
-              : undefined
-          }
-          bare={phone && item.kind === 'object' && own(item)}
+          name={pageNamed(item) ? entityItemName?.name(item, phone ? 'number' : 'full') : undefined}
+          bare={phone && item.kind === 'object' && (own(item) || pageNamed(item))}
         />
       ))}
       {/* the rest of the batch inside the line: FoldToggle's inline form, which stays and folds

@@ -280,7 +280,10 @@ function classFeed() {
       plain
       mark="objects"
       recent={{ rows: 5, transactions: 3212 }}
-      itemName={(o, form) => mnftItemName('Non-Fungible Santa Claus', o, form)}
+      itemName={{
+        collectionId: CLASS,
+        name: (o, form) => mnftItemName('Non-Fungible Santa Claus', o, form),
+      }}
       loadActivities={async () =>
         pagedRead({ data: [classRow()], total: 1, limit: 5, hasMore: false, nextCursor: null })
       }
@@ -643,8 +646,38 @@ describe('an object’s own page: its rows lead with the object (S8)', () => {
       },
     } as GlobalActivity;
   }
+  /**
+   * The class issuing a batch (READ-S2 S2-5): the page's token, two more of its class and one of
+   * another class, from one party to another.
+   */
+  function tokenBatchRow(): GlobalActivity {
+    const batch = (delta: 1 | -1) => [
+      classObject(CLASS, 276, delta),
+      classObject(CLASS, 277, delta),
+      classObject(OTHER_CLASS, 5, delta),
+      classObject(CLASS, 1400, delta),
+    ];
+    return {
+      ...tokenPageRow(),
+      ...activityRead({
+        txHash: '0x' + 'ca'.repeat(32),
+        blockNumber: 17_280_498,
+        txIndex: 1,
+        timestamp: '1757900001000',
+        isCellbase: false,
+        participants: [
+          party(0x54, '-1000', batch(-1), '-53200000000'),
+          party(0x55, '999', batch(1), '53200000000'),
+        ],
+        typeCalls: [],
+        lockCalls: [],
+        recognizedTypes: [ITEM_TYPE.spore],
+        protocolActions: [],
+      }),
+    } as GlobalActivity;
+  }
   // the token's own page's feed, as mnft-detail passes it
-  const tokenPage = () =>
+  const tokenPage = (row = tokenPageRow()) =>
     render(
       <AssetFeed
         queryKey="entity-token-page"
@@ -653,10 +686,13 @@ describe('an object’s own page: its rows lead with the object (S8)', () => {
         plain
         mark="objects"
         focusItemId={TOKEN_ID}
-        itemName={(o, form) => mnftItemName('Non-Fungible Santa Claus', o, form)}
+        itemName={{
+          collectionId: CLASS,
+          name: (o, form) => mnftItemName('Non-Fungible Santa Claus', o, form),
+        }}
         loadActivities={async () =>
           pagedRead({
-            data: [tokenPageRow()],
+            data: [row],
             total: 1,
             limit: 20,
             hasMore: false,
@@ -680,6 +716,36 @@ describe('an object’s own page: its rows lead with the object (S8)', () => {
     expect(
       within(giver).getByRole('link', { name: 'Non-Fungible Santa Claus #276' })
     ).toHaveAttribute('href', expect.stringContaining(TOKEN_ID));
+  });
+
+  // READ-S2 S2-5: the class issues in batches, and its other tokens on the line read "object
+  // 0x8f67efed…000115" beside "Non-Fungible Santa Claus #276": every token of the page's class is
+  // named by the one writer, the page's own first; another class's keeps its id
+  it('names the other tokens of the page’s class by the class, the page’s own first', async () => {
+    tokenPage(tokenBatchRow());
+    await screen.findByText('Transferred');
+    const giver = document.querySelector('[data-role="participant"]') as HTMLElement;
+    fireEvent.click(within(giver).getByRole('button', { name: /^\+3\smore\sobjects$/ }));
+    expect(objectLine(giver).filter((p) => p.startsWith('item:'))).toEqual([
+      'item:Non-Fungible Santa Claus #276 departed',
+      'item:Non-Fungible Santa Claus #277 departed',
+      'item:object 0x34d5b504…000005 departed',
+      'item:Non-Fungible Santa Claus #1,400 departed',
+    ]);
+  });
+
+  it('names them by their numbers on a phone', async () => {
+    stubViewportFromMd(false);
+    tokenPage(tokenBatchRow());
+    await screen.findByText('Transferred');
+    const giver = document.querySelector('[data-role="participant"]') as HTMLElement;
+    fireEvent.click(within(giver).getByRole('button', { name: /^\+3\smore\sobjects$/ }));
+    expect(objectLine(giver).filter((p) => p.startsWith('item:'))).toEqual([
+      'item:#276 departed',
+      'item:#277 departed',
+      'item:object 0x34d5b504…000005 departed',
+      'item:#1,400 departed',
+    ]);
   });
 
   it('keeps the object’s number and its link on a phone, beside its bytes', async () => {

@@ -553,9 +553,10 @@ export interface AssetFeedProps {
    */
   focusItemId?: string;
   /**
-   * The name this page gives its own objects, as its list writes them (polish lane S, item 2: an
-   * m-NFT class's page, "Non-Fungible Santa Claus #276"): its rows name the collection's objects
-   * so. Absent: by their collection's name and id.
+   * The name this page gives the objects of its collection, as its list writes them (polish lane
+   * S, item 2: an m-NFT class's page, "Non-Fungible Santa Claus #276"; a token's page, its class's
+   * tokens, READ-S2 S2-5): its rows name every object of that collection so. Absent: by their
+   * collection's name and id.
    */
   itemName?: EntityItemName;
   /**

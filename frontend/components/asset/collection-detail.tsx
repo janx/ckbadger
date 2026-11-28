@@ -729,7 +729,12 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
               loadTransactions={(p) => api.getCollectionTransactions(kind, id, p)}
               // polish lane S (item 2): an m-NFT class's rows name its tokens as its list does
               itemName={
-                kind === 'object' ? (o, form) => mnftItemName(data.name, o, form) : undefined
+                kind === 'object'
+                  ? {
+                      collectionId: data.collectionId,
+                      name: (o, form) => mnftItemName(data.name, o, form),
+                    }
+                  : undefined
               }
               // READ-S S2: the chip a phone row drops is the one every live object shares
               sharedTier={sharedTier(counts, data.liveCount)}
