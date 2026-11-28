@@ -314,6 +314,42 @@ function EndText({
   return <div className={cn('leading-row min-w-0', alignClass)}>{body}</div>;
 }
 
+/**
+ * A flow's accessible name (READ-P P2): its asset, from whom, to whom, each side in the order the
+ * strip draws it: its parties counted once (a fold's parties too, never the fold as one party) and
+ * each end that is no party in the figure's own words, "CKB from 1 party to the miner (fee)". It
+ * counted every end as a party: a deposit whose one receiver is the miner read "to 1 party".
+ */
+function flowName(
+  asset: FlowAsset,
+  from: readonly FlowEnd[],
+  to: readonly FlowEnd[],
+  size: ShortSize
+): string {
+  const words = (ends: readonly FlowEnd[], side: string) => {
+    const parties = ends.reduce(
+      (n, e) => n + (e.t === 'party' ? 1 : e.t === 'more' ? e.count : 0),
+      0
+    );
+    const parts: string[] = [];
+    let counted = false;
+    for (const end of ends) {
+      if (end.t === 'party' || end.t === 'more') {
+        // the parties once, where the first of them is drawn
+        if (!counted) parts.push(formatCount(parties, 'party', 'parties'));
+        counted = true;
+      } else {
+        const { who, role } = terminalWords(end);
+        parts.push(`${who} (${role})`);
+      }
+    }
+    if (parts.length === 0)
+      throw new Error(`a ${assetName(asset, size)} flow with no end on its ${side} side`);
+    return parts.join(' and ');
+  };
+  return `${assetName(asset, size)} from ${words(from, 'giving')} to ${words(to, 'receiving')}`;
+}
+
 /** The asset's name plate: its mark and name (a link to its page), an object's composition and id. */
 function Plate({
   asset,
@@ -543,7 +579,7 @@ function RibbonStrip({
   return (
     <div
       role="group"
-      aria-label={`${assetName(flow.asset, 'row')} from ${formatCount(from.length, 'party', 'parties')} to ${formatCount(to.length, 'party', 'parties')}`}
+      aria-label={flowName(flow.asset, from, to, 'row')}
       data-flow={flow.key}
       data-form="ribbons"
       className="grid grid-cols-[3fr_minmax(140px,4fr)_3fr] gap-x-2"
@@ -621,7 +657,7 @@ function ListStrip({
   return (
     <div
       role="group"
-      aria-label={`${assetName(flow.asset, size)} from ${formatCount(from.length, 'party', 'parties')} to ${formatCount(to.length, 'party', 'parties')}`}
+      aria-label={flowName(flow.asset, from, to, size)}
       data-flow={flow.key}
       data-form="list"
       className="flex flex-col gap-2"

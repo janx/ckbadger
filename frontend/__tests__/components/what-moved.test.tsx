@@ -174,7 +174,10 @@ describe('WhatMoved, the ribbon form', () => {
     const groups = within(frame).getAllByRole('group');
     expect(groups.map((g) => g.getAttribute('data-flow'))).toEqual([`object:${NERVAPE}`, 'ckb']);
     expect(groups[0]).toHaveAccessibleName('Nervape Suit from 1\u00a0party to 1\u00a0party');
-    expect(groups[1]).toHaveAccessibleName('CKB from 2\u00a0parties to 2\u00a0parties');
+    // re-pinned on purpose (READ-P P2): the miner is no party; the name says it in the figure's words
+    expect(groups[1]).toHaveAccessibleName(
+      'CKB from 2\u00a0parties to 1\u00a0party and the miner (fee)'
+    );
   });
 
   it('names the object on its plate with its composition and id, and the party on each side', () => {
@@ -327,7 +330,8 @@ describe('WhatMoved, the ribbon form', () => {
     expect(more).toHaveTextContent('4 more parties expand');
     // the four folded give 95 + 94 + 93 + 92 raw units = 0.00000374 RGB++ at 8 decimals
     expect(more).toHaveTextContent('0.00000374 RGB++');
-    expect(token).toHaveAccessibleName('RGB++ from 6\u00a0parties to 1\u00a0party');
+    // re-pinned on purpose (READ-P P2): the fold's parties are counted, not the fold as one
+    expect(token).toHaveAccessibleName('RGB++ from 9\u00a0parties to 1\u00a0party');
     fireEvent.click(more);
     expect(from.querySelectorAll('[data-flow-end="party"]')).toHaveLength(9);
     expect(from.querySelector('[data-flow-end="more"]')).toBeNull();
@@ -650,6 +654,81 @@ describe('What moved · a ribbon’s weight never stands for a fee (closing P1-1
     const ribbons = ckb.querySelectorAll('svg [data-ribbon="party"]');
     expect(look(ribbons[ribbons.length - 1]).width).toBe(
       String(ribbonWeight(BigInt(200), BigInt(1000)))
+    );
+  });
+
+  // READ-P P2: the flow's accessible name counted every end as a party, "CKB from 1 party to
+  // 1 party" for a deposit whose one receiver is the miner, and a fold as one party. It counts the
+  // party ends (a fold's parties too) and says each end that is no party in the figure's own words.
+  it('names a flow by its parties and, in the figure’s words, what is no party, in both forms', () => {
+    for (const width of [1000, 358]) {
+      stubChartWidth(width);
+      const { unmount } = render(
+        <WhatMoved hash={HASH} activity={selfDeposit()} fee="82723" compensation={null} />
+      );
+      expect(screen.getByRole('group')).toHaveAccessibleName(
+        'CKB from 1\u00a0party to the miner (fee)'
+      );
+      unmount();
+      vi.unstubAllGlobals();
+    }
+    // compensation enters a flow beside a giver; an object minted and an object burnt
+    stubChartWidth(1000);
+    const { unmount } = render(
+      <WhatMoved
+        hash={HASH}
+        activity={activity([party('aaaaaa', '-1000'), party('bbbbbb', '1500')])}
+        fee="500"
+        compensation={BigInt(1000)}
+      />
+    );
+    expect(screen.getByRole('group')).toHaveAccessibleName(
+      'CKB from Nervos DAO (compensation) and 1\u00a0party to 1\u00a0party and the miner (fee)'
+    );
+    unmount();
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={activity([party('aaaaaa', '-500', [suit(1)]), party('bbbbbb', '0', [suit(-1)])], {
+          recognizedTypes: [ITEM_TYPE.spore],
+        })}
+        fee="500"
+        compensation={null}
+      />
+    );
+    expect(screen.getAllByRole('group')[0]).toHaveAccessibleName(
+      'Nervape Suit from 1\u00a0party to 1\u00a0party'
+    );
+  });
+
+  it('names a minted and a burnt item by the figure’s words for no holder', () => {
+    stubChartWidth(1000);
+    const { unmount } = render(
+      <WhatMoved
+        hash={HASH}
+        activity={activity([party('aaaaaa', '-500', [suit(1)])], {
+          recognizedTypes: [ITEM_TYPE.spore],
+        })}
+        fee="500"
+        compensation={null}
+      />
+    );
+    expect(screen.getAllByRole('group')[0]).toHaveAccessibleName(
+      'Nervape Suit from no holder before (minted) to 1\u00a0party'
+    );
+    unmount();
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={activity([party('aaaaaa', '-500', [suit(-1)])], {
+          recognizedTypes: [ITEM_TYPE.spore],
+        })}
+        fee="500"
+        compensation={null}
+      />
+    );
+    expect(screen.getAllByRole('group')[0]).toHaveAccessibleName(
+      'Nervape Suit from 1\u00a0party to no holder after (burnt)'
     );
   });
 
