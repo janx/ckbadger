@@ -498,6 +498,27 @@ describe('CkbytesSection', () => {
     );
   });
 
+  // Lane R (closing A7): beside the two tiles the DAO block's title stood 3.6 px above theirs (a
+  // tile's title is set down to its headline's line by its caption; the block's is at its top), and
+  // its three figures stood in two columns, the third alone under the first. The row's items stand
+  // on their first baselines; the figures are one row, wrapping by whole figures where the block is
+  // narrower than the three.
+  it('stands the DAO block on the tiles’ baseline, its three figures one row', async () => {
+    render(<CkbytesSection />);
+    const dao = screen.getByTestId('home-dao');
+    await within(dao).findByTestId('home-dao-deposited');
+    const row = dao.parentElement as HTMLElement;
+    expect(row).toContainElement(screen.getByTestId('home-knowledge-change'));
+    expect(row).toHaveClass('items-baseline');
+    // its head a tile's caption column: the title and its line under it, no gap between them
+    const head = within(dao).getByText('Nervos DAO').parentElement as HTMLElement;
+    expect(head.className).not.toMatch(/\bgap-/);
+    const figures = dao.querySelector('dl') as HTMLElement;
+    expect(figures).toHaveClass('flex', 'flex-wrap');
+    expect(figures).not.toHaveClass('grid-cols-2');
+    expect(figures.children).toHaveLength(3);
+  });
+
   it('states no depositor change when there is no previous day to compare with', async () => {
     const first = { ...daoStatistics, depositChange24h: null, depositorsChange24h: null };
     server.use(http.get(`${API}/dao/statistics`, () => HttpResponse.json(first)));

@@ -127,7 +127,10 @@ export function CkbytesSection() {
  */
 function ChangeFigures() {
   return (
-    <div className="mt-[18px] grid grid-cols-[repeat(auto-fit,minmax(min(100%,520px),1fr))] gap-x-10 gap-y-8 lg:col-span-2 lg:col-start-1 lg:row-start-2">
+    // the row's items stand on their first baselines: the DAO block's title on the tiles' titles,
+    // which their captions set down to their headlines' line (lane R, closing A7: it stood 3.6 px
+    // above them)
+    <div className="mt-[18px] grid grid-cols-[repeat(auto-fit,minmax(min(100%,520px),1fr))] items-baseline gap-x-10 gap-y-8 lg:col-span-2 lg:col-start-1 lg:row-start-2">
       <div className={SMALL_MULTIPLES_CLASS}>
         <ChangeFigure
           testId="home-knowledge-change"
@@ -653,7 +656,9 @@ function DaoBlock() {
   const d = useMemo(() => derive({ data, error }, daoView, 'No DAO data.'), [data, error]);
   return (
     <div data-testid="home-dao" className="flex min-w-0 flex-col gap-4">
-      <div className="flex flex-col gap-0.5">
+      {/* the head as a tile's caption column, its title and its line under it with no gap, so both
+          stand on the tiles' lines (lane R, closing A7) */}
+      <div className="flex flex-col">
         <span className="text-text-bright text-body">Nervos DAO</span>
         {/* what its figure counts (P3): the deposit cells; requests under way are apart */}
         <span className="text-text-dim text-small">in deposit cells</span>
@@ -692,7 +697,9 @@ function DaoFigures({ view }: { view: DaoView }) {
         <span className="text-text-dim">.{deposited.decimal}</span>
         <span className="text-text-dim text-small"> CKB</span>
       </div>
-      <dl className="m-0 grid grid-cols-2 gap-x-10 gap-y-3.5">
+      {/* one row of the three figures, wrapping by whole figures where the block is narrower
+          (lane R, closing A7: two columns left the third alone, a hole beside it) */}
+      <dl className="m-0 flex flex-wrap gap-x-10 gap-y-3.5">
         <DaoStat term="Estimated APC">{view.apc}%</DaoStat>
         <DaoStat term="Depositors">
           {view.depositors.toLocaleString('en-US')}
