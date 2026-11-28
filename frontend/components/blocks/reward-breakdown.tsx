@@ -184,11 +184,16 @@ export function RewardBreakdown({
       <dl className="grid grid-cols-[14px_minmax(0,1fr)_auto] items-baseline gap-x-3 gap-y-2 md:grid-cols-[14px_190px_150px_minmax(0,1fr)]">
         {rows.map((p) => (
           <div key={p.key} className="contents">
+            {/* One line tall (1lh) at the row's top, so the swatch stands centred on its label's
+                first line; centred on the row it hung under a label whose note runs to two lines
+                (closing B14) */}
             <span
               aria-hidden="true"
-              className="h-2 w-2 self-center"
-              style={{ backgroundColor: REWARD_COLORS[p.key] }}
-            />
+              data-reward-swatch={p.key}
+              className="flex h-[1lh] items-center self-start"
+            >
+              <span className="h-2 w-2" style={{ backgroundColor: REWARD_COLORS[p.key] }} />
+            </span>
             <dt>{p.label}</dt>
             <dd className="text-right">
               <CkbAmount form="exact" shannons={p.value} signed={false} tone="plain" unit={false} />
