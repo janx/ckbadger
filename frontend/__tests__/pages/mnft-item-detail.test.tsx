@@ -208,6 +208,34 @@ describe('MnftItemDetailPage', () => {
       expect(alert).toHaveTextContent(new RegExp(`address ${joy} spells the lock`));
   });
 
+  // Polish lane S, fix round (READ-S S8): the token's own feed names the token as its h1 does; its
+  // rows wrote "object 0x8f67efed…000063" under the h1 "Class A #99"
+  it('names its own token in its feed’s rows as its h1 does', async () => {
+    const feed = itemFeedAbout(id);
+    const token = (delta: 1 | -1) => ({
+      kind: 'object' as const,
+      objectId: id,
+      delta,
+      collection: { id: id.slice(0, 50), name: null },
+      class: 'object' as const,
+      composition: null,
+      role: 'mnft_token' as const,
+      tokenIndex: 99,
+      movement: 'transfer' as const,
+    });
+    const [row] = feed.data;
+    // the row's one party, the token arriving to it
+    vi.mocked(api.getItemActivityFeed).mockResolvedValue({
+      ...feed,
+      data: [{ ...row, participants: [{ ...row.participants[0], itemDeltas: [token(1)] }] }],
+    } as never);
+    render(<MnftItemDetailPage objectId={id} />);
+    await screen.findByRole('heading', { name: 'Class A #99' });
+    const names = await screen.findAllByRole('link', { name: 'Class A #99' });
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) expect(name).toHaveAttribute('href', expect.stringContaining(id));
+  });
+
   it('renders identity, canonical ownership, class totals, whole-life feeds and raw evidence', async () => {
     render(<MnftItemDetailPage objectId={id} />);
     expect(await screen.findByRole('heading', { name: 'Class A #99' })).toBeInTheDocument();

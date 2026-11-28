@@ -12,7 +12,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@/__tests__/utils/test-utils';
 import { AssetFeed } from '@/components/asset/asset-feed';
-import { mnftItemName } from '@/components/asset/collection-detail';
+import { mnftItemName } from '@/lib/mnft-name';
 import type { GlobalActivity, ItemDelta, PartyId } from '@/lib/api';
 import type { CompositionTier } from '@/lib/asset-utils';
 import { pagedRead } from '@/__tests__/utils/paged-read';
@@ -276,7 +276,7 @@ function classFeed() {
       plain
       mark="objects"
       recent={{ rows: 5, transactions: 3212 }}
-      itemName={(o, form) => mnftItemName('Non-Fungible Santa Claus', o, CLASS, form)}
+      itemName={(o, form) => mnftItemName('Non-Fungible Santa Claus', o, form)}
       loadActivities={async () =>
         pagedRead({ data: [classRow()], total: 1, limit: 5, hasMore: false, nextCursor: null })
       }
@@ -310,8 +310,8 @@ describe('an m-NFT class’s page: a row names this class’s object, as its lis
 
   it('names a class’s token by its index alone where the class has no name', () => {
     const o = classObject(CLASS, 7, 1) as Extract<ItemDelta, { kind: 'object' }>;
-    expect(mnftItemName(null, o, CLASS)).toBe('#7');
-    expect(() => mnftItemName('X', { ...o, tokenIndex: undefined }, CLASS)).toThrow(
+    expect(mnftItemName(null, o)).toBe('#7');
+    expect(() => mnftItemName('X', { ...o, tokenIndex: undefined })).toThrow(
       'states no tokenIndex'
     );
   });
@@ -598,5 +598,131 @@ describe('an identity’s page: its row leads with the party the identity went t
     expect(await screen.findByTestId('activity-read-error')).toHaveTextContent(
       "an identity's feed names no standard"
     );
+  });
+});
+
+// READ-S S8: an object's own page. Its feed is an item feed: the route ranks its rows by the
+// object, the page orders them by it; below md it kept the count chip ("−1 object", the id and the
+// link gone), and an m-NFT token's page named its own token "object 0x8f67efed…000114" under its h1
+// "Non-Fungible Santa Claus #276".
+describe('an object’s own page: its rows lead with the object (S8)', () => {
+  const TOKEN_ID = CLASS + (276).toString(16).padStart(8, '0');
+  /** A transfer of the page's token beside a party that moved CKB alone (the largest). */
+  function tokenPageRow(): GlobalActivity {
+    return {
+      ...activityRead({
+        txHash: '0x' + 'c7'.repeat(32),
+        blockNumber: 17_280_497,
+        txIndex: 1,
+        timestamp: '1757900000000',
+        isCellbase: false,
+        participants: [
+          party(0x51, '-900000000000', [], '0'),
+          party(0x52, '13500000000', [classObject(CLASS, 276, 1)], '13500000000'),
+          party(0x53, '-13500000000', [classObject(CLASS, 276, -1)], '-13300000000'),
+        ],
+        typeCalls: [],
+        lockCalls: [],
+        recognizedTypes: [ITEM_TYPE.spore],
+        protocolActions: [],
+      }),
+      itemContext: {
+        itemId: TOKEN_ID,
+        action: 'transfer',
+        protocolActions: [],
+        ringRelink: null,
+        actedOn: 'self',
+        createdCell: null,
+        consumedCell: null,
+      },
+    } as GlobalActivity;
+  }
+  // the token's own page's feed, as mnft-detail passes it
+  const tokenPage = () =>
+    render(
+      <AssetFeed
+        queryKey="entity-token-page"
+        scope="Its whole life"
+        item={{ kind: 'object', actionWords: { transfer: 'Transferred' } }}
+        plain
+        mark="objects"
+        focusItemId={TOKEN_ID}
+        itemName={(o, form) => mnftItemName('Non-Fungible Santa Claus', o, form)}
+        loadActivities={async () =>
+          pagedRead({
+            data: [tokenPageRow()],
+            total: 1,
+            limit: 20,
+            hasMore: false,
+            nextCursor: null,
+          })
+        }
+        loadTransactions={vi.fn()}
+      />
+    );
+
+  it('orders who gave the object, then who got it, then the CKB rule', async () => {
+    tokenPage();
+    await screen.findByText('Transferred');
+    expect(partyOrder()).toEqual(['53', '52', '51']);
+  });
+
+  it('names the page’s own token as its list and its h1 do', async () => {
+    tokenPage();
+    await screen.findByText('Transferred');
+    const giver = document.querySelector('[data-role="participant"]') as HTMLElement;
+    expect(
+      within(giver).getByRole('link', { name: 'Non-Fungible Santa Claus #276' })
+    ).toHaveAttribute('href', expect.stringContaining(TOKEN_ID));
+  });
+
+  it('keeps the object’s number and its link on a phone, beside its bytes', async () => {
+    stubViewportFromMd(false);
+    tokenPage();
+    await screen.findByText('Transferred');
+    expect(document.querySelector('[data-role="object-count"]')).toBeNull();
+    const giver = document.querySelector('[data-role="participant"]') as HTMLElement;
+    expect(within(giver).getByRole('link', { name: '#276' })).toBeInTheDocument();
+    expect(objectLine(giver)).toEqual(['item:#276 departed', 'occupied:occupied −133 B']);
+  });
+
+  it('writes a Spore’s own page’s spore by its id on a phone, without its chip', async () => {
+    stubViewportFromMd(false);
+    render(
+      <AssetFeed
+        queryKey="entity-spore-page"
+        scope="This object's whole life"
+        item={{ kind: 'object', actionWords: { transfer: 'Transferred' } }}
+        plain
+        mark="objects"
+        focusItemId={SPORE}
+        loadActivities={async () =>
+          pagedRead({
+            data: [
+              {
+                ...clusterRow(),
+                itemContext: {
+                  itemId: SPORE,
+                  action: 'transfer',
+                  protocolActions: [],
+                  ringRelink: null,
+                  actedOn: 'self',
+                  createdCell: null,
+                  consumedCell: null,
+                },
+              } as GlobalActivity,
+            ],
+            total: 1,
+            limit: 20,
+            hasMore: false,
+            nextCursor: null,
+          })
+        }
+        loadTransactions={vi.fn()}
+      />
+    );
+    await screen.findByText('Transferred');
+    const giver = document.querySelector('[data-role="participant"]') as HTMLElement;
+    expect(objectLine(giver)).toEqual(['item:0xb8b8…b89c departed', 'occupied:occupied −217 B']);
   });
 });

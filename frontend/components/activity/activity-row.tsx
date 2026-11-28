@@ -1030,6 +1030,11 @@ function collectionEntity(entity: FeedEntity | undefined): boolean {
   return entity !== undefined && entity.kind !== 'token' && entity.of === 'collection';
 }
 
+/** Whether the page is about objects: a collection's (a cluster's, a class's) or one object's. */
+function objectEntity(entity: FeedEntity | undefined): boolean {
+  return entity?.kind === 'object';
+}
+
 /**
  * The item facts of one participant line, the page's own items first (`entity`, polish lane S,
  * closing P1-3: the line names what the page is about before anything else it moved).
@@ -1189,21 +1194,32 @@ function ParticipantLine({
   const leads = (i: ItemDelta) => entity?.kind === 'token' && movesEntity(i, entity);
   const lead = p.itemDeltas.filter(leads);
   const rest = p.itemDeltas.filter((i) => !leads(i));
-  // the phone's one count chip for a batch of objects (B#12), but on a collection's own page,
-  // where the line keeps each object's identity (item 3: it read "-1 object", its id gone)
+  // the phone's one count chip for a batch of objects (B#12), but on a page about objects (a
+  // collection's, an object's own), where the line keeps each object's identity (item 3: it read
+  // "-1 object", its id gone; READ-S S8: an object's own page too)
   const phoneObjects =
-    foldObjects && !collectionEntity(entity) && p.itemDeltas.some((i) => i.kind === 'object');
+    foldObjects && !objectEntity(entity) && p.itemDeltas.some((i) => i.kind === 'object');
   const otherItems = rest.filter((i) => i.kind !== 'object');
   const lineTier = lineCompositionTier(p.itemDeltas);
   const fromSm = useFromSm();
-  // item 3: on a collection's own page below sm the line keeps each object's identity (its number
-  // or its shortened id), and the chip that never changes on the page goes: the collection's head
-  // states its composition, and each object's page its own
-  const phoneCollection = collectionEntity(entity) && !fromSm;
-  // the chip that goes below sm is the one that never changes on the page (READ-S S2): the tier
-  // every live object of the collection shares (`sharedTier`); none where its objects differ (a
-  // mixed cluster, the Sole Spores), and then each object keeps its own
-  const quietTier = phoneCollection ? (sharedTier ?? null) : null;
+  // item 3: on a page about objects below sm the line keeps each of its objects' identity (its
+  // number or its shortened id), and the chip that never changes on the page goes: the
+  // collection's head states its composition, an object's page its own
+  const phoneObjectsPage = objectEntity(entity) && !fromSm;
+  // the chip that goes below sm is the one that never changes on the page (READ-S S2): on a
+  // collection's, the tier every live object of it shares (`sharedTier`; none where its objects
+  // differ, a mixed cluster, the Sole Spores, and then each object keeps its own); on an object's
+  // own page, its object's (READ-S S8)
+  const pageObject = p.itemDeltas.find(
+    (i) => i.kind === 'object' && entity !== undefined && movesEntity(i, entity)
+  );
+  const quietTier = !phoneObjectsPage
+    ? null
+    : collectionEntity(entity)
+      ? (sharedTier ?? null)
+      : pageObject?.kind === 'object'
+        ? (pageObject.composition ?? null)
+        : null;
   const showComposition = lineTier === null;
   const lock = partyLock(p);
   const party = (
@@ -1297,7 +1313,7 @@ function ParticipantLine({
         foldObjects={foldObjects}
         entity={entity}
         entityItemName={entityItemName}
-        phone={phoneCollection}
+        phone={phoneObjectsPage}
         quietTier={quietTier}
         txHash={txHash}
         itemTone={itemTone}

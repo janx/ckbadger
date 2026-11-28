@@ -157,8 +157,20 @@ it('refuses in its place a row about another object than its page’s', async ()
 // L6 (responsive plan, B#12): below md a participant is one line — party, lock, a count chip for
 // its objects that opens them in place, the amount and occupied — and every participant is kept.
 describe('phone form of a collection activity entry (L6)', () => {
+  // re-pinned on purpose (polish lane S, READ-S S8): the chip stands on a plain feed whose objects
+  // are not the page's (a token's page, a feed about no object); on an object's or a collection's
+  // own page the line keeps each of its objects' identity below md
+  // (`asset-feed-entity.test.tsx`), so this feed is given no item
   it("counts a participant's objects in one signed chip that opens them in place", async () => {
-    const { container } = feed(true);
+    const { container } = render(
+      <AssetFeed
+        queryKey="plain-phone-chip"
+        scope="Every transaction that moved a token"
+        plain
+        loadActivities={async () => page}
+        loadTransactions={async () => ({ ...page, data: [] })}
+      />
+    );
     const chips = await screen.findAllByRole('button', { name: /^[+−]\d+ objects?$/ });
     expect(chips.map((c) => c.textContent)).toEqual(['−3 objects', '+3 objects']);
     expect(chips[0].closest('[data-role="phone-items"]')).toHaveClass('md:hidden');

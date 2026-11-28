@@ -51,7 +51,7 @@ import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { transfersOf } from '@/lib/version-change';
-import { mnftTokenName } from '@/lib/mnft-name';
+import { mnftItemName, mnftTokenName } from '@/lib/mnft-name';
 
 export function MnftTokenIdentity({ id }: { id: string }) {
   const bytes = hexBytes(id, 'm-NFT token ID');
@@ -567,6 +567,8 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
           plain
           mark="objects"
           focusItemId={objectId}
+          // its rows name this token as its h1 does (polish lane S, READ-S S8)
+          itemName={(o, form) => mnftItemName(item.class.name, o, form)}
           loadActivities={(params) => api.getItemActivityFeed('mnft', objectId, params)}
           loadTransactions={(params) => api.getItemTransactions('mnft', objectId, params)}
           context={{

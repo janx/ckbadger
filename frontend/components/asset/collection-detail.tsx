@@ -8,7 +8,6 @@ import {
   api,
   isNotFoundApiError,
   type CollectionFeedTransaction,
-  type ItemDelta,
   type ObjectCollection,
   type IdentityCollection,
 } from '@/lib/api';
@@ -68,7 +67,7 @@ import { Dotted } from '@/components/ui/phone-row';
 import { NoBreak } from '@/components/ui/no-break';
 import { NoteCount, unitNode } from '@/components/ui/units';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
-import { mnftTokenName } from '@/lib/mnft-name';
+import { mnftItemName } from '@/lib/mnft-name';
 
 // ── F2 identities (round 2) ──
 const IDENTITY_STANDARDS: readonly IdentityStandard[] = [
@@ -309,24 +308,6 @@ export interface CollectionDetailProps {
   kind: 'spore' | 'object' | 'identity';
   initial?: ObjectCollection;
 }
-/**
- * An m-NFT token as its class's list names it, "<class name> #<index>" ("#<index>" for a class
- * with no on-chain name; `mnftRowTitle`): its class's feed names its own tokens so (polish lane S,
- * item 2: it wrote "object 0x8f67efed…000114" beside a list of "Non-Fungible Santa Claus #276").
- */
-export function mnftItemName(
-  className: string | null,
-  item: Extract<ItemDelta, { kind: 'object' }>,
-  classId: string,
-  form: 'full' | 'number' = 'full'
-): string {
-  if (item.tokenIndex === undefined)
-    throw new Error(`${classId}: its m-NFT token ${item.objectId} states no tokenIndex`);
-  // a phone's line keeps its number alone, the class's name being the page's title (item 3);
-  // the one writer of a token's name (READ-S S7)
-  return mnftTokenName(form === 'number' ? null : className, item.tokenIndex);
-}
-
 export function CollectionDetail(props: CollectionDetailProps) {
   return <ScopedCollectionDetail key={`${props.kind}:${props.id}`} {...props} />;
 }
@@ -748,7 +729,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
               loadTransactions={(p) => api.getCollectionTransactions(kind, id, p)}
               // polish lane S (item 2): an m-NFT class's rows name its tokens as its list does
               itemName={
-                kind === 'object' ? (o, form) => mnftItemName(data.name, o, id, form) : undefined
+                kind === 'object' ? (o, form) => mnftItemName(data.name, o, form) : undefined
               }
               // READ-S S2: the chip a phone row drops is the one every live object shares
               sharedTier={sharedTier(counts, data.liveCount)}
