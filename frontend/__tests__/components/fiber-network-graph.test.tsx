@@ -21,8 +21,14 @@ import {
   viewBox,
 } from '@/__tests__/utils/svg-text-boxes';
 import { MEASURE_CHARS } from '@/lib/type-metrics';
+import { atViewportWidth } from '@/__tests__/utils/viewport';
+import { shortenAddress } from '@/lib/shorten';
+import { fiberGraphData, fiberGraphLayout } from '@/lib/fiber-network-model';
 
-const node = (tail: string) => screen.getByRole('button', { name: new RegExp(`^Party …${tail},`) });
+// re-pinned (polish 2026-11-26, 3.8): a party is named in its short form, "ckb1…4qhspqyz", as the
+// channels table names it; a test still finds it by the six characters it used to be called by
+const node = (tail: string) =>
+  screen.getByRole('button', { name: new RegExp(`^Party \\S*${tail},`) });
 const panel = () => screen.getByRole('complementary', { name: 'Party or pair' });
 /** The chosen party's or pair's card, under the legend in the same column. */
 const card = () => panel().querySelector('[data-role="party-or-pair"]') as HTMLElement;
@@ -89,7 +95,7 @@ describe('FiberNetworkGraph', () => {
     expect(key).toHaveClass('text-meta', 'text-text-dim');
     expect(svg.querySelectorAll('[data-node]')).toHaveLength(25);
     expect(svg.querySelectorAll('[data-edge]')).toHaveLength(35);
-    expect(within(svg as HTMLElement).getByText('kdeakp')).toBeInTheDocument();
+    expect(within(svg as HTMLElement).getByText(/kdeakp$/)).toBeInTheDocument();
     // a hub shows its channel count inside the circle
     expect(within(node('kdeakp')).getByText('165')).toBeInTheDocument();
     // dashed offset lines for pairs with a force-closed channel
@@ -211,10 +217,13 @@ describe('FiberNetworkGraph', () => {
 
   it('a pair shows open CKB with its unit, lifetime, and block range with separators (FF-F3, FF-F7)', () => {
     const { container } = render(<Graph network={network as FiberNetwork} />);
-    const edge = screen.getByRole('button', { name: /^Pair …aaaaaa and …bbbbbb, 2\schannels/ });
+    // re-pinned (polish 2026-11-26, 3.8): a party in its short form, the table's
+    const edge = screen.getByRole('button', {
+      name: /^Pair 0xaaaaaaaa…aaaaaa and 0xbbbbbbbb…bbbbbb, 2\schannels/,
+    });
     fireEvent.click(edge);
     const p = panel();
-    expect(within(p).getByText('…aaaaaa ↔ …bbbbbb')).toBeInTheDocument();
+    expect(within(p).getByText('0xaaaaaaaa…aaaaaa ↔ 0xbbbbbbbb…bbbbbb')).toBeInTheDocument();
     expect(
       Array.from(p.querySelectorAll('[data-ckb-amount]')).map((el) => el.textContent)
       // a stat in the summary form (readability R5, re-pinned on purpose: was "3,000.00000000 CKB")
@@ -337,7 +346,7 @@ describe('FiberNetworkGraph', () => {
     // re-pinned (readability R4): the label role is 12 px (was 11)
     expect(note).toHaveAttribute('font-size', '12');
     // party labels are 12 px
-    expect(within(svg as HTMLElement).getByText('kdeakp')).toHaveAttribute('font-size', '12');
+    expect(within(svg as HTMLElement).getByText(/kdeakp$/)).toHaveAttribute('font-size', '12');
     for (const n of Array.from(svg.querySelectorAll('[data-node] circle:last-of-type'))) {
       const cx = Number(n.getAttribute('cx'));
       expect(cx).toBeGreaterThan(0);
@@ -379,7 +388,9 @@ describe('FiberNetworkGraph', () => {
     fireEvent.mouseEnter(node('ppedrr'));
     fireEvent.click(node('ppedrr'));
     fireEvent.mouseLeave(node('ppedrr'));
-    expect(readout()).toHaveTextContent(/^selected ppedrr · 3 channels · pairs with 5eyy6y 3/);
+    expect(readout()).toHaveTextContent(
+      /^selected ckb1…\S*ppedrr · 3 channels · pairs with ckb1…\S*5eyy6y 3/
+    );
     expect(node('ppedrr')).toHaveAttribute('aria-pressed', 'true');
     // the side panel shows the same party
     expect(within(panel()).getByRole('link', { name: /ppedrr$/ })).toBeInTheDocument();
@@ -393,7 +404,7 @@ describe('FiberNetworkGraph', () => {
   it('pins a pair, lists a hub’s partners by channels, and Escape clears the pin (R6)', () => {
     render(<Graph network={mainnet as FiberNetwork} />);
     fireEvent.click(node('kdeakp'));
-    expect(readout()).toHaveTextContent(/^selected kdeakp · 165 channels · pairs with /);
+    expect(readout()).toHaveTextContent(/^selected ckb1…\S*kdeakp · 165 channels · pairs with /);
     const partners = readout().textContent!.split('pairs with ')[1].split(', ');
     const counts = partners.map((p) => Number(p.split(' ')[1]));
     expect(counts).toEqual([...counts].sort((a, b) => b - a));
@@ -401,11 +412,11 @@ describe('FiberNetworkGraph', () => {
     expect(readout()).toHaveTextContent(IDLE);
     fireEvent.click(
       screen.getAllByRole('button', {
-        name: /^Pair …ppedrr and …5eyy6y|^Pair …5eyy6y and …ppedrr/,
+        name: /^Pair \S*ppedrr and \S*5eyy6y|^Pair \S*5eyy6y and \S*ppedrr/,
       })[0]
     );
     expect(readout()).toHaveTextContent(
-      /^selected …(ppedrr|5eyy6y) ↔ …(ppedrr|5eyy6y) · 3 channels/
+      /^selected ckb1…\S*(ppedrr|5eyy6y) ↔ ckb1…\S*(ppedrr|5eyy6y) · 3 channels/
     );
   });
 
@@ -436,6 +447,8 @@ describe('FiberNetworkGraph: every word in its place (readability F3)', () => {
 
   it.each([880, 584, 358, 326])('at %i px', (width) => {
     stubChartWidth(width);
+    // a canvas under 600 px is a phone's: its viewport below sm, where a party is written tight
+    if (width < 600) atViewportWidth(390);
     const { container } = render(<Graph network={mainnet as FiberNetwork} />);
     const svg = container.querySelector('svg[data-fiber-graph]')!;
     const lines = allTextLines(svg);
@@ -452,14 +465,139 @@ describe('FiberNetworkGraph: every word in its place (readability F3)', () => {
         )
       );
       const [label] = textLines(g.querySelector('text')!);
-      const cy =
-        Number(circles[0].getAttribute('cy')) +
-        Number(
-          /translate\(0[ ,]+([\d.]+)\)/.exec(
-            svg.querySelector('[data-role="drawing"]')!.getAttribute('transform')!
-          )![1]
-        );
-      expect(label.top, `"${label.text}" clears its ring`).toBeGreaterThan(cy + reach);
+      const shift = Number(
+        /translate\(0[ ,]+([\d.]+)\)/.exec(
+          svg.querySelector('[data-role="drawing"]')!.getAttribute('transform')!
+        )![1]
+      );
+      const cx = Number(circles[0].getAttribute('cx'));
+      const cy = Number(circles[0].getAttribute('cy')) + shift;
+      // re-pinned (polish 2026-11-26, 3.8): a label stands under its party or round its ring,
+      // wherever no line meets it; wherever it stands, it clears its own circle and ring
+      const nx = Math.max(label.left, Math.min(cx, label.right));
+      const ny = Math.max(label.top, Math.min(cy, label.bottom));
+      expect(
+        Math.hypot(cx - nx, cy - ny),
+        `"${label.text}" clears its ring`
+      ).toBeGreaterThanOrEqual(reach);
     }
+  });
+});
+
+// Polish 2026-11-26, finding 3.8: the graph called a party by the last six characters of its
+// address and the channels table by `ckb1…` and eight, and four names were crossed by pairs'
+// lines. A party is written in the one short form (lib/shorten.ts), the table's at that width,
+// and its label stands where no line meets it where there is such a place round it.
+describe('FiberNetworkGraph: one name for a party, its label clear of the lines (3.8)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    [880, 1024, 'row'],
+    [358, 390, 'tight'],
+  ] as const)(
+    'at %i px (a %i px viewport) writes a party as the table does, %s',
+    (width, viewport, size) => {
+      stubChartWidth(width);
+      atViewportWidth(viewport);
+      const net = mainnet as FiberNetwork;
+      const { container } = render(<Graph network={net} />);
+      const svg = container.querySelector('svg[data-fiber-graph]')!;
+      const labels = [...svg.querySelectorAll('[data-party-label]')].map((t) => t.textContent);
+      expect(labels.sort()).toEqual(
+        net.parties.map((p) => shortenAddress(p.address!, size)).sort()
+      );
+    }
+  );
+
+  it.each([
+    [880, 'row', 4],
+    [358, 'tight', 13],
+  ] as const)(
+    'at %i px, a label the model calls clear meets no line, and at most %s… are crossed',
+    (width, size, most) => {
+      const model = fiberGraphLayout(fiberGraphData(mainnet as FiberNetwork), width, size);
+      const meets = (
+        e: { x1: number; y1: number; x2: number; y2: number },
+        b: { x0: number; y0: number; x1: number; y1: number }
+      ) => {
+        // sampled along the line, 0.5 px apart: an independent check of the model's clipping
+        const n = Math.ceil(Math.hypot(e.x2 - e.x1, e.y2 - e.y1) / 0.5);
+        for (let i = 0; i <= n; i++) {
+          const x = e.x1 + ((e.x2 - e.x1) * i) / n;
+          const y = e.y1 + ((e.y2 - e.y1) * i) / n;
+          if (x > b.x0 && x < b.x1 && y > b.y0 && y < b.y1) return true;
+        }
+        return false;
+      };
+      let crossed = 0;
+      for (const node of model.nodes) {
+        const { box, clear } = node.labelAt;
+        const hit = model.edges.some((e) => meets(e, box) || (e.forceClosed && meets(e.dash, box)));
+        if (clear) expect(hit, `${node.label} is called clear`).toBe(false);
+        else crossed++;
+      }
+      // re-measured on purpose when the layout changes: six glyphs under every party, the old
+      // drawing, left 14 of 25 crossed at 880 and 18 at 358 by this measure
+      expect(crossed).toBeLessThanOrEqual(most);
+    }
+  );
+
+  // READ-N N7: a known shortfall, not a bound to stay under. On a 358 px phone canvas the main
+  // component's 21 parties and their names (the table's tight form, 11 glyphs, 79 px) stand in a
+  // 276 px column: no place round some of them is free of every line. Written as it is, so a
+  // change shows; the owner's question 1 (one name a party, as built) decides whether it stands.
+  it('on a 358 px phone canvas, 13 of 25 names still meet a line: a known shortfall', () => {
+    const model = fiberGraphLayout(fiberGraphData(mainnet as FiberNetwork), 358, 'tight');
+    expect(model.nodes.filter((n) => !n.labelAt.clear)).toHaveLength(13);
+  });
+
+  // READ-N N7: the score counted overlap, not nearness: at 880 one name stood 10 px from its own
+  // circle and 7 from another party's. A name is never nearer to another party than to its own.
+  it.each([
+    [1232, 'row'],
+    [880, 'row'],
+    [584, 'row'],
+    [358, 'tight'],
+    [326, 'tight'],
+  ] as const)('at %i px no name stands nearer another party than its own', (width, size) => {
+    const model = fiberGraphLayout(fiberGraphData(mainnet as FiberNetwork), width, size);
+    const toRing = (n: (typeof model.nodes)[number], b: typeof n.labelAt.box) => {
+      const nx = Math.max(b.x0, Math.min(n.x, b.x1));
+      const ny = Math.max(b.y0, Math.min(n.y, b.y1));
+      return Math.max(0, Math.hypot(n.x - nx, n.y - ny) - (n.r + 4));
+    };
+    for (const node of model.nodes) {
+      const own = toRing(node, node.labelAt.box);
+      for (const other of model.nodes)
+        if (other !== node)
+          expect(
+            toRing(other, node.labelAt.box),
+            `${node.label} beside ${other.label}`
+          ).toBeGreaterThan(own);
+    }
+  });
+});
+
+// READ-N N7: on a phone the graph and the table wrote a party tight (`ckb1…` and six) while the
+// reading line and the pair panel wrote it at the row size: two forms of one party on one screen.
+describe('FiberNetworkGraph: one form of a party on one screen (N7)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('writes a pair in the panel and the reading line as the graph does, tight on a phone', () => {
+    stubChartWidth(358);
+    atViewportWidth(390);
+    render(<Graph network={network as FiberNetwork} />);
+    const edge = screen.getByRole('button', {
+      name: /^Pair 0xaaaa…aaaa and 0xbbbb…bbbb, 2\schannels/,
+    });
+    fireEvent.click(edge);
+    expect(within(panel()).getByText('0xaaaa…aaaa ↔ 0xbbbb…bbbb')).toBeInTheDocument();
+    expect(readout()).toHaveTextContent(/0xaaaa…aaaa ↔ 0xbbbb…bbbb · 2\schannels/);
   });
 });

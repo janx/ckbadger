@@ -26,9 +26,6 @@ const UNITS_PER_EM = 1000;
 /** JetBrains Mono's advance as a fraction of the size: every glyph 0.6 em wide. */
 export const MONO_ADVANCE_EM = ADVANCE_UNITS / UNITS_PER_EM;
 
-/** JetBrains Mono's descender as a fraction of the size: 0.3 em under the baseline (hhea). */
-export const MONO_DESCENT_EM = DESCENT_UNITS / UNITS_PER_EM;
-
 /** How far a line of text at `px` reaches under its baseline: its descent, 0.3 em (3.6 at 12 px). */
 export function descentPx(px: number): number {
   return (px * DESCENT_UNITS) / UNITS_PER_EM;

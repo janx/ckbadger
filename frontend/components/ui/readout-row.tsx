@@ -23,6 +23,11 @@ export interface ReadoutRowProps {
   hint?: boolean;
   /** The reading of the hovered or pinned target; null when there is none. */
   children: ReactNode;
+  /**
+   * A control of the figure (a range), at the row's right end after the hint (polish 2026-11-26,
+   * 3.6: a home tile's range stood on its number's line), outside the live region (READ-N N11).
+   */
+  aside?: ReactNode;
 }
 
 /**
@@ -30,7 +35,7 @@ export interface ReadoutRowProps {
  * the left, introduced as "selected" (or "tapped") when pinned, and the shared hint "tap or hover"
  * on the right — the section's one hint (C10).
  */
-export function ReadoutRow({ label, pinned, idle, hint = true, children }: ReadoutRowProps) {
+export function ReadoutRow({ label, pinned, idle, hint = true, children, aside }: ReadoutRowProps) {
   const pinWord = usePinWord();
   const empty = children === null || children === undefined || children === false;
   if (pinned && empty) throw new Error(`${label}: readout pinned with nothing to read`);
@@ -39,13 +44,9 @@ export function ReadoutRow({ label, pinned, idle, hint = true, children }: Reado
   const idleWords =
     idle === null || idle === undefined || idle === false || idle === '' ? '\u00a0' : idle;
   const ghost = typeof idle === 'string' && idle !== '' ? idle : undefined;
-  return (
-    <div
-      role="status"
-      aria-live="polite"
-      aria-label={label}
-      className="border-row-rule text-small flex items-baseline justify-between gap-3 border-t pt-2"
-    >
+  /** The reading and the hint: the live region's words. */
+  const words = (
+    <>
       {/* Hover never moves layout: an idle sentence stays reserved under the reading as an
           invisible ghost in the same grid cell (generated content, so it is neither the reading's
           text nor its accessible name) — a one-line reading cannot shrink a row whose idle words
@@ -74,6 +75,28 @@ export function ReadoutRow({ label, pinned, idle, hint = true, children }: Reado
         </span>
       </span>
       {hint && <TapOrHoverHint className="text-text-dim text-meta shrink-0 whitespace-nowrap" />}
+    </>
+  );
+  const ROW = 'border-row-rule text-small flex items-baseline justify-between gap-3 border-t pt-2';
+  // A control beside the reading (READ-N N11) is the live region's sibling on the one rule, never
+  // inside it: a region inside which a range stood was read out with the range's words each time.
+  if (aside !== undefined)
+    return (
+      <div className={ROW}>
+        <div
+          role="status"
+          aria-live="polite"
+          aria-label={label}
+          className="flex min-w-0 flex-1 items-baseline justify-between gap-3"
+        >
+          {words}
+        </div>
+        <span className="shrink-0">{aside}</span>
+      </div>
+    );
+  return (
+    <div role="status" aria-live="polite" aria-label={label} className={ROW}>
+      {words}
     </div>
   );
 }

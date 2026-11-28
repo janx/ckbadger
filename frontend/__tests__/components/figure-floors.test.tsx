@@ -62,11 +62,18 @@ function Fiber() {
 describe('the Fiber graph’s floor', () => {
   const data = fiberGraphData(network as unknown as FiberNetwork);
 
-  it('is the widest party’s footprint: the layout holds at it and refuses a pixel under it', () => {
-    const floor = fiberGraphMinimum(data);
-    expect(() => fiberGraphLayout(data, Math.ceil(floor))).not.toThrow();
-    expect(() => fiberGraphLayout(data, Math.ceil(floor) - 1)).toThrow(/cannot hold its biggest/);
-  });
+  // re-pinned (polish 2026-11-26, 3.8): a party's label is its short form at the size the page
+  // writes it in, so the floor is measured at each size
+  it.each(['row', 'tight'] as const)(
+    'is the widest party’s footprint at the %s size: the layout holds at it and refuses a pixel under it',
+    (size) => {
+      const floor = fiberGraphMinimum(data, size);
+      expect(() => fiberGraphLayout(data, Math.ceil(floor), size)).not.toThrow();
+      expect(() => fiberGraphLayout(data, Math.ceil(floor) - 1, size)).toThrow(
+        /cannot hold its biggest/
+      );
+    }
+  );
 
   it('in a 12 px box draws nothing and throws nothing, and draws once the box is wide', () => {
     const box = stubBox(12);
