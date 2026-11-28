@@ -225,9 +225,12 @@ it('draws the sequencing gel and the collection’s lanes with this object’s v
   expect(within(evidence).getByRole('status', { name: 'Gene readout' })).toBeInTheDocument();
   // one caption in tier 1, the full paragraph in tier 2 (F4, R13)
   const caption = dna.querySelector('p[data-role="caption"]')!;
+  // re-pinned on purpose (sixth round, closing C8): the heading's fact ("53 bytes") is not said
+  // again under it, and a gene has one name, the lane's ("Background", not "prev.bg")
   expect(caption).toHaveTextContent(
-    'Its traits are read from 53 bytes of DNA; its prev.bg gene points to a Bitcoin inscription, which makes it BTC+CKB.'
+    'Its Background gene points to a Bitcoin inscription, which makes it BTC+CKB.'
   );
+  expect(caption).not.toHaveTextContent(/53 bytes|prev\.bg/);
   // re-pinned with readability R4 (lane B7): on the measure, 76 characters (was max-w-[640px])
   expect(caption).toHaveClass('text-body', 'max-w-measure');
   expect(caption.textContent!.length).toBeLessThanOrEqual(160);
@@ -235,7 +238,8 @@ it('draws the sequencing gel and the collection’s lanes with this object’s v
   expect(evidence).toContainElement(plate as HTMLElement);
   expect(dna).not.toHaveTextContent('The object’s traits are not stored as text.');
   expect(container.querySelector('[data-tier="2"]')).toHaveTextContent(
-    'The object’s traits are not stored as text. It carries 53 bytes of DNA, and the collection’s decoder reads each gene to express a trait. Its prev.bg gene is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.'
+    // the gene by its one name (sixth round, closing C8)
+    'The object’s traits are not stored as text. It carries 53 bytes of DNA, and the collection’s decoder reads each gene to express a trait. Its Background gene is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.'
   );
   expect(container.querySelectorAll('[data-nibble]')).toHaveLength(106);
   // C10: the collection's gel is its own section beside the DNA, so each has one hint.
@@ -257,9 +261,13 @@ it('draws the sequencing gel and the collection’s lanes with this object’s v
   expect(
     [...among.querySelectorAll('[data-lane]')].map((l) => l.getAttribute('data-lane'))
   ).toEqual(['prev.bg', 'Color', 'Serial']);
+  // re-pinned on purpose (lane M, sixth round, closing C8): what is left out is said once, and
+  // the key line alone names the marks
   expect(among.querySelector('[data-role="caption"]')).toHaveTextContent(
-    'Type is image, relief is NERVAPE 3X and Note is empty for every object, so none of them gets a lane.'
+    'Left out: Type is image, relief is NERVAPE 3X and Note is empty for every object.'
   );
+  expect(among).not.toHaveTextContent(/Not drawn|gets? (a|no) lane/);
+  expect(among.textContent!.match(/Left out/g)).toHaveLength(1);
   // C10: one hint in each section that draws a gel (tier 1's DNA caption holds none now);
   // re-pinned on purpose (polish lane M, 4.7): the lanes say their readings in words and hold no
   // readout, so no hint; the evidence's gel keeps its one

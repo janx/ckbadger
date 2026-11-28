@@ -449,9 +449,14 @@ export function laneRule(
 const andList = (items: readonly string[]) =>
   items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 
-/** The one caption under a gel that names the genes without a lane, and why (C9). */
-export function droppedGenesCaption(dropped: readonly DroppedGene[], objects: number): string {
-  if (dropped.length === 0) return '';
+/** The one caption under a gel that names what it leaves out, and why (C9). */
+export function droppedGenesCaption(
+  dropped: readonly DroppedGene[],
+  objects: number,
+  /** Decoder outputs the pattern does not declare as genes (`traitsOutsidePattern`), named in the same sentence. */
+  outside: readonly string[] = []
+): string {
+  if (dropped.length === 0 && outside.length === 0) return '';
   const n = (v: number) => v.toLocaleString('en-US');
   const singles = dropped.filter((d) => d.reason === 'single');
   const clauses: string[] = [];
@@ -470,11 +475,21 @@ export function droppedGenesCaption(dropped: readonly DroppedGene[], objects: nu
             `${d.label} differs for almost every object (${n(d.variants)} variants)`
       );
   }
-  const tail =
-    dropped.length === 1
-      ? 'so it gets no lane'
-      : dropped.length === 2
-        ? 'so neither gets a lane'
-        : 'so none of them gets a lane';
-  return `${andList(clauses)}, ${tail}.`;
+  if (outside.length) clauses.push(notGenesClause(outside));
+  // Lane M, sixth round (closing C8): what is left out is said once, in no mark's name (", so none
+  // of them gets a lane" stood under a phone's gene list, which has no lanes, and beside a second
+  // line, "Not drawn: IMAGE, …"); a clause per reason, the reasons apart by a semicolon
+  return `Left out: ${clauses.join('; ')}.`;
+}
+
+/**
+ * The decoder outputs the pattern does not declare as genes, in the fewest true words: "IMAGE is a
+ * decoder output, not a gene of the pattern". One wording for the left-out sentence and the
+ * collection page's own note (`NotGenesNote`).
+ */
+export function notGenesClause(traits: readonly string[]): string {
+  if (traits.length === 0) throw new Error('notGenesClause: no traits to name');
+  return traits.length > 1
+    ? `${andList(traits)} are decoder outputs, not genes of the pattern`
+    : `${traits[0]} is a decoder output, not a gene of the pattern`;
 }

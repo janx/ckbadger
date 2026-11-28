@@ -223,9 +223,10 @@ it('counts genes from the pattern and says a decoder output is not drawn as one 
   expect(heading).toHaveAttribute('id', 'h-objects');
   expect(container.querySelectorAll('[data-lane]')).toHaveLength(1);
   expect(container.querySelector('[data-lane="IMAGE"]')).toBeNull();
-  expect(section).toHaveTextContent(
-    'Not drawn: IMAGE, an output of the decoder that the pattern does not declare as a gene.'
-  );
+  // re-pinned on purpose (lane M, sixth round, closing C8): the fact in the fewest true words,
+  // the left-out sentence's own clause
+  expect(section).toHaveTextContent('IMAGE is a decoder output, not a gene of the pattern.');
+  expect(section).not.toHaveTextContent('Not drawn');
 });
 
 // Table-rows round, lane L2-4: a Newest row is one line — the object's name bright at 13 px; the
