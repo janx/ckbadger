@@ -13,8 +13,9 @@ import { cn } from '@/lib/utils';
 const LABEL_PX = fontPx('small');
 
 /**
- * The least label column a list cuts its names in: an ellipsis, a glyph and an ellipsis at the
- * label's 13 px (23.4 px; lib/name-cut.ts refuses less).
+ * The least label column a list cuts its names in: an ellipsis, a glyph of the served Latin subset
+ * and an ellipsis at the label's 13 px (23.4 px; lib/name-cut.ts refuses less). A grapheme outside
+ * that subset is counted at 1.25 em (16.25 px), so a name that begins with one needs 31.85 px.
  */
 const LABEL_FLOOR_PX = 24;
 
