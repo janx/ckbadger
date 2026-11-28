@@ -109,6 +109,41 @@ export interface ObjectGeneticsViewProps {
    * section's body as the lanes' plate is (lane M, seventh round, READ-M6 M6-6).
    */
   collectionRead?: ReactNode;
+  /**
+   * Whether the object is in a collection; one in none has no variants to compare, said in the
+   * lanes' place (lane M, eighth round, READ-M7 M7-7 e: its heading stood alone).
+   */
+  inCollection?: boolean;
+}
+
+/**
+ * Why a collection's counts draw no lanes, by what its insights say (lane M, eighth round, READ-M7
+ * M7-7 f: "await complete decoding" stood for ever where nothing was awaited). The counts are
+ * complete only with no decode pending and none failed (the API's rule), so one failed decode keeps
+ * them incomplete for good; with none failed and some pending they are awaited; complete with no
+ * traits, there is nothing to compare.
+ */
+function NoLanesLine({ genetics }: { genetics: CollectionInsights['genetics'] }) {
+  const n = (v: number) => v.toLocaleString('en-US');
+  if (genetics.failedItems > 0)
+    return (
+      <p className="text-text text-small">
+        Collection variant frequencies are not drawn: {n(genetics.failedItems)} of its{' '}
+        {unitText(formatCount(genetics.eligibleItems, 'object'))} did not decode.
+      </p>
+    );
+  if (genetics.pendingItems > 0)
+    return (
+      <p role="status" className="text-text text-small">
+        Collection variant frequencies await complete decoding: {n(genetics.decodedItems)} of{' '}
+        {n(genetics.eligibleItems)} decoded.
+      </p>
+    );
+  return (
+    <p className="text-text text-small">
+      Its collection’s objects decode to no traits: there are no variants to compare.
+    </p>
+  );
 }
 function plateStyle(tier: CompositionTier | undefined): CSSProperties | undefined {
   if (tier !== 'btc_ckb' && tier !== 'pure_ckb') return undefined;
@@ -227,6 +262,7 @@ export function ObjectGeneticsView({
   lanes,
   runCounts,
   collectionRead,
+  inCollection = true,
 }: ObjectGeneticsViewProps) {
   const [own, setOwn] = useState<string | null>(null);
   const active = controlled === undefined ? own : controlled;
@@ -331,9 +367,7 @@ export function ObjectGeneticsView({
                 </p>
               </>
             ) : lanes ? null : (
-              <p role="status" className="text-text text-small">
-                Collection variant frequencies await complete decoding.
-              </p>
+              <NoLanesLine genetics={collection.genetics} />
             )}
             {/* what the lanes leave out, said once: the genes with nothing to compare and the
                   decoder outputs that are no genes (lane M, sixth round, closing C8: a second line,
@@ -353,6 +387,11 @@ export function ObjectGeneticsView({
         </section>
       )}
       {collectionRead}
+      {!inCollection && (
+        <p className="text-text text-small">
+          It is in no collection: there are no variants to compare.
+        </p>
+      )}
     </section>
   );
 }

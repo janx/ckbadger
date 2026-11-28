@@ -493,7 +493,9 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
                 onActive={setActiveGene}
                 lanes={lanes}
                 runCounts={runs.counts}
-                // in the lanes' place, the DNA section's body (lane M, seventh round, READ-M6 M6-6)
+                // in the lanes' place, the DNA section's body (lane M, seventh round, READ-M6 M6-6;
+                // an object in no collection says so, eighth round, READ-M7 M7-7 e)
+                inCollection={object.clusterId !== null}
                 collectionRead={
                   object.clusterId && (
                     <AssetReadState

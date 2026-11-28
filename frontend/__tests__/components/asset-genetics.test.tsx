@@ -15,7 +15,7 @@ import {
   didProtocolProducer,
   itemTransactionsProducer,
 } from '@/__tests__/msw/fixtures/item-producer';
-import type { CurrentPattern, ObjectGenetics, ItemProtocol } from '@/lib/api';
+import type { CollectionInsights, CurrentPattern, ObjectGenetics, ItemProtocol } from '@/lib/api';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { boxPx, gapPx, insetsPx, textRunPx } from '@/__tests__/utils/tailwind-box';
 import { NARROWEST_LINE_PX } from '@/lib/control-row-fit';
@@ -248,8 +248,10 @@ describe('Independent DOB evidence', () => {
       />
     );
     expect(view.container.querySelector('[data-band]')).toBeNull();
+    // re-pinned on purpose (lane M, eighth round, READ-M7 M7-7 f): how far decoding has come, as
+    // the collection page says it
     expect(
-      screen.getByText('Collection variant frequencies await complete decoding.')
+      screen.getByText('Collection variant frequencies await complete decoding: 7 of 8 decoded.')
     ).toBeInTheDocument();
   });
   it('rejects a byte map that disagrees with immutable DNA', () => {
@@ -1060,6 +1062,90 @@ describe('the DNA section with no pointer to say', () => {
     );
     expect(screen.getByText('This object has no DOB DNA.')).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('Could not load collection variants');
+  });
+});
+
+// Lane M, eighth round (READ-M7 M7-7): the DNA section's body says what is true of its collection's
+// counts. (f) "Collection variant frequencies await complete decoding." stood for ever where nothing
+// is awaited: the counts are complete only with no pending and no failed decode, so one failed
+// decode leaves them incomplete for good (three collections on the live store, every object
+// failed); (e) a DOB object in no collection had its heading alone.
+describe('the DNA section’s body by its collection’s counts', () => {
+  const withGenetics = (genetics: Partial<CollectionInsights['genetics']>): CollectionInsights => ({
+    ...(collectionInsightsProducer as CollectionInsights),
+    genetics: { ...collectionInsightsProducer.genetics, ...genetics },
+  });
+  const bodyOf = (container: HTMLElement) =>
+    container.querySelector('section[aria-labelledby="h-dna"]')!.textContent;
+  it('says how far decoding has come while it is awaited', () => {
+    const { container } = render(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={withGenetics({
+          complete: false,
+          decodedItems: 5,
+          pendingItems: 3,
+          failedItems: 0,
+          traits: [],
+        })}
+        collectionName="Genes"
+        lanes={null}
+      />
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /^Collection variant frequencies await complete decoding: 5 of 8 decoded\.$/
+    );
+  });
+  it('says the objects that did not decode where the counts cannot complete, and awaits nothing', () => {
+    const { container } = render(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={withGenetics({
+          complete: false,
+          decodedItems: 5,
+          pendingItems: 1,
+          failedItems: 2,
+          traits: [],
+        })}
+        collectionName="Genes"
+        lanes={null}
+      />
+    );
+    expect(bodyOf(container)).toContain(
+      'Collection variant frequencies are not drawn: 2 of its 8 objects did not decode.'
+    );
+    expect(bodyOf(container)).not.toMatch(/await/);
+  });
+  it('says there is nothing to compare where every object decodes to no trait', () => {
+    const { container } = render(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={withGenetics({
+          complete: true,
+          decodedItems: 8,
+          pendingItems: 0,
+          failedItems: 0,
+          traits: [],
+        })}
+        collectionName="Genes"
+        lanes={null}
+      />
+    );
+    expect(bodyOf(container)).toContain(
+      'Its collection’s objects decode to no traits: there are no variants to compare.'
+    );
+    expect(bodyOf(container)).not.toMatch(/await/);
+  });
+  it('says an object in no collection has no variants to compare', () => {
+    const { container } = render(
+      <ObjectGeneticsView evidence={objectGeneticsProducer} subject="Spore" inCollection={false} />
+    );
+    expect(bodyOf(container)).toContain(
+      'It is in no collection: there are no variants to compare.'
+    );
   });
 });
 
