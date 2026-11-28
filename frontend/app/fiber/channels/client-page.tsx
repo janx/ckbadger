@@ -607,11 +607,15 @@ export default function FiberChannelsPage() {
                         className: ROW,
                         label: lastColumn,
                         // "9999d 23h" (9 characters, 75.6), wider than the head ("Lifetime" at 12
-                        // px); the last column, no gap. It was 110. The flexible column (lane P4):
-                        // read from its left, so the room the container gives beyond the columns'
-                        // sum (843 px) stands at the row's end, after the last figure.
+                        // px); the last column, no gap. It was 110. A figure, set right on the
+                        // frame's edge (lane T, the closing review's P2-2): it was the flexible
+                        // column (lane P4), read from its left, and the room beyond the columns'
+                        // sum (843 px) stood after the last figure, the head band and the rules
+                        // running 400 px into nothing. No column of this table is unbounded and
+                        // none is a bar: its columns share the room (docs/RESPONSIVE_LAYOUT.md
+                        // principle 6).
                         minWidth: columnPx(body(WIDEST_FIBER_LIFETIME.length)),
-                        width: 'auto',
+                        numeric: true,
                         render: (channel) => <span>{lifetime(channel)}</span>,
                       },
                     ])}

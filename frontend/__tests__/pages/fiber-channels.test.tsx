@@ -388,6 +388,27 @@ describe('Fiber channel phone row (board L8)', () => {
       )
     );
 
+  // Lane T (the closing review's P2-2, E6: at 1440 the table packed its five columns into the
+  // left 836 px while its head band and its 33 row rules ran 400 px further into nothing, the
+  // room of the last column, the lifetime, read from its left). The table has no column whose
+  // content is unbounded and no bar: its columns share the row's slack (every column its budget,
+  // none `auto`: the browser shares the rest among them in proportion) and its last figure, the
+  // lifetime, is set right on the frame's edge (docs/RESPONSIVE_LAYOUT.md principle 6). Pinned:
+  // the declared widths and alignment; the probe (impl/lane-t/edges.cjs) measures the columns
+  // spread to 1336 and the last figure ending there in Chrome.
+  it('spreads its columns to the frame’s edge, the lifetime set right on it (closing P2-2)', async () => {
+    serve();
+    render(<FiberChannelsPage />);
+    const table = await screen.findByRole('table', { name: 'Open channels' });
+    const cols = Array.from(table.querySelectorAll('col')).map((c) => (c as HTMLElement).style);
+    expect(cols.map((c) => c.width)).toEqual(['204px', '325px', '138px', '100px', '76px']);
+    const heads = within(table).getAllByRole('columnheader');
+    expect(heads.at(-1)).toHaveTextContent('Open for');
+    expect(heads.at(-1)).toHaveClass('text-right');
+    const lifetime = within(table).getByText('3m 20s').closest('td')!;
+    expect(lifetime).toHaveClass('text-right', 'tabular-nums', 'whitespace-nowrap');
+  });
+
   // Readability F3-e: every column budgeted from the widest value it holds, at 0.6 em a glyph (the
   // row's 14 px, a meta line's and the unit's 12) and the 16 px gap after every column but the
   // last. Re-pinned on purpose (lane P4, review fiber-channels: "every amount .00000000 CKB, some
@@ -396,7 +417,8 @@ describe('Fiber channel phone row (board L8)', () => {
   // lock hashes at the row size and the arrow between them, so the pair never wraps; and the
   // flexible column is the last, the lifetime, read from its left, so the room the container gives
   // beyond the sum stands at the row's end, not between the parties and their capacity (it was
-  // the parties', one party at its minimum).
+  // the parties', one party at its minimum). Re-pinned on purpose (lane T): no flexible column;
+  // the columns share the room, the lifetime set right on the frame's edge.
   it('budgets every column from what it holds and changes form at their sum (F3-e)', async () => {
     const at = (text: string, px: number) => (text.length * px * 3) / 5; // 0.6 em, as textPx
     const ceil = (px: number) => Math.ceil(Math.round(px * 100) / 100);
@@ -421,10 +443,12 @@ describe('Fiber channel phone row (board L8)', () => {
     const table = await screen.findByRole('table', { name: 'Open channels' });
     const cols = Array.from(table.querySelectorAll('col')).map((c) => (c as HTMLElement).style);
     expect(cols.map((c) => Number.parseFloat(c.minWidth))).toEqual(budgets);
-    expect(cols.map((c) => c.width)).toEqual(['204px', '325px', '138px', '100px', 'auto']);
-    // the lifetime reads from its left (not a numeric column), so the room stands after it
+    // Re-pinned on purpose (lane T, the closing review's P2-2): no column takes the room alone;
+    // the columns share it and the lifetime, a figure, stands right on the frame's edge (it was
+    // the flexible column, 'auto', read from its left, the room standing after it)
+    expect(cols.map((c) => c.width)).toEqual(['204px', '325px', '138px', '100px', '76px']);
     const lifetime = within(table).getByText('3m 20s').closest('td')!;
-    expect(lifetime).not.toHaveClass('text-right');
+    expect(lifetime).toHaveClass('text-right');
     // the capacity in the summary form, its unit after it
     expect(
       Array.from(table.querySelectorAll('[data-ckb-amount]')).map((el) => el.textContent)
