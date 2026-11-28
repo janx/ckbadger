@@ -711,8 +711,40 @@ describe('BlockDetailPage', () => {
     await waitFor(() =>
       expect(proposals.querySelectorAll('[data-testid="block-proposal-row"]')).toHaveLength(6)
     );
-    expect(within(proposals).getByText('6 · 2 its own, 4 its uncle’s')).toBeInTheDocument();
-    expect(proposals).not.toHaveTextContent(/both committed|all committed/);
+    // and how many of the transactions they name the chain committed, every row counted (the four
+    // copies' transactions were committed here, on #8,775,637's own proposals): "126 committed" of
+    // 156 on a block of no uncles is a fact no row states alone
+    expect(
+      within(proposals).getByText('6 · 2 its own, 4 its uncle’s · all committed')
+    ).toBeInTheDocument();
+  });
+
+  it('counts a commitment outside a row’s window as committed, and one not committed as not', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 3 });
+    vi.mocked(api.getBlockProposals).mockResolvedValue([
+      own,
+      {
+        ...own,
+        proposalIndex: 1,
+        proposalId: '0x00112233445566778800',
+        committedTxHash: null,
+        committedBlockNumber: null,
+        committedOutsideWindow: { txHash: copied, blockNumber: mockBlock.number + 14 },
+        committedOn: { blockNumber: mockBlock.number + 12, uncle: null },
+      },
+      {
+        ...own,
+        proposalIndex: 2,
+        proposalId: '0x00112233445566778811',
+        committedTxHash: null,
+        committedBlockNumber: null,
+      },
+    ]);
+    render(<BlockDetailPage />);
+    const proposals = (await screen.findByRole('heading', { name: 'Proposals' })).closest(
+      'section'
+    )!;
+    expect(await within(proposals).findByText('3 · 2 committed')).toBeInTheDocument();
   });
 
   it('names the block that proposed it first beside a commitment inside its window', async () => {
@@ -1206,9 +1238,10 @@ describe('BlockDetailPage', () => {
     expect(last).toHaveTextContent(/1\s+proposal$/);
     expect(inkOf(last)).toBe(READING);
     expect(inkOf(screen.getByText('1 · counted toward the uncle rate'))).toBe(READING);
-    // re-pinned (lane Q, closing P1-2): the heading counts the rows it heads; each row says its fate
+    // re-pinned (lane Q, closing P1-2): the heading counts the rows it heads and how many of their
+    // transactions the chain committed ("yet" is the rows' word, while a window is open)
     const proposalsSection = screen.getByRole('heading', { name: 'Proposals' }).closest('section')!;
-    expect(inkOf(await within(proposalsSection).findByText('1'))).toBe(READING);
+    expect(inkOf(await within(proposalsSection).findByText('1 · none committed'))).toBe(READING);
   });
 
   // Re-pinned (polish 2026-11-26, lane C; finding 3.1): the bars were drawn on the blocks list's

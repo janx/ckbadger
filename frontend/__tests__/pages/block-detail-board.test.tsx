@@ -844,10 +844,9 @@ describe('Block board · second tier', () => {
     ).toEqual(['/mainnet/blocks/20827932/uncles/0', `/mainnet/blocks/0x${'95'.repeat(32)}`]);
     expect(uncles).toHaveTextContent('92 ms after its sibling · 0 proposals');
     const proposals = screen.getByRole('heading', { name: 'Proposals' }).closest('section')!;
-    // re-pinned (lane Q, closing P1-2): the heading counts the rows it heads (its own two, no
-    // uncle's); "both committed" counted the block's own alone over six rows on #21,120,342, and
-    // each row says its transaction's fate
-    expect(await within(proposals).findByText('2')).toBeInTheDocument();
+    // lane Q (closing P1-2): the heading counts every row it heads and their transactions' fates;
+    // a block with no uncle reads as before
+    expect(await within(proposals).findByText('2 · both committed')).toBeInTheDocument();
   });
 
   // R6 (lane J): consensus does not check an uncle's timestamp; one that is not a date is stated

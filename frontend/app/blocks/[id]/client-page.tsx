@@ -738,7 +738,9 @@ export default function BlockDetailPage() {
                     // Block and proposals are two reads (a reorg may fall between them, #6):
                     // the count is the proposals read's own
                     proposals && (
-                      <span className="text-text text-small">{proposalsCount(proposals)}</span>
+                      <span className="text-text text-small">
+                        {proposalsCount(proposals, block.number)}
+                      </span>
                     )
                   }
                 >
@@ -1083,16 +1085,33 @@ function minerClient(block: Pick<Block, 'number' | 'minerMessage' | 'minerMessag
 /**
  * The proposals' heading count (closing P1-2): the rows it heads, the block's own and those its
  * uncles carried, each said once, "6 · 2 its own, 4 its uncle’s", the number alone where no uncle
- * carried one. Each row says what became of its transaction, so the count says no fate (it said "2
- * · both committed" of the block's own over six rows, four of them its uncle's).
+ * carried one; then how many of the transactions they name the chain committed, every row counted,
+ * inside its window or outside it ("· all committed", "· 126 committed"). It said "2 · both
+ * committed" of the block's own over six rows, four of them its uncle's; a block with no uncle reads
+ * as it did. Whether a window is still open is the rows' to say ("not committed yet").
  */
-function proposalsCount(proposals: readonly BlockProposal[]): string {
-  const total = proposals.length.toLocaleString('en-US');
+function proposalsCount(proposals: readonly BlockProposal[], block: number): string {
+  const total = proposals.length;
+  if (total === 0) return '0';
+  const n = (v: number) => v.toLocaleString('en-US');
   const carried = proposals.filter((p) => p.uncle !== null);
-  if (carried.length === 0) return total;
   const uncles = new Set(carried.map((p) => p.uncle!.hash)).size;
-  const own = (proposals.length - carried.length).toLocaleString('en-US');
-  return `${total} · ${own} its own, ${carried.length.toLocaleString('en-US')} its ${uncles === 1 ? 'uncle’s' : 'uncles’'}`;
+  const split =
+    carried.length === 0
+      ? ''
+      : ` · ${n(total - carried.length)} its own, ${n(carried.length)} its ${uncles === 1 ? 'uncle’s' : 'uncles’'}`;
+  const committed = proposals.filter((p) => proposalCommitment(p, block) !== null).length;
+  const fate =
+    committed === 0
+      ? 'none committed'
+      : committed === total
+        ? total === 1
+          ? 'committed'
+          : total === 2
+            ? 'both committed'
+            : 'all committed'
+        : `${n(committed)} committed`;
+  return `${n(total)}${split} · ${fate}`;
 }
 
 /** "3 committed from #20,827,930's proposals, 2 blocks later", from each tx's proposal origin. */
