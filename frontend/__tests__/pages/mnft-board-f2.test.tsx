@@ -196,8 +196,11 @@ describe('Mnft board (F2 objects)', () => {
     expect(within(header).getByText('Centralized mix')).toBeInTheDocument();
     expect(header).toHaveTextContent('Partly off-chain: its content lives on a web server');
     const life = within(header).getByText(/^Issued by Issuer A to a UniPass lock/);
+    // re-pinned on purpose (third fix round, READ-M3 M3-3): a move is a transfer the rows say; this
+    // token was remade under its lock once and transferred once ("then moved; the last move put it
+    // under" counted both)
     expect(life).toHaveTextContent(
-      /^Issued by Issuer A to a UniPass lock, then moved; the last move put it under .+, where it sits now\.$/
+      /^Issued by Issuer A to a UniPass lock, then moved to .+, where it sits now\.$/
     );
     const lede = header.querySelector('[data-role="lede"]')!;
     expect(lede).toContainElement(life);
@@ -375,7 +378,9 @@ describe('Mnft board (F2 objects)', () => {
     // re-pinned on purpose (lane P2's third round, item 1): the issuer is said once, in the lede;
     // the Class metric's note "by Issuer A" said it again
     expect(rail).not.toHaveTextContent('by Issuer A');
-    expect(rail).toHaveTextContent('2 transfers since issue');
+    // re-pinned on purpose (third fix round, READ-M3 M3-3): the head counts what the rows say, one
+    // transfer ("Issued", "Remade, same lock", "Transferred · current"); it said 2
+    expect(rail).toHaveTextContent('1 transfer since issue');
     const cls = screen.getByRole('region', { name: 'In Class A' });
     // re-pinned on purpose (polish lane H2, one fact, once): the issued and planned counts are the Number property's
     expect(cls).toHaveTextContent('198 live');

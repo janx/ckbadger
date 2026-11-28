@@ -256,6 +256,18 @@ export function collectionFeedHeadline(
       throw new Error(`${txHash}: ${listed} ${count} item listed for a count of ${context[count]}`);
   }
   return sentence(
-    present.map(([count, , event]) => `${eventHeadword(protocol, event)} ${context[count]}`)
+    present.map(
+      ([count, , event]) =>
+        `${count === 'transferred' && CLASSIFIED.has(protocol) ? 'Remade' : eventHeadword(protocol, event)} ${context[count]}`
+    )
   ).join(' · ');
 }
+
+/**
+ * The protocols whose item actions the store does not record: the route classifies them, and a
+ * classified "transferred" is a cell spent and made again, whether or not its lock changed; the
+ * collection's row says it plainly, "Remade", no event word (third fix round, READ-M3 M3-3: it said
+ * "Transferred 1" of a transaction the token's own feed calls "Remade, same lock"). Whether anyone
+ * received it is not in the collection's context; the token's own rows say it.
+ */
+const CLASSIFIED: ReadonlySet<string> = new Set(['spore', 'm-nft']);

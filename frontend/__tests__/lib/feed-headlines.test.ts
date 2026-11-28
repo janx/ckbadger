@@ -37,8 +37,10 @@ describe('collectionFeedHeadline (OB-C13, OB-C14)', () => {
         TX,
         'spore'
       )
-      // re-pinned on purpose (polish lane L's fix round, §2): a Spore's end is melted, Spore's word
-    ).toBe('Transferred 12 · melted 1');
+      // re-pinned on purpose (polish lane L's fix round, §2): a Spore's end is melted, Spore's word;
+      // and again (third fix round, READ-M3 M3-3): a Spore's classified "transferred" is a cell
+      // remade, whether or not its lock changed
+    ).toBe('Remade 12 · melted 1');
     expect(
       collectionFeedHeadline(
         ctx({ action: 'update', updated: 1, items: items('updated', 1) }),
@@ -297,5 +299,25 @@ describe('a Spore or m-NFT cell spent and made again under the same lock', () =>
   });
   it('has no word for an m-NFT update, which the route never sends for it', () => {
     expect(OBJECT_FEED_SUBJECT['m-nft'].actionWords).not.toHaveProperty('update');
+  });
+});
+
+// Third fix round (READ-M3 M3-3): the collection's feed counts the API's classification. For a
+// Spore or an m-NFT the store records no action: a "transferred" item is one whose cell was spent
+// and made again, whether or not its lock changed (the token's own feed calls the second "Remade,
+// same lock"); the collection's row says that count plainly, with no event word.
+describe('a collection row of a classified protocol', () => {
+  it('words the classified count as remade, an identity’s recorded transfer as transferred', () => {
+    const row = ctx({ action: 'transfer', transferred: 2, items: items('transferred', 2) });
+    expect(collectionFeedHeadline(row, TX, 'm-nft')).toBe('Remade 2');
+    expect(collectionFeedHeadline(row, TX, 'spore')).toBe('Remade 2');
+    expect(collectionFeedHeadline(row, TX, 'dotbit')).toBe('Transferred 2');
+    const mixed = ctx({
+      action: 'mixed',
+      minted: 1,
+      transferred: 1,
+      items: [...items('minted', 1), ...items('transferred', 1)],
+    });
+    expect(collectionFeedHeadline(mixed, TX, 'spore')).toBe('Minted 1 · remade 1');
   });
 });

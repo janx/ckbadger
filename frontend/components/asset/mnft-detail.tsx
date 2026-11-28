@@ -48,6 +48,7 @@ import { OffChainPicture } from '@/components/asset/off-chain-picture';
 import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
+import { transfersOf } from '@/lib/version-change';
 
 export function MnftTokenIdentity({ id }: { id: string }) {
   const bytes = hexBytes(id, 'm-NFT token ID');
@@ -262,7 +263,12 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
           !(current && cell.txHash === current.txHash && cell.outputIndex === current.outputIndex)
       )
     : [];
-  const moves = history ? history.data.length - 1 : null;
+  // the head counts what the rows say: a transfer is a version whose lock changed (third fix round,
+  // READ-M3 M3-3: it counted every cell spent and made again, "2 transfers since issue" over rows
+  // with one); "Last moved" the last of them
+  const transfers = history ? transfersOf(history.data) : null;
+  const moves = transfers ? transfers.length : null;
+  const moved = transfers?.at(-1);
   const characteristic = hexBytes(item.characteristicHex, 'm-NFT characteristic');
   const classHref = getMnftClassDetailHref(item.class.classId);
   const className = item.class.name ?? 'm-NFT class';
@@ -453,17 +459,14 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               ? [
                   {
                     label: 'Last moved',
-                    title:
-                      last && moves
-                        ? `last moved ${formatUtc8DateTime(last.timestamp)}`
-                        : undefined,
+                    title: moved ? `last moved ${formatUtc8DateTime(moved.timestamp)}` : undefined,
                     value:
                       last && moves !== null ? (
                         moves === 0 ? (
                           <span className="text-text">never</span>
                         ) : (
-                          <AppLink look="key" href={`/cell/${last.txHash}-${last.outputIndex}`}>
-                            <Utc8Date timestamp={last.timestamp} />
+                          <AppLink look="key" href={`/cell/${moved!.txHash}-${moved!.outputIndex}`}>
+                            <Utc8Date timestamp={moved!.timestamp} />
                           </AppLink>
                         )
                       ) : (
@@ -476,8 +479,8 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                         ) : (
                           <>
                             <span className="text-text">
-                              <AppLink look="inline" href={`/blocks/${last.blockNumber}`}>
-                                {formatBlockNumber(last.blockNumber)}
+                              <AppLink look="inline" href={`/blocks/${moved!.blockNumber}`}>
+                                {formatBlockNumber(moved!.blockNumber)}
                               </AppLink>
                             </span>{' '}
                             ·{' '}
