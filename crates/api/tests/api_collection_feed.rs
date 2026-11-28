@@ -768,9 +768,9 @@ async fn collection_feed_tells_a_transfer_from_a_cell_remade_under_its_lock() {
         &MnftCollectionAggregate {
             name: Some("Class".to_string()),
             standard: ObjectStandard::MnftToken,
-            total_count: 2,
-            live_count: 2,
-            activities_count: 2,
+            total_count: 4,
+            live_count: 4,
+            activities_count: 4,
             ..Default::default()
         },
     );
@@ -807,14 +807,40 @@ async fn collection_feed_tells_a_transfer_from_a_cell_remade_under_its_lock() {
         ),
         // the m-NFT token remade into two cells under its holder's lock: on both sides, no delta
         (4, [0xE4; 32], 2, vec![participant(0x31, vec![])]),
-        // another token handed on in two cells to one new holder
+        // another token handed on in two cells to one new holder: the builder writes an arrival a
+        // cell, two (fifth round, READ-M5 M5-1 c: the fixture wrote one)
         (
             5,
             [0xE5; 32],
             2,
             vec![
                 participant(0x31, vec![object_delta(&token(2), -1)]),
-                participant(0x32, vec![object_delta(&token(2), 1)]),
+                participant(
+                    0x32,
+                    vec![object_delta(&token(2), 1), object_delta(&token(2), 1)],
+                ),
+            ],
+        ),
+        // a token split between its holder and another: the holder on both sides (no delta), the
+        // other arriving, no departure (READ-M5 M5-1 a)
+        (
+            6,
+            [0xE6; 32],
+            2,
+            vec![
+                participant(0x31, vec![]),
+                participant(0x32, vec![object_delta(&token(3), 1)]),
+            ],
+        ),
+        // one holder's cell of a token going to another holder who spends and re-creates its own
+        // cell of it: a departure, no arrival (READ-M5 M5-1 b)
+        (
+            7,
+            [0xE7; 32],
+            2,
+            vec![
+                participant(0x31, vec![object_delta(&token(4), -1)]),
+                participant(0x32, vec![]),
             ],
         ),
     ];
@@ -851,7 +877,7 @@ async fn collection_feed_tells_a_transfer_from_a_cell_remade_under_its_lock() {
         1,
         &both_remade,
     );
-    for n in [1, 2] {
+    for n in [1, 2, 3, 4] {
         batch.put_mnft(
             &token(n),
             &ObjectEntry {
@@ -877,6 +903,8 @@ async fn collection_feed_tells_a_transfer_from_a_cell_remade_under_its_lock() {
     for output in 0..2 {
         batch.put_mnft_token_outpoint(&[0xE4; 32], output, &token(1));
         batch.put_mnft_token_outpoint(&[0xE5; 32], output, &token(2));
+        batch.put_mnft_token_outpoint(&[0xE6; 32], output, &token(3));
+        batch.put_mnft_token_outpoint(&[0xE7; 32], output, &token(4));
     }
     batch.commit().unwrap();
     let app = quiet_router(store);
@@ -944,6 +972,32 @@ async fn collection_feed_tells_a_transfer_from_a_cell_remade_under_its_lock() {
                 1,
                 0,
                 serde_json::json!([{"id": id(&token(2)), "change": "transferred"}]),
+            ),
+        ),
+        // KNOWN WRONG WORD (READ-M5 M5-1 a): a split reads "minted" (the class page says "Issued 1")
+        // of a transaction that issued nothing; the route reads the holders' deltas alone, and the
+        // row's stored actions, which hold a transfer, are not read for it. Pinned as it stands; the
+        // indexer's record of the action settles it (the re-sync set)
+        (
+            "assets/objects",
+            CLASS.to_vec(),
+            [0xE6; 32],
+            serde_json::json!({
+                "action": "mint", "minted": 1, "burned": 0, "transferred": 0,
+                "remadeSameLock": 0, "updated": 0,
+                "items": [{"id": id(&token(3)), "change": "minted"}],
+            }),
+        ),
+        // a holder lost it: a remake asks for no arrival AND no departure (READ-M5 M5-1 b)
+        (
+            "assets/objects",
+            CLASS.to_vec(),
+            [0xE7; 32],
+            context(
+                "transfer",
+                1,
+                0,
+                serde_json::json!([{"id": id(&token(4)), "change": "transferred"}]),
             ),
         ),
     ];

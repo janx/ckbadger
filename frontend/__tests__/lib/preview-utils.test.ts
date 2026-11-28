@@ -26,6 +26,7 @@ describe('detectPreview', () => {
         type: 'media-url',
         url: '/api/v1/spore/objects/0x1/media/abc',
         mediaType: 'image/svg+xml',
+        source: 'stored',
       });
     });
 
@@ -39,6 +40,7 @@ describe('detectPreview', () => {
         type: 'media-url',
         url: '/api/v1/spore/objects/0x1/media/high',
         mediaType: 'image/svg+xml',
+        source: 'stored',
       });
     });
 
@@ -51,6 +53,7 @@ describe('detectPreview', () => {
         type: 'media-url',
         url: '/api/v1/spore/objects/0x1/media/abc',
         mediaType: 'image/svg+xml',
+        source: 'stored',
       });
     });
 
@@ -64,6 +67,7 @@ describe('detectPreview', () => {
         type: 'media-url',
         url: '/api/v1/spore/objects/0x1/render',
         mediaType: 'image/svg+xml',
+        source: 'render',
       });
     });
 

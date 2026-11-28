@@ -159,6 +159,20 @@ export interface OffChainPictureProps {
 const LIMIT_WORDS = `${REQUEST_LIMIT_MS / 1000} seconds`;
 
 /**
+ * The parts of an SVG drawn by a `<use>` of an address off CKB, which an SVG drawn as an image does
+ * not draw (READ-M4 M4-5: established in Chrome): one sentence, on the plate and under a picture
+ * drawn from CKB alike (fifth round, READ-M5 M5-5).
+ */
+export function UndrawnParts({ count, className }: { count: number; className?: string }) {
+  return (
+    <span className={className}>
+      Its SVG has {unitText(formatCount(count, 'part'))} drawn by <code>&lt;use&gt;</code> from off
+      CKB, which this page does not draw.
+    </span>
+  );
+}
+
+/**
  * What the plate says of an inscription's host, by what happened (fourth fix round, READ-M4 M4-3):
  * a click is named only where a control stands; after it, whether the host was asked and what it
  * sent was read and drawn.
@@ -387,13 +401,8 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
           </>
         )}
         {picture.kind === 'layered' && picture.undrawnParts > 0 && (
-          // a <use> of an address off CKB, which an SVG drawn as an image does not draw (READ-M4
-          // M4-5: established in Chrome)
           <>
-            <span className="block">
-              Its SVG has {unitText(formatCount(picture.undrawnParts, 'part'))} drawn by{' '}
-              <code>&lt;use&gt;</code> from off CKB, which this page does not draw.
-            </span>{' '}
+            <UndrawnParts count={picture.undrawnParts} className="block" />{' '}
           </>
         )}
         <span className="block">

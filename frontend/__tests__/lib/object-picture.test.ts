@@ -253,31 +253,29 @@ describe('the layers of an IMAGE trait, as XML reads them', () => {
 
 // Fourth fix round (READ-M4 M4-4 d): the parser itself given long well-formed texts within the
 // bound (the "1 MB" tests are refused by their length before any parser sees them): 2,900 layer
-// elements naming one inscription, and 200 nested groups (Chrome's XML parser refuses a document
-// deeper than 256 elements, which the page then says it cannot read; 30,000 levels took the test
-// realm's parser 12 s, so that depth is the Chrome probe's, in the hand-back). Each finishes under
-// a generous bound (the suite runs under load).
+// elements naming one inscription, and 200 nested groups (Chrome 158's XML parser refuses a
+// document nested about 2,150 elements deep, "Excessive node nesting", which the page then says it
+// cannot read; 30,000 levels took the test realm's parser 12 s, so that depth is the Chrome
+// probe's, in the hand-back). No wall-clock
+// assertion: the suite's own timeout bounds them (fifth round, READ-M5: a loaded machine can fail
+// a time; Chrome's cost is the probe's).
 describe('long well-formed IMAGE traits, parsed', () => {
   const S = 'xmlns="http://www.w3.org/2000/svg"';
   it('reads 2,900 elements of one layer as one layer', () => {
     const svg = `<svg ${S}>${`<image href="btcfs://${T1}i0"/>`.repeat(2_900)}</svg>`;
     expect(svg.length).toBeLessThanOrEqual(IMAGE_TRAIT_CHARS);
-    const t0 = performance.now();
     expect(objectPicture([{ name: 'IMAGE', value: svg }])).toMatchObject({
       kind: 'layered',
       layers: [{ txid: T1, index: 0 }],
     });
-    expect(performance.now() - t0).toBeLessThan(5000);
   });
   it('reads 200 nested groups and the layer at their bottom', () => {
     const svg = `<svg ${S}>${'<g>'.repeat(200)}<image href="btcfs://${T2}i3"/>${'</g>'.repeat(200)}</svg>`;
     expect(svg.length).toBeLessThanOrEqual(IMAGE_TRAIT_CHARS);
-    const t0 = performance.now();
     expect(objectPicture([{ name: 'IMAGE', value: svg }])).toMatchObject({
       kind: 'layered',
       layers: [{ txid: T2, index: 3 }],
     });
-    expect(performance.now() - t0).toBeLessThan(5000);
   });
 });
 
@@ -317,10 +315,11 @@ describe('what is a layer, and what is an error', () => {
     expect(at(`<svg ${S}><image href="btcfs://${T1}i0"/></svg>`)).toMatchObject({
       undrawnParts: 0,
     });
-    // a picture whose only part off CKB is a <use> is one this page names and does not load
+    // re-pinned on purpose (fifth round, READ-M5 M5-5): a picture whose only part off CKB is a
+    // <use> is drawn from CKB, with the part it does not draw said (it was "a file outside CKB")
     expect(at(`<svg ${S}><use xlink:href="btcfs://${T2}i0"/></svg>`)).toEqual({
-      kind: 'elsewhere',
-      uri: `btcfs://${T2}i0`,
+      kind: 'onCkb',
+      undrawnParts: 1,
     });
     // a <use> of a part of its own document is the SVG's own
     expect(at(`<svg ${S}><defs><rect id="a"/></defs><use href="#a"/></svg>`)).toBeNull();

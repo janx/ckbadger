@@ -280,7 +280,8 @@ nothing), at most 262,144 characters; a layer is an `image` or `feImage` element
 namespace whose address (its `href`, else its `xlink:href`) has a scheme and is off CKB (an empty or
 scheme-less address names no file); a `<use>` is no layer (an SVG drawn as an image draws no
 `<use>` of a `data:` address, established in Chrome), and a picture with one off CKB says it has a
-part this page does not draw; the parser's error is found by its namespace, and an SVG the parser
+part this page does not draw (one whose only part off CKB is a `<use>` is drawn from CKB, the part
+said); the parser's error is found by its namespace, and an SVG the parser
 cannot read is said ("This page cannot read the picture’s layers: …"). A `prev.bg` at a `ckbfs://` address names a file
 on CKB, and the page says what it names ("It names its image at ckbfs://…, a file on CKB, which this
 page does not draw."). The page says where a picture off CKB is and
@@ -291,8 +292,10 @@ credentials and no cache, as that host sends it: CKB names the Bitcoin transacti
 cannot check the picture against Bitcoin (a txid does not cover the witness the picture is in). Each
 transaction is read once, each request within 20 seconds, at most 16 a picture and 16,000,000 hex
 characters a picture for the plate's life (what it holds counts), and the SVG it composes at most
-16,000,000 characters, counted before it is made (the trait and every layer element's `data:`
-address, one address a layer); what was read is kept for the next click, and a refusal another click cannot change (those bounds, the layers' count, a file refused
+16,000,000 characters, its exact length counted before it is made (the trait as it will be
+written, its escapes included, and every layer element's `data:` address in place of its address,
+one address a layer; the `<img>`'s address is that SVG as base64 again, four thirds of its UTF-8
+bytes); what was read is kept for the next click, and a refusal another click cannot change (those bounds, the layers' count, a file refused
 or one the browser could not draw) offers none. A failure is said as what happened: no answer, an answer
 not finished, the host not reached, by the host's name. A web file is an `<img>` made on the
 click, with no referrer. What the host learns from a click: the reader's network address, the

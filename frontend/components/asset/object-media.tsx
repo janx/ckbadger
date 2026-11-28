@@ -12,7 +12,11 @@ import { formatCount } from '@/lib/format-count';
 import { SectionDisclosure } from '@/components/ui/section-disclosure';
 import { ExternalLink } from '@/components/ui/external-link';
 import { unitNode } from '@/components/ui/units';
-import { InscriptionReading, OffChainPicture } from '@/components/asset/off-chain-picture';
+import {
+  InscriptionReading,
+  OffChainPicture,
+  UndrawnParts,
+} from '@/components/asset/off-chain-picture';
 export interface ObjectMediaProps {
   object: SporeDetail;
   contentHex: string | null;
@@ -102,7 +106,10 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
   const reading = objectPicture(decoded?.traits);
   // an IMAGE trait the page cannot read is said in the placeholder (READ-M3 M3-4)
   const unreadable = reading?.kind === 'unreadable' ? reading.why : null;
-  const picture = reading?.kind === 'unreadable' ? null : reading;
+  // parts drawn by a <use> from off CKB, which the page does not draw: said under what it draws
+  // from CKB (READ-M5 M5-5)
+  const undrawnParts = reading?.kind === 'onCkb' ? reading.undrawnParts : 0;
+  const picture = reading?.kind === 'unreadable' || reading?.kind === 'onCkb' ? null : reading;
   const ckbfs = onCkbAt(decoded?.traits);
   // the inscription the plate names is read there; every other Bitcoin reference is read in the
   // disclosure that follows the plate (PB-15)
@@ -123,11 +130,17 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
       {picture ? (
         <OffChainPicture picture={picture} subject={`Object ${object.sporeId}`} />
       ) : preview ? (
-        <div className="mx-auto max-w-[360px]">
+        <div className="mx-auto max-w-[360px] space-y-3">
           <SporePreview
             preview={preview}
             physicality={profile?.tier === 'pure_ckb' ? 'onchain' : 'default'}
           />
+          {undrawnParts > 0 && (
+            <UndrawnParts
+              count={undrawnParts}
+              className="text-text text-small max-w-measure block"
+            />
+          )}
         </div>
       ) : (
         // Nothing renders here: a square placeholder with the class mark holds the place of the
@@ -150,6 +163,12 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
                     `It names its image at ${ckbfs}, a file on CKB, which this page does not draw.`
                   : 'No renderable media available.'}
           </p>
+          {undrawnParts > 0 && (
+            <UndrawnParts
+              count={undrawnParts}
+              className="text-text text-small max-w-measure block"
+            />
+          )}
         </figure>
       )}
       {omigaLink && omiga && (

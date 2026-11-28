@@ -784,13 +784,15 @@ describe('the size of what a click composes', () => {
   const url = 'data:image/png;base64,'.length + 4 * Math.ceil(30_000 / 3);
   const svgOf = (n: number) =>
     `<svg xmlns="http://www.w3.org/2000/svg">${`<image href="btcfs://${big.txid}i0"/>`.repeat(n)}</svg>`;
-  const elementsUnder = (bound: number) => {
-    const per = `<image href="btcfs://${big.txid}i0"/>`.length + url;
-    return Math.floor((bound - svgOf(0).length) / per);
-  };
+  // the composed SVG's length, exactly (fifth round, READ-M5 M5-3: the count added each address to
+  // the trait and so counted the replaced ones as well): the SVG serialized with each layer's
+  // address emptied, plus each address written in its place
+  const composed = (n: number) => svgOf(0).length + n * (`<image href=""/>`.length + url);
+  const elementsUnder = (bound: number) =>
+    Math.floor((bound - svgOf(0).length) / (`<image href=""/>`.length + url));
   it('refuses by name a picture whose layers would compose past the bound, composing nothing', async () => {
     answer({ [big.txid]: big.raw });
-    const serialize = vi.spyOn(XMLSerializer.prototype, 'serializeToString');
+    const btoaSpy = vi.spyOn(globalThis, 'btoa');
     const n = elementsUnder(PICTURE_COMPOSED_CHARS) + 1;
     const markup = svgOf(n);
     render(
@@ -800,12 +802,13 @@ describe('the size of what a click composes', () => {
       />
     );
     fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
-    const chars = (markup.length + n * url).toLocaleString('en-US');
+    const chars = composed(n).toLocaleString('en-US');
     expect(await screen.findByRole('alert')).toHaveTextContent(
       `The image did not load: its layers written into its SVG would be ${chars} characters, longer than this page draws (16,000,000).`
     );
     expect(screen.queryByRole('button')).toBeNull();
-    expect(serialize).not.toHaveBeenCalled();
+    // nothing composed: no address made (the count is of lengths)
+    expect(btoaSpy).not.toHaveBeenCalled();
     expect(screen.queryByRole('img')).toBeNull();
   }, 60_000);
   it('draws one just under the bound, its layer written once', async () => {
@@ -821,6 +824,9 @@ describe('the size of what a click composes', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
     const img = await screen.findByRole('img', undefined, { timeout: 30_000 });
     expect(img.getAttribute('src')).toMatch(/^data:image\/svg\+xml;base64,/);
+    // the count was the SVG's own length, exactly (READ-M5 M5-3)
+    const svg = atob(img.getAttribute('src')!.slice('data:image/svg+xml;base64,'.length));
+    expect(svg.length).toBe(composed(n));
     // one address made for the layer, one for the composed SVG
     expect(btoaSpy).toHaveBeenCalledTimes(2);
   }, 90_000);

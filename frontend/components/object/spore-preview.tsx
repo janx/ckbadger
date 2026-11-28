@@ -75,7 +75,9 @@ function undrawnSentence(preview: NonNullable<PreviewKind>): string {
       // the type is one of the binary image types the preview draws (`detectPreview`)
       return `Its content is an ${preview.dataUrl.slice(5, preview.dataUrl.indexOf(';'))} file on CKB that a browser does not draw.`;
     case 'media-url':
-      return 'This site’s render of its decoded DOB did not draw as an image.';
+      return preview.source === 'stored'
+        ? 'The image its DOB’s decoder stored did not draw.'
+        : 'This site’s render of its decoded DOB did not draw as an image.';
     case 'svg':
       return preview.within
         ? 'Its content holds an SVG on CKB that a browser does not draw as an image.'

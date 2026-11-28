@@ -5,11 +5,12 @@
  * order, each step final (`objectPicture`; third fix round, READ-M3 M3-8 c):
  *
  * - a DOB/1 decoder's `IMAGE` trait that opens an SVG decides alone: read by the browser's XML
- *   parser (`readSvg`, at most `IMAGE_TRAIT_CHARS`), its layers are the addresses its `image`,
- *   `feImage` and `use` elements draw. Layers that are all Bitcoin inscriptions make a picture the
- *   page draws on a click (`layered`); a layer anywhere else makes one that is said, not loaded
- *   (`elsewhere`); an SVG with no layer off CKB is none (the page draws what it can from CKB); one
- *   the parser cannot read is said so (`unreadable`);
+ *   parser (`readSvg`, at most `IMAGE_TRAIT_CHARS`), its layers are the addresses off CKB its
+ *   `image` and `feImage` elements draw (a `<use>` is no layer: a part this page does not draw,
+ *   said). Layers that are all Bitcoin inscriptions make a picture the page draws on a click
+ *   (`layered`); a layer anywhere else makes one that is said, not loaded (`elsewhere`); an SVG
+ *   with no layer off CKB is none (the page draws what it can from CKB, `onCkb` where it has a
+ *   `<use>` off CKB); one the parser cannot read is said so (`unreadable`);
  * - else a DOB/0's render hint names it: `prev.bg` with `prev.type` "image" (`pictureAt`);
  * - else there is none. A media source the indexer found in a content's text or a trait's words
  *   names no picture (second fix round, READ-M2 M2-4: the last branch that took one is gone).
@@ -89,7 +90,15 @@ const XLINK_NS = 'http://www.w3.org/1999/xlink';
 export const IMAGE_TRAIT_CHARS = 262_144;
 
 /** What the rule says of an object's picture: a picture, or an `IMAGE` trait it cannot read. */
-export type PictureReading = ObjectPicture | { kind: 'unreadable'; why: string };
+export type PictureReading =
+  | ObjectPicture
+  | { kind: 'unreadable'; why: string }
+  /**
+   * An SVG whose only parts off CKB are `<use>`s, which this page does not draw: drawn from CKB,
+   * the parts said (fifth round, READ-M5 M5-5: it was "a file outside CKB", by the `<use>`'s
+   * address, and nothing was drawn).
+   */
+  | { kind: 'onCkb'; undrawnParts: number };
 
 /**
  * An `IMAGE` trait read by the browser's own XML parser (third fix round, READ-M3 M3-4 with M3-7):
@@ -179,8 +188,9 @@ function readImageTrait(markup: string): PictureReading | null {
   if (typeof doc === 'string') return { kind: 'unreadable', why: doc };
   const external = layerElements(doc).map(({ attribute }) => attribute.value.trim());
   const uses = undrawnUses(doc);
-  // a picture whose only part off CKB is a <use>: named, not loaded (no layer of it is drawn)
-  if (external.length === 0) return uses.length > 0 ? { kind: 'elsewhere', uri: uses[0] } : null;
+  // a picture whose only parts off CKB are <use>s: drawn from CKB, the parts said (READ-M5 M5-5)
+  if (external.length === 0)
+    return uses.length > 0 ? { kind: 'onCkb', undrawnParts: uses.length } : null;
   const layers: BtcfsInscription[] = [];
   for (const href of external) {
     const inscription = parseBtcfsUri(href);
@@ -273,12 +283,17 @@ export const REQUEST_LIMIT_MS = 20_000;
 export const PICTURE_HEX = 16_000_000;
 
 /**
- * The longest SVG a plate composes: 16,000,000 characters, counted before it is made as the
- * trait's own text plus, for every layer ELEMENT, the `data:` address written into it (fourth fix
- * round, READ-M4 M4-2: the bounds above are of what is read, and a trait of 262,144 characters can
- * name one inscription in 2,900 elements, so a 20 KB file made an SVG of 77 MB). Room for every
- * layer `PICTURE_HEX` lets in drawn once (8,000,000 bytes as base64 is 10,666,668 characters) and
- * the trait; a picture past it is refused by name, nothing composed.
+ * The longest SVG a plate composes: 16,000,000 characters, its exact length counted before it is
+ * made (fourth fix round, READ-M4 M4-2: the bounds above are of what is read, and a trait of
+ * 262,144 characters can name one inscription in 2,900 elements, so a 20 KB file made an SVG of
+ * 77 MB): the trait serialized as the plate will write it with every layer's address emptied (its
+ * escapes included), plus, for every layer ELEMENT, the `data:` address written into it, whose
+ * characters need no escape (fifth round, READ-M5 M5-3: the count added the addresses to the
+ * trait as written, the replaced ones and no escape counted). Room for every layer `PICTURE_HEX`
+ * lets in drawn once (8,000,000 bytes as base64 is 10,666,668 characters) and the trait; a picture
+ * past it is refused by name, nothing composed. The `<img>`'s `src` is the SVG's UTF-8 bytes as
+ * base64 again, four thirds of them: about 21,333,336 characters for 16,000,000 ASCII ones (a
+ * character of the trait outside ASCII is two or three bytes).
  */
 export const PICTURE_COMPOSED_CHARS = 16_000_000;
 
@@ -400,7 +415,7 @@ export function composePicture(
   // each element's layer, and each distinct layer's address once (a length, then the address)
   const written: { attribute: Attr; key: string }[] = [];
   const addresses = new Map<string, { file: InscriptionFile; chars: number }>();
-  let chars = picture.markup.length;
+  let chars = 0;
   for (const { attribute } of layerElements(doc)) {
     const inscription = parseBtcfsUri(attribute.value.trim());
     if (!inscription) continue;
@@ -416,6 +431,10 @@ export function composePicture(
     chars += address.chars;
     written.push({ attribute, key });
   }
+  // the rest of the SVG, exactly as it will be written: serialized with every address emptied (a
+  // string of the trait's size, before any address is made)
+  for (const { attribute } of written) attribute.value = '';
+  chars += new XMLSerializer().serializeToString(doc).length;
   if (chars > PICTURE_COMPOSED_CHARS)
     throw new Refused(
       `its layers written into its SVG would be ${chars.toLocaleString('en-US')} characters, longer than this page draws (${PICTURE_COMPOSED_CHARS.toLocaleString('en-US')})`

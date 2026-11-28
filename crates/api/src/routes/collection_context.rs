@@ -231,7 +231,10 @@ pub(super) struct CollectionContext {
 
 /// An item's change from the collection's side: the item feed's action,
 /// in the collection vocabulary, the one mapping the collection's daily
-/// counts count by too (`AssetAction::collection_change`).
+/// counts count by too (`AssetAction::collection_change`), but for a Spore's
+/// or an m-NFT's classified transfer that no holder gained and no holder lost,
+/// which the context calls `remadeSameLock` and the daily counts a transfer
+/// (lane M, READ-M5 M5-4).
 fn change_of(action: AssetAction) -> &'static str {
     action.collection_change().as_str()
 }
@@ -373,14 +376,16 @@ pub(super) fn collection_context(
             &actions.protocol_actions,
         )?;
         let mut change = change_of(meaning.action);
-        // A classified transfer no holder gained is a cell remade under its
-        // lock (lane M, READ-M4 M4-1: the collection's row said "Transferred"
-        // of it, its item's own page "Remade, same lock"). For an m-NFT id of
-        // several cells the deltas are by presence: a holder on both sides of
-        // the transaction has none, whatever its counts, so a token remade
-        // into two cells under its lock is remade, and one handed on to a
-        // holder it was not with is transferred.
-        if classified && change == "transferred" && item.arrived == 0 {
+        // A classified transfer no holder gained AND no holder lost is a cell
+        // remade under its lock (lane M, READ-M4 M4-1: the collection's row
+        // said "Transferred" of it, its item's own page "Remade, same lock";
+        // READ-M5 M5-1 b: a departure with no arrival is a holder that lost
+        // it, a transfer). For an m-NFT id of several cells the deltas are by
+        // presence: a holder on both sides of the transaction has none,
+        // whatever its counts, so a token remade into two cells under its lock
+        // is remade, and one handed on to a holder it was not with, or lost by
+        // one, is transferred.
+        if classified && change == "transferred" && item.arrived == 0 && item.departed == 0 {
             change = REMADE_SAME_LOCK;
         }
         match change {
