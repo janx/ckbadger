@@ -87,7 +87,12 @@ describe('the genesis block page', () => {
       'href',
       '/mainnet/blocks/0'
     );
-    expect(epoch).toHaveTextContent('0 / 0');
+    // Re-pinned on purpose (lane Q, closing B14): the fact read "0 0 / 0", the usual "number, bar,
+    // index / length" with the bar gone, a fraction of a length the header does not state. It says
+    // the epoch alone; the line under it says why there is no more (the raw header row keeps the
+    // field as it is held, 0x0 = 0 · 0 / 0)
+    expect(epoch.querySelector('dd')).toHaveTextContent(/^0$/);
+    expect(epoch).not.toHaveTextContent('0 / 0');
     expect(within(epoch).queryByRole('img')).toBeNull();
     const why = within(epoch).getByTestId('block-epoch-genesis');
     expect(why).toHaveTextContent(

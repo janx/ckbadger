@@ -567,9 +567,14 @@ export default function BlockDetailPage() {
                         {epoch.length.toLocaleString('en-US')}
                       </EpochBar>
                     )}
-                    <span>
-                      {epoch.index.toLocaleString('en-US')} / {epoch.length.toLocaleString('en-US')}
-                    </span>
+                    {/* genesis's header states no length: its index is no place in one (it read
+                        "0 0 / 0", the bar gone); the line under it says why (closing B14) */}
+                    {!genesisEpoch && (
+                      <span>
+                        {epoch.index.toLocaleString('en-US')} /{' '}
+                        {epoch.length.toLocaleString('en-US')}
+                      </span>
+                    )}
                   </dd>
                   {genesisEpoch && (
                     // What the header says, and why it reads 0 / 0: no length is invented for it.
