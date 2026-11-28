@@ -254,14 +254,8 @@ const TOLERATED: readonly Tolerated[] = [
     reason:
       "an ELF section's size read from the API's digits, an integer of bytes far under 2^53 (a cell's data), placed and written exactly",
   },
-  {
-    path: 'lib/tx-detail-model.ts',
-    lane: 'p1-chain',
-    what: 'exact',
-    sites: { 'locale-rounds': 1 },
-    reason:
-      "a BigInt quotient written by the locale (lane exactness, part A2: the reader counts a quotient's toLocaleString and cannot tell a BigInt from a float): a column head's whole CKB, shannons over 10^8 in BigInt, an integer the locale writes exactly",
-  },
+  // lib/tx-detail-model.ts's one locale-rounds site (shortCkb, a matrix column head's whole CKB)
+  // left with the function: the matrix draws a capacity through CkbAmount (READ-O O13)
   {
     path: 'components/scripts/script-family-page.tsx',
     lane: 'p1-chain',
@@ -447,8 +441,9 @@ describe('the exact-figure gate (lane exactness, part A, A8)', () => {
       // toLocaleString, and four BigInt quotients, exact, are named (shared 17, p1-chain 13 and
       // p2-assets 7 before); no site was added to the code
       shared: 18,
-      // polish 2026-11-26, lane C: 15 → 13, the cell tile's unlabelled occupied bar left the tile
-      'p1-chain': 13,
+      // polish 2026-11-26, lane C: 15 → 13, the cell tile's unlabelled occupied bar left the tile;
+      // polish lane O (READ-O O13): 13 → 12, the matrix column head's shortCkb left with its cut
+      'p1-chain': 12,
       // polish lane L (6.1): 8 → 7, the object hero's own exact formatter went (its figures are the
       // one renderer's summary form)
       'p2-assets': 7,

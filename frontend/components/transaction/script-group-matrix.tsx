@@ -288,8 +288,9 @@ export function ScriptGroupMatrix({
                   ) : (
                     <span title={c.title}>{c.label}</span>
                   )}
-                  <span className="text-text-dim text-meta">
-                    {/* the head names no unit; a capacity's figure as a summary writes it */}
+                  <span className="text-text text-meta">
+                    {/* the head names no unit; a capacity's figure as a summary writes it, a value
+                        in the reading ink (R3: it was a label's quiet ink while it was text) */}
                     {c.cap !== null && (
                       <CkbAmount
                         form="summary"
