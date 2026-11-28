@@ -174,6 +174,12 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
   const transfers = history ? transfersOf(history) : null;
   const moves = transfers ? transfers.length : null;
   const moved = transfers?.at(-1);
+  // the versions read's state where the head's facts wait on it: its failure, said (fourth fix
+  // round, READ-M4 M4-8: "Loading cell history…" stood for as long as the page did), as the m-NFT
+  // head says it
+  const historyState = (
+    <AssetReadState error={versions.error} read={versions} label="cell versions" />
+  );
   // Consistency round C7: the rail's facts as the metrics row under the hero (R13 — a value and
   // its inline note; a time of day and the minter's full address stay in the item's title).
   const metrics: AssetMetric[] = [
@@ -195,7 +201,7 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
       // fails this note in its place (D7)
       note: object.ownerLockHash ? (
         history === undefined ? (
-          <span className="text-text">Loading lock…</span>
+          historyState
         ) : last === undefined ? (
           <PartReadError
             what="the owner’s lock"
@@ -267,7 +273,7 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
             formatUtc8Date(moved!.timestamp)
           )
         ) : (
-          <span className="text-text">Loading cell history…</span>
+          historyState
         ),
       note:
         last && moves !== null ? (

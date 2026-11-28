@@ -11,7 +11,7 @@ import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
 import { eventHeadword, eventWord } from '@/lib/event-words';
 import { getMnftClassDetailHref } from '@/lib/detail-routes';
 import { NotFoundPage } from '@/components/not-found-page';
-import { ReadFailure } from '@/components/read-failure';
+import { PartReadError, ReadFailure, readPart } from '@/components/read-failure';
 import { AssetDetailShell, AssetMetrics, AssetReadState } from '@/components/asset/detail-shell';
 import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { AssetCount } from '@/components/asset/inventory-table';
@@ -98,6 +98,8 @@ export function MnftTokenIdentity({ id }: { id: string }) {
  * (READ-M3 M3-2; cut by `clipLabel`, the one cut of a label).
  */
 const DATA_TYPE_SHOWN = 64;
+/** The most UTF-16 code units of it, after the cut by graphemes (READ-M4 M4-6). */
+const DATA_TYPE_UNITS = 128;
 
 export function MnftRenderer({ renderer, subject }: { renderer: string | null; subject: string }) {
   if (renderer === null || renderer.trim() === '')
@@ -121,12 +123,18 @@ export function MnftRenderer({ renderer, subject }: { renderer: string | null; s
     const head = value.slice(5, comma);
     const semicolon = head.indexOf(';');
     const type = (semicolon < 0 ? head : head.slice(0, semicolon)) || 'text/plain';
+    // the one cut of a label, by graphemes and in code units, the ellipsis counted (READ-M4
+    // M4-6); a part that fails in its place: the cut needs Intl.Segmenter, which a browser may lack
+    const shown = readPart(() => clipLabel(type, DATA_TYPE_SHOWN, DATA_TYPE_UNITS));
+    if (shown.error !== undefined)
+      return (
+        <PartReadError what="the class’s renderer" where="its data: address" error={shown.error} />
+      );
     return (
       <p className="text-text text-small max-w-measure">
         Its class’s renderer is a data: address of{' '}
-        {/* the one cut of a label, by graphemes, the ellipsis counted in the budget */}
-        <span className="[overflow-wrap:anywhere]">{clipLabel(type, DATA_TYPE_SHOWN)}</span>,{' '}
-        {unitText(length)}.
+        {/* the type isolated: its own direction marks turn nothing of the sentence around */}
+        <bdi className="[overflow-wrap:anywhere]">{shown.value}</bdi>, {unitText(length)}.
       </p>
     );
   }

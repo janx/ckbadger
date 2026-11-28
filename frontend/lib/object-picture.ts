@@ -31,7 +31,17 @@ import {
 
 export type ObjectPicture =
   | { kind: 'inscription'; inscription: BtcfsInscription }
-  | { kind: 'layered'; markup: string; layers: BtcfsInscription[] }
+  | {
+      kind: 'layered';
+      markup: string;
+      layers: BtcfsInscription[];
+      /**
+       * The SVG's `<use>` elements whose address is off CKB: parts this page does not draw (an
+       * SVG drawn as an image draws no `<use>` of a `data:` address: established in Chrome, the
+       * fourth fix round's probe), said on the plate (READ-M4 M4-5).
+       */
+      undrawnParts: number;
+    }
   | { kind: 'web'; url: string; host: string }
   | { kind: 'elsewhere'; uri: string };
 
@@ -94,8 +104,11 @@ function readSvg(markup: string): Document | string {
     return `its IMAGE trait is longer than this page reads (${IMAGE_TRAIT_CHARS.toLocaleString('en-US')} characters)`;
   const doc = new DOMParser().parseFromString(markup, 'image/svg+xml');
   const root = doc.documentElement;
+  // the parser's error, by the namespace each realm writes it in (Mozilla's, the test realm's and
+  // Firefox's, as the root; XHTML's, Chrome's and Safari's, under an XHTML root): an SVG may hold
+  // an element of its own named parsererror (fourth fix round, READ-M4 M4-5)
   if (
-    doc.getElementsByTagName('parsererror').length > 0 ||
+    PARSE_ERROR_NS.some((ns) => doc.getElementsByTagNameNS(ns, 'parsererror').length > 0) ||
     root?.localName !== 'svg' ||
     root.namespaceURI !== SVG_NS
   )
@@ -103,20 +116,48 @@ function readSvg(markup: string): Document | string {
   return doc;
 }
 
+/** The namespaces a parser writes its error element in. */
+const PARSE_ERROR_NS = [
+  'http://www.mozilla.org/newlayout/xml/parsererror.xml',
+  'http://www.w3.org/1999/xhtml',
+];
+
+/** An address with a scheme (`btcfs:`, `https:`, `data:`): one that can name a file. */
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
 /**
- * A layer of a DOB/1 SVG: an `image`, `feImage` or `use` element in the SVG namespace, as XML reads
- * it (any prefix, any case of its attributes' values, character references decoded); its address
- * its `href`, else its `xlink:href` (the order a browser draws them in).
+ * An element's address, as a browser draws it: its `href`, else its `xlink:href`, trimmed; null
+ * where it has neither.
+ */
+function addressOf(element: Element): Attr | null {
+  return element.getAttributeNodeNS(null, 'href') ?? element.getAttributeNodeNS(XLINK_NS, 'href');
+}
+
+/** Whether an address names a file off CKB: a scheme, and not the cell's own bytes. */
+const offCkb = (address: string) => SCHEME.test(address) && !ON_CKB.test(address);
+
+/**
+ * A layer of a DOB/1 SVG: an `image` or `feImage` element in the SVG namespace, as XML reads it
+ * (any prefix, character references decoded), whose address names a file off CKB: its `href`, else
+ * its `xlink:href` (the order a browser draws them in), with a scheme (fourth fix round, READ-M4
+ * M4-5: an empty or scheme-less address named "a file outside CKB, ."). A `<use>` is no layer: an
+ * SVG drawn as an image draws no `<use>` of a `data:` address (`undrawnUses`).
  */
 function layerElements(doc: Document): { element: Element; attribute: Attr }[] {
   const out: { element: Element; attribute: Attr }[] = [];
-  for (const name of ['image', 'feImage', 'use'])
+  for (const name of ['image', 'feImage'])
     for (const element of Array.from(doc.getElementsByTagNameNS(SVG_NS, name))) {
-      const attribute =
-        element.getAttributeNodeNS(null, 'href') ?? element.getAttributeNodeNS(XLINK_NS, 'href');
-      if (attribute) out.push({ element, attribute });
+      const attribute = addressOf(element);
+      if (attribute && offCkb(attribute.value.trim())) out.push({ element, attribute });
     }
   return out;
+}
+
+/** The addresses off CKB of an SVG's `<use>` elements: parts this page does not draw. */
+function undrawnUses(doc: Document): string[] {
+  return Array.from(doc.getElementsByTagNameNS(SVG_NS, 'use'))
+    .map((element) => addressOf(element)?.value.trim() ?? '')
+    .filter(offCkb);
 }
 
 /** Each `IMAGE` text read once (memoised by the text; a few kept, the oldest dropped first). */
@@ -136,10 +177,10 @@ function layeredPicture(markup: string): PictureReading | null {
 function readImageTrait(markup: string): PictureReading | null {
   const doc = readSvg(markup);
   if (typeof doc === 'string') return { kind: 'unreadable', why: doc };
-  const external = layerElements(doc)
-    .map(({ attribute }) => attribute.value.trim())
-    .filter((href) => !ON_CKB.test(href) && !href.startsWith('#'));
-  if (external.length === 0) return null;
+  const external = layerElements(doc).map(({ attribute }) => attribute.value.trim());
+  const uses = undrawnUses(doc);
+  // a picture whose only part off CKB is a <use>: named, not loaded (no layer of it is drawn)
+  if (external.length === 0) return uses.length > 0 ? { kind: 'elsewhere', uri: uses[0] } : null;
   const layers: BtcfsInscription[] = [];
   for (const href of external) {
     const inscription = parseBtcfsUri(href);
@@ -147,7 +188,7 @@ function readImageTrait(markup: string): PictureReading | null {
     if (!layers.some((l) => l.txid === inscription.txid && l.index === inscription.index))
       layers.push(inscription);
   }
-  return { kind: 'layered', markup, layers };
+  return { kind: 'layered', markup, layers, undrawnParts: uses.length };
 }
 
 /**
@@ -195,6 +236,11 @@ function dataUrl(mediaType: string, bytes: Uint8Array): string {
   return `data:${mediaType};base64,${btoa(binary)}`;
 }
 
+/** The length of `dataUrl(mediaType, bytes)` for `length` bytes, without making it. */
+function dataUrlChars(mediaType: string, length: number): number {
+  return `data:${mediaType};base64,`.length + 4 * Math.ceil(length / 3);
+}
+
 /** A layer's key among the files a plate has read: its transaction and its index. */
 export const layerKey = (layer: BtcfsInscription) => `${layer.txid}i${layer.index}`;
 
@@ -221,10 +267,20 @@ export const REQUEST_LIMIT_MS = 20_000;
  * transactions as large as a block holds (each answer is bounded on its own at 8,000,000,
  * `MAX_TX_HEX`). What the plate holds counts, so a click after a failure does not begin it anew
  * (third fix round, READ-M3 M3-6 a: it was a click's, so three clicks held 35,080 of a bound of
- * 16,000 scaled); a picture holds at most this, a plate asks at most 16 transactions
- * (`PICTURE_LAYERS`), each request at most 20 s.
+ * 16,000 scaled); a plate reads at most this, asks at most 16 transactions (`PICTURE_LAYERS`),
+ * each request at most 20 s, and composes at most `PICTURE_COMPOSED_CHARS`.
  */
 export const PICTURE_HEX = 16_000_000;
+
+/**
+ * The longest SVG a plate composes: 16,000,000 characters, counted before it is made as the
+ * trait's own text plus, for every layer ELEMENT, the `data:` address written into it (fourth fix
+ * round, READ-M4 M4-2: the bounds above are of what is read, and a trait of 262,144 characters can
+ * name one inscription in 2,900 elements, so a 20 KB file made an SVG of 77 MB). Room for every
+ * layer `PICTURE_HEX` lets in drawn once (8,000,000 bytes as base64 is 10,666,668 characters) and
+ * the trait; a picture past it is refused by name, nothing composed.
+ */
+export const PICTURE_COMPOSED_CHARS = 16_000_000;
 
 /** What a plate has left of `PICTURE_HEX`, taken from as its answers are read. */
 export interface PictureBudget {
@@ -288,7 +344,8 @@ export async function readLayers(
   files: ReadFiles,
   budget: PictureBudget,
   signal: AbortSignal,
-  onRead: (read: number) => void
+  onRead: (read: number) => void,
+  onAsk: () => void = () => {}
 ): Promise<void> {
   const layers = pictureLayers(picture);
   // a bounded number of layers (fix round, READ-M M7)
@@ -301,6 +358,8 @@ export async function readLayers(
     if (!files.has(layerKey(layer)))
       missing.set(layer.txid, [...(missing.get(layer.txid) ?? []), layer]);
   for (const [txid, wanted] of missing) {
+    // the host is asked (the plate's words say so: READ-M4 M4-3)
+    onAsk();
     const raw = await oneRequest(signal, (own, answered) =>
       fetchTransactionHex(txid, network, own, budget, answered)
     );
@@ -321,7 +380,8 @@ export async function readLayers(
 /**
  * The picture from its read files: an inscription's file, or a DOB/1 SVG with each of its layers
  * written into it as a `data:` address (an SVG drawn by an `<img>` loads nothing of its own, so its
- * layers must be in it).
+ * layers must be in it): one address a distinct layer, and the whole counted against
+ * `PICTURE_COMPOSED_CHARS` before anything is written.
  */
 export function composePicture(
   picture: Extract<ObjectPicture, { kind: 'inscription' | 'layered' }>,
@@ -337,13 +397,38 @@ export function composePicture(
   // own text read anew (never inserted), then serialized: the SVG the plate's <img> draws
   const doc = readSvg(picture.markup);
   if (typeof doc === 'string') throw new Refused(doc);
+  // each element's layer, and each distinct layer's address once (a length, then the address)
+  const written: { attribute: Attr; key: string }[] = [];
+  const addresses = new Map<string, { file: InscriptionFile; chars: number }>();
+  let chars = picture.markup.length;
   for (const { attribute } of layerElements(doc)) {
     const inscription = parseBtcfsUri(attribute.value.trim());
     if (!inscription) continue;
     if (!picture.layers.some((l) => l.txid === inscription.txid && l.index === inscription.index))
       throw new Refused(`a layer ${attribute.value} is not among the picture's layers`);
-    const file = fileOf(inscription);
-    attribute.value = dataUrl(file.mediaType, file.bytes);
+    const key = layerKey(inscription);
+    let address = addresses.get(key);
+    if (!address) {
+      const file = fileOf(inscription);
+      address = { file, chars: dataUrlChars(file.mediaType, file.bytes.length) };
+      addresses.set(key, address);
+    }
+    chars += address.chars;
+    written.push({ attribute, key });
+  }
+  if (chars > PICTURE_COMPOSED_CHARS)
+    throw new Refused(
+      `its layers written into its SVG would be ${chars.toLocaleString('en-US')} characters, longer than this page draws (${PICTURE_COMPOSED_CHARS.toLocaleString('en-US')})`
+    );
+  const made = new Map<string, string>();
+  for (const { attribute, key } of written) {
+    let url = made.get(key);
+    if (url === undefined) {
+      const { file } = addresses.get(key)!;
+      url = dataUrl(file.mediaType, file.bytes);
+      made.set(key, url);
+    }
+    attribute.value = url;
   }
   const svg = new XMLSerializer().serializeToString(doc);
   return { mediaType: 'image/svg+xml', bytes: new TextEncoder().encode(svg) };

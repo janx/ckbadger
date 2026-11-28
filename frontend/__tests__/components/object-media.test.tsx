@@ -520,16 +520,30 @@ it('says an IMAGE trait that is no well-formed SVG, and draws no layer of it', (
   expect(screen.queryByRole('button')).toBeNull();
 });
 
-// Third fix round (READ-M3 M3-5): an on-chain SVG is drawn as an image, which reads it as XML; one
-// a browser does not draw (not well-formed, no SVG namespace) said so where it would stand, with no
-// broken-image mark and no frame, tilt or glow around nothing; on both previews (the flat one and
-// the fully on-chain one with its tilt).
-describe('an SVG on CKB that a browser does not draw as an image', () => {
-  const svgHex = (markup: string) =>
+// Third fix round (READ-M3 M3-5), and the fourth (READ-M4 M4-7): re-pinned on purpose. One error
+// handler for the three previews, each with its own true sentence, in a placeholder of the
+// preview's own size (the column does not jump when the error comes: measured in Chrome, the
+// hand-back), with no broken-image mark and no tilt or glow around nothing; on both previews (the
+// flat one and the fully on-chain one with its tilt). The placeholder was the page's square figure.
+describe('a picture on CKB that a browser does not draw', () => {
+  const hexOf = (text: string) =>
     '0x' +
-    Array.from(new TextEncoder().encode(markup), (b) => b.toString(16).padStart(2, '0')).join('');
-  for (const tier of ['pure_ckb', 'unknown'] as const)
-    it(`says so in the placeholder, on the ${tier === 'pure_ckb' ? 'on-chain' : 'flat'} preview`, () => {
+    Array.from(new TextEncoder().encode(text), (b) => b.toString(16).padStart(2, '0')).join('');
+  const undrawn = (alt: string, sentence: string) => {
+    const img = screen.getByRole('img', { name: alt });
+    expect(img).toHaveClass('h-80', 'w-80');
+    fireEvent.error(img);
+    expect(screen.queryByRole('img', { name: alt })).toBeNull();
+    const figure = screen.getByRole('figure', { name: 'No picture shown here' });
+    expect(figure).toHaveTextContent(sentence);
+    // the preview's own size, in its frame; no tilt surface or glow left around the sentence
+    expect(figure).toHaveClass('h-80', 'w-80');
+    expect(document.querySelector('.preview-ambient-glow')).toBeNull();
+    expect(document.querySelector('[style*="perspective"]')).toBeNull();
+  };
+  for (const tier of ['pure_ckb', 'unknown'] as const) {
+    const where = tier === 'pure_ckb' ? 'on-chain' : 'flat';
+    it(`says an SVG content a browser does not draw, on the ${where} preview`, () => {
       render(
         <ObjectMedia
           object={{
@@ -537,23 +551,70 @@ describe('an SVG on CKB that a browser does not draw as an image', () => {
             contentType: 'image/svg+xml',
             mediaProfile: { tier, sources: [], issues: [] },
           }}
-          contentHex={svgHex('<svg><rect width="1" height="1"/></svg>')}
+          contentHex={hexOf('<svg><rect width="1" height="1"/></svg>')}
         />
       );
-      const img = screen.getByRole('img', { name: 'Spore SVG preview' });
-      // the on-chain preview stands in its glow before the error
       if (tier === 'pure_ckb')
         expect(document.querySelector('.preview-ambient-glow')).not.toBeNull();
-      fireEvent.error(img);
-      expect(screen.queryByRole('img', { name: 'Spore SVG preview' })).toBeNull();
-      const figure = screen.getByRole('figure', { name: 'No picture shown here' });
-      expect(figure).toHaveTextContent(
+      undrawn(
+        'Spore SVG preview',
         'Its content is an SVG on CKB that a browser does not draw as an image.'
       );
-      // no tilt surface or glow left around the sentence
-      expect(document.querySelector('.preview-ambient-glow')).toBeNull();
-      expect(document.querySelector('[style*="perspective"]')).toBeNull();
     });
+    it(`says a text content holding an SVG a browser does not draw, on the ${where} preview`, () => {
+      render(
+        <ObjectMedia
+          object={{
+            ...object,
+            contentType: 'text/plain',
+            mediaProfile: { tier, sources: [], issues: [] },
+          }}
+          contentHex={hexOf('{"art": "<svg><rect/></svg>"}')}
+        />
+      );
+      undrawn(
+        'Spore SVG preview',
+        'Its content holds an SVG on CKB that a browser does not draw as an image.'
+      );
+    });
+    it(`says an image content a browser does not draw, on the ${where} preview`, () => {
+      render(
+        <ObjectMedia
+          object={{
+            ...object,
+            contentType: 'image/png',
+            mediaProfile: { tier, sources: [], issues: [] },
+          }}
+          contentHex="0x89504e470d0a1a0a00"
+        />
+      );
+      undrawn(
+        'Spore content preview',
+        'Its content is an image/png file on CKB that a browser does not draw.'
+      );
+    });
+    it(`says the site’s render of a decoded DOB that did not draw, on the ${where} preview`, () => {
+      render(
+        <ObjectMedia
+          object={{
+            ...object,
+            contentType: 'dob/0',
+            mediaProfile: { tier, sources: [], issues: [] },
+          }}
+          contentHex="0x00"
+          decoded={{
+            ...namedBy('ipfs://unused'),
+            traits: [],
+            render: { mediaType: 'image/svg+xml', url: '/spore/objects/x/render' },
+          }}
+        />
+      );
+      undrawn(
+        'Spore decoded media preview',
+        'This site’s render of its decoded DOB did not draw as an image.'
+      );
+    });
+  }
 });
 
 // Third fix round (READ-M3 M3-8 a): READ-M M2's first case, drawn. An on-chain SVG whose root names
@@ -590,4 +651,33 @@ it('draws an on-chain SVG whose text names a URI, with no plate', () => {
   expect(container.querySelector('[data-off-chain-picture]')).toBeNull();
   expect(screen.queryByRole('button', { name: 'Load the image' })).toBeNull();
   expect(container.textContent).not.toMatch(/www\.w3\.org.*not on CKB|not on CKB/);
+});
+
+// Fourth fix round (READ-M4 M4-5): an IMAGE whose only addresses name no file (empty, blank,
+// scheme-less) has no layer off CKB: the page draws what it can from CKB, here the API's render of
+// the decoded DOB (it read "Its image is not on CKB: it is a file outside CKB, ." and drew nothing).
+it('draws the render from CKB for an IMAGE whose addresses name no file', () => {
+  render(
+    <ObjectMedia
+      object={{
+        ...object,
+        contentType: 'dob/1',
+        mediaProfile: { tier: 'pure_ckb', sources: [], issues: [] },
+      }}
+      contentHex="0x00"
+      decoded={{
+        ...namedBy('ipfs://unused'),
+        traits: [
+          {
+            name: 'IMAGE',
+            value:
+              '<svg xmlns="http://www.w3.org/2000/svg"><image href=""/><image href="a.png"/></svg>',
+          },
+        ],
+        render: { mediaType: 'image/svg+xml', url: '/spore/objects/x/render' },
+      }}
+    />
+  );
+  expect(screen.getByRole('img', { name: 'Spore decoded media preview' })).toBeInTheDocument();
+  expect(document.querySelector('[data-off-chain-picture]')).toBeNull();
 });

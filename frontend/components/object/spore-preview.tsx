@@ -19,11 +19,6 @@ export type PreviewPhysicality = 'onchain' | 'onchain-btc' | 'default';
 export interface SporePreviewProps {
   preview: PreviewKind;
   physicality?: PreviewPhysicality;
-  /**
-   * Called when an SVG preview does not draw as an image (third fix round, READ-M3 M3-5): the
-   * caller then says so in place of the preview, with no frame, tilt or glow around nothing.
-   */
-  onSvgError?: () => void;
 }
 
 const MAX_TILT_DEG = 8;
@@ -43,26 +38,78 @@ const GLOW_COLORS: Record<PreviewPhysicality, string> = {
  * - An ambient glow behind the artwork that breathes slowly
  * - Dynamic drop shadow that adjusts with tilt
  */
-export function SporePreview({ preview, physicality = 'default', onSvgError }: SporePreviewProps) {
+export function SporePreview({ preview, physicality = 'default' }: SporePreviewProps) {
+  // the preview that did not draw, by what it draws: one handler for the three previews (fourth
+  // fix round, READ-M4 M4-7; the third had the cell's SVG's alone)
+  const [undrawn, setUndrawn] = useState<string | null>(null);
   if (!preview) return null;
+  const key = previewKey(preview);
+  if (undrawn === key) return <PreviewUndrawn sentence={undrawnSentence(preview)} />;
+  const onError = () => setUndrawn(key);
 
   const hasPhysics = physicality !== 'default';
 
   if (hasPhysics) {
-    return <PhysicalPreview preview={preview} physicality={physicality} onSvgError={onSvgError} />;
+    return <PhysicalPreview preview={preview} physicality={physicality} onError={onError} />;
   }
 
-  return <StaticPreview preview={preview} onSvgError={onSvgError} />;
+  return <StaticPreview preview={preview} onError={onError} />;
+}
+
+/** What a preview draws, as one string: the key of the one that did not draw. */
+function previewKey(preview: NonNullable<PreviewKind>): string {
+  switch (preview.type) {
+    case 'image':
+      return `image:${preview.dataUrl}`;
+    case 'media-url':
+      return `media:${preview.url}`;
+    case 'svg':
+      return `svg:${preview.markup}`;
+  }
+}
+
+/** Each preview's own sentence when the browser does not draw it (READ-M4 M4-7). */
+function undrawnSentence(preview: NonNullable<PreviewKind>): string {
+  switch (preview.type) {
+    case 'image':
+      // the type is one of the binary image types the preview draws (`detectPreview`)
+      return `Its content is an ${preview.dataUrl.slice(5, preview.dataUrl.indexOf(';'))} file on CKB that a browser does not draw.`;
+    case 'media-url':
+      return 'This site’s render of its decoded DOB did not draw as an image.';
+    case 'svg':
+      return preview.within
+        ? 'Its content holds an SVG on CKB that a browser does not draw as an image.'
+        : 'Its content is an SVG on CKB that a browser does not draw as an image.';
+  }
+}
+
+/**
+ * The place of a preview that did not draw: the preview's own frame and size (its 320 px box in
+ * the same padding), so the column does not move when the error comes, and the sentence in it; no
+ * broken-image mark, no tilt or glow around nothing (READ-M3 M3-5, READ-M4 M4-7).
+ */
+function PreviewUndrawn({ sentence }: { sentence: string }) {
+  return (
+    <div className="flex items-center justify-center p-8" style={FRAME_STYLE}>
+      <figure
+        aria-label="No picture shown here"
+        data-preview-undrawn=""
+        className="m-0 flex h-80 w-80 max-w-full items-center justify-center p-4 text-center"
+      >
+        <p className="text-text text-small max-w-measure [overflow-wrap:anywhere]">{sentence}</p>
+      </figure>
+    </div>
+  );
 }
 
 /* ---------- Static (non-onchain) ---------- */
 
 function StaticPreview({
   preview,
-  onSvgError,
+  onError,
 }: {
   preview: NonNullable<PreviewKind>;
-  onSvgError?: () => void;
+  onError: () => void;
 }) {
   return (
     <div className="flex items-center justify-center p-8" style={FRAME_STYLE}>
@@ -70,7 +117,7 @@ function StaticPreview({
         className="relative"
         style={{ filter: `drop-shadow(0 4px 12px ${material('preview-cast')})` }}
       >
-        <PreviewContent preview={preview} onSvgError={onSvgError} />
+        <PreviewContent preview={preview} onError={onError} />
       </div>
     </div>
   );
@@ -81,11 +128,11 @@ function StaticPreview({
 function PhysicalPreview({
   preview,
   physicality,
-  onSvgError,
+  onError,
 }: {
   preview: NonNullable<PreviewKind>;
   physicality: PreviewPhysicality;
-  onSvgError?: () => void;
+  onError: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [tilt, setTilt] = useState({ rx: 0, ry: 0, active: false });
@@ -160,7 +207,7 @@ function PhysicalPreview({
               mixBlendMode: 'overlay',
             }}
           />
-          <PreviewContent preview={preview} onSvgError={onSvgError} />
+          <PreviewContent preview={preview} onError={onError} />
         </div>
       </div>
     </div>
@@ -171,45 +218,43 @@ function PhysicalPreview({
 
 function PreviewContent({
   preview,
-  onSvgError,
+  onError,
 }: {
   preview: NonNullable<PreviewKind>;
-  onSvgError?: () => void;
+  onError: () => void;
 }) {
   if (preview.type === 'image') {
-    return <ImagePreview dataUrl={preview.dataUrl} />;
+    return <ImagePreview dataUrl={preview.dataUrl} onError={onError} />;
   }
   if (preview.type === 'media-url') {
-    return <MediaUrlPreview url={preview.url} mediaType={preview.mediaType} />;
+    return <MediaUrlPreview url={preview.url} mediaType={preview.mediaType} onError={onError} />;
   }
-  return <SvgPreview markup={preview.markup} onError={onSvgError} />;
+  return <SvgPreview markup={preview.markup} onError={onError} />;
 }
 
-function ImagePreview({ dataUrl }: { dataUrl: string }) {
+function ImagePreview({ dataUrl, onError }: { dataUrl: string; onError: () => void }) {
   return (
     <img
       src={dataUrl}
       alt="Spore content preview"
       className="h-80 w-80 max-w-full object-contain"
       draggable={false}
+      onError={onError}
     />
   );
 }
 
-function MediaUrlPreview({ url, mediaType }: { url: string; mediaType: string }) {
+function MediaUrlPreview({
+  url,
+  mediaType,
+  onError,
+}: {
+  url: string;
+  mediaType: string;
+  onError: () => void;
+}) {
   const apiBase = apiBaseFor(resolveActiveNetwork());
   const src = `${apiBase}${url}`;
-
-  if (mediaType === 'image/svg+xml') {
-    return (
-      <img
-        src={src}
-        alt="Spore decoded media preview"
-        className="h-80 w-80 max-w-full object-contain"
-        draggable={false}
-      />
-    );
-  }
 
   if (mediaType.startsWith('image/')) {
     return (
@@ -218,6 +263,7 @@ function MediaUrlPreview({ url, mediaType }: { url: string; mediaType: string })
         alt="Spore decoded media preview"
         className="h-80 w-80 max-w-full object-contain"
         draggable={false}
+        onError={onError}
       />
     );
   }
@@ -234,11 +280,11 @@ function MediaUrlPreview({ url, mediaType }: { url: string; mediaType: string })
  * an embedded `data:` image, its animations) it draws the same. One difference: an image's SVG is
  * read as XML, so a markup that is not well-formed, or names no SVG namespace, which the frame's
  * HTML parser drew, draws nothing (no live object's content is drawn here: 0 of the 6,512 live
- * text-like Spore contents holds an `<svg>`, 2026-11-28); its error goes to the caller, which says
- * so in its place (third fix round, READ-M3 M3-5: a broken-image mark stood in a tilting, glowing
- * frame).
+ * text-like Spore contents holds an `<svg>`, 2026-11-28); its error, as each preview's, is the
+ * one handler's (`SporePreview`), which says so in its place (third fix round, READ-M3 M3-5: a
+ * broken-image mark stood in a tilting, glowing frame).
  */
-function SvgPreview({ markup, onError }: { markup: string; onError?: () => void }) {
+function SvgPreview({ markup, onError }: { markup: string; onError: () => void }) {
   const src = useMemo(() => {
     const bytes = new TextEncoder().encode(markup);
     let binary = '';

@@ -93,18 +93,34 @@ export function shortenOutpoint(txHash: string, index: number | string, size: Sh
  * emoji or a letter from its accent. Where the cut is only for width and the element has one, CSS
  * truncation with the whole text in `title` is preferred; a cut to a room in px is
  * `clipForeignLabel`.
+ *
+ * `units`, where given, bounds the label in UTF-16 code units too, the ellipsis counted (lane M,
+ * READ-M4 M4-6: a grapheme has no length, so one letter and 60,000 combining marks passed a budget
+ * of graphemes whole): whole graphemes while they fit, then, if not even the first fits, its code
+ * points while they fit, so no surrogate pair is split.
  */
-export function clipLabel(text: string, chars: number): string {
+export function clipLabel(text: string, chars: number, units = Infinity): string {
   if (!Number.isInteger(chars) || chars < 2)
     throw new Error(`clipLabel: a budget of ${chars} characters cannot hold a cut label`);
+  if (units !== Infinity && (!Number.isInteger(units) || units < 2))
+    throw new Error(`clipLabel: a budget of ${units} code units cannot hold a cut label`);
   // a character is a grapheme, what a reader sees as one (review fb-logic N4): the text is a
   // user's, and a cut by code unit split an emoji into a lone surrogate
   const graphemes = foreignGraphemes(text);
-  if (graphemes.length <= chars) return text;
-  return `${graphemes
-    .slice(0, chars - 1)
-    .map((g) => g.grapheme)
-    .join('')}${ELLIPSIS}`;
+  if (graphemes.length <= chars && text.length <= units) return text;
+  let kept = '';
+  for (const { grapheme } of graphemes.slice(0, chars - 1)) {
+    if (kept.length + grapheme.length + ELLIPSIS.length > units) {
+      if (kept === '')
+        for (const point of grapheme) {
+          if (kept.length + point.length + ELLIPSIS.length > units) break;
+          kept += point;
+        }
+      break;
+    }
+    kept += grapheme;
+  }
+  return `${kept}${ELLIPSIS}`;
 }
 
 /**

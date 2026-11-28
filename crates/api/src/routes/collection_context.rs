@@ -210,12 +210,20 @@ pub(super) struct CollectionItemChange {
 /// What one transaction did to the items of one collection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct CollectionContext {
-    /// The single non-zero kind (`mint`, `burn`, `transfer`, `update`), or
-    /// `mixed` when more than one kind is non-zero.
+    /// The single non-zero kind (`mint`, `burn`, `transfer`, `remake`,
+    /// `update`), or `mixed` when more than one kind is non-zero.
     pub(super) action: &'static str,
     pub(super) minted: u32,
     pub(super) burned: u32,
     pub(super) transferred: u32,
+    /// Items of a classified standard (Spore, m-NFT: no recorded action) whose
+    /// cell the transaction consumed and created again under the same lock: a
+    /// created cell no holder gained (the indexer writes no item delta for an
+    /// id on both sides of one lock). Their classified action is a transfer;
+    /// nobody received them. Always 0 for an identity collection, whose
+    /// transfer is the indexer's recorded action.
+    #[serde(rename = "remadeSameLock")]
+    pub(super) remade_same_lock: u32,
     pub(super) updated: u32,
     /// Only items of this collection, by item id.
     pub(super) items: Vec<CollectionItemChange>,
@@ -227,6 +235,10 @@ pub(super) struct CollectionContext {
 fn change_of(action: AssetAction) -> &'static str {
     action.collection_change().as_str()
 }
+
+/// An item's change, and the count's name, for a classified item's cell
+/// remade under its lock (see [`CollectionContext::remade_same_lock`]).
+const REMADE_SAME_LOCK: &str = "remadeSameLock";
 
 #[derive(Default)]
 struct ItemFacts {
@@ -309,11 +321,19 @@ pub(super) fn collection_context(
         .collect();
 
     let standard = members.lifecycle_standard();
+    // The standards whose item action the route classifies (no recorded
+    // action: `nft_item_tx_meaning`); their "transfer" is any cell consumed
+    // and created again, so the holders' deltas tell who received it.
+    let classified = matches!(
+        standard,
+        NftLifecycleStandard::Spore | NftLifecycleStandard::MnftToken
+    );
     let mut context = CollectionContext {
         action: "mixed",
         minted: 0,
         burned: 0,
         transferred: 0,
+        remade_same_lock: 0,
         updated: 0,
         items: Vec::new(),
     };
@@ -352,11 +372,22 @@ pub(super) fn collection_context(
             consumed,
             &actions.protocol_actions,
         )?;
-        let change = change_of(meaning.action);
+        let mut change = change_of(meaning.action);
+        // A classified transfer no holder gained is a cell remade under its
+        // lock (lane M, READ-M4 M4-1: the collection's row said "Transferred"
+        // of it, its item's own page "Remade, same lock"). For an m-NFT id of
+        // several cells the deltas are by presence: a holder on both sides of
+        // the transaction has none, whatever its counts, so a token remade
+        // into two cells under its lock is remade, and one handed on to a
+        // holder it was not with is transferred.
+        if classified && change == "transferred" && item.arrived == 0 {
+            change = REMADE_SAME_LOCK;
+        }
         match change {
             "minted" => context.minted += 1,
             "burned" => context.burned += 1,
             "transferred" => context.transferred += 1,
+            REMADE_SAME_LOCK => context.remade_same_lock += 1,
             _ => context.updated += 1,
         }
         context.items.push(CollectionItemChange {
@@ -368,6 +399,7 @@ pub(super) fn collection_context(
         ("mint", context.minted),
         ("burn", context.burned),
         ("transfer", context.transferred),
+        ("remake", context.remade_same_lock),
         ("update", context.updated),
     ];
     let mut non_zero = kinds.iter().filter(|(_, count)| *count > 0);

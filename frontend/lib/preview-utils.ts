@@ -11,7 +11,8 @@ const MAX_SVG_BYTES = 256 * 1024; // 256 KB
 
 export type PreviewKind =
   | { type: 'image'; dataUrl: string }
-  | { type: 'svg'; markup: string }
+  /** `within`: the content is text holding the SVG, not an SVG (READ-M4 M4-7: its words). */
+  | { type: 'svg'; markup: string; within: boolean }
   | { type: 'media-url'; url: string; mediaType: string }
   | null;
 
@@ -95,7 +96,7 @@ export function detectPreview(
     const text = new TextDecoder('utf-8', { fatal: false }).decode(contentBytes);
     const svg = extractSvgFromText(text);
     if (svg) {
-      return { type: 'svg', markup: svg };
+      return { type: 'svg', markup: svg, within: false };
     }
   }
 
@@ -104,7 +105,7 @@ export function detectPreview(
     const text = new TextDecoder('utf-8', { fatal: false }).decode(contentBytes);
     const svg = extractSvgFromText(text);
     if (svg) {
-      return { type: 'svg', markup: svg };
+      return { type: 'svg', markup: svg, within: true };
     }
   }
 

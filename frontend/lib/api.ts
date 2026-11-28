@@ -2158,13 +2158,22 @@ export type ItemActivity = GlobalActivity & { itemContext: ItemFeedContext };
 export type ItemTransaction = Transaction & { itemContext: ItemFeedContext };
 /** What one transaction did to one collection's items (contracts §5.2 / R2, OB-C13). */
 export interface CollectionFeedContext {
-  action: 'mint' | 'burn' | 'transfer' | 'update' | 'mixed';
+  action: 'mint' | 'burn' | 'transfer' | 'remake' | 'update' | 'mixed';
   minted: number;
   burned: number;
+  /** A Spore's or an m-NFT's: a transfer some holder gained (the route's item deltas). */
   transferred: number;
+  /**
+   * A Spore's or an m-NFT's cell consumed and created again under the same lock: no holder gained
+   * it (lane M, READ-M4 M4-1; `docs/API.md`). Always 0 for an identity collection.
+   */
+  remadeSameLock: number;
   updated: number;
   /** Only items of this collection. */
-  items: { id: string; change: 'minted' | 'burned' | 'transferred' | 'updated' }[];
+  items: {
+    id: string;
+    change: 'minted' | 'burned' | 'transferred' | 'remadeSameLock' | 'updated';
+  }[];
 }
 export type CollectionFeedActivity = GlobalActivity & { collectionContext: CollectionFeedContext };
 export type CollectionFeedTransaction = Transaction & { collectionContext: CollectionFeedContext };

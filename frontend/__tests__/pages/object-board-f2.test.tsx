@@ -558,3 +558,52 @@ it('says "none" of a collection with no live object, never "all" of nothing', as
   await waitFor(() => expect(coll).toHaveTextContent('none live'));
   expect(coll).not.toHaveTextContent(/\ball\b/);
 });
+
+// Fourth fix round (READ-M4 M4-4 b, c): the head counts what the rows say and "Last moved" is the
+// last transfer, told apart by a fixture where they differ: minted, transferred to another lock,
+// then remade under that lock (the third version is the last, and no transfer).
+it('counts one transfer and dates "Last moved" by it, before a later remake under its lock', async () => {
+  const life = lifeVersions();
+  const transferred = life.data[1];
+  const remade = {
+    ...transferred,
+    createdBy: madeBy('transfer', { versionDiff: { ownerChanged: false, dataChanged: false } }),
+    txHash: '0x' + 'cf'.repeat(32),
+    outputIndex: 0,
+    blockNumber: 20901533,
+    timestamp: String(Date.UTC(2026, 10, 2, 6, 43, 0)),
+  };
+  vi.spyOn(api, 'getItemCellVersions').mockResolvedValue({
+    total: 3,
+    data: [
+      life.data[0],
+      { ...transferred, isLive: false, consumedByTx: remade.txHash, consumedAtBlock: 20901533 },
+      remade,
+    ],
+  });
+  await page();
+  const rail = screen.getByRole('region', { name: 'Metrics' });
+  expect(await within(rail).findByText(fullText('1 transfer since minting'))).toBeInTheDocument();
+  const moved = within(rail).getByText('Last moved').parentElement!;
+  expect(moved).toHaveTextContent('2026-10-22');
+  expect(moved).toHaveTextContent('#20,801,533');
+  expect(moved).not.toHaveTextContent('#20,901,533');
+  expect(moved).not.toHaveTextContent('2026-11-02');
+});
+
+// Fourth fix round (READ-M4 M4-8): the head shows the versions read's failure, as the m-NFT head
+// does; it read "Loading cell history…" and "Loading lock…" for as long as the page stood, over a
+// History that said the read failed.
+it('says in the head that the cell versions could not be read', async () => {
+  vi.spyOn(api, 'getItemCellVersions').mockRejectedValue(new Error('gateway answered 502'));
+  render(<SporeDetailPage sporeId={NERVAPE3X_ID} />);
+  await screen.findByRole('heading', { level: 1, name: 'Nervape 3x' });
+  const rail = await screen.findByRole('region', { name: 'Metrics' });
+  const moved = within(rail).getByText('Last moved').parentElement!;
+  await waitFor(() =>
+    expect(moved).toHaveTextContent('Could not load cell versions: gateway answered 502.')
+  );
+  expect(rail).not.toHaveTextContent(/Loading (cell history|lock)…/);
+  const owner = within(rail).getByText('Owner').parentElement!;
+  expect(owner).toHaveTextContent('Could not load cell versions');
+});

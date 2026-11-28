@@ -35,6 +35,7 @@ describe('where an object’s picture is (ruling 5: the plate says it, a click l
     ]);
     expect(picture).toEqual<ObjectPicture>({
       kind: 'layered',
+      undrawnParts: 0,
       markup: svg,
       // each inscription once, in the order the picture first draws it
       layers: [
@@ -128,16 +129,16 @@ describe('the picture rule has no last branch', () => {
     expect(objectPicture([{ name: 'Website', value: 'see https://example.com/about' }])).toBeNull();
     expect(objectPicture(undefined)).toBeNull();
   });
-  it('reads layers from <image>, <feImage> and <use> only, never an <a href>', () => {
+  // re-pinned on purpose (fourth fix round, READ-M4 M4-5): a <use> is no layer (an SVG drawn as an
+  // image draws no <use> of a data: address, in Chrome); it is a part the page says it does not draw
+  it('reads layers from <image> and <feImage> only, never an <a href>, a <use> said apart', () => {
     const linked = `<svg xmlns="http://www.w3.org/2000/svg"><a href="https://creator.example"><image href="data:image/png;base64,AAAA"/></a></svg>`;
     expect(objectPicture([{ name: 'IMAGE', value: linked }])).toBeNull();
     const layers = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><a href="https://creator.example"><feImage href="btcfs://${T1}i0"/></a><use xlink:href="btcfs://${T2}i0"/></svg>`;
     expect(objectPicture([{ name: 'IMAGE', value: layers }])).toMatchObject({
       kind: 'layered',
-      layers: [
-        { txid: T1, index: 0 },
-        { txid: T2, index: 0 },
-      ],
+      layers: [{ txid: T1, index: 0 }],
+      undrawnParts: 1,
     });
   });
 });
@@ -205,7 +206,8 @@ describe('the layers of an IMAGE trait, as XML reads them', () => {
     });
     expect(
       layered(
-        `<svg xmlns="http://www.w3.org/2000/svg" xmlns:l="http://www.w3.org/1999/xlink"><use l:href="btcfs://${T2}i0"/></svg>`
+        // (an <image> since the fourth fix round: a <use> is no layer)
+        `<svg xmlns="http://www.w3.org/2000/svg" xmlns:l="http://www.w3.org/1999/xlink"><image l:href="btcfs://${T2}i0"/></svg>`
       )
     ).toMatchObject({ kind: 'layered', layers: [{ txid: T2, index: 0 }] });
   });
@@ -246,5 +248,81 @@ describe('the layers of an IMAGE trait, as XML reads them', () => {
     at(svg);
     expect(parse).toHaveBeenCalledTimes(1);
     parse.mockRestore();
+  });
+});
+
+// Fourth fix round (READ-M4 M4-4 d): the parser itself given long well-formed texts within the
+// bound (the "1 MB" tests are refused by their length before any parser sees them): 2,900 layer
+// elements naming one inscription, and 200 nested groups (Chrome's XML parser refuses a document
+// deeper than 256 elements, which the page then says it cannot read; 30,000 levels took the test
+// realm's parser 12 s, so that depth is the Chrome probe's, in the hand-back). Each finishes under
+// a generous bound (the suite runs under load).
+describe('long well-formed IMAGE traits, parsed', () => {
+  const S = 'xmlns="http://www.w3.org/2000/svg"';
+  it('reads 2,900 elements of one layer as one layer', () => {
+    const svg = `<svg ${S}>${`<image href="btcfs://${T1}i0"/>`.repeat(2_900)}</svg>`;
+    expect(svg.length).toBeLessThanOrEqual(IMAGE_TRAIT_CHARS);
+    const t0 = performance.now();
+    expect(objectPicture([{ name: 'IMAGE', value: svg }])).toMatchObject({
+      kind: 'layered',
+      layers: [{ txid: T1, index: 0 }],
+    });
+    expect(performance.now() - t0).toBeLessThan(5000);
+  });
+  it('reads 200 nested groups and the layer at their bottom', () => {
+    const svg = `<svg ${S}>${'<g>'.repeat(200)}<image href="btcfs://${T2}i3"/>${'</g>'.repeat(200)}</svg>`;
+    expect(svg.length).toBeLessThanOrEqual(IMAGE_TRAIT_CHARS);
+    const t0 = performance.now();
+    expect(objectPicture([{ name: 'IMAGE', value: svg }])).toMatchObject({
+      kind: 'layered',
+      layers: [{ txid: T2, index: 3 }],
+    });
+    expect(performance.now() - t0).toBeLessThan(5000);
+  });
+});
+
+// Fourth fix round (READ-M4 M4-5): an address that names no file is no layer; an error is the
+// parser's, found by its namespace; a <use> is no layer this page reads. Established in Chrome
+// (the hand-back's probe): a <use> whose address is a data: address draws nothing in an SVG drawn
+// as an image, so a <use> layer written so would load short of it with no word.
+describe('what is a layer, and what is an error', () => {
+  const S = 'xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"';
+  const at = (svg: string) => objectPicture([{ name: 'IMAGE', value: svg }]);
+  it('takes an empty, blank or scheme-less address for no layer', () => {
+    expect(at(`<svg ${S}><image href=""/><use href="   "/><image href="a.png"/></svg>`)).toBeNull();
+    // the empty href is the one a browser draws, before the xlink:href
+    expect(at(`<svg ${S}><image href="" xlink:href="btcfs://${T1}i0"/></svg>`)).toBeNull();
+    expect(
+      at(`<svg ${S}><image href="a.png"/><image href="btcfs://${T1}i0"/></svg>`)
+    ).toMatchObject({
+      kind: 'layered',
+      layers: [{ txid: T1, index: 0 }],
+    });
+  });
+  it('reads an SVG that holds its own parsererror element as the SVG it is', () => {
+    expect(at(`<svg ${S}><parsererror/><image href="btcfs://${T1}i0"/></svg>`)).toMatchObject({
+      kind: 'layered',
+      layers: [{ txid: T1, index: 0 }],
+    });
+  });
+  it('reads no <use> as a layer, and says a picture has a part it does not draw', () => {
+    expect(
+      at(`<svg ${S}><image href="btcfs://${T1}i0"/><use href="btcfs://${T2}i0"/></svg>`)
+    ).toEqual({
+      kind: 'layered',
+      markup: expect.any(String),
+      layers: [{ txid: T1, index: 0 }],
+      undrawnParts: 1,
+    });
+    expect(at(`<svg ${S}><image href="btcfs://${T1}i0"/></svg>`)).toMatchObject({
+      undrawnParts: 0,
+    });
+    // a picture whose only part off CKB is a <use> is one this page names and does not load
+    expect(at(`<svg ${S}><use xlink:href="btcfs://${T2}i0"/></svg>`)).toEqual({
+      kind: 'elsewhere',
+      uri: `btcfs://${T2}i0`,
+    });
+    // a <use> of a part of its own document is the SVG's own
+    expect(at(`<svg ${S}><defs><rect id="a"/></defs><use href="#a"/></svg>`)).toBeNull();
   });
 });

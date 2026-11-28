@@ -1,7 +1,7 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { act, fireEvent, render, screen, waitFor } from '@/__tests__/utils/test-utils';
 import { OffChainPicture } from '@/components/asset/off-chain-picture';
-import { REQUEST_LIMIT_MS } from '@/lib/object-picture';
+import { PICTURE_COMPOSED_CHARS, REQUEST_LIMIT_MS } from '@/lib/object-picture';
 import { MnftRenderer } from '@/components/asset/mnft-detail';
 import { bytes, envelope, transaction } from '@/__tests__/utils/bitcoin-tx';
 import type { ObjectPicture } from '@/lib/object-picture';
@@ -129,6 +129,7 @@ describe('the plate of a picture that is not on CKB', () => {
       <OffChainPicture
         picture={{
           kind: 'layered',
+          undrawnParts: 0,
           markup,
           layers: [
             { txid: two.txid, index: 0 },
@@ -379,6 +380,7 @@ describe('the plate and its picture', () => {
   it('names one transaction of layers in one, and several of several', () => {
     const layers = (txids: string[]): ObjectPicture => ({
       kind: 'layered',
+      undrawnParts: 0,
       markup: '<svg/>',
       layers: txids.map((txid, index) => ({ txid, index })),
     });
@@ -460,7 +462,12 @@ describe('a picture of several layers, read in turn', () => {
       { txid: third.txid, index: 0 },
     ];
     const markup = `<svg xmlns="http://www.w3.org/2000/svg">${layers.map((l) => `<image href="btcfs://${l.txid}i${l.index}"/>`).join('')}</svg>`;
-    render(<OffChainPicture picture={{ kind: 'layered', markup, layers }} subject="Object #4" />);
+    render(
+      <OffChainPicture
+        picture={{ kind: 'layered', undrawnParts: 0, markup, layers }}
+        subject="Object #4"
+      />
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
@@ -586,7 +593,10 @@ describe('a failure said as what happened', () => {
     );
     const layers = big.map((t) => ({ txid: t.txid, index: 0 }));
     render(
-      <OffChainPicture picture={{ kind: 'layered', markup: svgOf(layers), layers }} subject="O" />
+      <OffChainPicture
+        picture={{ kind: 'layered', undrawnParts: 0, markup: svgOf(layers), layers }}
+        subject="O"
+      />
     );
     fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
     await act(async () => {
@@ -647,7 +657,7 @@ describe('a failure said as what happened', () => {
     const fetchSpy = answer({ [one.txid]: one.raw });
     const { container } = render(
       <OffChainPicture
-        picture={{ kind: 'layered', markup: svgOf(many), layers: many }}
+        picture={{ kind: 'layered', undrawnParts: 0, markup: svgOf(many), layers: many }}
         subject="O"
       />
     );
@@ -723,7 +733,10 @@ describe('the plate’s words after a load', () => {
     ];
     const markup = `<svg xmlns="http://www.w3.org/2000/svg">${layers.map((l) => `<image href="btcfs://${l.txid}i${l.index}"/>`).join('')}</svg>`;
     const { container } = render(
-      <OffChainPicture picture={{ kind: 'layered', markup, layers }} subject="Object #4" />
+      <OffChainPicture
+        picture={{ kind: 'layered', undrawnParts: 0, markup, layers }}
+        subject="Object #4"
+      />
     );
     fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
     await screen.findByRole('img');
@@ -749,4 +762,193 @@ describe('the plate’s words after a load', () => {
     );
     expect(caption.textContent).not.toMatch(/A click|Until then/);
   });
+});
+
+// Fourth fix round (READ-M4 M4-2): what a click MAKES is bounded, not only what it reads. A trait
+// can name one inscription in thousands of layer elements: one request, one layer, and an SVG of
+// tens of megabytes (77 MB for a 20 KB file in 2,900 elements). The composed size is counted
+// before it is made (the trait plus every element's data: address) against
+// PICTURE_COMPOSED_CHARS; past it the plate says so and offers no click, nothing composed.
+describe('the size of what a click composes', () => {
+  // a 30,000-byte PNG: its data: address is 40,022 characters
+  const big = transaction(
+    [
+      envelope(
+        'image/png',
+        bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], new Uint8Array(29_992))
+      ),
+    ],
+    { prevout: 0x71 }
+  );
+  const layer = { txid: big.txid, index: 0 };
+  const url = 'data:image/png;base64,'.length + 4 * Math.ceil(30_000 / 3);
+  const svgOf = (n: number) =>
+    `<svg xmlns="http://www.w3.org/2000/svg">${`<image href="btcfs://${big.txid}i0"/>`.repeat(n)}</svg>`;
+  const elementsUnder = (bound: number) => {
+    const per = `<image href="btcfs://${big.txid}i0"/>`.length + url;
+    return Math.floor((bound - svgOf(0).length) / per);
+  };
+  it('refuses by name a picture whose layers would compose past the bound, composing nothing', async () => {
+    answer({ [big.txid]: big.raw });
+    const serialize = vi.spyOn(XMLSerializer.prototype, 'serializeToString');
+    const n = elementsUnder(PICTURE_COMPOSED_CHARS) + 1;
+    const markup = svgOf(n);
+    render(
+      <OffChainPicture
+        picture={{ kind: 'layered', undrawnParts: 0, markup, layers: [layer] }}
+        subject="O"
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    const chars = (markup.length + n * url).toLocaleString('en-US');
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      `The image did not load: its layers written into its SVG would be ${chars} characters, longer than this page draws (16,000,000).`
+    );
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(serialize).not.toHaveBeenCalled();
+    expect(screen.queryByRole('img')).toBeNull();
+  }, 60_000);
+  it('draws one just under the bound, its layer written once', async () => {
+    answer({ [big.txid]: big.raw });
+    const n = elementsUnder(PICTURE_COMPOSED_CHARS);
+    const btoaSpy = vi.spyOn(globalThis, 'btoa');
+    render(
+      <OffChainPicture
+        picture={{ kind: 'layered', undrawnParts: 0, markup: svgOf(n), layers: [layer] }}
+        subject="O"
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    const img = await screen.findByRole('img', undefined, { timeout: 30_000 });
+    expect(img.getAttribute('src')).toMatch(/^data:image\/svg\+xml;base64,/);
+    // one address made for the layer, one for the composed SVG
+    expect(btoaSpy).toHaveBeenCalledTimes(2);
+  }, 90_000);
+});
+
+// Fourth fix round (READ-M4 M4-3): the caption says what happened, asked or not, read or not, and
+// speaks of a click only where a control stands. It said "A click reads it" over a plate whose
+// refusal took the button, and "Until then this page fetches nothing from it" of a web file whose
+// host had been asked.
+describe('the plate’s words by what happened', () => {
+  afterEach(() => vi.useRealTimers());
+  const caption = (c: HTMLElement) => c.querySelector('figcaption')!.lastElementChild!.textContent;
+  const tail =
+    'CKB names the Bitcoin transaction, and this page cannot check the picture against Bitcoin.';
+  it('says the click again after a failure another click can change', async () => {
+    answer({});
+    const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await screen.findByRole('alert');
+    expect(caption(container)).toBe(
+      `A click reads it from mempool.space again, as that host sends it: ${tail}`
+    );
+    expect(screen.getByRole('button', { name: 'Load the image' })).toBeInTheDocument();
+  });
+  it('says the host was asked, with no click, after a refusal of what it sent', async () => {
+    const icon = transaction(
+      [envelope('image/x-icon', bytes([0, 0, 1, 0], new Array(16).fill(1)))],
+      {
+        prevout: 0x53,
+      }
+    );
+    answer({ [icon.txid]: icon.raw });
+    const { container } = render(
+      <OffChainPicture
+        picture={{ kind: 'inscription', inscription: { txid: icon.txid, index: 0 } }}
+        subject="Object #1"
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await screen.findByRole('alert');
+    expect(caption(container)).toBe(`Asked of mempool.space, as that host sends it: ${tail}`);
+    expect(caption(container)).not.toMatch(/click/i);
+  });
+  it('says the host was not asked, with no click, after a refusal before any request', async () => {
+    const many = Array.from({ length: 17 }, (_, i) => ({ txid: one.txid, index: i }));
+    const fetchSpy = answer({ [one.txid]: one.raw });
+    const markup = `<svg xmlns="http://www.w3.org/2000/svg">${many.map((l) => `<image href="btcfs://${l.txid}i${l.index}"/>`).join('')}</svg>`;
+    const { container } = render(
+      <OffChainPicture
+        picture={{ kind: 'layered', undrawnParts: 0, markup, layers: many }}
+        subject="O"
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await screen.findByRole('alert');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(caption(container)).toBe(`This page did not ask mempool.space for it: ${tail}`);
+  });
+  it('says it was read, with no click, after a file this browser could not draw', async () => {
+    answer({ [one.txid]: one.raw });
+    const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    const img = await screen.findByRole('img');
+    act(() => {
+      fireEvent.error(img);
+    });
+    expect(caption(container)).toBe(`Read from mempool.space, as that host sent it: ${tail}`);
+  });
+  it('says a web file’s host was asked while it loads and after it failed', () => {
+    const { container } = render(
+      <OffChainPicture
+        picture={{ kind: 'web', url: 'https://r.nervina.cn/meta_santa.png', host: 'r.nervina.cn' }}
+        subject="Santa #1"
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    expect(caption(container)).toBe(
+      'Asked of r.nervina.cn on the click, with no referrer; this page keeps nothing.'
+    );
+    act(() => {
+      fireEvent.error(container.querySelector('img')!);
+    });
+    expect(caption(container)).toBe(
+      'Asked of r.nervina.cn, with no referrer; a click asks again. This page keeps nothing.'
+    );
+  });
+});
+
+// Fourth fix round (READ-M4 M4-4 a): the compose step is in the read's chain, so a refusal there
+// is the failure sentence. Its tests passed with the step put back in the fulfilment handler (the
+// type refusal is the read's); a layered picture whose markup does not parse fails at compose.
+it('says a picture whose SVG it cannot compose did not load, after reading its layer', async () => {
+  const fetchSpy = answer({ [two.txid]: two.raw });
+  render(
+    <OffChainPicture
+      picture={{
+        kind: 'layered',
+        undrawnParts: 0,
+        markup: `<svg xmlns="http://www.w3.org/2000/svg"><image href="btcfs://${two.txid}i0"></svg>`,
+        layers: [{ txid: two.txid, index: 0 }],
+      }}
+      subject="O"
+    />
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'The image did not load: its IMAGE trait is not well-formed SVG.'
+  );
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('button')).toBeNull();
+  // what the host sent was read whole, then refused at compose (READ-M4 M4-3, follow-up found on
+  // the preview: it said "Asked of", as of a file refused while read)
+  expect(document.querySelector('figcaption')!.lastElementChild).toHaveTextContent(
+    /^Read from mempool\.space, as that host sent it: /
+  );
+});
+
+// Fourth fix round (READ-M4 M4-5): a <use> is no layer this page reads (an SVG drawn as an image
+// draws no <use> of a data: address, in Chrome); a picture that has one says so on its plate.
+it('says a picture has a part it does not draw, drawn by <use> from off CKB', () => {
+  const markup = `<svg xmlns="http://www.w3.org/2000/svg"><image href="btcfs://${two.txid}i0"/><use href="btcfs://${one.txid}i0"/></svg>`;
+  const { container } = render(
+    <OffChainPicture
+      picture={{ kind: 'layered', undrawnParts: 1, markup, layers: [{ txid: two.txid, index: 0 }] }}
+      subject="O"
+    />
+  );
+  expect(container.querySelector('figcaption')).toHaveTextContent(
+    'Its SVG has 1 part drawn by <use> from off CKB, which this page does not draw.'
+  );
 });

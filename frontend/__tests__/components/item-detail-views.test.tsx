@@ -191,9 +191,10 @@ it("titles collection feed rows from the API's collectionContext, never the tx's
   render(<CollectionDetail id={clusterDetailProducer.clusterId} kind="spore" />);
   // Main.dc.html: the cluster's "Recent activity" rows, then its full feed's Transactions tab.
   const recent = await screen.findByRole('region', { name: 'Recent activity' });
-  // re-pinned on purpose (third fix round, READ-M3 M3-3): a Spore collection's classified
-  // "transferred" is a cell remade, said plainly
-  expect(await within(recent).findByText('Remade 1')).toBeInTheDocument();
+  // re-pinned on purpose (fourth fix round, READ-M4 M4-1): the route counts a transfer some holder
+  // gained apart from a cell remade under its lock, and the row says each for what it is
+  expect(await within(recent).findByText('Transferred 1')).toBeInTheDocument();
+  expect(within(recent).getAllByText('Remade 1').length).toBeGreaterThan(0);
   expect(within(recent).queryByText(/^Object (mint|transfer|burn)$/)).toBeNull();
   // re-pinned on purpose (lane P2's follow-up, item 10): the fold's one control, "all N
   // transactions ↓" under the rows (it was "N transactions →" in the heading's note)
