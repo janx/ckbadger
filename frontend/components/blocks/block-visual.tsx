@@ -241,6 +241,11 @@ interface LimitBarProps {
    */
   transactions?: bigint;
   /**
+   * The second part's word: "user transactions" (every transaction but the cellbase), "other
+   * transactions" on genesis, whose second transaction is the chain spec's (READ-Q Q9).
+   */
+  transactionsWord?: 'user transactions' | 'other transactions';
+  /**
    * Genesis alone: the limits do not bind block 0 (ckb-verification: `GenesisVerifier`, "not
    * limited by block size"; no script runs in it), so its bar may run past the mark. Any other
    * block over its limit is a state consensus rejects, refused.
@@ -267,6 +272,7 @@ export function LimitBar({
   value,
   limit,
   transactions,
+  transactionsWord = 'user transactions',
   exempt = false,
 }: LimitBarProps) {
   if (limit <= BigInt(0)) throw new Error(`${subject}: ${label}: invalid consensus limit ${limit}`);
@@ -295,7 +301,7 @@ export function LimitBar({
   const named =
     overhead === undefined
       ? ''
-      : `: ${fmtBig(overhead)} cellbase and overhead, ${fmtBig(transactions!)} user transactions`;
+      : `: ${fmtBig(overhead)} cellbase and overhead, ${fmtBig(transactions!)} ${transactionsWord}`;
   const figureCh = Math.max(fmtBig(limit).length, fmtBig(value).length);
   return (
     <div data-limit-bar>
@@ -348,7 +354,7 @@ export function LimitBar({
       <div data-limit-share className="text-text mt-1">
         {share} of the limit
         {overhead !== undefined &&
-          ` · cellbase and overhead ${fmtBig(overhead)} · user transactions ${fmtBig(transactions!)}`}
+          ` · cellbase and overhead ${fmtBig(overhead)} · ${transactionsWord} ${fmtBig(transactions!)}`}
       </div>
     </div>
   );

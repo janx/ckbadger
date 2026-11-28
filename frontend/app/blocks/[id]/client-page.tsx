@@ -614,6 +614,10 @@ export default function BlockDetailPage() {
                       value={BigInt(block.sizeWithoutUncleProposals)}
                       limit={BigInt(block.maxBlockBytes)}
                       transactions={BigInt(block.userTransactionsSize)}
+                      // genesis's second transaction is the chain spec's, not a user's (READ-Q Q9)
+                      transactionsWord={
+                        block.number === 0 ? 'other transactions' : 'user transactions'
+                      }
                       exempt={block.number === 0}
                     />
                   </dd>
