@@ -642,16 +642,17 @@ interface ProtocolLineGroup {
 }
 
 /**
- * The actions in lines, each line named by its label unless the headline says its action: the
- * headline's own action (`isPrimary`); and on a row headed by its feed's own words naming that
- * action (`saidAction`, an item's or a collection's feed: polish lane S, item 4), every action of
- * it. There the row said its action twice: "Registered · .bit · Registered ×17" on a .bit name's
- * page, the transaction's seventeen other registrations, whose names its parties' lines carry and
- * whose whole the transaction page states. A line named by nothing and with no facts says nothing.
+ * The actions in lines, each line named by its label unless the headline says its action: under
+ * the activity's own headline, its primary action (`isPrimary`, the action that headline names);
+ * under a feed's own headline (an item's, a collection's), every action it was built from
+ * (`said`, `ItemFeedHeadline.said`: polish lane S, item 4, and READ-S S1), and no other. There the
+ * row said its action twice: "Registered · .bit · Registered ×17" on a .bit name's page, the
+ * transaction's seventeen other registrations, whose names its parties' lines carry and whose
+ * whole the transaction page states. A line named by nothing and with no facts says nothing.
  */
 function groupProtocolLines(
   actions: ProtocolActionView[],
-  saidAction: string | null
+  said: ReadonlySet<string> | undefined
 ): ProtocolLineGroup[] {
   const groups: ProtocolLineGroup[] = [];
   for (const a of actions) {
@@ -662,7 +663,7 @@ function groupProtocolLines(
         key: a.lineKey,
         first: a,
         count: 1,
-        named: !a.isPrimary && a.action !== saidAction,
+        named: said === undefined ? !a.isPrimary : !said.has(a.action),
       });
   }
   return groups;
@@ -687,7 +688,8 @@ function inlineProtocolRuns(groups: ProtocolLineGroup[]): DottedGroup[] {
  */
 function protocolRunSummary(
   actions: ProtocolActionView[],
-  primaryAction: string | null
+  primaryAction: string | null,
+  said: ReadonlySet<string> | undefined
 ): DottedGroup[] {
   const one = actions.every((a) => a.action === actions[0].action);
   const amounts = actions.map((a) => a.facts.find((f) => f.kind === 'capacity'));
@@ -697,7 +699,12 @@ function protocolRunSummary(
       : null;
   const count = runCount(actions);
   return [
-    detailRun([one && actions[0].action !== primaryAction && actions[0].label, count]),
+    detailRun([
+      one &&
+        (said === undefined ? actions[0].action !== primaryAction : !said.has(actions[0].action)) &&
+        actions[0].label,
+      count,
+    ]),
     detailRun([
       // a feed line: the summary form, exact in its title (R5; polish lane L, 6.1: it was the padded
       // column form); the count beside it says what it sums
@@ -1693,6 +1700,12 @@ export type ActivityRowProps = {
   /** The name the page gives its entity's objects (`EntityItemName`). */
   entityItemName?: EntityItemName;
   /**
+   * With a feed's own `headline`: the protocol actions (`protocol:action`) it was built from,
+   * which the row's lines do not name again (`ItemFeedHeadline.said`, READ-S S1). Absent: the
+   * activity's own headline, which names its primary action.
+   */
+  saidActions?: ReadonlySet<string>;
+  /**
    * Token amounts: by sign (jade +, rouge −) by default — an asset delta is a signed delta, like
    * the CKB beside it (T7 ruling, 2026-11-02; was the Address board only, BA-35). `plain` draws
    * them bright.
@@ -1729,6 +1742,7 @@ export function ActivityRow({
   foldObjects = false,
   entity,
   entityItemName,
+  saidActions,
   itemTone = 'sign',
   participantNotes,
   focusLockHash,
@@ -1748,11 +1762,8 @@ export function ActivityRow({
   // stay inline while the rendered head stays one line (`headIsOneLine`, measured once per
   // transaction, before paint), else the same list. One line is always inline. Lines are the
   // head's distinct readings: actions that read alike are one line ("×18", A12c).
-  // a row of an asset's own feed headed by the feed's own words: they name its action (item 4)
-  const groups = groupProtocolLines(
-    actions,
-    entity !== undefined && headline !== undefined ? primaryAction : null
-  );
+  // a row headed by its feed's own words: they say the actions they were built from (item 4, S1)
+  const groups = groupProtocolLines(actions, saidActions);
   const lines = groups.filter((g) => inlineParts(g).length > 0).length;
   const articleRef = useRef<HTMLElement>(null);
   const [fit, setFit] = useState<{ tx: string; fits: boolean } | null>(null);
@@ -1770,7 +1781,7 @@ export function ActivityRow({
     ...(actions.length === 0
       ? []
       : listed
-        ? protocolRunSummary(actions, primaryAction)
+        ? protocolRunSummary(actions, primaryAction, saidActions)
         : inlineProtocolRuns(groups)),
     ...calls,
   ];

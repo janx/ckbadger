@@ -23,7 +23,9 @@ import { ActivityReadError } from '@/components/activity-event-row';
 import { namesLock, partyIds, rowItems } from '@/lib/activity-parties';
 import {
   collectionFeedHeadline,
-  itemFeedHeadline as itemHeadlineFromContext,
+  collectionSaidActions,
+  itemFeedHeadlineSaying,
+  type SayingHeadline,
   type ItemFeedHeadline,
   type ItemFeedSubject,
 } from '@/lib/feed-headlines';
@@ -93,7 +95,12 @@ export function widestTokenAmount(decimals: number | null): string {
 
 /** One item-feed row's headline from its API `itemContext` (see lib/feed-headlines). */
 export function itemFeedHeadline(activity: ItemActivity, item: ItemFeedSubject): ItemFeedHeadline {
-  return itemHeadlineFromContext(
+  return itemFeedRowHeadline(activity, item).headline;
+}
+
+/** The same headline and the protocol actions it says (`SayingHeadline`, READ-S S1). */
+function itemFeedRowHeadline(activity: ItemActivity, item: ItemFeedSubject): SayingHeadline {
+  return itemFeedHeadlineSaying(
     activity.itemContext,
     activity.protocolActions,
     activity.txHash,
@@ -783,23 +790,26 @@ function feedActivityRow(
   a: GlobalActivity,
   { item, collection, plain, focusItemId, itemName, mark, focusTokenTypeHash }: FeedRowOptions
 ): FeedRow {
-  let headline: ItemFeedHeadline | undefined;
+  let saying: SayingHeadline | undefined;
   let notes: ReadonlyMap<string, string> | undefined;
   let movedAsset: boolean | undefined;
   let entity: FeedEntity | undefined;
   try {
     entity = feedEntity(a, { collection, focusTokenTypeHash, item, focusItemId });
     notes = item ? classCellNote(a as ItemActivity) : undefined;
-    headline = item
-      ? itemFeedHeadline(a as ItemActivity, item)
+    saying = item
+      ? itemFeedRowHeadline(a as ItemActivity, item)
       : collection
         ? {
-            text: collectionFeedHeadline(
-              (a as CollectionFeedActivity).collectionContext,
-              a.txHash,
-              collection
-            ),
-            neighbour: false,
+            headline: {
+              text: collectionFeedHeadline(
+                (a as CollectionFeedActivity).collectionContext,
+                a.txHash,
+                collection
+              ),
+              neighbour: false,
+            },
+            said: collectionSaidActions(a.protocolActions, collection),
           }
         : undefined;
     movedAsset = movedFeedAsset(a, { collection, focusTokenTypeHash, item });
@@ -817,6 +827,7 @@ function feedActivityRow(
       ),
     };
   }
+  const headline = saying?.headline;
   // F2 identities (round 2, ID-C13): every row of an identity's feed is about it.
   const rowMark = mark ?? (item?.kind === 'identity' ? 'identities' : undefined);
   const headlineNode = headline && <FeedHeadlineText headline={headline} />;
@@ -842,6 +853,7 @@ function feedActivityRow(
         foldObjects={plain}
         entity={entity}
         entityItemName={itemName}
+        saidActions={saying?.said}
         participantNotes={notes}
       />
     ),
