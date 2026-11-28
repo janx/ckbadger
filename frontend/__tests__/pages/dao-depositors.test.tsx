@@ -285,7 +285,7 @@ describe('DAO depositors page (DAO-12)', () => {
   // digits; the bar's track is the share's cell less the 10 px gap and its figure, never under the
   // 50.4 px its head's ticks need, and the head's ticks span exactly that track. What this pins is
   // the declared layout (jsdom lays nothing out); the probe (impl/lane-t/edges.cjs) measures it in
-  // Chrome: the rank 71 px, the track 677 px at 1440 and at 1280.
+  // Chrome: the rank 71 px, the track 675.4 px at 1440 and at 1280.
   it('gives the row’s slack to the share bar’s track, not to the rank (closing P2-2)', async () => {
     vi.mocked(api.getDaoDepositors).mockResolvedValueOnce({
       ...page([1, 2], null),

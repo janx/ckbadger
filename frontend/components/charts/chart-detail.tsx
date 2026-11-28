@@ -54,7 +54,7 @@ import { useActiveNetwork } from '@/hooks/useActiveNetwork';
 import { useFromSm } from '@/hooks/useFromMd';
 import { apiBaseFor } from '@/lib/active-network';
 import { unitText } from '@/components/ui/units';
-import { BandTable } from '@/components/charts/band-table';
+import { BandTable, bandTableDay } from '@/components/charts/band-table';
 import { cn } from '@/lib/utils';
 import { formatShareTick } from '@/components/ui/share-bar';
 
@@ -730,7 +730,7 @@ const DetailBody = memo(function DetailBody({
             <BandTable
               label={`${definition.title}, every band`}
               rows={model.table}
-              date={model.latest?.label ?? ''}
+              date={bandTableDay(model.latest, definition.title)}
             />
           )}
         </div>

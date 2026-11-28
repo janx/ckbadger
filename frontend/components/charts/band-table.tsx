@@ -34,6 +34,16 @@ export function bandTableAcrossPx(rows: readonly BandRow[], date: string): numbe
   return Math.round(sum * 100) / 100;
 }
 
+/**
+ * The day a band table reads its shares on: the chart's last point, which a band table cannot be
+ * without (its rows are read from it). Its absence is an error naming the chart, never an empty
+ * head (lane T's fix round, READ-T T7: the call wrote `?? ''`).
+ */
+export function bandTableDay(latest: { label: string } | null, chart: string): string {
+  if (!latest) throw new Error(`${chart}: a band table with no last point to read its shares on`);
+  return latest.label;
+}
+
 export type BandTableForm = 'across' | 'down';
 
 /**

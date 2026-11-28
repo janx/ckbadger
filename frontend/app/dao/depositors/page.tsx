@@ -152,7 +152,7 @@ const columns = (rows: readonly DaoDepositorRow[]): ListColumn<DaoDepositorRow>[
     // 16). The table's flexible column (lane T, the closing review's P2-2: at 1440 the track was
     // 56 px, a phone's 120, and the rank took 144 px for two digits): a bar's track takes the
     // row's slack before a column of labels does (docs/RESPONSIVE_LAYOUT.md principle 6), so the
-    // track is the room the other columns leave less the gap and the figure, 677 px at 1,232.
+    // track is the room the other columns leave less the gap and the figure, 675.4 px at 1,232.
     minWidth: columnPx(SHARE_TRACK + BAR_FIGURE_GAP + SHARE_TEXT),
     width: 'auto',
     header: (

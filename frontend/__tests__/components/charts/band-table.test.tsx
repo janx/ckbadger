@@ -2,7 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { screen, within } from '@testing-library/react';
 import { render } from '../../utils/test-utils';
 import { stubChartWidth } from '../../utils/chart-width';
-import { BandTable, bandTableAcrossPx, bandTableForm } from '@/components/charts/band-table';
+import {
+  BandTable,
+  bandTableAcrossPx,
+  bandTableDay,
+  bandTableForm,
+} from '@/components/charts/band-table';
 
 // Lane T (the closing review's P2-2, E6): the HODL wave's every-band table stood 300 px wide in a
 // 1,232 px row. It lies across a row that holds a column per band, each as wide as the wider of
@@ -109,5 +114,17 @@ describe('the across form draws exactly its budget (lane T fix round, READ-T T3)
         expect(band.className).not.toMatch(/\bp[rxy]-|\bp-[1-9]/);
       }
     }
+  });
+});
+
+// Lane T's fix round (READ-T T7): the chart page handed the table `model.latest?.label ?? ''`, a
+// silent default on a value a band table cannot be without (its table is built only from a last
+// point). Its absence is an error that names the chart now, never a head reading "share, ".
+describe('the day a band table reads its shares on (lane T fix round, READ-T T7)', () => {
+  it('is the chart’s last point, and its absence is an error naming the chart', () => {
+    expect(bandTableDay({ label: '2026-11-27' }, 'HODL wave')).toBe('2026-11-27');
+    expect(() => bandTableDay(null, 'HODL wave')).toThrow(
+      'HODL wave: a band table with no last point to read its shares on'
+    );
   });
 });
