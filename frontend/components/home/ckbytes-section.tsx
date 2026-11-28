@@ -479,22 +479,31 @@ function LegendItem({
       className="focus-visible:ring-base-border -mx-1 flex items-baseline gap-2 bg-transparent px-1 py-1 text-left outline-none focus-visible:ring-1"
       {...events}
     >
+      {/* the swatch on the first line's baseline; beside it the item's parts, each one unit, the
+          item wrapping between them where its line does not hold it whole (lane R, closing A2: on
+          a phone `DAO free`, `9.11B CKB` and the note each broke inside, three columns of two
+          lines) */}
       <span
         aria-hidden="true"
-        className={cn('h-2 w-2 self-center', swatch)}
+        className={cn('h-2 w-2 shrink-0', swatch)}
         style={swatchColor === undefined ? undefined : { backgroundColor: swatchColor }}
       />
-      <span className={active ? 'text-text-bright' : 'text-text'}>{name}</span>
-      <span className="text-text-bright tabular-nums">
-        {active ? (
-          formatCkbAmount(value).full
-        ) : (
-          <CkbAmount form="compact" shannons={value} signed={false} tone="inherit" unit={false} />
-        )}{' '}
-        CKB
-      </span>
-      <span className={cn('tabular-nums', active ? 'text-text' : 'text-text-dim')}>
-        {unitNode(note)}
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+        <span className={cn('whitespace-nowrap', active ? 'text-text-bright' : 'text-text')}>
+          {name}
+        </span>
+        <span className="text-text-bright whitespace-nowrap tabular-nums">
+          {active ? (
+            formatCkbAmount(value).full
+          ) : (
+            <CkbAmount form="compact" shannons={value} signed={false} tone="inherit" unit={false} />
+          )}{' '}
+          CKB
+        </span>
+        {/* one unit where the line holds it, between its words only where it is wider */}
+        <span className={cn('max-w-full tabular-nums', active ? 'text-text' : 'text-text-dim')}>
+          {unitNode(note)}
+        </span>
       </span>
     </button>
   );
