@@ -21,7 +21,7 @@ use crate::response::{
 use crate::routes::hardforks::HardforkResourceResponse;
 use crate::routes::proposal_window::{
     canonical_zone, cellbase_reward_target, paid_commitment, resolve_block_proposals,
-    zone_from_rows, ProposalCommitment,
+    zone_from_rows, ProposalCommitment, ProposalZoneCache,
 };
 use crate::routes::transactions::tx_serialized_size_in_block;
 use crate::utils::exact_fee::{mean_rate, FeeRate};
@@ -1816,8 +1816,9 @@ async fn get_block_proposals(
         ))
     })?;
     let window = state.consensus().await?.tx_proposal_window;
+    let zones = state.proposal_zones.clone();
     let proposals = tokio::task::spawn_blocking(move || {
-        read_block_proposals(&ckb_store, &store, window, block_number, hash)
+        read_block_proposals(&ckb_store, &store, &zones, window, block_number, hash)
     })
     .await
     .map_err(|e| ApiError::internal(format!("block {block_number} proposals task: {e}")))??;
@@ -1828,6 +1829,7 @@ async fn get_block_proposals(
 fn read_block_proposals(
     node: &CkbChainReader,
     store: &ckbadger_store::CkbadgerStore,
+    zones: &ProposalZoneCache,
     window: ProposalWindow,
     block_number: i64,
     hash: [u8; 32],
@@ -1850,7 +1852,7 @@ fn read_block_proposals(
         .0;
     let zone = zone_from_rows(&own, uncles);
     let resolved = resolve_block_proposals(store, window, block_number, &zone, |n| {
-        canonical_zone(node, store, tip, n)
+        canonical_zone(node, store, zones, tip, n)
     })
     .map_err(error)?;
     let commit_window = window.commit_range(block_number);
@@ -1973,8 +1975,9 @@ async fn get_block_proposal_fees(
         ))
     })?;
     let store = state.store.clone();
+    let zones = state.proposal_zones.clone();
     let (fees, basis) = tokio::task::spawn_blocking(move || {
-        read_proposal_fees(&node, &store, window, ratio, block_num, &header)
+        read_proposal_fees(&node, &store, &zones, window, ratio, block_num, &header)
     })
     .await
     .map_err(|e| ApiError::internal(format!("block {block_num} proposal fees task: {e}")))??;
@@ -2025,6 +2028,7 @@ struct ProposalFeeBasis {
 fn read_proposal_fees(
     node: &CkbChainReader,
     store: &ckbadger_store::CkbadgerStore,
+    zones: &ProposalZoneCache,
     window: ProposalWindow,
     ratio: ProposerRewardRatio,
     block_num: i64,
@@ -2043,9 +2047,9 @@ fn read_proposal_fees(
     // The block's zone and what its proposals committed: the one resolver the proposal rows read
     // (READ-Q Q3); per id, the commitment CKB pays for counts toward this block's proposal reward
     // when this block's proposal is the earliest in its range (`committed_on` none).
-    let zone = canonical_zone(node, store, tip, block_num).map_err(error)?;
+    let zone = canonical_zone(node, store, zones, tip, block_num).map_err(error)?;
     let resolved = resolve_block_proposals(store, window, block_num, &zone, |n| {
-        canonical_zone(node, store, tip, n)
+        canonical_zone(node, store, zones, tip, n)
     })
     .map_err(error)?;
     let mut transactions = Vec::new();

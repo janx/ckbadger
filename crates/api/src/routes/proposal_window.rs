@@ -29,7 +29,10 @@ use ckbadger_store::CkbadgerStore;
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroUsize;
+use std::sync::Arc;
 
+use crate::cache::BoundedCache;
 use crate::consensus::ProposalWindow;
 
 /// One entry of a block's proposal zone: the short id, plus the uncle that
@@ -364,6 +367,34 @@ pub(crate) fn resolve_proposals<E>(
         .collect()
 }
 
+/// How many canonical zones [`ProposalZoneCache`] keeps: the range blocks of
+/// many resolutions (a resolution reads at most `farthest - closest + 1`
+/// blocks a commitment, mostly shared), small enough that a spam-era zone of
+/// 1,500 ids each stays within a few tens of MB. The oldest insert goes first.
+pub(crate) const PROPOSAL_ZONE_CACHE: NonZeroUsize = match NonZeroUsize::new(256) {
+    Some(capacity) => capacity,
+    None => unreachable!(),
+};
+
+/// The canonical zones [`canonical_zone`] has read, kept by BLOCK HASH
+/// (READ-Q2 Q2-5): a block hash fixes the block's own proposals and the
+/// uncles it embeds, so a kept zone can never go stale; a reorg replaces a
+/// height's block, which is another hash, and the store's hash at a height
+/// is read on every call. Shared by the four routes that resolve proposals.
+pub struct ProposalZoneCache(BoundedCache<[u8; 32], Arc<Vec<ZoneProposal>>>);
+
+impl ProposalZoneCache {
+    pub fn new() -> Self {
+        Self(BoundedCache::new(PROPOSAL_ZONE_CACHE))
+    }
+}
+
+impl Default for ProposalZoneCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Canonical block `number`'s proposal zone, read from the node's proposals
 /// and uncles rows only ([`zone_from_rows`]; READ-Q Q4: the whole block with
 /// its transactions was read for them), BY THE HASH THE STORE INDEXED AT THAT
@@ -374,9 +405,11 @@ pub(crate) fn resolve_proposals<E>(
 /// proposals rows stay). The store indexed a block the node does not hold: an
 /// error naming the height and the hash. Above the store's tip is an error:
 /// every block a resolution reads is at or below a commitment the store holds.
+/// A zone read once is kept by that hash in `zones` and not read again.
 pub(crate) fn canonical_zone(
     node: &CkbChainReader,
     store: &CkbadgerStore,
+    zones: &ProposalZoneCache,
     tip: i64,
     number: i64,
 ) -> Result<Vec<ZoneProposal>, String> {
@@ -393,16 +426,33 @@ pub(crate) fn canonical_zone(
             indexed.hash.len()
         )
     })?;
-    let (own, uncles) = node
-        .get_block_proposal_rows(&hash)
-        .map_err(|e| format!("canonical block {number}: CKB node store read failed: {e:#}"))?
-        .ok_or_else(|| {
-            format!(
-                "canonical block {number} 0x{} is not in the node DB",
-                hex::encode(hash)
-            )
-        })?;
-    Ok(zone_from_rows(&own, uncles))
+    zone_by_hash(zones, hash, || {
+        let (own, uncles) = node
+            .get_block_proposal_rows(&hash)
+            .map_err(|e| format!("canonical block {number}: CKB node store read failed: {e:#}"))?
+            .ok_or_else(|| {
+                format!(
+                    "canonical block {number} 0x{} is not in the node DB",
+                    hex::encode(hash)
+                )
+            })?;
+        Ok(zone_from_rows(&own, uncles))
+    })
+}
+
+/// Block `hash`'s zone from `zones`, else `read()` once and kept by the hash
+/// (a failed read keeps nothing).
+fn zone_by_hash(
+    zones: &ProposalZoneCache,
+    hash: [u8; 32],
+    read: impl FnOnce() -> Result<Vec<ZoneProposal>, String>,
+) -> Result<Vec<ZoneProposal>, String> {
+    if let Some(zone) = zones.0.get(&hash) {
+        return Ok(zone.as_ref().clone());
+    }
+    let zone = read()?;
+    zones.0.insert(hash, Arc::new(zone.clone()));
+    Ok(zone)
 }
 
 /// Of the commitments one id of block `N`'s zone names ([`resolve_proposals`],
@@ -666,6 +716,38 @@ mod tests {
             paid_commitment(&[at(104, 2, true), at(104, 1, true)]),
             Some(&at(104, 1, true))
         );
+    }
+
+    /// READ-Q2 Q2-5: a canonical zone is read once by its block hash (a hash
+    /// fixes the block's proposals and uncles); another hash is read; a failed
+    /// read keeps nothing.
+    #[test]
+    fn a_zone_is_read_once_by_its_block_hash() {
+        let zones = ProposalZoneCache::new();
+        let mut reads = 0;
+        for _ in 0..2 {
+            let zone = zone_by_hash(&zones, [1; 32], || {
+                reads += 1;
+                Ok(vec![own(7)])
+            })
+            .unwrap();
+            assert_eq!(zone, vec![own(7)]);
+        }
+        assert_eq!(reads, 1);
+        zone_by_hash(&zones, [2; 32], || {
+            reads += 1;
+            Ok(Vec::new())
+        })
+        .unwrap();
+        assert_eq!(reads, 2);
+        assert!(zone_by_hash(&zones, [3; 32], || Err("unreadable".to_string())).is_err());
+        let mut read_again = false;
+        zone_by_hash(&zones, [3; 32], || {
+            read_again = true;
+            Ok(Vec::new())
+        })
+        .unwrap();
+        assert!(read_again);
     }
 
     #[test]

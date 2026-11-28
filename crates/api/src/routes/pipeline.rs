@@ -55,7 +55,7 @@ use crate::response::{ok, ApiError, ApiResult, ApiRouteError};
 use crate::routes::blocks::{fetch_block_economic_state, BlockEconomicState};
 use crate::routes::proposal_window::{
     block_proposal_zone, canonical_zone, cellbase_reward_target, earliest_proposal_in_window,
-    resolve_block_proposals, ProposalCommitment, ZoneProposal,
+    resolve_block_proposals, ProposalCommitment, ProposalZoneCache, ZoneProposal,
 };
 use crate::routes::transactions::{
     tx_cycles_status, tx_fee_rate, tx_fee_rate_value, tx_serialized_size_in_block, TxCyclesStatus,
@@ -415,8 +415,9 @@ struct LoadedBlock {
     body: NodeBody,
     txs: Option<Vec<TxIndexEntry>>,
     /// A shown block's: what each proposal of its zone committed, index-aligned
-    /// with `body.zone` ([`resolve_block_proposals`]).
-    commitments: Option<Vec<Vec<ProposalCommitment>>>,
+    /// with `body.zone` ([`resolve_block_proposals`]), kept by the store's tip
+    /// hash ([`PipelineCommitmentsCache`]).
+    commitments: Option<BlockCommitments>,
 }
 
 /// The chain the snapshot is derived from: the shown blocks plus the
@@ -487,15 +488,69 @@ async fn pin_sync_tip(store: &Arc<CkbadgerStore>) -> Result<PinnedTip, ApiRouteE
     .map_err(|e| ApiError::internal(format!("pipeline sync tip read panicked: {e}")))?
 }
 
+/// How many tips' resolutions [`PipelineCommitmentsCache`] keeps: the tip and
+/// a few before it (a reorg back to a tip finds it), each the 24 shown
+/// blocks' commitments.
+pub(crate) const PIPELINE_COMMITMENTS_CACHE: NonZeroUsize = match NonZeroUsize::new(4) {
+    Some(capacity) => capacity,
+    None => unreachable!(),
+};
+
+/// What each shown block's proposals committed ([`resolve_block_proposals`]),
+/// by shown block number, kept by the STORE'S TIP HASH it was resolved at
+/// (READ-Q2 Q2-5: every poll of every client resolved the 24 blocks again).
+///
+/// That key fixes the value: a tip hash fixes the canonical chain below it,
+/// hence the shown blocks (the 24 ending at the tip), their zones and the
+/// range blocks' zones (each fixed by its hash), and the store's transaction
+/// hash map at that tip (the indexer commits a block's rows and the sync tip
+/// that names it in one batch, so the rows a view holds are exactly the
+/// canonical transactions up to its tip). A new tip resolves again (a new
+/// commitment may name any shown proposal); a reorg at the same height is
+/// another hash; the consensus window is the process's. The oldest insert
+/// goes first.
+pub struct PipelineCommitmentsCache(BoundedCache<[u8; 32], Arc<ShownCommitments>>);
+
+/// A shown block's resolution: what each proposal of its zone committed.
+type BlockCommitments = Arc<Vec<Vec<ProposalCommitment>>>;
+
+/// The shown blocks' resolutions at one tip, by block number.
+type ShownCommitments = BTreeMap<i64, BlockCommitments>;
+
+impl PipelineCommitmentsCache {
+    pub fn new() -> Self {
+        Self(BoundedCache::new(PIPELINE_COMMITMENTS_CACHE))
+    }
+}
+
+impl Default for PipelineCommitmentsCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The caches [`load_chain`] reads through: node bodies, canonical zones by
+/// block hash, the shown blocks' resolution by tip hash.
+struct ChainCaches<'a> {
+    mem_cache: &'a InMemoryCache,
+    zones: &'a ProposalZoneCache,
+    commitments: &'a PipelineCommitmentsCache,
+}
+
 /// Load the chain ending at `tip`, the sync tip read under the caller's pinned
 /// view (the one the pool read was compared against).
 fn load_chain(
     store: &CkbadgerStore,
     ckb: &CkbChainReader,
-    mem_cache: &InMemoryCache,
+    caches: ChainCaches<'_>,
     window: ProposalWindow,
     sync_tip: SyncTip,
 ) -> Result<LoadedChain, ApiRouteError> {
+    let ChainCaches {
+        mem_cache,
+        zones,
+        commitments: kept,
+    } = caches;
     let SyncTip {
         number: tip,
         hash: tip_hash,
@@ -545,26 +600,46 @@ fn load_chain(
     }
 
     // What each shown block's proposals committed: the one resolver (READ-Q
-    // Q3). A loaded block's zone is the store's canonical block's (C1), the
-    // zone `canonical_zone` reads; a range block older than the loaded chain
-    // (a copy of a proposal committed long before) is read by it.
+    // Q3), once a tip (READ-Q2 Q2-5). A loaded block's zone is the store's
+    // canonical block's (C1), the zone `canonical_zone` reads; a range block
+    // older than the loaded chain (a copy of a proposal committed long before)
+    // is read by it.
     let shown: Vec<i64> = blocks
         .keys()
         .copied()
         .filter(|n| *n >= lowest_shown && *n > GENESIS)
         .collect();
+    let resolved = match kept.0.get(&tip_hash) {
+        Some(resolved) => resolved,
+        None => {
+            let mut by_block = BTreeMap::new();
+            for &number in &shown {
+                let zone = &blocks[&number].body.zone;
+                let resolution = resolve_block_proposals(store, window, number, zone, |n| {
+                    match blocks.get(&n) {
+                        Some(loaded) => Ok(loaded.body.zone.clone()),
+                        None => canonical_zone(ckb, store, zones, tip, n),
+                    }
+                })
+                .map_err(|e| ApiError::internal(format!("pipeline: {e}")))?;
+                by_block.insert(number, Arc::new(resolution));
+            }
+            let resolved = Arc::new(by_block);
+            kept.0.insert(tip_hash, resolved.clone());
+            resolved
+        }
+    };
     for number in shown {
-        let zone = blocks[&number].body.zone.clone();
-        let resolved =
-            resolve_block_proposals(store, window, number, &zone, |n| match blocks.get(&n) {
-                Some(loaded) => Ok(loaded.body.zone.clone()),
-                None => canonical_zone(ckb, store, tip, n),
-            })
-            .map_err(|e| ApiError::internal(format!("pipeline: {e}")))?;
+        let resolution = resolved.get(&number).cloned().ok_or_else(|| {
+            ApiError::internal(format!(
+                "pipeline: the resolution kept at tip {tip} {} has no shown block {number}",
+                hex(&tip_hash)
+            ))
+        })?;
         let block = blocks.get_mut(&number).ok_or_else(|| {
             ApiError::internal(format!("pipeline: shown block {number} was not loaded"))
         })?;
-        block.commitments = Some(resolved);
+        block.commitments = Some(resolution);
     }
 
     Ok(LoadedChain { tip, blocks })
@@ -744,7 +819,7 @@ fn build_chain(
             .body
             .zone
             .iter()
-            .zip(resolved)
+            .zip(resolved.iter())
             .map(|(proposal, commitments)| PipelineProposal {
                 short_id: hex(&proposal.short_id),
                 uncle_index: proposal.uncle.as_ref().map(|u| u.index),
@@ -1514,10 +1589,19 @@ async fn build_snapshot(
         let store = state.store.clone();
         let ckb = ckb.clone();
         let mem_cache = state.mem_cache.clone();
+        let zones = state.proposal_zones.clone();
+        let commitments = state.pipeline_commitments.clone();
         let tip = pinned.tip;
-        tokio::task::spawn_blocking(move || load_chain(&store, &ckb, &mem_cache, window, tip))
-            .await
-            .map_err(|e| ApiError::internal(format!("pipeline chain load panicked: {e}")))??
+        tokio::task::spawn_blocking(move || {
+            let caches = ChainCaches {
+                mem_cache: &mem_cache,
+                zones: &zones,
+                commitments: &commitments,
+            };
+            load_chain(&store, &ckb, caches, window, tip)
+        })
+        .await
+        .map_err(|e| ApiError::internal(format!("pipeline chain load panicked: {e}")))??
     };
 
     let mut pays = HashMap::new();

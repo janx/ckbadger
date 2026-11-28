@@ -643,6 +643,7 @@ async fn get_proposal_graph(
         ))
     })?;
     let store = state.store.clone();
+    let zones = state.proposal_zones.clone();
     let resolved: Vec<(ZoneProposal, Vec<ProposalCommitment>)> =
         tokio::task::spawn_blocking(move || -> Result<_, String> {
             let tip = store
@@ -652,9 +653,9 @@ async fn get_proposal_graph(
                     format!("block {block_number} graph: indexed block exists without a tip")
                 })?
                 .0;
-            let zone = canonical_zone(&node, &store, tip, block_number)?;
+            let zone = canonical_zone(&node, &store, &zones, tip, block_number)?;
             let commitments = resolve_block_proposals(&store, window, block_number, &zone, |n| {
-                canonical_zone(&node, &store, tip, n)
+                canonical_zone(&node, &store, &zones, tip, n)
             })?;
             Ok(zone.into_iter().zip(commitments).collect())
         })

@@ -103,6 +103,12 @@ pub struct AppState {
     pub mem_cache: InMemoryCache,
     /// `/pipeline`'s verified cellbase payments, bounded, by paying block hash.
     pub pipeline_pays: Arc<routes::PipelinePaysCache>,
+    /// Canonical proposal zones by block hash, for the proposal routes'
+    /// resolver (READ-Q2 Q2-5).
+    pub proposal_zones: Arc<routes::ProposalZoneCache>,
+    /// `/pipeline`'s shown blocks' resolved proposals, by the store's tip
+    /// hash they were resolved at (READ-Q2 Q2-5).
+    pub pipeline_commitments: Arc<routes::PipelineCommitmentsCache>,
     /// `/addresses/{addr}/cells?class=dao&order=capacity`: each owner's
     /// ordered DAO subset, per canonical tip (BA-34).
     pub dao_capacity_memo: Arc<routes::DaoCapacityMemo>,
@@ -433,6 +439,8 @@ pub async fn try_create_app(config: AppConfig) -> anyhow::Result<(Arc<AppState>,
         ckb_db_cleanup: config.ckb_db_cleanup,
         mem_cache,
         pipeline_pays: Arc::new(routes::PipelinePaysCache::new()),
+        proposal_zones: Arc::new(routes::ProposalZoneCache::new()),
+        pipeline_commitments: Arc::new(routes::PipelineCommitmentsCache::new()),
         dao_capacity_memo: Arc::new(routes::DaoCapacityMemo::new()),
         activity_window: Default::default(),
         asset_cache_warmup_error: Arc::new(RwLock::new(None)),

@@ -45,7 +45,8 @@ pub use address_holdings::DaoCapacityMemo;
 pub use dao::DaoDepositorRanking;
 pub use fiber::FiberView;
 pub use forks::ForkView;
-pub use pipeline::{PipelinePaysCache, PIPELINE_TIP_WAIT};
+pub use pipeline::{PipelineCommitmentsCache, PipelinePaysCache, PIPELINE_TIP_WAIT};
+pub use proposal_window::ProposalZoneCache;
 
 /// Every `/api/v1` route.
 pub fn api_routes() -> Router<Arc<AppState>> {

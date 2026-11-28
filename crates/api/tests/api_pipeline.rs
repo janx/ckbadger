@@ -1265,6 +1265,80 @@ async fn test_pipeline_cellbase_rewards_are_cached_per_paying_block() {
     );
 }
 
+/// Lane Q, second fix round (READ-Q2 Q2-5): what each shown block's
+/// proposals committed is kept for as long as the store's tip hash is the one
+/// it was computed at, so a poll at one tip reads nothing of the resolver; a
+/// new tip resolves again. The probe: after the first poll a hash-map row of
+/// a second transaction under 15's proposed id appears at block 13 (no
+/// indexer writes a row below its tip; it stands for "what the resolver
+/// would read"). The second poll at tip 14 does not see it; at tip 15 it is
+/// read.
+#[tokio::test]
+async fn pipeline_resolves_the_shown_proposals_once_a_tip() {
+    let waiting_id = [0xC5; 10];
+    let chain = FixtureChain::build(
+        15,
+        specs(vec![(
+            12,
+            BlockSpec {
+                proposals: vec![ProposalShortId::new(waiting_id)],
+                ..Default::default()
+            },
+        )]),
+    );
+    let fixture = pipeline_app_with(
+        &chain,
+        StoreSeed {
+            indexed_tip: Some(14),
+            ..Default::default()
+        },
+        &chain.blocks,
+        true,
+        Some(PoolRpc {
+            tip_number: 14,
+            tip_hash: chain.hash_hex(14),
+            pending: vec![],
+            proposed: vec![],
+        }),
+    )
+    .await;
+    let (status, first) = get_json(&fixture.app, "/pipeline").await;
+    assert_eq!(status, StatusCode::OK, "got {first}");
+    let chip = |json: &serde_json::Value| {
+        proposal_json(block_json(json, 12), &ProposalShortId::new(waiting_id)).clone()
+    };
+    assert_eq!(chip(&first)["state"], "waiting", "{first}");
+
+    let twin = pool_hash(waiting_id, 0x5C);
+    let mut batch = StoreBatch::new(fixture.store.as_ref());
+    batch.put_tx_hash_map(&twin, 14, 1);
+    batch.commit().unwrap();
+
+    let (status, second) = get_json(&fixture.app, "/pipeline").await;
+    assert_eq!(status, StatusCode::OK, "got {second}");
+    assert_eq!(chip(&second), chip(&first), "one tip, one resolution");
+
+    index_block(&fixture.store, &chain, 15);
+    Mock::given(method("POST"))
+        .and(body_partial_json(
+            serde_json::json!({ "method": "tx_pool_info" }),
+        ))
+        .respond_with(pool_info_at(15, &chain.hash_hex(15)))
+        .with_priority(1)
+        .mount(&fixture.server)
+        .await;
+    let (status, third) = get_json(&fixture.app, "/pipeline").await;
+    assert_eq!(status, StatusCode::OK, "got {third}");
+    assert_eq!(third["tip"]["number"], 15, "{third}");
+    assert_eq!(chip(&third)["state"], "committed", "{third}");
+    assert_eq!(
+        chip(&third)["commitments"][0]["txHash"],
+        hex32(twin),
+        "{third}"
+    );
+    assert_eq!(chip(&third)["commitments"][0]["block"], 14, "{third}");
+}
+
 #[tokio::test]
 async fn test_pipeline_committed_tx_without_proposal_fails() {
     let unproposed = fixture_tx(21, 0);
