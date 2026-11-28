@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api, isNotFoundApiError, type MnftItemDetail } from '@/lib/api';
 import { isBadRequestApiError } from '@/lib/api-errors';
 import { hexBytes } from '@/lib/hex-bytes';
+import { clipLabel } from '@/lib/shorten';
 import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
 import { eventHeadword, eventWord } from '@/lib/event-words';
 import { getMnftClassDetailHref } from '@/lib/detail-routes';
@@ -92,7 +93,10 @@ export function MnftTokenIdentity({ id }: { id: string }) {
  * as a Spore object's picture is. It was a box in the body, its two lines on two centre axes, the
  * right 45 % of it empty.
  */
-/** The most characters of a data: renderer's declared type the page writes (READ-M3 M3-2). */
+/**
+ * The most characters of a data: renderer's declared type the page writes, its ellipsis counted
+ * (READ-M3 M3-2; cut by `clipLabel`, the one cut of a label).
+ */
 const DATA_TYPE_SHOWN = 64;
 
 export function MnftRenderer({ renderer, subject }: { renderer: string | null; subject: string }) {
@@ -105,12 +109,13 @@ export function MnftRenderer({ renderer, subject }: { renderer: string | null; s
   // render and took the token page down). Read by index, no expression over the text.
   const value = renderer.trim();
   if (value.slice(0, 5).toLowerCase() === 'data:') {
-    const length = unitText(formatCount(value.length, 'character'));
+    const length = formatCount(value.length, 'character');
     const comma = value.indexOf(',');
     if (comma < 0)
       return (
         <p className="text-text text-small max-w-measure">
-          Its class’s renderer is a data: address with no comma, {length}, which names no file.
+          Its class’s renderer is a data: address with no comma, {unitText(length)}, which names no
+          file.
         </p>
       );
     const head = value.slice(5, comma);
@@ -119,10 +124,9 @@ export function MnftRenderer({ renderer, subject }: { renderer: string | null; s
     return (
       <p className="text-text text-small max-w-measure">
         Its class’s renderer is a data: address of{' '}
-        <span className="[overflow-wrap:anywhere]">
-          {type.length > DATA_TYPE_SHOWN ? `${type.slice(0, DATA_TYPE_SHOWN)}…` : type}
-        </span>
-        , {length}.
+        {/* the one cut of a label, by graphemes, the ellipsis counted in the budget */}
+        <span className="[overflow-wrap:anywhere]">{clipLabel(type, DATA_TYPE_SHOWN)}</span>,{' '}
+        {unitText(length)}.
       </p>
     );
   }

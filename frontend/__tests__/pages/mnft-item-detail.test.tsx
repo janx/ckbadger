@@ -486,7 +486,8 @@ describe('a class renderer that is a data: address', () => {
     const said = await draw(`data:${'a'.repeat(60_000)},x`);
     expect(said.textContent!.length).toBeLessThan(200);
     expect(said).toHaveTextContent(
-      /^Its class’s renderer is a data: address of a{64}…, 60,007\scharacters\.$/
+      // 64 characters with the ellipsis (the one cut of a label, clipLabel: follow-up of the gates)
+      /^Its class’s renderer is a data: address of a{63}…, 60,007\scharacters\.$/
     );
     expect(said.querySelector('[class*="overflow-wrap:anywhere"]')).not.toBeNull();
   });
