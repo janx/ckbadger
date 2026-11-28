@@ -1,7 +1,12 @@
-import { useId, useLayoutEffect, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { fontPx, textPx } from '@/lib/type-metrics';
-import { STICKY_RAIL } from '@/components/layout/sticky-header';
+import {
+  RAIL_TOP_MD,
+  STICKY_RAIL,
+  STICKY_RAIL_MD,
+  useRailSeenWhole,
+} from '@/components/layout/sticky-header';
 import { ClassMark } from '@/components/ui/class-mark';
 import { AppLink } from '@/components/ui/app-link';
 import { DetailTier2 } from '@/components/ui/detail-layout';
@@ -172,14 +177,7 @@ export function AssetDetailShell({
       {media ? (
         <div className="grid min-w-0 items-start gap-8 md:grid-cols-[300px_minmax(0,1fr)]">
           <div className="min-w-0 space-y-3 md:col-start-2 md:row-start-1">{titleBlock}</div>
-          {/* the picture stays beside a long title column (an object of many traits) as the facts
-              rail does beside tier 1 (lane M, sixth round, closing C1) */}
-          <div
-            data-hero-media
-            className="min-w-0 md:sticky md:top-[calc(var(--sticky-header-h)+1rem)] md:col-start-1 md:row-start-1"
-          >
-            {media}
-          </div>
+          <HeroMedia>{media}</HeroMedia>
         </div>
       ) : (
         titleBlock
@@ -238,6 +236,25 @@ export function AssetDetailShell({
         {feed && <div className="mt-12 min-w-0">{feed}</div>}
         {tier2 && <DetailTier2>{tier2}</DetailTier2>}
       </main>
+    </div>
+  );
+}
+/**
+ * The head's picture column (OB-14). It stays beside a long title column (an object of many
+ * traits) as the facts rail does beside tier 1 (lane M, sixth round, closing C1), where the window
+ * shows it whole; in a shorter one it scrolls with its column (seventh round, READ-M6 M6-5: stuck,
+ * its foot stood under the status line for as long as the title column was the longer).
+ */
+function HeroMedia({ children }: { children: ReactNode }) {
+  const column = useRef<HTMLDivElement>(null);
+  const whole = useRailSeenWhole(column);
+  return (
+    <div
+      ref={column}
+      data-hero-media
+      className={cn('min-w-0 md:col-start-1 md:row-start-1', whole ? STICKY_RAIL_MD : RAIL_TOP_MD)}
+    >
+      {children}
     </div>
   );
 }
