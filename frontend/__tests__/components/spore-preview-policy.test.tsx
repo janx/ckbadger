@@ -13,7 +13,7 @@ describe('an on-chain SVG', () => {
     'is an image of a data: address holding its bytes, in no frame (%s)',
     (physicality) => {
       const { container } = render(
-        <SporePreview preview={{ type: 'svg', markup }} physicality={physicality} />
+        <SporePreview preview={{ type: 'svg', markup, within: false }} physicality={physicality} />
       );
       expect(container.querySelector('iframe')).toBeNull();
       const img = container.querySelector('img')!;
