@@ -18,6 +18,7 @@ import {
 } from '@/components/transaction/what-moved';
 import { ROW_LINE_PX } from '@/lib/type-metrics';
 import { ribbonWeight } from '@/lib/tx-flows';
+import { FLOW_COLORS } from '@/lib/design-tokens';
 import { seededAddress } from '@/__tests__/utils/ckb-address';
 import type { GlobalActivity, ItemDelta } from '@/lib/api';
 import { activityRead, ITEM_TYPE, type WrittenParty } from '@/__tests__/utils/activity-read';
@@ -624,7 +625,7 @@ describe('What moved · a ribbon’s weight never stands for a fee (closing P1-1
       '[data-flow-end="party"] > span[aria-hidden="true"]'
     ) as HTMLElement;
     expect(bar.className).not.toMatch(/border-dashed/);
-    expect(bar.style.background).toBe('var(--c-flow-ckb)');
+    expect(bar.style.background).toBe(FLOW_COLORS.ckb);
   });
 
   // Red before the fix: the miner's ribbon was 2 px plus its share of its side (18 px here).
@@ -742,9 +743,11 @@ describe('What moved · a ribbon’s weight never stands for a fee (closing P1-1
     );
     const frame = screen.getByTestId('tx-what-moved');
     expect(frame).toHaveAttribute('data-form', 'list');
+    // the step by its own paths, its shaft and its head (READ-P P5 (c): not the flow's first
+    // hidden svg, which a party's reference standing before it could be)
     const step = (flow: Element) => {
-      const svg = flow.querySelector('svg[aria-hidden="true"]')!;
-      const [line, head] = Array.from(svg.querySelectorAll('path'));
+      const line = flow.querySelector('svg path[d="M6 0v15"]')!;
+      const head = flow.querySelector('svg path[d="M0 14l6 8 6-8z"]')!;
       return {
         stroke: line.getAttribute('stroke'),
         dash: line.getAttribute('stroke-dasharray'),
@@ -763,11 +766,7 @@ describe('What moved · a ribbon’s weight never stands for a fee (closing P1-1
     // beside a real transfer the step keeps the asset's ink, solid
     renderAt(358);
     const sale = screen.getByTestId('tx-what-moved').querySelector('[data-flow="ckb"]')!;
-    expect(step(sale)).toEqual({
-      stroke: 'var(--c-flow-ckb)',
-      dash: null,
-      head: 'var(--c-flow-ckb)',
-    });
+    expect(step(sale)).toEqual({ stroke: FLOW_COLORS.ckb, dash: null, head: FLOW_COLORS.ckb });
   });
 });
 

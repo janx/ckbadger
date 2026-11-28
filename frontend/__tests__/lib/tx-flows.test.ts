@@ -640,6 +640,19 @@ describe('sideWeights: a ribbon’s weight never stands for a fee (closing P1-1)
     const flows = txFlows({ hash: HASH, activity: a, fee: '64119', compensation: null });
     expect(feeOnlyFlow(flows[0])).toBe(true);
     expect(onlyFeeMoved(a, flows)).toBe(true);
+    // READ-P P5 (a): and asks one thing more, held here: compensation that entered a flow which
+    // reached no party (0x80436e0f…24e9, 1,540 shannons under a fee of 57,275) is not "only the
+    // fee", with no protocol step in the activity. The page meets compensation only beside a DAO
+    // step, which says no first; the clause is held all the same, the one place it decides.
+    const claim = activity([party('claim2', '-55735')]);
+    const claimFlows = txFlows({
+      hash: HASH,
+      activity: claim,
+      fee: '57275',
+      compensation: BigInt(1540),
+    });
+    expect(feeOnlyFlow(claimFlows[0])).toBe(true);
+    expect(onlyFeeMoved(claim, claimFlows)).toBe(false);
   });
 });
 
