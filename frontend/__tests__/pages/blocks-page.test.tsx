@@ -406,6 +406,36 @@ describe('BlocksPage · Blocks v3 board', () => {
     });
   });
 
+  // Lane T (the closing review's P2-2, A8: at 1440 the table's last figure ended at x 1310, 24 px
+  // short of the frame's edge at 1336, under a legend and a rule that end there). A bar's figure
+  // box was the digits of the page's own scale ("10,000,000", 10ch) in a column budgeted for the
+  // widest scale ("4,000,000,000"), and a bar column's content stands at its left: so the figure
+  // ended where the scale's digits did. It is the column's room after its track and gap, so the
+  // figure, right-aligned in it, ends on the column's end, the last column's on the frame's edge.
+  // Pinned: the declared widths (jsdom lays nothing out); the probe measures 1336 in Chrome.
+  it('ends each bar column’s figure on its column’s end, the last on the frame’s edge (closing P2-2)', async () => {
+    render(<BlocksPage />);
+    const table = await screen.findByRole('table', { name: 'Latest blocks' });
+    const cols = Array.from(table.querySelectorAll('col')).map((c) =>
+      Number.parseFloat((c as HTMLElement).style.width)
+    );
+    const [sizeColumn, cyclesColumn] = cols.slice(-2);
+    expect([sizeColumn, cyclesColumn]).toEqual([145, 160]);
+    const bars = Array.from(table.querySelectorAll<HTMLElement>('tbody [data-aligned-bar]'));
+    expect(bars).toHaveLength(4);
+    bars.forEach((bar, i) => {
+      const track = Number.parseFloat(bar.querySelector<HTMLElement>('[data-track]')!.style.width);
+      const figure = bar.lastElementChild as HTMLElement;
+      expect(figure).toHaveClass('text-right');
+      expect(figure.style.width).toMatch(/px$/);
+      // Size, then Cycles, on each row: track, gap and figure fill the column, Size's 16 px gap
+      // after them, none after Cycles, the last column
+      expect(track + 10 + Number.parseFloat(figure.style.width)).toBe(
+        i % 2 ? cyclesColumn : sizeColumn - 16
+      );
+    });
+  });
+
   it('shows the legend for block overhead and user transactions (BA-04)', async () => {
     render(<BlocksPage />);
     const legend = await screen.findByLabelText('Legend');

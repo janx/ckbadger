@@ -79,6 +79,30 @@ const CYCLES_SCALE = resourceScale([MAX_BLOCK_CYCLES]).toLocaleString('en-US');
 const SIZE_TRACK = COUNT_TRACK_PX;
 const CYCLES_TRACK = COUNT_TRACK_PX;
 
+/**
+ * The bar columns of the wide table. Size: the 48 px track (its head's ticks in the tick form, "0 …
+ * 1.5M"), the bar's 10 px gap, the scale's figure ("1,500,000": genesis's 1,236,271 bytes; 9
+ * characters at 13 px, 70.2) and the gap: 144.2. It was 182 on a 120 px track and held a scale of
+ * four characters. Cycles: the 48 px track (its head's ticks, "0 … 4B": the 3,500,000,000-cycle
+ * limit), the 10 px gap and the scale's figure ("4,000,000,000", 13 characters at 13 px, 101.4);
+ * the last column, no gap after it: 159.4. It was 196 on a 120 px track and held a scale of six
+ * characters.
+ */
+const SIZE_COLUMN = columnPx(
+  SIZE_TRACK + BAR_FIGURE_GAP + textPx(SIZE_SCALE.length, fontPx('small')) + CELL_GAP_PX
+);
+const CYCLES_COLUMN = columnPx(
+  CYCLES_TRACK + BAR_FIGURE_GAP + textPx(CYCLES_SCALE.length, fontPx('small'))
+);
+/**
+ * Each bar's figure box: its column's room after the track and its gap (and, for Size, the column's
+ * gap), so the figure, right-aligned in it, ends on its column's end and the last column's on the
+ * frame's edge (lane T, the closing review's P2-2: the box was the digits of the page's own scale,
+ * "10,000,000", and the last figure ended 24 px short of the edge, at x 1310 of 1336).
+ */
+const SIZE_FIGURE = SIZE_COLUMN - CELL_GAP_PX - SIZE_TRACK - BAR_FIGURE_GAP;
+const CYCLES_FIGURE = CYCLES_COLUMN - CYCLES_TRACK - BAR_FIGURE_GAP;
+
 /** A block row's key: its hash (a block a reorg replaced at its height is another row). */
 const blockKey = (block: Block) => block.hash;
 
@@ -258,12 +282,8 @@ export default function BlocksPage() {
       key: 'size',
       label: 'Size, bytes',
       header: <ScaleHeader label="Size, bytes" scale={sizeScale} trackWidth={SIZE_TRACK} />,
-      // The 48 px track (its head's ticks in the tick form, "0 … 1.5M"), the bar's 10 px gap, the
-      // scale's figure ("1,500,000": genesis's 1,236,271 bytes; 9 characters at 13 px, 70.2) and
-      // the gap: 144.2. It was 182 on a 120 px track and held a scale of four characters.
-      minWidth: columnPx(
-        SIZE_TRACK + BAR_FIGURE_GAP + textPx(SIZE_SCALE.length, fontPx('small')) + CELL_GAP_PX
-      ),
+      // SIZE_COLUMN: the track, its gap, the widest scale's figure and the gap
+      minWidth: SIZE_COLUMN,
       className: 'whitespace-nowrap',
       render: (block) => (
         <ResourceBar
@@ -272,6 +292,7 @@ export default function BlocksPage() {
           overhead={block.overheadSize}
           scale={sizeScale}
           trackWidth={SIZE_TRACK}
+          figureWidth={SIZE_FIGURE}
         />
       ),
     },
@@ -279,13 +300,8 @@ export default function BlocksPage() {
       key: 'cycles',
       label: 'Cycles',
       header: <ScaleHeader label="Cycles" scale={cyclesScale} trackWidth={CYCLES_TRACK} />,
-      // The 48 px track (its head's ticks in the tick form, "0 … 4B": the 3,500,000,000-cycle
-      // limit), the 10 px gap and the scale's figure ("4,000,000,000", 13 characters at 13 px,
-      // 101.4); the last column, no gap after it: 159.4. It was 196 on a 120 px track and held a
-      // scale of six characters.
-      minWidth: columnPx(
-        CYCLES_TRACK + BAR_FIGURE_GAP + textPx(CYCLES_SCALE.length, fontPx('small'))
-      ),
+      // CYCLES_COLUMN: the track, its gap and the widest scale's figure; the last column, no gap
+      minWidth: CYCLES_COLUMN,
       className: 'whitespace-nowrap',
       render: (block) =>
         block.cycles === null ? (
@@ -299,6 +315,7 @@ export default function BlocksPage() {
             value={Number(block.cycles)}
             scale={cyclesScale}
             trackWidth={CYCLES_TRACK}
+            figureWidth={CYCLES_FIGURE}
           />
         ),
     },

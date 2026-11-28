@@ -136,6 +136,12 @@ interface ResourceBarProps {
    * px under heads whose ticks ran 120).
    */
   trackWidth?: number;
+  /**
+   * Inline, the width in px of the count's box beside the track (AlignedBar's `displayWidth`); a
+   * column gives its room after the track, so the count ends on the column's end. Default the
+   * scale's digits.
+   */
+  figureWidth?: number;
 }
 
 /** Geometry uses numbers; the printed resource count stays an exact integer. */
@@ -146,6 +152,7 @@ export function ResourceBar({
   overhead,
   stacked = false,
   trackWidth,
+  figureWidth,
 }: ResourceBarProps) {
   if (
     !Number.isSafeInteger(value) ||
@@ -171,6 +178,7 @@ export function ResourceBar({
         label={label}
         scale={scale}
         trackWidth={trackWidth}
+        displayWidth={figureWidth}
         segments={
           overhead === undefined
             ? [{ key: 'value', label, value, tone: 'data' }]
