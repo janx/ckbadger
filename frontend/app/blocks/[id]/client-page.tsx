@@ -1139,7 +1139,9 @@ function proposalsCount(
           : total === 2
             ? 'both committed'
             : 'all committed'
-        : `${n(committed)} committed`;
+        : // a count so far while the window is open, over rows that say "Not committed yet"
+          // (READ-Q2 Q2-8 b)
+          `${n(committed)} committed${windowClosed ? '' : ' so far'}`;
   return `${n(total)}${split} · ${fate}`;
 }
 

@@ -419,13 +419,14 @@ absent while none has stated them. Its `protocol` evidence decodes the same enti
 
 ### blocks (crates/api/src/routes/blocks.rs)
 
-| Method | Path                                 | Handler               | Purpose                                                              |
-| ------ | ------------------------------------ | --------------------- | -------------------------------------------------------------------- |
-| GET    | `/api/v1/blocks`                     | `list_blocks`         | List blocks (cursor-paginated, DESC)                                 |
-| GET    | `/api/v1/blocks/{id}`                | `get_block`           | Get block by number or 0x-prefixed hash (with miner/reward/hardfork) |
-| GET    | `/api/v1/blocks/{id}/fee-stats`      | `get_block_fee_stats` | Per-block fee-rate stats (avg/min/max) and cycles                    |
-| GET    | `/api/v1/blocks/{id}/proposals`      | `get_block_proposals` | List block proposals with linkage to committed transactions          |
-| GET    | `/api/v1/blocks/{id}/uncles/{index}` | `get_block_uncle`     | Full header of the uncle at `index` in canonical block `{id}`        |
+| Method | Path                                 | Handler                   | Purpose                                                              |
+| ------ | ------------------------------------ | ------------------------- | -------------------------------------------------------------------- |
+| GET    | `/api/v1/blocks`                     | `list_blocks`             | List blocks (cursor-paginated, DESC)                                 |
+| GET    | `/api/v1/blocks/{id}`                | `get_block`               | Get block by number or 0x-prefixed hash (with miner/reward/hardfork) |
+| GET    | `/api/v1/blocks/{id}/fee-stats`      | `get_block_fee_stats`     | Per-block fee-rate stats (avg/min/max) and cycles                    |
+| GET    | `/api/v1/blocks/{id}/proposals`      | `get_block_proposals`     | List block proposals with linkage to committed transactions          |
+| GET    | `/api/v1/blocks/{id}/proposal-fees`  | `get_block_proposal_fees` | The fees the block's proposal reward is paid from                    |
+| GET    | `/api/v1/blocks/{id}/uncles/{index}` | `get_block_uncle`         | Full header of the uncle at `index` in canonical block `{id}`        |
 
 **Params**
 
@@ -461,7 +462,13 @@ absent while none has stated them. Its `protocol` evidence decodes the same enti
   detail's `uncles[]` carry the same two time fields. `msAfterSibling` is `null` when
   `sameParentAs` is, or when the uncle's time is no date. Uncles are not canonical blocks, so
   `/blocks/{uncle hash}` stays 404; an unknown index or a non-canonical including block is 404
-- `BlockProposalsResponse` — `{number, window: {from, to, closed}, proposals}`: the window is the
+- `BlockProposalsResponse` — breaking since lane Q (polish batch 4, 2026-11-28): the route
+  answered a bare array of `{proposalIndex, proposalId, uncle, committedTxHash,
+  committedBlockNumber}`; it answers an object, and `committedTxHash` / `committedBlockNumber` are
+  gone (one id may name several transactions: `commitments`). Likewise the proposals graph's node
+  `data.txHash`, `data.commitBlock` and `data.distance` gave way to `data.commitments`, and
+  `/pipeline`'s proposal `committedBlock` to `commitments`. The answer is
+  `{number, window: {from, to, closed}, proposals}`: the window is the
   block's commitment window (`number + closest ..= number + farthest`), `closed` once the store holds
   its last block, read in the same view as the rows, so a row with no commitment is "not committed"
   or "not committed yet" from this one answer. `proposals` is the block's whole proposal zone (its
@@ -1181,11 +1188,11 @@ network store too), no re-sync:
 
 ### graph (crates/api/src/routes/graph.rs)
 
-| Method | Path                                          | Handler              | Purpose                                                                  |
-| ------ | --------------------------------------------- | -------------------- | ------------------------------------------------------------------------ |
-| GET    | `/api/v1/graph/cell/{tx_hash}/{output_index}` | `get_cell_graph`     | Build cell-centric graph (creating tx, inputs at depth>1, consumer)      |
-| GET    | `/api/v1/graph/transaction/{hash}`            | `get_tx_graph`       | Build tx-centric graph (inputs, outputs with live/dead status)           |
-| GET    | `/api/v1/graph/proposals/{block_number}`      | `get_proposal_graph` | Build proposal-commitment graph for a block (window w_close=2, w_far=10) |
+| Method | Path                                          | Handler              | Purpose                                                                        |
+| ------ | --------------------------------------------- | -------------------- | ------------------------------------------------------------------------------ |
+| GET    | `/api/v1/graph/cell/{tx_hash}/{output_index}` | `get_cell_graph`     | Build cell-centric graph (creating tx, inputs at depth>1, consumer)            |
+| GET    | `/api/v1/graph/transaction/{hash}`            | `get_tx_graph`       | Build tx-centric graph (inputs, outputs with live/dead status)                 |
+| GET    | `/api/v1/graph/proposals/{block_number}`      | `get_proposal_graph` | Build proposal-commitment graph for a block (window from the node's consensus) |
 
 **Params**
 
@@ -1200,7 +1207,9 @@ network store too), no re-sync:
   as `/blocks/{id}/proposals`, `/proposal-fees` and `/pipeline`): a proposal node for each id that names
   a committed transaction, its `data.commitments` every such transaction (`txHash`, `commitBlock`,
   `distance`, `inWindow`, `committedOn`); a `commits` link and `committed_count` only for commitments
-  inside the window.
+  inside the window (the block page's tally and the pipeline's chip state count a proposal whose id
+  names any committed transaction). Without the node reader the route answers the error naming the
+  missing configuration, as the three other proposal routes do.
 
 ---
 

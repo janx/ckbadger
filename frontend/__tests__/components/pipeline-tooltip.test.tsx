@@ -289,8 +289,8 @@ describe('the sentence that closes a tip whose mark opens a page', () => {
     const tip = chipTip(block, copy, snapshot);
     expect(tip.rows).toContainEqual(['status', 'committed']);
     expect(tip.rows).toContainEqual([
-      'tx committed in',
-      `#${block.number.toLocaleString('en-US')}, on block #${(block.number - 2).toLocaleString('en-US')}’s own proposal`,
+      'tx 0xa21571e8…fafafa',
+      `committed in #${block.number.toLocaleString('en-US')}, on block #${(block.number - 2).toLocaleString('en-US')}’s own proposal`,
     ]);
     expect(tip.foot).not.toMatch(/expired|Not committed|re-queues or drops/);
     // and a proposal committed later, on its own proposal, reads as before
@@ -298,7 +298,39 @@ describe('the sentence that closes a tip whose mark opens a page', () => {
     const own = proposer.proposals.find((p) => p.state === 'committed')!;
     const ownTip = chipTip(proposer, own, snapshot);
     expect(ownTip.rows).toContainEqual(['status', 'committed later']);
-    expect(ownTip.rows.find(([k]) => k === 'tx committed in')?.[1]).toMatch(/blocks? later\)$/);
+    expect(ownTip.rows.find(([k]) => k.startsWith('tx 0x'))?.[1]).toMatch(
+      /^committed in #[\d,]+ \(\d+\u00a0blocks? later\)$/
+    );
+  });
+
+  // Lane Q, second fix round (READ-Q2 Q2-8 c): under two commitments (two transactions under one
+  // id, RFC 0020) each row names its transaction; the two rows read "tx committed in" with no hash.
+  it('names the transaction of each commitment row', () => {
+    const block = blockAt(T - 1);
+    const id = '0xa21571e8f05e6f328512';
+    const first = `${id}${'fa'.repeat(22)}`;
+    const second = `${id}${'fb'.repeat(22)}`;
+    const twins = {
+      shortId: id,
+      uncleIndex: null,
+      state: 'committed' as const,
+      txHash: first,
+      commitments: [
+        { txHash: first, block: block.number + 2, committedOn: null },
+        { txHash: second, block: block.number + 5, committedOn: null },
+      ],
+    };
+    const tip = chipTip(block, twins, snapshot);
+    expect(tip.rows.filter(([k]) => k.startsWith('tx '))).toEqual([
+      [
+        'tx 0xa21571e8…fafafa',
+        `committed in #${(block.number + 2).toLocaleString('en-US')} (2\u00a0blocks later)`,
+      ],
+      [
+        'tx 0xa21571e8…fbfbfb',
+        `committed in #${(block.number + 5).toLocaleString('en-US')} (5\u00a0blocks later)`,
+      ],
+    ]);
   });
 
   it.each(tipCases)('builds the tip of %s without a word about clicking or pinning', (_, tip) => {

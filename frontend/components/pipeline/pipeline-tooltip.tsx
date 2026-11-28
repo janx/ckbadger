@@ -225,12 +225,13 @@ export function chipTip(b: PipelineBlock, p: PipelineProposal, s: PipelineSnapsh
   // committed within 10 blocks; the pool re-queues or drops the tx", of a committed tx
   const onAnother = p.commitments.some((c) => c.committedOn !== null);
   rows.push(['status', onAnother ? 'committed' : CHIP_WORDS[p.state]]);
+  // One row a committed transaction, named (READ-Q2 Q2-8 c: an id may name two, RFC 0020)
   for (const c of p.commitments) {
     rows.push([
-      'tx committed in',
+      `tx ${shortenHash(c.txHash, 'row')}`,
       c.committedOn
-        ? `${num(c.block)}, ${committedOnText({ block: c.committedOn.block, uncle: c.committedOn.uncleNumber }, num)}`
-        : `${num(c.block)} (${formatCount(c.block - b.number, 'block')} later)`,
+        ? `committed in ${num(c.block)}, ${committedOnText({ block: c.committedOn.block, uncle: c.committedOn.uncleNumber }, num)}`
+        : `committed in ${num(c.block)} (${formatCount(c.block - b.number, 'block')} later)`,
     ]);
   }
   if (p.state !== 'committed' && p.txHash && s.pool) {

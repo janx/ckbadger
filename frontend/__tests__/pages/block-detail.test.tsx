@@ -929,6 +929,39 @@ describe('BlockDetailPage', () => {
     expect(await within(proposals).findByText('1 · none committed yet')).toBeInTheDocument();
   });
 
+  // Lane Q, second fix round (READ-Q2 Q2-8 b): with the window open the heading's count of
+  // committed proposals is a count so far, over rows that say "Not committed yet".
+  it('says “1 committed so far” while the window is open', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 3 });
+    const committed = {
+      txHash: `0x00112233445566778899${'7c'.repeat(22)}`,
+      blockNumber: mockBlock.number + 2,
+      inWindow: true,
+      committedOn: null,
+    };
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(
+        mockBlock.number,
+        [
+          {
+            proposalIndex: 0,
+            proposalId: '0x00112233445566778899',
+            commitments: [committed],
+            uncle: null,
+          },
+          { proposalIndex: 1, proposalId: '0x11112233445566778899', commitments: [], uncle: null },
+          { proposalIndex: 2, proposalId: '0x22112233445566778899', commitments: [], uncle: null },
+        ],
+        { closed: false }
+      )
+    );
+    render(<BlockDetailPage />);
+    const proposals = (await screen.findByRole('heading', { name: 'Proposals' })).closest(
+      'section'
+    )!;
+    expect(await within(proposals).findByText('3 · 1 committed so far')).toBeInTheDocument();
+  });
+
   // Lane Q, second fix round (READ-Q2 Q2-6 a): asked again on each new tip while its window is
   // open is the only way an open page's "Not committed yet" turns into a commitment or into "Not
   // committed in its proposal window": a tip that moves over an open answer asks the proposals

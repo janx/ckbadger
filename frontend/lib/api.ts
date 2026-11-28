@@ -1821,6 +1821,11 @@ interface ProposalCommitmentWindow {
 interface ProposalGraphMetadata {
   sourceBlock: number;
   totalProposals: number;
+  /**
+   * Proposals whose id names a transaction committed INSIDE the block's window (the ones the graph
+   * links); the block page's tally and the pipeline's chip state count any commitment (READ-Q2
+   * Q2-8 a).
+   */
   committedCount: number;
   commitmentWindow: ProposalCommitmentWindow;
 }

@@ -589,9 +589,13 @@ pub struct ProposalGraphResponse {
 pub struct ProposalGraphMetadata {
     pub source_block: i64,
     pub total_proposals: i32,
-    /// Proposals whose id names a transaction committed inside this block's
-    /// window (the graph's commit blocks); a copy committed outside it, on
-    /// another block's proposal, has its node and no "commits" link.
+    /// Proposals whose id names a transaction committed INSIDE this block's
+    /// window (the graph's commit blocks, the ones it draws a "commits" link
+    /// to); a copy committed outside it, on another block's proposal, has its
+    /// node and no link, and is not counted. The block page's tally and the
+    /// pipeline's chip state count a proposal whose id names any committed
+    /// transaction (READ-Q2 Q2-8 a): #21,120,342 is "all committed" on its
+    /// page and 2 of 6 here.
     pub committed_count: i32,
     pub commitment_window: ProposalCommitmentWindow,
 }
