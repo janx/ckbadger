@@ -4,6 +4,7 @@
 // the facts rail (OB-11), one "Live" style (OB-15) and the provenance moved to tier 2 (OB-8).
 import { ckbAddress } from '@/__tests__/utils/ckb-address';
 import { act, render, screen, fireEvent, waitFor, within } from '@/__tests__/utils/test-utils';
+import { STICKY_RAIL_MD } from '@/components/layout/sticky-header';
 import SporeDetailPage from '@/app/objects/[sporeId]/client-page';
 import { api, type ItemCellVersions } from '@/lib/api';
 import { mockItemReads } from '@/__tests__/utils/item-read-fixtures';
@@ -653,50 +654,36 @@ it('stands the facts row in the head beside the picture, after the lede and befo
   // title column is the window's height's, the test below
 });
 
-// Seventh round (READ-M6 M6-5): the picture's column sticks only where it is seen whole, from where
-// it rests under the header to the status line's top. Stuck in a window shorter than itself
-// (1280 × 720: about 575 px of column resting at 125 px, the status line 26 px) its foot (the last
-// sentence, Omiga, Media dependencies; a phone on its side, its button) stood under the status line
-// for as long as the title column was the longer. Measured in Chrome: the hand-back.
-it('sticks the picture beside the title column only in a window that shows its column whole', async () => {
-  const realStyle = window.getComputedStyle;
-  vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
-    const style = realStyle(el, pseudo);
-    if ((el as Element).matches?.('[data-hero-media]'))
-      return { ...style, top: '125px' } as CSSStyleDeclaration;
-    if (el === document.body) return { ...style, paddingBottom: '26px' } as CSSStyleDeclaration;
-    return style;
-  });
+// Seventh round (READ-M6 M6-5), re-ruled in the eighth (READ-M7 M7-1, the lead's choice): the
+// picture's column sticks beside the title column from md up in a window at least so tall, by a
+// media condition in its class, as every rail of the site sticks by a class alone. The seventh
+// round's measured rule switched it to static whenever the column's own height changed (an opened
+// "Media dependencies", a failure's extra line): it jumped out of view under the reader's click.
+// Nothing is measured: the column's height and the window's change nothing in its class. Measured
+// in Chrome: the hand-back.
+it('sticks the picture beside the title column by its class alone, whatever its height', async () => {
   const realBox = HTMLElement.prototype.getBoundingClientRect;
+  let tall = 455;
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
     this: HTMLElement
   ) {
     return this.matches('[data-hero-media]')
-      ? ({ top: 0, bottom: 575, height: 575, left: 0, right: 300, width: 300 } as DOMRect)
+      ? ({ top: 0, bottom: tall, height: tall, left: 0, right: 300, width: 300 } as DOMRect)
       : realBox.call(this);
   });
-  const height = Object.getOwnPropertyDescriptor(window, 'innerHeight')!;
-  try {
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 });
-    await page();
-    const media = screen.getByRole('banner').querySelector('[data-hero-media]')!;
-    // 125 + 575 = 700, over the floor 874: it stays beside the traits as they scroll
-    expect(media).toHaveClass('md:sticky', 'md:top-[calc(var(--sticky-header-h)+1rem)]');
-    // the window shortened to 720 (its floor 694): it scrolls with its column
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 720 });
-    act(() => {
-      window.dispatchEvent(new Event('resize'));
-    });
-    expect(media).not.toHaveClass('md:sticky');
-    // and sticks again where the window shows it whole
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 768 });
-    act(() => {
-      window.dispatchEvent(new Event('resize'));
-    });
-    expect(media).toHaveClass('md:sticky');
-  } finally {
-    Object.defineProperty(window, 'innerHeight', height);
-  }
+  await page();
+  const media = screen.getByRole('banner').querySelector('[data-hero-media]')!;
+  const sticky = STICKY_RAIL_MD.split(' ');
+  expect(media).toHaveClass(...sticky);
+  // the column grows past any window (a disclosure opened in it), and the window shortens:
+  // its class is the same
+  tall = 2000;
+  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 620 });
+  act(() => {
+    window.dispatchEvent(new Event('resize'));
+  });
+  expect(media).toHaveClass(...sticky);
+  expect(media.className).not.toMatch(/(^| )md:sticky( |$)/);
 });
 
 // Sixth round (closing review C11, C12): a fact's helper line is separated parts, each a phrase

@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../utils/test-utils';
 import { Header } from '@/components/layout/header';
+import resolveConfig from 'tailwindcss/resolveConfig';
+import tailwindConfig from '@/tailwind.config';
 import {
   BELOW_STICKY_HEADER,
-  RAIL_TOP_MD,
   STICKY_HEADER_VAR,
   STICKY_RAIL,
   STICKY_RAIL_MD,
-  railSeenWhole,
   stickyHeaderHeight,
 } from '@/components/layout/sticky-header';
 
@@ -70,48 +70,26 @@ describe('sticky header height', () => {
   });
 });
 
-// Lane M, seventh round (READ-M6 M6-5): a rail stuck under the header in a window shorter than
-// itself kept its foot under the status line for as long as it was stuck (the object page's picture
-// at 1280 × 720: its last sentence, Omiga and Media dependencies; on a phone on its side its button).
-// It sticks only where it is seen whole, from where it rests to the page's floor (the window less
-// the body's bottom padding, the status line's room).
-describe('a rail seen whole', () => {
-  const height = Object.getOwnPropertyDescriptor(window, 'innerHeight')!;
-  afterEach(() => {
-    vi.restoreAllMocks();
-    Object.defineProperty(window, 'innerHeight', height);
-    document.body.style.removeProperty('padding-bottom');
-  });
-  const rail = (top: string, tall: number) => {
-    const el = document.createElement('div');
-    el.style.top = top;
-    vi.spyOn(el, 'getBoundingClientRect').mockReturnValue(box(tall));
-    return el;
-  };
-  const windowOf = (px: number) =>
-    Object.defineProperty(window, 'innerHeight', { configurable: true, value: px });
+// Lane M, eighth round (READ-M7 M7-1): the object page's picture sticks as every rail of the site
+// sticks, by a class alone, from md up in a window at least so tall (520 px). The
+// seventh round's measured rule (a ResizeObserver on the column, a MutationObserver on <html>, a
+// resize listener) switched sticky and static whenever the column's own height changed: opening
+// "Media dependencies" in the stuck column at 1366 × 660 threw it about 640 px up, out of view.
+describe('the picture’s rail from md up', () => {
+  const screens = (
+    resolveConfig(tailwindConfig).theme as unknown as { screens: Record<string, string> }
+  ).screens;
+  const media = /^\[@media\(min-width:(\d+px)\)_and_\(min-height:(\d+)px\)\]:sticky$/;
 
-  it('is where it rests and its height reach no lower than the status line’s top', () => {
-    document.body.style.paddingBottom = '26px';
-    windowOf(900);
-    // 125 + 575 = 700, under the floor 900 − 26 = 874
-    expect(railSeenWhole(rail('125px', 575))).toBe(true);
-    // exactly to the floor: seen whole
-    expect(railSeenWhole(rail('125px', 749))).toBe(true);
-    // a 720 px window: its foot 6 px under the status line's top
-    windowOf(720);
-    expect(railSeenWhole(rail('125px', 575))).toBe(false);
-  });
-
-  it('does not stick where it has no resting place', () => {
-    document.body.style.paddingBottom = '26px';
-    windowOf(900);
-    // `top: auto`: below md, or before the header publishes its height
-    expect(railSeenWhole(rail('auto', 10))).toBe(false);
-  });
-
-  it('is STICKY_RAIL’s one form from md up', () => {
-    expect(STICKY_RAIL_MD).toBe(`md:sticky ${RAIL_TOP_MD}`);
-    expect(STICKY_RAIL).toBe(`lg:sticky ${RAIL_TOP_MD.replace(/^md:/, 'lg:')}`);
+  it('sticks by a media condition in its class: Tailwind’s md, and a window at least so tall', () => {
+    const [sticky, top, ...rest] = STICKY_RAIL_MD.split(' ');
+    expect(rest).toEqual([]);
+    const [, minWidth, minHeight] = sticky.match(media)!;
+    expect(minWidth).toBe(screens.md);
+    // a phone on its side (393 to 430 px tall) out, every laptop window (600 px and up) in
+    expect(Number(minHeight)).toBeGreaterThan(430);
+    expect(Number(minHeight)).toBeLessThan(600);
+    // where it rests is STICKY_RAIL's place, with the md prefix
+    expect(top).toBe(STICKY_RAIL.split(' ')[1].replace(/^lg:/, 'md:'));
   });
 });

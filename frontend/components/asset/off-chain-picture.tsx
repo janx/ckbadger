@@ -148,8 +148,10 @@ export interface OffChainPictureProps {
  * then, with no referrer) and draws it in the same well, so nothing on the page moves when the
  * host answers. From md up the well is its square in every state; on a phone it is its button
  * alone until the click, which gives it the square for the plate's life (reading, loaded, failed,
- * refused), the one change of its height and the reader's own (seventh round, READ-M6 M6-1). A
- * failed read says why, in the well, and offers the click
+ * refused), the one change of its height and the reader's own (seventh round, READ-M6 M6-1). The
+ * sentence under it that says what was asked of the host stands in one cell with every other the
+ * plate can say, its box the tallest's, so the caption keeps its height too (eighth round, READ-M7
+ * M7-2). A failed read says why, in the well, and offers the click
  * again. The state is this plate's own: no storage, no cookie, no shared cache; a page opened anew
  * starts unloaded. A picture at a place this page names no way to load from (IPFS, Arweave) is said
  * only: no control, and no empty well.
@@ -196,6 +198,41 @@ function webWords(host: string, load: Load, asked: boolean): string {
   if (load.state === 'failed')
     return `Asked of ${host}, with no referrer; ${load.again ? 'a click asks again. ' : ''}This page keeps nothing.`;
   return `Asked of ${host} on the click, with no referrer; this page keeps nothing.`;
+}
+
+/**
+ * Every sentence the plate's state can say of its host, in the order of a plate's life, by the two
+ * functions above (lane M, eighth round, READ-M7 M7-2): they stand in one cell, the current one
+ * seen, so the sentence's box is as tall as its tallest state and nothing under the plate moves
+ * when the host answers.
+ */
+function hostSentences(picture: ObjectPicture, host: string): string[] {
+  const idle: Load = { state: 'idle' };
+  const loading: Load = { state: 'loading', read: 0, total: 1 };
+  const loaded: Load = { state: 'loaded', src: '' };
+  const again: Load = { state: 'failed', reason: '', again: true };
+  const refused: Load = { state: 'failed', reason: '', again: false };
+  // a web file's failure always offers the click again (`failed`'s default)
+  if (picture.kind === 'web')
+    return [
+      webWords(host, idle, false),
+      webWords(host, loading, true),
+      webWords(host, again, true),
+    ];
+  const tail = `: ${inscriptionTail(picture)}`;
+  return [
+    inscriptionWords(host, idle, false, false),
+    inscriptionWords(host, loading, false, false),
+    inscriptionWords(host, loaded, true, true),
+    inscriptionWords(host, again, true, false),
+    inscriptionWords(host, refused, true, false),
+    inscriptionWords(host, refused, false, false),
+  ].map((words) => words + tail);
+}
+
+/** What an inscription's sentence says after its host's words, the same in every state. */
+function inscriptionTail(picture: ObjectPicture): string {
+  return `CKB names the Bitcoin ${picture.kind === 'layered' && new Set(picture.layers.map((l) => l.txid)).size > 1 ? 'transactions' : 'transaction'}, and this page cannot check the picture against Bitcoin.`;
 }
 
 export function OffChainPicture(props: OffChainPictureProps) {
@@ -328,6 +365,17 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
   // stayed its button's 68 px while it read and grew to 300 px, or by a failure's lines, when the
   // host answered)
   const clicked = load.state !== 'idle';
+  // what the plate says of its host now, among every sentence it can say (eighth round, READ-M7
+  // M7-2): a state the list does not hold is a bug in the list, said at once
+  const sentences = host === null ? [] : hostSentences(picture, host);
+  const said =
+    host === null
+      ? null
+      : picture.kind === 'web'
+        ? webWords(host, load, asked.current)
+        : `${inscriptionWords(host, load, asked.current, read.current)}: ${inscriptionTail(picture)}`;
+  if (said !== null && !sentences.includes(said))
+    throw new Error(`${subject}: the plate says "${said}", which its sentences do not hold`);
   return (
     <figure ref={figure} tabIndex={-1} data-off-chain-picture="" className="m-0 min-w-0 space-y-3">
       {/* the read announced, in a region there before it changes (READ-M M13) */}
@@ -377,13 +425,15 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
             />
           )}
           {load.state !== 'loaded' && (
-            // in the square's foot from md up, and on a phone from the click on (a failure's words
-            // inside the square, not under it); before the click on a phone the controls are the
-            // short well itself
+            // in the square's foot from md up; on a phone at its head, the button where it was
+            // tapped and a failure's words under it (eighth round, READ-M7 M7-3: at the foot, the
+            // click sent the button 232 px down, under the fold when tapped low): the column
+            // reversed and packed to its end, which reversed is the top; inside the square from the
+            // click on, and before it on a phone the controls are the short well itself
             <div
               data-well-controls=""
               className={cn(
-                'flex flex-col items-start justify-end gap-2 p-4',
+                'flex flex-col-reverse items-start justify-end gap-2 p-4 md:flex-col',
                 clicked ? 'absolute inset-0' : 'md:absolute md:inset-0'
               )}
             >
@@ -429,15 +479,29 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
             <UndrawnParts count={picture.undrawnParts} className="block" />{' '}
           </>
         )}
-        <span className="block">
-          {host !== null
-            ? picture.kind === 'web'
-              ? webWords(host, load, asked.current)
-              : `${inscriptionWords(host, load, asked.current, read.current)}: CKB names the Bitcoin ${picture.kind === 'layered' && new Set(picture.layers.map((l) => l.txid)).size > 1 ? 'transactions' : 'transaction'}, and this page cannot check the picture against Bitcoin.`
-            : picture.kind === 'elsewhere'
+        {host !== null ? (
+          // one cell, every sentence the plate's state can say, the current one seen and heard:
+          // the box is its tallest state's at every width (eighth round, READ-M7 M7-2: at 412 the
+          // loaded sentence was a line shorter, and the page under the plate moved at the host's
+          // moment)
+          <span data-state-sentence="" className="grid">
+            {sentences.map((sentence) => (
+              <span
+                key={sentence}
+                aria-hidden={sentence === said ? undefined : true}
+                className={cn('col-start-1 row-start-1', sentence !== said && 'invisible')}
+              >
+                {sentence}
+              </span>
+            ))}
+          </span>
+        ) : (
+          <span className="block">
+            {picture.kind === 'elsewhere'
               ? 'This page names no way to load it from there.'
               : 'The Bitcoin network of testnet inscriptions is not established, so it is not loaded here.'}
-        </span>
+          </span>
+        )}
       </figcaption>
     </figure>
   );

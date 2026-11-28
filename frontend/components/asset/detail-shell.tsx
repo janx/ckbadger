@@ -1,13 +1,8 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useState, type ReactNode } from 'react';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { useFromXl } from '@/hooks/useFromMd';
 import { fontPx, foreignTextPx } from '@/lib/type-metrics';
-import {
-  RAIL_TOP_MD,
-  STICKY_RAIL,
-  STICKY_RAIL_MD,
-  useRailSeenWhole,
-} from '@/components/layout/sticky-header';
+import { STICKY_RAIL, STICKY_RAIL_MD } from '@/components/layout/sticky-header';
 import { ClassMark } from '@/components/ui/class-mark';
 import { AppLink } from '@/components/ui/app-link';
 import { DetailTier2 } from '@/components/ui/detail-layout';
@@ -242,19 +237,13 @@ export function AssetDetailShell({
 }
 /**
  * The head's picture column (OB-14). It stays beside a long title column (an object of many
- * traits) as the facts rail does beside tier 1 (lane M, sixth round, closing C1), where the window
- * shows it whole; in a shorter one it scrolls with its column (seventh round, READ-M6 M6-5: stuck,
- * its foot stood under the status line for as long as the title column was the longer).
+ * traits) as the facts rail does beside tier 1 (lane M, sixth round, closing C1), from md up in a
+ * window at least 520 px tall (`STICKY_RAIL_MD`), by its class alone (eighth round, READ-M7 M7-1:
+ * the seventh round's measured rule threw it out of view when a disclosure in it opened).
  */
 function HeroMedia({ children }: { children: ReactNode }) {
-  const column = useRef<HTMLDivElement>(null);
-  const whole = useRailSeenWhole(column);
   return (
-    <div
-      ref={column}
-      data-hero-media
-      className={cn('min-w-0 md:col-start-1 md:row-start-1', whole ? STICKY_RAIL_MD : RAIL_TOP_MD)}
-    >
+    <div data-hero-media className={cn('min-w-0 md:col-start-1 md:row-start-1', STICKY_RAIL_MD)}>
       {children}
     </div>
   );
@@ -369,8 +358,13 @@ export function AssetMetrics({
             data-wide={m.wide ? '' : undefined}
             className={cn(
               'min-w-0',
-              (m.wide || tooWide.has(m.label)) &&
-                (beside ? 'col-span-2 xl:col-span-1' : 'col-span-2 lg:col-span-1')
+              // beside a picture, a fact the measure gives the row takes two of the three tracks
+              // from xl, where the measure is taken in thirds (lane M, eighth round, READ-M7 M7-5:
+              // it kept its third, and the measure decided nothing there); a sentence's fact is one
+              beside && tooWide.has(m.label)
+                ? 'col-span-2'
+                : (m.wide || tooWide.has(m.label)) &&
+                    (beside ? 'col-span-2 xl:col-span-1' : 'col-span-2 lg:col-span-1')
             )}
             title={m.title}
           >

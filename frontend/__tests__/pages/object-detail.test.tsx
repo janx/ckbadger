@@ -525,3 +525,17 @@ it('stays drawn when the finished decode asks again for a DNA read that failed',
   expect(states.at(-1)).toBe('page');
   expect(states.slice(states.indexOf('page'))).toEqual(['page']);
 });
+
+// Lane M, eighth round (READ-M7 M7-7 e): a DOB object in no collection had its DNA heading alone
+// (its collection read is never asked); its body says why no variants are drawn.
+it('says in the DNA section that an object in no collection has no variants to compare', async () => {
+  vi.mocked(api.getSporeObject).mockResolvedValue({ ...sporeDetailProducer, clusterId: null });
+  const { container } = render(<SporeDetailPage sporeId={id} />);
+  await screen.findByRole('heading', { level: 1 });
+  const dna = await waitFor(() => {
+    const section = container.querySelector('section[aria-labelledby="h-dna"]');
+    expect(section).not.toBeNull();
+    return section!;
+  });
+  expect(dna).toHaveTextContent('It is in no collection: there are no variants to compare.');
+});
