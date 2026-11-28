@@ -235,7 +235,8 @@ async fn cell_versions_of_an_edited_did_document_read_the_local_ckb_store() {
 
 /// Third fix round of the object lane (READ-M3 M3-8 e): an API with no local CKB
 /// store reader cannot read the two documents of an edit, and says so, naming
-/// the reader and the version.
+/// the reader, the edit's transaction and the version it reads first (the
+/// document before the edit, the mint's output).
 #[tokio::test]
 async fn cell_versions_of_an_edited_did_document_need_the_local_ckb_store_reader() {
     let (store, id) = history_fixture_with_corrupt_script(Some("data"));
@@ -253,8 +254,9 @@ async fn cell_versions_of_an_edited_did_document_need_the_local_ckb_store_reader
     let message = json["message"].as_str().unwrap();
     assert!(
         message.contains(&format!("item=0x{}", hex::encode(&id)))
+            && message.contains(&format!("transaction=0x{}", hex::encode([0x52; 32])))
             && message.contains("protocol data requires local CKB RocksDB reader")
-            && message.contains(&format!("0x{}:0", hex::encode([0x52; 32]))),
+            && message.contains(&format!("0x{}:0", hex::encode([0x51; 32]))),
         "{json}"
     );
 }
