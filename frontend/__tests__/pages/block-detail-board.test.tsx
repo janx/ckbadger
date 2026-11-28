@@ -234,6 +234,8 @@ beforeEach(() => {
       proposalId: '0xd42214475044ac71888b',
       committedTxHash: h('d4'),
       committedBlockNumber: N + 2,
+      committedOutsideWindow: null,
+      committedOn: null,
       uncle: null,
     },
     {
@@ -241,6 +243,8 @@ beforeEach(() => {
       proposalId: '0x6feb58e242396aae0567',
       committedTxHash: h('6f'),
       committedBlockNumber: N + 2,
+      committedOutsideWindow: null,
+      committedOn: null,
       uncle: null,
     },
   ]);
@@ -693,13 +697,16 @@ describe('Block board · second tier', () => {
     // limit, the scale written under it and in its line (it was drawn on the blocks list's scale
     // of its neighbours, named in a hover title only, under a line stating the limit's share)
     const bar = await within(facts).findByRole('img', {
-      name: 'Size, bytes: 3,205 of the 597,000 limit, 0.53%: 883 overhead, 2,322 user transactions',
+      name: 'Size, bytes: 3,205 of the 597,000 limit, 0.53%: 883 cellbase and overhead, 2,322 user transactions',
     });
     expect((bar.querySelector('[data-part="overhead"]') as HTMLElement).style.width).toBe(
       `${(883 / 597_000) * 100}%`
     );
     // lane exactness, part B2 (one percentage, cut): 3,205 of 597,000 bytes is 0.5368…%, 0.53%
-    expect(facts).toHaveTextContent('0.53% of the limit · overhead 883 · transactions 2,322');
+    // re-pinned (lane Q, closing B14's "not sure"): the first part holds the cellbase, and says so
+    expect(facts).toHaveTextContent(
+      '0.53% of the limit · cellbase and overhead 883 · user transactions 2,322'
+    );
     expect(facts).toHaveTextContent('Miner client');
     expect(facts).toHaveTextContent('decoded from the cellbase message');
   });
@@ -749,7 +756,7 @@ describe('Block board · second tier', () => {
     const cell = within(facts).getByText('Size, bytes').parentElement as HTMLElement;
     expect(
       within(cell).getByRole('img', {
-        name: 'Size, bytes: 3,205 of the 10,000 limit, 32.05%: 883 overhead, 2,322 user transactions',
+        name: 'Size, bytes: 3,205 of the 10,000 limit, 32.05%: 883 cellbase and overhead, 2,322 user transactions',
       })
     ).toBeInTheDocument();
     const track = cell.querySelector('[data-limit-track]') as HTMLElement;
@@ -758,7 +765,10 @@ describe('Block board · second tier', () => {
       0
     );
     expect(fill).toBeCloseTo(32.05, 9);
-    expect(cell).toHaveTextContent('32.05% of the limit · overhead 883 · transactions 2,322');
+    // re-pinned (lane Q, closing B14's "not sure"): the first part holds the cellbase, and says so
+    expect(cell).toHaveTextContent(
+      '32.05% of the limit · cellbase and overhead 883 · user transactions 2,322'
+    );
     expect(within(cell).getByTestId('block-size-whole')).toHaveTextContent(
       /^3,215 bytes in full; the limit does not count its uncles’ proposals\.$/
     );
@@ -834,6 +844,8 @@ describe('Block board · second tier', () => {
     ).toEqual(['/mainnet/blocks/20827932/uncles/0', `/mainnet/blocks/0x${'95'.repeat(32)}`]);
     expect(uncles).toHaveTextContent('92 ms after its sibling · 0 proposals');
     const proposals = screen.getByRole('heading', { name: 'Proposals' }).closest('section')!;
+    // lane Q (closing P1-2): the heading counts every row it heads and their transactions' fates;
+    // a block with no uncle reads as before
     expect(await within(proposals).findByText('2 · both committed')).toBeInTheDocument();
   });
 

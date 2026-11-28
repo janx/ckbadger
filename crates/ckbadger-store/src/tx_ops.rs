@@ -59,6 +59,48 @@ impl CkbadgerStore {
         }
     }
 
+    /// Every canonical transaction whose hash starts with `prefix`, in hash
+    /// order, with its location: `(tx_hash, block_num, tx_idx)`. One seek of
+    /// the hash map. A proposal short id is such a prefix (RFC 0020: a
+    /// transaction's proposal id is the first bits of its hash), so this is
+    /// how a short id is resolved to the transactions it names.
+    pub fn get_tx_locations_by_hash_prefix(
+        &self,
+        prefix: &[u8],
+    ) -> anyhow::Result<Vec<([u8; 32], i64, i32)>> {
+        anyhow::ensure!(
+            (1..=32).contains(&prefix.len()),
+            "tx_hash_map: a hash prefix is 1 to 32 bytes, got {} (0x{})",
+            prefix.len(),
+            bytes_to_hex(prefix)
+        );
+        let mut found = Vec::new();
+        for row in self.prefix_iterator_cf(self.cf_tx_hash_map(), prefix) {
+            let (key, value) = row.with_context(|| {
+                format!("tx_hash_map: read under prefix 0x{}", bytes_to_hex(prefix))
+            })?;
+            let tx_hash: [u8; 32] = key.as_ref().try_into().map_err(|_| {
+                anyhow!(
+                    "tx_hash_map: key 0x{} is {} bytes, expected 32",
+                    bytes_to_hex(&key),
+                    key.len()
+                )
+            })?;
+            anyhow::ensure!(
+                value.len() == 12,
+                "tx_hash_map: corrupt value length {} (expected 12) for tx_hash=0x{}",
+                value.len(),
+                bytes_to_hex(&tx_hash)
+            );
+            found.push((
+                tx_hash,
+                keys::decode_block_num(&value[..8]),
+                keys::decode_tx_idx(&value[8..12]),
+            ));
+        }
+        Ok(found)
+    }
+
     /// Get full transaction info: location + index entry.
     pub fn get_tx_by_hash(
         &self,
@@ -489,6 +531,41 @@ mod tests {
             cycles: None,
             chain_time_ms: 1_700_000_000_000,
         }
+    }
+
+    /// A proposal short id resolves to every canonical transaction whose hash
+    /// starts with it, with its location, and to nothing else: not a hash
+    /// that shares fewer bytes, not one just past the prefix.
+    #[test]
+    fn hash_prefix_lists_every_transaction_under_it_with_its_location() {
+        let dir = tempdir().unwrap();
+        let store = CkbadgerStore::open_test_unified(dir.path()).unwrap();
+        let short_id = [0xA2u8; 10];
+        let under = |tail: u8| {
+            let mut hash = [tail; 32];
+            hash[..10].copy_from_slice(&short_id);
+            hash
+        };
+        let mut near = under(0x00);
+        near[9] = 0xA1; // shares nine bytes
+        let mut past = under(0x00);
+        past[9] = 0xA3; // the next prefix up
+        let mut batch = StoreBatch::new(&store);
+        batch.put_tx_hash_map(&under(0x02), 21_120_342, 3);
+        batch.put_tx_hash_map(&under(0x01), 21_120_401, 1);
+        batch.put_tx_hash_map(&near, 7, 1);
+        batch.put_tx_hash_map(&past, 8, 1);
+        batch.commit().unwrap();
+
+        assert_eq!(
+            store.get_tx_locations_by_hash_prefix(&short_id).unwrap(),
+            vec![(under(0x01), 21_120_401, 1), (under(0x02), 21_120_342, 3)]
+        );
+        assert!(store
+            .get_tx_locations_by_hash_prefix(&[0xA2, 0xA2, 0x00])
+            .unwrap()
+            .is_empty());
+        assert!(store.get_tx_locations_by_hash_prefix(&[]).is_err());
     }
 
     #[test]

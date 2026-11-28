@@ -117,6 +117,31 @@ describe('RewardBreakdown', () => {
       expect(inkOf(note)).toBe(READING);
     }
   });
+  // Lane Q (closing B14): a row whose note runs to two lines ("Secondary issuance", "Proposal
+  // fees, 40%") hung its swatch about 9 px under its label, centred on the row's two lines. Each
+  // swatch stands at its row's top in a box one line tall (`1lh`, the row's own line), centred in
+  // it: on its label's first line, whatever the row's height.
+  it('pins each share’s swatch to its label’s first line', () => {
+    wrap(<RewardBreakdown block={rewardBlock} />);
+    const list = screen.getByText('Primary issuance').closest('dl')!;
+    const swatches = list.querySelectorAll('[data-reward-swatch]');
+    expect(Array.from(swatches).map((s) => s.getAttribute('data-reward-swatch'))).toEqual([
+      'primary',
+      'secondary',
+      'committed',
+      'proposal',
+    ]);
+    for (const swatch of swatches) {
+      // the row's top, one line tall, the square centred in that line: never the row's middle
+      expect(swatch).toHaveClass('self-start', 'h-[1lh]', 'flex', 'items-center');
+      expect(swatch).not.toHaveClass('self-center');
+      // it sits in the same row of the grid as its label, the next cell
+      expect(swatch.nextElementSibling?.tagName).toBe('DT');
+      const square = swatch.firstElementChild as HTMLElement;
+      expect(square).toHaveClass('h-2', 'w-2');
+      expect(square.style.backgroundColor).not.toBe('');
+    }
+  });
   // Lane P1 follow-up (review chain-a block-quiet: "Committed fees, 60% 0 of 0 in fees of the 0
   // transactions committed here"): a fee row with nothing to say is not drawn, and a block whose
   // reward holds no fee says so once.

@@ -42,6 +42,11 @@ vi.mock('@/lib/api', async (importOriginal) => ({
     getFiberChannels: vi.fn(),
     getFiberChannel: vi.fn(),
     getBlockUncle: vi.fn(),
+    // lane Q (closing P1-2): the block page's proposals
+    getBlock: vi.fn(),
+    getBlockFeeStats: vi.fn(),
+    getBlockProposals: vi.fn(),
+    getTransactions: vi.fn(),
     // F2 group dao (DAO-12)
     getDaoDepositors: vi.fn(),
     getDaoStatistics: vi.fn(),
@@ -1822,6 +1827,39 @@ describe('renderMarkdownPage', () => {
       origin: 'http://localhost:3000',
     });
     expect(bad.status).toBe(404);
+  });
+
+  // Polish batch 4, lane Q (closing P1-2): the block's proposals say what the page's rows say, an
+  // uncle's copy committed before its window opened, on the earlier block's own proposal.
+  it('states each proposal’s commitment, outside its window and on which proposal', async () => {
+    const tx = `0xa21571e8f05e6f328512${'fa'.repeat(22)}`;
+    vi.mocked(api.getBlock).mockResolvedValue({ number: 21_120_342 } as any);
+    vi.mocked(api.getBlockFeeStats).mockResolvedValue({} as any);
+    vi.mocked(api.getTransactions).mockResolvedValue(
+      pagedRead({ data: [], total: 0, limit: 20, hasMore: false, nextCursor: null })
+    );
+    vi.mocked(api.getBlockProposals).mockResolvedValue([
+      {
+        proposalIndex: 2,
+        proposalId: '0xa21571e8f05e6f328512',
+        committedTxHash: null,
+        committedBlockNumber: null,
+        committedOutsideWindow: { txHash: tx, blockNumber: 21_120_342 },
+        committedOn: { blockNumber: 21_120_340, uncle: null },
+        uncle: { number: 21_120_340, hash: `0x${'23'.repeat(32)}` },
+      },
+    ]);
+    const result = await renderMarkdownPage({
+      page: parseMarkdownSourcePath('/blocks/21120342'),
+      searchParams: new URLSearchParams(),
+      origin: 'http://localhost:3000',
+    });
+    expect(result.body).toContain(
+      '| proposalIndex | proposalId | committedTxHash | committedBlockNumber | committedOutsideWindow | committedOn |'
+    );
+    expect(result.body).toContain(
+      `| 2 | 0xa21571e8f05e6f328512 | - | - | ${tx} in 21120342 | 21120340 |`
+    );
   });
 });
 

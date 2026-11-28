@@ -234,9 +234,10 @@ interface LimitBarProps {
   /** The consensus limit the bar is drawn on, as the API reports it. */
   limit: bigint;
   /**
-   * The bytes of the block's user transactions: the size bar's second part; its first, overhead,
-   * is the rest of what the limit counts (header, cellbase, uncles, proposals). Both are written
-   * after the share.
+   * The bytes of the block's user transactions, every one but the cellbase: the size bar's second
+   * part; its first is the rest of what the limit counts (the cellbase and the overhead: header,
+   * uncles, proposals). Both are written after the share, the first named "cellbase and overhead"
+   * (lane Q: "overhead 635 · transactions 0" stood under a lede of "1 transaction", the cellbase).
    */
   transactions?: bigint;
   /**
@@ -294,7 +295,7 @@ export function LimitBar({
   const named =
     overhead === undefined
       ? ''
-      : `: ${fmtBig(overhead)} overhead, ${fmtBig(transactions!)} user transactions`;
+      : `: ${fmtBig(overhead)} cellbase and overhead, ${fmtBig(transactions!)} user transactions`;
   const figureCh = Math.max(fmtBig(limit).length, fmtBig(value).length);
   return (
     <div data-limit-bar>
@@ -347,7 +348,7 @@ export function LimitBar({
       <div data-limit-share className="text-text mt-1">
         {share} of the limit
         {overhead !== undefined &&
-          ` · overhead ${fmtBig(overhead)} · transactions ${fmtBig(transactions!)}`}
+          ` · cellbase and overhead ${fmtBig(overhead)} · user transactions ${fmtBig(transactions!)}`}
       </div>
     </div>
   );
