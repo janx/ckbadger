@@ -1,7 +1,7 @@
 import Link from '@/components/ui/link';
 import { ShortId } from '@/components/ui/short-id';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
-import { formatStandard } from '@/components/activity-event-row';
+import { formatStandard } from '@/lib/standard-words';
 import { isItemDisplay } from '@/components/transaction/transaction-cell-content';
 import {
   kindOf,
@@ -22,7 +22,6 @@ import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { getScriptDetailHref } from '@/lib/detail-routes';
 import { lockArgsLine } from '@/lib/lock-args';
 import { shortenHash, type ShortSize } from '@/lib/shorten';
-import { shortCkb } from '@/lib/tx-detail-model';
 import { TYPE_ID_CODE_HASH } from '@/lib/tx-continuity';
 
 /**
@@ -197,7 +196,7 @@ export function scriptGroupRows(
       cap:
         cell.capacity === undefined
           ? null
-          : shortCkb(exactUnsignedInteger(cell.capacity, `${hash}: ${side} ${i} capacity`)),
+          : exactUnsignedInteger(cell.capacity, `${hash}: ${side} ${i} capacity`),
     };
   };
   const inputs = tx.isCellbase ? [] : (tx.inputs ?? []).map((c, i) => column('in', i, c));

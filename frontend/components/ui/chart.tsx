@@ -831,6 +831,21 @@ export function Chart({
     (((yScale === 'log' ? Math.log10(v) : v) - (lo as number)) /
       ((hi as number) - (lo as number))) *
       (bottom - top);
+  // Each point's x, and a stack's running sums (each row's bands added in their order, the sums
+  // `reduce` gave a band's top and its bottom), computed once per draw and read by every band and
+  // by the in-plot numbers' places (polish lane O: Activity by type, 2,568 days × 7 bands, summed
+  // every row again for each band and for each place a number was tried at)
+  const xs = data.map((_, i) => x(i));
+  const stackTops =
+    kind === 'stacked'
+      ? values.map((row) => {
+          let sum = 0;
+          return row.map((v) => (sum += v));
+        })
+      : null;
+  /** A band's top at every point: its stack's running sum, or its own value. */
+  const bandTops = (si: number) =>
+    stackTops ? stackTops.map((row) => row[si]) : values.map((row) => row[si]);
   // Index runs between gaps: a series is never drawn across a stretch with no observation.
   const runs = data.reduce<number[][]>((all, point, i) => {
     const broken = i > 0 && gaps.some((gap) => data[i - 1].x! <= gap.from && point.x! >= gap.to);
@@ -859,15 +874,13 @@ export function Chart({
           : 2 + 4 * (series.length - 1)
         : 0;
     for (const si of shown) {
-      const tops = values.map((row) =>
-        kind === 'stacked' ? row.slice(0, si + 1).reduce((sum, v) => sum + v, 0) : row[si]
-      );
+      const tops = bandTops(si);
       const yAt = (i: number) => Math.min(bottom, Math.max(top, y(tops[i])));
       for (let i = 0; i < data.length; i++) {
-        const xi = x(i);
+        const xi = xs[i];
         if (xi + reach >= x0 && xi - reach <= x1) ys.push(yAt(i));
         if (!filled && i + 1 < data.length) {
-          const xn = x(i + 1);
+          const xn = xs[i + 1];
           for (const edge of [x0, x1])
             if (xi < edge && edge < xn)
               ys.push(yAt(i) + ((yAt(i + 1) - yAt(i)) * (edge - xi)) / (xn - xi));
@@ -1338,18 +1351,15 @@ export function Chart({
               {/* Lane D1 (rule 6): a mark above an axis cap is cut at the plot's top. */}
               <g clipPath={axisCap ? `url(#${clipId})` : undefined}>
                 {series.map((s, si) => {
-                  const upper = values.map((row) =>
-                    kind === 'stacked'
-                      ? row.slice(0, si + 1).reduce((sum, v) => sum + v, 0)
-                      : row[si]
-                  );
-                  const lower = values.map((row) =>
-                    kind === 'stacked' ? row.slice(0, si).reduce((sum, v) => sum + v, 0) : 0
-                  );
+                  const upper = bandTops(si);
+                  const lower = stackTops
+                    ? stackTops.map((row) => (si ? row[si - 1] : 0))
+                    : values.map(() => 0);
+                  // each point's place on the band's top edge, written once for its line and its
+                  // area
+                  const topAt = upper.map((v, i) => `${xs[i]},${y(v)}`);
                   const line = runs
-                    .map((run) =>
-                      run.map((i, k) => `${k ? 'L' : 'M'}${x(i)},${y(upper[i])}`).join(' ')
-                    )
+                    .map((run) => run.map((i, k) => `${k ? 'L' : 'M'}${topAt[i]}`).join(' '))
                     .join(' ');
                   // F2 charts group: a slot-wide bar for a few labelled buckets (CH-09).
                   const slot = (right - left) / Math.max(1, data.length);
@@ -1406,11 +1416,11 @@ export function Chart({
                           d={runs
                             .map(
                               (run) =>
-                                `${run.map((i, k) => `${k ? 'L' : 'M'}${x(i)},${y(upper[i])}`).join(' ')} ${[
+                                `${run.map((i, k) => `${k ? 'L' : 'M'}${topAt[i]}`).join(' ')} ${[
                                   ...run,
                                 ]
                                   .reverse()
-                                  .map((i) => `L${x(i)},${y(lower[i])}`)
+                                  .map((i) => `L${xs[i]},${y(lower[i])}`)
                                   .join(' ')} Z`
                             )
                             .join(' ')}
@@ -1919,12 +1929,23 @@ export function Chart({
           ))}
         </ul>
       )}
-      {/* A tap-to-pin chart announces through its readout line instead. */}
+      {/* A tap-to-pin chart announces through its readout line instead. Each figure as the
+          legend writes it, `formatValue` and its unit (polish lane O, lane J's leftover: it wrote
+          the raw value, on a share chart the six-place carrier the page shows cut) */}
       {!pinnedReadout && (
         <span className="sr-only" aria-live="polite">
-          {activeIndex !== null && selected
-            ? `${selected.label}: ${series.map((s) => `${s.label} ${withUnit(selected.values[s.key], unit)}`).join(', ')}`
-            : ''}
+          {activeIndex !== null && selected && (
+            <>
+              {selected.label}:{' '}
+              {series.map((s, i) => (
+                <Fragment key={s.key}>
+                  {i > 0 && ', '}
+                  {s.label} {formatValue(selected.values[s.key], s.key, selected)}
+                  {unitAfter(unit)}
+                </Fragment>
+              ))}
+            </>
+          )}
         </span>
       )}
       {markers.length > 0 && !hideMarkerLegend && (

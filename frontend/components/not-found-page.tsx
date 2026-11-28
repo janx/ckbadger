@@ -177,22 +177,26 @@ const RETURNS: Partial<Record<EntityKind, { href: string; label: string }>> = {
 };
 
 /**
- * The endpoint a 404 came from, as one fact line shows it: every long segment (a hash, an
- * address) shortened at the row size (U-18, U-09), each one unit that never breaks inside (U-16);
- * the line wraps between words and around them.
+ * The endpoint a 404 came from, as one fact line shows it: written decoded (polish lane O, 6.5:
+ * `/search?q=cell:0x…`, not `cell%3A0x…`), every long segment (a hash, an address) shortened at
+ * the row size (U-18, U-09), each one unit that never breaks inside (U-16); the line wraps between
+ * words and around them. An out point's hash and index, a query's kind and its value, are
+ * segments apart.
  */
 function CheckedEndpoint({ path }: { path: string }) {
   return (
     <span data-endpoint="">
-      {path.split(/([/?&=])/).map((part, i) => {
-        // an address keeps its network and its identity, as it does on every page (R9)
-        const kind = ADDRESS_SEGMENT.test(part) ? 'address' : 'hash';
-        return part.length > 0 && shortenId(part, kind, 'row') !== part ? (
-          <ShortId key={i} value={part} kind={kind} size="row" />
-        ) : (
-          part
-        );
-      })}
+      {decodeURIComponent(path)
+        .split(/([/?&=:-])/)
+        .map((part, i) => {
+          // an address keeps its network and its identity, as it does on every page (R9)
+          const kind = ADDRESS_SEGMENT.test(part) ? 'address' : 'hash';
+          return part.length > 0 && shortenId(part, kind, 'row') !== part ? (
+            <ShortId key={i} value={part} kind={kind} size="row" />
+          ) : (
+            part
+          );
+        })}
     </span>
   );
 }
@@ -237,10 +241,14 @@ export function NotFoundPage({ entity, notAnId, standalone = false }: NotFoundPa
             <span role="status">checking /search for an exact match…</span>
           </>
         )}
-        {lookup.status === 'checked' && lookup.evidence.searchEndpoint !== null && (
+        {lookup.status === 'checked' && lookup.evidence.searchEndpoints.length > 0 && (
           <>
-            {' · and '}
-            <CheckedEndpoint path={lookup.evidence.searchEndpoint} />
+            {lookup.evidence.searchEndpoints.map((endpoint) => (
+              <span key={endpoint}>
+                {' · and '}
+                <CheckedEndpoint path={endpoint} />
+              </span>
+            ))}
             {lookup.evidence.alternative && (
               <>
                 {' · '}

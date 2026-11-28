@@ -1,7 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import fixture from '@/__tests__/fixtures/scripts/joyid-family-detail.json';
-import { ScriptHistoryReading } from '@/components/scripts/script-family-board';
+import {
+  ScriptHistoryFigure,
+  ScriptHistoryReading,
+} from '@/components/scripts/script-family-board';
 import type { ScriptFamilyDetail, StackedAreaChartResponse } from '@/lib/api';
 import { typeLineage, versionNumbers } from '@/lib/script-lineage';
 
@@ -52,5 +56,32 @@ describe('ScriptHistoryReading', () => {
     expect(before.code).toBe('\u00a0');
     expect(before.lines).toBe(after.lines);
     expect(after.lines).toBe(2);
+  });
+});
+
+// Polish lane O: a plot's live region says a day's CKB as a chart readout writes it, R5's exact
+// form, trailing zeros dropped (`formatChartHover`); it said `Occupied 55.00000000 CKB`, the padded
+// form R5 keeps for a column of amounts
+describe('ScriptHistoryFigure', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('says a held day’s CKB exact, never padded', () => {
+    stubChartWidth(900);
+    const { container } = render(
+      <ScriptHistoryFigure
+        family={family}
+        chart={fixture.chart as never}
+        lineage={null}
+        numbers={new Map()}
+        active={0}
+        onActive={() => {}}
+      />
+    );
+    const live = [...container.querySelectorAll('[aria-live="polite"]')].map((e) => e.textContent);
+    expect(live).toEqual([
+      '2023-10-07: Occupied 55 CKB, Free 100 CKB',
+      '2023-10-07: Occupied 55 CKB',
+    ]);
+    expect(container.textContent).not.toMatch(/\d\.\d{8}(?!\d)/);
   });
 });

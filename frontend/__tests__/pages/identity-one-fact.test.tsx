@@ -74,7 +74,7 @@ describe('an identity’s term: the Expires fact states the date and the renewal
     render(<BitCellPage identityId={bitCellProtocolProducer.itemId} />);
     const facts = await metrics();
     const expiry = fact(facts, 'Expires') ?? fact(facts, 'Expired');
-    expect(expiry).toHaveTextContent(/never renewed|renewed/);
+    expect(expiry).toHaveTextContent(/first term|never renewed|renewed/);
     const heading = screen.getByRole('heading', { name: /^Term/ });
     expect(heading).toHaveAccessibleName('Term');
     const section = heading.closest('section') as HTMLElement;

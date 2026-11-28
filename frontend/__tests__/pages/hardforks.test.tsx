@@ -829,7 +829,7 @@ describe('HardforksPage', () => {
   // The review (topics.json, hardforks, M): the consensus section's nine "RFC 0029 / epoch 0"
   // cells had no titles, and its subtitle was an RPC method name ("get_consensus ·
   // hardfork_features · mainnet"). Each RFC row carries its one line (the page's one wording of
-  // it, the edition cards'); RFC 0038 keeps its number alone: its title was never verified. The
+  // it, the edition cards'); RFC 0038's too, read from the ckb-types crate (polish lane O). The
   // RPC that answers them is said in tier 2.
   it('titles every consensus RFC in one line and says the RPC in tier 2 (P4)', async () => {
     const { default: HardforksPage } = await import('@/app/hardforks/page');
@@ -843,7 +843,9 @@ describe('HardforksPage', () => {
       'RFC 0030epoch 0since: the epoch index must be less than the epoch length',
       'RFC 0031epoch 0blocks gain a variable-length extension field',
       'RFC 0036epoch 0header deps no longer need to be mature',
-      'RFC 0038epoch 0',
+      // polish lane O (6.5): RFC 0038's row says what it is, as every row does (it stood by its
+      // number alone)
+      'RFC 0038epoch 0a transaction’s cell deps, dep groups expanded, are at most 2,048',
     ]);
     const tier1 = container.querySelector('[data-tier="1"]') as HTMLElement;
     expect(tier1).not.toHaveTextContent(/get_consensus|hardfork_features/);
@@ -892,7 +894,9 @@ describe('Hardforks · one fact, once (polish H2)', () => {
       'RFC 0030epoch 0since: the epoch index must be less than the epoch length',
       'RFC 0031epoch 0blocks gain a variable-length extension field',
       'RFC 0036epoch 0header deps no longer need to be mature',
-      'RFC 0038epoch 0',
+      // polish lane O (6.5): RFC 0038's row says what it is, as every row does (it stood by its
+      // number alone)
+      'RFC 0038epoch 0a transaction’s cell deps, dep groups expanded, are at most 2,048',
     ]);
     expect(consensus).not.toHaveTextContent('5,414');
     expect(consensus).not.toHaveTextContent('12,293');

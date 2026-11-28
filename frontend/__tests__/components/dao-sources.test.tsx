@@ -1,7 +1,7 @@
 import { seededAddress } from '@/__tests__/utils/ckb-address';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderPaused } from '@/__tests__/utils/paused-read';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { render } from '@/__tests__/utils/test-utils';
 import { DaoSources } from '@/components/dao/dao-sources';
 import { api } from '@/lib/api';
@@ -205,6 +205,15 @@ describe('DaoSources: Recent DAO activity (hierarchy D7, R7; v3 R15)', () => {
     expect(article.querySelector('svg[data-class="dao"]')).not.toBeNull();
     expect(article).toHaveTextContent('26,050');
     // ACTIVITY_DESIGN "Show All Layers": all three parties, the zero-delta one included.
+    // Re-pinned on purpose (polish lane O, 7.3, the brief's direction; the owner is asked whether
+    // ACTIVITY_DESIGN's "all participants visible" takes it): the zero-delta party is said once,
+    // "+1 participant with no change", and its line opens in place
+    expect(article.querySelectorAll('[data-role="participant"]')).toHaveLength(2);
+    fireEvent.click(
+      within(article as HTMLElement).getByRole('button', {
+        name: /^\+1\sparticipant with no change$/,
+      })
+    );
     expect(article.querySelectorAll('[data-role="participant"]')).toHaveLength(3);
     // B4 (re-pinned): real addresses, each written `ckb1…` and its last 8 characters (R9)
     for (const p of activity.participants)

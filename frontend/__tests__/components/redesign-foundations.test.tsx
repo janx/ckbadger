@@ -386,7 +386,7 @@ describe('transaction and activity foundations', () => {
     cycles: null,
     ...over,
   });
-  const column = { id: 'in:0', top: 'plain', label: 'in #0', cap: '61' };
+  const column = { id: 'in:0', top: 'plain', label: 'in #0', cap: BigInt(6100000000) };
   it('keeps a full dependency outpoint inside a shrinkable script-group column', () => {
     const { container } = render(
       <ScriptGroupMatrix

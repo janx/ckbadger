@@ -10,11 +10,12 @@ import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { TYPE_SCALE, type TypeStep } from '@/lib/type-scale';
 import { typeStepOf } from '@/__tests__/utils/type-step-of';
 
+// a cell's capacity in shannons (READ-O O13: the matrix wrote a cut figure, `42,081.5…`)
 const inputs = [
-  { id: 'in:0', top: 'CKBFS', label: 'in #0', cap: '195' },
-  { id: 'in:1', top: 'plain', label: 'in #1', cap: '42,081.5…' },
+  { id: 'in:0', top: 'CKBFS', label: 'in #0', cap: BigInt(19500000000) },
+  { id: 'in:1', top: 'plain', label: 'in #1', cap: BigInt(4208154321000) },
 ];
-const outputs = [{ id: 'out:0', top: 'CKBFS', label: 'out #0', cap: '208' }];
+const outputs = [{ id: 'out:0', top: 'CKBFS', label: 'out #0', cap: BigInt(20800000000) }];
 const groups: MatrixGroup[] = [
   {
     id: 'lock:run:0xl1',
@@ -62,9 +63,16 @@ describe('ScriptGroupMatrix (TX-13, TX-21)', () => {
     ).toEqual([
       'Script',
       'Witness it reads',
-      'CKBFSin #0195plainin #142,081.5…→CKBFSout #0208',
+      // re-pinned on purpose (READ-O O13): a capacity is never cut; R5's summary form, whole CKB
+      // from 1,000 up, its exact value its title (it read `42,081.5…`)
+      'CKBFSin #0195plainin #142,081→CKBFSout #0208',
       'Code, from cell dep',
     ]);
+    // the cut capacity carries its exact value in its title, never an ellipsis (READ-O O13)
+    const cap = within(table).getByText('42,081').closest('[data-ckb-amount]')!;
+    expect(cap).toHaveAttribute('data-form', 'summary');
+    expect(cap).toHaveAttribute('title', '42,081.54321 CKB');
+    expect(cap.textContent).toBe('42,081');
     const ran = table.querySelector('[data-group-row="lock:run:0xl1"]')!;
     expect(ran.querySelectorAll('[data-dot="ran"]')).toHaveLength(2);
     expect(ran.querySelector('[data-span]')).toBeInTheDocument();
@@ -175,7 +183,9 @@ describe('ScriptGroupMatrix column heads (visual pass)', () => {
     render(
       <ScriptGroupMatrix
         txHash="0xtx"
-        inputs={[{ id: 'in:0', top: '.bit Time Index State', label: 'in #0', cap: '400' }]}
+        inputs={[
+          { id: 'in:0', top: '.bit Time Index State', label: 'in #0', cap: BigInt(40000000000) },
+        ]}
         outputs={[]}
         groups={[]}
         lit={null}
@@ -183,7 +193,11 @@ describe('ScriptGroupMatrix column heads (visual pass)', () => {
       />
     );
     const top = screen.getByTitle('.bit Time Index State');
-    expect(top).toHaveClass('truncate');
+    // re-pinned on purpose (polish lane O, 6.4): one line by `whitespace-nowrap`, cut by the name
+    // rule (lib/name-cut.ts) to the head's 68 px, not by CSS truncation; alone, a name is cut at
+    // its end, as before
+    expect(top).toHaveClass('whitespace-nowrap');
+    expect(top).toHaveTextContent(/^\.bit Tim…$/);
   });
 });
 
@@ -199,12 +213,17 @@ describe('ScriptGroupMatrix form by measured width (T2)', () => {
   });
 
   const six = {
-    inputs: [0, 1, 2].map((i) => ({ id: `in:${i}`, top: 'plain', label: `in #${i}`, cap: '61' })),
+    inputs: [0, 1, 2].map((i) => ({
+      id: `in:${i}`,
+      top: 'plain',
+      label: `in #${i}`,
+      cap: BigInt(6100000000),
+    })),
     outputs: [0, 1, 2].map((i) => ({
       id: `out:${i}`,
       top: 'plain',
       label: `out #${i}`,
-      cap: '61',
+      cap: BigInt(6100000000),
     })),
   };
   const sixGroups: MatrixGroup[] = [
@@ -426,7 +445,7 @@ describe('ScriptGroupMatrix form by measured width (T2)', () => {
 // three or fewer stay listed.
 describe('cellsInWords: a long side as its count and its ranges (P1)', () => {
   const cols = (side: 'in' | 'out', n: number) =>
-    Array.from({ length: n }, (_, i) => ({ id: `${side}:${i}`, top: '', label: '', cap: '' }));
+    Array.from({ length: n }, (_, i) => ({ id: `${side}:${i}`, top: '', label: '', cap: null }));
   const ids = (side: 'in' | 'out', at: readonly number[]) => at.map((i) => `${side}:${i}`);
   const range = (from: number, to: number) =>
     Array.from({ length: to - from + 1 }, (_, i) => from + i);
@@ -452,5 +471,33 @@ describe('cellsInWords: a long side as its count and its ranges (P1)', () => {
     expect(cellsInWords(ids('out', [0, 2, 4, 6]), [], cols('out', 7))).toBe(
       '4\u00a0outputs: 0, 2, 4, 6'
     );
+  });
+});
+
+// Polish lane O (6.4): the matrix headed two cells `.bit Tim…`, `.bit Time Index State` and `.bit
+// Time Info` cut at their ends in the head's 68 px; the cut keeps the word that tells them apart
+// (lib/name-cut.ts), the full name its title.
+describe('the matrix head keeps the word that tells two names apart (polish 6.4)', () => {
+  it('heads `.bit Time Index State` and `.bit Time Info` apart', () => {
+    render(
+      <ScriptGroupMatrix
+        txHash="0xtx"
+        inputs={[
+          { id: 'in:0', top: '.bit Time Index State', label: 'in #0', cap: BigInt(19500000000) },
+          { id: 'in:1', top: '.bit Time Info', label: 'in #1', cap: BigInt(19500000000) },
+        ]}
+        outputs={[{ id: 'out:0', top: 'plain', label: 'out #0', cap: BigInt(20800000000) }]}
+        groups={[{ ...groups[0], cellIds: ['in:0', 'in:1'] }, { ...groups[1] }]}
+      />
+    );
+    const tops = [...document.querySelectorAll('[data-column] > span:first-child')];
+    // re-pinned on purpose (READ-O O8): `.bit…Info` where the 68 px hold the first word beside the
+    // differing one (it read `…Info`)
+    expect(tops.map((t) => t.textContent)).toEqual(['…Index…', '.bit…Info', 'plain']);
+    expect(tops.map((t) => t.getAttribute('title'))).toEqual([
+      '.bit Time Index State',
+      '.bit Time Info',
+      'plain',
+    ]);
   });
 });

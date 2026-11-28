@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import {
   balanceNet,
   capacityEquation,
-  shortCkb,
   txLinks,
   txMovements,
   type TxLinkDep,
@@ -200,9 +199,6 @@ describe('txMovements (TX-11 summary)', () => {
   });
 });
 
-describe('shortCkb (script-group matrix columns)', () => {
-  it('keeps whole CKB and marks a dropped fraction', () => {
-    expect(shortCkb(BigInt('19500000000'))).toBe('195');
-    expect(shortCkb(BigInt('4208152741621'))).toBe('42,081.5…');
-  });
-});
+// shortCkb is gone (READ-O O13): it cut a matrix column's capacity to `42,081.5…`, a number ending
+// in an ellipsis; the matrix draws the capacity through CkbAmount's summary form, its exact value its
+// title, pinned in __tests__/components/script-group-matrix.test.tsx

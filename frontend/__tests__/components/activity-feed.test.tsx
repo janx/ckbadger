@@ -272,25 +272,25 @@ describe('ActivityFeed', () => {
     expect(note.closest('[data-role="row-head"]')).not.toBeNull();
     expect(note).toHaveClass('text-text', 'text-small');
     expect(note).not.toHaveClass('text-text-dim');
-    // Paid first, received next, the zero last.
-    const parties = [...row.querySelectorAll('[data-party]')].map((e) => e.textContent);
-    expect(parties).toEqual(['hxw6h7', 'r4p74p', 'fxdtl8'].map(shown));
-    const amounts = [
+    // Paid first, received next. Re-pinned on purpose (polish lane O, 7.3): the party that changed
+    // nothing is said once, "+1 participant with no change", and opens in place, last
+    const parties = () => [...row.querySelectorAll('[data-party]')].map((e) => e.textContent);
+    expect(parties()).toEqual(['hxw6h7', 'r4p74p'].map(shown));
+    const amounts = () => [
       ...row.querySelector('[data-role="participants"]')!.querySelectorAll('[data-ckb-amount]'),
     ];
-    // Consistency plan C4: the zero party's amount is a ghost "0 CKB" (was "0.00000000 CKB").
     // Readability R5 (re-pinned on purpose): a feed line is the summary form, cut, every cut
     // figure titled with its exact value (was "−412.32488212 CKB", "+412.32486750 CKB").
-    expect(amounts.map((e) => e.textContent)).toEqual([
-      `${MINUS}412.32 CKB`,
-      '+412.32 CKB',
-      '0 CKB',
-    ]);
-    expect(amounts.map((e) => e.getAttribute('title'))).toEqual([
+    expect(amounts().map((e) => e.textContent)).toEqual([`${MINUS}412.32 CKB`, '+412.32 CKB']);
+    expect(amounts().map((e) => e.getAttribute('title'))).toEqual([
       `${MINUS}412.32488212 CKB`,
       '+412.3248675 CKB',
-      null,
     ]);
+    fireEvent.click(within(row).getByRole('button', { name: /^\+1\sparticipant with no change$/ }));
+    expect(parties()).toEqual(['hxw6h7', 'r4p74p', 'fxdtl8'].map(shown));
+    // Consistency plan C4: the zero party's amount is a ghost "0 CKB" (was "0.00000000 CKB").
+    expect(amounts()[2]).toHaveTextContent(/^0 CKB$/);
+    expect(amounts()[2]).not.toHaveAttribute('title');
     // Occupied only where it changed: two of three, in bytes with their unit (B4 item 2,
     // re-pinned on purpose: was "occupied −61" with no unit).
     expect([...row.querySelectorAll('[data-role="occupied"]')].map((e) => e.textContent)).toEqual([
@@ -320,8 +320,12 @@ describe('ActivityFeed', () => {
     expect(within(row).getByRole('alert')).toHaveTextContent(
       `Cannot read tx ${broken.txHash}: dao:withdraw_request metadata.depositBlock is missing`
     );
-    // The parties are still facts and still shown.
-    expect(row.querySelectorAll('[data-party]')).toHaveLength(3);
+    // The parties are still facts and still shown; re-pinned on purpose (polish lane O, 7.3): the
+    // one that changed nothing said once
+    expect(row.querySelectorAll('[data-party]')).toHaveLength(2);
+    expect(
+      within(row).getByRole('button', { name: /^\+1\sparticipant with no change$/ })
+    ).toBeInTheDocument();
   });
 
   // Readability R5 (re-pinned and renamed on purpose: "ghosts trailing zeros and keeps each exact
@@ -444,7 +448,13 @@ describe('ActivityFeed', () => {
     const parties = () => [...row.querySelectorAll('[data-party]')].map((e) => e.textContent);
     // The five largest |Δ| (900, 700, 500, 300, 200), paid first.
     expect(parties()).toEqual(['p4', 'p6', 'p2', 'p5', 'p7'].map(shown));
-    // re-pinned on purpose (the lead's final round, item 3): FoldToggle's box under the lines
+    // re-pinned on purpose (the lead's final round, item 3): FoldToggle's box under the lines.
+    // Re-pinned on purpose (polish lane O, 7.3): p3 changed nothing, said once on its own line.
+    // Re-pinned again (READ-O O2): the box says the row's every party, "all 8", and opens them
+    // all, p3 after the ones that changed (it said "all 7" on a row of 8)
+    expect(
+      within(row).getByRole('button', { name: /^\+1\sparticipant with no change$/ })
+    ).toBeInTheDocument();
     const more = within(row).getByRole('button', { name: /^all 8\sparticipants ↓$/ });
     expect(more).toHaveAttribute('aria-expanded', 'false');
 

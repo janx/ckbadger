@@ -330,14 +330,16 @@ describe('BalanceChanges, the order a reader needs', () => {
 });
 
 // Polish lane H fix round (READ-F F7): the transaction page names a .cell change as its activity
-// rows do, by the name its .cell action states ("verification.cell arrived"), not by its id
+// rows do, by its name ("verification.cell arrived"), not by its id. Re-pinned on purpose (polish
+// lane O): the name is the delta's own (`name`), as every identity change's; it was the
+// transaction's .cell action's.
 describe('a .cell change in the balance changes', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });
-  it('writes the name the transaction’s .cell action states', () => {
+  it('writes the name its delta states', () => {
     const ID = '0x0b340d49874bf09f050bf079b862d61a3e485ce4';
     const [from, to, third] = feedSamples.objectTransfer.participants;
     const named = activityRead({
@@ -360,6 +362,7 @@ describe('a .cell change in the balance changes', () => {
               standard: 'dotcell',
               identityId: ID,
               delta: -1,
+              name: 'verification.cell',
               movement: 'transfer',
             },
           ],
@@ -372,6 +375,7 @@ describe('a .cell change in the balance changes', () => {
               standard: 'dotcell',
               identityId: ID,
               delta: 1,
+              name: 'verification.cell',
               movement: 'transfer',
             },
           ],

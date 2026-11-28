@@ -1316,6 +1316,7 @@ describe('Address v3', () => {
                 standard,
                 identityId: fixtureHash(77),
                 delta: 1,
+                name: null,
                 movement: 'transfer',
               },
             ],

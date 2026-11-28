@@ -29,23 +29,11 @@ import { ShortId } from '@/components/ui/short-id';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import { errorWords } from '@/components/read-failure';
+import { identityWords } from '@/lib/identity-words';
 
 // ---------------------------------------------------------------------------
 // Shared helpers (extracted from latest-activities.tsx)
 // ---------------------------------------------------------------------------
-
-export function formatStandard(standard: string): string {
-  if (standard === 'xudt') return 'xUDT';
-  if (standard === 'xudt_compatible') return 'xUDT-compatible';
-  if (standard === 'sudt') return 'sUDT';
-  if (standard === 'spore') return 'Spore';
-  if (standard === 'm-nft') return 'm-NFT'; // F2 objects (IV-11): the protocol's own spelling
-  if (standard === 'dotbit') return '.bit';
-  if (standard === 'bit_cell') return '.bit Cell';
-  if (standard === 'dotcell') return '.cell';
-  if (standard === 'did_ckb') return 'did:ckb';
-  return standard.charAt(0).toUpperCase() + standard.slice(1);
-}
 
 /**
  * A call's script as a reader names it: the registry name, else its code hash (what kind of
@@ -259,17 +247,11 @@ export function ItemDeltaFact({
   size,
   tone = 'plain',
   showComposition = true,
-  name,
 }: {
   item: ItemDelta;
   size: ShortSize;
   tone?: 'plain' | 'sign';
   showComposition?: boolean;
-  /**
-   * An identity's name where the row's own action states it (a `.cell` action's `metadata.name`,
-   * `dotcellNames`; polish lane H, 2.4): written in the id's place, still linking by the id.
-   */
-  name?: string;
 }) {
   switch (item.kind) {
     case 'token': {
@@ -324,20 +306,24 @@ export function ItemDeltaFact({
         </span>
       );
     }
-    case 'identity':
+    case 'identity': {
+      // the name its page is titled by, as its delta states it (polish lane O: `.bit`, `.bit Cell`
+      // and did:ckb changes read by their ids; polish lane H, 2.4, named a `.cell` change from its
+      // action), in the words every place writes an identity by (`identityWords`, READ-O O5)
+      const { standard, name } = identityWords(item);
       return (
         <span className="text-text-bright">
           <ClassMark kind="identities" size={12} className="mr-1.5" />
           {/* the id is the unit (ShortId), the standard's name words before it (A4 Chrome sweep);
-              the name itself where the row's action states it (polish lane H, 2.4), which ends in
-              its standard, so the standard is not said before it (fix round, READ-F F7) */}
-          {name === undefined && `${formatStandard(item.standard)} `}
+              a name ends in its standard (`alice.bit`, `x.cell`, a DID), so the standard is not
+              said before it (fix round, READ-F F7) */}
+          {standard !== null && `${standard} `}
           <Link
             href={getIdentityItemDetailHref(item.standard, item.identityId)}
             look="inline"
             // a name anyone mints, of any length and no break point, breaks inside its item rather
             // than push the row sideways (fix round, READ-F F6)
-            className={name === undefined ? undefined : '[overflow-wrap:anywhere]'}
+            className={name === null ? undefined : '[overflow-wrap:anywhere]'}
             onClick={(e) => e.stopPropagation()}
           >
             {name ?? <ShortId value={item.identityId} kind="hash" size={size} />}
@@ -346,6 +332,7 @@ export function ItemDeltaFact({
           <span className="text-text">{item.delta > 0 ? 'arrived' : 'departed'}</span>
         </span>
       );
+    }
   }
 }
 

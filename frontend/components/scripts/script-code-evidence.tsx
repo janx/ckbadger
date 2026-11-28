@@ -17,7 +17,8 @@ import { formatCount, countNoun } from '@/lib/format-count';
 import { CODE_CLASS_COLORS, CODE_CLASS_KEYS } from '@/lib/design-tokens';
 import { color, inkOnFill } from '@/lib/palette';
 import { useTheme } from '@/hooks/useTheme';
-import { cutScaledInteger, exactUnsignedInteger, formatExactDecimal } from '@/lib/exact-integer';
+import { cutScaledInteger, exactUnsignedInteger } from '@/lib/exact-integer';
+import { formatChartHover } from '@/components/charts/chart-model';
 import { SHANNONS_PER_CKB } from '@/lib/ckb-decimal';
 import { formatBlockNumber } from '@/lib/format-block';
 import { partitionSpans } from '@/lib/partition-geometry';
@@ -565,7 +566,8 @@ export function ScriptCapacityEvidenceChart({
         height={240}
         plotLeft={88}
         markers={chartMarkers}
-        formatValue={(value) => formatExactDecimal(value, 'script cell capacity')}
+        // a readout: R5's exact form, its trailing zeros dropped (the charts' one function)
+        formatValue={(value) => formatChartHover(value, 'CKB')}
       />
       {/* a caption is drawn with what it captions: no track, no caption (closing commits, F4) */}
       {chart.data.length > 0 && custodyBands.length > 0 && (

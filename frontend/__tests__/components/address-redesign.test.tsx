@@ -147,9 +147,11 @@ describe('Address v3 components', () => {
         ['free', '28,256 CKB'],
       ]);
       // re-pinned on purpose (the third read's Lb NOTE 2): a lock is not all that holds free CKB;
-      // a since and a cellbase reward's maturity hold it too (it read "their locks decide")
+      // a since and a cellbase reward's maturity hold it too (it read "their locks decide").
+      // Polish lane O (6.5): two sentences a reader gets in one pass, what free is and what decides
+      // whether it can be spent (it was one sentence of two clauses joined by a semicolon)
       expect(screen.getByTestId('free-note')).toHaveTextContent(
-        'Free is the CKB its cells hold beyond what their bytes occupy; their locks, any since on them and a cellbase reward’s maturity decide whether it can be spent.'
+        'Free is the CKB its cells hold beyond what their bytes occupy. Whether it can be spent is up to their locks, any since on them and a cellbase reward’s maturity.'
       );
       // re-pinned on purpose (lane P1, the ink and size roles, item 3: a note that is a sentence
       // takes the reading ink wherever it is drawn; it was the quiet ink)
@@ -193,7 +195,7 @@ describe('Address v3 components', () => {
       // re-pinned on purpose (the third read's Lb NOTE 2): a lock is not all that holds free CKB;
       // a since and a cellbase reward's maturity hold it too (it read "their locks decide")
       expect(screen.getByTestId('free-note')).toHaveTextContent(
-        'Free is the CKB its other cells hold beyond what their bytes occupy; their locks, any since on them and a cellbase reward’s maturity decide whether it can be spent.'
+        'Free is the CKB its other cells hold beyond what their bytes occupy. Whether it can be spent is up to their locks, any since on them and a cellbase reward’s maturity.'
       );
       // lane P1: its unclaimed compensation stands beside the balance, exact (re-pinned, third
       // round: alone, no "spendable" beside it)

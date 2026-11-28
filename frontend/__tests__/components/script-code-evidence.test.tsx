@@ -354,14 +354,20 @@ describe('script code evidence', () => {
     expect(screen.getByText('Occupied')).toBeInTheDocument();
     expect(screen.getByText('Free')).toBeInTheDocument();
     expect(document.body.textContent).not.toContain('CKB CKB');
-    expect(document.body.textContent).toContain('1.00000000 CKB');
+    // re-pinned on purpose (polish lane O): a readout writes R5's exact form, `1 CKB`; it wrote
+    // `1.00000000 CKB`, the padded form of a column of amounts
+    expect(document.body.textContent).toContain('Occupied1 CKBFree2 CKB');
   });
 
   // Lane "chart ticks and locale", fault 1 (2026-11-23): the chart's number is made from the
   // shannons themselves (it was the grouped figure with its commas taken out); what it writes is
   // unchanged, all eight decimals and the site's grouping, and what is no integer of shannons is
   // refused by its day and series.
-  it('draws a series from its shannons, and writes its CKB grouped with all eight decimals', () => {
+  // Re-pinned on purpose (polish lane O): the legend is a chart readout, and a readout writes a
+  // CKB amount in R5's exact form, its trailing zeros dropped (`formatChartHover`, the charts' one
+  // function); it wrote `500,000.00000000`, the padded form R5 keeps for a column of amounts, and
+  // the amounts gate counted two on Nervos DAO's script page
+  it('draws a series from its shannons, and writes its CKB exact, never padded', () => {
     const chart = (occupiedCapacity: string): StackedAreaChartResponse => ({
       title: 'Capacity',
       series: [
@@ -379,7 +385,9 @@ describe('script code evidence', () => {
       <ScriptCapacityEvidenceChart markers={[]} chart={chart('123456789012')} />
     );
     expect(document.body.textContent).toContain('1,234.56789012 CKB');
-    expect(document.body.textContent).toContain('500,000.00000000 CKB');
+    expect(document.body.textContent).toContain('500,000 CKB');
+    expect(document.body.textContent).not.toMatch(/\d\.\d{8}(?!\d)[^]*\d\.\d*0(?!\d) CKB/);
+    expect(document.body.textContent).not.toContain('500,000.0');
     unmount();
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {

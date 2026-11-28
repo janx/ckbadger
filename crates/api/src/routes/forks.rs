@@ -259,10 +259,13 @@ pub struct ForkTipResponse {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeSwitchRecordResponse {
-    /// When this indexer's live sync began (the bulk → live handoff): switches
-    /// are only observed from then on. `None` while no live sync has begun.
-    pub observed_since: Option<String>,
-    pub observed_since_block: Option<i64>,
+    /// The instant this node's branch switches are counted from
+    /// ([`switches_counted_from`]): its store's bulk → live handoff, from which
+    /// on the indexer watches for switches. `None` while the store has not
+    /// handed off (a bulk sync running, or a store that never bulk-synced).
+    pub switches_counted_from: Option<String>,
+    /// The chain tip the indexer recorded at that handoff.
+    pub switches_counted_from_block: Option<i64>,
     /// Detection time of the oldest persisted automatic switch.
     pub first_switch_detected_at: Option<String>,
     /// Automatic switches that dropped more than one block.
@@ -702,6 +705,26 @@ fn add_one(counter: &mut i64, what: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The instant this node's branch switches are counted from (polish lane O; lane
+/// J's G11: the page read it as `observedSince`, which the route filled with the
+/// time bulk sync finished, by that name alone): reorg detection runs only in
+/// live sync (docs/prompts/BULK_SYNC.md, rule 6), which begins at the bulk →
+/// live handoff, and bulk sync runs once, on a fresh store (rule 2), so the
+/// store's one handoff (`bulk_sync_completed_at`) is the instant. A store that
+/// has not handed off states none.
+fn switches_counted_from(
+    status: &ckbadger_store::types::SyncStatus,
+) -> anyhow::Result<Option<String>> {
+    status
+        .bulk_sync_completed_at
+        .map(|seconds| {
+            chrono::DateTime::<chrono::Utc>::from_timestamp(seconds, 0)
+                .map(|at| at.to_rfc3339())
+                .ok_or_else(|| anyhow::anyhow!("invalid bulk sync completion time {seconds}"))
+        })
+        .transpose()
+}
+
 /// The node's switch history as a whole: persisted counts over every event,
 /// and — with the node reader — what became of every dropped block and
 /// transaction, from the same branch evidence the list previews read.
@@ -710,14 +733,7 @@ fn node_switch_record(
     events: &[ReorgEventRecord],
     evidence: Option<&HashMap<String, Option<BranchEvidence>>>,
 ) -> anyhow::Result<NodeSwitchRecordResponse> {
-    let observed_since = status
-        .bulk_sync_completed_at
-        .map(|seconds| {
-            chrono::DateTime::<chrono::Utc>::from_timestamp(seconds, 0)
-                .map(|at| at.to_rfc3339())
-                .ok_or_else(|| anyhow::anyhow!("invalid bulk sync completion time {seconds}"))
-        })
-        .transpose()?;
+    let switches_counted_from = switches_counted_from(status)?;
     let automatic: Vec<&ReorgEventRecord> = events
         .iter()
         .filter(|record| record.event.kind == ReorgEventKind::Automatic)
@@ -856,8 +872,8 @@ fn node_switch_record(
         }
     };
     Ok(NodeSwitchRecordResponse {
-        observed_since,
-        observed_since_block: status.bulk_sync_completed_block,
+        switches_counted_from,
+        switches_counted_from_block: status.bulk_sync_completed_block,
         first_switch_detected_at,
         switches_deeper_than_one_block,
         deep_detections,
@@ -1779,6 +1795,19 @@ async fn get_recent_reorg(State(state): State<Arc<AppState>>) -> ApiResult<Recen
 mod tests {
     use super::*;
     use ckbadger_store::types::ReorgEvent;
+
+    /// Polish lane O: switches are counted from the store's bulk → live handoff, and a store that
+    /// has not handed off states no instant.
+    #[test]
+    fn switches_are_counted_from_the_handoff_and_from_nothing_before_it() {
+        let mut status = ckbadger_store::types::SyncStatus::default();
+        assert_eq!(switches_counted_from(&status).unwrap(), None);
+        status.bulk_sync_completed_at = Some(1_760_932_800);
+        assert_eq!(
+            switches_counted_from(&status).unwrap().as_deref(),
+            Some("2025-10-20T04:00:00+00:00")
+        );
+    }
 
     fn record(detected_at_ms: i64, kind: ReorgEventKind) -> ReorgEventRecord {
         ReorgEventRecord {

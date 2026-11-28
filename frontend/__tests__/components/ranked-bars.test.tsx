@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@/__tests__/utils/test-utils';
 import { RankedBars } from '@/components/home/ranked-bars';
+import { stubChartWidth } from '@/__tests__/utils/chart-width';
 
 describe('RankedBars', () => {
   it('draws each share as a jade fill on a 6 px track, with its percentage, linking where it can', () => {
@@ -111,5 +112,89 @@ describe('RankedBars', () => {
     const item = screen.getByTestId('pair-item');
     expect(item).toHaveClass('row-span-2', 'grid-rows-subgrid');
     expect(item.children).toHaveLength(2);
+  });
+});
+
+// Polish lane O (6.4): the home page's By script list printed `.bit Time Ind…` twice at 47.46 %,
+// `.bit Time Index State` and `.bit Time Info` cut at their ends where they differ. The rows' names
+// are cut by the name rule (lib/name-cut.ts) to the label column's measured width: the word that
+// tells them apart is kept, the full name the label's title.
+describe('RankedBars names cut where their difference is kept (polish 6.4)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  it('keeps `Index` apart in a 109 px label column', () => {
+    // 14 glyphs at the label's 13 px is 109.2 px: `.bit Time Info` fits whole
+    stubChartWidth(109.2);
+    render(
+      <RankedBars
+        title="By script"
+        rows={[
+          { key: 'a', label: '.bit Time Index State', count: 4746, total: 10000 },
+          { key: 'b', label: '.bit Time Info', count: 4746, total: 10000 },
+          { key: 'c', label: 'Default Lock', count: 508, total: 10000 },
+        ]}
+      />
+    );
+    const label = (key: string) =>
+      document.querySelector(`[data-rank-row="${key}"] [data-role="rank-label"]`) as HTMLElement;
+    // re-pinned on purpose (READ-O O8): the first word stays where the room holds it beside the
+    // differing one (it read `…Index State`)
+    expect(label('a')).toHaveTextContent(/^\.bit…Index…$/);
+    expect(label('b')).toHaveTextContent(/^\.bit Time Info$/);
+    expect(label('c')).toHaveTextContent(/^Default Lock$/);
+    expect(label('a')).toHaveAttribute('title', '.bit Time Index State');
+  });
+});
+
+// READ-O O9: the label width was measured on the first row's label, by an effect that ran once. A
+// list mounted with no rows (a quiet day: By script empty) was never measured, and its names, when
+// they came, were cut at their end by CSS as before the rule; a first row that left the list left
+// the observer on a detached node. The list measures one element that is always there.
+describe('RankedBars measures its label column on an element that stays (READ-O O9)', () => {
+  const TIME_ROWS = [
+    { key: 'a', label: '.bit Time Index State', count: 4746, total: 10000 },
+    { key: 'b', label: '.bit Time Info', count: 4746, total: 10000 },
+  ];
+  const label = (key: string) =>
+    document.querySelector(`[data-rank-row="${key}"] [data-role="rank-label"]`) as HTMLElement;
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('cuts by the rule the names that arrive after it mounted with none', () => {
+    stubChartWidth(109.2);
+    const { rerender } = render(<RankedBars title="By script" rows={[]} />);
+    rerender(<RankedBars title="By script" rows={TIME_ROWS} />);
+    expect(label('a')).toHaveTextContent(/^\.bit…Index…$/);
+    expect(label('b')).toHaveTextContent(/^\.bit Time Info$/);
+  });
+
+  it('keeps watching an element in the page when its first row leaves', () => {
+    const watched: Element[] = [];
+    class Watching {
+      constructor(private readonly cb: ResizeObserverCallback) {}
+      observe(el: Element) {
+        watched.push(el);
+        this.cb([{ contentRect: { width: 109.2 } } as ResizeObserverEntry], this as never);
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', Watching);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 109.2,
+    } as DOMRect);
+    const { rerender } = render(
+      <RankedBars
+        title="By script"
+        rows={[{ key: 'z', label: 'Default Lock', count: 9000, total: 10000 }, ...TIME_ROWS]}
+      />
+    );
+    rerender(<RankedBars title="By script" rows={TIME_ROWS} />);
+    expect(watched.length).toBeGreaterThan(0);
+    expect(watched.at(-1)!.isConnected).toBe(true);
   });
 });

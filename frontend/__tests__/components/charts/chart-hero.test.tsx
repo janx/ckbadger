@@ -68,17 +68,20 @@ const EXPECT: Record<string, Expect> = {
   'transaction-count': {
     eyebrow: 'confirmed in a day · 2026-11-18',
     figure: '12,000 transactions',
-    sentence: `The most in a day since 2026-11-16; the peak was 1,111,902 on ${d400[100]}.`,
+    // re-pinned on purpose (polish lane O, 6.5): the peak-and-change form, no record "since" a date
+    sentence: `98.92% under its peak of 1,111,902 transactions on ${d400[100]}, and 3,000 transactions up on the day before.`,
   },
   'active-addresses': {
     eyebrow: 'active in a day · 2026-11-18',
     figure: '2,575 addresses',
-    sentence: `The fewest in a day since 2026-11-16; the peak was 1,111,902 on ${d400[100]}.`,
+    // re-pinned on purpose (polish lane O, 6.5)
+    sentence: `99.76% under its peak of 1,111,902 addresses on ${d400[100]}, and 25 addresses down on the day before.`,
   },
   'ckb-volume': {
     eyebrow: 'moved in a day · 2026-11-18',
     figure: '302,594,731 CKB',
-    sentence: 'The most in a day on record.',
+    // re-pinned on purpose (polish lane O, 6.5)
+    sentence: 'At its peak, 2,594,731 CKB up on the day before.',
   },
   // re-pinned on purpose (F-6 merged): the kinds partition the day's activities, so the series is
   // its activities again and needs no note (lane D1's second follow-up had made it "counted in a
@@ -86,7 +89,8 @@ const EXPECT: Record<string, Expect> = {
   'activity-volume': {
     eyebrow: 'recorded in a day · 2026-11-18',
     figure: '6,177 activities',
-    sentence: `The fewest in a day on record; the peak was 1,111,902 on ${d400[100]}.`,
+    // re-pinned on purpose (polish lane O, 6.5)
+    sentence: `99.44% under its peak of 1,111,902 activities on ${d400[100]}, and 823 activities down on the day before.`,
   },
   // re-pinned on purpose (polish 2026-11-26, 3.5): the figure is the whole the shares divide, the
   // day's activities (it was the largest kind, script calls, 5,425)
@@ -132,7 +136,8 @@ const EXPECT: Record<string, Expect> = {
   'daily-deposit': {
     eyebrow: 'deposited in a day · 2026-11-18',
     figure: '12,232,783 CKB',
-    sentence: 'The most in a day on record.',
+    // re-pinned on purpose (polish lane O, 6.5)
+    sentence: 'At its peak, 7,232,783 CKB up on the day before.',
   },
   'nominal-apc': {
     eyebrow: 'the model today · year 7.01',
@@ -194,7 +199,8 @@ const EXPECT: Record<string, Expect> = {
     // re-pinned on purpose (3.5): the weekly series named for what it is
     eyebrow: 'live capacity moved a day, 7-day average · 2026-11-18',
     figure: '2.17%',
-    sentence: 'The lowest on record; the peak was 29.51% on 2026-11-15.',
+    // re-pinned on purpose (polish lane O, 6.5)
+    sentence: 'Its peak was 29.51% on 2026-11-15; 2.17%, down from 2.60% the day before.',
   },
   // re-pinned on purpose (3.5): the figure is the largest share a cohort keeps (it was the newest
   // complete cohort's, its bar unseen); the sentence the newest
@@ -229,7 +235,8 @@ const EXPECT: Record<string, Expect> = {
   'average-block-time': {
     eyebrow: "block time, the day's average · 2026-11-18",
     figure: '9.95 s',
-    sentence: `The longest since ${days(200)[150]}; the peak was 116.32 s on ${days(200)[1]}.`,
+    // re-pinned on purpose (polish lane O, 6.5)
+    sentence: `91.44% under its peak of 116.32 s on ${days(200)[1]}, and 0.45 s up on the day before.`,
   },
   'epoch-time-length': {
     eyebrow: 'epoch #299 took',

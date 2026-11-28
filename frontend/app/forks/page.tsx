@@ -12,7 +12,12 @@ import { TopicHero, type TopicDisplayFigure, type TopicFigure } from '@/componen
 import { Pager, type PagerProps } from '@/components/ui/pager';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { ClockText, useClockTime } from '@/components/ui/utc8-date';
-import { ForkDaysPlot, ForkDaysReading, useForkDaysPin } from '@/components/forks/fork-days-chart';
+import {
+  ForkDaysPlot,
+  ForkDaysReading,
+  NO_COUNTING_START,
+  useForkDaysPin,
+} from '@/components/forks/fork-days-chart';
 import { ForkGlyph } from '@/components/forks/fork-glyph';
 import { MinerLink } from '@/components/forks/miner-link';
 import { firstPageWalk, useCursorPagination } from '@/hooks/useCursorPagination';
@@ -107,20 +112,21 @@ function nodeFigures(overview: Overview): TopicFigure[] {
 
 /**
  * "since 2026-09-25, 1 of them more than one block deep" — the node's own record (R2b-b). A note,
- * quiet (R13); its values read in the reading ink, the day, the counts and "not live yet", its
- * label words quiet (BRIEF-roles-rest part G).
+ * quiet (R13); its values read in the reading ink, the day and the counts, its label words quiet
+ * (BRIEF-roles-rest part G). With no stated start it says `NO_COUNTING_START`, as the days' reading
+ * does (READ-O O7: it said "not live yet" beside a count of switches).
  */
 function switchedSub(record: ForkNodeRecord): ReactNode {
   const parts: ReactNode[] = [
-    record.observedSince ? (
+    record.switchesCountedFrom ? (
       <>
         since{' '}
         <span className="text-text">
-          <NoBreak>{formatUtc8Date(record.observedSince)}</NoBreak>
+          <NoBreak>{formatUtc8Date(record.switchesCountedFrom)}</NoBreak>
         </span>
       </>
     ) : (
-      <span className="text-text">not live yet</span>
+      NO_COUNTING_START
     ),
   ];
   if (record.switchesDeeperThanOneBlock > 0)
@@ -539,9 +545,9 @@ export default function ForksPage() {
                 <ForkDaysPlot
                   days={data.days}
                   pin={pin}
-                  // the instant the route states this node's switches are counted from (fix round,
-                  // G11: when its bulk sync finished; null where it states none)
-                  switchesSince={data.nodeRecord.observedSince}
+                  // the instant the route states this node's switches are counted from, in its own
+                  // field (polish lane O; fix round, G11); null where it states none
+                  switchesSince={data.nodeRecord.switchesCountedFrom}
                 />
               ) : (
                 <p className="text-text text-small">No completed fork days are indexed.</p>
@@ -555,7 +561,7 @@ export default function ForksPage() {
                   <ForkDaysReading
                     days={data.days}
                     pin={pin}
-                    switchesSince={data.nodeRecord.observedSince}
+                    switchesSince={data.nodeRecord.switchesCountedFrom}
                   />
                   <p className="text-text text-body max-w-measure mt-3.5">
                     Uncles are the complete record; this node sees only forks it had to switch.

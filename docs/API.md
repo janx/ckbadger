@@ -108,7 +108,7 @@ feed and a transaction's own activity.
   drew them all; the token page measured 2,342,234 bytes with them):
   `{ kind, …what the item's deltas name it by, movement, parties[, amount] }`. A token:
   `typeScriptHash`, `symbol`, `decimals`, `amount`; an object: `objectId`, `collection`, `class`,
-  `composition`, `role`; an identity: `identityId`, `standard`. Each party's change of the item is
+  `composition`, `role`; an identity: `identityId`, `standard`, `name`. Each party's change of the item is
   netted first (a party that gave 5 from one cell and took 3 back in another changed by −2);
   `parties` counts the parties whose holdings of it changed; `movement` is `mint` where they
   gained more than they gave, `burn` where they gave more, `transfer` where the two are equal;
@@ -203,9 +203,27 @@ Each item a transaction moves is one `ItemDeltaResponse`, tagged by `kind`:
 [
   { "kind": "token", "typeScriptHash": "0x...", "delta": "-1000", "symbol": "...", "decimals": 8 },
   { "kind": "object", "objectId": "0x...", "delta": 1 },
-  { "kind": "identity", "identityId": "0x...", "delta": 1, "standard": "dotcell" }
+  {
+    "kind": "identity",
+    "identityId": "0x...",
+    "delta": 1,
+    "standard": "dotcell",
+    "name": "alice.cell"
+  }
 ]
 ```
+
+- `name` on an identity delta (polish lane O: an identity's change in a row named it by its id
+  alone) is the name its page is titled by: a `.bit` account's, a `.bit Cell`'s and a `.cell`
+  name's as its identity row (`identity_data`) holds it, one point read per identity per response,
+  in the request's pinned view; a did:ckb identity's DID, from its id (`did:ckb:` and the base32 of
+  its first 20 bytes). `null` only where no name is held: a `.bit` account whose cells' witnesses
+  stated none (its page is titled by its id), or a pool row's `.bit` account or `.bit Cell` the
+  store does not hold yet. A pool row's `.cell` name the store does not hold yet (a pending
+  registration) carries the name its transaction's own `dotcell` action states (`metadata.name`
+  beside `metadata.id`; READ-O O6). A committed row's identity with no identity row, and a pool
+  row's `.cell` delta no action of its transaction names, are a `500` naming the identity (and
+  the transaction).
 
 - `standard` is required on every identity delta and is the standard's wire value:
   `dotbit | bit_cell | did_ckb | dotcell`. It is what the indexer recorded when it emitted the
@@ -1041,6 +1059,16 @@ network store too), no re-sync:
   (the readability plan's Phase E).
 - `GET /forks/overview` — `canonicalBlocksInWindow`: the window's canonical
   blocks, what its uncle rate (`unclesInWindow` of them) divides by.
+- `GET /forks/overview` — `nodeRecord.switchesCountedFrom` (RFC 3339) and
+  `nodeRecord.switchesCountedFromBlock`: the instant this node's branch switches
+  are counted from, its store's bulk → live handoff (reorg detection runs only in
+  live sync, which begins there; bulk sync runs once, on a fresh store), and the
+  chain tip recorded at it; `null` while the store has not handed off: a bulk
+  sync running, or a store that went live without a bulk build (a fresh store
+  already inside `bulk_sync_threshold`), for which the store records no instant
+  its live sync began (`sync_started_at` is reset by a live restart at a lower
+  block), so the route states none. It was `observedSince` /
+  `observedSinceBlock` (polish lane O; lane J's G11).
 - `GET /scripts` — `roleCounts: { all, locks, types, both, neither }`: the
   script families by role, a family's role its use or, with no cell yet, the
   registry's declaration; `locks` and `types` each count a family that is both

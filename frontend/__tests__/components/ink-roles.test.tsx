@@ -446,6 +446,7 @@ describe('ItemDeltaFact: an object or an identity arrived or departed, a value',
             standard: 'dotbit',
             identityId: `0x${'ef'.repeat(32)}`,
             delta: -1,
+            name: null,
           }}
         />
       </>
