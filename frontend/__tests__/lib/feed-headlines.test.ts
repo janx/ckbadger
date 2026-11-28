@@ -1,6 +1,10 @@
 import { dotbitActionWord } from '@/lib/event-words';
 import { describe, expect, it } from 'vitest';
-import { collectionFeedHeadline, itemFeedHeadline } from '@/lib/feed-headlines';
+import {
+  collectionFeedHeadline,
+  itemFeedHeadline,
+  OBJECT_FEED_SUBJECT,
+} from '@/lib/feed-headlines';
 import type { ActivityProtocolAction, CollectionFeedContext, ItemFeedContext } from '@/lib/api';
 
 const TX = '0x' + 'f9'.repeat(32);
@@ -261,5 +265,37 @@ describe('did:ckb rows read versionDiff.handleChanged (R-11)', () => {
     expect(itemFeedHeadline(update(true), null, TX, did).text).toBe('Handle changed');
     expect(itemFeedHeadline(update(false), null, TX, did).text).toBe('Document updated');
     expect(itemFeedHeadline(update(null), null, TX, did).text).toBe('Document updated');
+  });
+});
+
+// Second fix round (READ-M2 M2-1): an event word only where the store holds the event. For a Spore
+// or an m-NFT the store records no action; the route classifies a cell created and consumed as a
+// transfer. Where the route's own versionDiff says the lock did not change, no one received it:
+// the row says what is known of the cell, in plain words, and no event word, in the feed and the
+// versions alike (one function).
+describe('a Spore or m-NFT cell spent and made again under the same lock', () => {
+  it('reads as remade under the same lock, never "Transferred"', () => {
+    for (const subject of [OBJECT_FEED_SUBJECT.spore, OBJECT_FEED_SUBJECT['m-nft']]) {
+      for (const dataChanged of [false, true])
+        expect(
+          itemFeedHeadline(
+            itemCtx({ action: 'transfer', versionDiff: { ownerChanged: false, dataChanged } }),
+            [],
+            TX,
+            subject
+          ).text
+        ).toBe('Remade, same lock');
+      expect(
+        itemFeedHeadline(
+          itemCtx({ action: 'transfer', versionDiff: { ownerChanged: true, dataChanged: false } }),
+          [],
+          TX,
+          subject
+        ).text
+      ).toBe('Transferred');
+    }
+  });
+  it('has no word for an m-NFT update, which the route never sends for it', () => {
+    expect(OBJECT_FEED_SUBJECT['m-nft'].actionWords).not.toHaveProperty('update');
   });
 });

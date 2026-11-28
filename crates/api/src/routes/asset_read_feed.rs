@@ -86,69 +86,15 @@ fn item_feed(
         let meaning = lifecycle_by_tx
             .get(hash)
             .ok_or_else(|| ApiError::internal("canonical item feed action missing"))?;
-        let created: Vec<_> = versions
-            .iter()
-            .filter(|v| v.response.tx_hash == hash)
-            .collect();
-        let consumed: Vec<_> = versions
-            .iter()
-            .filter(|v| v.response.consumed_by_tx.as_deref() == Some(hash))
-            .collect();
-        // Rule M (re-sync round E, round 4, J1): an m-NFT token id can have
-        // several cells (round C, round 2, R1), so one transaction can create
-        // or consume more than one of its versions; the row names ONE created
-        // and ONE consumed, each the one created last (block, transaction
-        // index, output index): of the created, the cell the id's row was
-        // last written from. Every other item has one cell an id: a second
-        // version is the store contradicting itself.
-        let several = standard == super::assets::NftLifecycleStandard::MnftToken;
-        if !several && (created.len() > 1 || consumed.len() > 1) {
-            return Err(ApiError::internal(format!(
-                "item=0x{} transaction={hash} has multiple item cell versions",
-                hex::encode(&id)
-            )));
-        }
-        fn last_created<'a>(
-            versions: &[&'a asset_history::CanonicalCellVersion],
-        ) -> Option<&'a asset_history::CanonicalCellVersion> {
-            versions.iter().copied().max_by_key(|v| {
-                (
-                    v.response.block_number,
-                    v.response.tx_index,
-                    v.response.output_index,
-                )
-            })
-        }
-        let created: Vec<_> = last_created(&created).into_iter().collect();
-        let consumed: Vec<_> = last_created(&consumed).into_iter().collect();
         // The row's meaning for this item is the lifecycle computation's,
-        // never re-derived: `protocolActions` (the item's own actions, in
-        // protocol order: bare `.cell` action names, `dotbit:<action>` for
-        // `.bit`), `ringRelink` (why a `.cell` neighbour's cell was rewritten)
-        // and `actedOn` (`neighbour` when the actions were about another item).
-        // `versionDiff` joins the two versions this row moves between; a mint or
-        // burn row has only one, so it has none.
-        let version_diff = match (consumed.first(), created.first()) {
-            (Some(old), Some(new)) => Some(
-                super::asset_protocol::version_diff(state, standard, old, new).map_err(|e| {
-                    ApiError::internal(format!(
-                        "item=0x{} transaction={hash}: {e:#}",
-                        hex::encode(&id)
-                    ))
-                })?,
-            ),
-            _ => None,
-        };
-        row["itemContext"] = json!({
-            "itemId": format!("0x{}", hex::encode(&id)),
-            "action": meaning.action,
-            "protocolActions": meaning.protocol_actions,
-            "ringRelink": meaning.ring_relink,
-            "actedOn": meaning.acted_on,
-            "createdCell": created.first().map(|v| &v.response),
-            "consumedCell": consumed.first().map(|v| &v.response),
-            "versionDiff": version_diff,
-        });
+        // never re-derived, joined to the versions it moves between by the
+        // one join the item's versions route states too
+        // (`asset_history::item_tx_context`).
+        let (created, consumed, mut context) =
+            asset_history::item_tx_context(state, standard, &id, &versions, meaning, hash)?;
+        context["createdCell"] = json!(created.map(|v| &v.response));
+        context["consumedCell"] = json!(consumed.map(|v| &v.response));
+        row["itemContext"] = context;
         if let (Some(class_id), "mint") = (&mnft_class, meaning.action) {
             let class_cell = assets::mnft_class_cell_of_tx(state, &meaning.tx_hash, class_id)
                 .map_err(|e| {

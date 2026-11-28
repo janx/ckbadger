@@ -338,6 +338,15 @@ export const didCellVersionsProducer = {
       capacity: '30700000000',
       consumedAtBlock: 100,
       consumedByTx: '0x5252525252525252525252525252525252525252525252525252525252525252',
+      createdBy: {
+        actedOn: 'self',
+        action: 'mint',
+        itemId: '0x4444444444444444444444444444444444444444',
+        neighbourActions: [],
+        protocolActions: [],
+        ringRelink: null,
+        versionDiff: null,
+      },
       dataHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
       isLive: false,
       lock: {
@@ -372,6 +381,19 @@ export const didCellVersionsProducer = {
       capacity: '32000000000',
       consumedAtBlock: null,
       consumedByTx: null,
+      createdBy: {
+        actedOn: 'self',
+        action: 'transfer',
+        itemId: '0x4444444444444444444444444444444444444444',
+        neighbourActions: [],
+        protocolActions: [],
+        ringRelink: null,
+        versionDiff: {
+          dataChanged: false,
+          handleChanged: false,
+          ownerChanged: true,
+        },
+      },
       dataHash: '0x0000000000000000000000000000000000000000000000000000000000000000',
       isLive: true,
       lock: {
@@ -650,6 +672,15 @@ export const sporeCellVersionsProducer = {
       capacity: '50000000000',
       consumedAtBlock: null,
       consumedByTx: null,
+      createdBy: {
+        actedOn: 'self',
+        action: 'mint',
+        itemId: '0x0202020202020202020202020202020202020202020202020202020202020202',
+        neighbourActions: [],
+        protocolActions: [],
+        ringRelink: null,
+        versionDiff: null,
+      },
       dataHash: '0xc9d057d5666780ce964fba028388f3e4318803591c90327e7be9fc4d5568d002',
       isLive: true,
       lock: {

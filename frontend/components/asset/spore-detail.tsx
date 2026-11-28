@@ -39,6 +39,8 @@ import { eventHeadword, eventWord } from '@/lib/event-words';
 import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { formatBlockNumber } from '@/lib/format-block';
 import { sequencingGenes } from '@/lib/dob-genes';
+import { objectLanes } from '@/lib/dob-pattern';
+import { useRunCounts } from '@/hooks/useRunCounts';
 import { COMPOSITION_BADGES } from '@/lib/design-tokens';
 import { formatPercent } from '@/lib/ckb-decimal';
 import { retryTransientOnly } from '@/lib/query-client';
@@ -50,6 +52,7 @@ import { percentOf } from '@/lib/format-unit';
 import { NoteCount, unitNode } from '@/components/ui/units';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { PartReadError } from '@/components/read-failure';
+import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
 
 export interface SporeDetailViewProps {
   object: SporeDetail;
@@ -137,8 +140,32 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
   // DNA's. Drawn as each came, the h1 changed and the sections below were pushed down (0.26). All
   // are fast reads (46–60 ms on the review's run); a read not asked (no collection, not a DOB) is
   // not awaited.
+  // The gene lanes (polish lane M, 4.7): the collection's counts folded by its pattern's rows; a
+  // folded run's share is a read of its own (`useRunCounts`), awaited with the first reads so its
+  // lane is drawn once, whole (asked in the render the collection's counts and the DNA answer in).
+  const lanes = useMemo(
+    () =>
+      collectionGenes.data && genetics.data
+        ? objectLanes(collectionGenes.data, cluster.data?.name ?? title)
+        : null,
+    [collectionGenes.data, genetics.data, cluster.data?.name, title]
+  );
+  const ownValues = useMemo(
+    () => new Map(genetics.data?.cachedVmTraits.traits.map((t) => [t.name, t.value]) ?? []),
+    [genetics.data]
+  );
+  const runs = useRunCounts(object.clusterId, lanes?.rows ?? null, ownValues);
   const firstDraw = useAnsweredOnce(
-    [versions, protocol, cluster, collection, collectionGenes, genetics, decoded].some(isAwaited)
+    [
+      versions,
+      protocol,
+      cluster,
+      collection,
+      collectionGenes,
+      genetics,
+      decoded,
+      ...runs.reads,
+    ].some(isAwaited)
   );
   if (!firstDraw) return <DetailSkeletonPage />;
   const moves = history ? history.length - 1 : null;
@@ -367,7 +394,7 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
           key={id}
           queryKey={`spore:${id}`}
           scope="This object's whole life"
-          item={{ kind: 'object' }}
+          item={OBJECT_FEED_SUBJECT.spore}
           plain
           mark="objects"
           focusItemId={id}
@@ -375,7 +402,9 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
           loadTransactions={(p) => api.getItemTransactions('spore', id, p)}
           context={{
             label: 'Object · cell after',
-            render: (t) => <ItemTransactionContext transaction={t} item={{ kind: 'object' }} />,
+            render: (t) => (
+              <ItemTransactionContext transaction={t} item={OBJECT_FEED_SUBJECT.spore} />
+            ),
           }}
         />
       }
@@ -451,6 +480,8 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
                 tier={tier}
                 active={activeGene}
                 onActive={setActiveGene}
+                lanes={lanes}
+                runCounts={runs.counts}
               />
               {object.clusterId && (
                 <AssetReadState
@@ -483,7 +514,7 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
               subject={title}
               history={versions.data}
               life
-              protocol="spore"
+              item={OBJECT_FEED_SUBJECT.spore}
               title="History"
               actions={<span className="text-text-dim text-small">1 CKB per byte</span>}
               intro={

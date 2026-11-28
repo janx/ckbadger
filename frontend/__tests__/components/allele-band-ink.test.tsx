@@ -3,14 +3,12 @@ import { render } from '@/__tests__/utils/test-utils';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { AlleleGel, type AlleleGelProps } from '@/components/ui/allele-gel';
 import { alleleLanes, geneOrder } from '@/lib/dob-genes';
-import { ALLELE_GEL } from '@/lib/allele-gel-layout';
 import { nervape3xInsights } from '@/__tests__/fixtures/objects/nervape3x';
 import {
   FILL_INKS,
   PALETTE,
   PALETTE_KEYS,
   contrastRatio,
-  hexToRgb,
   overGround,
   type PaletteKey,
   type ThemeName,
@@ -22,10 +20,10 @@ import { resetThemeForTests } from '@/lib/theme';
 // 2.80:1 by day at full opacity on gel-ink-btc-0). Each label takes the one ink the band's fill
 // calls for at its opacity over the ground the gel is drawn on, in the theme in force (inkOnFill's
 // rule: of the well and the bright ink, the one that reads stronger), so it reads at 4.5:1 or more
-// wherever either ink can. The band's fill is a gradient across the plate, so the label is read on
-// every colour under it (its two ends and any stop between). Where neither ink reaches 4.5:1 the
-// band is listed with the best ratio there is, and left as the ruling says: no ink invented, no
-// palette value moved.
+// wherever either ink can. Re-pinned on purpose (polish lane M, 4.7: "bands are flat fills"): a
+// band is one colour, the ink's middle stop (it was a gradient across the plate, and the label was
+// read on every colour under it). Where neither ink reaches 4.5:1 the band is listed with the best
+// ratio there is, and left as the ruling says: no ink invented, no palette value moved.
 
 const lanes = alleleLanes(
   nervape3xInsights.genetics,
@@ -38,16 +36,6 @@ const keyOf = (ref: string | null): PaletteKey => {
   if (!key || !isKey(key)) throw new Error(`${ref} is not a palette colour`);
   return key;
 };
-/** `b` at `t` of the way from `a` (two hexes, sRGB, as an SVG gradient interpolates). */
-function lerp(a: string, b: string, t: number): string {
-  const [x, y] = [hexToRgb(a), hexToRgb(b)];
-  const c = (p: number, q: number) =>
-    Math.round(p + (q - p) * t)
-      .toString(16)
-      .padStart(2, '0');
-  return `#${c(x.r, y.r)}${c(x.g, y.g)}${c(x.b, y.b)}`;
-}
-
 function inTheme(theme: ThemeName) {
   localStorage.setItem('ckbadger.theme', theme);
   resetThemeForTests();
@@ -72,45 +60,24 @@ interface Band {
   ratio: number;
 }
 
-/** Every labelled band of a rendered gel: its label's ink and what its fill calls for. */
+/** Every labelled band of a rendered gel: its label's ink and what its flat fill calls for. */
 function labelledBands(container: HTMLElement, theme: ThemeName, ground: PaletteKey): Band[] {
   const svg = container.querySelector('svg[role="img"]') as SVGSVGElement;
-  const gradient = svg.querySelector('linearGradient') as SVGLinearGradientElement;
-  const width = Number(gradient.getAttribute('x2'));
-  const stops = [...gradient.querySelectorAll('stop')].map((s) => ({
-    at: Number(s.getAttribute('offset')) * width,
-    key: keyOf(s.getAttribute('stop-color')),
-  }));
+  // no gradient: every band is one colour
+  expect(svg.querySelector('linearGradient')).toBeNull();
   const bands: Band[] = [];
   for (const rect of svg.querySelectorAll('rect[data-allele]')) {
     const text = rect.nextElementSibling;
     if (!text || text.tagName.toLowerCase() !== 'text') continue;
     const alpha = Number(rect.getAttribute('fill-opacity'));
     const label = text.textContent ?? '';
-    const cx = Number(text.getAttribute('x'));
-    const half = (label.length * ALLELE_GEL.charWidth) / 2;
-    // the composite of the gradient over the ground, at x
-    const at = (x: number) => {
-      const i = stops.findIndex((s, k) => k + 1 < stops.length && x <= stops[k + 1].at);
-      const [s0, s1] = [stops[i], stops[i + 1]];
-      const t = Math.min(1, Math.max(0, (x - s0.at) / (s1.at - s0.at)));
-      return lerp(
-        overGround(theme, s0.key, alpha, ground),
-        overGround(theme, s1.key, alpha, ground),
-        t
-      );
-    };
-    const xs = [cx - half, cx + half, ...stops.map((s) => s.at)].filter(
-      (x) => x >= cx - half && x <= cx + half
-    );
-    const under = xs.map(at);
-    const worst = (ink: PaletteKey) =>
-      Math.min(...under.map((c) => contrastRatio(PALETTE[theme][ink], c)));
-    const best = FILL_INKS.map((ink) => ({ ink: ink as PaletteKey, ratio: worst(ink) })).reduce(
+    const under = overGround(theme, keyOf(rect.getAttribute('fill')), alpha, ground);
+    const ratio = (ink: PaletteKey) => contrastRatio(PALETTE[theme][ink], under);
+    const best = FILL_INKS.map((ink) => ({ ink: ink as PaletteKey, ratio: ratio(ink) })).reduce(
       (a, b) => (b.ratio > a.ratio ? b : a)
     );
     const ink = keyOf(text.getAttribute('fill'));
-    bands.push({ label, alpha, ink, best, ratio: worst(ink) });
+    bands.push({ label, alpha, ink, best, ratio: ratio(ink) });
   }
   return bands;
 }
@@ -193,19 +160,24 @@ describe('the bands no fill ink can label at 4.5:1', () => {
 // purpose with readability F3 (the figures' text budgets): a band is named where it holds its
 // name's 15 px line (it was where it is 13 px or more, the line reaching past it), so the
 // fixture's two smallest bands, "Lucky Lavender" and "Pure White" at 0.51, are not named on any
-// plate and leave the list: 13 bands stop.
+// plate and leave the list: 13 bands stop. Re-pinned on purpose (polish lane M, 4.7: the bands are
+// flat fills of the ink's middle stop, no gradient across the plate): the same bands at the same
+// opacities stop, read on one colour each; by night the copper gel's three at 0.68 now take the
+// bright ink as their best (4.07–4.15, were the void at 4.05–4.16), by day a pure-CKB gel's
+// "Calm Blue" joins its plate's list: 14 bands stop, the lowest at 4.07 (it was 4.05).
 const STOPPED: string[] = [
-  'dark btc_ckb on badge-inner-btc: "Blush Pink" at 0.68, best base-void 4.16',
-  'dark btc_ckb on badge-inner-btc: "Nature Green" at 0.68, best base-void 4.12',
-  'dark btc_ckb on badge-inner-btc: "Thai Special" at 0.68, best base-void 4.12',
-  'dark btc_ckb on base-bg: "Blush Pink" at 0.68, best base-void 4.09',
-  'dark btc_ckb on base-bg: "Nature Green" at 0.68, best base-void 4.05',
-  'dark btc_ckb on base-bg: "Thai Special" at 0.68, best base-void 4.05',
-  'light btc_ckb on badge-inner-btc: "Calm Blue" at 0.84, best base-void 4.30',
-  'light btc_ckb on badge-inner-btc: "Fortune Gold" at 0.84, best base-void 4.31',
-  'light pure_ckb on badge-inner-pure: "Fortune Gold" at 0.84, best base-void 4.45',
-  'light btc_ckb on base-bg: "Calm Blue" at 0.84, best base-void 4.30',
-  'light btc_ckb on base-bg: "Fortune Gold" at 0.84, best base-void 4.27',
-  'light pure_ckb on base-bg: "Calm Blue" at 0.84, best base-void 4.44',
-  'light pure_ckb on base-bg: "Fortune Gold" at 0.84, best base-void 4.38',
+  'dark btc_ckb on badge-inner-btc: "Blush Pink" at 0.68, best text-bright 4.07',
+  'dark btc_ckb on badge-inner-btc: "Nature Green" at 0.68, best text-bright 4.07',
+  'dark btc_ckb on badge-inner-btc: "Thai Special" at 0.68, best text-bright 4.07',
+  'dark btc_ckb on base-bg: "Blush Pink" at 0.68, best text-bright 4.15',
+  'dark btc_ckb on base-bg: "Nature Green" at 0.68, best text-bright 4.15',
+  'dark btc_ckb on base-bg: "Thai Special" at 0.68, best text-bright 4.15',
+  'light btc_ckb on badge-inner-btc: "Calm Blue" at 0.84, best base-void 4.25',
+  'light btc_ckb on badge-inner-btc: "Fortune Gold" at 0.84, best base-void 4.25',
+  'light pure_ckb on badge-inner-pure: "Calm Blue" at 0.84, best base-void 4.33',
+  'light pure_ckb on badge-inner-pure: "Fortune Gold" at 0.84, best base-void 4.33',
+  'light btc_ckb on base-bg: "Calm Blue" at 0.84, best base-void 4.21',
+  'light btc_ckb on base-bg: "Fortune Gold" at 0.84, best base-void 4.21',
+  'light pure_ckb on base-bg: "Calm Blue" at 0.84, best base-void 4.26',
+  'light pure_ckb on base-bg: "Fortune Gold" at 0.84, best base-void 4.26',
 ];

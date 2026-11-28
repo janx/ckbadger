@@ -27,6 +27,7 @@ import {
 } from '@/__tests__/msw/fixtures/item-producer';
 import { expectAnswerUnclipped } from '@/__tests__/utils/copy-answer';
 import { pagedRead } from '@/__tests__/utils/paged-read';
+import { mnftVersionsOf } from '@/__tests__/utils/version-made';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
@@ -113,6 +114,16 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.getMnftItemDetail).mockResolvedValue(detail);
   vi.mocked(api.getItemProtocol).mockResolvedValue(mnftProtocolProducer);
+  // the token's versions (fix round, READ-M M4: the page reads them from the versions route, as
+  // every item page does): the cells of the protocol answer the test sets, each with what made it
+  vi.mocked(api.getItemCellVersions).mockImplementation(async (_kind, itemId) =>
+    mnftVersionsOf(
+      (await vi.mocked(api.getItemProtocol).getMockImplementation()!('mnft', itemId)) as Extract<
+        ItemProtocol,
+        { kind: 'm-nft' }
+      >
+    )
+  );
   vi.mocked(api.getObjectCollection).mockResolvedValue(collection);
   vi.mocked(api.getItemActivityFeed).mockResolvedValue(itemActivityFeedProducer);
   vi.mocked(api.getItemTransactions).mockResolvedValue(itemTransactionsProducer);
@@ -254,7 +265,11 @@ describe('MnftItemDetailPage', () => {
     expect(
       screen.getByRole('heading', { name: 'm-nft cell data · version 1' })
     ).toBeInTheDocument();
-    expect(api.getItemCellVersions).not.toHaveBeenCalled(); // Protocol response already carries these same canonical versions.
+    // re-pinned on purpose (fix round, READ-M M4): the page reads its versions from the versions
+    // route, once, as every item page does: they say what made each version, the protocol's cells
+    // do not (it read them from the protocol answer alone)
+    expect(api.getItemCellVersions).toHaveBeenCalledTimes(1);
+    expect(api.getItemCellVersions).toHaveBeenCalledWith('mnft', id);
     const permissions = screen.getByRole('region', { name: 'mNFT permissions' });
     expect(within(permissions).getByText('Destroy after claim').parentElement).toHaveTextContent(
       'Forbidden'
@@ -357,6 +372,22 @@ describe('MnftItemDetailPage', () => {
     expect(skeleton.children).toHaveLength(3);
     expect(screen.queryByText('Loading m-NFT…')).toBeNull();
     expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+  });
+
+  // Lane M's fix round (READ-M M4's follow-up, the shift gate): the token's head is its versions'
+  // facts (its life sentence, owner, issue); the page reads them from the versions route, so it
+  // waits for them, and its evidence, as the Spore page waits for its reads, and draws its head
+  // once: the life sentence came in under a drawn head and moved the page down (0.086 at 618 ms).
+  it('keeps its skeleton until its versions answer, then draws its head whole', async () => {
+    let answer: (v: Awaited<ReturnType<typeof api.getItemCellVersions>>) => void = () => {};
+    vi.mocked(api.getItemCellVersions).mockReturnValue(new Promise((done) => (answer = done)));
+    render(<MnftItemDetailPage objectId={id} />);
+    await waitFor(() => expect(api.getItemCellVersions).toHaveBeenCalled());
+    expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    answer(mnftVersionsOf(mnftProtocolProducer));
+    expect(await screen.findByRole('heading', { name: 'Class A #99' })).toBeInTheDocument();
+    expect(screen.getByText(/^Issued by Issuer A/)).toBeInTheDocument();
   });
 
   it('preserves a read error instead of calling the item missing', async () => {

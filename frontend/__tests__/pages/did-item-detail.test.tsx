@@ -1,7 +1,13 @@
 import { render, screen, fireEvent, waitFor, within } from '@/__tests__/utils/test-utils';
 import { expectHeadId } from '@/__tests__/utils/head-id';
 import Page from '@/app/identities/did/[identityId]/client-page';
-import { api, ApiRequestError, type ItemCellVersion, type ItemCellVersions } from '@/lib/api';
+import {
+  api,
+  ApiRequestError,
+  type ItemCellVersion,
+  type ItemCellVersionRow,
+  type ItemCellVersions,
+} from '@/lib/api';
 import { mockItemReads, identityItem, emptyPage } from '@/__tests__/utils/item-read-fixtures';
 import {
   didProtocolProducer as evidence,
@@ -9,6 +15,7 @@ import {
   itemTransactionsProducer,
 } from '@/__tests__/msw/fixtures/item-producer';
 import { pagedRead } from '@/__tests__/utils/paged-read';
+import { FIRST_MADE, madeBy } from '@/__tests__/utils/version-made';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
@@ -54,6 +61,7 @@ it('keeps recycled identity history while showing no live capacity', async () =>
   const cells: ItemCellVersions = {
     data: evidence.versions.map((v) => ({
       ...v.cell,
+      createdBy: FIRST_MADE.did_ckb,
       isLive: false,
       consumedByTx: '0x' + 'ab'.repeat(32),
       consumedAtBlock: 101,
@@ -240,10 +248,12 @@ function sameShapeVersions(
   dataHashes: readonly string[],
   types: readonly (ItemCellVersion['type'] | undefined)[] = []
 ): ItemCellVersions {
-  const data = dataHashes.map((dataHash, i): ItemCellVersion => {
+  const data = dataHashes.map((dataHash, i): ItemCellVersionRow => {
     const last = i === dataHashes.length - 1;
     return {
       ...base,
+      // the first minted, each after it a document update (fix round, READ-M M4)
+      createdBy: i === 0 ? FIRST_MADE.did_ckb : madeBy('update'),
       txHash: `0x${String(i + 1)
         .padStart(2, '0')
         .repeat(32)}`,

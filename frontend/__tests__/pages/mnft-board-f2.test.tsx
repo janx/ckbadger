@@ -3,6 +3,7 @@
 // tier 2), "CKB held in its cell" over its owners (OB-M7), the facts rail (OB-M8), the class block
 // (OB-M9), decoded token-id values in tier 2 (OB-M11), one Live style (OB-15) and folded batches
 // in its feed (OB-M3).
+import { ckbAddress } from '@/__tests__/utils/ckb-address';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   act,
@@ -29,6 +30,7 @@ import {
   itemActivityFeedProducer,
   itemTransactionsProducer,
 } from '@/__tests__/msw/fixtures/item-producer';
+import { mnftVersionsOf } from '@/__tests__/utils/version-made';
 
 vi.mock('@/lib/api', async (load) => {
   const actual = await load<typeof import('@/lib/api')>();
@@ -122,6 +124,16 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.getMnftItemDetail).mockResolvedValue(detail);
   vi.mocked(api.getItemProtocol).mockResolvedValue(mnftProtocolProducer);
+  // the token's versions (fix round, READ-M M4: the page reads them from the versions route, as
+  // every item page does): the cells of the protocol answer the test sets, each with what made it
+  vi.mocked(api.getItemCellVersions).mockImplementation(async (_kind, itemId) =>
+    mnftVersionsOf(
+      (await vi.mocked(api.getItemProtocol).getMockImplementation()!('mnft', itemId)) as Extract<
+        ItemProtocol,
+        { kind: 'm-nft' }
+      >
+    )
+  );
   vi.mocked(api.getObjectCollection).mockResolvedValue(collection);
   vi.mocked(api.getItemActivityFeed).mockResolvedValue(itemActivityFeedProducer);
   vi.mocked(api.getItemTransactions).mockResolvedValue(itemTransactionsProducer);
@@ -137,6 +149,18 @@ function threeOwners(): Extract<ItemProtocol, { kind: 'm-nft' }> {
     c.cell.blockNumber = 6140203 + i * 1000;
     c.cell.timestamp = String(day + i * 86_400_000 * 300);
     c.cell.lockName = lock;
+    // another lock is another lock script and its own address (polish lane M, 4.10: the fixture's
+    // "three owners" differed by the lock's name alone, a state no chain holds, so a version list
+    // that reads what changed read nothing)
+    if (lock !== 'UniPass') {
+      c.cell.lock = { ...c.cell.lock, args: `0x${'02'.repeat(20)}` };
+      c.cell.ownerAddress = ckbAddress({
+        codeHash: c.cell.lock.codeHash,
+        hashType: c.cell.lock.hashType as 'type',
+        args: c.cell.lock.args,
+      });
+      c.cell.ownerLockHash = `0x${'5f'.repeat(32)}`;
+    }
     c.cell.isLive = live;
     c.cell.consumedByTx = live
       ? null
@@ -243,16 +267,20 @@ describe('Mnft board (F2 objects)', () => {
     expect(within(characteristic).getByText('8 bytes')).toHaveClass('whitespace-nowrap');
   });
 
-  it('names where its image lives instead of a bare renderer card (OB-M4)', async () => {
-    await page();
+  // Re-pinned on purpose (polish 2026-11-26, 4.6, ruling 5): the class's file is on the plate in
+  // the head's media column, as a Spore object's picture is, the address its own link and one
+  // control that loads it in place (it was a box in the body, "Open the file ↗" under the address).
+  it('names where its image is on the plate in the head, loading nothing before the click (OB-M4)', async () => {
+    const { container } = await page();
     const media = screen.getByRole('figure');
-    expect(media).toHaveTextContent('Its image is a file on a web server');
-    expect(media).toHaveTextContent('example.com/renderer.png');
-    expect(within(media).getByRole('link', { name: 'Open the file ↗' })).toHaveAttribute(
-      'href',
-      'https://example.com/renderer.png'
-    );
-    expect(media).toHaveTextContent('If that server goes away, the picture goes with it');
+    expect(media.closest('[data-hero-media]')).not.toBeNull();
+    expect(media).toHaveTextContent('Its image is not on CKB: it is a file on a web server,');
+    expect(
+      within(media).getByRole('link', { name: 'https://example.com/renderer.png ↗' })
+    ).toHaveAttribute('href', 'https://example.com/renderer.png');
+    expect(media).toHaveTextContent('if that server goes away, the picture goes with it');
+    expect(within(media).getByRole('button', { name: 'Load the image' })).toBeInTheDocument();
+    expect(container.querySelector('img')).toBeNull();
   });
 
   it('moves the configure decoding to tier 2 (OB-M6)', async () => {
@@ -271,7 +299,20 @@ describe('Mnft board (F2 objects)', () => {
     // and its split are the metric); it was "CKB held in its cell" headed "CKB held"
     const cell = screen.getByRole('region', { name: 'History' });
     const rows = within(cell).getAllByRole('article');
-    expect(rows.map((r) => r.querySelector('a')!.textContent)).toEqual(['Issued', 'Moved', 'Now']);
+    // re-pinned on purpose (polish lane M, 4.10; its fix round, READ-M M4; its second, READ-M2
+    // M2-1): a row leads with what made its version as the route states it; the store records no
+    // m-NFT action and the route classifies a cell handed on as a transfer, so a cell remade under
+    // the same lock is said plainly, with no event word; what changed in the cell is its detail
+    expect(rows.map((r) => r.querySelector('a')!.textContent)).toEqual([
+      'Issued',
+      'Remade, same lock',
+      'Transferred · current',
+    ]);
+    expect(rows.map((r) => r.querySelector('[data-version-detail]')?.textContent ?? null)).toEqual([
+      null,
+      'Cell unchanged',
+      'Lock changed',
+    ]);
     expect(cell).toHaveTextContent('1 CKB per byte');
     expect(cell.querySelector('[data-role="history-sentence"]')).not.toBeNull();
     const heading = within(cell).getByRole('heading', { name: 'History' });

@@ -1,7 +1,7 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { render, screen, within } from '@/__tests__/utils/test-utils';
 import { ObjectMedia } from '@/components/asset/object-media';
-import type { SporeDetail } from '@/lib/api';
+import type { SporeDetail, SporeDobDecoded } from '@/lib/api';
 import { bitcoinTxHref, omigaDobHref, parseBtcfsUri } from '@/lib/btcfs';
 import { fullText } from '@/__tests__/utils/full-text';
 
@@ -26,36 +26,47 @@ const object: SporeDetail = {
       {
         uri: `btcfs://${txid}i0`,
         scheme: 'btcfs',
-        sourceLocation: 'DOB trait',
+        // the location the decode worker writes (fix round, READ-M M2: the fixture said 'DOB
+        // trait', which no indexer writes, and the plate takes only a decoded trait's source)
+        sourceLocation: 'dob_decoded_trait',
         dependencyTier: 'btc_ckb',
       },
     ],
     issues: [],
   },
 };
-it('presents Bitcoin media as a copper link plate without fetching an image', () => {
+/**
+ * A decoded DOB/0 whose render hints name its picture (prev.type image, prev.bg it): the one way a
+ * DOB/0 object names a picture off CKB (second fix round, READ-M2 M2-4: a media source alone names
+ * none, so each plate test below names its picture so).
+ */
+const namedBy = (bg: string): SporeDobDecoded => ({
+  status: 'decoded',
+  sporeId: object.sporeId,
+  contentType: 'dob/0',
+  dnaHex: '0x00',
+  traits: [
+    { name: 'prev.type', value: 'image' },
+    { name: 'prev.bg', value: bg },
+  ],
+  issues: [],
+  media: [],
+  render: null,
+});
+// Re-pinned on purpose (polish 2026-11-26, finding 4.6, ruling 5: "the page itself still fetches
+// nothing off-chain; the reader clicks once, the image loads in the page; the choice is not
+// remembered"): the media column is the plate that says where the image is, at its left edge, over
+// the picture's own well holding the one control that loads it; Omiga's page is one quiet way
+// onward under it (it was a filled "View image ↗" button over three centred lines, the page's only
+// centred text). The plate itself is pinned in __tests__/components/off-chain-picture.test.tsx.
+it('presents Bitcoin media as the plate that says where the image is, fetching nothing', () => {
+  const fetchSpy = vi.spyOn(globalThis, 'fetch');
   const { container } = render(
     <ObjectMedia
-      object={object}
+      // a DOB, whose content is its DNA (an image/png content would be drawn from CKB: READ-M M2)
+      object={{ ...object, contentType: 'dob/0' }}
       contentHex="0x00"
-      decoded={{
-        status: 'decoded',
-        sporeId: object.sporeId,
-        contentType: 'dob/0',
-        dnaHex: '0x00',
-        traits: [],
-        issues: [],
-        media: [
-          {
-            mediaType: 'image/png',
-            size: 1,
-            hash: 'x',
-            step: 0,
-            url: 'https://external.example/image',
-          },
-        ],
-        render: null,
-      }}
+      decoded={namedBy(`btcfs://${txid}i0`)}
     />
   );
   // OB-2: browsers cannot open btcfs://; the inscription is read on its Bitcoin transaction.
@@ -65,51 +76,29 @@ it('presents Bitcoin media as a copper link plate without fetching an image', ()
   expect(inscription).toHaveAttribute('href', `https://mempool.space/tx/${txid}`);
   expect(inscription).toHaveAttribute('target', '_blank');
   expect(inscription).toHaveAttribute('rel', 'noopener noreferrer');
-  expect(screen.getByText(/CKBadger reads CKB only/)).toBeInTheDocument();
-  // Lane U follow-up (user: "'Omiga' should be called 'Image View' or so, and far more visible"):
-  // ckbadger does not render the picture, so the way to see it sits where the eye looks for it —
-  // a filled jade button centred in the media frame, its off-site source said beneath.
-  const view = screen.getByRole('link', { name: 'View image ↗' });
-  expect(view).toHaveAttribute(
+  const caption = inscription.closest('figcaption')!;
+  expect(caption).toHaveTextContent(/^Its image is not on CKB: it is a Bitcoin inscription,/);
+  expect(caption).toHaveClass('text-text', 'text-small', 'max-w-measure');
+  expect(caption.closest('[class*="text-center"]')).toBeNull();
+  // the one control, in the picture's well, over the words
+  const load = screen.getByRole('button', { name: 'Load the image' });
+  expect(load.closest('[data-picture-frame]')).not.toBeNull();
+  expect(load.compareDocumentPosition(caption) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // Omiga's page, a quiet way onward after the plate (lane U follow-up's link, no longer a button)
+  const omiga = screen.getByRole('link', { name: 'Omiga’s page for it ↗' });
+  expect(omiga).toHaveAttribute(
     'href',
     'https://omiga.io/info/dobs/0x303e7b5e16db979e24e79690a8f3a3436cffd00e8c60b40e067db097136cc998'
   );
-  expectViewImageButton(view);
-  // Re-pinned on purpose (lane P2's follow-up, item 2): where the picture comes from is a note,
-  // in the quiet ink, after the way to the picture, and said once — the copper 22 px title "Its
-  // image lives on Bitcoin" in a copper box over it and a caption that said it again ("This
-  // object points to Bitcoin") took the eye before the object's facts (the review's REPORT, the
-  // object page: "a notice about what is missing outweighed the facts")
-  const note = screen.getByText(/Its image lives on Bitcoin/);
-  expect(note).toHaveTextContent(
-    'Its image lives on Bitcoin; CKBadger reads CKB only and does not fetch it.'
-  );
-  // re-pinned on purpose (the ink and size roles round): the caption is a sentence, the reading
-  // ink at 13 px (it was quiet at 12); still after the way to the picture, no copper, no box, once
-  expect(note).toHaveClass('text-text');
-  expect(note.closest('figcaption')).toHaveClass('text-small', 'max-w-measure');
-  expect(note).not.toHaveClass('text-text-dim', 'text-meta');
-  expect(note).not.toHaveClass('text-copper');
-  expect(note.closest('figure')).not.toHaveClass('border');
-  expect(view.closest('figure')).toBe(note.closest('figure'));
-  expect(view.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(screen.getAllByText(/Bitcoin;|points to Bitcoin/)).toHaveLength(1);
-  expect(screen.queryByRole('link', { name: /View on Omiga/ })).toBeNull();
+  expect(omiga).toHaveClass('text-jade');
+  expect(omiga).not.toHaveClass('bg-jade');
+  expect(screen.queryByRole('link', { name: 'View image ↗' })).toBeNull();
+  // nothing fetched, nothing drawn, before the click
   expect(container.querySelector('img')).toBeNull();
+  expect(fetchSpy).not.toHaveBeenCalled();
+  fetchSpy.mockRestore();
 });
-/** The one "View image" button: filled jade, 36 px, 13 px text, external, its source beneath. */
-function expectViewImageButton(view: HTMLElement) {
-  expect(view).toHaveClass('bg-jade', 'text-base-bg', 'h-9', 'text-body');
-  expect(view).toHaveAttribute('target', '_blank');
-  expect(view).toHaveAttribute('rel', 'noopener noreferrer');
-  expect(view).toHaveAttribute('title', "Opens the object's picture on Omiga in a new tab");
-  const block = view.closest('[data-role="view-image"]')!;
-  expect(block).toHaveClass('items-center');
-  expect(block).toHaveTextContent(/^View image ↗rendered off-site by Omiga$/);
-  expect(view.nextElementSibling).toHaveTextContent('rendered off-site by Omiga');
-  expect(view.nextElementSibling).toHaveClass('text-meta', 'text-text-dim');
-}
-it('centres the button in a square placeholder with the cube mark when nothing renders here', () => {
+it('centres the class mark in a square placeholder when nothing renders here, Omiga after it', () => {
   render(
     <ObjectMedia object={{ ...object, mediaProfile: undefined } as never} contentHex={null} />
   );
@@ -117,11 +106,12 @@ it('centres the button in a square placeholder with the cube mark when nothing r
   expect(frame).toHaveClass('aspect-square', 'justify-center', 'items-center');
   expect(frame.querySelector('[data-class="objects"]')).not.toBeNull();
   expect(frame).toHaveTextContent('No renderable media available.');
-  const view = screen.getByRole('link', { name: 'View image ↗' });
-  expect(frame).toContainElement(view);
-  expectViewImageButton(view);
+  const omiga = screen.getByRole('link', { name: 'Omiga’s page for it ↗' });
+  expect(frame).not.toContainElement(omiga);
+  expect(frame.compareDocumentPosition(omiga)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(screen.queryByRole('button')).toBeNull();
 });
-it('keeps the button under a picture that renders here', () => {
+it('keeps Omiga’s link under a picture that renders here', () => {
   const { container } = render(
     <ObjectMedia
       object={{ ...object, mediaProfile: { tier: 'pure_ckb', sources: [], issues: [] } }}
@@ -129,11 +119,11 @@ it('keeps the button under a picture that renders here', () => {
     />
   );
   expect(container.querySelector('img')).not.toBeNull();
-  const view = screen.getByRole('link', { name: 'View image ↗' });
-  expectViewImageButton(view);
-  expect(container.querySelector('img')!.compareDocumentPosition(view)).toBe(
+  const omiga = screen.getByRole('link', { name: 'Omiga’s page for it ↗' });
+  expect(container.querySelector('img')!.compareDocumentPosition(omiga)).toBe(
     Node.DOCUMENT_POSITION_FOLLOWING
   );
+  expect(screen.queryByRole('button', { name: 'Load the image' })).toBeNull();
 });
 it('leaves the Omiga link out when asked (omigaLink={false})', () => {
   render(
@@ -208,11 +198,11 @@ it('shows a malformed minted BTCFS reference as plain text, never a link or a cr
   ).toHaveAttribute('href', `https://mempool.space/tx/${txid}`);
 });
 // PB-15 (UI review 2026-11-14): with many content references the box printed every raw btcfs://
-// URI, centred, before "View image ↗", and a phone's first screen ended inside the hex. The box
-// shows the first reference and then the action, right under the title; the further references
-// move into the "Media dependencies" disclosure that follows the box, each with its inscription
-// reading (link or note), so nothing is dropped.
-it('shows the first reference and the action under the title, the rest in the disclosure (PB-15)', () => {
+// URI, centred, before "View image ↗", and a phone's first screen ended inside the hex. The plate
+// names the picture's reference; the further references are in the "Media dependencies"
+// disclosure that follows it, each with its inscription reading (link or note), so nothing is
+// dropped. Re-pinned on purpose (polish 2026-11-26, 4.6): the plate's control and words.
+it('names the picture’s reference on the plate, the rest in the disclosure (PB-15)', () => {
   const later = `btcfs://${'ab'.repeat(32)}i3`;
   const malformed = 'btcfs://abc123i0';
   render(
@@ -230,24 +220,20 @@ it('shows the first reference and the action under the title, the rest in the di
         },
       }}
       contentHex={null}
+      decoded={namedBy(`btcfs://${txid}i0`)}
     />
   );
-  const note = screen.getByText(/Its image lives on Bitcoin/);
-  const box = note.closest('figure')!;
+  const box = screen.getByRole('figure');
   const follows = (a: Node, b: Node) =>
     Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-  // re-pinned on purpose (lane P2's follow-up, item 2): the action where the picture would stand,
-  // then the note and the first reference's inscription (it was title → URI → inscription →
-  // action); the raw URI is said once, in the disclosure, with every source's
   const inscription = within(box).getByRole('link', {
     // U-09 (re-pinned): the txid at the row size (it was 4…4)
     name: 'Bitcoin tx 0bfb6dd6b0…f15719 · inscription i0 ↗',
   });
-  const view = within(box).getByRole('link', { name: 'View image ↗' });
-  expect(follows(view, note)).toBe(true);
-  expect(follows(note, inscription)).toBe(true);
+  const load = within(box).getByRole('button', { name: 'Load the image' });
+  expect(follows(load, inscription)).toBe(true);
   expect(within(box).queryByText(`btcfs://${txid}i0`)).toBeNull();
-  // the further references are not in the box
+  // the further references are not on the plate
   expect(box).not.toHaveTextContent(later);
   expect(box).not.toHaveTextContent(malformed);
   expect(within(box).queryByText('Not a recognisable btcfs inscription reference.')).toBeNull();
@@ -255,9 +241,8 @@ it('shows the first reference and the action under the title, the rest in the di
   const details = screen.getByText(fullText('Media dependencies · 3 sources')).closest('details')!;
   expect(follows(box, details)).toBe(true);
   // the library's inner disclosure in tier 1 (lane cd-fixes-controls, the disclosure sweep): its
-  // words at the control step, 13 px, and the reading ink (they were 12 px in the page's bright
-  // ink); re-pinned on purpose (the ink and size roles round): a reference's URI is a value, the
-  // reading ink at 13 px (the references were 12 px); its scheme, location and tier the label at 12
+  // words at the control step, 13 px, and the reading ink; a reference's URI is a value, the
+  // reading ink at 13 px; its scheme, location and tier the label at 12
   const words = details.querySelector('summary')!;
   expect(words).toHaveClass('text-small', 'text-text');
   expect(within(details).getByText(later).closest('ul')!.parentElement).toHaveClass(
@@ -272,7 +257,7 @@ it('shows the first reference and the action under the title, the rest in the di
   expect(
     within(details).getByText('Not a recognisable btcfs inscription reference.')
   ).toBeInTheDocument();
-  // the first is read once, in the box
+  // the picture's is read once, on the plate
   expect(screen.getAllByRole('link', { name: /inscription i0/ })).toHaveLength(1);
 });
 it('reads the btcfs scheme case-insensitively, as the indexer classifies it (#8)', () => {
@@ -298,7 +283,9 @@ it('follows the page network: no mainnet links from a testnet object (#8)', () =
   expect(
     screen.getByText(/Bitcoin network of testnet inscriptions is not established/)
   ).toBeInTheDocument();
-  expect(screen.getByRole('link', { name: 'View image ↗' })).toHaveAttribute(
+  // nothing to load from: no control (polish 2026-11-26, 4.6)
+  expect(screen.queryByRole('button', { name: 'Load the image' })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Omiga’s page for it ↗' })).toHaveAttribute(
     'href',
     `https://test.omiga.io/info/dobs/${object.typeScriptHash}`
   );
@@ -352,6 +339,8 @@ it('keeps break-all to the raw URI lines; the readings and the notice break betw
 // reference." here. It is read through the one path that decides what such a list is, one reading
 // per inscription, each the existing label and explorer link; a list with an element that is not
 // an inscription keeps the notice.
+// Re-pinned on purpose (polish 2026-11-26, 4.6): a list as the first reference names no one
+// picture, so the plate says so and offers no load; its readings are in the disclosure.
 it('reads a ;-list of inscriptions one reading each, and keeps the notice for a broken list', () => {
   const second = 'cd'.repeat(32);
   const list = `btcfs://${txid}i0;btcfs://${second}i2`;
@@ -363,25 +352,106 @@ it('reads a ;-list of inscriptions one reading each, and keeps the notice for a 
         mediaProfile: {
           tier: 'btc_ckb',
           sources: [
-            { uri: list, scheme: 'btcfs', sourceLocation: 'DOB trait', dependencyTier: 'btc_ckb' },
+            {
+              uri: list,
+              scheme: 'btcfs',
+              sourceLocation: 'dob_decoded_trait',
+              dependencyTier: 'btc_ckb',
+            },
             { uri: broken, scheme: 'btcfs', sourceLocation: 'DNA', dependencyTier: 'btc_ckb' },
           ],
           issues: [],
         },
       }}
       contentHex={null}
+      decoded={namedBy(list)}
     />
   );
-  const box = screen.getByText(/Its image lives on Bitcoin/).closest('figure')!;
+  const box = screen.getByRole('figure');
+  expect(box).toHaveTextContent(
+    'Its image is not on CKB: it points to 2 Bitcoin inscriptions, and none is named the picture.'
+  );
+  expect(within(box).queryByRole('button')).toBeNull();
+  const details = screen.getByText(fullText('Media dependencies · 2 sources')).closest('details')!;
   expect(
-    within(box).getByRole('link', { name: 'Bitcoin tx 0bfb6dd6b0…f15719 · inscription i0 ↗' })
+    within(details).getByRole('link', { name: 'Bitcoin tx 0bfb6dd6b0…f15719 · inscription i0 ↗' })
   ).toHaveAttribute('href', `https://mempool.space/tx/${txid}`);
   expect(
-    within(box).getByRole('link', { name: 'Bitcoin tx cdcdcdcdcd…cdcdcd · inscription i2 ↗' })
+    within(details).getByRole('link', { name: 'Bitcoin tx cdcdcdcdcd…cdcdcd · inscription i2 ↗' })
   ).toHaveAttribute('href', `https://mempool.space/tx/${second}`);
-  expect(within(box).queryByText('Not a recognisable btcfs inscription reference.')).toBeNull();
-  const details = screen.getByText(fullText('Media dependencies · 2 sources')).closest('details')!;
   expect(
     within(details).getByText('Not a recognisable btcfs inscription reference.')
   ).toBeInTheDocument();
+});
+
+// Fix round (READ-M M2): what the page draws from CKB comes before any source: the decoder's stored
+// image (it ran on the chain's DNA and decoder) is drawn, beside a btcfs source the traits do not
+// name as the picture; and a decoded DOB's own prev.bg names its picture before anything else.
+it('draws the decoder’s stored image from CKB beside a btcfs source no trait names the picture', () => {
+  const { container } = render(
+    <ObjectMedia
+      object={object}
+      contentHex="0x00"
+      decoded={{
+        status: 'decoded',
+        sporeId: object.sporeId,
+        contentType: 'dob/0',
+        dnaHex: '0x00',
+        traits: [],
+        issues: [],
+        media: [
+          { mediaType: 'image/png', size: 1, hash: 'x', step: 0, url: '/spore/objects/x/media/x' },
+        ],
+        render: null,
+      }}
+    />
+  );
+  expect(screen.queryByRole('button', { name: 'Load the image' })).toBeNull();
+  expect(container.querySelector('img')).not.toBeNull();
+  const named = render(
+    <ObjectMedia
+      object={object}
+      contentHex="0x00"
+      decoded={{
+        status: 'decoded',
+        sporeId: object.sporeId,
+        contentType: 'dob/0',
+        dnaHex: '0x00',
+        traits: [
+          { name: 'prev.type', value: 'image' },
+          { name: 'prev.bg', value: `btcfs://${txid}i0` },
+        ],
+        issues: [],
+        media: [
+          { mediaType: 'image/png', size: 1, hash: 'x', step: 0, url: '/spore/objects/x/media/x' },
+        ],
+        render: null,
+      }}
+    />
+  );
+  expect(
+    within(named.container).getByRole('button', { name: 'Load the image' })
+  ).toBeInTheDocument();
+});
+
+// Second fix round (READ-M2 M2-10): four Nervape collections (543 objects in the sample) name their
+// picture by prev.bg at a ckbfs:// address: it is on CKB, and this page does not draw it; the box
+// says so (it read "No renderable media available.").
+it('says where a picture on CKB at a ckbfs:// address is, which this page does not draw', () => {
+  render(
+    <ObjectMedia
+      object={{
+        ...object,
+        contentType: 'dob/0',
+        mediaProfile: { tier: 'pure_ckb', sources: [], issues: [] },
+      }}
+      contentHex="0x00"
+      decoded={namedBy('ckbfs://ab12cd34i0')}
+    />
+  );
+  const box = screen.getByRole('figure');
+  expect(box).toHaveTextContent(
+    'Its image is on CKB, at ckbfs://ab12cd34i0, which this page does not draw.'
+  );
+  expect(box).not.toHaveTextContent('No renderable media available.');
 });

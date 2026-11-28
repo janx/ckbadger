@@ -1,0 +1,515 @@
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { act, fireEvent, render, screen, waitFor } from '@/__tests__/utils/test-utils';
+import { OffChainPicture } from '@/components/asset/off-chain-picture';
+import { REQUEST_LIMIT_MS } from '@/lib/object-picture';
+import { MnftRenderer } from '@/components/asset/mnft-detail';
+import { bytes, envelope, transaction } from '@/__tests__/utils/bitcoin-tx';
+import type { ObjectPicture } from '@/lib/object-picture';
+
+const MnftRendererPlate = ({ renderer }: { renderer: string }) => (
+  <MnftRenderer renderer={renderer} subject="Class #1" />
+);
+
+// Ruling 5 (2026-11-26), the owner's words: the page itself still fetches nothing off-chain; the
+// reader clicks once, the image loads in the page; the choice is not remembered.
+const JPEG = bytes([0xff, 0xd8, 0xff, 0xe0], new Array(64).fill(3));
+const PNG = bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], new Array(64).fill(4));
+const one = transaction([envelope('application/octet-stream', JPEG)]);
+const two = transaction([envelope('image/png', PNG), envelope('image/jpeg', JPEG)]);
+const inscription: ObjectPicture = {
+  kind: 'inscription',
+  inscription: { txid: one.txid, index: 0 },
+};
+
+let made: Blob[] = [];
+beforeEach(() => {
+  made = [];
+  // jsdom draws no blob: URLs; the plate's own reads are what is under test
+  Object.defineProperty(URL, 'createObjectURL', {
+    configurable: true,
+    value: (blob: Blob) => {
+      made.push(blob);
+      return `blob:test/${made.length}`;
+    },
+  });
+  Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+});
+afterEach(() => vi.restoreAllMocks());
+
+const answer = (raw: Record<string, string>) =>
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+    const txid = String(url).match(/tx\/([0-9a-f]{64})\/hex$/)?.[1];
+    return txid && raw[txid]
+      ? new Response(raw[txid], { status: 200 })
+      : new Response('', { status: 404 });
+  });
+
+describe('the plate of a picture that is not on CKB', () => {
+  it('says where it is and fetches nothing, no image, before the click', () => {
+    const fetchSpy = answer({ [one.txid]: one.raw });
+    const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(container.querySelector('img')).toBeNull();
+    // nothing that loads by itself: no image element, no background image, no preload link
+    expect(container.innerHTML).not.toMatch(/background-image|rel="preload"|rel="prefetch"/);
+    const caption = container.querySelector('figcaption')!;
+    expect(caption).toHaveTextContent(/^Its image is not on CKB: it is a Bitcoin inscription,/);
+    const link = screen.getByRole('link', { name: /^Bitcoin tx .* · inscription i0 ↗$/ });
+    expect(link).toHaveAttribute('href', `https://mempool.space/tx/${one.txid}`);
+    // the words stand at the plate's left edge (4.6: the only centred text on the page)
+    expect(caption.closest('[class*="text-center"]')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Load the image' })).toBeInTheDocument();
+    expect(caption).toHaveTextContent(/mempool\.space/);
+    // fix round (READ-M M1): the page says what it knows: the host's copy, which it cannot check
+    expect(caption).toHaveTextContent(
+      'A click reads it from mempool.space, as that host sends it: CKB names the Bitcoin transaction, and this page cannot check the picture against Bitcoin.'
+    );
+    expect(caption.textContent).not.toMatch(/checked|verified|from Bitcoin/i);
+  });
+
+  it('loads it in place on the click: one read of the transaction, no referrer, no credentials', async () => {
+    const fetchSpy = answer({ [one.txid]: one.raw });
+    const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    const frame = container.querySelector('[data-picture-frame]')!;
+    expect(frame).toHaveClass('aspect-square');
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    const img = await screen.findByRole('img', {
+      name: 'Object #1: its image, as mempool.space sent it',
+    });
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(fetchSpy.mock.calls[0][1]).toMatchObject({
+      referrerPolicy: 'no-referrer',
+      credentials: 'omit',
+      cache: 'no-store',
+    });
+    expect(img).toHaveAttribute('src', 'blob:test/1');
+    expect(img).toHaveAttribute('referrerpolicy', 'no-referrer');
+    expect(made[0].type).toBe('image/jpeg');
+    // in the same box: the plate holds its size before and after
+    expect(frame).toContainElement(img);
+    expect(frame).toHaveClass('aspect-square');
+    expect(screen.queryByRole('button', { name: 'Load the image' })).toBeNull();
+  });
+
+  it('says so in the plate when it does not load, and offers the click again', async () => {
+    answer({});
+    render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The image did not load: mempool.space answered 404.');
+    expect(alert.closest('[data-picture-frame]')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Load the image' })).toBeInTheDocument();
+    expect(screen.queryByRole('img')).toBeNull();
+  });
+
+  it('remembers nothing: no storage, no cookie, and a new page is unloaded again', async () => {
+    const fetchSpy = answer({ [one.txid]: one.raw });
+    const setItem = vi.spyOn(Storage.prototype, 'setItem');
+    const cookie = document.cookie;
+    const first = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await screen.findByRole('img');
+    first.unmount();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test/1');
+    render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Load the image' })).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(setItem).not.toHaveBeenCalled();
+    expect(document.cookie).toBe(cookie);
+  });
+
+  // re-pinned on purpose (second fix round, READ-M2 M2-5): the two layers of one transaction are one
+  // read of it (it was two GETs of the same transaction); and the title says "read", not "checked"
+  // (M2-6)
+  it('draws a DOB/1 picture over its layers, each read once, written into the SVG', async () => {
+    const fetchSpy = answer({ [two.txid]: two.raw });
+    const markup = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><image href='btcfs://${two.txid}i0'/><image href='btcfs://${two.txid}i1'/></svg>`;
+    render(
+      <OffChainPicture
+        picture={{
+          kind: 'layered',
+          markup,
+          layers: [
+            { txid: two.txid, index: 0 },
+            { txid: two.txid, index: 1 },
+          ],
+        }}
+        subject="Object #2"
+      />
+    );
+    expect(screen.getByRole('figure')).toHaveTextContent(
+      'its decoder draws it from 2 Bitcoin inscriptions'
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    const img = await screen.findByRole('img');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    // re-pinned on purpose (fix round, READ-M M6): the SVG is drawn from a data: address, never a
+    // blob: URL of this site
+    expect(made).toHaveLength(0);
+    const src = img.getAttribute('src')!;
+    expect(src).toMatch(/^data:image\/svg\+xml;base64,/);
+    const svg = new TextDecoder().decode(
+      Uint8Array.from(atob(src.slice(src.indexOf(',') + 1)), (c) => c.charCodeAt(0))
+    );
+    expect(svg).not.toContain('btcfs://');
+    expect(svg).toContain(`href='data:image/png;base64,`);
+    expect(svg).toContain(`href='data:image/jpeg;base64,`);
+  });
+
+  it('loads a file on a web server as an <img> made on the click, with no referrer', () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    const { container } = render(
+      <OffChainPicture
+        picture={{
+          kind: 'web',
+          url: 'https://r.nervina.cn/meta_santa.png',
+          host: 'r.nervina.cn',
+        }}
+        subject="Santa #1"
+        note="One file for the whole class."
+      />
+    );
+    expect(container.querySelector('img')).toBeNull();
+    const caption = container.querySelector('figcaption')!;
+    expect(caption).toHaveTextContent(/^Its image is not on CKB: it is a file on a web server,/);
+    // the address itself is the link (4.6)
+    expect(
+      screen.getByRole('link', { name: 'https://r.nervina.cn/meta_santa.png ↗' })
+    ).toHaveAttribute('href', 'https://r.nervina.cn/meta_santa.png');
+    expect(caption).toHaveTextContent('One file for the whole class.');
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    const img = container.querySelector('img')!;
+    expect(img).toHaveAttribute('src', 'https://r.nervina.cn/meta_santa.png');
+    expect(img).toHaveAttribute('referrerpolicy', 'no-referrer');
+    act(() => {
+      fireEvent.error(img);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The image did not load: no image came from r.nervina.cn.'
+    );
+    expect(container.querySelector('img')).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('says where a picture it names no way to load is, with no control and no empty frame', () => {
+    const { container } = render(
+      <OffChainPicture picture={{ kind: 'elsewhere', uri: 'ipfs://QmafNETq4k' }} subject="X" />
+    );
+    expect(container.querySelector('figcaption')).toHaveTextContent(
+      'Its image is not on CKB: it is a file on IPFS, ipfs://QmafNETq4k.'
+    );
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(container.querySelector('[data-picture-frame]')).toBeNull();
+  });
+
+  it('loads no testnet inscription: its Bitcoin network is not established', () => {
+    const { container } = render(
+      <MemoryRouter initialEntries={['/testnet/objects/x']}>
+        <Routes>
+          <Route
+            path="/:network/*"
+            element={<OffChainPicture picture={inscription} subject="X" />}
+          />
+        </Routes>
+      </MemoryRouter>
+    );
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(container.querySelector('[data-picture-frame]')).toBeNull();
+    expect(screen.queryByRole('link', { name: /Bitcoin tx/ })).toBeNull();
+    expect(screen.getByRole('figure')).toHaveTextContent(
+      'The Bitcoin network of testnet inscriptions is not established, so it is not loaded here.'
+    );
+  });
+});
+
+// Fix round (READ-M M3): a plate draws whatever address chain text names; none crashes it.
+describe('the plate with addresses anyone can mint', () => {
+  it('draws an upper-case scheme as its parsed address, and an unparsable one as text', () => {
+    render(<MnftRendererPlate renderer="HTTPS://Example.com/x.png" />);
+    expect(screen.getByRole('link', { name: 'https://example.com/x.png ↗' })).toHaveAttribute(
+      'href',
+      'https://example.com/x.png'
+    );
+  });
+  it.each(['http://', 'https://example.com:99999/x.png'])('says %s as text', (renderer) => {
+    render(<MnftRendererPlate renderer={renderer} />);
+    expect(screen.getByText(renderer)).toBeInTheDocument();
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+});
+
+// Fix round (READ-M M6): an SVG another host sent is drawn by the <img> as a data: address, never
+// as a blob: URL of this site (a blob: URL opened in a tab by the browser's own menu is a document
+// of this origin, and its script runs); a raster file may stay a blob, revoked with the plate.
+describe('the plate’s address for what it draws', () => {
+  it('draws an SVG as a data: address and makes no blob of it', async () => {
+    const svg = transaction([
+      envelope(
+        'image/svg+xml',
+        bytes('<svg xmlns="http://www.w3.org/2000/svg"><script>x</script></svg>')
+      ),
+    ]);
+    answer({ [svg.txid]: svg.raw });
+    render(
+      <OffChainPicture
+        picture={{ kind: 'inscription', inscription: { txid: svg.txid, index: 0 } }}
+        subject="Object #3"
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    const img = await screen.findByRole('img');
+    expect(img.getAttribute('src')).toMatch(/^data:image\/svg\+xml;base64,/);
+    expect(made).toHaveLength(0);
+  });
+});
+
+// Fix round (READ-M M7): a click always ends: a read with no answer, or an image that never comes,
+// fails at the time limit, saying so, and the click is offered again.
+describe('a click that gets no answer', () => {
+  afterEach(() => vi.useRealTimers());
+  it('stops the read at the time limit, says so, and offers the click again', async () => {
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (_url, init) =>
+        new Promise((_done, fail) => {
+          signal = init?.signal ?? undefined;
+          signal?.addEventListener('abort', () => fail(new DOMException('aborted', 'AbortError')));
+        })
+    );
+    render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REQUEST_LIMIT_MS);
+    });
+    expect(signal?.aborted).toBe(true);
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      // re-pinned on purpose (READ-M2 M2-5): the limit is the request's, 20 s
+      'The image did not load: mempool.space did not answer within 20 seconds.'
+    );
+    expect(screen.getByRole('button', { name: 'Load the image' })).toBeEnabled();
+  });
+
+  it('gives up an image a web server never sends at the time limit', async () => {
+    vi.useFakeTimers();
+    const { container } = render(
+      <OffChainPicture
+        picture={{ kind: 'web', url: 'https://r.nervina.cn/a.png', host: 'r.nervina.cn' }}
+        subject="Santa #1"
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    expect(container.querySelector('img')).not.toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REQUEST_LIMIT_MS);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The image did not load: no image came from r.nervina.cn within 20 seconds.'
+    );
+    expect(container.querySelector('img')).toBeNull();
+  });
+});
+
+// Fix round (READ-M M13): one control through the read: the button stays (disabled, saying the
+// load), the status is announced in a region that is there before it changes, and the picture
+// takes the focus the button had once it is drawn.
+describe('the plate’s one control', () => {
+  it('keeps one button through the read, announces it, and focuses the picture after', async () => {
+    answer({ [one.txid]: one.raw });
+    render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    const status = screen.getByRole('status');
+    expect(status).toHaveTextContent('');
+    const button = screen.getByRole('button', { name: 'Load the image' });
+    button.focus();
+    fireEvent.click(button);
+    expect(screen.getByRole('button')).toBe(button);
+    expect(button).toBeDisabled();
+    expect(button).toHaveTextContent('Loading from mempool.space…');
+    expect(screen.getByRole('status')).toBe(status);
+    expect(status).toHaveTextContent('Loading the image from mempool.space…');
+    await screen.findByRole('img');
+    expect(status).toHaveTextContent('The image loaded.');
+    // the focus moves in an effect after the image is drawn: waited for, not assumed (the whole
+    // suite under load drew the image before the effect ran)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('figure')));
+  });
+});
+
+// Fix round (READ-M M14): the plate's state is its picture's: another picture is a new plate (a
+// loaded image never stands under a caption naming another); an object URL is revoked before it
+// is replaced; several layers of one transaction are of "the Bitcoin transaction", of several
+// transactions "the Bitcoin transactions".
+describe('the plate and its picture', () => {
+  it('starts anew when its picture changes, revoking what it drew', async () => {
+    answer({ [one.txid]: one.raw, [two.txid]: two.raw });
+    const { rerender } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await screen.findByRole('img');
+    rerender(
+      <OffChainPicture
+        picture={{ kind: 'inscription', inscription: { txid: two.txid, index: 1 } }}
+        subject="Object #1"
+      />
+    );
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Load the image' })).toBeInTheDocument();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test/1');
+  });
+
+  it('revokes the object URL it made before it makes another', async () => {
+    answer({ [one.txid]: one.raw });
+    render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    const first = await screen.findByRole('img');
+    act(() => {
+      fireEvent.error(first);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('this browser could not draw the file');
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await screen.findByRole('img');
+    expect(made).toHaveLength(2);
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test/1');
+  });
+
+  it('names one transaction of layers in one, and several of several', () => {
+    const layers = (txids: string[]): ObjectPicture => ({
+      kind: 'layered',
+      markup: '<svg/>',
+      layers: txids.map((txid, index) => ({ txid, index })),
+    });
+    const { container, rerender } = render(
+      <OffChainPicture picture={layers([two.txid, two.txid])} subject="X" />
+    );
+    expect(container.querySelector('figcaption')).toHaveTextContent(
+      'CKB names the Bitcoin transaction,'
+    );
+    // (the test transactions differ in their witnesses only, so they share one id: another id here)
+    rerender(<OffChainPicture picture={layers([two.txid, 'ab'.repeat(32)])} subject="X" />);
+    expect(container.querySelector('figcaption')).toHaveTextContent(
+      'CKB names the Bitcoin transactions,'
+    );
+  });
+});
+
+// Second fix round (READ-M2 M2-3): the focus is not taken from the reader. It moves to the picture
+// after a load only if the button (or the body) still has it, and without scrolling the page.
+describe('the focus after a load', () => {
+  it('moves to the picture without scrolling when the reader stayed', async () => {
+    answer({ [one.txid]: one.raw });
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    const button = screen.getByRole('button', { name: 'Load the image' });
+    button.focus();
+    fireEvent.click(button);
+    await screen.findByRole('img');
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('figure')));
+    const figure: unknown = screen.getByRole('figure');
+    const onFigure = focus.mock.calls.filter((_, i) => focus.mock.contexts[i] === figure);
+    expect(onFigure).toEqual([[{ preventScroll: true }]]);
+  });
+
+  it('leaves the focus where the reader moved it during the read', async () => {
+    answer({ [one.txid]: one.raw });
+    render(
+      <>
+        <OffChainPicture picture={inscription} subject="Object #1" />
+        <button type="button">Elsewhere</button>
+      </>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
+    elsewhere.focus();
+    await screen.findByRole('img');
+    await new Promise((done) => setTimeout(done, 20));
+    expect(document.activeElement).toBe(elsewhere);
+  });
+});
+
+// Second fix round (READ-M2 M2-5): the loading line counts the layers read, the failure says what
+// happened, and the next click reads only what is missing.
+describe('a picture of several layers, read in turn', () => {
+  afterEach(() => vi.useRealTimers());
+  it('counts the layers while it reads, says how far it got, and goes on from there', async () => {
+    vi.useFakeTimers();
+    const second = transaction([envelope('image/jpeg', JPEG)], { prevout: 0x44 });
+    const third = transaction([envelope('image/png', PNG)], { prevout: 0x45 });
+    let thirdAnswers = false;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (url, init) =>
+        new Promise((done, fail) => {
+          const u = String(url);
+          if (u.includes(third.txid) && !thirdAnswers)
+            init?.signal?.addEventListener('abort', () => fail(new DOMException('', 'AbortError')));
+          else
+            done(
+              new Response(
+                u.includes(second.txid) ? second.raw : u.includes(third.txid) ? third.raw : two.raw,
+                { status: 200 }
+              )
+            );
+        })
+    );
+    const layers = [
+      { txid: two.txid, index: 0 },
+      { txid: second.txid, index: 0 },
+      { txid: third.txid, index: 0 },
+    ];
+    const markup = `<svg xmlns="http://www.w3.org/2000/svg">${layers.map((l) => `<image href="btcfs://${l.txid}i${l.index}"/>`).join('')}</svg>`;
+    render(<OffChainPicture picture={{ kind: 'layered', markup, layers }} subject="Object #4" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByRole('button')).toHaveTextContent('Loading from mempool.space… 2 of 3');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Loading the image from mempool.space… 2 of 3 layers read'
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REQUEST_LIMIT_MS);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The image did not load: 2 of 3 layers read; mempool.space did not answer within 20 seconds.'
+    );
+    // the next click asks only for the third
+    fetchSpy.mockClear();
+    thirdAnswers = true;
+    vi.useRealTimers();
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await screen.findByRole('img');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(String(fetchSpy.mock.calls[0][0])).toContain(third.txid);
+  });
+});
+
+// Second fix round (READ-M2 M2-9): an object URL the browser could not draw is revoked at once.
+it('revokes the object URL of a file the browser could not draw', async () => {
+  answer({ [one.txid]: one.raw });
+  render(<OffChainPicture picture={inscription} subject="Object #1" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+  const img = await screen.findByRole('img');
+  act(() => {
+    fireEvent.error(img);
+  });
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test/1');
+});
+
+// Second fix round (READ-M2 M2-10): an m-NFT renderer that is a data: address is said by its type
+// and size, not printed (a renderer may be 64 KB); one that names no file is said as written.
+describe('an m-NFT renderer that names no file', () => {
+  it('says a data: renderer by its type and size', () => {
+    const data = `data:image/png;base64,${'A'.repeat(4000)}`;
+    render(<MnftRendererPlate renderer={data} />);
+    // the size a unit of its own (the unit gate), the sentence whole
+    expect(screen.getByText(/^Its class’s renderer is on CKB/)).toHaveTextContent(
+      /^Its class’s renderer is on CKB, a data: address of image\/png, 3,000\sbytes\.$/
+    );
+    expect(document.body).not.toHaveTextContent('AAAA');
+  });
+  it('says http:// alone as written, no file', () => {
+    render(<MnftRendererPlate renderer="http://" />);
+    expect(screen.getByText(/Its class’s renderer, as written:/)).toHaveTextContent('http://');
+    expect(document.body).not.toHaveTextContent('file');
+  });
+});

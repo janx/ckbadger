@@ -2,6 +2,7 @@
 // traits and composition sentence (OB-6), the sequencing gel + the collection's allele gel bridge
 // (OB-4, OB-7), the three-way hover (OB-5), the cell over its life (OB-9), the collection (OB-10),
 // the facts rail (OB-11), one "Live" style (OB-15) and the provenance moved to tier 2 (OB-8).
+import { ckbAddress } from '@/__tests__/utils/ckb-address';
 import { render, screen, fireEvent, waitFor, within } from '@/__tests__/utils/test-utils';
 import SporeDetailPage from '@/app/objects/[sporeId]/client-page';
 import { api, type ItemCellVersions } from '@/lib/api';
@@ -24,6 +25,7 @@ import {
   nervape3xGenetics,
   nervape3xInsights,
 } from '@/__tests__/fixtures/objects/nervape3x';
+import { madeBy } from '@/__tests__/utils/version-made';
 vi.mock('@/components/layout/header', () => ({ Header: () => null }));
 vi.mock('@/src/navigation', () => ({
   useRouter: () => ({ replace: vi.fn() }),
@@ -54,6 +56,8 @@ function lifeVersions(): ItemCellVersions {
       },
       {
         ...minted,
+        // its transfer, as the indexer records it (fix round, READ-M M4)
+        createdBy: madeBy('transfer'),
         txHash: '0x' + 'be'.repeat(32),
         outputIndex: 1,
         blockNumber: 20801533,
@@ -62,6 +66,14 @@ function lifeVersions(): ItemCellVersions {
         occupiedCapacity: '32000000000',
         freeCapacity: '0',
         anatomy: { capacityBytes: 8, lockBytes: 66, typeBytes: 65, dataBytes: 181 },
+        // its own lock: 66 bytes are a script with 33 bytes of args (polish lane M, 4.10: the
+        // fixture kept the minted cell's script under a lock of another size)
+        lock: { ...minted.lock, args: `0x${'5a'.repeat(33)}` },
+        ownerAddress: ckbAddress({
+          codeHash: minted.lock.codeHash,
+          hashType: minted.lock.hashType as 'type',
+          args: `0x${'5a'.repeat(33)}`,
+        }),
         lockName: 'Nervape Shadow Lock',
       },
     ],
@@ -197,7 +209,7 @@ it('keeps tier 1 within the prose budget: one lede and captions under the eviden
   expectTier1Budget(container, { maxProseBlocks: 3, maxChars: 160 });
 });
 
-it('draws the sequencing gel and the collection allele gel with "this one" (OB-4, OB-7)', async () => {
+it('draws the sequencing gel and the collection’s lanes with this object’s variants (OB-4, OB-7)', async () => {
   const { container } = await page();
   // Phase 5 (A13): the size and the genes are the DNA command's args, and name its section.
   const dna = screen.getByRole('region', { name: 'DNA 53 bytes · 6 genes' });
@@ -232,7 +244,10 @@ it('draws the sequencing gel and the collection allele gel with "this one" (OB-4
   expect(among).toHaveTextContent(
     'Among Nervape 3x · its variant in each gene, and how common it is'
   );
-  expect(container.querySelector('[data-overlay="me"]')!.textContent).toContain('this one');
+  // re-pinned on purpose (polish lane M, 4.7): each lane says this object's variant and its share
+  // in words (the allele gel's "this one" outline went with the gel)
+  for (const lane of within(among).getAllByRole('listitem'))
+    expect(lane).toHaveTextContent(/this object: .+ · \d+\.\d\d%/);
   expect(within(among).getByRole('link', { name: 'Open the collection' })).toHaveAttribute(
     'href',
     expect.stringContaining(`/clusters/${NERVAPE3X_CLUSTER}`)
@@ -244,8 +259,17 @@ it('draws the sequencing gel and the collection allele gel with "this one" (OB-4
   expect(among.querySelector('[data-role="caption"]')).toHaveTextContent(
     'Type is image, relief is NERVAPE 3X and Note is empty for every object, so none of them gets a lane.'
   );
-  // C10: one hint in each section that draws a gel (tier 1's DNA caption holds none now)
-  for (const section of [among, evidence]) {
+  // C10: one hint in each section that draws a gel (tier 1's DNA caption holds none now);
+  // re-pinned on purpose (polish lane M, 4.7): the lanes say their readings in words and hold no
+  // readout, so no hint; the evidence's gel keeps its one
+  expect(
+    [...among.querySelectorAll('*')].filter((el) =>
+      [...el.childNodes].some(
+        (n) => n.nodeType === Node.TEXT_NODE && /\b(tap|hover)\b/i.test(n.textContent ?? '')
+      )
+    )
+  ).toHaveLength(0);
+  for (const section of [evidence]) {
     const hints = [...section.querySelectorAll('*')].filter((el) =>
       [...el.childNodes].some(
         (n) => n.nodeType === Node.TEXT_NODE && /\b(tap|hover)\b/i.test(n.textContent ?? '')
@@ -257,8 +281,9 @@ it('draws the sequencing gel and the collection allele gel with "this one" (OB-4
 
 // Lane P2's fourth round (item 1, MUST): at a 320 px window the page was the crash page, "Nervape
 // 3x: a 244 px DNA map cannot hold 16 lanes of 14 px (38 px ruler)". Its gels measure 244 px there
-// (the copper plate's box: 320 − 32 − 12 − 32): the DNA map wraps its lanes 8 a row and the
-// collection's allele gel takes its rows, and the page stands.
+// (the copper plate's box: 320 − 32 − 12 − 32): the DNA map wraps its lanes 8 a row, and the
+// page stands. Re-pinned on purpose (polish lane M, 4.7, 7.3): the collection's lanes are rows
+// across the box at every width (the allele gel took its rows of SVG lanes).
 it('stands at a 320 px window: its gels drawn in the 244 px box the copper plate gives them', async () => {
   vi.unstubAllGlobals();
   stubChartWidth(244);
@@ -273,14 +298,17 @@ it('stands at a 320 px window: its gels drawn in the 244 px box the copper plate
   expect(screen.queryByText(/cannot hold/)).toBeNull();
 });
 
+// Re-pinned on purpose (polish lane M, 4.7): a lit gene's lane is the lit row (`data-active`, the
+// surface behind it); the others keep their ink (the gel faded them to 0.2)
 it('links trait ↔ gene ↔ lane on hover, in every direction (OB-5)', async () => {
   const { container } = await page();
   const color = screen.getByLabelText('Traits').querySelector('[data-trait="Color"]')!;
   fireEvent.mouseEnter(color);
   expect(container.querySelector('[data-gene="Serial"]')).toHaveAttribute('opacity', '0.12');
   expect(container.querySelector('[data-gene="Color"]')).toHaveAttribute('opacity', '1');
-  expect(container.querySelector('[data-lane="Serial"]')).toHaveAttribute('opacity', '0.2');
-  expect(container.querySelector('[data-lane="Color"]')).toHaveAttribute('opacity', '1');
+  expect(container.querySelector('[data-lane="Serial"]')).not.toHaveAttribute('data-active');
+  expect(container.querySelector('[data-lane="Color"]')).toHaveAttribute('data-active', 'true');
+  expect(container.querySelector('[data-lane="Color"]')).toHaveClass('bg-base-surface');
   fireEvent.mouseLeave(color);
   fireEvent.mouseEnter(container.querySelector('[data-lane="Serial"]')!);
   expect(screen.getByLabelText('Traits').querySelector('[data-trait="Serial"]')).toHaveAttribute(
@@ -294,7 +322,7 @@ it('links trait ↔ gene ↔ lane on hover, in every direction (OB-5)', async ()
     'data-active',
     'true'
   );
-  expect(container.querySelector('[data-lane="Color"]')).toHaveAttribute('opacity', '0.2');
+  expect(container.querySelector('[data-lane="Color"]')).not.toHaveAttribute('data-active');
 });
 
 it('shows its cell at minting and now, to scale, with what changed (OB-9)', async () => {
@@ -322,12 +350,19 @@ it('shows its cell at minting and now, to scale, with what changed (OB-9)', asyn
       Node.DOCUMENT_POSITION_FOLLOWING
   ).toBeTruthy();
   expect(cell.textContent).not.toMatch(/Lock: secp256k1/);
+  // re-pinned on purpose (polish lane M, 4.10): the fixture's moved cell has a lock of its own,
+  // as its 66 bytes say (it kept the minted cell's script, "secp256k1 throughout")
   expect(document.querySelector('[data-tier="2"]')).toHaveTextContent(
-    'Lock: secp256k1 throughout. Type and data never changed.'
+    'Lock: secp256k1 with 20-byte args at minting → Nervape Shadow Lock with 33-byte args since 2026-10-22. Type and data never changed.'
   );
   const rows = within(cell).getAllByRole('article');
-  // re-pinned on purpose (polish lane L's fix round, READ-L L2): the first cell in Spore's own word
-  expect(rows.map((r) => r.querySelector('a')!.textContent)).toEqual(['Minted', 'Now']);
+  // re-pinned on purpose (polish lane L's fix round, READ-L L2): the first cell in Spore's own word;
+  // re-pinned on purpose (polish lane M, 4.10): a row leads with what its version changed, the
+  // move to the Nervape Shadow Lock a transfer, the live one "· current" (it read "Now")
+  expect(rows.map((r) => r.querySelector('a')!.textContent)).toEqual([
+    'Minted',
+    'Transferred · current',
+  ]);
   expect(rows[0].querySelector('[data-scaled]')).toHaveStyle({ width: '95.938%' });
   expect(rows[1].querySelector('[data-scaled]')).toHaveStyle({ width: '100%' });
 });

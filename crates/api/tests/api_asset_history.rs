@@ -87,6 +87,22 @@ fn history_fixture_with_corrupt_script(corrupt: Option<&str>) -> (Arc<CkbadgerSt
     );
     batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &mint, 0, &id);
     batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &transfer, 0, &id);
+    // Each output's lifecycle action, as the indexer records it for an identity
+    // (the versions route states it: fix round, READ-M M4).
+    batch.put_item_action(
+        ckbadger_store::ItemById::DidCkb,
+        &id,
+        &mint,
+        0,
+        AssetAction::Mint,
+    );
+    batch.put_item_action(
+        ckbadger_store::ItemById::DidCkb,
+        &id,
+        &transfer,
+        0,
+        AssetAction::Transfer,
+    );
     // Consumed by `transfer`, indexed at (100, 2) below.
     batch.put_consumed_cell(&mint, 0, &cell(&id, 307_00000000, 1), 100, 100, 2);
     let mut current = cell(&id, 320_00000000, 2);
@@ -151,6 +167,70 @@ async fn cell_versions_exact_same_block_order_capacity_and_current_owner() {
             "{version}"
         );
     }
+}
+
+/// Second fix round of the object lane (READ-M2 M2-7): the versions route now
+/// states what made each version, so it reads each version's recorded action
+/// and, for a did:ckb version whose document changed, both documents out of the
+/// local CKB store reader. Each new dependency fails as the route's own
+/// invariant: a missing action byte is a 500 naming the item and the
+/// transaction; a did:ckb document edit whose transactions the local CKB store
+/// does not hold (or an API with no such reader) is a 500 naming the store.
+#[tokio::test]
+async fn cell_versions_refuse_an_identity_output_with_no_recorded_action() {
+    let (store, id) = history_fixture();
+    // the transfer's out point is written again with no action byte, as an
+    // indexer that recorded none would leave it
+    let mut batch = StoreBatch::new(&store);
+    batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &[0x52; 32], 0, &id);
+    batch.commit().unwrap();
+    let app = create_router(test_config(store)).await;
+    let (status, json) = get_json(
+        &app,
+        &format!(
+            "/assets/identities/did/items/0x{}/cell-versions",
+            hex::encode(&id)
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    let message = json["message"].as_str().unwrap();
+    assert!(
+        message.contains(&format!("item=0x{}", hex::encode(&id)))
+            && message.contains(&format!("tx=0x{}", hex::encode([0x52; 32])))
+            && message.contains("invalid identity item action bytes"),
+        "{json}"
+    );
+}
+
+#[tokio::test]
+async fn cell_versions_of_an_edited_did_document_read_the_local_ckb_store() {
+    let (store, id) = history_fixture();
+    // the transfer's cell holds another document: four bytes of data, its data
+    // hash another (an empty cell's data hash is served as zero)
+    let mut batch = StoreBatch::new(&store);
+    let mut current = cell(&id, 320_00000000, 2);
+    current.data_size = 4;
+    current.data_hash = Some([0x9d; 32]);
+    batch.put_cell(&[0x52; 32], 0, &current, 100);
+    batch.commit().unwrap();
+    // `test_config` opens an empty local CKB store: it holds neither transaction
+    let app = create_router(test_config(store)).await;
+    let (status, json) = get_json(
+        &app,
+        &format!(
+            "/assets/identities/did/items/0x{}/cell-versions",
+            hex::encode(&id)
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    let message = json["message"].as_str().unwrap();
+    assert!(
+        message.contains(&format!("item=0x{}", hex::encode(&id)))
+            && message.contains("protocol transaction missing in CKB store"),
+        "{json}"
+    );
 }
 
 /// Lane B carry-over 4(b): a cell's data hash is the one a script references
@@ -1381,6 +1461,39 @@ async fn dotcell_item_feed_rows_carry_protocol_action_or_ring_relink() {
         serde_json::json!(["edit_records"])
     );
     assert_eq!(context_of(&transactions, [0x67; 32])["action"], "transfer");
+
+    // Polish lane M (M4): each cell version states what the transaction that
+    // made it was for this name, the feed's own reading of it, by one join
+    // (`createdBy` is the row's `itemContext` but its cells), so the versions
+    // list and the feed name one transaction alike.
+    let (status, versions) = get_json(
+        &app,
+        &format!("/assets/identities/dotcell/items/{item}/cell-versions"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{versions}");
+    let rows = versions["data"].as_array().unwrap();
+    assert_eq!(rows.len(), expected.len(), "{versions}");
+    for row in rows {
+        let hash: [u8; 32] = hex::decode(row["txHash"].as_str().unwrap().trim_start_matches("0x"))
+            .unwrap()
+            .try_into()
+            .unwrap();
+        let mut context = context_of(&feed, hash);
+        let context = context.as_object_mut().unwrap();
+        context.remove("createdCell");
+        context.remove("consumedCell");
+        let mut created_by = row["createdBy"].clone();
+        let created_by = created_by
+            .as_object_mut()
+            .unwrap_or_else(|| panic!("a version states what made it: {row}"));
+        assert_eq!(
+            created_by.remove("neighbourActions"),
+            Some(serde_json::json!([])),
+            "a .cell row has no .bit neighbour actions: {row}"
+        );
+        assert_eq!(created_by, context, "{row}");
+    }
 }
 
 /// Items of the other standards have no item-naming protocol actions:
@@ -2137,6 +2250,9 @@ struct DotbitVersion {
     witnesses: Vec<Vec<u8>>,
     lock_args: Vec<u8>,
     action: AssetAction,
+    /// The transaction's `dotbit` protocol actions, each with the account id
+    /// it names (`metadata.accountId`); none by default.
+    dotbit_actions: Vec<(&'static str, String)>,
 }
 
 /// A `.bit` AccountCell's data: the hash it commits its account data to, the
@@ -2252,7 +2368,7 @@ async fn seed_dotbit_account_versions(
         let (hash, block) = (&hashes[k], 100 + k as i64);
         seed_tx(&mut batch, hash, block, 0);
         let header = store.get_block_header(block).unwrap().unwrap();
-        batch.put_tx_actions(&make_test_tx_actions(
+        let mut tx_actions = make_test_tx_actions(
             &payloads[k].lock_script_hash(),
             hash,
             &header.hash,
@@ -2260,7 +2376,19 @@ async fn seed_dotbit_account_versions(
             0,
             0,
             0,
-        ));
+        );
+        tx_actions.protocol_actions = version
+            .dotbit_actions
+            .iter()
+            .map(|(action, account)| {
+                ckbadger_store::ProtocolAction::new(
+                    "dotbit",
+                    *action,
+                    serde_json::json!({ "accountId": account }),
+                )
+            })
+            .collect();
+        batch.put_tx_actions(&tx_actions);
         batch.put_dotbit_account_outpoint(hash, 0, id);
         batch
             .put_raw_cf_by_name(
@@ -2304,17 +2432,111 @@ async fn dotbit_recreated_without_witness(id: &[u8], recreated_lock_args: Vec<u8
                 witnesses: vec![witness],
                 lock_args: das_lock_args(3, 0x66),
                 action: AssetAction::Mint,
+                dotbit_actions: Vec::new(),
             },
             DotbitVersion {
                 data: dotbit_account_data([0x99; 32], id, b""),
                 witnesses: vec![vec![]],
                 lock_args: recreated_lock_args,
                 action: AssetAction::Update,
+                dotbit_actions: Vec::new(),
             },
         ],
     )
     .await;
     app
+}
+
+/// Polish lane M (M4): a `.bit` account's cell rewritten by a transaction whose
+/// `.bit` actions all name another account (a neighbour's) states, on its
+/// version, that transaction's own `.bit` actions, which the page names such a
+/// row by, as the feed names it by its activity's; a version made by the
+/// account's own action has none. Every version's `createdBy` is the feed
+/// row's `itemContext` but its cells.
+#[tokio::test]
+async fn a_dotbit_version_made_by_a_neighbour_states_the_transactions_dotbit_actions() {
+    let id = alice_dotbit_id();
+    let alice = format!("0x{}", hex::encode(&id));
+    let bob = format!("0x{}", hex::encode([0x5b; 20]));
+    let (entity, witness) = dotbit_witness(3, &id, 0);
+    let (app, hashes) = seed_dotbit_account_versions(
+        &id,
+        &[
+            DotbitVersion {
+                data: dotbit_account_data(ckb_hash::blake2b_256(&entity), &id, b"alice.bit"),
+                witnesses: vec![witness],
+                lock_args: das_lock_args(3, 0x66),
+                action: AssetAction::Mint,
+                dotbit_actions: vec![("confirm_proposal", alice.clone())],
+            },
+            DotbitVersion {
+                data: dotbit_account_data([0x99; 32], &id, b""),
+                witnesses: vec![vec![]],
+                lock_args: das_lock_args(3, 0x66),
+                action: AssetAction::Update,
+                dotbit_actions: vec![
+                    ("confirm_proposal", bob.clone()),
+                    ("renew_account", bob.clone()),
+                    ("confirm_proposal", bob.clone()),
+                ],
+            },
+        ],
+    )
+    .await;
+    let path = format!("/assets/identities/dotbit/items/{alice}/cell-versions");
+    let (status, versions) = get_json(&app, &path).await;
+    assert_eq!(status, StatusCode::OK, "{path}: {versions}");
+    let rows = versions["data"].as_array().unwrap();
+    assert_eq!(rows.len(), 2, "{versions}");
+    let (own, neighbour) = (&rows[0]["createdBy"], &rows[1]["createdBy"]);
+    assert_eq!(own["actedOn"], "self", "{versions}");
+    assert_eq!(
+        own["protocolActions"],
+        serde_json::json!(["dotbit:confirm_proposal"]),
+        "{versions}"
+    );
+    assert_eq!(own["neighbourActions"], serde_json::json!([]), "{versions}");
+    assert_eq!(neighbour["actedOn"], "neighbour", "{versions}");
+    assert_eq!(
+        neighbour["protocolActions"],
+        serde_json::json!([]),
+        "{versions}"
+    );
+    // distinct, in protocol order
+    assert_eq!(
+        neighbour["neighbourActions"],
+        serde_json::json!(["confirm_proposal", "renew_account"]),
+        "{versions}"
+    );
+    assert_eq!(neighbour["action"], "update", "{versions}");
+    assert_eq!(
+        neighbour["versionDiff"]["ownerChanged"], false,
+        "{versions}"
+    );
+    // one join: each version's meaning is the feed row's, but its cells
+    let (status, feed) = get_json(
+        &app,
+        &format!("/assets/identities/dotbit/items/{alice}/activity-feed?limit=20"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{feed}");
+    for (k, row) in rows.iter().enumerate() {
+        let hash = format!("0x{}", hex::encode(&hashes[k]));
+        let mut context = feed["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["txHash"] == hash)
+            .unwrap_or_else(|| panic!("no feed row for {hash}: {feed}"))["itemContext"]
+            .clone();
+        let context = context.as_object_mut().unwrap();
+        context.remove("createdCell");
+        context.remove("consumedCell");
+        let mut created_by = row["createdBy"].clone();
+        let created_by = created_by.as_object_mut().unwrap();
+        created_by.remove("neighbourActions");
+        assert_eq!(created_by, context, "{row}");
+    }
 }
 
 /// R3 (lane J, J2): a `.bit` AccountCell version whose transaction carries no
@@ -3385,7 +3607,16 @@ async fn same_spore_producer_detail_protocol_genetics_and_cell_versions_agree() 
     let (status, versions) = get_json(&app, &format!("{item}/cell-versions")).await;
     assert_eq!(status, StatusCode::OK, "{versions}");
     capture_producer("spore-cell-versions", &versions);
-    assert_eq!(protocol["versions"][0]["cell"], versions["data"][0]);
+    // a version is its cell and what made it (fix round, READ-M M4); the cell is
+    // the protocol view's cell
+    let mut first = versions["data"][0].clone();
+    let created_by = first
+        .as_object_mut()
+        .unwrap()
+        .remove("createdBy")
+        .expect("a version states what made it");
+    assert_eq!(created_by["action"], "mint", "{versions}");
+    assert_eq!(protocol["versions"][0]["cell"], first);
     assert_eq!(detail["ownedCapacity"], versions["data"][0]["capacity"]);
     let (status, cluster) = get_json(
         &app,

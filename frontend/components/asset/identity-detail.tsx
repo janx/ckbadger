@@ -520,7 +520,7 @@ export function CanonicalIdentityDetail({
             subject={subject}
             history={versions.data}
             lockAddressLabel={kind === 'dotcell' ? 'Lock' : 'Owner'}
-            protocol={KIND_PROTOCOL[kind]}
+            item={feedSubject}
           />
         </>
       ) : (

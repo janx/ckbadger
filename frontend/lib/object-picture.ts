@@ -1,0 +1,304 @@
+/**
+ * Where an object's picture is, when it is not on CKB (polish 2026-11-26, finding 4.6, ruling 5:
+ * the page says where the image is; one click loads it in place; nothing is remembered). The one
+ * place that decides it, for a Spore object and an m-NFT class's renderer alike:
+ *
+ * - a DOB/1 picture is its decoder's SVG (the `IMAGE` output); its layers are the URIs it draws.
+ *   Layers that are all Bitcoin inscriptions make a picture the page can draw on a click
+ *   (`layered`); a layer anywhere else makes it a picture that is said, not loaded; an SVG with no
+ *   layer off CKB is no off-chain picture (the page draws it from CKB);
+ * - a DOB/0 picture is named by its render hints: `prev.type` "image", `prev.bg` the image;
+ * - a picture the page draws from CKB (`drawsOnCkb`: the cell's own image or SVG, the decoder's
+ *   stored image, its render) is no off-chain picture (fix round, READ-M M2: an on-chain SVG whose
+ *   root names the xlink namespace lost its picture to "a file on a web server, www.w3.org");
+ * - otherwise a source the API read out of a decoded DOB's traits (`DOB_TRAIT_SOURCES`), never a
+ *   string found in a content (the indexer lists every URI-shaped string of a text-like content).
+ *
+ * A source is then one Bitcoin inscription, a file at an http(s) address, or somewhere this page
+ * names no way to load from (IPFS, Arweave, a list of inscriptions that names no one picture). A
+ * `data:` or `ckbfs:` address is the cell's own bytes, on CKB: never a picture elsewhere.
+ */
+import { parseBtcfsUri, type BtcfsInscription } from '@/lib/btcfs';
+import {
+  fetchTransactionHex,
+  readInscription,
+  type InscriptionFile,
+} from '@/lib/btcfs-inscription';
+
+export type ObjectPicture =
+  | { kind: 'inscription'; inscription: BtcfsInscription }
+  | { kind: 'layered'; markup: string; layers: BtcfsInscription[] }
+  | { kind: 'web'; url: string; host: string }
+  | { kind: 'elsewhere'; uri: string };
+
+/** The schemes whose bytes are on CKB: a `data:` address is the cell's own bytes, `ckbfs:` a cell's. */
+const ON_CKB = /^(data|ckbfs):/i;
+/** The schemes the page names as somewhere it does not load from. */
+const ELSEWHERE = /^(ipfs|ipns|ar|btcfs):/i;
+
+/**
+ * A picture at one address: an inscription, a web file, or elsewhere; null for an address whose
+ * bytes are on CKB (`data:`, `ckbfs:`) and for text that is no address at all (an m-NFT class's
+ * renderer of plain words).
+ */
+export function pictureAt(uri: string): ObjectPicture | null {
+  const value = uri.trim();
+  if (ON_CKB.test(value)) return null;
+  const inscription = parseBtcfsUri(value);
+  if (inscription) return { kind: 'inscription', inscription };
+  // an http(s) address is parsed once (fix round, READ-M M3: `http://` alone, a port of 99999 or
+  // an upper-case scheme threw in render and took the page down); one that does not parse names no
+  // file, and is no picture (second fix round, READ-M2 M2-10: it read "a file outside CKB, http://")
+  if (/^https?:/i.test(value)) {
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      return null;
+    }
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
+    return { kind: 'web', url: url.href, host: url.host };
+  }
+  if (ELSEWHERE.test(value)) return { kind: 'elsewhere', uri: value };
+  return null;
+}
+
+const SVG = /^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/i;
+/**
+ * A layer of a DOB/1 SVG: the address an `<image>`, `<feImage>` or `<use>` draws (second fix round,
+ * READ-M2 M2-4: every `href` was taken, so an `<a href>` around a picture on CKB made it "a file
+ * outside CKB"). The element is matched to its first `>`; the address is its `href` or `xlink:href`.
+ */
+const LAYER = /<(?:image|feImage|use)\b[^>]*?\s(?:xlink:)?href\s*=\s*(["'])(.*?)\1/gi;
+
+/** The picture a DOB/1 decoder's SVG draws: null when it draws nothing from off CKB. */
+function layeredPicture(markup: string): ObjectPicture | null {
+  const external = [...markup.matchAll(LAYER)]
+    .map((m) => m[2].trim())
+    .filter((href) => !ON_CKB.test(href) && !href.startsWith('#'));
+  if (external.length === 0) return null;
+  const layers: BtcfsInscription[] = [];
+  for (const href of external) {
+    const inscription = parseBtcfsUri(href);
+    if (!inscription) return { kind: 'elsewhere', uri: href };
+    if (!layers.some((l) => l.txid === inscription.txid && l.index === inscription.index))
+      layers.push(inscription);
+  }
+  return { kind: 'layered', markup, layers };
+}
+
+/**
+ * The ckbfs:// address a DOB/0's render hint names its picture at (`prev.bg` with `prev.type`
+ * "image"), or null: a picture on CKB this page does not draw, said where it is (second fix round,
+ * READ-M2 M2-10: 543 objects of four Nervape collections in the live sample read "No renderable
+ * media available.").
+ */
+export function onCkbAt(
+  traits: readonly { name: string; value: string }[] | undefined
+): string | null {
+  const trait = (name: string) => traits?.find((t) => t.name === name)?.value;
+  const background = trait('prev.bg')?.trim();
+  return trait('prev.type') === 'image' &&
+    background !== undefined &&
+    /^ckbfs:\/\//i.test(background)
+    ? background
+    : null;
+}
+
+/**
+ * Where a Spore object's picture is, from its decoded traits (undefined while they are not read, or
+ * for an object that is no DOB): a DOB/1 decoder's `IMAGE` SVG over its layers, then a DOB/0's
+ * render hint `prev.bg` (with `prev.type` "image"), then nothing; null when its picture is not off
+ * CKB. There is no last branch (second fix round, READ-M2 M2-4): a media source the indexer found
+ * in a trait's text met no live object and could still call a link a picture.
+ */
+export function objectPicture(
+  traits: readonly { name: string; value: string }[] | undefined
+): ObjectPicture | null {
+  const trait = (name: string) => traits?.find((t) => t.name === name)?.value;
+  const image = trait('IMAGE');
+  if (image !== undefined && SVG.test(image)) return layeredPicture(image);
+  const background = trait('prev.bg');
+  if (trait('prev.type') === 'image' && background !== undefined) return pictureAt(background);
+  return null;
+}
+
+/** A file's bytes as a `data:` address, for a layer written into its SVG. */
+function dataUrl(mediaType: string, bytes: Uint8Array): string {
+  let binary = '';
+  for (let at = 0; at < bytes.length; at += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return `data:${mediaType};base64,${btoa(binary)}`;
+}
+
+/** A layer's key among the files a plate has read: its transaction and its index. */
+export const layerKey = (layer: BtcfsInscription) => `${layer.txid}i${layer.index}`;
+
+/** What a plate has read, by layer (`layerKey`): kept across its clicks (READ-M2 M2-5). */
+export type ReadFiles = Map<string, InscriptionFile>;
+
+/** The inscriptions a picture is read from: the one, or the layers, each once. */
+export function pictureLayers(
+  picture: Extract<ObjectPicture, { kind: 'inscription' | 'layered' }>
+): BtcfsInscription[] {
+  return picture.kind === 'inscription' ? [picture.inscription] : picture.layers;
+}
+
+/**
+ * How long one request waits for its answer (second fix round, READ-M2 M2-5: one 30 s limit stood
+ * over the whole click, so nine layers at four seconds each could never load, and the next click
+ * began again from the first). 20 s: a standard transaction is at most 400 KB, a few seconds on a
+ * slow line.
+ */
+export const REQUEST_LIMIT_MS = 20_000;
+
+/**
+ * The most hex characters one click reads across its answers: 16,000,000, two transactions as
+ * large as a block holds (each answer is bounded on its own at 8,000,000, `MAX_TX_HEX`). With at
+ * most 16 transactions a picture (`PICTURE_LAYERS`), one click asks at most 16 requests of at most
+ * 20 s each, and reads at most this.
+ */
+export const CLICK_HEX = 16_000_000;
+
+/** A request that had no answer within `REQUEST_LIMIT_MS`. */
+export class RequestTimeout extends Error {
+  constructor() {
+    super(`no answer within ${REQUEST_LIMIT_MS / 1000} seconds`);
+  }
+}
+
+/** `run`, with its own time limit and the click's abort joined to it. */
+async function oneRequest<T>(click: AbortSignal, run: (signal: AbortSignal) => Promise<T>) {
+  const own = new AbortController();
+  const stop = () => own.abort();
+  click.addEventListener('abort', stop);
+  let late = false;
+  const timer = setTimeout(() => {
+    late = true;
+    own.abort();
+  }, REQUEST_LIMIT_MS);
+  try {
+    return await run(own.signal);
+  } catch (error) {
+    if (late) throw new RequestTimeout();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    click.removeEventListener('abort', stop);
+  }
+}
+
+/**
+ * Reads, on the reader's click (`OffChainPicture`), the layers of a picture not yet in `files`:
+ * each transaction once (the layers grouped by it; two layers of one transaction were two GETs of
+ * it), one request at a time, each with its own time limit, the click's bytes bounded
+ * (`CLICK_HEX`); `onRead` hears how many of the picture's layers are read after each answer. A
+ * failure ends the read; what was read stays in `files` for the next click (READ-M2 M2-5). Each
+ * inscription is read out of its transaction as the host sent it (`readInscription`).
+ */
+export async function readLayers(
+  picture: Extract<ObjectPicture, { kind: 'inscription' | 'layered' }>,
+  network: string,
+  files: ReadFiles,
+  signal: AbortSignal,
+  onRead: (read: number) => void
+): Promise<void> {
+  const layers = pictureLayers(picture);
+  // a bounded number of layers (fix round, READ-M M7)
+  if (layers.length > PICTURE_LAYERS)
+    throw new Error(
+      `the picture names ${layers.length} layers; this page reads at most ${PICTURE_LAYERS}`
+    );
+  const missing = new Map<string, BtcfsInscription[]>();
+  for (const layer of layers)
+    if (!files.has(layerKey(layer)))
+      missing.set(layer.txid, [...(missing.get(layer.txid) ?? []), layer]);
+  const budget = { left: CLICK_HEX, total: CLICK_HEX };
+  for (const [txid, wanted] of missing) {
+    const raw = await oneRequest(signal, (own) => fetchTransactionHex(txid, network, own, budget));
+    for (const layer of wanted) files.set(layerKey(layer), readInscription(raw, layer));
+    onRead(layers.filter((layer) => files.has(layerKey(layer))).length);
+  }
+}
+
+/**
+ * The picture from its read files: an inscription's file, or a DOB/1 SVG with each of its layers
+ * written into it as a `data:` address (an SVG drawn by an `<img>` loads nothing of its own, so its
+ * layers must be in it).
+ */
+export function composePicture(
+  picture: Extract<ObjectPicture, { kind: 'inscription' | 'layered' }>,
+  files: ReadFiles
+): PictureFile {
+  const fileOf = (layer: BtcfsInscription) => {
+    const file = files.get(layerKey(layer));
+    if (!file) throw new Error(`the layer ${layerKey(layer)} is not read`);
+    return file;
+  };
+  if (picture.kind === 'inscription') return fileOf(picture.inscription);
+  const svg = picture.markup.replace(LAYER, (whole, _quote: string, href: string) => {
+    const inscription = parseBtcfsUri(href.trim());
+    if (!inscription) return whole;
+    if (!picture.layers.some((l) => l.txid === inscription.txid && l.index === inscription.index))
+      throw new Error(`a layer ${href} is not among the picture's layers`);
+    const file = fileOf(inscription);
+    // a replacement by function: nothing in it is read as a pattern (`$&`; READ-M M6)
+    return whole.replace(href, () => dataUrl(file.mediaType, file.bytes));
+  });
+  return { mediaType: 'image/svg+xml', bytes: new TextEncoder().encode(svg) };
+}
+
+/** A picture's address, the one key of what a plate draws (fix round, READ-M M14). */
+export function pictureAddress(picture: ObjectPicture): string {
+  switch (picture.kind) {
+    case 'inscription':
+      return `btcfs://${picture.inscription.txid}i${picture.inscription.index}`;
+    case 'layered':
+      return `layered:${picture.markup}`;
+    case 'web':
+      return picture.url;
+    case 'elsewhere':
+      return picture.uri;
+  }
+}
+
+/**
+ * The most layers a click reads for one picture (fix round, READ-M M7): the DOB/1 pictures of the
+ * live mainnet index name 1 to 9 (one object per collection, 2026-11-28); 16 leaves room and bounds
+ * what one click can ask of another host.
+ */
+export const PICTURE_LAYERS = 16;
+
+/** A picture's file, as the plate draws it: its image media type and its bytes. */
+export interface PictureFile {
+  mediaType: string;
+  bytes: Uint8Array<ArrayBuffer>;
+}
+
+/** The raster types a plate draws from a `blob:` URL (READ-M2 M2-9). */
+const RASTER = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'image/bmp',
+]);
+
+/**
+ * The address the plate's `<img>` draws a file from (fix round, READ-M M6): an SVG as a `data:`
+ * address, never a `blob:` URL of this site (opened in a tab by the browser's own menu, a `blob:`
+ * URL is a document of this origin and its script runs; a `data:` address is no origin's); a raster
+ * file of a closed list as a `blob:` URL, which the plate revokes (`objectUrl`); any other type is
+ * refused by name (second fix round, READ-M2 M2-9: an `image/x+xml` blob is an XML document of this
+ * origin).
+ */
+export function pictureSrc(file: PictureFile): { src: string; objectUrl: boolean } {
+  if (file.mediaType === 'image/svg+xml')
+    return { src: dataUrl(file.mediaType, file.bytes), objectUrl: false };
+  if (!RASTER.has(file.mediaType)) throw new Error(`this page draws no ${file.mediaType} file`);
+  return {
+    src: URL.createObjectURL(new Blob([file.bytes], { type: file.mediaType })),
+    objectUrl: true,
+  };
+}

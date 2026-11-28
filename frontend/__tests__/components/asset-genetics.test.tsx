@@ -19,6 +19,8 @@ import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { boxPx, gapPx, insetsPx, textRunPx } from '@/__tests__/utils/tailwind-box';
 import { NARROWEST_LINE_PX } from '@/lib/control-row-fit';
 import { fullText } from '@/__tests__/utils/full-text';
+import { objectLanes } from '@/lib/dob-pattern';
+import { fontPx, textPx } from '@/lib/type-metrics';
 import { expectPrompt } from '@/__tests__/utils/prompt-heading';
 import { nervape3xGenetics, nervape3xInsights } from '@/__tests__/fixtures/objects/nervape3x';
 import {
@@ -216,6 +218,9 @@ describe('Independent DOB evidence', () => {
     expect(container.querySelector('[data-gene="Face"]')!.textContent).toContain('Blue · Green');
   });
   // F2 objects (OB-4): the counts are drawn as the collection's allele gel with "this one" on it.
+  // Re-pinned on purpose (polish lane M, 4.7): the object page's lanes print this object's variant
+  // and its share in words on every lane (the allele gel's band titles and its "this one" overlay
+  // went with the gel); the counts are still the complete same-name/value ones, never partial.
   it('uses complete same-name/value collection counts and never presents partial frequencies', () => {
     const view = render(
       <ObjectGeneticsView
@@ -223,21 +228,24 @@ describe('Independent DOB evidence', () => {
         subject="Spore"
         collection={collectionInsightsProducer}
         collectionName="Genes"
+        lanes={objectLanes(collectionInsightsProducer, 'Genes')}
       />
     );
-    expect(view.container.querySelector('[data-allele="Blue"] title')!.textContent).toBe(
-      'Face = Blue: 4 of 8 (50.00%)'
-    );
-    expect(view.container.querySelector('[data-overlay="me"]')).not.toBeNull();
+    const face = within(screen.getByRole('list', { name: 'Genes: its variant in each gene' }))
+      .getAllByRole('listitem')
+      .find((li) => li.getAttribute('data-lane') === 'Face')!;
+    expect(face).toHaveTextContent(/this object: \w+ · 50\.00%/);
+    expect(view.container.querySelector('[data-own="true"]')).not.toBeNull();
     view.rerender(
       <ObjectGeneticsView
         evidence={objectGeneticsProducer}
         subject="Spore"
         collection={collectionInsightsPendingProducer}
         collectionName="Genes"
+        lanes={objectLanes(collectionInsightsPendingProducer, 'Genes')}
       />
     );
-    expect(view.container.querySelector('[data-allele]')).toBeNull();
+    expect(view.container.querySelector('[data-band]')).toBeNull();
     expect(
       screen.getByText('Collection variant frequencies await complete decoding.')
     ).toBeInTheDocument();
@@ -557,11 +565,12 @@ describe('The object page DNA panel at phone width (R3, responsive V5)', () => {
     vi.unstubAllGlobals();
   });
 
-  // Consistency round: the allele gel is its own section beside the DNA (C10), and only the three
-  // genes that vary get a lane (C9), so at 358 px they fit one row.
-  // re-pinned on purpose (lane P2's follow-up, item 1): the sequencing gel stands in the evidence tier now (ObjectGeneticsEvidence), so the panel
-  // and the evidence are rendered together and the two gels are found in their own places
-  it('fits 358 px: both gels drawn 1:1, the allele gel of the varying genes in one row, nothing to scroll', () => {
+  // Consistency round: the collection's lanes are their own section beside the DNA (C10), and only
+  // the three genes that vary get a lane (C9). Re-pinned on purpose (polish lane M, 4.7, 7.3): the
+  // lanes are rows, each the box's whole width with its words over it, so at 358 px no lane is
+  // 63 px and this object's variant is never cut (the allele gel's three SVG lanes went); the
+  // sequencing gel stands in the evidence tier (lane P2's follow-up, item 1), drawn 1:1.
+  it('fits 358 px: the sequencing gel drawn 1:1, a lane per varying gene across the box, nothing to scroll', () => {
     stubChartWidth(358);
     render(
       <>
@@ -571,6 +580,7 @@ describe('The object page DNA panel at phone width (R3, responsive V5)', () => {
           collection={nervape3xInsights}
           collectionName="Nervape 3x"
           tier="btc_ckb"
+          lanes={objectLanes(nervape3xInsights, 'Nervape 3x')}
         />
         <ObjectGeneticsEvidence
           evidence={nervape3xGenetics}
@@ -587,25 +597,21 @@ describe('The object page DNA panel at phone width (R3, responsive V5)', () => {
     // no minimum width and no sideways scroller anywhere in the panel
     for (const el of [section, among].flatMap((s) => Array.from(s.querySelectorAll('[class]'))))
       expect(el.getAttribute('class')).not.toMatch(/\bmin-w-\[|\boverflow-x-(auto|scroll)\b/);
-    const svgs = [
-      section.querySelector('[data-gel-plate] svg[role="img"]')!,
-      ...Array.from(among.querySelectorAll('svg[role="img"]')),
-    ];
-    expect(svgs).toHaveLength(2);
-    for (const svg of svgs) {
-      expect(svg).toHaveAttribute('width', '358');
-      expect(svg.getAttribute('viewBox')).toMatch(/^0 0 358 /);
-    }
+    const gel = section.querySelector('[data-gel-plate] svg[role="img"]')!;
+    expect(gel).toHaveAttribute('width', '358');
+    expect(gel.getAttribute('viewBox')).toMatch(/^0 0 358 /);
     // the sequencing gel: the map with the genes as rows under it
     expect(within(section).getByRole('list', { name: 'Genes' })).toBeInTheDocument();
-    // the allele gel: the three lanes in DNA order, "this one" across them
-    const rows = Array.from(among.querySelectorAll('[data-gel-row]'));
-    expect(rows.map((row) => row.querySelectorAll('[data-lane]').length)).toEqual([3]);
-    const own = among.querySelector('[data-overlay="me"]')!;
-    expect(own.querySelectorAll('[data-tick]')).toHaveLength(3);
-    expect(Array.from(own.querySelectorAll('text')).map((t) => t.textContent)).toEqual([
-      'this one',
-    ]);
+    // the lanes: the three varying genes in DNA order, each the box's width, its words unclipped
+    expect(among.querySelector('svg')).toBeNull();
+    const lanes = within(among).getAllByRole('listitem');
+    expect(lanes).toHaveLength(3);
+    for (const lane of lanes) {
+      expect(lane).toHaveTextContent(/this object: .+ · \d+\.\d\d%/);
+      expect(lane.querySelector('[role="img"]')).toHaveClass('w-full');
+      expect(lane.querySelector('[class*="truncate"]')).toBeNull();
+    }
+    expect(among.querySelectorAll('[data-own="true"]')).toHaveLength(3);
   });
 });
 
@@ -847,5 +853,127 @@ describe('DNA ruler labels (Nervape Headwear at 560 px)', () => {
     ].map((p) => p.textContent);
     expect(parts[0]).toBe('prev.bg 74');
     expect(parts[2]).toMatch(/^(Entity 8|8)$/);
+  });
+});
+
+// Polish lane M, with 6.4's line on these pages: the gene tables cut a cell at 1440 ("options · G…",
+// "COPPER for 4,788 · SIL…") that the phone rows at 390 print whole: a wide window never shows less
+// than a narrow one. Their cells wrap between words, as every list-table cell does; only a run of
+// 40 characters or more, wider than any column, is clipped, its title the whole of it.
+describe('the gene tables print every cell whole', () => {
+  beforeEach(() => stubChartWidth(1200));
+  afterEach(() => vi.unstubAllGlobals());
+  it('cuts no cell of the blueprint table or of an object’s DNA table', () => {
+    const { container } = render(
+      <>
+        <CurrentPatternEvidence pattern={objectGeneticsProducer.currentPattern} />
+        <ObjectGeneticsEvidence evidence={objectGeneticsProducer} subject="Spore" />
+      </>
+    );
+    const tables = [
+      screen.getByRole('table', { name: 'DOB blueprint' }),
+      screen.getByRole('table', { name: 'DNA genes' }),
+    ];
+    for (const table of tables) {
+      const cells = within(table).getAllByRole('cell');
+      expect(cells.length).toBeGreaterThan(3);
+      for (const cell of cells) expect(cell.querySelector('.truncate')).toBeNull();
+    }
+    expect(container.querySelectorAll('[role="table"] .truncate')).toHaveLength(0);
+    expect(within(tables[0]).getByRole('row', { name: /^Face/ })).toHaveTextContent(
+      'options · Red, Blue'
+    );
+  });
+  it('shares the blueprint’s width between its rule and what the objects show, each at least its longest unbreakable run', () => {
+    const pattern = structuredClone(objectGeneticsProducer.currentPattern);
+    const gene = pattern.steps[0].description.genes[0];
+    // a count is one unit, its number and noun held together: "5 inscriptions" (14 characters)
+    gene.ruleArguments = [
+      [
+        'btcfs://',
+        'a'.repeat(64),
+        'i0;btcfs://',
+        'b'.repeat(64),
+        'i0;btcfs://',
+        'c'.repeat(64),
+        'i0;btcfs://',
+        'd'.repeat(64),
+        'i0;btcfs://',
+        'e'.repeat(64),
+        'i0',
+      ].join(''),
+    ];
+    render(<CurrentPatternEvidence pattern={pattern} />);
+    const table = screen.getByRole('table', { name: 'DOB blueprint' });
+    // the columns in their order: gene, bytes, rule, found
+    const cols = [...table.querySelectorAll('col')] as HTMLElement[];
+    expect(cols).toHaveLength(4);
+    const [, , rule, found] = cols;
+    for (const col of [rule, found]) expect(col.style.width).toBe('auto');
+    const unit = textPx('5 inscriptions'.length, fontPx('small'));
+    expect(parseFloat(rule.style.minWidth)).toBeGreaterThanOrEqual(unit);
+  });
+});
+
+// Polish lane M (4.7): the lanes' one legend says what a bar is; where a run of numbered genes is
+// one lane, it also says what that lane's bar is (this object's values together, the objects that
+// carry all of them), and only there.
+describe('the lanes’ legend', () => {
+  const legendOf = (container: HTMLElement) =>
+    [...container.querySelectorAll('p')].find((p) => /^A bar is/.test(p.textContent ?? ''))!;
+  it('names a run’s bar only where a lane is a run', () => {
+    const lanes = objectLanes(collectionInsightsProducer, 'Genes')!;
+    const { container, rerender } = render(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={collectionInsightsProducer}
+        collectionName="Genes"
+        lanes={lanes}
+      />
+    );
+    expect(legendOf(container)).toHaveTextContent(
+      /^A bar is the collection’s variants of one gene, each as wide as its share; this object’s is lit\.$/
+    );
+    const run = { label: '_a – _c', genes: ['_a', '_b', '_c'], lanes: lanes.rows[0].lanes };
+    rerender(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={collectionInsightsProducer}
+        collectionName="Genes"
+        lanes={{ ...lanes, rows: [...lanes.rows, run] }}
+        runCounts={new Map([['_a – _c', { state: 'answered', count: 1 }]])}
+      />
+    );
+    const legend = legendOf(container);
+    expect(legend).toHaveTextContent('A run’s bar is the objects that carry all its values.');
+    expect(legend.textContent!.length).toBeLessThanOrEqual(160);
+  });
+});
+
+// Fix round (READ-M M11): a gene's name is the creator's text; its column holds its longest run
+// that cannot break (it kept 12 characters, and a longer name drew into the bytes column).
+describe('the gene name column', () => {
+  beforeEach(() => stubChartWidth(1200));
+  afterEach(() => vi.unstubAllGlobals());
+  it('is at least as wide as the longest gene name, in the blueprint and in an object’s DNA', () => {
+    const name = 'a_very_long_gene_name_of_33_chars';
+    const evidence: ObjectGenetics = structuredClone(objectGeneticsProducer);
+    const step = evidence.currentPattern.status === 'dob' ? evidence.currentPattern.steps[0] : null;
+    if (step?.description.status !== 'supported') throw new Error('fixture');
+    step.description.genes[0].name = name;
+    render(
+      <>
+        <CurrentPatternEvidence pattern={evidence.currentPattern} />
+        <ObjectGeneticsEvidence evidence={evidence} subject="Spore" />
+      </>
+    );
+    const run = textPx(name.length, fontPx('small'));
+    for (const label of ['DOB blueprint', 'DNA genes']) {
+      const table = screen.getByRole('table', { name: label });
+      const [gene] = [...table.querySelectorAll('col')] as HTMLElement[];
+      expect(parseFloat(gene.style.minWidth), label).toBeGreaterThanOrEqual(run);
+    }
   });
 });

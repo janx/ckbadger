@@ -1,4 +1,9 @@
-import type { ActivityProtocolAction, CollectionFeedContext, ItemFeedContext } from '@/lib/api';
+import type {
+  ActivityProtocolAction,
+  CollectionFeedContext,
+  ItemFeedContext,
+  ItemVersionCreatedBy,
+} from '@/lib/api';
 import {
   dotbitActionWord,
   dotcellActionWord,
@@ -80,6 +85,37 @@ export function itemFeedHeadline(
   txHash: string,
   item: ItemFeedSubject
 ): ItemFeedHeadline {
+  return itemHeadline(
+    context,
+    txActions === null
+      ? null
+      : [...new Set(txActions.filter((pa) => pa.protocol === 'dotbit').map((pa) => pa.action))],
+    txHash,
+    item
+  );
+}
+
+/**
+ * Headline of a version of an item's cell (fix round, READ-M M4): what made it, as the versions
+ * route states it, in the item feed's words by the feed's own path, so a version and the feed row
+ * of the transaction that made it say one thing (a `.bit` neighbour's version by the transaction's
+ * `.bit` actions the route names).
+ */
+export function itemVersionHeadline(
+  createdBy: ItemVersionCreatedBy,
+  txHash: string,
+  item: ItemFeedSubject
+): ItemFeedHeadline {
+  return itemHeadline(createdBy, createdBy.neighbourActions, txHash, item);
+}
+
+/** The one wording of what a transaction was for an item; `neighbourDotbit`: its `.bit` actions. */
+function itemHeadline(
+  context: Omit<ItemFeedContext, 'createdCell' | 'consumedCell'> | undefined,
+  neighbourDotbit: readonly string[] | null,
+  txHash: string,
+  item: ItemFeedSubject
+): ItemFeedHeadline {
   if (!context?.action)
     throw new Error(`${txHash}: item feed row has no item action for ${item.kind}`);
   if (context.actedOn !== 'self' && context.actedOn !== 'neighbour')
@@ -93,11 +129,9 @@ export function itemFeedHeadline(
   }
   if (item.protocol === 'dotbit') {
     if (neighbour) {
-      if (txActions === null)
+      if (neighbourDotbit === null)
         throw new Error(`${txHash}: neighbour .bit row has no transaction activity to name`);
-      const actions = [
-        ...new Set(txActions.filter((pa) => pa.protocol === 'dotbit').map((pa) => pa.action)),
-      ];
+      const actions = [...neighbourDotbit];
       if (!actions.length)
         throw new Error(`${txHash}: neighbour .bit row has no .bit action in its transaction`);
       return { ...dotbitHeadline(actions, 'Neighbour'), neighbour };
@@ -164,6 +198,30 @@ export const IDENTITY_ACTION_WORDS = {
     burn: eventHeadword('bit_cell', 'end'),
   },
 } as const satisfies Record<string, Record<string, string>>;
+
+/**
+ * An object's words for the API's item action (fix round, READ-M M4): its protocol's, from the one
+ * vocabulary, in its feed and its versions alike (the feed wrote "Object transfer").
+ *
+ * The store records no action for a Spore or an m-NFT: the route classifies one, a cell created
+ * and consumed being a transfer (`docs/API.md`). Where the route's own `versionDiff` says the lock
+ * did not change, no one received it, and the row says only what is known of the cell, "Remade,
+ * same lock", no event word (second fix round, READ-M2 M2-1: an m-NFT remade under its lock, or
+ * changed in place by its owner, read "Transferred"). The route never sends `update` for either, so
+ * neither has a word for it.
+ */
+const objectActionWords = (protocol: 'spore' | 'm-nft') => ({
+  mint: eventHeadword(protocol, 'create'),
+  transfer: eventHeadword(protocol, 'transfer'),
+  'transfer.sameOwner': 'Remade, same lock',
+  burn: eventHeadword(protocol, 'end'),
+});
+
+/** An object item's feed and versions subject, by its protocol. */
+export const OBJECT_FEED_SUBJECT = {
+  spore: { kind: 'object', actionWords: objectActionWords('spore') },
+  'm-nft': { kind: 'object', actionWords: objectActionWords('m-nft') },
+} as const satisfies Record<string, ItemFeedSubject>;
 
 const COLLECTION_KINDS = [
   ['minted', 'mint', 'create'],

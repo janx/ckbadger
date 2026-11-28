@@ -5,8 +5,14 @@ import { type PreviewKind } from '@/lib/preview-utils';
 import { apiBaseFor, resolveActiveNetwork } from '@/lib/active-network';
 import { alpha, color, material } from '@/lib/palette';
 
-/** The preview's frame: a well deeper than the page, lit from inside the way glass is. */
-const FRAME_STYLE = { background: color('well-bg'), boxShadow: material('preview-inset') } as const;
+/**
+ * The preview's frame: a well deeper than the page, lit from inside the way glass is. The plate of
+ * a picture that is not on CKB is the same well (components/asset/off-chain-picture.tsx).
+ */
+export const FRAME_STYLE = {
+  background: color('well-bg'),
+  boxShadow: material('preview-inset'),
+} as const;
 
 export type PreviewPhysicality = 'onchain' | 'onchain-btc' | 'default';
 
@@ -119,7 +125,7 @@ function PhysicalPreview({
           perspectiveOrigin: 'center center',
         }}
       >
-        {/* Mouse tracking overlay — sits above iframe to capture events */}
+        {/* Mouse tracking overlay: sits above the picture to take the pointer for the tilt */}
         <div
           className="absolute inset-0 z-20"
           onMouseMove={handleMouseMove}
@@ -200,20 +206,31 @@ function MediaUrlPreview({ url, mediaType }: { url: string; mediaType: string })
   return null;
 }
 
+/**
+ * An on-chain SVG, drawn as an image of a `data:` address holding its bytes (second fix round,
+ * READ-M2 M2-2). It was a sandboxed frame of an HTML document: the policy its document opened with
+ * (READ-M M5) stopped what the SVG loaded, but not a click on an `<a href>` in it navigating the
+ * frame to another site inside the explorer's page, nor a hint opening a connection. An image has
+ * no links, runs no script and loads nothing; what an SVG draws from its own bytes (shapes, text,
+ * an embedded `data:` image, its animations) it draws the same. One difference: an image's SVG is
+ * read as XML, so a markup that is not well-formed, or names no SVG namespace, which the frame's
+ * HTML parser drew, draws nothing (no live object's content is drawn here: 0 of the 6,512 live
+ * text-like Spore contents holds an `<svg>`, 2026-11-28).
+ */
 function SvgPreview({ markup }: { markup: string }) {
-  const srcDoc = useMemo(
-    () =>
-      `<!DOCTYPE html><html><head><style>*{margin:0;padding:0;box-sizing:border-box}html,body{height:100%;background:transparent;display:flex;align-items:center;justify-content:center;overflow:hidden}svg{display:block;max-width:100%;max-height:100%;height:100%}</style></head><body>${markup}</body></html>`,
-    [markup]
-  );
-
+  const src = useMemo(() => {
+    const bytes = new TextEncoder().encode(markup);
+    let binary = '';
+    for (let at = 0; at < bytes.length; at += 0x8000)
+      binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+    return `data:image/svg+xml;base64,${btoa(binary)}`;
+  }, [markup]);
   return (
-    <iframe
-      sandbox=""
-      srcDoc={srcDoc}
-      title="Spore SVG preview"
-      className="h-80 w-80 border-0"
-      style={{ colorScheme: 'normal' }}
+    <img
+      src={src}
+      alt="Spore SVG preview"
+      className="h-80 w-80 max-w-full object-contain"
+      draggable={false}
     />
   );
 }

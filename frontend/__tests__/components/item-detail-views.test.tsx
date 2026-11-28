@@ -3,7 +3,7 @@ import { render, screen, within, act, createTestQueryClient } from '@/__tests__/
 import { SporeDetailView } from '@/components/asset/spore-detail';
 import { CollectionDetail } from '@/components/asset/collection-detail';
 import { CanonicalIdentityDetail } from '@/components/asset/identity-detail';
-import { api, type ItemCellVersion } from '@/lib/api';
+import { api, type ItemCellVersionRow } from '@/lib/api';
 import { mockItemReads, dotcellItem } from '@/__tests__/utils/item-read-fixtures';
 import {
   sporeDetailProducer,
@@ -207,7 +207,7 @@ it("titles collection feed rows from the API's collectionContext, never the tx's
 // when it was consumed, in the past tense.
 it('says what a melted object’s last cell held, in the past tense, under its History', async () => {
   const live = (await api.getItemCellVersions('spore', sporeDetailProducer.sporeId)).data;
-  const consumed: ItemCellVersion[] = live.map((v) => ({
+  const consumed: ItemCellVersionRow[] = live.map((v) => ({
     ...v,
     isLive: false,
     consumedByTx: v.consumedByTx ?? `0x${'56'.repeat(32)}`,
