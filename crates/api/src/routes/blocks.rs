@@ -9,7 +9,7 @@ use ckb_store_reader::CkbChainReader;
 use ckb_types::{prelude::*, utilities::compact_to_difficulty};
 use ckbadger_common::hardforks_for_network;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::cache::{CacheBackend, CacheKeys, CacheTtl};
@@ -1826,35 +1826,58 @@ fn read_block_proposals(
         .ok_or_else(|| error("indexed block exists without a canonical tip".into()))?
         .0;
     let zone = block_proposal_zone(&block);
-    // The proposal zones a commitment's proposal range reads, this block's
-    // first: each a canonical block's, read once.
-    let mut zones: HashMap<i64, Vec<ZoneProposal>> = HashMap::from([(block_number, zone.clone())]);
     let window_blocks = window.commit_range(block_number);
 
+    // What each short id names, from the store's canonical transactions.
+    let commitments = zone
+        .iter()
+        .map(|proposal| {
+            let candidates = store
+                .get_tx_locations_by_hash_prefix(&proposal.short_id)
+                .map_err(|e| error(e.to_string()))?;
+            named_commitment(&proposal.short_id, &candidates).map_err(error)
+        })
+        .collect::<Result<Vec<_>, ApiRouteError>>()?;
+    // The proposal zones the commitments' proposal ranges read, this block's
+    // with them: each canonical block's read once, before any is searched (a
+    // block of 1,500 proposals asks the same few blocks 1,500 times), and each
+    // kept to the short ids this block proposes, the only ones asked of it: the
+    // earliest proposal of an asked id is the same in the narrowed zone.
+    let asked: HashSet<&[u8]> = zone.iter().map(|p| p.short_id.as_slice()).collect();
+    let mut zones: HashMap<i64, Vec<ZoneProposal>> = HashMap::from([(block_number, zone.clone())]);
+    for (_, commit_block) in commitments.iter().flatten() {
+        for n in window.proposal_range(*commit_block).filter(|n| *n >= 0) {
+            if zones.contains_key(&n) {
+                continue;
+            }
+            let block = canonical_node_block(node, store, tip, n)
+                .map_err(error)?
+                .ok_or_else(|| {
+                    error(format!(
+                        "proposal-range block {n} of a commitment in {commit_block} is above the \
+                         canonical tip {tip}"
+                    ))
+                })?;
+            let mut zone = block_proposal_zone(&block);
+            zone.retain(|p| asked.contains(p.short_id.as_slice()));
+            zones.insert(n, zone);
+        }
+    }
+
     let mut proposals = Vec::with_capacity(zone.len());
-    for (i, proposal) in zone.into_iter().enumerate() {
+    for (i, (proposal, commitment)) in zone.into_iter().zip(commitments).enumerate() {
         let proposal_index =
             i16::try_from(i).map_err(|_| error(format!("proposal zone index {i} exceeds i16")))?;
         let short_id = format!("0x{}", hex::encode(&proposal.short_id));
-        let candidates = store
-            .get_tx_locations_by_hash_prefix(&proposal.short_id)
-            .map_err(|e| error(e.to_string()))?;
-        let commitment = named_commitment(&proposal.short_id, &candidates).map_err(error)?;
         let (inside, outside, committed_on) = match commitment {
             None => (None, None, None),
             Some((tx_hash, commit_block)) => {
                 let hit =
                     earliest_proposal_in_window(window, commit_block, &proposal.short_id, |n| {
-                        if let Some(zone) = zones.get(&n) {
-                            return Ok(Some(zone.clone()));
-                        }
-                        let zone = canonical_node_block(node, store, tip, n)?
-                            .map(|block| block_proposal_zone(&block))
-                            .ok_or_else(|| {
-                                format!("proposal-range block {n} is above the canonical tip {tip}")
-                            })?;
-                        zones.insert(n, zone.clone());
-                        Ok(Some(zone))
+                        zones
+                            .get(&n)
+                            .map(|zone| Some(zone.as_slice()))
+                            .ok_or_else(|| format!("proposal-range block {n} was not read"))
                     })
                     .map_err(error)?
                     .ok_or_else(|| {
