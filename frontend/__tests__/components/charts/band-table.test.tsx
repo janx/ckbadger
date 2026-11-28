@@ -86,3 +86,28 @@ describe('the every-band table (lane T, closing P2-2)', () => {
     expect(head).toHaveClass('text-text-dim');
   });
 });
+
+// Lane T's fix round (READ-T T3): a browser gives every table cell 1 px of padding on each side,
+// and this build does not reset it; the across form's budget counts none of it, so the table
+// needed 10.09 px more than the form was chosen at (1,128.69 for 1,118.6) and its last figure
+// ended on 1335, not the frame's 1336. Every across cell writes `p-0`, a band column its 16 px
+// gap as `pl-4` and nothing else, as ListTable's cells do, so the budget is what is drawn.
+describe('the across form draws exactly its budget (lane T fix round, READ-T T3)', () => {
+  it('resets every cell’s padding: p-0, a band’s gap pl-4 before it', () => {
+    stubChartWidth(1232);
+    render(<BandTable label="Bands" rows={ROWS} date="2026-11-27" />);
+    const table = screen.getByRole('table', { name: 'Bands' });
+    const cells = Array.from(table.querySelectorAll<HTMLElement>('th, td'));
+    expect(cells).toHaveLength(2 * (ROWS.length + 1));
+    for (const cell of cells) expect(cell).toHaveClass('p-0');
+    const [head, body] = within(table).getAllByRole('row');
+    for (const row of [head, body]) {
+      const [first, ...bands] = Array.from(row.children) as HTMLElement[];
+      expect(first.className).not.toMatch(/\bp[lrxy]?-[1-9]/);
+      for (const band of bands) {
+        expect(band).toHaveClass('pl-4');
+        expect(band.className).not.toMatch(/\bp[rxy]-|\bp-[1-9]/);
+      }
+    }
+  });
+});

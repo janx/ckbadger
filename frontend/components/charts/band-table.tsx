@@ -20,7 +20,9 @@ const cellPx = (text: string) => textPx(text.length, fontPx('small'));
 /**
  * The width the table needs to lie across its row (lane T, the closing review's P2-2): a column
  * of the two heads, then a column per band, each as wide as the wider of its name and its figure,
- * every one on one line, with the 16 px gap of a list's columns between them.
+ * every one on one line, with the 16 px gap of a list's columns between them. The across cells
+ * reset the browser's 1 px of padding (`p-0`, the gap `pl-4`), so this is what is drawn (lane T's
+ * fix round, READ-T T3: the ten pixels it did not count put the last figure on 1335).
  */
 export function bandTableAcrossPx(rows: readonly BandRow[], date: string): number {
   if (!rows.length) throw new Error('band table: no band to lay out');
@@ -72,14 +74,14 @@ export function BandTable({
         <table aria-label={label} className="text-small w-full">
           <thead>
             <tr className="text-text-dim">
-              <th scope="col" className="whitespace-nowrap text-left font-normal">
+              <th scope="col" className="whitespace-nowrap p-0 text-left font-normal">
                 {BAND_HEAD}
               </th>
               {rows.map((row) => (
                 <th
                   key={row.name}
                   scope="col"
-                  className="text-text whitespace-nowrap pl-4 text-right font-normal"
+                  className="text-text whitespace-nowrap p-0 pl-4 text-right font-normal"
                 >
                   {unitText(row.name)}
                 </th>
@@ -88,13 +90,13 @@ export function BandTable({
           </thead>
           <tbody>
             <tr>
-              <th scope="row" className="text-text-dim whitespace-nowrap text-left font-normal">
+              <th scope="row" className="text-text-dim whitespace-nowrap p-0 text-left font-normal">
                 {shareHead(date)}
               </th>
               {rows.map((row) => (
                 <td
                   key={row.name}
-                  className="text-text-bright whitespace-nowrap pl-4 text-right tabular-nums"
+                  className="text-text-bright whitespace-nowrap p-0 pl-4 text-right tabular-nums"
                 >
                   {row.value}
                 </td>
