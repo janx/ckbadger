@@ -25,7 +25,14 @@ import { countNoun, formatCount } from '@/lib/format-count';
 
 const TYPE_BREAKDOWN = '/charts/activity-type-breakdown';
 
-/** `activity --24 h`: three KPIs, ranked types and scripts, and the daily activity chart. */
+/** The days the daily activity figure reads and draws: the last 30 complete days. */
+const DAILY_DAYS = 30;
+
+/**
+ * `activity --24 h`: the last 24 hours' KPIs and ranked types and scripts; then, under a command
+ * line of its own, `activity --days 30`, the daily activity chart (lane R, closing P2-16: the
+ * thirty days stood under `--24 h`; a heading's argument is true of everything under it).
+ */
 export function ActivityStats() {
   const { data, error } = useQuery({
     queryKey: ['activity-summary-24h'],
@@ -60,6 +67,9 @@ export function ActivityStats() {
       {/* an empty-state line, the reading ink (BRIEF-ink-size-roles item 3) */}
       {d.state === 'empty' && <div className="text-small">{d.message}</div>}
       {d.state === 'ready' && <Summary view={d.view} />}
+      <div className="mt-[18px]">
+        <SectionHeading command="activity" args={`--days ${DAILY_DAYS}`} />
+      </div>
       <DailyActivityFigure />
     </div>
   );
@@ -203,8 +213,8 @@ export function dailyActivityView(days: DailyActivityStats[]): DailyView | null 
 
 function DailyActivityFigure() {
   const { data, error } = useQuery({
-    queryKey: ['home-daily-activity', 30],
-    queryFn: () => api.getDailyActivityStats(30),
+    queryKey: ['home-daily-activity', DAILY_DAYS],
+    queryFn: () => api.getDailyActivityStats(DAILY_DAYS),
     staleTime: 60_000,
     refetchInterval: 60_000,
   });

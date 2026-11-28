@@ -50,6 +50,28 @@ describe('ActivityStats', () => {
     expect(row).not.toHaveClass('border-b');
   });
 
+  // Lane R (closing P2-16): `activity --24 h` stood over a chart of thirty days. A heading's
+  // argument is true of everything under it: the 24 h figures under `--24 h`, the daily figure
+  // under a command line of its own, `activity --days 30`, the days it draws.
+  it('heads the thirty days’ figure with a command line of its own, under the 24 h figures', async () => {
+    render(<ActivityStats />);
+    const column = screen.getByTestId('home-activity-stats');
+    const day = screen.getByRole('heading', { level: 2, name: 'activity --24 h' });
+    const days = screen.getByRole('heading', { level: 2, name: 'activity --days 30' });
+    const figure = screen.getByTestId('home-daily-activity');
+    const types = await screen.findByTestId('home-activity-types');
+    const after = (a: Element, b: Element) =>
+      Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    // the 24 h figures stand between the two command lines, the daily figure after the second
+    expect(after(day, types)).toBe(true);
+    expect(after(types, days)).toBe(true);
+    expect(after(days, figure)).toBe(true);
+    expect(column).toContainElement(days);
+    await waitFor(() =>
+      expect(within(figure).getByRole('img')).toHaveAccessibleName(/^Activities per day, /)
+    );
+  });
+
   // Material pass v2 (move 4): a count flares (`.phosphor-flare`) when its served value changes.
   it('flares the count that changed, and no other', async () => {
     const client = createTestQueryClient();
