@@ -158,12 +158,14 @@ describe('what the id comparison is, and is not', () => {
   });
 
   // Second fix round (READ-M2 M2-6): three comments still said the transaction was "checked" or
-  // "the one asked for", which only its id is (a forged witness hashes to the same id). In lib/, no
-  // "checked" and no "the one asked for" stands within 200 characters of "inscription" or
-  // "transaction".
-  it('is said nowhere in lib/ as checked, or as the one asked for', () => {
+  // "the one asked for", which only its id is (a forged witness hashes to the same id). In the files
+  // that speak of the Bitcoin picture, no "checked" and no "the one asked for" stands within 200
+  // characters of "inscription" or "transaction". Integration follow-up (the lead's run on
+  // polish/int7): it walked all of lib/ and met a not-found page's lookup, "checked", beside the
+  // entity kind "transaction", which says nothing of an inscription; the files it reads are now the
+  // picture path's, derived: the four of it and every file under lib/ that imports one of them.
+  it('is said nowhere on the picture path as checked, or as the one asked for', () => {
     const lib = join(__dirname, '..', '..', 'lib');
-    const found: string[] = [];
     const walk = (dir: string): string[] =>
       readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
         e.isDirectory()
@@ -172,18 +174,53 @@ describe('what the id comparison is, and is not', () => {
             ? [join(dir, e.name)]
             : []
       );
-    for (const file of walk(lib)) {
-      // a comment's words, its line breaks and leading stars read as one space
-      const text = readFileSync(file, 'utf8').replace(/\s*\n\s*(\*|\/\/)?\s*/g, ' ');
-      for (const m of text.matchAll(/\bchecked\b|the one asked for/gi)) {
-        const near = text.slice(Math.max(0, m.index - 200), m.index + m[0].length + 200);
-        if (/inscription|transaction/i.test(near))
-          found.push(`${file.slice(lib.length + 1)}: ${m[0]}`);
-      }
-    }
-    expect(found).toEqual([]);
+    const files = new Map(
+      walk(lib).map((file) => [file.slice(lib.length + 1), readFileSync(file, 'utf8')] as const)
+    );
+    const path = picturePath(files);
+    // the path is derived, not empty: its four and the one importer there is today
+    expect(path).toEqual(expect.arrayContaining([...PICTURE_PATH, 'dob-genes.ts']));
+    expect(saidChecked(files, path)).toEqual([]);
+  });
+
+  it('reads the picture path’s files and no others', () => {
+    const files = new Map([
+      ['btcfs.ts', 'export const x = 1;'],
+      ['elsewhere.ts', '// the transaction was checked: a lookup of a not-found page\n'],
+      ['reader.ts', "import { x } from '@/lib/btcfs';\n// the transaction was checked\n"],
+      ['sub/near.ts', "import { readInscription } from '@/lib/btcfs-inscription';\n"],
+    ]);
+    const path = picturePath(files);
+    expect(path.sort()).toEqual(['btcfs.ts', 'reader.ts', 'sub/near.ts']);
+    expect(saidChecked(files, path)).toEqual(['reader.ts: checked']);
   });
 });
+
+/** The files that read or write the Bitcoin picture, by name under lib/. */
+const PICTURE_PATH = ['btcfs-inscription.ts', 'btcfs.ts', 'object-picture.ts', 'sha256.ts'];
+
+/** The picture path: its four files, and every file under lib/ that imports one of them. */
+function picturePath(files: ReadonlyMap<string, string>): string[] {
+  const names = PICTURE_PATH.map((f) => f.replace(/\.ts$/, '')).join('|');
+  const imports = new RegExp(`from '(?:@/lib/|\\./)(?:${names})'`);
+  return [...files]
+    .filter(([file, text]) => PICTURE_PATH.includes(file) || imports.test(text))
+    .map(([file]) => file);
+}
+
+/** Each "checked" or "the one asked for" within 200 characters of an inscription or a transaction. */
+function saidChecked(files: ReadonlyMap<string, string>, path: readonly string[]): string[] {
+  const found: string[] = [];
+  for (const file of path) {
+    // a comment's words, its line breaks and leading stars read as one space
+    const text = files.get(file)!.replace(/\s*\n\s*(\*|\/\/)?\s*/g, ' ');
+    for (const m of text.matchAll(/\bchecked\b|the one asked for/gi)) {
+      const near = text.slice(Math.max(0, m.index - 200), m.index + m[0].length + 200);
+      if (/inscription|transaction/i.test(near)) found.push(`${file}: ${m[0]}`);
+    }
+  }
+  return found;
+}
 
 // Fix round (READ-M M9): the n-th envelope is counted where inscriptions are counted: per input, in
 // the script that ran (the item before the control block, an annex dropped), never in a signature
