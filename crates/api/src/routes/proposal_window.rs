@@ -1,11 +1,18 @@
 //! NC-Max proposals: a block's proposal zone and its commitment window.
 //!
-//! The single shared path for two on-chain facts every endpoint that shows
+//! The single shared path for the on-chain facts every endpoint that shows
 //! proposals relies on — `/graph/proposals/{block_number}`,
-//! `/blocks/{id}/proposals`, `/transactions/{hash}/lifecycle`:
+//! `/blocks/{id}/proposals`, `/blocks/{id}/proposal-fees`, `/pipeline`,
+//! `/transactions/{hash}/lifecycle`:
 //! - which short ids a block proposes ([`block_proposal_zone`]: its own
-//!   proposals plus those of the uncles it embeds), and
-//! - which transaction committed a proposal ([`resolve_committed_txs`]).
+//!   proposals plus those of the uncles it embeds),
+//! - which transaction a proposal's window committed, over the window's
+//!   blocks ([`resolve_committed_txs`], [`resolve_committed_txs_with`]),
+//! - which committed transaction a short id names, wherever the chain
+//!   committed it ([`named_commitment`], over the store's hash-prefix read:
+//!   a block's proposal rows, whose transaction may have been committed
+//!   before the window opened, on an earlier proposal), and
+//! - which proposal a commitment was made on ([`earliest_proposal_in_window`]).
 //!
 //! Keeping one implementation of each is what stops the endpoints from
 //! disagreeing about the same chain data. The window itself is the chain's
@@ -168,6 +175,62 @@ where
     Ok(resolved)
 }
 
+/// The transaction a proposal short id names, where the chain committed it:
+/// `(tx_hash, committing block number)`.
+pub(crate) type NamedCommitment = ([u8; 32], i64);
+
+/// The committed transaction a proposal short id names, from the canonical
+/// transactions whose hash starts with it (`candidates`: `(tx_hash, block,
+/// index)`, the store's hash-prefix read), wherever the chain committed it —
+/// inside the proposal's window or not.
+///
+/// A short id is the first ten bytes of a transaction hash (RFC 0020: the
+/// proposal id is "the first p_len bits of the transaction hash"), so a match
+/// is told from a collision by the chain's own rule, never guessed:
+/// - a cellbase (index 0) and a genesis transaction (block 0) are committed
+///   without any proposal (commitment is of non-cellbase transactions; block
+///   0 is the chain spec's), so one sharing the bytes is another transaction
+///   and is not what a proposal names;
+/// - of the rest, none means the chain has not committed it; one is it;
+/// - two or more cannot be told apart: "when multiple transactions share the
+///   same txpids, all of them are considered proposed", and a proposal row
+///   states one transaction. That is an error naming every one of them.
+///
+/// Whether the one transaction was proposed in its own commitment window is
+/// [`earliest_proposal_in_window`]'s to check (consensus guarantees it).
+pub(crate) fn named_commitment(
+    short_id: &[u8],
+    candidates: &[([u8; 32], i64, i32)],
+) -> Result<Option<NamedCommitment>, String> {
+    let mut proposed = Vec::new();
+    for (tx_hash, block, index) in candidates {
+        if !tx_hash.starts_with(short_id) {
+            return Err(format!(
+                "short id 0x{}: the hash index answered 0x{}, which does not start with it",
+                hex::encode(short_id),
+                hex::encode(tx_hash)
+            ));
+        }
+        if *index != 0 && *block != 0 {
+            proposed.push((*tx_hash, *block));
+        }
+    }
+    match proposed.as_slice() {
+        [] => Ok(None),
+        [one] => Ok(Some(*one)),
+        many => Err(format!(
+            "short id 0x{} names {} committed transactions ({}): RFC 0020 counts all of them \
+             proposed, and a proposal row states one",
+            hex::encode(short_id),
+            many.len(),
+            many.iter()
+                .map(|(tx_hash, block)| format!("0x{} in {block}", hex::encode(tx_hash)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
 /// Where a committed transaction's proposal was found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ProposalHit {
@@ -306,6 +369,42 @@ mod tests {
         assert_eq!(resolved[0], Some((tx(7, 2).to_vec(), 104)));
         assert_eq!(resolved[1], Some((tx(8, 5).to_vec(), 106)));
         assert_eq!(resolved[2], None);
+    }
+
+    #[test]
+    fn named_commitment_tells_a_match_from_a_collision_by_the_chains_rule() {
+        let short_id = [0xA2u8; 10];
+        let hash = |tail: u8| {
+            let mut hash = [tail; 32];
+            hash[..10].copy_from_slice(&short_id);
+            hash
+        };
+        // nothing under the id: not committed
+        assert_eq!(named_commitment(&short_id, &[]), Ok(None));
+        // one transaction: it, wherever it was committed
+        assert_eq!(
+            named_commitment(&short_id, &[(hash(1), 21_120_342, 3)]),
+            Ok(Some((hash(1), 21_120_342)))
+        );
+        // a cellbase and a genesis transaction are never proposed: not it
+        assert_eq!(
+            named_commitment(
+                &short_id,
+                &[(hash(2), 500, 0), (hash(3), 0, 1), (hash(1), 21_120_342, 3)]
+            ),
+            Ok(Some((hash(1), 21_120_342)))
+        );
+        // two proposed transactions under one id: which one cannot be told
+        let error = named_commitment(&short_id, &[(hash(1), 9, 2), (hash(4), 12, 1)]).unwrap_err();
+        for needle in [
+            hex::encode(short_id),
+            hex::encode(hash(1)),
+            hex::encode(hash(4)),
+        ] {
+            assert!(error.contains(&needle), "{needle} in {error}");
+        }
+        // an index row that is not under the id is the index's error, not a match
+        assert!(named_commitment(&short_id, &[([0x11; 32], 9, 1)]).is_err());
     }
 
     #[test]

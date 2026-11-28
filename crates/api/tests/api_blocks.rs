@@ -396,50 +396,27 @@ async fn test_block_proposals_resolve_commitments_via_shared_window() {
     // beyond the seeded blocks simply does not exist yet).
     let unknown_id = ckb_types::packed::ProposalShortId::new([0x5A; 10]);
 
-    let proposer = build_proposal_block(
-        440,
-        &[
-            tx_a.proposal_short_id(),
-            tx_b.proposal_short_id(),
-            unknown_id,
-        ],
-        &[],
-    );
-    // tx_a commits at the window's close edge (+2), tx_b mid-window (+5).
-    let commit_close = build_proposal_block(442, &[], std::slice::from_ref(tx_a));
-    let commit_mid = build_proposal_block(445, &[], std::slice::from_ref(tx_b));
-
-    let store = test_store();
-    let proposer_hash: [u8; 32] = proposer.hash().unpack();
-    let mut batch = StoreBatch::new(store.as_ref());
-    batch.put_block_header(
-        440,
-        &CachedBlockHeader {
-            hash: proposer_hash.to_vec(),
-            timestamp: 1_700_000_000_000,
-            epoch_number: 1,
-            epoch_index: 0,
-            epoch_length: 1800,
-            dao: vec![0; 32],
-            transactions_count: 0,
-            uncles_count: 0,
-            proposals_count: 3,
-            compact_target: 0,
-            miner_lock_hash: None,
-            cycles: None,
-            chain_time_ms: 1_700_000_000_000,
-        },
-    );
-    batch.commit().unwrap();
-
-    let chain = seed_ckb_chain(&[proposer, commit_close, commit_mid]);
-    let config = test_config_with_ckb_db_path(
-        store.clone(),
-        store,
-        chain.path.clone(),
-        Some(chain.cleanup.clone()),
-    );
-    let app = create_router(config).await;
+    // Lane Q (polish batch 4): the commitments are the store's canonical
+    // transactions, and the proposal range of each is read whole, so the chain
+    // is a canonical one, every height from 430 to the tip 445 (it held only
+    // the node's 440, 442 and 445 and the store's 440 header). The assertions
+    // are as they were.
+    let (store, chain) =
+        seed_canonical_chain(
+            430..=445,
+            &Default::default(),
+            |number, builder| match number {
+                440 => builder
+                    .proposal(tx_a.proposal_short_id())
+                    .proposal(tx_b.proposal_short_id())
+                    .proposal(unknown_id.clone()),
+                // tx_a commits at the window's close edge (+2), tx_b mid-window (+5).
+                442 => builder.transaction(tx_a.clone()),
+                445 => builder.transaction(tx_b.clone()),
+                _ => builder,
+            },
+        );
+    let app = canonical_chain_router(store, chain).await;
 
     let (status, json) = get_json(&app, "/blocks/440/proposals").await;
     assert_eq!(status, StatusCode::OK, "got {json}");
@@ -491,30 +468,6 @@ async fn test_block_proposals_resolve_commitments_via_shared_window() {
 // fail fast instead of answering `[]` when it cannot read the zone.
 // ---------------------------------------------------------------------------
 
-fn build_block_with_uncle(
-    number: u64,
-    proposals: &[ckb_types::packed::ProposalShortId],
-    uncle_number: u64,
-    uncle_proposals: &[ckb_types::packed::ProposalShortId],
-) -> ckb_types::core::BlockView {
-    use ckb_types::prelude::*;
-    let epoch = ckb_types::core::EpochNumberWithFraction::new(1, 0, 1800);
-    let mut uncle = ckb_types::core::BlockBuilder::default()
-        .number(uncle_number.pack())
-        .epoch(epoch.pack());
-    for id in uncle_proposals {
-        uncle = uncle.proposal(id.clone());
-    }
-    let mut builder = ckb_types::core::BlockBuilder::default()
-        .number(number.pack())
-        .epoch(epoch.pack())
-        .uncle(uncle.build().as_uncle());
-    for id in proposals {
-        builder = builder.proposal(id.clone());
-    }
-    builder.build()
-}
-
 fn seed_proposer_header(store: &Arc<CkbadgerStore>, number: i64, hash: &[u8]) {
     let mut batch = StoreBatch::new(store.as_ref());
     batch.put_block_header(
@@ -546,27 +499,25 @@ async fn test_block_proposals_include_uncle_proposals() {
     let (tx_own, tx_uncle) = (&txs[0], &txs[1]);
     let uncle_unknown = ckb_types::packed::ProposalShortId::new([0x6B; 10]);
 
-    let proposer = build_block_with_uncle(
-        440,
-        &[tx_own.proposal_short_id()],
-        439,
-        &[tx_uncle.proposal_short_id(), uncle_unknown],
-    );
-    let uncle_hash: [u8; 32] = proposer.uncles().get(0).unwrap().hash().unpack();
-    let commit = build_proposal_block(443, &[], &[tx_own.clone(), tx_uncle.clone()]);
-
-    let store = test_store();
-    let proposer_hash: [u8; 32] = proposer.hash().unpack();
-    seed_proposer_header(&store, 440, &proposer_hash);
-
-    let chain = seed_ckb_chain(&[proposer, commit]);
-    let config = test_config_with_ckb_db_path(
-        store.clone(),
-        store,
-        chain.path.clone(),
-        Some(chain.cleanup.clone()),
-    );
-    let app = create_router(config).await;
+    // Lane Q (polish batch 4): a canonical chain 430..=445 in the node and the
+    // store, as the route reads it (see the test above); assertions as they were.
+    let uncle = uncle_carrying(439, &[tx_uncle.proposal_short_id(), uncle_unknown]);
+    let uncle_hash: [u8; 32] = uncle.hash().unpack();
+    let (store, chain) =
+        seed_canonical_chain(
+            430..=445,
+            &Default::default(),
+            |number, builder| match number {
+                440 => builder
+                    .proposal(tx_own.proposal_short_id())
+                    .uncle(uncle.clone()),
+                443 => builder
+                    .transaction(tx_own.clone())
+                    .transaction(tx_uncle.clone()),
+                _ => builder,
+            },
+        );
+    let app = canonical_chain_router(store, chain).await;
 
     let (status, json) = get_json(&app, "/blocks/440/proposals").await;
     assert_eq!(status, StatusCode::OK, "got {json}");
@@ -1833,53 +1784,46 @@ async fn block_uncle_detail_serves_the_raw_epoch() {
     );
 }
 
-/// The fixture for `/blocks/100/proposal-fees`: a node chain 90..=`top` and
-/// the store's canonical headers over it, with
-/// - block 100 proposing a, b, c (own) and d (through an uncle),
-/// - block 95 proposing b first,
-/// - a committed in 103, b in 104, d in 106, c never.
-async fn proposal_fee_fixture(top: u64) -> (axum::Router, [ckb_types::core::TransactionView; 4]) {
+/// An uncle at `number` carrying `proposals`, for a canonical block to include.
+fn uncle_carrying(
+    number: u64,
+    proposals: &[ckb_types::packed::ProposalShortId],
+) -> ckb_types::core::UncleBlockView {
+    use ckb_types::prelude::*;
+    let epoch = ckb_types::core::EpochNumberWithFraction::new(1, 0, 1800);
+    let mut uncle = ckb_types::core::BlockBuilder::default()
+        .number(number.pack())
+        .epoch(epoch.pack());
+    for id in proposals {
+        uncle = uncle.proposal(id.clone());
+    }
+    uncle.build().as_uncle()
+}
+
+/// A canonical chain `heights` as the indexer leaves it: every block in the
+/// node DB and in the store (header, transaction index, transaction hash map),
+/// each a cellbase first, then what `shape` adds to its builder (proposals, an
+/// uncle, the transactions it commits). Every height in the range exists, as
+/// on a real chain, so a window or a proposal range is read whole.
+fn seed_canonical_chain(
+    heights: std::ops::RangeInclusive<u64>,
+    fees: &std::collections::HashMap<[u8; 32], i64>,
+    shape: impl Fn(u64, ckb_types::core::BlockBuilder) -> ckb_types::core::BlockBuilder,
+) -> (Arc<CkbadgerStore>, TestCkbChain) {
     use ckb_types::{core, packed, prelude::*};
-    let [a, b, c, d]: [core::TransactionView; 4] = proposal_fixture_txs(4).try_into().unwrap();
     let epoch = core::EpochNumberWithFraction::new(1, 0, 1800);
-    let fees: std::collections::HashMap<[u8; 32], i64> = [
-        (a.hash().unpack(), 10_000),
-        (b.hash().unpack(), 20_000),
-        (d.hash().unpack(), 40_001),
-    ]
-    .into();
     let mut parent = packed::Byte32::zero();
     let mut blocks = Vec::new();
-    for number in 90..=top {
+    for number in heights {
         let cellbase = core::TransactionBuilder::default()
             .input(packed::CellInput::new_cellbase_input(number))
             .build();
-        let mut builder = core::BlockBuilder::default()
+        let builder = core::BlockBuilder::default()
             .number(number.pack())
             .epoch(epoch.pack())
             .parent_hash(parent.clone())
             .transaction(cellbase);
-        match number {
-            95 => builder = builder.proposal(b.proposal_short_id()),
-            100 => {
-                let uncle = core::BlockBuilder::default()
-                    .number(99u64.pack())
-                    .epoch(epoch.pack())
-                    .proposal(d.proposal_short_id())
-                    .build()
-                    .as_uncle();
-                builder = builder
-                    .proposal(a.proposal_short_id())
-                    .proposal(b.proposal_short_id())
-                    .proposal(c.proposal_short_id())
-                    .uncle(uncle);
-            }
-            103 => builder = builder.transaction(a.clone()),
-            104 => builder = builder.transaction(b.clone()),
-            106 => builder = builder.transaction(d.clone()),
-            _ => {}
-        }
-        let block = builder.build();
+        let block = shape(number, builder).build();
         parent = block.hash();
         blocks.push(block);
     }
@@ -1926,15 +1870,46 @@ async fn proposal_fee_fixture(top: u64) -> (axum::Router, [ckb_types::core::Tran
         }
     }
     batch.commit().unwrap();
-    let chain = seed_ckb_chain(&blocks);
+    (store, seed_ckb_chain(&blocks))
+}
+
+async fn canonical_chain_router(store: Arc<CkbadgerStore>, chain: TestCkbChain) -> axum::Router {
     let config = test_config_with_ckb_db_path(
         store.clone(),
         store,
         chain.path.clone(),
         Some(chain.cleanup.clone()),
     );
-    let app = create_router(config).await;
-    (app, [a, b, c, d])
+    create_router(config).await
+}
+
+/// The fixture for `/blocks/100/proposal-fees`: a node chain 90..=`top` and
+/// the store's canonical headers over it, with
+/// - block 100 proposing a, b, c (own) and d (through an uncle),
+/// - block 95 proposing b first,
+/// - a committed in 103, b in 104, d in 106, c never.
+async fn proposal_fee_fixture(top: u64) -> (axum::Router, [ckb_types::core::TransactionView; 4]) {
+    use ckb_types::{core, prelude::*};
+    let [a, b, c, d]: [core::TransactionView; 4] = proposal_fixture_txs(4).try_into().unwrap();
+    let fees: std::collections::HashMap<[u8; 32], i64> = [
+        (a.hash().unpack(), 10_000),
+        (b.hash().unpack(), 20_000),
+        (d.hash().unpack(), 40_001),
+    ]
+    .into();
+    let (store, chain) = seed_canonical_chain(90..=top, &fees, |number, builder| match number {
+        95 => builder.proposal(b.proposal_short_id()),
+        100 => builder
+            .proposal(a.proposal_short_id())
+            .proposal(b.proposal_short_id())
+            .proposal(c.proposal_short_id())
+            .uncle(uncle_carrying(99, &[d.proposal_short_id()])),
+        103 => builder.transaction(a.clone()),
+        104 => builder.transaction(b.clone()),
+        106 => builder.transaction(d.clone()),
+        _ => builder,
+    });
+    (canonical_chain_router(store, chain).await, [a, b, c, d])
 }
 
 /// BA-13: "of 0.00031647 in fees of the 2 transactions it proposed, committed
@@ -1980,6 +1955,294 @@ async fn block_proposal_fees_say_when_the_window_is_still_open() {
     assert_eq!(json["complete"], false, "{json}");
     assert_eq!(json["fees"], "10000", "{json}");
     assert_eq!(json["committedIn"], serde_json::json!([103]));
+}
+
+// ---------------------------------------------------------------------------
+// Polish batch 4, lane Q (closing P1-2): a proposal row states what became of
+// the transaction its short id names. Block #21,120,342 carried, in its uncle
+// (#21,120,340's sibling), four proposals that #21,120,340 had already made
+// itself; #21,120,342 committed the four on #21,120,340's proposals, before
+// the uncle copies' window (#21,120,344 …) opened. The route looked for a
+// commitment inside each proposal's own window only, so it served the four
+// as never committed, and the page said of the four transactions it lists as
+// committed here that they were "Not committed in its proposal window".
+// ---------------------------------------------------------------------------
+
+/// The transactions of the proposal-fate chain.
+struct FateTxs {
+    /// Proposed by 100, then again by an uncle (a sibling at 100) that 102
+    /// includes; committed in 102 on 100's proposal (the finding's case).
+    a: ckb_types::core::TransactionView,
+    /// Proposed by 100, committed inside its window, in 105.
+    b: ckb_types::core::TransactionView,
+    /// Proposed by 101 and again by 103, committed in 106: inside both windows.
+    c: ckb_types::core::TransactionView,
+    /// Proposed by 100, never committed.
+    d: ckb_types::core::TransactionView,
+    /// Carried by 102's uncle, never committed.
+    e: ckb_types::core::TransactionView,
+    /// Proposed by 100, not committed in its window (102..=110); proposed
+    /// again by 112's uncle (at 111) and committed in 114.
+    f: ckb_types::core::TransactionView,
+}
+
+fn fate_txs() -> FateTxs {
+    let [a, b, c, d, e, f]: [ckb_types::core::TransactionView; 6] =
+        proposal_fixture_txs(6).try_into().unwrap();
+    FateTxs { a, b, c, d, e, f }
+}
+
+/// The proposal-fate chain `90..=top` (window {2, 10}), plus `extra` hash-map
+/// rows: other canonical transactions whose hashes the test chooses.
+async fn proposal_fate_fixture(top: u64, extra: &[([u8; 32], i64, i32)]) -> axum::Router {
+    let FateTxs { a, b, c, d, e, f } = fate_txs();
+    let (store, chain) =
+        seed_canonical_chain(
+            90..=top,
+            &Default::default(),
+            |number, builder| match number {
+                100 => builder
+                    .proposal(a.proposal_short_id())
+                    .proposal(b.proposal_short_id())
+                    .proposal(d.proposal_short_id())
+                    .proposal(f.proposal_short_id()),
+                101 => builder.proposal(c.proposal_short_id()),
+                102 => builder
+                    .uncle(uncle_carrying(
+                        100,
+                        &[a.proposal_short_id(), e.proposal_short_id()],
+                    ))
+                    .transaction(a.clone()),
+                103 => builder.proposal(c.proposal_short_id()),
+                105 => builder.transaction(b.clone()),
+                106 => builder.transaction(c.clone()),
+                112 => builder.uncle(uncle_carrying(111, &[f.proposal_short_id()])),
+                114 => builder.transaction(f.clone()),
+                _ => builder,
+            },
+        );
+    let mut batch = StoreBatch::new(store.as_ref());
+    for (hash, block, index) in extra {
+        batch.put_tx_hash_map(hash, *block, *index);
+    }
+    batch.commit().unwrap();
+    canonical_chain_router(store, chain).await
+}
+
+fn hex0x(bytes: &[u8]) -> String {
+    format!("0x{}", hex::encode(bytes))
+}
+
+/// The row of `/blocks/{number}/proposals` for the short id of `tx`.
+async fn fate_row(
+    app: &axum::Router,
+    number: u64,
+    tx: &ckb_types::core::TransactionView,
+) -> serde_json::Value {
+    use ckb_types::prelude::*;
+    let (status, json) = get_json(app, &format!("/blocks/{number}/proposals")).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let id = hex0x(tx.proposal_short_id().as_slice());
+    json.as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["proposalId"] == id)
+        .unwrap_or_else(|| panic!("block {number} lists no proposal {id}: {json}"))
+        .clone()
+}
+
+/// What a row says of the transaction: committed inside the window
+/// (`committedTxHash` / `committedBlockNumber`), outside it
+/// (`committedOutsideWindow`), and on which other block's proposal
+/// (`committedOn`).
+fn fate_of(row: &serde_json::Value) -> serde_json::Value {
+    serde_json::json!({
+        "committedTxHash": row["committedTxHash"],
+        "committedBlockNumber": row["committedBlockNumber"],
+        "committedOutsideWindow": row["committedOutsideWindow"],
+        "committedOn": row["committedOn"],
+    })
+}
+
+fn fate(
+    inside: Option<(&ckb_types::core::TransactionView, i64)>,
+    outside: Option<(&ckb_types::core::TransactionView, i64)>,
+    on: serde_json::Value,
+) -> serde_json::Value {
+    use ckb_types::prelude::*;
+    serde_json::json!({
+        "committedTxHash": inside.map(|(tx, _)| hex0x(tx.hash().as_slice())),
+        "committedBlockNumber": inside.map(|(_, number)| number),
+        "committedOutsideWindow": outside.map(|(tx, number)| serde_json::json!({
+            "txHash": hex0x(tx.hash().as_slice()),
+            "blockNumber": number,
+        })),
+        "committedOn": on,
+    })
+}
+
+fn on_block(number: i64) -> serde_json::Value {
+    serde_json::json!({ "blockNumber": number, "uncle": null })
+}
+
+/// The finding's case: an uncle's copy of a proposal the chain had already
+/// made is answered with the transaction's commitment, before this copy's
+/// window opened, and the block whose proposal it was committed on.
+#[tokio::test]
+async fn an_uncle_copy_states_the_commitment_made_on_an_earlier_proposal() {
+    let FateTxs { a, e, .. } = fate_txs();
+    let app = proposal_fate_fixture(115, &[]).await;
+
+    let row = fate_row(&app, 102, &a).await;
+    assert_eq!(row["uncle"]["number"], 100, "{row}");
+    assert_eq!(
+        fate_of(&row),
+        fate(None, Some((&a, 102)), on_block(100)),
+        "102's window is 104..=112: its copy did not commit a, 100's proposal did, in 102"
+    );
+    // 100's own proposal is the one it was committed on: inside its window
+    assert_eq!(
+        fate_of(&fate_row(&app, 100, &a).await),
+        fate(Some((&a, 102)), None, serde_json::Value::Null)
+    );
+    // the uncle's other proposal was never committed anywhere
+    let uncommitted = fate(None, None, serde_json::Value::Null);
+    assert_eq!(fate_of(&fate_row(&app, 102, &e).await), uncommitted);
+}
+
+/// A proposal committed inside its own window, on its own proposal.
+#[tokio::test]
+async fn a_proposal_committed_in_its_window_on_its_own_proposal() {
+    let FateTxs { b, .. } = fate_txs();
+    let app = proposal_fate_fixture(115, &[]).await;
+    assert_eq!(
+        fate_of(&fate_row(&app, 100, &b).await),
+        fate(Some((&b, 105)), None, serde_json::Value::Null)
+    );
+}
+
+/// Proposed twice on the main chain, committed inside both windows: each
+/// block's row has the commitment, and the later one names the earlier block,
+/// whose proposal the chain counts (the earliest in the commit's window, the
+/// one CKB pays the proposal reward for).
+#[tokio::test]
+async fn a_proposal_made_twice_names_the_first_on_the_later_row() {
+    let FateTxs { c, .. } = fate_txs();
+    let app = proposal_fate_fixture(115, &[]).await;
+    assert_eq!(
+        fate_of(&fate_row(&app, 101, &c).await),
+        fate(Some((&c, 106)), None, serde_json::Value::Null)
+    );
+    assert_eq!(
+        fate_of(&fate_row(&app, 103, &c).await),
+        fate(Some((&c, 106)), None, on_block(101))
+    );
+}
+
+/// Not committed in its window, committed after it closed on a later
+/// proposal (an uncle's, included by 112): the row names both.
+#[tokio::test]
+async fn a_proposal_committed_after_its_window_on_a_later_proposal() {
+    use ckb_types::prelude::*;
+    let FateTxs { f, .. } = fate_txs();
+    let app = proposal_fate_fixture(115, &[]).await;
+    let row = fate_row(&app, 100, &f).await;
+    assert_eq!(
+        fate_of(&row)["committedOutsideWindow"],
+        serde_json::json!({ "txHash": hex0x(f.hash().as_slice()), "blockNumber": 114 })
+    );
+    assert_eq!(row["committedTxHash"], serde_json::Value::Null, "{row}");
+    assert_eq!(row["committedOn"]["blockNumber"], 112, "{row}");
+    assert_eq!(row["committedOn"]["uncle"]["number"], 111, "{row}");
+}
+
+/// Never committed, its window closed: nothing anywhere.
+#[tokio::test]
+async fn a_proposal_never_committed_with_its_window_closed() {
+    let FateTxs { d, .. } = fate_txs();
+    let app = proposal_fate_fixture(115, &[]).await;
+    assert_eq!(
+        fate_of(&fate_row(&app, 100, &d).await),
+        fate(None, None, serde_json::Value::Null)
+    );
+    let (_, fees) = get_json(&app, "/blocks/100/proposal-fees").await;
+    assert_eq!(fees["complete"], true, "{fees}");
+}
+
+/// While a window is still open: a proposal not committed yet has nothing,
+/// and an uncle's copy of one the chain committed before that window opened
+/// already states the commitment.
+#[tokio::test]
+async fn a_proposal_whose_window_is_still_open() {
+    let FateTxs { a, e, f, .. } = fate_txs();
+    let app = proposal_fate_fixture(104, &[]).await;
+    let uncommitted = fate(None, None, serde_json::Value::Null);
+    assert_eq!(fate_of(&fate_row(&app, 102, &e).await), uncommitted);
+    assert_eq!(fate_of(&fate_row(&app, 100, &f).await), uncommitted);
+    assert_eq!(
+        fate_of(&fate_row(&app, 102, &a).await),
+        fate(None, Some((&a, 102)), on_block(100))
+    );
+    let (_, fees) = get_json(&app, "/blocks/102/proposal-fees").await;
+    assert_eq!(fees["complete"], false, "{fees}");
+}
+
+/// A short id is ten bytes of a transaction hash. A cellbase and a genesis
+/// transaction share one only by chance: the chain commits them without a
+/// proposal (RFC 0020: commitment is of non-cellbase transactions; block 0
+/// is the spec's), so they are told apart and are not what it names.
+#[tokio::test]
+async fn a_cellbase_or_genesis_transaction_sharing_a_short_id_is_not_its_commitment() {
+    use ckb_types::prelude::*;
+    let FateTxs { d, .. } = fate_txs();
+    let mut cellbase = [0xC5u8; 32];
+    cellbase[..10].copy_from_slice(d.proposal_short_id().as_slice());
+    let mut genesis = [0x6Eu8; 32];
+    genesis[..10].copy_from_slice(d.proposal_short_id().as_slice());
+    let app = proposal_fate_fixture(115, &[(cellbase, 107, 0), (genesis, 0, 1)]).await;
+    assert_eq!(
+        fate_of(&fate_row(&app, 100, &d).await),
+        fate(None, None, serde_json::Value::Null)
+    );
+}
+
+/// Two canonical transactions sharing a short id are both proposed by it
+/// (RFC 0020); a row states one transaction, so which one it is cannot be
+/// told: the route fails, naming the short id and both transactions.
+#[tokio::test]
+async fn two_transactions_sharing_a_short_id_fail_naming_both() {
+    use ckb_types::prelude::*;
+    let FateTxs { a, .. } = fate_txs();
+    let mut twin = [0x7Au8; 32];
+    twin[..10].copy_from_slice(a.proposal_short_id().as_slice());
+    let app = proposal_fate_fixture(115, &[(twin, 107, 1)]).await;
+    let (status, json) = get_json(&app, "/blocks/100/proposals").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    let message = json["message"].as_str().unwrap();
+    let a_hash: [u8; 32] = a.hash().unpack();
+    for needle in [
+        hex0x(a.proposal_short_id().as_slice()),
+        hex0x(&a_hash),
+        hex0x(&twin),
+    ] {
+        assert!(message.contains(&needle), "{needle} in {message}");
+    }
+}
+
+/// A canonical transaction with the short id, committed where no block in its
+/// proposal range proposed it, breaks the chain's rule: an error naming it.
+#[tokio::test]
+async fn a_commitment_with_no_proposal_in_its_range_fails() {
+    use ckb_types::prelude::*;
+    let FateTxs { d, .. } = fate_txs();
+    let mut stray = [0x5Du8; 32];
+    stray[..10].copy_from_slice(d.proposal_short_id().as_slice());
+    let app = proposal_fate_fixture(115, &[(stray, 113, 1)]).await;
+    let (status, json) = get_json(&app, "/blocks/100/proposals").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    let message = json["message"].as_str().unwrap();
+    assert!(message.contains(&hex0x(&stray)), "{message}");
+    assert!(message.contains("113"), "{message}");
 }
 
 // ---------------------------------------------------------------------------

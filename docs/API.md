@@ -461,11 +461,21 @@ absent while none has stated them. Its `protocol` evidence decodes the same enti
   detail's `uncles[]` carry the same two time fields. `msAfterSibling` is `null` when
   `sameParentAs` is, or when the uncle's time is no date. Uncles are not canonical blocks, so
   `/blocks/{uncle hash}` stays 404; an unknown index or a non-canonical including block is 404
-- `Vec<BlockProposal>` — `proposalIndex`, `proposalId`, `committedTxHash`, `committedBlockNumber`.
-  Commitments are resolved through the shared NC-Max commit-window scan (`+2..=+10`, first matching
-  tx in chain order wins — the same `resolve_committed_txs` path `/graph/proposals` uses). A
-  proposal not committed within the window blocks that exist (e.g. tip-adjacent windows) reports
-  both fields as `null`.
+- `Vec<BlockProposal>` — the block's whole proposal zone (its own, then its uncles'): `proposalIndex`,
+  `proposalId`, `uncle` (`{number, hash}` of the uncle that carried it, `null` for its own), and
+  what became of the transaction the short id names, read from the store's canonical transactions
+  (a hash-prefix read; a cellbase or a genesis transaction sharing the ten bytes is never proposed
+  and is not it; two proposed ones sharing them are a `500` naming both):
+  `committedTxHash` / `committedBlockNumber` when a block inside this proposal's window
+  (`number + closest ..= number + farthest`, `+2..=+10` on mainnet) committed it;
+  `committedOutsideWindow` (`{txHash, blockNumber}`) when the chain committed it outside that window,
+  before it opened (on an earlier proposal, of which this one is a copy, as an uncle's often is) or
+  after it closed (on a later one); `committedOn` (`{blockNumber, uncle}`) — the proposal it was
+  committed on, the earliest in the committing block's proposal range, the one CKB pays the
+  proposal reward for — when that is another block's: always beside `committedOutsideWindow`, and
+  beside a commitment inside the window that an earlier block proposed first. All `null` for a
+  transaction no indexed block has committed (its window may still be open: `/proposal-fees`
+  states `complete`). A committed transaction with no proposal in its range is a `500` naming it.
 
 ---
 
