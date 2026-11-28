@@ -491,6 +491,18 @@ describe('a class renderer that is a data: address', () => {
     );
     expect(said.querySelector('[class*="overflow-wrap:anywhere"]')).not.toBeNull();
   });
+  // Fourth fix round (READ-M4 M4-6): the type is bounded in code units after the cut by graphemes
+  // (one letter and 60,000 combining marks is one grapheme), and it stands isolated, so its own
+  // direction marks do not turn the rest of the sentence around.
+  it('bounds a type of one letter and 60,000 combining marks', async () => {
+    const said = await draw(`data:a${'\u0301'.repeat(60_000)},x`);
+    expect(said.textContent!.length).toBeLessThan(260);
+  });
+  it('isolates the type’s direction from the sentence', async () => {
+    const rtl = await draw('data:image/\u202Epng,x');
+    expect(rtl.querySelector('bdi')).toHaveTextContent('image/\u202Epng');
+    expect(rtl).toHaveTextContent(/, 17\scharacters\.$/);
+  });
   it('says a data: address with no comma as what it is, not printed whole', async () => {
     const said = await draw(`data:text/plain;base64${'A'.repeat(5000)}`);
     expect(said).toHaveTextContent(
