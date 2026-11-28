@@ -1079,8 +1079,19 @@ function ItemsOnLine({
 }) {
   const [open, setOpen] = useState(false);
   const own = (i: ItemDelta) => entity !== undefined && movesEntity(i, entity);
+  // the objects of other collections than the page's (READ-S S5: an object of the page's own
+  // collection that is none of the row's items of it, the cluster's own cell, stays on the line)
+  const pageCollection =
+    entity?.kind === 'object' && entity.of === 'collection'
+      ? entity.collectionId.toLowerCase()
+      : null;
   const elsewhere = collectionEntity(entity)
-    ? items.filter((i) => i.kind === 'object' && !own(i))
+    ? items.filter(
+        (i) =>
+          i.kind === 'object' &&
+          !own(i) &&
+          (pageCollection === null || i.collection?.id.toLowerCase() !== pageCollection)
+      )
     : [];
   const line = [...items.filter(own), ...items.filter((i) => !own(i) && !elsewhere.includes(i))];
   const objects = line.filter((i) => i.kind === 'object');

@@ -616,6 +616,8 @@ describe('an asset’s own feed never folds a row that moved it (ruling 3)', () 
       queryKey: 'collection',
       token: undefined,
       collection: 'spore',
+      // a collection of objects names its own id (READ-S S5)
+      collectionId: '0x' + 'cc'.repeat(32),
       mark: 'objects',
     });
     await waitFor(() =>

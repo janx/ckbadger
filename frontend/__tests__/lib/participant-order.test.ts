@@ -136,6 +136,7 @@ describe('orderParticipants with the page’s entity', () => {
     const entity: FeedEntity = {
       kind: 'object',
       of: 'collection',
+      collectionId: '0xc0',
       ids: new Set(['0xa', '0xb', '0xc']),
     };
     const list = [

@@ -273,6 +273,7 @@ function classFeed() {
       queryKey="entity-class"
       scope="This collection"
       collection="m-nft"
+      collectionId={CLASS}
       plain
       mark="objects"
       recent={{ rows: 5, transactions: 3212 }}
@@ -379,6 +380,7 @@ function clusterFeed(sharedTier: CompositionTier | null = 'btc_ckb', row = clust
       mark="objects"
       recent={{ rows: 5, transactions: 2 }}
       sharedTier={sharedTier}
+      collectionId={CLUSTER_ID}
       loadActivities={async () =>
         pagedRead({ data: [row], total: 1, limit: 5, hasMore: false, nextCursor: null })
       }
@@ -724,5 +726,77 @@ describe('an object’s own page: its rows lead with the object (S8)', () => {
     await screen.findByText('Transferred');
     const giver = document.querySelector('[data-role="participant"]') as HTMLElement;
     expect(objectLine(giver)).toEqual(['item:0xb8b8…b89c departed', 'occupied:occupied −217 B']);
+  });
+});
+
+// READ-S S5: on a collection's page an object counts as "of other collections" only where its own
+// collection is not the page's: the cluster's own cell, moving in the transaction, stayed on no
+// line and was counted "1 object of other collections".
+describe('a collection’s page counts only other collections’ objects as theirs (S5)', () => {
+  it('keeps the cluster’s own cell on the line by its name', async () => {
+    const other = '0x' + 'd1'.repeat(32);
+    const cell = (delta: 1 | -1): ItemDelta => ({
+      kind: 'object',
+      objectId: CLUSTER_ID,
+      delta,
+      collection: { id: CLUSTER_ID, name: '拯救民主' },
+      class: 'object',
+      composition: null,
+      role: 'cluster',
+    });
+    const foreign = (delta: 1 | -1): ItemDelta => ({
+      kind: 'object',
+      objectId: other,
+      delta,
+      collection: { id: '0x' + 'e0'.repeat(32), name: 'Other' },
+      class: 'object',
+      composition: 'pure_ckb',
+      role: 'spore',
+    });
+    const row = {
+      ...activityRead({
+        txHash: '0x' + 'c8'.repeat(32),
+        blockNumber: 19_221_899,
+        txIndex: 1,
+        timestamp: '1777000002000',
+        isCellbase: false,
+        participants: [
+          party(0x25, '-1000', [cell(-1), foreign(-1)]),
+          party(0x26, '999', [spore(SPORE, 1), cell(1), foreign(1)]),
+        ],
+        typeCalls: [],
+        lockCalls: [],
+        recognizedTypes: [ITEM_TYPE.spore],
+        protocolActions: [],
+      }),
+      collectionContext: {
+        action: 'mint',
+        minted: 1,
+        burned: 0,
+        transferred: 0,
+        remadeSameLock: 0,
+        updated: 0,
+        items: [{ id: SPORE, change: 'minted' }],
+      },
+    } as GlobalActivity;
+    clusterFeed('btc_ckb', row);
+    await screen.findByText('Minted 1');
+    const line = (seed: string) =>
+      document
+        .querySelector(`[data-party^="0x${seed.repeat(32)}"]`)!
+        .closest('[data-role="participant"]') as HTMLElement;
+    const elsewhere = (l: Element) =>
+      l.querySelector('[data-role="objects-elsewhere"]')?.textContent?.replace(/\s+/g, ' ');
+    // the party that gave the cluster's cell and the other cluster's spore: the cell on its line
+    // by its name, the spore counted
+    const giver = line('25');
+    expect(giver.querySelector(`a[href*="${CLUSTER_ID}"]`)).toHaveTextContent(/^0xb0b0/);
+    expect(elsewhere(giver)).toBe('1 object of other collections →');
+    // the party that got the minted spore, the cell and the other spore: the cell is the batch's
+    // second object of this collection, opened in place, never counted as another collection's
+    const getter = line('26');
+    expect(elsewhere(getter)).toBe('1 object of other collections →');
+    fireEvent.click(within(getter).getByRole('button', { name: /^\+1\smore\sobject$/ }));
+    expect(getter.querySelector(`a[href*="${CLUSTER_ID}"]`)).not.toBeNull();
   });
 });

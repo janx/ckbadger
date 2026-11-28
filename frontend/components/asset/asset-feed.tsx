@@ -566,6 +566,12 @@ export interface AssetFeedProps {
    * the chip that never changes on the page (READ-S S2).
    */
   sharedTier?: CompositionTier | null;
+  /**
+   * A collection's page: the collection's own id, as its objects' deltas name their collection;
+   * an object of it stays on a party's line, the objects of other collections are counted (READ-S
+   * S5). Required on a collection of objects.
+   */
+  collectionId?: string;
   /** F2 objects (IV-14): every row of this feed is about one class (the token board's mark). */
   mark?: AssetClass;
   /**
@@ -626,6 +632,7 @@ function RecentAssetFeed({
   focusItemId,
   itemName,
   sharedTier,
+  collectionId,
   mark,
   token,
   recent,
@@ -660,6 +667,7 @@ function RecentAssetFeed({
                     focusItemId,
                     itemName,
                     sharedTier,
+                    collectionId,
                     mark,
                     focusTokenTypeHash: token?.typeHash,
                   })
@@ -685,6 +693,7 @@ interface FeedRowOptions {
   focusItemId?: string;
   itemName?: EntityItemName;
   sharedTier?: CompositionTier | null;
+  collectionId?: string;
   mark?: AssetClass;
   /** A token page's token (`AssetFeedProps.token`): its amount leads each line (B4). */
   focusTokenTypeHash?: string;
@@ -709,10 +718,14 @@ export function feedEntity(
   a: GlobalActivity,
   {
     collection,
+    collectionId,
     focusTokenTypeHash,
     item,
     focusItemId,
-  }: Pick<FeedRowOptions, 'collection' | 'focusTokenTypeHash' | 'item' | 'focusItemId'>
+  }: Pick<
+    FeedRowOptions,
+    'collection' | 'collectionId' | 'focusTokenTypeHash' | 'item' | 'focusItemId'
+  >
 ): FeedEntity | undefined {
   if (focusTokenTypeHash !== undefined) return { kind: 'token', typeHash: focusTokenTypeHash };
   if (collection) {
@@ -722,7 +735,9 @@ export function feedEntity(
     switch (collection) {
       case 'spore':
       case 'm-nft':
-        return { kind: 'object', of: 'collection', ids };
+        if (collectionId === undefined)
+          throw new Error(`${a.txHash}: a collection of objects names no collection id`);
+        return { kind: 'object', of: 'collection', collectionId, ids };
       case 'dotbit':
       case 'bit_cell':
       case 'did_ckb':
@@ -809,6 +824,7 @@ function feedActivityRow(
     focusItemId,
     itemName,
     sharedTier,
+    collectionId,
     mark,
     focusTokenTypeHash,
   }: FeedRowOptions
@@ -818,7 +834,7 @@ function feedActivityRow(
   let movedAsset: boolean | undefined;
   let entity: FeedEntity | undefined;
   try {
-    entity = feedEntity(a, { collection, focusTokenTypeHash, item, focusItemId });
+    entity = feedEntity(a, { collection, collectionId, focusTokenTypeHash, item, focusItemId });
     notes = item ? classCellNote(a as ItemActivity) : undefined;
     saying = item
       ? itemFeedRowHeadline(a as ItemActivity, item)
@@ -907,6 +923,7 @@ function FullAssetFeed({
   focusItemId,
   itemName,
   sharedTier,
+  collectionId,
   mark,
   initialTab = 'activities',
 }: AssetFeedProps & { initialTab?: FeedLayer }) {
@@ -970,6 +987,7 @@ function FullAssetFeed({
                       focusItemId,
                       itemName,
                       sharedTier,
+                      collectionId,
                       mark,
                       focusTokenTypeHash: token?.typeHash,
                     })

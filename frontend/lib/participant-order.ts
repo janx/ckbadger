@@ -24,7 +24,14 @@ const SHOWN_WHEN_FOLDED = 5;
  */
 export type FeedEntity =
   | { kind: 'token'; typeHash: string }
-  | { kind: 'object'; of: EntityScope; ids: ReadonlySet<string> }
+  | {
+      kind: 'object';
+      of: 'collection';
+      /** The collection's own id, its page's, as its objects' deltas name their collection. */
+      collectionId: string;
+      ids: ReadonlySet<string>;
+    }
+  | { kind: 'object'; of: 'item'; ids: ReadonlySet<string> }
   | {
       kind: 'identity';
       of: EntityScope;
