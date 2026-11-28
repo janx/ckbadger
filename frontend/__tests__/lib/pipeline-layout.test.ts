@@ -126,6 +126,7 @@ const uncleProposals = (uncleIndex: number, count: number, seed: number): Pipeli
     uncleIndex,
     state: 'waiting' as const,
     txHash: null,
+    poolTxHash: null,
     commitments: [],
   }));
 
@@ -1572,6 +1573,7 @@ describe('the column: the pipeline stood on end below the 589 px row', () => {
       uncleIndex: null,
       state: 'waiting' as const,
       txHash: null,
+      poolTxHash: null,
       commitments: [],
     }));
     const blocks = quiet.blocks.map((b) => (b.number === T - 2 ? { ...b, proposals: many } : b));
@@ -2151,5 +2153,46 @@ describe('the column: the pipeline stood on end below the 589 px row', () => {
     expect(axisOf(scene).along(box)).toEqual({ x: 198, w: 44 });
     const row = buildScene(quiet, 1000, 'settled');
     expect(axisOf(row).along(box)).toEqual({ x: 0, w: 358 });
+  });
+});
+
+// Lane Q, second fix round (READ-Q2 Q2-2): T1 under a short id was committed; T2, another
+// transaction under it, enters the pool and a later proposal of the id stages it. The chip names
+// the committed one first (`txHash`, its link) and the pool's beside it (`poolTxHash`): the
+// proposed well finds a staged transaction's proposal by the pool transaction it names, and
+// whether the next block may commit it is the transaction's own (`committable`), not read from a
+// chip its twin made "committed".
+describe('a pool transaction staged on a proposal whose twin the chain committed', () => {
+  it('finds its proposal by the pool transaction it names; its stage is its own', () => {
+    const s = buildPipelineSnapshot();
+    const twinOf = (hash: string) => `${hash.slice(0, 22)}${'7e'.repeat(22)}`;
+    const staged = new Map([poolTxHash('w0'), poolTxHash('e0')].map((h) => [shortIdOf(h), h]));
+    const blocks = s.blocks.map((b) => ({
+      ...b,
+      proposals: b.proposals.map((p) => {
+        const hash = staged.get(p.shortId);
+        return hash === undefined
+          ? p
+          : {
+              ...p,
+              state: 'committed' as const,
+              txHash: twinOf(hash),
+              poolTxHash: hash,
+              commitments: [
+                {
+                  txHash: twinOf(hash),
+                  block: b.number - 3,
+                  committedOn: { block: b.number - 5, uncleNumber: null },
+                },
+              ],
+            };
+      }),
+    }));
+    const scene = buildScene({ ...s, blocks }, 1600, 'settled');
+    const pool = scene.pool as NonNullable<Scene['pool']>;
+    const square = (name: string) => pool.proposed.squares.find((q) => q.id === poolTxHash(name));
+    // w0 waits on #T−1, which the next block may commit from; e0 on the tip, too early
+    expect(square('w0')?.style).toBe('solid');
+    expect(square('e0')?.style).toBe('hollow');
   });
 });

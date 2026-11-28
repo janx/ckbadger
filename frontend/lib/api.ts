@@ -3926,10 +3926,16 @@ interface PipelineProposal {
   uncleIndex: number | null;
   state: PipelineProposalState;
   /**
-   * The tx the chip links to: the first committed tx its id names (chain order), or the matching
-   * pool tx; null when neither is known.
+   * The tx the chip links to: the first committed tx its id names (chain order), else `poolTxHash`;
+   * null when neither is known.
    */
   txHash: string | null;
+  /**
+   * The pool tx its id names now (pending or proposed), whatever its commitments: a fact of its own
+   * beside them (lane Q, READ-Q2 Q2-2: T1 committed under the id, T2 under it in the pool). The
+   * proposed well finds a staged tx's proposal by it.
+   */
+  poolTxHash: string | null;
   /**
    * Every committed tx its id names, in chain order, each with its block and, when another block's
    * proposal is the one it was committed on (an uncle's copy of a proposal the chain already had, a
@@ -4032,6 +4038,12 @@ interface PipelinePoolTx {
   arrivedAt: number;
   /** Non-null only in `proposed`. */
   proposedIn: PipelineProposedIn | null;
+  /**
+   * The next block may commit it (staged on a proposal of `tip + 1 − farthest … tip + 1 − closest`);
+   * false when pending or staged on a proposal still too recent. Its own fact, not its chip's state
+   * (READ-Q2 Q2-2: a committed twin makes the chip "committed").
+   */
+  committable: boolean;
 }
 
 interface PipelinePool {

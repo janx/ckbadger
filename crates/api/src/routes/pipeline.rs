@@ -167,6 +167,12 @@ pub struct PipelinePoolTx {
     pub arrived_at: u64,
     /// Set exactly for the transactions in `proposed`.
     pub proposed_in: Option<ProposedIn>,
+    /// The next block (tip + 1) may commit it: staged on a proposal of
+    /// `[tip + 1 - farthest, tip + 1 - closest]`. False for a pending one and
+    /// for one staged on a proposal still too recent (the node's gap). The
+    /// transaction's own fact (lane Q, READ-Q2 Q2-2): a chip its committed twin
+    /// made `committed` says nothing of it.
+    pub committable: bool,
 }
 
 /// The predicted next block, cellbase excluded.
@@ -266,8 +272,13 @@ pub struct PipelineProposal {
     pub uncle_index: Option<usize>,
     pub state: ProposalState,
     /// The transaction the chip links to: the first its id names that the
-    /// chain committed (chain order), else the pool transaction it stages.
+    /// chain committed (chain order), else `pool_tx_hash`.
     pub tx_hash: Option<String>,
+    /// The pool transaction its id names now (pending or proposed), whatever
+    /// its commitments: a fact of its own beside them (READ-Q2 Q2-2). T1
+    /// committed under the id, T2 under it in the pool: `commitments` names
+    /// T1, this T2, and P3 checks a staged transaction against this.
+    pub pool_tx_hash: Option<String>,
     /// Every committed transaction its id names, in chain order (RFC 0020: all
     /// that share an id are proposed), each with its block and, when another
     /// block's proposal is the one it was committed on (an uncle's copy of a
@@ -739,6 +750,7 @@ fn build_chain(
                 uncle_index: proposal.uncle.as_ref().map(|u| u.index),
                 state: proposal_state(window, chain.tip, number, !commitments.is_empty()),
                 tx_hash: commitments.first().map(|c| hex(&c.tx_hash)),
+                pool_tx_hash: None,
                 commitments: commitments
                     .iter()
                     .map(|c| PipelineCommitment {
@@ -1244,6 +1256,7 @@ fn pool_tx(tx: &ClassifiedPoolTx) -> PipelinePoolTx {
         cycles: tx.entry.cycles,
         arrived_at: tx.entry.arrived_at_ms,
         proposed_in: tx.proposed_in,
+        committable: tx.committable,
     }
 }
 
@@ -1288,9 +1301,13 @@ fn build_pool(classified: &[ClassifiedPoolTx]) -> PipelinePool {
     }
 }
 
-/// Name, on every not-yet-committed proposal of a shown block, the pool
-/// transaction it proposes; then check P3: every staged pool transaction is
-/// named by the proposal its `proposedIn` points at (block and uncle).
+/// Name, on every proposal of a shown block, the pool transaction its id
+/// names (`pool_tx_hash`), and on one that committed nothing, link the chip to
+/// it; then check P3: every staged pool transaction is named by the proposal
+/// its `proposedIn` points at (block and uncle). A proposal whose id named a
+/// transaction the chain committed may stage another under the same id (RFC
+/// 0020: all that share an id are proposed; READ-Q2 Q2-2): P3 compares the
+/// pool transaction the proposal names, never the committed one.
 fn link_pool_to_proposals(
     blocks: &mut [PipelineBlock],
     classified: &[ClassifiedPoolTx],
@@ -1308,10 +1325,11 @@ fn link_pool_to_proposals(
     }
     for block in blocks.iter_mut() {
         for proposal in block.proposals.iter_mut() {
+            proposal.pool_tx_hash = by_short_id
+                .get(&proposal.short_id)
+                .map(|tx| hex(&tx.entry.hash));
             if proposal.tx_hash.is_none() {
-                proposal.tx_hash = by_short_id
-                    .get(&proposal.short_id)
-                    .map(|tx| hex(&tx.entry.hash));
+                proposal.tx_hash = proposal.pool_tx_hash.clone();
             }
         }
     }
@@ -1326,7 +1344,8 @@ fn link_pool_to_proposals(
             .find(|b| b.number == proposed_in.block)
             .and_then(|b| b.proposals.iter().find(|p| p.short_id == short_id))
             .is_some_and(|p| {
-                p.uncle_index == proposed_in.uncle_index && p.tx_hash.as_deref() == Some(&tx_hash)
+                p.uncle_index == proposed_in.uncle_index
+                    && p.pool_tx_hash.as_deref() == Some(&tx_hash)
             });
         if !named {
             return Err(format!(
@@ -1846,6 +1865,7 @@ mod tests {
             uncle_index,
             state: ProposalState::Waiting,
             tx_hash: None,
+            pool_tx_hash: None,
             commitments: Vec::new(),
         }
     }
@@ -1857,6 +1877,30 @@ mod tests {
         link_pool_to_proposals(&mut blocks, &classified).unwrap();
         assert_eq!(
             blocks[0].proposals[0].tx_hash,
+            Some(hex(&classified[0].entry.hash))
+        );
+        assert_eq!(
+            blocks[0].proposals[0].pool_tx_hash,
+            Some(hex(&classified[0].entry.hash))
+        );
+    }
+
+    /// READ-Q2 Q2-2: a proposal whose id named a committed transaction stages
+    /// another under the same id: it names the pool's beside its commitment,
+    /// links to the committed one, and P3 holds.
+    #[test]
+    fn link_names_the_pool_tx_beside_a_committed_twin() {
+        let classified = classify(vec![entry(1, RpcPoolStage::Proposed, 100, 1, 1)]).unwrap();
+        let mut committed = open_proposal(1, None);
+        committed.state = ProposalState::Committed;
+        let mut twin = [0x1Eu8; 32];
+        twin[..10].copy_from_slice(&[1; 10]);
+        committed.tx_hash = Some(hex(&twin));
+        let mut blocks = vec![shown_block(95, vec![committed])];
+        link_pool_to_proposals(&mut blocks, &classified).unwrap();
+        assert_eq!(blocks[0].proposals[0].tx_hash, Some(hex(&twin)));
+        assert_eq!(
+            blocks[0].proposals[0].pool_tx_hash,
             Some(hex(&classified[0].entry.hash))
         );
     }

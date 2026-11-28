@@ -1599,6 +1599,96 @@ async fn test_pipeline_pool_stage_from_chain_zones() {
     assert_eq!(json["next"]["proposals"], 1, "one unproposed tx to propose");
 }
 
+/// Lane Q, second fix round (READ-Q2 Q2-2): T1, short id S, was committed
+/// in 10 on 8's proposal; T2, another transaction under S, enters the pool
+/// and a later block proposes S again, which stages T2 (RFC 0020: all that
+/// share an id are proposed). The ordinary road into a twin. The chip named
+/// the first committed transaction as "its" one and P3 demanded the pool's:
+/// a 500 on the home page's poll for as long as T2 stayed proposed. The pool
+/// transaction a chip names is a fact of its own beside its commitments, and
+/// whether the next block may commit a staged transaction is the
+/// transaction's own (`committable`), not read from a chip a twin made
+/// "committed": staged on 19 it may, staged on the tip (the node's gap,
+/// listed pending) it may not.
+#[tokio::test]
+async fn pipeline_stages_a_pool_transaction_whose_twin_the_chain_committed() {
+    let t1 = fixture_tx(21, 10);
+    let s: [u8; 10] = short_id(&t1).as_slice().try_into().unwrap();
+    let t2 = pool_entry(pool_hash(s, 0x2B), 500, 2_000, 10, 1);
+    for (staging, committable) in [(19u64, true), (20, false)] {
+        let chain = FixtureChain::build(
+            20,
+            specs(vec![
+                (
+                    8,
+                    BlockSpec {
+                        proposals: vec![short_id(&t1)],
+                        ..Default::default()
+                    },
+                ),
+                (
+                    10,
+                    BlockSpec {
+                        txs: vec![t1.clone()],
+                        ..Default::default()
+                    },
+                ),
+                (
+                    staging,
+                    BlockSpec {
+                        proposals: vec![short_id(&t1)],
+                        ..Default::default()
+                    },
+                ),
+            ]),
+        );
+        // the node lists a committable entry as proposed, its gap as pending
+        let pool = if committable {
+            pool_at_tip(&chain, vec![], vec![t2.clone()])
+        } else {
+            pool_at_tip(&chain, vec![t2.clone()], vec![])
+        };
+        let fixture = pipeline_app_with(
+            &chain,
+            StoreSeed::default(),
+            &chain.blocks,
+            true,
+            Some(pool),
+        )
+        .await;
+        let (status, json) = get_json(&fixture.app, "/pipeline").await;
+        assert_eq!(status, StatusCode::OK, "staged on {staging}: {json}");
+        let chip = proposal_json(block_json(&json, staging), &short_id(&t1));
+        assert_eq!(
+            chip,
+            &serde_json::json!({
+                "shortId": short_id_hex(&short_id(&t1)),
+                "uncleIndex": null,
+                "state": "committed",
+                // the chip links to the committed one; the pool's is named beside it
+                "txHash": tx_hash(&t1),
+                "poolTxHash": t2.hash,
+                "commitments": [{
+                    "txHash": tx_hash(&t1),
+                    "block": 10,
+                    "committedOn": { "block": 8, "uncleNumber": null },
+                }],
+            }),
+            "staged on {staging}"
+        );
+        let staged = pool_tx_json(&json["pool"]["proposed"], pool_hash(s, 0x2B));
+        assert_eq!(
+            staged["proposedIn"],
+            serde_json::json!({ "block": staging, "uncleIndex": null })
+        );
+        assert_eq!(staged["committable"], committable, "staged on {staging}");
+        // 8's own chip: T1 committed inside its window, and T2 named as the pool's
+        let own = proposal_json(block_json(&json, 8), &short_id(&t1));
+        assert_eq!(own["commitments"][0]["block"], 10, "{own}");
+        assert_eq!(own["poolTxHash"], t2.hash, "{own}");
+    }
+}
+
 #[tokio::test]
 async fn test_pipeline_pool_invariant_p1() {
     let chain = FixtureChain::build(13, BTreeMap::new());

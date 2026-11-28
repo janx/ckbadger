@@ -234,10 +234,14 @@ export function chipTip(b: PipelineBlock, p: PipelineProposal, s: PipelineSnapsh
         : `committed in ${num(c.block)} (${formatCount(c.block - b.number, 'block')} later)`,
     ]);
   }
-  if (p.state !== 'committed' && p.txHash && s.pool) {
-    if (s.pool.pending.some((t) => t.hash === p.txHash)) rows.push(['tx now', 'back in pending']);
-    else if (s.pool.proposed.some((t) => t.hash === p.txHash))
-      rows.push(['tx now', 'in the pool, proposed']);
+  // The pool tx its id names now, beside what it committed (READ-Q2 Q2-2: T1 committed in #c, T2
+  // waiting), named as the commitment rows are
+  const poolTx = p.poolTxHash;
+  if (poolTx && s.pool) {
+    const label = `tx ${shortenHash(poolTx, 'row')}`;
+    if (s.pool.pending.some((t) => t.hash === poolTx)) rows.push([label, 'back in pending']);
+    else if (s.pool.proposed.some((t) => t.hash === poolTx))
+      rows.push([label, 'in the pool, proposed']);
   }
   const why: Record<PipelineProposal['state'], string> = {
     early: 'Proposed in this block, so the next block cannot commit it yet.',

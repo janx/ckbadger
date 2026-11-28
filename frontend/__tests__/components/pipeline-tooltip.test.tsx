@@ -278,6 +278,7 @@ describe('the sentence that closes a tip whose mark opens a page', () => {
       uncleIndex: 0,
       state: 'committed' as const,
       txHash: `0xa21571e8f05e6f328512${'fa'.repeat(22)}`,
+      poolTxHash: null,
       commitments: [
         {
           txHash: `0xa21571e8f05e6f328512${'fa'.repeat(22)}`,
@@ -315,6 +316,7 @@ describe('the sentence that closes a tip whose mark opens a page', () => {
       uncleIndex: null,
       state: 'committed' as const,
       txHash: first,
+      poolTxHash: null,
       commitments: [
         { txHash: first, block: block.number + 2, committedOn: null },
         { txHash: second, block: block.number + 5, committedOn: null },
@@ -330,6 +332,39 @@ describe('the sentence that closes a tip whose mark opens a page', () => {
         'tx 0xa21571e8…fbfbfb',
         `committed in #${(block.number + 5).toLocaleString('en-US')} (5\u00a0blocks later)`,
       ],
+    ]);
+  });
+
+  // Lane Q, second fix round (READ-Q2 Q2-2): a chip whose id named a transaction the chain
+  // committed and now names another in the pool says both truths, each transaction named.
+  it('says a committed twin and the pool transaction the proposal stages, each named', () => {
+    const block = blockAt(T - 1);
+    const staged = pool.proposed.find(
+      (t) => t.proposedIn?.block === T - 1 && t.proposedIn.uncleIndex === null
+    )!;
+    const twin = `${staged.hash.slice(0, 22)}${'7e'.repeat(22)}`;
+    const chip = {
+      shortId: staged.hash.slice(0, 22),
+      uncleIndex: null,
+      state: 'committed' as const,
+      txHash: twin,
+      poolTxHash: staged.hash,
+      commitments: [
+        {
+          txHash: twin,
+          block: block.number - 3,
+          committedOn: { block: block.number - 5, uncleNumber: null },
+        },
+      ],
+    };
+    const tip = chipTip(block, chip, snapshot);
+    const named = tip.rows.filter(([k]) => k.startsWith('tx '));
+    expect(named).toEqual([
+      [
+        `tx ${twin.slice(0, 10)}…${twin.slice(-6)}`,
+        `committed in #${(block.number - 3).toLocaleString('en-US')}, on block #${(block.number - 5).toLocaleString('en-US')}’s own proposal`,
+      ],
+      [`tx ${staged.hash.slice(0, 10)}…${staged.hash.slice(-6)}`, 'in the pool, proposed'],
     ]);
   });
 
