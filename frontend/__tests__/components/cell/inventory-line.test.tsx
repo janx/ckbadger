@@ -335,9 +335,12 @@ describe('CellInventoryLine (lane U, U6)', () => {
       composition: { tier: 'centralized_mixture' },
     } as never);
     view(mnft);
-    expect(await screen.findByText('#1,400')).toHaveAttribute(
-      'href',
-      `/mainnet/objects/mnft/${mnft.type.args}`
+    const link = await screen.findByText('#1,400');
+    expect(link).toHaveAttribute('href', `/mainnet/objects/mnft/${mnft.type.args}`);
+    // second fix round (READ-S2 S2-7): the line carries the noun the name does not, "m-NFT":
+    // nothing else on it says what the cell is (it read "This cell is #1,400")
+    expect(link.closest('[data-testid="cell-inventory"]')).toHaveTextContent(
+      /^This cell is m-NFT #1,400/
     );
   });
 
