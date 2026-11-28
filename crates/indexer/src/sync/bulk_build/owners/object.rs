@@ -9,7 +9,7 @@ use ckbadger_store::store::{
     CF_STATS_IDENTITY,
 };
 use ckbadger_store::types::{
-    ClusterAggregate, ClusterDailyDelta, CompositionTier, DotCellRingRoot,
+    ClusterAggregate, ClusterDailyDelta, CompositionTier, DotCellNamespace, DotCellRingRoot,
     IdentityCollectionAggregate, IdentityEntry, IdentityExtra, IdentityStandard,
     MnftCollectionAggregate, MnftDailyDelta, MnftTypeIndex, ObjectEntry, ObjectExtra,
     ObjectStandard, SporeDailyDelta, SporeTypeIndex, BIT_CELL_SENTINEL_COLLECTION,
@@ -63,6 +63,8 @@ pub(crate) struct ObjectOwner {
     dotcell_rings: BTreeMap<Vec<u8>, DotCellRingRoot>,
     /// Every `.cell` namespace seen. A network runs exactly one.
     dotcell_namespaces: BTreeSet<Vec<u8>>,
+    /// First recognized `.cell` v3 namespace persisted in `CF_STATS_SPORE`.
+    dotcell_namespace: Option<DotCellNamespace>,
     dotbit_owner_counts: BTreeMap<Vec<u8>, i64>,
     bit_cell_owner_counts: BTreeMap<Vec<u8>, i64>,
     dotbit_outpoints: BTreeMap<Vec<u8>, Vec<u8>>,
@@ -681,6 +683,7 @@ impl ObjectOwner {
             CellProtocolFacts::Dotbit(dotbit) => self.consume_dotbit(&dotbit.account_id),
             CellProtocolFacts::BitCell(bit_cell) => self.consume_bit_cell(&bit_cell.identity_id),
             CellProtocolFacts::DotCell(facts) => self.consume_dotcell(&facts.name.id),
+            CellProtocolFacts::UnindexedDotCell => Ok(()),
         }
     }
 
@@ -726,6 +729,13 @@ impl ObjectOwner {
                     .map(Vec::as_slice),
             ),
             CellProtocolFacts::BitCell(bit_cell) => self.insert_bit_cell(bit_cell, cell, ctx, tx),
+            CellProtocolFacts::UnindexedDotCell => {
+                let index = Self::as_i16_outpoint_index(&cell.outpoint, "dotcell")?;
+                let key = keys::encode_dotcell_unsupported_key(&cell.outpoint.tx_hash, index);
+                self.stats_spore_rows.insert(key.to_vec(), Vec::new());
+                tracing::warn!(block = tx.block_number, tx = %hex::encode(cell.outpoint.tx_hash), output_index = index, version = cell.data.first(), "unsupported DotCell layout");
+                Ok(())
+            }
             CellProtocolFacts::DotCell(facts) => self.insert_dotcell(facts, cell, tx),
         }
     }
@@ -922,6 +932,16 @@ impl ObjectOwner {
             }
         }
         self.dotcell_namespaces.insert(namespace.clone());
+        if self.dotcell_namespace.is_none() {
+            let record = DotCellNamespace {
+                namespace_args: facts.namespace_args,
+            };
+            self.stats_spore_rows.insert(
+                keys::encode_dotcell_namespace_key().to_vec(),
+                bincode::serialize(&record)?,
+            );
+            self.dotcell_namespace = Some(record);
+        }
 
         let output_index = Self::as_i16_outpoint_index(&cell.outpoint, "dotcell")?;
         crate::db::writer::ensure_outpoint_indexable_item_id(
@@ -2789,7 +2809,8 @@ fn classify_nft_collection_from_protocol(
         CellProtocolFacts::BitCell(_) => Some(BIT_CELL_SENTINEL_COLLECTION.to_vec()),
         CellProtocolFacts::DidCkb(_) => Some(DID_CKB_SENTINEL_COLLECTION.to_vec()),
         CellProtocolFacts::DotCell(_) => Some(DOTCELL_SENTINEL_COLLECTION.to_vec()),
-        CellProtocolFacts::Spore(_)
+        CellProtocolFacts::UnindexedDotCell
+        | CellProtocolFacts::Spore(_)
         | CellProtocolFacts::Cluster(_)
         | CellProtocolFacts::MnftIssuer(_)
         | CellProtocolFacts::MnftClass(_) => None,
@@ -3314,6 +3335,12 @@ mod tests {
                 Some(expected.clone()),
                 "{label}: bulk classification"
             );
+            if expected == DOTCELL_SENTINEL_COLLECTION {
+                // A script alone cannot prove this is a name. Live v3 deltas
+                // are compared with bulk's actual rows in the registration test.
+                assert_eq!(from_live, None);
+                continue;
+            }
             assert_eq!(
                 from_live,
                 Some(expected),
@@ -3620,6 +3647,31 @@ mod tests {
             }]
             .into(),
         }
+    }
+
+    #[test]
+    fn unsupported_dotcell_bulk_facts_materialize_only_the_marker() {
+        let interner = IdentityInterner::default();
+        let lock = interner.intern_bytes(vec![0xcc; 32]);
+        let frozen = interner.snapshot_for_reads();
+        let ctx = ReducerContext::new(&frozen);
+        let tx_hash = [0x86; 32];
+        let mut tx = did_ckb_tx_facts(Vec::new(), tx_hash, lock);
+        let cell = &mut tx.cells.to_mut()[0];
+        cell.semantic_tag = CellSemanticTag::DotCell;
+        cell.protocol_facts = Some(CellProtocolFacts::UnindexedDotCell);
+        let mut owner = ObjectOwner::default();
+        owner.apply_tx(&tx, &ctx).unwrap();
+        let rows = owner.build_sealed_rows().unwrap();
+        assert!(owner.build_snapshot_rows().unwrap().is_empty());
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].cf_name, CF_STATS_SPORE);
+        assert_eq!(
+            rows[0].key,
+            keys::encode_dotcell_unsupported_key(&tx_hash, 0)
+        );
+        assert!(rows[0].value.is_empty());
+        assert!(owner.object_daily_deltas.is_empty());
     }
 
     /// Live/bulk parity: a real-shaped 20-byte did:ckb item id indexes in the
