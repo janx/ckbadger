@@ -2,6 +2,7 @@ import { dotbitActionWord } from '@/lib/event-words';
 import { describe, expect, it } from 'vitest';
 import {
   collectionFeedHeadline,
+  collectionFeedHeadlineSaying,
   itemFeedHeadline,
   OBJECT_FEED_SUBJECT,
 } from '@/lib/feed-headlines';
@@ -363,5 +364,41 @@ describe('a collection row of a classified protocol', () => {
         'spore'
       )
     ).toThrow('invalid remadeSameLock count');
+  });
+});
+
+// Second fix round, READ-S2 S2-3: a collection's headline is built from its counts and says no
+// action; what it repeats is an action of its own protocol whose word is a word of it, with the
+// count the headline gives that word (a line of that action and count says nothing more).
+describe('collectionFeedHeadlineSaying: what a collection’s headline repeats (S2-3)', () => {
+  const dotcell = (action: string): ActivityProtocolAction => ({
+    protocol: 'dotcell',
+    protocolName: '.cell',
+    action,
+    metadata: { id: '0x' + '5c'.repeat(20) },
+  });
+  it('repeats an action of its protocol by word, with that word’s count, and nothing else', () => {
+    const built = collectionFeedHeadlineSaying(
+      ctx({
+        action: 'mixed',
+        minted: 1,
+        updated: 1,
+        items: [...items('minted', 1), ...items('updated', 1)],
+      }),
+      TX,
+      'dotcell',
+      [dotcell('register'), dotcell('ring_relink'), dotcell('list'), dotbit('confirm_proposal')]
+    );
+    expect(built.text).toBe('Registered 1 · updated 1');
+    expect(built.says).toEqual({ of: 'collection', repeats: new Map([['dotcell:register', 1]]) });
+  });
+  it('repeats nothing where no action’s word is the headline’s ("Transferred 1" over a purchase)', () => {
+    const built = collectionFeedHeadlineSaying(
+      ctx({ action: 'transfer', transferred: 1, items: items('transferred', 1) }),
+      TX,
+      'dotcell',
+      [dotcell('buy'), dotcell('list')]
+    );
+    expect(built.says).toEqual({ of: 'collection', repeats: new Map() });
   });
 });

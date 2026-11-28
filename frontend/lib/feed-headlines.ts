@@ -57,17 +57,25 @@ type Built = ItemFeedHeadline & { said: ReadonlySet<string> };
 const actionKey = (protocol: string, action: string) => `${protocol}:${action}`;
 
 /**
- * The actions a collection feed's headline says: its counts are of the collection's own items,
- * so it says its own protocol's actions (a `.bit` collection's `dotbit` ones, a `.cell`
- * collection's `dotcell` ones), never another protocol's (READ-S S1).
+ * What a feed's own headline says of a row's protocol actions (`protocol:action`), which the row's
+ * lines therefore do not name again (polish lane S, item 4):
+ *
+ * - an item's (`of: 'item'`): the actions it was built from (`SayingHeadline.said`, READ-S S1),
+ *   every line of them unnamed, its facts kept;
+ * - a collection's (`of: 'collection'`): it is built from its counts, so it says no action; a line
+ *   of the collection's own protocol whose word and count repeat a part of it ("Registered 18"
+ *   over ".bit · Registered ×18") says nothing more and is not named (`repeats`: such an action,
+ *   and the count its word has in the headline), and every other line keeps its label, ".cell ·
+ *   Bought" and ".cell · Listed for sale" under "Transferred 1" (READ-S2 S2-3: the round took it to
+ *   say every action of its protocol, and "Transferred 1" stood alone).
  */
-export function collectionSaidActions(
-  actions: readonly ActivityProtocolAction[],
-  protocol: ThingProtocol
-): ReadonlySet<string> {
-  return new Set(
-    actions.filter((pa) => pa.protocol === protocol).map((pa) => actionKey(pa.protocol, pa.action))
-  );
+export type HeadlineSays =
+  | { of: 'item'; actions: ReadonlySet<string> }
+  | { of: 'collection'; repeats: ReadonlyMap<string, number> };
+
+/** Whether a feed's headline says a row's line of `count` actions alike of `action`. */
+export function headlineSaysLine(says: HeadlineSays, action: string, count: number): boolean {
+  return says.of === 'item' ? says.actions.has(action) : says.repeats.get(action) === count;
 }
 
 /** How a feed's rows name an item's protocol actions. */
@@ -310,6 +318,10 @@ const COLLECTION_KINDS = [
   ['burned', 'burn', 'end'],
 ] as const;
 
+/** "Transferred 12 · burned 1". */
+const countsText = (parts: [string, number][]) =>
+  sentence(parts.map(([word, n]) => `${word} ${n}`)).join(' · ');
+
 /**
  * Headline of a collection feed row from the API's `collectionContext` (OB-C13): what the tx did
  * to this collection's items only, in their protocol's words (`lib/event-words.ts`; polish lane L,
@@ -319,7 +331,44 @@ export function collectionFeedHeadline(
   context: CollectionFeedContext | undefined,
   txHash: string,
   protocol: ThingProtocol
-) {
+): string {
+  return countsText(collectionHeadlineParts(context, txHash, protocol));
+}
+
+/**
+ * `collectionFeedHeadline` and what it says of the row's protocol actions (`HeadlineSays`), from
+ * one build: an action of the collection's own protocol whose word is a word of the headline
+ * ("Registered", "Transferred", "Recycled": `lib/event-words.ts` writes both from one table),
+ * with the count the headline gives that word.
+ */
+export function collectionFeedHeadlineSaying(
+  context: CollectionFeedContext | undefined,
+  txHash: string,
+  protocol: ThingProtocol,
+  actions: readonly ActivityProtocolAction[]
+): { text: string; says: HeadlineSays } {
+  const parts = collectionHeadlineParts(context, txHash, protocol);
+  const repeats = new Map<string, number>();
+  for (const pa of actions) {
+    if (pa.protocol !== protocol) continue;
+    const word =
+      pa.protocol === 'dotbit'
+        ? dotbitActionWord(pa.action)
+        : pa.protocol === 'dotcell'
+          ? dotcellActionWord(pa.action)
+          : null;
+    const part = parts.find(([headword]) => headword === word);
+    if (part) repeats.set(actionKey(pa.protocol, pa.action), part[1]);
+  }
+  return { text: countsText(parts), says: { of: 'collection', repeats } };
+}
+
+/** The headline's parts, each count's word and the count ("Registered", 18), its counts checked. */
+function collectionHeadlineParts(
+  context: CollectionFeedContext | undefined,
+  txHash: string,
+  protocol: ThingProtocol
+): [string, number][] {
   if (!context) throw new Error(`${txHash}: collection feed row has no collection context`);
   const present = COLLECTION_KINDS.filter(([count]) => {
     const n = context[count];
@@ -335,7 +384,5 @@ export function collectionFeedHeadline(
     if (listed !== context[count])
       throw new Error(`${txHash}: ${listed} ${count} item listed for a count of ${context[count]}`);
   }
-  return sentence(
-    present.map(([count, , event]) => `${eventHeadword(protocol, event)} ${context[count]}`)
-  ).join(' · ');
+  return present.map(([count, , event]) => [eventHeadword(protocol, event), context[count]]);
 }

@@ -22,9 +22,10 @@ import { ActivityRuns, runSubject, type FeedRow } from '@/components/activity/ac
 import { ActivityReadError } from '@/components/activity-event-row';
 import { namesLock, partyIds, rowItems } from '@/lib/activity-parties';
 import {
-  collectionFeedHeadline,
-  collectionSaidActions,
+  collectionFeedHeadlineSaying,
   itemFeedHeadlineSaying,
+  type HeadlineSays,
+  type ItemFeedHeadline,
   type SayingHeadline,
   type ItemFeedSubject,
 } from '@/lib/feed-headlines';
@@ -806,6 +807,22 @@ export function movedFeedAsset(
   return undefined;
 }
 
+/** A row's headline in its feed's own words, and what it says of the row's protocol actions. */
+interface FeedSaying {
+  headline: ItemFeedHeadline;
+  says: HeadlineSays;
+}
+
+/** An item row's: the actions its headline was built from (READ-S S1). */
+function feedItemSaying({ headline, said }: SayingHeadline): FeedSaying {
+  return { headline, says: { of: 'item', actions: said } };
+}
+
+/** A collection row's: no action, only a line its words repeat (READ-S2 S2-3). */
+function feedCollectionSaying({ text, says }: { text: string; says: HeadlineSays }): FeedSaying {
+  return { headline: { text, neighbour: false }, says };
+}
+
 /**
  * One activity row of an asset feed, its headline from the item or collection context, with what
  * its run is compared on (readability B4: the title in words, a neighbour's set-back rows apart
@@ -826,7 +843,7 @@ function feedActivityRow(
     focusTokenTypeHash,
   }: FeedRowOptions
 ): FeedRow {
-  let saying: SayingHeadline | undefined;
+  let saying: FeedSaying | undefined;
   let notes: ReadonlyMap<string, string> | undefined;
   let movedAsset: boolean | undefined;
   let entity: FeedEntity | undefined;
@@ -834,19 +851,16 @@ function feedActivityRow(
     entity = feedEntity(a, { collection, collectionId, focusTokenTypeHash, item, focusItemId });
     notes = item ? classCellNote(a as ItemActivity) : undefined;
     saying = item
-      ? itemFeedRowHeadline(a as ItemActivity, item)
+      ? feedItemSaying(itemFeedRowHeadline(a as ItemActivity, item))
       : collection
-        ? {
-            headline: {
-              text: collectionFeedHeadline(
-                (a as CollectionFeedActivity).collectionContext,
-                a.txHash,
-                collection
-              ),
-              neighbour: false,
-            },
-            said: collectionSaidActions(a.protocolActions, collection),
-          }
+        ? feedCollectionSaying(
+            collectionFeedHeadlineSaying(
+              (a as CollectionFeedActivity).collectionContext,
+              a.txHash,
+              collection,
+              a.protocolActions
+            )
+          )
         : undefined;
     movedAsset = movedFeedAsset(a, { collection, focusTokenTypeHash, item });
   } catch (error) {
@@ -890,7 +904,7 @@ function feedActivityRow(
         entity={entity}
         entityItemName={itemName}
         sharedTier={sharedTier}
-        saidActions={saying?.said}
+        says={saying?.says}
         participantNotes={notes}
       />
     ),

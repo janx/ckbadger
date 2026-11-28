@@ -67,6 +67,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { ROW_LINE_PX, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { WIDEST_AGE, WIDEST_BLOCK_NUMBER, WIDEST_TX_VALUE_SUMMARY } from '@/lib/list-bounds';
 import { useFromSm } from '@/hooks/useFromMd';
+import { headlineSaysLine, type HeadlineSays } from '@/lib/feed-headlines';
 export type ActivityParticipant = ParticipantInfo & { lockKind?: string | null };
 // T7: 8 px padding, 2 px between the headline line and the participant lines.
 const ROW_CLASS = 'flex flex-col gap-0.5 border-b border-row-rule py-2 transition-colors';
@@ -644,29 +645,34 @@ interface ProtocolLineGroup {
 }
 
 /**
- * The actions in lines, each line named by its label unless the headline says its action: under
- * the activity's own headline, its primary action (`isPrimary`, the action that headline names);
- * under a feed's own headline (an item's, a collection's), every action it was built from
- * (`said`, `ItemFeedHeadline.said`: polish lane S, item 4, and READ-S S1), and no other. There the
- * row said its action twice: "Registered · .bit · Registered ×17" on a .bit name's page, the
- * transaction's seventeen other registrations, whose names its parties' lines carry and whose
- * whole the transaction page states. A line named by nothing and with no facts says nothing.
+ * The actions in lines, each line named by its label unless the headline says it: under the
+ * activity's own headline, its primary action (`isPrimary`, the action that headline names); under
+ * a feed's own headline (an item's, a collection's), what that headline says (`HeadlineSays`:
+ * polish lane S, item 4, READ-S S1 and READ-S2 S2-3), and no other. There the row said its action
+ * twice: "Registered · .bit · Registered ×17" on a .bit name's page, the transaction's seventeen
+ * other registrations, whose names its parties' lines carry and whose whole the transaction page
+ * states. A line named by nothing and with no facts says nothing; an unnamed line's facts stand
+ * first, right after the headline that says its action, never after another line, where they read
+ * as that line's ("Ring pointer changed · .cell · Registered · for old.cell", "DAO Deposit · .bit ·
+ * Records edited · 500 CKB locked": READ-S2 S2-3).
  */
 function groupProtocolLines(
   actions: ProtocolActionView[],
-  said: ReadonlySet<string> | undefined
+  says: HeadlineSays | undefined
 ): ProtocolLineGroup[] {
   const groups: ProtocolLineGroup[] = [];
   for (const a of actions) {
     // under a feed's own headline the primary action is no line apart: lines that read alike are
     // one, "×2" (a Spore's two RGB++ transfers read as two lines of the same words)
-    const named = said === undefined ? !a.isPrimary : !said.has(a.action);
-    const key = said === undefined ? a.lineKey : JSON.stringify([named, a.readKey]);
+    const key = says === undefined ? a.lineKey : a.readKey;
     const same = groups.find((g) => g.key === key);
     if (same) same.count += 1;
-    else groups.push({ key, first: a, count: 1, named });
+    else groups.push({ key, first: a, count: 1, named: true });
   }
-  return groups;
+  for (const g of groups)
+    g.named =
+      says === undefined ? !g.first.isPrimary : !headlineSaysLine(says, g.first.action, g.count);
+  return [...groups.filter((g) => !g.named), ...groups.filter((g) => g.named)];
 }
 
 /** A group's inline parts: its facts, led by its label unless the headline says its action. */
@@ -689,7 +695,8 @@ function inlineProtocolRuns(groups: ProtocolLineGroup[]): DottedGroup[] {
 function protocolRunSummary(
   actions: ProtocolActionView[],
   primaryAction: string | null,
-  said: ReadonlySet<string> | undefined
+  groups: ProtocolLineGroup[],
+  says: HeadlineSays | undefined
 ): DottedGroup[] {
   const one = actions.every((a) => a.action === actions[0].action);
   const amounts = actions.map((a) => a.facts.find((f) => f.kind === 'capacity'));
@@ -701,7 +708,7 @@ function protocolRunSummary(
   return [
     detailRun([
       one &&
-        (said === undefined ? actions[0].action !== primaryAction : !said.has(actions[0].action)) &&
+        (says === undefined ? actions[0].action !== primaryAction : groups[0].named) &&
         actions[0].label,
       count,
     ]),
@@ -1760,11 +1767,11 @@ export type ActivityRowProps = {
    */
   sharedTier?: CompositionTier | null;
   /**
-   * With a feed's own `headline`: the protocol actions (`protocol:action`) it was built from,
-   * which the row's lines do not name again (`ItemFeedHeadline.said`, READ-S S1). Absent: the
-   * activity's own headline, which names its primary action.
+   * With a feed's own `headline`: what it says of the row's protocol actions, which the row's
+   * lines do not name again (`HeadlineSays`, READ-S S1, READ-S2 S2-3). Absent: the activity's own
+   * headline, which names its primary action.
    */
-  saidActions?: ReadonlySet<string>;
+  says?: HeadlineSays;
   /**
    * Token amounts: by sign (jade +, rouge −) by default — an asset delta is a signed delta, like
    * the CKB beside it (T7 ruling, 2026-11-02; was the Address board only, BA-35). `plain` draws
@@ -1802,7 +1809,7 @@ export function ActivityRow({
   foldObjects = false,
   entity,
   entityItemName,
-  saidActions,
+  says,
   sharedTier,
   itemTone = 'sign',
   participantNotes,
@@ -1824,7 +1831,7 @@ export function ActivityRow({
   // transaction, before paint), else the same list. One line is always inline. Lines are the
   // head's distinct readings: actions that read alike are one line ("×18", A12c).
   // a row headed by its feed's own words: they say the actions they were built from (item 4, S1)
-  const groups = groupProtocolLines(actions, saidActions);
+  const groups = groupProtocolLines(actions, says);
   const lines = groups.filter((g) => inlineParts(g).length > 0).length;
   const articleRef = useRef<HTMLElement>(null);
   const [fit, setFit] = useState<{ tx: string; fits: boolean } | null>(null);
@@ -1842,7 +1849,7 @@ export function ActivityRow({
     ...(actions.length === 0
       ? []
       : listed
-        ? protocolRunSummary(actions, primaryAction, saidActions)
+        ? protocolRunSummary(actions, primaryAction, groups, says)
         : inlineProtocolRuns(groups)),
     ...calls,
   ];
