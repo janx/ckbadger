@@ -180,6 +180,15 @@ describe('cutNames: the reading’s cases (READ-O O8)', () => {
     expect(cut.get(names[1])).toEqual([`0x578e${ELLIPSIS}f12b${ELLIPSIS}`]);
   });
 
+  // Fix round, R4: where the last resort keeps the differing word whole and it is the name's last,
+  // nothing follows it for an ellipsis to stand for (it read `…type…` / `…data1…`)
+  it('writes no closing ellipsis after a whole last word kept by the last resort', () => {
+    const names = [`0x1234${ELLIPSIS}abcd by type`, `0x1234${ELLIPSIS}abcd by data1`];
+    const cut = cutNames(names, 12, 68, 1);
+    expect(cut.get(names[0])).toEqual([`${ELLIPSIS}type`]);
+    expect(cut.get(names[1])).toEqual([`${ELLIPSIS}data1`]);
+  });
+
   it('cuts a long differing word at its head where two names share its head', () => {
     const cut = cutNames(['Pool Bravocharliedelta1', 'Pool Bravocharliedelta2'], 12, room(9), 1);
     expect(cut.get('Pool Bravocharliedelta1')).toEqual([`${ELLIPSIS}iedelta1`]);

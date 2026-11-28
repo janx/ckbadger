@@ -15,8 +15,10 @@
  * lib/type-metrics.ts). A name's words are its runs between spaces (a name that ends in a space is
  * the name without it); a builder binds a phrase that must stay whole with no-break spaces
  * (`by\u00a0type`): one word to the rule, and no line breaks inside it. A word with an ellipsis
- * inside it is a shortened id (`0x1234…abcd`, `ckb1…4s93hhsj`): it is drawn whole or the name is
- * cut inside a word (below), never dropped.
+ * inside it is a shortened id (`0x1234…abcd`, `ckb1…4s93hhsj`). Where the room holds them (an id
+ * beside an ellipsis, a bound phrase beside its ellipses) an id is drawn whole, never dropped, and a
+ * bound phrase whole or not at all; in a room narrower than that the last resort below cuts inside
+ * a word, and then neither holds (fix round, R4: `…y type` at 85 px, an id cut as `0xc6d2…76…`).
  *
  * Its neighbour is the name it shares most leading words with, among those that are not the name
  * and more words (`k` the words they share); a name every other one only extends (the shortest of
@@ -37,11 +39,14 @@
  * first (fix round, R2: a second line is room, so no word is dropped where two lines hold the name
  * whole); then the first form that fits one line; then the first that breaks into two lines
  * between its words (at a space, or after an ellipsis that joins two of them, the ellipsis ending
- * the first line). Where the site gives one: the first form that fits it. Only where no form fits (a word wider than its line
- * beside its ellipses) is a word cut inside, by whole graphemes, on one line: the differing word
- * at its end where it shares its head with the neighbour's word (`…iedelta1` beside `…iedelta2`),
- * else at its start (`…Bravoc…`); a name with no neighbour at its end (`Default…` where it had
- * room for no whole word, `Inscripti…`).
+ * the first line). Where the site gives one: the first form that fits it.
+ *
+ * Only where no form fits (a word wider than its line beside its ellipses, or an id the forms may
+ * not drop) is a word cut inside, by whole graphemes, on one line (the last resort): the differing
+ * word at its end where it shares its head with the neighbour's word (`…iedelta1` beside
+ * `…iedelta2`), else at its start (`…Bravoc…`), or whole after one ellipsis where it is the name's
+ * last word and fits so (`…type`, never `…type…`); a name with no neighbour at its end (`Default…`
+ * where it had room for no whole word, `Inscripti…`).
  *
  * No line is drawn as an ellipsis alone. A room that cannot hold one grapheme and its ellipses is
  * refused. A caller writes the full name in the cut one's `title` (the one thing a title may carry
@@ -160,6 +165,9 @@ function differingWordCut(
     }
     return null;
   }
+  // the word whole where it is the name's last: nothing follows it for an ellipsis to stand for
+  // (fix round, R4: it read `…type…`)
+  if (!more && foreignTextPx(`${ELLIPSIS}${word}`, px) <= room) return `${ELLIPSIS}${word}`;
   // the shared words' ellipsis before it and the cut's after it
   const kept = graphemesThatFit(word, px, room, 2);
   return kept === '' ? null : `${ELLIPSIS}${kept}${ELLIPSIS}`;
