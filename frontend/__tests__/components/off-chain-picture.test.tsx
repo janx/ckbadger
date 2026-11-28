@@ -696,3 +696,57 @@ describe('a failure said as what happened', () => {
     expect(screen.queryByRole('button')).toBeNull();
   });
 });
+
+// Third fix round (the lead's item i): after a load the click has happened; the plate says what
+// was done, in the past ("A click reads it from mempool.space, as that host sends it" stood under
+// the drawn picture), plural for the transactions of a layered picture; a web file's sentence the
+// same ("Until then this page fetches nothing from it" stood under the picture it had asked for).
+describe('the plate’s words after a load', () => {
+  it('says the inscription was read, as that host sent it', async () => {
+    answer({ [one.txid]: one.raw });
+    const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await screen.findByRole('img');
+    const caption = container.querySelector('figcaption')!;
+    expect(caption).toHaveTextContent(
+      'Read from mempool.space, as that host sent it: CKB names the Bitcoin transaction, and this page cannot check the picture against Bitcoin.'
+    );
+    expect(caption.textContent).not.toMatch(/A click/);
+  });
+
+  it('says the transactions of a layered picture were read', async () => {
+    const second = transaction([envelope('image/jpeg', JPEG)], { prevout: 0x46 });
+    answer({ [two.txid]: two.raw, [second.txid]: second.raw });
+    const layers = [
+      { txid: two.txid, index: 0 },
+      { txid: second.txid, index: 0 },
+    ];
+    const markup = `<svg xmlns="http://www.w3.org/2000/svg">${layers.map((l) => `<image href="btcfs://${l.txid}i${l.index}"/>`).join('')}</svg>`;
+    const { container } = render(
+      <OffChainPicture picture={{ kind: 'layered', markup, layers }} subject="Object #4" />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await screen.findByRole('img');
+    expect(container.querySelector('figcaption')).toHaveTextContent(
+      'Read from mempool.space, as that host sent it: CKB names the Bitcoin transactions, and this page cannot check the picture against Bitcoin.'
+    );
+  });
+
+  it('says a web file was asked for on the click', () => {
+    const { container } = render(
+      <OffChainPicture
+        picture={{ kind: 'web', url: 'https://r.nervina.cn/meta_santa.png', host: 'r.nervina.cn' }}
+        subject="Santa #1"
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    act(() => {
+      fireEvent.load(container.querySelector('img')!);
+    });
+    const caption = container.querySelector('figcaption')!;
+    expect(caption).toHaveTextContent(
+      'Asked of r.nervina.cn on the click, with no referrer; this page keeps nothing.'
+    );
+    expect(caption.textContent).not.toMatch(/A click|Until then/);
+  });
+});

@@ -334,8 +334,9 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
           )}
         </div>
       )}
-      {/* the words, the same in every state, at the plate's left edge (4.6: they were the page's
-          only centred text); a sentence, the reading ink at 13 px */}
+      {/* the words at the plate's left edge (4.6: they were the page's only centred text); a
+          sentence, the reading ink at 13 px; after a load, what was done, in the past (third fix
+          round, the lead's item i: "A click reads it" stood under the drawn picture) */}
       <figcaption className="text-text text-small max-w-measure min-w-0 space-y-1">
         <span className="block">Its image is not on CKB: {whereWords(picture, network)}.</span>{' '}
         {note && (
@@ -346,8 +347,10 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
         <span className="block">
           {host !== null
             ? picture.kind === 'web'
-              ? `A click asks ${host} for it, with no referrer. Until then this page fetches nothing from it, and it keeps nothing.`
-              : `A click reads it from ${host}, as that host sends it: CKB names the Bitcoin ${picture.kind === 'layered' && new Set(picture.layers.map((l) => l.txid)).size > 1 ? 'transactions' : 'transaction'}, and this page cannot check the picture against Bitcoin.`
+              ? load.state === 'loaded'
+                ? `Asked of ${host} on the click, with no referrer; this page keeps nothing.`
+                : `A click asks ${host} for it, with no referrer. Until then this page fetches nothing from it, and it keeps nothing.`
+              : `${load.state === 'loaded' ? `Read from ${host}, as that host sent it` : `A click reads it from ${host}, as that host sends it`}: CKB names the Bitcoin ${picture.kind === 'layered' && new Set(picture.layers.map((l) => l.txid)).size > 1 ? 'transactions' : 'transaction'}, and this page cannot check the picture against Bitcoin.`
             : picture.kind === 'elsewhere'
               ? 'This page names no way to load it from there.'
               : 'The Bitcoin network of testnet inscriptions is not established, so it is not loaded here.'}
