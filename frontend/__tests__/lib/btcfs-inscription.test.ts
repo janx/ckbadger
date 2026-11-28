@@ -203,3 +203,52 @@ describe('a declared type', () => {
     );
   });
 });
+
+// Second fix round (READ-M2 M2-8): a transaction of two inputs counts the envelopes across its
+// inputs in input order; and three scripts this reader counts otherwise than ord does
+// (ord/src/inscriptions/envelope.rs, as READ-M2 read it), pinned as documented differences: which
+// reader the DOB/1 renderers follow is not established here (no reference DOB reader is in this
+// repository; the hand-back says so), so neither count is called right.
+describe('envelopes across inputs, and where this reader differs from ord', () => {
+  const PNG8 = bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], [1, 2, 3]);
+  const JPEG4 = bytes([0xff, 0xd8, 0xff, 0xe0], [3, 3]);
+  const read = (raw: string, txid: string, index: number) =>
+    readInscription(raw, { txid, index }).mediaType;
+  it('counts the envelopes of two inputs in input order', () => {
+    const tx = transaction([envelope('image/png', PNG8), envelope('image/gif', PNG8)], {
+      more: [[envelope('image/jpeg', JPEG4)]],
+    });
+    expect(read(tx.raw, tx.txid, 0)).toBe('image/png');
+    expect(read(tx.raw, tx.txid, 1)).toBe('image/gif');
+    expect(read(tx.raw, tx.txid, 2)).toBe('image/jpeg');
+  });
+  it('takes an envelope holding OP_1NEGATE for none (ord: a push of 0x81, an envelope)', () => {
+    const negate = [
+      0x00,
+      0x63,
+      3,
+      ...bytes('DOB'),
+      1,
+      1,
+      9,
+      ...bytes('image/png'),
+      0x00,
+      0x4f,
+      0x68,
+    ];
+    const tx = transaction([negate, envelope('image/png', PNG8)]);
+    expect(read(tx.raw, tx.txid, 0)).toBe('image/png');
+    expect(() => read(tx.raw, tx.txid, 1)).toThrow('it holds no inscription i1 (1 DOB envelope)');
+  });
+  it('takes an envelope whose last field has no value for none (ord: an envelope, its field incomplete)', () => {
+    const incomplete = [0x00, 0x63, 3, ...bytes('DOB'), 1, 1, 9, ...bytes('image/png'), 1, 5, 0x68];
+    const tx = transaction([incomplete, envelope('image/jpeg', JPEG4)]);
+    expect(read(tx.raw, tx.txid, 0)).toBe('image/jpeg');
+  });
+  it('reads a second start inside a first as the envelope (ord: neither, the scan resumes after)', () => {
+    const inner = envelope('image/png', PNG8);
+    const cut = [0x00, 0x63, 3, ...bytes('DOB'), ...inner];
+    const tx = transaction([cut]);
+    expect(read(tx.raw, tx.txid, 0)).toBe('image/png');
+  });
+});
