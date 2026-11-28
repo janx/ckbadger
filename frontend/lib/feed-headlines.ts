@@ -258,7 +258,7 @@ export function collectionFeedHeadline(
   return sentence(
     present.map(
       ([count, , event]) =>
-        `${count === 'transferred' && CLASSIFIED.has(protocol) ? 'Remade' : eventHeadword(protocol, event)} ${context[count]}`
+        `${event === 'transfer' && CLASSIFIED.has(protocol) ? 'Remade' : eventHeadword(protocol, event)} ${context[count]}`
     )
   ).join(' · ');
 }
