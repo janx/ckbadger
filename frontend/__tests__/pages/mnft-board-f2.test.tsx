@@ -299,13 +299,13 @@ describe('Mnft board (F2 objects)', () => {
     // and its split are the metric); it was "CKB held in its cell" headed "CKB held"
     const cell = screen.getByRole('region', { name: 'History' });
     const rows = within(cell).getAllByRole('article');
-    // re-pinned on purpose (polish lane M, 4.10, and its fix round, READ-M M4): a row leads with
-    // what made its version, as recorded (each cell handed on from the one before it, a transfer),
-    // and what changed in the cell is its detail: nothing, then the lock (it read "Moved", "Now",
-    // then "Remade, unchanged" from a comparison of two versions)
+    // re-pinned on purpose (polish lane M, 4.10; its fix round, READ-M M4; its second, READ-M2
+    // M2-1): a row leads with what made its version as the route states it; the store records no
+    // m-NFT action and the route classifies a cell handed on as a transfer, so a cell remade under
+    // the same lock is said plainly, with no event word; what changed in the cell is its detail
     expect(rows.map((r) => r.querySelector('a')!.textContent)).toEqual([
       'Issued',
-      'Transferred',
+      'Remade, same lock',
       'Transferred · current',
     ]);
     expect(rows.map((r) => r.querySelector('[data-version-detail]')?.textContent ?? null)).toEqual([

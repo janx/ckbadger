@@ -65,8 +65,9 @@ export function versionsOfProtocol(protocol: ItemProtocol): ItemCellVersions {
 }
 
 /**
- * An m-NFT token's versions from its protocol answer, each with what the indexer records for it:
- * a cell the class issued is a mint, a cell handed on from the version before it a transfer.
+ * An m-NFT token's versions from its protocol answer, each with what the route states for it: a
+ * cell the class issued is a mint, a cell handed on from the version before it a transfer, with the
+ * route's `versionDiff` (the lock and the data compared; READ-M2 M2-1).
  */
 export function mnftVersionsOf(
   protocol: Extract<ItemProtocol, { kind: 'm-nft' }>
@@ -75,7 +76,14 @@ export function mnftVersionsOf(
   return versionsOf(
     cells,
     cells.map((cell, i) =>
-      i > 0 && cells[i - 1].consumedByTx === cell.txHash ? 'transfer' : 'mint'
+      i > 0 && cells[i - 1].consumedByTx === cell.txHash
+        ? madeBy('transfer', {
+            versionDiff: {
+              ownerChanged: cells[i - 1].ownerLockHash !== cell.ownerLockHash,
+              dataChanged: cells[i - 1].dataHash !== cell.dataHash,
+            },
+          })
+        : 'mint'
     )
   );
 }

@@ -458,3 +458,40 @@ describe('cell versions: what made each version, as recorded', () => {
     expect(details('Token #1')).toEqual([null, null]);
   });
 });
+
+// Second fix round (READ-M2 M2-1): an m-NFT cell remade under the same lock read "Transferred" over
+// "Cell unchanged": the store records no action for it, and no one received it.
+it('words an object version remade under the same lock plainly, with no event word', () => {
+  const base = dotbitV4ProtocolProducer.versions[0].cell as ItemCellVersion;
+  const second: ItemCellVersion = {
+    ...base,
+    txHash: `0x${'02'.repeat(32)}`,
+    blockNumber: base.blockNumber + 1,
+    isLive: true,
+    consumedByTx: null,
+    consumedAtBlock: null,
+  };
+  const first: ItemCellVersion = {
+    ...base,
+    isLive: false,
+    consumedByTx: second.txHash,
+    consumedAtBlock: second.blockNumber,
+  };
+  render(
+    <CellVersions
+      item={OBJECT_FEED_SUBJECT['m-nft']}
+      history={versionsOf(
+        [first, second],
+        ['mint', madeBy('transfer', { versionDiff: { ownerChanged: false, dataChanged: false } })]
+      )}
+      subject="Token #2"
+    />
+  );
+  const rows = within(screen.getByLabelText('Token #2 cell versions')).getAllByRole('article');
+  expect(rows.map((r) => r.querySelector('a')!.textContent)).toEqual([
+    'Issued',
+    'Remade, same lock · current',
+  ]);
+  expect(rows[1].querySelector('[data-version-detail]')).toHaveTextContent('Cell unchanged');
+  expect(screen.getByLabelText('Token #2 cell versions')).not.toHaveTextContent('Transferred');
+});

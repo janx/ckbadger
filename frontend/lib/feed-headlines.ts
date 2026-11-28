@@ -201,14 +201,20 @@ export const IDENTITY_ACTION_WORDS = {
 
 /**
  * An object's words for the API's item action (fix round, READ-M M4): its protocol's, from the one
- * vocabulary, in its feed and its versions alike (the feed wrote "Object transfer"). A Spore's
- * content is fixed, so it has no word for an update.
+ * vocabulary, in its feed and its versions alike (the feed wrote "Object transfer").
+ *
+ * The store records no action for a Spore or an m-NFT: the route classifies one, a cell created
+ * and consumed being a transfer (`docs/API.md`). Where the route's own `versionDiff` says the lock
+ * did not change, no one received it, and the row says only what is known of the cell, "Remade,
+ * same lock", no event word (second fix round, READ-M2 M2-1: an m-NFT remade under its lock, or
+ * changed in place by its owner, read "Transferred"). The route never sends `update` for either, so
+ * neither has a word for it.
  */
 const objectActionWords = (protocol: 'spore' | 'm-nft') => ({
   mint: eventHeadword(protocol, 'create'),
   transfer: eventHeadword(protocol, 'transfer'),
+  'transfer.sameOwner': 'Remade, same lock',
   burn: eventHeadword(protocol, 'end'),
-  ...(protocol === 'm-nft' ? { update: eventHeadword(protocol, 'update') } : {}),
 });
 
 /** An object item's feed and versions subject, by its protocol. */
