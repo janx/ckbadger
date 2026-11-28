@@ -218,6 +218,16 @@ describe('the name rule keeps its promises (READ-O O8, lane R)', () => {
     }
     return true;
   };
+  /** Whether a name's words break between them into two lines of the room (first line greedy). */
+  const wholeOnTwo = (name: string, px: number, room: number) => {
+    const words = wordsOf(name);
+    let first = 0;
+    while (first < words.length && foreignTextPx(words.slice(0, first + 1).join(' '), px) <= room)
+      first++;
+    return (
+      first > 0 && first < words.length && foreignTextPx(words.slice(first).join(' '), px) <= room
+    );
+  };
   const drawnWhole = (name: string, shown: readonly string[]) =>
     shown.every((line) => wholeWords(line, wordsOf(name))) &&
     wordsOf(name)
@@ -259,14 +269,18 @@ describe('the name rule keeps its promises (READ-O O8, lane R)', () => {
               (w) => foreignTextPx(`${ELLIPSIS}${w}${ELLIPSIS}`, px) <= room + 1e-9
             )
           );
-          if (lines === 2 && everyWordFits) {
-            const one = cutNames(set, px, room, 1);
-            for (const [name, shown] of cut) {
+          if (lines === 2 && everyWordFits)
+            for (const [name, shown] of cut)
               expect(drawnWhole(name, shown), `${name} → ${shown.join(' / ')}`).toBe(true);
-              // the second line only where one line of whole words cannot tell it apart
-              if (shown.length === 2)
-                expect(drawnWhole(name, one.get(name)!), `${name}: one line would do`).toBe(false);
-            }
-          }
+          // whole first (fix round, R2; re-pinned on purpose: it read "the second line only where
+          // one line of whole words cannot tell it apart", so a name was cut on one line where two
+          // held it whole): at a two-line site a name that stands whole on two lines is drawn whole
+          if (lines === 2)
+            for (const [name, shown] of cut)
+              if (wholeOnTwo(name, px, room))
+                expect(
+                  shown.flatMap((line) => wordsOf(line)),
+                  `${name} → ${shown.join(' / ')}`
+                ).toEqual(wordsOf(name));
         });
 });

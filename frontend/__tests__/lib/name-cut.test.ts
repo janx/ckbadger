@@ -78,11 +78,45 @@ describe('cutNames (polish 6.4)', () => {
     expect(
       cutNames(['Spore Cluster Proxy', 'Default Lock'], 12, room(9), 1).get('Spore Cluster Proxy')
     ).toEqual([`Spore${ELLIPSIS}`]);
+    // at a site of one line
+    expect(
+      cutNames(['Bitcoin SPV Type Lock', '.bit Time Info'], 13, textPx(18, 13), 1).get(
+        'Bitcoin SPV Type Lock'
+      )
+    ).toEqual([`Bitcoin SPV Type${ELLIPSIS}`]);
+    // re-pinned on purpose (fix round, R2): at a site of two it stands whole on them (it read
+    // `Bitcoin SPV Type…`)
     expect(
       cutNames(['Bitcoin SPV Type Lock', '.bit Time Info'], 13, textPx(18, 13), 2).get(
         'Bitcoin SPV Type Lock'
       )
-    ).toEqual([`Bitcoin SPV Type${ELLIPSIS}`]);
+    ).toEqual(['Bitcoin SPV Type', 'Lock']);
+  });
+
+  // Fix round, R2: whole first. A second line is room: at a site of two lines the name stands whole
+  // on them before any word is dropped (the reading's three, at the 320 px phone's 168 px label)
+  it('draws a name whole on two lines before it drops a word', () => {
+    const room = 168;
+    expect(
+      cutNames(['Godwoken ETH Account Lock'], 13, room, 2).get('Godwoken ETH Account Lock')
+    ).toEqual(['Godwoken ETH Account', 'Lock']);
+    const btc = `Bitcoin SPV Type Lock ·${NBSP}by${NBSP}data1`;
+    expect(cutNames([btc], 13, room, 2).get(btc)).toEqual([
+      'Bitcoin SPV Type Lock',
+      `·${NBSP}by${NBSP}data1`,
+    ]);
+    // the part that tells it from `Default Lock` stays (it read `Default Lock…`)
+    const def = `Default Lock ·${NBSP}by${NBSP}data1`;
+    expect(cutNames([def], 13, textPx(14, 13), 2).get(def)).toEqual([
+      'Default Lock',
+      `·${NBSP}by${NBSP}data1`,
+    ]);
+    // a name wider than two lines takes its forms, as before
+    expect(
+      cutNames(['.bit Time Index State', '.bit Time Info'], 12, textPx(8, 12), 2).get(
+        '.bit Time Index State'
+      )
+    ).toEqual([`${ELLIPSIS}Index${ELLIPSIS}`]);
   });
 
   // The lead's ruling: a set where two names are identical in every word cannot tell them apart.

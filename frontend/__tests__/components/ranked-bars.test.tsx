@@ -3,6 +3,12 @@ import { render, screen } from '@/__tests__/utils/test-utils';
 import { RankedPair, rankedPairLayout, type RankedList } from '@/components/home/ranked-bars';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 
+/** A row's label lines, by its key. */
+const lineTexts = (key: string) =>
+  [...document.querySelectorAll(`[data-rank-row="${key}"] [data-role="rank-label-line"]`)].map(
+    (line) => line.textContent
+  );
+
 /** One ranked list alone: the pair the component draws, of one list. */
 const RankedBars = (list: RankedList) => <RankedPair lists={[list]} />;
 
@@ -152,8 +158,9 @@ describe('RankedBars names cut where their difference is kept (polish 6.4)', () 
     const label = (key: string) =>
       document.querySelector(`[data-rank-row="${key}"] [data-role="rank-label"]`) as HTMLElement;
     // re-pinned on purpose (READ-O O8): the first word stays where the room holds it beside the
-    // differing one (it read `…Index State`)
-    expect(label('a')).toHaveTextContent(/^\.bit…Index…$/);
+    // differing one (it read `…Index State`); re-pinned on purpose (fix round, R2): whole on two
+    // lines before a word is dropped (it read `.bit…Index…`)
+    expect(lineTexts('a')).toEqual(['.bit Time', 'Index State']);
     expect(label('b')).toHaveTextContent(/^\.bit Time Info$/);
     expect(label('c')).toHaveTextContent(/^Default Lock$/);
     expect(label('a')).toHaveAttribute('title', '.bit Time Index State');
@@ -181,7 +188,8 @@ describe('RankedBars measures its label column on an element that stays (READ-O 
     stubChartWidth(229.5);
     const { rerender } = render(<RankedBars title="By script" rows={[]} />);
     rerender(<RankedBars title="By script" rows={TIME_ROWS} />);
-    expect(label('a')).toHaveTextContent(/^\.bit…Index…$/);
+    // re-pinned on purpose (fix round, R2): whole on two lines (it read `.bit…Index…`)
+    expect(lineTexts('a')).toEqual(['.bit Time', 'Index State']);
     expect(label('b')).toHaveTextContent(/^\.bit Time Info$/);
   });
 
@@ -239,7 +247,8 @@ describe('RankedBars writes a name in whole words, on a second line where it mus
         ]}
       />
     );
-    expect(lines('btc')).toEqual(['Bitcoin SPV…']);
+    // re-pinned on purpose (fix round, R2): whole on two lines (it read `Bitcoin SPV…`)
+    expect(lines('btc')).toEqual(['Bitcoin SPV', 'Type Lock']);
     // one line of whole words would read `…by type` (no script) or cut inside: two lines
     expect(lines('a')).toEqual(['0x1234…abcd', 'by\u00a0type']);
     expect(lines('b')).toEqual(['0x1234…abcd', 'by\u00a0data1']);

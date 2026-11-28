@@ -33,10 +33,11 @@
  * 4. a name no other shares its first word with, or whose words are another's exactly: its leading
  *    whole words and an ellipsis (`Bitcoin SPV Type…`, `0xc6d2…76af…`), through its last id.
  *
- * Drawn: the first form that fits one line; else, where the site gives two, the first that breaks
- * into two lines between its words (at a space, or after an ellipsis that joins two of them, the
- * ellipsis ending the first line), the whole name first: the second line comes only where no one
- * line of whole words tells the name apart. Only where no form fits (a word wider than its line
+ * Drawn, where the site gives two lines: the whole name broken between its words into two lines
+ * first (fix round, R2: a second line is room, so no word is dropped where two lines hold the name
+ * whole); then the first form that fits one line; then the first that breaks into two lines
+ * between its words (at a space, or after an ellipsis that joins two of them, the ellipsis ending
+ * the first line). Where the site gives one: the first form that fits it. Only where no form fits (a word wider than its line
  * beside its ellipses) is a word cut inside, by whole graphemes, on one line: the differing word
  * at its end where it shares its head with the neighbour's word (`…iedelta1` beside `…iedelta2`),
  * else at its start (`…Bravoc…`); a name with no neighbour at its end (`Default…` where it had
@@ -212,8 +213,14 @@ function cutName(
   const whole: Piece[] = words.map((word) => ({ word }));
   const endCut = () => [closed(graphemesThatFit(name, px, room, 1), name, px, room)];
   const pick = (forms: readonly Piece[][]): string[] => {
+    // whole first (fix round, R2): at a two-line site the name stands whole on two lines before
+    // any of its words is dropped; a second line is room
+    if (lines === 2) {
+      const shown = laidOut(whole, px, room, 2);
+      if (shown !== null) return shown;
+    }
     for (const count of lines === 1 ? ([1] as const) : ([1, 2] as const))
-      for (const form of count === 1 ? forms : [whole, ...forms]) {
+      for (const form of forms) {
         const shown = laidOut(form, px, room, count);
         if (shown !== null) return shown;
       }
