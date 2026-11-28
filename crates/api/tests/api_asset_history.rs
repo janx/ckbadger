@@ -108,6 +108,14 @@ fn history_fixture_with_corrupt_script(corrupt: Option<&str>) -> (Arc<CkbadgerSt
     let mut current = cell(&id, 320_00000000, 2);
     match corrupt {
         Some("lock") => current.lock_args[0] ^= 1,
+        // the transfer's cell holds another document: four bytes of data, its
+        // data hash another (an empty cell's data hash is served as zero);
+        // written once, as its own out point's only payload (third fix round,
+        // READ-M3 M3-8 e: a second `put_cell` overwrote the append-only payload)
+        Some("data") => {
+            current.data_size = 4;
+            current.data_hash = Some([0x9d; 32]);
+        }
         None => {}
         Some(other) => panic!("invalid fixture corruption {other}"),
     }
@@ -205,15 +213,7 @@ async fn cell_versions_refuse_an_identity_output_with_no_recorded_action() {
 
 #[tokio::test]
 async fn cell_versions_of_an_edited_did_document_read_the_local_ckb_store() {
-    let (store, id) = history_fixture();
-    // the transfer's cell holds another document: four bytes of data, its data
-    // hash another (an empty cell's data hash is served as zero)
-    let mut batch = StoreBatch::new(&store);
-    let mut current = cell(&id, 320_00000000, 2);
-    current.data_size = 4;
-    current.data_hash = Some([0x9d; 32]);
-    batch.put_cell(&[0x52; 32], 0, &current, 100);
-    batch.commit().unwrap();
+    let (store, id) = history_fixture_with_corrupt_script(Some("data"));
     // `test_config` opens an empty local CKB store: it holds neither transaction
     let app = create_router(test_config(store)).await;
     let (status, json) = get_json(
@@ -229,6 +229,32 @@ async fn cell_versions_of_an_edited_did_document_read_the_local_ckb_store() {
     assert!(
         message.contains(&format!("item=0x{}", hex::encode(&id)))
             && message.contains("protocol transaction missing in CKB store"),
+        "{json}"
+    );
+}
+
+/// Third fix round of the object lane (READ-M3 M3-8 e): an API with no local CKB
+/// store reader cannot read the two documents of an edit, and says so, naming
+/// the reader and the version.
+#[tokio::test]
+async fn cell_versions_of_an_edited_did_document_need_the_local_ckb_store_reader() {
+    let (store, id) = history_fixture_with_corrupt_script(Some("data"));
+    // `test_app_state` opens no CKB store reader
+    let app = create_router_with_state(test_app_state(test_config(store))).await;
+    let (status, json) = get_json(
+        &app,
+        &format!(
+            "/assets/identities/did/items/0x{}/cell-versions",
+            hex::encode(&id)
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    let message = json["message"].as_str().unwrap();
+    assert!(
+        message.contains(&format!("item=0x{}", hex::encode(&id)))
+            && message.contains("protocol data requires local CKB RocksDB reader")
+            && message.contains(&format!("0x{}:0", hex::encode([0x52; 32]))),
         "{json}"
     );
 }
