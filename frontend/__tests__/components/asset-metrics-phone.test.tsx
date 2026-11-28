@@ -5,6 +5,7 @@ import { render, screen } from '@/__tests__/utils/test-utils';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { AssetMetrics } from '@/components/asset/detail-shell';
 import { NoBreak } from '@/components/ui/no-break';
+import { LockWordsView, namedLockWords } from '@/components/ui/lock-kind';
 
 describe('AssetMetrics on a phone (7.2)', () => {
   it('sets its facts in two columns below lg, in one row from lg, never one column', () => {
@@ -234,5 +235,50 @@ describe('AssetMetrics: a value that is not our text (M6-8)', () => {
       screen.getByText(label, { selector: 'dt' }).parentElement as HTMLElement;
     expect(fact('Collection')).toHaveClass('col-span-2');
     expect(fact('Standard')).not.toHaveClass('col-span-2');
+  });
+});
+
+// Lane M, seventh round (the wrap probe READ-M6 M6-3 asked for, on a token page): an issuer under a
+// lock the registry does not name writes "lock 0x29a81473…c3d43f", held on one line; at 360 it ran
+// 24 px past its 148 px column (8 px past the window), on main as on the sixth round, because the
+// phrase measure saw only its id (`[data-nobreak]`, 132.6 px), the words held by a class of their
+// own. Held by the one piece for it (`NoBreak`), it is measured whole and its fact takes the row.
+describe('AssetMetrics: a lock named by its code hash in a note', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  it('gives the row to a fact whose "lock 0x…" is wider than its column', () => {
+    stubChartWidth(328); // two halves of 148 px
+    const words = namedLockWords(
+      { name: null, nameBy: null, codeHash: `0x${'29'.repeat(32)}`, hashType: 'data' },
+      'sentence'
+    );
+    render(
+      <AssetMetrics
+        items={[
+          { label: 'Holders', value: '219' },
+          {
+            label: 'Issuer',
+            value: 'ckb1…qq58cdcd',
+            size: 'body',
+            // "lock 0x29292929…292929": 22 glyphs at the note's step, 171.6 px, wider than its 148
+            note: [
+              <LockWordsView
+                key="lock"
+                words={words}
+                size="row"
+                className="text-text-dim text-small"
+              />,
+              'owner lock proven by token script',
+            ],
+          },
+        ]}
+      />
+    );
+    const fact = (label: string) =>
+      screen.getByText(label, { selector: 'dt' }).parentElement as HTMLElement;
+    expect(fact('Issuer')).toHaveClass('col-span-2', 'lg:col-span-1');
+    expect(fact('Holders')).not.toHaveClass('col-span-2');
   });
 });
