@@ -637,22 +637,41 @@ interface ProtocolLineGroup {
   key: string;
   first: ProtocolActionView;
   count: number;
+  /** Whether its line names its action (`groupProtocolLines`). */
+  named: boolean;
 }
 
-function groupProtocolLines(actions: ProtocolActionView[]): ProtocolLineGroup[] {
+/**
+ * The actions in lines, each line named by its label unless the headline says its action: the
+ * headline's own action (`isPrimary`); and on a row headed by its feed's own words naming that
+ * action (`saidAction`, an item's or a collection's feed: polish lane S, item 4), every action of
+ * it. There the row said its action twice: "Registered · .bit · Registered ×17" on a .bit name's
+ * page, the transaction's seventeen other registrations, whose names its parties' lines carry and
+ * whose whole the transaction page states. A line named by nothing and with no facts says nothing.
+ */
+function groupProtocolLines(
+  actions: ProtocolActionView[],
+  saidAction: string | null
+): ProtocolLineGroup[] {
   const groups: ProtocolLineGroup[] = [];
   for (const a of actions) {
     const same = groups.find((g) => g.key === a.lineKey);
     if (same) same.count += 1;
-    else groups.push({ key: a.lineKey, first: a, count: 1 });
+    else
+      groups.push({
+        key: a.lineKey,
+        first: a,
+        count: 1,
+        named: !a.isPrimary && a.action !== saidAction,
+      });
   }
   return groups;
 }
 
-/** A group's inline parts: its facts, led by its label unless it is the headline's own action. */
+/** A group's inline parts: its facts, led by its label unless the headline says its action. */
 function inlineParts(g: ProtocolLineGroup): ReactNode[] {
   const facts = g.first.facts.map((f) => f.node);
-  return g.first.isPrimary ? facts : [g.first.label, ...facts];
+  return g.named ? [g.first.label, ...facts] : facts;
 }
 
 /** Each line of the head's protocol facts as one run of its list. */
@@ -1707,7 +1726,11 @@ export function ActivityRow({
   // stay inline while the rendered head stays one line (`headIsOneLine`, measured once per
   // transaction, before paint), else the same list. One line is always inline. Lines are the
   // head's distinct readings: actions that read alike are one line ("×18", A12c).
-  const groups = groupProtocolLines(actions);
+  // a row of an asset's own feed headed by the feed's own words: they name its action (item 4)
+  const groups = groupProtocolLines(
+    actions,
+    entity !== undefined && headline !== undefined ? primaryAction : null
+  );
   const lines = groups.filter((g) => inlineParts(g).length > 0).length;
   const articleRef = useRef<HTMLElement>(null);
   const [fit, setFit] = useState<{ tx: string; fits: boolean } | null>(null);
