@@ -8,6 +8,7 @@ import { CkbAmount } from '@/components/ui/ckb-amount';
 import { versionFree } from '@/lib/held-point';
 import type { ItemCellVersion, ItemCellVersionRow } from '@/lib/api';
 import { transfersOf } from '@/lib/version-change';
+import { NoBreak } from '@/components/ui/no-break';
 import { cellLockSentence, cellLockWords, lockWordsText } from '@/components/ui/lock-kind';
 import { PartReadError, readPart } from '@/components/read-failure';
 import type { CompositionTier } from '@/lib/asset-utils';
@@ -345,7 +346,6 @@ export function CellLifeSentence({
   );
   const size = (v: ItemCellVersion, part: (typeof parts)[number]) =>
     formatCount(v.anatomy[`${part}Bytes`], 'byte');
-  const then = parts.map((part) => `, its ${part} ${size(first, part)}`).join('');
   const after = parts.length
     ? `; ${moves ? `after ${formatCount(moves, 'move')}` : 'in its last cell'} ${parts
         .map(
@@ -360,12 +360,28 @@ export function CellLifeSentence({
       : live
         ? `; it has moved ${formatCount(moves, 'time')} since.`
         : `; it moved ${formatCount(moves, 'time')} before its last cell was consumed.`;
+  // the ";" that opens `after` stays with the figure before it, the last part's size or what
+  // minting held, so no line begins with it (sixth round, closing C12: "…its lock 53 bytes / ;
+  // after 1 move…" on a phone)
+  const lastPart = parts.at(-1);
+  const head = parts
+    .slice(0, -1)
+    .map((part) => `, its ${part} ${size(first, part)}`)
+    .join('');
   return (
     <>
-      {state} {at} it held {ckb(BigInt(first.capacity))}
-      {/* its counts each one unit (the unit gate: a count breaks only between number and noun) */}
-      {unitText(then)}
-      {unitText(after)}
+      {state} {at} it held{' '}
+      {lastPart ? (
+        <>
+          {ckb(BigInt(first.capacity))}
+          {/* its counts each one unit (the unit gate: a count breaks only between number and noun) */}
+          {unitText(`${head}, its ${lastPart} `)}
+          <NoBreak>{unitText(size(first, lastPart))};</NoBreak>
+        </>
+      ) : (
+        <NoBreak>{ckb(BigInt(first.capacity))};</NoBreak>
+      )}
+      {unitText(after.slice(1))}
     </>
   );
 }

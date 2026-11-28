@@ -7,6 +7,7 @@ import { api, isNotFoundApiError, type MnftItemDetail } from '@/lib/api';
 import { isBadRequestApiError } from '@/lib/api-errors';
 import { hexBytes } from '@/lib/hex-bytes';
 import { clipLabel } from '@/lib/shorten';
+import { NoBreak } from '@/components/ui/no-break';
 import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
 import { eventHeadword, eventWord } from '@/lib/event-words';
 import { getMnftClassDetailHref } from '@/lib/detail-routes';
@@ -433,13 +434,15 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               // day it is held since, the blocks, read in the reading ink, their labels quiet
               note: current
                 ? [
-                    cellOwnerLockPart(current),
-                    <>
+                    // phrases that stay whole: the lock's name, the day it is held since (sixth
+                    // round, closing C11)
+                    cellOwnerLockPart(current, undefined, true),
+                    <NoBreak key="since">
                       since{' '}
                       <span className="text-text">
                         <Utc8Date timestamp={current.timestamp} />
                       </span>
-                    </>,
+                    </NoBreak>,
                   ]
                 : undefined,
             },
@@ -486,23 +489,23 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                         historyState
                       ),
                     note:
-                      last && moves !== null ? (
-                        moves === 0 ? (
-                          'since issue'
-                        ) : (
-                          <>
-                            <span className="text-text">
-                              <AppLink look="inline" href={`/blocks/${moved!.blockNumber}`}>
-                                {formatBlockNumber(moved!.blockNumber)}
-                              </AppLink>
-                            </span>{' '}
-                            ·{' '}
-                            <span>
-                              <NoteCount count={moves} singular="transfer" /> since issue
-                            </span>
-                          </>
-                        )
-                      ) : undefined,
+                      last && moves !== null
+                        ? moves === 0
+                          ? 'since issue'
+                          : // the note's parts, each a phrase that stays whole: the line breaks at
+                            // their separator or not at all (sixth round, closing C11: "#13,889,070 ·
+                            // / 2 transfers since / issue")
+                            [
+                              <span key="block" className="text-text">
+                                <AppLink look="inline" href={`/blocks/${moved!.blockNumber}`}>
+                                  {formatBlockNumber(moved!.blockNumber)}
+                                </AppLink>
+                              </span>,
+                              <NoBreak key="count">
+                                <NoteCount count={moves} singular="transfer" /> since issue
+                              </NoBreak>,
+                            ]
+                        : undefined,
                   },
                 ]
               : []),
@@ -524,29 +527,34 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               ) : (
                 historyState
               ),
-              note: current ? (
-                // both figures are values, the reading ink; "occupied" and "free" their labels,
-                // quiet (the free figure stood quiet: BRIEF-roles-rest part A)
-                <>
-                  {/* the summary form, exact in its title (ruling 4; polish lane L, 6.1) */}
-                  <CkbAmount
-                    form="summary"
-                    shannons={BigInt(current.occupiedCapacity)}
-                    signed={false}
-                    tone="plain"
-                    unit={false}
-                  />{' '}
-                  occupied ·{' '}
-                  <CkbAmount
-                    form="summary"
-                    shannons={versionFree(current, `${current.txHash}:${current.outputIndex}`)}
-                    signed={false}
-                    tone="plain"
-                    unit={false}
-                  />{' '}
-                  free
-                </>
-              ) : undefined,
+              note: current
+                ? // both figures are values, the reading ink; "occupied" and "free" their labels,
+                  // quiet (the free figure stood quiet: BRIEF-roles-rest part A); the summary form,
+                  // exact in its title (ruling 4; polish lane L, 6.1); each figure with its word, a
+                  // part of the note (sixth round, closing C12)
+                  [
+                    <NoBreak key="occupied">
+                      <CkbAmount
+                        form="summary"
+                        shannons={BigInt(current.occupiedCapacity)}
+                        signed={false}
+                        tone="plain"
+                        unit={false}
+                      />{' '}
+                      occupied
+                    </NoBreak>,
+                    <NoBreak key="free">
+                      <CkbAmount
+                        form="summary"
+                        shannons={versionFree(current, `${current.txHash}:${current.outputIndex}`)}
+                        signed={false}
+                        tone="plain"
+                        unit={false}
+                      />{' '}
+                      free
+                    </NoBreak>,
+                  ]
+                : undefined,
             },
             { label: 'Standard', size: 'body', value: 'm-NFT' },
           ]}

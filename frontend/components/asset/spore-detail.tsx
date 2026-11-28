@@ -54,6 +54,7 @@ import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { PartReadError } from '@/components/read-failure';
 import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
 import { transfersOf } from '@/lib/version-change';
+import { NoBreak } from '@/components/ui/no-break';
 
 export interface SporeDetailViewProps {
   object: SporeDetail;
@@ -208,7 +209,8 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
             error={new Error(`${id}: owner ${object.ownerLockHash} but no cell versions`)}
           />
         ) : (
-          (cellOwnerLockPart(last) ?? undefined)
+          // the lock's name a phrase that stays whole (sixth round, closing C11)
+          (cellOwnerLockPart(last, undefined, true) ?? undefined)
         )
       ) : undefined,
     },
@@ -242,24 +244,29 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
       ),
       // a metric's note is quiet (R13); its values are not (BRIEF-roles-rest part A): the block
       // and the minter's address read in the reading ink at the note's 13 px, "by" a quiet label
-      note: first ? (
-        <>
-          <span className="text-text">
-            <AppLink look="inline" href={`/blocks/${first.blockNumber}`}>
-              {formatBlockNumber(first.blockNumber)}
-            </AppLink>
-          </span>{' '}
-          · by{' '}
-          <span className="text-text">
-            <Address
-              look="inline"
-              address={first.ownerAddress}
-              size="row"
-              className="text-small inline"
-            />
-          </span>
-        </>
-      ) : undefined,
+      // the note's parts, each a phrase that stays whole: the line breaks at their separator or not
+      // at all (sixth round, closing C11: "#20,801,528 · by / ckb1…" broke inside a part and left
+      // its separator at a line's end)
+      note: first
+        ? [
+            <span key="block" className="text-text">
+              <AppLink look="inline" href={`/blocks/${first.blockNumber}`}>
+                {formatBlockNumber(first.blockNumber)}
+              </AppLink>
+            </span>,
+            <NoBreak key="by">
+              by{' '}
+              <span className="text-text">
+                <Address
+                  look="inline"
+                  address={first.ownerAddress}
+                  size="row"
+                  className="text-small inline"
+                />
+              </span>
+            </NoBreak>,
+          ]
+        : undefined,
     },
     {
       label: 'Last moved',
@@ -275,41 +282,35 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
           historyState
         ),
       note:
-        last && moves !== null ? (
-          moves === 0 ? (
-            'since minting'
-          ) : (
-            <>
-              <span className="text-text">
-                <AppLink look="inline" href={`/blocks/${moved!.blockNumber}`}>
-                  {formatBlockNumber(moved!.blockNumber)}
-                </AppLink>
-              </span>{' '}
-              ·{' '}
-              <span>
-                <NoteCount count={moves} singular="transfer" /> since minting
-              </span>
-            </>
-          )
-        ) : undefined,
+        last && moves !== null
+          ? moves === 0
+            ? 'since minting'
+            : [
+                <span key="block" className="text-text">
+                  <AppLink look="inline" href={`/blocks/${moved!.blockNumber}`}>
+                    {formatBlockNumber(moved!.blockNumber)}
+                  </AppLink>
+                </span>,
+                <NoBreak key="count">
+                  <NoteCount count={moves} singular="transfer" /> since minting
+                </NoBreak>,
+              ]
+          : undefined,
     },
     {
       label: 'CKB held in its cell',
       value: <CkbAmount form="summary" shannons={held} signed={false} tone="plain" />,
       // R11: tier 1's words stay uncoloured; the bars keep the occupied colour.
-      note: (
-        // both figures are values, the reading ink; "occupied" and "free" their labels, quiet (the
-        // free figure stood quiet: BRIEF-roles-rest part A)
-        <>
-          {/* the summary form, exact in its title (ruling 4; polish lane L, 6.1) */}
-          <CkbAmount
-            form="summary"
-            shannons={occupied}
-            signed={false}
-            tone="plain"
-            unit={false}
-          />{' '}
-          occupied ·{' '}
+      // both figures are values, the reading ink; "occupied" and "free" their labels, quiet (the
+      // free figure stood quiet: BRIEF-roles-rest part A); the summary form, exact in its title
+      // (ruling 4; polish lane L, 6.1); each figure with its word, a part of the note (sixth round,
+      // closing C12: "215 occupied · 0 / free")
+      note: [
+        <NoBreak key="occupied">
+          <CkbAmount form="summary" shannons={occupied} signed={false} tone="plain" unit={false} />{' '}
+          occupied
+        </NoBreak>,
+        <NoBreak key="free">
           <CkbAmount
             form="summary"
             shannons={held - occupied}
@@ -318,8 +319,8 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
             unit={false}
           />{' '}
           free
-        </>
-      ),
+        </NoBreak>,
+      ],
     },
     {
       label: 'Content',

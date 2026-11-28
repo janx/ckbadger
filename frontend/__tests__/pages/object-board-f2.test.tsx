@@ -644,3 +644,29 @@ it('stands the facts row in the head beside the picture, after the lede and befo
   // and the picture stays beside a long title column, as the facts rail does
   expect(media).toHaveClass('md:sticky');
 });
+
+// Sixth round (closing review C11, C12): a fact's helper line is separated parts, each a phrase
+// that stays whole, so it breaks at its separator or not at all ("#20,801,533 · / 1 transfer since
+// / minting" and "215 occupied · 0 / free" broke inside a phrase, a separator at a line's end).
+it('draws each fact’s helper as whole phrases between separators', async () => {
+  await page();
+  const rail = screen.getByRole('region', { name: 'Metrics' });
+  const note = (label: string) =>
+    [
+      ...within(rail)
+        .getByText(label)
+        .parentElement!.querySelectorAll('[data-role="metric-note"] > [data-dotted-item]'),
+    ].map((item) => item.textContent!.replace(/\s+/g, ' ').replace(/^ · /, '').trim());
+  await within(rail).findByText(fullText('1 transfer since minting'));
+  expect(note('Last moved')).toEqual(['#20,801,533', '1 transfer since minting']);
+  expect(note('CKB held in its cell')).toEqual(['320 occupied', '0 free']);
+  expect(note('Minted')[1]).toMatch(/^by ckb1/);
+  // each phrase after the first stays whole
+  for (const label of ['Last moved', 'CKB held in its cell', 'Minted'])
+    for (const item of [
+      ...within(rail)
+        .getByText(label)
+        .parentElement!.querySelectorAll('[data-role="metric-note"] > [data-dotted-item]'),
+    ].slice(1))
+      expect(item.querySelector('[data-nobreak]')).not.toBeNull();
+});

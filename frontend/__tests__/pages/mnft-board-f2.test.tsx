@@ -446,3 +446,28 @@ it('stands the m-NFT facts row in the head beside the picture', async () => {
   ).toContainElement(metrics);
   expect(metrics.compareDocumentPosition(media) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
+
+// Sixth round (closing review C11, C12): the m-NFT head's helpers as whole phrases between
+// separators.
+it('draws the m-NFT facts’ helpers as whole phrases between separators', async () => {
+  vi.mocked(api.getItemProtocol).mockResolvedValue(threeOwners());
+  render(<MnftItemDetailPage objectId={id} />);
+  await screen.findByRole('heading', { name: 'Class A #99' });
+  const rail = await screen.findByRole('region', { name: 'Metrics' });
+  await waitFor(() => expect(rail).toHaveTextContent('transfer since issue'));
+  const items = (label: string) => [
+    ...within(rail)
+      .getByText(label)
+      .parentElement!.querySelectorAll('[data-role="metric-note"] > [data-dotted-item]'),
+  ];
+  expect(items('Last moved')).toHaveLength(2);
+  expect(items('CKB held in its cell')).toHaveLength(2);
+  for (const label of ['Last moved', 'CKB held in its cell'])
+    expect(items(label)[1].querySelector('[data-nobreak]')).not.toBeNull();
+  // the owner's lock by its name, whole ("Nervape Shadow / Lock" broke in a half column at 360),
+  // and the day it is held since
+  expect(items('Owner').map((item) => item.querySelector('[data-nobreak]')?.textContent)).toEqual([
+    expect.stringMatching(/Lock$/),
+    expect.stringMatching(/^since \d{4}-\d\d-\d\d$/),
+  ]);
+});

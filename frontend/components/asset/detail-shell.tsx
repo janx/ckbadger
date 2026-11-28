@@ -158,12 +158,14 @@ export function AssetDetailShell({
       className={railAfterHeader ? 'min-w-0 space-y-3 lg:col-start-1 lg:row-start-1' : 'space-y-3'}
     >
       <nav aria-label="Breadcrumb" className="text-small flex flex-wrap items-center gap-2">
+        {/* each separator stays with the crumb before it, so a wrapped line begins with a crumb,
+            never with "/" (lane M, sixth round, closing C12) */}
         {breadcrumb.map((b, i) => (
           <span key={`${b.href}:${b.label}`}>
-            {i > 0 && <span className="text-text-ghost mr-2">/</span>}
             <AppLink look="inline" href={b.href}>
               {b.label}
             </AppLink>
+            {i < breadcrumb.length - 1 && <span className="text-text-ghost ml-2">/</span>}
           </span>
         ))}
       </nav>
@@ -304,6 +306,26 @@ export function AssetMetrics({
       if (textPx((value.textContent ?? '').length, fontPx(step)) > room)
         next.add(value.dataset.metricValue!);
     }
+    // a note's phrase that stays whole (a `NoBreak` part: "1 transfer since minting") is measured
+    // as the figure is: wider than its column, the fact takes the row rather than overflow it
+    // (lane M, sixth round, closing C11)
+    for (const unit of dl.querySelectorAll<HTMLElement>('[data-metric] [data-nobreak]')) {
+      const label = unit.closest<HTMLElement>('[data-metric]')!.dataset.metric!;
+      if (textPx((unit.textContent ?? '').length, fontPx('small')) > room) next.add(label);
+    }
+    // beside a picture, a half-row fact before one that takes the row would stand beside nothing
+    // (the m-NFT's Owner ran three lines at 390 beside an empty half, its Class taking the next
+    // row): it takes the row too, where its note reads on one line (lane M, sixth round, C11)
+    if (beside && columns === 2) {
+      let open: string | null = null;
+      for (const fact of dl.querySelectorAll<HTMLElement>(':scope > [data-metric]')) {
+        const label = fact.dataset.metric!;
+        if (fact.dataset.wide !== undefined || next.has(label)) {
+          if (open !== null) next.add(open);
+          open = null;
+        } else open = open === null ? label : null;
+      }
+    }
     setTooWide((prev) =>
       prev.size === next.size && [...next].every((label) => prev.has(label)) ? prev : next
     );
@@ -321,6 +343,8 @@ export function AssetMetrics({
         {items.map((m) => (
           <div
             key={m.label}
+            data-metric={m.label}
+            data-wide={m.wide ? '' : undefined}
             className={cn(
               'min-w-0',
               (m.wide || tooWide.has(m.label)) &&
