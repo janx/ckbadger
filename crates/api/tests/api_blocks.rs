@@ -2214,6 +2214,13 @@ async fn a_finalized_fee_basis_is_the_nodes_proposal_reward() {
     let (status, json) = get_json(&app, "/blocks/100/proposal-fees").await;
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(json["fees"], "90000", "{json}");
+    // READ-Q3 Q3-3 b: the figure was asked of the node, once (with the check deleted the
+    // answer above stands as well; this does not)
+    assert_eq!(
+        economic_state_requests(&server, &block_100).await,
+        1,
+        "the node's proposal reward of block 100 is what the basis is held against"
+    );
 }
 
 /// How many `get_block_economic_state` requests for `block` the node received.
@@ -2228,6 +2235,35 @@ async fn economic_state_requests(server: &MockServer, block: &[u8]) -> usize {
             body["method"] == "get_block_economic_state" && body["params"][0] == hex0x(block)
         })
         .count()
+}
+
+/// READ-Q3 Q3-3 a: a node behind the store (its tip below the finalizing
+/// block) answers `null` for the reward: nothing to hold the basis against
+/// yet, so the answer stands with no check.
+#[tokio::test]
+async fn a_node_that_has_not_finalized_the_reward_is_no_check_yet() {
+    let FeeTwins { store, chain, .. } = fee_twins(111);
+    let server = MockServer::start().await;
+    mount_consensus_rpc(&server, mainnet_get_consensus_result()).await;
+    mount_block_economic_state_not_finalized(&server).await;
+    let app = canonical_chain_router_with_rpc(store, chain, &server).await;
+    let (status, json) = get_json(&app, "/blocks/100/proposal-fees").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["fees"], "90000", "{json}");
+}
+
+/// READ-Q3 Q3-3 a: a node that does not answer the reward call is an error
+/// naming the call, never an answer standing unchecked.
+#[tokio::test]
+async fn a_node_that_does_not_answer_the_reward_fails_naming_the_call() {
+    let FeeTwins { store, chain, .. } = fee_twins(111);
+    let server = MockServer::start().await;
+    mount_consensus_rpc(&server, mainnet_get_consensus_result()).await;
+    let app = canonical_chain_router_with_rpc(store, chain, &server).await;
+    let (status, json) = get_json(&app, "/blocks/100/proposal-fees").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    let message = json["message"].as_str().unwrap();
+    assert!(message.contains("get_block_economic_state(0x"), "{message}");
 }
 
 /// A basis the node's reward contradicts (a wrong basis, or a wrong fee in

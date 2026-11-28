@@ -1286,13 +1286,32 @@ async fn pipeline_resolves_the_shown_proposals_once_a_tip() {
             },
         )]),
     );
+    // READ-Q3 Q3-3 c: the node also holds a sibling of 15 (another block at one height), the
+    // reorg the key's doc names
+    let mut sibling_chain = FixtureChain::build(
+        15,
+        specs(vec![(
+            12,
+            BlockSpec {
+                proposals: vec![ProposalShortId::new(waiting_id)],
+                ..Default::default()
+            },
+        )]),
+    );
+    sibling_chain.blocks[15] = sibling_chain.blocks[15]
+        .as_advanced_builder()
+        .nonce(0x5151u128.pack())
+        .build();
+    assert_ne!(sibling_chain.hash(15), chain.hash(15));
+    let mut node_blocks = chain.blocks.clone();
+    node_blocks.push(sibling_chain.blocks[15].clone());
     let fixture = pipeline_app_with(
         &chain,
         StoreSeed {
             indexed_tip: Some(14),
             ..Default::default()
         },
-        &chain.blocks,
+        &node_blocks,
         true,
         Some(PoolRpc {
             tip_number: 14,
@@ -1337,6 +1356,51 @@ async fn pipeline_resolves_the_shown_proposals_once_a_tip() {
         "{third}"
     );
     assert_eq!(chip(&third)["commitments"][0]["block"], 14, "{third}");
+
+    // READ-Q3 Q3-3 c: another block at the same height is another key. A second probe row,
+    // then the store's 15 replaced by its sibling (a one-block reorg): the poll at the
+    // sibling, height 15 again, resolves again and reads it.
+    let twin2 = pool_hash(waiting_id, 0x5D);
+    let mut batch = StoreBatch::new(fixture.store.as_ref());
+    batch.put_tx_hash_map(&twin2, 14, 2);
+    batch.commit().unwrap();
+    let (status, same) = get_json(&fixture.app, "/pipeline").await;
+    assert_eq!(status, StatusCode::OK, "got {same}");
+    assert_eq!(chip(&same), chip(&third), "one tip hash, one resolution");
+    index_block(&fixture.store, &sibling_chain, 15);
+    fixture.server.reset().await;
+    mount_reward_targets(&fixture.server, &sibling_chain).await;
+    mount_tx_pool_rpc_at(
+        &fixture.server,
+        &PoolRpc {
+            tip_number: 15,
+            tip_hash: sibling_chain.hash_hex(15),
+            pending: vec![],
+            proposed: vec![],
+        },
+    )
+    .await;
+    let (status, reorged) = get_json(&fixture.app, "/pipeline").await;
+    assert_eq!(status, StatusCode::OK, "got {reorged}");
+    assert_eq!(
+        reorged["tip"]["hash"],
+        sibling_chain.hash_hex(15),
+        "{reorged}"
+    );
+    let named: Vec<serde_json::Value> = chip(&reorged)["commitments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["txHash"].clone())
+        .collect();
+    assert_eq!(
+        named,
+        vec![
+            serde_json::json!(hex32(twin)),
+            serde_json::json!(hex32(twin2))
+        ],
+        "{reorged}"
+    );
 }
 
 /// Lane Q third fix round (READ-Q3 Q3-2): `/blocks/{n}/proposal-fees` asks
