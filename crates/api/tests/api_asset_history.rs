@@ -174,8 +174,8 @@ async fn cell_versions_exact_same_block_order_capacity_and_current_owner() {
 /// and, for a did:ckb version whose document changed, both documents out of the
 /// local CKB store reader. Each new dependency fails as the route's own
 /// invariant: a missing action byte is a 500 naming the item and the
-/// transaction; a did:ckb document edit read by an API with no local CKB store
-/// reader is a 500 naming the reader.
+/// transaction; a did:ckb document edit whose transactions the local CKB store
+/// does not hold (or an API with no such reader) is a 500 naming the store.
 #[tokio::test]
 async fn cell_versions_refuse_an_identity_output_with_no_recorded_action() {
     let (store, id) = history_fixture();
@@ -204,15 +204,17 @@ async fn cell_versions_refuse_an_identity_output_with_no_recorded_action() {
 }
 
 #[tokio::test]
-async fn cell_versions_of_an_edited_did_document_need_the_local_ckb_store_reader() {
+async fn cell_versions_of_an_edited_did_document_read_the_local_ckb_store() {
     let (store, id) = history_fixture();
-    // the transfer's cell holds another document: its data hash differs
+    // the transfer's cell holds another document: four bytes of data, its data
+    // hash another (an empty cell's data hash is served as zero)
     let mut batch = StoreBatch::new(&store);
     let mut current = cell(&id, 320_00000000, 2);
+    current.data_size = 4;
     current.data_hash = Some([0x9d; 32]);
     batch.put_cell(&[0x52; 32], 0, &current, 100);
     batch.commit().unwrap();
-    // `test_config` opens no local CKB store reader
+    // `test_config` opens an empty local CKB store: it holds neither transaction
     let app = create_router(test_config(store)).await;
     let (status, json) = get_json(
         &app,
@@ -223,11 +225,10 @@ async fn cell_versions_of_an_edited_did_document_need_the_local_ckb_store_reader
     )
     .await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    let message = json["message"].as_str().unwrap();
     assert!(
-        json["message"]
-            .as_str()
-            .unwrap()
-            .contains("protocol data requires local CKB RocksDB reader"),
+        message.contains(&format!("item=0x{}", hex::encode(&id)))
+            && message.contains("protocol transaction missing in CKB store"),
         "{json}"
     );
 }
