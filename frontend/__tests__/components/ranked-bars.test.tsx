@@ -62,7 +62,10 @@ describe('RankedBars', () => {
       'hover:bg-base-elevated/60',
       'focus-visible:bg-base-elevated/60'
     );
-    expect(screen.getByText('Script call')).toHaveClass('group-hover:text-text-bright');
+    // the label, whose lines are its name's (lane R: a name may take two)
+    expect(screen.getByText('Script call').closest('[data-role="rank-label"]')).toHaveClass(
+      'group-hover:text-text-bright'
+    );
     // A row with nowhere to go gets no hover state.
     const dao = document.querySelector('[data-rank-row="dao"] > div') as HTMLElement;
     expect(dao.className).not.toContain('hover:');
@@ -196,5 +199,38 @@ describe('RankedBars measures its label column on an element that stays (READ-O 
     rerender(<RankedBars title="By script" rows={TIME_ROWS} />);
     expect(watched.length).toBeGreaterThan(0);
     expect(watched.at(-1)!.isConnected).toBe(true);
+  });
+});
+
+// Lane R (closing P1-4): at 1440 the By script list wrote `Bitcoin SPV T…` and `0xc6d2…76af b…`.
+// A name is cut after a whole word; where one line of whole words cannot tell it from its
+// neighbour, the row takes a second line, the shortened id whole on it.
+describe('RankedBars writes a name in whole words, on a second line where it must (lane R)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  const lines = (key: string) =>
+    [...document.querySelectorAll(`[data-rank-row="${key}"] [data-role="rank-label-line"]`)].map(
+      (line) => line.textContent
+    );
+
+  it('cuts after a whole word and keeps a shortened id and its bound suffix whole', () => {
+    // 14 glyphs at the label's 13 px
+    stubChartWidth(109.2);
+    render(
+      <RankedBars
+        title="By script"
+        rows={[
+          { key: 'btc', label: 'Bitcoin SPV Type Lock', count: 278, total: 10000 },
+          { key: 'a', label: '0x1234…abcd by\u00a0type', count: 140, total: 10000 },
+          { key: 'b', label: '0x1234…abcd by\u00a0data1', count: 16, total: 10000 },
+        ]}
+      />
+    );
+    expect(lines('btc')).toEqual(['Bitcoin SPV…']);
+    // one line of whole words would read `…by type` (no script) or cut inside: two lines
+    expect(lines('a')).toEqual(['0x1234…abcd', 'by\u00a0type']);
+    expect(lines('b')).toEqual(['0x1234…abcd', 'by\u00a0data1']);
   });
 });

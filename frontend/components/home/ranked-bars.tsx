@@ -68,7 +68,9 @@ export function RankedBars({
       : cutNames(
           rows.map((row) => row.label),
           fontPx('small'),
-          labelWidth
+          labelWidth,
+          // a row takes a second line before a name is cut inside a word (lane R, closing P1-4)
+          2
         );
   return (
     <div
@@ -102,15 +104,20 @@ export function RankedBars({
             <>
               <span
                 data-role="rank-label"
-                // `truncate` keeps the cut name on its line where a grapheme outside the served
-                // Latin subset draws wider than the bound it is counted at (lib/type-metrics.ts)
                 className={cn(
-                  'text-text truncate transition-colors',
+                  'text-text min-w-0 transition-colors',
                   row.href && 'group-hover:text-text-bright group-focus-visible:text-text-bright'
                 )}
                 title={row.label}
               >
-                {shown === null ? row.label : shown.get(row.label)}
+                {(shown === null ? [row.label] : shown.get(row.label)!).map((line, i) => (
+                  // `truncate` keeps each line of the cut name on its line where a grapheme outside
+                  // the served Latin subset draws wider than the bound it is counted at
+                  // (lib/type-metrics.ts)
+                  <span key={i} data-role="rank-label-line" className="block truncate">
+                    {line}
+                  </span>
+                ))}
               </span>
               <span className="bg-bar-track flex h-1.5">
                 <span

@@ -5,43 +5,58 @@
  * evidence matrix headed `.bit Time Index State` and `.bit Time Info` both `.bit Tim…`, the home
  * page's By script rows `.bit Time Ind…` twice.
  *
+ * A cut ends on a whole word (polish batch 4, lane R; the closing review's P1-4: the home page's
+ * By script list wrote `Bitcoin SPV T…` and `0xc6d2…76af b…` at 1440, a letter and an ellipsis
+ * that read as a defect, `b…` no word).
+ *
  * Over the names shown together (a set: a name given twice is one name), each at `px` in `room`
- * px, a width counted by the grapheme bound text that is not ours is counted at
- * (`foreignGraphemes`, lib/type-metrics.ts). A name's words are its runs between spaces (a name
- * that ends in a space is the name without it). Its neighbour is the name it shares most leading
- * words with, among those that are not the name and more words (`k` the words they share); a name
- * every other one only extends (the shortest of a chain of prefixes) is told apart by its last word
- * (`k` all its words but that one). Then, the first that fits:
+ * px a line and at most `lines` lines (the site's: the matrix head gives one, a ranked list two),
+ * a width counted by the grapheme bound text that is not ours is counted at (`foreignTextPx`,
+ * lib/type-metrics.ts). A name's words are its runs between spaces (a name that ends in a space is
+ * the name without it); a builder binds a phrase that must stay whole with no-break spaces
+ * (`by\u00a0type`): one word to the rule, and no line breaks inside it. A word with an ellipsis
+ * inside it is a shortened id (`0x1234…abcd`, `ckb1…4s93hhsj`): it is drawn whole or the name is
+ * cut inside a word (below), never dropped.
+ *
+ * Its neighbour is the name it shares most leading words with, among those that are not the name
+ * and more words (`k` the words they share); a name every other one only extends (the shortest of
+ * a chain of prefixes) is told apart by its last word (`k` all its words but that one). Its forms,
+ * each whole words and ellipses that tell it from the others:
  *
  * 1. the name whole;
- * 2. its first word, the words it shares dropped for one ellipsis, and the words after them
- *    (`.bit…Index State`), or as many whole words of those as fit and an ellipsis (`.bit…Index…`);
- *    with one shared word, the first word and a space;
- * 3. where the first word is a shortened id (`0x1234…abcd`), its start to its own ellipsis in its
- *    place (`0x1234…type`: READ-O O8, an unnamed script by two hash types kept no code hash);
- * 4. one ellipsis in place of every word before the differing one (`…Index State`, `…Index…`);
- * 5. the differing word cut inside, by whole graphemes, at its end where it shares its head with the
- *    neighbour's word (`…iedelta1` beside `…iedelta2`), else at its start (`…Bravoc…`).
+ * 2. its first word (through its last shortened id among the shared words), the shared words after
+ *    it dropped for one ellipsis, and the words after them (`.bit…Index State`), or as many whole
+ *    words of those as fit and an ellipsis (`.bit…Index…`); with one shared word, the first word
+ *    and a space;
+ * 3. one ellipsis in place of every word before the differing one (`…Index State`, `…Index…`),
+ *    where no shortened id is among them;
+ * 4. a name no other shares its first word with, or whose words are another's exactly: its leading
+ *    whole words and an ellipsis (`Bitcoin SPV Type…`, `0xc6d2…76af…`), through its last id.
  *
- * A name with no neighbour (no leading word shared), or whose words are another's exactly, cannot
- * be told apart by its words: it is cut at its end, as CSS truncation cut it (`Default…`). No
- * name is drawn as an ellipsis alone. A room that cannot hold one grapheme and its ellipses is
+ * Drawn: the first form that fits one line; else, where the site gives two, the first that breaks
+ * into two lines between its words (at a space, or after an ellipsis that joins two of them, the
+ * ellipsis ending the first line), the whole name first: the second line comes only where no one
+ * line of whole words tells the name apart. Only where no form fits (a word wider than its line
+ * beside its ellipses) is a word cut inside, by whole graphemes, on one line: the differing word
+ * at its end where it shares its head with the neighbour's word (`…iedelta1` beside `…iedelta2`),
+ * else at its start (`…Bravoc…`); a name with no neighbour at its end (`Default…` where it had
+ * room for no whole word, `Inscripti…`).
+ *
+ * No line is drawn as an ellipsis alone. A room that cannot hold one grapheme and its ellipses is
  * refused. A caller writes the full name in the cut one's `title` (the one thing a title may carry
  * beyond what is drawn).
  */
 import { ELLIPSIS } from '@/lib/shorten';
-import { emUnitsPx, foreignGraphemes } from '@/lib/type-metrics';
+import { emUnitsPx, foreignGraphemes, foreignTextPx } from '@/lib/type-metrics';
 
-/** A text's width at `px`, by the grapheme bound. */
-function widthOf(text: string, px: number): number {
-  return emUnitsPx(
-    foreignGraphemes(text).reduce((sum, g) => sum + g.units, 0),
-    px
-  );
-}
-
-/** A name's words: its runs between spaces. */
+/** A name's words: its runs between spaces (a no-break space binds a phrase into one word). */
 const wordsOf = (name: string): string[] => name.split(' ').filter((word) => word !== '');
+
+/** A shortened id: a word with the ellipsis inside it (`0x1234…abcd`), drawn whole or not cut. */
+const isShortId = (word: string): boolean => {
+  const at = word.indexOf(ELLIPSIS);
+  return at > 0 && at < word.length - ELLIPSIS.length;
+};
 
 /** How many leading words two names share. */
 function sharedWords(a: readonly string[], b: readonly string[]): number {
@@ -83,14 +98,50 @@ function closed(kept: string, name: string, px: number, room: number): string {
   return `${kept.trimEnd()}${ELLIPSIS}`;
 }
 
-/** `head` then `tail`, one ellipsis where both have one at the seam. */
-const join = (head: string, tail: string) =>
-  head.endsWith(ELLIPSIS) && tail.startsWith(ELLIPSIS) ? head + tail.slice(1) : head + tail;
+/** A form's pieces: whole words, and the ellipsis that stands for words dropped between them. */
+type Piece = { word: string } | { gap: true };
+const GAP: Piece = { gap: true };
+const isWord = (piece: Piece): piece is { word: string } => 'word' in piece;
+
+/** Pieces as one line: a space between two words, the ellipsis joined to its neighbours. */
+function lineOf(pieces: readonly Piece[]): string {
+  let text = '';
+  pieces.forEach((piece, i) => {
+    if (!isWord(piece)) text += ELLIPSIS;
+    else text += (i > 0 && isWord(pieces[i - 1]) ? ' ' : '') + piece.word;
+  });
+  return text;
+}
 
 /**
- * The differing word cut inside (rule 5): at its end where it shares its head with the neighbours'
- * word at its place, the kept end reaching back past that head; else at its start. Null where the
- * room holds no such cut.
+ * A form broken into `lines` lines (one or two) of at most `room` px, or null: two lines break at
+ * the first place from the end of the first line's room, between two words or after an ellipsis
+ * that joins two words (the ellipsis ends the first line); no line is an ellipsis alone.
+ */
+function laidOut(
+  pieces: readonly Piece[],
+  px: number,
+  room: number,
+  lines: 1 | 2
+): string[] | null {
+  const fits = (part: readonly Piece[]) => foreignTextPx(lineOf(part), px) <= room;
+  if (lines === 1) return fits(pieces) ? [lineOf(pieces)] : null;
+  for (let at = pieces.length - 1; at >= 1; at--) {
+    const before = pieces[at - 1];
+    const after = pieces[at];
+    const breaks = isWord(after) && (isWord(before) || (at >= 2 && isWord(pieces[at - 2])));
+    if (!breaks) continue;
+    const first = pieces.slice(0, at);
+    const second = pieces.slice(at);
+    if (fits(first) && fits(second)) return [lineOf(first), lineOf(second)];
+  }
+  return null;
+}
+
+/**
+ * The differing word cut inside (the last resort): at its end where it shares its head with the
+ * neighbours' word at its place, the kept end reaching back past that head; else at its start.
+ * Null where the room holds no such cut.
  */
 function differingWordCut(
   word: string,
@@ -104,7 +155,7 @@ function differingWordCut(
   if (head > 0) {
     for (let from = 1; from <= head && from < graphemes.length; from++) {
       const cut = `${ELLIPSIS}${graphemes.slice(from).join('')}${more ? ELLIPSIS : ''}`;
-      if (widthOf(cut, px) <= room) return cut;
+      if (foreignTextPx(cut, px) <= room) return cut;
     }
     return null;
   }
@@ -113,66 +164,99 @@ function differingWordCut(
   return kept === '' ? null : `${ELLIPSIS}${kept}${ELLIPSIS}`;
 }
 
+/** The index after a name's last shortened id among its first `n` words; 0 where there is none. */
+function throughLastId(words: readonly string[], n: number): number {
+  for (let i = n - 1; i >= 0; i--) if (isShortId(words[i])) return i + 1;
+  return 0;
+}
+
+/** Its leading whole words and an ellipsis (form 4), the longest first, through its last id. */
+function endForms(words: readonly string[]): Piece[][] {
+  const least = Math.max(1, throughLastId(words, words.length));
+  const forms: Piece[][] = [];
+  for (let keep = words.length - 1; keep >= least; keep--)
+    forms.push([...words.slice(0, keep).map((word) => ({ word })), GAP]);
+  return forms;
+}
+
+/** The forms that keep the word telling a name from its neighbour (forms 2 and 3). */
+function differenceForms(words: readonly string[], k: number): Piece[][] {
+  const tail = words.slice(k);
+  // the tails, from all the words after the shared ones to the differing word alone and an ellipsis
+  const tails: Piece[][] = [
+    tail.map((word) => ({ word })),
+    ...tail
+      .slice(1)
+      .map((_, i) => [...tail.slice(0, tail.length - 1 - i).map((word) => ({ word })), GAP]),
+  ];
+  // the head keeps the first word, and every shortened id among the shared words with the words
+  // before it; the ellipsis alone where it drops no id
+  const kept = Math.max(1, throughLastId(words, k));
+  const heads: Piece[][] = [
+    [...words.slice(0, kept).map((word) => ({ word })), ...(kept < k ? [GAP] : [])],
+    ...(throughLastId(words, k) === 0 ? [[GAP]] : []),
+  ];
+  return heads.flatMap((head) => tails.map((shown) => [...head, ...shown]));
+}
+
 function cutName(
   name: string,
   words: readonly string[],
   others: readonly (readonly string[])[],
   px: number,
-  room: number
-): string {
-  if (widthOf(name, px) <= room) return name;
-  const endCut = () => closed(graphemesThatFit(name, px, room, 1), name, px, room);
+  room: number,
+  lines: 1 | 2
+): string[] {
+  if (foreignTextPx(name, px) <= room) return [name];
+  // the name's words as one form: the whole name, the first to break over two lines
+  const whole: Piece[] = words.map((word) => ({ word }));
+  const endCut = () => [closed(graphemesThatFit(name, px, room, 1), name, px, room)];
+  const pick = (forms: readonly Piece[][]): string[] => {
+    for (const count of lines === 1 ? ([1] as const) : ([1, 2] as const))
+      for (const form of count === 1 ? forms : [whole, ...forms]) {
+        const shown = laidOut(form, px, room, count);
+        if (shown !== null) return shown;
+      }
+    return [];
+  };
   // another with the same words is this name to a reader: no word tells them apart
-  if (
-    others.some(
-      (other) => other.length === words.length && sharedWords(words, other) === words.length
-    )
-  )
-    return endCut();
+  const same = others.some(
+    (other) => other.length === words.length && sharedWords(words, other) === words.length
+  );
   // the names this one is not the start of; the others only extend it
   const apart = others.filter((other) => sharedWords(words, other) < words.length);
   let k = Math.max(0, ...apart.map((other) => sharedWords(words, other)));
-  if (k === 0) {
-    // no leading word shared, or the shortest of a chain of prefixes: told apart by its last word
-    if (apart.length === others.length || words.length < 2) return endCut();
+  if (same || k === 0) {
+    // no leading word shared (or the shortest of a chain of prefixes, told apart by its last word)
+    if (same || apart.length === others.length || words.length < 2) {
+      const shown = pick(endForms(words));
+      return shown.length > 0 ? shown : endCut();
+    }
     k = words.length - 1;
   }
-  const tail = words.slice(k);
+  const shown = pick(differenceForms(words, k));
+  if (shown.length > 0) return shown;
   const neighbours = apart
     .filter((other) => sharedWords(words, other) === k && other.length > k)
     .map((other) => other[k]);
-  const fits = (text: string) => widthOf(text, px) <= room;
-  // the tails, from all the words after the shared ones to the differing word alone and an ellipsis
-  const tails = [
-    tail.join(' '),
-    ...tail.slice(1).map((_, i) => `${tail.slice(0, tail.length - 1 - i).join(' ')}${ELLIPSIS}`),
-  ];
-  const first = words[0];
-  const ellipsisAt = first.indexOf(ELLIPSIS);
-  const heads = [
-    k >= 2 ? `${first}${ELLIPSIS}` : `${first} `,
-    ...(ellipsisAt > 0 && ellipsisAt < first.length - 1
-      ? [first.slice(0, ellipsisAt + ELLIPSIS.length)]
-      : []),
-    ELLIPSIS,
-  ];
-  for (const head of heads)
-    for (const shown of tails) {
-      const candidate = join(head, shown);
-      if (candidate !== name && fits(candidate)) return candidate;
-    }
-  const inside = differingWordCut(tail[0], neighbours, tail.length > 1, px, room);
-  return inside ?? endCut();
+  const inside = differingWordCut(words[k], neighbours, words.length > k + 1, px, room);
+  return inside === null ? endCut() : [inside];
 }
 
-/** Each of `names` as it is drawn in `room` px at `px`, by the rule above; keyed by the name. */
+/**
+ * Each of `names` as it is drawn in lines of `room` px at `px`, at most `lines` of them (the
+ * site's: 1 or 2), by the rule above; keyed by the name.
+ */
 export function cutNames(
   names: readonly string[],
   px: number,
-  room: number
-): ReadonlyMap<string, string> {
+  room: number,
+  lines: number
+): ReadonlyMap<string, readonly string[]> {
   if (!(px > 0) || !(room > 0))
     throw new Error(`cutNames: no room to cut a name in (${room} px at ${px} px)`);
+  if (lines !== 1 && lines !== 2)
+    throw new Error(`cutNames: a site gives a name one line or two, not ${lines} lines`);
   const distinct = [...new Set(names)];
   const words = new Map(distinct.map((name) => [name, wordsOf(name)] as const));
   return new Map(
@@ -183,7 +267,8 @@ export function cutNames(
         words.get(name)!,
         distinct.filter((other) => other !== name).map((other) => words.get(other)!),
         px,
-        room
+        room,
+        lines
       ),
     ])
   );
