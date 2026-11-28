@@ -25,6 +25,12 @@ import { sha256 } from '@/lib/sha256';
 export const INSCRIPTION_HOST = 'mempool.space';
 
 /**
+ * A refusal another click cannot change (third fix round, READ-M3 M3-6 d): the host's whole answer
+ * read and refused, or a bound of this page met; the plate offers no click after it.
+ */
+export class Refused extends Error {}
+
+/**
  * The raw transaction's address at the host, for mainnet inscriptions; which Bitcoin network a
  * testnet DOB's inscription names is not established (`bitcoinTxHref`), so other networks have
  * none and their pictures are not loaded.
@@ -35,7 +41,10 @@ export function inscriptionTxUrl(txid: string, network: string): string | null {
 }
 
 export interface InscriptionFile {
-  /** An image type a browser draws: the envelope's own, else read from the bytes. */
+  /**
+   * An image type a browser draws: a raster file's by its bytes' signature, an SVG's by its exact
+   * declared type (`imageType`).
+   */
   mediaType: string;
   bytes: Uint8Array<ArrayBuffer>;
 }
@@ -281,31 +290,40 @@ function hexBytes(text: string): Uint8Array<ArrayBuffer> | null {
 
 /**
  * An answer's text, read no further than a Bitcoin transaction can be (`MAX_TX_HEX`) nor than what
- * is left of the click's own bound (`budget`, second fix round, READ-M2 M2-5); each bound is named
- * in the failure it causes.
+ * is left of the plate's bound (`budget`: second fix round, READ-M2 M2-5; the plate's for its life,
+ * third fix round, READ-M3 M3-6 a); each bound is named in the refusal it causes. A connection
+ * that breaks while the host sends is said in this page's words (READ-M3 M3-6 c).
  */
 async function boundedText(
   response: Response,
-  budget: { left: number; total: number }
+  budget: { left: number; total: number },
+  signal: AbortSignal
 ): Promise<string> {
   const reader = response.body?.getReader();
   if (!reader) return '';
   const decoder = new TextDecoder();
   let text = '';
   for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return text + decoder.decode();
-    text += decoder.decode(value, { stream: true });
+    let chunk: ReadableStreamReadResult<Uint8Array>;
+    try {
+      chunk = await reader.read();
+    } catch (error) {
+      // an abort (the click's, or the request's time limit) is the caller's to say
+      if (signal.aborted) throw error;
+      throw new Error(`${INSCRIPTION_HOST} stopped sending its answer`);
+    }
+    if (chunk.done) return text + decoder.decode();
+    text += decoder.decode(chunk.value, { stream: true });
     if (text.length > MAX_TX_HEX) {
       await reader.cancel();
-      throw new Error(
+      throw new Refused(
         `the answer is longer than a Bitcoin transaction can be (${MAX_TX_HEX.toLocaleString('en-US')} hex characters)`
       );
     }
     if (text.length > budget.left) {
       await reader.cancel();
-      throw new Error(
-        `the answers of one click are longer than this page reads for one picture (${budget.total.toLocaleString('en-US')} hex characters)`
+      throw new Refused(
+        `the picture’s answers are longer than this page reads for one picture (${budget.total.toLocaleString('en-US')} hex characters)`
       );
     }
   }
@@ -313,24 +331,35 @@ async function boundedText(
 
 /**
  * One GET, on the reader's click: a transaction's raw hex, read as the host sends it, within what
- * is left of the click's bound (`budget`, taken from as it is read).
+ * is left of the plate's bound (`budget`, taken from as it is read). `answered` hears the host's
+ * answer begin (its status and headers), so a time limit met after it is said as an answer not
+ * finished (READ-M3 M3-6 b); a request that reaches no host is said as that, by name (M3-6 c: it was
+ * the browser's own text, "Failed to fetch" in Chrome, "Load failed" in Safari).
  */
 export async function fetchTransactionHex(
   txid: string,
   network: string,
   signal: AbortSignal,
-  budget: { left: number; total: number }
+  budget: { left: number; total: number },
+  answered: () => void = () => {}
 ): Promise<string> {
   const url = inscriptionTxUrl(txid, network);
-  if (url === null) throw new Error(`no host is established for ${network} inscriptions`);
-  const response = await fetch(url, {
-    signal,
-    referrerPolicy: 'no-referrer',
-    credentials: 'omit',
-    cache: 'no-store',
-  });
+  if (url === null) throw new Refused(`no host is established for ${network} inscriptions`);
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      signal,
+      referrerPolicy: 'no-referrer',
+      credentials: 'omit',
+      cache: 'no-store',
+    });
+  } catch (error) {
+    if (signal.aborted) throw error;
+    throw new Error(`${INSCRIPTION_HOST} could not be reached`);
+  }
+  answered();
   if (!response.ok) throw new Error(`${INSCRIPTION_HOST} answered ${response.status}`);
-  const text = await boundedText(response, budget);
+  const text = await boundedText(response, budget, signal);
   budget.left -= text.length;
   return text;
 }

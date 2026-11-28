@@ -1,9 +1,10 @@
 import { bytes, envelope, transaction } from '@/__tests__/utils/bitcoin-tx';
 import {
-  CLICK_HEX,
+  PICTURE_HEX,
   composePicture,
   layerKey,
   pictureSrc,
+  pictureBudget,
   readLayers,
   REQUEST_LIMIT_MS,
   RequestTimeout,
@@ -40,7 +41,14 @@ describe('what a click reads', () => {
       { txid: two.txid, index: 1 },
     ]);
     const seen: number[] = [];
-    await readLayers(picture, 'mainnet', files, new AbortController().signal, (n) => seen.push(n));
+    await readLayers(
+      picture,
+      'mainnet',
+      files,
+      pictureBudget(),
+      new AbortController().signal,
+      (n) => seen.push(n)
+    );
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(seen).toEqual([2]);
     const svg = new TextDecoder().decode(composePicture(picture, files).bytes);
@@ -66,14 +74,28 @@ describe('what a click reads', () => {
       { txid: two.txid, index: 0 },
       { txid: other.txid, index: 0 },
     ]);
-    const first = readLayers(picture, 'mainnet', files, new AbortController().signal, () => {});
+    const first = readLayers(
+      picture,
+      'mainnet',
+      files,
+      pictureBudget(),
+      new AbortController().signal,
+      () => {}
+    );
     const settled = first.catch((e: unknown) => e);
     await vi.advanceTimersByTimeAsync(REQUEST_LIMIT_MS);
     expect(await settled).toBeInstanceOf(RequestTimeout);
     expect([...files.keys()]).toEqual([layerKey({ txid: two.txid, index: 0 })]);
     // the next click asks only for what is missing
     fetchSpy.mockClear();
-    const again = readLayers(picture, 'mainnet', files, new AbortController().signal, () => {});
+    const again = readLayers(
+      picture,
+      'mainnet',
+      files,
+      pictureBudget(),
+      new AbortController().signal,
+      () => {}
+    );
     const settledAgain = again.catch((e: unknown) => e);
     await vi.advanceTimersByTimeAsync(REQUEST_LIMIT_MS);
     await settledAgain;
@@ -100,11 +122,14 @@ describe('what a click reads', () => {
         layered(big.map((t) => ({ txid: t.txid, index: 0 }))),
         'mainnet',
         files,
+        pictureBudget(),
         new AbortController().signal,
         () => {}
       )
     ).rejects.toThrow(
-      `the answers of one click are longer than this page reads for one picture (${CLICK_HEX.toLocaleString('en-US')} hex characters)`
+      // re-pinned on purpose (third fix round, READ-M3 M3-6 a): the bound is the plate's for its
+      // life, so its words name the picture's answers, not a click's
+      `the picture’s answers are longer than this page reads for one picture (${PICTURE_HEX.toLocaleString('en-US')} hex characters)`
     );
     expect(fetchSpy).toHaveBeenCalledTimes(3);
     expect(files.size).toBe(2);

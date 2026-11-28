@@ -359,7 +359,10 @@ describe('the plate and its picture', () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test/1');
   });
 
-  it('revokes the object URL it made before it makes another', async () => {
+  // re-pinned on purpose (third fix round, READ-M3 M3-6 d): a file this browser could not draw is
+  // offered no second click (the files are kept, so it drew the same and failed the same); the
+  // object URL it made is revoked, and no other is made
+  it('revokes the object URL it made, and makes no other for a file it could not draw', async () => {
     answer({ [one.txid]: one.raw });
     render(<OffChainPicture picture={inscription} subject="Object #1" />);
     fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
@@ -368,9 +371,8 @@ describe('the plate and its picture', () => {
       fireEvent.error(first);
     });
     expect(screen.getByRole('alert')).toHaveTextContent('this browser could not draw the file');
-    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
-    await screen.findByRole('img');
-    expect(made).toHaveLength(2);
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(made).toHaveLength(1);
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test/1');
   });
 
@@ -551,5 +553,146 @@ describe('a file whose declared type is not the list’s', () => {
     );
     expect(screen.queryByText(/^Loading from/)).toBeNull();
     expect(screen.queryByRole('img')).toBeNull();
+  });
+});
+
+// Third fix round (READ-M3 M3-6): a failure is said as what happened, and the click is offered
+// again only where another click can change it. (a) The bound on what a plate reads is the plate's
+// for its life: what it holds counts, and a click after a timeout does not begin it anew; (b) a host
+// that answered and was still sending did not finish answering; (c) a network error names the host
+// in this page's words, never the browser's; (d) no button after a refusal another click cannot
+// change (the bound, the layers' count, a file refused, a file the browser could not draw).
+describe('a failure said as what happened', () => {
+  afterEach(() => vi.useRealTimers());
+  const svgOf = (layers: { txid: string; index: number }[]) =>
+    `<svg xmlns="http://www.w3.org/2000/svg">${layers.map((l) => `<image href="btcfs://${l.txid}i${l.index}"/>`).join('')}</svg>`;
+
+  it('keeps the bound for the plate’s life, and offers no click once it is met', async () => {
+    vi.useFakeTimers();
+    // three transactions of about 5.8 million hex characters: two fit the plate's 16,000,000
+    const body = bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], new Uint8Array(2_900_000));
+    const big = [0x41, 0x42, 0x43].map((prevout) =>
+      transaction([envelope('image/png', body)], { prevout })
+    );
+    let thirdAnswers = false;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (url, init) =>
+        new Promise((done, fail) => {
+          const t = big.find((b) => String(url).includes(b.txid))!;
+          if (t === big[2] && !thirdAnswers)
+            init?.signal?.addEventListener('abort', () => fail(new DOMException('', 'AbortError')));
+          else done(new Response(t.raw, { status: 200 }));
+        })
+    );
+    const layers = big.map((t) => ({ txid: t.txid, index: 0 }));
+    render(
+      <OffChainPicture picture={{ kind: 'layered', markup: svgOf(layers), layers }} subject="O" />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REQUEST_LIMIT_MS);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The image did not load: 2 of 3 layers read; mempool.space did not answer within 20 seconds.'
+    );
+    // the second click asks for the third; what the plate holds counts against its bound
+    thirdAnswers = true;
+    vi.useRealTimers();
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await waitFor(() => expect(screen.queryByRole('button')).toBeNull(), { timeout: 30_000 });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The image did not load: 2 of 3 layers read; the picture’s answers are longer than this page reads for one picture (16,000,000 hex characters).'
+    );
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('img')).toBeNull();
+    expect(fetchSpy).toHaveBeenCalledTimes(4);
+  }, 60_000);
+
+  it('says a host that answered and was still sending did not finish answering', async () => {
+    vi.useFakeTimers();
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('0200'));
+          init?.signal?.addEventListener('abort', () =>
+            controller.error(new DOMException('', 'AbortError'))
+          );
+        },
+      });
+      return new Response(body, { status: 200 });
+    });
+    render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REQUEST_LIMIT_MS);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The image did not load: mempool.space did not finish answering within 20 seconds.'
+    );
+    expect(screen.getByRole('button', { name: 'Load the image' })).toBeEnabled();
+  });
+
+  it('names the host it could not reach, in this page’s words', async () => {
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new TypeError('Failed to fetch'));
+    render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('The image did not load: mempool.space could not be reached.');
+    expect(alert.textContent).not.toMatch(/Failed to fetch/);
+    expect(screen.getByRole('button', { name: 'Load the image' })).toBeEnabled();
+  });
+
+  it('offers no click after a refusal another click cannot change', async () => {
+    const many = Array.from({ length: 17 }, (_, i) => ({ txid: one.txid, index: i }));
+    const fetchSpy = answer({ [one.txid]: one.raw });
+    const { container } = render(
+      <OffChainPicture
+        picture={{ kind: 'layered', markup: svgOf(many), layers: many }}
+        subject="O"
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The image did not load: 0 of 17 layers read; the picture names 17 layers; this page reads at most 16.'
+    );
+    expect(screen.queryByRole('button')).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    // the focus the button had goes to the plate, which says why
+    expect(document.activeElement).toBe(container.querySelector('figure'));
+  });
+
+  it('offers no click after a file this browser could not draw', async () => {
+    answer({ [one.txid]: one.raw });
+    render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    const img = await screen.findByRole('img');
+    act(() => {
+      fireEvent.error(img);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The image did not load: this browser could not draw the file.'
+    );
+    expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('offers no click after a file it refuses', async () => {
+    const icon = transaction(
+      [envelope('image/x-icon', bytes([0, 0, 1, 0], new Array(16).fill(1)))],
+      {
+        prevout: 0x52,
+      }
+    );
+    answer({ [icon.txid]: icon.raw });
+    render(
+      <OffChainPicture
+        picture={{ kind: 'inscription', inscription: { txid: icon.txid, index: 0 } }}
+        subject="Object #1"
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /is not declared image\/svg\+xml\.$/
+    );
+    expect(screen.queryByRole('button')).toBeNull();
   });
 });
