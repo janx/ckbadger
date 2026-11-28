@@ -1182,3 +1182,17 @@ describe('the plate’s one control and a long label', () => {
     }
   });
 });
+
+// Ninth round (READ-M8 M8-2): the sentences share one cell, its box the tallest's, by three classes
+// no test held (with the cell a block, or the sentences' placement gone, every test passed, and the
+// six sentences stood one under another, some 400 px of blank under the picture).
+describe('the plate’s state cell’s layout', () => {
+  it('lays every sentence in the one cell of a grid', () => {
+    const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    const cell = container.querySelector('[data-state-sentence]')!;
+    expect(cell).toHaveClass('grid');
+    expect(cell.children).toHaveLength(6);
+    for (const sentence of cell.children)
+      expect(sentence).toHaveClass('col-start-1', 'row-start-1');
+  });
+});
