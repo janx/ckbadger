@@ -8,7 +8,12 @@ import type {
   SporeDobDecoded,
 } from '@/lib/api';
 import { apiBaseFor, resolveActiveNetwork } from '@/lib/active-network';
-import { ObjectGeneLanes, type RunCount } from '@/components/asset/object-gene-lanes';
+import {
+  LANE_BANDS,
+  ObjectGeneLanes,
+  laneFolds,
+  type RunCount,
+} from '@/components/asset/object-gene-lanes';
 import { SectionDisclosure } from '@/components/ui/section-disclosure';
 import { SequencingGel } from '@/components/ui/sequencing-gel';
 import { TerminalPanel, TerminalPanelContent } from '@/components/ui/terminal-panel';
@@ -303,10 +308,14 @@ export function ObjectGeneticsView({
                       by no colour: the gel's overlay ink is pale by night, dark by day (third fix
                       round, the lead's item h); a run's lane is its own combination alone (how the
                       others split is not read) */}
+                {/* and the band of a lane's rarest variants past LANE_BANDS, where one is drawn
+                    (seventh round, READ-M6 M6-8: the folded band had no word) */}
                 <p className="text-text text-small max-w-measure">
                   A lane is one gene, a band one of its variants, as wide as its share
                   {lanes.rows.some((row) => row.genes.length > 1) &&
                     '; a run’s lane, the objects that carry all its values'}
+                  {lanes.rows.some(laneFolds) &&
+                    `; past ${LANE_BANDS} variants, the rarest are one band`}
                   ; this object’s band is lit, from its tick.
                 </p>
               </>

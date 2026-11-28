@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { useFromXl } from '@/hooks/useFromMd';
-import { fontPx, textPx } from '@/lib/type-metrics';
+import { fontPx, foreignTextPx } from '@/lib/type-metrics';
 import {
   RAIL_TOP_MD,
   STICKY_RAIL,
@@ -318,9 +318,13 @@ export function AssetMetrics({
     if (!dl || width === null) return;
     const room = (width - METRICS_GAP_PX * (columns - 1)) / columns;
     const next = new Set<string>();
+    // a value is counted as text that is not ours (a collection's name, a chain's text): its
+    // graphemes, those outside the served Latin subset at their fallback's advance, which is
+    // exactly the 0.6 em count for ours (lane M, seventh round, READ-M6 M6-8: its UTF-16 units at
+    // 0.6 em counted a 12-glyph CJK name 100.8 px, drawn about 170 to 210)
     for (const value of dl.querySelectorAll<HTMLElement>('[data-metric-value]')) {
       const step = value.dataset.step === 'body' ? 'body' : 'section';
-      if (textPx((value.textContent ?? '').length, fontPx(step)) > room)
+      if (foreignTextPx(value.textContent ?? '', fontPx(step)) > room)
         next.add(value.dataset.metricValue!);
     }
     // a note's phrase that stays whole (a `NoBreak` part: "1 transfer since minting") is measured
@@ -329,7 +333,7 @@ export function AssetMetrics({
     // collection and identity pages' too)
     for (const unit of dl.querySelectorAll<HTMLElement>('[data-metric] [data-nobreak]')) {
       const label = unit.closest<HTMLElement>('[data-metric]')!.dataset.metric!;
-      if (textPx((unit.textContent ?? '').length, fontPx('small')) > room) next.add(label);
+      if (foreignTextPx(unit.textContent ?? '', fontPx('small')) > room) next.add(label);
     }
     // beside a picture, a half-row fact before one that takes the row would stand beside nothing
     // (the m-NFT's Owner ran three lines at 390 beside an empty half, its Class taking the next

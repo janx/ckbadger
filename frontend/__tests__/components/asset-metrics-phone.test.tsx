@@ -209,3 +209,30 @@ describe('AssetMetrics beside a picture: the columns are the breakpoint’s (M6-
     expect(fact('Minted')).not.toHaveClass('col-span-2');
   });
 });
+
+// Lane M, seventh round (READ-M6 M6-8): a value is measured as text that is not ours where it is
+// not (`foreignTextPx`, the module's measure for it): a CJK collection name draws about twice as
+// wide as its UTF-16 units at 0.6 em counted (12 glyphs: 100.8 px counted, about 170 to 210 drawn).
+describe('AssetMetrics: a value that is not our text (M6-8)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  it('measures a CJK name by its graphemes, and gives it the row where they do not fit', () => {
+    stubChartWidth(328); // two halves of 148 px
+    render(
+      <AssetMetrics
+        items={[
+          // 11 CJK graphemes at the body step (14 px) at 1.25 em: 192.5 px (counted 92.4 at 0.6 em)
+          { label: 'Collection', value: '拯救民主纪念收藏第二辑', size: 'body' },
+          // 11 Latin glyphs: 92.4 px either way
+          { label: 'Standard', value: 'Spore DOB/0', size: 'body' },
+        ]}
+      />
+    );
+    const fact = (label: string) =>
+      screen.getByText(label, { selector: 'dt' }).parentElement as HTMLElement;
+    expect(fact('Collection')).toHaveClass('col-span-2');
+    expect(fact('Standard')).not.toHaveClass('col-span-2');
+  });
+});

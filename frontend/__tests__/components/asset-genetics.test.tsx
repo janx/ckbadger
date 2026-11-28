@@ -21,6 +21,7 @@ import { boxPx, gapPx, insetsPx, textRunPx } from '@/__tests__/utils/tailwind-bo
 import { NARROWEST_LINE_PX } from '@/lib/control-row-fit';
 import { fullText } from '@/__tests__/utils/full-text';
 import { objectLanes } from '@/lib/dob-pattern';
+import { LANE_BANDS } from '@/components/asset/object-gene-lanes';
 import { fontPx, textPx } from '@/lib/type-metrics';
 import { expectPrompt } from '@/__tests__/utils/prompt-heading';
 import { nervape3xGenetics, nervape3xInsights } from '@/__tests__/fixtures/objects/nervape3x';
@@ -922,7 +923,8 @@ describe('the gene tables print every cell whole', () => {
 describe('the lanes’ legend', () => {
   const legendOf = (container: HTMLElement) =>
     [...container.querySelectorAll('p')].find((p) => /^A lane is/.test(p.textContent ?? ''))!;
-  it('names a run’s bar only where a lane is a run', () => {
+  // renamed (seventh round, READ-M6 M6-8): it was "names a run’s bar …", and asserts no bar is said
+  it('names a run’s lane only where a lane is a run', () => {
     const lanes = objectLanes(collectionInsightsProducer, 'Genes')!;
     const { container, rerender } = render(
       <ObjectGeneticsView
@@ -956,6 +958,51 @@ describe('the lanes’ legend', () => {
     const legend = legendOf(container);
     expect(legend).toHaveTextContent('; a run’s lane, the objects that carry all its values;');
     // re-pinned on purpose (the lead's item h): 170, the tick named (it was 160)
+    expect(legend.textContent!.length).toBeLessThanOrEqual(170);
+  });
+
+  // Seventh round (READ-M6 M6-8): a gene past 24 variants draws its rarest as one quieter band
+  // (`LANE_BANDS`), a mark the key line had no word for; live, 拯救民主's ID (132 variants among
+  // 369) and thirteen of Nervape's genes (255 each) draw it. One clause, where such a lane is.
+  it('names the band of the rarest variants only where a lane folds them', () => {
+    const insights = structuredClone(collectionInsightsProducer);
+    const many = (n: number) => ({
+      name: 'Face',
+      values: Array.from({ length: n }, (_, i) => ({ value: `v${i}`, count: i === 0 ? 50 : 1 })),
+    });
+    insights.genetics.traits = [many(LANE_BANDS)];
+    insights.genetics.eligibleItems =
+      insights.genetics.decodedItems =
+      insights.genetics.liveItems =
+        50 + LANE_BANDS - 1;
+    const evidence = structuredClone(objectGeneticsProducer);
+    evidence.cachedVmTraits.traits = [{ name: 'Face', value: 'v0' }];
+    const view = (n: number) => {
+      insights.genetics.traits = [many(n)];
+      insights.genetics.eligibleItems =
+        insights.genetics.decodedItems =
+        insights.genetics.liveItems =
+          50 + n - 1;
+      return (
+        <ObjectGeneticsView
+          evidence={evidence as never}
+          subject="Spore"
+          collection={insights as never}
+          collectionName="Genes"
+          lanes={objectLanes(insights as never, 'Genes')!}
+        />
+      );
+    };
+    const { container, rerender } = render(view(LANE_BANDS));
+    // 24 variants: every one its band, no word for a fold
+    expect(container.querySelector('[data-band-folded]')).toBeNull();
+    expect(legendOf(container)).not.toHaveTextContent('rarest');
+    rerender(view(LANE_BANDS + 6));
+    expect(container.querySelector('[data-band-folded]')).not.toBeNull();
+    const legend = legendOf(container);
+    expect(legend).toHaveTextContent(
+      /^A lane is one gene, a band one of its variants, as wide as its share; past 24 variants, the rarest are one band; this object’s band is lit, from its tick\.$/
+    );
     expect(legend.textContent!.length).toBeLessThanOrEqual(170);
   });
 });
