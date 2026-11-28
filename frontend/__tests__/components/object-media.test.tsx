@@ -716,3 +716,36 @@ it('draws from CKB a picture whose only part off CKB is a <use>, saying the part
     /outside CKB/
   );
 });
+
+// Fifth round (READ-M5): the decoder's own stored image that does not draw is said as itself, not
+// as "this site's render" (each preview its true sentence).
+it('says the decoder’s stored image that did not draw as that image', () => {
+  render(
+    <ObjectMedia
+      object={{
+        ...object,
+        contentType: 'dob/0',
+        mediaProfile: { tier: 'unknown', sources: [], issues: [] },
+      }}
+      contentHex="0x00"
+      decoded={{
+        ...namedBy('ipfs://unused'),
+        traits: [],
+        media: [
+          {
+            mediaType: 'image/png',
+            size: 9,
+            hash: '0x00',
+            step: 1,
+            url: '/spore/objects/x/media/1',
+          },
+        ],
+        render: null,
+      }}
+    />
+  );
+  fireEvent.error(screen.getByRole('img', { name: 'Spore decoded media preview' }));
+  expect(screen.getByRole('figure', { name: 'No picture shown here' })).toHaveTextContent(
+    'The image its DOB’s decoder stored did not draw.'
+  );
+});

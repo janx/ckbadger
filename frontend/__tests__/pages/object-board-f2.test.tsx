@@ -604,6 +604,9 @@ it('says in the head that the cell versions could not be read', async () => {
     expect(moved).toHaveTextContent('Could not load cell versions: gateway answered 502.')
   );
   expect(rail).not.toHaveTextContent(/Loading (cell history|lock)…/);
+  // once in the head, as one alert (fifth round, READ-M5: it was written twice there, the owner's
+  // note and "Last moved", each an alert)
+  expect(within(rail).getAllByRole('alert')).toHaveLength(1);
   const owner = within(rail).getByText('Owner').parentElement!;
-  expect(owner).toHaveTextContent('Could not load cell versions');
+  expect(owner).not.toHaveTextContent('Could not load cell versions');
 });

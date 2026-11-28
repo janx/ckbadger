@@ -199,10 +199,9 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
       // the owner's lock by the one decision, off its cell's last version (B4): nothing for the
       // default lock; an owner with no cell version is a contract break, named; either refusal
       // fails this note in its place (D7)
+      // the versions read's state is said once in the head, by "Last moved" (fifth round, READ-M5)
       note: object.ownerLockHash ? (
-        history === undefined ? (
-          historyState
-        ) : last === undefined ? (
+        history === undefined ? undefined : last === undefined ? (
           <PartReadError
             what="the owner’s lock"
             where={`object ${id}`}
