@@ -7,8 +7,8 @@ import {
   kindOf,
   registeredName,
   registeredNameBy,
-  withNameBy,
 } from '@/components/transaction/transaction-cell-tiles';
+import { boundNameBy } from '@/lib/lock-words';
 import { cellLockFacts, lockWords } from '@/components/ui/lock-kind';
 import type { MatrixColumn, MatrixGroup } from '@/components/transaction/script-group-matrix';
 import type {
@@ -170,7 +170,8 @@ export function scriptGroupRows(
             ? ((name) =>
                 name === null
                   ? 'typed'
-                  : withNameBy(
+                  : // bound, as every label the name rule cuts (fix round, R6)
+                    boundNameBy(
                       name,
                       registeredNameBy(lookup, cell.type!.codeHash, cell.type!.hashType)
                     ))(registeredName(lookup, cell.type.codeHash, cell.type.hashType))

@@ -82,9 +82,6 @@ export function registeredNameBy(
   return lookup?.[scriptLookupKey(codeHash, hashType)]?.nameBy ?? null;
 }
 
-/** A script's name and, where its pair is not the registry's reference, its hash type (the one rule). */
-export { withNameBy } from '@/lib/lock-words';
-
 /** An output's state once a later transaction spent it (lane P1): the widest state a tile writes. */
 export const OUTPUT_SPENT = 'spent later';
 
