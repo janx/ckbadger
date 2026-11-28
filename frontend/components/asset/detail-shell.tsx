@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useElementWidth } from '@/hooks/useElementWidth';
+import { useFromXl } from '@/hooks/useFromMd';
 import { fontPx, textPx } from '@/lib/type-metrics';
 import {
   RAIL_TOP_MD,
@@ -306,16 +307,15 @@ export function AssetMetrics({
   // (1: it draws at any width; it only compares its figures with the half it measures.)
   const [grid, width] = useElementWidth<HTMLDListElement>(1);
   const [tooWide, setTooWide] = useState<ReadonlySet<string>>(() => new Set());
+  // a column's room: half the row below lg; beside a picture, the row's own columns, two below xl
+  // and three from it, the breakpoint the grid's class uses (lane M, seventh round, READ-M6 M6-7:
+  // they were the words of the grid's computed tracks, which a grid with no box answers as
+  // "repeat(2, minmax(0px, 1fr))", three words)
+  const fromXl = useFromXl();
+  const columns = beside && fromXl ? 3 : 2;
   useLayoutEffect(() => {
     const dl = grid.current;
     if (!dl || width === null) return;
-    // a column's room: half the row below lg; beside a picture, the row's own columns (two, three
-    // from xl: read from the grid as laid out; a grid not laid out has none, and is measured as
-    // a row of no width is: not at all)
-    const columns = beside
-      ? getComputedStyle(dl).gridTemplateColumns.split(' ').filter(Boolean).length
-      : 2;
-    if (columns === 0) return;
     const room = (width - METRICS_GAP_PX * (columns - 1)) / columns;
     const next = new Set<string>();
     for (const value of dl.querySelectorAll<HTMLElement>('[data-metric-value]')) {

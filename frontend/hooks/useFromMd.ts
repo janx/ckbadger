@@ -3,14 +3,16 @@
 import { useSyncExternalStore } from 'react';
 
 /**
- * Tailwind's `sm`, `md` and `lg` as media queries: below `sm` a phone (an id's tight size, a
+ * Tailwind's `sm`, `md`, `lg` and `xl` as media queries: below `sm` a phone (an id's tight size, a
  * control's 32 px box); from `md` the site has its desktop arrangement, below it the phone's; from
- * `lg` the page's gutter and the header's spacing widen.
+ * `lg` the page's gutter and the header's spacing widen; from `xl` an object page's head facts
+ * stand three a row beside its picture.
  */
 const QUERIES = {
   sm: '(min-width: 640px)',
   md: '(min-width: 768px)',
   lg: '(min-width: 1024px)',
+  xl: '(min-width: 1280px)',
 } as const;
 
 type Breakpoint = keyof typeof QUERIES;
@@ -28,7 +30,12 @@ function viewportFrom(breakpoint: Breakpoint) {
   };
 }
 
-const FROM = { sm: viewportFrom('sm'), md: viewportFrom('md'), lg: viewportFrom('lg') };
+const FROM = {
+  sm: viewportFrom('sm'),
+  md: viewportFrom('md'),
+  lg: viewportFrom('lg'),
+  xl: viewportFrom('xl'),
+};
 
 /**
  * Whether the viewport is at least `sm` wide (640 px), following it across the breakpoint: below
@@ -61,4 +68,12 @@ export function useFromMd(): boolean {
  */
 export function useFromLg(): boolean {
   return useSyncExternalStore(FROM.lg.subscribe, FROM.lg.getSnapshot, () => true);
+}
+
+/**
+ * Whether the viewport is at least `xl` wide: for a measure of a grid whose `xl:` class sets its
+ * tracks (an object page's head facts, two a row below xl and three from it: `AssetMetrics`).
+ */
+export function useFromXl(): boolean {
+  return useSyncExternalStore(FROM.xl.subscribe, FROM.xl.getSnapshot, () => true);
 }

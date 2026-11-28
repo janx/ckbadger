@@ -85,13 +85,10 @@ describe('AssetMetrics beside a picture: no half row left empty (C11)', () => {
     vi.unstubAllGlobals();
   });
   it('gives the row to a half fact whose neighbour takes the next row, and to no other', () => {
-    stubChartWidth(328); // two halves of (328 − 32) / 2 = 148 px
-    const real = window.getComputedStyle;
-    vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
-      const style = real(el, pseudo);
-      if ((el as Element).tagName !== 'DL') return style;
-      return { ...style, gridTemplateColumns: '148px 148px' } as CSSStyleDeclaration;
-    });
+    // two halves of (328 − 32) / 2 = 148 px; re-pinned on purpose (seventh round, READ-M6 M6-7):
+    // two columns below xl are the breakpoint's (jsdom's window is 1024 wide), not the grid's
+    // computed tracks, which this test stubbed
+    stubChartWidth(328);
     render(
       <AssetMetrics
         beside
@@ -119,9 +116,13 @@ describe('AssetMetrics beside a picture: no half row left empty (C11)', () => {
 // Lane M, seventh round (READ-M6 M6-3): the two measures the sixth round added, one test a rule.
 // With either taken out the suite stayed green (the reading's mutation probe: 65 of 65 passed).
 describe('AssetMetrics: a phrase that stays whole, and the columns it is measured against (C11)', () => {
+  const width = Object.getOwnPropertyDescriptor(window, 'innerWidth')!;
+  const windowWidth = (px: number) =>
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: px });
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+    Object.defineProperty(window, 'innerWidth', width);
   });
   const fact = (label: string) =>
     screen.getByText(label, { selector: 'dt' }).parentElement as HTMLElement;
@@ -150,12 +151,9 @@ describe('AssetMetrics: a phrase that stays whole, and the columns it is measure
 
   it('measures a fact beside a picture against a third where the grid has three tracks, with no half-row rule', () => {
     stubChartWidth(600); // halves of 284 px, thirds of (600 − 64) / 3 = 178.7 px
-    const real = window.getComputedStyle;
-    vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
-      const style = real(el, pseudo);
-      if ((el as Element).tagName !== 'DL') return style;
-      return { ...style, gridTemplateColumns: '178.7px 178.7px 178.7px' } as CSSStyleDeclaration;
-    });
+    // re-pinned on purpose (seventh round, READ-M6 M6-7): three tracks from xl, the breakpoint the
+    // grid's class uses (`xl:grid-cols-3`), not the computed tracks this test stubbed
+    windowWidth(1280);
     render(
       <AssetMetrics
         beside
@@ -170,6 +168,44 @@ describe('AssetMetrics: a phrase that stays whole, and the columns it is measure
     expect(fact('Held')).toHaveClass('col-span-2', 'xl:col-span-1');
     // a row of three: the fact before it is not given the row (the half-row rule is two tracks')
     expect(fact('Owner')).not.toHaveClass('col-span-2');
+    expect(fact('Minted')).not.toHaveClass('col-span-2');
+  });
+});
+
+// Lane M, seventh round (READ-M6 M6-7): the columns beside a picture are the breakpoint's, two
+// below xl and three from it, as the grid's class sets them (`grid-cols-2 xl:grid-cols-3`). They
+// were the words of the grid's computed `grid-template-columns`: a grid with no box answers
+// `repeat(2, minmax(0px, 1fr))`, three words, and was measured in thirds.
+describe('AssetMetrics beside a picture: the columns are the breakpoint’s (M6-7)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  it('measures in halves below xl whatever the grid’s computed tracks read', () => {
+    stubChartWidth(328); // halves of 148 px, thirds of (328 − 64) / 3 = 88 px
+    const real = window.getComputedStyle;
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+      const style = real(el, pseudo);
+      if ((el as Element).tagName !== 'DL') return style;
+      // what a browser answers for a grid with no box: three words, two tracks
+      return {
+        ...style,
+        gridTemplateColumns: 'repeat(2, minmax(0px, 1fr))',
+      } as CSSStyleDeclaration;
+    });
+    render(
+      <AssetMetrics
+        beside
+        items={[
+          // 12 glyphs at the section step: 122.4 px, inside a half (148), wider than a third (88)
+          { label: 'Held', value: '1,234.56 CKB' },
+          { label: 'Minted', value: '#3' },
+        ]}
+      />
+    );
+    const fact = (label: string) =>
+      screen.getByText(label, { selector: 'dt' }).parentElement as HTMLElement;
+    expect(fact('Held')).not.toHaveClass('col-span-2');
     expect(fact('Minted')).not.toHaveClass('col-span-2');
   });
 });
