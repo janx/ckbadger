@@ -1110,3 +1110,29 @@ describe('the plate’s state sentence', () => {
     ]);
   });
 });
+
+// Eighth round (READ-M7 M7-3): on a phone the click made the well its square and sent its controls
+// to the square's foot: the button the reader had just tapped, now "Loading from mempool.space…",
+// was 232 px lower, and a failure's words and the retry appeared there, under the fold when the tap
+// was low on the screen. Below md the controls stand at the square's head, the button where it was
+// tapped and a failure's words under it; from md up at its foot, as before.
+describe('the well’s controls on a phone', () => {
+  const controlsOf = (c: HTMLElement) => c.querySelector('[data-well-controls]')!;
+  it('keeps the button at the square’s head below md, and its foot from md up, in every state', async () => {
+    answer({});
+    const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    // the column reversed below md: the button (after the words in the source) stands first, at
+    // the head (packed to the column's end, which reversed is the top); from md up as before
+    const atHead = ['flex-col-reverse', 'justify-end', 'md:flex-col'];
+    expect(controlsOf(container)).toHaveClass(...atHead);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    expect(controlsOf(container)).toHaveClass(...atHead);
+    const alert = await screen.findByRole('alert');
+    const controls = controlsOf(container);
+    expect(controls).toHaveClass(...atHead);
+    // the words come before the button in the source: reversed below md, under it
+    const button = screen.getByRole('button', { name: 'Load the image' });
+    expect(alert.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(controls).not.toHaveClass('flex-col');
+  });
+});

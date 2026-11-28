@@ -425,13 +425,15 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
             />
           )}
           {load.state !== 'loaded' && (
-            // in the square's foot from md up, and on a phone from the click on (a failure's words
-            // inside the square, not under it); before the click on a phone the controls are the
-            // short well itself
+            // in the square's foot from md up; on a phone at its head, the button where it was
+            // tapped and a failure's words under it (eighth round, READ-M7 M7-3: at the foot, the
+            // click sent the button 232 px down, under the fold when tapped low): the column
+            // reversed and packed to its end, which reversed is the top; inside the square from the
+            // click on, and before it on a phone the controls are the short well itself
             <div
               data-well-controls=""
               className={cn(
-                'flex flex-col items-start justify-end gap-2 p-4',
+                'flex flex-col-reverse items-start justify-end gap-2 p-4 md:flex-col',
                 clicked ? 'absolute inset-0' : 'md:absolute md:inset-0'
               )}
             >
