@@ -501,9 +501,10 @@ describe('an m-NFT renderer that names no file', () => {
   it('says a data: renderer by its type and size', () => {
     const data = `data:image/png;base64,${'A'.repeat(4000)}`;
     render(<MnftRendererPlate renderer={data} />);
-    expect(
-      screen.getByText('Its class’s renderer is on CKB, a data: address of image/png, 3,000 bytes.')
-    ).toBeInTheDocument();
+    // the size a unit of its own (the unit gate), the sentence whole
+    expect(screen.getByText(/^Its class’s renderer is on CKB/)).toHaveTextContent(
+      /^Its class’s renderer is on CKB, a data: address of image\/png, 3,000\sbytes\.$/
+    );
     expect(document.body).not.toHaveTextContent('AAAA');
   });
   it('says http:// alone as written, no file', () => {

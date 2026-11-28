@@ -37,6 +37,7 @@ import {
   LockFootnote,
 } from '@/components/asset/object-hero';
 import { formatCount } from '@/lib/format-count';
+import { unitText } from '@/components/ui/units';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
@@ -108,7 +109,8 @@ export function MnftRenderer({ renderer, subject }: { renderer: string | null; s
       : formatCount(data[0].length, 'character');
     return (
       <p className="text-text text-small max-w-measure">
-        Its class’s renderer is on CKB, a data: address of {data[1] || 'text/plain'}, {size}.
+        Its class’s renderer is on CKB, a data: address of {data[1] || 'text/plain'},{' '}
+        {unitText(size)}.
       </p>
     );
   }
