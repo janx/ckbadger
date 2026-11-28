@@ -160,9 +160,13 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
   const limit = useRef<ReturnType<typeof setTimeout> | null>(null);
   const figure = useRef<HTMLElement | null>(null);
   // the picture takes the focus the button had once it is drawn (READ-M M13: the button went, and
-  // the focus with it)
+  // the focus with it), only if the reader left it there: the button gone, the focus is on the body
+  // (or nowhere); a control the reader went to meanwhile keeps it, and the page does not scroll to
+  // the picture (second fix round, READ-M2 M2-3)
   useEffect(() => {
-    if (load.state === 'loaded') figure.current?.focus();
+    if (load.state !== 'loaded') return;
+    const at = document.activeElement;
+    if (at === null || at === document.body) figure.current?.focus({ preventScroll: true });
   }, [load.state]);
   const stopLimit = () => {
     if (limit.current !== null) clearTimeout(limit.current);

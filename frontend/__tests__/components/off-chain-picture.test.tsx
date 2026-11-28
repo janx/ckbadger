@@ -387,3 +387,37 @@ describe('the plate and its picture', () => {
     );
   });
 });
+
+// Second fix round (READ-M2 M2-3): the focus is not taken from the reader. It moves to the picture
+// after a load only if the button (or the body) still has it, and without scrolling the page.
+describe('the focus after a load', () => {
+  it('moves to the picture without scrolling when the reader stayed', async () => {
+    answer({ [one.txid]: one.raw });
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus');
+    render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    const button = screen.getByRole('button', { name: 'Load the image' });
+    button.focus();
+    fireEvent.click(button);
+    await screen.findByRole('img');
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('figure')));
+    const figure: unknown = screen.getByRole('figure');
+    const onFigure = focus.mock.calls.filter((_, i) => focus.mock.contexts[i] === figure);
+    expect(onFigure).toEqual([[{ preventScroll: true }]]);
+  });
+
+  it('leaves the focus where the reader moved it during the read', async () => {
+    answer({ [one.txid]: one.raw });
+    render(
+      <>
+        <OffChainPicture picture={inscription} subject="Object #1" />
+        <button type="button">Elsewhere</button>
+      </>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    const elsewhere = screen.getByRole('button', { name: 'Elsewhere' });
+    elsewhere.focus();
+    await screen.findByRole('img');
+    await new Promise((done) => setTimeout(done, 20));
+    expect(document.activeElement).toBe(elsewhere);
+  });
+});
