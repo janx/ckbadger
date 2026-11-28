@@ -137,11 +137,16 @@ interface ResourceBarProps {
    */
   trackWidth?: number;
   /**
-   * Inline, the width in px of the count's box beside the track (AlignedBar's `displayWidth`); a
-   * column gives its room after the track, so the count ends on the column's end. Default the
-   * scale's digits.
+   * Inline, the width in px of the count's box beside the track (AlignedBar's `displayWidth`): the
+   * digits of the column's scale, as its head's `figureWidth`. Default the scale's digits in `ch`.
    */
   figureWidth?: number;
+  /**
+   * Inline, the track takes the room its cell leaves beside the count, at least `trackWidth`
+   * (AlignedBar's `grow`; requires `figureWidth`): the last column's count then ends on the
+   * frame's edge, beside its bar (docs/RESPONSIVE_LAYOUT.md principle 6).
+   */
+  grow?: boolean;
 }
 
 /** Geometry uses numbers; the printed resource count stays an exact integer. */
@@ -153,6 +158,7 @@ export function ResourceBar({
   stacked = false,
   trackWidth,
   figureWidth,
+  grow = false,
 }: ResourceBarProps) {
   if (
     !Number.isSafeInteger(value) ||
@@ -179,6 +185,7 @@ export function ResourceBar({
         scale={scale}
         trackWidth={trackWidth}
         displayWidth={figureWidth}
+        grow={grow}
         segments={
           overhead === undefined
             ? [{ key: 'value', label, value, tone: 'data' }]
