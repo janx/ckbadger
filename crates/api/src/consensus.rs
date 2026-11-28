@@ -104,10 +104,59 @@ impl OrphanRateTarget {
     }
 }
 
+/// The proposers' share of a committed transaction's fee (RFC-0015: 40 % on
+/// mainnet, `4/10`), kept as the node's exact fraction. ckb pays it as
+/// `fee × numer / denom`, rounded down (`Capacity::safe_mul_ratio`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProposerRewardRatio {
+    numerator: u64,
+    denominator: u64,
+}
+
+impl ProposerRewardRatio {
+    /// Build the share from the node's values: a zero denominator is no
+    /// fraction, and a share above the whole fee is none ckb pays; both are
+    /// errors, not something to repair.
+    pub fn new(numerator: u64, denominator: u64) -> Result<Self, String> {
+        if denominator == 0 || numerator > denominator {
+            return Err(format!(
+                "invalid proposer_reward_ratio {numerator}/{denominator}: expected \
+                 0 <= numer <= denom, denom > 0"
+            ));
+        }
+        Ok(Self {
+            numerator,
+            denominator,
+        })
+    }
+
+    /// ckb's `Capacity::safe_mul_ratio`: `fee × numer / denom` in u64, rounded
+    /// down; an overflow is an error, as it is ckb's.
+    pub fn share(&self, fee: u64) -> Result<u64, String> {
+        fee.checked_mul(self.numerator)
+            .map(|scaled| scaled / self.denominator)
+            .ok_or_else(|| {
+                format!(
+                    "fee {fee} x {}/{} overflows a CKB capacity",
+                    self.numerator, self.denominator
+                )
+            })
+    }
+}
+
+impl std::fmt::Display for ProposerRewardRatio {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}/{}", self.numerator, self.denominator)
+    }
+}
+
 /// The consensus parameters the API derives from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsensusParams {
     pub tx_proposal_window: ProposalWindow,
+    /// The proposers' share of each fee a block's proposal reward is paid
+    /// from (`/blocks/{id}/proposal-fees` checks its basis against it).
+    pub proposer_reward_ratio: ProposerRewardRatio,
     pub orphan_rate_target: OrphanRateTarget,
     /// Serialized-size limit of a whole block, in bytes.
     pub max_block_bytes: u64,
@@ -173,6 +222,7 @@ pub fn parse_hardfork_features(result: &serde_json::Value) -> Result<Vec<Hardfor
 #[derive(Debug, Deserialize)]
 struct RpcConsensus {
     tx_proposal_window: RpcProposalWindow,
+    proposer_reward_ratio: RpcRational,
     orphan_rate_target: RpcRational,
     max_block_bytes: String,
     max_block_cycles: String,
@@ -210,6 +260,17 @@ impl ConsensusParams {
                 field(
                     &raw.tx_proposal_window.farthest,
                     "tx_proposal_window.farthest",
+                )?,
+            )
+            .map_err(|e| format!("{GET_CONSENSUS}: {e}"))?,
+            proposer_reward_ratio: ProposerRewardRatio::new(
+                field(
+                    &raw.proposer_reward_ratio.numer,
+                    "proposer_reward_ratio.numer",
+                )?,
+                field(
+                    &raw.proposer_reward_ratio.denom,
+                    "proposer_reward_ratio.denom",
                 )?,
             )
             .map_err(|e| format!("{GET_CONSENSUS}: {e}"))?,
@@ -374,10 +435,36 @@ mod tests {
         assert_eq!(params.tx_proposal_window.farthest(), 10);
         assert_eq!(params.orphan_rate_target.numerator(), 1);
         assert_eq!(params.orphan_rate_target.denominator(), 40);
+        assert_eq!(
+            params.proposer_reward_ratio,
+            ProposerRewardRatio::new(4, 10).unwrap()
+        );
         assert_eq!(params.max_block_bytes, 597_000);
         assert_eq!(params.max_block_cycles, 3_500_000_000);
         assert_eq!(params.max_block_proposals_limit, 1500);
         assert_eq!(params.epoch_duration_target_secs, 14_400);
+    }
+
+    /// Lane Q, second fix round (READ-Q2 Q2-3): the proposers' share, as ckb
+    /// pays it: `fee × 4 / 10` rounded down, an overflow an error; a
+    /// fraction that is no share is refused.
+    #[test]
+    fn proposer_share_is_cbks_rounded_down_fraction() {
+        let ratio = ProposerRewardRatio::new(4, 10).unwrap();
+        assert_eq!(ratio.share(70_000), Ok(28_000));
+        assert_eq!(ratio.share(40_001), Ok(16_000));
+        assert_eq!(ratio.share(1), Ok(0));
+        assert!(ratio.share(u64::MAX).is_err());
+        assert_eq!(ratio.to_string(), "4/10");
+        assert!(ProposerRewardRatio::new(4, 0).is_err());
+        assert!(ProposerRewardRatio::new(11, 10).is_err());
+        let mut result = mainnet_result();
+        result
+            .as_object_mut()
+            .unwrap()
+            .remove("proposer_reward_ratio");
+        let err = ConsensusParams::from_get_consensus(&result).unwrap_err();
+        assert!(err.contains("proposer_reward_ratio"), "{err}");
     }
 
     #[test]

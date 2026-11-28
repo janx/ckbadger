@@ -405,6 +405,27 @@ pub(crate) fn canonical_zone(
     Ok(zone_from_rows(&own, uncles))
 }
 
+/// Of the commitments one id of block `N`'s zone names ([`resolve_proposals`],
+/// chain order), the one CKB pays `N`'s proposal reward for, if any: ckb's
+/// `proposal_reward` walks `N`'s window from its last block back and takes the
+/// id out of `N`'s proposals at the FIRST transaction it meets under it, block
+/// order inside a block, so of the commitments inside the window it is the one
+/// in the latest block, the first by index there (READ-Q2 Q2-3: two
+/// transactions under one id, both committed in the window, were both
+/// counted). It is paid only when `N`'s proposal is the earliest in its range
+/// (`committed_on` none); the caller asks that.
+pub(crate) fn paid_commitment(commitments: &[ProposalCommitment]) -> Option<&ProposalCommitment> {
+    let last = commitments
+        .iter()
+        .filter(|c| c.in_window)
+        .map(|c| c.block_number)
+        .max()?;
+    commitments
+        .iter()
+        .filter(|c| c.in_window && c.block_number == last)
+        .min_by_key(|c| c.tx_index)
+}
+
 /// [`resolve_proposals`] over the store and the node, in the store's view up
 /// to `tip` (the request's pinned read): the candidates are the store's hash
 /// prefix read for every id of `zone` (one iterator), the range zones
@@ -515,6 +536,30 @@ mod tests {
         })
         .unwrap();
         assert_eq!(hit, None);
+    }
+
+    /// READ-Q2 Q2-3: ckb pays one commitment an id, the first its reward walk
+    /// meets from the window's last block back: the latest block's, the first
+    /// by index there; a commitment outside the window is never it.
+    #[test]
+    fn the_paid_commitment_is_the_latest_blocks_first_inside_the_window() {
+        let at = |block_number: i64, tx_index: i32, in_window: bool| ProposalCommitment {
+            tx_hash: [tx_index as u8; 32],
+            block_number,
+            tx_index,
+            in_window,
+            committed_on: None,
+        };
+        assert_eq!(paid_commitment(&[]), None);
+        assert_eq!(paid_commitment(&[at(99, 1, false)]), None);
+        assert_eq!(
+            paid_commitment(&[at(103, 1, true), at(106, 1, true), at(113, 1, false)]),
+            Some(&at(106, 1, true))
+        );
+        assert_eq!(
+            paid_commitment(&[at(104, 2, true), at(104, 1, true)]),
+            Some(&at(104, 1, true))
+        );
     }
 
     #[test]

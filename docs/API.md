@@ -482,6 +482,19 @@ number + farthest`, `+2..=+10` on mainnet) committed it, else it was committed b
   one resolver (`proposal_window::resolve_block_proposals`: `/proposal-fees`, `/graph/proposals`,
   `/pipeline`). A committed transaction with no proposal
   in its range, or an index row not under its id, is a `500` naming it.
+- `ProposalFeesResponse` (`/blocks/{id}/proposal-fees`) — `{number, hash, commitWindow: {from, to},
+complete, fees, transactionsCount, committedIn, transactions}`: the fees the block's proposal
+  reward is paid from, from the same resolver. Per id of the block's zone it counts the one
+  commitment CKB pays for (ckb `RewardCalculator::proposal_reward` walks the window from its last
+  block back and takes the id out at the first transaction it meets, block order inside a block):
+  the commitment inside the window in the latest block, the first by index there, when this
+  block's proposal is the earliest in its range (`committedOn` `null`). Two transactions under one
+  id, both committed in the window, count once. `complete` once the store holds the window's last
+  block (the proposals answer's `window.closed`, one fact). Once the store holds the block that
+  finalizes this block's reward (`number + farthest + 1`) and it is the block the node names as
+  `finalized_at`, the sum of each counted fee's proposer share (`proposer_reward_ratio`, 4/10,
+  rounded down per fee as ckb rounds) is checked against the node's `get_block_economic_state`
+  `miner_reward.proposal`: a difference is a `500` naming both figures.
 
 ---
 

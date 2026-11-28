@@ -1607,6 +1607,7 @@ mod tests {
     fn consensus(max_block_proposals_limit: u64) -> ConsensusParams {
         ConsensusParams {
             tx_proposal_window: mainnet_window(),
+            proposer_reward_ratio: crate::consensus::ProposerRewardRatio::new(4, 10).unwrap(),
             orphan_rate_target: OrphanRateTarget::new(1, 40).unwrap(),
             max_block_bytes: 1_000,
             max_block_cycles: 1_000,

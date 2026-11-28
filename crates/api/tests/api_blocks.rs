@@ -1925,6 +1925,18 @@ async fn canonical_chain_router(store: Arc<CkbadgerStore>, chain: TestCkbChain) 
 /// - block 95 proposing b first,
 /// - a committed in 103, b in 104, d in 106, c never.
 async fn proposal_fee_fixture(top: u64) -> (axum::Router, [ckb_types::core::TransactionView; 4]) {
+    let (store, chain, txs) = proposal_fee_chain(top);
+    (canonical_chain_router(store, chain).await, txs)
+}
+
+/// The chain and store of [`proposal_fee_fixture`].
+fn proposal_fee_chain(
+    top: u64,
+) -> (
+    Arc<CkbadgerStore>,
+    TestCkbChain,
+    [ckb_types::core::TransactionView; 4],
+) {
     use ckb_types::{core, prelude::*};
     let [a, b, c, d]: [core::TransactionView; 4] = proposal_fixture_txs(4).try_into().unwrap();
     let fees: std::collections::HashMap<[u8; 32], i64> = [
@@ -1945,7 +1957,7 @@ async fn proposal_fee_fixture(top: u64) -> (axum::Router, [ckb_types::core::Tran
         106 => builder.transaction(d.clone()),
         _ => builder,
     });
-    (canonical_chain_router(store, chain).await, [a, b, c, d])
+    (store, chain, [a, b, c, d])
 }
 
 /// BA-13: "of 0.00031647 in fees of the 2 transactions it proposed, committed
@@ -1955,7 +1967,14 @@ async fn proposal_fee_fixture(top: u64) -> (axum::Router, [ckb_types::core::Tran
 #[tokio::test]
 async fn block_proposal_fees_are_the_txs_it_proposed_first_and_where_committed() {
     use ckb_types::prelude::*;
-    let (app, [a, _b, _c, d]) = proposal_fee_fixture(111).await;
+    let (store, chain, [a, _b, _c, d]) = proposal_fee_chain(111);
+    // the store holds 111, the block that finalizes 100's reward: the basis is checked against
+    // the node's proposal reward, ⌊10,000 × 0.4⌋ + ⌊40,001 × 0.4⌋ = 20,000 (READ-Q2 Q2-3)
+    let block_100 = store.get_block_header(100).unwrap().unwrap().hash;
+    let block_111 = store.get_block_header(111).unwrap().unwrap().hash;
+    let server = MockServer::start().await;
+    mount_proposal_reward(&server, &block_100, &block_111, 20_000).await;
+    let app = canonical_chain_router_with_rpc(store, chain, &server).await;
     let (status, json) = get_json(&app, "/blocks/100/proposal-fees").await;
     assert_eq!(status, StatusCode::OK, "{json}");
     let hex = |bytes: &[u8]| format!("0x{}", hex::encode(bytes));
@@ -1991,6 +2010,229 @@ async fn block_proposal_fees_say_when_the_window_is_still_open() {
     assert_eq!(json["complete"], false, "{json}");
     assert_eq!(json["fees"], "10000", "{json}");
     assert_eq!(json["committedIn"], serde_json::json!([103]));
+}
+
+/// [`canonical_chain_router`] whose node RPC is `rpc`.
+async fn canonical_chain_router_with_rpc(
+    store: Arc<CkbadgerStore>,
+    chain: TestCkbChain,
+    rpc: &MockServer,
+) -> axum::Router {
+    let mut config = test_config_with_ckb_db_path(
+        store.clone(),
+        store,
+        chain.path.clone(),
+        Some(chain.cleanup.clone()),
+    );
+    config.ckb_rpc_url = rpc.uri();
+    create_router(config).await
+}
+
+/// One transaction row of the store (its transaction index and hash map
+/// rows), as the indexer writes a committed transaction.
+fn put_store_tx(store: &CkbadgerStore, hash: [u8; 32], block: i64, index: i32, fee: i64) {
+    let mut batch = StoreBatch::new(store);
+    batch.put_tx_index(
+        block,
+        index,
+        &TxIndexEntry {
+            tx_hash: hash,
+            is_cellbase: false,
+            timestamp: 1_700_000_000_000 + block * 10_000,
+            inputs_count: 1,
+            outputs_count: 1,
+            fee,
+            tx_size: 200,
+            cycles: None,
+            semantic_tags: 0,
+        },
+    );
+    batch.put_tx_hash_map(&hash, block, index);
+    batch.commit().unwrap();
+}
+
+/// Lane Q, second fix round (READ-Q2 Q2-3): block 100 proposes a and b; a is
+/// committed in 103 and `twin_a`, another transaction under a's short id, in
+/// 106; b is committed in 104 and `twin_b`, under b's id, after it in 104.
+/// Both commitments of each id lie inside 100's window, 100 the earliest
+/// proposer of each.
+struct FeeTwins {
+    store: Arc<CkbadgerStore>,
+    chain: TestCkbChain,
+    a: ckb_types::core::TransactionView,
+    b: ckb_types::core::TransactionView,
+    twin_a: [u8; 32],
+    twin_b: [u8; 32],
+}
+
+fn fee_twins(top: u64) -> FeeTwins {
+    use ckb_types::prelude::*;
+    let [a, b]: [ckb_types::core::TransactionView; 2] = proposal_fixture_txs(2).try_into().unwrap();
+    let fees: std::collections::HashMap<[u8; 32], i64> =
+        [(a.hash().unpack(), 10_000), (b.hash().unpack(), 20_000)].into();
+    let (store, chain) = seed_canonical_chain(90..=top, &fees, |number, builder| match number {
+        100 => builder
+            .proposal(a.proposal_short_id())
+            .proposal(b.proposal_short_id()),
+        103 => builder.transaction(a.clone()),
+        104 => builder.transaction(b.clone()),
+        _ => builder,
+    });
+    let mut twin_a = [0x7Au8; 32];
+    twin_a[..10].copy_from_slice(a.proposal_short_id().as_slice());
+    let mut twin_b = [0x7Bu8; 32];
+    twin_b[..10].copy_from_slice(b.proposal_short_id().as_slice());
+    put_store_tx(&store, twin_a, 106, 1, 70_000);
+    put_store_tx(&store, twin_b, 104, 2, 90_000);
+    FeeTwins {
+        store,
+        chain,
+        a,
+        b,
+        twin_a,
+        twin_b,
+    }
+}
+
+/// CKB pays a block's proposal reward once an id (ckb `proposal_reward`: the
+/// window is walked from its last block back and the id is taken out at the
+/// first transaction met, block order inside a block): of two transactions
+/// under one id the one in the later block, the first by index when both are
+/// in one. The basis counts that one, where it summed both (READ-Q2 Q2-3).
+#[tokio::test]
+async fn the_fee_basis_counts_the_one_commitment_an_id_ckb_pays_for() {
+    use ckb_types::prelude::*;
+    let FeeTwins {
+        store,
+        chain,
+        a,
+        b,
+        twin_a,
+        twin_b,
+    } = fee_twins(110);
+    let app = canonical_chain_router(store, chain).await;
+    // the proposals route states all four (RFC 0020: all of them are proposed)
+    let (_, proposals) = get_json(&app, "/blocks/100/proposals").await;
+    let named: Vec<&serde_json::Value> = proposals["proposals"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|row| row["commitments"].as_array().unwrap())
+        .collect();
+    assert_eq!(named.len(), 4, "{proposals}");
+    let (status, json) = get_json(&app, "/blocks/100/proposal-fees").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["complete"], true, "{json}");
+    assert_eq!(
+        json["fees"], "90000",
+        "twin_a's 70,000 and b's 20,000: {json}"
+    );
+    assert_eq!(json["transactionsCount"], 2, "{json}");
+    assert_eq!(json["committedIn"], serde_json::json!([104, 106]), "{json}");
+    let rows: Vec<(String, String, i64, String)> = json["transactions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| {
+            (
+                row["proposalId"].as_str().unwrap().to_string(),
+                row["txHash"].as_str().unwrap().to_string(),
+                row["committedIn"].as_i64().unwrap(),
+                row["fee"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        rows,
+        vec![
+            (
+                hex0x(a.proposal_short_id().as_slice()),
+                hex0x(&twin_a),
+                106,
+                "70000".to_string()
+            ),
+            (
+                hex0x(b.proposal_short_id().as_slice()),
+                hex0x(&tx_hash_of(&b)),
+                104,
+                "20000".to_string()
+            ),
+        ]
+    );
+    assert!(!json.to_string().contains(&hex::encode(twin_b)), "{json}");
+}
+
+/// The node's `get_block_economic_state` of block 100, finalized at
+/// `finalized_at`, whose proposal reward is `proposal`.
+async fn mount_proposal_reward(
+    server: &MockServer,
+    block_100: &[u8],
+    finalized_at: &[u8],
+    proposal: u64,
+) {
+    mount_consensus_rpc(server, mainnet_get_consensus_result()).await;
+    mount_block_economic_state_rpc_with(
+        server,
+        &[(&hex0x(block_100), &hex0x(finalized_at))],
+        MockMinerReward {
+            proposal,
+            ..MOCK_MINER_REWARD
+        },
+        std::time::Duration::ZERO,
+    )
+    .await;
+}
+
+/// Once the store holds the block that finalizes block 100's reward (111,
+/// the window's last block and one more), the basis is checked against the
+/// node's own figure: the sum of ⌊fee × 4/10⌋ over the counted transactions
+/// is the reward's proposal part (READ-Q2 Q2-3): ⌊70,000 × 0.4⌋ + ⌊20,000 ×
+/// 0.4⌋ = 36,000.
+#[tokio::test]
+async fn a_finalized_fee_basis_is_the_nodes_proposal_reward() {
+    let FeeTwins { store, chain, .. } = fee_twins(111);
+    let block_100 = store.get_block_header(100).unwrap().unwrap().hash;
+    let block_111 = store.get_block_header(111).unwrap().unwrap().hash;
+    let server = MockServer::start().await;
+    mount_proposal_reward(&server, &block_100, &block_111, 36_000).await;
+    let app = canonical_chain_router_with_rpc(store, chain, &server).await;
+    let (status, json) = get_json(&app, "/blocks/100/proposal-fees").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["fees"], "90000", "{json}");
+}
+
+/// A basis the node's reward contradicts (a wrong basis, or a wrong fee in
+/// the store) fails naming the block and both figures, where it stood beside
+/// the right reward.
+#[tokio::test]
+async fn a_fee_basis_the_nodes_proposal_reward_contradicts_fails_naming_both() {
+    let FeeTwins { store, chain, .. } = fee_twins(111);
+    let block_100 = store.get_block_header(100).unwrap().unwrap().hash;
+    let block_111 = store.get_block_header(111).unwrap().unwrap().hash;
+    let server = MockServer::start().await;
+    mount_proposal_reward(&server, &block_100, &block_111, 36_001).await;
+    let app = canonical_chain_router_with_rpc(store, chain, &server).await;
+    let (status, json) = get_json(&app, "/blocks/100/proposal-fees").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    let message = json["message"].as_str().unwrap();
+    for needle in ["block 100", "36000", "36001"] {
+        assert!(message.contains(needle), "{needle} in {message}");
+    }
+}
+
+/// The node's reward is of the chain whose block finalized it; a block the
+/// store does not hold (a reorg the store has not caught up with) is another
+/// chain's, and the two figures are not compared.
+#[tokio::test]
+async fn a_reward_finalized_on_a_chain_the_store_does_not_hold_is_not_compared() {
+    let FeeTwins { store, chain, .. } = fee_twins(111);
+    let block_100 = store.get_block_header(100).unwrap().unwrap().hash;
+    let server = MockServer::start().await;
+    mount_proposal_reward(&server, &block_100, &[0xEE; 32], 36_001).await;
+    let app = canonical_chain_router_with_rpc(store, chain, &server).await;
+    let (status, json) = get_json(&app, "/blocks/100/proposal-fees").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["fees"], "90000", "{json}");
 }
 
 /// ckb counts no proposal of the genesis block ("H(p) > H(0)": the reward
@@ -2061,6 +2303,15 @@ fn fate_txs() -> FateTxs {
 /// The proposal-fate chain `90..=top` (window {2, 10}), plus `extra` hash-map
 /// rows: other canonical transactions whose hashes the test chooses.
 async fn proposal_fate_fixture(top: u64, extra: &[([u8; 32], i64, i32)]) -> axum::Router {
+    let (store, chain) = proposal_fate_chain(top, extra);
+    canonical_chain_router(store, chain).await
+}
+
+/// The chain and store of [`proposal_fate_fixture`].
+fn proposal_fate_chain(
+    top: u64,
+    extra: &[([u8; 32], i64, i32)],
+) -> (Arc<CkbadgerStore>, TestCkbChain) {
     let FateTxs { a, b, c, d, e, f } = fate_txs();
     let (store, chain) =
         seed_canonical_chain(
@@ -2092,7 +2343,7 @@ async fn proposal_fate_fixture(top: u64, extra: &[([u8; 32], i64, i32)]) -> axum
         batch.put_tx_hash_map(hash, *block, *index);
     }
     batch.commit().unwrap();
-    canonical_chain_router(store, chain).await
+    (store, chain)
 }
 
 fn hex0x(bytes: &[u8]) -> String {
@@ -2242,7 +2493,14 @@ async fn a_proposal_committed_after_its_window_on_a_later_proposal() {
 #[tokio::test]
 async fn a_proposal_never_committed_with_its_window_closed() {
     let FateTxs { d, .. } = fate_txs();
-    let app = proposal_fate_fixture(115, &[]).await;
+    let (store, chain) = proposal_fate_chain(115, &[]);
+    // the store holds 111, which finalizes 100's reward: the fee basis (a's and b's fees, 0 in
+    // this fixture) is checked against the node's proposal reward (READ-Q2 Q2-3)
+    let block_100 = store.get_block_header(100).unwrap().unwrap().hash;
+    let block_111 = store.get_block_header(111).unwrap().unwrap().hash;
+    let server = MockServer::start().await;
+    mount_proposal_reward(&server, &block_100, &block_111, 0).await;
+    let app = canonical_chain_router_with_rpc(store, chain, &server).await;
     assert_eq!(fate_of(&fate_row(&app, 100, &d).await), nothing());
     // Lane Q fix round (READ-Q Q2): the proposals answer states its window itself, closed once the
     // store holds its last block, so the row's "not committed" needs no other read
