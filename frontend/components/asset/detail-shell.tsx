@@ -358,8 +358,13 @@ export function AssetMetrics({
             data-wide={m.wide ? '' : undefined}
             className={cn(
               'min-w-0',
-              (m.wide || tooWide.has(m.label)) &&
-                (beside ? 'col-span-2 xl:col-span-1' : 'col-span-2 lg:col-span-1')
+              // beside a picture, a fact the measure gives the row takes two of the three tracks
+              // from xl, where the measure is taken in thirds (lane M, eighth round, READ-M7 M7-5:
+              // it kept its third, and the measure decided nothing there); a sentence's fact is one
+              beside && tooWide.has(m.label)
+                ? 'col-span-2'
+                : (m.wide || tooWide.has(m.label)) &&
+                    (beside ? 'col-span-2 xl:col-span-1' : 'col-span-2 lg:col-span-1')
             )}
             title={m.title}
           >

@@ -105,9 +105,11 @@ describe('AssetMetrics beside a picture: no half row left empty (C11)', () => {
     );
     const fact = (label: string) =>
       screen.getByText(label, { selector: 'dt' }).parentElement as HTMLElement;
-    expect(fact('Class')).toHaveClass('col-span-2', 'xl:col-span-1');
+    // re-pinned on purpose (eighth round, READ-M7 M7-5): no xl:col-span-1 on a fact the measure
+    // gives the row (from xl the measure is taken in thirds, and such a fact takes two)
+    expect(fact('Class')).toHaveClass('col-span-2');
     // Owner would stand beside nothing: it takes the row
-    expect(fact('Owner')).toHaveClass('col-span-2', 'xl:col-span-1');
+    expect(fact('Owner')).toHaveClass('col-span-2');
     // Issued and Standard fill one row; the wide fact after them leaves no hole
     expect(fact('Issued')).not.toHaveClass('col-span-2');
     expect(fact('Standard')).not.toHaveClass('col-span-2');
@@ -166,7 +168,11 @@ describe('AssetMetrics: a phrase that stays whole, and the columns it is measure
         ]}
       />
     );
-    expect(fact('Held')).toHaveClass('col-span-2', 'xl:col-span-1');
+    // re-pinned on purpose (eighth round, READ-M7 M7-5): a fact the measure gives the row takes two
+    // of the three tracks from xl (it kept its third, `xl:col-span-1`, and the measure decided
+    // nothing there)
+    expect(fact('Held')).toHaveClass('col-span-2');
+    expect(fact('Held')).not.toHaveClass('xl:col-span-1');
     // a row of three: the fact before it is not given the row (the half-row rule is two tracks')
     expect(fact('Owner')).not.toHaveClass('col-span-2');
     expect(fact('Minted')).not.toHaveClass('col-span-2');
@@ -280,5 +286,41 @@ describe('AssetMetrics: a lock named by its code hash in a note', () => {
       screen.getByText(label, { selector: 'dt' }).parentElement as HTMLElement;
     expect(fact('Issuer')).toHaveClass('col-span-2', 'lg:col-span-1');
     expect(fact('Holders')).not.toHaveClass('col-span-2');
+  });
+});
+
+// Eighth round (READ-M7 M7-5): beside a picture, a fact whose note is a sentence (`wide`) is one
+// column of three from xl, as before; one the measure gives the row takes two of the three.
+describe('AssetMetrics beside a picture from xl (M7-5)', () => {
+  const width = Object.getOwnPropertyDescriptor(window, 'innerWidth')!;
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    Object.defineProperty(window, 'innerWidth', width);
+  });
+  it('gives two of three tracks to a fact too wide for a third, and one to a sentence’s fact', () => {
+    stubChartWidth(900); // thirds of (900 − 64) / 3 = 278.7 px
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 });
+    render(
+      <AssetMetrics
+        beside
+        items={[
+          // 36 glyphs at the note's step (7.8 a glyph): 280.8 px, wider than a third
+          {
+            label: 'Minted',
+            value: '#1',
+            note: [<NoBreak key="p">1,234,567,890 transfers since minting</NoBreak>],
+          },
+          { label: 'Transactions', value: '6', note: 'a sentence', wide: true },
+          { label: 'Held', value: '3' },
+        ]}
+      />
+    );
+    const fact = (label: string) =>
+      screen.getByText(label, { selector: 'dt' }).parentElement as HTMLElement;
+    expect(fact('Minted')).toHaveClass('col-span-2');
+    expect(fact('Minted')).not.toHaveClass('xl:col-span-1');
+    expect(fact('Transactions')).toHaveClass('col-span-2', 'xl:col-span-1');
+    expect(fact('Held')).not.toHaveClass('col-span-2');
   });
 });
