@@ -314,8 +314,11 @@ export function ObjectGeneticsView({
                   A lane is one gene, a band one of its variants, as wide as its share
                   {lanes.rows.some((row) => row.genes.length > 1) &&
                     '; a run’s lane, the objects that carry all its values'}
-                  {lanes.rows.some(laneFolds) &&
-                    `; past ${LANE_BANDS} variants, the rarest are one band`}
+                  {lanes.rows.some(laneFolds) && (
+                    <>
+                      ; past {unitText(formatCount(LANE_BANDS, 'variant'))}, the rarest are one band
+                    </>
+                  )}
                   ; this object’s band is lit, from its tick.
                 </p>
               </>
