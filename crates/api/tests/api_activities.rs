@@ -3181,6 +3181,9 @@ async fn object_item_deltas_name_collection_class_and_composition() {
             "class": "object",
             "composition": null,
             "role": "mnft_token",
+            // re-pinned on purpose (polish lane S, item 2): its index in its class, which its
+            // class's page names it by ("<class name> #7"), as the class's list does
+            "tokenIndex": 7,
         },
     ]);
 

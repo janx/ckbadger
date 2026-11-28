@@ -238,6 +238,12 @@ Each item a transaction moves is one `ItemDeltaResponse`, tagged by `kind`:
   the store does not hold yet carries it too. `.cell`, `.bit` and short did:ckb ids are all 20
   bytes, so the id alone cannot say which item page it belongs to.
 
+- `tokenIndex` on an object delta of an m-NFT token (`role: "mnft_token"`) is its index in its
+  class, as the indexer read it from the token's type args (the m-NFT row's `token_index`, read
+  with the row the delta's `collection` comes from: no further read). Its own page, its class's
+  item list and its class's feed name it `<class name> #<index>` (polish lane S: the class's feed
+  named it by its id). Absent on every other object delta.
+
 ---
 
 ### assets (crates/api/src/routes/assets.rs)

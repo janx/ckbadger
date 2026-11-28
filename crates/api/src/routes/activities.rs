@@ -282,6 +282,11 @@ pub enum ItemDeltaResponse {
         /// (`ObjectDeltaRole::as_str`); `null` only on a pool row whose object
         /// is not indexed yet. A cluster's `collection` is the cluster itself.
         role: Option<&'static str>,
+        /// An m-NFT token's index in its class
+        /// (`transaction_cells::ObjectDeltaContext::token_index`); absent for
+        /// every other object.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        token_index: Option<u32>,
     },
     #[serde(rename = "identity", rename_all = "camelCase")]
     Identity {
@@ -1044,6 +1049,7 @@ fn convert_item_delta(
                 class: context.class,
                 composition: context.composition,
                 role: context.role,
+                token_index: context.token_index,
             })
         }
         ItemKind::Identity(standard) => Ok(ItemDeltaResponse::Identity {
@@ -3232,6 +3238,7 @@ mod tests {
             class: "object",
             composition: None,
             role: None,
+            token_index: None,
         };
         let json = serde_json::to_string(&object).unwrap();
         assert!(json.contains("\"objectId\""), "missing objectId: {}", json);
