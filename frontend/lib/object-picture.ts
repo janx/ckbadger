@@ -62,20 +62,17 @@ export function pictureAt(uri: string): ObjectPicture | null {
   return null;
 }
 
-/**
- * The media profile's source locations that are a decoded DOB's trait values: the decode worker's
- * (`dob_decoded_trait`) and the indexer's own DOB/0 reading of the DNA (`dob0_trait`). Not taken:
- * `payload_text`, `payload_cid`, `content_type_param` (strings found in or about a content the
- * page may draw), `dob_svg` (a layer of a DOB/1 SVG, not the picture), `renderer` (an m-NFT's).
- */
-export const DOB_TRAIT_SOURCES: ReadonlySet<string> = new Set(['dob_decoded_trait', 'dob0_trait']);
-
 const SVG = /^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/i;
-const HREF = /\b(?:xlink:)?href\s*=\s*(["'])(.*?)\1/gi;
+/**
+ * A layer of a DOB/1 SVG: the address an `<image>`, `<feImage>` or `<use>` draws (second fix round,
+ * READ-M2 M2-4: every `href` was taken, so an `<a href>` around a picture on CKB made it "a file
+ * outside CKB"). The element is matched to its first `>`; the address is its `href` or `xlink:href`.
+ */
+const LAYER = /<(?:image|feImage|use)\b[^>]*?\s(?:xlink:)?href\s*=\s*(["'])(.*?)\1/gi;
 
 /** The picture a DOB/1 decoder's SVG draws: null when it draws nothing from off CKB. */
 function layeredPicture(markup: string): ObjectPicture | null {
-  const external = [...markup.matchAll(HREF)]
+  const external = [...markup.matchAll(LAYER)]
     .map((m) => m[2].trim())
     .filter((href) => !ON_CKB.test(href) && !href.startsWith('#'));
   if (external.length === 0) return null;
@@ -90,25 +87,21 @@ function layeredPicture(markup: string): ObjectPicture | null {
 }
 
 /**
- * Where a Spore object's picture is, from its media profile and its decoded traits (undefined while
- * they are not read, or for an object that is no DOB), given whether the page draws a picture of it
- * from CKB (`detectPreview`); null when its picture is not off CKB.
+ * Where a Spore object's picture is, from its decoded traits (undefined while they are not read, or
+ * for an object that is no DOB): a DOB/1 decoder's `IMAGE` SVG over its layers, then a DOB/0's
+ * render hint `prev.bg` (with `prev.type` "image"), then nothing; null when its picture is not off
+ * CKB. There is no last branch (second fix round, READ-M2 M2-4): a media source the indexer found
+ * in a trait's text met no live object and could still call a link a picture.
  */
 export function objectPicture(
-  profile: MediaProfile | null | undefined,
-  traits: readonly { name: string; value: string }[] | undefined,
-  drawsOnCkb: boolean
+  traits: readonly { name: string; value: string }[] | undefined
 ): ObjectPicture | null {
   const trait = (name: string) => traits?.find((t) => t.name === name)?.value;
   const image = trait('IMAGE');
   if (image !== undefined && SVG.test(image)) return layeredPicture(image);
   const background = trait('prev.bg');
   if (trait('prev.type') === 'image' && background !== undefined) return pictureAt(background);
-  if (drawsOnCkb) return null;
-  const source = profile?.sources.find(
-    (s) => DOB_TRAIT_SOURCES.has(s.sourceLocation) && !ON_CKB.test(s.uri.trim())
-  );
-  return source ? pictureAt(source.uri) : null;
+  return null;
 }
 
 /** A file's bytes as a `data:` address, for a layer written into its SVG. */
@@ -139,7 +132,7 @@ export async function fetchPicture(
     );
   const files: PictureFile[] = [];
   for (const layer of picture.layers) files.push(await fetchInscription(layer, network, signal));
-  const svg = picture.markup.replace(HREF, (whole, _quote: string, href: string) => {
+  const svg = picture.markup.replace(LAYER, (whole, _quote: string, href: string) => {
     const inscription = parseBtcfsUri(href.trim());
     if (!inscription) return whole;
     const at = picture.layers.findIndex(

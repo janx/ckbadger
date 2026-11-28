@@ -1,7 +1,7 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { render, screen, within } from '@/__tests__/utils/test-utils';
 import { ObjectMedia } from '@/components/asset/object-media';
-import type { SporeDetail } from '@/lib/api';
+import type { SporeDetail, SporeDobDecoded } from '@/lib/api';
 import { bitcoinTxHref, omigaDobHref, parseBtcfsUri } from '@/lib/btcfs';
 import { fullText } from '@/__tests__/utils/full-text';
 
@@ -35,6 +35,24 @@ const object: SporeDetail = {
     issues: [],
   },
 };
+/**
+ * A decoded DOB/0 whose render hints name its picture (prev.type image, prev.bg it): the one way a
+ * DOB/0 object names a picture off CKB (second fix round, READ-M2 M2-4: a media source alone names
+ * none, so each plate test below names its picture so).
+ */
+const namedBy = (bg: string): SporeDobDecoded => ({
+  status: 'decoded',
+  sporeId: object.sporeId,
+  contentType: 'dob/0',
+  dnaHex: '0x00',
+  traits: [
+    { name: 'prev.type', value: 'image' },
+    { name: 'prev.bg', value: bg },
+  ],
+  issues: [],
+  media: [],
+  render: null,
+});
 // Re-pinned on purpose (polish 2026-11-26, finding 4.6, ruling 5: "the page itself still fetches
 // nothing off-chain; the reader clicks once, the image loads in the page; the choice is not
 // remembered"): the media column is the plate that says where the image is, at its left edge, over
@@ -48,16 +66,7 @@ it('presents Bitcoin media as the plate that says where the image is, fetching n
       // a DOB, whose content is its DNA (an image/png content would be drawn from CKB: READ-M M2)
       object={{ ...object, contentType: 'dob/0' }}
       contentHex="0x00"
-      decoded={{
-        status: 'decoded',
-        sporeId: object.sporeId,
-        contentType: 'dob/0',
-        dnaHex: '0x00',
-        traits: [],
-        issues: [],
-        media: [],
-        render: null,
-      }}
+      decoded={namedBy(`btcfs://${txid}i0`)}
     />
   );
   // OB-2: browsers cannot open btcfs://; the inscription is read on its Bitcoin transaction.
@@ -211,6 +220,7 @@ it('names the picture’s reference on the plate, the rest in the disclosure (PB
         },
       }}
       contentHex={null}
+      decoded={namedBy(`btcfs://${txid}i0`)}
     />
   );
   const box = screen.getByRole('figure');
@@ -354,6 +364,7 @@ it('reads a ;-list of inscriptions one reading each, and keeps the notice for a 
         },
       }}
       contentHex={null}
+      decoded={namedBy(list)}
     />
   );
   const box = screen.getByRole('figure');

@@ -209,7 +209,23 @@ it('fails with item context when capacity violates the occupied invariant', asyn
 // where the image is and loads it on the reader's click; Omiga's page is one quiet way onward under
 // it (it was the frame's filled "View image ↗" button). Still one link to Omiga on the page, none
 // in the h1 row, and no image before the click.
-it('presents a btcfs source of its decoded traits on the plate, fetching nothing', async () => {
+// Re-pinned on purpose by the second fix round (READ-M2 M2-4): the picture is what the decoded
+// traits name (prev.type image, prev.bg the inscription); a media source alone names none.
+it('presents the picture its decoded traits name on the plate, fetching nothing', async () => {
+  const bg = `btcfs://${'0bfb'.padEnd(60, '0')}5719i0`;
+  vi.mocked(api.getSporeObjectDecoded).mockResolvedValue({
+    status: 'decoded',
+    sporeId: id,
+    contentType: 'dob/0',
+    dnaHex: '0x01',
+    traits: [
+      { name: 'prev.type', value: 'image' },
+      { name: 'prev.bg', value: bg },
+    ],
+    media: [],
+    render: null,
+    issues: [],
+  });
   vi.mocked(api.getSporeObject).mockResolvedValue({
     ...sporeDetailProducer,
     mediaProfile: {

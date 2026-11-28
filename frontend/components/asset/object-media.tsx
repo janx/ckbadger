@@ -99,7 +99,7 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
   // what the page draws from CKB comes first (fix round, READ-M M2): the cell's own image or SVG,
   // the decoder's stored image, its render; a picture a decoded DOB names off CKB decides before it
   const onCkb = detectPreview(object.contentType, bytes, decoded);
-  const picture = objectPicture(profile, decoded?.traits, onCkb !== null);
+  const picture = objectPicture(decoded?.traits);
   // the inscription the plate names is read there; every other Bitcoin reference is read in the
   // disclosure that follows the plate (PB-15)
   const named =
