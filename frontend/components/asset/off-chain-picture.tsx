@@ -158,6 +158,28 @@ export interface OffChainPictureProps {
  */
 const LIMIT_WORDS = `${REQUEST_LIMIT_MS / 1000} seconds`;
 
+/**
+ * What the plate says of an inscription's host, by what happened (fourth fix round, READ-M4 M4-3):
+ * a click is named only where a control stands; after it, whether the host was asked and what it
+ * sent was read and drawn.
+ */
+function inscriptionWords(host: string, load: Load, asked: boolean, read: boolean): string {
+  if (load.state === 'idle') return `A click reads it from ${host}, as that host sends it`;
+  if (load.state === 'loading') return `Reading it from ${host}, as that host sends it`;
+  if (load.state === 'loaded' || read) return `Read from ${host}, as that host sent it`;
+  if (load.again) return `A click reads it from ${host} again, as that host sends it`;
+  return asked ? `Asked of ${host}, as that host sends it` : `This page did not ask ${host} for it`;
+}
+
+/** The same of a web file's host: asked on the click, or a click to come. */
+function webWords(host: string, load: Load, asked: boolean): string {
+  if (!asked)
+    return `A click asks ${host} for it, with no referrer. Until then this page fetches nothing from it, and it keeps nothing.`;
+  if (load.state === 'failed')
+    return `Asked of ${host}, with no referrer; ${load.again ? 'a click asks again. ' : ''}This page keeps nothing.`;
+  return `Asked of ${host} on the click, with no referrer; this page keeps nothing.`;
+}
+
 export function OffChainPicture(props: OffChainPictureProps) {
   // the plate's state is its picture's: another picture is another plate (READ-M M14: a loaded
   // image stood under a caption that named another)
@@ -174,6 +196,10 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
   // bound, for its life (READ-M3 M3-6 a)
   const files = useRef<ReadFiles>(new Map());
   const budget = useRef(pictureBudget());
+  // whether this plate has asked its host, and read and drawn what it sent: the caption's words
+  // (fourth fix round, READ-M4 M4-3)
+  const asked = useRef(false);
+  const read = useRef(false);
   const limit = useRef<ReturnType<typeof setTimeout> | null>(null);
   const figure = useRef<HTMLElement | null>(null);
   // the picture takes the focus the button had once it is drawn (READ-M M13: the button went, and
@@ -208,6 +234,7 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
     stopLimit();
     // a web file is the <img> the loading state makes, given up at the time limit
     if (picture.kind === 'web') {
+      asked.current = true;
       setLoad({ state: 'loading', read: 0, total: 1 });
       const from = picture.host;
       limit.current = setTimeout(
@@ -224,9 +251,19 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
     setLoad({ state: 'loading', read: readCount(), total });
     const controller = new AbortController();
     reading.current = controller;
-    readLayers(picture, network, files.current, budget.current, controller.signal, (read) => {
-      if (!controller.signal.aborted) setLoad({ state: 'loading', read, total });
-    })
+    readLayers(
+      picture,
+      network,
+      files.current,
+      budget.current,
+      controller.signal,
+      (count) => {
+        if (!controller.signal.aborted) setLoad({ state: 'loading', read: count, total });
+      },
+      () => {
+        asked.current = true;
+      }
+    )
       // the address is made inside the chain, so a refusal there is the failure sentence (third
       // fix round, READ-M3 M3-1: thrown in the fulfilment handler, it reached no handler and left
       // the button loading for ever)
@@ -240,6 +277,7 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
           // the object URL made before is revoked before it is replaced (READ-M M14)
           if (made.current) URL.revokeObjectURL(made.current);
           made.current = objectUrl ? src : null;
+          read.current = true;
           setLoad({ state: 'loaded', src });
         },
         (error: unknown) => {
@@ -347,10 +385,8 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
         <span className="block">
           {host !== null
             ? picture.kind === 'web'
-              ? load.state === 'loaded'
-                ? `Asked of ${host} on the click, with no referrer; this page keeps nothing.`
-                : `A click asks ${host} for it, with no referrer. Until then this page fetches nothing from it, and it keeps nothing.`
-              : `${load.state === 'loaded' ? `Read from ${host}, as that host sent it` : `A click reads it from ${host}, as that host sends it`}: CKB names the Bitcoin ${picture.kind === 'layered' && new Set(picture.layers.map((l) => l.txid)).size > 1 ? 'transactions' : 'transaction'}, and this page cannot check the picture against Bitcoin.`
+              ? webWords(host, load, asked.current)
+              : `${inscriptionWords(host, load, asked.current, read.current)}: CKB names the Bitcoin ${picture.kind === 'layered' && new Set(picture.layers.map((l) => l.txid)).size > 1 ? 'transactions' : 'transaction'}, and this page cannot check the picture against Bitcoin.`
             : picture.kind === 'elsewhere'
               ? 'This page names no way to load it from there.'
               : 'The Bitcoin network of testnet inscriptions is not established, so it is not loaded here.'}

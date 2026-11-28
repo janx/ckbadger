@@ -303,7 +303,8 @@ export async function readLayers(
   files: ReadFiles,
   budget: PictureBudget,
   signal: AbortSignal,
-  onRead: (read: number) => void
+  onRead: (read: number) => void,
+  onAsk: () => void = () => {}
 ): Promise<void> {
   const layers = pictureLayers(picture);
   // a bounded number of layers (fix round, READ-M M7)
@@ -316,6 +317,8 @@ export async function readLayers(
     if (!files.has(layerKey(layer)))
       missing.set(layer.txid, [...(missing.get(layer.txid) ?? []), layer]);
   for (const [txid, wanted] of missing) {
+    // the host is asked (the plate's words say so: READ-M4 M4-3)
+    onAsk();
     const raw = await oneRequest(signal, (own, answered) =>
       fetchTransactionHex(txid, network, own, budget, answered)
     );

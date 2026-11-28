@@ -807,3 +807,83 @@ describe('the size of what a click composes', () => {
     expect(btoaSpy).toHaveBeenCalledTimes(2);
   }, 90_000);
 });
+
+// Fourth fix round (READ-M4 M4-3): the caption says what happened, asked or not, read or not, and
+// speaks of a click only where a control stands. It said "A click reads it" over a plate whose
+// refusal took the button, and "Until then this page fetches nothing from it" of a web file whose
+// host had been asked.
+describe('the plate’s words by what happened', () => {
+  afterEach(() => vi.useRealTimers());
+  const caption = (c: HTMLElement) => c.querySelector('figcaption')!.lastElementChild!.textContent;
+  const tail =
+    'CKB names the Bitcoin transaction, and this page cannot check the picture against Bitcoin.';
+  it('says the click again after a failure another click can change', async () => {
+    answer({});
+    const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await screen.findByRole('alert');
+    expect(caption(container)).toBe(
+      `A click reads it from mempool.space again, as that host sends it: ${tail}`
+    );
+    expect(screen.getByRole('button', { name: 'Load the image' })).toBeInTheDocument();
+  });
+  it('says the host was asked, with no click, after a refusal of what it sent', async () => {
+    const icon = transaction(
+      [envelope('image/x-icon', bytes([0, 0, 1, 0], new Array(16).fill(1)))],
+      {
+        prevout: 0x53,
+      }
+    );
+    answer({ [icon.txid]: icon.raw });
+    const { container } = render(
+      <OffChainPicture
+        picture={{ kind: 'inscription', inscription: { txid: icon.txid, index: 0 } }}
+        subject="Object #1"
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await screen.findByRole('alert');
+    expect(caption(container)).toBe(`Asked of mempool.space, as that host sends it: ${tail}`);
+    expect(caption(container)).not.toMatch(/click/i);
+  });
+  it('says the host was not asked, with no click, after a refusal before any request', async () => {
+    const many = Array.from({ length: 17 }, (_, i) => ({ txid: one.txid, index: i }));
+    const fetchSpy = answer({ [one.txid]: one.raw });
+    const markup = `<svg xmlns="http://www.w3.org/2000/svg">${many.map((l) => `<image href="btcfs://${l.txid}i${l.index}"/>`).join('')}</svg>`;
+    const { container } = render(
+      <OffChainPicture picture={{ kind: 'layered', markup, layers: many }} subject="O" />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await screen.findByRole('alert');
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(caption(container)).toBe(`This page did not ask mempool.space for it: ${tail}`);
+  });
+  it('says it was read, with no click, after a file this browser could not draw', async () => {
+    answer({ [one.txid]: one.raw });
+    const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    const img = await screen.findByRole('img');
+    act(() => {
+      fireEvent.error(img);
+    });
+    expect(caption(container)).toBe(`Read from mempool.space, as that host sent it: ${tail}`);
+  });
+  it('says a web file’s host was asked while it loads and after it failed', () => {
+    const { container } = render(
+      <OffChainPicture
+        picture={{ kind: 'web', url: 'https://r.nervina.cn/meta_santa.png', host: 'r.nervina.cn' }}
+        subject="Santa #1"
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    expect(caption(container)).toBe(
+      'Asked of r.nervina.cn on the click, with no referrer; this page keeps nothing.'
+    );
+    act(() => {
+      fireEvent.error(container.querySelector('img')!);
+    });
+    expect(caption(container)).toBe(
+      'Asked of r.nervina.cn, with no referrer; a click asks again. This page keeps nothing.'
+    );
+  });
+});
