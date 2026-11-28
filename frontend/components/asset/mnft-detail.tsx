@@ -51,6 +51,7 @@ import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { transfersOf } from '@/lib/version-change';
+import { mnftTokenName } from '@/lib/mnft-name';
 
 export function MnftTokenIdentity({ id }: { id: string }) {
   const bytes = hexBytes(id, 'm-NFT token ID');
@@ -285,20 +286,17 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
   const characteristic = hexBytes(item.characteristicHex, 'm-NFT characteristic');
   const classHref = getMnftClassDetailHref(item.class.classId);
   const className = item.class.name ?? 'm-NFT class';
-  // The m-NFT's index in its class (not a block height), as the h1 writes it.
-  const tokenNumber = item.tokenIndex.toLocaleString('en-US');
+  // The token's name, by the one writer of it (READ-S S7: its class's list and feed wrote "#1400"
+  // where this h1 wrote "#1,400"; a class with no on-chain name: its index alone)
+  const tokenName = mnftTokenName(item.class.name, item.tokenIndex);
   const historyState = (
     <AssetReadState error={versions.error} read={versions} label="cell versions" />
   );
   return (
     <AssetDetailShell
       kind="objects"
-      title={
-        <>
-          {className} #<AssetCount value={item.tokenIndex} />
-        </>
-      }
-      documentTitle={[`${className} #${tokenNumber}`, 'object']}
+      title={tokenName}
+      documentTitle={[tokenName, 'object']}
       breadcrumb={[
         { label: 'Inventory', href: '/inventory/objects' },
         { label: 'Objects', href: '/inventory/objects' },
@@ -370,7 +368,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
             <div className={PROPERTY_ROW} style={PROPERTY_COLUMNS}>
               <dt className="text-text-dim">Number</dt>
               <dd className="text-text-bright">
-                #<AssetCount value={item.tokenIndex} />{' '}
+                {mnftTokenName(null, item.tokenIndex)}{' '}
                 <span className="text-text-dim">
                   of <AssetCount value={item.class.issued} /> {eventWord('m-nft', 'create')} ·{' '}
                   <AssetCount value={item.class.total} /> planned
@@ -582,9 +580,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
           }}
         />
       }
-      media={
-        <MnftRenderer renderer={item.class.renderer} subject={`${className} #${tokenNumber}`} />
-      }
+      media={<MnftRenderer renderer={item.class.renderer} subject={tokenName} />}
       tier2={
         <>
           <MnftTokenIdentity id={item.nftId} />

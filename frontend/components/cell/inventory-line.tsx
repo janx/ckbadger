@@ -17,6 +17,7 @@ import { kindOf } from '@/components/transaction/transaction-cell-tiles';
 import { formatCount } from '@/lib/format-count';
 import { unitText } from '@/components/ui/units';
 import { ShortId } from '@/components/ui/short-id';
+import { mnftTokenName } from '@/lib/mnft-name';
 
 /**
  * The line itself: the class mark, the statement, the item's page as the line's one bright link,
@@ -227,7 +228,8 @@ function MnftLine({ item }: { item: Extract<CellInventoryItem, { kind: 'm-nft' }
       href={item.href}
       name={
         d ? (
-          `${d.class.name} #${d.tokenIndex}`
+          // the one writer of a token's name (READ-S S7: a class with no name read "null #7")
+          mnftTokenName(d.class.name, d.tokenIndex)
         ) : (
           <>
             m-NFT object <ShortId value={item.id} kind="hash" size="row" />

@@ -68,6 +68,7 @@ import { Dotted } from '@/components/ui/phone-row';
 import { NoBreak } from '@/components/ui/no-break';
 import { NoteCount, unitNode } from '@/components/ui/units';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
+import { mnftTokenName } from '@/lib/mnft-name';
 
 // ── F2 identities (round 2) ──
 const IDENTITY_STANDARDS: readonly IdentityStandard[] = [
@@ -321,10 +322,9 @@ export function mnftItemName(
 ): string {
   if (item.tokenIndex === undefined)
     throw new Error(`${classId}: its m-NFT token ${item.objectId} states no tokenIndex`);
-  // a phone's line keeps its number alone, the class's name being the page's title (item 3)
-  return className === null || form === 'number'
-    ? `#${item.tokenIndex}`
-    : `${className} #${item.tokenIndex}`;
+  // a phone's line keeps its number alone, the class's name being the page's title (item 3);
+  // the one writer of a token's name (READ-S S7)
+  return mnftTokenName(form === 'number' ? null : className, item.tokenIndex);
 }
 
 export function CollectionDetail(props: CollectionDetailProps) {

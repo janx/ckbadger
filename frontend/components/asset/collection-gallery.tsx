@@ -21,6 +21,7 @@ import { getIdentityItemDetailHref } from '@/lib/detail-routes';
 import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
 import { CompositionBadge } from '@/components/ui/composition-mark';
 import { NoBreak } from '@/components/ui/no-break';
+import { mnftTokenName } from '@/lib/mnft-name';
 import { PHONE_LINE_PX, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { CELL_GAP_PX, ListTable, type ListColumn } from '@/components/ui/list-table';
 import { wordHeads } from '@/components/asset/inventory-table';
@@ -85,7 +86,9 @@ function ItemOwner({ item }: { item: CollectionItem }) {
 
 /**
  * Round 3 (contracts R-A · R-1, OB-K3): an m-NFT token has no name of its own; its row reads
- * "<class name> #<token index>" (only "#<index>" for a class without an on-chain name).
+ * "<class name> #<token index>" (only "#<index>" for a class without an on-chain name), by the
+ * one writer of a token's name (`mnftTokenName`; polish lane S, READ-S S7: it wrote "#1400"
+ * where the token's own page writes "#1,400").
  */
 function mnftRowTitle(item: CollectionItem): ReactNode {
   if (item.tokenIndex === undefined)
@@ -94,15 +97,7 @@ function mnftRowTitle(item: CollectionItem): ReactNode {
         m-NFT item {item.nftId} has no tokenIndex
       </span>
     );
-  // the index is one figure: a line breaks before it, never inside it
-  const index = <NoBreak>#{item.tokenIndex}</NoBreak>;
-  return item.name === null ? (
-    index
-  ) : (
-    <>
-      {item.name} {index}
-    </>
-  );
+  return mnftTokenName(item.name, item.tokenIndex);
 }
 
 /**
