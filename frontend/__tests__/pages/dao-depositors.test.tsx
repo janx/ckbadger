@@ -196,9 +196,11 @@ describe('DAO depositors page (DAO-12)', () => {
     const head = within(table).getAllByRole('columnheader')[4];
     const ticksRow = head.querySelector<HTMLElement>('[data-scale-ticks]')!;
     expect(Array.from(ticksRow.children).map((t) => t.textContent)).toEqual(['0', '0.75%']);
-    expect(Number.parseFloat(ticksRow.style.width)).toBeCloseTo(track, 10);
+    // Re-pinned on purpose (lane T, closing P2-2): the track grows with the share column, the
+    // row's slack, and 50.4 px is its least, the ticks' and the bar's alike (it was their width).
+    expect(Number.parseFloat(ticksRow.style.minWidth)).toBeCloseTo(track, 10);
     const bar = table.querySelector<HTMLElement>('tbody td:nth-child(5) [data-track]')!;
-    expect(Number.parseFloat(bar.style.width)).toBeCloseTo(track, 10);
+    expect(Number.parseFloat(bar.style.minWidth)).toBeCloseTo(track, 10);
   });
 
   // Readability B5: a head stands over what it names; the Share head over the share, not its bar.
@@ -212,9 +214,13 @@ describe('DAO depositors page (DAO-12)', () => {
     const track = share.querySelector<HTMLElement>('[data-track]')!;
     const figure = share.querySelector<HTMLElement>('[data-aligned-bar] > :last-child')!;
     expect(figure).toHaveTextContent('1.00%');
-    expect(Number.parseFloat(name.style.width)).toBe(
-      Number.parseFloat(track.style.width) + 10 + Number.parseFloat(figure.style.width)
-    );
+    // Re-pinned on purpose (lane T, closing P2-2): the track takes the cell less the gap and the
+    // figure, so the name spans the whole head and ends where the figure does, at the cell's end
+    // (it was the track's 50.4 px, the gap and the figure, summed).
+    expect(name.style.width).toBe('100%');
+    const ticks = name.parentElement!.querySelector<HTMLElement>('[data-scale-ticks]')!;
+    expect(ticks.style.width).toBe(`calc(100% - ${10 + Number.parseFloat(figure.style.width)}px)`);
+    expect(track).toHaveClass('flex-1');
   });
 
   // Readability F3-e: every column budgeted from the widest value it writes (lib/list-bounds.ts),
@@ -270,6 +276,46 @@ describe('DAO depositors page (DAO-12)', () => {
       vi.restoreAllMocks();
       vi.mocked(api.getDaoDepositors).mockResolvedValue(page([1, 2], null));
     }
+  });
+
+  // Lane T (the closing review's P2-2, A8: at 1440 the share bar's track was 56 px, 120 on a phone,
+  // and the rank column 144 px for two digits): at desktop width a bar's track takes the row's
+  // slack before a column of labels does (docs/RESPONSIVE_LAYOUT.md principle 6). The share is the
+  // table's one flexible column, every other column its budget, so the rank is as wide as its
+  // digits; the bar's track is the share's cell less the 10 px gap and its figure, never under the
+  // 50.4 px its head's ticks need, and the head's ticks span exactly that track. What this pins is
+  // the declared layout (jsdom lays nothing out); the probe (impl/lane-t/edges.cjs) measures it in
+  // Chrome: the rank 71 px, the track 675.4 px at 1440 and at 1280.
+  it('gives the row’s slack to the share bar’s track, not to the rank (closing P2-2)', async () => {
+    vi.mocked(api.getDaoDepositors).mockResolvedValueOnce({
+      ...page([1, 2], null),
+      data: [
+        { ...row(1), sharePercent: '8.12' },
+        { ...row(2), sharePercent: '0.62' },
+      ],
+    });
+    render(<DaoDepositorsPage />);
+    const table = await screen.findByRole('table', { name: 'DAO depositors' });
+    const cols = [...table.querySelectorAll('col')].map((c) => (c as HTMLElement).style.width);
+    expect(cols).toEqual(['71px', '159px', '74px', '188px', 'auto']);
+    const figure = 7 * 7.8; // "100.00%" at 13 px
+    const ticks = within(table)
+      .getAllByRole('columnheader')[4]
+      .querySelector<HTMLElement>('[data-scale-ticks]')!;
+    expect(ticks.style.width).toBe(`calc(100% - ${10 + figure}px)`);
+    expect(Number.parseFloat(ticks.style.minWidth)).toBeCloseTo(50.4, 10);
+    const bars = [...table.querySelectorAll<HTMLElement>('tbody td:nth-child(5) [data-track]')];
+    for (const track of bars) {
+      // the track grows in its cell: no width of its own, the ticks' floor its least
+      expect(track).toHaveClass('flex-1');
+      expect(track.style.width).toBe('');
+      expect(Number.parseFloat(track.style.minWidth)).toBeCloseTo(50.4, 10);
+    }
+    // each share a fraction of the track on the page's one scale (10 %), so it grows with it
+    expect(bars.map((b) => b.querySelector<HTMLElement>('[data-segment]')!.style.width)).toEqual([
+      '81.2%',
+      '6.2%',
+    ]);
   });
 
   // Re-pinned on purpose (readability F3-e): the five columns, each its content, need 605 px, so

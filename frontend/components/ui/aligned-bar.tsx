@@ -20,8 +20,19 @@ export interface AlignedBarProps {
   /** Round page-max scale shared by every row of the column (see `resourceScale`). */
   scale: number;
   segments: readonly AlignedBarSegment[];
-  /** Track length in px; every row of a column uses the same one (Blocks board: 120). */
+  /**
+   * Track length in px; every row of a column uses the same one (Blocks board: 120). With `grow`,
+   * the least the track is drawn at.
+   */
   trackWidth?: number;
+  /**
+   * The track takes the room its box leaves beside the figure (a table's flexible column: the row's
+   * slack goes to a bar's track before a column of labels, docs/RESPONSIVE_LAYOUT.md principle 6),
+   * at least `trackWidth`; each segment is then its share of the track. The figure's box is
+   * `displayWidth`, required, so every row's track ends at one x and the column's `ScaleHeader`
+   * (`grow`, the same `figureWidth`) spans it.
+   */
+  grow?: boolean;
   /** Track height in px (table-rows T4: 8, `ALIGNED_BAR_HEIGHT`). */
   height?: number;
   /**
@@ -108,6 +119,7 @@ export function AlignedBar({
   display,
   displayWidth,
   className,
+  grow = false,
 }: AlignedBarProps) {
   if (!Number.isSafeInteger(scale) || scale <= 0)
     throw new Error(`${label}: invalid scale ${scale}`);
@@ -115,6 +127,8 @@ export function AlignedBar({
     throw new Error(`${label}: invalid bar height ${height}`);
   if (!Number.isFinite(minFill) || minFill < 0 || minFill > trackWidth)
     throw new Error(`${label}: invalid minimum fill ${minFill}`);
+  if (grow && !(displayWidth !== undefined && Number.isFinite(displayWidth) && displayWidth > 0))
+    throw new Error(`${label}: a growing track needs its figure's width, got ${displayWidth}`);
   for (const s of segments)
     if (!Number.isSafeInteger(s.value) || s.value < 0)
       throw new Error(`${label}: invalid ${s.label} ${s.value}`);
@@ -129,6 +143,15 @@ export function AlignedBar({
     const exact = Math.round((value / scale) * trackWidth * 100) / 100;
     return value > 0 && exact < minFill ? minFill : exact;
   };
+  // a growing track: each segment its share of the track, a nonzero one at least minFill (a width,
+  // never a figure: the browser lays the percentage out to its own pixel)
+  const segmentStyle = (value: number) =>
+    grow
+      ? {
+          width: `${(value * 100) / scale}%`,
+          ...(value > 0 && minFill > 0 ? { minWidth: `${minFill}px` } : {}),
+        }
+      : { width: `${width(value)}px` };
   return (
     <span data-aligned-bar className={cn('flex min-w-0 items-center gap-2.5', className)}>
       <span
@@ -136,15 +159,19 @@ export function AlignedBar({
         {...(display === undefined
           ? { role: 'img', 'aria-label': `${label}: ${described.join(', ')}` }
           : { 'aria-hidden': true })}
-        className="bg-bar-track flex shrink-0 overflow-hidden"
-        style={{ width: `${trackWidth}px`, height: `${height}px` }}
+        className={cn('bg-bar-track flex overflow-hidden', grow ? 'flex-1' : 'shrink-0')}
+        style={
+          grow
+            ? { minWidth: `${trackWidth}px`, height: `${height}px` }
+            : { width: `${trackWidth}px`, height: `${height}px` }
+        }
       >
         {segments.map((s) => (
           <span
             key={s.key}
             data-segment={s.key}
             className="scan-fill h-full"
-            style={{ width: `${width(s.value)}px`, backgroundColor: TONE[s.tone] }}
+            style={{ ...segmentStyle(s.value), backgroundColor: TONE[s.tone] }}
           />
         ))}
       </span>
@@ -179,6 +206,11 @@ export interface ScaleHeaderProps {
    * bar and its figure that is the figure). Without it the name stands over the track.
    */
   figureWidth?: number;
+  /**
+   * The column's bars grow (`AlignedBar`'s `grow`): the ticks span the head less the gap and the
+   * figure, at least `trackWidth`, and the name the whole head. Requires `figureWidth`.
+   */
+  grow?: boolean;
 }
 
 /**
@@ -194,6 +226,7 @@ export function ScaleHeader({
   format = tickForm,
   midpoint = false,
   figureWidth,
+  grow = false,
 }: ScaleHeaderProps) {
   if (!Number.isSafeInteger(scale) || scale <= 0)
     throw new Error(`${label}: invalid column scale ${scale}`);
@@ -201,6 +234,8 @@ export function ScaleHeader({
     throw new Error(`${label}: invalid tick gap ${tickGap}`);
   if (figureWidth !== undefined && !(Number.isFinite(figureWidth) && figureWidth > 0))
     throw new Error(`${label}: invalid figure width ${figureWidth}`);
+  if (grow && figureWidth === undefined)
+    throw new Error(`${label}: a growing track's head needs its figure's width`);
   const ticks = midpoint ? [0, scale / 2, scale] : [0, scale];
   return (
     <span className="flex flex-col" style={{ gap: `${tickGap}px` }}>
@@ -212,7 +247,7 @@ export function ScaleHeader({
       ) : (
         <span
           className="text-meta flex justify-end whitespace-nowrap"
-          style={{ width: `${trackWidth + BAR_FIGURE_GAP + figureWidth}px` }}
+          style={{ width: grow ? '100%' : `${trackWidth + BAR_FIGURE_GAP + figureWidth}px` }}
         >
           {label}
         </span>
@@ -221,7 +256,14 @@ export function ScaleHeader({
         data-scale-ticks
         aria-hidden="true"
         className="text-meta flex justify-between"
-        style={{ width: `${trackWidth}px` }}
+        style={
+          grow
+            ? {
+                width: `calc(100% - ${BAR_FIGURE_GAP + figureWidth!}px)`,
+                minWidth: `${trackWidth}px`,
+              }
+            : { width: `${trackWidth}px` }
+        }
       >
         {ticks.map((t) => (
           <span key={t}>{t === 0 ? '0' : format(t)}</span>

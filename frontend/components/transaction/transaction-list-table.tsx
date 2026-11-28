@@ -309,7 +309,9 @@ function keyColumns(): ListColumn<Transaction>[] {
  * inputs a transaction holds and the widest output count, "13,568 → 9,999" (14 characters at 13
  * px, 109.2), and the gap (review fb-tests 6: it counted four digits of inputs, "9,999", while
  * 13,568 44-byte inputs fit a block). It held "10 → 2" (65 px), and the genesis cellbase's "0 → 671"
- * ran past it. The last column of both lists: no gap after it.
+ * ran past it. The last column of both lists: no gap after it. Its counts are figures, set right
+ * on them (lane T, the closing review's P2-2: at its column's left a "2 → 3" ended 73 px short of
+ * the frame's edge, where the list's rules and head end).
  */
 const CELLS_COLUMN: ListColumn<Transaction> = {
   key: 'cells',
@@ -317,6 +319,7 @@ const CELLS_COLUMN: ListColumn<Transaction> = {
   minWidth: columnPx(
     textPx(`${MAX_TX_INPUTS.toLocaleString('en-US')} → ${WIDEST_COUNT}`.length, fontPx('small'))
   ),
+  numeric: true,
   className: 'whitespace-nowrap',
   render: (tx) => (
     <span className="text-small">

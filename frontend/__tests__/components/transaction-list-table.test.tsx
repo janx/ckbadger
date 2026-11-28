@@ -689,6 +689,34 @@ describe('TransactionListTable fit (visual pass, 2026-10-30)', () => {
     expect(Number.parseFloat(table.style.minWidth)).toBe(898);
   });
 
+  // Lane T (the closing review's P2-2 and P2-14: at 1440 the list's last figure ended at x 1263,
+  // 73 px short of the frame's edge at 1336): Cells is budgeted for "13,568 → 9,999" and stood at
+  // its column's left, so a "2 → 3" ended where its digits did. A count is a figure: the column is
+  // right-aligned on its figures, its head too, so the last figure of each row ends on the
+  // column's end, the frame's edge, in both lists. Pinned: the classes the table writes for a
+  // numeric column; the probe (impl/lane-t/edges.cjs) measures 1336 in Chrome.
+  it('sets the cells count right, on the frame’s edge, in both lists (closing P2-2)', () => {
+    const { unmount } = render(
+      <TransactionListTable transactions={[{ ...transfer, inputsCount: 2, outputsCount: 3 }]} />
+    );
+    const committed = screen.getByRole('table', { name: 'Committed transactions' });
+    const heads = within(committed).getAllByRole('columnheader');
+    const at = heads.findIndex((th) => th.textContent === 'Cells');
+    expect(at).toBe(heads.length - 1);
+    expect(heads[at]).toHaveClass('text-right');
+    const cell = within(committed).getAllByRole('row')[1].querySelectorAll('td')[at];
+    expect(cell).toHaveTextContent(/^2 → 3$/);
+    expect(cell).toHaveClass('text-right', 'tabular-nums', 'whitespace-nowrap');
+    unmount();
+    render(<CellbaseListTable transactions={[cellbase]} />);
+    const cellbases = screen.getByRole('table', { name: 'Cellbases' });
+    const own = within(cellbases).getAllByRole('columnheader');
+    expect(own.at(-1)).toHaveTextContent('Cells');
+    expect(own.at(-1)).toHaveClass('text-right');
+    const last = within(cellbases).getAllByRole('row')[1].querySelectorAll('td')[own.length - 1];
+    expect(last).toHaveClass('text-right');
+  });
+
   // CH-14 (the thousands hunt): a count of four digits or more is grouped, as every count is
   // ('1234 → 5678' read beside '2,555' elsewhere)
   it('groups a cells count of four digits or more', () => {
