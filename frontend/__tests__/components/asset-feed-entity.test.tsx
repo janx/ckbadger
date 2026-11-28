@@ -731,6 +731,99 @@ describe('an object’s own page: its rows lead with the object (S8)', () => {
     const giver = document.querySelector('[data-role="participant"]') as HTMLElement;
     expect(objectLine(giver)).toEqual(['item:0xb8b8…b89c departed', 'occupied:occupied −217 B']);
   });
+
+  // READ-S2 S2-2: below sm the quiet tier was the page's object's, taken off every object on the
+  // line: a batch of the cluster's spores of one tier stated no tier for the others, and with one
+  // of another tier one neighbour carried its chip and the other none. Only the page's own object
+  // is quiet; the line's one badge stays unless the page's object is the line's only object.
+  describe('a batch on a Spore’s own page, on a phone (S2-2)', () => {
+    const [a, b] = ['0x' + 'c1'.repeat(32), '0x' + 'c3'.repeat(32)];
+    const batchPage = (aTier: CompositionTier) => {
+      stubViewportFromMd(false);
+      const batch = (delta: 1 | -1) => [
+        spore(SPORE, delta, 'btc_ckb'),
+        spore(a, delta, aTier),
+        spore(b, delta, 'btc_ckb'),
+      ];
+      render(
+        <AssetFeed
+          queryKey={`entity-spore-batch-${aTier}`}
+          scope="This object's whole life"
+          item={{ kind: 'object', actionWords: { transfer: 'Transferred' } }}
+          plain
+          mark="objects"
+          focusItemId={SPORE}
+          loadActivities={async () =>
+            pagedRead({
+              data: [
+                {
+                  ...activityRead({
+                    txHash: '0x' + 'c9'.repeat(32),
+                    blockNumber: 19_221_900,
+                    txIndex: 1,
+                    timestamp: '1777000003000',
+                    isCellbase: false,
+                    participants: [
+                      party(0x27, '-1000', batch(-1), '-65100000000'),
+                      party(0x28, '999', batch(1), '65100000000'),
+                    ],
+                    typeCalls: [],
+                    lockCalls: [],
+                    recognizedTypes: [ITEM_TYPE.spore],
+                    protocolActions: [],
+                  }),
+                  itemContext: {
+                    itemId: SPORE,
+                    action: 'transfer',
+                    protocolActions: [],
+                    ringRelink: null,
+                    actedOn: 'self',
+                    createdCell: null,
+                    consumedCell: null,
+                  },
+                } as GlobalActivity,
+              ],
+              total: 1,
+              limit: 20,
+              hasMore: false,
+              nextCursor: null,
+            })
+          }
+          loadTransactions={vi.fn()}
+        />
+      );
+    };
+    const openedGiver = async () => {
+      await screen.findByText('Transferred');
+      const giver = document.querySelector('[data-role="participant"]') as HTMLElement;
+      fireEvent.click(within(giver).getByRole('button', { name: /^\+2\smore\sobjects$/ }));
+      return giver;
+    };
+
+    it('keeps the line’s one badge where every object shares the page object’s tier', async () => {
+      batchPage('btc_ckb');
+      const giver = await openedGiver();
+      expect(objectLine(giver).filter((p) => /^(item|composition):/.test(p))).toEqual([
+        'item:0xb8b8…b89c departed',
+        'item:拯救民主 0xc1c1c1c1…c1c1c1 departed',
+        'item:拯救民主 0xc3c3c3c3…c3c3c3 departed',
+        'composition:BTC+CKB',
+      ]);
+    });
+
+    it('keeps another object’s chip of the page object’s tier where the line’s tiers differ', async () => {
+      batchPage('pure_ckb');
+      const giver = await openedGiver();
+      const badges = [...giver.querySelectorAll('[data-composition]')].map((badge) => [
+        badge.closest('[data-role="item"]')?.querySelector('a')?.textContent,
+        badge.getAttribute('data-composition'),
+      ]);
+      expect(badges).toEqual([
+        ['0xc1c1c1c1…c1c1c1', 'pure_ckb'],
+        ['0xc3c3c3c3…c3c3c3', 'btc_ckb'],
+      ]);
+    });
+  });
 });
 
 // READ-S S5: on a collection's page an object counts as "of other collections" only where its own

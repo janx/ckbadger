@@ -989,14 +989,14 @@ function ItemOnLine({
   className,
   name,
   bare = false,
-  quietTier = null,
+  quiet = false,
 }: {
   item: ItemDelta;
   tone: 'plain' | 'sign';
   /** False when the line says its objects' one shared tier once (`lineCompositionTier`). */
   showComposition: boolean;
-  /** A tier whose chip goes (`ParticipantLine`'s quiet tier): it never changes on the page. */
-  quietTier?: CompositionTier | null;
+  /** Its chip goes: it never changes on the page (`ParticipantLine`'s quiet objects). */
+  quiet?: boolean;
   className?: string;
   /** An object of the page's entity, by the name its page gives it (`EntityItemName`). */
   name?: string;
@@ -1009,10 +1009,7 @@ function ItemOnLine({
         item={item}
         size={bare ? 'tight' : 'row'}
         tone={tone}
-        showComposition={
-          showComposition &&
-          !(quietTier !== null && item.kind === 'object' && item.composition === quietTier)
-        }
+        showComposition={showComposition && !quiet}
         name={name}
         bare={bare}
       />
@@ -1062,7 +1059,7 @@ function ItemsOnLine({
   entity,
   entityItemName,
   phone,
-  quietTier,
+  quiet,
   txHash,
   itemTone,
   showComposition,
@@ -1075,8 +1072,8 @@ function ItemsOnLine({
   entityItemName?: EntityItemName;
   /** A collection's own page below sm: its objects by their own number or id alone. */
   phone: boolean;
-  /** The tier whose chip goes (`ParticipantLine`'s quiet tier), or null. */
-  quietTier: CompositionTier | null;
+  /** Whether an object's chip goes below sm (`ParticipantLine`'s quiet objects). */
+  quiet: (item: ItemDelta) => boolean;
   /** The row's transaction: the way to what it did to other collections. */
   txHash: string;
   itemTone: 'plain' | 'sign';
@@ -1116,7 +1113,7 @@ function ItemsOnLine({
           item={item}
           tone={itemTone}
           showComposition={showComposition}
-          quietTier={quietTier}
+          quiet={quiet(item)}
           className={className}
           name={
             item.kind === 'object' && own(item)
@@ -1226,19 +1223,16 @@ function ParticipantLine({
   // collection's head states its composition, an object's page its own
   const phoneObjectsPage = objectEntity(entity) && !fromSm;
   // the chip that goes below sm is the one that never changes on the page (READ-S S2): on a
-  // collection's, the tier every live object of it shares (`sharedTier`; none where its objects
-  // differ, a mixed cluster, the Sole Spores, and then each object keeps its own); on an object's
-  // own page, its object's (READ-S S8)
-  const pageObject = p.itemDeltas.find(
-    (i) => i.kind === 'object' && entity !== undefined && movesEntity(i, entity)
-  );
-  const quietTier = !phoneObjectsPage
-    ? null
-    : collectionEntity(entity)
-      ? (sharedTier ?? null)
-      : pageObject?.kind === 'object'
-        ? (pageObject.composition ?? null)
-        : null;
+  // collection's, an object of the tier every live object of it shares (`sharedTier`; none where
+  // its objects differ, a mixed cluster, the Sole Spores, and then each object keeps its own); on
+  // an object's own page, its own object's alone (READ-S S8): another object's tier is that
+  // object's fact (READ-S2 S2-2: a batch of the cluster's spores stated no tier for the others)
+  const quiet = (i: ItemDelta): boolean =>
+    phoneObjectsPage &&
+    i.kind === 'object' &&
+    (collectionEntity(entity)
+      ? sharedTier !== null && sharedTier !== undefined && i.composition === sharedTier
+      : entity !== undefined && movesEntity(i, entity));
   const showComposition = lineTier === null;
   const lock = partyLock(p);
   const party = (
@@ -1333,14 +1327,16 @@ function ParticipantLine({
         entity={entity}
         entityItemName={entityItemName}
         phone={phoneObjectsPage}
-        quietTier={quietTier}
+        quiet={quiet}
         txHash={txHash}
         itemTone={itemTone}
         showComposition={showComposition}
         className={phoneObjects ? 'hidden md:inline-flex' : undefined}
         controls={lineId}
       />
-      {lineTier !== null && lineTier !== quietTier && (
+      {/* the line's one tier, unless every object on it is quiet (on an object's own page: it
+          is the line's only object) */}
+      {lineTier !== null && !p.itemDeltas.every(quiet) && (
         <span data-role="composition" className="inline-flex">
           <CompositionBadge tier={lineTier} size="sm" />
         </span>
