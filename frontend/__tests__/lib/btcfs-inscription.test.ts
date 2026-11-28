@@ -44,8 +44,9 @@ describe('reading a DOB inscription out of its Bitcoin transaction', () => {
       'it holds no inscription i1 (1 DOB envelope)'
     );
     const text = transaction([envelope('text/plain', bytes('hello'))]);
+    // re-pinned on purpose (third fix round, READ-M3 M3-1): the refusal names the rule
     expect(() => readInscription(text.raw, { txid: text.txid, index: 0 })).toThrow(
-      'inscription i0 is text/plain, not an image'
+      'inscription i0: its bytes are not a png, jpeg, gif, webp, avif or bmp file, and it is not declared image/svg+xml'
     );
   });
 
@@ -59,15 +60,27 @@ describe('reading a DOB inscription out of its Bitcoin transaction', () => {
     );
   });
 
-  it('names an image by its bytes: PNG, JPEG, GIF, WebP and SVG; nothing else', () => {
+  // re-pinned on purpose (third fix round, READ-M3 M3-1): one rule for each kind, no chain: a
+  // raster file by its bytes' signature whatever is declared, an SVG only by the exact declared type
+  // (its bytes were sniffed too), anything else refused by name (a declared image type was taken)
+  it('names a raster file by its bytes, an SVG by its exact declared type, nothing else', () => {
     expect(imageType('application/octet-stream', PNG)).toBe('image/png');
+    expect(imageType('image/jpg', JPEG)).toBe('image/jpeg');
     expect(imageType('', bytes('GIF89a', [0, 0]))).toBe('image/gif');
     expect(imageType('', bytes('RIFF', [0, 0, 0, 0], 'WEBPVP8 '))).toBe('image/webp');
-    expect(imageType('text/plain', bytes('<svg xmlns="http://www.w3.org/2000/svg"/>'))).toBe(
-      'image/svg+xml'
-    );
-    expect(imageType('image/avif', bytes([1, 2, 3]))).toBe('image/avif');
-    expect(imageType('application/json', bytes('{"a":1}'))).toBeNull();
+    expect(imageType('', bytes([0, 0, 0, 0x20], 'ftypavif', [0, 0]))).toBe('image/avif');
+    expect(imageType('', bytes('BM', [0, 0, 0, 0]))).toBe('image/bmp');
+    expect(imageType('image/svg+xml', bytes('<svg/>'))).toBe('image/svg+xml');
+    const svgText = bytes('<svg xmlns="http://www.w3.org/2000/svg"/>');
+    for (const [declared, body] of [
+      ['text/plain', svgText],
+      ['image/avif', bytes([1, 2, 3])],
+      ['application/json', bytes('{"a":1}')],
+      ['image/x-icon', bytes([0, 0, 1, 0])],
+    ] as const)
+      expect(() => imageType(declared, body), declared).toThrow(
+        'its bytes are not a png, jpeg, gif, webp, avif or bmp file, and it is not declared image/svg+xml'
+      );
   });
 });
 
@@ -196,18 +209,20 @@ describe('where envelopes are counted', () => {
   });
 });
 
-// Fix round (READ-M M6): untrusted bytes never become a document of this site. A declared type is
-// taken only where it is a media type (`image/<name>`); anything else is no type, and the bytes
-// say what they are: "image/png' onload='alert(1)" was taken whole and written into a DOB/1 SVG.
+// Fix round (READ-M M6): untrusted bytes never become a document of this site: "image/png'
+// onload='alert(1)" was taken whole and written into a DOB/1 SVG. Re-pinned on purpose by the third
+// fix round (READ-M3 M3-1): a declared type names only an SVG, exactly; markup in it names nothing.
 describe('a declared type', () => {
   const PNG = bytes([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], [1, 2, 3]);
-  it('is taken only where it is a media type, never markup', () => {
+  it('names nothing but an SVG, exactly, and never carries markup', () => {
     expect(imageType("image/png' onload='alert(1)", PNG)).toBe('image/png');
     expect(imageType('image/png$&', PNG)).toBe('image/png');
-    expect(imageType('image/svg+xml" onload="x', bytes('{"a":1}'))).toBeNull();
+    expect(() => imageType('image/svg+xml" onload="x', bytes('{"a":1}'))).toThrow(
+      'its bytes are not a png, jpeg, gif, webp, avif or bmp file, and it is not declared image/svg+xml'
+    );
     expect(imageType('IMAGE/SVG+XML; charset=utf-8', bytes('<svg/>'))).toBe('image/svg+xml');
-    expect(imageType('image/vnd.microsoft.icon', bytes([0, 0, 1, 0]))).toBe(
-      'image/vnd.microsoft.icon'
+    expect(() => imageType('image/vnd.microsoft.icon', bytes([0, 0, 1, 0]))).toThrow(
+      'its bytes are not a png, jpeg, gif, webp, avif or bmp file, and it is not declared image/svg+xml'
     );
   });
 });
@@ -223,7 +238,8 @@ describe('envelopes across inputs, and where this reader differs from ord', () =
   const read = (raw: string, txid: string, index: number) =>
     readInscription(raw, { txid, index }).mediaType;
   it('counts the envelopes of two inputs in input order', () => {
-    const tx = transaction([envelope('image/png', PNG8), envelope('image/gif', PNG8)], {
+    const GIF8 = bytes('GIF89a', [1, 2]);
+    const tx = transaction([envelope('image/png', PNG8), envelope('image/gif', GIF8)], {
       more: [[envelope('image/jpeg', JPEG4)]],
     });
     expect(read(tx.raw, tx.txid, 0)).toBe('image/png');

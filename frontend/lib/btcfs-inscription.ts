@@ -45,25 +45,28 @@ const startsWith = (b: Uint8Array, prefix: readonly number[], at = 0) =>
   prefix.every((x, i) => b[at + i] === x);
 const ascii = (s: string) => Array.from(s, (c) => c.charCodeAt(0));
 
-/** An image media type as a type, never markup: `image/` and a name of the type's own characters. */
-const MEDIA_TYPE = /^image\/[a-z0-9.+-]+$/;
-
 /**
- * The image type of a file: its declared type where that is an image's, else the type its first
- * bytes name (PNG, JPEG, GIF, WebP, SVG); null for a file that is no image a browser draws.
+ * The type of a file this page draws (third fix round, READ-M3 M3-1; one rule for each kind, no
+ * chain): a raster file by its BYTES' signature (png, jpeg, gif, webp, avif, bmp), whatever the
+ * envelope declares (a JPEG declared `image/jpg` is a JPEG); an SVG only by the exact declared type
+ * `image/svg+xml` (its bytes are text, no signature); anything else is refused by name. The bytes
+ * are read at fixed offsets only, nothing scans them.
  */
-export function imageType(declared: string, bytes: Uint8Array): string | null {
-  const type = declared.split(';')[0].trim().toLowerCase();
-  // a declared type is taken only where it is a media type (fix round, READ-M M6: any string after
-  // "image/" was taken, quotes and all, and written into a DOB/1 SVG); else the bytes say
-  if (MEDIA_TYPE.test(type)) return type;
+export function imageType(declared: string, bytes: Uint8Array): string {
   if (startsWith(bytes, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) return 'image/png';
   if (startsWith(bytes, [0xff, 0xd8, 0xff])) return 'image/jpeg';
   if (startsWith(bytes, ascii('GIF87a')) || startsWith(bytes, ascii('GIF89a'))) return 'image/gif';
   if (startsWith(bytes, ascii('RIFF')) && startsWith(bytes, ascii('WEBP'), 8)) return 'image/webp';
-  const head = new TextDecoder().decode(bytes.slice(0, 512)).trimStart();
-  if (/^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*<svg[\s>]/i.test(head)) return 'image/svg+xml';
-  return null;
+  if (
+    startsWith(bytes, ascii('ftyp'), 4) &&
+    (startsWith(bytes, ascii('avif'), 8) || startsWith(bytes, ascii('avis'), 8))
+  )
+    return 'image/avif';
+  if (startsWith(bytes, ascii('BM'))) return 'image/bmp';
+  if (declared.split(';')[0].trim().toLowerCase() === 'image/svg+xml') return 'image/svg+xml';
+  throw new Error(
+    'its bytes are not a png, jpeg, gif, webp, avif or bmp file, and it is not declared image/svg+xml'
+  );
 }
 
 /** A cursor over a transaction's bytes; any read past its end is a transaction cut short. */
@@ -243,11 +246,12 @@ export function readInscription(rawHex: string, inscription: BtcfsInscription): 
     throw new Error(
       `it holds no inscription i${inscription.index} (${all.length} DOB envelope${all.length === 1 ? '' : 's'})`
     );
-  const mediaType = imageType(file.contentType, file.body);
-  if (mediaType === null)
-    throw new Error(
-      `inscription i${inscription.index} is ${file.contentType || 'of no stated type'}, not an image`
-    );
+  let mediaType: string;
+  try {
+    mediaType = imageType(file.contentType, file.body);
+  } catch (refused) {
+    throw new Error(`inscription i${inscription.index}: ${(refused as Error).message}`);
+  }
   return { mediaType, bytes: file.body };
 }
 

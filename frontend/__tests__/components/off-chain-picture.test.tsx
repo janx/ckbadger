@@ -513,3 +513,41 @@ describe('an m-NFT renderer that names no file', () => {
     expect(document.body).not.toHaveTextContent('file');
   });
 });
+
+// Third fix round (READ-M3 M3-1): a refusal is a failure sentence, never a hang. The address is
+// made inside the read's chain, so a refusal there reaches the failure; and the type rule is one
+// rule for each kind: a raster file by its bytes' signature whatever the envelope declares, an SVG
+// only by the exact declared type, anything else refused by name. An inscription declared
+// `image/jpg` (a common mislabel) left the button on "Loading from mempool.space…" for ever.
+describe('a file whose declared type is not the list’s', () => {
+  it('draws a JPEG declared image/jpg by its bytes', async () => {
+    const jpg = transaction([envelope('image/jpg', JPEG)]);
+    answer({ [jpg.txid]: jpg.raw });
+    render(
+      <OffChainPicture
+        picture={{ kind: 'inscription', inscription: { txid: jpg.txid, index: 0 } }}
+        subject="Object #5"
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await screen.findByRole('img');
+    expect(made[0].type).toBe('image/jpeg');
+  });
+
+  it('refuses an icon declared image/x-icon by name, in the failure sentence', async () => {
+    const ico = transaction([envelope('image/x-icon', bytes([0, 0, 1, 0], new Array(16).fill(5)))]);
+    answer({ [ico.txid]: ico.raw });
+    render(
+      <OffChainPicture
+        picture={{ kind: 'inscription', inscription: { txid: ico.txid, index: 0 } }}
+        subject="Object #6"
+      />
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The image did not load: inscription i0: its bytes are not a png, jpeg, gif, webp, avif or bmp file, and it is not declared image/svg+xml.'
+    );
+    expect(screen.queryByText(/^Loading from/)).toBeNull();
+    expect(screen.queryByRole('img')).toBeNull();
+  });
+});
