@@ -204,6 +204,10 @@ impl CollectionMembers {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct CollectionItemChange {
     pub(super) id: String,
+    /// The item's id as bytes, what `id` writes in hex: what the feed's row is about, its entity
+    /// (polish lane S; READ-S S9: the feed decoded the hex it had just written). Not sent.
+    #[serde(skip)]
+    pub(super) id_bytes: Vec<u8>,
     pub(super) change: &'static str,
 }
 
@@ -397,6 +401,7 @@ pub(super) fn collection_context(
         }
         context.items.push(CollectionItemChange {
             id: format!("0x{}", hex::encode(&id)),
+            id_bytes: id,
             change,
         });
     }

@@ -191,3 +191,14 @@ describe('orderParticipants with the page’s entity', () => {
     expect(ids(participantsToShow(list, false).shown)).toEqual(['c5', 'c3', 'c6', 'c4', 'c2']);
   });
 });
+
+// READ-S S9: a party read for the page's entity states its item changes (every party the route
+// draws does); one that states none is refused, not read as holding nothing (it was `?? []`).
+describe('entityChange', () => {
+  it('refuses a party with no item changes stated where an entity is asked of it', () => {
+    const entity: FeedEntity = { kind: 'token', typeHash: '0x' + '77'.repeat(32) };
+    expect(() => entityChange({ ckbDelta: '0' }, entity)).toThrow('states no item changes');
+    // with no entity the party's items are not read
+    expect(entityChange({ ckbDelta: '0' }, undefined)).toEqual({ gave: BigInt(0), got: BigInt(0) });
+  });
+});

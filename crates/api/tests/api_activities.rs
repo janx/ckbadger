@@ -3210,6 +3210,19 @@ async fn object_item_deltas_name_collection_class_and_composition() {
         with_movements(&expected, &["mint", "burn"]),
         "global feed"
     );
+    // polish lane S, fix round (READ-S S9): the row's own statement of its items carries the m-NFT
+    // token's index as its delta does ("the fields its deltas carry, but the delta"), so a page
+    // that names an item from `items` (a folded run, the transaction's page) can write its name;
+    // a spore's carries none
+    let items = global["data"][0]["items"].as_array().unwrap();
+    let item_of = |role: &str| {
+        items
+            .iter()
+            .find(|item| item["role"] == role)
+            .unwrap_or_else(|| panic!("no {role} item: {global}"))
+    };
+    assert_eq!(item_of("mnft_token")["tokenIndex"], 7, "{global}");
+    assert!(item_of("spore").get("tokenIndex").is_none(), "{global}");
 }
 
 /// The activity writer emits object deltas for every cell of the Spore and

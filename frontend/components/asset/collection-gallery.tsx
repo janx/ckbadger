@@ -20,7 +20,6 @@ import { AssetReadState } from '@/components/asset/detail-shell';
 import { getIdentityItemDetailHref } from '@/lib/detail-routes';
 import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
 import { CompositionBadge } from '@/components/ui/composition-mark';
-import { NoBreak } from '@/components/ui/no-break';
 import { mnftTokenName } from '@/lib/mnft-name';
 import { PHONE_LINE_PX, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { CELL_GAP_PX, ListTable, type ListColumn } from '@/components/ui/list-table';

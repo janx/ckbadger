@@ -593,7 +593,8 @@ describe('an identity’s page: its row leads with the party the identity went t
       <AssetFeed
         queryKey="entity-no-standard"
         scope="Its whole life"
-        item={{ kind: 'identity', actionWords: { transfer: 'Transferred' } }}
+        // a caller the type does not hold (READ-S S9: the type requires the standard)
+        item={{ kind: 'identity', actionWords: { transfer: 'Transferred' } } as never}
         loadActivities={async () =>
           pagedRead({ data: [row], total: 1, limit: 20, hasMore: false, nextCursor: null })
         }

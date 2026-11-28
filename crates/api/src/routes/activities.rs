@@ -567,6 +567,10 @@ pub enum RowItemResponse {
         class: &'static str,
         composition: Option<&'static str>,
         role: Option<&'static str>,
+        /// An m-NFT token's index in its class, as its delta carries it
+        /// ([`ItemDeltaResponse::Object`]); absent for every other object.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        token_index: Option<u32>,
         movement: &'static str,
         parties: usize,
     },
@@ -615,6 +619,7 @@ fn row_items(
                     class,
                     composition,
                     role,
+                    token_index,
                     ..
                 } => RowItemResponse::Object {
                     object_id,
@@ -622,6 +627,7 @@ fn row_items(
                     class,
                     composition,
                     role,
+                    token_index,
                     movement,
                     parties,
                 },
@@ -645,7 +651,9 @@ fn row_items(
 /// Up to this many parties, a row draws every one; beyond it, the parties [`drawn_parties`] names.
 /// The page's `PARTICIPANT_LIMIT` (frontend/lib/participant-order.ts): what a row lists in full.
 pub(crate) const ROW_PARTY_LIMIT: usize = 6;
-/// How many of the largest CKB changes a row of more than [`ROW_PARTY_LIMIT`] parties draws.
+/// How many parties a row of more than [`ROW_PARTY_LIMIT`] parties draws by its rank (the largest
+/// changes of its page's entity, then the largest CKB changes: [`drawn_parties`]), beside the fee
+/// payer.
 const ROW_LARGEST_PARTIES: usize = 5;
 
 /// A party by its short id, `["0x<the first 20 bytes of its lock hash>", tags]` on the wire: the
@@ -668,7 +676,9 @@ pub struct ActivityParties {
     /// The lock hash of the party whose only movement is the fee ([`fee_payer`]), or `None`.
     pub fee_payer: Option<String>,
     /// Every item of the transaction, once, from every party ([`row_items`], lane feed part 4): a
-    /// row draws no party for moving an item, so what a page says of an item it reads here.
+    /// row draws only some parties (on a feed about no asset, none for moving an item; on an
+    /// asset's own feed, its entity's holders first: [`drawn_parties`]), so what a page says of a
+    /// transaction's items it reads here.
     pub items: Vec<RowItemResponse>,
 }
 

@@ -70,22 +70,29 @@ export function collectionSaidActions(
   );
 }
 
-/** Which item a feed row belongs to: its kind, and how its protocol actions are named. */
-export interface ItemFeedSubject {
-  kind: 'identity' | 'object';
+/** How a feed's rows name an item's protocol actions. */
+interface ItemFeedWords {
   /** `.cell`: rows are named by the item's own bare protocol actions. */
   protocolName?: string;
   /** `.bit`: rows are named by their `dotbit:` actions in the board's words. */
   protocol?: 'dotbit';
   /** F2 identities (round 2): this standard's words for the API's coarse item action. */
   actionWords?: Readonly<Record<string, string>>;
-  /**
-   * An identity's standard as its item changes name it (`dotbit | bit_cell | did_ckb | dotcell`):
-   * what its feed's rows lead with is the identity of this standard and id (polish lane S; one id
-   * can be a `.bit Cell` and a did:ckb item at once). Required on an identity's own feed.
-   */
-  standard?: Extract<ItemDelta, { kind: 'identity' }>['standard'];
 }
+
+/** Which item a feed row belongs to: its kind, and how its protocol actions are named. */
+export type ItemFeedSubject =
+  | (ItemFeedWords & { kind: 'object' })
+  | (ItemFeedWords & {
+      kind: 'identity';
+      /**
+       * An identity's standard as its item changes name it (`dotbit | bit_cell | did_ckb |
+       * dotcell`): what its feed's rows lead with is the identity of this standard and id (polish
+       * lane S; one id can be a `.bit Cell` and a did:ckb item at once; READ-S S9: required in the
+       * type, as at run time).
+       */
+      standard: Extract<ItemDelta, { kind: 'identity' }>['standard'];
+    });
 
 const sentence = (labels: string[]) =>
   labels.map((label, i) => (i === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1)));

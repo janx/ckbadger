@@ -211,25 +211,12 @@ fn collection_feed(
         // Each row's entity: the items of this collection it touched, as its context states them
         // (polish lane S, P1-3: a row leads with the parties whose holding of them changed).
         let kind = member_kind(&members);
-        let focus = contexts
+        let focus: Vec<Focus> = contexts
             .iter()
             .map(|context| {
-                let ids = context
-                    .items
-                    .iter()
-                    .map(|item| {
-                        hex::decode(item.id.trim_start_matches("0x")).map_err(|e| {
-                            ApiError::internal(format!(
-                                "collection=0x{} context item {}: {e}",
-                                hex::encode(&id),
-                                item.id
-                            ))
-                        })
-                    })
-                    .collect::<Result<Vec<_>, _>>()?;
-                Ok(Focus::items(kind, ids))
+                Focus::items(kind, context.items.iter().map(|item| item.id_bytes.clone()))
             })
-            .collect::<Result<Vec<_>, crate::response::ApiRouteError>>()?;
+            .collect();
         serde_json::to_value(CursorPaginatedResponse::with_optional_total(
             asset_feed::project_actions(state, &actions, &focus.iter().collect::<Vec<_>>())?,
             total,

@@ -99,7 +99,7 @@ const dotbit = (action: string, accountId = '0xffff'): ActivityProtocolAction =>
   action,
   metadata: { accountId },
 });
-const bit = { kind: 'identity', protocol: 'dotbit' } as const;
+const bit = { kind: 'identity', standard: 'dotbit', protocol: 'dotbit' } as const;
 
 describe('itemFeedHeadline · .bit board wording (ID-C1, ID-C4)', () => {
   it.each([
@@ -166,7 +166,7 @@ describe('itemFeedHeadline · .bit board wording (ID-C1, ID-C4)', () => {
 });
 
 describe('itemFeedHeadline · other standards', () => {
-  const cell = { kind: 'identity', protocolName: '.cell' } as const;
+  const cell = { kind: 'identity', standard: 'dotcell', protocolName: '.cell' } as const;
   it('keeps the .cell mapping and dims exactly the rows the API says a neighbour acted on', () => {
     // re-pinned on purpose (polish lane L, 6.2): a .cell action in the boards' voice, the vocabulary's
     expect(itemFeedHeadline(itemCtx({ protocolActions: ['edit_records'] }), [], TX, cell)).toEqual({
@@ -186,9 +186,12 @@ describe('itemFeedHeadline · other standards', () => {
     expect(itemFeedHeadline(itemCtx({ action: 'transfer' }), [], TX, { kind: 'object' }).text).toBe(
       'Object transfer'
     );
-    expect(itemFeedHeadline(itemCtx({ action: 'renew' }), [], TX, { kind: 'identity' }).text).toBe(
-      'Identity renew'
-    );
+    expect(
+      itemFeedHeadline(itemCtx({ action: 'renew' }), [], TX, {
+        kind: 'identity',
+        standard: 'dotbit',
+      }).text
+    ).toBe('Identity renew');
   });
 });
 
@@ -207,8 +210,16 @@ describe('identity standards word their coarse item action (ID-C1)', () => {
   });
   it('names did:ckb and .bit Cell rows in their own words', async () => {
     const { IDENTITY_ACTION_WORDS } = await import('@/lib/feed-headlines');
-    const did = { kind: 'identity' as const, actionWords: IDENTITY_ACTION_WORDS.did_ckb };
-    const bitCell = { kind: 'identity' as const, actionWords: IDENTITY_ACTION_WORDS.bit_cell };
+    const did = {
+      kind: 'identity' as const,
+      standard: 'did_ckb' as const,
+      actionWords: IDENTITY_ACTION_WORDS.did_ckb,
+    };
+    const bitCell = {
+      kind: 'identity' as const,
+      standard: 'bit_cell' as const,
+      actionWords: IDENTITY_ACTION_WORDS.bit_cell,
+    };
     expect(itemFeedHeadline(self('mint'), null, TX, did).text).toBe('Created');
     expect(itemFeedHeadline(self('update'), null, TX, did).text).toBe('Document updated');
     // re-pinned on purpose (polish lane L, 6.2): the vocabulary's word, "Minted" (it was a phrase)
@@ -234,14 +245,22 @@ describe('identity rows read the API version diff (ID-C1)', () => {
     }) as ItemFeedContext;
   it("says a .bit transfer kept its owner, and a .bit Cell update was its owner's", async () => {
     const { IDENTITY_ACTION_WORDS } = await import('@/lib/feed-headlines');
-    const bit = { kind: 'identity' as const, protocol: 'dotbit' as const };
+    const bit = {
+      kind: 'identity' as const,
+      standard: 'dotbit' as const,
+      protocol: 'dotbit' as const,
+    };
     expect(
       itemFeedHeadline(row('update', ['dotbit:transfer_account'], false), null, TX, bit).text
     ).toBe('Transferred to the same owner');
     expect(
       itemFeedHeadline(row('update', ['dotbit:transfer_account'], true), null, TX, bit).text
     ).toBe('Transferred');
-    const bitCell = { kind: 'identity' as const, actionWords: IDENTITY_ACTION_WORDS.bit_cell };
+    const bitCell = {
+      kind: 'identity' as const,
+      standard: 'bit_cell' as const,
+      actionWords: IDENTITY_ACTION_WORDS.bit_cell,
+    };
     expect(itemFeedHeadline(row('update', [], false), null, TX, bitCell).text).toBe(
       'Updated by its owner'
     );
@@ -264,7 +283,11 @@ describe('did:ckb rows read versionDiff.handleChanged (R-11)', () => {
   });
   it('says Handle changed only when the API says so', async () => {
     const { IDENTITY_ACTION_WORDS } = await import('@/lib/feed-headlines');
-    const did = { kind: 'identity' as const, actionWords: IDENTITY_ACTION_WORDS.did_ckb };
+    const did = {
+      kind: 'identity' as const,
+      standard: 'did_ckb' as const,
+      actionWords: IDENTITY_ACTION_WORDS.did_ckb,
+    };
     expect(itemFeedHeadline(update(true), null, TX, did).text).toBe('Handle changed');
     expect(itemFeedHeadline(update(false), null, TX, did).text).toBe('Document updated');
     expect(itemFeedHeadline(update(null), null, TX, did).text).toBe('Document updated');

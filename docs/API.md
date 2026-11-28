@@ -108,7 +108,7 @@ feed and a transaction's own activity.
   drew them all; the token page measured 2,342,234 bytes with them):
   `{ kind, …what the item's deltas name it by, movement, parties[, amount] }`. A token:
   `typeScriptHash`, `symbol`, `decimals`, `amount`; an object: `objectId`, `collection`, `class`,
-  `composition`, `role`; an identity: `identityId`, `standard`, `name`. Each party's change of the item is
+  `composition`, `role` and an m-NFT token's `tokenIndex`; an identity: `identityId`, `standard`, `name`. Each party's change of the item is
   netted first (a party that gave 5 from one cell and took 3 back in another changed by −2);
   `parties` counts the parties whose holdings of it changed; `movement` is `mint` where they
   gained more than they gave, `burn` where they gave more, `transfer` where the two are equal;

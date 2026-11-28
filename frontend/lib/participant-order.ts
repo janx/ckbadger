@@ -88,8 +88,11 @@ export function entityChange(
 ): { gave: bigint; got: bigint } {
   const zero = BigInt(0);
   if (entity === undefined) return { gave: zero, got: zero };
+  // a party read for an entity states its items (the route's every drawn party does)
+  if (party.itemDeltas === undefined)
+    throw new Error('a party read for the page’s entity states no item changes');
   const nets = new Map<string, bigint>();
-  for (const item of party.itemDeltas ?? []) {
+  for (const item of party.itemDeltas) {
     if (!movesEntity(item, entity)) continue;
     const id = itemId(item);
     nets.set(id, (nets.get(id) ?? zero) + itemSize(item));

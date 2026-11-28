@@ -129,15 +129,15 @@ describe('Shared asset feeds', () => {
 
   it('names other standards by the exact item action, never a net-delta guess or "Item"', () => {
     // One casing site-wide (OB-C14): sentence case, as the collection rows.
-    expect(itemFeedHeadline(row({ action: 'renew' }), { kind: 'identity' }).text).toBe(
-      'Identity renew'
-    );
+    expect(
+      itemFeedHeadline(row({ action: 'renew' }), { kind: 'identity', standard: 'dotbit' }).text
+    ).toBe('Identity renew');
     expect(itemFeedHeadline(row({ action: 'transfer' }), { kind: 'object' }).text).toBe(
       'Object transfer'
     );
-    expect(() => itemFeedHeadline(row({ action: '' }), { kind: 'identity' })).toThrow(
-      'item feed row has no item action'
-    );
+    expect(() =>
+      itemFeedHeadline(row({ action: '' }), { kind: 'identity', standard: 'dotbit' })
+    ).toThrow('item feed row has no item action');
   });
 
   it.each([

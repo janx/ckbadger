@@ -1487,8 +1487,9 @@ export type ClassifiedItem = (
  * One item of a transaction as a row states it once (lane feed, part 4; docs/API.md, "The parties
  * a row draws"), computed by the route from every party: what names it, its movement, how many
  * parties' holdings of it changed and, for a token, the amount moved (the larger of what holders
- * gained and gave, an exact decimal string of raw units). A row draws no party for moving an item:
- * what a page says of a row's items it reads here.
+ * gained and gave, an exact decimal string of raw units), and an m-NFT token's `tokenIndex`. A row
+ * draws only some parties (on a feed about no asset, none for moving an item; on an asset's own
+ * feed its entity's holders first): what a page says of a row's items it reads here.
  */
 export type RowItem = (
   | (Omit<DeltaOf<'token'>, 'delta'> & { amount: string })
@@ -1726,7 +1727,8 @@ interface GlobalActivity extends ActivityParties {
   recognizedTypes: RecognizedType[];
   /**
    * The parties the row draws, in full, in the transaction's order, each with its own item deltas:
-   * every party of a row of at most six; beyond, the five largest CKB changes and the fee payer.
+   * every party of a row of at most six; beyond, five by the route's rank (on an asset's own feed
+   * the largest changes of its entity first, then the largest CKB changes) and the fee payer.
    * The row's items are `items`, its parties counted and named `participantCount` and `partyIds`.
    */
   participants: ParticipantInfo[];
