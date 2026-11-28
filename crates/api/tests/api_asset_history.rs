@@ -169,6 +169,69 @@ async fn cell_versions_exact_same_block_order_capacity_and_current_owner() {
     }
 }
 
+/// Second fix round of the object lane (READ-M2 M2-7): the versions route now
+/// states what made each version, so it reads each version's recorded action
+/// and, for a did:ckb version whose document changed, both documents out of the
+/// local CKB store reader. Each new dependency fails as the route's own
+/// invariant: a missing action byte is a 500 naming the item and the
+/// transaction; a did:ckb document edit read by an API with no local CKB store
+/// reader is a 500 naming the reader.
+#[tokio::test]
+async fn cell_versions_refuse_an_identity_output_with_no_recorded_action() {
+    let (store, id) = history_fixture();
+    // the transfer's out point is written again with no action byte, as an
+    // indexer that recorded none would leave it
+    let mut batch = StoreBatch::new(&store);
+    batch.put_item_outpoint(ckbadger_store::ItemById::DidCkb, &[0x52; 32], 0, &id);
+    batch.commit().unwrap();
+    let app = create_router(test_config(store)).await;
+    let (status, json) = get_json(
+        &app,
+        &format!(
+            "/assets/identities/did/items/0x{}/cell-versions",
+            hex::encode(&id)
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    let message = json["message"].as_str().unwrap();
+    assert!(
+        message.contains(&format!("item=0x{}", hex::encode(&id)))
+            && message.contains(&format!("tx=0x{}", hex::encode([0x52; 32])))
+            && message.contains("invalid identity item action bytes"),
+        "{json}"
+    );
+}
+
+#[tokio::test]
+async fn cell_versions_of_an_edited_did_document_need_the_local_ckb_store_reader() {
+    let (store, id) = history_fixture();
+    // the transfer's cell holds another document: its data hash differs
+    let mut batch = StoreBatch::new(&store);
+    let mut current = cell(&id, 320_00000000, 2);
+    current.data_hash = Some([0x9d; 32]);
+    batch.put_cell(&[0x52; 32], 0, &current, 100);
+    batch.commit().unwrap();
+    // `test_config` opens no local CKB store reader
+    let app = create_router(test_config(store)).await;
+    let (status, json) = get_json(
+        &app,
+        &format!(
+            "/assets/identities/did/items/0x{}/cell-versions",
+            hex::encode(&id)
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    assert!(
+        json["message"]
+            .as_str()
+            .unwrap()
+            .contains("protocol data requires local CKB RocksDB reader"),
+        "{json}"
+    );
+}
+
 /// Lane B carry-over 4(b): a cell's data hash is the one a script references
 /// (CKB's `calc_data_hash`): 32 zero bytes for empty data, as the cell page
 /// serves it — not the blake2b of zero bytes the payload stores for every
