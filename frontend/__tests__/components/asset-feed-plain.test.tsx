@@ -73,14 +73,31 @@ const batch: GlobalActivity = activityRead({
 });
 const page = pagedRead({ data: [batch], total: 1, limit: 50, hasMore: false, nextCursor: null });
 
-function feed(plain: boolean) {
+/** `batch` as an item feed serves it: a row about object `n` (its `itemContext.itemId`). */
+const about = (n: number): GlobalActivity =>
+  ({
+    ...batch,
+    itemContext: {
+      itemId: obj(n, 1).objectId,
+      action: 'transfer',
+      protocolActions: [],
+      ringRelink: null,
+      actedOn: 'self',
+      createdCell: null,
+      consumedCell: null,
+    },
+  }) as GlobalActivity;
+
+/** Object 2's own page: its feed's rows are about it (READ-S S4: the page gave no `item`). */
+function feed(plain: boolean, row: GlobalActivity = about(2)) {
   return render(
     <AssetFeed
-      queryKey={`plain-${plain}`}
+      queryKey={`plain-${plain}-${row === batch ? 'batch' : 'about'}`}
       scope="Its whole life"
       plain={plain}
+      item={{ kind: 'object' }}
       focusItemId={obj(2, 1).objectId}
-      loadActivities={async () => page}
+      loadActivities={async () => ({ ...page, data: [row] })}
       loadTransactions={async () => ({ ...page, data: [] })}
     />
   );
@@ -113,11 +130,28 @@ it('folds a batch of objects behind "+N more objects", leading with this one (OB
   expect(more).toHaveLength(2);
   const first = container.querySelector('[data-role="participants"]')!;
   expect(first.querySelectorAll('a[href*="/objects/"]')).toHaveLength(2);
-  expect(first.innerHTML).toContain(obj(2, 1).objectId.slice(0, 10));
+  // each party's batch leads with this page's object, its link (READ-S S4: it held a substring of
+  // a lock hash, and the batch led with object 1)
+  for (const line of first.querySelectorAll('[data-role="participant"]'))
+    expect(line.querySelector('a[href*="/objects/"]')).toHaveAttribute(
+      'href',
+      expect.stringContaining(obj(2, 1).objectId)
+    );
   fireEvent.click(more[0]);
   expect(screen.getAllByRole('button', { name: /^\+2\smore\sobjects$/ })).toHaveLength(1);
   expect(more[0]).toHaveTextContent(/^fewer$/);
   expect(first.querySelectorAll('a[href*="/objects/"]').length).toBe(4);
+});
+
+// READ-S S4: the item an item feed is about has one source, each row's `itemContext.itemId`, the
+// route's statement; the page's object is checked against it, and a row about another object is
+// an error in the row's place naming both (it led with the page's object in silence).
+it('refuses in its place a row about another object than its page’s', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  feed(true, about(3));
+  expect(await screen.findByTestId('activity-read-error')).toHaveTextContent(
+    `the row is about ${obj(3, 1).objectId}, not this page's object ${obj(2, 1).objectId}`
+  );
 });
 
 // L6 (responsive plan, B#12): below md a participant is one line — party, lock, a count chip for

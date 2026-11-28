@@ -27,10 +27,10 @@ import {
 } from '@/lib/api';
 import {
   mnftProtocolProducer,
-  itemActivityFeedProducer,
   itemTransactionsProducer,
 } from '@/__tests__/msw/fixtures/item-producer';
 import { mnftVersionsOf } from '@/__tests__/utils/version-made';
+import { itemFeedAbout } from '@/__tests__/utils/item-read-fixtures';
 
 vi.mock('@/lib/api', async (load) => {
   const actual = await load<typeof import('@/lib/api')>();
@@ -135,7 +135,9 @@ beforeEach(() => {
     )
   );
   vi.mocked(api.getObjectCollection).mockResolvedValue(collection);
-  vi.mocked(api.getItemActivityFeed).mockResolvedValue(itemActivityFeedProducer);
+  vi.mocked(api.getItemActivityFeed).mockImplementation(async (_kind, itemId) =>
+    itemFeedAbout(itemId)
+  );
   vi.mocked(api.getItemTransactions).mockResolvedValue(itemTransactionsProducer);
 });
 

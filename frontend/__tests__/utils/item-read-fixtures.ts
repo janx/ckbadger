@@ -102,6 +102,22 @@ export function dotcellItem(): DotCellItem {
     liveOutPoint: { txHash: v.cell.txHash, index: v.cell.outputIndex },
   };
 }
+/**
+ * The item feed's producer page as the route answers it for item `itemId`: each row about that
+ * item (its `itemContext.itemId`, the route's statement). An object's page refuses a row about
+ * another item than its own (READ-S S4); the producer's rows are about the did:ckb identity of the
+ * API test that captured them.
+ */
+export function itemFeedAbout(itemId: string): typeof producer.itemActivityFeedProducer {
+  return {
+    ...producer.itemActivityFeedProducer,
+    data: producer.itemActivityFeedProducer.data.map((row) => ({
+      ...row,
+      itemContext: { ...row.itemContext, itemId },
+    })),
+  };
+}
+
 export function mockItemReads() {
   vi.restoreAllMocks();
   vi.spyOn(api, 'getItemCellVersions').mockImplementation(async (kind) =>
@@ -110,7 +126,7 @@ export function mockItemReads() {
   vi.spyOn(api, 'getItemProtocol').mockImplementation(async (kind) =>
     structuredClone(protocols[kind])
   );
-  vi.spyOn(api, 'getItemActivityFeed').mockResolvedValue(producer.itemActivityFeedProducer);
+  vi.spyOn(api, 'getItemActivityFeed').mockImplementation(async (_kind, id) => itemFeedAbout(id));
   vi.spyOn(api, 'getItemTransactions').mockResolvedValue(producer.itemTransactionsProducer);
   vi.spyOn(api, 'getSporeObject').mockResolvedValue(producer.sporeDetailProducer);
   vi.spyOn(api, 'getSporeCluster').mockResolvedValue(producer.clusterDetailProducer);

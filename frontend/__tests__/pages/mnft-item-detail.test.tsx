@@ -22,9 +22,9 @@ import {
 } from '@/lib/api';
 import {
   mnftProtocolProducer,
-  itemActivityFeedProducer,
   itemTransactionsProducer,
 } from '@/__tests__/msw/fixtures/item-producer';
+import { itemFeedAbout } from '@/__tests__/utils/item-read-fixtures';
 import { expectAnswerUnclipped } from '@/__tests__/utils/copy-answer';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { mnftVersionsOf } from '@/__tests__/utils/version-made';
@@ -125,7 +125,9 @@ beforeEach(() => {
     )
   );
   vi.mocked(api.getObjectCollection).mockResolvedValue(collection);
-  vi.mocked(api.getItemActivityFeed).mockResolvedValue(itemActivityFeedProducer);
+  vi.mocked(api.getItemActivityFeed).mockImplementation(async (_kind, itemId) =>
+    itemFeedAbout(itemId)
+  );
   vi.mocked(api.getItemTransactions).mockResolvedValue(itemTransactionsProducer);
 });
 
@@ -304,9 +306,9 @@ describe('MnftItemDetailPage', () => {
   });
 
   it('starts a newly navigated-to token on its first activity page', async () => {
-    vi.mocked(api.getItemActivityFeed).mockResolvedValue(
+    vi.mocked(api.getItemActivityFeed).mockImplementation(async (_kind, itemId) =>
       pagedRead({
-        ...itemActivityFeedProducer,
+        ...itemFeedAbout(itemId),
         hasMore: true,
         nextCursor: '100:2',
       })
