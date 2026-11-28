@@ -274,8 +274,15 @@ function hexBytes(text: string): Uint8Array<ArrayBuffer> | null {
   return out;
 }
 
-/** An answer's text, read no further than `MAX_TX_HEX` characters. */
-async function boundedText(response: Response): Promise<string> {
+/**
+ * An answer's text, read no further than a Bitcoin transaction can be (`MAX_TX_HEX`) nor than what
+ * is left of the click's own bound (`budget`, second fix round, READ-M2 M2-5); each bound is named
+ * in the failure it causes.
+ */
+async function boundedText(
+  response: Response,
+  budget: { left: number; total: number }
+): Promise<string> {
   const reader = response.body?.getReader();
   if (!reader) return '';
   const decoder = new TextDecoder();
@@ -290,16 +297,26 @@ async function boundedText(response: Response): Promise<string> {
         `the answer is longer than a Bitcoin transaction can be (${MAX_TX_HEX.toLocaleString('en-US')} hex characters)`
       );
     }
+    if (text.length > budget.left) {
+      await reader.cancel();
+      throw new Error(
+        `the answers of one click are longer than this page reads for one picture (${budget.total.toLocaleString('en-US')} hex characters)`
+      );
+    }
   }
 }
 
-/** One GET, on the reader's click: the raw transaction, read as the host sends it. */
-export async function fetchInscription(
-  inscription: BtcfsInscription,
+/**
+ * One GET, on the reader's click: a transaction's raw hex, read as the host sends it, within what
+ * is left of the click's bound (`budget`, taken from as it is read).
+ */
+export async function fetchTransactionHex(
+  txid: string,
   network: string,
-  signal: AbortSignal
-): Promise<InscriptionFile> {
-  const url = inscriptionTxUrl(inscription.txid, network);
+  signal: AbortSignal,
+  budget: { left: number; total: number }
+): Promise<string> {
+  const url = inscriptionTxUrl(txid, network);
   if (url === null) throw new Error(`no host is established for ${network} inscriptions`);
   const response = await fetch(url, {
     signal,
@@ -308,5 +325,20 @@ export async function fetchInscription(
     cache: 'no-store',
   });
   if (!response.ok) throw new Error(`${INSCRIPTION_HOST} answered ${response.status}`);
-  return readInscription(await boundedText(response), inscription);
+  const text = await boundedText(response, budget);
+  budget.left -= text.length;
+  return text;
+}
+
+/** One inscription's file, read on the reader's click (one GET of its transaction). */
+export async function fetchInscription(
+  inscription: BtcfsInscription,
+  network: string,
+  signal: AbortSignal
+): Promise<InscriptionFile> {
+  const budget = { left: MAX_TX_HEX, total: MAX_TX_HEX };
+  return readInscription(
+    await fetchTransactionHex(inscription.txid, network, signal, budget),
+    inscription
+  );
 }

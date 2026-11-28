@@ -3,7 +3,18 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useActiveNetwork } from '@/hooks/useActiveNetwork';
 import { bitcoinTxHref, type BtcfsInscription } from '@/lib/btcfs';
 import { INSCRIPTION_HOST, inscriptionTxUrl } from '@/lib/btcfs-inscription';
-import { fetchPicture, pictureAddress, pictureSrc, type ObjectPicture } from '@/lib/object-picture';
+import {
+  composePicture,
+  layerKey,
+  pictureAddress,
+  pictureLayers,
+  pictureSrc,
+  readLayers,
+  REQUEST_LIMIT_MS,
+  RequestTimeout,
+  type ObjectPicture,
+  type ReadFiles,
+} from '@/lib/object-picture';
 import { formatCount } from '@/lib/format-count';
 import { inscriptionList } from '@/lib/dob-genes';
 import { ExternalLink } from '@/components/ui/external-link';
@@ -108,7 +119,7 @@ function hostOf(picture: ObjectPicture, network: string): string | null {
 
 type Load =
   | { state: 'idle' }
-  | { state: 'loading' }
+  | { state: 'loading'; read: number; total: number }
   | { state: 'loaded'; src: string }
   | { state: 'failed'; reason: string };
 
@@ -138,12 +149,12 @@ export interface OffChainPictureProps {
  * only: no control, and no empty well.
  */
 /**
- * How long a click waits for its picture (fix round, READ-M M7): a read with no answer, or an image
- * that never comes, fails then and offers the click again. 30 s: a standard transaction is at most
- * 400 KB, a few seconds on a slow line; a slower answer can be asked for again.
+ * How long one request waits (fix round, READ-M M7; second fix round, READ-M2 M2-5: the limit is a
+ * request's, not the click's): a read with no answer, or an image that never comes, fails then and
+ * offers the click again, what was read kept. A click asks at most 16 requests (`PICTURE_LAYERS`), so
+ * it ends within 16 × 20 s.
  */
-export const PICTURE_READ_LIMIT_MS = 30_000;
-const LIMIT_WORDS = `${PICTURE_READ_LIMIT_MS / 1000} seconds`;
+const LIMIT_WORDS = `${REQUEST_LIMIT_MS / 1000} seconds`;
 
 export function OffChainPicture(props: OffChainPictureProps) {
   // the plate's state is its picture's: another picture is another plate (READ-M M14: a loaded
@@ -157,6 +168,8 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
   const [load, setLoad] = useState<Load>({ state: 'idle' });
   const reading = useRef<AbortController | null>(null);
   const made = useRef<string | null>(null);
+  // what this plate has read, kept for its next click (READ-M2 M2-5)
+  const files = useRef<ReadFiles>(new Map());
   const limit = useRef<ReturnType<typeof setTimeout> | null>(null);
   const figure = useRef<HTMLElement | null>(null);
   // the picture takes the focus the button had once it is drawn (READ-M M13: the button went, and
@@ -186,40 +199,47 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
   };
   const start = () => {
     if (picture.kind === 'elsewhere') return;
-    setLoad({ state: 'loading' });
     stopLimit();
     // a web file is the <img> the loading state makes, given up at the time limit
     if (picture.kind === 'web') {
+      setLoad({ state: 'loading', read: 0, total: 1 });
       const from = picture.host;
       limit.current = setTimeout(
         () => failed(`no image came from ${from} within ${LIMIT_WORDS}`),
-        PICTURE_READ_LIMIT_MS
+        REQUEST_LIMIT_MS
       );
       return;
     }
-    // an inscription is read here, its read stopped at the time limit
+    // an inscription, or a picture's layers, read here: each transaction once, each request within
+    // its own limit, what was read kept; the line counts the layers, the failure says what happened
+    const layers = pictureLayers(picture);
+    const total = layers.length;
+    const readCount = () => layers.filter((l) => files.current.has(layerKey(l))).length;
+    setLoad({ state: 'loading', read: readCount(), total });
     const controller = new AbortController();
     reading.current = controller;
-    let timedOut = false;
-    limit.current = setTimeout(() => {
-      timedOut = true;
-      controller.abort();
-    }, PICTURE_READ_LIMIT_MS);
-    fetchPicture(picture, network, controller.signal).then(
-      (file) => {
-        if (controller.signal.aborted) return;
-        stopLimit();
-        const { src, objectUrl } = pictureSrc(file);
-        // the object URL made before is revoked before it is replaced (READ-M M14)
-        if (made.current) URL.revokeObjectURL(made.current);
-        made.current = objectUrl ? src : null;
-        setLoad({ state: 'loaded', src });
-      },
-      (error: unknown) => {
-        if (timedOut) failed(`no answer came from ${host} within ${LIMIT_WORDS}`);
-        else if (!controller.signal.aborted) failed((error as Error).message);
-      }
-    );
+    readLayers(picture, network, files.current, controller.signal, (read) => {
+      if (!controller.signal.aborted) setLoad({ state: 'loading', read, total });
+    })
+      .then(() => composePicture(picture, files.current))
+      .then(
+        (file) => {
+          if (controller.signal.aborted) return;
+          const { src, objectUrl } = pictureSrc(file);
+          // the object URL made before is revoked before it is replaced (READ-M M14)
+          if (made.current) URL.revokeObjectURL(made.current);
+          made.current = objectUrl ? src : null;
+          setLoad({ state: 'loaded', src });
+        },
+        (error: unknown) => {
+          if (controller.signal.aborted) return;
+          const why =
+            error instanceof RequestTimeout
+              ? `${host} did not answer within ${LIMIT_WORDS}`
+              : (error as Error).message;
+          failed(total > 1 ? `${readCount()} of ${total} layers read; ${why}` : why);
+        }
+      );
   };
   const src =
     load.state === 'loaded'
@@ -234,7 +254,7 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
       {/* the read announced, in a region there before it changes (READ-M M13) */}
       <span role="status" className="sr-only">
         {load.state === 'loading'
-          ? `Loading the image from ${host}…`
+          ? `Loading the image from ${host}…${load.total > 1 ? ` ${load.read} of ${load.total} layers read` : ''}`
           : load.state === 'loaded'
             ? 'The image loaded.'
             : ''}
@@ -287,7 +307,9 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
                 disabled={load.state === 'loading'}
                 className="bg-jade text-base-bg text-body focus-visible:outline-jade inline-flex h-9 items-center px-4 font-mono font-medium transition-opacity hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-wait disabled:opacity-60"
               >
-                {load.state === 'loading' ? `Loading from ${host}…` : 'Load the image'}
+                {load.state === 'loading'
+                  ? `Loading from ${host}…${load.total > 1 ? ` ${load.read} of ${load.total}` : ''}`
+                  : 'Load the image'}
               </button>
             </div>
           )}

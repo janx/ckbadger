@@ -1,6 +1,7 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { act, fireEvent, render, screen, waitFor } from '@/__tests__/utils/test-utils';
-import { OffChainPicture, PICTURE_READ_LIMIT_MS } from '@/components/asset/off-chain-picture';
+import { OffChainPicture } from '@/components/asset/off-chain-picture';
+import { REQUEST_LIMIT_MS } from '@/lib/object-picture';
 import { MnftRenderer } from '@/components/asset/mnft-detail';
 import { bytes, envelope, transaction } from '@/__tests__/utils/bitcoin-tx';
 import type { ObjectPicture } from '@/lib/object-picture';
@@ -118,7 +119,10 @@ describe('the plate of a picture that is not on CKB', () => {
     expect(document.cookie).toBe(cookie);
   });
 
-  it('draws a DOB/1 picture over its layers, each read and checked, written into the SVG', async () => {
+  // re-pinned on purpose (second fix round, READ-M2 M2-5): the two layers of one transaction are one
+  // read of it (it was two GETs of the same transaction); and the title says "read", not "checked"
+  // (M2-6)
+  it('draws a DOB/1 picture over its layers, each read once, written into the SVG', async () => {
     const fetchSpy = answer({ [two.txid]: two.raw });
     const markup = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 9 9'><image href='btcfs://${two.txid}i0'/><image href='btcfs://${two.txid}i1'/></svg>`;
     render(
@@ -139,7 +143,7 @@ describe('the plate of a picture that is not on CKB', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
     const img = await screen.findByRole('img');
-    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
     // re-pinned on purpose (fix round, READ-M M6): the SVG is drawn from a data: address, never a
     // blob: URL of this site
     expect(made).toHaveLength(0);
@@ -278,11 +282,12 @@ describe('a click that gets no answer', () => {
     render(<OffChainPicture picture={inscription} subject="Object #1" />);
     fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(PICTURE_READ_LIMIT_MS);
+      await vi.advanceTimersByTimeAsync(REQUEST_LIMIT_MS);
     });
     expect(signal?.aborted).toBe(true);
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'The image did not load: no answer came from mempool.space within 30 seconds.'
+      // re-pinned on purpose (READ-M2 M2-5): the limit is the request's, 20 s
+      'The image did not load: mempool.space did not answer within 20 seconds.'
     );
     expect(screen.getByRole('button', { name: 'Load the image' })).toBeEnabled();
   });
@@ -298,10 +303,10 @@ describe('a click that gets no answer', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
     expect(container.querySelector('img')).not.toBeNull();
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(PICTURE_READ_LIMIT_MS);
+      await vi.advanceTimersByTimeAsync(REQUEST_LIMIT_MS);
     });
     expect(screen.getByRole('alert')).toHaveTextContent(
-      'The image did not load: no image came from r.nervina.cn within 30 seconds.'
+      'The image did not load: no image came from r.nervina.cn within 20 seconds.'
     );
     expect(container.querySelector('img')).toBeNull();
   });
@@ -419,5 +424,61 @@ describe('the focus after a load', () => {
     await screen.findByRole('img');
     await new Promise((done) => setTimeout(done, 20));
     expect(document.activeElement).toBe(elsewhere);
+  });
+});
+
+// Second fix round (READ-M2 M2-5): the loading line counts the layers read, the failure says what
+// happened, and the next click reads only what is missing.
+describe('a picture of several layers, read in turn', () => {
+  afterEach(() => vi.useRealTimers());
+  it('counts the layers while it reads, says how far it got, and goes on from there', async () => {
+    vi.useFakeTimers();
+    const second = transaction([envelope('image/jpeg', JPEG)], { prevout: 0x44 });
+    const third = transaction([envelope('image/png', PNG)], { prevout: 0x45 });
+    let thirdAnswers = false;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (url, init) =>
+        new Promise((done, fail) => {
+          const u = String(url);
+          if (u.includes(third.txid) && !thirdAnswers)
+            init?.signal?.addEventListener('abort', () => fail(new DOMException('', 'AbortError')));
+          else
+            done(
+              new Response(
+                u.includes(second.txid) ? second.raw : u.includes(third.txid) ? third.raw : two.raw,
+                { status: 200 }
+              )
+            );
+        })
+    );
+    const layers = [
+      { txid: two.txid, index: 0 },
+      { txid: second.txid, index: 0 },
+      { txid: third.txid, index: 0 },
+    ];
+    const markup = `<svg xmlns="http://www.w3.org/2000/svg">${layers.map((l) => `<image href="btcfs://${l.txid}i${l.index}"/>`).join('')}</svg>`;
+    render(<OffChainPicture picture={{ kind: 'layered', markup, layers }} subject="Object #4" />);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    expect(screen.getByRole('button')).toHaveTextContent('Loading from mempool.space… 2 of 3');
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Loading the image from mempool.space… 2 of 3 layers read'
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REQUEST_LIMIT_MS);
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'The image did not load: 2 of 3 layers read; mempool.space did not answer within 20 seconds.'
+    );
+    // the next click asks only for the third
+    fetchSpy.mockClear();
+    thirdAnswers = true;
+    vi.useRealTimers();
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await screen.findByRole('img');
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(String(fetchSpy.mock.calls[0][0])).toContain(third.txid);
   });
 });

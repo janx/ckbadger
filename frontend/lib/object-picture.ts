@@ -19,7 +19,11 @@
  * `data:` or `ckbfs:` address is the cell's own bytes, on CKB: never a picture elsewhere.
  */
 import { parseBtcfsUri, type BtcfsInscription } from '@/lib/btcfs';
-import { fetchInscription } from '@/lib/btcfs-inscription';
+import {
+  fetchTransactionHex,
+  readInscription,
+  type InscriptionFile,
+} from '@/lib/btcfs-inscription';
 import type { SporeDetail } from '@/lib/api';
 
 export type MediaProfile = NonNullable<SporeDetail['mediaProfile']>;
@@ -112,35 +116,119 @@ function dataUrl(mediaType: string, bytes: Uint8Array): string {
   return `data:${mediaType};base64,${btoa(binary)}`;
 }
 
+/** A layer's key among the files a plate has read: its transaction and its index. */
+export const layerKey = (layer: BtcfsInscription) => `${layer.txid}i${layer.index}`;
+
+/** What a plate has read, by layer (`layerKey`): kept across its clicks (READ-M2 M2-5). */
+export type ReadFiles = Map<string, InscriptionFile>;
+
+/** The inscriptions a picture is read from: the one, or the layers, each once. */
+export function pictureLayers(
+  picture: Extract<ObjectPicture, { kind: 'inscription' | 'layered' }>
+): BtcfsInscription[] {
+  return picture.kind === 'inscription' ? [picture.inscription] : picture.layers;
+}
+
 /**
- * The picture, read on the reader's click (`OffChainPicture`): an inscription's file, or a DOB/1
- * SVG with each of its layers read and written into it as a `data:` address (an SVG drawn by an
- * `<img>` loads nothing of its own, so its layers must be in it). Every inscription is read and
- * checked by `fetchInscription`; a layer that fails fails the picture.
+ * How long one request waits for its answer (second fix round, READ-M2 M2-5: one 30 s limit stood
+ * over the whole click, so nine layers at four seconds each could never load, and the next click
+ * began again from the first). 20 s: a standard transaction is at most 400 KB, a few seconds on a
+ * slow line.
  */
-export async function fetchPicture(
+export const REQUEST_LIMIT_MS = 20_000;
+
+/**
+ * The most hex characters one click reads across its answers: 16,000,000, two transactions as
+ * large as a block holds (each answer is bounded on its own at 8,000,000, `MAX_TX_HEX`). With at
+ * most 16 transactions a picture (`PICTURE_LAYERS`), one click asks at most 16 requests of at most
+ * 20 s each, and reads at most this.
+ */
+export const CLICK_HEX = 16_000_000;
+
+/** A request that had no answer within `REQUEST_LIMIT_MS`. */
+export class RequestTimeout extends Error {
+  constructor() {
+    super(`no answer within ${REQUEST_LIMIT_MS / 1000} seconds`);
+  }
+}
+
+/** `run`, with its own time limit and the click's abort joined to it. */
+async function oneRequest<T>(click: AbortSignal, run: (signal: AbortSignal) => Promise<T>) {
+  const own = new AbortController();
+  const stop = () => own.abort();
+  click.addEventListener('abort', stop);
+  let late = false;
+  const timer = setTimeout(() => {
+    late = true;
+    own.abort();
+  }, REQUEST_LIMIT_MS);
+  try {
+    return await run(own.signal);
+  } catch (error) {
+    if (late) throw new RequestTimeout();
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    click.removeEventListener('abort', stop);
+  }
+}
+
+/**
+ * Reads, on the reader's click (`OffChainPicture`), the layers of a picture not yet in `files`:
+ * each transaction once (the layers grouped by it; two layers of one transaction were two GETs of
+ * it), one request at a time, each with its own time limit, the click's bytes bounded
+ * (`CLICK_HEX`); `onRead` hears how many of the picture's layers are read after each answer. A
+ * failure ends the read; what was read stays in `files` for the next click (READ-M2 M2-5). Each
+ * inscription is read out of its transaction as the host sent it (`readInscription`).
+ */
+export async function readLayers(
   picture: Extract<ObjectPicture, { kind: 'inscription' | 'layered' }>,
   network: string,
-  signal: AbortSignal
-): Promise<PictureFile> {
-  if (picture.kind === 'inscription') return fetchInscription(picture.inscription, network, signal);
-  // a bounded number of layers, asked for one at a time (fix round, READ-M M7: every layer was asked
-  // for at once, however many the picture named)
-  if (picture.layers.length > PICTURE_LAYERS)
+  files: ReadFiles,
+  signal: AbortSignal,
+  onRead: (read: number) => void
+): Promise<void> {
+  const layers = pictureLayers(picture);
+  // a bounded number of layers (fix round, READ-M M7)
+  if (layers.length > PICTURE_LAYERS)
     throw new Error(
-      `the picture names ${picture.layers.length} layers; this page reads at most ${PICTURE_LAYERS}`
+      `the picture names ${layers.length} layers; this page reads at most ${PICTURE_LAYERS}`
     );
-  const files: PictureFile[] = [];
-  for (const layer of picture.layers) files.push(await fetchInscription(layer, network, signal));
+  const missing = new Map<string, BtcfsInscription[]>();
+  for (const layer of layers)
+    if (!files.has(layerKey(layer)))
+      missing.set(layer.txid, [...(missing.get(layer.txid) ?? []), layer]);
+  const budget = { left: CLICK_HEX, total: CLICK_HEX };
+  for (const [txid, wanted] of missing) {
+    const raw = await oneRequest(signal, (own) => fetchTransactionHex(txid, network, own, budget));
+    for (const layer of wanted) files.set(layerKey(layer), readInscription(raw, layer));
+    onRead(layers.filter((layer) => files.has(layerKey(layer))).length);
+  }
+}
+
+/**
+ * The picture from its read files: an inscription's file, or a DOB/1 SVG with each of its layers
+ * written into it as a `data:` address (an SVG drawn by an `<img>` loads nothing of its own, so its
+ * layers must be in it).
+ */
+export function composePicture(
+  picture: Extract<ObjectPicture, { kind: 'inscription' | 'layered' }>,
+  files: ReadFiles
+): PictureFile {
+  const fileOf = (layer: BtcfsInscription) => {
+    const file = files.get(layerKey(layer));
+    if (!file) throw new Error(`the layer ${layerKey(layer)} is not read`);
+    return file;
+  };
+  if (picture.kind === 'inscription') return fileOf(picture.inscription);
   const svg = picture.markup.replace(LAYER, (whole, _quote: string, href: string) => {
     const inscription = parseBtcfsUri(href.trim());
     if (!inscription) return whole;
-    const at = picture.layers.findIndex(
-      (l) => l.txid === inscription.txid && l.index === inscription.index
-    );
-    if (at < 0) throw new Error(`a layer ${href} is not among the picture's layers`);
+    if (!picture.layers.some((l) => l.txid === inscription.txid && l.index === inscription.index))
+      throw new Error(`a layer ${href} is not among the picture's layers`);
+    const file = fileOf(inscription);
     // a replacement by function: nothing in it is read as a pattern (`$&`; READ-M M6)
-    return whole.replace(href, () => dataUrl(files[at].mediaType, files[at].bytes));
+    return whole.replace(href, () => dataUrl(file.mediaType, file.bytes));
   });
   return { mediaType: 'image/svg+xml', bytes: new TextEncoder().encode(svg) };
 }

@@ -1,6 +1,6 @@
 import { bytes, envelope, transaction } from '@/__tests__/utils/bitcoin-tx';
 import { fetchInscription, readInscription } from '@/lib/btcfs-inscription';
-import { fetchPicture, PICTURE_LAYERS } from '@/lib/object-picture';
+import { PICTURE_LAYERS, readLayers } from '@/lib/object-picture';
 
 // Fix round (READ-M M7): a click always ends. What a click asks of another host is bounded and
 // each bound is named in the failure it causes: the bytes read (a Bitcoin transaction is at most
@@ -38,38 +38,47 @@ describe('the bounds of what a click reads', () => {
     const tx = transaction([envelope('image/png', PNG)]);
     const layers = Array.from({ length: PICTURE_LAYERS + 1 }, () => ({ txid: tx.txid, index: 0 }));
     await expect(
-      fetchPicture(
+      readLayers(
         { kind: 'layered', markup: '<svg/>', layers },
         'mainnet',
-        new AbortController().signal
+        new Map(),
+        new AbortController().signal,
+        () => {}
       )
     ).rejects.toThrow(`the picture names 17 layers; this page reads at most ${PICTURE_LAYERS}`);
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
+  // re-pinned on purpose (second fix round, READ-M2 M2-5): layers of one transaction are one
+  // request now, so the layers here are of two transactions
   it('asks for the layers one at a time', async () => {
     const tx = transaction([envelope('image/png', PNG), envelope('image/png', PNG)]);
+    const second = transaction([envelope('image/png', PNG)], { prevout: 0x44 });
     let open = 0;
     let most = 0;
-    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
       open += 1;
       most = Math.max(most, open);
       await new Promise((done) => setTimeout(done, 5));
       open -= 1;
-      return new Response(tx.raw, { status: 200 });
+      return new Response(String(url).includes(second.txid) ? second.raw : tx.raw, {
+        status: 200,
+      });
     });
-    const markup = `<svg xmlns="http://www.w3.org/2000/svg"><image href="btcfs://${tx.txid}i0"/><image href="btcfs://${tx.txid}i1"/></svg>`;
-    await fetchPicture(
+    const markup = `<svg xmlns="http://www.w3.org/2000/svg"><image href="btcfs://${tx.txid}i0"/><image href="btcfs://${second.txid}i0"/></svg>`;
+    await readLayers(
       {
         kind: 'layered',
         markup,
         layers: [
           { txid: tx.txid, index: 0 },
-          { txid: tx.txid, index: 1 },
+          { txid: second.txid, index: 0 },
         ],
       },
       'mainnet',
-      new AbortController().signal
+      new Map(),
+      new AbortController().signal,
+      () => {}
     );
     expect(most).toBe(1);
   });
