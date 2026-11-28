@@ -1993,6 +1993,36 @@ async fn block_proposal_fees_say_when_the_window_is_still_open() {
     assert_eq!(json["committedIn"], serde_json::json!([103]));
 }
 
+/// ckb counts no proposal of the genesis block ("H(p) > H(0)": the reward
+/// walk starts its proposal range at 1, the commit verifier stops at
+/// genesis); block 0's zone is not a proposal the resolver counts either
+/// (READ-Q2, the one difference from ckb). Block 1 proposed a, committed in
+/// 10 (range 0..=8): block 1's proposal is the one it was committed on.
+#[tokio::test]
+async fn the_genesis_blocks_zone_is_no_proposal_a_commitment_was_made_on() {
+    use ckb_types::prelude::*;
+    let [a]: [ckb_types::core::TransactionView; 1] = proposal_fixture_txs(1).try_into().unwrap();
+    let fees: std::collections::HashMap<[u8; 32], i64> = [(a.hash().unpack(), 10_000)].into();
+    let (store, chain) = seed_canonical_chain(0..=11, &fees, |number, builder| match number {
+        0 | 1 => builder.proposal(a.proposal_short_id()),
+        10 => builder.transaction(a.clone()),
+        _ => builder,
+    });
+    let app = canonical_chain_router(store, chain).await;
+    assert_eq!(
+        fate_of(&fate_row(&app, 1, &a).await),
+        serde_json::json!([commitment(
+            &tx_hash_of(&a),
+            10,
+            true,
+            serde_json::Value::Null
+        )])
+    );
+    let (status, fees) = get_json(&app, "/blocks/1/proposal-fees").await;
+    assert_eq!(status, StatusCode::OK, "{fees}");
+    assert_eq!(fees["fees"], "10000", "{fees}");
+}
+
 // ---------------------------------------------------------------------------
 // Polish batch 4, lane Q (closing P1-2): a proposal row states what became of
 // the transaction its short id names. Block #21,120,342 carried, in its uncle

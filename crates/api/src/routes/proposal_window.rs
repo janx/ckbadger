@@ -153,6 +153,17 @@ pub(crate) fn named_commitments(
     Ok(named)
 }
 
+/// The heights whose proposal zones count for a commitment in `commit_block`:
+/// its proposal range `[commit_block - farthest, commit_block - closest]`
+/// above genesis. ckb counts no proposal of the genesis block: its commit
+/// verifier stops at genesis (`TwoPhaseCommitVerifier`, `header.is_genesis()`)
+/// and its reward walk starts a proposal range at 1 (`proposal_reward`,
+/// `H(p) > H(0)`); numbers below genesis are not blocks (READ-Q2: block 0's
+/// zone was counted, the one difference from ckb).
+fn proposing_heights(window: ProposalWindow, commit_block: i64) -> impl Iterator<Item = i64> {
+    window.proposal_range(commit_block).filter(|n| *n > 0)
+}
+
 /// Where a committed transaction's proposal was found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ProposalHit {
@@ -211,8 +222,8 @@ impl ProposalZone for IndexedZone {
 
 /// The proposal a transaction committed in `commit_block` was committed
 /// under: the EARLIEST one inside `[commit_block - farthest, commit_block -
-/// closest]` — the proposal CKB pays the proposal reward for. Window numbers
-/// below genesis are not blocks and are not asked for.
+/// closest]` — the proposal CKB pays the proposal reward for. Only blocks
+/// above genesis are asked ([`proposing_heights`]).
 ///
 /// `zone_of(n)` yields block `n`'s proposal zone ([`block_proposal_zone`]),
 /// `Ok(None)` for a block the caller does not have, or an error that aborts.
@@ -225,7 +236,7 @@ pub(crate) fn earliest_proposal_in_window<Z, E>(
 where
     Z: ProposalZone,
 {
-    for block_number in window.proposal_range(commit_block).filter(|n| *n >= 0) {
+    for block_number in proposing_heights(window, commit_block) {
         let Some(zone) = zone_of(block_number)? else {
             continue;
         };
@@ -296,7 +307,7 @@ pub(crate) fn resolve_proposals<E>(
     let mut zones: HashMap<i64, IndexedZone> =
         HashMap::from([(block_number, IndexedZone::new(zone.to_vec(), &asked))]);
     for (_, commit_block, _) in named.iter().flatten() {
-        for n in window.proposal_range(*commit_block).filter(|n| *n >= 0) {
+        for n in proposing_heights(window, *commit_block) {
             if let Entry::Vacant(slot) = zones.entry(n) {
                 slot.insert(IndexedZone::new(zone_at(n)?, &asked));
             }
@@ -483,6 +494,26 @@ mod tests {
         assert_eq!(hit.map(|h| h.block_number), Some(1));
         // Commit at 6: window [-4, 4] reaches block 3 but not 5.
         let hit = earliest_proposal_in_window(window(), 6, &[8; 10], zone_of).unwrap();
+        assert_eq!(hit, None);
+    }
+
+    /// ckb counts no proposal of the genesis block: its commit verifier stops
+    /// at genesis and its reward walk starts a proposal range at 1 ("H(p) >
+    /// H(0)"). Block 0's zone is no proposal a commitment was made on (READ-Q2,
+    /// the one difference from ckb).
+    #[test]
+    fn earliest_proposal_is_never_the_genesis_blocks() {
+        let zones: std::collections::HashMap<i64, Vec<ZoneProposal>> =
+            [(0, vec![own(7)]), (1, vec![own(7)])].into();
+        let zone_of = |n: i64| Ok::<_, Infallible>(zones.get(&n).map(Vec::as_slice));
+        let hit = earliest_proposal_in_window(window(), 5, &[7; 10], zone_of).unwrap();
+        assert_eq!(hit.map(|h| h.block_number), Some(1));
+        let only_genesis: std::collections::HashMap<i64, Vec<ZoneProposal>> =
+            [(0, vec![own(7)])].into();
+        let hit = earliest_proposal_in_window(window(), 5, &[7; 10], |n| {
+            Ok::<_, Infallible>(only_genesis.get(&n).map(Vec::as_slice))
+        })
+        .unwrap();
         assert_eq!(hit, None);
     }
 
