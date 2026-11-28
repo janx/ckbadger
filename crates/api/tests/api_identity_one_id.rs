@@ -1194,6 +1194,7 @@ async fn a_did_ckb_item_and_a_bit_cell_of_one_id_are_each_served_by_their_standa
                         "minted": u32::from(change.0 == "mint"),
                         "burned": 0,
                         "transferred": u32::from(change.0 == "transfer"),
+                        "remadeSameLock": 0,
                         "updated": 0,
                         "items": [{"id": id, "change": change.1}],
                     });
@@ -2017,6 +2018,7 @@ async fn a_registration_that_re_creates_the_ring_root_touches_the_name_alone() {
                 "minted": u32::from(change.0 == "mint"),
                 "burned": u32::from(change.0 == "burn"),
                 "transferred": 0,
+                "remadeSameLock": 0,
                 "updated": 0,
                 "items": [{"id": alice, "change": change.1}],
             });

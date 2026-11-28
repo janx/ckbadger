@@ -367,6 +367,22 @@ Each row of a cluster's gallery (`/spore/clusters/{cluster_id}/gallery`) carries
   through the one collection vocabulary (`AssetAction::collection_change`: `recycle` is burned,
   `renew` updated) they are the changes the same transaction's `collectionContext` counts on
   `…/activity-feed`, and what the collection's daily counts count
+- `collectionContext` (on each row of a collection's `…/activity-feed` and `…/transactions`) —
+  what the row's transaction did to the items of THIS collection: `minted`, `transferred`,
+  `remadeSameLock`, `burned` and `updated` (each a count of items, each item once), `items` (each
+  item and its `change`, one of those five names) and `action`, the one non-zero kind (`mint`,
+  `transfer`, `remake`, `burn`, `update`) or `mixed`. For a Spore cluster and an m-NFT class, whose
+  item actions the store does not record and the route classifies (a cell consumed and created
+  again is a transfer), a transfer some holder gained (an item delta's arrival) is `transferred`,
+  and one no holder gained, a cell remade under its holder's lock (the indexer writes no delta for
+  an id on both sides of one lock), is `remadeSameLock`; for an m-NFT id of several cells the
+  deltas are by presence, so a token remade into several cells under its lock is
+  `remadeSameLock`, one handed on to a holder it was not with `transferred`, and one split between
+  its holder and another (the holder on both sides, the other arriving, no departure) reads as
+  `minted`, the route holding no fact of the consumed cell. An identity collection's
+  `remadeSameLock` is always 0 (its transfer is the recorded action). The collection's daily
+  counts (its head's and its weekly chart's transfers) count the classification, a remade cell
+  included, until the indexer records these standards' actions
 - `CollectionItemResponse` (from assets.rs) — used for item detail and item list
 - `CursorPaginatedResponse<MnftItemActivityResponse>` — per-item activities
 - `DotCellRingResponse` — `namespaceArgs`, `rootOutPoint`, `firstId`, `liveCount`; `404` on a
