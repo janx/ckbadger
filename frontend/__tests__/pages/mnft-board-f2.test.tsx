@@ -432,3 +432,17 @@ describe('Mnft board with a remake after its transfer', () => {
     expect(moved).not.toHaveTextContent('#6,143,203');
   });
 });
+
+// Sixth round (closing review C1): the m-NFT head's facts beside its picture, before the plate in
+// the document's order.
+it('stands the m-NFT facts row in the head beside the picture', async () => {
+  render(<MnftItemDetailPage objectId={id} />);
+  await screen.findByRole('heading', { name: 'Class A #99' });
+  const header = screen.getByRole('banner');
+  const media = header.querySelector('[data-hero-media]')!;
+  const metrics = await within(header).findByRole('region', { name: 'Metrics' });
+  expect(
+    media.parentElement!.querySelector(':scope > div:not([data-hero-media])')
+  ).toContainElement(metrics);
+  expect(metrics.compareDocumentPosition(media) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});

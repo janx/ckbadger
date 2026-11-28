@@ -103,7 +103,10 @@ it('centres the class mark in a square placeholder when nothing renders here, Om
     <ObjectMedia object={{ ...object, mediaProfile: undefined } as never} contentHex={null} />
   );
   const frame = screen.getByRole('figure', { name: 'No picture shown here' });
-  expect(frame).toHaveClass('aspect-square', 'justify-center', 'items-center');
+  // re-pinned on purpose (sixth round, closing C1): a square from md up, beside the facts; on a
+  // phone as tall as its words, before the facts' turn (a 300 px dark square stood there)
+  expect(frame).toHaveClass('md:aspect-square', 'justify-center', 'items-center');
+  expect(frame).not.toHaveClass('aspect-square');
   expect(frame.querySelector('[data-class="objects"]')).not.toBeNull();
   expect(frame).toHaveTextContent('No renderable media available.');
   const omiga = screen.getByRole('link', { name: 'Omiga’s page for it ↗' });

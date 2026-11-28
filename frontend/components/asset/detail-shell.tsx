@@ -125,6 +125,10 @@ export function AssetDetailShell({
       {identity && <div className="text-text-dim text-meta min-w-0 break-words">{identity}</div>}
     </>
   );
+  // Beside a picture (`media`) the facts row stands in the head's title column, after the lede and
+  // before the intro (lane M, sixth round, closing review C1: under the head's two columns it began
+  // below the first screen at 1440, beside a field of nothing, and below the picture on a phone).
+  const headMetrics = media ? metrics : undefined;
   const titleBlock = lede ? (
     <>
       <section aria-labelledby={titleId} className="min-w-0 space-y-3">
@@ -139,11 +143,13 @@ export function AssetDetailShell({
           </div>
         )}
       </section>
+      {headMetrics && <div className="pt-3">{headMetrics}</div>}
       {intro && <div data-role="intro">{intro}</div>}
     </>
   ) : (
     <>
       {named}
+      {headMetrics && <div className="pt-3">{headMetrics}</div>}
       {intro && <div data-role="intro">{intro}</div>}
     </>
   );
@@ -164,7 +170,12 @@ export function AssetDetailShell({
       {media ? (
         <div className="grid min-w-0 items-start gap-8 md:grid-cols-[300px_minmax(0,1fr)]">
           <div className="min-w-0 space-y-3 md:col-start-2 md:row-start-1">{titleBlock}</div>
-          <div data-hero-media className="min-w-0 md:col-start-1 md:row-start-1">
+          {/* the picture stays beside a long title column (an object of many traits) as the facts
+              rail does beside tier 1 (lane M, sixth round, closing C1) */}
+          <div
+            data-hero-media
+            className="min-w-0 md:sticky md:top-[calc(var(--sticky-header-h)+1rem)] md:col-start-1 md:row-start-1"
+          >
             {media}
           </div>
         </div>
@@ -207,7 +218,7 @@ export function AssetDetailShell({
               {headerEl}
               {asideEl}
               <div data-tier1-body className="min-w-0 space-y-10 lg:col-start-1 lg:row-start-2">
-                {metrics}
+                {!headMetrics && metrics}
                 {children}
               </div>
             </>
@@ -215,7 +226,7 @@ export function AssetDetailShell({
             <>
               <div className="min-w-0 space-y-10">
                 {headerEl}
-                {metrics}
+                {!headMetrics && metrics}
                 {children}
               </div>
               {asideEl}
@@ -257,7 +268,18 @@ const METRICS_GAP_PX = 32;
  * `.cell`'s 148.8 px "240.00000000 CKB" over two lines): a figure, one unit, keeps its column
  * as wide as itself, and words and notes wrap inside it.
  */
-export function AssetMetrics({ items }: { items: readonly AssetMetric[] }) {
+export function AssetMetrics({
+  items,
+  beside = false,
+}: {
+  items: readonly AssetMetric[];
+  /**
+   * The row stands beside a picture, in the head's title column (lane M, sixth round, closing C1):
+   * two columns, three from xl, never one row of all (a seventh of a 900 px column broke every
+   * note).
+   */
+  beside?: boolean;
+}) {
   // Below lg the facts stand two by two; a figure its half column cannot hold takes the whole row,
   // decided from the figure's own measure (its glyphs at its step, lib/type-metrics) against the
   // grid's measured half (polish lane H fix round, READ-F F5: a token's raw supply was cut inside
@@ -268,11 +290,18 @@ export function AssetMetrics({ items }: { items: readonly AssetMetric[] }) {
   useLayoutEffect(() => {
     const dl = grid.current;
     if (!dl || width === null) return;
-    const half = (width - METRICS_GAP_PX) / 2;
+    // a column's room: half the row below lg; beside a picture, the row's own columns (two, three
+    // from xl: read from the grid as laid out; a grid not laid out has none, and is measured as
+    // a row of no width is: not at all)
+    const columns = beside
+      ? getComputedStyle(dl).gridTemplateColumns.split(' ').filter(Boolean).length
+      : 2;
+    if (columns === 0) return;
+    const room = (width - METRICS_GAP_PX * (columns - 1)) / columns;
     const next = new Set<string>();
     for (const value of dl.querySelectorAll<HTMLElement>('[data-metric-value]')) {
       const step = value.dataset.step === 'body' ? 'body' : 'section';
-      if (textPx((value.textContent ?? '').length, fontPx(step)) > half)
+      if (textPx((value.textContent ?? '').length, fontPx(step)) > room)
         next.add(value.dataset.metricValue!);
     }
     setTooWide((prev) =>
@@ -283,14 +312,19 @@ export function AssetMetrics({ items }: { items: readonly AssetMetric[] }) {
     <section aria-label="Metrics" data-role="metrics" className="min-w-0">
       <dl
         ref={grid}
-        className="grid min-w-0 grid-cols-2 gap-x-8 gap-y-4 lg:auto-cols-[minmax(min-content,1fr)] lg:grid-flow-col lg:grid-cols-none"
+        className={
+          beside
+            ? 'grid min-w-0 grid-cols-2 gap-x-8 gap-y-4 xl:grid-cols-3'
+            : 'grid min-w-0 grid-cols-2 gap-x-8 gap-y-4 lg:auto-cols-[minmax(min-content,1fr)] lg:grid-flow-col lg:grid-cols-none'
+        }
       >
         {items.map((m) => (
           <div
             key={m.label}
             className={cn(
               'min-w-0',
-              (m.wide || tooWide.has(m.label)) && 'col-span-2 lg:col-span-1'
+              (m.wide || tooWide.has(m.label)) &&
+                (beside ? 'col-span-2 xl:col-span-1' : 'col-span-2 lg:col-span-1')
             )}
             title={m.title}
           >

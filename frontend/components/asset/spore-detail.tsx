@@ -398,7 +398,7 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
           </div>
         )
       }
-      metrics={<AssetMetrics items={metrics} />}
+      metrics={<AssetMetrics items={metrics} beside />}
       feed={
         <AssetFeed
           key={id}

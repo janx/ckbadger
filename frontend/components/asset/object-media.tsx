@@ -147,7 +147,9 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
         // picture.
         <figure
           aria-label="No picture shown here"
-          className="border-base-border m-0 flex aspect-square flex-col items-center justify-center gap-4 border p-6 text-center"
+          // a square from md up, beside the facts; on a phone as tall as its words (sixth round,
+          // closing C1: a 300 px dark square stood before the facts)
+          className="border-base-border m-0 flex flex-col items-center justify-center gap-4 border p-6 text-center md:aspect-square"
         >
           <ClassMark kind="objects" size={24} />
           <p className="text-text text-small max-w-measure [overflow-wrap:anywhere]">

@@ -610,3 +610,29 @@ it('says in the head that the cell versions could not be read', async () => {
   const owner = within(rail).getByText('Owner').parentElement!;
   expect(owner).not.toHaveTextContent('Could not load cell versions');
 });
+
+// Sixth round (closing review C1): the first screen holds the object's facts. The facts row stands
+// in the head's title column beside the picture, after the lede and before the traits (it stood
+// under the head's two columns, at y ≈ 805 at 1440 beside a field of nothing, at y ≈ 1,200 on a
+// phone); on a phone the column order puts the facts before the plate. Measured in Chrome, the
+// hand-back.
+it('stands the facts row in the head beside the picture, after the lede and before the traits', async () => {
+  await page();
+  const header = screen.getByRole('banner');
+  const media = header.querySelector('[data-hero-media]')!;
+  const column = media.parentElement!.querySelector<HTMLElement>(
+    ':scope > div:not([data-hero-media])'
+  )!;
+  const metrics = within(header).getByRole('region', { name: 'Metrics' });
+  expect(column).toContainElement(metrics);
+  const lede = column.querySelector('[data-role="lede"]')!;
+  const traits = within(column).getByLabelText('Traits');
+  expect(lede.compareDocumentPosition(metrics) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(metrics.compareDocumentPosition(traits) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // in the document's order (a phone's one column), the facts before the plate
+  expect(metrics.compareDocumentPosition(media) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // beside a picture the facts stand three a row from xl, two below
+  expect(metrics.querySelector('dl')).toHaveClass('grid-cols-2', 'xl:grid-cols-3');
+  // and the picture stays beside a long title column, as the facts rail does
+  expect(media).toHaveClass('md:sticky');
+});

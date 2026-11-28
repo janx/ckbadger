@@ -402,6 +402,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
       // stays in the metric's title.
       metrics={
         <AssetMetrics
+          beside
           items={[
             {
               label: 'Owner',
