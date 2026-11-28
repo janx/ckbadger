@@ -36,6 +36,8 @@ import {
   traitsOutsidePattern,
   type DroppedGene,
   geneLabel,
+  undecodedClause,
+  variantCounts,
 } from '@/lib/dob-genes';
 import {
   dnaRulerParts,
@@ -55,7 +57,7 @@ import type { CompositionTier } from '@/lib/asset-utils';
 import { cn, formatUnixSecondsUtc8 } from '@/lib/utils';
 import { DroppedGenesCaption } from '@/components/asset/dropped-genes-caption';
 import { TraitText } from '@/components/asset/trait-text';
-import { formatCount, countNoun } from '@/lib/format-count';
+import { formatCount, countNoun, groupCount } from '@/lib/format-count';
 import { ShortId } from '@/components/ui/short-id';
 import { unitText } from '@/components/ui/units';
 
@@ -117,33 +119,43 @@ export interface ObjectGeneticsViewProps {
 }
 
 /**
- * Why a collection's counts draw no lanes, by what its insights say (lane M, eighth round, READ-M7
- * M7-7 f: "await complete decoding" stood for ever where nothing was awaited). The counts are
- * complete only with no decode pending and none failed (the API's rule), so one failed decode keeps
- * them incomplete for good; with none failed and some pending they are awaited; complete with no
- * traits, there is nothing to compare.
+ * Why a collection's counts draw no lanes, by the rule the collection page reads too
+ * (`variantCounts`; lane M, eighth round, READ-M7 M7-7 f: "await complete decoding" stood for ever
+ * where nothing was awaited; ninth round, READ-M8 M8-1: a collection with no live DOB object read
+ * "decode to no traits"), in this section's words.
  */
 function NoLanesLine({ genetics }: { genetics: CollectionInsights['genetics'] }) {
-  const n = (v: number) => v.toLocaleString('en-US');
-  if (genetics.failedItems > 0)
-    return (
-      <p className="text-text text-small max-w-measure">
-        Collection variant frequencies are not drawn: {n(genetics.failedItems)} of its{' '}
-        {unitText(formatCount(genetics.eligibleItems, 'object'))} did not decode.
-      </p>
-    );
-  if (genetics.pendingItems > 0)
-    return (
-      <p role="status" className="text-text text-small max-w-measure">
-        Collection variant frequencies await complete decoding: {n(genetics.decodedItems)} of{' '}
-        {n(genetics.eligibleItems)} decoded.
-      </p>
-    );
-  return (
-    <p className="text-text text-small max-w-measure">
-      Its collection’s objects decode to no traits: there are no variants to compare.
-    </p>
-  );
+  const counts = variantCounts(genetics);
+  switch (counts.state) {
+    case 'noObjects':
+      return (
+        <p className="text-text text-small max-w-measure">
+          Its collection has no live DOB objects to compare.
+        </p>
+      );
+    case 'failed':
+      return (
+        <p className="text-text text-small max-w-measure">
+          Collection variant frequencies are not drawn:{' '}
+          {unitText(undecodedClause(counts.failed, counts.eligible))}.
+        </p>
+      );
+    case 'pending':
+      return (
+        <p role="status" className="text-text text-small max-w-measure">
+          Collection variant frequencies await complete decoding: {groupCount(counts.decoded)} of{' '}
+          {groupCount(counts.eligible)} decoded.
+        </p>
+      );
+    case 'noTraits':
+      return (
+        <p className="text-text text-small max-w-measure">
+          Its collection’s objects decode to no traits: there are no variants to compare.
+        </p>
+      );
+    case 'drawn':
+      throw new Error('the DNA section draws no lanes where its collection’s counts are drawn');
+  }
 }
 function plateStyle(tier: CompositionTier | undefined): CSSProperties | undefined {
   if (tier !== 'btc_ckb' && tier !== 'pure_ckb') return undefined;

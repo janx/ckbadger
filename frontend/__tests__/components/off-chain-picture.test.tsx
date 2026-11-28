@@ -1136,3 +1136,63 @@ describe('the well’s controls on a phone', () => {
     expect(controls).not.toHaveClass('flex-col');
   });
 });
+
+// Ninth round (READ-M8 M8-3): a host is anyone's text and one word, and a grid's track is never
+// narrower than its longest word: a 74-glyph host (an IPFS subdomain gateway) made the state cell
+// 585 px wide in a 300 px caption, two lines past its edge and a phone's page scrolling sideways
+// (one line before the cell). Its sentences break anywhere, as the plate's other minted text does.
+// Measured in Chrome at 390 and 320: the hand-back.
+describe('a web host longer than the caption’s line', () => {
+  it('breaks anywhere in every sentence of the state cell', () => {
+    const host = 'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi.ipfs.dweb.link';
+    expect(host).toHaveLength(74);
+    const { container } = render(
+      <OffChainPicture
+        picture={{ kind: 'web', url: `https://${host}/santa.png`, host }}
+        subject="Santa #1"
+      />
+    );
+    const sentences = [...container.querySelector('[data-state-sentence]')!.children];
+    expect(sentences).toHaveLength(3);
+    for (const s of sentences) expect(s).toHaveClass('[overflow-wrap:anywhere]');
+  });
+});
+
+// Ninth round (READ-M8 M8-5): a layered picture's label while it reads, "Loading from
+// mempool.space… 3 of 9" (285.6 px and its padding in a well that gives the button 268), is two
+// lines, and stood in an `h-9` box, the words touching both its edges, on every DOB/1 object for the
+// whole read (a single inscription's at 320 too). The button grows with its label, a least height
+// and its own padding, inside the well's square, which does not change.
+describe('the plate’s one control and a long label', () => {
+  it('is at least its one line tall and grows with its label', () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>(() => {}));
+    const nine = Array.from({ length: 9 }, (_, i) => ({ txid: one.txid, index: i }));
+    const markup = `<svg xmlns="http://www.w3.org/2000/svg">${nine.map((l) => `<image href="btcfs://${l.txid}i${l.index}"/>`).join('')}</svg>`;
+    render(
+      <OffChainPicture
+        picture={{ kind: 'layered', undrawnParts: 0, markup, layers: nine }}
+        subject="O"
+      />
+    );
+    for (const name of ['Load the image', /^Loading from mempool\.space… \d of 9$/]) {
+      if (typeof name !== 'string') fireEvent.click(screen.getByRole('button'));
+      const button = screen.getByRole('button', { name });
+      expect(button).toHaveClass('min-h-9', 'py-1.5');
+      expect(button).not.toHaveClass('h-9');
+    }
+  });
+});
+
+// Ninth round (READ-M8 M8-2): the sentences share one cell, its box the tallest's, by three classes
+// no test held (with the cell a block, or the sentences' placement gone, every test passed, and the
+// six sentences stood one under another, some 400 px of blank under the picture).
+describe('the plate’s state cell’s layout', () => {
+  it('lays every sentence in the one cell of a grid', () => {
+    const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    const cell = container.querySelector('[data-state-sentence]')!;
+    expect(cell).toHaveClass('grid');
+    expect(cell.children).toHaveLength(6);
+    for (const sentence of cell.children)
+      expect(sentence).toHaveClass('col-start-1', 'row-start-1');
+  });
+});
