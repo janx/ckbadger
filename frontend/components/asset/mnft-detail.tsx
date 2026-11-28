@@ -91,26 +91,37 @@ export function MnftTokenIdentity({ id }: { id: string }) {
  * as a Spore object's picture is. It was a box in the body, its two lines on two centre axes, the
  * right 45 % of it empty.
  */
+/** The most characters of a data: renderer's declared type the page writes (READ-M3 M3-2). */
+const DATA_TYPE_SHOWN = 64;
+
 export function MnftRenderer({ renderer, subject }: { renderer: string | null; subject: string }) {
   if (renderer === null || renderer.trim() === '')
     return <p className="text-text text-small">No class renderer recorded.</p>;
   const picture = pictureAt(renderer);
-  // a data: renderer is on CKB: said by its type and size, never printed (second fix round, READ-M2
-  // M2-10: a renderer may be 64 KB)
-  const data = /^data:([^;,]*)(;[^,]*)?,([\s\S]*)$/i.exec(renderer.trim());
-  if (data) {
-    const base64 = /;base64$/i.test(data[2] ?? '');
-    const payload = data[3].replace(/\s/g, '');
-    const size = base64
-      ? formatCount(
-          (payload.length * 3) / 4 - (payload.endsWith('==') ? 2 : payload.endsWith('=') ? 1 : 0),
-          'byte'
-        )
-      : formatCount(data[0].length, 'character');
+  // a data: renderer is said by what the page knows without decoding it: its length in characters
+  // and its declared type, bounded and breakable; one with no comma as what it is (third fix
+  // round, READ-M3 M3-2: its size was computed from its payload, and an unpadded one threw in
+  // render and took the token page down). Read by index, no expression over the text.
+  const value = renderer.trim();
+  if (value.slice(0, 5).toLowerCase() === 'data:') {
+    const length = unitText(formatCount(value.length, 'character'));
+    const comma = value.indexOf(',');
+    if (comma < 0)
+      return (
+        <p className="text-text text-small max-w-measure">
+          Its class’s renderer is a data: address with no comma, {length}, which names no file.
+        </p>
+      );
+    const head = value.slice(5, comma);
+    const semicolon = head.indexOf(';');
+    const type = (semicolon < 0 ? head : head.slice(0, semicolon)) || 'text/plain';
     return (
       <p className="text-text text-small max-w-measure">
-        Its class’s renderer is on CKB, a data: address of {data[1] || 'text/plain'},{' '}
-        {unitText(size)}.
+        Its class’s renderer is a data: address of{' '}
+        <span className="[overflow-wrap:anywhere]">
+          {type.length > DATA_TYPE_SHOWN ? `${type.slice(0, DATA_TYPE_SHOWN)}…` : type}
+        </span>
+        , {length}.
       </p>
     );
   }

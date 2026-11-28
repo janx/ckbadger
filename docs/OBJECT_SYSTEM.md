@@ -285,8 +285,8 @@ click, with no referrer. What the host learns from a click: the reader's network
 transaction id or file it is asked for, and, for an inscription, this site's `Origin` (the read is a
 cross-origin request; a web file's `<img>` sends no `Origin`, but its server's own cookies if the
 reader holds any). A picture on IPFS or Arweave is named, not loaded: the page names no gateway. An
-m-NFT class's renderer is read the same way; one that is a `data:` address is said by its type and
-size. Without a picture it shows a placeholder ("Decode pending · awaiting DOB execution." while a
+m-NFT class's renderer is read the same way; one that is a `data:` address is said by its declared
+type and its length in characters, never decoded. Without a picture it shows a placeholder ("Decode pending · awaiting DOB execution." while a
 DOB waits for its decoder, else "No renderable media available.").
 
 ## Key Files

@@ -498,12 +498,13 @@ it('revokes the object URL of a file the browser could not draw', async () => {
 // Second fix round (READ-M2 M2-10): an m-NFT renderer that is a data: address is said by its type
 // and size, not printed (a renderer may be 64 KB); one that names no file is said as written.
 describe('an m-NFT renderer that names no file', () => {
-  it('says a data: renderer by its type and size', () => {
+  // re-pinned on purpose (third fix round, READ-M3 M3-2): said by its length in characters and its
+  // type, never by a size computed from its payload
+  it('says a data: renderer by its type and its length', () => {
     const data = `data:image/png;base64,${'A'.repeat(4000)}`;
     render(<MnftRendererPlate renderer={data} />);
-    // the size a unit of its own (the unit gate), the sentence whole
-    expect(screen.getByText(/^Its class’s renderer is on CKB/)).toHaveTextContent(
-      /^Its class’s renderer is on CKB, a data: address of image\/png, 3,000\sbytes\.$/
+    expect(screen.getByText(/^Its class’s renderer is/)).toHaveTextContent(
+      /^Its class’s renderer is a data: address of image\/png, 4,022\scharacters\.$/
     );
     expect(document.body).not.toHaveTextContent('AAAA');
   });
