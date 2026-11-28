@@ -1,5 +1,5 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { act, fireEvent, render, screen } from '@/__tests__/utils/test-utils';
+import { act, fireEvent, render, screen, waitFor } from '@/__tests__/utils/test-utils';
 import { OffChainPicture, PICTURE_READ_LIMIT_MS } from '@/components/asset/off-chain-picture';
 import { MnftRenderer } from '@/components/asset/mnft-detail';
 import { bytes, envelope, transaction } from '@/__tests__/utils/bitcoin-tx';
@@ -326,7 +326,9 @@ describe('the plate’s one control', () => {
     expect(status).toHaveTextContent('Loading the image from mempool.space…');
     await screen.findByRole('img');
     expect(status).toHaveTextContent('The image loaded.');
-    expect(document.activeElement).toBe(screen.getByRole('figure'));
+    // the focus moves in an effect after the image is drawn: waited for, not assumed (the whole
+    // suite under load drew the image before the effect ran)
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('figure')));
   });
 });
 
