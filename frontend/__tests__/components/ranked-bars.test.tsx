@@ -3,8 +3,16 @@ import { render, screen } from '@/__tests__/utils/test-utils';
 import { RankedPair, rankedPairLayout, type RankedList } from '@/components/home/ranked-bars';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 
-/** One ranked list alone: the pair the component draws, of one list. */
-const RankedBars = (list: RankedList) => <RankedPair lists={[list]} />;
+/** A row's label lines, by its key. */
+const lineTexts = (key: string) =>
+  [...document.querySelectorAll(`[data-rank-row="${key}"] [data-role="rank-label-line"]`)].map(
+    (line) => line.textContent
+  );
+
+/** One ranked list alone: the pair the component draws, of one list (budget 21 glyphs at 13 px). */
+const RankedBars = (list: Omit<RankedList, 'labelBudget'> & { labelBudget?: number }) => (
+  <RankedPair lists={[{ labelBudget: 163.8, ...list }]} />
+);
 
 describe('RankedBars', () => {
   it('draws each share as a jade fill on a 6 px track, with its percentage, linking where it can', () => {
@@ -152,8 +160,9 @@ describe('RankedBars names cut where their difference is kept (polish 6.4)', () 
     const label = (key: string) =>
       document.querySelector(`[data-rank-row="${key}"] [data-role="rank-label"]`) as HTMLElement;
     // re-pinned on purpose (READ-O O8): the first word stays where the room holds it beside the
-    // differing one (it read `…Index State`)
-    expect(label('a')).toHaveTextContent(/^\.bit…Index…$/);
+    // differing one (it read `…Index State`); re-pinned on purpose (fix round, R2): whole on two
+    // lines before a word is dropped (it read `.bit…Index…`)
+    expect(lineTexts('a')).toEqual(['.bit Time', 'Index State']);
     expect(label('b')).toHaveTextContent(/^\.bit Time Info$/);
     expect(label('c')).toHaveTextContent(/^Default Lock$/);
     expect(label('a')).toHaveAttribute('title', '.bit Time Index State');
@@ -181,7 +190,8 @@ describe('RankedBars measures its label column on an element that stays (READ-O 
     stubChartWidth(229.5);
     const { rerender } = render(<RankedBars title="By script" rows={[]} />);
     rerender(<RankedBars title="By script" rows={TIME_ROWS} />);
-    expect(label('a')).toHaveTextContent(/^\.bit…Index…$/);
+    // re-pinned on purpose (fix round, R2): whole on two lines (it read `.bit…Index…`)
+    expect(lineTexts('a')).toEqual(['.bit Time', 'Index State']);
     expect(label('b')).toHaveTextContent(/^\.bit Time Info$/);
   });
 
@@ -239,7 +249,8 @@ describe('RankedBars writes a name in whole words, on a second line where it mus
         ]}
       />
     );
-    expect(lines('btc')).toEqual(['Bitcoin SPV…']);
+    // re-pinned on purpose (fix round, R2): whole on two lines (it read `Bitcoin SPV…`)
+    expect(lines('btc')).toEqual(['Bitcoin SPV', 'Type Lock']);
     // one line of whole words would read `…by type` (no script) or cut inside: two lines
     expect(lines('a')).toEqual(['0x1234…abcd', 'by\u00a0type']);
     expect(lines('b')).toEqual(['0x1234…abcd', 'by\u00a0data1']);
@@ -258,6 +269,8 @@ describe('a ranked pair lays itself out from its width and its names (lane R)', 
     titleCount: `6,318${NBSP}transactions`,
     titleHref: '/charts/activity-type-breakdown',
     rows: ['Script call', 'Transfer', 'DAO', 'Protocol', 'Identity'].map(row),
+    // the closed set of kind labels' widest, `Script call` (fix round, R1)
+    labelBudget: 85.8,
   };
   const SCRIPTS: RankedList = {
     testId: 'scripts',
@@ -272,6 +285,8 @@ describe('a ranked pair lays itself out from its width and its names (lane R)', 
       `0x578e…f12b by${NBSP}type`,
       '6 others',
     ].map(row),
+    // 21 glyphs at 13 px (fix round, R1)
+    labelBudget: 163.8,
   };
   const PAIR = [TYPES, SCRIPTS];
 
@@ -321,9 +336,63 @@ describe('a ranked pair lays itself out from its width and its names (lane R)', 
     }
   });
 
-  it('refuses a box under its floor and a pair of three', () => {
+  it('refuses a box under its floor, a pair of three and a budget under the label floor', () => {
     expect(() => rankedPairLayout(143, PAIR)).toThrow('144');
     expect(() => rankedPairLayout(596, [TYPES, SCRIPTS, TYPES])).toThrow('not 3');
+    expect(() => rankedPairLayout(596, [TYPES, { ...SCRIPTS, labelBudget: 20 }])).toThrow('budget');
+  });
+
+  // Fix round, R1: the form was decided by the names in the response, refetched every 30 s: a
+  // 31-glyph name entering the five at 1440 stacked the pair and moved the heading, the chart and
+  // the page under them by a whole list, with no input. The form is the width's alone, from the
+  // lists' constant label budgets; past its budget a name takes its second line, never the bars.
+  const LONG = '.bit Account (first deployment)';
+  const LONG_PAIR = [
+    TYPES,
+    {
+      ...SCRIPTS,
+      rows: SCRIPTS.rows.map((r, i) => (i === 2 ? { ...r, key: LONG, label: LONG } : r)),
+    },
+  ];
+
+  it('keeps the pair side by side at 596 px when a 31-glyph name enters the five', () => {
+    const today = rankedPairLayout(596, PAIR);
+    const long = rankedPairLayout(596, LONG_PAIR);
+    expect(long.form).toBe('side');
+    expect(long.columns).toEqual(today.columns);
+    // the long name's column is the list's budget, as today's widest names fill it
+    expect(long.labels).toEqual([85.8, 163.8]);
+  });
+
+  it('decides the form by the width alone: the same at every width with the longest name', () => {
+    for (let width = 288; width <= 1232; width += 4)
+      expect(rankedPairLayout(width, LONG_PAIR).form, `${width}`).toBe(
+        rankedPairLayout(width, PAIR).form
+      );
+    // today's side-by-side widths stay side by side, the 1024-1279 band's 461-468 px stacked
+    for (const width of [533, 596, 608, 736])
+      expect(rankedPairLayout(width, LONG_PAIR).form).toBe('side');
+    for (const width of [461, 468]) expect(rankedPairLayout(width, LONG_PAIR).form).toBe('stacked');
+  });
+
+  it('holds the label column to its budget: a long name takes its second line, not the bars', () => {
+    // at 390 (358 px) the tracks keep 122.2 px with the 31-glyph name in the list (it took them to 48)
+    const layout = rankedPairLayout(358, LONG_PAIR);
+    expect(layout.labels).toEqual([163.8, 163.8]);
+  });
+
+  it('draws the long name on two lines in its budget at 596 px, the pair still side by side', () => {
+    stubChartWidth(596);
+    render(<RankedPair lists={LONG_PAIR} />);
+    expect(document.querySelector('[data-ranked-pair]')).toHaveAttribute(
+      'data-ranked-pair',
+      'side'
+    );
+    expect(lines(LONG)).toEqual(['.bit Account (first', 'deployment)']);
+    // the two lines read as the one name (the label's text, its accessible name with the share)
+    expect(
+      document.querySelector(`[data-rank-row="${LONG}"] [data-role="rank-label"]`)!.textContent
+    ).toBe(LONG);
   });
 
   afterEach(() => {

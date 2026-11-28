@@ -279,7 +279,30 @@ function articleBySound(name: string): 'a' | 'an' {
  * writes a script's name follows (a lock's words say it through `lockWordsText` too).
  */
 export function withNameBy(name: string, by: string | null | undefined): string {
-  return by === null || by === undefined ? name : `${name} · by ${by}`;
+  return by === null || by === undefined ? name : nameByText(name, by, ' ');
+}
+
+/** A no-break space: what binds a phrase into one word of the name rule (lib/name-cut.ts). */
+const NBSP = '\u00a0';
+
+/** The one shape of a name by another reference, `name · by data2`, its last two spaces `space`. */
+function nameByText(name: string, by: string, space: ' ' | typeof NBSP): string {
+  return `${name} ·${space}by${space}${by}`;
+}
+
+/**
+ * `withNameBy`'s label for a place that cuts names by the name rule (lib/name-cut.ts: the home
+ * page's By script list, the evidence matrix's head): what follows the name, `· by data2`, is one
+ * word, bound by no-break spaces, so the rule writes it whole or not at all and no line breaks
+ * inside it (fix round, R6: one builder for both sites; the matrix wrote `xUDT ·…`).
+ */
+export function boundNameBy(name: string, by: string | null | undefined): string {
+  return by === null || by === undefined ? name : nameByText(name, by, NBSP);
+}
+
+/** A phrase as one word of the name rule: its spaces no-break (`by\u00a0type`). */
+export function unbrokenPhrase(phrase: string): string {
+  return phrase.replaceAll(' ', NBSP);
 }
 
 /**

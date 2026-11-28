@@ -12,18 +12,36 @@ import {
   derive,
   viewOf,
 } from '@/components/home/section';
-import { activityTypeShares, scriptShares } from '@/lib/activity-stats';
+import { ACTIVITY_KINDS, activityTypeShares, scriptShares } from '@/lib/activity-stats';
 import { api, dayActivityCount, type ActivitySummary24h, type DailyActivityStats } from '@/lib/api';
 import { dayLabel } from '@/lib/daily-series';
 import { dayWindow } from '@/lib/figure-window';
 import { getScriptDetailHref } from '@/lib/detail-routes';
 import { usePhosphor } from '@/hooks/usePhosphor';
 import { cn } from '@/lib/utils';
+import { fontPx, foreignTextPx, textPx } from '@/lib/type-metrics';
 import { ckbAmountText, ckbShortenedTitle } from '@/lib/amount-form';
 import { parseShannons } from '@/lib/ckb-decimal';
 import { countNoun, formatCount } from '@/lib/format-count';
 
 const TYPE_BREAKDOWN = '/charts/activity-type-breakdown';
+
+/** The step the ranked lists' labels are set at (`text-small`, components/home/ranked-bars.tsx). */
+const LABEL_PX = fontPx('small');
+
+/** The By type list's label budget: the widest of its closed set of kind labels (`Script call`). */
+const TYPE_LABEL_BUDGET = Math.max(
+  ...ACTIVITY_KINDS.map((kind) => foreignTextPx(kind.label, LABEL_PX))
+);
+
+/**
+ * The By script list's label budget (fix round, R1): 21 glyphs at the label's 13 px, 163.8 px. The
+ * registry's long names stand whole on one line in it (`.bit Time Index State`, `Bitcoin SPV Type
+ * Lock`), and it is the most a label can take while the pair stands side by side in every column
+ * it stood side by side in, from 533 px (533 − 40 gap − 85.8 By type − 2 × 120 of gaps, the
+ * 48 px track floor and the share = 167.2 px). A longer name takes its second line in it.
+ */
+const SCRIPT_LABEL_BUDGET = textPx(21, LABEL_PX);
 
 /** The days the daily activity figure reads and draws: the last 30 complete days. */
 const DAILY_DAYS = 30;
@@ -161,6 +179,7 @@ function Summary({ view }: { view: SummaryView }) {
             titleCount: formatCount(view.activities, 'transaction'),
             titleHref: TYPE_BREAKDOWN,
             rows: view.types,
+            labelBudget: TYPE_LABEL_BUDGET,
           },
           {
             testId: 'home-activity-scripts',
@@ -168,6 +187,7 @@ function Summary({ view }: { view: SummaryView }) {
             titleCount: formatCount(view.scriptCalls, 'call'),
             titleHref: '/charts/most-utilized-scripts',
             rows: view.scripts,
+            labelBudget: SCRIPT_LABEL_BUDGET,
           },
         ]}
       />

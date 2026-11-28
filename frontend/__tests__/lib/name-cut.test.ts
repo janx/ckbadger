@@ -78,11 +78,45 @@ describe('cutNames (polish 6.4)', () => {
     expect(
       cutNames(['Spore Cluster Proxy', 'Default Lock'], 12, room(9), 1).get('Spore Cluster Proxy')
     ).toEqual([`Spore${ELLIPSIS}`]);
+    // at a site of one line
+    expect(
+      cutNames(['Bitcoin SPV Type Lock', '.bit Time Info'], 13, textPx(18, 13), 1).get(
+        'Bitcoin SPV Type Lock'
+      )
+    ).toEqual([`Bitcoin SPV Type${ELLIPSIS}`]);
+    // re-pinned on purpose (fix round, R2): at a site of two it stands whole on them (it read
+    // `Bitcoin SPV Type…`)
     expect(
       cutNames(['Bitcoin SPV Type Lock', '.bit Time Info'], 13, textPx(18, 13), 2).get(
         'Bitcoin SPV Type Lock'
       )
-    ).toEqual([`Bitcoin SPV Type${ELLIPSIS}`]);
+    ).toEqual(['Bitcoin SPV Type', 'Lock']);
+  });
+
+  // Fix round, R2: whole first. A second line is room: at a site of two lines the name stands whole
+  // on them before any word is dropped (the reading's three, at the 320 px phone's 168 px label)
+  it('draws a name whole on two lines before it drops a word', () => {
+    const room = 168;
+    expect(
+      cutNames(['Godwoken ETH Account Lock'], 13, room, 2).get('Godwoken ETH Account Lock')
+    ).toEqual(['Godwoken ETH Account', 'Lock']);
+    const btc = `Bitcoin SPV Type Lock ·${NBSP}by${NBSP}data1`;
+    expect(cutNames([btc], 13, room, 2).get(btc)).toEqual([
+      'Bitcoin SPV Type Lock',
+      `·${NBSP}by${NBSP}data1`,
+    ]);
+    // the part that tells it from `Default Lock` stays (it read `Default Lock…`)
+    const def = `Default Lock ·${NBSP}by${NBSP}data1`;
+    expect(cutNames([def], 13, textPx(14, 13), 2).get(def)).toEqual([
+      'Default Lock',
+      `·${NBSP}by${NBSP}data1`,
+    ]);
+    // a name wider than two lines takes its forms, as before
+    expect(
+      cutNames(['.bit Time Index State', '.bit Time Info'], 12, textPx(8, 12), 2).get(
+        '.bit Time Index State'
+      )
+    ).toEqual([`${ELLIPSIS}Index${ELLIPSIS}`]);
   });
 
   // The lead's ruling: a set where two names are identical in every word cannot tell them apart.
@@ -144,6 +178,24 @@ describe('cutNames: the reading’s cases (READ-O O8)', () => {
     const cut = cutNames(names, 13, textPx(14, 13), 1);
     expect(cut.get(names[0])).toEqual([`0xc6d2${ELLIPSIS}76af${ELLIPSIS}`]);
     expect(cut.get(names[1])).toEqual([`0x578e${ELLIPSIS}f12b${ELLIPSIS}`]);
+  });
+
+  // Fix round, R4: where the last resort keeps the differing word whole and it is the name's last,
+  // nothing follows it for an ellipsis to stand for (it read `…type…` / `…data1…`)
+  it('writes no closing ellipsis after a whole last word kept by the last resort', () => {
+    const names = [`0x1234${ELLIPSIS}abcd by type`, `0x1234${ELLIPSIS}abcd by data1`];
+    const cut = cutNames(names, 12, 68, 1);
+    expect(cut.get(names[0])).toEqual([`${ELLIPSIS}type`]);
+    expect(cut.get(names[1])).toEqual([`${ELLIPSIS}data1`]);
+  });
+
+  // Fix round, R5: where no end of the differing word fits, its start, so far as it keeps the
+  // grapheme that differs (both read `Godwoken…` at the matrix head's 68 px)
+  it('keeps the grapheme that tells two long differing words apart', () => {
+    const names = ['Godwoken Challenge Lock', 'Godwoken Custodian Lock'];
+    const cut = cutNames(names, 12, 68, 1);
+    expect(cut.get(names[0])).toEqual([`${ELLIPSIS}Challen${ELLIPSIS}`]);
+    expect(cut.get(names[1])).toEqual([`${ELLIPSIS}Custodi${ELLIPSIS}`]);
   });
 
   it('cuts a long differing word at its head where two names share its head', () => {
