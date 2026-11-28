@@ -737,12 +737,20 @@ describe('BlockDetailPage', () => {
   });
 
   it('counts the rows it heads: its own proposals and its uncle’s, each once (closing P1-2)', async () => {
-    fateBlock();
     const carried = [1, 2, 3, 4].map((i) => ({
       ...copy,
       proposalIndex: i + 1,
       proposalId: `0xaabbccddeeff0011223${i}`,
     }));
+    // the uncle carried five ids, one of them one the block proposed itself: that one is a row of
+    // the block's own (the zone's de-duplication), so the uncle row says "5 proposals" and the
+    // heading "4 more from its uncle" (READ-Q Q6: "4 its uncle’s" read as a count of the same)
+    vi.mocked(api.getBlock).mockResolvedValue({
+      ...mockBlock,
+      proposalsCount: 2,
+      unclesCount: 1,
+      uncles: [{ ...carrier, proposalIds: [own.proposalId, ...carried.map((c) => c.proposalId)] }],
+    });
     vi.mocked(api.getBlockProposals).mockResolvedValue(
       proposalsAnswer(mockBlock.number, [
         own,
@@ -761,8 +769,10 @@ describe('BlockDetailPage', () => {
     // copies' transactions were committed here, on #8,775,637's own proposals): "126 committed" of
     // 156 on a block of no uncles is a fact no row states alone
     expect(
-      within(proposals).getByText('6 · 2 its own, 4 its uncle’s · all committed')
+      within(proposals).getByText('6 · 2 its own, 4 more from its uncle · all committed')
     ).toBeInTheDocument();
+    const uncles = screen.getByRole('heading', { name: 'Uncles' }).closest('section')!;
+    expect(uncles).toHaveTextContent(/5\s+proposals/);
   });
 
   it('counts a commitment outside a row’s window as committed, and one not committed as not', async () => {

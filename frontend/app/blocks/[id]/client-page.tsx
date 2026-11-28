@@ -1085,8 +1085,10 @@ function minerClient(block: Pick<Block, 'number' | 'minerMessage' | 'minerMessag
 
 /**
  * The proposals' heading count (closing P1-2): the rows it heads, the block's own and those its
- * uncles carried, each said once, "6 · 2 its own, 4 its uncle’s", the number alone where no uncle
- * carried one; then how many of the transactions they name the chain committed, every row counted,
+ * uncles carried, each said once, "6 · 2 its own, 4 more from its uncle", the number alone where
+ * no uncle carried one. "More": an id the block proposes itself and its uncle carries too is one
+ * row, its own (the zone's de-duplication), so the uncle row's "5 proposals" may stand beside "4
+ * more" and both be true (READ-Q Q6; it read "4 its uncle’s"); then how many of the transactions they name the chain committed, every row counted,
  * inside its window or outside it ("· all committed", "· 126 committed"). It said "2 · both
  * committed" of the block's own over six rows, four of them its uncle's; a block with no uncle reads
  * as it did. With none committed it says "none committed yet" while the window is open, "none
@@ -1105,7 +1107,7 @@ function proposalsCount(
   const split =
     carried.length === 0
       ? ''
-      : ` · ${n(total - carried.length)} its own, ${n(carried.length)} its ${uncles === 1 ? 'uncle’s' : 'uncles’'}`;
+      : ` · ${n(total - carried.length)} its own, ${n(carried.length)} more from its ${uncles === 1 ? 'uncle' : 'uncles'}`;
   const committed = proposals.filter((p) => proposalCommitments(p, block).length > 0).length;
   const fate =
     committed === 0
