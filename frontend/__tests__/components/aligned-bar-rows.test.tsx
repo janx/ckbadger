@@ -286,3 +286,51 @@ describe('AlignedBar display and class tones (table-rows R2)', () => {
     expect(colour('data')).toBe(DATA_COLOR);
   });
 });
+
+// Lane T (closing P2-2): a bar whose column takes the row's slack grows with it
+// (docs/RESPONSIVE_LAYOUT.md principle 6). Its track has no width of its own, the least it is drawn
+// at is `trackWidth`, each segment is its share of the track (a nonzero one at least the minimum
+// fill), and the head's ticks span the head less the gap and the figure: so a bar and its head end
+// at one x in every cell of the column. Without the figure's width neither can be placed: refused.
+describe('a growing track (lane T, closing P2-2)', () => {
+  it('fills its cell beside the figure, at least its floor, each segment a share of it', () => {
+    const { container } = render(
+      <AlignedBar
+        label="Share"
+        scale={1000}
+        trackWidth={50.4}
+        grow
+        minFill={2}
+        segments={[
+          { key: 'a', label: 'a', value: 812, tone: 'dao' },
+          { key: 'b', label: 'b', value: 1, tone: 'data' },
+        ]}
+        display="8.12%"
+        displayWidth={54.6}
+      />
+    );
+    const track = container.querySelector<HTMLElement>('[data-track]')!;
+    expect(track).toHaveClass('flex-1');
+    expect(track).not.toHaveClass('shrink-0');
+    expect([track.style.width, track.style.minWidth]).toEqual(['', '50.4px']);
+    const seg = (key: string) => container.querySelector<HTMLElement>(`[data-segment="${key}"]`)!;
+    expect([seg('a').style.width, seg('a').style.minWidth]).toEqual(['81.2%', '2px']);
+    expect([seg('b').style.width, seg('b').style.minWidth]).toEqual(['0.1%', '2px']);
+    const head = render(
+      <ScaleHeader label="Share" scale={1000} trackWidth={50.4} figureWidth={54.6} grow />
+    ).container;
+    const ticks = ticksOf(head);
+    expect([ticks.style.width, ticks.style.minWidth]).toEqual(['calc(100% - 64.6px)', '50.4px']);
+    expect(screen.getAllByText('Share').at(-1)!.style.width).toBe('100%');
+  });
+
+  it('refuses a growing track without its figure’s width', () => {
+    const segments = [{ key: 'a', label: 'a', value: 1, tone: 'dao' as const }];
+    expect(() =>
+      render(<AlignedBar label="Share" scale={10} trackWidth={50} grow segments={segments} />)
+    ).toThrow('Share: a growing track needs its figure');
+    expect(() => render(<ScaleHeader label="Share" scale={10} trackWidth={50} grow />)).toThrow(
+      "Share: a growing track's head needs its figure's width"
+    );
+  });
+});

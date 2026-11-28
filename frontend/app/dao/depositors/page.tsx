@@ -85,10 +85,11 @@ function Depositor({
 }
 
 /**
- * The share column's bar track and the width of its number (readability F3-e): the track holds its
- * head's ticks, "0" and the widest share tick the head writes, "0.75%" (a page of depositors under
- * 1 % each), whole: 50.4 px (review fb-logic 7: it was measured from "100%", 48); the number,
- * "100.00%" (7 characters at 13 px, 54.6; it was 48, which held "12.34%").
+ * The share column's least bar track and the width of its number (readability F3-e): the track holds
+ * its head's ticks, "0" and the widest share tick the head writes, "0.75%" (a page of depositors
+ * under 1 % each), whole: 50.4 px (review fb-logic 7: it was measured from "100%", 48), and grows
+ * from there with the column (lane T); the number, "100.00%" (7 characters at 13 px, 54.6; it was
+ * 48, which held "12.34%").
  */
 const SHARE_TRACK = SHARE_TRACK_PX;
 // the figure's box is its text exactly: the column rounds once, its track, gap and figure together
@@ -148,8 +149,12 @@ const columns = (rows: readonly DaoDepositorRow[]): ListColumn<DaoDepositorRow>[
     key: 'share',
     label: 'Share',
     // The track, the bar's 10 px gap and the share; the last column, no gap after it (it counted
-    // 16).
+    // 16). The table's flexible column (lane T, the closing review's P2-2: at 1440 the track was
+    // 56 px, a phone's 120, and the rank took 144 px for two digits): a bar's track takes the
+    // row's slack before a column of labels does (docs/RESPONSIVE_LAYOUT.md principle 6), so the
+    // track is the room the other columns leave less the gap and the figure, 677 px at 1,232.
     minWidth: columnPx(SHARE_TRACK + BAR_FIGURE_GAP + SHARE_TEXT),
+    width: 'auto',
     header: (
       <ScaleHeader
         label="Share"
@@ -157,6 +162,7 @@ const columns = (rows: readonly DaoDepositorRow[]): ListColumn<DaoDepositorRow>[
         trackWidth={SHARE_TRACK}
         format={formatShareTick}
         figureWidth={SHARE_TEXT}
+        grow
       />
     ),
     render: (d) => (
@@ -164,6 +170,7 @@ const columns = (rows: readonly DaoDepositorRow[]): ListColumn<DaoDepositorRow>[
         label="Share of deposits"
         scale={shareScale(rows)}
         trackWidth={SHARE_TRACK}
+        grow
         minFill={2}
         segments={[
           { key: 'share', label: 'share', value: percentHundredths(d.sharePercent), tone: 'dao' },
