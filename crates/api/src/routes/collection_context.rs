@@ -231,7 +231,10 @@ pub(super) struct CollectionContext {
 
 /// An item's change from the collection's side: the item feed's action,
 /// in the collection vocabulary, the one mapping the collection's daily
-/// counts count by too (`AssetAction::collection_change`).
+/// counts count by too (`AssetAction::collection_change`), but for a Spore's
+/// or an m-NFT's classified transfer that no holder gained and no holder lost,
+/// which the context calls `remadeSameLock` and the daily counts a transfer
+/// (lane M, READ-M5 M5-4).
 fn change_of(action: AssetAction) -> &'static str {
     action.collection_change().as_str()
 }

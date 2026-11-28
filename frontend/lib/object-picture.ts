@@ -5,11 +5,12 @@
  * order, each step final (`objectPicture`; third fix round, READ-M3 M3-8 c):
  *
  * - a DOB/1 decoder's `IMAGE` trait that opens an SVG decides alone: read by the browser's XML
- *   parser (`readSvg`, at most `IMAGE_TRAIT_CHARS`), its layers are the addresses its `image`,
- *   `feImage` and `use` elements draw. Layers that are all Bitcoin inscriptions make a picture the
- *   page draws on a click (`layered`); a layer anywhere else makes one that is said, not loaded
- *   (`elsewhere`); an SVG with no layer off CKB is none (the page draws what it can from CKB); one
- *   the parser cannot read is said so (`unreadable`);
+ *   parser (`readSvg`, at most `IMAGE_TRAIT_CHARS`), its layers are the addresses off CKB its
+ *   `image` and `feImage` elements draw (a `<use>` is no layer: a part this page does not draw,
+ *   said). Layers that are all Bitcoin inscriptions make a picture the page draws on a click
+ *   (`layered`); a layer anywhere else makes one that is said, not loaded (`elsewhere`); an SVG
+ *   with no layer off CKB is none (the page draws what it can from CKB, `onCkb` where it has a
+ *   `<use>` off CKB); one the parser cannot read is said so (`unreadable`);
  * - else a DOB/0's render hint names it: `prev.bg` with `prev.type` "image" (`pictureAt`);
  * - else there is none. A media source the indexer found in a content's text or a trait's words
  *   names no picture (second fix round, READ-M2 M2-4: the last branch that took one is gone).
