@@ -19,16 +19,11 @@ export const BELOW_STICKY_HEADER = 'top-[var(--sticky-header-h)]';
 export const STICKY_RAIL = 'lg:sticky lg:top-[calc(var(--sticky-header-h)+1rem)]';
 
 /**
- * The least window height the object page's picture sticks in from md up: above a phone on its side
- * (a window of 393 to 430 px, less its own bars), where its column (455 px and up) would hold its
- * button under the status line, and below every laptop window (600 px and up: a 1280 × 720 or
- * 1366 × 768 screen less a browser's bars).
- */
-export const STICKY_RAIL_MIN_WINDOW_PX = 520;
-
-/**
- * STICKY_RAIL from md up, in a window at least STICKY_RAIL_MIN_WINDOW_PX tall: the object page's
- * picture beside its title column (lane M). Like every rail of the site it sticks by a class alone
+ * STICKY_RAIL from md up, in a window at least 520 px tall: the object page's picture beside its
+ * title column (lane M). 520 is above a phone on its side (393 to 430 px tall, less its own bars),
+ * where its column (455 px and up) would hold its button under the status line, and below every
+ * laptop window (600 px and up: a 1280 × 720 or 1366 × 768 screen less a browser's bars). Like every
+ * rail of the site it sticks by a class alone
  * (lane M, eighth round, READ-M7 M7-1: a measured rule switched it to static whenever the column's
  * own height changed, and an opened disclosure in the stuck column threw it out of view). In a
  * window that tall but shorter than a tall column, its foot is under the status line until the

@@ -8,7 +8,6 @@ import {
   STICKY_HEADER_VAR,
   STICKY_RAIL,
   STICKY_RAIL_MD,
-  STICKY_RAIL_MIN_WINDOW_PX,
   stickyHeaderHeight,
 } from '@/components/layout/sticky-header';
 
@@ -72,7 +71,7 @@ describe('sticky header height', () => {
 });
 
 // Lane M, eighth round (READ-M7 M7-1): the object page's picture sticks as every rail of the site
-// sticks, by a class alone, from md up in a window at least STICKY_RAIL_MIN_WINDOW_PX tall. The
+// sticks, by a class alone, from md up in a window at least so tall (520 px). The
 // seventh round's measured rule (a ResizeObserver on the column, a MutationObserver on <html>, a
 // resize listener) switched sticky and static whenever the column's own height changed: opening
 // "Media dependencies" in the stuck column at 1366 × 660 threw it about 640 px up, out of view.
@@ -87,10 +86,9 @@ describe('the picture’s rail from md up', () => {
     expect(rest).toEqual([]);
     const [, minWidth, minHeight] = sticky.match(media)!;
     expect(minWidth).toBe(screens.md);
-    expect(Number(minHeight)).toBe(STICKY_RAIL_MIN_WINDOW_PX);
     // a phone on its side (393 to 430 px tall) out, every laptop window (600 px and up) in
-    expect(STICKY_RAIL_MIN_WINDOW_PX).toBeGreaterThan(430);
-    expect(STICKY_RAIL_MIN_WINDOW_PX).toBeLessThan(600);
+    expect(Number(minHeight)).toBeGreaterThan(430);
+    expect(Number(minHeight)).toBeLessThan(600);
     // where it rests is STICKY_RAIL's place, with the md prefix
     expect(top).toBe(STICKY_RAIL.split(' ')[1].replace(/^lg:/, 'md:'));
   });

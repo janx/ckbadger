@@ -238,7 +238,7 @@ export function AssetDetailShell({
 /**
  * The head's picture column (OB-14). It stays beside a long title column (an object of many
  * traits) as the facts rail does beside tier 1 (lane M, sixth round, closing C1), from md up in a
- * window at least `STICKY_RAIL_MIN_WINDOW_PX` tall, by its class alone (eighth round, READ-M7 M7-1:
+ * window at least 520 px tall (`STICKY_RAIL_MD`), by its class alone (eighth round, READ-M7 M7-1:
  * the seventh round's measured rule threw it out of view when a disclosure in it opened).
  */
 function HeroMedia({ children }: { children: ReactNode }) {
