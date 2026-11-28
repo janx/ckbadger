@@ -6,12 +6,16 @@
 import { describe, expect, it } from 'vitest';
 import {
   daoStepsOf,
+  FEE_WEIGHT,
+  feeOnlyFlow,
   flowKey,
   foldEnds,
   onlyFeeMoved,
   ribbonWeight,
+  sideWeights,
   txFlows,
   type FlowEnd,
+  type TxFlow,
 } from '@/lib/tx-flows';
 import type { GlobalActivity, ItemDelta, ParticipantInfo } from '@/lib/api';
 import { withRouteMovements, type WrittenParty } from '@/__tests__/utils/activity-read';
@@ -422,6 +426,204 @@ describe('ribbonWeight', () => {
     expect(ribbonWeight(BigInt(0), BigInt(5))).toBe(2);
     expect(() => ribbonWeight(BigInt(1), BigInt(0))).toThrow('total 0');
     expect(() => ribbonWeight(BigInt(3), BigInt(2))).toThrow('not within');
+  });
+});
+
+// Closing review P1-1 (reviewer B1, tx 0x740b6cf3…14b1): a Nervos DAO deposit from its owner's own
+// address moves no CKB between parties, so its CKB flow is the fee alone, 0.00082723 CKB; each of
+// its two ribbons was the whole of its side and was drawn at the full weight, a ribbon from the
+// depositor into the CKB node and one on to the miner, and the figure said the transaction's weight
+// went to the miner. A ribbon's weight never stands for a fee: an end that carries the fee alone
+// has the fee's weight, the least a ribbon has, whatever its share; every other end its share of
+// what its side carries besides the fee. Each kind below is one live mainnet transaction whose
+// figure is drawn (the temporary API on :8191, 2026-11-28; lane P's kinds probe over 2,539 drawn
+// transactions found 683 whose CKB flow reached no party), its parties' changes and fee verbatim.
+describe('sideWeights: a ribbon’s weight never stands for a fee (closing P1-1)', () => {
+  const WHOLE = ribbonWeight(BigInt(1), BigInt(1));
+  const DOTBIT_ID = '0x32e7fe32e04e6e6238f8cf440798e2c03b293666';
+  const identity = (delta: number): ItemDelta => ({
+    kind: 'identity',
+    standard: 'dotbit',
+    identityId: DOTBIT_ID,
+    delta,
+    name: 'forever.bit',
+  });
+  const object = (delta: number): ItemDelta => ({
+    kind: 'object',
+    objectId: `0x${'5e'.repeat(32)}`,
+    delta,
+    collection: { id: `0x${'ee'.repeat(32)}`, name: 'Nervape Original' },
+    class: 'object',
+  });
+  const dragon = (delta: string): ItemDelta => ({
+    kind: 'token',
+    typeScriptHash: `0x${'d7'.repeat(32)}`,
+    delta,
+    symbol: 'DRAGON',
+    decimals: 8,
+  });
+  /** Each flow's weights, givers then receivers, and whether it reached no party, by its key. */
+  const weighed = (participants: WrittenParty[], fee: string, compensation: bigint | null) =>
+    Object.fromEntries(
+      txFlows({ hash: HASH, activity: activity(participants), fee, compensation }).map(
+        (flow: TxFlow) => [
+          flow.key.split(':')[0],
+          {
+            from: sideWeights(flow, flow.from),
+            to: sideWeights(flow, flow.to),
+            feeOnly: feeOnlyFlow(flow),
+          },
+        ]
+      )
+    );
+  const FEE_ALONE = { from: [FEE_WEIGHT], to: [FEE_WEIGHT], feeOnly: true };
+  const WHOLE_EACH_WAY = { from: [WHOLE], to: [WHOLE], feeOnly: false };
+
+  it('gives the fee the least weight a ribbon has: an end of no share', () => {
+    expect(FEE_WEIGHT).toBe(ribbonWeight(BigInt(0), BigInt(1)));
+    expect(FEE_WEIGHT).toBeLessThan(WHOLE);
+  });
+
+  const kinds: {
+    kind: string;
+    tx: string;
+    participants: WrittenParty[];
+    fee: string;
+    compensation: bigint | null;
+    flows: Record<string, { from: number[]; to: number[]; feeOnly: boolean }>;
+  }[] = [
+    {
+      kind: 'a Nervos DAO deposit from its owner’s own address (86,002 CKB)',
+      tx: '0x740b6cf3…14b1',
+      participants: [party('dpstr1', '-82723')],
+      fee: '82723',
+      compensation: null,
+      flows: { ckb: FEE_ALONE },
+    },
+    {
+      kind: 'a Nervos DAO withdrawal request (1,005,150 CKB)',
+      tx: '0xc68f5791…9648',
+      participants: [party('wreq01', '-57308')],
+      fee: '57308',
+      compensation: null,
+      flows: { ckb: FEE_ALONE },
+    },
+    {
+      kind: 'a Nervos DAO withdrawal: compensation enters and reaches its owner',
+      tx: '0x80d03b2d…53ff',
+      participants: [party('claim1', '896220520127')],
+      fee: '936',
+      compensation: BigInt('896220521063'),
+      flows: { ckb: { from: [WHOLE], to: [WHOLE, FEE_WEIGHT], feeOnly: false } },
+    },
+    {
+      kind: 'a Nervos DAO withdrawal whose compensation is less than its fee',
+      tx: '0x80436e0f…24e9',
+      participants: [party('claim2', '-55735')],
+      fee: '57275',
+      compensation: BigInt('1540'),
+      // the compensation entered and went to the miner with the owner's share of the fee
+      flows: { ckb: { from: [FEE_WEIGHT, FEE_WEIGHT], to: [FEE_WEIGHT], feeOnly: true } },
+    },
+    {
+      kind: '.bit: an expired account recycled',
+      tx: '0x0d25efd3…a73e',
+      participants: [party('bitlk1', '0'), party('bitlk2', '-20000', [identity(-1)])],
+      fee: '20000',
+      compensation: null,
+      flows: { identity: WHOLE_EACH_WAY, ckb: FEE_ALONE },
+    },
+    {
+      kind: '.cell: a name’s records edited',
+      tx: '0xb21ccf50…9034',
+      participants: [party('cellac', '0'), party('celled', '-4272')],
+      fee: '4272',
+      compensation: null,
+      flows: { ckb: FEE_ALONE },
+    },
+    {
+      kind: 'a Spore minted to its minter',
+      tx: '0x5386bf5a…4a6b',
+      participants: [party('minter', '-70630', [object(1)])],
+      fee: '70630',
+      compensation: null,
+      flows: { object: WHOLE_EACH_WAY, ckb: FEE_ALONE },
+    },
+    {
+      kind: 'a Spore melted by its holder',
+      tx: '0x70e8191c…1a69',
+      participants: [party('melter', '-57541', [object(-1)])],
+      fee: '57541',
+      compensation: null,
+      flows: { object: WHOLE_EACH_WAY, ckb: FEE_ALONE },
+    },
+    {
+      kind: 'a token sent into an anyone-can-pay cell, which keeps its capacity',
+      tx: '0x71f2e638…2e4f',
+      participants: [
+        party('acpcel', '0', [dragon('116300081279663')], 'Anyone-Can-Pay Lock'),
+        party('sender', '-47093', [dragon('-116300081279663')]),
+      ],
+      fee: '47093',
+      compensation: null,
+      flows: { token: WHOLE_EACH_WAY, ckb: FEE_ALONE },
+    },
+    {
+      kind: 'a payment beside its fee (the givers share the fee, which the chain does not split)',
+      tx: '0x5451be2b…',
+      participants: [
+        party('ct4hxv', '107000000000'),
+        party('ay02wn', '-63800008888'),
+        party('sp7v9m', '-43200000000'),
+      ],
+      fee: '8888',
+      compensation: null,
+      flows: {
+        ckb: {
+          from: [
+            ribbonWeight(BigInt('63800008888'), BigInt('107000008888')),
+            ribbonWeight(BigInt('43200000000'), BigInt('107000008888')),
+          ],
+          to: [WHOLE, FEE_WEIGHT],
+          feeOnly: false,
+        },
+      },
+    },
+  ];
+  for (const { kind, tx, participants, fee, compensation, flows } of kinds)
+    it(`${kind} (${tx})`, () => {
+      expect(weighed(participants, fee, compensation)).toEqual(flows);
+    });
+
+  // Red before the fix: the miner's ribbon was 2 px plus its share, 18 px here, and the receiver
+  // 6 px, a fifth of a side whose rest was the fee
+  it('never lets a fee heavier than what reached the receiver weigh, nor take a receiver’s share', () => {
+    expect(weighed([party('aaaaaa', '-1000'), party('bbbbbb', '200')], '800', null)).toEqual({
+      ckb: { from: [WHOLE], to: [WHOLE, FEE_WEIGHT], feeOnly: false },
+    });
+  });
+
+  it('draws a folded side of a flow that reached no party at the fee’s weight, its fold too', () => {
+    const payers = Array.from({ length: 8 }, (_, i) =>
+      party(`pay${String(i).padStart(3, '0')}`, String(-(100 + i)))
+    );
+    const [ckb] = txFlows({
+      hash: HASH,
+      activity: activity(payers),
+      fee: String(payers.reduce((s, p) => s - Number(p.ckbDelta), 0)),
+      compensation: null,
+    });
+    const folded = foldEnds(ckb.from, false);
+    expect(folded.map((e) => e.t)).toEqual(['party', 'party', 'party', 'party', 'party', 'more']);
+    expect(sideWeights(ckb, folded)).toEqual(folded.map(() => FEE_WEIGHT));
+  });
+
+  // one decision: `onlyFeeMoved` reads the same "reached no party" as the figure's weights
+  it('is the decision onlyFeeMoved reads for a transaction with no protocol step', () => {
+    const a = activity([party('aaaaaa', '-60000'), party('bbbbbb', '-4119')]);
+    const flows = txFlows({ hash: HASH, activity: a, fee: '64119', compensation: null });
+    expect(feeOnlyFlow(flows[0])).toBe(true);
+    expect(onlyFeeMoved(a, flows)).toBe(true);
   });
 });
 

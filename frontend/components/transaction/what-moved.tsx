@@ -21,8 +21,10 @@ import { formatCount } from '@/lib/format-count';
 import {
   daoStepsOf,
   type DaoStep,
+  feeOnlyFlow,
   foldEnds,
-  ribbonWeight,
+  isFeeEnd,
+  sideWeights,
   txFlows,
   type FlowAsset,
   type FlowEnd,
@@ -97,7 +99,7 @@ function colorOf(asset: FlowAsset): string {
   }
 }
 
-/** The ribbon's colour for one end: the asset's, the fee's grey, compensation's gold. */
+/** An end's bar: the asset's ink, the miner's in the fee's grey, compensation's in gold. */
 function endColor(asset: FlowAsset, end: FlowEnd): string {
   return end.t === 'miner'
     ? FLOW_COLORS.fee
@@ -106,11 +108,24 @@ function endColor(asset: FlowAsset, end: FlowEnd): string {
       : colorOf(asset);
 }
 
-/** A faint ribbon for what is folded away or has no party on chain; the fee's is dashed. */
-function endStroke(end: FlowEnd): { opacity: number | null; dashed: boolean } {
+/** The fee's dash, on its ribbons and on the list form's step through a flow of the fee alone. */
+const FEE_DASH = '5 4';
+
+/**
+ * A ribbon's look for one end (closing P1-1): an end that carries the fee alone (`isFeeEnd`: the
+ * miner's, and every end of a flow that reached no party) is drawn in the fee's look, its grey,
+ * dashed, at the fee's weight (`sideWeights`), whatever else the flow holds; any other end in its
+ * bar's ink, faint where it is folded away or has no party on chain.
+ */
+function ribbonLook(
+  flow: TxFlow,
+  end: FlowEnd
+): { color: string; opacity: number | null; dash: string | undefined } {
+  if (isFeeEnd(flow, end)) return { color: FLOW_COLORS.fee, opacity: null, dash: FEE_DASH };
   return {
+    color: endColor(flow.asset, end),
     opacity: end.t === 'more' || end.t === 'burnt' || end.t === 'minted' ? 0.28 : null,
-    dashed: end.t === 'miner',
+    dash: undefined,
   };
 }
 
@@ -364,13 +379,20 @@ interface Side {
   heights: number[];
 }
 
-/** A side of the strip: its ends' weights and slots; a lone end sits at the strip's middle. */
-function side(ends: FlowEnd[], slots: ReturnType<typeof endSlots>, height: number): Side {
-  const total = ends.reduce((acc, e) => acc + e.amount, BigInt(0));
+/**
+ * A side of the strip: its ends' weights (`sideWeights`: a fee's end at the fee's weight, never its
+ * share) and slots; a lone end sits at the strip's middle.
+ */
+function side(
+  flow: TxFlow,
+  ends: FlowEnd[],
+  slots: ReturnType<typeof endSlots>,
+  height: number
+): Side {
   const offset = ends.length === 1 ? (height - slots.heights[0]) / 2 : 0;
   return {
     ends,
-    weights: ends.map((e) => ribbonWeight(e.amount, total)),
+    weights: sideWeights(flow, ends),
     tops: slots.tops.map((top) => offset + top),
     heights: slots.heights,
   };
@@ -429,8 +451,8 @@ function RibbonStrip({
   const fromSlots = endSlots(from.map((_, i) => fromHeights[i] ?? 0));
   const toSlots = endSlots(to.map((_, i) => toHeights[i] ?? 0));
   const height = Math.max(fromSlots.total, toSlots.total);
-  const left = side(from, fromSlots, height);
-  const right = side(to, toSlots, height);
+  const left = side(flow, from, fromSlots, height);
+  const right = side(flow, to, toSlots, height);
   const W = fieldWidth ?? 0;
   // The plate is measured in place; until then, or in a box too narrow, a nominal width.
   const pw = Math.min(plateWidth ?? 120, Math.max(0, W - 80));
@@ -446,8 +468,7 @@ function RibbonStrip({
       const yNode = s.tops[i] + NODE_H / 2;
       const yPlate = y + w / 2;
       y += w + STACK_GAP;
-      const { opacity, dashed } = endStroke(end);
-      const color = endColor(flow.asset, end);
+      const { color, opacity, dash } = ribbonLook(flow, end);
       const x1 = towardsPlate ? 0 : plateRight;
       const x2 = towardsPlate ? plateLeft : W - 7;
       const yA = towardsPlate ? yNode : yPlate;
@@ -461,7 +482,7 @@ function RibbonStrip({
             stroke={color}
             strokeWidth={w}
             strokeOpacity={opacity ?? (w > 3 ? 0.5 : 0.8)}
-            strokeDasharray={dashed ? '5 4' : undefined}
+            strokeDasharray={dash}
           />
           {!towardsPlate && (
             // the chevron lands on the receiver: the layout already says the direction
@@ -592,6 +613,11 @@ function ListStrip({
   );
   const from = foldEnds(flow.from, expanded.from);
   const to = foldEnds(flow.to, expanded.to);
+  // the step is the list form's ribbon: through a flow that reached no party it carries the fee
+  // alone and has the fee's look, its grey and its dash (closing P1-1)
+  const step = feeOnlyFlow(flow)
+    ? { color: FLOW_COLORS.fee, dash: FEE_DASH }
+    : { color: colorOf(flow.asset), dash: undefined };
   return (
     <div
       role="group"
@@ -604,8 +630,8 @@ function ListStrip({
       {list(from, 'from')}
       <div className="flex items-center gap-2 py-0.5">
         <svg aria-hidden="true" width="12" height="22" viewBox="0 0 12 22" className="shrink-0">
-          <path d="M6 0v15" stroke={colorOf(flow.asset)} strokeWidth="2" />
-          <path d="M0 14l6 8 6-8z" fill={colorOf(flow.asset)} />
+          <path d="M6 0v15" stroke={step.color} strokeWidth="2" strokeDasharray={step.dash} />
+          <path d="M0 14l6 8 6-8z" fill={step.color} />
         </svg>
         <div
           onMouseEnter={() => onHover?.({ t: 'asset', asset: flow.asset })}
@@ -626,8 +652,11 @@ function ListStrip({
  * parties it came from, on the left, to the parties it went to, on the right, through the asset's
  * name plate; nothing flows right to left, so a swap is two flows with the same parties on opposite
  * sides. Ribbon weight is the end's share of its side; the fee leaves to the miner, Nervos DAO
- * compensation enters in gold. Under 700 px of measured width each flow is a list: from, a step
- * down through the plate, to. Hovering a party or a plate tells the page, which lights the cells.
+ * compensation enters in gold. A ribbon's weight never stands for a fee (closing P1-1): the fee's
+ * ribbons, and every ribbon of a flow that reached no party, are drawn in the fee's look, thin,
+ * dashed and grey (`sideWeights`, `ribbonLook`). Under 700 px of measured width each flow is a
+ * list: from, a step down through the plate, to. Hovering a party or a plate tells the page, which
+ * lights the cells.
  */
 export function WhatMoved({
   hash,

@@ -289,11 +289,28 @@ export function onlyFeeMoved(
   if (activity.protocolActions.length > 0) return false;
   if (flows.length !== 1 || flows[0].asset.kind !== 'ckb') return false;
   const [ckb] = flows;
-  return (
-    ckb.to.length > 0 &&
-    ckb.to.every((e) => e.t === 'miner') &&
-    ckb.from.every((e) => e.t === 'party')
-  );
+  return feeOnlyFlow(ckb) && ckb.from.every((e) => e.t === 'party');
+}
+
+/**
+ * Whether a flow reached no party (closing P1-1): its one receiver is the miner, so all it carries
+ * is the fee. A Nervos DAO deposit or withdrawal request from its owner's own address, a .bit or a
+ * .cell step, an item minted, burnt or moved between cells that keep their capacity: their CKB
+ * flow is the fee alone, while the transaction took a step or moved an item (lane P's kinds probe,
+ * 2026-11-28: 683 of 2,539 drawn transactions). The one decision `onlyFeeMoved` and the figure's
+ * weights read.
+ */
+export function feeOnlyFlow(flow: Pick<TxFlow, 'to'>): boolean {
+  return flow.to.length > 0 && flow.to.every((e) => e.t === 'miner');
+}
+
+/**
+ * Whether an end of a flow carries the fee and nothing else (closing P1-1): the miner's end, and
+ * every end of a flow that reached no party (`feeOnlyFlow`): what left its givers, and what
+ * compensation entered it, all went to the miner.
+ */
+export function isFeeEnd(flow: Pick<TxFlow, 'to'>, end: FlowEnd): boolean {
+  return end.t === 'miner' || feeOnlyFlow(flow);
 }
 
 const SHOWN_WHEN_FOLDED = PARTICIPANT_LIMIT - 1;
@@ -324,4 +341,21 @@ export function ribbonWeight(amount: bigint, sideTotal: bigint): number {
     throw new Error(`ribbon weight: ${amount} is not within the side's ${sideTotal}`);
   const share = Number((amount * BigInt(1000)) / sideTotal) / 1000;
   return 2 + Math.round(20 * share);
+}
+
+/** The fee's weight (closing P1-1): the least a ribbon has, an end's of no share. */
+export const FEE_WEIGHT = ribbonWeight(ZERO, BigInt(1));
+
+/**
+ * The ribbon weights of one side's ends as drawn, folded or not, in their order (closing P1-1: a
+ * ribbon's weight never stands for a fee; a Nervos DAO deposit drew its 0.00082723 CKB fee at the
+ * whole weight of each side, from the depositor and on to the miner). An end that carries the fee
+ * alone (`isFeeEnd`) has the fee's weight, whatever its share; every other end 2 px plus its share
+ * of what the side's other ends carry: the receivers' shares are of what reached them besides the
+ * fee. The givers' amounts hold the fee, which the chain does not split by payer, so their shares
+ * are of all they gave.
+ */
+export function sideWeights(flow: Pick<TxFlow, 'to'>, ends: readonly FlowEnd[]): number[] {
+  const whole = sum(ends.filter((e) => !isFeeEnd(flow, e)));
+  return ends.map((e) => (isFeeEnd(flow, e) ? FEE_WEIGHT : ribbonWeight(e.amount, whole)));
 }

@@ -545,6 +545,142 @@ describe('WhatMoved, a Nervos DAO step', () => {
   });
 });
 
+// Closing review P1-1 (reviewer B1, tx 0x740b6cf3…14b1 at 1440 and 390): a Nervos DAO deposit from
+// its owner's own address moves no CKB between parties, so its one CKB flow is the fee, 0.00082723
+// CKB. The figure drew a ribbon from the depositor into the CKB node and one on to "the miner fee",
+// each the whole of its side and as heavy as a transfer's, where beside a real transfer the fee is
+// a thin dashed line: it said the transaction's weight went to the miner. A ribbon's weight never
+// stands for a fee: wherever the fee is drawn it has the fee's own look, the one it has beside a
+// real transfer, in the ribbon form and in the list form.
+describe('What moved · a ribbon’s weight never stands for a fee (closing P1-1)', () => {
+  const TAG_DAO_BIT = 8;
+  /** The live deposit's numbers: one party, −0.00082723 CKB, and its 86,002.55327660 CKB step. */
+  const selfDeposit = (): GlobalActivity =>
+    activityRead({
+      ...activity([{ ...party('qkjpah', '-82723'), tags: TAG_DAO_BIT }]),
+      recognizedTypes: [ITEM_TYPE.dao],
+      protocolActions: [
+        {
+          protocol: 'dao',
+          protocolName: 'Nervos DAO',
+          action: 'deposit',
+          metadata: {
+            capacity: '8600255327660',
+            lockHash: party('qkjpah', '0').lockHash!.slice(2),
+          },
+        },
+      ],
+    });
+  /** A ribbon's look as drawn: its ink, its stroke, its dash and its opacity. */
+  const look = (ribbon: Element) => {
+    const path = ribbon.querySelector('path[fill="none"]')!;
+    return {
+      stroke: path.getAttribute('stroke'),
+      width: path.getAttribute('stroke-width'),
+      dash: path.getAttribute('stroke-dasharray'),
+      opacity: path.getAttribute('stroke-opacity'),
+    };
+  };
+  /**
+   * The fee's look and a transfer's, read off the figure where the fee is beside a real transfer
+   * (the sale: 1,070 CKB to one party and a 0.00008888 CKB fee): the miner's ribbon, the receiver's.
+   */
+  function sideBySide() {
+    const { unmount } = renderAt(1000);
+    const ckb = screen.getByTestId('tx-what-moved').querySelector('[data-flow="ckb"]')!;
+    const fee = look(ckb.querySelector('[data-ribbon="miner"]')!);
+    // the receivers' ribbons are drawn after the givers': the last party's is the receiver's
+    const parties = ckb.querySelectorAll('svg [data-ribbon="party"]');
+    const transfer = look(parties[parties.length - 1]);
+    const feeWeight = ckb.querySelector('[data-flow-end="miner"]')!.getAttribute('data-weight');
+    unmount();
+    vi.restoreAllMocks();
+    return { fee, transfer, feeWeight };
+  }
+
+  it('draws a self-deposit’s fee, out of the depositor and on to the miner, in the fee’s look', () => {
+    const { fee, transfer, feeWeight } = sideBySide();
+    // the rule's two terms, as the figure draws them beside a real transfer: the fee thinner
+    // than a transfer's ribbon, and dashed
+    expect(Number(fee.width)).toBeLessThan(Number(transfer.width));
+    expect(fee.dash).not.toBeNull();
+    expect(transfer.dash).toBeNull();
+    stubChartWidth(1000);
+    render(<WhatMoved hash={HASH} activity={selfDeposit()} fee="82723" compensation={null} />);
+    const ckb = screen.getByTestId('tx-what-moved').querySelector('[data-flow="ckb"]')!;
+    const ribbons = Array.from(ckb.querySelectorAll('svg [data-ribbon]'));
+    expect(ribbons.map((r) => r.getAttribute('data-ribbon'))).toEqual(['party', 'miner']);
+    // both of its ribbons are the fee: each in the fee's look, neither a transfer's weight
+    for (const ribbon of ribbons) expect(look(ribbon)).toEqual(fee);
+    for (const end of ckb.querySelectorAll('[data-flow-end]'))
+      expect(end).toHaveAttribute('data-weight', feeWeight);
+    // the depositor is a party all the same: its bar is a party's, solid in the asset's ink
+    const bar = ckb.querySelector(
+      '[data-flow-end="party"] > span[aria-hidden="true"]'
+    ) as HTMLElement;
+    expect(bar.className).not.toMatch(/border-dashed/);
+    expect(bar.style.background).toBe('var(--c-flow-ckb)');
+  });
+
+  // Red before the fix: the miner's ribbon was 2 px plus its share of its side (18 px here) and
+  // the receiver's a fifth of a side whose rest was the fee
+  it('keeps the fee’s look where the fee outweighs what reached a party', () => {
+    const { fee, transfer } = sideBySide();
+    stubChartWidth(1000);
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={activity([party('aaaaaa', '-1000'), party('bbbbbb', '200')])}
+        fee="800"
+        compensation={null}
+      />
+    );
+    const ckb = screen.getByTestId('tx-what-moved').querySelector('[data-flow="ckb"]')!;
+    expect(look(ckb.querySelector('[data-ribbon="miner"]')!)).toEqual(fee);
+    // the one receiver is the whole of what reached a party, as heavy as the sale's
+    const ribbons = ckb.querySelectorAll('svg [data-ribbon="party"]');
+    expect(look(ribbons[ribbons.length - 1])).toEqual(transfer);
+  });
+
+  it('draws the list form’s step through a fee-only flow in the fee’s look, a transfer’s in the asset’s', () => {
+    const { fee } = sideBySide();
+    // the list form, a phone (the reviewer's 390): FROM the depositor, a step down, TO the miner
+    atViewportWidth(390);
+    stubChartWidth(358);
+    const { unmount } = render(
+      <WhatMoved hash={HASH} activity={selfDeposit()} fee="82723" compensation={null} />
+    );
+    const frame = screen.getByTestId('tx-what-moved');
+    expect(frame).toHaveAttribute('data-form', 'list');
+    const step = (flow: Element) => {
+      const svg = flow.querySelector('svg[aria-hidden="true"]')!;
+      const [line, head] = Array.from(svg.querySelectorAll('path'));
+      return {
+        stroke: line.getAttribute('stroke'),
+        dash: line.getAttribute('stroke-dasharray'),
+        head: head.getAttribute('fill'),
+      };
+    };
+    const miner = frame.querySelector('[data-flow-end="miner"]') as HTMLElement;
+    // the step is the fee: the miner's ink, the fee's dash
+    expect(step(frame.querySelector('[data-flow="ckb"]')!)).toEqual({
+      stroke: fee.stroke,
+      dash: fee.dash,
+      head: fee.stroke,
+    });
+    expect(miner.style.borderColor).toBe(fee.stroke);
+    unmount();
+    // beside a real transfer the step keeps the asset's ink, solid
+    renderAt(358);
+    const sale = screen.getByTestId('tx-what-moved').querySelector('[data-flow="ckb"]')!;
+    expect(step(sale)).toEqual({
+      stroke: 'var(--c-flow-ckb)',
+      dash: null,
+      head: 'var(--c-flow-ckb)',
+    });
+  });
+});
+
 // Polish lane H2 (finding 2.3, one fact, once): the transaction page's tier 1 stated the fee four
 // times (the strip, the miner's end here, the balance changes' Net row, the cells' fee row) and a
 // flow's total twice where one giver's amount is the whole of it ("19,301.72385651 CKB" at the
