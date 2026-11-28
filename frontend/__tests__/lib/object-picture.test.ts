@@ -5,20 +5,10 @@ import {
   pictureAt,
   type ObjectPicture,
 } from '@/lib/object-picture';
-import type { SporeDetail } from '@/lib/api';
 
 const T1 = '02017289951230c061fb11af6553b6b923285a9cbee90c63a1b76d1262bccb69';
 const T2 = 'f1dce09bbb61961b3c61efbfa263a38511cf89dbdeed206f6ecc001a52c1fb01';
 const T3 = '765415ac4bb47b2a4a31d917573edd19adb0ecb1b27a437bdef59f20845c8231';
-const source = (uri: string, scheme: string) => ({
-  uri,
-  scheme,
-  sourceLocation: 'dob_decoded_trait',
-  dependencyTier: 'btc_ckb',
-});
-type MediaProfile = NonNullable<SporeDetail['mediaProfile']>;
-const profile = (...sources: ReturnType<typeof source>[]): MediaProfile =>
-  ({ tier: 'btc_ckb', sources, issues: [] }) as MediaProfile;
 
 describe('where an object’s picture is (ruling 5: the plate says it, a click loads it)', () => {
   it('reads a DOB/0 picture from its render hints: prev.type image, prev.bg the inscription', () => {
@@ -64,12 +54,9 @@ describe('where an object’s picture is (ruling 5: the plate says it, a click l
     expect(objectPicture([{ name: 'IMAGE', value: onChain }])).toBeNull();
   });
 
-  // re-pinned on purpose (second fix round, READ-M2 M2-4): a media source alone names no picture,
-  // however it reads; a source is what the indexer found, the picture what the traits name
-  it('names no picture from the media profile’s sources alone', () => {
-    expect(objectPicture(undefined)).toBeNull();
-    expect(objectPicture([])).toBeNull();
-  });
+  // (third fix round, READ-M3 M3-8 a: "names no picture from the media profile's sources alone"
+  // asserted objectPicture(undefined) and ([]), true whatever the rule does; the page that draws
+  // it is tested in object-media.test.tsx, "draws an on-chain SVG …")
 
   it('reads an m-NFT class’s renderer by the same rule', () => {
     expect(pictureAt('https://r.nervina.cn/meta_santa.png')).toEqual({
@@ -89,19 +76,8 @@ describe('where an object’s picture is (ruling 5: the plate says it, a click l
 // every URI-shaped string of a text-like content as a "source"; only one read out of a decoded
 // DOB's traits names a picture, and a data: or ckbfs: address is the cell's own bytes.
 describe('what is not an off-chain picture', () => {
-  const at = (uri: string, scheme: string, sourceLocation: string) => ({
-    uri,
-    scheme,
-    sourceLocation,
-    dependencyTier: 'pure_ckb',
-  });
-  it('keeps an on-chain SVG whose root names the xlink namespace drawn from CKB', () => {
-    // its sources (the namespace, found in its text) are not read by the rule at all (M2-4)
-    expect(
-      profile(at('http://www.w3.org/1999/xlink', 'http', 'payload_text')).sources
-    ).toHaveLength(1);
-    expect(objectPicture(undefined)).toBeNull();
-  });
+  // (third fix round, READ-M3 M3-8 a: "keeps an on-chain SVG whose root names the xlink namespace
+  // drawn from CKB" asserted its own fixture's length; it is drawn in object-media.test.tsx)
   it('never takes a data: or ckbfs: address for a picture elsewhere', () => {
     expect(pictureAt('data:image/png;base64,AAAA')).toBeNull();
     expect(pictureAt('ckbfs://abcd')).toBeNull();

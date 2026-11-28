@@ -1,22 +1,25 @@
 /**
  * Where an object's picture is, when it is not on CKB (polish 2026-11-26, finding 4.6, ruling 5:
  * the page says where the image is; one click loads it in place; nothing is remembered). The one
- * place that decides it, for a Spore object and an m-NFT class's renderer alike:
+ * place that decides it, for a Spore object and an m-NFT class's renderer alike. The rule, in this
+ * order, each step final (`objectPicture`; third fix round, READ-M3 M3-8 c):
  *
- * - a DOB/1 picture is its decoder's SVG (the `IMAGE` output); its layers are the URIs it draws.
- *   Layers that are all Bitcoin inscriptions make a picture the page can draw on a click
- *   (`layered`); a layer anywhere else makes it a picture that is said, not loaded; an SVG with no
- *   layer off CKB is no off-chain picture (the page draws it from CKB);
- * - a DOB/0 picture is named by its render hints: `prev.type` "image", `prev.bg` the image;
- * - a picture the page draws from CKB (`drawsOnCkb`: the cell's own image or SVG, the decoder's
- *   stored image, its render) is no off-chain picture (fix round, READ-M M2: an on-chain SVG whose
- *   root names the xlink namespace lost its picture to "a file on a web server, www.w3.org");
- * - otherwise a source the API read out of a decoded DOB's traits (`DOB_TRAIT_SOURCES`), never a
- *   string found in a content (the indexer lists every URI-shaped string of a text-like content).
+ * - a DOB/1 decoder's `IMAGE` trait that opens an SVG decides alone: read by the browser's XML
+ *   parser (`readSvg`, at most `IMAGE_TRAIT_CHARS`), its layers are the addresses its `image`,
+ *   `feImage` and `use` elements draw. Layers that are all Bitcoin inscriptions make a picture the
+ *   page draws on a click (`layered`); a layer anywhere else makes one that is said, not loaded
+ *   (`elsewhere`); an SVG with no layer off CKB is none (the page draws what it can from CKB); one
+ *   the parser cannot read is said so (`unreadable`);
+ * - else a DOB/0's render hint names it: `prev.bg` with `prev.type` "image" (`pictureAt`);
+ * - else there is none. A media source the indexer found in a content's text or a trait's words
+ *   names no picture (second fix round, READ-M2 M2-4: the last branch that took one is gone).
  *
- * A source is then one Bitcoin inscription, a file at an http(s) address, or somewhere this page
- * names no way to load from (IPFS, Arweave, a list of inscriptions that names no one picture). A
- * `data:` or `ckbfs:` address is the cell's own bytes, on CKB: never a picture elsewhere.
+ * An address (`pictureAt`) is then one Bitcoin inscription, a file at an http(s) address, or
+ * somewhere this page names no way to load from (IPFS, Arweave, a list of inscriptions that names
+ * no one picture). A `data:` or `ckbfs:` address is the cell's own bytes, or a file on CKB: never
+ * a picture elsewhere. The caller (`ObjectMedia`) draws what it can from CKB (the cell's own image
+ * or SVG, the decoder's stored image, its render) only where this rule names no picture and reads
+ * no `IMAGE` it cannot read.
  */
 import { parseBtcfsUri, type BtcfsInscription } from '@/lib/btcfs';
 import {

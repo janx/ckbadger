@@ -152,7 +152,9 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
                   : ckbfs !== null
                     ? // a picture on CKB at a ckbfs:// address, which this page does not draw: said where
                       // it is (second fix round, READ-M2 M2-10)
-                      `Its image is on CKB, at ${ckbfs}, which this page does not draw.`
+                      // what a trait names, said as named: the page has read no such cell (third
+                      // fix round, READ-M3 M3-8 f)
+                      `It names its image at ${ckbfs}, a file on CKB, which this page does not draw.`
                     : 'No renderable media available.'}
           </p>
         </figure>

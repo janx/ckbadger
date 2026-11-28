@@ -267,13 +267,26 @@ it('reads the btcfs scheme case-insensitively, as the indexer classifies it (#8)
     `https://test.omiga.io/info/dobs/${object.typeScriptHash}`
   );
 });
+// re-pinned on purpose (third fix round, READ-M3 M3-8 b): the object names its picture, so there is
+// a plate on testnet to say it is not loaded (with no decoded traits there was none, and "no
+// control" held of nothing)
 it('follows the page network: no mainnet links from a testnet object (#8)', () => {
-  render(
+  const { container } = render(
     <MemoryRouter initialEntries={['/testnet/objects/x']}>
       <Routes>
-        <Route path="/:network/*" element={<ObjectMedia object={object} contentHex={null} />} />
+        <Route
+          path="/:network/*"
+          element={
+            <ObjectMedia object={object} contentHex={null} decoded={namedBy(`btcfs://${txid}i0`)} />
+          }
+        />
       </Routes>
     </MemoryRouter>
+  );
+  const plate = container.querySelector('[data-off-chain-picture]');
+  expect(plate).not.toBeNull();
+  expect(plate).toHaveTextContent(
+    'The Bitcoin network of testnet inscriptions is not established, so it is not loaded here.'
   );
   // Which Bitcoin network testnet DOB inscriptions name is not established: no explorer link.
   expect(screen.getByRole('region', { name: 'Object media' })).toHaveTextContent(
@@ -451,7 +464,9 @@ it('says where a picture on CKB at a ckbfs:// address is, which this page does n
   );
   const box = screen.getByRole('figure');
   expect(box).toHaveTextContent(
-    'Its image is on CKB, at ckbfs://ab12cd34i0, which this page does not draw.'
+    // re-pinned on purpose (third fix round, READ-M3 M3-8 f): a trait names the address; the page
+    // has read no such cell ("Its image is on CKB, at …" stated it as fact)
+    'It names its image at ckbfs://ab12cd34i0, a file on CKB, which this page does not draw.'
   );
   expect(box).not.toHaveTextContent('No renderable media available.');
 });
@@ -539,4 +554,40 @@ describe('an SVG on CKB that a browser does not draw as an image', () => {
       expect(document.querySelector('.preview-ambient-glow')).toBeNull();
       expect(document.querySelector('[style*="perspective"]')).toBeNull();
     });
+});
+
+// Third fix round (READ-M3 M3-8 a): READ-M M2's first case, drawn. An on-chain SVG whose root names
+// the xlink namespace: the indexer lists the namespace, found in its text, as a payload_text source
+// of http; the page draws the SVG from CKB and says nothing of a file on a web server.
+it('draws an on-chain SVG whose text names a URI, with no plate', () => {
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><rect width="9" height="9"/></svg>';
+  const hex =
+    '0x' +
+    Array.from(new TextEncoder().encode(svg), (b) => b.toString(16).padStart(2, '0')).join('');
+  const { container } = render(
+    <ObjectMedia
+      object={{
+        ...object,
+        contentType: 'image/svg+xml',
+        mediaProfile: {
+          tier: 'centralized_mixture',
+          sources: [
+            {
+              uri: 'http://www.w3.org/1999/xlink',
+              scheme: 'http',
+              sourceLocation: 'payload_text',
+              dependencyTier: 'centralized_mixture',
+            },
+          ],
+          issues: [],
+        },
+      }}
+      contentHex={hex}
+    />
+  );
+  expect(screen.getByRole('img', { name: 'Spore SVG preview' })).toBeInTheDocument();
+  expect(container.querySelector('[data-off-chain-picture]')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Load the image' })).toBeNull();
+  expect(container.textContent).not.toMatch(/www\.w3\.org.*not on CKB|not on CKB/);
 });
