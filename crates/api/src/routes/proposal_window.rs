@@ -355,9 +355,13 @@ pub(crate) fn resolve_proposals<E>(
 
 /// Canonical block `number`'s proposal zone, read from the node's proposals
 /// and uncles rows only ([`zone_from_rows`]; READ-Q Q4: the whole block with
-/// its transactions was read for them): the block the node holds at that
-/// height must be the one the store indexed there (a reorg in flight between
-/// the two is an error naming both hashes). Above the store's tip is an error:
+/// its transactions was read for them), BY THE HASH THE STORE INDEXED AT THAT
+/// HEIGHT, as every other reader of the node's rows reads a block (READ-Q2
+/// Q2-7): a hash names one block, so no other block's zone can be read, and a
+/// reorg in flight does not fail it (ckb's `detach_block` deletes a detached
+/// block's index and transaction-info rows only; its header, uncles and
+/// proposals rows stay). The store indexed a block the node does not hold: an
+/// error naming the height and the hash. Above the store's tip is an error:
 /// every block a resolution reads is at or below a commitment the store holds.
 pub(crate) fn canonical_zone(
     node: &CkbChainReader,
@@ -372,17 +376,12 @@ pub(crate) fn canonical_zone(
         .get_block_header(number)
         .map_err(|e| format!("block {number} header read: {e}"))?
         .ok_or_else(|| format!("no canonical header at block {number} below tip {tip}"))?;
-    let hash = node
-        .get_block_hash(number as u64)
-        .map_err(|e| format!("canonical block {number}: CKB node store read failed: {e:#}"))?
-        .ok_or_else(|| format!("canonical block {number} is not in the node DB"))?;
-    if hash.as_slice() != indexed.hash.as_slice() {
-        return Err(format!(
-            "node block {number} 0x{} is not the indexed canonical block 0x{}",
-            hex::encode(hash),
-            hex::encode(&indexed.hash)
-        ));
-    }
+    let hash = <[u8; 32]>::try_from(indexed.hash.as_slice()).map_err(|_| {
+        format!(
+            "canonical block {number} hash is {} bytes, not 32",
+            indexed.hash.len()
+        )
+    })?;
     let (own, uncles) = node
         .get_block_proposal_rows(&hash)
         .map_err(|e| format!("canonical block {number}: CKB node store read failed: {e:#}"))?

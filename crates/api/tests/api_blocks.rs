@@ -1824,6 +1824,17 @@ fn seed_canonical_chain_indexed_to(
     fees: &std::collections::HashMap<[u8; 32], i64>,
     shape: impl Fn(u64, ckb_types::core::BlockBuilder) -> ckb_types::core::BlockBuilder,
 ) -> (Arc<CkbadgerStore>, TestCkbChain) {
+    let blocks = canonical_blocks(heights, shape);
+    let store = index_canonical_blocks(&blocks, store_top, fees);
+    (store, seed_ckb_chain(&blocks))
+}
+
+/// The blocks of [`seed_canonical_chain`]: each a cellbase first, then what
+/// `shape` adds, every one the parent of the next.
+fn canonical_blocks(
+    heights: std::ops::RangeInclusive<u64>,
+    shape: impl Fn(u64, ckb_types::core::BlockBuilder) -> ckb_types::core::BlockBuilder,
+) -> Vec<ckb_types::core::BlockView> {
     use ckb_types::{core, packed, prelude::*};
     let epoch = core::EpochNumberWithFraction::new(1, 0, 1800);
     let mut parent = packed::Byte32::zero();
@@ -1841,6 +1852,17 @@ fn seed_canonical_chain_indexed_to(
         parent = block.hash();
         blocks.push(block);
     }
+    blocks
+}
+
+/// The store as the indexer leaves it over `blocks` up to `store_top`:
+/// header, transaction index and transaction hash map of each.
+fn index_canonical_blocks(
+    blocks: &[ckb_types::core::BlockView],
+    store_top: u64,
+    fees: &std::collections::HashMap<[u8; 32], i64>,
+) -> Arc<CkbadgerStore> {
+    use ckb_types::prelude::*;
     let store = test_store();
     let mut batch = StoreBatch::new(store.as_ref());
     for block in blocks.iter().filter(|b| b.number() <= store_top) {
@@ -1884,7 +1906,7 @@ fn seed_canonical_chain_indexed_to(
         }
     }
     batch.commit().unwrap();
-    (store, seed_ckb_chain(&blocks))
+    store
 }
 
 async fn canonical_chain_router(store: Arc<CkbadgerStore>, chain: TestCkbChain) -> axum::Router {
@@ -2319,12 +2341,54 @@ async fn a_commitment_the_store_has_not_indexed_is_not_stated_yet() {
     );
 }
 
-/// Lane Q fix round (READ-Q Q8): near the tip, during a reorg the node may hold
-/// another block at a height the store indexed: a block of a commitment's
-/// proposal range read from the node must be the store's, else a 500 naming
-/// the height and both hashes, never a zone read from the wrong block.
+/// Lane Q, second fix round (READ-Q2 Q2-7): a block of a commitment's
+/// proposal range is read from the node BY THE STORE'S HASH, as every other
+/// reader of the node's rows reads one, never by the node's number index.
+/// During a reorg the node may already index another block at a height the
+/// store has not rolled back yet; ckb's `detach_block` deletes a detached
+/// block's index and transaction-info rows only, so its header, uncles and
+/// proposals rows are still read whole. The first fix round's fixture pinned a
+/// 500 here, a failure that need not exist; the sibling the node indexes at
+/// 95 proposes `a` itself, so a zone read from it would move `a`'s earliest
+/// proposal to 95.
 #[tokio::test]
-async fn a_range_block_the_node_holds_another_of_fails_naming_both() {
+async fn a_range_block_is_read_by_the_stores_hash_while_the_node_indexes_another() {
+    let FateTxs { a, .. } = fate_txs();
+    let blocks = canonical_blocks(90..=105, |number, builder| match number {
+        100 => builder.proposal(a.proposal_short_id()),
+        102 => builder.transaction(a.clone()),
+        _ => builder,
+    });
+    let store = index_canonical_blocks(&blocks, 105, &Default::default());
+    // the node attached a sibling at 95 (in 102's proposal range, 92..=100): its number
+    // index names the sibling, the store's block keeps its rows
+    let sibling = blocks[5]
+        .as_advanced_builder()
+        .proposal(a.proposal_short_id())
+        .build();
+    assert_eq!(sibling.number(), 95);
+    assert_ne!(sibling.hash(), blocks[5].hash());
+    let mut node_blocks = blocks.clone();
+    node_blocks.push(sibling);
+    let app = canonical_chain_router(store, seed_ckb_chain(&node_blocks)).await;
+    // committed in 102 on 100's own proposal: the store's 95 proposed nothing
+    assert_eq!(
+        fate_of(&fate_row(&app, 100, &a).await),
+        serde_json::json!([commitment(
+            &tx_hash_of(&a),
+            102,
+            true,
+            serde_json::Value::Null
+        )])
+    );
+}
+
+/// The store indexed a block the node does not hold (re-pinned on purpose in
+/// the second fix round, READ-Q2 Q2-7: it was "the node holds another block
+/// there"): a 500 naming the height and the store's hash, never a zone read
+/// from another block.
+#[tokio::test]
+async fn a_range_block_the_node_does_not_hold_fails_naming_it() {
     let FateTxs { a, .. } = fate_txs();
     let (store, chain) =
         seed_canonical_chain(
@@ -2336,9 +2400,8 @@ async fn a_range_block_the_node_holds_another_of_fails_naming_both() {
                 _ => builder,
             },
         );
-    // the store's header at 95 (in 102's proposal range, 92..=100) names another block
+    // the store's header at 95 (in 102's proposal range, 92..=100) names a block the node lacks
     let mut header = store.get_block_header(95).unwrap().unwrap();
-    let node_hash = header.hash.clone();
     header.hash = vec![0x95; 32];
     let mut batch = StoreBatch::new(store.as_ref());
     batch.put_block_header(95, &header);
@@ -2347,13 +2410,10 @@ async fn a_range_block_the_node_holds_another_of_fails_naming_both() {
     let (status, json) = get_json(&app, "/blocks/100/proposals").await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
     let message = json["message"].as_str().unwrap();
-    for needle in [
-        "node block 95".to_string(),
-        hex::encode(&node_hash),
-        hex::encode([0x95u8; 32]),
-    ] {
+    for needle in ["block 95 0x".to_string(), hex::encode([0x95u8; 32])] {
         assert!(message.contains(&needle), "{needle} in {message}");
     }
+    assert!(message.contains("not in the node DB"), "{message}");
 }
 
 /// A canonical transaction with the short id, committed where no block in its
