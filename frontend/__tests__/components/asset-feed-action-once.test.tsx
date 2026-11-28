@@ -307,3 +307,71 @@ describe('the actions a feed’s headline was built from are the ones it says (S
     expect(head).toMatch(/RGB\+\+ · Transfer/);
   });
 });
+
+// Second fix round, READ-S2 S2-1: a `.cell` name's ring pointer rewritten by no action of the
+// transaction. The route states it as the name's relink by `unattributed`, no own action
+// (`dotcell_name_changes` keeps `ring_relink` out of a name's own actions), and the transaction
+// carries the indexer's `dotcell:ring_relink` naming it: the headline "Ring pointer changed" was
+// built from that action, so it says it. It read "Ring pointer changed · .cell · Ring pointer
+// changed · for resold.cell".
+describe('an unattributed ring relink says its action once (S2-1)', () => {
+  it('on a .cell name’s page, in the route’s shape: "Ring pointer changed · for resold.cell"', async () => {
+    const name = '0x' + '5c'.repeat(20);
+    const row = {
+      ...activityRead({
+        txHash: '0x' + 'a3'.repeat(32),
+        blockNumber: 20_000_003,
+        txIndex: 1,
+        timestamp: '1790000003000',
+        isCellbase: false,
+        participants: [
+          {
+            address: seededAddress('41'),
+            lockHash: '0x' + '41'.repeat(32),
+            lockHashPrefix: null,
+            lockKind: null,
+            roles: [],
+            tags: 64,
+            ckbDelta: '-100',
+            usedDelta: '0',
+            itemDeltas: [],
+            sent: true,
+          },
+        ],
+        typeCalls: [],
+        lockCalls: [],
+        recognizedTypes: [ITEM_TYPE.dotcell],
+        protocolActions: [
+          {
+            protocol: 'dotcell',
+            protocolName: '.cell',
+            action: 'ring_relink',
+            metadata: { id: name, name: 'resold.cell' },
+          },
+        ],
+      }),
+      itemContext: {
+        itemId: name,
+        action: 'update',
+        protocolActions: [],
+        ringRelink: { by: 'unattributed', byId: null },
+        actedOn: 'neighbour',
+        createdCell: null,
+        consumedCell: null,
+      },
+    } as GlobalActivity;
+    render(
+      <AssetFeed
+        queryKey="said-ring-relink"
+        scope="Its whole life"
+        item={{ kind: 'identity', standard: 'dotcell', protocolName: '.cell' }}
+        loadActivities={async () =>
+          pagedRead({ data: [row], total: 1, limit: 20, hasMore: false, nextCursor: null })
+        }
+        loadTransactions={vi.fn()}
+      />
+    );
+    await screen.findByRole('article');
+    expect(headText()).toBe('Ring pointer changed · for resold.cell · Cells Account');
+  });
+});

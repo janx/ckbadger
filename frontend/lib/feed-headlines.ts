@@ -186,9 +186,15 @@ function itemHeadline(
     const { by } = context.ringRelink;
     const text = NEIGHBOUR_HEADLINES[by];
     if (!text) throw new Error(`${txHash}: unknown ring relink ${JSON.stringify(by)}`);
-    // built from the neighbour's `.cell` action and the name's own (its ring relink)
-    const said = new Set(context.protocolActions.map((action) => actionKey('dotcell', action)));
-    if (by !== 'unattributed') said.add(actionKey('dotcell', by));
+    // the route states a relink with no own action (`dotcell_name_changes` refuses both at once)
+    if (context.protocolActions.length)
+      throw new Error(
+        `${txHash}: a ring relink by ${by} with own actions ${JSON.stringify(context.protocolActions)}`
+      );
+    // built from the one action that relinked the name: a neighbour's registration or recycle, or,
+    // where nothing in the transaction explains the rewrite, the indexer's own `ring_relink` record
+    // naming it (READ-S2 S2-1: it said none there, and the line repeated the headline)
+    const said = new Set([actionKey('dotcell', by === 'unattributed' ? 'ring_relink' : by)]);
     return { text, neighbour, said };
   }
   if (item.protocol === 'dotbit') {
@@ -212,7 +218,10 @@ function itemHeadline(
       };
     }
   }
-  if (item.protocolName && context.protocolActions.length)
+  if (item.protocolName && context.protocolActions.length) {
+    // a ring relink is never a name's own action: the route states it as `ringRelink` (S2-1)
+    if (context.protocolActions.includes('ring_relink'))
+      throw new Error(`${txHash}: a .cell name's own actions carry ring_relink, a relink's record`);
     return {
       text: sentence(context.protocolActions.map((action) => dotcellActionLabel(action))).join(
         ', '
@@ -221,6 +230,7 @@ function itemHeadline(
       // the name's own `.cell` actions, every one (bare on the wire, `dotcell` on the row)
       said: new Set(context.protocolActions.map((action) => actionKey('dotcell', action))),
     };
+  }
   // Round 3 (R-11): the API compared the did:ckb documents' handles; only `true` is a fact to say.
   const worded =
     (context.versionDiff?.handleChanged === true
