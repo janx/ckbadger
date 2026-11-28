@@ -844,13 +844,15 @@ describe('a token feed row that draws no holder of the token says how much of it
     );
     // the feed's own form for it ("dCKB moved", the summary form of a feed line, four significant
     // digits, the exact amount its title), first on the line that names the 377 parties not drawn
-    const moved = within(rest).getByText('dCKB moved');
+    // re-pinned on purpose (polish lane S, READ-S S6): the amount is the whole transaction's, said
+    // so ("moved in all"); beside "N more participants" it read as what those N moved
+    const moved = within(rest).getByText('dCKB moved in all');
     expect(moved).toHaveAttribute('data-role', 'figure-label');
     const amount = rest.querySelector('[data-token-amount]') as HTMLElement;
     expect(amount).toHaveAttribute('data-form', 'summary');
     expect(amount).toHaveAttribute('title', '8,401.30407394');
     expect(rest).toHaveTextContent(
-      /^8,401 dCKB moved · 377\smore participants on the transaction page/
+      /^8,401 dCKB moved in all · 377\smore participants on the transaction page/
     );
   });
 
@@ -906,7 +908,7 @@ describe('a token feed row that draws no holder of the token says how much of it
       }),
     ]);
     await waitFor(() => expect(document.querySelectorAll('[data-role="item"]').length).toBe(2));
-    expect(screen.queryByText('dCKB moved')).toBeNull();
+    expect(screen.queryByText(/dCKB moved/)).toBeNull();
   });
 });
 

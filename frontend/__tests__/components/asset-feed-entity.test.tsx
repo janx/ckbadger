@@ -194,7 +194,7 @@ describe('a token’s page: its row leads with the parties whose holding of the 
     // every holder is drawn: the lines say what moved, and the rest is the way onward alone
     const rest = document.querySelector('[data-role="participants-rest"]')!;
     expect(rest).toHaveTextContent(/^4\smore participants on the transaction page/);
-    expect(within(rest as HTMLElement).queryByText('dCKB moved')).toBeNull();
+    expect(within(rest as HTMLElement).queryByText(/dCKB moved/)).toBeNull();
   });
 
   it('says how much of it moved where the route draws five of its six holders', async () => {
@@ -206,7 +206,10 @@ describe('a token’s page: its row leads with the parties whose holding of the 
     });
     // who gave it, then who got it, largest change of it first
     expect(partyOrder()).toEqual(['02', '03', '01', '05', '04']);
-    expect(rest).toHaveTextContent(/^60 dCKB moved · 5\smore participants on the transaction page/);
+    // READ-S S6: the whole transaction's amount, said so, under five lines each with an amount of it
+    expect(rest).toHaveTextContent(
+      /^60 dCKB moved in all · 5\smore participants on the transaction page/
+    );
   });
 
   it('keeps the CKB rule on a feed that is about no token', async () => {

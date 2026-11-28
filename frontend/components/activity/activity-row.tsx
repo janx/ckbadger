@@ -1484,12 +1484,15 @@ interface UndrawnTokenMoved {
 /**
  * On a token's own feed (`entity`), how much of the token a row moved where it draws only some of
  * the parties whose holding of it changed (the lead's follow-up B to ruling 3 of the polish review,
- * where it drew none of them; polish lane S: the route now draws them first, five at most, and a
- * Godwoken batch's 23 holders of dCKB are five lines and "18 more participants"). The amount is
- * the row's own statement of the token (`items`), made by the route over every party: the larger
- * of what its holders gained and what they gave, each party's deltas netted first, so one transfer
- * is counted once (`ItemTotals::amount`); the feed's transactions layer says the same figure as
- * "dCKB moved". Null on a row that did not move the token, and on one that draws every party whose
+ * where it drew none of them; polish lane S: the route now draws them first, five at most: of a
+ * Godwoken batch of 383 parties and 23 holders of dCKB, five lines with an amount each and "378
+ * more participants", every party not drawn). The amount is the row's own statement of the token
+ * (`items`), made by the route over every party: the larger of what its holders gained and what
+ * they gave, each party's deltas netted first, so one transfer is counted once
+ * (`ItemTotals::amount`), the five drawn among them, and the line says so, "8,401 dCKB moved in
+ * all" (READ-S S6: beside "378 more participants" it read as what those moved); the feed's
+ * transactions layer says the same figure as "dCKB moved". Null on a row that did not move the
+ * token, and on one that draws every party whose
  * holding of it changed (their lines say it all); a token the row moved with no amount stated, or
  * more holders drawn than the route counts, is refused.
  */
@@ -1692,10 +1695,11 @@ function Participants({
             onward
           ) : (
             // the feed's own form for a transaction's amount of its token (the transactions
-            // layer's "dCKB moved"): the summary form of a feed line (R5), its exact value its title
+            // layer's "dCKB moved"): the summary form of a feed line (R5), its exact value its
+            // title; the whole transaction's, said so (READ-S S6), the drawn lines' included
             <Dotted
               parts={[
-                <Labelled key="moved" label={`${tokenMoved.symbol ?? 'token'} moved`} after>
+                <Labelled key="moved" label={`${tokenMoved.symbol ?? 'token'} moved in all`} after>
                   <TokenAmount
                     form="summary"
                     amount={tokenMoved.amount}
