@@ -21,7 +21,8 @@ use crate::response::{
 use crate::routes::hardforks::HardforkResourceResponse;
 use crate::routes::proposal_window::{
     block_proposal_zone, cellbase_reward_target, earliest_proposal_in_window,
-    resolve_committed_txs_with, resolve_proposals, ProposalCommitment, ZoneProposal,
+    resolve_committed_txs_with, resolve_proposals, zone_from_rows, ProposalCommitment,
+    ZoneProposal,
 };
 use crate::routes::transactions::tx_serialized_size_in_block;
 use crate::utils::exact_fee::{mean_rate, FeeRate};
@@ -1833,8 +1834,8 @@ fn read_block_proposals(
     block_number: i64,
     hash: [u8; 32],
 ) -> Result<BlockProposalsResponse, ApiRouteError> {
-    let block = node
-        .get_block(&hash)
+    let (own, uncles) = node
+        .get_block_proposal_rows(&hash)
         .map_err(ApiError::node_store)?
         .ok_or_else(|| {
             ApiError::internal(format!(
@@ -1849,15 +1850,15 @@ fn read_block_proposals(
         .map_err(|e| error(e.to_string()))?
         .ok_or_else(|| error("indexed block exists without a canonical tip".into()))?
         .0;
-    let zone = block_proposal_zone(&block);
-    let candidates = zone
-        .iter()
-        .map(|proposal| {
-            store
-                .get_tx_locations_by_hash_prefix(&proposal.short_id)
-                .map_err(|e| error(e.to_string()))
-        })
-        .collect::<Result<Vec<_>, ApiRouteError>>()?;
+    let zone = zone_from_rows(&own, uncles);
+    let candidates = store
+        .get_tx_locations_by_hash_prefixes(
+            &zone
+                .iter()
+                .map(|p| p.short_id.as_slice())
+                .collect::<Vec<_>>(),
+        )
+        .map_err(|e| error(e.to_string()))?;
     let resolved = resolve_proposals(
         window,
         block_number,
@@ -1911,18 +1912,47 @@ fn commitment_response(commitment: ProposalCommitment) -> CommitmentResponse {
     }
 }
 
-/// Canonical block `number`'s proposal zone ([`canonical_node_block`]): a
-/// block of a commitment's proposal range, which is at or below the store's
-/// tip, so one above it is an error.
+/// Canonical block `number`'s proposal zone, read from the node's proposals
+/// and uncles rows only ([`zone_from_rows`]; READ-Q Q4: the whole block with
+/// its transactions was read for them): the block at that height in the node
+/// must be the one the store indexed. A block of a commitment's proposal range
+/// is at or below the store's tip, so one above it is an error.
 fn canonical_zone(
     node: &CkbChainReader,
     store: &ckbadger_store::CkbadgerStore,
     tip: i64,
     number: i64,
 ) -> Result<Vec<ZoneProposal>, String> {
-    canonical_node_block(node, store, tip, number)?
-        .map(|block| block_proposal_zone(&block))
-        .ok_or_else(|| format!("proposal-range block {number} is above the canonical tip {tip}"))
+    if number > tip {
+        return Err(format!(
+            "proposal-range block {number} is above the canonical tip {tip}"
+        ));
+    }
+    let indexed = store
+        .get_block_header(number)
+        .map_err(|e| format!("block {number} header read: {e}"))?
+        .ok_or_else(|| format!("no canonical header at block {number} below tip {tip}"))?;
+    let hash = node
+        .get_block_hash(number as u64)
+        .map_err(|e| format!("canonical block {number}: CKB node store read failed: {e:#}"))?
+        .ok_or_else(|| format!("canonical block {number} is not in the node DB"))?;
+    if hash.as_slice() != indexed.hash.as_slice() {
+        return Err(format!(
+            "node block {number} 0x{} is not the indexed canonical block 0x{}",
+            hex::encode(hash),
+            hex::encode(&indexed.hash)
+        ));
+    }
+    let (own, uncles) = node
+        .get_block_proposal_rows(&hash)
+        .map_err(|e| format!("canonical block {number}: CKB node store read failed: {e:#}"))?
+        .ok_or_else(|| {
+            format!(
+                "canonical block {number} 0x{} is not in the node DB",
+                hex::encode(hash)
+            )
+        })?;
+    Ok(zone_from_rows(&own, uncles))
 }
 
 /// The canonical block `number` from the node DB, as the store indexed it:

@@ -370,6 +370,33 @@ impl CkbChainReader {
         }))
     }
 
+    /// A block's proposal rows without its transactions: its own proposal ids
+    /// and its uncles (each with the ids it carried and the hash the node
+    /// stored), the two rows a proposal zone is made of. `Ok(None)`: no block
+    /// stored under `hash`; a stored header without either row is an error (the
+    /// node writes all of a block in one batch), as in [`Self::get_block`].
+    pub fn get_block_proposal_rows(
+        &self,
+        hash: &[u8; 32],
+    ) -> Result<Option<(packed::ProposalShortIdVec, UncleBlockVecView)>> {
+        if self.get_block_header(hash)?.is_none() {
+            return Ok(None);
+        }
+        let uncles = self.get_block_uncles(hash)?.ok_or_else(|| {
+            anyhow!(
+                "CKB block 0x{} has a stored header but no uncles row",
+                hex::encode(hash)
+            )
+        })?;
+        let proposals = self.get_block_proposals_packed(hash)?.ok_or_else(|| {
+            anyhow!(
+                "CKB block 0x{} has a stored header but no proposals row",
+                hex::encode(hash)
+            )
+        })?;
+        Ok(Some((proposals, uncles)))
+    }
+
     /// Get a transaction by hash, with the number of the block that holds it.
     ///
     /// Uses COLUMN_TRANSACTION_INFO (column "5") to find the block location,
@@ -1666,6 +1693,41 @@ mod tests {
         let batch = reader.get_blocks_batch(&[[0x5a; 32]]).unwrap();
         assert_eq!(batch.len(), 1);
         assert!(batch[0].is_none());
+    }
+
+    /// Lane Q fix round (READ-Q Q4): a proposal zone is read from the proposals and uncles rows
+    /// alone, the same rows the whole block read holds; a stored header without either row is an
+    /// error, a block not stored is `None`.
+    #[test]
+    fn proposal_rows_are_the_blocks_own_without_its_transactions() {
+        let primary_dir = tempdir().unwrap();
+        let primary = open_primary(primary_dir.path());
+        let block = fixture_block(1_234, false);
+        let key = store_block(&primary, &block, StoredHashes::Real);
+        let reader = CkbChainReader::open(primary_dir.path().to_str().unwrap()).unwrap();
+        let (proposals, uncles) = reader.get_block_proposal_rows(&key).unwrap().unwrap();
+        assert_eq!(proposals.as_slice(), block.data().proposals().as_slice());
+        assert_eq!(uncles.data().as_slice(), block.uncles().data().as_slice());
+        assert_eq!(
+            uncles.hashes().as_slice(),
+            block.uncles().hashes().as_slice()
+        );
+        assert!(reader
+            .get_block_proposal_rows(&[0x5a; 32])
+            .unwrap()
+            .is_none());
+
+        for cf in [COLUMN_BLOCK_UNCLE, COLUMN_BLOCK_PROPOSAL_IDS] {
+            let primary_dir = tempdir().unwrap();
+            let primary = open_primary(primary_dir.path());
+            let key = store_block(&primary, &block, StoredHashes::Real);
+            let handle = primary.cf_handle(cf).unwrap();
+            primary.delete_cf(&handle, key).unwrap();
+            primary.flush_cf(&handle).unwrap();
+            let reader = CkbChainReader::open(primary_dir.path().to_str().unwrap()).unwrap();
+            let message = format!("{:#}", reader.get_block_proposal_rows(&key).unwrap_err());
+            assert!(message.contains(&hex::encode(key)), "{message}");
+        }
     }
 
     /// D-2b: a stored header without its uncles or proposals row is a store no

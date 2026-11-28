@@ -19,6 +19,8 @@ use crate::types::MemoryStats;
 
 /// Type alias for RocksDB iterator items to avoid complex type lint.
 pub type KvResult = Result<(Box<[u8]>, Box<[u8]>), rocksdb::Error>;
+/// The rows under each of several prefixes, index-aligned ([`CkbadgerStore::prefix_rows_many_cf`]).
+pub type PrefixRows = Vec<Vec<(Box<[u8]>, Box<[u8]>)>>;
 
 const GB: u64 = 1024 * 1024 * 1024;
 const MB: u64 = 1024 * 1024;
@@ -3140,6 +3142,45 @@ impl CkbadgerStore {
                 #[cfg(any(test, feature = "read-call-counters"))]
                 self.read_calls.count_iterated_row(cf_name);
             })
+    }
+
+    /// The rows under each of `prefixes`, index-aligned, from ONE total-order
+    /// iterator over `cf` that seeks each prefix in ascending order (a block's
+    /// hundreds of proposal ids are one iterator, not one each). Same bounds as
+    /// [`Self::prefix_iterator_cf`]: a prefix's rows end at the first key not
+    /// under it. A read error is the store's error.
+    pub fn prefix_rows_many_cf(
+        &self,
+        cf: &ColumnFamily,
+        prefixes: &[&[u8]],
+    ) -> anyhow::Result<PrefixRows> {
+        let mut opts = rocksdb::ReadOptions::default();
+        opts.set_total_order_seek(true);
+        let mut iter = self.db.raw_iterator_cf_opt(cf, opts);
+        let mut order: Vec<usize> = (0..prefixes.len()).collect();
+        order.sort_by_key(|&i| prefixes[i]);
+        let mut rows: PrefixRows = vec![Vec::new(); prefixes.len()];
+        #[cfg(any(test, feature = "read-call-counters"))]
+        let cf_name = self.cf_name_of(cf);
+        for i in order {
+            let prefix = prefixes[i];
+            iter.seek(prefix);
+            while iter.valid() {
+                let (Some(key), Some(value)) = (iter.key(), iter.value()) else {
+                    break;
+                };
+                if !key.starts_with(prefix) {
+                    break;
+                }
+                #[cfg(any(test, feature = "read-call-counters"))]
+                self.read_calls.count_iterated_row(cf_name);
+                rows[i].push((key.into(), value.into()));
+                iter.next();
+            }
+            iter.status()
+                .map_err(|e| anyhow::anyhow!("prefix read under 0x{}: {e}", hex::encode(prefix)))?;
+        }
+        Ok(rows)
     }
 
     // ---- Bulk sync mode ----

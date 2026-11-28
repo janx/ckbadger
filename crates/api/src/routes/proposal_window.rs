@@ -55,17 +55,26 @@ pub(crate) struct ZoneUncle {
 ///
 /// A proposal borne by an uncle belongs to the main-chain block that embeds
 /// the uncle — that is the block whose commitment window the proposal opens.
+pub(crate) fn block_proposal_zone(block: &ckb_types::core::BlockView) -> Vec<ZoneProposal> {
+    zone_from_rows(&block.data().proposals(), block.uncles())
+}
+
+/// A proposal zone from the two rows it is made of — the block's own proposal
+/// ids and its uncles — as the node stores them beside the header
+/// (`CkbChainReader::get_block_proposal_rows`, no transactions read).
 ///
 /// Order and de-duplication: the block's own proposals first, in block order,
 /// then each uncle's in embedding order. The block's own zone wins over its
 /// uncles' when both carry an id, and an id listed by two embedded uncles is
-/// one proposal, attributed to the first uncle in embedding order. The uncle
-/// data already travels inside the block, so this costs no extra I/O.
-pub(crate) fn block_proposal_zone(block: &ckb_types::core::BlockView) -> Vec<ZoneProposal> {
+/// one proposal, attributed to the first uncle in embedding order.
+pub(crate) fn zone_from_rows(
+    proposals: &ckb_types::packed::ProposalShortIdVec,
+    uncles: ckb_types::core::UncleBlockVecView,
+) -> Vec<ZoneProposal> {
     let mut seen: HashSet<Vec<u8>> = HashSet::new();
     let mut zone = Vec::new();
 
-    for proposal_id in block.data().proposals().into_iter() {
+    for proposal_id in proposals.clone().into_iter() {
         let short_id = proposal_id.raw_data().to_vec();
         if seen.insert(short_id.clone()) {
             zone.push(ZoneProposal {
@@ -75,7 +84,7 @@ pub(crate) fn block_proposal_zone(block: &ckb_types::core::BlockView) -> Vec<Zon
         }
     }
 
-    for (index, uncle) in block.uncles().into_iter().enumerate() {
+    for (index, uncle) in uncles.into_iter().enumerate() {
         let carrier = ZoneUncle {
             index,
             number: uncle.number() as i64,
