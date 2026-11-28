@@ -249,13 +249,24 @@ export default function BlockDetailPage() {
   const { refetch } = read;
   const { refetch: refetchProposals } = proposalsRead;
   const { refetch: refetchFees } = proposalFees;
+  // The tip each read was last asked again at: the effect below that asks an open answer at its
+  // window's end skips a tip this one has just asked at (READ-Q3 Q3-4: both fired when the tip
+  // moved from `to - 1` to `to`, and the second cancelled the first and asked again).
+  const proposalsAskedAt = useRef<string | null>(null);
+  const feesAskedAt = useRef<string | null>(null);
   useEffect(() => {
     const before = tipRead.current;
     tipRead.current = tip;
     if (before === null || tip === null || before === tip) return;
     if (rewardPending) void refetch();
-    if (feesWindowOpen) void refetchFees();
-    if (proposalsWindowOpen) void refetchProposals();
+    if (feesWindowOpen) {
+      feesAskedAt.current = tip;
+      void refetchFees();
+    }
+    if (proposalsWindowOpen) {
+      proposalsAskedAt.current = tip;
+      void refetchProposals();
+    }
   }, [
     tip,
     rewardPending,
@@ -275,11 +286,15 @@ export default function BlockDetailPage() {
   const feesOpenPastTip =
     feesWindowOpen && tipHeight !== null && tipHeight >= proposalFees.data.commitWindow.to;
   useEffect(() => {
-    if (proposalsOpenPastTip) void refetchProposals();
-  }, [proposalsOpenPastTip, refetchProposals]);
+    if (!proposalsOpenPastTip || proposalsAskedAt.current === tip) return;
+    proposalsAskedAt.current = tip;
+    void refetchProposals();
+  }, [proposalsOpenPastTip, tip, refetchProposals]);
   useEffect(() => {
-    if (feesOpenPastTip) void refetchFees();
-  }, [feesOpenPastTip, refetchFees]);
+    if (!feesOpenPastTip || feesAskedAt.current === tip) return;
+    feesAskedAt.current = tip;
+    void refetchFees();
+  }, [feesOpenPastTip, tip, refetchFees]);
   useEffect(() => {
     if (!block) return;
     const navigate = (event: KeyboardEvent) => {

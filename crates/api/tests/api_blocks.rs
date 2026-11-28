@@ -1840,8 +1840,23 @@ fn canonical_blocks(
     let mut parent = packed::Byte32::zero();
     let mut blocks = Vec::new();
     for number in heights {
+        // a cellbase names its miner in its witness, as on a real chain (the block detail reads
+        // it; a witness is no part of the transaction's hash)
+        let mut args = [0u8; 20];
+        args[..8].copy_from_slice(&number.to_le_bytes());
+        let witness = packed::CellbaseWitness::new_builder()
+            .lock(
+                packed::Script::new_builder()
+                    .code_hash(packed::Byte32::new([0x9B; 32]))
+                    .hash_type(core::ScriptHashType::Type.into())
+                    .args(ckb_types::bytes::Bytes::from(args.to_vec()).pack())
+                    .build(),
+            )
+            .message(ckb_types::bytes::Bytes::new().pack())
+            .build();
         let cellbase = core::TransactionBuilder::default()
             .input(packed::CellInput::new_cellbase_input(number))
+            .witness(witness.as_bytes().pack())
             .build();
         let builder = core::BlockBuilder::default()
             .number(number.pack())
@@ -2199,6 +2214,56 @@ async fn a_finalized_fee_basis_is_the_nodes_proposal_reward() {
     let (status, json) = get_json(&app, "/blocks/100/proposal-fees").await;
     assert_eq!(status, StatusCode::OK, "{json}");
     assert_eq!(json["fees"], "90000", "{json}");
+    // READ-Q3 Q3-3 b: the figure was asked of the node, once (with the check deleted the
+    // answer above stands as well; this does not)
+    assert_eq!(
+        economic_state_requests(&server, &block_100).await,
+        1,
+        "the node's proposal reward of block 100 is what the basis is held against"
+    );
+}
+
+/// How many `get_block_economic_state` requests for `block` the node received.
+async fn economic_state_requests(server: &MockServer, block: &[u8]) -> usize {
+    server
+        .received_requests()
+        .await
+        .expect("wiremock records requests")
+        .iter()
+        .filter(|request| {
+            let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+            body["method"] == "get_block_economic_state" && body["params"][0] == hex0x(block)
+        })
+        .count()
+}
+
+/// READ-Q3 Q3-3 a: a node behind the store (its tip below the finalizing
+/// block) answers `null` for the reward: nothing to hold the basis against
+/// yet, so the answer stands with no check.
+#[tokio::test]
+async fn a_node_that_has_not_finalized_the_reward_is_no_check_yet() {
+    let FeeTwins { store, chain, .. } = fee_twins(111);
+    let server = MockServer::start().await;
+    mount_consensus_rpc(&server, mainnet_get_consensus_result()).await;
+    mount_block_economic_state_not_finalized(&server).await;
+    let app = canonical_chain_router_with_rpc(store, chain, &server).await;
+    let (status, json) = get_json(&app, "/blocks/100/proposal-fees").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["fees"], "90000", "{json}");
+}
+
+/// READ-Q3 Q3-3 a: a node that does not answer the reward call is an error
+/// naming the call, never an answer standing unchecked.
+#[tokio::test]
+async fn a_node_that_does_not_answer_the_reward_fails_naming_the_call() {
+    let FeeTwins { store, chain, .. } = fee_twins(111);
+    let server = MockServer::start().await;
+    mount_consensus_rpc(&server, mainnet_get_consensus_result()).await;
+    let app = canonical_chain_router_with_rpc(store, chain, &server).await;
+    let (status, json) = get_json(&app, "/blocks/100/proposal-fees").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    let message = json["message"].as_str().unwrap();
+    assert!(message.contains("get_block_economic_state(0x"), "{message}");
 }
 
 /// A basis the node's reward contradicts (a wrong basis, or a wrong fee in
@@ -2240,17 +2305,29 @@ async fn a_reward_finalized_on_a_chain_the_store_does_not_hold_is_not_compared()
 /// genesis); block 0's zone is not a proposal the resolver counts either
 /// (READ-Q2, the one difference from ckb). Block 1 proposed a, committed in
 /// 10 (range 0..=8): block 1's proposal is the one it was committed on.
+///
+/// Re-pinned on purpose (lane Q third fix round, READ-Q3 Q3-1): the fee basis
+/// is held at a tip where the check runs (12, block 1's finalizing block),
+/// against the figure ckb's `proposal_reward` walk gives, worked out from the
+/// walk, not from the route. Block 1 also proposed b, committed in 11.
+/// Target 1, finalizing 12, parent 11, `competing_commit_start` =
+/// max(12 - 9, 1 + 2) = 3:
+/// - c = 11 (the parent, no `proposed` test): b is met, taken out, paid
+///   ⌊20,000 × 4/10⌋ = 8,000;
+/// - c = 10: `competing_proposal_start` = max(10 - 10, 1) = 1, block 1's own
+///   zone joins `proposed`; a is met, taken out, not paid;
+/// - c = 9 … 3: the same clamp, nothing left to meet.
+///
+/// The reward's proposal part is 8,000; it said `fees: "10000"`, a figure
+/// ckb does not pay (its own check would have answered 500 on that block).
 #[tokio::test]
 async fn the_genesis_blocks_zone_is_no_proposal_a_commitment_was_made_on() {
-    use ckb_types::prelude::*;
-    let [a]: [ckb_types::core::TransactionView; 1] = proposal_fixture_txs(1).try_into().unwrap();
-    let fees: std::collections::HashMap<[u8; 32], i64> = [(a.hash().unpack(), 10_000)].into();
-    let (store, chain) = seed_canonical_chain(0..=11, &fees, |number, builder| match number {
-        0 | 1 => builder.proposal(a.proposal_short_id()),
-        10 => builder.transaction(a.clone()),
-        _ => builder,
-    });
-    let app = canonical_chain_router(store, chain).await;
+    let BlockOne { store, chain, a } = block_one_chain();
+    let block_1 = store.get_block_header(1).unwrap().unwrap().hash;
+    let block_12 = store.get_block_header(12).unwrap().unwrap().hash;
+    let server = MockServer::start().await;
+    mount_proposal_reward(&server, &block_1, &block_12, 8_000).await;
+    let app = canonical_chain_router_with_rpc(store, chain, &server).await;
     assert_eq!(
         fate_of(&fate_row(&app, 1, &a).await),
         serde_json::json!([commitment(
@@ -2262,7 +2339,62 @@ async fn the_genesis_blocks_zone_is_no_proposal_a_commitment_was_made_on() {
     );
     let (status, fees) = get_json(&app, "/blocks/1/proposal-fees").await;
     assert_eq!(status, StatusCode::OK, "{fees}");
-    assert_eq!(fees["fees"], "10000", "{fees}");
+    assert_eq!(fees["fees"], "20000", "{fees}");
+    assert_eq!(fees["transactionsCount"], 1, "{fees}");
+    assert_eq!(fees["committedIn"], serde_json::json!([11]), "{fees}");
+    assert_eq!(economic_state_requests(&server, &block_1).await, 1);
+}
+
+/// The chain 0..=12 of the genesis-adjacent fee test: block 0 and block 1
+/// propose a (fee 10,000), block 1 proposes b (fee 20,000); a is committed
+/// in 10, b in 11.
+struct BlockOne {
+    store: Arc<CkbadgerStore>,
+    chain: TestCkbChain,
+    a: ckb_types::core::TransactionView,
+}
+
+fn block_one_chain() -> BlockOne {
+    use ckb_types::prelude::*;
+    let [a, b]: [ckb_types::core::TransactionView; 2] = proposal_fixture_txs(2).try_into().unwrap();
+    let fees: std::collections::HashMap<[u8; 32], i64> =
+        [(a.hash().unpack(), 10_000), (b.hash().unpack(), 20_000)].into();
+    let (store, chain) = seed_canonical_chain(0..=12, &fees, |number, builder| match number {
+        0 => builder.proposal(a.proposal_short_id()),
+        1 => builder
+            .proposal(a.proposal_short_id())
+            .proposal(b.proposal_short_id()),
+        10 => builder.transaction(a.clone()),
+        11 => builder.transaction(b.clone()),
+        _ => builder,
+    });
+    BlockOne { store, chain, a }
+}
+
+/// READ-Q3 Q3-2: the node's figure is the block detail's kept answer where
+/// it is there (one kept answer, one key): the fee basis read after the
+/// block's page asks the node nothing more. (Block 1: its own cellbase pays
+/// no reward, so its page needs no older block.)
+#[tokio::test]
+async fn the_fee_basis_takes_the_reward_the_block_detail_kept() {
+    let BlockOne { store, chain, .. } = block_one_chain();
+    let block_1 = store.get_block_header(1).unwrap().unwrap().hash;
+    let block_12 = store.get_block_header(12).unwrap().unwrap().hash;
+    let server = MockServer::start().await;
+    mount_proposal_reward(&server, &block_1, &block_12, 8_000).await;
+    let app = canonical_chain_router_with_rpc(store, chain, &server).await;
+    let (status, block) = get_json(&app, "/blocks/1").await;
+    assert_eq!(status, StatusCode::OK, "{block}");
+    assert_eq!(block["rewardBreakdown"]["proposal"], "8000", "{block}");
+    let asked = economic_state_requests(&server, &block_1).await;
+    let (status, json) = get_json(&app, "/blocks/1/proposal-fees").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["fees"], "20000", "{json}");
+    assert_eq!(
+        economic_state_requests(&server, &block_1).await,
+        asked,
+        "the fee basis asked the node again for the reward the block detail kept"
+    );
 }
 
 /// Lane Q, second fix round (READ-Q2 Q2-6 c): `window.closed` and the fee

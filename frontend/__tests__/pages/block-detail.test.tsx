@@ -1034,6 +1034,67 @@ describe('BlockDetailPage', () => {
     expect(vi.mocked(api.getBlockProposals).mock.calls.length).toBe(askedClosed);
   });
 
+  // READ-Q3 Q3-4: the tip moving from `to − 1` to `to` over an open answer asks the proposals and
+  // the fees once each (two effects both asked: the second cancelled the first and asked again).
+  it('asks once each when the tip reaches the window’s end over an open answer', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 1 });
+    const proposal = {
+      proposalIndex: 0,
+      proposalId: '0x00112233445566778899',
+      commitments: [],
+      uncle: null,
+    };
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(mockBlock.number, [proposal], { closed: false })
+    );
+    const openFees = {
+      number: mockBlock.number,
+      hash: mockBlock.hash,
+      commitWindow: { from: mockBlock.number + 2, to: mockBlock.number + 10 },
+      complete: false,
+      fees: '0',
+      transactionsCount: 0,
+      committedIn: [],
+      transactions: [],
+    };
+    vi.mocked(api.getBlockProposalFees).mockResolvedValue(openFees);
+    const client = createTestQueryClient();
+    const tipAt = (height: number) =>
+      act(() => {
+        client.setQueryData(['network-stats'], {
+          latestBlock: height,
+          latestBlockHash: `0x${height.toString(16).padStart(64, '0')}`,
+        });
+      });
+    tipAt(mockBlock.number + 9);
+    render(
+      <QueryClientProvider client={client}>
+        <BlockDetailPage />
+      </QueryClientProvider>
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText('0x00112233445566778899').closest('[data-testid="block-proposal-row"]')
+      ).toHaveTextContent('Not committed yet; its window runs to #8,775,648.')
+    );
+    await waitFor(() => expect(vi.mocked(api.getBlockProposalFees)).toHaveBeenCalled());
+    const proposalsBefore = vi.mocked(api.getBlockProposals).mock.calls.length;
+    const feesBefore = vi.mocked(api.getBlockProposalFees).mock.calls.length;
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(mockBlock.number, [proposal], { closed: true })
+    );
+    vi.mocked(api.getBlockProposalFees).mockResolvedValue({ ...openFees, complete: true });
+    tipAt(mockBlock.number + 10);
+    await waitFor(() =>
+      expect(
+        screen.getByText('0x00112233445566778899').closest('[data-testid="block-proposal-row"]')
+      ).toHaveTextContent('Not committed in its proposal window, to #8,775,648.')
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    expect(vi.mocked(api.getBlockProposals).mock.calls.length).toBe(proposalsBefore + 1);
+    expect(vi.mocked(api.getBlockProposalFees).mock.calls.length).toBe(feesBefore + 1);
+  });
+
   // READ-Q2 Q2-6 b: an open answer taken one block before its window's end that arrives when the
   // page's tip already reads that end is asked again at once, not at the next tip (one block of
   // "Not committed yet; its window runs to #X" under a status line at #X).

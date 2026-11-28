@@ -1286,13 +1286,32 @@ async fn pipeline_resolves_the_shown_proposals_once_a_tip() {
             },
         )]),
     );
+    // READ-Q3 Q3-3 c: the node also holds a sibling of 15 (another block at one height), the
+    // reorg the key's doc names
+    let mut sibling_chain = FixtureChain::build(
+        15,
+        specs(vec![(
+            12,
+            BlockSpec {
+                proposals: vec![ProposalShortId::new(waiting_id)],
+                ..Default::default()
+            },
+        )]),
+    );
+    sibling_chain.blocks[15] = sibling_chain.blocks[15]
+        .as_advanced_builder()
+        .nonce(0x5151u128.pack())
+        .build();
+    assert_ne!(sibling_chain.hash(15), chain.hash(15));
+    let mut node_blocks = chain.blocks.clone();
+    node_blocks.push(sibling_chain.blocks[15].clone());
     let fixture = pipeline_app_with(
         &chain,
         StoreSeed {
             indexed_tip: Some(14),
             ..Default::default()
         },
-        &chain.blocks,
+        &node_blocks,
         true,
         Some(PoolRpc {
             tip_number: 14,
@@ -1337,6 +1356,95 @@ async fn pipeline_resolves_the_shown_proposals_once_a_tip() {
         "{third}"
     );
     assert_eq!(chip(&third)["commitments"][0]["block"], 14, "{third}");
+
+    // READ-Q3 Q3-3 c: another block at the same height is another key. A second probe row,
+    // then the store's 15 replaced by its sibling (a one-block reorg): the poll at the
+    // sibling, height 15 again, resolves again and reads it.
+    let twin2 = pool_hash(waiting_id, 0x5D);
+    let mut batch = StoreBatch::new(fixture.store.as_ref());
+    batch.put_tx_hash_map(&twin2, 14, 2);
+    batch.commit().unwrap();
+    let (status, same) = get_json(&fixture.app, "/pipeline").await;
+    assert_eq!(status, StatusCode::OK, "got {same}");
+    assert_eq!(chip(&same), chip(&third), "one tip hash, one resolution");
+    index_block(&fixture.store, &sibling_chain, 15);
+    fixture.server.reset().await;
+    mount_reward_targets(&fixture.server, &sibling_chain).await;
+    mount_tx_pool_rpc_at(
+        &fixture.server,
+        &PoolRpc {
+            tip_number: 15,
+            tip_hash: sibling_chain.hash_hex(15),
+            pending: vec![],
+            proposed: vec![],
+        },
+    )
+    .await;
+    let (status, reorged) = get_json(&fixture.app, "/pipeline").await;
+    assert_eq!(status, StatusCode::OK, "got {reorged}");
+    assert_eq!(
+        reorged["tip"]["hash"],
+        sibling_chain.hash_hex(15),
+        "{reorged}"
+    );
+    let named: Vec<serde_json::Value> = chip(&reorged)["commitments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["txHash"].clone())
+        .collect();
+    assert_eq!(
+        named,
+        vec![
+            serde_json::json!(hex32(twin)),
+            serde_json::json!(hex32(twin2))
+        ],
+        "{reorged}"
+    );
+}
+
+/// Lane Q third fix round (READ-Q3 Q3-2): `/blocks/{n}/proposal-fees` asks
+/// the node for the block's reward with no read view pinned (catch-up is
+/// exclusive with pinned scopes: a node that accepts the call and does not
+/// answer held the whole API's view still). Block 2 proposes nothing; its
+/// reward, finalized at 13, is asked with the answer held back.
+#[tokio::test]
+async fn proposal_fees_hold_no_read_view_while_the_node_is_asked() {
+    let chain = FixtureChain::build(14, BTreeMap::new());
+    let fixture = pipeline_app_with(&chain, StoreSeed::default(), &chain.blocks, false, None).await;
+    mount_block_economic_state_rpc_with(
+        &fixture.server,
+        &[(&chain.hash_hex(2), &chain.hash_hex(13))],
+        MockMinerReward {
+            proposal: 0,
+            ..MOCK_MINER_REWARD
+        },
+        Duration::from_millis(1_500),
+    )
+    .await;
+
+    // No other test's request runs while this one counts pinned views.
+    let exclusive = REQUESTS.write().await;
+    let app = fixture.ungated_app.clone();
+    let request = tokio::spawn(async move { get_json(&app, "/blocks/2/proposal-fees").await });
+    let started = std::time::Instant::now();
+    while economic_state_calls(&fixture.server).await == 0 {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the node was never asked"
+        );
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert_eq!(
+        ckbadger_store::read_view::pinned_read_scopes(),
+        0,
+        "the request keeps a read view pinned while the node answers"
+    );
+    assert!(!request.is_finished(), "the node has not answered yet");
+    drop(exclusive);
+    let (status, json) = request.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "got {json}");
+    assert_eq!(json["fees"], "0", "{json}");
 }
 
 #[tokio::test]
