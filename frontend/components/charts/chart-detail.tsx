@@ -54,6 +54,7 @@ import { useActiveNetwork } from '@/hooks/useActiveNetwork';
 import { useFromSm } from '@/hooks/useFromMd';
 import { apiBaseFor } from '@/lib/active-network';
 import { unitText } from '@/components/ui/units';
+import { BandTable, bandTableDay } from '@/components/charts/band-table';
 import { cn } from '@/lib/utils';
 import { formatShareTick } from '@/components/ui/share-bar';
 
@@ -723,24 +724,14 @@ const DetailBody = memo(function DetailBody({
               />
             )}
           </div>
-          {/* Rule 5: every band a stack merges, at the last point, in a table under the chart. */}
+          {/* Rule 5: every band a stack merges, at the last point, in a table under the chart:
+              across a desktop row, down a phone's (lane T, the closing review's P2-2). */}
           {model.table && (
-            <table aria-label={`${definition.title}, every band`} className="text-small mt-5">
-              <thead>
-                <tr className="text-text-dim">
-                  <th className="pr-8 text-left font-normal">band</th>
-                  <th className="text-right font-normal">{`share, ${model.latest?.label ?? ''}`}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {model.table.map((row) => (
-                  <tr key={row.name}>
-                    <td className="text-text pr-8">{unitText(row.name)}</td>
-                    <td className="text-text-bright text-right tabular-nums">{row.value}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <BandTable
+              label={`${definition.title}, every band`}
+              rows={model.table}
+              date={bandTableDay(model.latest, definition.title)}
+            />
           )}
         </div>
         {model.historicalShares?.map((history, index) =>

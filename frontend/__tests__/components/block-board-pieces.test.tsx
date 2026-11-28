@@ -344,7 +344,9 @@ describe('BlockTransactionsTable', () => {
         '0',
         formatTick(scale, scale),
       ]);
-      expect(ticks.style.width).toBe('48px');
+      // Re-pinned on purpose (lane T's fix round, READ-T T4): the Cycles track takes the row's
+      // room, so 48 px is its ticks' least, not their width; Size's are 48 px as before
+      expect(i === 7 ? ticks.style.minWidth : ticks.style.width).toBe('48px');
     }
     unmount();
     for (const [width, form] of [
@@ -420,6 +422,66 @@ describe('BlockTransactionsTable', () => {
       vi.restoreAllMocks();
     }
   });
+  // Lane T's fix round (READ-T T4: the twin of /blocks' and /transactions' tables, never measured:
+  // behind the block page's "transactions" chip). At 1440 its eight fixed columns shared the row's
+  // 130 spare px in proportion, the "#" index column too, while both tracks stayed 48 px; its last
+  // figure ended 33 px short of the frame; its Cells count stood at its column's left. By
+  // principle 6: the table has no unbounded column, so the room goes to a bar's track: the last
+  // column's, Cycles, whose figure ends on the frame's edge by its bar. Size keeps its budget, its
+  // figure by its bar in a box of its scale's digits and the column's spare after it: both bars
+  // growing put a Size figure 16 px from the Cycles bar and 25 px from its own (measured). Each
+  // head's name ends over its figures; Cells is a figure, set right.
+  // Pinned: the declared layout (jsdom lays nothing out); the probe measures it in Chrome.
+  it('gives the row’s room to the Cycles track, each figure by its bar, Cells set right (closing P2-2)', () => {
+    wrap(
+      <BlockTransactionsTable
+        transactions={[
+          tx(0),
+          tx(1, { cycles: 1000, txSize: 700, inputsCount: 2, outputsCount: 3 }),
+        ]}
+        blockNumber={7}
+      />
+    );
+    const table = screen.getByRole('table');
+    expect(
+      Array.from(table.querySelectorAll('col')).map((c) => (c as HTMLElement).style.width)
+    ).toEqual(['48px', '149px', '196px', '122px', '196px', '102px', '145px', 'auto']);
+    const heads = Array.from(table.querySelectorAll<HTMLElement>('thead th'));
+    expect(heads[3]).toHaveTextContent(/^Cells$/);
+    expect(heads[3]).toHaveClass('text-right');
+    const row = table.querySelectorAll('tbody tr')[1];
+    expect(row.children[3]).toHaveTextContent(/^2→3$/);
+    expect(row.children[3]).toHaveClass('text-right', 'tabular-nums');
+    const glyph = 7.8; // 13 px, 0.6 em
+    for (const [i, values] of [
+      [6, [300, 700]],
+      [7, [0, 1000]],
+    ] as const) {
+      const figure = resourceScale([...values]).toLocaleString('en-US').length * glyph;
+      const name = heads[i].querySelector<HTMLElement>('[data-scale-ticks]')!
+        .previousElementSibling as HTMLElement;
+      expect(name).toHaveClass('justify-end');
+      const ticks = heads[i].querySelector<HTMLElement>('[data-scale-ticks]')!;
+      const bar = row.children[i].querySelector<HTMLElement>('[data-aligned-bar]')!;
+      const track = bar.querySelector<HTMLElement>('[data-track]')!;
+      expect((bar.lastElementChild as HTMLElement).style.width).toBe(`${figure}px`);
+      if (i === 6) {
+        // Size: its 48 px track, the name ending over the figure
+        expect(name.style.width).toBe(`${48 + 10 + figure}px`);
+        expect([ticks.style.width, track.style.width]).toEqual(['48px', '48px']);
+      } else {
+        // Cycles: the track takes the cell less the gap and the figure, 48 px its least
+        expect(name.style.width).toBe('100%');
+        expect([ticks.style.width, ticks.style.minWidth]).toEqual([
+          `calc(100% - ${10 + figure}px)`,
+          '48px',
+        ]);
+        expect(track).toHaveClass('flex-1');
+        expect([track.style.width, track.style.minWidth]).toEqual(['', '48px']);
+      }
+    }
+  });
+
   // Table-rows R2: the bar heads are the shared ScaleHeader, at the geometry this table has always
   // drawn (a 96 px tick row 3 px under the name), so the lift changes no pixel.
   // Re-pinned on purpose (readability F3-e, the coordinator's ruling): the ticks in the tick form
@@ -451,7 +513,9 @@ describe('BlockTransactionsTable', () => {
       [7, cycles],
     ] as const) {
       const ticks = heads[i].querySelector('[data-scale-ticks]') as HTMLElement;
-      expect(ticks.style.width).toBe('48px');
+      // Re-pinned on purpose (lane T's fix round, READ-T T4): the Cycles track takes the row's
+      // room, so its ticks span the growing track, 48 px their least; Size's are 48 px as before
+      expect(i === 7 ? ticks.style.minWidth : ticks.style.width).toBe('48px');
       expect((ticks.parentElement as HTMLElement).style.gap).toBe('3px');
       expect(Array.from(ticks.children).map((t) => t.textContent)).toEqual(['0', end]);
     }

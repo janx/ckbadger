@@ -40,6 +40,12 @@ const TRACK = COUNT_TRACK_PX;
 const cell = (text: string) => textPx(text.length, fontPx('small'));
 
 /**
+ * A bar's figure box: the digits of the block's own scale, so the figure stands by its bar; the
+ * head takes the same width, so its name ends over the figures (lane T's fix round, READ-T T4).
+ */
+const scaleFigurePx = (scale: number) => cell(scale.toLocaleString('en-US'));
+
+/**
  * The widest scales the bars' figures write: a transaction is no larger than its block, and the
  * largest block is genesis's 1,236,271 bytes (LARGEST_TX_BYTES, the committed list's bound too: a
  * 1,500,000 scale); a transaction's cycles under a billion, as the committed list's (a 750,000,000
@@ -184,7 +190,9 @@ export function BlockTransactionsTable({
       // The most inputs a transaction holds as written, grouped since c6f9ea20, "13,568" (review
       // fb-tests 6: it counted four digits while 13,568 44-byte inputs fit a block; lane P1
       // follow-up: it measured the ungrouped "13568"), the arrow between its 6 px margins, four
-      // digits of outputs, "9,999" (105.6 px), and the gap. It was 70.
+      // digits of outputs, "9,999" (105.6 px), and the gap. It was 70. Counts are figures, set
+      // right on them as /transactions sets its Cells (lane T's fix round, READ-T T4).
+      numeric: true,
       minWidth: columnPx(
         cell(MAX_TX_INPUTS.toLocaleString('en-US')) +
           6 +
@@ -242,9 +250,17 @@ export function BlockTransactionsTable({
     {
       key: 'size',
       label: 'Size, bytes',
-      header: <ScaleHeader label="Size, bytes" scale={sizeScale} trackWidth={TRACK} />,
+      header: (
+        <ScaleHeader
+          label="Size, bytes"
+          scale={sizeScale}
+          trackWidth={TRACK}
+          figureWidth={scaleFigurePx(sizeScale)}
+        />
+      ),
       // The 48 px track, the bar's 10 px gap, the scale's figure ("1,500,000", 70.2) and the gap.
-      // It was 160.
+      // It was 160. Its figure by its bar, the column's spare after it, so a figure never stands
+      // nearer the Cycles bar than its own (lane T's fix round, READ-T T4).
       minWidth: columnPx(TRACK + BAR_FIGURE_GAP + cell(SIZE_SCALE) + CELL_GAP_PX),
       className: 'whitespace-nowrap',
       render: (tx) => (
@@ -252,6 +268,7 @@ export function BlockTransactionsTable({
           label="Size, bytes"
           scale={sizeScale}
           trackWidth={TRACK}
+          displayWidth={scaleFigurePx(sizeScale)}
           segments={[
             {
               key: 'size',
@@ -266,10 +283,22 @@ export function BlockTransactionsTable({
     {
       key: 'cycles',
       label: 'Cycles',
-      header: <ScaleHeader label="Cycles" scale={cycleScale} trackWidth={TRACK} />,
+      header: (
+        <ScaleHeader
+          label="Cycles"
+          scale={cycleScale}
+          trackWidth={TRACK}
+          figureWidth={scaleFigurePx(cycleScale)}
+          grow
+        />
+      ),
       // The 48 px track, the bar's 10 px gap and the scale's figure ("750,000,000", 85.8); the last
-      // column, no gap after it. It was 172.
+      // column, no gap after it. It was 172. The table has no unbounded column, so the row's room
+      // goes to this bar's track (`auto`, `grow`; docs/RESPONSIVE_LAYOUT.md principle 6): its figure
+      // ends on the frame's edge, by its bar (lane T's fix round, READ-T T4: the eight columns
+      // shared the room in proportion, the index's too, and the figure ended 33 px short).
       minWidth: columnPx(TRACK + BAR_FIGURE_GAP + cell(CYCLES_SCALE)),
+      width: 'auto',
       className: 'whitespace-nowrap',
       render: (tx) =>
         tx.cycles === null ? (
@@ -283,6 +312,8 @@ export function BlockTransactionsTable({
             label="Cycles"
             scale={cycleScale}
             trackWidth={TRACK}
+            grow
+            displayWidth={scaleFigurePx(cycleScale)}
             segments={[{ key: 'cycles', label: 'cycles', value: tx.cycles, tone: 'data' }]}
           />
         ),

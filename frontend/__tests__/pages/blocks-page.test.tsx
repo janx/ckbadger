@@ -393,17 +393,70 @@ describe('BlocksPage · Blocks v3 board', () => {
     // widest scale at 12 px a glyph apart ("1,500,000": 79.2 px; "4,000,000,000": 108), not 120;
     // re-pinned again by the coordinator's ruling: in the tick form ("0 1.5M", "0 4B") both rows
     // stand inside the 48 px a bar keeps at least
-    const tracks = ['48px', '48px'];
+    // Re-pinned on purpose (lane T's fix round, READ-T T1): the Cycles track takes its column's
+    // spare, so 48 px is its least (its `minWidth`), not its width; Size's is its width as before
+    const least = (el: HTMLElement, i: number) => (i ? el.style.minWidth : el.style.width);
     [size, cycles].forEach((th, i) =>
-      expect((th.querySelector('[data-scale-ticks]') as HTMLElement).style.width).toBe(tracks[i])
+      expect(least(th.querySelector('[data-scale-ticks]') as HTMLElement, i)).toBe('48px')
     );
     const bars = table.querySelectorAll('tbody [data-aligned-bar]');
     expect(bars).toHaveLength(4);
     Array.from(bars).forEach((bar, i) => {
       expect(bar.closest('td')).not.toHaveClass('text-right');
       // Size, then Cycles, on each row: the row's bars on their columns' tracks
-      expect((bar.querySelector('[data-track]') as HTMLElement).style.width).toBe(tracks[i % 2]);
+      expect(least(bar.querySelector('[data-track]') as HTMLElement, i % 2)).toBe('48px');
     });
+  });
+
+  // Lane T (the closing review's P2-2, A8: at 1440 the table's last figure ended at x 1310, 24 px
+  // short of the frame's edge at 1336, under a legend and a rule that end there), re-pinned on
+  // purpose in its fix round (READ-T T1: the figure box was then the column's whole room after the
+  // track, so a Size figure stood 58 px from its own bar and 16 px from the Cycles bar beside it).
+  // A figure stands by its own bar: each bar's figure box is the digits of the page's own scale,
+  // as it always was, so Size is the column it was before the lane. In Cycles, the last column,
+  // the figure ends on the frame's edge and the column's spare (its budget is the widest scale's
+  // figure) goes to its TRACK (principle 6: a bar's track), so the figure is again beside its
+  // bar; the Miner keeps the row's room. Each head's name ends over its figures (`figureWidth`),
+  // as the depositors' head does, the ticks over the track.
+  // Pinned: the declared widths (jsdom lays nothing out); the probe measures the gaps in Chrome.
+  it('keeps each figure by its own bar; the last figure ends on the frame’s edge, the room in its track (closing P2-2)', async () => {
+    render(<BlocksPage />);
+    const table = await screen.findByRole('table', { name: 'Latest blocks' });
+    const glyph = 7.8; // 13 px, 0.6 em
+    const figure = (values: number[]) =>
+      resourceScale(values).toLocaleString('en-US').length * glyph;
+    const sizeFigure = figure([3917, 641]);
+    const cyclesFigure = figure([6831940, 0]);
+    const bars = Array.from(table.querySelectorAll<HTMLElement>('tbody [data-aligned-bar]'));
+    expect(bars).toHaveLength(4);
+    bars.forEach((bar, i) => {
+      const track = bar.querySelector<HTMLElement>('[data-track]')!;
+      const box = bar.lastElementChild as HTMLElement;
+      if (i % 2 === 0) {
+        // Size: its 48 px track, the figure by it in a box of the scale's digits
+        expect([track.style.width, box.style.width]).toEqual(['48px', `${sizeFigure}px`]);
+      } else {
+        // Cycles: the track takes the cell less the gap and the figure, at least 48 px
+        expect(track).toHaveClass('flex-1');
+        expect([track.style.width, track.style.minWidth, box.style.width]).toEqual([
+          '',
+          '48px',
+          `${cyclesFigure}px`,
+        ]);
+      }
+    });
+    const heads = Array.from(table.querySelectorAll('th'));
+    const size = heads.find((th) => th.textContent?.startsWith('Size, bytes'))!;
+    const cycles = heads.find((th) => th.textContent?.startsWith('Cycles'))!;
+    const name = (th: Element) => within(th as HTMLElement).getByText(/^(Size, bytes|Cycles)$/);
+    const ticks = (th: Element) => th.querySelector<HTMLElement>('[data-scale-ticks]')!;
+    // each name ends over its figures, the ticks over the track
+    expect(name(size)).toHaveClass('justify-end');
+    expect(name(size).style.width).toBe(`${48 + 10 + sizeFigure}px`);
+    expect(ticks(size).style.width).toBe('48px');
+    expect(name(cycles).style.width).toBe('100%');
+    expect(ticks(cycles).style.width).toBe(`calc(100% - ${10 + cyclesFigure}px)`);
+    expect(ticks(cycles).style.minWidth).toBe('48px');
   });
 
   it('shows the legend for block overhead and user transactions (BA-04)', async () => {
@@ -770,10 +823,15 @@ describe('BlocksPage · Blocks v3 board', () => {
           '0',
           formatTick(scale, scale),
         ]);
-        expect(ticks.style.width).toBe('48px');
+        // Re-pinned on purpose (lane T's fix round, READ-T T1): the Cycles track takes its
+        // column's spare, 48 px its least
+        expect(head === 'Cycles' ? ticks.style.minWidth : ticks.style.width).toBe('48px');
       }
-      for (const track of table.querySelectorAll<HTMLElement>('tbody [data-track]'))
-        expect(track.style.width).toBe('48px');
+      table
+        .querySelectorAll<HTMLElement>('tbody [data-track]')
+        .forEach((track, i) =>
+          expect(i % 2 ? track.style.minWidth : track.style.width).toBe('48px')
+        );
     });
 
     // re-pinned on purpose (BRIEF-ink-size-roles item 2: the hash beside the number is an id in a cell, 13 px, the Block column 220 → 226; the proposals and uncles under the age are figures, 13 px, Age · txs 122 → 126; renamed, it was "1,183, then 585, then rows")
@@ -910,8 +968,11 @@ describe('BlocksPage · Blocks v3 board', () => {
         ['Cycles', tickRow('0', '4B')],
       ] as const) {
         const th = ths.find((h) => h.textContent?.startsWith(head))!;
+        const ticks = th.querySelector('[data-scale-ticks]') as HTMLElement;
+        // Re-pinned on purpose (lane T's fix round, READ-T T1): the Cycles track takes its
+        // column's spare, so its tick row's least is the track's, not its width
         expect(
-          Number.parseFloat((th.querySelector('[data-scale-ticks]') as HTMLElement).style.width)
+          Number.parseFloat(head === 'Cycles' ? ticks.style.minWidth : ticks.style.width)
         ).toBe(track);
       }
       expect([tickRow('0', '1.5M'), tickRow('0', '4B')]).toEqual([48, 48]);
