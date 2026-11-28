@@ -1207,7 +1207,8 @@ fn classify_pool<'z>(
 
     // short id -> every open proposal of it, `(block, uncle index)`.
     let mut open: HashMap<&[u8], Vec<ProposedIn>> = HashMap::new();
-    for number in committable_lo.max(GENESIS)..=tip {
+    // block 0's zone is no open proposal: ckb counts none of the genesis block's (READ-Q3 Q3-1)
+    for number in committable_lo.max(GENESIS + 1)..=tip {
         for proposal in zone_at(number)? {
             open.entry(proposal.short_id.as_slice())
                 .or_default()
@@ -1770,6 +1771,40 @@ mod tests {
             },
             entries,
         )
+    }
+
+    /// READ-Q3 Q3-1's last line: block 0's zone is no open proposal (ckb
+    /// counts none of the genesis block's, `proposing_heights`): at tip 5 a
+    /// pool transaction only genesis "proposed" waits to be proposed.
+    #[test]
+    fn classify_pool_counts_no_proposal_of_the_genesis_block() {
+        let zones: HashMap<i64, Vec<ZoneProposal>> = (0..=5)
+            .map(|n| {
+                let zone = if n == 0 {
+                    vec![ZoneProposal {
+                        short_id: vec![9; 10],
+                        uncle: None,
+                    }]
+                } else {
+                    Vec::new()
+                };
+                (n, zone)
+            })
+            .collect();
+        let classified = classify_pool(
+            mainnet_window(),
+            5,
+            |n| {
+                zones
+                    .get(&n)
+                    .map(Vec::as_slice)
+                    .ok_or_else(|| format!("no zone {n}"))
+            },
+            vec![entry(9, RpcPoolStage::Pending, 100, 1_000, 1)],
+        )
+        .unwrap();
+        assert_eq!(classified[0].proposed_in, None);
+        assert!(!classified[0].committable);
     }
 
     #[test]

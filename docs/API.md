@@ -496,7 +496,9 @@ complete, fees, transactionsCount, committedIn, transactions}`: the fees the blo
   block back and takes the id out at the first transaction it meets, block order inside a block):
   the commitment inside the window in the latest block, the first by index there, when this
   block's proposal is the earliest in its range (`committedOn` `null`). Two transactions under one
-  id, both committed in the window, count once. `complete` once the store holds the window's last
+  id, both committed in the window, count once. Block 1 is paid only for a commitment in
+  `1 + farthest`: ckb's walk clamps each commit block's competing range to start at block 1, so
+  block 1's own zone counts as an earlier proposer for every other commit block of its window. `complete` once the store holds the window's last
   block (the proposals answer's `window.closed`, one fact). Once the store holds the block that
   finalizes this block's reward (`number + farthest + 1`) and it is the block the node names as
   `finalized_at`, the sum of each counted fee's proposer share (`proposer_reward_ratio`, 4/10,

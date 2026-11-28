@@ -456,24 +456,37 @@ fn zone_by_hash(
 }
 
 /// Of the commitments one id of block `N`'s zone names ([`resolve_proposals`],
-/// chain order), the one CKB pays `N`'s proposal reward for, if any: ckb's
-/// `proposal_reward` walks `N`'s window from its last block back and takes the
-/// id out of `N`'s proposals at the FIRST transaction it meets under it, block
-/// order inside a block, so of the commitments inside the window it is the one
-/// in the latest block, the first by index there (READ-Q2 Q2-3: two
+/// chain order), the one CKB pays `N`'s proposal reward for, if it pays one:
+/// ckb's `proposal_reward` walks `N`'s window from its last block back and
+/// takes the id out of `N`'s proposals at the FIRST transaction it meets under
+/// it, block order inside a block, so of the commitments inside the window it
+/// is the one in the latest block, the first by index there (READ-Q2 Q2-3: two
 /// transactions under one id, both committed in the window, were both
-/// counted). It is paid only when `N`'s proposal is the earliest in its range
-/// (`committed_on` none); the caller asks that.
-pub(crate) fn paid_commitment(commitments: &[ProposalCommitment]) -> Option<&ProposalCommitment> {
+/// counted). It pays that one, without asking any other proposer, when it is
+/// in the window's last block (`N + farthest`, the walk's first block); in an
+/// earlier commit block `c` only when no block below `N` in `c`'s competing
+/// range proposed the id, the range starting at `max(c - farthest, 1)`. For
+/// `N >= 2` that is `committed_on` none. For `N = 1` the clamp puts block 1's
+/// own zone in that range for every `c` but the last (READ-Q3 Q3-1), so block
+/// 1 is paid only for a commitment in `1 + farthest`. Block 0 proposes nothing
+/// on any chain served (its zone counts for nothing, [`proposing_heights`]).
+pub(crate) fn paid_commitment(
+    window: ProposalWindow,
+    proposer: i64,
+    commitments: &[ProposalCommitment],
+) -> Option<&ProposalCommitment> {
     let last = commitments
         .iter()
         .filter(|c| c.in_window)
         .map(|c| c.block_number)
         .max()?;
-    commitments
+    let met = commitments
         .iter()
         .filter(|c| c.in_window && c.block_number == last)
-        .min_by_key(|c| c.tx_index)
+        .min_by_key(|c| c.tx_index)?;
+    let paid = met.block_number == proposer + window.farthest()
+        || (proposer >= 2 && met.committed_on.is_none());
+    paid.then_some(met)
 }
 
 /// [`resolve_proposals`] over the store and the node, in the store's view up
@@ -706,16 +719,64 @@ mod tests {
             in_window,
             committed_on: None,
         };
-        assert_eq!(paid_commitment(&[]), None);
-        assert_eq!(paid_commitment(&[at(99, 1, false)]), None);
+        let paid = |proposer: i64, commitments: &[ProposalCommitment]| {
+            paid_commitment(window(), proposer, commitments).cloned()
+        };
+        assert_eq!(paid(101, &[]), None);
+        assert_eq!(paid(101, &[at(99, 1, false)]), None);
         assert_eq!(
-            paid_commitment(&[at(103, 1, true), at(106, 1, true), at(113, 1, false)]),
-            Some(&at(106, 1, true))
+            paid(
+                101,
+                &[at(103, 1, true), at(106, 1, true), at(113, 1, false)]
+            ),
+            Some(at(106, 1, true))
         );
         assert_eq!(
-            paid_commitment(&[at(104, 2, true), at(104, 1, true)]),
-            Some(&at(104, 1, true))
+            paid(102, &[at(104, 2, true), at(104, 1, true)]),
+            Some(at(104, 1, true))
         );
+        // an earlier block of its range proposed it first: the id is taken out, unpaid
+        let mut earlier = at(106, 1, true);
+        earlier.committed_on = Some(ProposalHit {
+            block_number: 99,
+            uncle: None,
+        });
+        assert_eq!(paid(101, &[at(103, 1, true), earlier]), None);
+    }
+
+    /// READ-Q3 Q3-1: for block 1 ckb's walk clamps each commit block's
+    /// competing proposal block to 1 (`max(c - farthest, 1)`), so block 1's own
+    /// zone counts as an earlier proposer for every commit block but the
+    /// window's last, `1 + farthest`, where no proposer is asked: ckb pays block
+    /// 1 only for a commitment in block 11 (mainnet's window).
+    #[test]
+    fn block_one_is_paid_only_for_a_commitment_in_its_windows_last_block() {
+        let at = |block_number: i64, tx_index: i32| ProposalCommitment {
+            tx_hash: [tx_index as u8; 32],
+            block_number,
+            tx_index,
+            in_window: true,
+            committed_on: None,
+        };
+        for c in 3..=10 {
+            assert_eq!(
+                paid_commitment(window(), 1, &[at(c, 1)]),
+                None,
+                "commit in {c}"
+            );
+        }
+        assert_eq!(paid_commitment(window(), 1, &[at(11, 1)]), Some(&at(11, 1)));
+        assert_eq!(
+            paid_commitment(window(), 1, &[at(3, 1), at(11, 2)]),
+            Some(&at(11, 2))
+        );
+        // the walk meets block 11's first; one in 10 under the same id is not looked at
+        assert_eq!(
+            paid_commitment(window(), 1, &[at(11, 1), at(10, 1)]),
+            Some(&at(11, 1))
+        );
+        // block 2's walk is the rule of every later block: block 1 is an earlier proposer
+        assert_eq!(paid_commitment(window(), 2, &[at(10, 1)]), Some(&at(10, 1)));
     }
 
     /// READ-Q2 Q2-5: a canonical zone is read once by its block hash (a hash

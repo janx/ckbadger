@@ -2057,14 +2057,11 @@ fn read_proposal_fees(
     let mut proposer_share = 0u64;
     let mut committed_in = std::collections::BTreeSet::new();
     for (proposal, commitments) in zone.into_iter().zip(resolved) {
-        // CKB pays one commitment an id ([`paid_commitment`]), and only when an earlier block
-        // in its range did not propose it first (then that block's proposers are paid)
-        let Some(commitment) = paid_commitment(&commitments) else {
+        // CKB pays at most one commitment an id ([`paid_commitment`]), and none when an
+        // earlier proposer in its competing range proposed it first (block 1's own, for block 1)
+        let Some(commitment) = paid_commitment(window, block_num, &commitments) else {
             continue;
         };
-        if commitment.committed_on.is_some() {
-            continue;
-        }
         {
             let (block, index) = (commitment.block_number, commitment.tx_index);
             let entry = store
