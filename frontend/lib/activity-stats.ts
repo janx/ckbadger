@@ -27,19 +27,30 @@ export interface ShareRow {
   share: number;
 }
 
+/** The activity kinds a share row names, each by its label: a closed set. */
+export const ACTIVITY_KINDS = [
+  { key: 'script', label: 'Script call', counts: 'script' },
+  { key: 'transfer', label: 'Transfer', counts: 'ckb' },
+  { key: 'token', label: 'Token', counts: 'token' },
+  { key: 'object', label: 'Object', counts: 'object' },
+  { key: 'identity', label: 'Identity', counts: 'identity' },
+  { key: 'dao', label: 'DAO', counts: 'dao' },
+  { key: 'protocol', label: 'Protocol', counts: 'protocol' },
+] as const satisfies readonly {
+  key: string;
+  label: string;
+  counts: keyof ActivityCounts['kindCounts'];
+}[];
+
 /** Each activity kind's share of the activities, largest first; kinds with none are left out. */
 export function activityTypeShares(c: ActivityCounts): ShareRow[] {
   const total = c.activityCount;
   if (total === 0) return [];
-  return [
-    { key: 'script', label: 'Script call', count: c.kindCounts.script },
-    { key: 'transfer', label: 'Transfer', count: c.kindCounts.ckb },
-    { key: 'token', label: 'Token', count: c.kindCounts.token },
-    { key: 'object', label: 'Object', count: c.kindCounts.object },
-    { key: 'identity', label: 'Identity', count: c.kindCounts.identity },
-    { key: 'dao', label: 'DAO', count: c.kindCounts.dao },
-    { key: 'protocol', label: 'Protocol', count: c.kindCounts.protocol },
-  ]
+  return ACTIVITY_KINDS.map((kind) => ({
+    key: kind.key,
+    label: kind.label,
+    count: c.kindCounts[kind.counts],
+  }))
     .filter((row) => row.count > 0)
     .map((row) => ({ ...row, share: row.count / total }))
     .sort((a, b) => b.count - a.count);
