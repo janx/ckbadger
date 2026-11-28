@@ -645,3 +645,20 @@ async fn proposal_graph_fails_on_an_unreadable_window_block_index_row() {
         "{message}"
     );
 }
+
+/// Lane Q, second fix round (READ-Q2 Q2-4): without the node reader a
+/// block's proposal zone is unknown, and unknown is not zero: the graph
+/// answers the error the three other proposal routes answer, naming the
+/// configuration, where it answered 200 with `totalProposals: 0` and no
+/// proposal (POSTMORTEM API-012, API-013).
+#[tokio::test]
+async fn proposal_graph_without_the_node_reader_names_the_missing_configuration() {
+    let store = test_store();
+    seed_block_headers_at(&store, &[(SOURCE_BLOCK as i64, 1_700_000_000_000)]);
+    let app = create_router_without_warmup(test_config(store));
+    let (status, json) = get_json(&app, &format!("/graph/proposals/{SOURCE_BLOCK}")).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    let message = json["message"].as_str().unwrap();
+    assert!(message.contains("configure ckb_db_path"), "{message}");
+    assert!(message.contains(&SOURCE_BLOCK.to_string()), "{message}");
+}
