@@ -227,9 +227,11 @@ describe('a gene with many variants', () => {
       </div>
     );
     const bar = screen.getByRole('img', { name: /^Serial/ });
-    const bands = [...bar.querySelectorAll('[data-band]')] as HTMLElement[];
+    // re-pinned on purpose (second fix round, READ-M2 M2-11): the folded band is flagged
+    // (`data-band-folded`), never named by a value a variant can have
+    const bands = [...bar.querySelectorAll('[data-band], [data-band-folded]')] as HTMLElement[];
     expect(bands.length).toBeLessThanOrEqual(24);
-    const others = bands.find((b) => b.dataset.band === 'others')!;
+    const others = bands.find((b) => b.hasAttribute('data-band-folded'))!;
     expect(others).toBeDefined();
     expect(bands.find((b) => b.dataset.own === 'true')!.dataset.band).toBe('v399');
     // the bands' counts are every object, once
@@ -276,4 +278,35 @@ describe('this object’s band when its variant is rare', () => {
     expect(tick).not.toBeNull();
     expect(tick.closest('.scan-fill')).toBeNull();
   });
+});
+
+// Second fix round (READ-M2 M2-11): the folded band's key is no variant's value. A variant named
+// exactly "others" in a gene of more than 24 variants was drawn at the folded band's opacity, with
+// the folded band's key, and counted among the rest.
+it('keeps a variant named "others" apart from the folded band', () => {
+  const values: [string, number][] = [
+    ['others', 50],
+    ...Array.from({ length: 30 }, (_, i) => [`v${i}`, 1] as [string, number]),
+  ];
+  const many = lane('Name', values);
+  const total = many.bands.reduce((n, b) => n + b.count, 0);
+  render(
+    <ObjectGeneLanes
+      rows={[row(many)]}
+      own={new Map([['Name', 'v0']])}
+      total={total}
+      runCounts={new Map()}
+      ink="other"
+      subject="X"
+    />
+  );
+  const bar = screen.getByRole('img', { name: /^Name/ });
+  const real = bar.querySelector<HTMLElement>('[data-band="others"]')!;
+  const folded = bar.querySelector<HTMLElement>('[data-band-folded]')!;
+  expect(real).not.toBeNull();
+  expect(folded).not.toBeNull();
+  expect(real).not.toBe(folded);
+  expect(real.style.opacity).toBe('0.35');
+  expect(Number(real.dataset.count)).toBe(50);
+  expect(bar.getAttribute('aria-label')).toMatch(/^Name: 31\svariants, others 50, /);
 });

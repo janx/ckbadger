@@ -35,12 +35,17 @@ export interface ObjectGeneLanesProps {
   onGeneHover?: (gene: string | null) => void;
 }
 
-/** A band of a lane: a variant (or a run's combination), its count, whether it is this object's. */
+/**
+ * A band of a lane: a variant (or a run's combination), its count, whether it is this object's;
+ * `folded`, the one band of the variants past `LANE_BANDS`, whose `key` is empty (second fix round,
+ * READ-M2 M2-11: its key was "others", which a variant can be named).
+ */
 interface Band {
   key: string;
   count: number;
   own: boolean;
   colour: string | null;
+  folded?: true;
 }
 
 /**
@@ -63,7 +68,7 @@ function drawnBands(bands: readonly Band[]): {
   const rest = bands.filter((b) => !kept.includes(b));
   const count = rest.reduce((n, b) => n + b.count, 0);
   return {
-    drawn: [...kept, { key: 'others', count, own: false, colour: null }],
+    drawn: [...kept, { key: '', count, own: false, colour: null, folded: true }],
     others: { variants: rest.length, count },
   };
 }
@@ -100,21 +105,20 @@ function LaneBar({
         // variant than this object's is the same ink, quieter; the other variants quieter still
         const background = b.colour ?? fill;
         const rule = `inset -1px 0 0 ${color('bar-track')}`;
-        const data = {
-          'data-band': b.key,
-          'data-count': b.count,
-          'data-lane-of': name,
-        };
+        // a variant's band is named by its value, the folded band by a flag no value can be
+        const data = b.folded
+          ? { 'data-band-folded': '', 'data-count': b.count, 'data-lane-of': name }
+          : { 'data-band': b.key, 'data-count': b.count, 'data-lane-of': name };
         if (!b.own)
           return (
             <span
-              key={b.key}
+              key={b.folded ? 'folded' : `v:${b.key}`}
               {...data}
               className="scan-fill block h-full shrink"
               style={{
                 width,
                 background,
-                opacity: b.key === 'others' ? 0.2 : 0.35,
+                opacity: b.folded ? 0.2 : 0.35,
                 boxShadow: rule,
               }}
             />
@@ -125,7 +129,7 @@ function LaneBar({
         // masked by the scan
         return (
           <span
-            key={b.key}
+            key={`v:${b.key}`}
             {...data}
             data-own="true"
             className="relative block h-full"
