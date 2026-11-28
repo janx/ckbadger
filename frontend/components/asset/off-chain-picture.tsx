@@ -382,6 +382,16 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
             <span className="block">{note}</span>{' '}
           </>
         )}
+        {picture.kind === 'layered' && picture.undrawnParts > 0 && (
+          // a <use> of an address off CKB, which an SVG drawn as an image does not draw (READ-M4
+          // M4-5: established in Chrome)
+          <>
+            <span className="block">
+              Its SVG has {unitText(formatCount(picture.undrawnParts, 'part'))} drawn by{' '}
+              <code>&lt;use&gt;</code> from off CKB, which this page does not draw.
+            </span>{' '}
+          </>
+        )}
         <span className="block">
           {host !== null
             ? picture.kind === 'web'

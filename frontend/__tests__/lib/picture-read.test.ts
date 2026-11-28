@@ -24,6 +24,7 @@ afterEach(() => {
 });
 const layered = (layers: { txid: string; index: number }[]) => ({
   kind: 'layered' as const,
+  undrawnParts: 0,
   markup: `<svg xmlns="http://www.w3.org/2000/svg">${layers
     .map((l) => `<image href="btcfs://${l.txid}i${l.index}"/>`)
     .join('')}</svg>`,

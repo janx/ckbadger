@@ -42,7 +42,7 @@ describe('the bounds of what a click reads', () => {
     const layers = Array.from({ length: PICTURE_LAYERS + 1 }, () => ({ txid: tx.txid, index: 0 }));
     await expect(
       readLayers(
-        { kind: 'layered', markup: '<svg/>', layers },
+        { kind: 'layered', undrawnParts: 0, markup: '<svg/>', layers },
         'mainnet',
         new Map(),
         pictureBudget(),
@@ -73,6 +73,7 @@ describe('the bounds of what a click reads', () => {
     await readLayers(
       {
         kind: 'layered',
+        undrawnParts: 0,
         markup,
         layers: [
           { txid: tx.txid, index: 0 },

@@ -31,7 +31,17 @@ import {
 
 export type ObjectPicture =
   | { kind: 'inscription'; inscription: BtcfsInscription }
-  | { kind: 'layered'; markup: string; layers: BtcfsInscription[] }
+  | {
+      kind: 'layered';
+      markup: string;
+      layers: BtcfsInscription[];
+      /**
+       * The SVG's `<use>` elements whose address is off CKB: parts this page does not draw (an
+       * SVG drawn as an image draws no `<use>` of a `data:` address: established in Chrome, the
+       * fourth fix round's probe), said on the plate (READ-M4 M4-5).
+       */
+      undrawnParts: number;
+    }
   | { kind: 'web'; url: string; host: string }
   | { kind: 'elsewhere'; uri: string };
 
@@ -94,8 +104,11 @@ function readSvg(markup: string): Document | string {
     return `its IMAGE trait is longer than this page reads (${IMAGE_TRAIT_CHARS.toLocaleString('en-US')} characters)`;
   const doc = new DOMParser().parseFromString(markup, 'image/svg+xml');
   const root = doc.documentElement;
+  // the parser's error, by the namespace each realm writes it in (Mozilla's, the test realm's and
+  // Firefox's, as the root; XHTML's, Chrome's and Safari's, under an XHTML root): an SVG may hold
+  // an element of its own named parsererror (fourth fix round, READ-M4 M4-5)
   if (
-    doc.getElementsByTagName('parsererror').length > 0 ||
+    PARSE_ERROR_NS.some((ns) => doc.getElementsByTagNameNS(ns, 'parsererror').length > 0) ||
     root?.localName !== 'svg' ||
     root.namespaceURI !== SVG_NS
   )
@@ -103,20 +116,48 @@ function readSvg(markup: string): Document | string {
   return doc;
 }
 
+/** The namespaces a parser writes its error element in. */
+const PARSE_ERROR_NS = [
+  'http://www.mozilla.org/newlayout/xml/parsererror.xml',
+  'http://www.w3.org/1999/xhtml',
+];
+
+/** An address with a scheme (`btcfs:`, `https:`, `data:`): one that can name a file. */
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+
 /**
- * A layer of a DOB/1 SVG: an `image`, `feImage` or `use` element in the SVG namespace, as XML reads
- * it (any prefix, any case of its attributes' values, character references decoded); its address
- * its `href`, else its `xlink:href` (the order a browser draws them in).
+ * An element's address, as a browser draws it: its `href`, else its `xlink:href`, trimmed; null
+ * where it has neither.
+ */
+function addressOf(element: Element): Attr | null {
+  return element.getAttributeNodeNS(null, 'href') ?? element.getAttributeNodeNS(XLINK_NS, 'href');
+}
+
+/** Whether an address names a file off CKB: a scheme, and not the cell's own bytes. */
+const offCkb = (address: string) => SCHEME.test(address) && !ON_CKB.test(address);
+
+/**
+ * A layer of a DOB/1 SVG: an `image` or `feImage` element in the SVG namespace, as XML reads it
+ * (any prefix, character references decoded), whose address names a file off CKB: its `href`, else
+ * its `xlink:href` (the order a browser draws them in), with a scheme (fourth fix round, READ-M4
+ * M4-5: an empty or scheme-less address named "a file outside CKB, ."). A `<use>` is no layer: an
+ * SVG drawn as an image draws no `<use>` of a `data:` address (`undrawnUses`).
  */
 function layerElements(doc: Document): { element: Element; attribute: Attr }[] {
   const out: { element: Element; attribute: Attr }[] = [];
-  for (const name of ['image', 'feImage', 'use'])
+  for (const name of ['image', 'feImage'])
     for (const element of Array.from(doc.getElementsByTagNameNS(SVG_NS, name))) {
-      const attribute =
-        element.getAttributeNodeNS(null, 'href') ?? element.getAttributeNodeNS(XLINK_NS, 'href');
-      if (attribute) out.push({ element, attribute });
+      const attribute = addressOf(element);
+      if (attribute && offCkb(attribute.value.trim())) out.push({ element, attribute });
     }
   return out;
+}
+
+/** The addresses off CKB of an SVG's `<use>` elements: parts this page does not draw. */
+function undrawnUses(doc: Document): string[] {
+  return Array.from(doc.getElementsByTagNameNS(SVG_NS, 'use'))
+    .map((element) => addressOf(element)?.value.trim() ?? '')
+    .filter(offCkb);
 }
 
 /** Each `IMAGE` text read once (memoised by the text; a few kept, the oldest dropped first). */
@@ -136,10 +177,10 @@ function layeredPicture(markup: string): PictureReading | null {
 function readImageTrait(markup: string): PictureReading | null {
   const doc = readSvg(markup);
   if (typeof doc === 'string') return { kind: 'unreadable', why: doc };
-  const external = layerElements(doc)
-    .map(({ attribute }) => attribute.value.trim())
-    .filter((href) => !ON_CKB.test(href) && !href.startsWith('#'));
-  if (external.length === 0) return null;
+  const external = layerElements(doc).map(({ attribute }) => attribute.value.trim());
+  const uses = undrawnUses(doc);
+  // a picture whose only part off CKB is a <use>: named, not loaded (no layer of it is drawn)
+  if (external.length === 0) return uses.length > 0 ? { kind: 'elsewhere', uri: uses[0] } : null;
   const layers: BtcfsInscription[] = [];
   for (const href of external) {
     const inscription = parseBtcfsUri(href);
@@ -147,7 +188,7 @@ function readImageTrait(markup: string): PictureReading | null {
     if (!layers.some((l) => l.txid === inscription.txid && l.index === inscription.index))
       layers.push(inscription);
   }
-  return { kind: 'layered', markup, layers };
+  return { kind: 'layered', markup, layers, undrawnParts: uses.length };
 }
 
 /**

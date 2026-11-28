@@ -129,6 +129,7 @@ describe('the plate of a picture that is not on CKB', () => {
       <OffChainPicture
         picture={{
           kind: 'layered',
+          undrawnParts: 0,
           markup,
           layers: [
             { txid: two.txid, index: 0 },
@@ -379,6 +380,7 @@ describe('the plate and its picture', () => {
   it('names one transaction of layers in one, and several of several', () => {
     const layers = (txids: string[]): ObjectPicture => ({
       kind: 'layered',
+      undrawnParts: 0,
       markup: '<svg/>',
       layers: txids.map((txid, index) => ({ txid, index })),
     });
@@ -460,7 +462,12 @@ describe('a picture of several layers, read in turn', () => {
       { txid: third.txid, index: 0 },
     ];
     const markup = `<svg xmlns="http://www.w3.org/2000/svg">${layers.map((l) => `<image href="btcfs://${l.txid}i${l.index}"/>`).join('')}</svg>`;
-    render(<OffChainPicture picture={{ kind: 'layered', markup, layers }} subject="Object #4" />);
+    render(
+      <OffChainPicture
+        picture={{ kind: 'layered', undrawnParts: 0, markup, layers }}
+        subject="Object #4"
+      />
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
     await act(async () => {
       await vi.advanceTimersByTimeAsync(0);
@@ -586,7 +593,10 @@ describe('a failure said as what happened', () => {
     );
     const layers = big.map((t) => ({ txid: t.txid, index: 0 }));
     render(
-      <OffChainPicture picture={{ kind: 'layered', markup: svgOf(layers), layers }} subject="O" />
+      <OffChainPicture
+        picture={{ kind: 'layered', undrawnParts: 0, markup: svgOf(layers), layers }}
+        subject="O"
+      />
     );
     fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
     await act(async () => {
@@ -647,7 +657,7 @@ describe('a failure said as what happened', () => {
     const fetchSpy = answer({ [one.txid]: one.raw });
     const { container } = render(
       <OffChainPicture
-        picture={{ kind: 'layered', markup: svgOf(many), layers: many }}
+        picture={{ kind: 'layered', undrawnParts: 0, markup: svgOf(many), layers: many }}
         subject="O"
       />
     );
@@ -723,7 +733,10 @@ describe('the plate’s words after a load', () => {
     ];
     const markup = `<svg xmlns="http://www.w3.org/2000/svg">${layers.map((l) => `<image href="btcfs://${l.txid}i${l.index}"/>`).join('')}</svg>`;
     const { container } = render(
-      <OffChainPicture picture={{ kind: 'layered', markup, layers }} subject="Object #4" />
+      <OffChainPicture
+        picture={{ kind: 'layered', undrawnParts: 0, markup, layers }}
+        subject="Object #4"
+      />
     );
     fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
     await screen.findByRole('img');
@@ -780,7 +793,12 @@ describe('the size of what a click composes', () => {
     const serialize = vi.spyOn(XMLSerializer.prototype, 'serializeToString');
     const n = elementsUnder(PICTURE_COMPOSED_CHARS) + 1;
     const markup = svgOf(n);
-    render(<OffChainPicture picture={{ kind: 'layered', markup, layers: [layer] }} subject="O" />);
+    render(
+      <OffChainPicture
+        picture={{ kind: 'layered', undrawnParts: 0, markup, layers: [layer] }}
+        subject="O"
+      />
+    );
     fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
     const chars = (markup.length + n * url).toLocaleString('en-US');
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -796,7 +814,7 @@ describe('the size of what a click composes', () => {
     const btoaSpy = vi.spyOn(globalThis, 'btoa');
     render(
       <OffChainPicture
-        picture={{ kind: 'layered', markup: svgOf(n), layers: [layer] }}
+        picture={{ kind: 'layered', undrawnParts: 0, markup: svgOf(n), layers: [layer] }}
         subject="O"
       />
     );
@@ -851,7 +869,10 @@ describe('the plate’s words by what happened', () => {
     const fetchSpy = answer({ [one.txid]: one.raw });
     const markup = `<svg xmlns="http://www.w3.org/2000/svg">${many.map((l) => `<image href="btcfs://${l.txid}i${l.index}"/>`).join('')}</svg>`;
     const { container } = render(
-      <OffChainPicture picture={{ kind: 'layered', markup, layers: many }} subject="O" />
+      <OffChainPicture
+        picture={{ kind: 'layered', undrawnParts: 0, markup, layers: many }}
+        subject="O"
+      />
     );
     fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
     await screen.findByRole('alert');
@@ -886,4 +907,19 @@ describe('the plate’s words by what happened', () => {
       'Asked of r.nervina.cn, with no referrer; a click asks again. This page keeps nothing.'
     );
   });
+});
+
+// Fourth fix round (READ-M4 M4-5): a <use> is no layer this page reads (an SVG drawn as an image
+// draws no <use> of a data: address, in Chrome); a picture that has one says so on its plate.
+it('says a picture has a part it does not draw, drawn by <use> from off CKB', () => {
+  const markup = `<svg xmlns="http://www.w3.org/2000/svg"><image href="btcfs://${two.txid}i0"/><use href="btcfs://${one.txid}i0"/></svg>`;
+  const { container } = render(
+    <OffChainPicture
+      picture={{ kind: 'layered', undrawnParts: 1, markup, layers: [{ txid: two.txid, index: 0 }] }}
+      subject="O"
+    />
+  );
+  expect(container.querySelector('figcaption')).toHaveTextContent(
+    'Its SVG has 1 part drawn by <use> from off CKB, which this page does not draw.'
+  );
 });

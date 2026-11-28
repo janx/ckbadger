@@ -591,3 +591,32 @@ it('draws an on-chain SVG whose text names a URI, with no plate', () => {
   expect(screen.queryByRole('button', { name: 'Load the image' })).toBeNull();
   expect(container.textContent).not.toMatch(/www\.w3\.org.*not on CKB|not on CKB/);
 });
+
+// Fourth fix round (READ-M4 M4-5): an IMAGE whose only addresses name no file (empty, blank,
+// scheme-less) has no layer off CKB: the page draws what it can from CKB, here the API's render of
+// the decoded DOB (it read "Its image is not on CKB: it is a file outside CKB, ." and drew nothing).
+it('draws the render from CKB for an IMAGE whose addresses name no file', () => {
+  render(
+    <ObjectMedia
+      object={{
+        ...object,
+        contentType: 'dob/1',
+        mediaProfile: { tier: 'pure_ckb', sources: [], issues: [] },
+      }}
+      contentHex="0x00"
+      decoded={{
+        ...namedBy('ipfs://unused'),
+        traits: [
+          {
+            name: 'IMAGE',
+            value:
+              '<svg xmlns="http://www.w3.org/2000/svg"><image href=""/><image href="a.png"/></svg>',
+          },
+        ],
+        render: { mediaType: 'image/svg+xml', url: '/spore/objects/x/render' },
+      }}
+    />
+  );
+  expect(screen.getByRole('img', { name: 'Spore decoded media preview' })).toBeInTheDocument();
+  expect(document.querySelector('[data-off-chain-picture]')).toBeNull();
+});
