@@ -1046,6 +1046,21 @@ describe('the DNA section with no pointer to say', () => {
     const dna = document.querySelector('section[aria-labelledby="h-dna"]')!;
     expect(dna).toContainElement(screen.getByRole('alert'));
   });
+
+  it('still says the collection read’s state where the object has no DNA', () => {
+    // the page drew it after the view in every case before the read moved into the section
+    render(
+      <ObjectGeneticsView
+        evidence={{ ...objectGeneticsProducer, dnaHex: null }}
+        subject="Spore"
+        collectionRead={
+          <p role="alert">Could not load collection variants: gateway answered 502.</p>
+        }
+      />
+    );
+    expect(screen.getByText('This object has no DOB DNA.')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load collection variants');
+  });
 });
 
 // Lane M, seventh round (READ-M6 M6-4): the evidence tier's paragraph names the pointer's gene as

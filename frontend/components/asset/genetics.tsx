@@ -235,7 +235,15 @@ export function ObjectGeneticsView({
     onActive?.(gene);
   };
   const { dnaHex, cachedVmTraits: cached } = evidence;
-  if (dnaHex === null) return <p className="text-text text-small">This object has no DOB DNA.</p>;
+  // with no DNA, the collection read's state still follows the line (lane M, seventh round: the
+  // page drew it after this view in every case before it moved into the DNA section)
+  if (dnaHex === null)
+    return (
+      <>
+        <p className="text-text text-small">This object has no DOB DNA.</p>
+        {collectionRead}
+      </>
+    );
   const layout = sequencingGenes(evidence, subject, description);
   const geneNames = [...new Set(layout.genes.map((g) => g.name))];
   const words = dnaWords(evidence, subject, tier, description);
