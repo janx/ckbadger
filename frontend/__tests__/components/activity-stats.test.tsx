@@ -172,14 +172,15 @@ describe('ActivityStats', () => {
     render(<ActivityStats />);
     const scripts = await screen.findByTestId('home-activity-scripts');
     await waitFor(() => expect(scripts.querySelectorAll('[data-rank-row]')).toHaveLength(2));
-    expect(within(scripts).getByRole('link', { name: /0x9b9b.*by data\b/ })).toHaveAttribute(
+    // re-pinned on purpose (lane R, closing P1-4): the hash type and its `by` are one unit, bound by
+    // a no-break space
+    expect(within(scripts).getByRole('link', { name: /0x9b9b.*by\u00a0data\b/ })).toHaveAttribute(
       'href',
       `/mainnet/script/${codeHash}?hashType=data`
     );
-    expect(within(scripts).getByRole('link', { name: /Default Lock · by data1/ })).toHaveAttribute(
-      'href',
-      '/mainnet/scripts/Default%20Lock'
-    );
+    expect(
+      within(scripts).getByRole('link', { name: /Default Lock ·\u00a0by\u00a0data1/ })
+    ).toHaveAttribute('href', '/mainnet/scripts/Default%20Lock');
   });
 
   it('charts daily activity with the last day highlighted as the headline', async () => {
