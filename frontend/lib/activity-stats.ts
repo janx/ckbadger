@@ -69,10 +69,17 @@ export function scriptLabel(
   entry: Pick<ScriptCountEntry, 'name' | 'nameBy' | 'codeHash' | 'hashType'>
 ): string {
   const name = entry.name?.trim();
-  if (!name) return `${shortenHash(entry.codeHash, 'tight')} by ${entry.hashType}`;
+  // what follows the name or the code hash, the hash type with its `by` (and a name's separator),
+  // is one unit to the name rule that cuts the list's names (lib/name-cut.ts): whole, or not at
+  // all, never `0xc6d2…76af b…` (lane R, closing P1-4)
+  if (!name) return `${shortenHash(entry.codeHash, 'tight')} ${unbroken(`by ${entry.hashType}`)}`;
   // the code the pair runs, by another reference than the registry's: "xUDT · by data2"
-  return withNameBy(name, entry.nameBy);
+  const named = withNameBy(name, entry.nameBy);
+  return named === name ? name : `${name} ${unbroken(named.slice(name.length + 1))}`;
 }
+
+/** A phrase as one word: its spaces no-break, so neither the name rule nor a line breaks it. */
+const unbroken = (phrase: string) => phrase.replaceAll(' ', '\u00a0');
 
 /** How many scripts the route names before its rest (`scriptRest`): its `SCRIPT_TOP`. */
 const SCRIPT_TOP = 5;

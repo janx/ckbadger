@@ -4,7 +4,7 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { cutNames } from '@/lib/name-cut';
 import { ELLIPSIS } from '@/lib/shorten';
-import { textPx } from '@/lib/type-metrics';
+import { foreignTextPx, textPx } from '@/lib/type-metrics';
 
 /**
  * Gate for the one rule that cuts names shown together where their difference is kept (polish
@@ -23,10 +23,10 @@ type Allowlist = Readonly<Record<string, readonly string[]>>;
 /** The places names are cut by the rule, and why each is a set of names shown together. */
 const SITES: Allowlist = {
   'components/home/ranked-bars.tsx': [
-    'a ranked list’s rows, the home page’s By type and By script: `.bit Time Index State` and `.bit Time Info` read `.bit Time Ind…` twice at 47.46 %',
+    'a ranked list’s rows, the home page’s By type and By script, two lines a name: `.bit Time Index State` and `.bit Time Info` read `.bit Time Ind…` twice at 47.46 %',
   ],
   'components/transaction/script-group-matrix.tsx': [
-    'the evidence matrix’s cell heads, what each cell holds: two cells read `.bit Tim…`',
+    'the evidence matrix’s cell heads, what each cell holds, one line: two cells read `.bit Tim…`',
   ],
 };
 
@@ -153,40 +153,120 @@ describe('one rule cuts names shown together (polish 6.4)', () => {
 
 /**
  * The rule's promises over the sets an independent reading built to break it (READ-O O8), at the
- * rooms its sites give (the matrix head's 68 px, the home labels' 109 px at 13 px) and tighter:
- * a name drawn is never wider than its room, never an ellipsis alone, and two names whose words
- * differ never read the same.
+ * rooms its sites give (the matrix head's 68 px at 12 px; the home labels at 13 px, from the
+ * 109 px lane O measured to the 163.8 px of a 21-glyph name) and tighter, on one line and on two:
+ * a line drawn is never wider than its room, never an ellipsis alone, never more lines than the
+ * site gives, and two names whose words differ never read the same.
+ *
+ * Lane R (closing P1-4: `Bitcoin SPV T…`, `0xc6d2…76af b…` at 1440) adds the reading's own: a cut
+ * ends on a whole word. Where the site gives two lines and every word of the set fits a line
+ * between two ellipses, every line is whole words of its name, a shortened id is drawn whole, a
+ * phrase bound by no-break spaces (`by type`) whole or not at all; and a name takes its second line
+ * only where no one line of whole words tells it apart.
  */
-describe('the name rule keeps its promises (READ-O O8)', () => {
+describe('the name rule keeps its promises (READ-O O8, lane R)', () => {
+  const NBSP = '\u00a0';
   const SETS: readonly (readonly string[])[] = [
     ['.bit Time Index State', '.bit Time Info'],
     ['.bit Time Index', '.bit Time Index State', '.bit Time Index State Extra Long'],
     ['Pool Bravocharliedelta1', 'Pool Bravocharliedelta2'],
     [`0x1234${ELLIPSIS}abcd by type`, `0x1234${ELLIPSIS}abcd by data1`],
+    [`0x1234${ELLIPSIS}abcd by${NBSP}type`, `0x1234${ELLIPSIS}abcd by${NBSP}data1`],
     ['xUDT · by data2', 'xUDT'],
+    [`xUDT ·${NBSP}by${NBSP}data2`, 'xUDT'],
     ['Default Lock ', 'Default Lock'],
     ['.bit Time Index State', '.bit Time Info', 'Default Lock', 'plain', 'Spore Cluster'],
+    // the home page's By script list on 2026-11-28 (the closing review's names)
+    [
+      '.bit Time Index State',
+      '.bit Time Info',
+      'Bitcoin SPV Type Lock',
+      `0xc6d2${ELLIPSIS}76af by${NBSP}type`,
+      `0x578e${ELLIPSIS}f12b by${NBSP}type`,
+      '6 others',
+    ],
+    ['Alpha Bravocharliedelta', 'Alpha Echo'],
   ];
   const ROOMS: readonly [number, number][] = [
     [12, 68],
     [13, 109.2],
+    [13, 116.4],
+    [13, 163.8],
     [12, textPx(12, 12)],
     [12, textPx(10, 12)],
   ];
   const sameWords = (a: string, b: string) =>
     a.split(' ').filter(Boolean).join(' ') === b.split(' ').filter(Boolean).join(' ');
+  const wordsOf = (name: string) => name.split(' ').filter(Boolean);
+  const isId = (word: string) => {
+    const at = word.indexOf(ELLIPSIS);
+    return at > 0 && at < word.length - 1;
+  };
+  /** Whether a line is whole words of the name, in its order, joined by spaces or one ellipsis. */
+  const wholeWords = (line: string, words: readonly string[]): boolean => {
+    let at = 0;
+    let next = 0;
+    if (line.startsWith(ELLIPSIS)) at = 1;
+    while (at < line.length) {
+      const i = words.findIndex((w, j) => j >= next && line.startsWith(w, at));
+      if (i < 0) return false;
+      at += words[i].length;
+      next = i + 1;
+      if (at === line.length) return true;
+      if (line[at] === ' ' || line[at] === ELLIPSIS) at += 1;
+      else return false;
+    }
+    return true;
+  };
+  const drawnWhole = (name: string, shown: readonly string[]) =>
+    shown.every((line) => wholeWords(line, wordsOf(name))) &&
+    wordsOf(name)
+      .filter(isId)
+      .every((id) => shown.some((line) => line.includes(id)));
+
+  it('reads a line as whole words only where it is', () => {
+    const words = wordsOf(`.bit Time Index State`);
+    expect(wholeWords(`.bit${ELLIPSIS}Index State`, words)).toBe(true);
+    expect(wholeWords(`${ELLIPSIS}Index${ELLIPSIS}`, words)).toBe(true);
+    expect(wholeWords(`.bit Time Ind${ELLIPSIS}`, words)).toBe(false);
+    expect(wholeWords(`Bitcoin SPV T${ELLIPSIS}`, wordsOf('Bitcoin SPV Type Lock'))).toBe(false);
+    expect(
+      wholeWords(`0xc6d2${ELLIPSIS}76af b${ELLIPSIS}`, wordsOf(`0xc6d2${ELLIPSIS}76af by type`))
+    ).toBe(false);
+  });
 
   for (const set of SETS)
     for (const [px, room] of ROOMS)
-      it(`${set.join(' | ')} at ${room.toFixed(1)} px`, () => {
-        const cut = cutNames(set, px, room);
-        for (const [name, shown] of cut) {
-          expect(textPx([...shown].length, px), name).toBeLessThanOrEqual(room + 1e-9);
-          expect(shown.replaceAll(ELLIPSIS, '').trim(), name).not.toBe('');
-        }
-        const names = [...cut.keys()];
-        for (const a of names)
-          for (const b of names)
-            if (a !== b && !sameWords(a, b)) expect(cut.get(a), `${a} / ${b}`).not.toBe(cut.get(b));
-      });
+      for (const lines of [1, 2] as const)
+        it(`${set.join(' | ')} at ${room.toFixed(1)} px, ${lines} line${lines > 1 ? 's' : ''}`, () => {
+          const cut = cutNames(set, px, room, lines);
+          for (const [name, shown] of cut) {
+            expect(shown.length, name).toBeGreaterThan(0);
+            expect(shown.length, name).toBeLessThanOrEqual(lines);
+            for (const line of shown) {
+              expect(foreignTextPx(line, px), name).toBeLessThanOrEqual(room + 1e-9);
+              expect(line.replaceAll(ELLIPSIS, '').trim(), name).not.toBe('');
+            }
+          }
+          const names = [...cut.keys()];
+          for (const a of names)
+            for (const b of names)
+              if (a !== b && !sameWords(a, b))
+                expect(cut.get(a)!.join('\n'), `${a} / ${b}`).not.toBe(cut.get(b)!.join('\n'));
+          // lane R: whole words, where the site gives two lines and every word fits one
+          const everyWordFits = set.every((name) =>
+            wordsOf(name).every(
+              (w) => foreignTextPx(`${ELLIPSIS}${w}${ELLIPSIS}`, px) <= room + 1e-9
+            )
+          );
+          if (lines === 2 && everyWordFits) {
+            const one = cutNames(set, px, room, 1);
+            for (const [name, shown] of cut) {
+              expect(drawnWhole(name, shown), `${name} → ${shown.join(' / ')}`).toBe(true);
+              // the second line only where one line of whole words cannot tell it apart
+              if (shown.length === 2)
+                expect(drawnWhole(name, one.get(name)!), `${name}: one line would do`).toBe(false);
+            }
+          }
+        });
 });

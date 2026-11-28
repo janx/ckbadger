@@ -298,6 +298,32 @@ describe('CkbytesSection', () => {
     );
   });
 
+  // Lane R (closing A2): on a phone the DAO item broke inside each of its parts, `DAO / free`,
+  // `9.11B / CKB`, `18.20% · 9.12B in all DAO / cells`, three columns of two lines beside its
+  // swatch. Each part is one unit, the item wraps between its parts, and its swatch stands on its
+  // first line.
+  it('keeps each part of a legend item whole: the item wraps between its parts', async () => {
+    render(<CkbytesSection />);
+    await screen.findByRole('img', { name: /^Knowledge/ });
+    for (const name of ['Knowledge', 'Free', 'DAO free']) {
+      const item = document.querySelector(`[data-legend="${name}"]`) as HTMLElement;
+      const [swatch, parts] = Array.from(item.children) as HTMLElement[];
+      expect(swatch).toHaveAttribute('aria-hidden', 'true');
+      // on the first line's baseline, not centred on the item's lines
+      expect(swatch).not.toHaveClass('self-center');
+      expect(swatch).toHaveClass('shrink-0');
+      expect(parts).toHaveClass('flex', 'flex-wrap', 'min-w-0');
+      const [label, amount, note] = Array.from(parts.children) as HTMLElement[];
+      expect(label).toHaveTextContent(new RegExp(`^${name}$`));
+      expect(label).toHaveClass('whitespace-nowrap');
+      // the amount with its unit
+      expect(amount).toHaveTextContent(/^[\d.,]+[kMBT]? CKB$/);
+      expect(amount).toHaveClass('whitespace-nowrap');
+      // the note one unit where its line holds it, wrapping between its words only where wider
+      expect(note).toHaveClass('max-w-full');
+    }
+  });
+
   it('uses raw allocation amounts for widths, including zero and a share below label precision', async () => {
     serveAllocation({
       ...ckbytesAllocation,
@@ -470,6 +496,27 @@ describe('CkbytesSection', () => {
       'href',
       '/mainnet/dao'
     );
+  });
+
+  // Lane R (closing A7): beside the two tiles the DAO block's title stood 3.6 px above theirs (a
+  // tile's title is set down to its headline's line by its caption; the block's is at its top), and
+  // its three figures stood in two columns, the third alone under the first. The row's items stand
+  // on their first baselines; the figures are one row, wrapping by whole figures where the block is
+  // narrower than the three.
+  it('stands the DAO block on the tiles’ baseline, its three figures one row', async () => {
+    render(<CkbytesSection />);
+    const dao = screen.getByTestId('home-dao');
+    await within(dao).findByTestId('home-dao-deposited');
+    const row = dao.parentElement as HTMLElement;
+    expect(row).toContainElement(screen.getByTestId('home-knowledge-change'));
+    expect(row).toHaveClass('items-baseline');
+    // its head a tile's caption column: the title and its line under it, no gap between them
+    const head = within(dao).getByText('Nervos DAO').parentElement as HTMLElement;
+    expect(head.className).not.toMatch(/\bgap-/);
+    const figures = dao.querySelector('dl') as HTMLElement;
+    expect(figures).toHaveClass('flex', 'flex-wrap');
+    expect(figures).not.toHaveClass('grid-cols-2');
+    expect(figures.children).toHaveLength(3);
   });
 
   it('states no depositor change when there is no previous day to compare with', async () => {

@@ -1035,11 +1035,10 @@ export function PipelinePanel() {
         }
         args={<PipelineTip snapshot={data} />}
         note={
-          <Link
-            href="/blocks"
-            className="text-interactive hover:text-jade text-small font-mono transition-colors"
-          >
-            all blocks →
+          // a way onward in the onward look, the page's other ways onward's ink (lane R, closing
+          // A14: it wore the interactive blue, the pipeline's `pending` beside it)
+          <Link href="/blocks" look="onward" className="text-small">
+            all blocks
           </Link>
         }
       />

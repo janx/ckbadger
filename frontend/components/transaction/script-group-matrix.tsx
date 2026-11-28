@@ -216,10 +216,12 @@ export function ScriptGroupMatrix({
   const template = `${SCRIPT_W}px ${WITNESS_W}px ${cellsWidth}px minmax(${CODE_MIN}px, 1fr)`;
   const cellTemplate = widths.map((w) => `${w}px`).join(' ');
   const index = new Map(order.flatMap((c, i) => (c ? [[c.id, i] as const] : [])));
+  // the head's one line: a name that cannot be told apart in it is cut inside a word there
   const tops = cutNames(
     order.flatMap((c) => (c ? [c.top] : [])),
     fontPx('meta'),
-    TOP_W
+    TOP_W,
+    1
   );
   for (const g of groups) {
     if (g.cellIds.length === 0) throw new Error(`${txHash}: script group ${g.id} has no cells`);
@@ -279,7 +281,7 @@ export function ScriptGroupMatrix({
                     title={c.top}
                     className="text-text-dim text-meta max-w-[68px] whitespace-nowrap"
                   >
-                    {tops.get(c.top)}
+                    {tops.get(c.top)![0]}
                   </span>
                   {c.href ? (
                     <Link look="inline" href={c.href} title={c.title}>

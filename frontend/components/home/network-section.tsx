@@ -41,15 +41,17 @@ const DAYS = 14;
 
 /**
  * The Network section: four same-size small multiples, one data hue, under the command line
- * `■ network --days 14` (rubbing × Song print, phase 5, H2) — the flag is the window the daily
- * figures show.
+ * `■ network` (rubbing × Song print, phase 5, H2). It said `--days 14`, the window of three of its
+ * figures, over a fourth, Transactions, per hour over 24 h by default with its own range (lane R,
+ * closing P2-16): a heading's argument is true of everything under it, or it is not said. Each
+ * figure names its window under its headline and its days on its axis.
  */
 export function NetworkSection() {
   return (
     <section aria-labelledby="home-network-heading" className="flex flex-col gap-[18px]">
       {/* C10: one "tap or hover" for the four figures, by the heading. */}
       <div className={SECTION_HEAD_CLASS}>
-        <SectionHeading id="home-network-heading" command="network" args={`--days ${DAYS}`} />
+        <SectionHeading id="home-network-heading" command="network" />
         <TapOrHoverHint className={SECTION_HINT_CLASS} />
       </div>
       <div className={SMALL_MULTIPLES_CLASS}>

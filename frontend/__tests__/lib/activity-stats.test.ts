@@ -74,8 +74,9 @@ describe('scriptShares', () => {
       'Bitcoin SPV Type Lock',
       '.bit Lock',
       // U-09 (re-pinned): a share bar's label in the home stats card, the tight size; re-pinned
-      // again (lane rd/api-lock-names): an unnamed script is its code hash and its hash type
-      '0xeeee…0000 by type',
+      // again (lane rd/api-lock-names): an unnamed script is its code hash and its hash type;
+      // re-pinned on purpose (lane R, closing P1-4): `by type` one unit, bound by a no-break space
+      '0xeeee…0000 by\u00a0type',
     ]);
     expect(s.others).toEqual({ scripts: 2, count: 4, share: 4 / 9063 });
   });
@@ -94,7 +95,7 @@ describe('scriptShares', () => {
     });
     expect(s.top.map((r) => [r.key, r.label, r.hashType])).toEqual([
       ['0x9bd7000000000000:type', 'Default Lock', 'type'],
-      ['0x9bd7000000000000:data', '0x9bd7…0000 by data', 'data'],
+      ['0x9bd7000000000000:data', '0x9bd7…0000 by\u00a0data', 'data'],
     ]);
   });
 
@@ -134,7 +135,23 @@ describe('scriptLabel', () => {
         codeHash: '0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95',
         hashType: 'data1',
       })
-    ).toBe('0x50bd…1b95 by data1');
+    ).toBe('0x50bd…1b95 by\u00a0data1');
+  });
+
+  // Lane R (closing P1-4): the By script list wrote `0xc6d2…76af b…`. What follows a script's name
+  // or code hash, its hash type with its `by` (and the separator before a name's), is one unit to
+  // the name rule (lib/name-cut.ts), bound by no-break spaces: whole, or not at all
+  it('binds the hash type to its by, and a name’s to its separator', () => {
+    const label = (name: string | null, nameBy: string | null = null) =>
+      scriptLabel({
+        name,
+        nameBy,
+        codeHash: '0xc6d2000000000000000000000000000000000000000000000000000000076af',
+        hashType: 'type',
+      });
+    expect(label(null)).toBe('0xc6d2…76af by\u00a0type');
+    expect(label('xUDT', 'data2')).toBe('xUDT ·\u00a0by\u00a0data2');
+    expect(label('Bitcoin SPV Type Lock')).toBe('Bitcoin SPV Type Lock');
   });
 });
 

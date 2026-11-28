@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import Link from '@/components/ui/link';
 import { BarChart, ChartFigure, type Bar } from '@/components/home/mini-chart';
-import { RankedBars, type RankedRow } from '@/components/home/ranked-bars';
+import { RankedPair, type RankedRow } from '@/components/home/ranked-bars';
 import {
   ACTIVITY_HEAD_CLASS,
   SectionHeading,
@@ -25,7 +25,14 @@ import { countNoun, formatCount } from '@/lib/format-count';
 
 const TYPE_BREAKDOWN = '/charts/activity-type-breakdown';
 
-/** `activity --24 h`: three KPIs, ranked types and scripts, and the daily activity chart. */
+/** The days the daily activity figure reads and draws: the last 30 complete days. */
+const DAILY_DAYS = 30;
+
+/**
+ * `activity --24 h`: the last 24 hours' KPIs and ranked types and scripts; then, under a command
+ * line of its own, `activity --days 30`, the daily activity chart (lane R, closing P2-16: the
+ * thirty days stood under `--24 h`; a heading's argument is true of everything under it).
+ */
 export function ActivityStats() {
   const { data, error } = useQuery({
     queryKey: ['activity-summary-24h'],
@@ -60,6 +67,9 @@ export function ActivityStats() {
       {/* an empty-state line, the reading ink (BRIEF-ink-size-roles item 3) */}
       {d.state === 'empty' && <div className="text-small">{d.message}</div>}
       {d.state === 'ready' && <Summary view={d.view} />}
+      <div className="mt-[18px]">
+        <SectionHeading command="activity" args={`--days ${DAILY_DAYS}`} />
+      </div>
       <DailyActivityFigure />
     </div>
   );
@@ -141,21 +151,26 @@ function Summary({ view }: { view: SummaryView }) {
           {view.ckbMoved.text}
         </Kpi>
       </dl>
-      {/* the pair's one grid (lane K, 4.9): each list two of its rows, title and rows */}
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-x-10 gap-y-[22px]">
-        <RankedBars
-          testId="home-activity-types"
-          title={`By type, share of ${formatCount(view.activities, 'transaction')}`}
-          titleHref={TYPE_BREAKDOWN}
-          rows={view.types}
-        />
-        <RankedBars
-          testId="home-activity-scripts"
-          title={`By script, share of ${formatCount(view.scriptCalls, 'call')}`}
-          titleHref="/charts/most-utilized-scripts"
-          rows={view.scripts}
-        />
-      </div>
+      {/* the pair's one grid (lane K, 4.9): each list two of its rows, title and rows; side by
+          side where every name stands whole, the label columns the names' widths (lane R) */}
+      <RankedPair
+        lists={[
+          {
+            testId: 'home-activity-types',
+            title: 'By type, share of',
+            titleCount: formatCount(view.activities, 'transaction'),
+            titleHref: TYPE_BREAKDOWN,
+            rows: view.types,
+          },
+          {
+            testId: 'home-activity-scripts',
+            title: 'By script, share of',
+            titleCount: formatCount(view.scriptCalls, 'call'),
+            titleHref: '/charts/most-utilized-scripts',
+            rows: view.scripts,
+          },
+        ]}
+      />
     </>
   );
 }
@@ -198,8 +213,8 @@ export function dailyActivityView(days: DailyActivityStats[]): DailyView | null 
 
 function DailyActivityFigure() {
   const { data, error } = useQuery({
-    queryKey: ['home-daily-activity', 30],
-    queryFn: () => api.getDailyActivityStats(30),
+    queryKey: ['home-daily-activity', DAILY_DAYS],
+    queryFn: () => api.getDailyActivityStats(DAILY_DAYS),
     staleTime: 60_000,
     refetchInterval: 60_000,
   });
