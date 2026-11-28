@@ -49,7 +49,11 @@
  * where it had room for no whole word, `Inscripti…`).
  *
  * No line is drawn as an ellipsis alone. A room that cannot hold one grapheme and its ellipses is
- * refused. A caller writes the full name in the cut one's `title` (the one thing a title may carry
+ * refused. Two names whose words differ are drawn apart by every form; the last resort keeps the
+ * grapheme that tells them apart where it fits, and where it does not, two names can read the
+ * same: that they never do is held for the sets the gate gives (`__tests__/lib/name-cut-gate`,
+ * the registry's names two at a time at both sites' rooms among them), not by the rule in general
+ * (fix round, R5). A caller writes the full name in the cut one's `title` (the one thing a title may carry
  * beyond what is drawn).
  */
 import { ELLIPSIS } from '@/lib/shorten';
@@ -163,7 +167,11 @@ function differingWordCut(
       const cut = `${ELLIPSIS}${graphemes.slice(from).join('')}${more ? ELLIPSIS : ''}`;
       if (foreignTextPx(cut, px) <= room) return cut;
     }
-    return null;
+    // no end of it fits: its start, where what is kept reaches past the head it shares, so the
+    // grapheme that differs stands (fix round, R5: `Godwoken Challenge Lock` and `Godwoken
+    // Custodian Lock` both read `Godwoken…` at 68 px; now `…Challen…`, `…Custodi…`)
+    const kept = graphemesThatFit(word, px, room, 2);
+    return foreignGraphemes(kept).length > head ? `${ELLIPSIS}${kept}${ELLIPSIS}` : null;
   }
   // the word whole where it is the name's last: nothing follows it for an ellipsis to stand for
   // (fix round, R4: it read `…type…`)

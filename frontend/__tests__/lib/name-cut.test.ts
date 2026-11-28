@@ -189,6 +189,15 @@ describe('cutNames: the reading’s cases (READ-O O8)', () => {
     expect(cut.get(names[1])).toEqual([`${ELLIPSIS}data1`]);
   });
 
+  // Fix round, R5: where no end of the differing word fits, its start, so far as it keeps the
+  // grapheme that differs (both read `Godwoken…` at the matrix head's 68 px)
+  it('keeps the grapheme that tells two long differing words apart', () => {
+    const names = ['Godwoken Challenge Lock', 'Godwoken Custodian Lock'];
+    const cut = cutNames(names, 12, 68, 1);
+    expect(cut.get(names[0])).toEqual([`${ELLIPSIS}Challen${ELLIPSIS}`]);
+    expect(cut.get(names[1])).toEqual([`${ELLIPSIS}Custodi${ELLIPSIS}`]);
+  });
+
   it('cuts a long differing word at its head where two names share its head', () => {
     const cut = cutNames(['Pool Bravocharliedelta1', 'Pool Bravocharliedelta2'], 12, room(9), 1);
     expect(cut.get('Pool Bravocharliedelta1')).toEqual([`${ELLIPSIS}iedelta1`]);

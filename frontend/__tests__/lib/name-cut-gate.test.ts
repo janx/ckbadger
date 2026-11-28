@@ -284,3 +284,43 @@ describe('the name rule keeps its promises (READ-O O8, lane R)', () => {
                 ).toEqual(wordsOf(name));
         });
 });
+
+/**
+ * Fix round, R5: "two names whose words differ never read the same" is held for the sets the gate
+ * gives, not by the rule in general (its last resort can cut two names to one reading). So the
+ * registry's own names (docs/metadata/scripts, every `name`) are a set of the gate, two at a time,
+ * at the rooms of the two sites that cut them: the evidence matrix head (68 px at 12 px, one line)
+ * and the ranked list's label (its 163.8 px budget, and the 153 px a 320 px desktop window leaves
+ * it, at 13 px, two lines). A new name that reads as another beside it fails here.
+ */
+describe('the registry’s names, two at a time, never read the same (fix round, R5)', () => {
+  const dir = join(__dirname, '..', '..', '..', 'docs', 'metadata', 'scripts');
+  const names = readdirSync(dir)
+    .filter((file) => file.endsWith('.toml'))
+    .map((file) => {
+      const name = /^name\s*=\s*"(.*)"\s*$/m.exec(readFileSync(join(dir, file), 'utf8'));
+      if (name === null) throw new Error(`${file}: the registry entry names no script`);
+      return name[1];
+    });
+
+  it('reads every name of the registry', () => {
+    expect(names.length).toBeGreaterThan(70);
+    expect(names).toContain('.bit Time Index State');
+  });
+
+  for (const [px, room, lines] of [
+    [12, 68, 1],
+    [13, 163.8, 2],
+    [13, 153, 2],
+  ] as const)
+    it(`at ${room} px at ${px} px, ${lines} line${lines > 1 ? 's' : ''}`, () => {
+      const same: string[] = [];
+      for (let i = 0; i < names.length; i++)
+        for (let j = i + 1; j < names.length; j++) {
+          const cut = cutNames([names[i], names[j]], px, room, lines);
+          const a = cut.get(names[i])!.join('\n');
+          if (a === cut.get(names[j])!.join('\n')) same.push(`${names[i]} / ${names[j]}: ${a}`);
+        }
+      expect(same).toEqual([]);
+    });
+});
