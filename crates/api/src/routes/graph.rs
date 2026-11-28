@@ -9,7 +9,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::response::{ok, ApiError, ApiResult, ApiRouteError};
-use crate::routes::proposal_window::{block_proposal_zone, resolve_committed_txs, ZoneProposal};
+use crate::routes::proposal_window::{
+    canonical_zone, resolve_block_proposals, ProposalCommitment, ZoneProposal,
+};
 use crate::routes::tx_lookup::{fetch_transaction_lookup, pending_transaction_resource_error};
 use crate::utils::{parse_hash32, parse_output_index, validate_block_number};
 use crate::AppState;
@@ -587,6 +589,9 @@ pub struct ProposalGraphResponse {
 pub struct ProposalGraphMetadata {
     pub source_block: i64,
     pub total_proposals: i32,
+    /// Proposals whose id names a transaction committed inside this block's
+    /// window (the graph's commit blocks); a copy committed outside it, on
+    /// another block's proposal, has its node and no "commits" link.
     pub committed_count: i32,
     pub commitment_window: ProposalCommitmentWindow,
 }
@@ -621,21 +626,36 @@ async fn get_proposal_graph(
     let earliest_commit = block_number + window.closest();
     let latest_commit = block_number + window.farthest();
 
-    // Get the block's full proposal zone (own + embedded uncles') from CKB store
-    let proposals: Vec<ZoneProposal> = if let Some(ref ckb_store) = state.ckb_store {
-        if let Some(block_view) = ckb_store
-            .get_block_by_number(block_number as u64)
-            .map_err(ApiError::node_store)?
-        {
-            block_proposal_zone(&block_view)
-        } else {
-            Vec::new()
+    // The block's proposal zone (own + embedded uncles') and what every
+    // proposal committed: the one resolver the block page's rows, the proposal
+    // fees and the pipeline read (READ-Q Q3; it was the window scan, first
+    // match wins). Without the node reader the zone is unknown: no proposals.
+    let resolved: Vec<(ZoneProposal, Vec<ProposalCommitment>)> = match state.ckb_store.clone() {
+        Some(node) => {
+            let store = state.store.clone();
+            tokio::task::spawn_blocking(move || -> Result<_, String> {
+                let tip = store
+                    .get_sync_tip_block()
+                    .map_err(|e| format!("block {block_number} graph: sync tip read: {e}"))?
+                    .ok_or_else(|| {
+                        format!("block {block_number} graph: indexed block exists without a tip")
+                    })?
+                    .0;
+                let zone = canonical_zone(&node, &store, tip, block_number)?;
+                let commitments =
+                    resolve_block_proposals(&store, window, block_number, &zone, |n| {
+                        canonical_zone(&node, &store, tip, n)
+                    })?;
+                Ok(zone.into_iter().zip(commitments).collect())
+            })
+            .await
+            .map_err(|e| ApiError::internal(format!("block {block_number} graph task: {e}")))?
+            .map_err(ApiError::internal)?
         }
-    } else {
-        Vec::new()
+        None => Vec::new(),
     };
 
-    let proposals_count = proposals.len() as i32;
+    let proposals_count = resolved.len() as i32;
 
     let mut nodes = Vec::new();
     let mut links = Vec::new();
@@ -656,65 +676,69 @@ async fn get_proposal_graph(
     let mut commit_blocks_seen: HashMap<i64, i32> = HashMap::new();
     let mut committed_count = 0;
 
-    // Resolve every proposal's committing transaction through the shared
-    // commit-window helper (same path as /blocks/{id}/proposals). A proposal
-    // short id is the first 10 bytes of the tx hash.
-    let short_ids: Vec<Vec<u8>> = proposals.iter().map(|p| p.short_id.clone()).collect();
-    let commitments: Vec<Option<(Vec<u8>, i64)>> = match state.ckb_store {
-        Some(ref ckb_store) => resolve_committed_txs(ckb_store, window, block_number, &short_ids)
-            .map_err(ApiError::node_store)?,
-        // Without the reader `proposals` is already empty; keep the shape.
-        None => vec![None; short_ids.len()],
-    };
-
-    for (proposal, found_tx) in proposals.iter().zip(commitments) {
-        let proposal_id = &proposal.short_id;
-        let proposal_id_hex = format!("0x{}", hex::encode(proposal_id));
-
-        if let Some((tx_hash, commit_block)) = found_tx {
-            let tx_hash_hex = format!("0x{}", hex::encode(&tx_hash));
-            let distance = commit_block - block_number;
-
-            let proposal_node_id = format!("proposal-{}", proposal_id_hex);
-            nodes.push(GraphNode {
-                id: proposal_node_id.clone(),
-                node_type: "proposal".to_string(),
-                label: format!(
-                    "...{}",
-                    &proposal_id_hex[proposal_id_hex.len().saturating_sub(8)..]
-                ),
-                data: serde_json::json!({
-                    "proposalId": proposal_id_hex,
-                    "txHash": tx_hash_hex,
-                    "commitBlock": commit_block,
-                    "distance": distance,
-                    // Names the embedded uncle when the id came from its
-                    // proposal zone rather than the source block's own.
-                    // `null` for a directly proposed id.
-                    "proposedInUncle": proposal.uncle.as_ref().map(|uncle| {
-                        serde_json::json!({
-                            "blockNumber": uncle.number,
-                            "blockHash": format!("0x{}", hex::encode(uncle.hash)),
-                        })
-                    }),
+    // One node a proposal whose id names a committed transaction, each such
+    // transaction in its `commitments` (inside the window or outside it, and
+    // the other block's proposal it was committed on, as the block page says);
+    // a "commits" link to each commit block inside the window, the graph's.
+    for (proposal, commitments) in &resolved {
+        if commitments.is_empty() {
+            continue;
+        }
+        let proposal_id_hex = format!("0x{}", hex::encode(&proposal.short_id));
+        let proposal_node_id = format!("proposal-{}", proposal_id_hex);
+        nodes.push(GraphNode {
+            id: proposal_node_id.clone(),
+            node_type: "proposal".to_string(),
+            label: format!(
+                "...{}",
+                &proposal_id_hex[proposal_id_hex.len().saturating_sub(8)..]
+            ),
+            data: serde_json::json!({
+                "proposalId": proposal_id_hex,
+                "commitments": commitments.iter().map(|c| serde_json::json!({
+                    "txHash": format!("0x{}", hex::encode(c.tx_hash)),
+                    "commitBlock": c.block_number,
+                    "distance": c.block_number - block_number,
+                    "inWindow": c.in_window,
+                    "committedOn": c.committed_on.as_ref().map(|hit| serde_json::json!({
+                        "blockNumber": hit.block_number,
+                        "uncle": hit.uncle.as_ref().map(|uncle| serde_json::json!({
+                            "number": uncle.number,
+                            "hash": format!("0x{}", hex::encode(uncle.hash)),
+                        })),
+                    })),
+                })).collect::<Vec<_>>(),
+                // Names the embedded uncle when the id came from its
+                // proposal zone rather than the source block's own.
+                // `null` for a directly proposed id.
+                "proposedInUncle": proposal.uncle.as_ref().map(|uncle| {
+                    serde_json::json!({
+                        "blockNumber": uncle.number,
+                        "blockHash": format!("0x{}", hex::encode(uncle.hash)),
+                    })
                 }),
-            });
+            }),
+        });
 
+        links.push(GraphLink {
+            source: source_block_id.clone(),
+            target: proposal_node_id.clone(),
+            link_type: "proposes".to_string(),
+        });
+
+        let mut in_window = false;
+        for commitment in commitments.iter().filter(|c| c.in_window) {
+            in_window = true;
+            *commit_blocks_seen
+                .entry(commitment.block_number)
+                .or_insert(0) += 1;
             links.push(GraphLink {
-                source: source_block_id.clone(),
-                target: proposal_node_id.clone(),
-                link_type: "proposes".to_string(),
-            });
-
-            *commit_blocks_seen.entry(commit_block).or_insert(0) += 1;
-
-            let commit_block_id = format!("commit-block-{}", commit_block);
-            links.push(GraphLink {
-                source: proposal_node_id,
-                target: commit_block_id,
+                source: proposal_node_id.clone(),
+                target: format!("commit-block-{}", commitment.block_number),
                 link_type: "commits".to_string(),
             });
-
+        }
+        if in_window {
             committed_count += 1;
         }
     }

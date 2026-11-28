@@ -41,7 +41,7 @@ function blk(n: number, o: BlkOpts = {}): PipelineBlock {
         uncleIndex: null,
         state,
         txHash: null,
-        committedBlock: null,
+        commitments: [],
       })
     ),
     uncles: [],

@@ -3920,9 +3920,23 @@ interface PipelineProposal {
   /** Index into `PipelineBlock.uncles`; null = the block's own proposal. */
   uncleIndex: number | null;
   state: PipelineProposalState;
-  /** The committed tx, or the matching pool tx; null when neither is known. */
+  /**
+   * The tx the chip links to: the first committed tx its id names (chain order), or the matching
+   * pool tx; null when neither is known.
+   */
   txHash: string | null;
-  committedBlock: number | null;
+  /**
+   * Every committed tx its id names, in chain order, each with its block and, when another block's
+   * proposal is the one it was committed on (an uncle's copy of a proposal the chain already had, a
+   * re-proposal), that block (lane Q fix round, READ-Q Q3: the block page's one resolver).
+   */
+  commitments: PipelineCommitment[];
+}
+
+interface PipelineCommitment {
+  txHash: string;
+  block: number;
+  committedOn: { block: number; uncleNumber: number | null } | null;
 }
 
 interface PipelineProposedIn {
@@ -4501,6 +4515,7 @@ export type {
   PipelineBlockRef,
   PipelineProposalState,
   PipelineProposal,
+  PipelineCommitment,
   PipelineProposedIn,
   PipelineCyclesStatus,
   PipelineTx,

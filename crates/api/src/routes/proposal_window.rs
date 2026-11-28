@@ -6,15 +6,17 @@
 //! `/transactions/{hash}/lifecycle`:
 //! - which short ids a block proposes ([`block_proposal_zone`]: its own
 //!   proposals plus those of the uncles it embeds),
-//! - which transaction a proposal's window committed, over the window's
-//!   blocks ([`resolve_committed_txs`], [`resolve_committed_txs_with`]),
 //! - which committed transactions a short id names, wherever the chain
 //!   committed them ([`named_commitments`], over the store's hash-prefix
 //!   read: a block's proposal rows, whose transaction may have been committed
 //!   before the window opened, on an earlier proposal), and
 //! - which proposal a commitment was made on ([`earliest_proposal_in_window`]),
 //!
-//! put together by [`resolve_proposals`].
+//! put together by [`resolve_proposals`] ([`resolve_block_proposals`] over the
+//! store and the node): the one answer to "which transactions did this
+//! block's proposals commit" under all four routes that say it (READ-Q Q3;
+//! POSTMORTEM API-012, "two endpoints, one fact": the window scan the other
+//! three kept, first match wins and a cellbase counting, is gone).
 //!
 //! Keeping one implementation of each is what stops the endpoints from
 //! disagreeing about the same chain data. The window itself is the chain's
@@ -23,6 +25,7 @@
 
 use ckb_store_reader::CkbChainReader;
 use ckb_types::prelude::*;
+use ckbadger_store::CkbadgerStore;
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
@@ -114,77 +117,6 @@ pub(crate) fn zone_from_rows(
 pub(crate) fn cellbase_reward_target(window: ProposalWindow, number: i64) -> Option<i64> {
     let target = number - (window.farthest() + 1);
     (target > 0).then_some(target)
-}
-
-/// The transaction that committed a proposal, `(tx_hash, committing block
-/// number)`; `None` while no block in the window (yet) committed it.
-pub(crate) type Commitment = Option<(Vec<u8>, i64)>;
-
-/// Resolve each proposal short id of `proposer_block` to the transaction that
-/// commits it, index-aligned with `short_ids`, reading the window blocks from
-/// the node DB by number.
-///
-/// Semantics are [`resolve_committed_txs_with`]'s. A missing window block (a
-/// tip-adjacent window extending past the chain head) is skipped: proposals
-/// unresolved within the blocks that exist stay `None`, which is honest
-/// not-yet-committed data, not a fallback. A window block the node stores but
-/// that cannot be read aborts the scan with the reader's error.
-pub(crate) fn resolve_committed_txs(
-    ckb_store: &CkbChainReader,
-    window: ProposalWindow,
-    proposer_block: i64,
-    short_ids: &[Vec<u8>],
-) -> anyhow::Result<Vec<Commitment>> {
-    let block_tx_hashes = |number: i64| -> anyhow::Result<Option<Vec<[u8; 32]>>> {
-        Ok(ckb_store.get_block_by_number(number as u64)?.map(|block| {
-            block
-                .transactions()
-                .iter()
-                .map(|tx| tx.hash().unpack())
-                .collect()
-        }))
-    };
-    resolve_committed_txs_with(window, proposer_block, short_ids, block_tx_hashes)
-}
-
-/// The one commitment rule, over any source of block transaction hashes.
-///
-/// Scan the commitment window `proposer_block + closest ..= proposer_block +
-/// farthest` in chain order — blocks ascending, transactions in in-block
-/// order — and the FIRST transaction whose hash starts with the short id wins.
-/// `block_tx_hashes(n)` yields block `n`'s transaction hashes, `Ok(None)` for
-/// a block that does not exist (yet), or an error that aborts the scan.
-pub(crate) fn resolve_committed_txs_with<H, E>(
-    window: ProposalWindow,
-    proposer_block: i64,
-    short_ids: &[Vec<u8>],
-    mut block_tx_hashes: impl FnMut(i64) -> Result<Option<H>, E>,
-) -> Result<Vec<Commitment>, E>
-where
-    H: AsRef<[[u8; 32]]>,
-{
-    let mut resolved: Vec<Commitment> = vec![None; short_ids.len()];
-    if short_ids.is_empty() {
-        return Ok(resolved);
-    }
-
-    for commit_block_num in window.commit_range(proposer_block) {
-        if resolved.iter().all(Option::is_some) {
-            break;
-        }
-        let Some(tx_hashes) = block_tx_hashes(commit_block_num)? else {
-            continue;
-        };
-        for tx_hash in tx_hashes.as_ref() {
-            for (i, short_id) in short_ids.iter().enumerate() {
-                if resolved[i].is_none() && tx_hash[..short_id.len()] == short_id[..] {
-                    resolved[i] = Some((tx_hash.to_vec(), commit_block_num));
-                }
-            }
-        }
-    }
-
-    Ok(resolved)
 }
 
 /// The canonical transactions a proposal short id names, in chain order (block,
@@ -421,6 +353,73 @@ pub(crate) fn resolve_proposals<E>(
         .collect()
 }
 
+/// Canonical block `number`'s proposal zone, read from the node's proposals
+/// and uncles rows only ([`zone_from_rows`]; READ-Q Q4: the whole block with
+/// its transactions was read for them): the block the node holds at that
+/// height must be the one the store indexed there (a reorg in flight between
+/// the two is an error naming both hashes). Above the store's tip is an error:
+/// every block a resolution reads is at or below a commitment the store holds.
+pub(crate) fn canonical_zone(
+    node: &CkbChainReader,
+    store: &CkbadgerStore,
+    tip: i64,
+    number: i64,
+) -> Result<Vec<ZoneProposal>, String> {
+    if number > tip {
+        return Err(format!("block {number} is above the canonical tip {tip}"));
+    }
+    let indexed = store
+        .get_block_header(number)
+        .map_err(|e| format!("block {number} header read: {e}"))?
+        .ok_or_else(|| format!("no canonical header at block {number} below tip {tip}"))?;
+    let hash = node
+        .get_block_hash(number as u64)
+        .map_err(|e| format!("canonical block {number}: CKB node store read failed: {e:#}"))?
+        .ok_or_else(|| format!("canonical block {number} is not in the node DB"))?;
+    if hash.as_slice() != indexed.hash.as_slice() {
+        return Err(format!(
+            "node block {number} 0x{} is not the indexed canonical block 0x{}",
+            hex::encode(hash),
+            hex::encode(&indexed.hash)
+        ));
+    }
+    let (own, uncles) = node
+        .get_block_proposal_rows(&hash)
+        .map_err(|e| format!("canonical block {number}: CKB node store read failed: {e:#}"))?
+        .ok_or_else(|| {
+            format!(
+                "canonical block {number} 0x{} is not in the node DB",
+                hex::encode(hash)
+            )
+        })?;
+    Ok(zone_from_rows(&own, uncles))
+}
+
+/// [`resolve_proposals`] over the store and the node, in the store's view up
+/// to `tip` (the request's pinned read): the candidates are the store's hash
+/// prefix read for every id of `zone` (one iterator), the range zones
+/// `zone_at`'s, which is [`canonical_zone`] or a cache of the same canonical
+/// zones (`/pipeline`'s loaded chain). Errors name the block.
+pub(crate) fn resolve_block_proposals(
+    store: &CkbadgerStore,
+    window: ProposalWindow,
+    block_number: i64,
+    zone: &[ZoneProposal],
+    zone_at: impl FnMut(i64) -> Result<Vec<ZoneProposal>, String>,
+) -> Result<Vec<Vec<ProposalCommitment>>, String> {
+    let candidates = store
+        .get_tx_locations_by_hash_prefixes(
+            &zone
+                .iter()
+                .map(|p| p.short_id.as_slice())
+                .collect::<Vec<_>>(),
+        )
+        .map_err(|e| format!("block {block_number} proposals: {e:#}"))?;
+    resolve_proposals(window, block_number, zone, &candidates, zone_at, |detail| {
+        format!("block {block_number} proposals: {detail}")
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -495,32 +494,6 @@ mod tests {
         })
         .unwrap_err();
         assert_eq!(err, "block 2 unavailable");
-    }
-
-    #[test]
-    fn commitment_is_the_first_matching_tx_in_chain_order() {
-        let tx = |prefix: u8, tail: u8| {
-            let mut hash = [tail; 32];
-            hash[..10].copy_from_slice(&[prefix; 10]);
-            hash
-        };
-        let blocks: std::collections::HashMap<i64, Vec<[u8; 32]>> = [
-            (102, vec![tx(9, 1)]),
-            // 103 does not exist (yet): skipped.
-            (104, vec![tx(7, 2), tx(7, 3)]),
-            (106, vec![tx(7, 4), tx(8, 5)]),
-        ]
-        .into();
-        let resolved = resolve_committed_txs_with(
-            window(),
-            100,
-            &[vec![7; 10], vec![8; 10], vec![6; 10]],
-            |n| Ok::<_, Infallible>(blocks.get(&n).map(Vec::as_slice)),
-        )
-        .unwrap();
-        assert_eq!(resolved[0], Some((tx(7, 2).to_vec(), 104)));
-        assert_eq!(resolved[1], Some((tx(8, 5).to_vec(), 106)));
-        assert_eq!(resolved[2], None);
     }
 
     #[test]

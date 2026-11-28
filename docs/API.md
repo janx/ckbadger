@@ -478,7 +478,9 @@ number + farthest`, `+2..=+10` on mainnet) committed it, else it was committed b
   the earliest in the committing block's proposal range, the one CKB pays the proposal reward for —
   when that is another block's (always when `inWindow` is false), `null` when it is this one. An
   empty list: no indexed block has committed a transaction under the id (its window may still be
-  open: `/proposal-fees` states `complete`). A committed transaction with no proposal
+  open: the answer's `window.closed` says). Every route that says what a proposal committed reads this
+  one resolver (`proposal_window::resolve_block_proposals`: `/proposal-fees`, `/graph/proposals`,
+  `/pipeline`). A committed transaction with no proposal
   in its range, or an index row not under its id, is a `500` naming it.
 
 ---
@@ -1180,7 +1182,12 @@ network store too), no re-sync:
 **Responses**
 
 - `GraphResponse` — `nodes: Vec<GraphNode>`, `links: Vec<GraphLink>` (each with id, node_type/link_type, JSON `data`)
-- `ProposalGraphResponse` — same + `metadata: ProposalGraphMetadata` (source_block, total_proposals, committed_count, commitment_window)
+- `ProposalGraphResponse` — same + `metadata: ProposalGraphMetadata` (source_block, total_proposals, committed_count, commitment_window).
+  The proposals and what they committed are the one resolver's (`proposal_window::resolve_block_proposals`,
+  as `/blocks/{id}/proposals`, `/proposal-fees` and `/pipeline`): a proposal node for each id that names
+  a committed transaction, its `data.commitments` every such transaction (`txHash`, `commitBlock`,
+  `distance`, `inWindow`, `committedOn`); a `commits` link and `committed_count` only for commitments
+  inside the window.
 
 ---
 

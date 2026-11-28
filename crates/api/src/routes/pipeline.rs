@@ -6,8 +6,11 @@
 //! functions, from chain data:
 //! - a block's proposal zone is [`block_proposal_zone`] (own proposals, then
 //!   the embedded uncles');
-//! - a proposal's state comes from the commitment window of the consensus
-//!   [`ProposalWindow`] and the committed transactions of the blocks in it;
+//! - a proposal's state comes from the one resolver of what a block's
+//!   proposals committed ([`resolve_block_proposals`], the block page's rows,
+//!   the proposal fees and the graph read it too: READ-Q Q3), committed when
+//!   its id names a committed transaction (inside its window or outside it),
+//!   else from the consensus [`ProposalWindow`] seen from the tip;
 //! - a committed transaction's `proposedIn` is the earliest proposal inside
 //!   `[c - farthest, c - closest]` — the proposal the proposal reward pays;
 //! - a cellbase pays block `X - (farthest + 1)`, cross-checked against the
@@ -51,8 +54,8 @@ use crate::pool::{HttpPoolSource, PoolSource, RawTxPool, TxPoolInfo};
 use crate::response::{ok, ApiError, ApiResult, ApiRouteError};
 use crate::routes::blocks::{fetch_block_economic_state, BlockEconomicState};
 use crate::routes::proposal_window::{
-    block_proposal_zone, cellbase_reward_target, earliest_proposal_in_window,
-    resolve_committed_txs_with, ZoneProposal,
+    block_proposal_zone, canonical_zone, cellbase_reward_target, earliest_proposal_in_window,
+    resolve_block_proposals, ProposalCommitment, ZoneProposal,
 };
 use crate::routes::transactions::{
     tx_cycles_status, tx_fee_rate, tx_fee_rate_value, tx_serialized_size_in_block, TxCyclesStatus,
@@ -262,8 +265,31 @@ pub struct PipelineProposal {
     /// Index into [`PipelineBlock::uncles`]; `None` for the block's own.
     pub uncle_index: Option<usize>,
     pub state: ProposalState,
+    /// The transaction the chip links to: the first its id names that the
+    /// chain committed (chain order), else the pool transaction it stages.
     pub tx_hash: Option<String>,
-    pub committed_block: Option<i64>,
+    /// Every committed transaction its id names, in chain order (RFC 0020: all
+    /// that share an id are proposed), each with its block and, when another
+    /// block's proposal is the one it was committed on (an uncle's copy of a
+    /// proposal the chain already had, a re-proposal), that block's.
+    pub commitments: Vec<PipelineCommitment>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PipelineCommitment {
+    pub tx_hash: String,
+    pub block: i64,
+    pub committed_on: Option<PipelineCommittedOn>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PipelineCommittedOn {
+    pub block: i64,
+    /// The uncle (its own number) that carried that proposal; `None` for the
+    /// block's own.
+    pub uncle_number: Option<i64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -377,6 +403,9 @@ struct LoadedBlock {
     header: CachedBlockHeader,
     body: NodeBody,
     txs: Option<Vec<TxIndexEntry>>,
+    /// A shown block's: what each proposal of its zone committed, index-aligned
+    /// with `body.zone` ([`resolve_block_proposals`]).
+    commitments: Option<Vec<Vec<ProposalCommitment>>>,
 }
 
 /// The chain the snapshot is derived from: the shown blocks plus the
@@ -490,6 +519,7 @@ fn load_chain(
                 header,
                 body,
                 txs,
+                commitments: None,
             },
         );
     }
@@ -501,6 +531,29 @@ fn load_chain(
             hex(&tip_hash),
             hex(&tip_block.hash)
         )));
+    }
+
+    // What each shown block's proposals committed: the one resolver (READ-Q
+    // Q3). A loaded block's zone is the store's canonical block's (C1), the
+    // zone `canonical_zone` reads; a range block older than the loaded chain
+    // (a copy of a proposal committed long before) is read by it.
+    let shown: Vec<i64> = blocks
+        .keys()
+        .copied()
+        .filter(|n| *n >= lowest_shown && *n > GENESIS)
+        .collect();
+    for number in shown {
+        let zone = blocks[&number].body.zone.clone();
+        let resolved =
+            resolve_block_proposals(store, window, number, &zone, |n| match blocks.get(&n) {
+                Some(loaded) => Ok(loaded.body.zone.clone()),
+                None => canonical_zone(ckb, store, tip, n),
+            })
+            .map_err(|e| ApiError::internal(format!("pipeline: {e}")))?;
+        let block = blocks.get_mut(&number).ok_or_else(|| {
+            ApiError::internal(format!("pipeline: shown block {number} was not loaded"))
+        })?;
+        block.commitments = Some(resolved);
     }
 
     Ok(LoadedChain { tip, blocks })
@@ -644,16 +697,6 @@ fn build_chain(
         }
     }
 
-    let tx_hashes_at = |n: i64| -> Result<Option<&[[u8; 32]]>, String> {
-        if n > chain.tip {
-            return Ok(None);
-        }
-        chain
-            .blocks
-            .get(&n)
-            .map(|b| Some(b.body.tx_hashes.as_slice()))
-            .ok_or_else(|| format!("block {n} inside a commitment window was not loaded"))
-    };
     let zone_at = |n: i64| -> Result<Option<&[ZoneProposal]>, String> {
         chain
             .blocks
@@ -682,20 +725,31 @@ fn build_chain(
             ));
         }
 
-        // Proposals and their commitments.
-        let short_ids: Vec<Vec<u8>> = block.body.zone.iter().map(|p| p.short_id.clone()).collect();
-        let commitments = resolve_committed_txs_with(window, number, &short_ids, &tx_hashes_at)?;
+        // Proposals and what they committed (the one resolver, at load).
+        let resolved = block.commitments.as_ref().ok_or_else(|| {
+            format!("shown block {number} was loaded without its proposals' commitments")
+        })?;
         let proposals = block
             .body
             .zone
             .iter()
-            .zip(commitments)
-            .map(|(proposal, commitment)| PipelineProposal {
+            .zip(resolved)
+            .map(|(proposal, commitments)| PipelineProposal {
                 short_id: hex(&proposal.short_id),
                 uncle_index: proposal.uncle.as_ref().map(|u| u.index),
-                state: proposal_state(window, chain.tip, number, commitment.is_some()),
-                tx_hash: commitment.as_ref().map(|(tx_hash, _)| hex(tx_hash)),
-                committed_block: commitment.map(|(_, block)| block),
+                state: proposal_state(window, chain.tip, number, !commitments.is_empty()),
+                tx_hash: commitments.first().map(|c| hex(&c.tx_hash)),
+                commitments: commitments
+                    .iter()
+                    .map(|c| PipelineCommitment {
+                        tx_hash: hex(&c.tx_hash),
+                        block: c.block_number,
+                        committed_on: c.committed_on.as_ref().map(|hit| PipelineCommittedOn {
+                            block: hit.block_number,
+                            uncle_number: hit.uncle.as_ref().map(|u| u.number),
+                        }),
+                    })
+                    .collect(),
             })
             .collect();
 
@@ -1791,7 +1845,7 @@ mod tests {
             uncle_index,
             state: ProposalState::Waiting,
             tx_hash: None,
-            committed_block: None,
+            commitments: Vec::new(),
         }
     }
 

@@ -126,7 +126,7 @@ const uncleProposals = (uncleIndex: number, count: number, seed: number): Pipeli
     uncleIndex,
     state: 'waiting' as const,
     txHash: null,
-    committedBlock: null,
+    commitments: [],
   }));
 
 function occupied(pos: { c: number; r: number; n: number }[]): Set<string> {
@@ -1572,7 +1572,7 @@ describe('the column: the pipeline stood on end below the 589 px row', () => {
       uncleIndex: null,
       state: 'waiting' as const,
       txHash: null,
-      committedBlock: null,
+      commitments: [],
     }));
     const blocks = quiet.blocks.map((b) => (b.number === T - 2 ? { ...b, proposals: many } : b));
     const card = cardOf(buildScene({ ...quiet, blocks }, PHONE_W, 'settled'), T - 2);

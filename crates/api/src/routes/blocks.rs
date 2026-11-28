@@ -20,9 +20,8 @@ use crate::response::{
 };
 use crate::routes::hardforks::HardforkResourceResponse;
 use crate::routes::proposal_window::{
-    block_proposal_zone, cellbase_reward_target, earliest_proposal_in_window,
-    resolve_committed_txs_with, resolve_proposals, zone_from_rows, ProposalCommitment,
-    ZoneProposal,
+    canonical_zone, cellbase_reward_target, resolve_block_proposals, zone_from_rows,
+    ProposalCommitment,
 };
 use crate::routes::transactions::tx_serialized_size_in_block;
 use crate::utils::exact_fee::{mean_rate, FeeRate};
@@ -1768,13 +1767,12 @@ pub struct ProposalUncle {
 }
 
 /// The block's whole proposal zone — its own proposals plus those of the
-/// uncles it embeds ([`block_proposal_zone`]) — each with what became of the
-/// transaction its short id names ([`named_commitment`], from the store's
-/// canonical transactions): committed inside this proposal's window, or
-/// outside it, and on which other block's proposal
-/// ([`earliest_proposal_in_window`], the rule the proposal fees and every
-/// transaction's proposal origin use). Read in the store's view: a block the
-/// store has not indexed has committed nothing yet.
+/// uncles it embeds ([`zone_from_rows`]) — each with what became of every
+/// transaction its short id names ([`resolve_block_proposals`], the one
+/// resolver the proposal fees, the graph and the pipeline read too):
+/// committed inside this proposal's window, or outside it, and on which other
+/// block's proposal. Read in the store's view: a block the store has not
+/// indexed has committed nothing yet.
 ///
 /// The zone lives only in the node DB. Without the reader, or when the node DB
 /// does not hold the block the store indexed, the proposals are unknown, not
@@ -1851,22 +1849,10 @@ fn read_block_proposals(
         .ok_or_else(|| error("indexed block exists without a canonical tip".into()))?
         .0;
     let zone = zone_from_rows(&own, uncles);
-    let candidates = store
-        .get_tx_locations_by_hash_prefixes(
-            &zone
-                .iter()
-                .map(|p| p.short_id.as_slice())
-                .collect::<Vec<_>>(),
-        )
-        .map_err(|e| error(e.to_string()))?;
-    let resolved = resolve_proposals(
-        window,
-        block_number,
-        &zone,
-        &candidates,
-        |n| canonical_zone(node, store, tip, n).map_err(error),
-        error,
-    )?;
+    let resolved = resolve_block_proposals(store, window, block_number, &zone, |n| {
+        canonical_zone(node, store, tip, n)
+    })
+    .map_err(error)?;
     let commit_window = window.commit_range(block_number);
     let proposals = zone
         .into_iter()
@@ -1912,89 +1898,16 @@ fn commitment_response(commitment: ProposalCommitment) -> CommitmentResponse {
     }
 }
 
-/// Canonical block `number`'s proposal zone, read from the node's proposals
-/// and uncles rows only ([`zone_from_rows`]; READ-Q Q4: the whole block with
-/// its transactions was read for them): the block at that height in the node
-/// must be the one the store indexed. A block of a commitment's proposal range
-/// is at or below the store's tip, so one above it is an error.
-fn canonical_zone(
-    node: &CkbChainReader,
-    store: &ckbadger_store::CkbadgerStore,
-    tip: i64,
-    number: i64,
-) -> Result<Vec<ZoneProposal>, String> {
-    if number > tip {
-        return Err(format!(
-            "proposal-range block {number} is above the canonical tip {tip}"
-        ));
-    }
-    let indexed = store
-        .get_block_header(number)
-        .map_err(|e| format!("block {number} header read: {e}"))?
-        .ok_or_else(|| format!("no canonical header at block {number} below tip {tip}"))?;
-    let hash = node
-        .get_block_hash(number as u64)
-        .map_err(|e| format!("canonical block {number}: CKB node store read failed: {e:#}"))?
-        .ok_or_else(|| format!("canonical block {number} is not in the node DB"))?;
-    if hash.as_slice() != indexed.hash.as_slice() {
-        return Err(format!(
-            "node block {number} 0x{} is not the indexed canonical block 0x{}",
-            hex::encode(hash),
-            hex::encode(&indexed.hash)
-        ));
-    }
-    let (own, uncles) = node
-        .get_block_proposal_rows(&hash)
-        .map_err(|e| format!("canonical block {number}: CKB node store read failed: {e:#}"))?
-        .ok_or_else(|| {
-            format!(
-                "canonical block {number} 0x{} is not in the node DB",
-                hex::encode(hash)
-            )
-        })?;
-    Ok(zone_from_rows(&own, uncles))
-}
-
-/// The canonical block `number` from the node DB, as the store indexed it:
-/// `Ok(None)` above the store's tip (not indexed yet); an error where the
-/// store has no header below its tip, the node lacks the block, or the node's
-/// block at that height is not the one the store indexed.
-fn canonical_node_block(
-    node: &CkbChainReader,
-    store: &ckbadger_store::CkbadgerStore,
-    tip: i64,
-    number: i64,
-) -> Result<Option<ckb_types::core::BlockView>, String> {
-    if number > tip {
-        return Ok(None);
-    }
-    let indexed = store
-        .get_block_header(number)
-        .map_err(|e| format!("block {number} header read: {e}"))?
-        .ok_or_else(|| format!("no canonical header at block {number} below tip {tip}"))?;
-    let block = node
-        .get_block_by_number(number as u64)
-        .map_err(|e| format!("canonical block {number}: CKB node store read failed: {e:#}"))?
-        .ok_or_else(|| format!("canonical block {number} is not in the node DB"))?;
-    if block.hash().as_slice() != indexed.hash.as_slice() {
-        return Err(format!(
-            "node block {number} 0x{} is not the indexed canonical block 0x{}",
-            hex::encode(block.hash().as_slice()),
-            hex::encode(&indexed.hash)
-        ));
-    }
-    Ok(Some(block))
-}
-
 /// `/blocks/{id}/proposal-fees`: the fees a block's proposal reward is paid
 /// from (BA-13) — every transaction its proposal zone (own proposals and
-/// those of the uncles it embeds, [`block_proposal_zone`]) proposed FIRST in
+/// those of the uncles it embeds, [`zone_from_rows`]) proposed FIRST in
 /// its commitment window, with the block that committed it.
 ///
 /// CKB pays a block's proposers `proposer_reward_ratio` (40%) of each such
-/// fee (ckb `RewardCalculator::proposal_reward`): the commit is found by the
-/// shared [`resolve_committed_txs_with`] rule, and it counts only when this
-/// block is [`earliest_proposal_in_window`] for it. Fees are the indexer's
+/// fee (ckb `RewardCalculator::proposal_reward`): the commitments are the one
+/// resolver's ([`resolve_block_proposals`], the proposal rows' too), and one
+/// counts when it is inside this block's window and this block's proposal is
+/// the earliest in its range (`committed_on` none). Fees are the indexer's
 /// per-transaction fees. The set is final once the window's last block
 /// (`number + farthest`) is indexed; before that `complete` is `false` and
 /// the rows are those committed so far.
@@ -2070,97 +1983,58 @@ fn read_proposal_fees(
         .map_err(|e| error(e.to_string()))?
         .ok_or_else(|| error("indexed block exists without a canonical tip".into()))?
         .0;
-    // A window block the store has indexed must be the node's block at that
-    // height; one above the store's tip is not indexed yet (window still open).
-    let canonical_block = |number: i64| canonical_node_block(node, store, tip, number);
-    let block = canonical_block(block_num)
-        .map_err(error)?
-        .ok_or_else(|| error(format!("block is above the canonical tip {tip}")))?;
-    let zone = block_proposal_zone(&block);
-    let short_ids: Vec<Vec<u8>> = zone.iter().map(|p| p.short_id.clone()).collect();
-    let commitments = resolve_committed_txs_with(window, block_num, &short_ids, |number| {
-        canonical_block(number).map(|block| {
-            block.map(|block| {
-                block
-                    .transactions()
-                    .iter()
-                    .map(|tx| tx.hash().unpack())
-                    .collect::<Vec<[u8; 32]>>()
-            })
-        })
+    // The block's zone and what its proposals committed: the one resolver the proposal rows read
+    // (READ-Q Q3); a commitment counts toward this block's proposal reward when it is inside the
+    // window and this block's proposal is the earliest in its range (`committed_on` none).
+    let zone = canonical_zone(node, store, tip, block_num).map_err(error)?;
+    let resolved = resolve_block_proposals(store, window, block_num, &zone, |n| {
+        canonical_zone(node, store, tip, n)
     })
     .map_err(error)?;
-    let mut zones: HashMap<i64, Vec<ZoneProposal>> = HashMap::from([(block_num, zone.clone())]);
     let mut transactions = Vec::new();
     let mut total = 0u128;
     let mut committed_in = std::collections::BTreeSet::new();
-    for (proposal, commitment) in zone.into_iter().zip(commitments) {
-        let Some((tx_hash, commit_block)) = commitment else {
-            continue;
-        };
-        let hit = earliest_proposal_in_window(window, commit_block, &proposal.short_id, |n| {
-            if let Some(zone) = zones.get(&n) {
-                return Ok(Some(zone.clone()));
+    for (proposal, commitments) in zone.into_iter().zip(resolved) {
+        for commitment in commitments {
+            if !commitment.in_window || commitment.committed_on.is_some() {
+                // An earlier block in the commit's range proposed it first (or the commitment
+                // lies outside this block's window): its proposers, not this block's, are paid.
+                continue;
             }
-            let zone = canonical_block(n)?
-                .map(|block| block_proposal_zone(&block))
-                .ok_or_else(|| format!("proposal-window block {n} is above the canonical tip"))?;
-            zones.insert(n, zone.clone());
-            Ok(Some(zone))
-        })
-        .map_err(error)?
-        .ok_or_else(|| {
-            error(format!(
-                "tx 0x{} committed in {commit_block} has no proposal in its window, yet this \
-                 block proposed it",
-                hex::encode(&tx_hash)
-            ))
-        })?;
-        if hit.block_number != block_num {
-            // An earlier block in the commit's window proposed it first: its
-            // proposers, not this block's, are paid for it.
-            continue;
-        }
-        let (located, index) = store
-            .get_tx_location(&tx_hash)
-            .map_err(|e| error(e.to_string()))?
-            .ok_or_else(|| {
+            let (block, index) = (commitment.block_number, commitment.tx_index);
+            let entry = store
+                .get_tx_index(block, index)
+                .map_err(|e| error(e.to_string()))?
+                .ok_or_else(|| error(format!("tx index row {block}:{index} missing")))?;
+            if entry.tx_hash != commitment.tx_hash {
+                return Err(error(format!(
+                    "tx index row {block}:{index} holds 0x{}, the hash map puts 0x{} there",
+                    hex::encode(entry.tx_hash),
+                    hex::encode(commitment.tx_hash)
+                )));
+            }
+            let fee = u128::try_from(entry.fee).map_err(|_| {
                 error(format!(
-                    "committed tx 0x{} is not in the transaction index",
-                    hex::encode(&tx_hash)
+                    "tx 0x{} has negative fee {}",
+                    hex::encode(commitment.tx_hash),
+                    entry.fee
                 ))
             })?;
-        if located != commit_block {
-            return Err(error(format!(
-                "tx 0x{} is indexed at block {located}, the node commits it in {commit_block}",
-                hex::encode(&tx_hash)
-            )));
+            total = total
+                .checked_add(fee)
+                .ok_or_else(|| error("fee sum overflow".into()))?;
+            committed_in.insert(block);
+            transactions.push(ProposalFeeTransaction {
+                proposal_id: format_hash(&proposal.short_id),
+                tx_hash: format_hash(&commitment.tx_hash),
+                committed_in: block,
+                fee: fee.to_string(),
+                uncle: proposal.uncle.clone().map(|uncle| ProposalUncle {
+                    number: uncle.number,
+                    hash: format_hash(&uncle.hash),
+                }),
+            });
         }
-        let entry = store
-            .get_tx_index(located, index)
-            .map_err(|e| error(e.to_string()))?
-            .ok_or_else(|| error(format!("tx index row {located}:{index} missing")))?;
-        let fee = u128::try_from(entry.fee).map_err(|_| {
-            error(format!(
-                "tx 0x{} has negative fee {}",
-                hex::encode(&tx_hash),
-                entry.fee
-            ))
-        })?;
-        total = total
-            .checked_add(fee)
-            .ok_or_else(|| error("fee sum overflow".into()))?;
-        committed_in.insert(commit_block);
-        transactions.push(ProposalFeeTransaction {
-            proposal_id: format_hash(&proposal.short_id),
-            tx_hash: format_hash(&tx_hash),
-            committed_in: commit_block,
-            fee: fee.to_string(),
-            uncle: proposal.uncle.map(|uncle| ProposalUncle {
-                number: uncle.number,
-                hash: format_hash(&uncle.hash),
-            }),
-        });
     }
     let commit_range = window.commit_range(block_num);
     Ok(ProposalFeesResponse {
