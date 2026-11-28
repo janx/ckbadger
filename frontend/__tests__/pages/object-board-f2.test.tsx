@@ -590,3 +590,20 @@ it('counts one transfer and dates "Last moved" by it, before a later remake unde
   expect(moved).not.toHaveTextContent('#20,901,533');
   expect(moved).not.toHaveTextContent('2026-11-02');
 });
+
+// Fourth fix round (READ-M4 M4-8): the head shows the versions read's failure, as the m-NFT head
+// does; it read "Loading cell history…" and "Loading lock…" for as long as the page stood, over a
+// History that said the read failed.
+it('says in the head that the cell versions could not be read', async () => {
+  vi.spyOn(api, 'getItemCellVersions').mockRejectedValue(new Error('gateway answered 502'));
+  render(<SporeDetailPage sporeId={NERVAPE3X_ID} />);
+  await screen.findByRole('heading', { level: 1, name: 'Nervape 3x' });
+  const rail = await screen.findByRole('region', { name: 'Metrics' });
+  const moved = within(rail).getByText('Last moved').parentElement!;
+  await waitFor(() =>
+    expect(moved).toHaveTextContent('Could not load cell versions: gateway answered 502.')
+  );
+  expect(rail).not.toHaveTextContent(/Loading (cell history|lock)…/);
+  const owner = within(rail).getByText('Owner').parentElement!;
+  expect(owner).toHaveTextContent('Could not load cell versions');
+});
