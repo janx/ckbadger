@@ -387,7 +387,7 @@ fn build_proposal_block(
 }
 
 #[tokio::test]
-async fn test_block_proposals_resolve_commitments_via_shared_window() {
+async fn test_block_proposals_resolve_commitments_inside_their_window() {
     use ckb_types::prelude::*;
 
     let txs = proposal_fixture_txs(2);
@@ -1811,6 +1811,19 @@ fn seed_canonical_chain(
     fees: &std::collections::HashMap<[u8; 32], i64>,
     shape: impl Fn(u64, ckb_types::core::BlockBuilder) -> ckb_types::core::BlockBuilder,
 ) -> (Arc<CkbadgerStore>, TestCkbChain) {
+    let top = *heights.end();
+    seed_canonical_chain_indexed_to(heights, top, fees, shape)
+}
+
+/// [`seed_canonical_chain`] with the store indexed only up to `store_top`: the
+/// node holds the blocks above it, as it does a moment before the indexer
+/// writes them.
+fn seed_canonical_chain_indexed_to(
+    heights: std::ops::RangeInclusive<u64>,
+    store_top: u64,
+    fees: &std::collections::HashMap<[u8; 32], i64>,
+    shape: impl Fn(u64, ckb_types::core::BlockBuilder) -> ckb_types::core::BlockBuilder,
+) -> (Arc<CkbadgerStore>, TestCkbChain) {
     use ckb_types::{core, packed, prelude::*};
     let epoch = core::EpochNumberWithFraction::new(1, 0, 1800);
     let mut parent = packed::Byte32::zero();
@@ -1830,7 +1843,7 @@ fn seed_canonical_chain(
     }
     let store = test_store();
     let mut batch = StoreBatch::new(store.as_ref());
-    for block in &blocks {
+    for block in blocks.iter().filter(|b| b.number() <= store_top) {
         let number = block.number() as i64;
         batch.put_block_header(
             number,
@@ -2279,6 +2292,68 @@ async fn every_transaction_a_short_id_names_is_stated_with_its_block_and_window(
             commitment(&outside, 111, true, serde_json::Value::Null),
         ])
     );
+}
+
+/// Lane Q fix round (READ-Q Q8): the route reads the store's view. A block the
+/// node holds but the store has not indexed yet has committed nothing yet: the
+/// node commits a in 102, the store stands at 101, and 100's row says nothing
+/// committed, its window open.
+#[tokio::test]
+async fn a_commitment_the_store_has_not_indexed_is_not_stated_yet() {
+    let FateTxs { a, .. } = fate_txs();
+    let (store, chain) =
+        seed_canonical_chain_indexed_to(90..=102, 101, &Default::default(), |number, builder| {
+            match number {
+                100 => builder.proposal(a.proposal_short_id()),
+                102 => builder.transaction(a.clone()),
+                _ => builder,
+            }
+        });
+    let app = canonical_chain_router(store, chain).await;
+    let row = fate_row(&app, 100, &a).await;
+    assert_eq!(fate_of(&row), nothing(), "{row}");
+    let (_, json) = get_json(&app, "/blocks/100/proposals").await;
+    assert_eq!(
+        json["window"],
+        serde_json::json!({ "from": 102, "to": 110, "closed": false })
+    );
+}
+
+/// Lane Q fix round (READ-Q Q8): near the tip, during a reorg the node may hold
+/// another block at a height the store indexed: a block of a commitment's
+/// proposal range read from the node must be the store's, else a 500 naming
+/// the height and both hashes, never a zone read from the wrong block.
+#[tokio::test]
+async fn a_range_block_the_node_holds_another_of_fails_naming_both() {
+    let FateTxs { a, .. } = fate_txs();
+    let (store, chain) =
+        seed_canonical_chain(
+            90..=105,
+            &Default::default(),
+            |number, builder| match number {
+                100 => builder.proposal(a.proposal_short_id()),
+                102 => builder.transaction(a.clone()),
+                _ => builder,
+            },
+        );
+    // the store's header at 95 (in 102's proposal range, 92..=100) names another block
+    let mut header = store.get_block_header(95).unwrap().unwrap();
+    let node_hash = header.hash.clone();
+    header.hash = vec![0x95; 32];
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_block_header(95, &header);
+    batch.commit().unwrap();
+    let app = canonical_chain_router(store, chain).await;
+    let (status, json) = get_json(&app, "/blocks/100/proposals").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    let message = json["message"].as_str().unwrap();
+    for needle in [
+        "node block 95".to_string(),
+        hex::encode(&node_hash),
+        hex::encode([0x95u8; 32]),
+    ] {
+        assert!(message.contains(&needle), "{needle} in {message}");
+    }
 }
 
 /// A canonical transaction with the short id, committed where no block in its
