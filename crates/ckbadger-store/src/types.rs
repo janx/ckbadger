@@ -3168,7 +3168,10 @@ impl AssetAction {
     /// counts count a row's transactions by it
     /// ([`CollectionActivityDailyCounts::of_actions`]), so the calendar and the
     /// feed say the same of one row: a Recycle (an expired `.bit` account or
-    /// `.cell` name removed) is burned in both.
+    /// `.cell` name removed) is burned in both. One exception, the feed's: a
+    /// Spore's or an m-NFT's classified Transfer that no holder gained and no
+    /// holder lost is the feed's `remadeSameLock`, which the calendar counts a
+    /// transfer (the API's `collectionContext`; lane M, READ-M5 M5-4).
     pub fn collection_change(self) -> CollectionChange {
         match self {
             Self::Mint => CollectionChange::Minted,

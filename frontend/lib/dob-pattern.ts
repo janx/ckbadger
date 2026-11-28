@@ -4,7 +4,15 @@
 // comes from the API's pattern and trait counts; a range that cannot be drawn exactly throws.
 import type { CollectionInsights, CurrentPattern, GeneDefinition } from '@/lib/api';
 import { stepGenes, type GeneSource } from '@/lib/dob-declared';
-import { traitDisplay } from '@/lib/dob-genes';
+import {
+  alleleLanes,
+  geneLabel,
+  geneOrder,
+  laneRule,
+  traitDisplay,
+  type AlleleLane,
+  type DroppedGene,
+} from '@/lib/dob-genes';
 
 const fmt = (n: number) => n.toLocaleString('en-US');
 
@@ -185,6 +193,97 @@ export function geneRows(genes: readonly PatternGene[]): GeneRow[] {
   }
   flush();
   return rows;
+}
+
+/**
+ * One reading of a row's values, one per gene (the gene table's sample, the object page's lane):
+ * values of one character each run together ("101…", a run of bits), else they are joined by a
+ * dot, a gene with no value written "—".
+ */
+export function runReading(values: readonly string[]): string {
+  return values.every((v) => [...v].length === 1)
+    ? values.join('')
+    : values.map((v) => v || '—').join(' · ');
+}
+
+/** A lane of the object page's gene lanes: one gene, or a run of numbered genes folded. */
+export interface LaneRow {
+  /** The gene as people read it, or the run's "_m0 – _m65". */
+  label: string;
+  /** Every gene of the row by name, a run's own genes with no lane of their own included. */
+  genes: string[];
+  /** The row's lanes: the gel's lanes among its genes, one or more. */
+  lanes: AlleleLane[];
+}
+
+/**
+ * The object page's gene lanes (polish lane M, 4.7, 7.3): one lane a gene, a run of numbered genes
+ * one lane, by the rows the gene table folds (`geneRows`), so a collection of 69 genes is not 65
+ * identical lanes. A row of the pattern with no lane among its genes (one value for all, unique to
+ * each, raw bytes: `laneRule`) is not drawn; a run keeps its whole name and every gene of it. With
+ * no pattern read, each lane is its own row. A lane the pattern does not hold is an error.
+ */
+export function laneRows(
+  lanes: readonly AlleleLane[],
+  genes: readonly PatternGene[] | null,
+  labelOf: (gene: string) => string
+): LaneRow[] {
+  const own = (lane: AlleleLane): LaneRow => ({
+    label: labelOf(lane.gene),
+    genes: [lane.gene],
+    lanes: [lane],
+  });
+  if (genes === null || genes.length === 0) return lanes.map(own);
+  const placed = new Set<string>();
+  const rows: LaneRow[] = [];
+  for (const row of geneRows(genes)) {
+    const names = row.genes.map((g) => g.gene.name);
+    const kept = lanes.filter((lane) => names.includes(lane.gene) && !placed.has(lane.gene));
+    if (kept.length === 0) continue;
+    kept.forEach((lane) => placed.add(lane.gene));
+    if (row.genes.length > 1) rows.push({ label: row.label, genes: names, lanes: kept });
+    else rows.push(...kept.map(own));
+  }
+  const stray = lanes.find((lane) => !placed.has(lane.gene));
+  if (stray) throw new Error(`gene lanes: ${stray.gene} is no gene of the pattern`);
+  return rows;
+}
+
+/**
+ * The object page's lanes from its collection's counts (polish lane M, 4.7): the genes that vary
+ * among the collection (`laneRule`, the gel's own rule), in DNA order, folded by the pattern's rows
+ * (`laneRows`), and the genes no drawn row holds for the caption that names them; null until every
+ * object is decoded (the counts are complete only then).
+ */
+export function objectLanes(
+  collection: CollectionInsights,
+  subject: string
+): { rows: LaneRow[]; dropped: DroppedGene[] } | null {
+  const { genetics, currentPattern } = collection;
+  if (!genetics.complete || genetics.traits.length === 0) return null;
+  const ruled = laneRule(
+    alleleLanes(genetics, geneOrder(currentPattern), subject),
+    currentPattern,
+    genetics.eligibleItems
+  );
+  // the genes the lanes are ordered by: the decoder steps' mapped genes, as `geneOrder` reads them
+  const genes: PatternGene[] =
+    currentPattern.status === 'dob'
+      ? currentPattern.steps.flatMap((step) =>
+          step.description.status === 'supported'
+            ? [...step.description.genes]
+                .sort((a, b) => a.index - b.index)
+                .map((gene) => ({ key: `${step.step}:${gene.index}`, gene }))
+            : []
+        )
+      : [];
+  const rows = laneRows(ruled.lanes, genes, geneLabel);
+  // the genes left out are those no drawn row holds: a folded run reads every gene of it, one with
+  // no lane of its own included (lane M, seventh round, the lead's finding on `.cell deeds`: under
+  // "_m0 – _m65 · 66 genes", which reads `_m18`'s 0, the sentence said "… and _m18 is 0 for every
+  // object"); a run none of whose genes has a lane is no row, and all its genes are named
+  const held = new Set(rows.flatMap((row) => row.genes));
+  return { rows, dropped: ruled.dropped.filter((d) => !held.has(d.gene)) };
 }
 
 /**

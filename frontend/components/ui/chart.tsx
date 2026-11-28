@@ -54,6 +54,23 @@ export interface ChartGap {
   to: number;
   label: string;
 }
+
+/** A gap band's words stand this far inside its edges. */
+const GAP_LABEL_PAD = 4;
+
+/**
+ * The lines a gap's label takes inside its band `width` by `height` px, at the tick size: one line
+ * where it fits, else broken between its words; null where a line (a word) is wider than the band
+ * less 4 px each side, or the lines are taller than it (polish 2026-11-26, 3.8: "no rounds 10-30 –
+ * 10-31", 166 px, was written over a 120 px band and the curves either side of it).
+ */
+export function gapLabelLines(label: string, width: number, height: number): string[] | null {
+  const room = width - 2 * GAP_LABEL_PAD;
+  const fits = (line: string) => textPx(line.length, SVG_TEXT.tick) <= room;
+  const lines = fits(label) ? [label] : wrapWords(label, SVG_TEXT.tick, room);
+  if (!lines.every(fits) || lines.length * tightLinePx(SVG_TEXT.tick) > height) return null;
+  return lines;
+}
 export interface ChartProps {
   title: string;
   subtitle: string;
@@ -84,6 +101,12 @@ export interface ChartProps {
   reading?: ChartPoint | null;
   /** Requires `xDomain`; series lines and areas break across each gap instead of joining it. */
   gaps?: readonly ChartGap[];
+  /**
+   * The line under the plot that keys the gap bands, given the gaps whose band cannot hold its
+   * label (`gapLabelLines`): the page says what a band is and those bands' days there, so every
+   * gap's label stands once, inside the plot or outside it (polish 2026-11-26, 3.8).
+   */
+  gapLegend?: (unlabelled: readonly ChartGap[]) => ReactNode;
   plotLeft?: number;
   hideCaption?: boolean;
   hideXAxis?: boolean;
@@ -578,6 +601,7 @@ export function Chart({
   onActiveIndexChange,
   xDomain,
   gaps = [],
+  gapLegend,
   projectedAfter,
   reading,
   plotLeft,
@@ -846,6 +870,17 @@ export function Chart({
   /** A band's top at every point: its stack's running sum, or its own value. */
   const bandTops = (si: number) =>
     stackTops ? stackTops.map((row) => row[si]) : values.map((row) => row[si]);
+  // Each gap's band on the drawn plot, and its label's lines where the band holds them (3.8).
+  const gapBands =
+    right === null || xDomain === undefined
+      ? []
+      : gaps.map((gap) => {
+          const toX = (t: number) =>
+            left + ((t - xDomain[0]) / (xDomain[1] - xDomain[0])) * (right - left);
+          const x0 = toX(gap.from),
+            x1 = toX(gap.to);
+          return { gap, x0, x1, lines: gapLabelLines(gap.label, x1 - x0, bottom - top) };
+        });
   // Index runs between gaps: a series is never drawn across a stretch with no observation.
   const runs = data.reduce<number[][]>((all, point, i) => {
     const broken = i > 0 && gaps.some((gap) => data[i - 1].x! <= gap.from && point.x! >= gap.to);
@@ -1320,34 +1355,41 @@ export function Chart({
                       ))}
                 </text>
               )}
-              {gaps.map((gap) => {
-                const toX = (t: number) =>
-                  left + ((t - xDomain![0]) / (xDomain![1] - xDomain![0])) * (right - left);
-                const gapLeft = toX(gap.from),
-                  gapRight = toX(gap.to);
-                return (
-                  <g key={`${gap.from}:${gap.to}`} data-chart-gap={gap.label}>
-                    <rect
-                      x={gapLeft}
-                      y={top}
-                      width={Math.max(0, gapRight - gapLeft)}
-                      height={bottom - top}
-                      fill="var(--c-base-surface)"
-                    />
-                    {gapRight - gapLeft > 120 && (
-                      <text
-                        x={(gapLeft + gapRight) / 2}
-                        y={(top + bottom) / 2}
-                        textAnchor="middle"
-                        fill="var(--c-text-dim)"
-                        fontSize={SVG_TEXT.tick}
-                      >
-                        {gap.label}
-                      </text>
-                    )}
-                  </g>
-                );
-              })}
+              {gapBands.map(({ gap, x0, x1, lines }) => (
+                <g key={`${gap.from}:${gap.to}`} data-chart-gap={gap.label}>
+                  <rect
+                    x={x0}
+                    y={top}
+                    width={Math.max(0, x1 - x0)}
+                    height={bottom - top}
+                    fill="var(--c-base-surface)"
+                  />
+                  {lines !== null && (
+                    // its lines centred in the band, a tight line apart (3.8)
+                    <text
+                      x={(x0 + x1) / 2}
+                      y={
+                        (top + bottom) / 2 -
+                        ((lines.length - 1) * tightLinePx(SVG_TEXT.tick)) / 2 +
+                        centreShift(SVG_TEXT.tick)
+                      }
+                      textAnchor="middle"
+                      fill="var(--c-text-dim)"
+                      fontSize={SVG_TEXT.tick}
+                    >
+                      {lines.map((line, i) => (
+                        <tspan
+                          key={`${i}:${line}`}
+                          x={(x0 + x1) / 2}
+                          dy={i === 0 ? undefined : tightLinePx(SVG_TEXT.tick)}
+                        >
+                          {line}
+                        </tspan>
+                      ))}
+                    </text>
+                  )}
+                </g>
+              ))}
               {/* Lane D1 (rule 6): a mark above an axis cap is cut at the plot's top. */}
               <g clipPath={axisCap ? `url(#${clipId})` : undefined}>
                 {series.map((s, si) => {
@@ -1905,6 +1947,9 @@ export function Chart({
             ) : null}
           </ReadoutRow>
         </div>
+      )}
+      {gapLegend && gapBands.length > 0 && (
+        <>{gapLegend(gapBands.filter((band) => band.lines === null).map((band) => band.gap))}</>
       )}
       {seriesLegend && (
         <ul aria-label={`${title} legend`} className="text-body mt-3 flex flex-col gap-1">

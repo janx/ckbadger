@@ -1,7 +1,8 @@
 import { useId, useLayoutEffect, useState, type ReactNode } from 'react';
 import { useElementWidth } from '@/hooks/useElementWidth';
-import { fontPx, textPx } from '@/lib/type-metrics';
-import { STICKY_RAIL } from '@/components/layout/sticky-header';
+import { useFromXl } from '@/hooks/useFromMd';
+import { fontPx, foreignTextPx } from '@/lib/type-metrics';
+import { STICKY_RAIL, STICKY_RAIL_MD } from '@/components/layout/sticky-header';
 import { ClassMark } from '@/components/ui/class-mark';
 import { AppLink } from '@/components/ui/app-link';
 import { DetailTier2 } from '@/components/ui/detail-layout';
@@ -125,6 +126,10 @@ export function AssetDetailShell({
       {identity && <div className="text-text-dim text-meta min-w-0 break-words">{identity}</div>}
     </>
   );
+  // Beside a picture (`media`) the facts row stands in the head's title column, after the lede and
+  // before the intro (lane M, sixth round, closing review C1: under the head's two columns it began
+  // below the first screen at 1440, beside a field of nothing, and below the picture on a phone).
+  const headMetrics = media ? metrics : undefined;
   const titleBlock = lede ? (
     <>
       <section aria-labelledby={titleId} className="min-w-0 space-y-3">
@@ -139,11 +144,13 @@ export function AssetDetailShell({
           </div>
         )}
       </section>
+      {headMetrics && <div className="pt-3">{headMetrics}</div>}
       {intro && <div data-role="intro">{intro}</div>}
     </>
   ) : (
     <>
       {named}
+      {headMetrics && <div className="pt-3">{headMetrics}</div>}
       {intro && <div data-role="intro">{intro}</div>}
     </>
   );
@@ -152,21 +159,21 @@ export function AssetDetailShell({
       className={railAfterHeader ? 'min-w-0 space-y-3 lg:col-start-1 lg:row-start-1' : 'space-y-3'}
     >
       <nav aria-label="Breadcrumb" className="text-small flex flex-wrap items-center gap-2">
+        {/* each separator stays with the crumb before it, so a wrapped line begins with a crumb,
+            never with "/" (lane M, sixth round, closing C12) */}
         {breadcrumb.map((b, i) => (
           <span key={`${b.href}:${b.label}`}>
-            {i > 0 && <span className="text-text-ghost mr-2">/</span>}
             <AppLink look="inline" href={b.href}>
               {b.label}
             </AppLink>
+            {i < breadcrumb.length - 1 && <span className="text-text-ghost ml-2">/</span>}
           </span>
         ))}
       </nav>
       {media ? (
         <div className="grid min-w-0 items-start gap-8 md:grid-cols-[300px_minmax(0,1fr)]">
           <div className="min-w-0 space-y-3 md:col-start-2 md:row-start-1">{titleBlock}</div>
-          <div data-hero-media className="min-w-0 md:col-start-1 md:row-start-1">
-            {media}
-          </div>
+          <HeroMedia>{media}</HeroMedia>
         </div>
       ) : (
         titleBlock
@@ -207,7 +214,7 @@ export function AssetDetailShell({
               {headerEl}
               {asideEl}
               <div data-tier1-body className="min-w-0 space-y-10 lg:col-start-1 lg:row-start-2">
-                {metrics}
+                {!headMetrics && metrics}
                 {children}
               </div>
             </>
@@ -215,7 +222,7 @@ export function AssetDetailShell({
             <>
               <div className="min-w-0 space-y-10">
                 {headerEl}
-                {metrics}
+                {!headMetrics && metrics}
                 {children}
               </div>
               {asideEl}
@@ -225,6 +232,19 @@ export function AssetDetailShell({
         {feed && <div className="mt-12 min-w-0">{feed}</div>}
         {tier2 && <DetailTier2>{tier2}</DetailTier2>}
       </main>
+    </div>
+  );
+}
+/**
+ * The head's picture column (OB-14). It stays beside a long title column (an object of many
+ * traits) as the facts rail does beside tier 1 (lane M, sixth round, closing C1), from md up in a
+ * window at least 520 px tall (`STICKY_RAIL_MD`), by its class alone (eighth round, READ-M7 M7-1:
+ * the seventh round's measured rule threw it out of view when a disclosure in it opened).
+ */
+function HeroMedia({ children }: { children: ReactNode }) {
+  return (
+    <div data-hero-media className={cn('min-w-0 md:col-start-1 md:row-start-1', STICKY_RAIL_MD)}>
+      {children}
     </div>
   );
 }
@@ -257,7 +277,18 @@ const METRICS_GAP_PX = 32;
  * `.cell`'s 148.8 px "240.00000000 CKB" over two lines): a figure, one unit, keeps its column
  * as wide as itself, and words and notes wrap inside it.
  */
-export function AssetMetrics({ items }: { items: readonly AssetMetric[] }) {
+export function AssetMetrics({
+  items,
+  beside = false,
+}: {
+  items: readonly AssetMetric[];
+  /**
+   * The row stands beside a picture, in the head's title column (lane M, sixth round, closing C1):
+   * two columns, three from xl, never one row of all (a seventh of a 900 px column broke every
+   * note).
+   */
+  beside?: boolean;
+}) {
   // Below lg the facts stand two by two; a figure its half column cannot hold takes the whole row,
   // decided from the figure's own measure (its glyphs at its step, lib/type-metrics) against the
   // grid's measured half (polish lane H fix round, READ-F F5: a token's raw supply was cut inside
@@ -265,15 +296,46 @@ export function AssetMetrics({ items }: { items: readonly AssetMetric[] }) {
   // (1: it draws at any width; it only compares its figures with the half it measures.)
   const [grid, width] = useElementWidth<HTMLDListElement>(1);
   const [tooWide, setTooWide] = useState<ReadonlySet<string>>(() => new Set());
+  // a column's room: half the row below lg; beside a picture, the row's own columns, two below xl
+  // and three from it, the breakpoint the grid's class uses (lane M, seventh round, READ-M6 M6-7:
+  // they were the words of the grid's computed tracks, which a grid with no box answers as
+  // "repeat(2, minmax(0px, 1fr))", three words)
+  const fromXl = useFromXl();
+  const columns = beside && fromXl ? 3 : 2;
   useLayoutEffect(() => {
     const dl = grid.current;
     if (!dl || width === null) return;
-    const half = (width - METRICS_GAP_PX) / 2;
+    const room = (width - METRICS_GAP_PX * (columns - 1)) / columns;
     const next = new Set<string>();
+    // a value is counted as text that is not ours (a collection's name, a chain's text): its
+    // graphemes, those outside the served Latin subset at their fallback's advance, which is
+    // exactly the 0.6 em count for ours (lane M, seventh round, READ-M6 M6-8: its UTF-16 units at
+    // 0.6 em counted a 12-glyph CJK name 100.8 px, drawn about 170 to 210)
     for (const value of dl.querySelectorAll<HTMLElement>('[data-metric-value]')) {
       const step = value.dataset.step === 'body' ? 'body' : 'section';
-      if (textPx((value.textContent ?? '').length, fontPx(step)) > half)
+      if (foreignTextPx(value.textContent ?? '', fontPx(step)) > room)
         next.add(value.dataset.metricValue!);
+    }
+    // a note's phrase that stays whole (a `NoBreak` part: "1 transfer since minting") is measured
+    // as the figure is: wider than its column, the fact takes the row rather than overflow it
+    // (lane M, sixth round, closing C11); every caller's facts, beside a picture or not (the token,
+    // collection and identity pages' too)
+    for (const unit of dl.querySelectorAll<HTMLElement>('[data-metric] [data-nobreak]')) {
+      const label = unit.closest<HTMLElement>('[data-metric]')!.dataset.metric!;
+      if (foreignTextPx(unit.textContent ?? '', fontPx('small')) > room) next.add(label);
+    }
+    // beside a picture, a half-row fact before one that takes the row would stand beside nothing
+    // (the m-NFT's Owner ran three lines at 390 beside an empty half, its Class taking the next
+    // row): it takes the row too, where its note reads on one line (lane M, sixth round, C11)
+    if (beside && columns === 2) {
+      let open: string | null = null;
+      for (const fact of dl.querySelectorAll<HTMLElement>(':scope > [data-metric]')) {
+        const label = fact.dataset.metric!;
+        if (fact.dataset.wide !== undefined || next.has(label)) {
+          if (open !== null) next.add(open);
+          open = null;
+        } else open = open === null ? label : null;
+      }
     }
     setTooWide((prev) =>
       prev.size === next.size && [...next].every((label) => prev.has(label)) ? prev : next
@@ -283,14 +345,26 @@ export function AssetMetrics({ items }: { items: readonly AssetMetric[] }) {
     <section aria-label="Metrics" data-role="metrics" className="min-w-0">
       <dl
         ref={grid}
-        className="grid min-w-0 grid-cols-2 gap-x-8 gap-y-4 lg:auto-cols-[minmax(min-content,1fr)] lg:grid-flow-col lg:grid-cols-none"
+        className={
+          beside
+            ? 'grid min-w-0 grid-cols-2 gap-x-8 gap-y-4 xl:grid-cols-3'
+            : 'grid min-w-0 grid-cols-2 gap-x-8 gap-y-4 lg:auto-cols-[minmax(min-content,1fr)] lg:grid-flow-col lg:grid-cols-none'
+        }
       >
         {items.map((m) => (
           <div
             key={m.label}
+            data-metric={m.label}
+            data-wide={m.wide ? '' : undefined}
             className={cn(
               'min-w-0',
-              (m.wide || tooWide.has(m.label)) && 'col-span-2 lg:col-span-1'
+              // beside a picture, a fact the measure gives the row takes two of the three tracks
+              // from xl, where the measure is taken in thirds (lane M, eighth round, READ-M7 M7-5:
+              // it kept its third, and the measure decided nothing there); a sentence's fact is one
+              beside && tooWide.has(m.label)
+                ? 'col-span-2'
+                : (m.wide || tooWide.has(m.label)) &&
+                    (beside ? 'col-span-2 xl:col-span-1' : 'col-span-2 lg:col-span-1')
             )}
             title={m.title}
           >

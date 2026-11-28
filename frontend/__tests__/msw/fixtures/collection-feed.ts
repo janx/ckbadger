@@ -14,17 +14,36 @@ const strip = <T extends { itemContext?: unknown }>({ itemContext: _, ...row }: 
 
 export const collectionActivityFeedProducer = {
   ...itemActivityFeedProducer,
-  data: itemActivityFeedProducer.data.map((row) => ({
-    ...strip(row),
-    collectionContext: {
-      action: 'transfer',
-      minted: 0,
-      burned: 0,
-      transferred: 1,
-      updated: 0,
-      items: [{ id: row.itemContext.itemId, change: 'transferred' }],
+  // the captured row as a transfer some holder gained, and a copy of it one transaction later as
+  // a cell remade under its lock: the route's two counts (lane M, READ-M4 M4-1)
+  data: itemActivityFeedProducer.data.flatMap((row) => [
+    {
+      ...strip(row),
+      collectionContext: {
+        action: 'transfer' as const,
+        minted: 0,
+        burned: 0,
+        transferred: 1,
+        remadeSameLock: 0,
+        updated: 0,
+        items: [{ id: row.itemContext.itemId, change: 'transferred' as const }],
+      },
     },
-  })),
+    {
+      ...strip(row),
+      txHash: `0x${'ab'.repeat(32)}`,
+      txIndex: row.txIndex + 1,
+      collectionContext: {
+        action: 'remake' as const,
+        minted: 0,
+        burned: 0,
+        transferred: 0,
+        remadeSameLock: 1,
+        updated: 0,
+        items: [{ id: row.itemContext.itemId, change: 'remadeSameLock' as const }],
+      },
+    },
+  ]),
 } satisfies CursorPaginatedResponse<CollectionFeedActivity>;
 
 export const collectionTransactionsProducer = {
@@ -36,6 +55,7 @@ export const collectionTransactionsProducer = {
       minted: 1,
       burned: 0,
       transferred: 0,
+      remadeSameLock: 0,
       updated: 0,
       items: [{ id: row.itemContext.itemId, change: 'minted' }],
     },

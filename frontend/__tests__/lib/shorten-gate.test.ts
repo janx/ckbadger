@@ -411,6 +411,9 @@ const TIGHT_ALLOWLIST: AnchoredAllowlist = {
     phoneRow('<CellOutPoint cell={c} size="tight" />'),
     phoneRow('<CellContains cell={c} size="tight" />'),
   ],
+  // an object of the collection a page is about, on that page's feed below sm (polish lane S, item
+  // 3): by its id alone beside its direction and its bytes
+  'components/activity/activity-row.tsx': [phoneRow("size={bare ? 'tight' : 'row'}")],
   'components/asset/asset-feed.tsx': [phoneRow('hash={r.hash}')],
   // the genotype chart's overlay lines, named on the chart
   'components/asset/collection-objects.tsx': [

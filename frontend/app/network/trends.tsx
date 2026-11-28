@@ -102,18 +102,23 @@ export function mergePeerCounts(
   return { data, error: null };
 }
 
+/** A gap of the peer history and its days ("10-30 – 10-31"), which its label names. */
+export interface PeerGap extends ChartGap {
+  days: string;
+}
+
 /**
  * Each run of days without a retained observation becomes one shaded gap, from the last observed
  * day before it to the first observed day after it (or the coverage edge), so lines never bridge it.
  * Coverage and points are checked against each other within the one verified-peers response.
  */
-export function peerGaps(history: NetworkHistory): ChartGap[] {
+export function peerGaps(history: NetworkHistory): PeerGap[] {
   const coverage = history.dailyCoverage;
   const observed = new Set(history.points.map((point) => point.ts));
   for (const day of coverage)
     if (day.hasRetainedObservation !== observed.has(day.ts))
       throw new Error(`peer coverage disagrees with its point at ${formatDay(day.ts)}`);
-  const gaps: ChartGap[] = [];
+  const gaps: PeerGap[] = [];
   for (let i = 0; i < coverage.length; i++) {
     if (coverage[i].hasRetainedObservation) continue;
     let j = i;
@@ -122,12 +127,10 @@ export function peerGaps(history: NetworkHistory): ChartGap[] {
     const to = j + 1 < coverage.length ? coverage[j + 1].ts : coverage[j].ts;
     const first = formatDay(coverage[i].ts).slice(5),
       last = formatDay(coverage[j].ts).slice(5);
-    if (from < to)
-      gaps.push({
-        from,
-        to,
-        label: first === last ? `no rounds ${first}` : `no rounds ${first} – ${last}`,
-      });
+    // a range is one unit: its dash between no-break spaces, so a band too narrow for the label
+    // on one line breaks it after "no rounds", never inside the range (3.8)
+    const days = first === last ? first : `${first}\u00a0–\u00a0${last}`;
+    if (from < to) gaps.push({ from, to, label: `no rounds ${days}`, days });
     i = j;
   }
   return gaps;
@@ -421,6 +424,7 @@ export function NetworkTrends() {
   const peerHistory = !peerHistoryError && peerCounts.data.length ? verifiedPeers.data : undefined;
   const coverage = peerHistory?.dailyCoverage ?? [];
   const gaps = peerHistory ? peerGaps(peerHistory) : [];
+  const daysOf = new Map(gaps.map((gap) => [`${gap.from}:${gap.to}`, gap.days]));
   const days = peerCounts.data;
   const last = days[days.length - 1];
   // R14: the first and the last day name the axis.
@@ -463,6 +467,25 @@ export function NetworkTrends() {
               coverage.length > 1 ? [coverage[0].ts, coverage[coverage.length - 1].ts] : undefined
             }
             gaps={gaps}
+            // PB-01: a band's own words fit only where it is wide; this line says what a band is
+            // at any width, and the days of each band too narrow for its words (polish
+            // 2026-11-26, 3.8: they were written over the curves beside it)
+            gapLegend={(unlabelled) => (
+              <p
+                data-role="gap-legend"
+                className="text-text text-meta mt-2 flex items-center gap-1.5 font-mono"
+              >
+                <span
+                  aria-hidden="true"
+                  className="bg-base-surface border-base-border inline-block h-[9px] w-[9px] shrink-0 border"
+                />
+                <span>
+                  no rounds: no retained crawl round that day
+                  {unlabelled.length > 0 &&
+                    ` · ${unlabelled.map((gap) => daysOf.get(`${gap.from}:${gap.to}`)).join(', ')}`}
+                </span>
+              </p>
+            )}
             formatValue={formatPeers}
             xTicks={xTicks}
             pointDots
@@ -479,19 +502,6 @@ export function NetworkTrends() {
               ).join('')}`,
             }}
           />
-          {gaps.length > 0 && (
-            // PB-01: a band's own words fit only where it is wide; this line says it at any width.
-            <p
-              data-role="gap-legend"
-              className="text-text text-meta mt-2 flex items-center gap-1.5 font-mono"
-            >
-              <span
-                aria-hidden="true"
-                className="bg-base-surface border-base-border inline-block h-[9px] w-[9px] border"
-              />
-              no rounds: no retained crawl round that day
-            </p>
-          )}
           {/* DY-04: the series by their form, which both themes share, not by a night colour. */}
           <p data-role="caption" className="text-text text-body max-w-measure mt-3.5">
             The line is every verified node the crawler retained that day; the area under it is the

@@ -9,7 +9,6 @@ import {
   LABEL_LINE_PX,
   MEASURE_CHARS,
   MONO_ADVANCE_EM,
-  MONO_DESCENT_EM,
   PHONE_LINE_PX,
   PHONE_PART_GAP_PX,
   ROW_LINE_PX,
@@ -57,8 +56,9 @@ describe('the face (JetBrains Mono, public/fonts)', () => {
     expect(isFixedPitch, 'post.isFixedPitch').not.toBe(0);
     expect(xAvgCharWidth, 'OS/2.xAvgCharWidth').toBe(advanceWidthMax);
     expect(advanceWidthMax / unitsPerEm).toBe(MONO_ADVANCE_EM);
-    // and reaches 0.3 em under its baseline: hhea.descender
-    expect(-t.get('hhea')!.readInt16BE(6) / unitsPerEm).toBe(MONO_DESCENT_EM);
+    // and reaches 0.3 em under its baseline: hhea.descender (read through descentPx at 1 px:
+    // MONO_DESCENT_EM went when its one reader, the home sparkline, did; polish 2026-11-26, 3.6)
+    expect(-t.get('hhea')!.readInt16BE(6) / unitsPerEm).toBe(descentPx(1));
   });
 
   it('gives a line’s descent at a size: 0.3 em', () => {

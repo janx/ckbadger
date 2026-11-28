@@ -26,6 +26,8 @@ interface Answers {
       cell: { txHash: string; outputIndex: number; isLive: boolean; ownerAddress: string };
     }[];
   };
+  /** The token's versions, each with what made it (fix round, READ-M M4). */
+  versions: { data: { txHash: string; outputIndex: number }[]; total: number };
   collection: Record<string, unknown>;
 }
 
@@ -36,6 +38,9 @@ function serve(answers: Answers) {
     http.get('/api/:network/v1/assets/objects/items/:id', () => HttpResponse.json(answers.detail)),
     http.get('/api/:network/v1/assets/objects/items/:id/protocol', () =>
       HttpResponse.json(answers.protocol)
+    ),
+    http.get('/api/:network/v1/assets/objects/items/:id/cell-versions', () =>
+      HttpResponse.json(answers.versions)
     ),
     http.get('/api/:network/v1/assets/objects/items/:id/activity-feed', () =>
       HttpResponse.json(EMPTY_PAGE)
@@ -87,7 +92,7 @@ function historyLabels(): (string | null)[] {
   return within(screen.getByRole('region', { name: 'History' }))
     .getAllByRole('link')
     .map((link) => link.textContent)
-    .filter((text) => text !== null && /^(Issued|Created) · /.test(text));
+    .filter((text) => text !== null && /^(Issued|Transferred) · (live|spent)$/.test(text));
 }
 
 /** A metric's value, found by its label in the metrics row. */
@@ -250,7 +255,10 @@ describe('the m-NFT token page of an id with two cells', () => {
     // each version by its own state: the first "Issued", any other "Created", live or spent
     // re-pinned on purpose (polish lane L's fix round, READ-L L2): each issue of the id is an issue,
     // in the m-NFT's own word (the others read "Created")
-    expect(historyLabels()).toEqual(['Issued · live', 'Issued · spent', 'Issued · live']);
+    // re-pinned on purpose (lane M's fix round, READ-M M4): each version by what made it, as the
+    // indexer recorded it (the API's answer on this chain: two issues, then the spent one's cell
+    // handed on), and its own state
+    expect(historyLabels()).toEqual(['Issued · live', 'Issued · spent', 'Transferred · live']);
   });
 
   it('labels each version by its own state where the history is not one chain (P2)', async () => {

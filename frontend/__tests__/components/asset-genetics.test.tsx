@@ -5,6 +5,7 @@ import {
   ObjectGeneticsView,
   ObjectGeneticsEvidence,
   CurrentPatternEvidence,
+  DnaParagraph,
 } from '@/components/asset/genetics';
 import { ItemEvidence, ItemTransactionContext } from '@/components/asset/item-evidence';
 import {
@@ -14,11 +15,14 @@ import {
   didProtocolProducer,
   itemTransactionsProducer,
 } from '@/__tests__/msw/fixtures/item-producer';
-import type { CurrentPattern, ObjectGenetics, ItemProtocol } from '@/lib/api';
+import type { CollectionInsights, CurrentPattern, ObjectGenetics, ItemProtocol } from '@/lib/api';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { boxPx, gapPx, insetsPx, textRunPx } from '@/__tests__/utils/tailwind-box';
 import { NARROWEST_LINE_PX } from '@/lib/control-row-fit';
 import { fullText } from '@/__tests__/utils/full-text';
+import { objectLanes } from '@/lib/dob-pattern';
+import { LANE_BANDS } from '@/components/asset/object-gene-lanes';
+import { fontPx, textPx } from '@/lib/type-metrics';
 import { expectPrompt } from '@/__tests__/utils/prompt-heading';
 import { nervape3xGenetics, nervape3xInsights } from '@/__tests__/fixtures/objects/nervape3x';
 import {
@@ -216,6 +220,9 @@ describe('Independent DOB evidence', () => {
     expect(container.querySelector('[data-gene="Face"]')!.textContent).toContain('Blue · Green');
   });
   // F2 objects (OB-4): the counts are drawn as the collection's allele gel with "this one" on it.
+  // Re-pinned on purpose (polish lane M, 4.7): the object page's lanes print this object's variant
+  // and its share in words on every lane (the allele gel's band titles and its "this one" overlay
+  // went with the gel); the counts are still the complete same-name/value ones, never partial.
   it('uses complete same-name/value collection counts and never presents partial frequencies', () => {
     const view = render(
       <ObjectGeneticsView
@@ -223,23 +230,28 @@ describe('Independent DOB evidence', () => {
         subject="Spore"
         collection={collectionInsightsProducer}
         collectionName="Genes"
+        lanes={objectLanes(collectionInsightsProducer, 'Genes')}
       />
     );
-    expect(view.container.querySelector('[data-allele="Blue"] title')!.textContent).toBe(
-      'Face = Blue: 4 of 8 (50.00%)'
-    );
-    expect(view.container.querySelector('[data-overlay="me"]')).not.toBeNull();
+    const face = within(screen.getByRole('list', { name: 'Genes: its variant in each gene' }))
+      .getAllByRole('listitem')
+      .find((li) => li.getAttribute('data-lane') === 'Face')!;
+    expect(face).toHaveTextContent(/this object: \w+ · 50\.00%/);
+    expect(view.container.querySelector('[data-own="true"]')).not.toBeNull();
     view.rerender(
       <ObjectGeneticsView
         evidence={objectGeneticsProducer}
         subject="Spore"
         collection={collectionInsightsPendingProducer}
         collectionName="Genes"
+        lanes={objectLanes(collectionInsightsPendingProducer, 'Genes')}
       />
     );
-    expect(view.container.querySelector('[data-allele]')).toBeNull();
+    expect(view.container.querySelector('[data-band]')).toBeNull();
+    // re-pinned on purpose (lane M, eighth round, READ-M7 M7-7 f): how far decoding has come, as
+    // the collection page says it
     expect(
-      screen.getByText('Collection variant frequencies await complete decoding.')
+      screen.getByText('Collection variant frequencies await complete decoding: 7 of 8 decoded.')
     ).toBeInTheDocument();
   });
   it('rejects a byte map that disagrees with immutable DNA', () => {
@@ -557,11 +569,12 @@ describe('The object page DNA panel at phone width (R3, responsive V5)', () => {
     vi.unstubAllGlobals();
   });
 
-  // Consistency round: the allele gel is its own section beside the DNA (C10), and only the three
-  // genes that vary get a lane (C9), so at 358 px they fit one row.
-  // re-pinned on purpose (lane P2's follow-up, item 1): the sequencing gel stands in the evidence tier now (ObjectGeneticsEvidence), so the panel
-  // and the evidence are rendered together and the two gels are found in their own places
-  it('fits 358 px: both gels drawn 1:1, the allele gel of the varying genes in one row, nothing to scroll', () => {
+  // Consistency round: the collection's lanes are their own section beside the DNA (C10), and only
+  // the three genes that vary get a lane (C9). Re-pinned on purpose (polish lane M, 4.7, 7.3): the
+  // lanes are rows, each the box's whole width with its words over it, so at 358 px no lane is
+  // 63 px and this object's variant is never cut (the allele gel's three SVG lanes went); the
+  // sequencing gel stands in the evidence tier (lane P2's follow-up, item 1), drawn 1:1.
+  it('fits 358 px: the sequencing gel drawn 1:1, a lane per varying gene across the box, nothing to scroll', () => {
     stubChartWidth(358);
     render(
       <>
@@ -571,6 +584,7 @@ describe('The object page DNA panel at phone width (R3, responsive V5)', () => {
           collection={nervape3xInsights}
           collectionName="Nervape 3x"
           tier="btc_ckb"
+          lanes={objectLanes(nervape3xInsights, 'Nervape 3x')}
         />
         <ObjectGeneticsEvidence
           evidence={nervape3xGenetics}
@@ -587,25 +601,21 @@ describe('The object page DNA panel at phone width (R3, responsive V5)', () => {
     // no minimum width and no sideways scroller anywhere in the panel
     for (const el of [section, among].flatMap((s) => Array.from(s.querySelectorAll('[class]'))))
       expect(el.getAttribute('class')).not.toMatch(/\bmin-w-\[|\boverflow-x-(auto|scroll)\b/);
-    const svgs = [
-      section.querySelector('[data-gel-plate] svg[role="img"]')!,
-      ...Array.from(among.querySelectorAll('svg[role="img"]')),
-    ];
-    expect(svgs).toHaveLength(2);
-    for (const svg of svgs) {
-      expect(svg).toHaveAttribute('width', '358');
-      expect(svg.getAttribute('viewBox')).toMatch(/^0 0 358 /);
-    }
+    const gel = section.querySelector('[data-gel-plate] svg[role="img"]')!;
+    expect(gel).toHaveAttribute('width', '358');
+    expect(gel.getAttribute('viewBox')).toMatch(/^0 0 358 /);
     // the sequencing gel: the map with the genes as rows under it
     expect(within(section).getByRole('list', { name: 'Genes' })).toBeInTheDocument();
-    // the allele gel: the three lanes in DNA order, "this one" across them
-    const rows = Array.from(among.querySelectorAll('[data-gel-row]'));
-    expect(rows.map((row) => row.querySelectorAll('[data-lane]').length)).toEqual([3]);
-    const own = among.querySelector('[data-overlay="me"]')!;
-    expect(own.querySelectorAll('[data-tick]')).toHaveLength(3);
-    expect(Array.from(own.querySelectorAll('text')).map((t) => t.textContent)).toEqual([
-      'this one',
-    ]);
+    // the lanes: the three varying genes in DNA order, each the box's width, its words unclipped
+    expect(among.querySelector('svg')).toBeNull();
+    const lanes = within(among).getAllByRole('listitem');
+    expect(lanes).toHaveLength(3);
+    for (const lane of lanes) {
+      expect(lane).toHaveTextContent(/this object: .+ · \d+\.\d\d%/);
+      expect(lane.querySelector('[role="img"]')).toHaveClass('w-full');
+      expect(lane.querySelector('[class*="truncate"]')).toBeNull();
+    }
+    expect(among.querySelectorAll('[data-own="true"]')).toHaveLength(3);
   });
 });
 
@@ -847,5 +857,499 @@ describe('DNA ruler labels (Nervape Headwear at 560 px)', () => {
     ].map((p) => p.textContent);
     expect(parts[0]).toBe('prev.bg 74');
     expect(parts[2]).toMatch(/^(Entity 8|8)$/);
+  });
+});
+
+// Polish lane M, with 6.4's line on these pages: the gene tables cut a cell at 1440 ("options · G…",
+// "COPPER for 4,788 · SIL…") that the phone rows at 390 print whole: a wide window never shows less
+// than a narrow one. Their cells wrap between words, as every list-table cell does; only a run of
+// 40 characters or more, wider than any column, is clipped, its title the whole of it.
+describe('the gene tables print every cell whole', () => {
+  beforeEach(() => stubChartWidth(1200));
+  afterEach(() => vi.unstubAllGlobals());
+  it('cuts no cell of the blueprint table or of an object’s DNA table', () => {
+    const { container } = render(
+      <>
+        <CurrentPatternEvidence pattern={objectGeneticsProducer.currentPattern} />
+        <ObjectGeneticsEvidence evidence={objectGeneticsProducer} subject="Spore" />
+      </>
+    );
+    const tables = [
+      screen.getByRole('table', { name: 'DOB blueprint' }),
+      screen.getByRole('table', { name: 'DNA genes' }),
+    ];
+    for (const table of tables) {
+      const cells = within(table).getAllByRole('cell');
+      expect(cells.length).toBeGreaterThan(3);
+      for (const cell of cells) expect(cell.querySelector('.truncate')).toBeNull();
+    }
+    expect(container.querySelectorAll('[role="table"] .truncate')).toHaveLength(0);
+    expect(within(tables[0]).getByRole('row', { name: /^Face/ })).toHaveTextContent(
+      'options · Red, Blue'
+    );
+  });
+  it('shares the blueprint’s width between its rule and what the objects show, each at least its longest unbreakable run', () => {
+    const pattern = structuredClone(objectGeneticsProducer.currentPattern);
+    const gene = pattern.steps[0].description.genes[0];
+    // a count is one unit, its number and noun held together: "5 inscriptions" (14 characters)
+    gene.ruleArguments = [
+      [
+        'btcfs://',
+        'a'.repeat(64),
+        'i0;btcfs://',
+        'b'.repeat(64),
+        'i0;btcfs://',
+        'c'.repeat(64),
+        'i0;btcfs://',
+        'd'.repeat(64),
+        'i0;btcfs://',
+        'e'.repeat(64),
+        'i0',
+      ].join(''),
+    ];
+    render(<CurrentPatternEvidence pattern={pattern} />);
+    const table = screen.getByRole('table', { name: 'DOB blueprint' });
+    // the columns in their order: gene, bytes, rule, found
+    const cols = [...table.querySelectorAll('col')] as HTMLElement[];
+    expect(cols).toHaveLength(4);
+    const [, , rule, found] = cols;
+    for (const col of [rule, found]) expect(col.style.width).toBe('auto');
+    const unit = textPx('5 inscriptions'.length, fontPx('small'));
+    expect(parseFloat(rule.style.minWidth)).toBeGreaterThanOrEqual(unit);
+  });
+});
+
+// Polish lane M (4.7): the lanes' one legend says what a bar is; where a run of numbered genes is
+// one lane, it also says what that lane's bar is (this object's values together, the objects that
+// carry all of them), and only there.
+describe('the lanes’ legend', () => {
+  const legendOf = (container: HTMLElement) =>
+    [...container.querySelectorAll('p')].find((p) => /^A lane is/.test(p.textContent ?? ''))!;
+  // renamed (seventh round, READ-M6 M6-8): it was "names a run’s bar …", and asserts no bar is said
+  it('names a run’s lane only where a lane is a run', () => {
+    const lanes = objectLanes(collectionInsightsProducer, 'Genes')!;
+    const { container, rerender } = render(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={collectionInsightsProducer}
+        collectionName="Genes"
+        lanes={lanes}
+      />
+    );
+    // re-pinned on purpose (third fix round, the lead's item h): the legend names the tick at the
+    // start of this object's band, a mark it had no key for; by no colour (pale by night, dark ink
+    // by day: the gel's overlay ink)
+    // and again (sixth round, closing C8): one name a mark, the gel's: a gene's lane and its
+    // variants' bands, as the collection's gel names them (it said bar, lane and band of two marks)
+    expect(legendOf(container)).toHaveTextContent(
+      /^A lane is one gene, a band one of its variants, as wide as its share; this object’s band is lit, from its tick\.$/
+    );
+    expect(container.textContent).not.toMatch(/\bbars?\b/);
+    const run = { label: '_a – _c', genes: ['_a', '_b', '_c'], lanes: lanes.rows[0].lanes };
+    rerender(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={collectionInsightsProducer}
+        collectionName="Genes"
+        lanes={{ ...lanes, rows: [...lanes.rows, run] }}
+        runCounts={new Map([['_a – _c', { state: 'answered', count: 1 }]])}
+      />
+    );
+    const legend = legendOf(container);
+    expect(legend).toHaveTextContent('; a run’s lane, the objects that carry all its values;');
+    // re-pinned on purpose (the lead's item h): 170, the tick named (it was 160)
+    expect(legend.textContent!.length).toBeLessThanOrEqual(170);
+  });
+
+  // Seventh round (READ-M6 M6-8): a gene past 24 variants draws its rarest as one quieter band
+  // (`LANE_BANDS`), a mark the key line had no word for; live, 拯救民主's ID (132 variants among
+  // 369) and thirteen of Nervape's genes (255 each) draw it. One clause, where such a lane is.
+  it('names the band of the rarest variants only where a lane folds them', () => {
+    const insights = structuredClone(collectionInsightsProducer);
+    const many = (n: number) => ({
+      name: 'Face',
+      values: Array.from({ length: n }, (_, i) => ({ value: `v${i}`, count: i === 0 ? 50 : 1 })),
+    });
+    insights.genetics.traits = [many(LANE_BANDS)];
+    insights.genetics.eligibleItems =
+      insights.genetics.decodedItems =
+      insights.genetics.liveItems =
+        50 + LANE_BANDS - 1;
+    const evidence = structuredClone(objectGeneticsProducer);
+    evidence.cachedVmTraits.traits = [{ name: 'Face', value: 'v0' }];
+    const view = (n: number) => {
+      insights.genetics.traits = [many(n)];
+      insights.genetics.eligibleItems =
+        insights.genetics.decodedItems =
+        insights.genetics.liveItems =
+          50 + n - 1;
+      return (
+        <ObjectGeneticsView
+          evidence={evidence}
+          subject="Spore"
+          collection={insights}
+          collectionName="Genes"
+          lanes={objectLanes(insights, 'Genes')!}
+        />
+      );
+    };
+    const { container, rerender } = render(view(LANE_BANDS));
+    // 24 variants: every one its band, no word for a fold
+    expect(container.querySelector('[data-band-folded]')).toBeNull();
+    expect(legendOf(container)).not.toHaveTextContent('rarest');
+    rerender(view(LANE_BANDS + 6));
+    expect(container.querySelector('[data-band-folded]')).not.toBeNull();
+    const legend = legendOf(container);
+    expect(legend).toHaveTextContent(
+      /^A lane is one gene, a band one of its variants, as wide as its share; past 24 variants, the rarest are one band; this object’s band is lit, from its tick\.$/
+    );
+    expect(legend.textContent!.length).toBeLessThanOrEqual(170);
+    // eighth round (READ-M7 M7-8): with a run's lane too, both clauses, in the marks' order (the
+    // band, the run's lane, the folded band, the lit band): 207 characters, past the one-clause
+    // budget of 170; no collection on the live store has both (the four whose lanes fold have no run
+    // of numbered genes)
+    const lanes = objectLanes(insights, 'Genes')!;
+    const run = { label: '_a – _c', genes: ['_a', '_b', '_c'], lanes: lanes.rows[0].lanes };
+    rerender(
+      <ObjectGeneticsView
+        evidence={evidence}
+        subject="Spore"
+        collection={insights}
+        collectionName="Genes"
+        lanes={{ ...lanes, rows: [...lanes.rows, run] }}
+        runCounts={new Map([['_a – _c', { state: 'answered', count: 1 }]])}
+      />
+    );
+    const both = legendOf(container);
+    expect(both).toHaveTextContent(
+      /^A lane is one gene, a band one of its variants, as wide as its share; a run’s lane, the objects that carry all its values; past 24 variants, the rarest are one band; this object’s band is lit, from its tick\.$/
+    );
+    expect(both.textContent!.length).toBe(207);
+  });
+});
+
+// Lane M, seventh round (READ-M6 M6-6): an object whose DNA has no pointer to say (not BTC+CKB)
+// has no caption under its DNA heading, and the lanes' plate is the section's body, 12 px under
+// the heading; it was a sibling section 40 px below a heading that stood alone.
+describe('the DNA section with no pointer to say', () => {
+  it('holds the lanes’ plate under its heading', () => {
+    const lanes = objectLanes(collectionInsightsProducer, 'Genes')!;
+    const { container } = render(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={collectionInsightsProducer}
+        collectionName="Genes"
+        lanes={lanes}
+      />
+    );
+    const dna = container.querySelector('section[aria-labelledby="h-dna"]')!;
+    expect(dna).toHaveClass('space-y-3');
+    const among = screen.getByRole('region', { name: 'Among Genes' });
+    // the heading, then the plate: no caption between them, nothing standing alone
+    expect([...dna.children].map((c) => c.getAttribute('aria-label') ?? c.tagName)).toEqual([
+      'H2',
+      'Among Genes',
+    ]);
+    expect(among.parentElement).toBe(dna);
+  });
+
+  it('holds the collection read’s state in the plate’s place', () => {
+    render(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collectionRead={
+          <p role="alert">Could not load collection variants: gateway answered 502.</p>
+        }
+      />
+    );
+    const dna = document.querySelector('section[aria-labelledby="h-dna"]')!;
+    expect(dna).toContainElement(screen.getByRole('alert'));
+  });
+
+  it('still says the collection read’s state where the object has no DNA', () => {
+    // the page drew it after the view in every case before the read moved into the section
+    render(
+      <ObjectGeneticsView
+        evidence={{ ...objectGeneticsProducer, dnaHex: null }}
+        subject="Spore"
+        collectionRead={
+          <p role="alert">Could not load collection variants: gateway answered 502.</p>
+        }
+      />
+    );
+    expect(screen.getByText('This object has no DOB DNA.')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Could not load collection variants');
+  });
+});
+
+// Lane M, eighth round (READ-M7 M7-7): the DNA section's body says what is true of its collection's
+// counts. (f) "Collection variant frequencies await complete decoding." stood for ever where nothing
+// is awaited: the counts are complete only with no pending and no failed decode, so one failed
+// decode leaves them incomplete for good (three collections on the live store, every object
+// failed); (e) a DOB object in no collection had its heading alone.
+describe('the DNA section’s body by its collection’s counts', () => {
+  const withGenetics = (genetics: Partial<CollectionInsights['genetics']>): CollectionInsights => ({
+    ...(collectionInsightsProducer as CollectionInsights),
+    genetics: { ...collectionInsightsProducer.genetics, ...genetics },
+  });
+  const bodyOf = (container: HTMLElement) =>
+    container.querySelector('section[aria-labelledby="h-dna"]')!.textContent;
+  it('says how far decoding has come while it is awaited', () => {
+    const { container } = render(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={withGenetics({
+          complete: false,
+          decodedItems: 5,
+          pendingItems: 3,
+          failedItems: 0,
+          traits: [],
+        })}
+        collectionName="Genes"
+        lanes={null}
+      />
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(
+      /^Collection variant frequencies await complete decoding: 5 of 8 decoded\.$/
+    );
+  });
+  it('says the objects that did not decode where the counts cannot complete, and awaits nothing', () => {
+    const { container } = render(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={withGenetics({
+          complete: false,
+          decodedItems: 5,
+          pendingItems: 1,
+          failedItems: 2,
+          traits: [],
+        })}
+        collectionName="Genes"
+        lanes={null}
+      />
+    );
+    expect(bodyOf(container)).toContain(
+      'Collection variant frequencies are not drawn: 2 of its 8 objects did not decode.'
+    );
+    expect(bodyOf(container)).not.toMatch(/await/);
+  });
+  it('says there is nothing to compare where every object decodes to no trait', () => {
+    const { container } = render(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={withGenetics({
+          complete: true,
+          decodedItems: 8,
+          pendingItems: 0,
+          failedItems: 0,
+          traits: [],
+        })}
+        collectionName="Genes"
+        lanes={null}
+      />
+    );
+    expect(bodyOf(container)).toContain(
+      'Its collection’s objects decode to no traits: there are no variants to compare.'
+    );
+    expect(bodyOf(container)).not.toMatch(/await/);
+  });
+  // ninth round (READ-M8 M8-1): one rule both pages read; a collection with no live DOB object is
+  // its own state (it read "decode to no traits"), and all of them undecoded is said as such
+  it('says a collection with no live DOB object has none to compare', () => {
+    const { container } = render(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={withGenetics({
+          liveItems: 0,
+          eligibleItems: 0,
+          decodedItems: 0,
+          pendingItems: 0,
+          failedItems: 0,
+          complete: true,
+          traits: [],
+        })}
+        collectionName="Genes"
+        lanes={null}
+      />
+    );
+    expect(bodyOf(container)).toContain('Its collection has no live DOB objects to compare.');
+    expect(bodyOf(container)).not.toMatch(/decode to no traits/);
+  });
+  it('says all of its objects undecoded in their own words', () => {
+    const { container, rerender } = render(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={withGenetics({
+          liveItems: 1,
+          eligibleItems: 1,
+          decodedItems: 0,
+          pendingItems: 0,
+          failedItems: 1,
+          complete: false,
+          traits: [],
+        })}
+        collectionName="Genes"
+        lanes={null}
+      />
+    );
+    expect(bodyOf(container)).toContain(
+      'Collection variant frequencies are not drawn: its one object did not decode.'
+    );
+    rerender(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={withGenetics({
+          liveItems: 4,
+          eligibleItems: 4,
+          decodedItems: 0,
+          pendingItems: 0,
+          failedItems: 4,
+          complete: false,
+          traits: [],
+        })}
+        collectionName="Genes"
+        lanes={null}
+      />
+    );
+    expect(bodyOf(container)).toContain(
+      'Collection variant frequencies are not drawn: none of its 4 objects decoded.'
+    );
+  });
+  it('says an object in no collection has no variants to compare', () => {
+    const { container } = render(
+      <ObjectGeneticsView evidence={objectGeneticsProducer} subject="Spore" inCollection={false} />
+    );
+    expect(bodyOf(container)).toContain(
+      'It is in no collection: there are no variants to compare.'
+    );
+  });
+});
+
+// Lane M, seventh round (READ-M6 M6-4): the evidence tier's paragraph names the pointer's gene as
+// its own column does: where the lanes' word and the pattern's name differ, both, once ("Its
+// Background gene (prev.bg in the pattern) …"); a gene with no word of its own, by its name alone.
+describe('the evidence tier’s paragraph', () => {
+  it('names the pointer’s gene by the lanes’ word and the pattern’s name where they differ', () => {
+    const { container } = render(
+      <DnaParagraph evidence={nervape3xGenetics} subject="Nervape 3x" tier="btc_ckb" />
+    );
+    expect(container).toHaveTextContent(
+      'Its Background gene (prev.bg in the pattern) is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.'
+    );
+    expect(container.textContent!.match(/prev\.bg/g)).toHaveLength(1);
+  });
+
+  it('names a gene with no word of its own once', () => {
+    const evidence = structuredClone(nervape3xGenetics);
+    const step = evidence.currentPattern.status === 'dob' ? evidence.currentPattern.steps[0] : null;
+    if (step?.description.status !== 'supported') throw new Error('fixture');
+    const at = step.description.genes.findIndex((g) => g.name === 'prev.bg');
+    step.description.genes[at] = { ...step.description.genes[at], name: 'artwork' };
+    const { container } = render(
+      <DnaParagraph evidence={evidence} subject="Nervape 3x" tier="btc_ckb" />
+    );
+    expect(container).toHaveTextContent(
+      'Its artwork gene is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.'
+    );
+    expect(container).not.toHaveTextContent('in the pattern');
+  });
+});
+
+// Lane M, seventh round (the lead's finding on `.cell deeds`): the lane "_m0 – _m65 · 66 genes"
+// reads 66 values, `_m18`'s 0 among them, and the line under it said "Left out: _fit is xl and _m18
+// is 0 for every object". The sentence names no gene a drawn lane holds.
+describe('what the lanes leave out', () => {
+  it('names no gene that its run’s lane reads', () => {
+    const insights = structuredClone(collectionInsightsProducer);
+    const step = insights.currentPattern.steps[0];
+    const face = step.description.genes[0];
+    step.description.genes = [
+      face,
+      ...Array.from({ length: 4 }, (_, i) => ({
+        ...face,
+        index: i + 1,
+        traitIndex: i + 1,
+        name: `_m${i}`,
+        byteOffset: String(1 + i),
+        ruleArguments: ['0', '1'],
+      })),
+      { ...face, index: 5, traitIndex: 5, name: '_fit', byteOffset: '5', ruleArguments: ['xl'] },
+    ];
+    insights.genetics.traits = [
+      ...insights.genetics.traits,
+      // _m2 one value for every object, inside a run whose other genes vary
+      ...Array.from({ length: 4 }, (_, i) => ({
+        name: `_m${i}`,
+        values:
+          i === 2
+            ? [{ value: '0', count: 8 }]
+            : [
+                { value: '0', count: 3 },
+                { value: '1', count: 5 },
+              ],
+      })),
+      { name: '_fit', values: [{ value: 'xl', count: 8 }] },
+    ];
+    const evidence = structuredClone(objectGeneticsProducer);
+    evidence.cachedVmTraits.traits = [
+      ...evidence.cachedVmTraits.traits,
+      ...['1', '1', '0', '1'].map((value, i) => ({ name: `_m${i}`, value })),
+      { name: '_fit', value: 'xl' },
+    ];
+    const lanes = objectLanes(insights, 'Genes')!;
+    const { container } = render(
+      <ObjectGeneticsView
+        evidence={evidence}
+        subject="Spore"
+        collection={insights}
+        collectionName="Genes"
+        lanes={lanes}
+        runCounts={new Map([['_m0 – _m3', { state: 'answered', count: 2 }]])}
+      />
+    );
+    // the run's lane reads its four values, _m2's 0 the third
+    const run = container.querySelector('[data-lane="_m0 – _m3"]')!;
+    expect(run).toHaveTextContent('_m0 – _m3 · 4 genes');
+    expect(run).toHaveTextContent('this object: 1101 · 25.00%');
+    const among = screen.getByRole('region', { name: 'Among Genes' });
+    expect(among.querySelector('[data-role="caption"]')).toHaveTextContent(
+      /^Left out: _fit is xl for every object\.$/
+    );
+  });
+});
+
+// Fix round (READ-M M11): a gene's name is the creator's text; its column holds its longest run
+// that cannot break (it kept 12 characters, and a longer name drew into the bytes column).
+describe('the gene name column', () => {
+  beforeEach(() => stubChartWidth(1200));
+  afterEach(() => vi.unstubAllGlobals());
+  it('is at least as wide as the longest gene name, in the blueprint and in an object’s DNA', () => {
+    const name = 'a_very_long_gene_name_of_33_chars';
+    const evidence: ObjectGenetics = structuredClone(objectGeneticsProducer);
+    const step = evidence.currentPattern.status === 'dob' ? evidence.currentPattern.steps[0] : null;
+    if (step?.description.status !== 'supported') throw new Error('fixture');
+    step.description.genes[0].name = name;
+    render(
+      <>
+        <CurrentPatternEvidence pattern={evidence.currentPattern} />
+        <ObjectGeneticsEvidence evidence={evidence} subject="Spore" />
+      </>
+    );
+    const run = textPx(name.length, fontPx('small'));
+    for (const label of ['DOB blueprint', 'DNA genes']) {
+      const table = screen.getByRole('table', { name: label });
+      const [gene] = [...table.querySelectorAll('col')] as HTMLElement[];
+      expect(parseFloat(gene.style.minWidth), label).toBeGreaterThanOrEqual(run);
+    }
   });
 });

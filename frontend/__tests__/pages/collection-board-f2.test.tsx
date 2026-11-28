@@ -148,7 +148,8 @@ it('makes Objects the gel of the genes that vary beside the 20 newest (OB-C1, C9
     'Background'
   );
   expect(objects.querySelector('[data-role="caption"]')).toHaveTextContent(
-    'Type is image, relief is NERVAPE 3X and Note is empty for every object, so none of them gets a lane.'
+    // re-pinned on purpose (lane M, sixth round, closing C8: the shared sentence names no mark)
+    'Left out: Type is image, relief is NERVAPE 3X and Note is empty for every object.'
   );
   expect(within(objects).queryAllByRole('button', { name: /more .* variants/ })).toHaveLength(0);
   expect(api.getCollectionGallery).toHaveBeenCalledWith(NERVAPE3X_CLUSTER, {

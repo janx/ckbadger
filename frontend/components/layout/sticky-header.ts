@@ -19,6 +19,21 @@ export const BELOW_STICKY_HEADER = 'top-[var(--sticky-header-h)]';
 export const STICKY_RAIL = 'lg:sticky lg:top-[calc(var(--sticky-header-h)+1rem)]';
 
 /**
+ * STICKY_RAIL from md up, in a window at least 520 px tall: the object page's picture beside its
+ * title column (lane M). 520 is above a phone on its side (393 to 430 px tall, less its own bars),
+ * where its column (455 px and up) would hold its button under the status line, and below every
+ * laptop window (600 px and up: a 1280 × 720 or 1366 × 768 screen less a browser's bars). Like every
+ * rail of the site it sticks by a class alone
+ * (lane M, eighth round, READ-M7 M7-1: a measured rule switched it to static whenever the column's
+ * own height changed, and an opened disclosure in the stuck column threw it out of view). In a
+ * window that tall but shorter than a tall column, its foot is under the status line until the
+ * head's end, as every other rail's is. The media condition is written whole: Tailwind reads a class
+ * only as it stands in the source (its md is pinned to the config's screens by a test).
+ */
+export const STICKY_RAIL_MD =
+  '[@media(min-width:768px)_and_(min-height:520px)]:sticky md:top-[calc(var(--sticky-header-h)+1rem)]';
+
+/**
  * What sticks: from md up the wrapper around the header row and the vitals strip is the sticky
  * block; below md it is display: contents and only the header row sticks.
  */

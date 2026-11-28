@@ -2,7 +2,9 @@
 // traits and composition sentence (OB-6), the sequencing gel + the collection's allele gel bridge
 // (OB-4, OB-7), the three-way hover (OB-5), the cell over its life (OB-9), the collection (OB-10),
 // the facts rail (OB-11), one "Live" style (OB-15) and the provenance moved to tier 2 (OB-8).
-import { render, screen, fireEvent, waitFor, within } from '@/__tests__/utils/test-utils';
+import { ckbAddress } from '@/__tests__/utils/ckb-address';
+import { act, render, screen, fireEvent, waitFor, within } from '@/__tests__/utils/test-utils';
+import { STICKY_RAIL_MD } from '@/components/layout/sticky-header';
 import SporeDetailPage from '@/app/objects/[sporeId]/client-page';
 import { api, type ItemCellVersions } from '@/lib/api';
 import { mockItemReads } from '@/__tests__/utils/item-read-fixtures';
@@ -24,6 +26,7 @@ import {
   nervape3xGenetics,
   nervape3xInsights,
 } from '@/__tests__/fixtures/objects/nervape3x';
+import { madeBy } from '@/__tests__/utils/version-made';
 vi.mock('@/components/layout/header', () => ({ Header: () => null }));
 vi.mock('@/src/navigation', () => ({
   useRouter: () => ({ replace: vi.fn() }),
@@ -54,6 +57,9 @@ function lifeVersions(): ItemCellVersions {
       },
       {
         ...minted,
+        // its transfer, as the route states it: a cell handed on under another lock (fix round,
+        // READ-M M4; the route's versionDiff, which the head counts by: READ-M3 M3-3)
+        createdBy: madeBy('transfer', { versionDiff: { ownerChanged: true, dataChanged: false } }),
         txHash: '0x' + 'be'.repeat(32),
         outputIndex: 1,
         blockNumber: 20801533,
@@ -62,6 +68,14 @@ function lifeVersions(): ItemCellVersions {
         occupiedCapacity: '32000000000',
         freeCapacity: '0',
         anatomy: { capacityBytes: 8, lockBytes: 66, typeBytes: 65, dataBytes: 181 },
+        // its own lock: 66 bytes are a script with 33 bytes of args (polish lane M, 4.10: the
+        // fixture kept the minted cell's script under a lock of another size)
+        lock: { ...minted.lock, args: `0x${'5a'.repeat(33)}` },
+        ownerAddress: ckbAddress({
+          codeHash: minted.lock.codeHash,
+          hashType: minted.lock.hashType as 'type',
+          args: `0x${'5a'.repeat(33)}`,
+        }),
         lockName: 'Nervape Shadow Lock',
       },
     ],
@@ -197,7 +211,7 @@ it('keeps tier 1 within the prose budget: one lede and captions under the eviden
   expectTier1Budget(container, { maxProseBlocks: 3, maxChars: 160 });
 });
 
-it('draws the sequencing gel and the collection allele gel with "this one" (OB-4, OB-7)', async () => {
+it('draws the sequencing gel and the collection’s lanes with this object’s variants (OB-4, OB-7)', async () => {
   const { container } = await page();
   // Phase 5 (A13): the size and the genes are the DNA command's args, and name its section.
   const dna = screen.getByRole('region', { name: 'DNA 53 bytes · 6 genes' });
@@ -212,9 +226,12 @@ it('draws the sequencing gel and the collection allele gel with "this one" (OB-4
   expect(within(evidence).getByRole('status', { name: 'Gene readout' })).toBeInTheDocument();
   // one caption in tier 1, the full paragraph in tier 2 (F4, R13)
   const caption = dna.querySelector('p[data-role="caption"]')!;
+  // re-pinned on purpose (sixth round, closing C8): the heading's fact ("53 bytes") is not said
+  // again under it, and a gene has one name, the lane's ("Background", not "prev.bg")
   expect(caption).toHaveTextContent(
-    'Its traits are read from 53 bytes of DNA; its prev.bg gene points to a Bitcoin inscription, which makes it BTC+CKB.'
+    'Its Background gene points to a Bitcoin inscription, which makes it BTC+CKB.'
   );
+  expect(caption).not.toHaveTextContent(/53 bytes|prev\.bg/);
   // re-pinned with readability R4 (lane B7): on the measure, 76 characters (was max-w-[640px])
   expect(caption).toHaveClass('text-body', 'max-w-measure');
   expect(caption.textContent!.length).toBeLessThanOrEqual(160);
@@ -222,17 +239,29 @@ it('draws the sequencing gel and the collection allele gel with "this one" (OB-4
   expect(evidence).toContainElement(plate as HTMLElement);
   expect(dna).not.toHaveTextContent('The object’s traits are not stored as text.');
   expect(container.querySelector('[data-tier="2"]')).toHaveTextContent(
-    'The object’s traits are not stored as text. It carries 53 bytes of DNA, and the collection’s decoder reads each gene to express a trait. Its prev.bg gene is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.'
+    // the gene by its one name (sixth round, closing C8); re-pinned on purpose (seventh round,
+    // READ-M6 M6-4): the evidence tier names it as its own column does, so where the two names
+    // meet both are said, once (its byte map, sequencing gel and gene table say "prev.bg")
+    'The object’s traits are not stored as text. It carries 53 bytes of DNA, and the collection’s decoder reads each gene to express a trait. Its Background gene (prev.bg in the pattern) is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.'
   );
+  // the name the paragraph gives the pattern's gene is the one its column's marks print
+  const geneTable = within(evidence).getByRole('table', { name: /DOB blueprint|genes/i });
+  expect(geneTable).toHaveTextContent('prev.bg');
   expect(container.querySelectorAll('[data-nibble]')).toHaveLength(106);
-  // C10: the collection's gel is its own section beside the DNA, so each has one hint.
+  // C10: the collection's gel is its own section, so each has one hint. Re-pinned on purpose (lane
+  // M, seventh round, READ-M6 M6-6): it is the DNA section's body, 12 px under its heading as every
+  // section's content is (the heading stood alone, the plate a sibling 40 px below it)
   const among = screen.getByRole('region', { name: 'Among Nervape 3x' });
-  expect(dna.contains(among)).toBe(false);
+  expect(among.parentElement).toBe(dna);
+  expect(dna).toHaveClass('space-y-3');
   // re-pinned on purpose (polish lane H2, one fact, once): the gel's base is the Collection fact's 90, so the line does not restate it
   expect(among).toHaveTextContent(
     'Among Nervape 3x · its variant in each gene, and how common it is'
   );
-  expect(container.querySelector('[data-overlay="me"]')!.textContent).toContain('this one');
+  // re-pinned on purpose (polish lane M, 4.7): each lane says this object's variant and its share
+  // in words (the allele gel's "this one" outline went with the gel)
+  for (const lane of within(among).getAllByRole('listitem'))
+    expect(lane).toHaveTextContent(/this object: .+ · \d+\.\d\d%/);
   expect(within(among).getByRole('link', { name: 'Open the collection' })).toHaveAttribute(
     'href',
     expect.stringContaining(`/clusters/${NERVAPE3X_CLUSTER}`)
@@ -241,11 +270,24 @@ it('draws the sequencing gel and the collection allele gel with "this one" (OB-4
   expect(
     [...among.querySelectorAll('[data-lane]')].map((l) => l.getAttribute('data-lane'))
   ).toEqual(['prev.bg', 'Color', 'Serial']);
+  // re-pinned on purpose (lane M, sixth round, closing C8): what is left out is said once, and
+  // the key line alone names the marks
   expect(among.querySelector('[data-role="caption"]')).toHaveTextContent(
-    'Type is image, relief is NERVAPE 3X and Note is empty for every object, so none of them gets a lane.'
+    'Left out: Type is image, relief is NERVAPE 3X and Note is empty for every object.'
   );
-  // C10: one hint in each section that draws a gel (tier 1's DNA caption holds none now)
-  for (const section of [among, evidence]) {
+  expect(among).not.toHaveTextContent(/Not drawn|gets? (a|no) lane/);
+  expect(among.textContent!.match(/Left out/g)).toHaveLength(1);
+  // C10: one hint in each section that draws a gel (tier 1's DNA caption holds none now);
+  // re-pinned on purpose (polish lane M, 4.7): the lanes say their readings in words and hold no
+  // readout, so no hint; the evidence's gel keeps its one
+  expect(
+    [...among.querySelectorAll('*')].filter((el) =>
+      [...el.childNodes].some(
+        (n) => n.nodeType === Node.TEXT_NODE && /\b(tap|hover)\b/i.test(n.textContent ?? '')
+      )
+    )
+  ).toHaveLength(0);
+  for (const section of [evidence]) {
     const hints = [...section.querySelectorAll('*')].filter((el) =>
       [...el.childNodes].some(
         (n) => n.nodeType === Node.TEXT_NODE && /\b(tap|hover)\b/i.test(n.textContent ?? '')
@@ -257,8 +299,9 @@ it('draws the sequencing gel and the collection allele gel with "this one" (OB-4
 
 // Lane P2's fourth round (item 1, MUST): at a 320 px window the page was the crash page, "Nervape
 // 3x: a 244 px DNA map cannot hold 16 lanes of 14 px (38 px ruler)". Its gels measure 244 px there
-// (the copper plate's box: 320 − 32 − 12 − 32): the DNA map wraps its lanes 8 a row and the
-// collection's allele gel takes its rows, and the page stands.
+// (the copper plate's box: 320 − 32 − 12 − 32): the DNA map wraps its lanes 8 a row, and the
+// page stands. Re-pinned on purpose (polish lane M, 4.7, 7.3): the collection's lanes are rows
+// across the box at every width (the allele gel took its rows of SVG lanes).
 it('stands at a 320 px window: its gels drawn in the 244 px box the copper plate gives them', async () => {
   vi.unstubAllGlobals();
   stubChartWidth(244);
@@ -273,14 +316,17 @@ it('stands at a 320 px window: its gels drawn in the 244 px box the copper plate
   expect(screen.queryByText(/cannot hold/)).toBeNull();
 });
 
+// Re-pinned on purpose (polish lane M, 4.7): a lit gene's lane is the lit row (`data-active`, the
+// surface behind it); the others keep their ink (the gel faded them to 0.2)
 it('links trait ↔ gene ↔ lane on hover, in every direction (OB-5)', async () => {
   const { container } = await page();
   const color = screen.getByLabelText('Traits').querySelector('[data-trait="Color"]')!;
   fireEvent.mouseEnter(color);
   expect(container.querySelector('[data-gene="Serial"]')).toHaveAttribute('opacity', '0.12');
   expect(container.querySelector('[data-gene="Color"]')).toHaveAttribute('opacity', '1');
-  expect(container.querySelector('[data-lane="Serial"]')).toHaveAttribute('opacity', '0.2');
-  expect(container.querySelector('[data-lane="Color"]')).toHaveAttribute('opacity', '1');
+  expect(container.querySelector('[data-lane="Serial"]')).not.toHaveAttribute('data-active');
+  expect(container.querySelector('[data-lane="Color"]')).toHaveAttribute('data-active', 'true');
+  expect(container.querySelector('[data-lane="Color"]')).toHaveClass('bg-base-surface');
   fireEvent.mouseLeave(color);
   fireEvent.mouseEnter(container.querySelector('[data-lane="Serial"]')!);
   expect(screen.getByLabelText('Traits').querySelector('[data-trait="Serial"]')).toHaveAttribute(
@@ -294,7 +340,7 @@ it('links trait ↔ gene ↔ lane on hover, in every direction (OB-5)', async ()
     'data-active',
     'true'
   );
-  expect(container.querySelector('[data-lane="Color"]')).toHaveAttribute('opacity', '0.2');
+  expect(container.querySelector('[data-lane="Color"]')).not.toHaveAttribute('data-active');
 });
 
 it('shows its cell at minting and now, to scale, with what changed (OB-9)', async () => {
@@ -322,12 +368,19 @@ it('shows its cell at minting and now, to scale, with what changed (OB-9)', asyn
       Node.DOCUMENT_POSITION_FOLLOWING
   ).toBeTruthy();
   expect(cell.textContent).not.toMatch(/Lock: secp256k1/);
+  // re-pinned on purpose (polish lane M, 4.10): the fixture's moved cell has a lock of its own,
+  // as its 66 bytes say (it kept the minted cell's script, "secp256k1 throughout")
   expect(document.querySelector('[data-tier="2"]')).toHaveTextContent(
-    'Lock: secp256k1 throughout. Type and data never changed.'
+    'Lock: secp256k1 with 20-byte args at minting → Nervape Shadow Lock with 33-byte args since 2026-10-22. Type and data never changed.'
   );
   const rows = within(cell).getAllByRole('article');
-  // re-pinned on purpose (polish lane L's fix round, READ-L L2): the first cell in Spore's own word
-  expect(rows.map((r) => r.querySelector('a')!.textContent)).toEqual(['Minted', 'Now']);
+  // re-pinned on purpose (polish lane L's fix round, READ-L L2): the first cell in Spore's own word;
+  // re-pinned on purpose (polish lane M, 4.10): a row leads with what its version changed, the
+  // move to the Nervape Shadow Lock a transfer, the live one "· current" (it read "Now")
+  expect(rows.map((r) => r.querySelector('a')!.textContent)).toEqual([
+    'Minted',
+    'Transferred · current',
+  ]);
   expect(rows[0].querySelector('[data-scaled]')).toHaveStyle({ width: '95.938%' });
   expect(rows[1].querySelector('[data-scaled]')).toHaveStyle({ width: '100%' });
 });
@@ -521,4 +574,146 @@ it('says "none" of a collection with no live object, never "all" of nothing', as
   const coll = await screen.findByRole('region', { name: 'In Nervape 3x' });
   await waitFor(() => expect(coll).toHaveTextContent('none live'));
   expect(coll).not.toHaveTextContent(/\ball\b/);
+});
+
+// Fourth fix round (READ-M4 M4-4 b, c): the head counts what the rows say and "Last moved" is the
+// last transfer, told apart by a fixture where they differ: minted, transferred to another lock,
+// then remade under that lock (the third version is the last, and no transfer).
+it('counts one transfer and dates "Last moved" by it, before a later remake under its lock', async () => {
+  const life = lifeVersions();
+  const transferred = life.data[1];
+  const remade = {
+    ...transferred,
+    createdBy: madeBy('transfer', { versionDiff: { ownerChanged: false, dataChanged: false } }),
+    txHash: '0x' + 'cf'.repeat(32),
+    outputIndex: 0,
+    blockNumber: 20901533,
+    timestamp: String(Date.UTC(2026, 10, 2, 6, 43, 0)),
+  };
+  vi.spyOn(api, 'getItemCellVersions').mockResolvedValue({
+    total: 3,
+    data: [
+      life.data[0],
+      { ...transferred, isLive: false, consumedByTx: remade.txHash, consumedAtBlock: 20901533 },
+      remade,
+    ],
+  });
+  await page();
+  const rail = screen.getByRole('region', { name: 'Metrics' });
+  expect(await within(rail).findByText(fullText('1 transfer since minting'))).toBeInTheDocument();
+  const moved = within(rail).getByText('Last moved').parentElement!;
+  expect(moved).toHaveTextContent('2026-10-22');
+  expect(moved).toHaveTextContent('#20,801,533');
+  expect(moved).not.toHaveTextContent('#20,901,533');
+  expect(moved).not.toHaveTextContent('2026-11-02');
+});
+
+// Fourth fix round (READ-M4 M4-8): the head shows the versions read's failure, as the m-NFT head
+// does; it read "Loading cell history…" and "Loading lock…" for as long as the page stood, over a
+// History that said the read failed.
+it('says in the head that the cell versions could not be read', async () => {
+  vi.spyOn(api, 'getItemCellVersions').mockRejectedValue(new Error('gateway answered 502'));
+  render(<SporeDetailPage sporeId={NERVAPE3X_ID} />);
+  await screen.findByRole('heading', { level: 1, name: 'Nervape 3x' });
+  const rail = await screen.findByRole('region', { name: 'Metrics' });
+  const moved = within(rail).getByText('Last moved').parentElement!;
+  await waitFor(() =>
+    expect(moved).toHaveTextContent('Could not load cell versions: gateway answered 502.')
+  );
+  expect(rail).not.toHaveTextContent(/Loading (cell history|lock)…/);
+  // once in the head, as one alert (fifth round, READ-M5: it was written twice there, the owner's
+  // note and "Last moved", each an alert)
+  expect(within(rail).getAllByRole('alert')).toHaveLength(1);
+  const owner = within(rail).getByText('Owner').parentElement!;
+  expect(owner).not.toHaveTextContent('Could not load cell versions');
+});
+
+// Sixth round (closing review C1): the first screen holds the object's facts. The facts row stands
+// in the head's title column beside the picture, after the lede and before the traits (it stood
+// under the head's two columns, at y ≈ 805 at 1440 beside a field of nothing, at y ≈ 1,200 on a
+// phone); on a phone the column order puts the facts before the plate. Measured in Chrome, the
+// hand-back.
+it('stands the facts row in the head beside the picture, after the lede and before the traits', async () => {
+  await page();
+  const header = screen.getByRole('banner');
+  const media = header.querySelector('[data-hero-media]')!;
+  const column = media.parentElement!.querySelector<HTMLElement>(
+    ':scope > div:not([data-hero-media])'
+  )!;
+  const metrics = within(header).getByRole('region', { name: 'Metrics' });
+  expect(column).toContainElement(metrics);
+  const lede = column.querySelector('[data-role="lede"]')!;
+  const traits = within(column).getByLabelText('Traits');
+  expect(lede.compareDocumentPosition(metrics) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(metrics.compareDocumentPosition(traits) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // in the document's order (a phone's one column), the facts before the plate
+  expect(metrics.compareDocumentPosition(media) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // beside a picture the facts stand three a row from xl, two below
+  expect(metrics.querySelector('dl')).toHaveClass('grid-cols-2', 'xl:grid-cols-3');
+  // re-pinned on purpose (seventh round, READ-M6 M6-5): whether the picture stays beside a long
+  // title column is the window's height's, the test below
+});
+
+// Seventh round (READ-M6 M6-5), re-ruled in the eighth (READ-M7 M7-1, the lead's choice): the
+// picture's column sticks beside the title column from md up in a window at least so tall, by a
+// media condition in its class, as every rail of the site sticks by a class alone. The seventh
+// round's measured rule switched it to static whenever the column's own height changed (an opened
+// "Media dependencies", a failure's extra line): it jumped out of view under the reader's click.
+// Nothing is measured: the column's height and the window's change nothing in its class. Measured
+// in Chrome: the hand-back.
+it('sticks the picture beside the title column by its class alone, whatever its height', async () => {
+  const realBox = HTMLElement.prototype.getBoundingClientRect;
+  let tall = 455;
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement
+  ) {
+    return this.matches('[data-hero-media]')
+      ? ({ top: 0, bottom: tall, height: tall, left: 0, right: 300, width: 300 } as DOMRect)
+      : realBox.call(this);
+  });
+  await page();
+  const media = screen.getByRole('banner').querySelector('[data-hero-media]')!;
+  const sticky = STICKY_RAIL_MD.split(' ');
+  expect(media).toHaveClass(...sticky);
+  // the column grows past any window (a disclosure opened in it), and the window shortens:
+  // its class is the same
+  tall = 2000;
+  // the window is put back for the file's later tests (ninth round, READ-M8 M8-6)
+  const height = Object.getOwnPropertyDescriptor(window, 'innerHeight')!;
+  try {
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 620 });
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(media).toHaveClass(...sticky);
+    expect(media.className).not.toMatch(/(^| )md:sticky( |$)/);
+  } finally {
+    Object.defineProperty(window, 'innerHeight', height);
+  }
+});
+
+// Sixth round (closing review C11, C12): a fact's helper line is separated parts, each a phrase
+// that stays whole, so it breaks at its separator or not at all ("#20,801,533 · / 1 transfer since
+// / minting" and "215 occupied · 0 / free" broke inside a phrase, a separator at a line's end).
+it('draws each fact’s helper as whole phrases between separators', async () => {
+  await page();
+  const rail = screen.getByRole('region', { name: 'Metrics' });
+  const note = (label: string) =>
+    [
+      ...within(rail)
+        .getByText(label)
+        .parentElement!.querySelectorAll('[data-role="metric-note"] > [data-dotted-item]'),
+    ].map((item) => item.textContent!.replace(/\s+/g, ' ').replace(/^ · /, '').trim());
+  await within(rail).findByText(fullText('1 transfer since minting'));
+  expect(note('Last moved')).toEqual(['#20,801,533', '1 transfer since minting']);
+  expect(note('CKB held in its cell')).toEqual(['320 occupied', '0 free']);
+  expect(note('Minted')[1]).toMatch(/^by ckb1/);
+  // each phrase after the first stays whole
+  for (const label of ['Last moved', 'CKB held in its cell', 'Minted'])
+    for (const item of [
+      ...within(rail)
+        .getByText(label)
+        .parentElement!.querySelectorAll('[data-role="metric-note"] > [data-dotted-item]'),
+    ].slice(1))
+      expect(item.querySelector('[data-nobreak]')).not.toBeNull();
 });

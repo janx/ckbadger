@@ -90,6 +90,55 @@ it('offers no gel or filters while decoding is incomplete, and says how far it i
   );
 });
 
+// Lane M, ninth round (READ-M8 M8-1): the collection page reads the object page's rule, in its own
+// words for its own marks. It said "await complete decoding: 0 of 4 decoded" for ever of a
+// collection whose decodes failed, and "8 of 8 decoded" of one whose objects decode to no traits.
+it('says what its counts cannot draw, by the rule the object page reads', async () => {
+  const insights = (genetics: Partial<CollectionInsights['genetics']>): CollectionInsights => ({
+    ...collectionInsightsPendingProducer,
+    genetics: { ...collectionInsightsPendingProducer.genetics, ...genetics },
+  });
+  const { rerender } = render(
+    <CollectionObjects
+      id="collection"
+      title="Genes"
+      insights={insights({
+        liveItems: 4,
+        eligibleItems: 4,
+        decodedItems: 0,
+        pendingItems: 0,
+        failedItems: 4,
+      })}
+    />
+  );
+  await screen.findByRole('table', { name: 'Newest objects' });
+  const objects = screen.getByRole('region', { name: 'Objects' });
+  expect(objects).toHaveTextContent(
+    'Allele frequencies and filtering are not drawn: none of its 4 objects decoded.'
+  );
+  expect(objects).not.toHaveTextContent(/await/);
+  expect(screen.queryByRole('status')).toBeNull();
+  rerender(
+    <CollectionObjects
+      id="collection"
+      title="Genes"
+      insights={insights({
+        liveItems: 8,
+        eligibleItems: 8,
+        decodedItems: 8,
+        pendingItems: 0,
+        failedItems: 0,
+        complete: true,
+        traits: [],
+      })}
+    />
+  );
+  expect(objects).toHaveTextContent(
+    'This collection’s objects decode to no traits: there are no variants to compare.'
+  );
+  expect(objects).not.toHaveTextContent(/await/);
+});
+
 it('writes decode coverage with thousands separators (OB-C11)', () => {
   render(
     <DecodeCoverage
@@ -180,7 +229,7 @@ it('refuses a gallery page whose rows do not say their minting block’s time', 
   spy.mockRestore();
 });
 
-it('counts genes from the pattern and says a decoder output is not drawn as one (V2)', async () => {
+it('counts genes from the pattern and names a decoder output among what the gel leaves out, in its one sentence (V2)', async () => {
   const insights = {
     ...collectionInsightsProducer,
     currentPattern: {
@@ -223,9 +272,18 @@ it('counts genes from the pattern and says a decoder output is not drawn as one 
   expect(heading).toHaveAttribute('id', 'h-objects');
   expect(container.querySelectorAll('[data-lane]')).toHaveLength(1);
   expect(container.querySelector('[data-lane="IMAGE"]')).toBeNull();
-  expect(section).toHaveTextContent(
-    'Not drawn: IMAGE, an output of the decoder that the pattern does not declare as a gene.'
+  // re-pinned on purpose (lane M, seventh round, READ-M6 M6-2): what the gel leaves out is one
+  // sentence, once, as on the object page, and the decoder output is named in it as left out (the
+  // sixth round's note, "IMAGE is a decoder output, not a gene of the pattern.", stood alone, a fact
+  // with no consequence, before a "Left out: …" that did not name it)
+  const said = [...section.querySelectorAll('p')].filter((p) =>
+    /Left out|decoder output|Not drawn/.test(p.textContent ?? '')
   );
+  expect(said).toHaveLength(1);
+  expect(said[0]).toHaveTextContent(
+    /^Left out: IMAGE is a decoder output, not a gene of the pattern\.$/
+  );
+  expect(section.textContent!.match(/decoder output/g)).toHaveLength(1);
 });
 
 // Table-rows round, lane L2-4: a Newest row is one line — the object's name bright at 13 px; the

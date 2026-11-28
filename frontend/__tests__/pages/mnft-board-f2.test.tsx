@@ -3,6 +3,7 @@
 // tier 2), "CKB held in its cell" over its owners (OB-M7), the facts rail (OB-M8), the class block
 // (OB-M9), decoded token-id values in tier 2 (OB-M11), one Live style (OB-15) and folded batches
 // in its feed (OB-M3).
+import { ckbAddress } from '@/__tests__/utils/ckb-address';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   act,
@@ -26,9 +27,10 @@ import {
 } from '@/lib/api';
 import {
   mnftProtocolProducer,
-  itemActivityFeedProducer,
   itemTransactionsProducer,
 } from '@/__tests__/msw/fixtures/item-producer';
+import { mnftVersionsOf } from '@/__tests__/utils/version-made';
+import { itemFeedAbout } from '@/__tests__/utils/item-read-fixtures';
 
 vi.mock('@/lib/api', async (load) => {
   const actual = await load<typeof import('@/lib/api')>();
@@ -122,8 +124,20 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.getMnftItemDetail).mockResolvedValue(detail);
   vi.mocked(api.getItemProtocol).mockResolvedValue(mnftProtocolProducer);
+  // the token's versions (fix round, READ-M M4: the page reads them from the versions route, as
+  // every item page does): the cells of the protocol answer the test sets, each with what made it
+  vi.mocked(api.getItemCellVersions).mockImplementation(async (_kind, itemId) =>
+    mnftVersionsOf(
+      (await vi.mocked(api.getItemProtocol).getMockImplementation()!('mnft', itemId)) as Extract<
+        ItemProtocol,
+        { kind: 'm-nft' }
+      >
+    )
+  );
   vi.mocked(api.getObjectCollection).mockResolvedValue(collection);
-  vi.mocked(api.getItemActivityFeed).mockResolvedValue(itemActivityFeedProducer);
+  vi.mocked(api.getItemActivityFeed).mockImplementation(async (_kind, itemId) =>
+    itemFeedAbout(itemId)
+  );
   vi.mocked(api.getItemTransactions).mockResolvedValue(itemTransactionsProducer);
 });
 
@@ -137,6 +151,18 @@ function threeOwners(): Extract<ItemProtocol, { kind: 'm-nft' }> {
     c.cell.blockNumber = 6140203 + i * 1000;
     c.cell.timestamp = String(day + i * 86_400_000 * 300);
     c.cell.lockName = lock;
+    // another lock is another lock script and its own address (polish lane M, 4.10: the fixture's
+    // "three owners" differed by the lock's name alone, a state no chain holds, so a version list
+    // that reads what changed read nothing)
+    if (lock !== 'UniPass') {
+      c.cell.lock = { ...c.cell.lock, args: `0x${'02'.repeat(20)}` };
+      c.cell.ownerAddress = ckbAddress({
+        codeHash: c.cell.lock.codeHash,
+        hashType: c.cell.lock.hashType as 'type',
+        args: c.cell.lock.args,
+      });
+      c.cell.ownerLockHash = `0x${'5f'.repeat(32)}`;
+    }
     c.cell.isLive = live;
     c.cell.consumedByTx = live
       ? null
@@ -172,8 +198,11 @@ describe('Mnft board (F2 objects)', () => {
     expect(within(header).getByText('Centralized mix')).toBeInTheDocument();
     expect(header).toHaveTextContent('Partly off-chain: its content lives on a web server');
     const life = within(header).getByText(/^Issued by Issuer A to a UniPass lock/);
+    // re-pinned on purpose (third fix round, READ-M3 M3-3): a move is a transfer the rows say; this
+    // token was remade under its lock once and transferred once ("then moved; the last move put it
+    // under" counted both)
     expect(life).toHaveTextContent(
-      /^Issued by Issuer A to a UniPass lock, then moved; the last move put it under .+, where it sits now\.$/
+      /^Issued by Issuer A to a UniPass lock, then moved to .+, where it sits now\.$/
     );
     const lede = header.querySelector('[data-role="lede"]')!;
     expect(lede).toContainElement(life);
@@ -243,16 +272,20 @@ describe('Mnft board (F2 objects)', () => {
     expect(within(characteristic).getByText('8 bytes')).toHaveClass('whitespace-nowrap');
   });
 
-  it('names where its image lives instead of a bare renderer card (OB-M4)', async () => {
-    await page();
+  // Re-pinned on purpose (polish 2026-11-26, 4.6, ruling 5): the class's file is on the plate in
+  // the head's media column, as a Spore object's picture is, the address its own link and one
+  // control that loads it in place (it was a box in the body, "Open the file ↗" under the address).
+  it('names where its image is on the plate in the head, loading nothing before the click (OB-M4)', async () => {
+    const { container } = await page();
     const media = screen.getByRole('figure');
-    expect(media).toHaveTextContent('Its image is a file on a web server');
-    expect(media).toHaveTextContent('example.com/renderer.png');
-    expect(within(media).getByRole('link', { name: 'Open the file ↗' })).toHaveAttribute(
-      'href',
-      'https://example.com/renderer.png'
-    );
-    expect(media).toHaveTextContent('If that server goes away, the picture goes with it');
+    expect(media.closest('[data-hero-media]')).not.toBeNull();
+    expect(media).toHaveTextContent('Its image is not on CKB: it is a file on a web server,');
+    expect(
+      within(media).getByRole('link', { name: 'https://example.com/renderer.png ↗' })
+    ).toHaveAttribute('href', 'https://example.com/renderer.png');
+    expect(media).toHaveTextContent('if that server goes away, the picture goes with it');
+    expect(within(media).getByRole('button', { name: 'Load the image' })).toBeInTheDocument();
+    expect(container.querySelector('img')).toBeNull();
   });
 
   it('moves the configure decoding to tier 2 (OB-M6)', async () => {
@@ -271,7 +304,20 @@ describe('Mnft board (F2 objects)', () => {
     // and its split are the metric); it was "CKB held in its cell" headed "CKB held"
     const cell = screen.getByRole('region', { name: 'History' });
     const rows = within(cell).getAllByRole('article');
-    expect(rows.map((r) => r.querySelector('a')!.textContent)).toEqual(['Issued', 'Moved', 'Now']);
+    // re-pinned on purpose (polish lane M, 4.10; its fix round, READ-M M4; its second, READ-M2
+    // M2-1): a row leads with what made its version as the route states it; the store records no
+    // m-NFT action and the route classifies a cell handed on as a transfer, so a cell remade under
+    // the same lock is said plainly, with no event word; what changed in the cell is its detail
+    expect(rows.map((r) => r.querySelector('a')!.textContent)).toEqual([
+      'Issued',
+      'Remade, same lock',
+      'Transferred · current',
+    ]);
+    expect(rows.map((r) => r.querySelector('[data-version-detail]')?.textContent ?? null)).toEqual([
+      null,
+      'Cell unchanged',
+      'Lock changed',
+    ]);
     expect(cell).toHaveTextContent('1 CKB per byte');
     expect(cell.querySelector('[data-role="history-sentence"]')).not.toBeNull();
     const heading = within(cell).getByRole('heading', { name: 'History' });
@@ -334,7 +380,9 @@ describe('Mnft board (F2 objects)', () => {
     // re-pinned on purpose (lane P2's third round, item 1): the issuer is said once, in the lede;
     // the Class metric's note "by Issuer A" said it again
     expect(rail).not.toHaveTextContent('by Issuer A');
-    expect(rail).toHaveTextContent('2 transfers since issue');
+    // re-pinned on purpose (third fix round, READ-M3 M3-3): the head counts what the rows say, one
+    // transfer ("Issued", "Remade, same lock", "Transferred · current"); it said 2
+    expect(rail).toHaveTextContent('1 transfer since issue');
     const cls = screen.getByRole('region', { name: 'In Class A' });
     // re-pinned on purpose (polish lane H2, one fact, once): the issued and planned counts are the Number property's
     expect(cls).toHaveTextContent('198 live');
@@ -358,4 +406,70 @@ describe('Mnft board (F2 objects)', () => {
     expect(tokenId).toHaveTextContent(/Class index · big-endian = \d+/);
     expect(tokenId).toHaveTextContent(/Token index · big-endian = \d+/);
   });
+});
+
+// Fourth fix round (READ-M4 M4-4 c): "Last moved" is the last transfer, told apart by a fixture
+// where it is not the last version: issued, transferred to another lock, remade under that lock.
+describe('Mnft board with a remake after its transfer', () => {
+  beforeEach(() => {
+    const p = threeOwners();
+    // the second version under the third's lock: issued (UniPass), transferred (PW Lock), remade
+    const moved = structuredClone(p.versions[2].cell);
+    p.versions[1].cell = {
+      ...p.versions[1].cell,
+      lock: moved.lock,
+      ownerAddress: moved.ownerAddress,
+      ownerLockHash: moved.ownerLockHash,
+      lockName: moved.lockName,
+    };
+    vi.mocked(api.getItemProtocol).mockResolvedValue(p);
+  });
+  it('counts one transfer and dates "Last moved" by it', async () => {
+    render(<MnftItemDetailPage objectId={id} />);
+    await screen.findByRole('heading', { name: 'Class A #99' });
+    const rail = await screen.findByRole('region', { name: 'Metrics' });
+    await waitFor(() => expect(rail).toHaveTextContent('1 transfer since issue'));
+    const moved = within(rail).getByText('Last moved').parentElement!;
+    expect(moved).toHaveTextContent('#6,142,203');
+    expect(moved).not.toHaveTextContent('#6,143,203');
+  });
+});
+
+// Sixth round (closing review C1): the m-NFT head's facts beside its picture, before the plate in
+// the document's order.
+it('stands the m-NFT facts row in the head beside the picture', async () => {
+  render(<MnftItemDetailPage objectId={id} />);
+  await screen.findByRole('heading', { name: 'Class A #99' });
+  const header = screen.getByRole('banner');
+  const media = header.querySelector('[data-hero-media]')!;
+  const metrics = await within(header).findByRole('region', { name: 'Metrics' });
+  expect(
+    media.parentElement!.querySelector(':scope > div:not([data-hero-media])')
+  ).toContainElement(metrics);
+  expect(metrics.compareDocumentPosition(media) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+// Sixth round (closing review C11, C12): the m-NFT head's helpers as whole phrases between
+// separators.
+it('draws the m-NFT facts’ helpers as whole phrases between separators', async () => {
+  vi.mocked(api.getItemProtocol).mockResolvedValue(threeOwners());
+  render(<MnftItemDetailPage objectId={id} />);
+  await screen.findByRole('heading', { name: 'Class A #99' });
+  const rail = await screen.findByRole('region', { name: 'Metrics' });
+  await waitFor(() => expect(rail).toHaveTextContent('transfer since issue'));
+  const items = (label: string) => [
+    ...within(rail)
+      .getByText(label)
+      .parentElement!.querySelectorAll('[data-role="metric-note"] > [data-dotted-item]'),
+  ];
+  expect(items('Last moved')).toHaveLength(2);
+  expect(items('CKB held in its cell')).toHaveLength(2);
+  for (const label of ['Last moved', 'CKB held in its cell'])
+    expect(items(label)[1].querySelector('[data-nobreak]')).not.toBeNull();
+  // the owner's lock by its name, whole ("Nervape Shadow / Lock" broke in a half column at 360),
+  // and the day it is held since
+  expect(items('Owner').map((item) => item.querySelector('[data-nobreak]')?.textContent)).toEqual([
+    expect.stringMatching(/Lock$/),
+    expect.stringMatching(/^since \d{4}-\d\d-\d\d$/),
+  ]);
 });

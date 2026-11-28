@@ -36,26 +36,33 @@ describe('m-NFT identity evidence', () => {
 });
 
 describe('m-NFT class renderer', () => {
-  it.each(['https://example.com/class.png', 'btcfs://inscription/abc'])(
-    'keeps %s as a declared link without embedding remote media',
+  // Re-pinned on purpose (polish 2026-11-26, 4.6, ruling 5): the class's file is on the plate that
+  // says where it is and loads it on the reader's click; the address itself is the link (it was a
+  // separate "Open the file ↗" under the address, both centred in a box in the body).
+  it('says where a web file is, the address its link, and embeds nothing before the click', () => {
+    const renderer = 'https://example.com/class.png';
+    const { container } = render(<MnftRenderer renderer={renderer} subject="Class #1" />);
+    expect(screen.getByRole('link', { name: `${renderer} ↗` })).toHaveAttribute('href', renderer);
+    expect(container.querySelector('figcaption')).toHaveTextContent(
+      'Its image is not on CKB: it is a file on a web server, https://example.com/class.png ↗. One file for the whole class: if that server goes away, the picture goes with it; the token stays on CKB.'
+    );
+    expect(container.querySelector('img, iframe, object, embed')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Load the image' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    expect(container.querySelector('img')).toHaveAttribute('src', renderer);
+  });
+  it.each(['btcfs://inscription/abc', 'javascript:alert(1)'])(
+    'says %s where it is, as text: no link, no control',
     (renderer) => {
-      const { container } = render(<MnftRenderer renderer={renderer} />);
-      // F2 objects (OB-M4): the frame says where the picture lives and links the file.
-      expect(screen.getByRole('link', { name: 'Open the file ↗' })).toHaveAttribute(
-        'href',
-        renderer
-      );
+      const { container } = render(<MnftRenderer renderer={renderer} subject="Class #1" />);
       expect(screen.getByText(renderer)).toBeInTheDocument();
+      expect(screen.queryByRole('link')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button')).not.toBeInTheDocument();
       expect(container.querySelector('img, iframe, object, embed')).toBeNull();
     }
   );
-  it('preserves an unsupported renderer declaration without making an executable link', () => {
-    render(<MnftRenderer renderer="javascript:alert(1)" />);
-    expect(screen.getByText('javascript:alert(1)')).toBeInTheDocument();
-    expect(screen.queryByRole('link')).not.toBeInTheDocument();
-  });
   it('states when a class has no renderer', () => {
-    render(<MnftRenderer renderer={null} />);
+    render(<MnftRenderer renderer={null} subject="Class #1" />);
     expect(screen.getByText('No class renderer recorded.')).toBeInTheDocument();
   });
 });

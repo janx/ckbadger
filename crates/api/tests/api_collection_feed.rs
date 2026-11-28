@@ -365,6 +365,11 @@ fn nervape_spore(n: u8) -> [u8; 32] {
 const OTHER_SPORE: [u8; 32] = [0x85; 32];
 
 fn seed_two_cluster_transaction(store: &Arc<CkbadgerStore>) {
+    seed_two_cluster_transaction_with(store, Vec::new());
+}
+
+/// [`seed_two_cluster_transaction`] with `extra` parties after its three (who change no object).
+fn seed_two_cluster_transaction_with(store: &Arc<CkbadgerStore>, extra: Vec<ParticipantDelta>) {
     seed_block_headers_at(store, &[(0, 1_700_000_000_000), (5, 1_700_000_005_000)]);
     let mut batch = StoreBatch::new(store.as_ref());
     for (cluster, name, total) in [(NERVAPE, "Nervape", 13), (OTHER_CLUSTER, "Other", 1)] {
@@ -417,11 +422,14 @@ fn seed_two_cluster_transaction(store: &Arc<CkbadgerStore>) {
         tx_idx: 3,
         hash: MIXED_TX,
         outputs: 13,
-        participants: vec![
+        participants: [
             participant(0x31, sender),
             participant(0x32, receiver),
             participant(0x33, vec![object_delta(&OTHER_SPORE, 1)]),
-        ],
+        ]
+        .into_iter()
+        .chain(extra)
+        .collect(),
         protocol_actions: vec![],
         recognized_type_codes: vec![],
     };
@@ -463,7 +471,7 @@ async fn collection_feed_rows_carry_their_own_collection_context() {
             "spore/clusters",
             NERVAPE,
             serde_json::json!({
-                "action": "mixed", "minted": 0, "burned": 1, "transferred": 12, "updated": 0,
+                "action": "mixed", "minted": 0, "burned": 1, "transferred": 12, "remadeSameLock": 0, "updated": 0,
                 "items": nervape_items,
             }),
         ),
@@ -471,7 +479,7 @@ async fn collection_feed_rows_carry_their_own_collection_context() {
             "assets/objects",
             NERVAPE,
             serde_json::json!({
-                "action": "mixed", "minted": 0, "burned": 1, "transferred": 12, "updated": 0,
+                "action": "mixed", "minted": 0, "burned": 1, "transferred": 12, "remadeSameLock": 0, "updated": 0,
                 "items": nervape_items,
             }),
         ),
@@ -479,7 +487,7 @@ async fn collection_feed_rows_carry_their_own_collection_context() {
             "assets/objects",
             OTHER_CLUSTER,
             serde_json::json!({
-                "action": "mint", "minted": 1, "burned": 0, "transferred": 0, "updated": 0,
+                "action": "mint", "minted": 1, "burned": 0, "transferred": 0, "remadeSameLock": 0, "updated": 0,
                 "items": [{"id": format!("0x{}", hex::encode(OTHER_SPORE)), "change": "minted"}],
             }),
         ),
@@ -495,6 +503,65 @@ async fn collection_feed_rows_carry_their_own_collection_context() {
             );
         }
     }
+}
+
+fn drawn_locks(row: &serde_json::Value) -> Vec<String> {
+    row["participants"]
+        .as_array()
+        .unwrap_or_else(|| panic!("a row draws its parties: {row}"))
+        .iter()
+        .map(|p| p["lockHash"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn locks_of(locks: &[u8]) -> Vec<String> {
+    locks
+        .iter()
+        .map(|lock| format!("0x{}", hex::encode([*lock; 32])))
+        .collect()
+}
+
+/// Polish lane S (closing P1-3): a collection's row drew the five largest CKB changes of a large
+/// transaction, whoever moved its objects. The two-cluster transaction with six more parties
+/// (0x60 to 0x65, moving `1_000 + i` CKB each way and no object; 0x31, 0x32 and 0x33 move objects
+/// and no CKB): Nervape's row draws first the two parties whose Nervape spores moved (0x31 gave
+/// 13, 0x32 got 12), the other cluster's row the one that got its spore (0x33), each then the
+/// largest CKB changes to five; the global feed's row draws the five largest CKB changes.
+#[tokio::test]
+async fn a_collection_row_draws_the_parties_whose_holding_of_its_items_changed() {
+    let store = test_store();
+    let extra = (0x60..=0x65u8)
+        .map(|lock| ParticipantDelta {
+            ckb_delta: if lock % 2 == 0 { -1 } else { 1 } * (100_000_000_000 + i128::from(lock)),
+            ..participant(lock, vec![])
+        })
+        .collect();
+    seed_two_cluster_transaction_with(&store, extra);
+    let app = quiet_router(store);
+    for (prefix, cluster, drawn) in [
+        ("spore/clusters", NERVAPE, [0x31, 0x32, 0x63, 0x64, 0x65]),
+        ("assets/objects", NERVAPE, [0x31, 0x32, 0x63, 0x64, 0x65]),
+        (
+            "assets/objects",
+            OTHER_CLUSTER,
+            [0x33, 0x62, 0x63, 0x64, 0x65],
+        ),
+    ] {
+        let path = format!("/{prefix}/0x{}/activity-feed", hex::encode(cluster));
+        let (status, page) = get_json(&app, &path).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {page}");
+        let row = row_of(&page, "txHash", &MIXED_TX);
+        assert_eq!(row["participantCount"], 9, "{path}: {row}");
+        assert_eq!(drawn_locks(row), locks_of(&drawn), "{path}: {row}");
+    }
+    let (status, global) = get_json(&app, "/activities").await;
+    assert_eq!(status, StatusCode::OK, "{global}");
+    let row = row_of(&global, "txHash", &MIXED_TX);
+    assert_eq!(
+        drawn_locks(row),
+        locks_of(&[0x61, 0x62, 0x63, 0x64, 0x65]),
+        "{row}"
+    );
 }
 
 /// R12 on the asset feeds: the participants' object deltas of a collection
@@ -718,10 +785,300 @@ async fn identity_collection_renewal_is_an_update() {
         assert_eq!(
             row_of(&page, key, &renew_tx)["collectionContext"],
             serde_json::json!({
-                "action": "update", "minted": 0, "burned": 0, "transferred": 0, "updated": 1,
+                "action": "update", "minted": 0, "burned": 0, "transferred": 0, "remadeSameLock": 0, "updated": 1,
                 "items": [{"id": format!("0x{}", hex::encode(account)), "change": "updated"}],
             }),
             "{route}"
         );
+    }
+}
+
+/// Lane M, fourth fix round (READ-M4 M4-1): a classified item's transfer
+/// (Spore, m-NFT: no recorded action, a cell created and consumed) is told
+/// from a cell remade under its holder's lock by the holders' item deltas the
+/// route already reads: a transfer a holder GAINED (an arrival) is
+/// `transferred`; a created cell no holder gained (the indexer writes no delta
+/// for an id on both sides of one lock) is `remadeSameLock`, its row action
+/// `remake`. Seeded: a cluster's spore handed on, one remade, both in one
+/// transaction; an m-NFT class's token remade into two cells under its lock,
+/// and another handed on in two cells to one new holder.
+#[tokio::test]
+async fn collection_feed_tells_a_transfer_from_a_cell_remade_under_its_lock() {
+    const CLUSTER: [u8; 32] = [0xC7; 32];
+    const CLASS: [u8; 24] = [0xAB; 24];
+    let spore = |n: u8| {
+        let mut id = [0x61; 32];
+        id[31] = n;
+        id
+    };
+    let token = |n: u32| {
+        let mut id = CLASS.to_vec();
+        id.extend_from_slice(&n.to_be_bytes());
+        id
+    };
+    let (handed, remade, both_handed, both_remade) = (spore(1), spore(2), spore(3), spore(4));
+    let store = test_store();
+    seed_block_headers_at(&store, &[(0, 1_700_000_000_000), (5, 1_700_000_005_000)]);
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_spore(&CLUSTER, &cluster_entry("Remakes"));
+    batch.put_cluster_aggregate(
+        &CLUSTER,
+        &ClusterAggregate {
+            name: Some("Remakes".to_string()),
+            total_count: 4,
+            live_count: 4,
+            ..Default::default()
+        },
+    );
+    batch.put_mnft_collection_aggregate(
+        &CLASS,
+        &MnftCollectionAggregate {
+            name: Some("Class".to_string()),
+            standard: ObjectStandard::MnftToken,
+            total_count: 4,
+            live_count: 4,
+            activities_count: 4,
+            ..Default::default()
+        },
+    );
+    seed_creating_tx(&mut batch, 0, 7, [0x98; 32], [0x4b; 32], &[&CLUSTER]);
+    let spores = [handed, remade, both_handed, both_remade];
+    let spore_ids: Vec<&[u8]> = spores.iter().map(|id| id.as_slice()).collect();
+    seed_creating_tx(&mut batch, 0, 8, [0x99; 32], [0x4a; 32], &spore_ids);
+    for id in &spores {
+        batch.put_spore(id, &spore_entry(&CLUSTER));
+        batch.put_spore_by_cluster(&CLUSTER, id);
+    }
+    let txs = [
+        // the spore handed to another lock: its old holder departs, its new one arrives
+        (
+            1,
+            [0xE1; 32],
+            1,
+            vec![
+                participant(0x31, vec![object_delta(&handed, -1)]),
+                participant(0x32, vec![object_delta(&handed, 1)]),
+            ],
+        ),
+        // the spore remade under its lock: no delta
+        (2, [0xE2; 32], 1, vec![participant(0x31, vec![])]),
+        // both in one transaction
+        (
+            3,
+            [0xE3; 32],
+            2,
+            vec![
+                participant(0x31, vec![object_delta(&both_handed, -1)]),
+                participant(0x32, vec![object_delta(&both_handed, 1)]),
+            ],
+        ),
+        // the m-NFT token remade into two cells under its holder's lock: on both sides, no delta
+        (4, [0xE4; 32], 2, vec![participant(0x31, vec![])]),
+        // another token handed on in two cells to one new holder: the builder writes an arrival a
+        // cell, two (fifth round, READ-M5 M5-1 c: the fixture wrote one)
+        (
+            5,
+            [0xE5; 32],
+            2,
+            vec![
+                participant(0x31, vec![object_delta(&token(2), -1)]),
+                participant(
+                    0x32,
+                    vec![object_delta(&token(2), 1), object_delta(&token(2), 1)],
+                ),
+            ],
+        ),
+        // a token split between its holder and another: the holder on both sides (no delta), the
+        // other arriving, no departure (READ-M5 M5-1 a)
+        (
+            6,
+            [0xE6; 32],
+            2,
+            vec![
+                participant(0x31, vec![]),
+                participant(0x32, vec![object_delta(&token(3), 1)]),
+            ],
+        ),
+        // one holder's cell of a token going to another holder who spends and re-creates its own
+        // cell of it: a departure, no arrival (READ-M5 M5-1 b)
+        (
+            7,
+            [0xE7; 32],
+            2,
+            vec![
+                participant(0x31, vec![object_delta(&token(4), -1)]),
+                participant(0x32, vec![]),
+            ],
+        ),
+    ];
+    for (tx_idx, hash, outputs, participants) in &txs {
+        let tx = FeedTx {
+            block: 5,
+            tx_idx: *tx_idx,
+            hash: *hash,
+            outputs: *outputs,
+            participants: participants.clone(),
+            protocol_actions: vec![],
+            recognized_type_codes: vec![],
+        };
+        put_feed_tx(&mut batch, &tx);
+        let collection: &[u8] = if *tx_idx <= 3 { &CLUSTER } else { &CLASS };
+        batch.put_object_collection_activity(
+            collection,
+            5,
+            *tx_idx,
+            &collection_activity(&tx, vec![AssetAction::Transfer]),
+        );
+    }
+    batch.put_item_outpoint(ckbadger_store::ItemById::Spore, &[0xE1; 32], 0, &handed);
+    batch.put_item_outpoint(ckbadger_store::ItemById::Spore, &[0xE2; 32], 0, &remade);
+    batch.put_item_outpoint(
+        ckbadger_store::ItemById::Spore,
+        &[0xE3; 32],
+        0,
+        &both_handed,
+    );
+    batch.put_item_outpoint(
+        ckbadger_store::ItemById::Spore,
+        &[0xE3; 32],
+        1,
+        &both_remade,
+    );
+    for n in [1, 2, 3, 4] {
+        batch.put_mnft(
+            &token(n),
+            &ObjectEntry {
+                standard: ObjectStandard::MnftToken,
+                collection_id: Some(CLASS.to_vec()),
+                token_id: Some(token(n)),
+                owner_lock_hash: Some(vec![0x22; 32]),
+                name: None,
+                description: None,
+                is_live: true,
+                created_at_block: 1,
+                created_at_tx: vec![0x97; 32],
+                extra: ObjectExtra::MnftToken {
+                    token_index: n,
+                    characteristic: vec![0; 8],
+                    configure: 0,
+                    state: 0,
+                },
+            },
+        );
+        batch.put_mnft_by_collection(&CLASS, &token(n));
+    }
+    for output in 0..2 {
+        batch.put_mnft_token_outpoint(&[0xE4; 32], output, &token(1));
+        batch.put_mnft_token_outpoint(&[0xE5; 32], output, &token(2));
+        batch.put_mnft_token_outpoint(&[0xE6; 32], output, &token(3));
+        batch.put_mnft_token_outpoint(&[0xE7; 32], output, &token(4));
+    }
+    batch.commit().unwrap();
+    let app = quiet_router(store);
+    let id = |id: &[u8]| format!("0x{}", hex::encode(id));
+    let context = |action: &str, transferred: u32, remade: u32, items: serde_json::Value| {
+        serde_json::json!({
+            "action": action, "minted": 0, "burned": 0, "transferred": transferred,
+            "remadeSameLock": remade, "updated": 0, "items": items,
+        })
+    };
+    let expected = [
+        (
+            "spore/clusters",
+            CLUSTER.to_vec(),
+            [0xE1; 32],
+            context(
+                "transfer",
+                1,
+                0,
+                serde_json::json!([{"id": id(&handed), "change": "transferred"}]),
+            ),
+        ),
+        (
+            "spore/clusters",
+            CLUSTER.to_vec(),
+            [0xE2; 32],
+            context(
+                "remake",
+                0,
+                1,
+                serde_json::json!([{"id": id(&remade), "change": "remadeSameLock"}]),
+            ),
+        ),
+        (
+            "spore/clusters",
+            CLUSTER.to_vec(),
+            [0xE3; 32],
+            context(
+                "mixed",
+                1,
+                1,
+                serde_json::json!([
+                    {"id": id(&both_handed), "change": "transferred"},
+                    {"id": id(&both_remade), "change": "remadeSameLock"},
+                ]),
+            ),
+        ),
+        (
+            "assets/objects",
+            CLASS.to_vec(),
+            [0xE4; 32],
+            context(
+                "remake",
+                0,
+                1,
+                serde_json::json!([{"id": id(&token(1)), "change": "remadeSameLock"}]),
+            ),
+        ),
+        (
+            "assets/objects",
+            CLASS.to_vec(),
+            [0xE5; 32],
+            context(
+                "transfer",
+                1,
+                0,
+                serde_json::json!([{"id": id(&token(2)), "change": "transferred"}]),
+            ),
+        ),
+        // KNOWN WRONG WORD (READ-M5 M5-1 a): a split reads "minted" (the class page says "Issued 1")
+        // of a transaction that issued nothing; the route reads the holders' deltas alone, and the
+        // row's stored actions, which hold a transfer, are not read for it. Pinned as it stands; the
+        // indexer's record of the action settles it (the re-sync set)
+        (
+            "assets/objects",
+            CLASS.to_vec(),
+            [0xE6; 32],
+            serde_json::json!({
+                "action": "mint", "minted": 1, "burned": 0, "transferred": 0,
+                "remadeSameLock": 0, "updated": 0,
+                "items": [{"id": id(&token(3)), "change": "minted"}],
+            }),
+        ),
+        // a holder lost it: a remake asks for no arrival AND no departure (READ-M5 M5-1 b)
+        (
+            "assets/objects",
+            CLASS.to_vec(),
+            [0xE7; 32],
+            context(
+                "transfer",
+                1,
+                0,
+                serde_json::json!([{"id": id(&token(4)), "change": "transferred"}]),
+            ),
+        ),
+    ];
+    for (prefix, collection, hash, context) in expected {
+        let base = format!("/{prefix}/0x{}", hex::encode(&collection));
+        for (route, key) in [("activity-feed", "txHash"), ("transactions", "hash")] {
+            let (status, page) = get_json(&app, &format!("{base}/{route}")).await;
+            assert_eq!(status, StatusCode::OK, "{base}/{route}: {page}");
+            assert_eq!(
+                row_of(&page, key, &hash)["collectionContext"],
+                context,
+                "{base}/{route} 0x{}",
+                hex::encode(hash)
+            );
+        }
     }
 }

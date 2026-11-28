@@ -1,4 +1,10 @@
-import type { ActivityProtocolAction, CollectionFeedContext, ItemFeedContext } from '@/lib/api';
+import type {
+  ActivityProtocolAction,
+  CollectionFeedContext,
+  ItemDelta,
+  ItemFeedContext,
+  ItemVersionCreatedBy,
+} from '@/lib/api';
 import {
   dotbitActionWord,
   dotcellActionWord,
@@ -33,9 +39,47 @@ export interface ItemFeedHeadline {
   neighbour: boolean;
 }
 
-/** Which item a feed row belongs to: its kind, and how its protocol actions are named. */
-export interface ItemFeedSubject {
-  kind: 'identity' | 'object';
+/**
+ * A feed row's headline with the protocol actions (`protocol:action`) it was built from, which it
+ * therefore says: the row's lines do not name them again (polish lane S, item 4; READ-S S1: it said
+ * "Bought, listed for sale · .cell · Listed for sale" and dropped "RGB++ · Transfer" under a
+ * Spore's "Transferred", which never said it). `said` is empty where the headline was built from
+ * the item's coarse action. Built in one place with the headline (`itemHeadline`).
+ */
+export interface SayingHeadline {
+  headline: ItemFeedHeadline;
+  said: ReadonlySet<string>;
+}
+
+type Built = ItemFeedHeadline & { said: ReadonlySet<string> };
+
+/** An action as a row's lines key it, `protocol:action`. */
+const actionKey = (protocol: string, action: string) => `${protocol}:${action}`;
+
+/**
+ * What a feed's own headline says of a row's protocol actions (`protocol:action`), which the row's
+ * lines therefore do not name again (polish lane S, item 4):
+ *
+ * - an item's (`of: 'item'`): the actions it was built from (`SayingHeadline.said`, READ-S S1),
+ *   every line of them unnamed, its facts kept;
+ * - a collection's (`of: 'collection'`): it is built from its counts, so it says no action; a line
+ *   of the collection's own protocol whose word and count repeat a part of it ("Registered 18"
+ *   over ".bit · Registered ×18") says nothing more and is not named (`repeats`: such an action,
+ *   and the count its word has in the headline), and every other line keeps its label, ".cell ·
+ *   Bought" and ".cell · Listed for sale" under "Transferred 1" (READ-S2 S2-3: the round took it to
+ *   say every action of its protocol, and "Transferred 1" stood alone).
+ */
+export type HeadlineSays =
+  | { of: 'item'; actions: ReadonlySet<string> }
+  | { of: 'collection'; repeats: ReadonlyMap<string, number> };
+
+/** Whether a feed's headline says a row's line of `count` actions alike of `action`. */
+export function headlineSaysLine(says: HeadlineSays, action: string, count: number): boolean {
+  return says.of === 'item' ? says.actions.has(action) : says.repeats.get(action) === count;
+}
+
+/** How a feed's rows name an item's protocol actions. */
+interface ItemFeedWords {
   /** `.cell`: rows are named by the item's own bare protocol actions. */
   protocolName?: string;
   /** `.bit`: rows are named by their `dotbit:` actions in the board's words. */
@@ -44,6 +88,20 @@ export interface ItemFeedSubject {
   actionWords?: Readonly<Record<string, string>>;
 }
 
+/** Which item a feed row belongs to: its kind, and how its protocol actions are named. */
+export type ItemFeedSubject =
+  | (ItemFeedWords & { kind: 'object' })
+  | (ItemFeedWords & {
+      kind: 'identity';
+      /**
+       * An identity's standard as its item changes name it (`dotbit | bit_cell | did_ckb |
+       * dotcell`): what its feed's rows lead with is the identity of this standard and id (polish
+       * lane S; one id can be a `.bit Cell` and a did:ckb item at once; READ-S S9: required in the
+       * type, as at run time).
+       */
+      standard: Extract<ItemDelta, { kind: 'identity' }>['standard'];
+    });
+
 const sentence = (labels: string[]) =>
   labels.map((label, i) => (i === 0 ? label : label.charAt(0).toLowerCase() + label.slice(1)));
 
@@ -51,7 +109,7 @@ function dotbitHeadline(
   actions: string[],
   prefix: string,
   sameOwner = false
-): Pick<ItemFeedHeadline, 'text' | 'raw'> {
+): Pick<Built, 'text' | 'raw' | 'said'> {
   const known: string[] = [];
   const raw: string[] = [];
   for (const action of actions) {
@@ -65,7 +123,9 @@ function dotbitHeadline(
   }
   const words = sentence(prefix ? [prefix, ...known] : known);
   const text = prefix ? `${words[0]} ${words.slice(1).join(' · ')}`.trim() : words.join(' · ');
-  return raw.length ? { text, raw } : { text };
+  // a raw action is said too: the headline writes it, verbatim
+  const said = new Set(actions.map((action) => actionKey('dotbit', action)));
+  return raw.length ? { text, raw, said } : { text, said };
 }
 
 /**
@@ -80,24 +140,76 @@ export function itemFeedHeadline(
   txHash: string,
   item: ItemFeedSubject
 ): ItemFeedHeadline {
+  return itemFeedHeadlineSaying(context, txActions, txHash, item).headline;
+}
+
+/** `itemFeedHeadline` and the protocol actions it says (`SayingHeadline`), from one build. */
+export function itemFeedHeadlineSaying(
+  context: ItemFeedContext | undefined,
+  txActions: readonly ActivityProtocolAction[] | null,
+  txHash: string,
+  item: ItemFeedSubject
+): SayingHeadline {
+  const { said, ...headline } = itemHeadline(
+    context,
+    txActions === null
+      ? null
+      : [...new Set(txActions.filter((pa) => pa.protocol === 'dotbit').map((pa) => pa.action))],
+    txHash,
+    item
+  );
+  return { headline, said };
+}
+
+/**
+ * Headline of a version of an item's cell (fix round, READ-M M4): what made it, as the versions
+ * route states it, in the item feed's words by the feed's own path, so a version and the feed row
+ * of the transaction that made it say one thing (a `.bit` neighbour's version by the transaction's
+ * `.bit` actions the route names).
+ */
+export function itemVersionHeadline(
+  createdBy: ItemVersionCreatedBy,
+  txHash: string,
+  item: ItemFeedSubject
+): ItemFeedHeadline {
+  // the version's words, the feed row's own (`itemFeedHeadlineSaying`); what they say of the
+  // transaction's protocol actions is a feed row's question, not a version's
+  const built = itemHeadline(createdBy, createdBy.neighbourActions, txHash, item);
+  return { text: built.text, neighbour: built.neighbour, ...(built.raw ? { raw: built.raw } : {}) };
+}
+
+/** The one wording of what a transaction was for an item; `neighbourDotbit`: its `.bit` actions. */
+function itemHeadline(
+  context: Omit<ItemFeedContext, 'createdCell' | 'consumedCell'> | undefined,
+  neighbourDotbit: readonly string[] | null,
+  txHash: string,
+  item: ItemFeedSubject
+): Built {
   if (!context?.action)
     throw new Error(`${txHash}: item feed row has no item action for ${item.kind}`);
   if (context.actedOn !== 'self' && context.actedOn !== 'neighbour')
     throw new Error(`${txHash}: item feed row has no actedOn`);
   const neighbour = context.actedOn === 'neighbour';
   if (context.ringRelink) {
-    const text = NEIGHBOUR_HEADLINES[context.ringRelink.by];
-    if (!text)
-      throw new Error(`${txHash}: unknown ring relink ${JSON.stringify(context.ringRelink.by)}`);
-    return { text, neighbour };
+    const { by } = context.ringRelink;
+    const text = NEIGHBOUR_HEADLINES[by];
+    if (!text) throw new Error(`${txHash}: unknown ring relink ${JSON.stringify(by)}`);
+    // the route states a relink with no own action (`dotcell_name_changes` refuses both at once)
+    if (context.protocolActions.length)
+      throw new Error(
+        `${txHash}: a ring relink by ${by} with own actions ${JSON.stringify(context.protocolActions)}`
+      );
+    // built from the one action that relinked the name: a neighbour's registration or recycle, or,
+    // where nothing in the transaction explains the rewrite, the indexer's own `ring_relink` record
+    // naming it (READ-S2 S2-1: it said none there, and the line repeated the headline)
+    const said = new Set([actionKey('dotcell', by === 'unattributed' ? 'ring_relink' : by)]);
+    return { text, neighbour, said };
   }
   if (item.protocol === 'dotbit') {
     if (neighbour) {
-      if (txActions === null)
+      if (neighbourDotbit === null)
         throw new Error(`${txHash}: neighbour .bit row has no transaction activity to name`);
-      const actions = [
-        ...new Set(txActions.filter((pa) => pa.protocol === 'dotbit').map((pa) => pa.action)),
-      ];
+      const actions = [...neighbourDotbit];
       if (!actions.length)
         throw new Error(`${txHash}: neighbour .bit row has no .bit action in its transaction`);
       return { ...dotbitHeadline(actions, 'Neighbour'), neighbour };
@@ -114,13 +226,19 @@ export function itemFeedHeadline(
       };
     }
   }
-  if (item.protocolName && context.protocolActions.length)
+  if (item.protocolName && context.protocolActions.length) {
+    // a ring relink is never a name's own action: the route states it as `ringRelink` (S2-1)
+    if (context.protocolActions.includes('ring_relink'))
+      throw new Error(`${txHash}: a .cell name's own actions carry ring_relink, a relink's record`);
     return {
       text: sentence(context.protocolActions.map((action) => dotcellActionLabel(action))).join(
         ', '
       ),
       neighbour,
+      // the name's own `.cell` actions, every one (bare on the wire, `dotcell` on the row)
+      said: new Set(context.protocolActions.map((action) => actionKey('dotcell', action))),
     };
+  }
   // Round 3 (R-11): the API compared the did:ckb documents' handles; only `true` is a fact to say.
   const worded =
     (context.versionDiff?.handleChanged === true
@@ -130,10 +248,12 @@ export function itemFeedHeadline(
       ? item.actionWords?.[`${context.action}.sameOwner`]
       : undefined) ??
     item.actionWords?.[context.action];
-  if (worded) return { text: worded, neighbour };
+  // built from the item's coarse action: it says no protocol action
+  if (worded) return { text: worded, neighbour, said: new Set() };
   return {
     text: `${item.kind === 'identity' ? 'Identity' : 'Object'} ${context.action.toLowerCase()}`,
     neighbour,
+    said: new Set(),
   };
 }
 
@@ -165,12 +285,42 @@ export const IDENTITY_ACTION_WORDS = {
   },
 } as const satisfies Record<string, Record<string, string>>;
 
+/**
+ * An object's words for the API's item action (fix round, READ-M M4): its protocol's, from the one
+ * vocabulary, in its feed and its versions alike (the feed wrote "Object transfer").
+ *
+ * The store records no action for a Spore or an m-NFT: the route classifies one, a cell created
+ * and consumed being a transfer (`docs/API.md`). Where the route's own `versionDiff` says the lock
+ * did not change, no one received it, and the row says only what is known of the cell, "Remade,
+ * same lock", no event word (second fix round, READ-M2 M2-1: an m-NFT remade under its lock, or
+ * changed in place by its owner, read "Transferred"). The route never sends `update` for either, so
+ * neither has a word for it.
+ */
+const objectActionWords = (protocol: 'spore' | 'm-nft') => ({
+  mint: eventHeadword(protocol, 'create'),
+  transfer: eventHeadword(protocol, 'transfer'),
+  'transfer.sameOwner': `${eventHeadword(protocol, 'remake')}, same lock`,
+  burn: eventHeadword(protocol, 'end'),
+});
+
+/** An object item's feed and versions subject, by its protocol. */
+export const OBJECT_FEED_SUBJECT = {
+  spore: { kind: 'object', actionWords: objectActionWords('spore') },
+  'm-nft': { kind: 'object', actionWords: objectActionWords('m-nft') },
+} as const satisfies Record<string, ItemFeedSubject>;
+
 const COLLECTION_KINDS = [
   ['minted', 'mint', 'create'],
   ['transferred', 'transfer', 'transfer'],
+  // a classified item's cell remade under its lock, the route's own count (READ-M4 M4-1)
+  ['remadeSameLock', 'remake', 'remake'],
   ['updated', 'update', 'update'],
   ['burned', 'burn', 'end'],
 ] as const;
+
+/** "Transferred 12 · burned 1". */
+const countsText = (parts: [string, number][]) =>
+  sentence(parts.map(([word, n]) => `${word} ${n}`)).join(' · ');
 
 /**
  * Headline of a collection feed row from the API's `collectionContext` (OB-C13): what the tx did
@@ -181,7 +331,44 @@ export function collectionFeedHeadline(
   context: CollectionFeedContext | undefined,
   txHash: string,
   protocol: ThingProtocol
-) {
+): string {
+  return countsText(collectionHeadlineParts(context, txHash, protocol));
+}
+
+/**
+ * `collectionFeedHeadline` and what it says of the row's protocol actions (`HeadlineSays`), from
+ * one build: an action of the collection's own protocol whose word is a word of the headline
+ * ("Registered", "Transferred", "Recycled": `lib/event-words.ts` writes both from one table),
+ * with the count the headline gives that word.
+ */
+export function collectionFeedHeadlineSaying(
+  context: CollectionFeedContext | undefined,
+  txHash: string,
+  protocol: ThingProtocol,
+  actions: readonly ActivityProtocolAction[]
+): { text: string; says: HeadlineSays } {
+  const parts = collectionHeadlineParts(context, txHash, protocol);
+  const repeats = new Map<string, number>();
+  for (const pa of actions) {
+    if (pa.protocol !== protocol) continue;
+    const word =
+      pa.protocol === 'dotbit'
+        ? dotbitActionWord(pa.action)
+        : pa.protocol === 'dotcell'
+          ? dotcellActionWord(pa.action)
+          : null;
+    const part = parts.find(([headword]) => headword === word);
+    if (part) repeats.set(actionKey(pa.protocol, pa.action), part[1]);
+  }
+  return { text: countsText(parts), says: { of: 'collection', repeats } };
+}
+
+/** The headline's parts, each count's word and the count ("Registered", 18), its counts checked. */
+function collectionHeadlineParts(
+  context: CollectionFeedContext | undefined,
+  txHash: string,
+  protocol: ThingProtocol
+): [string, number][] {
   if (!context) throw new Error(`${txHash}: collection feed row has no collection context`);
   const present = COLLECTION_KINDS.filter(([count]) => {
     const n = context[count];
@@ -197,7 +384,5 @@ export function collectionFeedHeadline(
     if (listed !== context[count])
       throw new Error(`${txHash}: ${listed} ${count} item listed for a count of ${context[count]}`);
   }
-  return sentence(
-    present.map(([count, , event]) => `${eventHeadword(protocol, event)} ${context[count]}`)
-  ).join(' · ');
+  return present.map(([count, , event]) => [eventHeadword(protocol, event), context[count]]);
 }

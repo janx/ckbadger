@@ -22,11 +22,13 @@ import {
 } from '@/lib/api';
 import {
   mnftProtocolProducer,
-  itemActivityFeedProducer,
   itemTransactionsProducer,
 } from '@/__tests__/msw/fixtures/item-producer';
+import { itemFeedAbout } from '@/__tests__/utils/item-read-fixtures';
 import { expectAnswerUnclipped } from '@/__tests__/utils/copy-answer';
 import { pagedRead } from '@/__tests__/utils/paged-read';
+import { mnftVersionsOf } from '@/__tests__/utils/version-made';
+import { activityRead, ITEM_TYPE } from '@/__tests__/utils/activity-read';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
@@ -113,8 +115,20 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(api.getMnftItemDetail).mockResolvedValue(detail);
   vi.mocked(api.getItemProtocol).mockResolvedValue(mnftProtocolProducer);
+  // the token's versions (fix round, READ-M M4: the page reads them from the versions route, as
+  // every item page does): the cells of the protocol answer the test sets, each with what made it
+  vi.mocked(api.getItemCellVersions).mockImplementation(async (_kind, itemId) =>
+    mnftVersionsOf(
+      (await vi.mocked(api.getItemProtocol).getMockImplementation()!('mnft', itemId)) as Extract<
+        ItemProtocol,
+        { kind: 'm-nft' }
+      >
+    )
+  );
   vi.mocked(api.getObjectCollection).mockResolvedValue(collection);
-  vi.mocked(api.getItemActivityFeed).mockResolvedValue(itemActivityFeedProducer);
+  vi.mocked(api.getItemActivityFeed).mockImplementation(async (_kind, itemId) =>
+    itemFeedAbout(itemId)
+  );
   vi.mocked(api.getItemTransactions).mockResolvedValue(itemTransactionsProducer);
 });
 
@@ -195,6 +209,52 @@ describe('MnftItemDetailPage', () => {
       expect(alert).toHaveTextContent(new RegExp(`address ${joy} spells the lock`));
   });
 
+  // Polish lane S, fix round (READ-S S8): the token's own feed names the token as its h1 does; its
+  // rows wrote "object 0x8f67efed…000063" under the h1 "Class A #99"
+  it('names its own token in its feed’s rows as its h1 does', async () => {
+    const feed = itemFeedAbout(id);
+    const token = (delta: 1 | -1) => ({
+      kind: 'object' as const,
+      objectId: id,
+      delta,
+      collection: { id: id.slice(0, 50), name: null },
+      class: 'object' as const,
+      composition: null,
+      role: 'mnft_token' as const,
+      tokenIndex: 99,
+      movement: 'transfer' as const,
+    });
+    // the producer's row, its one party the token arriving to it, stated by the checker; the
+    // answer is cast: `activityRead` states a row of the global feed's type, and the item feed's
+    // row adds its `itemContext` to it
+    const [row] = feed.data;
+    vi.mocked(api.getItemActivityFeed).mockResolvedValue({
+      ...feed,
+      data: [
+        {
+          ...activityRead({
+            txHash: row.txHash,
+            blockNumber: row.blockNumber,
+            txIndex: row.txIndex,
+            timestamp: row.timestamp,
+            isCellbase: false,
+            protocolActions: [],
+            typeCalls: [],
+            lockCalls: [],
+            recognizedTypes: [ITEM_TYPE.spore],
+            participants: [{ ...row.participants[0], itemDeltas: [token(1)] }],
+          }),
+          itemContext: row.itemContext,
+        },
+      ],
+    } as never);
+    render(<MnftItemDetailPage objectId={id} />);
+    await screen.findByRole('heading', { name: 'Class A #99' });
+    const names = await screen.findAllByRole('link', { name: 'Class A #99' });
+    expect(names.length).toBeGreaterThan(0);
+    for (const name of names) expect(name).toHaveAttribute('href', expect.stringContaining(id));
+  });
+
   it('renders identity, canonical ownership, class totals, whole-life feeds and raw evidence', async () => {
     render(<MnftItemDetailPage objectId={id} />);
     expect(await screen.findByRole('heading', { name: 'Class A #99' })).toBeInTheDocument();
@@ -254,7 +314,11 @@ describe('MnftItemDetailPage', () => {
     expect(
       screen.getByRole('heading', { name: 'm-nft cell data · version 1' })
     ).toBeInTheDocument();
-    expect(api.getItemCellVersions).not.toHaveBeenCalled(); // Protocol response already carries these same canonical versions.
+    // re-pinned on purpose (fix round, READ-M M4): the page reads its versions from the versions
+    // route, once, as every item page does: they say what made each version, the protocol's cells
+    // do not (it read them from the protocol answer alone)
+    expect(api.getItemCellVersions).toHaveBeenCalledTimes(1);
+    expect(api.getItemCellVersions).toHaveBeenCalledWith('mnft', id);
     const permissions = screen.getByRole('region', { name: 'mNFT permissions' });
     expect(within(permissions).getByText('Destroy after claim').parentElement).toHaveTextContent(
       'Forbidden'
@@ -289,9 +353,9 @@ describe('MnftItemDetailPage', () => {
   });
 
   it('starts a newly navigated-to token on its first activity page', async () => {
-    vi.mocked(api.getItemActivityFeed).mockResolvedValue(
+    vi.mocked(api.getItemActivityFeed).mockImplementation(async (_kind, itemId) =>
       pagedRead({
-        ...itemActivityFeedProducer,
+        ...itemFeedAbout(itemId),
         hasMore: true,
         nextCursor: '100:2',
       })
@@ -359,6 +423,22 @@ describe('MnftItemDetailPage', () => {
     expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
   });
 
+  // Lane M's fix round (READ-M M4's follow-up, the shift gate): the token's head is its versions'
+  // facts (its life sentence, owner, issue); the page reads them from the versions route, so it
+  // waits for them, and its evidence, as the Spore page waits for its reads, and draws its head
+  // once: the life sentence came in under a drawn head and moved the page down (0.086 at 618 ms).
+  it('keeps its skeleton until its versions answer, then draws its head whole', async () => {
+    let answer: (v: Awaited<ReturnType<typeof api.getItemCellVersions>>) => void = () => {};
+    vi.mocked(api.getItemCellVersions).mockReturnValue(new Promise((done) => (answer = done)));
+    render(<MnftItemDetailPage objectId={id} />);
+    await waitFor(() => expect(api.getItemCellVersions).toHaveBeenCalled());
+    expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    answer(mnftVersionsOf(mnftProtocolProducer));
+    expect(await screen.findByRole('heading', { name: 'Class A #99' })).toBeInTheDocument();
+    expect(screen.getByText(/^Issued by Issuer A/)).toBeInTheDocument();
+  });
+
   it('preserves a read error instead of calling the item missing', async () => {
     vi.mocked(api.getMnftItemDetail).mockRejectedValue(
       new ApiRequestError(500, 'internal_error', 'canonical item mismatch')
@@ -422,5 +502,73 @@ describe('MnftItemDetailPage', () => {
       .querySelector('[data-role="history-sentence"]')!;
     expect(sentence.textContent).toMatch(/^The token’s cell held .+ CKB.* when it was consumed\.$/);
     expect(sentence.textContent).not.toMatch(/holds/);
+  });
+});
+
+// Third fix round (READ-M3 M3-2): chain text does not take the page down. A class renderer that
+// is a `data:` address was sized from its payload and handed to formatCount, which threw in render
+// on an unpadded payload (`YQ` is 1.5 bytes): every token page of the class went to the error
+// boundary. The page says what it knows without decoding: the address's length in characters and
+// its declared type, bounded and breakable; a `data:` with no comma is said as what it is.
+describe('a class renderer that is a data: address', () => {
+  const draw = async (renderer: string) => {
+    vi.mocked(api.getMnftItemDetail).mockResolvedValue({
+      ...detail,
+      class: { ...detail.class, renderer },
+    });
+    render(<MnftItemDetailPage objectId={id} />);
+    expect(await screen.findByRole('heading', { name: 'Class A #99' })).toBeInTheDocument();
+    return screen.getByText(/^Its class’s renderer is/);
+  };
+  it.each([
+    ['data:text/plain;base64,YQ', 'text/plain', 25],
+    ['data:text/plain,%E4%B8%AD%E6', 'text/plain', 28],
+    ['data:image/png;base64,=', 'image/png', 23],
+  ])('says %s by its type and its length, the page drawn', async (renderer, type, length) => {
+    expect(await draw(renderer)).toHaveTextContent(
+      new RegExp(
+        `^Its class’s renderer is a data: address of ${type.replace('/', '\\/')}, ${length}\\scharacters\\.$`
+      )
+    );
+  });
+  it('bounds a declared type of 60 KB, and breaks it', async () => {
+    const said = await draw(`data:${'a'.repeat(60_000)},x`);
+    expect(said.textContent!.length).toBeLessThan(200);
+    expect(said).toHaveTextContent(
+      // 64 characters with the ellipsis (the one cut of a label, clipLabel: follow-up of the gates)
+      /^Its class’s renderer is a data: address of a{63}…, 60,007\scharacters\.$/
+    );
+    expect(said.querySelector('[class*="overflow-wrap:anywhere"]')).not.toBeNull();
+  });
+  // Fourth fix round (READ-M4 M4-6): the type is bounded in code units after the cut by graphemes
+  // (one letter and 60,000 combining marks is one grapheme), and it stands isolated, so its own
+  // direction marks do not turn the rest of the sentence around.
+  it('bounds a type of one letter and 60,000 combining marks', async () => {
+    const said = await draw(`data:a${'\u0301'.repeat(60_000)},x`);
+    expect(said.textContent!.length).toBeLessThan(260);
+  });
+  it('isolates the type’s direction from the sentence', async () => {
+    const rtl = await draw('data:image/\u202Epng,x');
+    expect(rtl.querySelector('bdi')).toHaveTextContent('image/\u202Epng');
+    expect(rtl).toHaveTextContent(/, 17\scharacters\.$/);
+  });
+  it('says a data: address with no comma as what it is, not printed whole', async () => {
+    const said = await draw(`data:text/plain;base64${'A'.repeat(5000)}`);
+    expect(said).toHaveTextContent(
+      /^Its class’s renderer is a data: address with no comma, 5,022\scharacters, which names no file\.$/
+    );
+  });
+});
+
+// Sixth round (closing review C12): a breadcrumb's separator stays with the crumb before it, so a
+// wrapped line never begins with "/" (on a phone it read "/ Non-Fungible Santa Claus").
+it('keeps each breadcrumb separator with the crumb before it', async () => {
+  render(<MnftItemDetailPage objectId={id} />);
+  await screen.findByRole('heading', { name: 'Class A #99' });
+  const crumbs = [...screen.getByRole('navigation', { name: 'Breadcrumb' }).children];
+  expect(crumbs.length).toBeGreaterThan(1);
+  crumbs.forEach((crumb, i) => {
+    expect(crumb.firstElementChild!.tagName).toBe('A');
+    expect(crumb.textContent!.trim().endsWith('/')).toBe(i < crumbs.length - 1);
   });
 });

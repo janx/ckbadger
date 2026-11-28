@@ -39,6 +39,8 @@ import { eventHeadword, eventWord } from '@/lib/event-words';
 import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { formatBlockNumber } from '@/lib/format-block';
 import { sequencingGenes } from '@/lib/dob-genes';
+import { objectLanes } from '@/lib/dob-pattern';
+import { useRunCounts } from '@/hooks/useRunCounts';
 import { COMPOSITION_BADGES } from '@/lib/design-tokens';
 import { formatPercent } from '@/lib/ckb-decimal';
 import { retryTransientOnly } from '@/lib/query-client';
@@ -50,6 +52,9 @@ import { percentOf } from '@/lib/format-unit';
 import { NoteCount, unitNode } from '@/components/ui/units';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { PartReadError } from '@/components/read-failure';
+import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
+import { transfersOf } from '@/lib/version-change';
+import { NoBreak } from '@/components/ui/no-break';
 
 export interface SporeDetailViewProps {
   object: SporeDetail;
@@ -137,11 +142,45 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
   // DNA's. Drawn as each came, the h1 changed and the sections below were pushed down (0.26). All
   // are fast reads (46–60 ms on the review's run); a read not asked (no collection, not a DOB) is
   // not awaited.
+  // The gene lanes (polish lane M, 4.7): the collection's counts folded by its pattern's rows; a
+  // folded run's share is a read of its own (`useRunCounts`), awaited with the first reads so its
+  // lane is drawn once, whole (asked in the render the collection's counts and the DNA answer in).
+  const lanes = useMemo(
+    () =>
+      collectionGenes.data && genetics.data
+        ? objectLanes(collectionGenes.data, cluster.data?.name ?? title)
+        : null,
+    [collectionGenes.data, genetics.data, cluster.data?.name, title]
+  );
+  const ownValues = useMemo(
+    () => new Map(genetics.data?.cachedVmTraits.traits.map((t) => [t.name, t.value]) ?? []),
+    [genetics.data]
+  );
+  const runs = useRunCounts(object.clusterId, lanes?.rows ?? null, ownValues);
   const firstDraw = useAnsweredOnce(
-    [versions, protocol, cluster, collection, collectionGenes, genetics, decoded].some(isAwaited)
+    [
+      versions,
+      protocol,
+      cluster,
+      collection,
+      collectionGenes,
+      genetics,
+      decoded,
+      ...runs.reads,
+    ].some(isAwaited)
   );
   if (!firstDraw) return <DetailSkeletonPage />;
-  const moves = history ? history.length - 1 : null;
+  // the head counts what the rows say: a transfer is a version whose lock changed (third fix round,
+  // READ-M3 M3-3: it counted every cell spent and made again); "Last moved" the last of them
+  const transfers = history ? transfersOf(history) : null;
+  const moves = transfers ? transfers.length : null;
+  const moved = transfers?.at(-1);
+  // the versions read's state where the head's facts wait on it: its failure, said (fourth fix
+  // round, READ-M4 M4-8: "Loading cell history…" stood for as long as the page did), as the m-NFT
+  // head says it
+  const historyState = (
+    <AssetReadState error={versions.error} read={versions} label="cell versions" />
+  );
   // Consistency round C7: the rail's facts as the metrics row under the hero (R13 — a value and
   // its inline note; a time of day and the minter's full address stay in the item's title).
   const metrics: AssetMetric[] = [
@@ -161,17 +200,17 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
       // the owner's lock by the one decision, off its cell's last version (B4): nothing for the
       // default lock; an owner with no cell version is a contract break, named; either refusal
       // fails this note in its place (D7)
+      // the versions read's state is said once in the head, by "Last moved" (fifth round, READ-M5)
       note: object.ownerLockHash ? (
-        history === undefined ? (
-          <span className="text-text">Loading lock…</span>
-        ) : last === undefined ? (
+        history === undefined ? undefined : last === undefined ? (
           <PartReadError
             what="the owner’s lock"
             where={`object ${id}`}
             error={new Error(`${id}: owner ${object.ownerLockHash} but no cell versions`)}
           />
         ) : (
-          (cellOwnerLockPart(last) ?? undefined)
+          // the lock's name a phrase that stays whole (sixth round, closing C11)
+          (cellOwnerLockPart(last, undefined, true) ?? undefined)
         )
       ) : undefined,
     },
@@ -205,74 +244,73 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
       ),
       // a metric's note is quiet (R13); its values are not (BRIEF-roles-rest part A): the block
       // and the minter's address read in the reading ink at the note's 13 px, "by" a quiet label
-      note: first ? (
-        <>
-          <span className="text-text">
-            <AppLink look="inline" href={`/blocks/${first.blockNumber}`}>
-              {formatBlockNumber(first.blockNumber)}
-            </AppLink>
-          </span>{' '}
-          · by{' '}
-          <span className="text-text">
-            <Address
-              look="inline"
-              address={first.ownerAddress}
-              size="row"
-              className="text-small inline"
-            />
-          </span>
-        </>
-      ) : undefined,
+      // the note's parts, each a phrase that stays whole: the line breaks at their separator or not
+      // at all (sixth round, closing C11: "#20,801,528 · by / ckb1…" broke inside a part and left
+      // its separator at a line's end)
+      note: first
+        ? [
+            <span key="block" className="text-text">
+              <AppLink look="inline" href={`/blocks/${first.blockNumber}`}>
+                {formatBlockNumber(first.blockNumber)}
+              </AppLink>
+            </span>,
+            <NoBreak key="by">
+              by{' '}
+              <span className="text-text">
+                <Address
+                  look="inline"
+                  address={first.ownerAddress}
+                  size="row"
+                  className="text-small inline"
+                />
+              </span>
+            </NoBreak>,
+          ]
+        : undefined,
     },
     {
       label: 'Last moved',
-      title: last && moves ? `last moved ${formatUtc8DateTime(last.timestamp)}` : undefined,
+      title: moved ? `last moved ${formatUtc8DateTime(moved.timestamp)}` : undefined,
       value:
         last && moves !== null ? (
           moves === 0 ? (
             <span className="text-text">never</span>
           ) : (
-            formatUtc8Date(last.timestamp)
+            formatUtc8Date(moved!.timestamp)
           )
         ) : (
-          <span className="text-text">Loading cell history…</span>
+          historyState
         ),
       note:
-        last && moves !== null ? (
-          moves === 0 ? (
-            'since minting'
-          ) : (
-            <>
-              <span className="text-text">
-                <AppLink look="inline" href={`/blocks/${last.blockNumber}`}>
-                  {formatBlockNumber(last.blockNumber)}
-                </AppLink>
-              </span>{' '}
-              ·{' '}
-              <span>
-                <NoteCount count={moves} singular="transfer" /> since minting
-              </span>
-            </>
-          )
-        ) : undefined,
+        last && moves !== null
+          ? moves === 0
+            ? 'since minting'
+            : [
+                <span key="block" className="text-text">
+                  <AppLink look="inline" href={`/blocks/${moved!.blockNumber}`}>
+                    {formatBlockNumber(moved!.blockNumber)}
+                  </AppLink>
+                </span>,
+                <NoBreak key="count">
+                  <NoteCount count={moves} singular="transfer" /> since minting
+                </NoBreak>,
+              ]
+          : undefined,
     },
     {
       label: 'CKB held in its cell',
       value: <CkbAmount form="summary" shannons={held} signed={false} tone="plain" />,
       // R11: tier 1's words stay uncoloured; the bars keep the occupied colour.
-      note: (
-        // both figures are values, the reading ink; "occupied" and "free" their labels, quiet (the
-        // free figure stood quiet: BRIEF-roles-rest part A)
-        <>
-          {/* the summary form, exact in its title (ruling 4; polish lane L, 6.1) */}
-          <CkbAmount
-            form="summary"
-            shannons={occupied}
-            signed={false}
-            tone="plain"
-            unit={false}
-          />{' '}
-          occupied ·{' '}
+      // both figures are values, the reading ink; "occupied" and "free" their labels, quiet (the
+      // free figure stood quiet: BRIEF-roles-rest part A); the summary form, exact in its title
+      // (ruling 4; polish lane L, 6.1); each figure with its word, a part of the note (sixth round,
+      // closing C12: "215 occupied · 0 / free")
+      note: [
+        <NoBreak key="occupied">
+          <CkbAmount form="summary" shannons={occupied} signed={false} tone="plain" unit={false} />{' '}
+          occupied
+        </NoBreak>,
+        <NoBreak key="free">
           <CkbAmount
             form="summary"
             shannons={held - occupied}
@@ -281,8 +319,8 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
             unit={false}
           />{' '}
           free
-        </>
-      ),
+        </NoBreak>,
+      ],
     },
     {
       label: 'Content',
@@ -361,13 +399,13 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
           </div>
         )
       }
-      metrics={<AssetMetrics items={metrics} />}
+      metrics={<AssetMetrics items={metrics} beside />}
       feed={
         <AssetFeed
           key={id}
           queryKey={`spore:${id}`}
           scope="This object's whole life"
-          item={{ kind: 'object' }}
+          item={OBJECT_FEED_SUBJECT.spore}
           plain
           mark="objects"
           focusItemId={id}
@@ -375,7 +413,9 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
           loadTransactions={(p) => api.getItemTransactions('spore', id, p)}
           context={{
             label: 'Object · cell after',
-            render: (t) => <ItemTransactionContext transaction={t} item={{ kind: 'object' }} />,
+            render: (t) => (
+              <ItemTransactionContext transaction={t} item={OBJECT_FEED_SUBJECT.spore} />
+            ),
           }}
         />
       }
@@ -451,15 +491,22 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
                 tier={tier}
                 active={activeGene}
                 onActive={setActiveGene}
+                lanes={lanes}
+                runCounts={runs.counts}
+                // in the lanes' place, the DNA section's body (lane M, seventh round, READ-M6 M6-6;
+                // an object in no collection says so, eighth round, READ-M7 M7-7 e)
+                inCollection={object.clusterId !== null}
+                collectionRead={
+                  object.clusterId && (
+                    <AssetReadState
+                      label="collection variants"
+                      error={collectionGenes.error}
+                      retained={!!collectionGenes.data}
+                      read={collectionGenes}
+                    />
+                  )
+                }
               />
-              {object.clusterId && (
-                <AssetReadState
-                  label="collection variants"
-                  error={collectionGenes.error}
-                  retained={!!collectionGenes.data}
-                  read={collectionGenes}
-                />
-              )}
             </>
           ) : (
             <AssetReadState label="DNA evidence" error={genetics.error} read={genetics} />
@@ -483,7 +530,7 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
               subject={title}
               history={versions.data}
               life
-              protocol="spore"
+              item={OBJECT_FEED_SUBJECT.spore}
               title="History"
               actions={<span className="text-text-dim text-small">1 CKB per byte</span>}
               intro={
