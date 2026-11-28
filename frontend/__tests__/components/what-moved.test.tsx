@@ -782,7 +782,7 @@ describe('What moved · one fact, once (polish H2)', () => {
     const miner = ckb.querySelector('[data-flow-end="miner"]')!;
     expect(miner).toHaveTextContent(/^the miner fee$/);
     expect(miner).not.toHaveTextContent('0.00008888');
-    // the ribbon still carries its share, dashed
+    // the ribbon is still drawn, in the fee's look: dashed, at the fee's weight, never its share
     expect(ckb.querySelector('svg [data-ribbon="miner"] path')).toHaveAttribute(
       'stroke-dasharray',
       '5 4'

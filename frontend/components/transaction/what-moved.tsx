@@ -292,7 +292,8 @@ function EndText({
         <span className="text-text-dim small-caps lowercase">{role}</span>
       </div>
       {/* The fee's figure is the status strip's, its one home in the page's tier 1 (polish lane
-          H2, finding 2.3): the miner's end names it and its ribbon draws its share */}
+          H2, finding 2.3): the miner's end names it, and its ribbon is the fee's look, thin and
+          dashed, never its share (closing P1-1) */}
       {end.t !== 'miner' && (
         <div className="text-small">
           <Amount asset={asset} amount={end.amount} size={size} />
