@@ -3,7 +3,7 @@
 use axum::{
     extract::{Path, Query, State},
     routing::get,
-    Router,
+    Extension, Router,
 };
 use ckb_store_reader::CkbChainReader;
 use ckb_types::{prelude::*, utilities::compact_to_difficulty};
@@ -13,21 +13,21 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::cache::{CacheBackend, CacheKeys, CacheTtl};
-use crate::consensus::ProposalWindow;
+use crate::consensus::{ProposalWindow, ProposerRewardRatio};
 use crate::cycles::cycles_replay_paused_by_deep_fork;
 use crate::response::{
     default_limit, ok, ApiError, ApiResult, ApiRouteError, CursorPaginatedResponse,
 };
 use crate::routes::hardforks::HardforkResourceResponse;
 use crate::routes::proposal_window::{
-    block_proposal_zone, cellbase_reward_target, earliest_proposal_in_window,
-    resolve_committed_txs, resolve_committed_txs_with, ZoneProposal,
+    canonical_zone, cellbase_reward_target, paid_commitment, resolve_block_proposals,
+    zone_from_rows, ProposalCommitment, ProposalZoneCache,
 };
 use crate::routes::transactions::tx_serialized_size_in_block;
 use crate::utils::exact_fee::{mean_rate, FeeRate};
 use crate::utils::miner::{CellbaseMiner, MinerNaming};
 use crate::utils::{parse_block_number, parse_hash32, parse_optional_block_cursor_start};
-use crate::AppState;
+use crate::{AppState, RequestReadView};
 
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
@@ -1351,6 +1351,11 @@ struct MiningRewardInfo {
     cellbase_tx_hash: String,
     breakdown: RewardBreakdownResponse,
     paid_at_block: i64,
+    /// The block that finalized the reward (`finalized_at`), 0x hex: a hash
+    /// fixes the chain the reward was computed over, so a reader holds this
+    /// kept answer against the store's block at that height (the proposal
+    /// fees' check, READ-Q3 Q3-2).
+    finalized_at: String,
 }
 
 fn parse_hex_u128(hex: &str, field_name: &str) -> Result<u128, String> {
@@ -1480,6 +1485,7 @@ async fn get_mining_reward(
         return Ok(None);
     };
     let info = MiningRewardInfo {
+        finalized_at: format!("0x{}", hex::encode(economic_state.finalized_at)),
         reward: economic_state.miner_reward_total.to_string(),
         cellbase_tx_hash,
         breakdown: RewardBreakdownResponse {
@@ -1689,6 +1695,30 @@ async fn get_block_fee_stats(
     })
 }
 
+/// `/blocks/{id}/proposals`: the block's proposal zone, each row with what
+/// became of the transactions it names, and the proposals' commitment window
+/// as the store stands at this read (one read of one moment: a row with no
+/// commitment says "not committed" or "not yet" from this answer alone).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockProposalsResponse {
+    pub number: i64,
+    pub window: ProposalWindowState,
+    pub proposals: Vec<BlockProposal>,
+}
+
+/// A block's commitment window (`number + closest ..= number + farthest`): the
+/// same for its own proposals and its uncles'. `closed` once the window's
+/// last block is indexed (the store's tip at or past `to`): no block can
+/// commit on these proposals any more.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposalWindowState {
+    pub from: i64,
+    pub to: i64,
+    pub closed: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockProposal {
@@ -1699,8 +1729,39 @@ pub struct BlockProposal {
     /// The embedded uncle that carried this proposal; `None` for one of the
     /// block's own proposals.
     pub uncle: Option<ProposalUncle>,
-    pub committed_tx_hash: Option<String>,
-    pub committed_block_number: Option<i64>,
+    /// Every canonical transaction this short id names, in chain order (RFC
+    /// 0020: "when multiple transactions share the same txpids, all of them are
+    /// considered proposed"): where the chain committed each, inside this
+    /// proposal's window or not, and the other block's proposal it was
+    /// committed on. Empty while the chain has committed none.
+    pub commitments: Vec<CommitmentResponse>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitmentResponse {
+    pub tx_hash: String,
+    pub block_number: i64,
+    /// Committed by a block inside this proposal's commitment window
+    /// (`number + closest ..= number + farthest`); outside it, before the
+    /// window opened (on an earlier proposal, of which this one is a copy, as
+    /// an uncle's often is) or after it closed (on a later one).
+    pub in_window: bool,
+    /// The proposal it was committed on — the earliest one in the committing
+    /// block's proposal range, the one CKB pays the proposal reward for — when
+    /// that is another block's: always for a commitment outside the window,
+    /// and for one inside it that an earlier block proposed first. `None` when
+    /// this proposal is that one.
+    pub committed_on: Option<CommittedOn>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommittedOn {
+    /// The main-chain block whose proposal zone carried the proposal.
+    pub block_number: i64,
+    /// The embedded uncle that carried it; `None` for the block's own.
+    pub uncle: Option<ProposalUncle>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1712,10 +1773,12 @@ pub struct ProposalUncle {
 }
 
 /// The block's whole proposal zone — its own proposals plus those of the
-/// uncles it embeds ([`block_proposal_zone`]) — each resolved to the
-/// transaction that committed it through the shared commitment-window helper
-/// (the same path `/graph/proposals` uses). A proposal not committed within
-/// the window blocks that exist stays null: honest data near the tip.
+/// uncles it embeds ([`zone_from_rows`]) — each with what became of every
+/// transaction its short id names ([`resolve_block_proposals`], the one
+/// resolver the proposal fees, the graph and the pipeline read too):
+/// committed inside this proposal's window, or outside it, and on which other
+/// block's proposal. Read in the store's view: a block the store has not
+/// indexed has committed nothing yet.
 ///
 /// The zone lives only in the node DB. Without the reader, or when the node DB
 /// does not hold the block the store indexed, the proposals are unknown, not
@@ -1723,7 +1786,7 @@ pub struct ProposalUncle {
 async fn get_block_proposals(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
-) -> ApiResult<Vec<BlockProposal>> {
+) -> ApiResult<BlockProposalsResponse> {
     let store = state.store.clone();
 
     let block_number: i64 = if id.starts_with("0x") {
@@ -1746,7 +1809,7 @@ async fn get_block_proposals(
         .map_err(|e| ApiError::internal(e.to_string()))?
         .ok_or_else(|| ApiError::not_found("Block not found"))?;
 
-    let ckb_store = state.ckb_store.as_ref().ok_or_else(|| {
+    let ckb_store = state.ckb_store.clone().ok_or_else(|| {
         ApiError::internal(
             "block proposals are read from the node DB; configure ckb_db_path so the API \
              can open it",
@@ -1758,8 +1821,27 @@ async fn get_block_proposals(
             header.hash.len()
         ))
     })?;
-    let block = ckb_store
-        .get_block(&hash)
+    let window = state.consensus().await?.tx_proposal_window;
+    let zones = state.proposal_zones.clone();
+    let proposals = tokio::task::spawn_blocking(move || {
+        read_block_proposals(&ckb_store, &store, &zones, window, block_number, hash)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("block {block_number} proposals task: {e}")))??;
+    ok(proposals)
+}
+
+/// [`get_block_proposals`]' reads, in one blocking task.
+fn read_block_proposals(
+    node: &CkbChainReader,
+    store: &ckbadger_store::CkbadgerStore,
+    zones: &ProposalZoneCache,
+    window: ProposalWindow,
+    block_number: i64,
+    hash: [u8; 32],
+) -> Result<BlockProposalsResponse, ApiRouteError> {
+    let (own, uncles) = node
+        .get_block_proposal_rows(&hash)
         .map_err(ApiError::node_store)?
         .ok_or_else(|| {
             ApiError::internal(format!(
@@ -1767,53 +1849,81 @@ async fn get_block_proposals(
                 hex::encode(hash)
             ))
         })?;
-
-    let window = state.consensus().await?.tx_proposal_window;
-    let zone = block_proposal_zone(&block);
-    let short_ids: Vec<Vec<u8>> = zone.iter().map(|p| p.short_id.clone()).collect();
-    let commitments = resolve_committed_txs(ckb_store, window, block_number, &short_ids)
-        .map_err(ApiError::node_store)?;
-
+    let context = format!("block {block_number} 0x{} proposals", hex::encode(hash));
+    let error = |detail: String| ApiError::internal(format!("{context}: {detail}"));
+    let tip = store
+        .get_sync_tip_block()
+        .map_err(|e| error(e.to_string()))?
+        .ok_or_else(|| error("indexed block exists without a canonical tip".into()))?
+        .0;
+    let zone = zone_from_rows(&own, uncles);
+    let resolved = resolve_block_proposals(store, window, block_number, &zone, |n| {
+        canonical_zone(node, store, zones, tip, n)
+    })
+    .map_err(error)?;
+    let commit_window = window.commit_range(block_number);
     let proposals = zone
         .into_iter()
-        .zip(commitments)
+        .zip(resolved)
         .enumerate()
-        .map(|(i, (proposal, commitment))| {
-            let proposal_index = i16::try_from(i).map_err(|_| {
-                ApiError::internal(format!(
-                    "block {block_number} proposal zone index {i} exceeds i16"
-                ))
-            })?;
+        .map(|(i, (proposal, commitments))| {
             Ok(BlockProposal {
-                proposal_index,
-                proposal_id: format!("0x{}", hex::encode(&proposal.short_id)),
+                proposal_index: i16::try_from(i)
+                    .map_err(|_| error(format!("proposal zone index {i} exceeds i16")))?,
+                proposal_id: format_hash(&proposal.short_id),
                 uncle: proposal.uncle.map(|uncle| ProposalUncle {
                     number: uncle.number,
-                    hash: format!("0x{}", hex::encode(uncle.hash)),
+                    hash: format_hash(&uncle.hash),
                 }),
-                committed_tx_hash: commitment
-                    .as_ref()
-                    .map(|(tx_hash, _)| format!("0x{}", hex::encode(tx_hash))),
-                committed_block_number: commitment.map(|(_, number)| number),
+                commitments: commitments.into_iter().map(commitment_response).collect(),
             })
         })
         .collect::<Result<Vec<_>, ApiRouteError>>()?;
+    Ok(BlockProposalsResponse {
+        number: block_number,
+        window: ProposalWindowState {
+            from: *commit_window.start(),
+            to: *commit_window.end(),
+            closed: tip >= *commit_window.end(),
+        },
+        proposals,
+    })
+}
 
-    ok(proposals)
+/// A resolved commitment as the proposal routes serve it.
+fn commitment_response(commitment: ProposalCommitment) -> CommitmentResponse {
+    CommitmentResponse {
+        tx_hash: format_hash(&commitment.tx_hash),
+        block_number: commitment.block_number,
+        in_window: commitment.in_window,
+        committed_on: commitment.committed_on.map(|hit| CommittedOn {
+            block_number: hit.block_number,
+            uncle: hit.uncle.map(|uncle| ProposalUncle {
+                number: uncle.number,
+                hash: format_hash(&uncle.hash),
+            }),
+        }),
+    }
 }
 
 /// `/blocks/{id}/proposal-fees`: the fees a block's proposal reward is paid
 /// from (BA-13) — every transaction its proposal zone (own proposals and
-/// those of the uncles it embeds, [`block_proposal_zone`]) proposed FIRST in
+/// those of the uncles it embeds, [`zone_from_rows`]) proposed FIRST in
 /// its commitment window, with the block that committed it.
 ///
 /// CKB pays a block's proposers `proposer_reward_ratio` (40%) of each such
-/// fee (ckb `RewardCalculator::proposal_reward`): the commit is found by the
-/// shared [`resolve_committed_txs_with`] rule, and it counts only when this
-/// block is [`earliest_proposal_in_window`] for it. Fees are the indexer's
-/// per-transaction fees. The set is final once the window's last block
-/// (`number + farthest`) is indexed; before that `complete` is `false` and
-/// the rows are those committed so far.
+/// fee (ckb `RewardCalculator::proposal_reward`): the commitments are the one
+/// resolver's ([`resolve_block_proposals`], the proposal rows' too); per id of
+/// the zone the one CKB pays for ([`paid_commitment`]: the latest block's
+/// inside the window, the first by index there) counts when this block's
+/// proposal is the earliest in its range (`committed_on` none). Fees are the
+/// indexer's per-transaction fees. The set is final once the window's last
+/// block (`number + farthest`) is indexed; before that `complete` is `false`
+/// and the rows are those committed so far. Once the store holds the block
+/// that finalizes this block's reward (`number + farthest + 1`), the basis is
+/// checked against the node's own figure: the sum of each counted fee's
+/// proposer share is `get_block_economic_state`'s `miner_reward.proposal`,
+/// else a 500 naming both (READ-Q2 Q2-3).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProposalFeesResponse {
@@ -1850,6 +1960,9 @@ pub struct ProposalFeeTransaction {
 async fn get_block_proposal_fees(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
+    // Optional so the handler still works in routers built without the
+    // read-view middleware.
+    read_view: Option<Extension<RequestReadView>>,
 ) -> ApiResult<ProposalFeesResponse> {
     let (block_num, header) = resolve_canonical_block(&state, &id)
         .await?
@@ -1859,23 +1972,109 @@ async fn get_block_proposal_fees(
             "block {block_num} proposal fees are read from the node DB; configure ckb_db_path"
         ))
     })?;
-    let window = state.consensus().await?.tx_proposal_window;
+    let consensus = state.consensus().await?;
+    let (window, ratio) = (
+        consensus.tx_proposal_window,
+        consensus.proposer_reward_ratio,
+    );
+    let block_hash: [u8; 32] = header.hash.as_slice().try_into().map_err(|_| {
+        ApiError::internal(format!(
+            "block {block_num} hash in the store is {} bytes, not 32",
+            header.hash.len()
+        ))
+    })?;
     let store = state.store.clone();
-    let fees = tokio::task::spawn_blocking(move || {
-        read_proposal_fees(&node, &store, window, block_num, &header)
+    let zones = state.proposal_zones.clone();
+    let (fees, basis) = tokio::task::spawn_blocking(move || {
+        read_proposal_fees(&node, &store, &zones, window, ratio, block_num, &header)
     })
     .await
     .map_err(|e| ApiError::internal(format!("block {block_num} proposal fees task: {e}")))??;
+    // Everything this answer reads of the store has been read, in one view: the
+    // request's view goes before the node is asked (READ-Q3 Q3-2: catch-up is
+    // exclusive with pinned scopes, and a node that accepts the call and does
+    // not answer held the whole API's view still).
+    if let Some(Extension(view)) = read_view {
+        view.release();
+    }
+    // The node's own figure, where both are of one chain: ckb computes a reward
+    // over the blocks below the block that finalizes it, so when the store's
+    // block at that height (read with the fees, in their view) is the node's
+    // `finalized_at`, the two read the same window. A finalizing block the
+    // store does not hold (not indexed yet, or a reorg the store has not caught
+    // up with) is another view: not compared. The figure is the block detail's
+    // kept answer where it is there (one kept answer, one key), else the
+    // node's.
+    let Some(store_finalizing) = basis.finalizing else {
+        return ok(fees);
+    };
+    let finalizing = block_num + window.farthest() + 1;
+    let kept = state
+        .cache
+        .get::<MiningRewardInfo>(&CacheKeys::mining_reward(&format!(
+            "0x{}",
+            hex::encode(block_hash)
+        )))
+        .await;
+    let node = match kept {
+        Some(info) => Some(kept_proposal_reward(&info).map_err(|detail| {
+            ApiError::internal(format!(
+                "block {block_num} proposal fees: the kept reward answer: {detail}"
+            ))
+        })?),
+        None => fetch_block_economic_state(&state.ckb_rpc_url, &block_hash)
+            .await?
+            .map(|economic| (economic.finalized_at, economic.miner_reward.proposal)),
+    };
+    if let Some((finalized_at, proposal)) = node {
+        if store_finalizing == finalized_at && proposal != basis.proposer_share {
+            return Err(ApiError::internal(format!(
+                "block {block_num} 0x{} proposal fees: the basis's proposer share {} \
+                 ({ratio} of each of its {} fees, rounded down) is not the node's \
+                 proposal reward {proposal} (get_block_economic_state, finalized at \
+                 {finalizing} 0x{})",
+                hex::encode(block_hash),
+                basis.proposer_share,
+                fees.transactions_count,
+                hex::encode(finalized_at)
+            )));
+        }
+    }
     ok(fees)
+}
+
+/// The block detail's kept reward answer as the proposal fees' check reads
+/// it: the finalizing block's hash and the proposal part, shannons.
+fn kept_proposal_reward(info: &MiningRewardInfo) -> Result<([u8; 32], u64), String> {
+    let finalized_at = hex::decode(info.finalized_at.trim_start_matches("0x"))
+        .ok()
+        .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+        .ok_or_else(|| format!("finalized_at {} is not a 32-byte hash", info.finalized_at))?;
+    let proposal = info
+        .breakdown
+        .proposal
+        .parse::<u64>()
+        .map_err(|e| format!("proposal {} is not shannons: {e}", info.breakdown.proposal))?;
+    Ok((finalized_at, proposal))
+}
+
+/// What [`read_proposal_fees`] read beside its answer, in the same view: the
+/// sum of each counted fee's proposer share, shannons, and the hash of the
+/// store's block that finalizes the reward, once the store holds it.
+struct ProposalFeeBasis {
+    proposer_share: u64,
+    finalizing: Option<[u8; 32]>,
 }
 
 fn read_proposal_fees(
     node: &CkbChainReader,
     store: &ckbadger_store::CkbadgerStore,
+    zones: &ProposalZoneCache,
     window: ProposalWindow,
+    ratio: ProposerRewardRatio,
     block_num: i64,
     header: &ckbadger_store::CachedBlockHeader,
-) -> Result<ProposalFeesResponse, ApiRouteError> {
+) -> Result<(ProposalFeesResponse, ProposalFeeBasis), ApiRouteError> {
     let context = format!(
         "block {block_num} 0x{} proposal fees",
         hex::encode(&header.hash)
@@ -1886,132 +2085,108 @@ fn read_proposal_fees(
         .map_err(|e| error(e.to_string()))?
         .ok_or_else(|| error("indexed block exists without a canonical tip".into()))?
         .0;
-    // A window block the store has indexed must be the node's block at that
-    // height; one above the store's tip is not indexed yet (window still open).
-    let canonical_block = |number: i64| -> Result<Option<ckb_types::core::BlockView>, String> {
-        if number > tip {
-            return Ok(None);
-        }
-        let indexed = store
-            .get_block_header(number)
-            .map_err(|e| format!("block {number} header read: {e}"))?
-            .ok_or_else(|| format!("no canonical header at block {number} below tip {tip}"))?;
-        let block = node
-            .get_block_by_number(number as u64)
-            .map_err(|e| format!("canonical block {number}: CKB node store read failed: {e:#}"))?
-            .ok_or_else(|| format!("canonical block {number} is not in the node DB"))?;
-        if block.hash().as_slice() != indexed.hash.as_slice() {
-            return Err(format!(
-                "node block {number} 0x{} is not the indexed canonical block 0x{}",
-                hex::encode(block.hash().as_slice()),
-                hex::encode(&indexed.hash)
-            ));
-        }
-        Ok(Some(block))
-    };
-    let block = canonical_block(block_num)
-        .map_err(error)?
-        .ok_or_else(|| error(format!("block is above the canonical tip {tip}")))?;
-    let zone = block_proposal_zone(&block);
-    let short_ids: Vec<Vec<u8>> = zone.iter().map(|p| p.short_id.clone()).collect();
-    let commitments = resolve_committed_txs_with(window, block_num, &short_ids, |number| {
-        canonical_block(number).map(|block| {
-            block.map(|block| {
-                block
-                    .transactions()
-                    .iter()
-                    .map(|tx| tx.hash().unpack())
-                    .collect::<Vec<[u8; 32]>>()
-            })
-        })
+    // The block's zone and what its proposals committed: the one resolver the proposal rows read
+    // (READ-Q Q3); per id, the commitment CKB pays for counts toward this block's proposal reward
+    // when this block's proposal is the earliest in its range (`committed_on` none).
+    let zone = canonical_zone(node, store, zones, tip, block_num).map_err(error)?;
+    let resolved = resolve_block_proposals(store, window, block_num, &zone, |n| {
+        canonical_zone(node, store, zones, tip, n)
     })
     .map_err(error)?;
-    let mut zones: HashMap<i64, Vec<ZoneProposal>> = HashMap::from([(block_num, zone.clone())]);
     let mut transactions = Vec::new();
     let mut total = 0u128;
+    let mut proposer_share = 0u64;
     let mut committed_in = std::collections::BTreeSet::new();
-    for (proposal, commitment) in zone.into_iter().zip(commitments) {
-        let Some((tx_hash, commit_block)) = commitment else {
+    for (proposal, commitments) in zone.iter().zip(resolved) {
+        // CKB pays at most one commitment an id ([`paid_commitment`]), and none when an
+        // earlier proposer in its competing range proposed it first (block 1's own, for block 1)
+        let Some(commitment) = paid_commitment(window, block_num, &commitments) else {
             continue;
         };
-        let hit = earliest_proposal_in_window(window, commit_block, &proposal.short_id, |n| {
-            if let Some(zone) = zones.get(&n) {
-                return Ok(Some(zone.clone()));
+        {
+            let (block, index) = (commitment.block_number, commitment.tx_index);
+            let entry = store
+                .get_tx_index(block, index)
+                .map_err(|e| error(e.to_string()))?
+                .ok_or_else(|| error(format!("tx index row {block}:{index} missing")))?;
+            if entry.tx_hash != commitment.tx_hash {
+                return Err(error(format!(
+                    "tx index row {block}:{index} holds 0x{}, the hash map puts 0x{} there",
+                    hex::encode(entry.tx_hash),
+                    hex::encode(commitment.tx_hash)
+                )));
             }
-            let zone = canonical_block(n)?
-                .map(|block| block_proposal_zone(&block))
-                .ok_or_else(|| format!("proposal-window block {n} is above the canonical tip"))?;
-            zones.insert(n, zone.clone());
-            Ok(Some(zone))
-        })
-        .map_err(error)?
-        .ok_or_else(|| {
-            error(format!(
-                "tx 0x{} committed in {commit_block} has no proposal in its window, yet this \
-                 block proposed it",
-                hex::encode(&tx_hash)
-            ))
-        })?;
-        if hit.block_number != block_num {
-            // An earlier block in the commit's window proposed it first: its
-            // proposers, not this block's, are paid for it.
-            continue;
-        }
-        let (located, index) = store
-            .get_tx_location(&tx_hash)
-            .map_err(|e| error(e.to_string()))?
-            .ok_or_else(|| {
+            let fee = u64::try_from(entry.fee).map_err(|_| {
                 error(format!(
-                    "committed tx 0x{} is not in the transaction index",
-                    hex::encode(&tx_hash)
+                    "tx 0x{} has negative fee {}",
+                    hex::encode(commitment.tx_hash),
+                    entry.fee
                 ))
             })?;
-        if located != commit_block {
-            return Err(error(format!(
-                "tx 0x{} is indexed at block {located}, the node commits it in {commit_block}",
-                hex::encode(&tx_hash)
-            )));
+            total = total
+                .checked_add(u128::from(fee))
+                .ok_or_else(|| error("fee sum overflow".into()))?;
+            proposer_share = ratio
+                .share(fee)
+                .and_then(|share| {
+                    proposer_share
+                        .checked_add(share)
+                        .ok_or_else(|| "proposer share sum overflows a CKB capacity".to_string())
+                })
+                .map_err(error)?;
+            committed_in.insert(block);
+            transactions.push(ProposalFeeTransaction {
+                proposal_id: format_hash(&proposal.short_id),
+                tx_hash: format_hash(&commitment.tx_hash),
+                committed_in: block,
+                fee: fee.to_string(),
+                uncle: proposal.uncle.clone().map(|uncle| ProposalUncle {
+                    number: uncle.number,
+                    hash: format_hash(&uncle.hash),
+                }),
+            });
         }
-        let entry = store
-            .get_tx_index(located, index)
-            .map_err(|e| error(e.to_string()))?
-            .ok_or_else(|| error(format!("tx index row {located}:{index} missing")))?;
-        let fee = u128::try_from(entry.fee).map_err(|_| {
-            error(format!(
-                "tx 0x{} has negative fee {}",
-                hex::encode(&tx_hash),
-                entry.fee
-            ))
-        })?;
-        total = total
-            .checked_add(fee)
-            .ok_or_else(|| error("fee sum overflow".into()))?;
-        committed_in.insert(commit_block);
-        transactions.push(ProposalFeeTransaction {
-            proposal_id: format_hash(&proposal.short_id),
-            tx_hash: format_hash(&tx_hash),
-            committed_in: commit_block,
-            fee: fee.to_string(),
-            uncle: proposal.uncle.map(|uncle| ProposalUncle {
-                number: uncle.number,
-                hash: format_hash(&uncle.hash),
-            }),
-        });
     }
     let commit_range = window.commit_range(block_num);
-    Ok(ProposalFeesResponse {
-        number: block_num,
-        hash: format_hash(&header.hash),
-        commit_window: CommitWindowResponse {
-            from: *commit_range.start(),
-            to: *commit_range.end(),
+    // The block that finalizes this block's reward, read here, in the fees' view.
+    let finalizing_number = block_num + window.farthest() + 1;
+    let finalizing = if tip >= finalizing_number {
+        let header = store
+            .get_block_header(finalizing_number)
+            .map_err(|e| error(format!("block {finalizing_number} header read: {e}")))?
+            .ok_or_else(|| {
+                error(format!(
+                    "no canonical header at block {finalizing_number} below tip {tip}"
+                ))
+            })?;
+        Some(<[u8; 32]>::try_from(header.hash.as_slice()).map_err(|_| {
+            error(format!(
+                "block {finalizing_number} hash is {} bytes, not 32",
+                header.hash.len()
+            ))
+        })?)
+    } else {
+        None
+    };
+    Ok((
+        ProposalFeesResponse {
+            number: block_num,
+            hash: format_hash(&header.hash),
+            commit_window: CommitWindowResponse {
+                from: *commit_range.start(),
+                to: *commit_range.end(),
+            },
+            complete: *commit_range.end() <= tip,
+            fees: total.to_string(),
+            transactions_count: transactions.len(),
+            committed_in: committed_in.into_iter().collect(),
+            transactions,
         },
-        complete: *commit_range.end() <= tip,
-        fees: total.to_string(),
-        transactions_count: transactions.len(),
-        committed_in: committed_in.into_iter().collect(),
-        transactions,
-    })
+        ProposalFeeBasis {
+            proposer_share,
+            finalizing,
+        },
+    ))
 }
 
 #[cfg(test)]

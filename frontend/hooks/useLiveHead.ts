@@ -227,6 +227,21 @@ export function useKnownTip(): string | null {
 }
 
 /**
+ * The height of the tip {@link useKnownTip} names: the same observed vitals, read as a number
+ * (lane Q, second fix round: a block page compares it with a commitment window's last block).
+ * Null until the vitals have answered.
+ */
+export function useKnownTipHeight(): number | null {
+  const { data } = useQuery({
+    queryKey: ['network-stats'],
+    queryFn: () => api.getNetworkStats(),
+    enabled: false,
+    select: (stats) => stats.latestBlock,
+  });
+  return data ?? null;
+}
+
+/**
  * The one clock's list (polish M2): a list that follows the chain's head. When its rows change
  * and new ones stand above the drawn ones, a reader at the top of the page sees them enter,
  * highlighted for two seconds, and a row a reorg removed leave; a reader down the page keeps the

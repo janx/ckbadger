@@ -195,9 +195,10 @@ describe('ScriptGroupMatrix column heads (visual pass)', () => {
     const top = screen.getByTitle('.bit Time Index State');
     // re-pinned on purpose (polish lane O, 6.4): one line by `whitespace-nowrap`, cut by the name
     // rule (lib/name-cut.ts) to the head's 68 px, not by CSS truncation; alone, a name is cut at
-    // its end, as before
+    // its end; re-pinned on purpose (lane R, closing P1-4): after its last whole word that fits
+    // (it read `.bit Tim…`)
     expect(top).toHaveClass('whitespace-nowrap');
-    expect(top).toHaveTextContent(/^\.bit Tim…$/);
+    expect(top).toHaveTextContent(/^\.bit…$/);
   });
 });
 

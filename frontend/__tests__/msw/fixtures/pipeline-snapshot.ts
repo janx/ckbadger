@@ -140,7 +140,8 @@ export function buildPipelineSnapshot(): PipelineSnapshot {
       uncleIndex: opts.uncleIndex ?? null,
       state: 'committed',
       txHash: hash,
-      committedBlock: c,
+      poolTxHash: null,
+      commitments: [{ txHash: hash, block: c, committedOn: null }],
     });
   };
 
@@ -184,6 +185,8 @@ export function buildPipelineSnapshot(): PipelineSnapshot {
       cycles: 1_200_000 + k * 800_000,
       arrivedAt: FIXTURE_NOW - (20 - k) * 1500,
       proposedIn,
+      // the next block may commit it: staged on a proposal of T − 9 … T − 1 (the backend's rule)
+      committable: proposedIn !== null && proposedIn.block >= T - 9 && proposedIn.block <= T - 1,
     };
   };
   const pending = ['q0', 'q1', 'q2', 'q3', 'q4'].map((n, k) => poolTx(n, k, null));
@@ -204,7 +207,8 @@ export function buildPipelineSnapshot(): PipelineSnapshot {
       uncleIndex: p.uncleIndex,
       state: p.block === T ? 'early' : 'waiting',
       txHash: tx.hash,
-      committedBlock: null,
+      poolTxHash: tx.hash,
+      commitments: [],
     });
   }
   // Expired proposals: one whose tx left the pool, one whose tx returned to pending (q4).
@@ -213,14 +217,16 @@ export function buildPipelineSnapshot(): PipelineSnapshot {
     uncleIndex: null,
     state: 'expired',
     txHash: null,
-    committedBlock: null,
+    poolTxHash: null,
+    commitments: [],
   });
   propose(T - 12, {
     shortId: shortIdOf(pending[4].hash),
     uncleIndex: null,
     state: 'expired',
     txHash: pending[4].hash,
-    committedBlock: null,
+    poolTxHash: pending[4].hash,
+    commitments: [],
   });
 
   for (const [n, b] of blocks) {
@@ -307,10 +313,11 @@ export function mineNext(s: PipelineSnapshot, o: MineOptions): PipelineSnapshot 
     if (n - p < close || n - p > far) throw new Error(`fixture: ${hash} cannot commit in #${n}`);
     const proposal = byNumber
       .get(p)
-      ?.proposals.find((q) => q.txHash === hash && q.uncleIndex === t.proposedIn?.uncleIndex);
+      ?.proposals.find((q) => q.poolTxHash === hash && q.uncleIndex === t.proposedIn?.uncleIndex);
     if (!proposal) throw new Error(`fixture: no proposal for ${hash} in #${p}`);
     proposal.state = 'committed';
-    proposal.committedBlock = n;
+    proposal.commitments = [{ txHash: hash, block: n, committedOn: null }];
+    proposal.poolTxHash = null;
     proposed.delete(hash);
     return {
       hash,
@@ -327,7 +334,10 @@ export function mineNext(s: PipelineSnapshot, o: MineOptions): PipelineSnapshot 
       if (p.state === 'early') p.state = 'waiting';
       if (p.state === 'waiting' && b.number + far <= n) {
         p.state = 'expired';
-        if (p.txHash) proposed.delete(p.txHash);
+        if (p.poolTxHash) {
+          proposed.delete(p.poolTxHash);
+          p.poolTxHash = null;
+        }
       }
     }
   }
@@ -341,7 +351,8 @@ export function mineNext(s: PipelineSnapshot, o: MineOptions): PipelineSnapshot 
       uncleIndex: null,
       state: 'early',
       txHash: hash,
-      committedBlock: null,
+      poolTxHash: hash,
+      commitments: [],
     };
   });
   const sorted = txs.slice().sort((a, b) => b.size - a.size);
@@ -366,12 +377,13 @@ export function mineNext(s: PipelineSnapshot, o: MineOptions): PipelineSnapshot 
   };
   const nextBlocks = [mined, ...blocks.slice(0, blocks.length - 1)];
   const pendingList = [...pending.values()];
-  const proposedList = [...proposed.values()];
+  // the next block (n + 1) may commit what a proposal of n − 9 … n − 1 staged
+  const proposedList = [...proposed.values()].map((t) => {
+    const p = (t.proposedIn as NonNullable<PipelinePoolTx['proposedIn']>).block;
+    return { ...t, committable: p >= n - (far - 1) && p <= n - (close - 1) };
+  });
   const committable = proposedList
-    .filter((t) => {
-      const p = (t.proposedIn as NonNullable<PipelinePoolTx['proposedIn']>).block;
-      return p >= n - (far - 1) && p <= n - (close - 1);
-    })
+    .filter((t) => t.committable)
     .sort((a, b) => Number(b.feeRate) - Number(a.feeRate) || a.arrivedAt - b.arrivedAt);
   return {
     ...s,

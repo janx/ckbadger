@@ -1557,19 +1557,21 @@ export function buildScene(s: PipelineSnapshot, viewW: number, phase: ScenePhase
         const at = t.proposedIn;
         if (!at) throw new Error(`pipeline: proposed tx ${t.hash} has no proposedIn`);
         const blk = byNumber.get(at.block);
+        // the proposal names its pool tx beside what its id committed (READ-Q2 Q2-2)
         const proposal = blk?.proposals.find(
-          (q) => q.txHash === t.hash && q.uncleIndex === at.uncleIndex
+          (q) => q.poolTxHash === t.hash && q.uncleIndex === at.uncleIndex
         );
         if (!proposal) {
           throw new Error(
             `pipeline: proposed tx ${t.hash} names #${at.block} (uncle ${at.uncleIndex}) but that block has no proposal for it`
           );
         }
-        // "Too early" is the proposal's own state: the backend decides it once.
+        // "Too early" is the transaction's own: the backend decides it once (`committable`); the
+        // chip's state may be a twin's commitment (READ-Q2 Q2-2)
         return txLook({
           stage: 'proposed',
           cycles: t.cycles,
-          tooEarly: proposal.state === 'early',
+          tooEarly: !t.committable,
         });
       }),
       pending: poolStage(pending, p.pendingTotal, (t) =>

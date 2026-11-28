@@ -260,10 +260,12 @@ const NAMED: Readonly<Record<string, Named>> = {
     reason:
       'the error page’s bare home link (`plain`): it renders without the router, and its href stays `/` where Link would prefix the network',
   },
+  // lane R (closing A14): the heading's "all blocks →" left it, a way onward in the onward look (it
+  // wore the interactive blue, the legend's `pending`): look 3, ink 2 → look 2, ink 1
   'components/pipeline/pipeline-panel.tsx': {
-    sites: { look: 3, ink: 2 },
+    sites: { look: 2, ink: 1 },
     reason:
-      'the owner’s accepted pipeline design (homepage pipeline finish, F and G, merged 2026-11-18): the tip’s flaring block link, the pinned tx or block’s aqua "open tx ↗" with its own rule, and the heading’s "all blocks →" in the interactive ink are drawn as the approved board drew them',
+      'the owner’s accepted pipeline design (homepage pipeline finish, F and G, merged 2026-11-18): the tip’s flaring block link and the pinned tx or block’s aqua "open tx ↗" with its own rule are drawn as the approved board drew them',
   },
   'components/ui/tabs.tsx': {
     sites: { ink: 1 },
@@ -274,9 +276,9 @@ const NAMED: Readonly<Record<string, Named>> = {
 
 /**
  * The pinned total of NAMED's sites: 1, and TabLinks' name since the reader learned a child's ink,
- * and the pipeline panel's 5 (the P3 follow-up's 2c).
+ * and the pipeline panel's 5 (the P3 follow-up's 2c), 3 since its "all blocks →" left (lane R).
  */
-const NAMED_TOTAL = 7;
+const NAMED_TOTAL = 5;
 
 /** The files that draw the one `<a>` of a link (they own it). */
 const LINK_FILES = ['components/ui/link.tsx', 'components/ui/external-link.tsx'];

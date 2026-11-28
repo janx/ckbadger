@@ -21,6 +21,7 @@ import { percentOf } from '@/lib/format-unit';
 import { cutScaledInteger } from '@/lib/exact-integer';
 import { MINUS } from '@/lib/chart-ticks';
 import { ClockText } from '@/components/ui/utc8-date';
+import { committedOnText } from '@/lib/proposal-words';
 
 /**
  * A row's value: a text, or what the page's one clock writes while the tooltip is up (a pending
@@ -215,17 +216,36 @@ export function chipTip(b: PipelineBlock, p: PipelineProposal, s: PipelineSnapsh
     ['in block', num(b.number)],
   ];
   if (uncle) rows.push(['carried by', `uncle ${num(uncle.number)}`]);
-  rows.push(['status', CHIP_WORDS[p.state]]);
-  if (p.state === 'committed' && p.committedBlock !== null) {
+  if ((p.state === 'committed') !== p.commitments.length > 0)
+    throw new Error(
+      `pipeline: proposal ${p.shortId} of ${num(b.number)} is ${p.state} with ${p.commitments.length} commitments`
+    );
+  // What the block page's row says (lane Q fix round, READ-Q Q3): a copy committed on another
+  // block's proposal is "committed", in that block, on that proposal; it read "expired", "Not
+  // committed within 10 blocks; the pool re-queues or drops the tx", of a committed tx
+  const onAnother = p.commitments.some((c) => c.committedOn !== null);
+  rows.push(['status', onAnother ? 'committed' : CHIP_WORDS[p.state]]);
+  // One row a committed transaction, named (READ-Q2 Q2-8 c: an id may name two, RFC 0020)
+  for (const c of p.commitments) {
     rows.push([
-      'tx committed in',
-      `${num(p.committedBlock)} (${formatCount(p.committedBlock - b.number, 'block')} later)`,
+      `tx ${shortenHash(c.txHash, 'row')}`,
+      c.committedOn
+        ? `committed in ${num(c.block)}, ${committedOnText({ block: c.committedOn.block, uncle: c.committedOn.uncleNumber }, num)}`
+        : `committed in ${num(c.block)} (${formatCount(c.block - b.number, 'block')} later)`,
     ]);
   }
-  if (p.state !== 'committed' && p.txHash && s.pool) {
-    if (s.pool.pending.some((t) => t.hash === p.txHash)) rows.push(['tx now', 'back in pending']);
-    else if (s.pool.proposed.some((t) => t.hash === p.txHash))
-      rows.push(['tx now', 'in the pool, proposed']);
+  // The pool tx its id names now, beside what it committed (READ-Q2 Q2-2: T1 committed in #c, T2
+  // waiting), named as the commitment rows are
+  // A pending pool tx is "back in pending" when this proposal's own tx went back; under the id of
+  // a committed one it is another tx, which no open proposal stages, never out of pending (READ-Q3
+  // Q3-5 c)
+  const poolTx = p.poolTxHash;
+  if (poolTx && s.pool) {
+    const label = `tx ${shortenHash(poolTx, 'row')}`;
+    if (s.pool.pending.some((t) => t.hash === poolTx))
+      rows.push([label, p.commitments.length > 0 ? 'in the pool, pending' : 'back in pending']);
+    else if (s.pool.proposed.some((t) => t.hash === poolTx))
+      rows.push([label, 'in the pool, proposed']);
   }
   const why: Record<PipelineProposal['state'], string> = {
     early: 'Proposed in this block, so the next block cannot commit it yet.',

@@ -8,6 +8,7 @@ import { api } from '@/lib/api';
 import { blockUncle } from '@/__tests__/msw/fixtures/block-uncle';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { activityRead } from '@/__tests__/utils/activity-read';
+import { proposalsAnswer } from '@/__tests__/utils/proposals-answer';
 
 // the module's own constants (its tags, which an activity's classification reads) beside the
 // mocked reads (the lead's final round, item 7: a called lock's activity reaches the tags)
@@ -42,6 +43,11 @@ vi.mock('@/lib/api', async (importOriginal) => ({
     getFiberChannels: vi.fn(),
     getFiberChannel: vi.fn(),
     getBlockUncle: vi.fn(),
+    // lane Q (closing P1-2): the block page's proposals
+    getBlock: vi.fn(),
+    getBlockFeeStats: vi.fn(),
+    getBlockProposals: vi.fn(),
+    getTransactions: vi.fn(),
     // F2 group dao (DAO-12)
     getDaoDepositors: vi.fn(),
     getDaoStatistics: vi.fn(),
@@ -1822,6 +1828,59 @@ describe('renderMarkdownPage', () => {
       origin: 'http://localhost:3000',
     });
     expect(bad.status).toBe(404);
+  });
+
+  // Polish batch 4, lane Q (closing P1-2; READ-Q Q1): the block's proposals say what the page's
+  // rows say: every transaction an id names, its block, inside or outside the window, and the
+  // other block's proposal it was committed on.
+  it('states every transaction each proposal names, inside or outside its window and on which proposal', async () => {
+    const tx = `0xa21571e8f05e6f328512${'fa'.repeat(22)}`;
+    const twin = `0xa21571e8f05e6f328512${'fb'.repeat(22)}`;
+    const third = `0xa21571e8f05e6f328512${'fc'.repeat(22)}`;
+    vi.mocked(api.getBlock).mockResolvedValue({ number: 21_120_342 } as any);
+    vi.mocked(api.getBlockFeeStats).mockResolvedValue({} as any);
+    vi.mocked(api.getTransactions).mockResolvedValue(
+      pagedRead({ data: [], total: 0, limit: 20, hasMore: false, nextCursor: null })
+    );
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(21_120_342, [
+        {
+          proposalIndex: 2,
+          proposalId: '0xa21571e8f05e6f328512',
+          commitments: [
+            {
+              txHash: tx,
+              blockNumber: 21_120_342,
+              inWindow: false,
+              committedOn: { blockNumber: 21_120_340, uncle: null },
+            },
+            { txHash: twin, blockNumber: 21_120_345, inWindow: true, committedOn: null },
+            {
+              txHash: third,
+              blockNumber: 21_120_356,
+              inWindow: false,
+              committedOn: {
+                blockNumber: 21_120_354,
+                uncle: { number: 21_120_353, hash: `0x${'35'.repeat(32)}` },
+              },
+            },
+          ],
+          uncle: { number: 21_120_340, hash: `0x${'23'.repeat(32)}` },
+        },
+      ])
+    );
+    const result = await renderMarkdownPage({
+      page: parseMarkdownSourcePath('/blocks/21120342'),
+      searchParams: new URLSearchParams(),
+      origin: 'http://localhost:3000',
+    });
+    // the window, of the same read as the rows (READ-Q Q2)
+    expect(result.body).toContain('Commitment window 21120344 to 21120352, closed.');
+    // and the uncle that carried each copy, number and hash (READ-Q Q7)
+    expect(result.body).toContain('| proposalIndex | proposalId | uncle | commitments |');
+    expect(result.body).toContain(
+      `| 2 | 0xa21571e8f05e6f328512 | 21120340 0x${'23'.repeat(32)} | ${tx} in 21120342, outside its window, on block 21120340’s own proposal; ${twin} in 21120345, inside its window; ${third} in 21120356, outside its window, on block 21120354’s proposal, carried by its uncle 21120353 |`
+    );
   });
 });
 

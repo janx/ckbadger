@@ -44,8 +44,7 @@ const incoming = {
 const outgoing = {
   proposalIndex: 0,
   proposalId: '0xproposal',
-  committedTxHash: '0xtx2',
-  committedBlockNumber: 934,
+  commitments: [{ txHash: '0xtx2', blockNumber: 934, inWindow: true, committedOn: null }],
   uncle: null,
 };
 
@@ -79,6 +78,38 @@ describe('BlockPosition', () => {
       'href',
       '/mainnet/blocks/934'
     );
+  });
+  // Lane Q, second fix round (READ-Q2 Q2-6 d): an arc from this block is a commitment its proposal
+  // was in force for; one after its window closed, made on a later block's proposal, draws none
+  // (one before the window opens would throw in addArc, the other side held already)
+  it('draws no arc for a commitment after the proposal’s window, made on another proposal', () => {
+    const { container } = render(
+      <BlockPosition
+        block={block}
+        transactions={[incoming]}
+        proposals={[
+          {
+            ...outgoing,
+            commitments: [
+              ...outgoing.commitments,
+              {
+                txHash: '0xtx3',
+                blockNumber: 945,
+                inWindow: false,
+                committedOn: { blockNumber: 940, uncle: null },
+              },
+            ],
+          },
+        ]}
+        page={1}
+        hasMore={false}
+      />
+    );
+    expect(
+      container.querySelector('[data-proposal-from="932"][data-proposal-to="934"]')
+    ).toBeInTheDocument();
+    expect(container.querySelector('[data-proposal-to="945"]')).toBeNull();
+    expect(container.querySelectorAll('[data-proposal-from="932"]')).toHaveLength(1);
   });
   it('counts each committed transaction once across duplicate uncle proposals and labels pagination scope', () => {
     render(
@@ -320,7 +351,9 @@ describe('BlockPosition: every word inside its tile (readability F3)', () => {
             proposalOrigin: { blockNumber: at - 10, distance: 10 },
           },
         ]}
-        proposals={[{ ...outgoing, committedBlockNumber: at + 2 }]}
+        proposals={[
+          { ...outgoing, commitments: [{ ...outgoing.commitments[0], blockNumber: at + 2 }] },
+        ]}
         neighbours={[at - 2, at - 1, at, at + 1, at + 2].map(neighbour)}
         page={1}
         hasMore={false}

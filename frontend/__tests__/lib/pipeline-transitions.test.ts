@@ -41,7 +41,8 @@ function blk(n: number, o: BlkOpts = {}): PipelineBlock {
         uncleIndex: null,
         state,
         txHash: null,
-        committedBlock: null,
+        poolTxHash: null,
+        commitments: [],
       })
     ),
     uncles: [],
@@ -63,7 +64,8 @@ function blk(n: number, o: BlkOpts = {}): PipelineBlock {
   };
 }
 
-function ptx(hash: string, proposedAt: number | null = null): PipelinePoolTx {
+/** A pool tx at tip `tip`, staged on block `proposedAt`'s proposal when one is given. */
+function ptx(hash: string, tip: number, proposedAt: number | null = null): PipelinePoolTx {
   return {
     hash,
     size: 500,
@@ -72,6 +74,8 @@ function ptx(hash: string, proposedAt: number | null = null): PipelinePoolTx {
     cycles: 2_000_000,
     arrivedAt: 1,
     proposedIn: proposedAt === null ? null : { block: proposedAt, uncleIndex: null },
+    // the backend's rule: a proposal of tip − 9 … tip − 1 lets the next block commit it
+    committable: proposedAt !== null && proposedAt >= tip - 9 && proposedAt <= tip - 1,
   };
 }
 
@@ -83,8 +87,9 @@ interface SnapOpts {
 }
 
 function snap(blocks: PipelineBlock[], o: SnapOpts = {}): PipelineSnapshot {
-  const pending = (o.pending ?? []).map((h) => ptx(h));
-  const proposed = (o.proposed ?? []).map(([h, p]) => ptx(h, p));
+  const tip = blocks[0].number;
+  const pending = (o.pending ?? []).map((h) => ptx(h, tip));
+  const proposed = (o.proposed ?? []).map(([h, p]) => ptx(h, tip, p));
   return {
     status: 'ok',
     consensus: {

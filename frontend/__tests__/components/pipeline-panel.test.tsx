@@ -1562,7 +1562,13 @@ describe('PipelinePanel static render', () => {
 
   it('links from the head’s right end, outside the command, to the list of all blocks', async () => {
     await renderPanel();
-    const link = screen.getByRole('link', { name: 'all blocks →' });
+    // re-pinned on purpose (lane R, closing A14): a way onward in the onward look, as the page's
+    // other ways onward, its arrow the look's (hidden from its name); it wore the interactive blue,
+    // the colour the legend gives `pending`
+    const link = screen.getByRole('link', { name: 'all blocks' });
+    expect(link).toHaveTextContent(/^all blocks →$/);
+    expect(link).toHaveClass('text-jade');
+    expect(link).not.toHaveClass('text-interactive');
     expect(link).toHaveAttribute('href', '/mainnet/blocks');
     expect(screen.queryByRole('link', { name: /All blocks/ })).toBeNull();
     // the only action: not inside the command line, and nothing else beside it
@@ -3151,7 +3157,8 @@ const withTwoUncles = (s: PipelineSnapshot): PipelineSnapshot => ({
               uncleIndex: 1,
               state: 'waiting' as const,
               txHash: null,
-              committedBlock: null,
+              poolTxHash: null,
+              commitments: [],
             })),
           ],
         }

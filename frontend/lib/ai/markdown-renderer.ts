@@ -39,6 +39,7 @@ import { forkEventHref, parseForkRoute } from '@/lib/fork-format';
 import { formatBlockNumber } from '@/lib/format-block';
 import { analyzeWitness, buildScriptGroupLens, inferWitnessInsights } from '@/lib/witness-analysis';
 import { identityWords } from '@/lib/identity-words';
+import { committedOnText } from '@/lib/proposal-words';
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 200;
@@ -945,11 +946,12 @@ export async function renderMarkdownPage(
       return { status: 200, body };
     }
     case 'block_detail': {
-      const [block, feeStats, proposals] = await Promise.all([
+      const [block, feeStats, proposalsAnswer] = await Promise.all([
         api.getBlock(page.id),
         api.getBlockFeeStats(page.id),
         api.getBlockProposals(page.id),
       ]);
+      const { proposals, window: proposalWindow } = proposalsAnswer;
       const txs = await api.getTransactions({
         blockNumber: block.number,
         limit: parseLimit(searchParams),
@@ -994,13 +996,27 @@ export async function renderMarkdownPage(
         '',
         '## Proposals',
         '',
+        // the proposals' commitment window, of the same read as the rows (READ-Q Q2)
+        `Commitment window ${proposalWindow.from} to ${proposalWindow.to}, ${proposalWindow.closed ? 'closed' : 'open: a transaction not committed yet may still be'}.`,
+        '',
+        // what became of every transaction each names, as the page's rows say it (closing
+        // P1-2; READ-Q Q1): one entry each, its block, inside or outside the proposal's window,
+        // and the other block's proposal it was committed on
         markdownTable(
-          ['proposalIndex', 'proposalId', 'committedTxHash', 'committedBlockNumber'],
+          ['proposalIndex', 'proposalId', 'uncle', 'commitments'],
           proposals.map((proposal) => [
             proposal.proposalIndex,
             proposal.proposalId,
-            proposal.committedTxHash ?? '-',
-            proposal.committedBlockNumber ?? '-',
+            // the uncle that carried it, as the JSON has it (READ-Q Q7): it explains the copy
+            proposal.uncle ? `${proposal.uncle.number} ${proposal.uncle.hash}` : '-',
+            proposal.commitments.length
+              ? proposal.commitments
+                  .map(
+                    (c) =>
+                      `${c.txHash} in ${c.blockNumber}, ${c.inWindow ? 'inside' : 'outside'} its window${c.committedOn ? `, ${committedOnText({ block: c.committedOn.blockNumber, uncle: c.committedOn.uncle?.number ?? null }, String)}` : ''}`
+                  )
+                  .join('; ')
+              : '-',
           ])
         ),
         '',

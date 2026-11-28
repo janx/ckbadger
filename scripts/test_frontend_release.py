@@ -29,6 +29,7 @@ import urllib.request
 
 
 TX = '0x' + 'a' * 64
+TX2 = '0x' + 'c' * 64
 INPUT = '0x' + '1' * 64
 GROUP = '0x' + '2' * 64
 DEP = '0x' + '3' * 64
@@ -57,7 +58,7 @@ class Fixture(http.server.BaseHTTPRequestHandler):
         block = {
             'number': 42, 'hash': HEADER, 'parentHash': INPUT,
             'timestamp': '2026-09-08T00:00:00Z', 'epochNumber': 1, 'epochIndex': 2,
-            'epochLength': 1000, 'transactionsCount': 1, 'proposalsCount': 0,
+            'epochLength': 1000, 'transactionsCount': 1, 'proposalsCount': 1,
             'unclesCount': 0, 'difficulty': '9007199254740993', 'fixtureNetwork': network,
         }
         transaction = {
@@ -75,7 +76,18 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             '/api/v1/blocks/42': block,
             '/api/v1/blocks/42/fee-stats': {'totalSize': 500, 'totalCycles': 123,
                 'avgFeeRate': '2', 'minFeeRate': '1', 'maxFeeRate': '3'},
-            '/api/v1/blocks/42/proposals': [],
+            # the route's shape since lane Q (closing P1-2): the window of the same read as the
+            # rows, and two rows, so the embedded renderer writes them and their words: one of
+            # its own committed inside its window, one an uncle carried, committed before its
+            # window opened on block 40's own proposal
+            '/api/v1/blocks/42/proposals': {'number': 42,
+                'window': {'from': 44, 'to': 52, 'closed': True}, 'proposals': [
+                    {'proposalIndex': 0, 'proposalId': TX[:22], 'uncle': None, 'commitments': [
+                        {'txHash': TX, 'blockNumber': 44, 'inWindow': True, 'committedOn': None}]},
+                    {'proposalIndex': 1, 'proposalId': TX2[:22],
+                        'uncle': {'number': 41, 'hash': HEADER}, 'commitments': [
+                        {'txHash': TX2, 'blockNumber': 42, 'inWindow': False,
+                         'committedOn': {'blockNumber': 40, 'uncle': None}}]}]},
             '/api/v1/transactions': {'data': [], 'limit': 20, 'nextCursor': None, 'hasMore': False},
             f'/api/v1/transactions/{TX}/detail': transaction,
             f'/api/v1/transactions/{TX}/cell-deps': [],
@@ -235,6 +247,10 @@ def main():
                         headers, body = get(f'/{network}/blocks/42{suffix}', accept=accept)
                         assert headers['Content-Type'].startswith('text/markdown'), body
                         assert '# Block 42' in body and '9007199254740993' in body
+                        # the proposal rows the embedded renderer writes, their words included
+                        assert f'| 0 | {TX[:22]} | - | {TX} in 44, inside its window |' in body, body
+                        assert (f'| 1 | {TX2[:22]} | 41 {HEADER} | {TX2} in 42, outside its window, '
+                                'on block 40’s own proposal |') in body, body
                         assert f'canonical: "{PUBLIC_ORIGIN}/{network}/blocks/42"' in body
                     for suffix, accept in [('', 'text/html'), ('.raw?format=html', RAW_TYPE),
                             ('', 'text/html, text/markdown;q=0.1'), ('', 'text/markdown;q=0')]:

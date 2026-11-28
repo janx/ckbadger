@@ -82,9 +82,18 @@ fn build_fixture_block(spec: &FixtureBlock) -> ckb_types::core::BlockView {
         uncle_views.push(uncle.build().as_uncle());
     }
 
+    // Lane Q fix round: a block's first transaction is its cellbase, as on chain (the resolver
+    // the graph reads tells a cellbase from a proposed transaction by its index 0).
     let mut builder = BlockBuilder::default()
         .number(spec.number.pack())
-        .epoch(epoch.pack());
+        .epoch(epoch.pack())
+        .transaction(
+            ckb_types::core::TransactionBuilder::default()
+                .input(ckb_types::packed::CellInput::new_cellbase_input(
+                    spec.number,
+                ))
+                .build(),
+        );
     for id in &spec.proposals {
         builder = builder.proposal(id.clone());
     }
@@ -97,22 +106,40 @@ fn build_fixture_block(spec: &FixtureBlock) -> ckb_types::core::BlockView {
     builder.build()
 }
 
-/// Seed the fixture blocks' ckbadger headers (the handler resolves the source
-/// block there first) plus a CKB-node-format RocksDB holding the real blocks.
+/// Seed the fixture chain as the indexer leaves it: every height from ten below
+/// the first fixture block to the last exists (an empty block where no fixture
+/// is), in the store (header, transaction index and hash map) and in a
+/// CKB-node-format RocksDB. Lane Q fix round (READ-Q Q3): the graph reads the
+/// one resolver, which finds a proposal's transactions in the store's hash map
+/// and reads every block of a commitment's proposal range; the fixture held
+/// only the named blocks, in the node and as headers.
 fn seed_proposal_fixture(specs: &[FixtureBlock]) -> (std::sync::Arc<CkbadgerStore>, TestCkbChain) {
     use ckb_types::prelude::*;
 
     let store = test_store();
-    let blocks: Vec<ckb_types::core::BlockView> = specs.iter().map(build_fixture_block).collect();
+    let first = specs.iter().map(|b| b.number).min().unwrap();
+    let last = specs.iter().map(|b| b.number).max().unwrap();
+    let blocks: Vec<ckb_types::core::BlockView> = (first.saturating_sub(10).max(1)..=last)
+        .map(|number| match specs.iter().find(|b| b.number == number) {
+            Some(spec) => build_fixture_block(spec),
+            None => build_fixture_block(&FixtureBlock {
+                number,
+                proposals: vec![],
+                uncles: vec![],
+                transactions: vec![],
+            }),
+        })
+        .collect();
 
     let mut batch = StoreBatch::new(store.as_ref());
     for block in &blocks {
         let hash: [u8; 32] = block.hash().unpack();
+        let number = block.number() as i64;
         batch.put_block_header(
-            block.number() as i64,
+            number,
             &CachedBlockHeader {
                 hash: hash.to_vec(),
-                timestamp: 1_700_000_000_000 + block.number() as i64,
+                timestamp: 1_700_000_000_000 + number,
                 epoch_number: 1,
                 epoch_index: 0,
                 epoch_length: 1800,
@@ -123,9 +150,28 @@ fn seed_proposal_fixture(specs: &[FixtureBlock]) -> (std::sync::Arc<CkbadgerStor
                 compact_target: 0,
                 miner_lock_hash: None,
                 cycles: None,
-                chain_time_ms: 1_700_000_000_000 + block.number() as i64,
+                chain_time_ms: 1_700_000_000_000 + number,
             },
         );
+        for (index, tx) in block.transactions().iter().enumerate() {
+            let tx_hash: [u8; 32] = tx.hash().unpack();
+            batch.put_tx_index(
+                number,
+                index as i32,
+                &TxIndexEntry {
+                    tx_hash,
+                    is_cellbase: index == 0,
+                    timestamp: 1_700_000_000_000 + number,
+                    inputs_count: tx.inputs().len() as i16,
+                    outputs_count: tx.outputs().len() as i16,
+                    fee: 0,
+                    tx_size: tx.data().as_slice().len() as i32,
+                    cycles: None,
+                    semantic_tags: 0,
+                },
+            );
+            batch.put_tx_hash_map(&tx_hash, number, index as i32);
+        }
     }
     batch.commit().unwrap();
 
@@ -197,12 +243,14 @@ async fn test_proposal_graph_honours_uncle_proposal_zone() {
     // Uncle-borne proposals are attributed to the embedding main-chain block,
     // with the uncle named explicitly.
     let uncle_borne = proposal_node(&json, &short_id_hex(&txs[2]));
-    assert_eq!(uncle_borne["data"]["txHash"], tx_hash_hex(&txs[2]));
-    assert_eq!(uncle_borne["data"]["commitBlock"], COMMIT_BLOCK);
-    assert_eq!(
-        uncle_borne["data"]["distance"],
-        (COMMIT_BLOCK - SOURCE_BLOCK) as i64
-    );
+    // re-pinned (lane Q fix round, READ-Q Q3): a proposal node lists every transaction its id
+    // names (`commitments`), the one resolver's; the values are the ones the node held
+    let commitment = &uncle_borne["data"]["commitments"][0];
+    assert_eq!(commitment["txHash"], tx_hash_hex(&txs[2]));
+    assert_eq!(commitment["commitBlock"], COMMIT_BLOCK);
+    assert_eq!(commitment["distance"], (COMMIT_BLOCK - SOURCE_BLOCK) as i64);
+    assert_eq!(commitment["inWindow"], true);
+    assert_eq!(commitment["committedOn"], serde_json::Value::Null);
     assert_eq!(
         uncle_borne["data"]["proposedInUncle"]["blockNumber"],
         UNCLE_BLOCK
@@ -328,62 +376,45 @@ async fn test_proposal_graph_without_uncles_is_unchanged() {
 }
 
 // ---------------------------------------------------------------------------
-// Commit-window resolution pin. This test passes BEFORE the resolution logic
-// is extracted into the shared `resolve_committed_txs` helper (used by both
-// /graph/proposals and /blocks/{id}/proposals) and MUST still pass after —
-// proving the refactor preserves the exact matching semantics bit for bit:
-//   - scan order: window blocks ascending (+2..=+10), transactions in-block
-//     order, FIRST match wins (a later duplicate inclusion changes nothing);
-//   - a missing window block is skipped, not an error (tip-adjacent windows);
-//   - both window edges are exclusive fences: a matching tx at +1 or +11 does
-//     not commit the proposal.
+// The graph on the one resolver (lane Q fix round, READ-Q Q3; POSTMORTEM
+// API-012): a proposal node states every transaction its id names, inside the
+// window or outside it, and on which other block's proposal, as the block
+// page's rows do; only commitments inside the +2..=+10 window are linked to
+// commit blocks and counted in `committedCount`.
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn test_proposal_graph_commit_window_semantics_pinned() {
+async fn proposal_graph_links_the_commitments_inside_the_window_and_states_the_others() {
+    // Lane Q fix round (READ-Q Q3): the graph reads the one resolver. It pinned the window scan's
+    // own rules (first match in the window wins, a gap skipped, the same transaction committed
+    // twice, transactions at +1 and +11 that no block in their range proposed): states no chain
+    // holds, the scan gone. On a chain that holds: 440 proposes a, b, c and d; a and b commit in
+    // 443, inside its window; d was proposed by 439 too and commits in 441, before 440's window
+    // opened; c is proposed again by 445 and commits in 451, after the window closed.
     let txs = committed_transactions();
     let (tx_a, tx_b, tx_c, tx_d) = (&txs[1], &txs[2], &txs[3], &txs[4]);
-
+    let block = |number: u64, proposals: Vec<_>, transactions: Vec<_>| FixtureBlock {
+        number,
+        proposals,
+        uncles: vec![],
+        transactions,
+    };
     let specs = vec![
-        FixtureBlock {
-            number: 440,
-            proposals: vec![
+        block(439, vec![tx_d.proposal_short_id()], vec![]),
+        block(
+            440,
+            vec![
                 tx_a.proposal_short_id(),
                 tx_b.proposal_short_id(),
                 tx_c.proposal_short_id(),
                 tx_d.proposal_short_id(),
             ],
-            uncles: vec![],
-            transactions: vec![],
-        },
-        // +1: BEFORE the close edge (+2). tx_d's inclusion here must not count.
-        FixtureBlock {
-            number: 441,
-            proposals: vec![],
-            uncles: vec![],
-            transactions: vec![tx_d.clone()],
-        },
-        // 442 is deliberately missing: the scan skips the gap.
-        FixtureBlock {
-            number: 443,
-            proposals: vec![],
-            uncles: vec![],
-            transactions: vec![tx_a.clone(), tx_b.clone()],
-        },
-        // A duplicate inclusion of tx_a later in the window: first match wins.
-        FixtureBlock {
-            number: 449,
-            proposals: vec![],
-            uncles: vec![],
-            transactions: vec![tx_a.clone()],
-        },
-        // +11: BEYOND the far edge (+10). tx_c stays uncommitted.
-        FixtureBlock {
-            number: 451,
-            proposals: vec![],
-            uncles: vec![],
-            transactions: vec![tx_c.clone()],
-        },
+            vec![],
+        ),
+        block(441, vec![], vec![tx_d.clone()]),
+        block(443, vec![], vec![tx_a.clone(), tx_b.clone()]),
+        block(445, vec![tx_c.proposal_short_id()], vec![]),
+        block(451, vec![], vec![tx_c.clone()]),
     ];
     let json = proposal_graph(&specs, 440).await;
 
@@ -401,22 +432,35 @@ async fn test_proposal_graph_commit_window_semantics_pinned() {
         450
     );
 
-    let node_a = proposal_node(&json, &short_id_hex(tx_a));
-    assert_eq!(node_a["data"]["txHash"], tx_hash_hex(tx_a));
+    let commitments = |tx: &ckb_types::core::TransactionView| {
+        proposal_node(&json, &short_id_hex(tx))["data"]["commitments"].clone()
+    };
+    let inside = |tx, block: i64, distance: i64| {
+        serde_json::json!([{
+            "txHash": tx_hash_hex(tx), "commitBlock": block, "distance": distance,
+            "inWindow": true, "committedOn": null,
+        }])
+    };
+    assert_eq!(commitments(tx_a), inside(tx_a, 443, 3));
+    assert_eq!(commitments(tx_b), inside(tx_b, 443, 3));
+    // committed outside the window, each on the other block's proposal, as the block page says
     assert_eq!(
-        node_a["data"]["commitBlock"], 443,
-        "first match in scan order wins; the duplicate at 449 must not shift it"
+        commitments(tx_d),
+        serde_json::json!([{
+            "txHash": tx_hash_hex(tx_d), "commitBlock": 441, "distance": 1, "inWindow": false,
+            "committedOn": { "blockNumber": 439, "uncle": null },
+        }])
     );
-    assert_eq!(node_a["data"]["distance"], 3);
+    assert_eq!(
+        commitments(tx_c),
+        serde_json::json!([{
+            "txHash": tx_hash_hex(tx_c), "commitBlock": 451, "distance": 11, "inWindow": false,
+            "committedOn": { "blockNumber": 445, "uncle": null },
+        }])
+    );
+    assert_eq!(proposal_nodes(&json).len(), 4);
 
-    let node_b = proposal_node(&json, &short_id_hex(tx_b));
-    assert_eq!(node_b["data"]["txHash"], tx_hash_hex(tx_b));
-    assert_eq!(node_b["data"]["commitBlock"], 443);
-
-    // Uncommitted proposals contribute no proposal node at all.
-    assert_eq!(proposal_nodes(&json).len(), 2);
-
-    // Exactly one commit-block node (443), carrying both commitments.
+    // Exactly one commit-block node (443), carrying the two commitments inside the window.
     let commit_nodes: Vec<_> = json["nodes"]
         .as_array()
         .unwrap()
@@ -545,10 +589,10 @@ async fn tx_graph_fails_when_the_node_lacks_an_indexed_transaction() {
     );
 }
 
-/// Fix round, finding 11: a window block whose node number-index row cannot
-/// be read fails the proposals graph. Before, the reader answered "no such
-/// block", the scan skipped block 443, and the proposal it commits showed as
-/// never committed.
+/// Fix round, finding 11: a block the graph reads whose node number-index row
+/// cannot be read fails the proposals graph (it was the window block 443;
+/// with the one resolver the commitment is the store's, and the node blocks
+/// read are those of its proposal range).
 #[tokio::test]
 async fn proposal_graph_fails_on_an_unreadable_window_block_index_row() {
     let txs = committed_transactions();
@@ -568,6 +612,7 @@ async fn proposal_graph_fails_on_an_unreadable_window_block_index_row() {
         },
     ];
     let (store, chain) = seed_proposal_fixture(&specs);
+    let hash_441 = store.get_block_header(441).unwrap().unwrap().hash;
     {
         let mut options = Options::default();
         options.create_missing_column_families(true);
@@ -575,9 +620,14 @@ async fn proposal_graph_fails_on_an_unreadable_window_block_index_row() {
             .map(|index| ColumnFamilyDescriptor::new(index.to_string(), Options::default()))
             .collect();
         let db = DB::open_cf_descriptors(&options, &chain.path, descriptors).unwrap();
-        let index = db.cf_handle("0").unwrap();
-        db.put_cf(&index, 443u64.to_le_bytes(), [1, 2, 3]).unwrap();
-        db.flush_cf(&index).unwrap();
+        let proposals = db.cf_handle("7").unwrap();
+        // re-pinned (lane Q fix round): the commitment of tx_a in 443 is the store's; the node's
+        // blocks read are those of its proposal range, 433..=441, 441 the one made unreadable.
+        // Re-pinned again (second fix round, READ-Q2 Q2-7): a range block is read by the store's
+        // hash, never through the node's number index, so the row made unreadable is the one the
+        // read touches, 441's proposals row
+        db.put_cf(&proposals, &hash_441, [1, 2, 3]).unwrap();
+        db.flush_cf(&proposals).unwrap();
     }
     let app = create_router(test_config_with_ckb_db_path(
         store.clone(),
@@ -591,7 +641,24 @@ async fn proposal_graph_fails_on_an_unreadable_window_block_index_row() {
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
     let message = json["message"].as_str().unwrap();
     assert!(
-        message.contains("CKB block hash index row for number 443 has 3 bytes"),
+        message.contains("canonical block 441: CKB node store read failed"),
         "{message}"
     );
+}
+
+/// Lane Q, second fix round (READ-Q2 Q2-4): without the node reader a
+/// block's proposal zone is unknown, and unknown is not zero: the graph
+/// answers the error the three other proposal routes answer, naming the
+/// configuration, where it answered 200 with `totalProposals: 0` and no
+/// proposal (POSTMORTEM API-012, API-013).
+#[tokio::test]
+async fn proposal_graph_without_the_node_reader_names_the_missing_configuration() {
+    let store = test_store();
+    seed_block_headers_at(&store, &[(SOURCE_BLOCK as i64, 1_700_000_000_000)]);
+    let app = create_router_without_warmup(test_config(store));
+    let (status, json) = get_json(&app, &format!("/graph/proposals/{SOURCE_BLOCK}")).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    let message = json["message"].as_str().unwrap();
+    assert!(message.contains("configure ckb_db_path"), "{message}");
+    assert!(message.contains(&SOURCE_BLOCK.to_string()), "{message}");
 }

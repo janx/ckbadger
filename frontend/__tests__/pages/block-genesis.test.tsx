@@ -14,6 +14,7 @@ import {
 import BlockDetailPage from '@/app/blocks/[id]/client-page';
 import { api } from '@/lib/api';
 import { pagedRead } from '@/__tests__/utils/paged-read';
+import { proposalsAnswer } from '@/__tests__/utils/proposals-answer';
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -47,7 +48,7 @@ beforeEach(() => {
   });
   vi.mocked(api.getTransactions).mockResolvedValue(page(genesisTransactions));
   vi.mocked(api.getGlobalActivities).mockResolvedValue(page(genesisActivities));
-  vi.mocked(api.getBlockProposals).mockResolvedValue([]);
+  vi.mocked(api.getBlockProposals).mockResolvedValue(proposalsAnswer(0, []));
   vi.mocked(api.getBlockProposalFees).mockResolvedValue(genesisProposalFees);
   vi.mocked(api.getBlockUncle).mockRejectedValue(new Error('genesis has no uncles'));
   vi.mocked(api.getHardforks).mockRejectedValue(new Error('genesis activates no hardfork'));
@@ -87,7 +88,12 @@ describe('the genesis block page', () => {
       'href',
       '/mainnet/blocks/0'
     );
-    expect(epoch).toHaveTextContent('0 / 0');
+    // Re-pinned on purpose (lane Q, closing B14): the fact read "0 0 / 0", the usual "number, bar,
+    // index / length" with the bar gone, a fraction of a length the header does not state. It says
+    // the epoch alone; the line under it says why there is no more (the raw header row keeps the
+    // field as it is held, 0x0 = 0 · 0 / 0)
+    expect(epoch.querySelector('dd')).toHaveTextContent(/^0$/);
+    expect(epoch).not.toHaveTextContent('0 / 0');
     expect(within(epoch).queryByRole('img')).toBeNull();
     const why = within(epoch).getByTestId('block-epoch-genesis');
     expect(why).toHaveTextContent(
@@ -97,6 +103,17 @@ describe('the genesis block page', () => {
       'href',
       '/mainnet/blocks/1'
     );
+  });
+
+  // Lane Q (closing B14): the genesis header's parent hash is all zeros, the null hash, which names
+  // no block: it is written, not linked (it was a link to /blocks/0x000…, which leads nowhere).
+  it('writes the all-zero parent hash and links it nowhere', async () => {
+    render(<BlockDetailPage />);
+    await screen.findByTestId('block-tier2-facts');
+    fireEvent.click(screen.getByText('Raw data'));
+    const row = screen.getByText('parentHash').parentElement as HTMLElement;
+    expect(row).toHaveTextContent(`parentHash0x${'0'.repeat(64)}`);
+    expect(within(row).queryByRole('link')).toBeNull();
   });
 
   it('decodes the raw epoch field 0x0 as 0 · 0 / 0', async () => {
@@ -149,11 +166,17 @@ describe('the genesis block page', () => {
   // "207.08% of 597,000"), and one sentence says why it may.
   it('draws the genesis size past the block limit, states it exactly and says why it may', async () => {
     render(<BlockDetailPage />);
+    // re-pinned on purpose (lane Q, closing B14's "not sure"): the first part is the cellbase (the
+    // genesis cellbase holds the chain's first allocations) and the overhead, the second the other
+    // transactions, so the words say so; it read "overhead 1,235,678 · transactions 593". And
+    // (READ-Q Q9) genesis's second transaction is the chain spec's, not a user's: "other"
     expect(
-      await screen.findByText(/^207\.08% of the limit · overhead 1,235,678 · transactions 593$/)
+      await screen.findByText(
+        /^207\.08% of the limit · cellbase and overhead 1,235,678 · other transactions 593$/
+      )
     ).toBeInTheDocument();
     const bar = await screen.findByRole('img', {
-      name: 'Size, bytes: 1,236,271 of the 597,000 limit, 207.08%: 1,235,678 overhead, 593 user transactions',
+      name: 'Size, bytes: 1,236,271 of the 597,000 limit, 207.08%: 1,235,678 cellbase and overhead, 593 other transactions',
     });
     const fill = Array.from(bar.querySelectorAll<HTMLElement>('[data-part]')).reduce(
       (sum, part) => sum + parseFloat(part.style.width),

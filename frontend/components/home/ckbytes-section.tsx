@@ -127,7 +127,10 @@ export function CkbytesSection() {
  */
 function ChangeFigures() {
   return (
-    <div className="mt-[18px] grid grid-cols-[repeat(auto-fit,minmax(min(100%,520px),1fr))] gap-x-10 gap-y-8 lg:col-span-2 lg:col-start-1 lg:row-start-2">
+    // the row's items stand on their first baselines: the DAO block's title on the tiles' titles,
+    // which their captions set down to their headlines' line (lane R, closing A7: it stood 3.6 px
+    // above them)
+    <div className="mt-[18px] grid grid-cols-[repeat(auto-fit,minmax(min(100%,520px),1fr))] items-baseline gap-x-10 gap-y-8 lg:col-span-2 lg:col-start-1 lg:row-start-2">
       <div className={SMALL_MULTIPLES_CLASS}>
         <ChangeFigure
           testId="home-knowledge-change"
@@ -479,22 +482,31 @@ function LegendItem({
       className="focus-visible:ring-base-border -mx-1 flex items-baseline gap-2 bg-transparent px-1 py-1 text-left outline-none focus-visible:ring-1"
       {...events}
     >
+      {/* the swatch on the first line's baseline; beside it the item's parts, each one unit, the
+          item wrapping between them where its line does not hold it whole (lane R, closing A2: on
+          a phone `DAO free`, `9.11B CKB` and the note each broke inside, three columns of two
+          lines) */}
       <span
         aria-hidden="true"
-        className={cn('h-2 w-2 self-center', swatch)}
+        className={cn('h-2 w-2 shrink-0', swatch)}
         style={swatchColor === undefined ? undefined : { backgroundColor: swatchColor }}
       />
-      <span className={active ? 'text-text-bright' : 'text-text'}>{name}</span>
-      <span className="text-text-bright tabular-nums">
-        {active ? (
-          formatCkbAmount(value).full
-        ) : (
-          <CkbAmount form="compact" shannons={value} signed={false} tone="inherit" unit={false} />
-        )}{' '}
-        CKB
-      </span>
-      <span className={cn('tabular-nums', active ? 'text-text' : 'text-text-dim')}>
-        {unitNode(note)}
+      <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+        <span className={cn('whitespace-nowrap', active ? 'text-text-bright' : 'text-text')}>
+          {name}
+        </span>
+        <span className="text-text-bright whitespace-nowrap tabular-nums">
+          {active ? (
+            formatCkbAmount(value).full
+          ) : (
+            <CkbAmount form="compact" shannons={value} signed={false} tone="inherit" unit={false} />
+          )}{' '}
+          CKB
+        </span>
+        {/* one unit where the line holds it, between its words only where it is wider */}
+        <span className={cn('max-w-full tabular-nums', active ? 'text-text' : 'text-text-dim')}>
+          {unitNode(note)}
+        </span>
       </span>
     </button>
   );
@@ -644,7 +656,9 @@ function DaoBlock() {
   const d = useMemo(() => derive({ data, error }, daoView, 'No DAO data.'), [data, error]);
   return (
     <div data-testid="home-dao" className="flex min-w-0 flex-col gap-4">
-      <div className="flex flex-col gap-0.5">
+      {/* the head as a tile's caption column, its title and its line under it with no gap, so both
+          stand on the tiles' lines (lane R, closing A7) */}
+      <div className="flex flex-col">
         <span className="text-text-bright text-body">Nervos DAO</span>
         {/* what its figure counts (P3): the deposit cells; requests under way are apart */}
         <span className="text-text-dim text-small">in deposit cells</span>
@@ -683,7 +697,9 @@ function DaoFigures({ view }: { view: DaoView }) {
         <span className="text-text-dim">.{deposited.decimal}</span>
         <span className="text-text-dim text-small"> CKB</span>
       </div>
-      <dl className="m-0 grid grid-cols-2 gap-x-10 gap-y-3.5">
+      {/* one row of the three figures, wrapping by whole figures where the block is narrower
+          (lane R, closing A7: two columns left the third alone, a hole beside it) */}
+      <dl className="m-0 flex flex-wrap gap-x-10 gap-y-3.5">
         <DaoStat term="Estimated APC">{view.apc}%</DaoStat>
         <DaoStat term="Depositors">
           {view.depositors.toLocaleString('en-US')}

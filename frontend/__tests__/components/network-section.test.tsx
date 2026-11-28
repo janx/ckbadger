@@ -34,9 +34,7 @@ describe('NetworkSection', () => {
 
   it('draws block time, hash rate, uncle rate and transactions as same-size small multiples', async () => {
     render(<NetworkSection />);
-    expect(
-      screen.getByRole('heading', { level: 2, name: 'network --days 14' })
-    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'network' })).toBeInTheDocument();
 
     await waitFor(() =>
       expect(screen.getByTestId('home-block-time-headline')).toHaveTextContent('9.57')
@@ -72,25 +70,29 @@ describe('NetworkSection', () => {
     const hint = container.querySelector('[data-hint="tap-or-hover"]')!;
     expect(hint).toHaveTextContent(/^tap or hover$/);
     expect(hint.parentElement).toContainElement(
-      screen.getByRole('heading', { level: 2, name: 'network --days 14' })
+      screen.getByRole('heading', { level: 2, name: 'network' })
     );
   });
 
-  // Rubbing × Song print, phase 5 (H2, the Main board): `■ network --days 14` — the flag is the
-  // window of the daily figures, dim after the command; the hint stays the row's right end, not a
-  // note of the heading (it is the page's one hint, and registers in mount order).
-  it('heads the section as a command on its window: network --days 14, the hint at the right', () => {
+  // Rubbing × Song print, phase 5 (H2, the Main board): `■ network` as a command line; the hint
+  // stays the row's right end, not a note of the heading (it is the page's one hint, and registers
+  // in mount order). Re-pinned on purpose (lane R, closing P2-16): it read `--days 14`, the window
+  // of three of its figures, while the fourth, Transactions, is per hour over 24 h with its own
+  // range. A heading's argument is true of everything under it or is not said: each figure names
+  // its window under its headline and its days on its axis.
+  it('heads the section as a command with no argument, the hint at the right', async () => {
     const { container } = render(<NetworkSection />);
-    const heading = screen.getByRole('heading', { level: 2, name: 'network --days 14' });
+    const heading = screen.getByRole('heading', { level: 2, name: 'network' });
     expect(heading).toHaveClass('text-section');
-    const [command, args] = Array.from(heading.children) as HTMLElement[];
-    expect(command).toHaveTextContent(/^network$/);
-    expect(args).toHaveTextContent(/^--days 14$/);
-    expect(args).toHaveClass('text-text-dim', 'font-normal', 'normal-case');
+    expect(Array.from(heading.children)).toHaveLength(1);
+    expect(heading.children[0]).toHaveTextContent(/^network$/);
     // the section is named by its command line
-    expect(screen.getByRole('region', { name: 'network --days 14' })).toBe(
+    expect(screen.getByRole('region', { name: 'network' })).toBe(
       container.querySelector('section')
     );
+    // what the argument said stands at the figures: a day's window, the transactions' hour
+    await waitFor(() => expect(windowOf('home-block-time')).toHaveAttribute('data-window', 'day'));
+    expect(windowOf('home-transactions')).toHaveAttribute('data-window', 'hour');
     const hint = container.querySelector('[data-hint="tap-or-hover"]') as HTMLElement;
     expect(heading.parentElement).toBe(hint.parentElement);
     expect(heading.nextElementSibling).toBe(hint);

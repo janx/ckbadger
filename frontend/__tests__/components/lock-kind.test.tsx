@@ -19,6 +19,8 @@ import {
   namedPartyLockFacts,
   partyLockSentence,
   partyLockWordsText,
+  boundNameBy,
+  unbrokenPhrase,
   withNameBy,
 } from '@/lib/lock-words';
 import { addressLockName } from '@/components/address/address-holdings';
@@ -631,6 +633,19 @@ describe('a name by another reference carries its hash type wherever it is writt
     expect(withNameBy('xUDT', 'data2')).toBe('xUDT · by data2');
     expect(withNameBy('xUDT', null)).toBe('xUDT');
     expect(withNameBy('xUDT', undefined)).toBe('xUDT');
+  });
+
+  // Fix round, R6: one builder of the bound label, beside withNameBy and of its one shape, for the
+  // places that cut names by the name rule: what follows the name is one word, whole or not at all
+  it('as a script’s name where names are cut: what follows the name bound into one word', () => {
+    expect(boundNameBy('xUDT', 'data2')).toBe('xUDT ·\u00a0by\u00a0data2');
+    expect(boundNameBy('xUDT', null)).toBe('xUDT');
+    expect(boundNameBy('xUDT', undefined)).toBe('xUDT');
+    // the same text as withNameBy's, but for its spaces
+    expect(boundNameBy('xUDT', 'data2').replaceAll('\u00a0', ' ')).toBe(
+      withNameBy('xUDT', 'data2')
+    );
+    expect(unbrokenPhrase('by type')).toBe('by\u00a0type');
   });
 
   it('refuses a hash type beside a name that the chain does not have', () => {

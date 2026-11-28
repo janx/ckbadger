@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import Link from '@/components/ui/link';
 import { BarChart, ChartFigure, type Bar } from '@/components/home/mini-chart';
-import { RankedBars, type RankedRow } from '@/components/home/ranked-bars';
+import { RankedPair, type RankedRow } from '@/components/home/ranked-bars';
 import {
   ACTIVITY_HEAD_CLASS,
   SectionHeading,
@@ -12,20 +12,45 @@ import {
   derive,
   viewOf,
 } from '@/components/home/section';
-import { activityTypeShares, scriptShares } from '@/lib/activity-stats';
+import { ACTIVITY_KINDS, activityTypeShares, scriptShares } from '@/lib/activity-stats';
 import { api, dayActivityCount, type ActivitySummary24h, type DailyActivityStats } from '@/lib/api';
 import { dayLabel } from '@/lib/daily-series';
 import { dayWindow } from '@/lib/figure-window';
 import { getScriptDetailHref } from '@/lib/detail-routes';
 import { usePhosphor } from '@/hooks/usePhosphor';
 import { cn } from '@/lib/utils';
+import { fontPx, foreignTextPx, textPx } from '@/lib/type-metrics';
 import { ckbAmountText, ckbShortenedTitle } from '@/lib/amount-form';
 import { parseShannons } from '@/lib/ckb-decimal';
 import { countNoun, formatCount } from '@/lib/format-count';
 
 const TYPE_BREAKDOWN = '/charts/activity-type-breakdown';
 
-/** `activity --24 h`: three KPIs, ranked types and scripts, and the daily activity chart. */
+/** The step the ranked lists' labels are set at (`text-small`, components/home/ranked-bars.tsx). */
+const LABEL_PX = fontPx('small');
+
+/** The By type list's label budget: the widest of its closed set of kind labels (`Script call`). */
+const TYPE_LABEL_BUDGET = Math.max(
+  ...ACTIVITY_KINDS.map((kind) => foreignTextPx(kind.label, LABEL_PX))
+);
+
+/**
+ * The By script list's label budget (fix round, R1): 21 glyphs at the label's 13 px, 163.8 px. The
+ * registry's long names stand whole on one line in it (`.bit Time Index State`, `Bitcoin SPV Type
+ * Lock`), and it is the most a label can take while the pair stands side by side in every column
+ * it stood side by side in, from 533 px (533 − 40 gap − 85.8 By type − 2 × 120 of gaps, the
+ * 48 px track floor and the share = 167.2 px). A longer name takes its second line in it.
+ */
+const SCRIPT_LABEL_BUDGET = textPx(21, LABEL_PX);
+
+/** The days the daily activity figure reads and draws: the last 30 complete days. */
+const DAILY_DAYS = 30;
+
+/**
+ * `activity --24 h`: the last 24 hours' KPIs and ranked types and scripts; then, under a command
+ * line of its own, `activity --days 30`, the daily activity chart (lane R, closing P2-16: the
+ * thirty days stood under `--24 h`; a heading's argument is true of everything under it).
+ */
 export function ActivityStats() {
   const { data, error } = useQuery({
     queryKey: ['activity-summary-24h'],
@@ -60,6 +85,9 @@ export function ActivityStats() {
       {/* an empty-state line, the reading ink (BRIEF-ink-size-roles item 3) */}
       {d.state === 'empty' && <div className="text-small">{d.message}</div>}
       {d.state === 'ready' && <Summary view={d.view} />}
+      <div className="mt-[18px]">
+        <SectionHeading command="activity" args={`--days ${DAILY_DAYS}`} />
+      </div>
       <DailyActivityFigure />
     </div>
   );
@@ -141,21 +169,28 @@ function Summary({ view }: { view: SummaryView }) {
           {view.ckbMoved.text}
         </Kpi>
       </dl>
-      {/* the pair's one grid (lane K, 4.9): each list two of its rows, title and rows */}
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-x-10 gap-y-[22px]">
-        <RankedBars
-          testId="home-activity-types"
-          title={`By type, share of ${formatCount(view.activities, 'transaction')}`}
-          titleHref={TYPE_BREAKDOWN}
-          rows={view.types}
-        />
-        <RankedBars
-          testId="home-activity-scripts"
-          title={`By script, share of ${formatCount(view.scriptCalls, 'call')}`}
-          titleHref="/charts/most-utilized-scripts"
-          rows={view.scripts}
-        />
-      </div>
+      {/* the pair's one grid (lane K, 4.9): each list two of its rows, title and rows; side by
+          side where every name stands whole, the label columns the names' widths (lane R) */}
+      <RankedPair
+        lists={[
+          {
+            testId: 'home-activity-types',
+            title: 'By type, share of',
+            titleCount: formatCount(view.activities, 'transaction'),
+            titleHref: TYPE_BREAKDOWN,
+            rows: view.types,
+            labelBudget: TYPE_LABEL_BUDGET,
+          },
+          {
+            testId: 'home-activity-scripts',
+            title: 'By script, share of',
+            titleCount: formatCount(view.scriptCalls, 'call'),
+            titleHref: '/charts/most-utilized-scripts',
+            rows: view.scripts,
+            labelBudget: SCRIPT_LABEL_BUDGET,
+          },
+        ]}
+      />
     </>
   );
 }
@@ -198,8 +233,8 @@ export function dailyActivityView(days: DailyActivityStats[]): DailyView | null 
 
 function DailyActivityFigure() {
   const { data, error } = useQuery({
-    queryKey: ['home-daily-activity', 30],
-    queryFn: () => api.getDailyActivityStats(30),
+    queryKey: ['home-daily-activity', DAILY_DAYS],
+    queryFn: () => api.getDailyActivityStats(DAILY_DAYS),
     staleTime: 60_000,
     refetchInterval: 60_000,
   });

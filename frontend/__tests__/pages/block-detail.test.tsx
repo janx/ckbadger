@@ -13,9 +13,11 @@ import { expectOneRowSeal } from '@/__tests__/utils/seals';
 import BlockDetailPage, { firstReads } from '@/app/blocks/[id]/client-page';
 import { renderWarmed } from '@/__tests__/utils/warmed';
 import { api } from '@/lib/api';
+import type { BlockProposal } from '@/lib/api';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { inkOf, QUIET, READING } from '@/__tests__/utils/ink-role';
 import { typeStepOf } from '@/__tests__/utils/type-step-of';
+import { proposalsAnswer } from '@/__tests__/utils/proposals-answer';
 
 const BLOCK_ID = '8775638';
 const BLOCK_HASH = `0x${'aa'.repeat(32)}`;
@@ -153,7 +155,7 @@ describe('BlockDetailPage', () => {
       maxFeeRate: '1100.00',
       transactionCount: 1,
     });
-    vi.mocked(api.getBlockProposals).mockResolvedValue([]);
+    vi.mocked(api.getBlockProposals).mockResolvedValue(proposalsAnswer(mockBlock.number, []));
     vi.mocked(api.getHardforks).mockResolvedValue({
       network: 'mainnet',
       consensusFeatures: [],
@@ -586,22 +588,22 @@ describe('BlockDetailPage', () => {
       unclesCount: 1,
       uncles: [carrier],
     });
-    vi.mocked(api.getBlockProposals).mockResolvedValue([
-      {
-        proposalIndex: 0,
-        proposalId: '0x00112233445566778899',
-        committedTxHash: null,
-        committedBlockNumber: null,
-        uncle: null,
-      },
-      {
-        proposalIndex: 1,
-        proposalId: '0xaabbccddeeff00112233',
-        committedTxHash: null,
-        committedBlockNumber: null,
-        uncle: { number: 8_775_637, hash: uncleHash },
-      },
-    ]);
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(mockBlock.number, [
+        {
+          proposalIndex: 0,
+          proposalId: '0x00112233445566778899',
+          commitments: [],
+          uncle: null,
+        },
+        {
+          proposalIndex: 1,
+          proposalId: '0xaabbccddeeff00112233',
+          commitments: [],
+          uncle: { number: 8_775_637, hash: uncleHash },
+        },
+      ])
+    );
 
     render(<BlockDetailPage />);
     await screen.findByRole('heading', { name: 'Proposals' });
@@ -620,6 +622,234 @@ describe('BlockDetailPage', () => {
     expect(ownRow).not.toHaveTextContent(/uncle/);
   });
 
+  // Polish batch 4, lane Q (closing P1-2): block #21,120,342's uncle carried four proposals its
+  // sibling #21,120,340 had already made itself, and #21,120,342 committed the four on those, before
+  // the copies' window opened. Each copy's row said "Not committed in its proposal window" of a
+  // transaction the activities above list as committed here. A row states the transaction's fate,
+  // with its links, and the other block's proposal the chain committed it on.
+  const fateBlock = () =>
+    vi.mocked(api.getBlock).mockResolvedValue({
+      ...mockBlock,
+      proposalsCount: 1,
+      unclesCount: 1,
+      uncles: [carrier],
+    });
+  const copied = `0xaabbccddeeff00112233${'5a'.repeat(22)}`;
+  const copy = {
+    proposalIndex: 1,
+    proposalId: '0xaabbccddeeff00112233',
+    commitments: [
+      {
+        txHash: copied,
+        blockNumber: mockBlock.number,
+        inWindow: false,
+        committedOn: { blockNumber: 8_775_637, uncle: null },
+      },
+    ],
+    uncle: { number: 8_775_637, hash: carrier.hash },
+  };
+  const ownTx = `0x00112233445566778899${'77'.repeat(22)}`;
+  const ownCommitment = {
+    txHash: ownTx,
+    blockNumber: mockBlock.number + 2,
+    inWindow: true,
+    committedOn: null,
+  };
+  const own = {
+    proposalIndex: 0,
+    proposalId: '0x00112233445566778899',
+    commitments: [ownCommitment],
+    uncle: null,
+  };
+  const rowOf = async (id: string) =>
+    (await screen.findByText(id)).closest('[data-testid="block-proposal-row"]') as HTMLElement;
+  /** A row's lines after its first, what became of each transaction it names. */
+  const fateLines = (row: HTMLElement) =>
+    [...row.querySelectorAll('p')].filter((p) => p !== row.querySelector('p')) as HTMLElement[];
+  const fateLine = (row: HTMLElement) => fateLines(row)[0];
+
+  it('states an uncle copy’s transaction as committed, on the earlier block’s own proposal (closing P1-2)', async () => {
+    fateBlock();
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(mockBlock.number, [own, copy])
+    );
+    render(<BlockDetailPage />);
+    const row = await rowOf(copy.proposalId);
+    expect(row).toHaveTextContent('uncle #8,775,637');
+    expect(fateLine(row)).toHaveTextContent(
+      /^→ 0xaabbccdd.*5a5a5a in #8,775,638, on block #8,775,637’s own proposal$/
+    );
+    expect(row).not.toHaveTextContent('Not committed');
+    // the transaction and the block that committed it, and the canonical block whose proposal it
+    // was: its own page, not the uncle's of the same height
+    expect(within(row).getByRole('link', { name: /0xaabbccdd/ })).toHaveAttribute(
+      'href',
+      `/mainnet/tx/${copied}`
+    );
+    expect(within(row).getByRole('link', { name: '#8,775,638' })).toHaveAttribute(
+      'href',
+      `/mainnet/blocks/${mockBlock.number}`
+    );
+    expect(
+      within(row)
+        .getAllByRole('link', { name: /#8,775,637$/ })
+        .map((a) => a.getAttribute('href'))
+    ).toEqual([`/mainnet/blocks/${mockBlock.number}/uncles/0`, '/mainnet/blocks/8775637']);
+    // the block's own proposal committed in its window, on itself: the commitment alone
+    expect(fateLine(await rowOf(own.proposalId))).toHaveTextContent(
+      /^→ 0x00112233.*777777 in #8,775,640$/
+    );
+  });
+
+  // Lane Q fix round (READ-Q Q1): two transactions may share an id (RFC 0020: all of them are
+  // proposed), a legal chain state that answered 500 for the whole block. The row states each, one
+  // line a transaction, in chain order.
+  it('states every transaction one short id names, one line each', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 1 });
+    const twin = `0x00112233445566778899${'7a'.repeat(22)}`;
+    const late = `0x00112233445566778899${'7c'.repeat(22)}`;
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(mockBlock.number, [
+        {
+          ...own,
+          commitments: [
+            ownCommitment,
+            { ...ownCommitment, txHash: twin },
+            {
+              txHash: late,
+              blockNumber: mockBlock.number + 13,
+              inWindow: false,
+              committedOn: { blockNumber: mockBlock.number + 4, uncle: null },
+            },
+          ],
+        },
+      ])
+    );
+    render(<BlockDetailPage />);
+    const lines = fateLines(await rowOf(own.proposalId));
+    expect(lines.map((line) => line.textContent)).toEqual([
+      expect.stringMatching(/^→ 0x00112233.*777777 in #8,775,640$/),
+      expect.stringMatching(/^→ 0x00112233.*7a7a7a in #8,775,640$/),
+      expect.stringMatching(
+        /^→ 0x00112233.*7c7c7c in #8,775,651, on block #8,775,642’s own proposal$/
+      ),
+    ]);
+    const proposals = screen.getByRole('heading', { name: 'Proposals' }).closest('section')!;
+    expect(proposals).not.toHaveTextContent('Not committed');
+    expect(screen.queryByTestId('block-proposals-error')).toBeNull();
+  });
+
+  it('counts the rows it heads: its own proposals and its uncle’s, each once (closing P1-2)', async () => {
+    const carried = [1, 2, 3, 4].map((i) => ({
+      ...copy,
+      proposalIndex: i + 1,
+      proposalId: `0xaabbccddeeff0011223${i}`,
+    }));
+    // the uncle carried five ids, one of them one the block proposed itself: that one is a row of
+    // the block's own (the zone's de-duplication), so the uncle row says "5 proposals" and the
+    // heading "4 more from its uncle" (READ-Q Q6: "4 its uncle’s" read as a count of the same)
+    vi.mocked(api.getBlock).mockResolvedValue({
+      ...mockBlock,
+      proposalsCount: 2,
+      unclesCount: 1,
+      uncles: [{ ...carrier, proposalIds: [own.proposalId, ...carried.map((c) => c.proposalId)] }],
+    });
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(mockBlock.number, [
+        own,
+        { ...own, proposalIndex: 1, proposalId: '0x00112233445566778800' },
+        ...carried,
+      ])
+    );
+    render(<BlockDetailPage />);
+    const proposals = (await screen.findByRole('heading', { name: 'Proposals' })).closest(
+      'section'
+    )!;
+    await waitFor(() =>
+      expect(proposals.querySelectorAll('[data-testid="block-proposal-row"]')).toHaveLength(6)
+    );
+    // and how many of the transactions they name the chain committed, every row counted (the four
+    // copies' transactions were committed here, on #8,775,637's own proposals): "126 committed" of
+    // 156 on a block of no uncles is a fact no row states alone
+    expect(
+      within(proposals).getByText('6 · 2 its own, 4 more from its uncle · all committed')
+    ).toBeInTheDocument();
+    const uncles = screen.getByRole('heading', { name: 'Uncles' }).closest('section')!;
+    expect(uncles).toHaveTextContent(/5\s+proposals/);
+  });
+
+  it('counts a commitment outside a row’s window as committed, and one not committed as not', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 3 });
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(mockBlock.number, [
+        own,
+        {
+          ...own,
+          proposalIndex: 1,
+          proposalId: '0x00112233445566778800',
+          commitments: [
+            {
+              txHash: copied,
+              blockNumber: mockBlock.number + 14,
+              inWindow: false,
+              committedOn: { blockNumber: mockBlock.number + 12, uncle: null },
+            },
+          ],
+        },
+        { ...own, proposalIndex: 2, proposalId: '0x00112233445566778811', commitments: [] },
+      ])
+    );
+    render(<BlockDetailPage />);
+    const proposals = (await screen.findByRole('heading', { name: 'Proposals' })).closest(
+      'section'
+    )!;
+    expect(await within(proposals).findByText('3 · 2 committed')).toBeInTheDocument();
+  });
+
+  it('names the block that proposed it first beside a commitment inside its window', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 1 });
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(mockBlock.number, [
+        {
+          ...own,
+          commitments: [
+            { ...ownCommitment, committedOn: { blockNumber: mockBlock.number - 3, uncle: null } },
+          ],
+        },
+      ])
+    );
+    render(<BlockDetailPage />);
+    expect(fateLine(await rowOf(own.proposalId))).toHaveTextContent(
+      /^→ 0x00112233.*777777 in #8,775,640, on block #8,775,635’s own proposal$/
+    );
+  });
+
+  it('names the uncle that carried the proposal a later commitment was made on', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 1 });
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(mockBlock.number, [
+        {
+          ...own,
+          commitments: [
+            {
+              txHash: ownTx,
+              blockNumber: mockBlock.number + 14,
+              inWindow: false,
+              committedOn: {
+                blockNumber: mockBlock.number + 12,
+                uncle: { number: mockBlock.number + 11, hash: `0x${'ab'.repeat(32)}` },
+              },
+            },
+          ],
+        },
+      ])
+    );
+    render(<BlockDetailPage />);
+    expect(fateLine(await rowOf(own.proposalId))).toHaveTextContent(
+      /^→ 0x00112233.*777777 in #8,775,652, on block #8,775,650’s proposal, carried by its uncle #8,775,649$/
+    );
+  });
+
   // Polish lane H (2.4): a proposal no transaction committed is said in the chain's words: its
   // window (the block's height + 2 … + 10, which closes one block before the block that pays this
   // block's reward) has closed with no commitment, or it runs on to a block not mined yet (no
@@ -629,32 +859,26 @@ describe('BlockDetailPage', () => {
     const proposal = {
       proposalIndex: 0,
       proposalId: '0x00112233445566778899',
-      committedTxHash: null,
-      committedBlockNumber: null,
+      commitments: [],
       uncle: null,
     };
-    vi.mocked(api.getBlockProposals).mockResolvedValue([proposal]);
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(mockBlock.number, [proposal])
+    );
     const { unmount } = render(<BlockDetailPage />);
     const row = (await screen.findByText('0x00112233445566778899')).closest(
       '[data-testid="block-proposal-row"]'
     ) as HTMLElement;
-    // re-pinned on purpose (fix round, READ-F F9): the window's end is the API's (the proposal
-    // fees' `commitWindow.to`, here complete), one path; it was the page's `rewardFinalizesAt − 1`
+    // re-pinned on purpose (lane Q fix round, READ-Q Q2): the window is the proposals answer's own
+    // (`window.to`, here closed), one read of one moment; it was the proposal fees'
     await waitFor(() =>
       expect(row).toHaveTextContent('Not committed in its proposal window, to #8,775,648.')
     );
     expect(document.body).not.toHaveTextContent(/indexed commitment/);
     unmount();
-    vi.mocked(api.getBlockProposalFees).mockResolvedValue({
-      number: mockBlock.number,
-      hash: mockBlock.hash,
-      commitWindow: { from: mockBlock.number + 2, to: mockBlock.number + 10 },
-      complete: false,
-      fees: '0',
-      transactionsCount: 0,
-      committedIn: [],
-      transactions: [],
-    });
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(mockBlock.number, [proposal], { closed: false })
+    );
     render(<BlockDetailPage />);
     const open = (await screen.findByText('0x00112233445566778899')).closest(
       '[data-testid="block-proposal-row"]'
@@ -665,53 +889,244 @@ describe('BlockDetailPage', () => {
     expect(within(open).queryByRole('link', { name: '#8,775,648' })).toBeNull();
   });
 
-  // Fix round (READ-F F9): the final sentence stands only on a proposals read taken after the
-  // window was known complete: a proposals answer older than the window's completion is asked
-  // again first, so a commitment in the window's last block is never said to be missing.
-  it('asks the proposals again before saying a window closed with no commitment', async () => {
+  // Lane Q fix round (READ-Q Q2): a row's words came from the proposal FEES read, which takes 17 to
+  // 19 s on a block of 1,500 proposals: until it answered (or for ever, if it failed) a three-year-old
+  // block's never-committed rows read "Not committed yet.". The proposals answer states its window
+  // itself, so the row says what is true from that one read, whatever the fees read does; the
+  // two-reads guard of READ-F F9 ("asks the proposals again before saying a window closed") is
+  // retired with the second read.
+  it('says a closed window from the proposals answer while the fees read is still out', async () => {
     vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 1 });
-    const proposal = {
-      proposalIndex: 0,
-      proposalId: '0x00112233445566778899',
-      committedTxHash: null,
-      committedBlockNumber: null,
-      uncle: null,
-    };
-    const committed = {
-      ...proposal,
-      committedTxHash: `0x${'5a'.repeat(32)}`,
-      committedBlockNumber: mockBlock.number + 10,
-    };
-    // the proposals answer first, from before the window's last block; the fees, later, say the
-    // window is complete
-    vi.mocked(api.getBlockProposals)
-      .mockResolvedValueOnce([proposal])
-      .mockResolvedValue([committed]);
-    let completeFees!: () => void;
-    vi.mocked(api.getBlockProposalFees).mockReturnValue(
-      new Promise((done) => {
-        completeFees = () =>
-          done({
-            number: mockBlock.number,
-            hash: mockBlock.hash,
-            commitWindow: { from: mockBlock.number + 2, to: mockBlock.number + 10 },
-            complete: true,
-            fees: '0',
-            transactionsCount: 0,
-            committedIn: [],
-            transactions: [],
-          });
-      })
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(mockBlock.number, [
+        { proposalIndex: 0, proposalId: '0x00112233445566778899', commitments: [], uncle: null },
+      ])
     );
+    vi.mocked(api.getBlockProposalFees).mockReturnValue(new Promise(() => {}));
     render(<BlockDetailPage />);
     const row = (await screen.findByText('0x00112233445566778899')).closest(
       '[data-testid="block-proposal-row"]'
     ) as HTMLElement;
-    expect(row).not.toHaveTextContent('Not committed in its proposal window');
-    await new Promise((r) => setTimeout(r, 5));
-    act(() => completeFees());
-    await waitFor(() => expect(row).toHaveTextContent(/→ .* in #8,775,648/));
-    expect(row).not.toHaveTextContent('Not committed');
+    expect(row).toHaveTextContent(/Not committed in its proposal window, to #8,775,648\.$/);
+    expect(row).not.toHaveTextContent('yet');
+    const proposals = screen.getByRole('heading', { name: 'Proposals' }).closest('section')!;
+    expect(within(proposals).getByText('1 · none committed')).toBeInTheDocument();
+  });
+
+  it('says “none committed yet” over rows whose window is open (READ-Q Q6)', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 1 });
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(
+        mockBlock.number,
+        [{ proposalIndex: 0, proposalId: '0x00112233445566778899', commitments: [], uncle: null }],
+        { closed: false }
+      )
+    );
+    render(<BlockDetailPage />);
+    const proposals = (await screen.findByRole('heading', { name: 'Proposals' })).closest(
+      'section'
+    )!;
+    expect(await within(proposals).findByText('1 · none committed yet')).toBeInTheDocument();
+  });
+
+  // Lane Q, second fix round (READ-Q2 Q2-8 b): with the window open the heading's count of
+  // committed proposals is a count so far, over rows that say "Not committed yet".
+  it('says “1 committed so far” while the window is open', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 3 });
+    const committed = {
+      txHash: `0x00112233445566778899${'7c'.repeat(22)}`,
+      blockNumber: mockBlock.number + 2,
+      inWindow: true,
+      committedOn: null,
+    };
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(
+        mockBlock.number,
+        [
+          {
+            proposalIndex: 0,
+            proposalId: '0x00112233445566778899',
+            commitments: [committed],
+            uncle: null,
+          },
+          { proposalIndex: 1, proposalId: '0x11112233445566778899', commitments: [], uncle: null },
+          { proposalIndex: 2, proposalId: '0x22112233445566778899', commitments: [], uncle: null },
+        ],
+        { closed: false }
+      )
+    );
+    render(<BlockDetailPage />);
+    const proposals = (await screen.findByRole('heading', { name: 'Proposals' })).closest(
+      'section'
+    )!;
+    expect(await within(proposals).findByText('3 · 1 committed so far')).toBeInTheDocument();
+  });
+
+  // Lane Q, second fix round (READ-Q2 Q2-6 a): asked again on each new tip while its window is
+  // open is the only way an open page's "Not committed yet" turns into a commitment or into "Not
+  // committed in its proposal window": a tip that moves over an open answer asks the proposals
+  // again; once the answer is closed, a new tip asks it no more.
+  it('asks the proposals again on a new tip while their window is open, not once closed', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 1 });
+    const row = (commitments: BlockProposal['commitments']) => ({
+      proposalIndex: 0,
+      proposalId: '0x00112233445566778899',
+      commitments,
+      uncle: null,
+    });
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(mockBlock.number, [row([])], { closed: false })
+    );
+    const client = createTestQueryClient();
+    const tipAt = (height: number) =>
+      act(() => {
+        client.setQueryData(['network-stats'], {
+          latestBlock: height,
+          latestBlockHash: `0x${height.toString(16).padStart(64, '0')}`,
+        });
+      });
+    tipAt(mockBlock.number + 3);
+    render(
+      <QueryClientProvider client={client}>
+        <BlockDetailPage />
+      </QueryClientProvider>
+    );
+    const proposalRow = () =>
+      screen.getByText('0x00112233445566778899').closest('[data-testid="block-proposal-row"]');
+    await waitFor(() =>
+      expect(proposalRow()).toHaveTextContent('Not committed yet; its window runs to #8,775,648.')
+    );
+    const askedFirst = vi.mocked(api.getBlockProposals).mock.calls.length;
+    // a block later the transaction is committed: the new tip asks again and the row says so
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(
+        mockBlock.number,
+        [
+          row([
+            {
+              txHash: `0x00112233445566778899${'7c'.repeat(22)}`,
+              blockNumber: mockBlock.number + 4,
+              inWindow: true,
+              committedOn: null,
+            },
+          ]),
+        ],
+        { closed: false }
+      )
+    );
+    tipAt(mockBlock.number + 4);
+    await waitFor(() => expect(proposalRow()).toHaveTextContent(/in #8,775,642$/));
+    expect(vi.mocked(api.getBlockProposals).mock.calls.length).toBe(askedFirst + 1);
+    // the window closes
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(mockBlock.number, [row([])], { closed: true })
+    );
+    tipAt(mockBlock.number + 10);
+    await waitFor(() =>
+      expect(proposalRow()).toHaveTextContent(
+        'Not committed in its proposal window, to #8,775,648.'
+      )
+    );
+    // closed: a new tip asks it no more
+    const askedClosed = vi.mocked(api.getBlockProposals).mock.calls.length;
+    tipAt(mockBlock.number + 11);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(vi.mocked(api.getBlockProposals).mock.calls.length).toBe(askedClosed);
+  });
+
+  // READ-Q3 Q3-4: the tip moving from `to − 1` to `to` over an open answer asks the proposals and
+  // the fees once each (two effects both asked: the second cancelled the first and asked again).
+  it('asks once each when the tip reaches the window’s end over an open answer', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 1 });
+    const proposal = {
+      proposalIndex: 0,
+      proposalId: '0x00112233445566778899',
+      commitments: [],
+      uncle: null,
+    };
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(mockBlock.number, [proposal], { closed: false })
+    );
+    const openFees = {
+      number: mockBlock.number,
+      hash: mockBlock.hash,
+      commitWindow: { from: mockBlock.number + 2, to: mockBlock.number + 10 },
+      complete: false,
+      fees: '0',
+      transactionsCount: 0,
+      committedIn: [],
+      transactions: [],
+    };
+    vi.mocked(api.getBlockProposalFees).mockResolvedValue(openFees);
+    const client = createTestQueryClient();
+    const tipAt = (height: number) =>
+      act(() => {
+        client.setQueryData(['network-stats'], {
+          latestBlock: height,
+          latestBlockHash: `0x${height.toString(16).padStart(64, '0')}`,
+        });
+      });
+    tipAt(mockBlock.number + 9);
+    render(
+      <QueryClientProvider client={client}>
+        <BlockDetailPage />
+      </QueryClientProvider>
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText('0x00112233445566778899').closest('[data-testid="block-proposal-row"]')
+      ).toHaveTextContent('Not committed yet; its window runs to #8,775,648.')
+    );
+    await waitFor(() => expect(vi.mocked(api.getBlockProposalFees)).toHaveBeenCalled());
+    const proposalsBefore = vi.mocked(api.getBlockProposals).mock.calls.length;
+    const feesBefore = vi.mocked(api.getBlockProposalFees).mock.calls.length;
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(mockBlock.number, [proposal], { closed: true })
+    );
+    vi.mocked(api.getBlockProposalFees).mockResolvedValue({ ...openFees, complete: true });
+    tipAt(mockBlock.number + 10);
+    await waitFor(() =>
+      expect(
+        screen.getByText('0x00112233445566778899').closest('[data-testid="block-proposal-row"]')
+      ).toHaveTextContent('Not committed in its proposal window, to #8,775,648.')
+    );
+    await new Promise((r) => setTimeout(r, 50));
+    expect(vi.mocked(api.getBlockProposals).mock.calls.length).toBe(proposalsBefore + 1);
+    expect(vi.mocked(api.getBlockProposalFees).mock.calls.length).toBe(feesBefore + 1);
+  });
+
+  // READ-Q2 Q2-6 b: an open answer taken one block before its window's end that arrives when the
+  // page's tip already reads that end is asked again at once, not at the next tip (one block of
+  // "Not committed yet; its window runs to #X" under a status line at #X).
+  it('asks an open answer again at once when the page’s tip is already at its window’s end', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 1 });
+    const proposal = {
+      proposalIndex: 0,
+      proposalId: '0x00112233445566778899',
+      commitments: [],
+      uncle: null,
+    };
+    vi.mocked(api.getBlockProposals)
+      .mockResolvedValueOnce(proposalsAnswer(mockBlock.number, [proposal], { closed: false }))
+      .mockResolvedValue(proposalsAnswer(mockBlock.number, [proposal], { closed: true }));
+    const client = createTestQueryClient();
+    act(() => {
+      client.setQueryData(['network-stats'], {
+        latestBlock: mockBlock.number + 10,
+        latestBlockHash: `0x${'10'.repeat(32)}`,
+      });
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <BlockDetailPage />
+      </QueryClientProvider>
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByText('0x00112233445566778899').closest('[data-testid="block-proposal-row"]')
+      ).toHaveTextContent('Not committed in its proposal window, to #8,775,648.')
+    );
+    expect(vi.mocked(api.getBlockProposals)).toHaveBeenCalledTimes(2);
   });
 
   it('lists uncle-carried proposals of a block with no proposals of its own', async () => {
@@ -721,15 +1136,16 @@ describe('BlockDetailPage', () => {
       unclesCount: 1,
       uncles: [carrier],
     });
-    vi.mocked(api.getBlockProposals).mockResolvedValue([
-      {
-        proposalIndex: 0,
-        proposalId: '0xaabbccddeeff00112233',
-        committedTxHash: null,
-        committedBlockNumber: null,
-        uncle: { number: 8_775_637, hash: `0x${'ee'.repeat(32)}` },
-      },
-    ]);
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(mockBlock.number, [
+        {
+          proposalIndex: 0,
+          proposalId: '0xaabbccddeeff00112233',
+          commitments: [],
+          uncle: { number: 8_775_637, hash: `0x${'ee'.repeat(32)}` },
+        },
+      ])
+    );
 
     render(<BlockDetailPage />);
     await screen.findByRole('heading', { name: 'Proposals' });
@@ -743,7 +1159,7 @@ describe('BlockDetailPage', () => {
 
   it('links every included uncle to its uncle page by position (BA-10)', async () => {
     vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, unclesCount: 1, uncles: [carrier] });
-    vi.mocked(api.getBlockProposals).mockResolvedValue([]);
+    vi.mocked(api.getBlockProposals).mockResolvedValue(proposalsAnswer(mockBlock.number, []));
     render(<BlockDetailPage />);
     const uncles = (await screen.findByRole('heading', { name: 'Uncles' })).closest(
       'section'
@@ -759,7 +1175,7 @@ describe('BlockDetailPage', () => {
   // dead ink, as the fork page's dropped block leads with its stone.
   it('leads every included uncle’s row with its row stone, without rods, in the dead ink (lane D2b)', async () => {
     vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, unclesCount: 1, uncles: [carrier] });
-    vi.mocked(api.getBlockProposals).mockResolvedValue([]);
+    vi.mocked(api.getBlockProposals).mockResolvedValue(proposalsAnswer(mockBlock.number, []));
     render(<BlockDetailPage />);
     const uncles = (await screen.findByRole('heading', { name: 'Uncles' })).closest(
       'section'
@@ -775,15 +1191,16 @@ describe('BlockDetailPage', () => {
   it('names an uncle the block read does not list yet as text, without crashing (#6)', async () => {
     // Block and proposals are two reads; a reorg between them is timing, not a broken invariant.
     vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 1, unclesCount: 0 });
-    vi.mocked(api.getBlockProposals).mockResolvedValue([
-      {
-        proposalIndex: 0,
-        proposalId: '0xaabbccddeeff00112233',
-        committedTxHash: null,
-        committedBlockNumber: null,
-        uncle: { number: 8_775_637, hash: `0x${'ee'.repeat(32)}` },
-      },
-    ]);
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(mockBlock.number, [
+        {
+          proposalIndex: 0,
+          proposalId: '0xaabbccddeeff00112233',
+          commitments: [],
+          uncle: { number: 8_775_637, hash: `0x${'ee'.repeat(32)}` },
+        },
+      ])
+    );
     render(<BlockDetailPage />);
     const row = (await screen.findByText('0xaabbccddeeff00112233')).closest(
       '[data-testid="block-proposal-row"]'
@@ -796,7 +1213,7 @@ describe('BlockDetailPage', () => {
 
   it('says there are no proposals when the block and its uncles proposed nothing', async () => {
     vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 0, unclesCount: 1 });
-    vi.mocked(api.getBlockProposals).mockResolvedValue([]);
+    vi.mocked(api.getBlockProposals).mockResolvedValue(proposalsAnswer(mockBlock.number, []));
 
     render(<BlockDetailPage />);
     await screen.findByRole('heading', { name: 'Proposals' });
@@ -850,7 +1267,10 @@ describe('BlockDetailPage', () => {
       order: 'asc', // R2b-a 3: the block in tx order (BA-14)
     });
     // re-pinned (polish 2026-11-26, lane C): the share is the bar's own, of the limit it is drawn on
-    expect(screen.getByText(/^0\.20% of the limit · overhead 974/)).toBeInTheDocument();
+    // and (lane Q, closing B14's "not sure") its first part holds the cellbase, and says so
+    expect(
+      screen.getByText(/^0\.20% of the limit · cellbase and overhead 974/)
+    ).toBeInTheDocument();
     expect(screen.getByText('ckb 0.210.0')).toBeInTheDocument();
     expect(screen.getByText(/10 s after its parent/)).toBeInTheDocument();
     expect(screen.getByTestId('block-tier2-facts').closest('[data-tier="2"]')).toHaveClass(
@@ -860,7 +1280,7 @@ describe('BlockDetailPage', () => {
     );
     expect(
       await screen.findByRole('img', {
-        name: 'Size, bytes: 1,200 of the 597,000 limit, 0.20%: 974 overhead, 226 user transactions',
+        name: 'Size, bytes: 1,200 of the 597,000 limit, 0.20%: 974 cellbase and overhead, 226 user transactions',
       })
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: /^transactions/ }));
@@ -1027,7 +1447,7 @@ describe('BlockDetailPage', () => {
     expect(inkOf(await screen.findByText('No activities in this block.'))).toBe(READING);
     const facts = await screen.findByTestId('block-tier2-facts');
     expect(inkOf(within(facts).getByText('123,456'))).toBe(READING);
-    expect(inkOf(within(facts).getByText(/ · overhead /))).toBe(READING);
+    expect(inkOf(within(facts).getByText(/ · cellbase and overhead /))).toBe(READING);
     // re-pinned (lane C): the cycles line is the bar's own share of the limit it is drawn on
     expect(inkOf(within(facts).getByText(/^0\.14% of the limit$/))).toBe(READING);
     expect(inkOf(within(facts).getByText('decoded from the cellbase message'))).toBe(READING);
@@ -1048,15 +1468,16 @@ describe('BlockDetailPage', () => {
       uncles: [carrier],
     });
     vi.mocked(api.getBlockUncle).mockReturnValue(new Promise(() => {}));
-    vi.mocked(api.getBlockProposals).mockResolvedValue([
-      {
-        proposalIndex: 0,
-        proposalId: '0x00112233445566778899',
-        committedTxHash: null,
-        committedBlockNumber: null,
-        uncle: null,
-      },
-    ]);
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(mockBlock.number, [
+        {
+          proposalIndex: 0,
+          proposalId: '0x00112233445566778899',
+          commitments: [],
+          uncle: null,
+        },
+      ])
+    );
     render(<BlockDetailPage />);
     const reading = await screen.findByText('reading its sibling…');
     expect(inkOf(reading)).toBe(READING);
@@ -1067,7 +1488,10 @@ describe('BlockDetailPage', () => {
     expect(last).toHaveTextContent(/1\s+proposal$/);
     expect(inkOf(last)).toBe(READING);
     expect(inkOf(screen.getByText('1 · counted toward the uncle rate'))).toBe(READING);
-    expect(inkOf(await screen.findByText('1 · none committed yet'))).toBe(READING);
+    // re-pinned (lane Q, closing P1-2): the heading counts the rows it heads and how many of their
+    // transactions the chain committed ("yet" is the rows' word, while a window is open)
+    const proposalsSection = screen.getByRole('heading', { name: 'Proposals' }).closest('section')!;
+    expect(inkOf(await within(proposalsSection).findByText('1 · none committed'))).toBe(READING);
   });
 
   // Re-pinned (polish 2026-11-26, lane C; finding 3.1): the bars were drawn on the blocks list's

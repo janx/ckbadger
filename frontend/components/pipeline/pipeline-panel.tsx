@@ -439,8 +439,10 @@ function SceneSvg({ scene, ctx, reduced }: SceneSvgProps) {
     const out = new Map<string, { X: number; Y: number }>();
     for (const c of scene.cards) {
       for (const k of c.chips) {
-        const h = k.proposal.txHash;
-        if (h && !out.has(h)) out.set(h, { X: c.x + k.x, Y: c.y + k.y });
+        // every tx the chip names: the one it links to and the pool's (READ-Q2 Q2-2)
+        for (const h of [k.proposal.txHash, k.proposal.poolTxHash]) {
+          if (h && !out.has(h)) out.set(h, { X: c.x + k.x, Y: c.y + k.y });
+        }
       }
     }
     return out;
@@ -911,11 +913,10 @@ function selectionText(
   }
   const proposed = s.pool?.proposed.find((t) => t.hash === hash);
   if (proposed?.proposedIn) {
-    const block = s.blocks.find((b) => b.number === proposed.proposedIn?.block);
-    const state = block?.proposals.find((p) => p.txHash === hash)?.state;
+    // too early is the tx's own (`committable`), not its chip's state (READ-Q2 Q2-2)
     return {
       tag: 'proposed',
-      text: `proposal in ${formatBlockNumber(proposed.proposedIn.block)} · can commit next? ${commitNote(proposed.proposedIn.block, state === 'early', s)}`,
+      text: `proposal in ${formatBlockNumber(proposed.proposedIn.block)} · can commit next? ${commitNote(proposed.proposedIn.block, !proposed.committable, s)}`,
     };
   }
   for (const b of s.blocks) {
@@ -1035,11 +1036,10 @@ export function PipelinePanel() {
         }
         args={<PipelineTip snapshot={data} />}
         note={
-          <Link
-            href="/blocks"
-            className="text-interactive hover:text-jade text-small font-mono transition-colors"
-          >
-            all blocks →
+          // a way onward in the onward look, the page's other ways onward's ink (lane R, closing
+          // A14: it wore the interactive blue, the pipeline's `pending` beside it)
+          <Link href="/blocks" look="onward" className="text-small">
+            all blocks
           </Link>
         }
       />

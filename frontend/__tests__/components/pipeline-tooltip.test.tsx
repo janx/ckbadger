@@ -267,6 +267,136 @@ describe('the sentence that closes a tip whose mark opens a page', () => {
     ['the window', windowTip(T + 1, snapshot)],
   ];
 
+  // Lane Q fix round (READ-Q Q3): an uncle's copy of a proposal the chain had already made, its tx
+  // committed (in the copy's own block) on the earlier block's proposal, before the copy's window
+  // opened. The window scan the pipeline kept called it expired: "Not committed within 10 blocks;
+  // the pool re-queues or drops the tx". It says what the block page says.
+  it('says an uncle’s copy committed on an earlier proposal is committed, there, on that proposal', () => {
+    const block = blockAt(T - 1);
+    const copy = {
+      shortId: '0xa21571e8f05e6f328512',
+      uncleIndex: 0,
+      state: 'committed' as const,
+      txHash: `0xa21571e8f05e6f328512${'fa'.repeat(22)}`,
+      poolTxHash: null,
+      commitments: [
+        {
+          txHash: `0xa21571e8f05e6f328512${'fa'.repeat(22)}`,
+          block: block.number,
+          committedOn: { block: block.number - 2, uncleNumber: null },
+        },
+      ],
+    };
+    const tip = chipTip(block, copy, snapshot);
+    expect(tip.rows).toContainEqual(['status', 'committed']);
+    expect(tip.rows).toContainEqual([
+      'tx 0xa21571e8…fafafa',
+      `committed in #${block.number.toLocaleString('en-US')}, on block #${(block.number - 2).toLocaleString('en-US')}’s own proposal`,
+    ]);
+    expect(tip.foot).not.toMatch(/expired|Not committed|re-queues or drops/);
+    // and a proposal committed later, on its own proposal, reads as before
+    const proposer = snapshot.blocks.find((b) => b.proposals.some((p) => p.state === 'committed'))!;
+    const own = proposer.proposals.find((p) => p.state === 'committed')!;
+    const ownTip = chipTip(proposer, own, snapshot);
+    expect(ownTip.rows).toContainEqual(['status', 'committed later']);
+    expect(ownTip.rows.find(([k]) => k.startsWith('tx 0x'))?.[1]).toMatch(
+      /^committed in #[\d,]+ \(\d+\u00a0blocks? later\)$/
+    );
+  });
+
+  // Lane Q, second fix round (READ-Q2 Q2-8 c): under two commitments (two transactions under one
+  // id, RFC 0020) each row names its transaction; the two rows read "tx committed in" with no hash.
+  it('names the transaction of each commitment row', () => {
+    const block = blockAt(T - 1);
+    const id = '0xa21571e8f05e6f328512';
+    const first = `${id}${'fa'.repeat(22)}`;
+    const second = `${id}${'fb'.repeat(22)}`;
+    const twins = {
+      shortId: id,
+      uncleIndex: null,
+      state: 'committed' as const,
+      txHash: first,
+      poolTxHash: null,
+      commitments: [
+        { txHash: first, block: block.number + 2, committedOn: null },
+        { txHash: second, block: block.number + 5, committedOn: null },
+      ],
+    };
+    const tip = chipTip(block, twins, snapshot);
+    expect(tip.rows.filter(([k]) => k.startsWith('tx '))).toEqual([
+      [
+        'tx 0xa21571e8…fafafa',
+        `committed in #${(block.number + 2).toLocaleString('en-US')} (2\u00a0blocks later)`,
+      ],
+      [
+        'tx 0xa21571e8…fbfbfb',
+        `committed in #${(block.number + 5).toLocaleString('en-US')} (5\u00a0blocks later)`,
+      ],
+    ]);
+  });
+
+  // Lane Q, second fix round (READ-Q2 Q2-2): a chip whose id named a transaction the chain
+  // committed and now names another in the pool says both truths, each transaction named.
+  it('says a committed twin and the pool transaction the proposal stages, each named', () => {
+    const block = blockAt(T - 1);
+    const staged = pool.proposed.find(
+      (t) => t.proposedIn?.block === T - 1 && t.proposedIn.uncleIndex === null
+    )!;
+    const twin = `${staged.hash.slice(0, 22)}${'7e'.repeat(22)}`;
+    const chip = {
+      shortId: staged.hash.slice(0, 22),
+      uncleIndex: null,
+      state: 'committed' as const,
+      txHash: twin,
+      poolTxHash: staged.hash,
+      commitments: [
+        {
+          txHash: twin,
+          block: block.number - 3,
+          committedOn: { block: block.number - 5, uncleNumber: null },
+        },
+      ],
+    };
+    const tip = chipTip(block, chip, snapshot);
+    const named = tip.rows.filter(([k]) => k.startsWith('tx '));
+    expect(named).toEqual([
+      [
+        `tx ${twin.slice(0, 10)}…${twin.slice(-6)}`,
+        `committed in #${(block.number - 3).toLocaleString('en-US')}, on block #${(block.number - 5).toLocaleString('en-US')}’s own proposal`,
+      ],
+      [`tx ${staged.hash.slice(0, 10)}…${staged.hash.slice(-6)}`, 'in the pool, proposed'],
+    ]);
+  });
+
+  // READ-Q3 Q3-5 c: a pool transaction under the id of a committed one, which no open proposal
+  // stages, waits in pending: it was never proposed out of it, so it is not "back in pending".
+  it('says a twin waiting in pending is in the pool, pending, not back in it', () => {
+    const block = blockAt(T - 1);
+    const waiting = pool.pending[0];
+    const twin = `${waiting.hash.slice(0, 22)}${'7e'.repeat(22)}`;
+    const chip = {
+      shortId: waiting.hash.slice(0, 22),
+      uncleIndex: null,
+      state: 'committed' as const,
+      txHash: twin,
+      poolTxHash: waiting.hash,
+      commitments: [{ txHash: twin, block: block.number + 2, committedOn: null }],
+    };
+    const tip = chipTip(block, chip, snapshot);
+    expect(tip.rows).toContainEqual([
+      `tx ${waiting.hash.slice(0, 10)}…${waiting.hash.slice(-6)}`,
+      'in the pool, pending',
+    ]);
+    // a proposal that committed nothing and whose transaction went back: as before
+    const expired = snapshot.blocks
+      .flatMap((b) => b.proposals.map((p) => [b, p] as const))
+      .find(([, p]) => p.state === 'expired' && p.poolTxHash !== null)!;
+    expect(chipTip(expired[0], expired[1], snapshot).rows).toContainEqual([
+      `tx ${expired[1].poolTxHash!.slice(0, 10)}…${expired[1].poolTxHash!.slice(-6)}`,
+      'back in pending',
+    ]);
+  });
+
   it.each(tipCases)('builds the tip of %s without a word about clicking or pinning', (_, tip) => {
     expect(tip.foot ?? '').not.toMatch(/\b(click|tap|pin)/i);
   });
