@@ -984,7 +984,10 @@ describe('BlockDetailPage', () => {
       order: 'asc', // R2b-a 3: the block in tx order (BA-14)
     });
     // re-pinned (polish 2026-11-26, lane C): the share is the bar's own, of the limit it is drawn on
-    expect(screen.getByText(/^0\.20% of the limit · overhead 974/)).toBeInTheDocument();
+    // and (lane Q, closing B14's "not sure") its first part holds the cellbase, and says so
+    expect(
+      screen.getByText(/^0\.20% of the limit · cellbase and overhead 974/)
+    ).toBeInTheDocument();
     expect(screen.getByText('ckb 0.210.0')).toBeInTheDocument();
     expect(screen.getByText(/10 s after its parent/)).toBeInTheDocument();
     expect(screen.getByTestId('block-tier2-facts').closest('[data-tier="2"]')).toHaveClass(
@@ -994,7 +997,7 @@ describe('BlockDetailPage', () => {
     );
     expect(
       await screen.findByRole('img', {
-        name: 'Size, bytes: 1,200 of the 597,000 limit, 0.20%: 974 overhead, 226 user transactions',
+        name: 'Size, bytes: 1,200 of the 597,000 limit, 0.20%: 974 cellbase and overhead, 226 user transactions',
       })
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: /^transactions/ }));
@@ -1161,7 +1164,7 @@ describe('BlockDetailPage', () => {
     expect(inkOf(await screen.findByText('No activities in this block.'))).toBe(READING);
     const facts = await screen.findByTestId('block-tier2-facts');
     expect(inkOf(within(facts).getByText('123,456'))).toBe(READING);
-    expect(inkOf(within(facts).getByText(/ · overhead /))).toBe(READING);
+    expect(inkOf(within(facts).getByText(/ · cellbase and overhead /))).toBe(READING);
     // re-pinned (lane C): the cycles line is the bar's own share of the limit it is drawn on
     expect(inkOf(within(facts).getByText(/^0\.14% of the limit$/))).toBe(READING);
     expect(inkOf(within(facts).getByText('decoded from the cellbase message'))).toBe(READING);

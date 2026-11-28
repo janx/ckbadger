@@ -122,7 +122,10 @@ describe('LimitBar', () => {
     expect(cut(drawnShareOfLimit(container))).toBe(0.32);
   });
 
-  it('names its parts, overhead and user transactions, in its accessible name and after its share', () => {
+  // Re-pinned on purpose (lane Q, closing B14's "not sure"): the first part holds the cellbase
+  // (the API's userTransactionsSize sums every transaction but the cellbase), so the words say so;
+  // "overhead 635 · transactions 0" stood under a lede of "1 transaction", the cellbase.
+  it('names its parts, the cellbase and overhead and the user transactions, in its accessible name and after its share', () => {
     const { container } = render(
       <LimitBar
         label="Size, bytes"
@@ -133,10 +136,10 @@ describe('LimitBar', () => {
       />
     );
     expect(screen.getByRole('img')).toHaveAccessibleName(
-      'Size, bytes: 3,205 of the 597,000 limit, 0.53%: 883 overhead, 2,322 user transactions'
+      'Size, bytes: 3,205 of the 597,000 limit, 0.53%: 883 cellbase and overhead, 2,322 user transactions'
     );
     expect(container.querySelector('[data-limit-share]')).toHaveTextContent(
-      /^0\.53% of the limit · overhead 883 · transactions 2,322$/
+      /^0\.53% of the limit · cellbase and overhead 883 · user transactions 2,322$/
     );
   });
 

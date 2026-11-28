@@ -149,11 +149,16 @@ describe('the genesis block page', () => {
   // "207.08% of 597,000"), and one sentence says why it may.
   it('draws the genesis size past the block limit, states it exactly and says why it may', async () => {
     render(<BlockDetailPage />);
+    // re-pinned on purpose (lane Q, closing B14's "not sure"): the first part is the cellbase (the
+    // genesis cellbase holds the chain's first allocations) and the overhead, the second the other
+    // transactions, so the words say so; it read "overhead 1,235,678 · transactions 593"
     expect(
-      await screen.findByText(/^207\.08% of the limit · overhead 1,235,678 · transactions 593$/)
+      await screen.findByText(
+        /^207\.08% of the limit · cellbase and overhead 1,235,678 · user transactions 593$/
+      )
     ).toBeInTheDocument();
     const bar = await screen.findByRole('img', {
-      name: 'Size, bytes: 1,236,271 of the 597,000 limit, 207.08%: 1,235,678 overhead, 593 user transactions',
+      name: 'Size, bytes: 1,236,271 of the 597,000 limit, 207.08%: 1,235,678 cellbase and overhead, 593 user transactions',
     });
     const fill = Array.from(bar.querySelectorAll<HTMLElement>('[data-part]')).reduce(
       (sum, part) => sum + parseFloat(part.style.width),
