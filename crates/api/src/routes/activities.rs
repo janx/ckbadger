@@ -669,11 +669,61 @@ pub struct ActivityParties {
 
 /// Which of an activity's parties a response sends in full.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Draw {
-    /// A row of a feed or a list ([`drawn_parties`]).
+pub(crate) enum Draw<'a> {
+    /// A row of a feed or a list about no asset ([`drawn_parties`]): the global feed, the latest
+    /// feed, a block's, the tx pool's, a transaction list's.
     Row,
+    /// A row of an asset's own feed (a token's, a collection's, an item's): [`drawn_parties`]'s
+    /// one rule with the page's entity as its argument, the parties whose holding of it changed
+    /// first (polish lane S, closing P1-3).
+    RowOf(&'a Focus),
     /// The transaction's own page, which lists every party's change.
     Every,
+}
+
+/// The entity an asset's own feed is about, as the item deltas that move it name it (polish lane
+/// S, closing P1-3): a token by its type script's hash, a collection by the items of it a row
+/// touched (its `collectionContext`'s items, the route's own statement), one item by its id. A
+/// party's holding of it changed where one of its items' deltas, netted, is not zero.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Focus {
+    kind: ItemKind,
+    ids: std::collections::HashSet<Vec<u8>>,
+}
+
+impl Focus {
+    /// The items `ids` of `kind`: one item (its id alone), or the items of a collection a row
+    /// touched. A token is `ItemKind::Token` and its type script's hash.
+    pub(crate) fn items(kind: ItemKind, ids: impl IntoIterator<Item = Vec<u8>>) -> Self {
+        Self {
+            kind,
+            ids: ids.into_iter().collect(),
+        }
+    }
+
+    fn moves(&self, delta: &ItemDelta) -> bool {
+        delta.kind == self.kind && self.ids.contains(&delta.item_id)
+    }
+
+    /// How much of the entity `party`'s holding changed: each of its items' deltas netted (a
+    /// party that gave 5 from one cell and took 3 back in another changed by 2), the sizes summed.
+    /// A token's amount; a collection's count of items. Zero for a party that holds none of it, or
+    /// whose deltas of it net to nothing.
+    fn change(&self, party: &ParticipantDelta) -> BigUint {
+        let mut nets: Vec<(&[u8], BigInt)> = Vec::new();
+        for delta in party.item_deltas.iter().filter(|delta| self.moves(delta)) {
+            let size = token_sum(&delta.magnitude);
+            let signed = if delta.negative { -size } else { size };
+            match nets
+                .iter_mut()
+                .find(|(id, _)| *id == delta.item_id.as_slice())
+            {
+                Some((_, net)) => *net += signed,
+                None => nets.push((&delta.item_id, signed)),
+            }
+        }
+        nets.into_iter().map(|(_, net)| net.into_parts().1).sum()
+    }
 }
 
 /// A party's short id: the first 20 bytes of its lock hash, or the prefix a protocol named it by.
@@ -769,24 +819,41 @@ pub(crate) fn activity_parties(
 }
 
 /// The parties a response sends in full, by their indexes in the transaction's order, each once.
-/// [`Draw::Every`]: all of them. [`Draw::Row`], the one rule of a feed's or a list's row: every
-/// party of a row of at most [`ROW_PARTY_LIMIT`]; beyond it, the [`ROW_LARGEST_PARTIES`] largest
-/// CKB changes (by size, the earlier party first where two are equal: the page's own pick of the
-/// five it shows folded, `participantsToShow`) and the fee payer (lane feed, part 4: no party is
-/// drawn for moving an item; the row states its items once, [`ActivityParties::items`]). A drawn
-/// party keeps its own item deltas.
-fn drawn_parties(actions: &TxActions, draw: Draw) -> Vec<usize> {
+/// [`Draw::Every`]: all of them. A row's one rule ([`Draw::Row`], and [`Draw::RowOf`] with the
+/// page's entity as its argument): every party of a row of at most [`ROW_PARTY_LIMIT`]; beyond it,
+/// the [`ROW_LARGEST_PARTIES`] first by the parties' rank and the fee payer. The rank: on an
+/// asset's own feed, the parties whose holding of its entity changed first, the largest change of
+/// it first ([`Focus::change`]; polish lane S, closing P1-3: on dCKB's page a Godwoken row drew
+/// five parties who moved no dCKB); then the largest CKB changes (by size); the earlier party
+/// first where two are equal: the page's own pick of the five it shows folded,
+/// `participantsToShow`. A row about no asset ranks by the CKB change alone (lane feed, part 4: no
+/// party is drawn for moving an item there; the row states its items once,
+/// [`ActivityParties::items`]). A drawn party keeps its own item deltas.
+fn drawn_parties(actions: &TxActions, draw: Draw<'_>) -> Vec<usize> {
     let parties = &actions.participants;
-    if draw == Draw::Every || parties.len() <= ROW_PARTY_LIMIT {
+    let focus = match draw {
+        Draw::Every => return (0..parties.len()).collect(),
+        Draw::Row => None,
+        Draw::RowOf(focus) => Some(focus),
+    };
+    if parties.len() <= ROW_PARTY_LIMIT {
         return (0..parties.len()).collect();
     }
     let mut drawn = vec![false; parties.len()];
+    let changes: Vec<BigUint> = parties
+        .iter()
+        .map(|party| focus.map_or_else(BigUint::default, |focus| focus.change(party)))
+        .collect();
     let mut by_size: Vec<usize> = (0..parties.len()).collect();
     by_size.sort_by(|a, b| {
-        parties[*b]
-            .ckb_delta
-            .unsigned_abs()
-            .cmp(&parties[*a].ckb_delta.unsigned_abs())
+        changes[*b]
+            .cmp(&changes[*a])
+            .then(
+                parties[*b]
+                    .ckb_delta
+                    .unsigned_abs()
+                    .cmp(&parties[*a].ckb_delta.unsigned_abs()),
+            )
             .then(a.cmp(b))
     });
     for index in by_size.into_iter().take(ROW_LARGEST_PARTIES) {
@@ -1638,7 +1705,7 @@ pub(crate) fn build_global_activity_response(
     store: &CkbadgerStore,
     network: &str,
     actions: &TxActions,
-    draw: Draw,
+    draw: Draw<'_>,
     script_info_cache: &mut ScriptNameCache<'_>,
     address_cache: &mut HashMap<Vec<u8>, Option<String>>,
 ) -> anyhow::Result<GlobalActivityResponse> {
@@ -1658,7 +1725,7 @@ pub(crate) fn build_global_activity_response_with_pool(
     store: &CkbadgerStore,
     network: &str,
     actions: &TxActions,
-    draw: Draw,
+    draw: Draw<'_>,
     script_info_cache: &mut ScriptNameCache<'_>,
     address_cache: &mut HashMap<Vec<u8>, Option<String>>,
     pool_record: Option<&PoolTxRecord>,

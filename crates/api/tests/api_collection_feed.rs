@@ -365,6 +365,11 @@ fn nervape_spore(n: u8) -> [u8; 32] {
 const OTHER_SPORE: [u8; 32] = [0x85; 32];
 
 fn seed_two_cluster_transaction(store: &Arc<CkbadgerStore>) {
+    seed_two_cluster_transaction_with(store, Vec::new());
+}
+
+/// [`seed_two_cluster_transaction`] with `extra` parties after its three (who change no object).
+fn seed_two_cluster_transaction_with(store: &Arc<CkbadgerStore>, extra: Vec<ParticipantDelta>) {
     seed_block_headers_at(store, &[(0, 1_700_000_000_000), (5, 1_700_000_005_000)]);
     let mut batch = StoreBatch::new(store.as_ref());
     for (cluster, name, total) in [(NERVAPE, "Nervape", 13), (OTHER_CLUSTER, "Other", 1)] {
@@ -417,11 +422,14 @@ fn seed_two_cluster_transaction(store: &Arc<CkbadgerStore>) {
         tx_idx: 3,
         hash: MIXED_TX,
         outputs: 13,
-        participants: vec![
+        participants: [
             participant(0x31, sender),
             participant(0x32, receiver),
             participant(0x33, vec![object_delta(&OTHER_SPORE, 1)]),
-        ],
+        ]
+        .into_iter()
+        .chain(extra)
+        .collect(),
         protocol_actions: vec![],
         recognized_type_codes: vec![],
     };
@@ -495,6 +503,65 @@ async fn collection_feed_rows_carry_their_own_collection_context() {
             );
         }
     }
+}
+
+fn drawn_locks(row: &serde_json::Value) -> Vec<String> {
+    row["participants"]
+        .as_array()
+        .unwrap_or_else(|| panic!("a row draws its parties: {row}"))
+        .iter()
+        .map(|p| p["lockHash"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn locks_of(locks: &[u8]) -> Vec<String> {
+    locks
+        .iter()
+        .map(|lock| format!("0x{}", hex::encode([*lock; 32])))
+        .collect()
+}
+
+/// Polish lane S (closing P1-3): a collection's row drew the five largest CKB changes of a large
+/// transaction, whoever moved its objects. The two-cluster transaction with six more parties
+/// (0x60 to 0x65, moving `1_000 + i` CKB each way and no object; 0x31, 0x32 and 0x33 move objects
+/// and no CKB): Nervape's row draws first the two parties whose Nervape spores moved (0x31 gave
+/// 13, 0x32 got 12), the other cluster's row the one that got its spore (0x33), each then the
+/// largest CKB changes to five; the global feed's row draws the five largest CKB changes.
+#[tokio::test]
+async fn a_collection_row_draws_the_parties_whose_holding_of_its_items_changed() {
+    let store = test_store();
+    let extra = (0x60..=0x65u8)
+        .map(|lock| ParticipantDelta {
+            ckb_delta: if lock % 2 == 0 { -1 } else { 1 } * (100_000_000_000 + i128::from(lock)),
+            ..participant(lock, vec![])
+        })
+        .collect();
+    seed_two_cluster_transaction_with(&store, extra);
+    let app = quiet_router(store);
+    for (prefix, cluster, drawn) in [
+        ("spore/clusters", NERVAPE, [0x31, 0x32, 0x63, 0x64, 0x65]),
+        ("assets/objects", NERVAPE, [0x31, 0x32, 0x63, 0x64, 0x65]),
+        (
+            "assets/objects",
+            OTHER_CLUSTER,
+            [0x33, 0x62, 0x63, 0x64, 0x65],
+        ),
+    ] {
+        let path = format!("/{prefix}/0x{}/activity-feed", hex::encode(cluster));
+        let (status, page) = get_json(&app, &path).await;
+        assert_eq!(status, StatusCode::OK, "{path}: {page}");
+        let row = row_of(&page, "txHash", &MIXED_TX);
+        assert_eq!(row["participantCount"], 9, "{path}: {row}");
+        assert_eq!(drawn_locks(row), locks_of(&drawn), "{path}: {row}");
+    }
+    let (status, global) = get_json(&app, "/activities").await;
+    assert_eq!(status, StatusCode::OK, "{global}");
+    let row = row_of(&global, "txHash", &MIXED_TX);
+    assert_eq!(
+        drawn_locks(row),
+        locks_of(&[0x61, 0x62, 0x63, 0x64, 0x65]),
+        "{row}"
+    );
 }
 
 /// R12 on the asset feeds: the participants' object deltas of a collection

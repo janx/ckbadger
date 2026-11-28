@@ -124,11 +124,18 @@ feed and a transaction's own activity.
   feed's amount moved), never from the parties a row draws.
 - `participants` (a `GlobalActivityResponse`; an address's row has none) — the parties DRAWN, in
   full, in the transaction's order, each once, each with its own item deltas. A feed's or a
-  list's row draws every party of a row of at most six; beyond six, the five largest CKB changes
-  (by size, the earlier party first where two are equal) and the fee payer: at most six, five
-  where a fee payer is (it is then the largest). A page reads a count from `participantCount`,
-  the fee from `feePayer` and the items from `items`, never from `participants`. The
-  transaction's own activity draws every party.
+  list's row draws every party of a row of at most six; beyond six, the five first by one rank
+  and the fee payer: at most six, five where a fee payer is (it is then the largest). The rank:
+  the largest CKB changes (by size, the earlier party first where two are equal). On an asset's
+  own feed (`/tokens/{hash}/activity-feed`, a collection's and an item's `…/activity-feed`) the
+  same rank takes the page's entity as its argument (polish lane S, closing P1-3: on dCKB's page
+  a Godwoken row drew five parties who moved no dCKB): first the parties whose holding of it
+  changed, the largest change of it first (each of a party's items netted, the sizes summed: a
+  token's amount, a count of items), then the largest CKB changes. The entity: a token's feed,
+  the token; an item's feed, the item; a collection's feed, the items of it the row touched
+  (its `collectionContext.items`). Every other feed and list ranks by the CKB change alone. A
+  page reads a count from `participantCount`, the fee from `feePayer` and the items from
+  `items`, never from `participants`. The transaction's own activity draws every party.
 - An address's row draws the address alone (its own changes are the row's fields) and sends no
   other party in full: it reads no other party's lock.
 

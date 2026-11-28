@@ -1577,6 +1577,89 @@ async fn non_dotcell_item_feed_rows_have_null_protocol_action_and_ring_relink() 
     }
 }
 
+/// Polish lane S (closing P1-3): on a `.bit` name's own page the row of its registration drew five
+/// of its transaction's 31 parties, and the party the name went to was none of them. A row of an
+/// item's own feed draws first the parties whose holding of the item changed. The did:ckb
+/// identity's transfer, with eight parties: 0x61 to 0x66 move `1_000 + i` CKB each way and no
+/// item; 0x71 gives the identity and 0x72 gets it, a shannon each. The row draws 0x71 and 0x72,
+/// then the three largest CKB changes (0x64 to 0x66).
+#[tokio::test]
+async fn an_item_row_draws_the_parties_whose_holding_of_it_changed() {
+    use ckbadger_store::types::{ItemDelta, ItemKind, ParticipantDelta, ParticipantId};
+    let (store, id) = history_fixture();
+    seed_block_headers_at(&store, &[(100, 1_700_000_000_100)]);
+    let header = store.get_block_header(100).unwrap().unwrap();
+    let transfer = [0x52; 32];
+    let party = |lock: u8, ckb_delta: i128, item_deltas: Vec<ItemDelta>| ParticipantDelta {
+        id: ParticipantId::Lock([lock; 32]),
+        ckb_delta,
+        used_delta: 0,
+        tags: 0,
+        item_deltas,
+        roles: 0,
+    };
+    let identity = |negative: bool| ItemDelta {
+        item_id: id.clone(),
+        kind: ItemKind::Identity(IdentityStandard::DidCkb),
+        magnitude: 1.into(),
+        negative,
+    };
+    let mut actions = make_test_tx_actions(&[0x61; 32], &transfer, &header.hash, 100, 2, 0, 0);
+    actions.participants = (0x61..=0x66u8)
+        .map(|lock| {
+            party(
+                lock,
+                if lock % 2 == 0 { -1 } else { 1 } * (100_000_000_000 + i128::from(lock)),
+                vec![],
+            )
+        })
+        .chain([
+            party(0x71, -1, vec![identity(true)]),
+            party(0x72, 1, vec![identity(false)]),
+        ])
+        .collect();
+    let mut batch = StoreBatch::new(&store);
+    batch.put_tx_actions(&make_test_tx_actions(
+        &cell(&id, 320_00000000, 2).lock_script_hash(),
+        &[0x51; 32],
+        &header.hash,
+        100,
+        1,
+        100,
+        0,
+    ));
+    batch.put_tx_actions(&actions);
+    batch.commit().unwrap();
+    let app = create_router(test_config(store)).await;
+    let (status, feed) = get_json(
+        &app,
+        &format!(
+            "/assets/identities/did/items/0x{}/activity-feed",
+            hex::encode(&id)
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{feed}");
+    let row = feed["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["txHash"] == format!("0x{}", hex::encode(transfer)))
+        .unwrap_or_else(|| panic!("the transfer's row: {feed}"));
+    assert_eq!(row["participantCount"], 8, "{row}");
+    let drawn: Vec<&str> = row["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["lockHash"].as_str().unwrap())
+        .collect();
+    let expected: Vec<String> = [0x64u8, 0x65, 0x66, 0x71, 0x72]
+        .iter()
+        .map(|lock| format!("0x{}", hex::encode([*lock; 32])))
+        .collect();
+    assert_eq!(drawn, expected, "{row}");
+}
+
 async fn protocol_fixture(
     id: Vec<u8>,
     code: &str,
