@@ -1,10 +1,5 @@
-import {
-  objectPicture,
-  onCkbAt,
-  pictureAt,
-  type MediaProfile,
-  type ObjectPicture,
-} from '@/lib/object-picture';
+import { objectPicture, onCkbAt, pictureAt, type ObjectPicture } from '@/lib/object-picture';
+import type { SporeDetail } from '@/lib/api';
 
 const T1 = '02017289951230c061fb11af6553b6b923285a9cbee90c63a1b76d1262bccb69';
 const T2 = 'f1dce09bbb61961b3c61efbfa263a38511cf89dbdeed206f6ecc001a52c1fb01';
@@ -15,6 +10,7 @@ const source = (uri: string, scheme: string) => ({
   sourceLocation: 'dob_decoded_trait',
   dependencyTier: 'btc_ckb',
 });
+type MediaProfile = NonNullable<SporeDetail['mediaProfile']>;
 const profile = (...sources: ReturnType<typeof source>[]): MediaProfile =>
   ({ tier: 'btc_ckb', sources, issues: [] }) as MediaProfile;
 

@@ -24,9 +24,6 @@ import {
   readInscription,
   type InscriptionFile,
 } from '@/lib/btcfs-inscription';
-import type { SporeDetail } from '@/lib/api';
-
-export type MediaProfile = NonNullable<SporeDetail['mediaProfile']>;
 
 export type ObjectPicture =
   | { kind: 'inscription'; inscription: BtcfsInscription }
