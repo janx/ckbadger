@@ -195,6 +195,11 @@ function dataUrl(mediaType: string, bytes: Uint8Array): string {
   return `data:${mediaType};base64,${btoa(binary)}`;
 }
 
+/** The length of `dataUrl(mediaType, bytes)` for `length` bytes, without making it. */
+function dataUrlChars(mediaType: string, length: number): number {
+  return `data:${mediaType};base64,`.length + 4 * Math.ceil(length / 3);
+}
+
 /** A layer's key among the files a plate has read: its transaction and its index. */
 export const layerKey = (layer: BtcfsInscription) => `${layer.txid}i${layer.index}`;
 
@@ -221,10 +226,20 @@ export const REQUEST_LIMIT_MS = 20_000;
  * transactions as large as a block holds (each answer is bounded on its own at 8,000,000,
  * `MAX_TX_HEX`). What the plate holds counts, so a click after a failure does not begin it anew
  * (third fix round, READ-M3 M3-6 a: it was a click's, so three clicks held 35,080 of a bound of
- * 16,000 scaled); a picture holds at most this, a plate asks at most 16 transactions
- * (`PICTURE_LAYERS`), each request at most 20 s.
+ * 16,000 scaled); a plate reads at most this, asks at most 16 transactions (`PICTURE_LAYERS`),
+ * each request at most 20 s, and composes at most `PICTURE_COMPOSED_CHARS`.
  */
 export const PICTURE_HEX = 16_000_000;
+
+/**
+ * The longest SVG a plate composes: 16,000,000 characters, counted before it is made as the
+ * trait's own text plus, for every layer ELEMENT, the `data:` address written into it (fourth fix
+ * round, READ-M4 M4-2: the bounds above are of what is read, and a trait of 262,144 characters can
+ * name one inscription in 2,900 elements, so a 20 KB file made an SVG of 77 MB). Room for every
+ * layer `PICTURE_HEX` lets in drawn once (8,000,000 bytes as base64 is 10,666,668 characters) and
+ * the trait; a picture past it is refused by name, nothing composed.
+ */
+export const PICTURE_COMPOSED_CHARS = 16_000_000;
 
 /** What a plate has left of `PICTURE_HEX`, taken from as its answers are read. */
 export interface PictureBudget {
@@ -321,7 +336,8 @@ export async function readLayers(
 /**
  * The picture from its read files: an inscription's file, or a DOB/1 SVG with each of its layers
  * written into it as a `data:` address (an SVG drawn by an `<img>` loads nothing of its own, so its
- * layers must be in it).
+ * layers must be in it): one address a distinct layer, and the whole counted against
+ * `PICTURE_COMPOSED_CHARS` before anything is written.
  */
 export function composePicture(
   picture: Extract<ObjectPicture, { kind: 'inscription' | 'layered' }>,
@@ -337,13 +353,38 @@ export function composePicture(
   // own text read anew (never inserted), then serialized: the SVG the plate's <img> draws
   const doc = readSvg(picture.markup);
   if (typeof doc === 'string') throw new Refused(doc);
+  // each element's layer, and each distinct layer's address once (a length, then the address)
+  const written: { attribute: Attr; key: string }[] = [];
+  const addresses = new Map<string, { file: InscriptionFile; chars: number }>();
+  let chars = picture.markup.length;
   for (const { attribute } of layerElements(doc)) {
     const inscription = parseBtcfsUri(attribute.value.trim());
     if (!inscription) continue;
     if (!picture.layers.some((l) => l.txid === inscription.txid && l.index === inscription.index))
       throw new Refused(`a layer ${attribute.value} is not among the picture's layers`);
-    const file = fileOf(inscription);
-    attribute.value = dataUrl(file.mediaType, file.bytes);
+    const key = layerKey(inscription);
+    let address = addresses.get(key);
+    if (!address) {
+      const file = fileOf(inscription);
+      address = { file, chars: dataUrlChars(file.mediaType, file.bytes.length) };
+      addresses.set(key, address);
+    }
+    chars += address.chars;
+    written.push({ attribute, key });
+  }
+  if (chars > PICTURE_COMPOSED_CHARS)
+    throw new Refused(
+      `its layers written into its SVG would be ${chars.toLocaleString('en-US')} characters, longer than this page draws (${PICTURE_COMPOSED_CHARS.toLocaleString('en-US')})`
+    );
+  const made = new Map<string, string>();
+  for (const { attribute, key } of written) {
+    let url = made.get(key);
+    if (url === undefined) {
+      const { file } = addresses.get(key)!;
+      url = dataUrl(file.mediaType, file.bytes);
+      made.set(key, url);
+    }
+    attribute.value = url;
   }
   const svg = new XMLSerializer().serializeToString(doc);
   return { mediaType: 'image/svg+xml', bytes: new TextEncoder().encode(svg) };

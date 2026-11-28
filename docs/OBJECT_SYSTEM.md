@@ -287,9 +287,10 @@ inscription is read out of its Bitcoin transaction, fetched from mempool.space w
 credentials and no cache, as that host sends it: CKB names the Bitcoin transaction, and the page
 cannot check the picture against Bitcoin (a txid does not cover the witness the picture is in). Each
 transaction is read once, each request within 20 seconds, at most 16 a picture and 16,000,000 hex
-characters a picture for the plate's life (what it holds counts); what was read is kept for the next
-click, and a refusal another click cannot change (that bound, the layers' count, a file refused or
-one the browser could not draw) offers none. A failure is said as what happened: no answer, an answer
+characters a picture for the plate's life (what it holds counts), and the SVG it composes at most
+16,000,000 characters, counted before it is made (the trait and every layer element's `data:`
+address, one address a layer); what was read is kept for the next click, and a refusal another click cannot change (those bounds, the layers' count, a file refused
+or one the browser could not draw) offers none. A failure is said as what happened: no answer, an answer
 not finished, the host not reached, by the host's name. A web file is an `<img>` made on the
 click, with no referrer. What the host learns from a click: the reader's network address, the
 transaction id or file it is asked for, and, for an inscription, this site's `Origin` (the read is a
