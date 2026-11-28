@@ -5,6 +5,7 @@ import {
   ObjectGeneticsView,
   ObjectGeneticsEvidence,
   CurrentPatternEvidence,
+  DnaParagraph,
 } from '@/components/asset/genetics';
 import { ItemEvidence, ItemTransactionContext } from '@/components/asset/item-evidence';
 import {
@@ -956,6 +957,36 @@ describe('the lanes’ legend', () => {
     expect(legend).toHaveTextContent('; a run’s lane, the objects that carry all its values;');
     // re-pinned on purpose (the lead's item h): 170, the tick named (it was 160)
     expect(legend.textContent!.length).toBeLessThanOrEqual(170);
+  });
+});
+
+// Lane M, seventh round (READ-M6 M6-4): the evidence tier's paragraph names the pointer's gene as
+// its own column does: where the lanes' word and the pattern's name differ, both, once ("Its
+// Background gene (prev.bg in the pattern) …"); a gene with no word of its own, by its name alone.
+describe('the evidence tier’s paragraph', () => {
+  it('names the pointer’s gene by the lanes’ word and the pattern’s name where they differ', () => {
+    const { container } = render(
+      <DnaParagraph evidence={nervape3xGenetics} subject="Nervape 3x" tier="btc_ckb" />
+    );
+    expect(container).toHaveTextContent(
+      'Its Background gene (prev.bg in the pattern) is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.'
+    );
+    expect(container.textContent!.match(/prev\.bg/g)).toHaveLength(1);
+  });
+
+  it('names a gene with no word of its own once', () => {
+    const evidence = structuredClone(nervape3xGenetics);
+    const step = evidence.currentPattern.status === 'dob' ? evidence.currentPattern.steps[0] : null;
+    if (step?.description.status !== 'supported') throw new Error('fixture');
+    const at = step.description.genes.findIndex((g) => g.name === 'prev.bg');
+    step.description.genes[at] = { ...step.description.genes[at], name: 'artwork' };
+    const { container } = render(
+      <DnaParagraph evidence={evidence} subject="Nervape 3x" tier="btc_ckb" />
+    );
+    expect(container).toHaveTextContent(
+      'Its artwork gene is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.'
+    );
+    expect(container).not.toHaveTextContent('in the pattern');
   });
 });
 

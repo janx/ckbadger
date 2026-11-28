@@ -147,14 +147,15 @@ function dnaWords(
   subject: string,
   tier: CompositionTier | undefined,
   description: string | null | undefined
-): { bytes: number; pointer: string | null } {
+): { bytes: number; pointer: { label: string; name: string } | null } {
   const layout = sequencingGenes(evidence, subject, description);
   const pointer = layout.genes.find((g) => g.owns && /^btcfs/i.test(g.ruleName));
   return {
     bytes: layout.bytes.length,
-    // the gene by its one name, the lane's (sixth round, closing C8: "its prev.bg gene" stood over
-    // a lane named "Background")
-    pointer: pointer && tier === 'btc_ckb' ? geneLabel(pointer.name) : null,
+    // the gene by the lane's name in tier 1 (sixth round, closing C8: "its prev.bg gene" stood over
+    // a lane named "Background"), and by the pattern's beside it in tier 2, whose marks print it
+    pointer:
+      pointer && tier === 'btc_ckb' ? { label: geneLabel(pointer.name), name: pointer.name } : null,
   };
 }
 
@@ -173,14 +174,23 @@ export function DnaParagraph({
 }) {
   if (evidence.dnaHex === null) return null;
   const { bytes, pointer } = dnaWords(evidence, subject, tier, description);
-  // Set in the object page's "in words" Prose: the paragraph carries no classes of its own.
+  // Set in the object page's "in words" Prose: the paragraph carries no classes of its own. The
+  // gene by both its names where they differ, once: the lanes' word in tier 1, and the pattern's,
+  // which this tier's byte map, sequencing gel and gene table print (seventh round, READ-M6 M6-4:
+  // "Its Background gene" headed a column that says "prev.bg")
+  const gene =
+    pointer === null
+      ? null
+      : pointer.label === pointer.name
+        ? `Its ${pointer.name} gene`
+        : `Its ${pointer.label} gene (${pointer.name} in the pattern)`;
   return (
     <p>
       The object’s traits are not stored as text. It carries {unitText(formatCount(bytes, 'byte'))}{' '}
       of DNA, and the collection’s decoder reads each gene to express a trait.
-      {pointer
-        ? ` Its ${pointer} gene is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.`
-        : ''}
+      {gene === null
+        ? ''
+        : ` ${gene} is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.`}
     </p>
   );
 }
@@ -246,7 +256,7 @@ export function ObjectGeneticsView({
             "Its traits are read from 7 bytes of DNA." under "dna 7 bytes · 6 genes") */}
         {words.pointer && (
           <p data-role="caption" className="text-text text-body max-w-measure">
-            Its {words.pointer} gene points to a Bitcoin inscription, which makes it BTC+CKB.
+            Its {words.pointer.label} gene points to a Bitcoin inscription, which makes it BTC+CKB.
           </p>
         )}
       </section>

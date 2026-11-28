@@ -238,9 +238,14 @@ it('draws the sequencing gel and the collection’s lanes with this object’s v
   expect(evidence).toContainElement(plate as HTMLElement);
   expect(dna).not.toHaveTextContent('The object’s traits are not stored as text.');
   expect(container.querySelector('[data-tier="2"]')).toHaveTextContent(
-    // the gene by its one name (sixth round, closing C8)
-    'The object’s traits are not stored as text. It carries 53 bytes of DNA, and the collection’s decoder reads each gene to express a trait. Its Background gene is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.'
+    // the gene by its one name (sixth round, closing C8); re-pinned on purpose (seventh round,
+    // READ-M6 M6-4): the evidence tier names it as its own column does, so where the two names
+    // meet both are said, once (its byte map, sequencing gel and gene table say "prev.bg")
+    'The object’s traits are not stored as text. It carries 53 bytes of DNA, and the collection’s decoder reads each gene to express a trait. Its Background gene (prev.bg in the pattern) is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.'
   );
+  // the name the paragraph gives the pattern's gene is the one its column's marks print
+  const geneTable = within(evidence).getByRole('table', { name: /DOB blueprint|genes/i });
+  expect(geneTable).toHaveTextContent('prev.bg');
   expect(container.querySelectorAll('[data-nibble]')).toHaveLength(106);
   // C10: the collection's gel is its own section beside the DNA, so each has one hint.
   const among = screen.getByRole('region', { name: 'Among Nervape 3x' });
