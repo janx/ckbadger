@@ -7,7 +7,7 @@ import { parseBtcfsUri, type BtcfsInscription } from '@/lib/btcfs';
 import { ELLIPSIS, SHORT_FORMS, shortenHash } from '@/lib/shorten';
 import { GENE_COLORS } from '@/lib/design-tokens';
 import { stepGenes } from '@/lib/dob-declared';
-import { formatCount } from '@/lib/format-count';
+import { formatCount, groupCount } from '@/lib/format-count';
 
 export interface DnaTrait {
   name: string;
@@ -493,4 +493,48 @@ function notGenesClause(traits: readonly string[]): string {
   return traits.length > 1
     ? `${andList(traits)} are decoder outputs, not genes of the pattern`
     : `${traits[0]} is a decoder output, not a gene of the pattern`;
+}
+
+/**
+ * What a collection's counts can draw (lane M, ninth round, READ-M8 M8-1): one rule the object
+ * page's DNA section and the collection page read, each in its own words for its own marks. The
+ * counts are the API's, over its live objects: no live DOB object; a failed decode, which keeps them
+ * incomplete for good (complete is no decode pending and none failed); a pending one; complete with
+ * no traits; else drawn. Counts that do not close, or a completeness they deny, are refused.
+ */
+export type VariantCounts =
+  | { state: 'noObjects' }
+  | { state: 'failed'; failed: number; eligible: number }
+  | { state: 'pending'; decoded: number; eligible: number }
+  | { state: 'noTraits' }
+  | { state: 'drawn' };
+
+export function variantCounts(genetics: CollectionInsights['genetics']): VariantCounts {
+  const { eligibleItems: eligible, decodedItems: decoded, pendingItems: pending } = genetics;
+  const failed = genetics.failedItems;
+  if (decoded + pending + failed !== eligible)
+    throw new Error(
+      `collection counts do not close: ${decoded} decoded + ${pending} pending + ${failed} failed ≠ ${eligible} DOB objects`
+    );
+  if (genetics.complete !== (pending === 0 && failed === 0))
+    throw new Error(
+      `collection counts say complete ${genetics.complete} with ${pending} pending and ${failed} failed`
+    );
+  if (eligible === 0) return { state: 'noObjects' };
+  if (failed > 0) return { state: 'failed', failed, eligible };
+  if (pending > 0) return { state: 'pending', decoded, eligible };
+  if (genetics.traits.length === 0) return { state: 'noTraits' };
+  return { state: 'drawn' };
+}
+
+/**
+ * The objects of a collection that did not decode, all of them in their own words: "2 of its 8
+ * objects did not decode", "none of its 4 objects decoded", "its one object did not decode".
+ */
+export function undecodedClause(failed: number, eligible: number): string {
+  if (failed <= 0 || failed > eligible)
+    throw new Error(`undecodedClause: ${failed} failed of ${eligible} objects`);
+  if (eligible === 1) return 'its one object did not decode';
+  if (failed === eligible) return `none of its ${formatCount(eligible, 'object')} decoded`;
+  return `${groupCount(failed)} of its ${formatCount(eligible, 'object')} did not decode`;
 }

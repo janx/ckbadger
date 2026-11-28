@@ -1160,6 +1160,71 @@ describe('the DNA section’s body by its collection’s counts', () => {
     );
     expect(bodyOf(container)).not.toMatch(/await/);
   });
+  // ninth round (READ-M8 M8-1): one rule both pages read; a collection with no live DOB object is
+  // its own state (it read "decode to no traits"), and all of them undecoded is said as such
+  it('says a collection with no live DOB object has none to compare', () => {
+    const { container } = render(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={withGenetics({
+          liveItems: 0,
+          eligibleItems: 0,
+          decodedItems: 0,
+          pendingItems: 0,
+          failedItems: 0,
+          complete: true,
+          traits: [],
+        })}
+        collectionName="Genes"
+        lanes={null}
+      />
+    );
+    expect(bodyOf(container)).toContain('Its collection has no live DOB objects to compare.');
+    expect(bodyOf(container)).not.toMatch(/decode to no traits/);
+  });
+  it('says all of its objects undecoded in their own words', () => {
+    const { container, rerender } = render(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={withGenetics({
+          liveItems: 1,
+          eligibleItems: 1,
+          decodedItems: 0,
+          pendingItems: 0,
+          failedItems: 1,
+          complete: false,
+          traits: [],
+        })}
+        collectionName="Genes"
+        lanes={null}
+      />
+    );
+    expect(bodyOf(container)).toContain(
+      'Collection variant frequencies are not drawn: its one object did not decode.'
+    );
+    rerender(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={withGenetics({
+          liveItems: 4,
+          eligibleItems: 4,
+          decodedItems: 0,
+          pendingItems: 0,
+          failedItems: 4,
+          complete: false,
+          traits: [],
+        })}
+        collectionName="Genes"
+        lanes={null}
+      />
+    );
+    expect(bodyOf(container)).toContain(
+      'Collection variant frequencies are not drawn: none of its 4 objects decoded.'
+    );
+  });
   it('says an object in no collection has no variants to compare', () => {
     const { container } = render(
       <ObjectGeneticsView evidence={objectGeneticsProducer} subject="Spore" inCollection={false} />

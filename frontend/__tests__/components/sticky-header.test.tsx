@@ -76,6 +76,8 @@ describe('sticky header height', () => {
 // resize listener) switched sticky and static whenever the column's own height changed: opening
 // "Media dependencies" in the stuck column at 1366 × 660 threw it about 640 px up, out of view.
 describe('the picture’s rail from md up', () => {
+  // `as unknown as`, kept: resolveConfig types the theme as the config's input, where a screen may
+  // be a string, an object or a list; resolved, as it is here, Tailwind's screens are strings
   const screens = (
     resolveConfig(tailwindConfig).theme as unknown as { screens: Record<string, string> }
   ).screens;

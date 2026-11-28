@@ -90,6 +90,55 @@ it('offers no gel or filters while decoding is incomplete, and says how far it i
   );
 });
 
+// Lane M, ninth round (READ-M8 M8-1): the collection page reads the object page's rule, in its own
+// words for its own marks. It said "await complete decoding: 0 of 4 decoded" for ever of a
+// collection whose decodes failed, and "8 of 8 decoded" of one whose objects decode to no traits.
+it('says what its counts cannot draw, by the rule the object page reads', async () => {
+  const insights = (genetics: Partial<CollectionInsights['genetics']>): CollectionInsights => ({
+    ...collectionInsightsPendingProducer,
+    genetics: { ...collectionInsightsPendingProducer.genetics, ...genetics },
+  });
+  const { rerender } = render(
+    <CollectionObjects
+      id="collection"
+      title="Genes"
+      insights={insights({
+        liveItems: 4,
+        eligibleItems: 4,
+        decodedItems: 0,
+        pendingItems: 0,
+        failedItems: 4,
+      })}
+    />
+  );
+  await screen.findByRole('table', { name: 'Newest objects' });
+  const objects = screen.getByRole('region', { name: 'Objects' });
+  expect(objects).toHaveTextContent(
+    'Allele frequencies and filtering are not drawn: none of its 4 objects decoded.'
+  );
+  expect(objects).not.toHaveTextContent(/await/);
+  expect(screen.queryByRole('status')).toBeNull();
+  rerender(
+    <CollectionObjects
+      id="collection"
+      title="Genes"
+      insights={insights({
+        liveItems: 8,
+        eligibleItems: 8,
+        decodedItems: 8,
+        pendingItems: 0,
+        failedItems: 0,
+        complete: true,
+        traits: [],
+      })}
+    />
+  );
+  expect(objects).toHaveTextContent(
+    'This collection’s objects decode to no traits: there are no variants to compare.'
+  );
+  expect(objects).not.toHaveTextContent(/await/);
+});
+
 it('writes decode coverage with thousands separators (OB-C11)', () => {
   render(
     <DecodeCoverage

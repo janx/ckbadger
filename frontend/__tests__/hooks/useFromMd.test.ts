@@ -85,6 +85,8 @@ describe('useFromXl', () => {
 // screens, so a hook decides at the width its classes switch at (the hooks wrote 640, 768, 1024 and
 // 1280 as literals beside the config's screens, and no test tied them).
 describe('the breakpoint hooks and Tailwind’s screens', () => {
+  // `as unknown as`, kept: resolveConfig types the theme as the config's input, where a screen may
+  // be a string, an object or a list; resolved, as it is here, Tailwind's screens are strings
   const screens = (
     resolveConfig(tailwindConfig).theme as unknown as { screens: Record<string, string> }
   ).screens;
