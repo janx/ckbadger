@@ -104,6 +104,17 @@ describe('the genesis block page', () => {
     );
   });
 
+  // Lane Q (closing B14): the genesis header's parent hash is all zeros, the null hash, which names
+  // no block: it is written, not linked (it was a link to /blocks/0x000…, which leads nowhere).
+  it('writes the all-zero parent hash and links it nowhere', async () => {
+    render(<BlockDetailPage />);
+    await screen.findByTestId('block-tier2-facts');
+    fireEvent.click(screen.getByText('Raw data'));
+    const row = screen.getByText('parentHash').parentElement as HTMLElement;
+    expect(row).toHaveTextContent(`parentHash0x${'0'.repeat(64)}`);
+    expect(within(row).queryByRole('link')).toBeNull();
+  });
+
   it('decodes the raw epoch field 0x0 as 0 · 0 / 0', async () => {
     render(<BlockDetailPage />);
     await screen.findByTestId('block-tier2-facts');

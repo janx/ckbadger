@@ -855,7 +855,9 @@ export default function BlockDetailPage() {
                   <dt className="text-text-dim">{key}</dt>
                   <dd className="min-w-0">
                     <span className="break-all">
-                      {key === 'parentHash' ? (
+                      {/* genesis's parent hash is the null hash, which names no block: written,
+                          not linked (closing B14) */}
+                      {key === 'parentHash' && block.number > 0 ? (
                         <Link look="inline" href={`/blocks/${value}`}>
                           {value}
                         </Link>
