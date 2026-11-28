@@ -857,6 +857,34 @@ describe('HardforksPage', () => {
     ).toHaveClass('text-text', 'text-body', 'max-w-measure');
   });
 
+  // Lane T (the closing review's P2-2, E6: "consensus" stopped at x 795 under two edition cards
+  // that use both halves of the row). Its list was as wide as its widest line (a max width of
+  // 690.8 px). It runs to the frame's edge now, and so do its columns: from 640 px the RFC, its
+  // line, and the epoch at the row's end, set right on the edge (a figure); on a phone exactly as
+  // it was, the RFC and its epoch on one line and the line under them (the DOM order is the
+  // phone's: RFC, epoch, line). Pinned: no width of its own and the classes that order the row;
+  // the probe (impl/lane-t/edges.cjs) measures the rules and the epochs ending at 1336 in Chrome.
+  it('runs the consensus rows to the frame’s edge, the epoch set right on it (closing P2-2)', async () => {
+    const { default: HardforksPage } = await import('@/app/hardforks/page');
+    getHardforksMock.mockResolvedValue(mockTimeline);
+    render(<HardforksPage />);
+    const consensus = await screen.findByRole('region', { name: 'consensus' });
+    const list = consensus.querySelector<HTMLElement>('dl')!;
+    expect(list.getAttribute('style')).toBeNull();
+    const rows = [...list.querySelectorAll<HTMLElement>(':scope > div')];
+    expect(rows).toHaveLength(5);
+    for (const row of rows) {
+      expect(row).toHaveClass('flex', 'flex-wrap', 'border-t');
+      const [rfc, epoch, line] = [...row.children] as HTMLElement[];
+      expect([rfc.tagName, epoch.tagName, line.tagName]).toEqual(['DT', 'DD', 'DD']);
+      expect(epoch).toHaveTextContent(/^epoch 0$/);
+      // from 640 the epoch is the row's last item, at its end, right-aligned; below, in its place
+      expect(epoch).toHaveClass('sm:order-last', 'sm:ml-auto', 'sm:text-right');
+      expect(epoch.className).not.toMatch(/(^|\s)(order-last|ml-auto|text-right)(\s|$)/);
+      expect(line).toHaveClass('flex-1');
+    }
+  });
+
   it('keeps tier 1 within the prose budget: at most three caption-length blocks (§0, §4)', async () => {
     const { default: HardforksPage } = await import('@/app/hardforks/page');
     const base = producerDeployments.scriptDeployments[0];
