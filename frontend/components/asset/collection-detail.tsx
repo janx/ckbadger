@@ -750,6 +750,8 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
               itemName={
                 kind === 'object' ? (o, form) => mnftItemName(data.name, o, id, form) : undefined
               }
+              // READ-S S2: the chip a phone row drops is the one every live object shares
+              sharedTier={sharedTier(counts, data.liveCount)}
               // OB-C9 (CollectionTxs board): the collection's own column, named by it, after Cells.
               context={{
                 label: title,

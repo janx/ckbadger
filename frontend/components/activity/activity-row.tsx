@@ -981,11 +981,14 @@ function ItemOnLine({
   className,
   name,
   bare = false,
+  quietTier = null,
 }: {
   item: ItemDelta;
   tone: 'plain' | 'sign';
   /** False when the line says its objects' one shared tier once (`lineCompositionTier`). */
   showComposition: boolean;
+  /** A tier whose chip goes (`ParticipantLine`'s quiet tier): it never changes on the page. */
+  quietTier?: CompositionTier | null;
   className?: string;
   /** An object of the page's entity, by the name its page gives it (`EntityItemName`). */
   name?: string;
@@ -998,7 +1001,10 @@ function ItemOnLine({
         item={item}
         size={bare ? 'tight' : 'row'}
         tone={tone}
-        showComposition={showComposition}
+        showComposition={
+          showComposition &&
+          !(quietTier !== null && item.kind === 'object' && item.composition === quietTier)
+        }
         name={name}
         bare={bare}
       />
@@ -1043,6 +1049,7 @@ function ItemsOnLine({
   entity,
   entityItemName,
   phone,
+  quietTier,
   txHash,
   itemTone,
   showComposition,
@@ -1055,6 +1062,8 @@ function ItemsOnLine({
   entityItemName?: EntityItemName;
   /** A collection's own page below sm: its objects by their own number or id alone. */
   phone: boolean;
+  /** The tier whose chip goes (`ParticipantLine`'s quiet tier), or null. */
+  quietTier: CompositionTier | null;
   /** The row's transaction: the way to what it did to other collections. */
   txHash: string;
   itemTone: 'plain' | 'sign';
@@ -1083,6 +1092,7 @@ function ItemsOnLine({
           item={item}
           tone={itemTone}
           showComposition={showComposition}
+          quietTier={quietTier}
           className={className}
           name={
             item.kind === 'object' && own(item)
@@ -1152,6 +1162,7 @@ function ParticipantLine({
   foldObjects,
   entity,
   entityItemName,
+  sharedTier,
   itemTone,
   notes,
 }: {
@@ -1168,6 +1179,8 @@ function ParticipantLine({
    */
   entity?: FeedEntity;
   entityItemName?: EntityItemName;
+  /** A collection's page: the one tier its live objects share, null where they differ. */
+  sharedTier?: CompositionTier | null;
   itemTone: 'plain' | 'sign';
   notes?: ReadonlyMap<string, string>;
 }) {
@@ -1187,7 +1200,11 @@ function ParticipantLine({
   // or its shortened id), and the chip that never changes on the page goes: the collection's head
   // states its composition, and each object's page its own
   const phoneCollection = collectionEntity(entity) && !fromSm;
-  const showComposition = lineTier === null && !phoneCollection;
+  // the chip that goes below sm is the one that never changes on the page (READ-S S2): the tier
+  // every live object of the collection shares (`sharedTier`); none where its objects differ (a
+  // mixed cluster, the Sole Spores), and then each object keeps its own
+  const quietTier = phoneCollection ? (sharedTier ?? null) : null;
+  const showComposition = lineTier === null;
   const lock = partyLock(p);
   const party = (
     <span
@@ -1281,13 +1298,14 @@ function ParticipantLine({
         entity={entity}
         entityItemName={entityItemName}
         phone={phoneCollection}
+        quietTier={quietTier}
         txHash={txHash}
         itemTone={itemTone}
         showComposition={showComposition}
         className={phoneObjects ? 'hidden md:inline-flex' : undefined}
         controls={lineId}
       />
-      {lineTier !== null && !phoneCollection && (
+      {lineTier !== null && lineTier !== quietTier && (
         <span data-role="composition" className="inline-flex">
           <CompositionBadge tier={lineTier} size="sm" />
         </span>
@@ -1511,6 +1529,7 @@ function Participants({
   foldObjects = false,
   entity,
   entityItemName,
+  sharedTier,
   itemTone,
   notes,
   feePayer,
@@ -1529,6 +1548,7 @@ function Participants({
   /** What the page is about (polish lane S): its parties first, its items first on their lines. */
   entity?: FeedEntity;
   entityItemName?: EntityItemName;
+  sharedTier?: CompositionTier | null;
   /** How much of the page's token the row moved, where it draws only some of its holders (`undrawnTokenMoved`). */
   tokenMoved: UndrawnTokenMoved | null;
   foldObjects?: boolean;
@@ -1581,6 +1601,7 @@ function Participants({
           foldObjects={foldObjects}
           entity={entity}
           entityItemName={entityItemName}
+          sharedTier={sharedTier}
           itemTone={itemTone}
           notes={notes}
         />
@@ -1600,6 +1621,7 @@ function Participants({
                 foldObjects={foldObjects}
                 entity={entity}
                 entityItemName={entityItemName}
+                sharedTier={sharedTier}
                 itemTone={itemTone}
                 notes={notes}
               />
@@ -1700,6 +1722,12 @@ export type ActivityRowProps = {
   /** The name the page gives its entity's objects (`EntityItemName`). */
   entityItemName?: EntityItemName;
   /**
+   * A collection's page: the one composition tier every live object of it shares, null where they
+   * differ; below sm an object of that tier is written without its chip, which never changes on
+   * the page (item 3, READ-S S2).
+   */
+  sharedTier?: CompositionTier | null;
+  /**
    * With a feed's own `headline`: the protocol actions (`protocol:action`) it was built from,
    * which the row's lines do not name again (`ItemFeedHeadline.said`, READ-S S1). Absent: the
    * activity's own headline, which names its primary action.
@@ -1743,6 +1771,7 @@ export function ActivityRow({
   entity,
   entityItemName,
   saidActions,
+  sharedTier,
   itemTone = 'sign',
   participantNotes,
   focusLockHash,
@@ -1825,6 +1854,7 @@ export function ActivityRow({
           foldObjects={foldObjects}
           entity={entity}
           entityItemName={entityItemName}
+          sharedTier={sharedTier}
           itemTone={itemTone}
           notes={participantNotes}
           // a cross-user row names the parties it does not draw; a focus row (the address page)

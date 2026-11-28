@@ -10,10 +10,11 @@
 // the page orders them first, by one ordering function with the entity as its argument
 // (`orderParticipants`), and names the entity's items on their lines.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor, within } from '@/__tests__/utils/test-utils';
+import { fireEvent, render, screen, waitFor, within } from '@/__tests__/utils/test-utils';
 import { AssetFeed } from '@/components/asset/asset-feed';
 import { mnftItemName } from '@/components/asset/collection-detail';
 import type { GlobalActivity, ItemDelta, PartyId } from '@/lib/api';
+import type { CompositionTier } from '@/lib/asset-utils';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { activityRead, ITEM_TYPE, type WrittenParty } from '@/__tests__/utils/activity-read';
 import { seededAddress } from '@/__tests__/utils/ckb-address';
@@ -321,16 +322,23 @@ describe('an m-NFT class’s page: a row names this class’s object, as its lis
 // its number (an m-NFT's "#276") or its shortened id, a link, and not the collection's name (the
 // page's own title) nor the composition chip, so the object, its direction and the occupied bytes
 // stand on one line; from sm the line names it in full, its chip after it.
+const CLUSTER_ID = '0x' + 'b0'.repeat(32);
+const spore = (
+  objectId: string,
+  delta: 1 | -1,
+  composition: CompositionTier = 'btc_ckb'
+): ItemDelta => ({
+  kind: 'object',
+  objectId,
+  delta,
+  collection: { id: CLUSTER_ID, name: '拯救民主' },
+  class: 'object',
+  composition,
+  role: 'spore',
+});
+
 function clusterRow(): GlobalActivity {
-  const sporeDelta = (delta: 1 | -1): ItemDelta => ({
-    kind: 'object',
-    objectId: SPORE,
-    delta,
-    collection: { id: '0x' + 'b0'.repeat(32), name: '拯救民主' },
-    class: 'object',
-    composition: 'btc_ckb',
-    role: 'spore',
-  });
+  const sporeDelta = (delta: 1 | -1) => spore(SPORE, delta);
   return {
     ...activityRead({
       txHash: '0x' + 'c5'.repeat(32),
@@ -360,21 +368,60 @@ function clusterRow(): GlobalActivity {
 }
 const SPORE = '0x' + 'b8'.repeat(31) + '9c';
 
-function clusterFeed() {
+/** A cluster's page; `sharedTier`: the one tier its live objects share, as the page reads it. */
+function clusterFeed(sharedTier: CompositionTier | null = 'btc_ckb', row = clusterRow()) {
   return render(
     <AssetFeed
-      queryKey="entity-cluster"
+      queryKey={`entity-cluster-${sharedTier}-${row.txHash}`}
       scope="This collection"
       collection="spore"
       plain
       mark="objects"
       recent={{ rows: 5, transactions: 2 }}
+      sharedTier={sharedTier}
       loadActivities={async () =>
-        pagedRead({ data: [clusterRow()], total: 1, limit: 5, hasMore: false, nextCursor: null })
+        pagedRead({ data: [row], total: 1, limit: 5, hasMore: false, nextCursor: null })
       }
       loadTransactions={vi.fn()}
     />
   );
+}
+
+/**
+ * A row of two spores of the cluster in two tiers moving between two parties (READ-S S2: a mixed
+ * cluster; the Sole Spores collection holds clusterless spores of every tier by definition).
+ */
+function mixedClusterRow(): GlobalActivity {
+  const [a, b] = ['0x' + 'c1'.repeat(32), '0x' + 'c2'.repeat(32)];
+  return {
+    ...activityRead({
+      txHash: '0x' + 'c6'.repeat(32),
+      blockNumber: 19_221_898,
+      txIndex: 1,
+      timestamp: '1777000001000',
+      isCellbase: false,
+      participants: [
+        party(0x23, '-1000', [spore(a, -1, 'btc_ckb'), spore(b, -1, 'pure_ckb')], '-21700000000'),
+        party(0x24, '999', [spore(a, 1, 'btc_ckb'), spore(b, 1, 'pure_ckb')], '21700000000'),
+      ],
+      typeCalls: [],
+      lockCalls: [],
+      recognizedTypes: [ITEM_TYPE.spore],
+      protocolActions: [],
+    }),
+    collectionContext: {
+      action: 'transfer',
+      minted: 0,
+      burned: 0,
+      transferred: 2,
+      remadeSameLock: 0,
+      updated: 0,
+      items: [
+        { id: a, change: 'transferred' },
+        { id: b, change: 'transferred' },
+      ],
+    },
+  } as GlobalActivity;
 }
 
 /** The parts of the line that carries a party's objects: its items, its chip, its bytes. */
@@ -413,6 +460,32 @@ describe('a collection’s page on a phone keeps each object’s identity (item 
       expect(parts[1]).toMatch(/^occupied:/);
       expect(line.querySelector('a[href*="/objects/"]')).toHaveTextContent('0xb8b8…b89c');
     }
+  });
+
+  // READ-S S2: the chip goes only where it never changes on the page, where every live object of
+  // the collection shares one tier; on a mixed collection each object keeps its own
+  it('keeps each object’s chip on a phone where the collection’s objects differ in tier', async () => {
+    stubViewportFromMd(false);
+    clusterFeed(null, mixedClusterRow());
+    await screen.findByText('Transferred 2');
+    const line = document.querySelector('[data-role="participant"]') as HTMLElement;
+    fireEvent.click(within(line).getByRole('button', { name: /^\+1\smore\sobject$/ }));
+    const badges = [...line.querySelectorAll('[data-composition]')].map((b) =>
+      b.getAttribute('data-composition')
+    );
+    expect(badges).toEqual(['btc_ckb', 'pure_ckb']);
+  });
+
+  it('keeps on a phone the chip of an object whose tier is not the one the collection shares', async () => {
+    stubViewportFromMd(false);
+    clusterFeed('btc_ckb', mixedClusterRow());
+    await screen.findByText('Transferred 2');
+    const line = document.querySelector('[data-role="participant"]') as HTMLElement;
+    fireEvent.click(within(line).getByRole('button', { name: /^\+1\smore\sobject$/ }));
+    const badges = [...line.querySelectorAll('[data-composition]')].map((b) =>
+      b.getAttribute('data-composition')
+    );
+    expect(badges).toEqual(['pure_ckb']);
   });
 
   it('names them in full from sm: the cluster’s name and id, its chip after them', async () => {

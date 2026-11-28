@@ -48,6 +48,7 @@ import { Utc8Age } from '@/components/ui/utc8-date';
 import { formatBlockNumber } from '@/lib/format-block';
 import { FeedHeadlineText } from '@/components/asset/feed-headline-text';
 import type { AssetClass } from '@/lib/design-tokens';
+import type { CompositionTier } from '@/lib/asset-utils';
 import { formatCount } from '@/lib/format-count';
 import { unitNode } from '@/components/ui/units';
 import { tokenAmountText } from '@/lib/amount-form';
@@ -559,6 +560,12 @@ export interface AssetFeedProps {
    * so. Absent: by their collection's name and id.
    */
   itemName?: EntityItemName;
+  /**
+   * A collection's page: the one composition tier every live object of it shares (its
+   * `sharedTier`), null where they differ; below sm its rows write an object of that tier without
+   * the chip that never changes on the page (READ-S S2).
+   */
+  sharedTier?: CompositionTier | null;
   /** F2 objects (IV-14): every row of this feed is about one class (the token board's mark). */
   mark?: AssetClass;
   /**
@@ -618,6 +625,7 @@ function RecentAssetFeed({
   plain = false,
   focusItemId,
   itemName,
+  sharedTier,
   mark,
   token,
   recent,
@@ -651,6 +659,7 @@ function RecentAssetFeed({
                     plain,
                     focusItemId,
                     itemName,
+                    sharedTier,
                     mark,
                     focusTokenTypeHash: token?.typeHash,
                   })
@@ -675,6 +684,7 @@ interface FeedRowOptions {
   plain: boolean;
   focusItemId?: string;
   itemName?: EntityItemName;
+  sharedTier?: CompositionTier | null;
   mark?: AssetClass;
   /** A token page's token (`AssetFeedProps.token`): its amount leads each line (B4). */
   focusTokenTypeHash?: string;
@@ -792,7 +802,16 @@ export function movedFeedAsset(
  */
 function feedActivityRow(
   a: GlobalActivity,
-  { item, collection, plain, focusItemId, itemName, mark, focusTokenTypeHash }: FeedRowOptions
+  {
+    item,
+    collection,
+    plain,
+    focusItemId,
+    itemName,
+    sharedTier,
+    mark,
+    focusTokenTypeHash,
+  }: FeedRowOptions
 ): FeedRow {
   let saying: SayingHeadline | undefined;
   let notes: ReadonlyMap<string, string> | undefined;
@@ -857,6 +876,7 @@ function feedActivityRow(
         foldObjects={plain}
         entity={entity}
         entityItemName={itemName}
+        sharedTier={sharedTier}
         saidActions={saying?.said}
         participantNotes={notes}
       />
@@ -886,6 +906,7 @@ function FullAssetFeed({
   plain = false,
   focusItemId,
   itemName,
+  sharedTier,
   mark,
   initialTab = 'activities',
 }: AssetFeedProps & { initialTab?: FeedLayer }) {
@@ -948,6 +969,7 @@ function FullAssetFeed({
                       plain,
                       focusItemId,
                       itemName,
+                      sharedTier,
                       mark,
                       focusTokenTypeHash: token?.typeHash,
                     })
