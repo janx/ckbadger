@@ -17,6 +17,7 @@ import {
   type WhatMovedHover,
 } from '@/components/transaction/what-moved';
 import { ROW_LINE_PX } from '@/lib/type-metrics';
+import { ribbonWeight } from '@/lib/tx-flows';
 import { seededAddress } from '@/__tests__/utils/ckb-address';
 import type { GlobalActivity, ItemDelta } from '@/lib/api';
 import { activityRead, ITEM_TYPE, type WrittenParty } from '@/__tests__/utils/activity-read';
@@ -622,10 +623,13 @@ describe('What moved · a ribbon’s weight never stands for a fee (closing P1-1
     expect(bar.style.background).toBe('var(--c-flow-ckb)');
   });
 
-  // Red before the fix: the miner's ribbon was 2 px plus its share of its side (18 px here) and
-  // the receiver's a fifth of a side whose rest was the fee
-  it('keeps the fee’s look where the fee outweighs what reached a party', () => {
-    const { fee, transfer } = sideBySide();
+  // Red before the fix: the miner's ribbon was 2 px plus its share of its side (18 px here).
+  // Re-pinned on purpose (READ-P P3, the lead's fix round): the receiver had been drawn as heavy as
+  // the sale's, the whole of a side besides the fee, for 200 of the 1,000 that left the giver; one
+  // rule, the brief's: only the fee's end is forced thin, the receiver keeps its share of its whole
+  // side, the fee in the whole
+  it('keeps the fee’s look where the fee outweighs what reached a party, the party its share', () => {
+    const { fee } = sideBySide();
     stubChartWidth(1000);
     render(
       <WhatMoved
@@ -637,9 +641,16 @@ describe('What moved · a ribbon’s weight never stands for a fee (closing P1-1
     );
     const ckb = screen.getByTestId('tx-what-moved').querySelector('[data-flow="ckb"]')!;
     expect(look(ckb.querySelector('[data-ribbon="miner"]')!)).toEqual(fee);
-    // the one receiver is the whole of what reached a party, as heavy as the sale's
+    // the one receiver is drawn by its share of all that came out of the node: 200 of 1,000
+    const receiver = ckb.querySelector('[data-flow-side="to"] [data-flow-end="party"]')!;
+    expect(receiver).toHaveAttribute(
+      'data-weight',
+      String(ribbonWeight(BigInt(200), BigInt(1000)))
+    );
     const ribbons = ckb.querySelectorAll('svg [data-ribbon="party"]');
-    expect(look(ribbons[ribbons.length - 1])).toEqual(transfer);
+    expect(look(ribbons[ribbons.length - 1]).width).toBe(
+      String(ribbonWeight(BigInt(200), BigInt(1000)))
+    );
   });
 
   it('draws the list form’s step through a fee-only flow in the fee’s look, a transfer’s in the asset’s', () => {

@@ -435,9 +435,10 @@ describe('ribbonWeight', () => {
 // depositor into the CKB node and one on to the miner, and the figure said the transaction's weight
 // went to the miner. A ribbon's weight never stands for a fee: an end that carries the fee alone
 // has the fee's weight, the least a ribbon has, whatever its share; every other end its share of
-// what its side carries besides the fee. Each kind below is one live mainnet transaction whose
-// figure is drawn (the temporary API on :8191, 2026-11-28; lane P's kinds probe over 2,539 drawn
-// transactions found 683 whose CKB flow reached no party), its parties' changes and fee verbatim.
+// its whole side, the fee in the whole (READ-P P3). Each kind below is one live mainnet
+// transaction whose figure is drawn (the temporary API on :8191, 2026-11-28; lane P's kinds probe
+// over 2,539 drawn transactions found 683 whose CKB flow reached no party), its parties' changes
+// and fee verbatim.
 describe('sideWeights: a ribbon’s weight never stands for a fee (closing P1-1)', () => {
   const WHOLE = ribbonWeight(BigInt(1), BigInt(1));
   const DOTBIT_ID = '0x32e7fe32e04e6e6238f8cf440798e2c03b293666';
@@ -595,11 +596,26 @@ describe('sideWeights: a ribbon’s weight never stands for a fee (closing P1-1)
       expect(weighed(participants, fee, compensation)).toEqual(flows);
     });
 
-  // Red before the fix: the miner's ribbon was 2 px plus its share, 18 px here, and the receiver
-  // 6 px, a fifth of a side whose rest was the fee
-  it('never lets a fee heavier than what reached the receiver weigh, nor take a receiver’s share', () => {
+  // Red before the fix: the miner's ribbon was 2 px plus its share, 18 px here. Re-pinned on
+  // purpose (READ-P P3, the lead's fix round): the receiver had been drawn as its share of its side
+  // BESIDES the fee, the whole 22 px for 200 of the 1,000 that left the giver, and one shannon
+  // more than nothing was as heavy as a sale. One rule, the brief's: only the fee's end is forced
+  // thin; every other end keeps its share of its whole side, the fee in the whole: 200 of 1,000.
+  it('never lets a fee heavier than what reached the receiver weigh; the receiver keeps its share', () => {
     expect(weighed([party('aaaaaa', '-1000'), party('bbbbbb', '200')], '800', null)).toEqual({
-      ckb: { from: [WHOLE], to: [WHOLE, FEE_WEIGHT], feeOnly: false },
+      ckb: {
+        from: [WHOLE],
+        to: [ribbonWeight(BigInt(200), BigInt(1000)), FEE_WEIGHT],
+        feeOnly: false,
+      },
+    });
+    // no cliff between nothing and one shannon reaching a party: one shannon is the least share
+    expect(weighed([party('aaaaaa', '-20001'), party('bbbbbb', '1')], '20000', null)).toEqual({
+      ckb: {
+        from: [WHOLE],
+        to: [ribbonWeight(BigInt(1), BigInt(20001)), FEE_WEIGHT],
+        feeOnly: false,
+      },
     });
   });
 

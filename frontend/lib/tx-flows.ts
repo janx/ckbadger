@@ -349,13 +349,13 @@ export const FEE_WEIGHT = ribbonWeight(ZERO, BigInt(1));
 /**
  * The ribbon weights of one side's ends as drawn, folded or not, in their order (closing P1-1: a
  * ribbon's weight never stands for a fee; a Nervos DAO deposit drew its 0.00082723 CKB fee at the
- * whole weight of each side, from the depositor and on to the miner). An end that carries the fee
- * alone (`isFeeEnd`) has the fee's weight, whatever its share; every other end 2 px plus its share
- * of what the side's other ends carry: the receivers' shares are of what reached them besides the
- * fee. The givers' amounts hold the fee, which the chain does not split by payer, so their shares
- * are of all they gave.
+ * whole weight of each side, from the depositor and on to the miner). One rule: an end that
+ * carries the fee alone (`isFeeEnd`) has the fee's weight, whatever its share; every other end
+ * keeps 2 px plus its share of its WHOLE side, the fee in the whole, so a ribbon stays in
+ * proportion to what left the givers (READ-P P3: a receiver drawn by its share of its side besides
+ * the fee was the whole 22 px for 200 of 1,000 shannons, and one shannon was as heavy as a sale).
  */
 export function sideWeights(flow: Pick<TxFlow, 'to'>, ends: readonly FlowEnd[]): number[] {
-  const whole = sum(ends.filter((e) => !isFeeEnd(flow, e)));
+  const whole = sum(ends);
   return ends.map((e) => (isFeeEnd(flow, e) ? FEE_WEIGHT : ribbonWeight(e.amount, whole)));
 }
