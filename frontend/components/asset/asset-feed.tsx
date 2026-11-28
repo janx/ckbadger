@@ -726,6 +726,12 @@ export function feedEntity(
     'collection' | 'collectionId' | 'focusTokenTypeHash' | 'item' | 'focusItemId'
   >
 ): FeedEntity | undefined {
+  // the page's object is checked against the item each row is about: given to a feed about no
+  // item it is refused, never ignored (READ-S2 S2-8)
+  if (focusItemId !== undefined && item === undefined)
+    throw new Error(
+      `${a.txHash}: the feed names the page's object ${focusItemId}, but it is about no item`
+    );
   if (focusTokenTypeHash !== undefined) return { kind: 'token', typeHash: focusTokenTypeHash };
   if (collection) {
     const context = (a as CollectionFeedActivity).collectionContext;

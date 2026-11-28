@@ -224,7 +224,9 @@ describe('MnftItemDetailPage', () => {
       tokenIndex: 99,
       movement: 'transfer' as const,
     });
-    // the producer's row, its one party the token arriving to it, stated by the checker
+    // the producer's row, its one party the token arriving to it, stated by the checker; the
+    // answer is cast: `activityRead` states a row of the global feed's type, and the item feed's
+    // row adds its `itemContext` to it
     const [row] = feed.data;
     vi.mocked(api.getItemActivityFeed).mockResolvedValue({
       ...feed,

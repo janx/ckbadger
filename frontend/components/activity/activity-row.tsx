@@ -640,6 +640,8 @@ interface ProtocolLineGroup {
   key: string;
   first: ProtocolActionView;
   count: number;
+  /** The actions it stands for, `first` the first of them. */
+  members: ProtocolActionView[];
   /** Whether its line names its action (`groupProtocolLines`). */
   named: boolean;
 }
@@ -666,8 +668,10 @@ function groupProtocolLines(
     // one, "×2" (a Spore's two RGB++ transfers read as two lines of the same words)
     const key = says === undefined ? a.lineKey : a.readKey;
     const same = groups.find((g) => g.key === key);
-    if (same) same.count += 1;
-    else groups.push({ key, first: a, count: 1, named: true });
+    if (same) {
+      same.count += 1;
+      same.members.push(a);
+    } else groups.push({ key, first: a, count: 1, members: [a], named: true });
   }
   for (const g of groups)
     g.named =
@@ -788,9 +792,12 @@ function ProtocolActionLine({
 function ProtocolActionList({
   actions,
   groups,
+  nameEvery,
 }: {
   actions: ProtocolActionView[];
   groups: ProtocolLineGroup[];
+  /** Under the activity's own headline a mixed list names every line, its primary's too. */
+  nameEvery: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const one = actions.every((a) => a.action === actions[0].action);
@@ -818,7 +825,7 @@ function ProtocolActionList({
             <ProtocolActionLine
               key={g.key}
               group={g}
-              named={!one}
+              named={!one && (nameEvery || g.named)}
               labelChars={labelChars}
               amountWidth={amountWidth}
             />
@@ -1484,7 +1491,7 @@ function partiesShown<T extends ActivityParticipant>(
   const { shown, hidden } = participantsToShow(
     others.filter((p) => !changedNothing(p, notes)),
     expanded,
-    entity
+    entity && { entity, txHash }
   );
   return {
     focus,
@@ -1538,7 +1545,7 @@ function undrawnTokenMoved(
     );
   const zero = BigInt(0);
   const holdersDrawn = drawn.filter((p) => {
-    const { gave, got } = entityChange(p, entity);
+    const { gave, got } = entityChange(p, { entity, txHash: activity.txHash });
     return gave > zero || got > zero;
   }).length;
   if (holdersDrawn > holders)
@@ -1567,9 +1574,10 @@ function undrawnTokenMoved(
  * Over six, the five largest and an explicit "+N" to expand (the homepage rule, unchanged); that
  * box opens every party, the ones with no change among them. Consistency C3: with `focusLockHash` that
  * participant comes first, always shown; the others keep their order and that rule among
- * themselves. A row that draws some of the transaction's parties (lane feed: the route draws the
- * five largest CKB changes and the fee payer, at most six, so all are shown) names the others as
- * a way onward to the transaction's page, where every party stands ("765 more participants on the
+ * themselves. A row that draws some of the transaction's parties (lane feed: the route draws at
+ * most six, the fee payer among them, so all are shown: the five largest CKB changes on a feed
+ * about no asset, the five largest changes of the page's entity first on an asset's own feed,
+ * polish lane S, READ-S2 S2-8) names the others as a way onward to the transaction's page, where every party stands ("765 more participants on the
  * transaction page"); one that draws more than six of them is refused (a fold would say "all").
  * On a token's own feed, a row that draws only some of the token's holders says first on that line
  * how much of it moved (`undrawnTokenMoved`), in the feed's form for it: "8,401.3 dCKB moved". On
@@ -1848,7 +1856,14 @@ export function ActivityRow({
   // head's distinct readings: actions that read alike are one line ("×18", A12c).
   // a row headed by its feed's own words: they say the actions they were built from (item 4, S1)
   const groups = groupProtocolLines(actions, says);
-  const lines = groups.filter((g) => inlineParts(g).length > 0).length;
+  const drawn = groups.filter((g) => inlineParts(g).length > 0);
+  const lines = drawn.length;
+  // a listed run counts, in its head and its opened list, the lines the row draws: under a feed's
+  // own headline a line it says with no facts is no line (READ-S2 S2-8: "Registered · 25 actions"
+  // over a .bit name's eighteen registrations and seven deposits); under the activity's own
+  // headline every action, as before
+  const listedGroups = says === undefined ? groups : drawn;
+  const listedActions = says === undefined ? actions : drawn.flatMap((g) => g.members);
   const articleRef = useRef<HTMLElement>(null);
   const [fit, setFit] = useState<{ tx: string; fits: boolean } | null>(null);
   const measured = lines >= 2 && lines <= PARTICIPANT_LIMIT;
@@ -1865,7 +1880,7 @@ export function ActivityRow({
     ...(actions.length === 0
       ? []
       : listed
-        ? protocolRunSummary(actions, primaryAction, groups, says)
+        ? protocolRunSummary(listedActions, primaryAction, listedGroups, says)
         : inlineProtocolRuns(groups)),
     ...calls,
   ];
@@ -1898,7 +1913,13 @@ export function ActivityRow({
         age={age}
         figure={figure}
       />
-      {listed && <ProtocolActionList actions={actions} groups={groups} />}
+      {listed && (
+        <ProtocolActionList
+          actions={listedActions}
+          groups={listedGroups}
+          nameEvery={says === undefined}
+        />
+      )}
       {errors}
       <PoolInterpretationNotice interpretation={activity.interpretation} />
       {showParticipants && (

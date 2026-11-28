@@ -5,7 +5,7 @@
 // the transaction page's (its parties' lines name them, and "N more participants" goes there).
 // A feed headed by the activity's own words (the global feed, a token's) is unchanged.
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@/__tests__/utils/test-utils';
+import { fireEvent, render, screen } from '@/__tests__/utils/test-utils';
 import { AssetFeed } from '@/components/asset/asset-feed';
 import type { ActivityProtocolAction, GlobalActivity, ItemDelta } from '@/lib/api';
 import { pagedRead } from '@/__tests__/utils/paged-read';
@@ -729,5 +729,90 @@ describe('a .bit name’s rows beside other accounts’ actions (S2-4)', () => {
         )
       )
     ).toBe('Neighbour registered · .bit Account');
+  });
+});
+
+// Second fix round, READ-S2 S2-8: a row long enough to be listed counted, in its head and in its
+// opened list, the actions its inline form does not name ("Registered · 25 actions", opened
+// ".bit · Registered ×18" among the deposits). The list and its head count the lines the row
+// draws: here the seven deposits, the eighteen registrations said by the headline.
+describe('a listed row counts what its inline form draws (S2-8)', () => {
+  it('on a .bit name’s page: seven deposits listed, its registrations said by the headline', async () => {
+    const own = '0x' + '0a'.repeat(20);
+    const dao = (ckb: number): ActivityProtocolAction => ({
+      protocol: 'dao',
+      protocolName: 'Nervos DAO',
+      action: 'deposit',
+      metadata: { capacity: String(ckb * 100_000_000) },
+    });
+    const confirm = (i: number): ActivityProtocolAction => ({
+      protocol: 'dotbit',
+      protocolName: '.bit',
+      action: 'confirm_proposal',
+      metadata: { accountId: i === 0 ? own : '0x' + (0x1000 + i).toString(16).padStart(40, '0') },
+    });
+    const row = {
+      ...activityRead({
+        txHash: '0x' + 'b2'.repeat(32),
+        blockNumber: 20_000_030,
+        txIndex: 1,
+        timestamp: '1790000030000',
+        isCellbase: false,
+        participants: [
+          {
+            address: seededAddress('71'),
+            lockHash: '0x' + '71'.repeat(32),
+            lockHashPrefix: null,
+            lockKind: '.bit Lock',
+            roles: [],
+            tags: 4,
+            ckbDelta: '-5000000000000',
+            usedDelta: '0',
+            itemDeltas: [
+              { kind: 'identity', identityId: own, standard: 'dotbit', delta: 1, name: 'n0.bit' },
+            ],
+            sent: true,
+          },
+        ],
+        typeCalls: [],
+        lockCalls: [],
+        recognizedTypes: [ITEM_TYPE.dotbit, ITEM_TYPE.dao],
+        protocolActions: [
+          ...Array.from({ length: 7 }, (_, i) => dao(500 + i)),
+          ...Array.from({ length: 18 }, (_, i) => confirm(i)),
+        ],
+      }),
+      itemContext: {
+        itemId: own,
+        action: 'mint',
+        protocolActions: ['dotbit:confirm_proposal'],
+        ringRelink: null,
+        actedOn: 'self',
+        createdCell: null,
+        consumedCell: null,
+      },
+    } as GlobalActivity;
+    render(
+      <AssetFeed
+        queryKey="s2-8-listed"
+        scope="Its whole life"
+        item={{ kind: 'identity', standard: 'dotbit', protocol: 'dotbit' }}
+        loadActivities={async () =>
+          pagedRead({ data: [row], total: 1, limit: 20, hasMore: false, nextCursor: null })
+        }
+        loadTransactions={vi.fn()}
+      />
+    );
+    await screen.findByRole('article');
+    expect(headText()).toBe(
+      'Registered · DAO Deposit · 7 deposits · 3,521 CKB · .bit Account · Nervos DAO'
+    );
+    fireEvent.click(
+      document.querySelector('[data-role="protocol-list-toggle"] button') as HTMLElement
+    );
+    const lines = [...document.querySelectorAll('[data-role="protocol-line"]')].map((l) =>
+      l.textContent!.replace(/\s+/g, ' ').trim()
+    );
+    expect(lines).toEqual([500, 501, 502, 503, 504, 505, 506].map((n) => `${n} CKB locked`));
   });
 });

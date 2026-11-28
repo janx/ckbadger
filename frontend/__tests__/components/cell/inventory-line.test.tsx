@@ -327,6 +327,7 @@ describe('CellInventoryLine (lane U, U6)', () => {
   // Polish lane S, fix round (READ-S S7): by the one writer of a token's name; a class with no
   // on-chain name wrote "null #1400"
   it('names an m-NFT cell of a class with no name by its index alone', async () => {
+    // a partial answer, cast: the line reads only these fields of a token's detail
     vi.mocked(api.getMnftItemDetail).mockResolvedValue({
       nftId: mnft.type.args,
       tokenIndex: 1400,

@@ -24,7 +24,7 @@ import {
 } from '@/__tests__/msw/fixtures/item-producer';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { activityRead, ITEM_TYPE } from '@/__tests__/utils/activity-read';
-import type { GlobalActivity, ItemDelta } from '@/lib/api';
+import type { CollectionFeedActivity, ItemDelta } from '@/lib/api';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
@@ -378,9 +378,9 @@ it('keeps its own cell on a feed line by its role, linked to the cluster’s pag
       updated: 0,
       items: [{ id: spore, change: 'minted' }],
     },
-  } as GlobalActivity;
+  } as CollectionFeedActivity;
   vi.mocked(api.getCollectionActivityFeed).mockResolvedValue(
-    pagedRead({ data: [row], total: 1, limit: 5, hasMore: false, nextCursor: null }) as never
+    pagedRead({ data: [row], total: 1, limit: 5, hasMore: false, nextCursor: null })
   );
   render(<ClusterPage clusterId={id} />);
   const recent = await screen.findByRole('region', { name: 'Recent activity' });

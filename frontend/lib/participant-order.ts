@@ -42,6 +42,15 @@ export type FeedEntity =
 /** Whose items an entity's ids are: a collection's (the ones a row touched), or one item's. */
 export type EntityScope = 'collection' | 'item';
 
+/**
+ * The page's entity as one row is read for it: the entity, and the row's transaction, which a
+ * refusal names with the party (READ-S2 S2-8).
+ */
+export interface RowEntity {
+  entity: FeedEntity;
+  txHash: string;
+}
+
 /** Whether an item change moves the entity. */
 export function movesEntity(item: ItemDelta, entity: FeedEntity): boolean {
   switch (entity.kind) {
@@ -61,6 +70,10 @@ export function movesEntity(item: ItemDelta, entity: FeedEntity): boolean {
 interface Party {
   ckbDelta: string;
   itemDeltas?: readonly ItemDelta[];
+  /** What names the party where it is refused, as a row keys it. */
+  lockHash?: string | null;
+  lockHashPrefix?: string | null;
+  address?: string | null;
 }
 
 /** An item change's exact signed size: a token's raw amount, an object's or identity's ±1. */
@@ -84,13 +97,16 @@ function itemId(item: ItemDelta): string {
  */
 export function entityChange(
   party: Party,
-  entity: FeedEntity | undefined
+  about: RowEntity | undefined
 ): { gave: bigint; got: bigint } {
   const zero = BigInt(0);
-  if (entity === undefined) return { gave: zero, got: zero };
+  if (about === undefined) return { gave: zero, got: zero };
+  const { entity, txHash } = about;
   // a party read for an entity states its items (the route's every drawn party does)
   if (party.itemDeltas === undefined)
-    throw new Error('a party read for the page’s entity states no item changes');
+    throw new Error(
+      `transaction ${txHash}: the party ${party.lockHash ?? party.lockHashPrefix ?? party.address} read for the page’s entity states no item changes`
+    );
   const nets = new Map<string, bigint>();
   for (const item of party.itemDeltas) {
     if (!movesEntity(item, entity)) continue;
@@ -107,8 +123,8 @@ export function entityChange(
 }
 
 /** A party's place: gave the entity, got it, then paid CKB, received CKB, unchanged. */
-function rank(party: Party, entity: FeedEntity | undefined): { group: number; size: bigint } {
-  const { gave, got } = entityChange(party, entity);
+function rank(party: Party, about: RowEntity | undefined): { group: number; size: bigint } {
+  const { gave, got } = entityChange(party, about);
   const zero = BigInt(0);
   if (gave > zero) return { group: 0, size: gave + got };
   if (got > zero) return { group: 1, size: got };
@@ -123,8 +139,8 @@ function rank(party: Party, entity: FeedEntity | undefined): { group: number; si
  * getters, each largest change of it first; then what paid CKB, what received it, what did not
  * change, each largest first; ties keep the API's order. With no entity, the CKB rule alone.
  */
-export function orderParticipants<T extends Party>(participants: T[], entity?: FeedEntity): T[] {
-  const keyed = participants.map((p, i) => ({ p, i, ...rank(p, entity) }));
+export function orderParticipants<T extends Party>(participants: T[], about?: RowEntity): T[] {
+  const keyed = participants.map((p, i) => ({ p, i, ...rank(p, about) }));
   keyed.sort((a, b) => {
     if (a.group !== b.group) return a.group - b.group;
     if (a.size !== b.size) return a.size > b.size ? -1 : 1;
@@ -146,14 +162,14 @@ function magnitude(delta: bigint): bigint {
 export function participantsToShow<T extends Party>(
   participants: T[],
   expanded: boolean,
-  entity?: FeedEntity
+  about?: RowEntity
 ): { shown: T[]; hidden: number } {
-  const ordered = orderParticipants(participants, entity);
+  const ordered = orderParticipants(participants, about);
   if (expanded || ordered.length <= PARTICIPANT_LIMIT) return { shown: ordered, hidden: 0 };
   const largest = new Set(
     participants
       .map((p, i) => {
-        const { gave, got } = entityChange(p, entity);
+        const { gave, got } = entityChange(p, about);
         return { p, i, e: gave + got, m: magnitude(BigInt(p.ckbDelta)) };
       })
       .sort((a, b) =>
