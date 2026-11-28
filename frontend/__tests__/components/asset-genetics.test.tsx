@@ -987,11 +987,11 @@ describe('the lanes’ legend', () => {
           50 + n - 1;
       return (
         <ObjectGeneticsView
-          evidence={evidence as never}
+          evidence={evidence}
           subject="Spore"
-          collection={insights as never}
+          collection={insights}
           collectionName="Genes"
-          lanes={objectLanes(insights as never, 'Genes')!}
+          lanes={objectLanes(insights, 'Genes')!}
         />
       );
     };
@@ -1006,6 +1006,27 @@ describe('the lanes’ legend', () => {
       /^A lane is one gene, a band one of its variants, as wide as its share; past 24 variants, the rarest are one band; this object’s band is lit, from its tick\.$/
     );
     expect(legend.textContent!.length).toBeLessThanOrEqual(170);
+    // eighth round (READ-M7 M7-8): with a run's lane too, both clauses, in the marks' order (the
+    // band, the run's lane, the folded band, the lit band): 207 characters, past the one-clause
+    // budget of 170; no collection on the live store has both (the four whose lanes fold have no run
+    // of numbered genes)
+    const lanes = objectLanes(insights, 'Genes')!;
+    const run = { label: '_a – _c', genes: ['_a', '_b', '_c'], lanes: lanes.rows[0].lanes };
+    rerender(
+      <ObjectGeneticsView
+        evidence={evidence}
+        subject="Spore"
+        collection={insights}
+        collectionName="Genes"
+        lanes={{ ...lanes, rows: [...lanes.rows, run] }}
+        runCounts={new Map([['_a – _c', { state: 'answered', count: 1 }]])}
+      />
+    );
+    const both = legendOf(container);
+    expect(both).toHaveTextContent(
+      /^A lane is one gene, a band one of its variants, as wide as its share; a run’s lane, the objects that carry all its values; past 24 variants, the rarest are one band; this object’s band is lit, from its tick\.$/
+    );
+    expect(both.textContent!.length).toBe(207);
   });
 });
 
@@ -1220,12 +1241,12 @@ describe('what the lanes leave out', () => {
       ...['1', '1', '0', '1'].map((value, i) => ({ name: `_m${i}`, value })),
       { name: '_fit', value: 'xl' },
     ];
-    const lanes = objectLanes(insights as never, 'Genes')!;
+    const lanes = objectLanes(insights, 'Genes')!;
     const { container } = render(
       <ObjectGeneticsView
-        evidence={evidence as never}
+        evidence={evidence}
         subject="Spore"
-        collection={insights as never}
+        collection={insights}
         collectionName="Genes"
         lanes={lanes}
         runCounts={new Map([['_m0 – _m3', { state: 'answered', count: 2 }]])}
