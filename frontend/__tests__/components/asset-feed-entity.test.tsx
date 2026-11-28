@@ -896,7 +896,9 @@ describe('an object’s own page: its rows lead with the object (S8)', () => {
 // collection is not the page's: the cluster's own cell, moving in the transaction, stayed on no
 // line and was counted "1 object of other collections".
 describe('a collection’s page counts only other collections’ objects as theirs (S5)', () => {
-  it('keeps the cluster’s own cell on the line by its name', async () => {
+  // re-pinned on purpose (READ-S2 S2-6): the cell stays on the line by its role, "the cluster’s
+  // cell", linked to the cluster's page (it read as a spore of the cluster, "拯救民主 0xb0b0…")
+  it('keeps the cluster’s own cell on the line by its role', async () => {
     const other = '0x' + 'd1'.repeat(32);
     const cell = (delta: 1 | -1): ItemDelta => ({
       kind: 'object',
@@ -953,13 +955,17 @@ describe('a collection’s page counts only other collections’ objects as thei
     // the party that gave the cluster's cell and the other cluster's spore: the cell on its line
     // by its name, the spore counted
     const giver = line('25');
-    expect(giver.querySelector(`a[href*="${CLUSTER_ID}"]`)).toHaveTextContent(/^0xb0b0/);
+    expect(giver.querySelector(`a[href$="/clusters/${CLUSTER_ID}"]`)).toHaveTextContent(
+      'the cluster’s cell'
+    );
     expect(elsewhere(giver)).toBe('1 object of other collections →');
     // the party that got the minted spore, the cell and the other spore: the cell is the batch's
     // second object of this collection, opened in place, never counted as another collection's
     const getter = line('26');
     expect(elsewhere(getter)).toBe('1 object of other collections →');
     fireEvent.click(within(getter).getByRole('button', { name: /^\+1\smore\sobject$/ }));
-    expect(getter.querySelector(`a[href*="${CLUSTER_ID}"]`)).not.toBeNull();
+    expect(getter.querySelector(`a[href$="/clusters/${CLUSTER_ID}"]`)).toHaveTextContent(
+      'the cluster’s cell'
+    );
   });
 });

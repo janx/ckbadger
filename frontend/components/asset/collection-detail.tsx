@@ -738,8 +738,9 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
               }
               // READ-S S2: the chip a phone row drops is the one every live object shares
               sharedTier={sharedTier(counts, data.liveCount)}
-              // READ-S S5: its own objects stay on a line; other collections' are counted
-              collectionId={id}
+              // READ-S S5: its own objects stay on a line; other collections' are counted, by the
+              // API's own id of the collection, not the address's (READ-S2 S2-6)
+              collectionId={data.collectionId}
               // OB-C9 (CollectionTxs board): the collection's own column, named by it, after Cells.
               context={{
                 label: title,

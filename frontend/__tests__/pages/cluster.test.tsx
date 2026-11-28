@@ -23,6 +23,8 @@ import {
   collectionInsightsProducer,
 } from '@/__tests__/msw/fixtures/item-producer';
 import { pagedRead } from '@/__tests__/utils/paged-read';
+import { activityRead, ITEM_TYPE } from '@/__tests__/utils/activity-read';
+import type { GlobalActivity, ItemDelta } from '@/lib/api';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
@@ -309,4 +311,85 @@ it('draws the page once the top holders have answered, its board in the first dr
   // the board comes in the same draw: its share bar, its rows
   expect(screen.getByRole('img', { name: /^Share of objects:/ })).toBeInTheDocument();
   expect(screen.getByRole('table', { name: 'Top 10 collection holders' })).toBeInTheDocument();
+});
+
+// Polish lane S, second fix round (READ-S2 S2-6): the cluster's own cell, moving in a
+// transaction, stayed on its feed's line as a spore of the cluster reads ("Genes 0x7777…7777
+// departed", linked to /objects/<cluster id>, the same page under another address): it is the
+// cluster's cell, by its role, linked to the cluster's page. (The feed compares objects with the
+// API's own id of the collection, not the address's; an address without "0x" is refused by the
+// page's head before its feed is drawn, so that case is no page's.)
+it('keeps its own cell on a feed line by its role, linked to the cluster’s page', async () => {
+  const spore = '0x' + 'b8'.repeat(32);
+  const cell = (delta: 1 | -1): ItemDelta => ({
+    kind: 'object',
+    objectId: id,
+    delta,
+    collection: { id, name: 'Genes' },
+    class: 'object',
+    composition: null,
+    role: 'cluster',
+  });
+  const party = (seed: string, ckbDelta: string, itemDeltas: ItemDelta[]) => ({
+    address: seededAddress(seed),
+    lockHash: '0x' + seed.repeat(32),
+    lockHashPrefix: null,
+    lockKind: null,
+    roles: [],
+    tags: 2,
+    ckbDelta,
+    usedDelta: '0',
+    itemDeltas,
+    sent: ckbDelta.startsWith('-'),
+  });
+  const row = {
+    ...activityRead({
+      txHash: '0x' + 'c8'.repeat(32),
+      blockNumber: 19_221_899,
+      txIndex: 1,
+      timestamp: '1777000002000',
+      isCellbase: false,
+      participants: [
+        party('25', '-1000', [cell(-1)]),
+        party('26', '999', [
+          {
+            kind: 'object',
+            objectId: spore,
+            delta: 1,
+            collection: { id, name: 'Genes' },
+            class: 'object',
+            composition: 'btc_ckb',
+            role: 'spore',
+          },
+          cell(1),
+        ]),
+      ],
+      typeCalls: [],
+      lockCalls: [],
+      recognizedTypes: [ITEM_TYPE.spore],
+      protocolActions: [],
+    }),
+    collectionContext: {
+      action: 'mint',
+      minted: 1,
+      burned: 0,
+      transferred: 0,
+      remadeSameLock: 0,
+      updated: 0,
+      items: [{ id: spore, change: 'minted' }],
+    },
+  } as GlobalActivity;
+  vi.mocked(api.getCollectionActivityFeed).mockResolvedValue(
+    pagedRead({ data: [row], total: 1, limit: 5, hasMore: false, nextCursor: null }) as never
+  );
+  render(<ClusterPage clusterId={id} />);
+  const recent = await screen.findByRole('region', { name: 'Recent activity' });
+  await within(recent).findByText('Minted 1');
+  expect(recent.querySelector('[data-role="objects-elsewhere"]')).toBeNull();
+  const giver = recent
+    .querySelector(`[data-party^="0x${'25'.repeat(32)}"]`)!
+    .closest('[data-role="participant"]') as HTMLElement;
+  const link = within(giver).getByRole('link', { name: 'the cluster’s cell' });
+  expect(link).toHaveAttribute('href', expect.stringMatching(new RegExp(`/clusters/${id}$`)));
+  expect(giver).toHaveTextContent(/the cluster’s cell departed/);
 });

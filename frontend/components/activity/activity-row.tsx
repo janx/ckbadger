@@ -1108,6 +1108,13 @@ function ItemsOnLine({
     i.kind === 'object' &&
     entityItemName !== undefined &&
     i.collection?.id.toLowerCase() === entityItemName.collectionId.toLowerCase();
+  // the cluster's own cell on its page, by its role, never as one of its spores reads (READ-S2
+  // S2-6: "Genes 0x7777…7777 departed")
+  const clusterCell = (i: ItemDelta) =>
+    pageCollection !== null &&
+    i.kind === 'object' &&
+    i.role === 'cluster' &&
+    i.objectId.toLowerCase() === pageCollection;
   const objects = line.filter((i) => i.kind === 'object');
   const foldable = foldObjects && objects.length >= 2;
   const folded = foldable && !open;
@@ -1124,8 +1131,16 @@ function ItemsOnLine({
           showComposition={showComposition}
           quiet={quiet(item)}
           className={className}
-          name={pageNamed(item) ? entityItemName?.name(item, phone ? 'number' : 'full') : undefined}
-          bare={phone && item.kind === 'object' && (own(item) || pageNamed(item))}
+          name={
+            clusterCell(item)
+              ? 'the cluster’s cell'
+              : pageNamed(item)
+                ? entityItemName?.name(item, phone ? 'number' : 'full')
+                : undefined
+          }
+          bare={
+            phone && item.kind === 'object' && (own(item) || pageNamed(item) || clusterCell(item))
+          }
         />
       ))}
       {/* the rest of the batch inside the line: FoldToggle's inline form, which stays and folds

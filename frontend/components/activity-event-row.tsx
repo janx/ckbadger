@@ -4,6 +4,7 @@ import { type ReactElement, type ReactNode } from 'react';
 import Link from '@/components/ui/link';
 import { ErrorBoundary } from '@/components/error-boundary';
 import {
+  getClusterDetailHref,
   getObjectDetailHref,
   getIdentityItemDetailHref,
   getTokenDetailHref,
@@ -305,7 +306,13 @@ export function ItemDeltaFact({
           {/* the id is the unit (ShortId); the collection's name is words (A4 Chrome sweep) */}
           {name === undefined && !bare && (collectionName ? `${collectionName} ` : 'object ')}
           <Link
-            href={getObjectDetailHref(item.objectId)}
+            // a cluster's cell, its cluster's page (READ-S2 S2-6: /objects/<cluster id> drew the
+            // same page under another address)
+            href={
+              item.role === 'cluster'
+                ? getClusterDetailHref(item.objectId)
+                : getObjectDetailHref(item.objectId)
+            }
             look="inline"
             onClick={(e) => e.stopPropagation()}
           >
