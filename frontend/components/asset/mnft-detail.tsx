@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { api, isNotFoundApiError, type MnftItemDetail } from '@/lib/api';
 import { isBadRequestApiError } from '@/lib/api-errors';
 import { hexBytes } from '@/lib/hex-bytes';
+import { clipLabel } from '@/lib/shorten';
 import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
 import { eventHeadword, eventWord } from '@/lib/event-words';
 import { getMnftClassDetailHref } from '@/lib/detail-routes';
@@ -48,6 +49,7 @@ import { OffChainPicture } from '@/components/asset/off-chain-picture';
 import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
+import { transfersOf } from '@/lib/version-change';
 
 export function MnftTokenIdentity({ id }: { id: string }) {
   const bytes = hexBytes(id, 'm-NFT token ID');
@@ -91,26 +93,40 @@ export function MnftTokenIdentity({ id }: { id: string }) {
  * as a Spore object's picture is. It was a box in the body, its two lines on two centre axes, the
  * right 45 % of it empty.
  */
+/**
+ * The most characters of a data: renderer's declared type the page writes, its ellipsis counted
+ * (READ-M3 M3-2; cut by `clipLabel`, the one cut of a label).
+ */
+const DATA_TYPE_SHOWN = 64;
+
 export function MnftRenderer({ renderer, subject }: { renderer: string | null; subject: string }) {
   if (renderer === null || renderer.trim() === '')
     return <p className="text-text text-small">No class renderer recorded.</p>;
   const picture = pictureAt(renderer);
-  // a data: renderer is on CKB: said by its type and size, never printed (second fix round, READ-M2
-  // M2-10: a renderer may be 64 KB)
-  const data = /^data:([^;,]*)(;[^,]*)?,([\s\S]*)$/i.exec(renderer.trim());
-  if (data) {
-    const base64 = /;base64$/i.test(data[2] ?? '');
-    const payload = data[3].replace(/\s/g, '');
-    const size = base64
-      ? formatCount(
-          (payload.length * 3) / 4 - (payload.endsWith('==') ? 2 : payload.endsWith('=') ? 1 : 0),
-          'byte'
-        )
-      : formatCount(data[0].length, 'character');
+  // a data: renderer is said by what the page knows without decoding it: its length in characters
+  // and its declared type, bounded and breakable; one with no comma as what it is (third fix
+  // round, READ-M3 M3-2: its size was computed from its payload, and an unpadded one threw in
+  // render and took the token page down). Read by index, no expression over the text.
+  const value = renderer.trim();
+  if (value.slice(0, 5).toLowerCase() === 'data:') {
+    const length = formatCount(value.length, 'character');
+    const comma = value.indexOf(',');
+    if (comma < 0)
+      return (
+        <p className="text-text text-small max-w-measure">
+          Its class’s renderer is a data: address with no comma, {unitText(length)}, which names no
+          file.
+        </p>
+      );
+    const head = value.slice(5, comma);
+    const semicolon = head.indexOf(';');
+    const type = (semicolon < 0 ? head : head.slice(0, semicolon)) || 'text/plain';
     return (
       <p className="text-text text-small max-w-measure">
-        Its class’s renderer is on CKB, a data: address of {data[1] || 'text/plain'},{' '}
-        {unitText(size)}.
+        Its class’s renderer is a data: address of{' '}
+        {/* the one cut of a label, by graphemes, the ellipsis counted in the budget */}
+        <span className="[overflow-wrap:anywhere]">{clipLabel(type, DATA_TYPE_SHOWN)}</span>,{' '}
+        {unitText(length)}.
       </p>
     );
   }
@@ -251,7 +267,12 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
           !(current && cell.txHash === current.txHash && cell.outputIndex === current.outputIndex)
       )
     : [];
-  const moves = history ? history.data.length - 1 : null;
+  // the head counts what the rows say: a transfer is a version whose lock changed (third fix round,
+  // READ-M3 M3-3: it counted every cell spent and made again, "2 transfers since issue" over rows
+  // with one); "Last moved" the last of them
+  const transfers = history ? transfersOf(history.data) : null;
+  const moves = transfers ? transfers.length : null;
+  const moved = transfers?.at(-1);
   const characteristic = hexBytes(item.characteristicHex, 'm-NFT characteristic');
   const classHref = getMnftClassDetailHref(item.class.classId);
   const className = item.class.name ?? 'm-NFT class';
@@ -442,17 +463,14 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               ? [
                   {
                     label: 'Last moved',
-                    title:
-                      last && moves
-                        ? `last moved ${formatUtc8DateTime(last.timestamp)}`
-                        : undefined,
+                    title: moved ? `last moved ${formatUtc8DateTime(moved.timestamp)}` : undefined,
                     value:
                       last && moves !== null ? (
                         moves === 0 ? (
                           <span className="text-text">never</span>
                         ) : (
-                          <AppLink look="key" href={`/cell/${last.txHash}-${last.outputIndex}`}>
-                            <Utc8Date timestamp={last.timestamp} />
+                          <AppLink look="key" href={`/cell/${moved!.txHash}-${moved!.outputIndex}`}>
+                            <Utc8Date timestamp={moved!.timestamp} />
                           </AppLink>
                         )
                       ) : (
@@ -465,8 +483,8 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                         ) : (
                           <>
                             <span className="text-text">
-                              <AppLink look="inline" href={`/blocks/${last.blockNumber}`}>
-                                {formatBlockNumber(last.blockNumber)}
+                              <AppLink look="inline" href={`/blocks/${moved!.blockNumber}`}>
+                                {formatBlockNumber(moved!.blockNumber)}
                               </AppLink>
                             </span>{' '}
                             ·{' '}

@@ -1,27 +1,31 @@
 /**
  * Where an object's picture is, when it is not on CKB (polish 2026-11-26, finding 4.6, ruling 5:
  * the page says where the image is; one click loads it in place; nothing is remembered). The one
- * place that decides it, for a Spore object and an m-NFT class's renderer alike:
+ * place that decides it, for a Spore object and an m-NFT class's renderer alike. The rule, in this
+ * order, each step final (`objectPicture`; third fix round, READ-M3 M3-8 c):
  *
- * - a DOB/1 picture is its decoder's SVG (the `IMAGE` output); its layers are the URIs it draws.
- *   Layers that are all Bitcoin inscriptions make a picture the page can draw on a click
- *   (`layered`); a layer anywhere else makes it a picture that is said, not loaded; an SVG with no
- *   layer off CKB is no off-chain picture (the page draws it from CKB);
- * - a DOB/0 picture is named by its render hints: `prev.type` "image", `prev.bg` the image;
- * - a picture the page draws from CKB (`drawsOnCkb`: the cell's own image or SVG, the decoder's
- *   stored image, its render) is no off-chain picture (fix round, READ-M M2: an on-chain SVG whose
- *   root names the xlink namespace lost its picture to "a file on a web server, www.w3.org");
- * - otherwise a source the API read out of a decoded DOB's traits (`DOB_TRAIT_SOURCES`), never a
- *   string found in a content (the indexer lists every URI-shaped string of a text-like content).
+ * - a DOB/1 decoder's `IMAGE` trait that opens an SVG decides alone: read by the browser's XML
+ *   parser (`readSvg`, at most `IMAGE_TRAIT_CHARS`), its layers are the addresses its `image`,
+ *   `feImage` and `use` elements draw. Layers that are all Bitcoin inscriptions make a picture the
+ *   page draws on a click (`layered`); a layer anywhere else makes one that is said, not loaded
+ *   (`elsewhere`); an SVG with no layer off CKB is none (the page draws what it can from CKB); one
+ *   the parser cannot read is said so (`unreadable`);
+ * - else a DOB/0's render hint names it: `prev.bg` with `prev.type` "image" (`pictureAt`);
+ * - else there is none. A media source the indexer found in a content's text or a trait's words
+ *   names no picture (second fix round, READ-M2 M2-4: the last branch that took one is gone).
  *
- * A source is then one Bitcoin inscription, a file at an http(s) address, or somewhere this page
- * names no way to load from (IPFS, Arweave, a list of inscriptions that names no one picture). A
- * `data:` or `ckbfs:` address is the cell's own bytes, on CKB: never a picture elsewhere.
+ * An address (`pictureAt`) is then one Bitcoin inscription, a file at an http(s) address, or
+ * somewhere this page names no way to load from (IPFS, Arweave, a list of inscriptions that names
+ * no one picture). A `data:` or `ckbfs:` address is the cell's own bytes, or a file on CKB: never
+ * a picture elsewhere. The caller (`ObjectMedia`) draws what it can from CKB (the cell's own image
+ * or SVG, the decoder's stored image, its render) only where this rule names no picture and reads
+ * no `IMAGE` it cannot read.
  */
 import { parseBtcfsUri, type BtcfsInscription } from '@/lib/btcfs';
 import {
   fetchTransactionHex,
   readInscription,
+  Refused,
   type InscriptionFile,
 } from '@/lib/btcfs-inscription';
 
@@ -63,18 +67,77 @@ export function pictureAt(uri: string): ObjectPicture | null {
   return null;
 }
 
-const SVG = /^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/i;
+/** Whether a trait's head opens an SVG document (its root `svg`, with or without a prefix). */
+const SVG = /^\s*(<\?xml[^>]*>\s*)?<([A-Za-z_][\w.-]*:)?svg[\s>]/;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const XLINK_NS = 'http://www.w3.org/1999/xlink';
+
 /**
- * A layer of a DOB/1 SVG: the address an `<image>`, `<feImage>` or `<use>` draws (second fix round,
- * READ-M2 M2-4: every `href` was taken, so an `<a href>` around a picture on CKB made it "a file
- * outside CKB"). The element is matched to its first `>`; the address is its `href` or `xlink:href`.
+ * The longest `IMAGE` trait this page reads: 262,144 characters (256 KB, the bound of an SVG the
+ * page draws from a cell; the live ones run from 214 to 22,883). A longer one is said unreadable.
  */
-const LAYER = /<(?:image|feImage|use)\b[^>]*?\s(?:xlink:)?href\s*=\s*(["'])(.*?)\1/gi;
+export const IMAGE_TRAIT_CHARS = 262_144;
+
+/** What the rule says of an object's picture: a picture, or an `IMAGE` trait it cannot read. */
+export type PictureReading = ObjectPicture | { kind: 'unreadable'; why: string };
+
+/**
+ * An `IMAGE` trait read by the browser's own XML parser (third fix round, READ-M3 M3-4 with M3-7):
+ * a document of its own, never inserted anywhere, so it loads nothing and runs nothing (established
+ * in Chrome: no connection to a listener from an `<image>`, a `<use>`, a `<script>`, an XHTML
+ * `<img>`, an `@import`, an `xml-stylesheet`, an external entity or DTD; an entity bomb is a parse
+ * error), in linear time (a 1 MB adversarial text 5 ms in Chrome). It replaced an expression that
+ * ran in quadratic time in render (438 KB: 5.4 s) and read comments, CDATA and upper case as layers.
+ */
+function readSvg(markup: string): Document | string {
+  if (markup.length > IMAGE_TRAIT_CHARS)
+    return `its IMAGE trait is longer than this page reads (${IMAGE_TRAIT_CHARS.toLocaleString('en-US')} characters)`;
+  const doc = new DOMParser().parseFromString(markup, 'image/svg+xml');
+  const root = doc.documentElement;
+  if (
+    doc.getElementsByTagName('parsererror').length > 0 ||
+    root?.localName !== 'svg' ||
+    root.namespaceURI !== SVG_NS
+  )
+    return 'its IMAGE trait is not well-formed SVG';
+  return doc;
+}
+
+/**
+ * A layer of a DOB/1 SVG: an `image`, `feImage` or `use` element in the SVG namespace, as XML reads
+ * it (any prefix, any case of its attributes' values, character references decoded); its address
+ * its `href`, else its `xlink:href` (the order a browser draws them in).
+ */
+function layerElements(doc: Document): { element: Element; attribute: Attr }[] {
+  const out: { element: Element; attribute: Attr }[] = [];
+  for (const name of ['image', 'feImage', 'use'])
+    for (const element of Array.from(doc.getElementsByTagNameNS(SVG_NS, name))) {
+      const attribute =
+        element.getAttributeNodeNS(null, 'href') ?? element.getAttributeNodeNS(XLINK_NS, 'href');
+      if (attribute) out.push({ element, attribute });
+    }
+  return out;
+}
+
+/** Each `IMAGE` text read once (memoised by the text; a few kept, the oldest dropped first). */
+const READ = new Map<string, PictureReading | null>();
+const READ_KEPT = 16;
 
 /** The picture a DOB/1 decoder's SVG draws: null when it draws nothing from off CKB. */
-function layeredPicture(markup: string): ObjectPicture | null {
-  const external = [...markup.matchAll(LAYER)]
-    .map((m) => m[2].trim())
+function layeredPicture(markup: string): PictureReading | null {
+  const known = READ.get(markup);
+  if (known !== undefined) return known;
+  const reading = readImageTrait(markup);
+  if (READ.size >= READ_KEPT) READ.delete(READ.keys().next().value!);
+  READ.set(markup, reading);
+  return reading;
+}
+
+function readImageTrait(markup: string): PictureReading | null {
+  const doc = readSvg(markup);
+  if (typeof doc === 'string') return { kind: 'unreadable', why: doc };
+  const external = layerElements(doc)
+    .map(({ attribute }) => attribute.value.trim())
     .filter((href) => !ON_CKB.test(href) && !href.startsWith('#'));
   if (external.length === 0) return null;
   const layers: BtcfsInscription[] = [];
@@ -114,10 +177,11 @@ export function onCkbAt(
  */
 export function objectPicture(
   traits: readonly { name: string; value: string }[] | undefined
-): ObjectPicture | null {
+): PictureReading | null {
   const trait = (name: string) => traits?.find((t) => t.name === name)?.value;
   const image = trait('IMAGE');
-  if (image !== undefined && SVG.test(image)) return layeredPicture(image);
+  // whether it is an SVG, read from its head alone: the expression never meets the whole text
+  if (image !== undefined && SVG.test(image.slice(0, 1024))) return layeredPicture(image);
   const background = trait('prev.bg');
   if (trait('prev.type') === 'image' && background !== undefined) return pictureAt(background);
   return null;
@@ -153,34 +217,56 @@ export function pictureLayers(
 export const REQUEST_LIMIT_MS = 20_000;
 
 /**
- * The most hex characters one click reads across its answers: 16,000,000, two transactions as
- * large as a block holds (each answer is bounded on its own at 8,000,000, `MAX_TX_HEX`). With at
- * most 16 transactions a picture (`PICTURE_LAYERS`), one click asks at most 16 requests of at most
- * 20 s each, and reads at most this.
+ * The most hex characters one plate reads across its answers, for its life: 16,000,000, two
+ * transactions as large as a block holds (each answer is bounded on its own at 8,000,000,
+ * `MAX_TX_HEX`). What the plate holds counts, so a click after a failure does not begin it anew
+ * (third fix round, READ-M3 M3-6 a: it was a click's, so three clicks held 35,080 of a bound of
+ * 16,000 scaled); a picture holds at most this, a plate asks at most 16 transactions
+ * (`PICTURE_LAYERS`), each request at most 20 s.
  */
-export const CLICK_HEX = 16_000_000;
+export const PICTURE_HEX = 16_000_000;
 
-/** A request that had no answer within `REQUEST_LIMIT_MS`. */
+/** What a plate has left of `PICTURE_HEX`, taken from as its answers are read. */
+export interface PictureBudget {
+  left: number;
+  total: number;
+}
+
+/** A plate's bound, whole: made once for the plate's life. */
+export const pictureBudget = (): PictureBudget => ({ left: PICTURE_HEX, total: PICTURE_HEX });
+
+/**
+ * A request that had no answer within `REQUEST_LIMIT_MS`; `answered` when the host's answer had
+ * begun and was not finished (READ-M3 M3-6 b).
+ */
 export class RequestTimeout extends Error {
-  constructor() {
-    super(`no answer within ${REQUEST_LIMIT_MS / 1000} seconds`);
+  constructor(readonly answered: boolean) {
+    super(
+      `${answered ? 'answer not finished' : 'no answer'} within ${REQUEST_LIMIT_MS / 1000} seconds`
+    );
   }
 }
 
 /** `run`, with its own time limit and the click's abort joined to it. */
-async function oneRequest<T>(click: AbortSignal, run: (signal: AbortSignal) => Promise<T>) {
+async function oneRequest<T>(
+  click: AbortSignal,
+  run: (signal: AbortSignal, answered: () => void) => Promise<T>
+) {
   const own = new AbortController();
   const stop = () => own.abort();
   click.addEventListener('abort', stop);
   let late = false;
+  let answered = false;
   const timer = setTimeout(() => {
     late = true;
     own.abort();
   }, REQUEST_LIMIT_MS);
   try {
-    return await run(own.signal);
+    return await run(own.signal, () => {
+      answered = true;
+    });
   } catch (error) {
-    if (late) throw new RequestTimeout();
+    if (late) throw new RequestTimeout(answered);
     throw error;
   } finally {
     clearTimeout(timer);
@@ -192,7 +278,7 @@ async function oneRequest<T>(click: AbortSignal, run: (signal: AbortSignal) => P
  * Reads, on the reader's click (`OffChainPicture`), the layers of a picture not yet in `files`:
  * each transaction once (the layers grouped by it; two layers of one transaction were two GETs of
  * it), one request at a time, each with its own time limit, the click's bytes bounded
- * (`CLICK_HEX`); `onRead` hears how many of the picture's layers are read after each answer. A
+ * (`PICTURE_HEX`, the plate's `budget` for its life); `onRead` hears how many of the picture's layers are read after each answer. A
  * failure ends the read; what was read stays in `files` for the next click (READ-M2 M2-5). Each
  * inscription is read out of its transaction as the host sent it (`readInscription`).
  */
@@ -200,23 +286,34 @@ export async function readLayers(
   picture: Extract<ObjectPicture, { kind: 'inscription' | 'layered' }>,
   network: string,
   files: ReadFiles,
+  budget: PictureBudget,
   signal: AbortSignal,
   onRead: (read: number) => void
 ): Promise<void> {
   const layers = pictureLayers(picture);
   // a bounded number of layers (fix round, READ-M M7)
   if (layers.length > PICTURE_LAYERS)
-    throw new Error(
+    throw new Refused(
       `the picture names ${layers.length} layers; this page reads at most ${PICTURE_LAYERS}`
     );
   const missing = new Map<string, BtcfsInscription[]>();
   for (const layer of layers)
     if (!files.has(layerKey(layer)))
       missing.set(layer.txid, [...(missing.get(layer.txid) ?? []), layer]);
-  const budget = { left: CLICK_HEX, total: CLICK_HEX };
   for (const [txid, wanted] of missing) {
-    const raw = await oneRequest(signal, (own) => fetchTransactionHex(txid, network, own, budget));
-    for (const layer of wanted) files.set(layerKey(layer), readInscription(raw, layer));
+    const raw = await oneRequest(signal, (own, answered) =>
+      fetchTransactionHex(txid, network, own, budget, answered)
+    );
+    for (const layer of wanted) {
+      // the host's whole answer, refused: another click would ask for the same (READ-M3 M3-6 d)
+      let file: InscriptionFile;
+      try {
+        file = readInscription(raw, layer);
+      } catch (refused) {
+        throw new Refused((refused as Error).message);
+      }
+      files.set(layerKey(layer), file);
+    }
     onRead(layers.filter((layer) => files.has(layerKey(layer))).length);
   }
 }
@@ -232,19 +329,23 @@ export function composePicture(
 ): PictureFile {
   const fileOf = (layer: BtcfsInscription) => {
     const file = files.get(layerKey(layer));
-    if (!file) throw new Error(`the layer ${layerKey(layer)} is not read`);
+    if (!file) throw new Refused(`the layer ${layerKey(layer)} is not read`);
     return file;
   };
   if (picture.kind === 'inscription') return fileOf(picture.inscription);
-  const svg = picture.markup.replace(LAYER, (whole, _quote: string, href: string) => {
-    const inscription = parseBtcfsUri(href.trim());
-    if (!inscription) return whole;
+  // each layer's address written as its file's data: address, into a document of the picture's
+  // own text read anew (never inserted), then serialized: the SVG the plate's <img> draws
+  const doc = readSvg(picture.markup);
+  if (typeof doc === 'string') throw new Refused(doc);
+  for (const { attribute } of layerElements(doc)) {
+    const inscription = parseBtcfsUri(attribute.value.trim());
+    if (!inscription) continue;
     if (!picture.layers.some((l) => l.txid === inscription.txid && l.index === inscription.index))
-      throw new Error(`a layer ${href} is not among the picture's layers`);
+      throw new Refused(`a layer ${attribute.value} is not among the picture's layers`);
     const file = fileOf(inscription);
-    // a replacement by function: nothing in it is read as a pattern (`$&`; READ-M M6)
-    return whole.replace(href, () => dataUrl(file.mediaType, file.bytes));
-  });
+    attribute.value = dataUrl(file.mediaType, file.bytes);
+  }
+  const svg = new XMLSerializer().serializeToString(doc);
   return { mediaType: 'image/svg+xml', bytes: new TextEncoder().encode(svg) };
 }
 
@@ -296,7 +397,7 @@ const RASTER = new Set([
 export function pictureSrc(file: PictureFile): { src: string; objectUrl: boolean } {
   if (file.mediaType === 'image/svg+xml')
     return { src: dataUrl(file.mediaType, file.bytes), objectUrl: false };
-  if (!RASTER.has(file.mediaType)) throw new Error(`this page draws no ${file.mediaType} file`);
+  if (!RASTER.has(file.mediaType)) throw new Refused(`this page draws no ${file.mediaType} file`);
   return {
     src: URL.createObjectURL(new Blob([file.bytes], { type: file.mediaType })),
     objectUrl: true,

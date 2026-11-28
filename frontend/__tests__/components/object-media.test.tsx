@@ -1,5 +1,5 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { render, screen, within } from '@/__tests__/utils/test-utils';
+import { fireEvent, render, screen, within } from '@/__tests__/utils/test-utils';
 import { ObjectMedia } from '@/components/asset/object-media';
 import type { SporeDetail, SporeDobDecoded } from '@/lib/api';
 import { bitcoinTxHref, omigaDobHref, parseBtcfsUri } from '@/lib/btcfs';
@@ -267,13 +267,26 @@ it('reads the btcfs scheme case-insensitively, as the indexer classifies it (#8)
     `https://test.omiga.io/info/dobs/${object.typeScriptHash}`
   );
 });
+// re-pinned on purpose (third fix round, READ-M3 M3-8 b): the object names its picture, so there is
+// a plate on testnet to say it is not loaded (with no decoded traits there was none, and "no
+// control" held of nothing)
 it('follows the page network: no mainnet links from a testnet object (#8)', () => {
-  render(
+  const { container } = render(
     <MemoryRouter initialEntries={['/testnet/objects/x']}>
       <Routes>
-        <Route path="/:network/*" element={<ObjectMedia object={object} contentHex={null} />} />
+        <Route
+          path="/:network/*"
+          element={
+            <ObjectMedia object={object} contentHex={null} decoded={namedBy(`btcfs://${txid}i0`)} />
+          }
+        />
       </Routes>
     </MemoryRouter>
+  );
+  const plate = container.querySelector('[data-off-chain-picture]');
+  expect(plate).not.toBeNull();
+  expect(plate).toHaveTextContent(
+    'The Bitcoin network of testnet inscriptions is not established, so it is not loaded here.'
   );
   // Which Bitcoin network testnet DOB inscriptions name is not established: no explorer link.
   expect(screen.getByRole('region', { name: 'Object media' })).toHaveTextContent(
@@ -451,7 +464,130 @@ it('says where a picture on CKB at a ckbfs:// address is, which this page does n
   );
   const box = screen.getByRole('figure');
   expect(box).toHaveTextContent(
-    'Its image is on CKB, at ckbfs://ab12cd34i0, which this page does not draw.'
+    // re-pinned on purpose (third fix round, READ-M3 M3-8 f): a trait names the address; the page
+    // has read no such cell ("Its image is on CKB, at …" stated it as fact)
+    'It names its image at ckbfs://ab12cd34i0, a file on CKB, which this page does not draw.'
   );
   expect(box).not.toHaveTextContent('No renderable media available.');
+});
+
+// Third fix round (READ-M3 M3-4): an IMAGE trait anyone can write does not freeze the page. A text
+// of 1 MB that opens an SVG and goes on `<image <image …` ran the layer expression for about half a
+// minute in render; it is read by the XML parser on a bounded text, and said where it cannot be.
+it('draws the media column at once for a 1 MB adversarial IMAGE trait, saying it cannot read it', () => {
+  const huge = `<svg xmlns="http://www.w3.org/2000/svg" ` + '<image '.repeat(150_000);
+  const t0 = performance.now();
+  render(
+    <ObjectMedia
+      object={{
+        ...object,
+        contentType: 'dob/1',
+        mediaProfile: { tier: 'pure_ckb', sources: [], issues: [] },
+      }}
+      contentHex="0x00"
+      decoded={{ ...namedBy('ipfs://unused'), traits: [{ name: 'IMAGE', value: huge }] }}
+    />
+  );
+  expect(performance.now() - t0).toBeLessThan(3000);
+  expect(screen.getByRole('figure')).toHaveTextContent(
+    'This page cannot read the picture’s layers: its IMAGE trait is longer than this page reads (262,144 characters).'
+  );
+});
+
+it('says an IMAGE trait that is no well-formed SVG, and draws no layer of it', () => {
+  render(
+    <ObjectMedia
+      object={{
+        ...object,
+        contentType: 'dob/1',
+        mediaProfile: { tier: 'pure_ckb', sources: [], issues: [] },
+      }}
+      contentHex="0x00"
+      decoded={{
+        ...namedBy('ipfs://unused'),
+        traits: [
+          {
+            name: 'IMAGE',
+            value: `<svg xmlns="http://www.w3.org/2000/svg"><image href="btcfs://${'a'.repeat(64)}i0"></svg>`,
+          },
+        ],
+      }}
+    />
+  );
+  expect(screen.getByRole('figure')).toHaveTextContent(
+    'This page cannot read the picture’s layers: its IMAGE trait is not well-formed SVG.'
+  );
+  expect(screen.queryByRole('button')).toBeNull();
+});
+
+// Third fix round (READ-M3 M3-5): an on-chain SVG is drawn as an image, which reads it as XML; one
+// a browser does not draw (not well-formed, no SVG namespace) said so where it would stand, with no
+// broken-image mark and no frame, tilt or glow around nothing; on both previews (the flat one and
+// the fully on-chain one with its tilt).
+describe('an SVG on CKB that a browser does not draw as an image', () => {
+  const svgHex = (markup: string) =>
+    '0x' +
+    Array.from(new TextEncoder().encode(markup), (b) => b.toString(16).padStart(2, '0')).join('');
+  for (const tier of ['pure_ckb', 'unknown'] as const)
+    it(`says so in the placeholder, on the ${tier === 'pure_ckb' ? 'on-chain' : 'flat'} preview`, () => {
+      render(
+        <ObjectMedia
+          object={{
+            ...object,
+            contentType: 'image/svg+xml',
+            mediaProfile: { tier, sources: [], issues: [] },
+          }}
+          contentHex={svgHex('<svg><rect width="1" height="1"/></svg>')}
+        />
+      );
+      const img = screen.getByRole('img', { name: 'Spore SVG preview' });
+      // the on-chain preview stands in its glow before the error
+      if (tier === 'pure_ckb')
+        expect(document.querySelector('.preview-ambient-glow')).not.toBeNull();
+      fireEvent.error(img);
+      expect(screen.queryByRole('img', { name: 'Spore SVG preview' })).toBeNull();
+      const figure = screen.getByRole('figure', { name: 'No picture shown here' });
+      expect(figure).toHaveTextContent(
+        'Its content is an SVG on CKB that a browser does not draw as an image.'
+      );
+      // no tilt surface or glow left around the sentence
+      expect(document.querySelector('.preview-ambient-glow')).toBeNull();
+      expect(document.querySelector('[style*="perspective"]')).toBeNull();
+    });
+});
+
+// Third fix round (READ-M3 M3-8 a): READ-M M2's first case, drawn. An on-chain SVG whose root names
+// the xlink namespace: the indexer lists the namespace, found in its text, as a payload_text source
+// of http; the page draws the SVG from CKB and says nothing of a file on a web server.
+it('draws an on-chain SVG whose text names a URI, with no plate', () => {
+  const svg =
+    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><rect width="9" height="9"/></svg>';
+  const hex =
+    '0x' +
+    Array.from(new TextEncoder().encode(svg), (b) => b.toString(16).padStart(2, '0')).join('');
+  const { container } = render(
+    <ObjectMedia
+      object={{
+        ...object,
+        contentType: 'image/svg+xml',
+        mediaProfile: {
+          tier: 'centralized_mixture',
+          sources: [
+            {
+              uri: 'http://www.w3.org/1999/xlink',
+              scheme: 'http',
+              sourceLocation: 'payload_text',
+              dependencyTier: 'centralized_mixture',
+            },
+          ],
+          issues: [],
+        },
+      }}
+      contentHex={hex}
+    />
+  );
+  expect(screen.getByRole('img', { name: 'Spore SVG preview' })).toBeInTheDocument();
+  expect(container.querySelector('[data-off-chain-picture]')).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Load the image' })).toBeNull();
+  expect(container.textContent).not.toMatch(/www\.w3\.org.*not on CKB|not on CKB/);
 });

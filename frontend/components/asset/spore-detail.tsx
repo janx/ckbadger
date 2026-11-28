@@ -53,6 +53,7 @@ import { NoteCount, unitNode } from '@/components/ui/units';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { PartReadError } from '@/components/read-failure';
 import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
+import { transfersOf } from '@/lib/version-change';
 
 export interface SporeDetailViewProps {
   object: SporeDetail;
@@ -168,7 +169,11 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
     ].some(isAwaited)
   );
   if (!firstDraw) return <DetailSkeletonPage />;
-  const moves = history ? history.length - 1 : null;
+  // the head counts what the rows say: a transfer is a version whose lock changed (third fix round,
+  // READ-M3 M3-3: it counted every cell spent and made again); "Last moved" the last of them
+  const transfers = history ? transfersOf(history) : null;
+  const moves = transfers ? transfers.length : null;
+  const moved = transfers?.at(-1);
   // Consistency round C7: the rail's facts as the metrics row under the hero (R13 — a value and
   // its inline note; a time of day and the minter's full address stay in the item's title).
   const metrics: AssetMetric[] = [
@@ -253,13 +258,13 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
     },
     {
       label: 'Last moved',
-      title: last && moves ? `last moved ${formatUtc8DateTime(last.timestamp)}` : undefined,
+      title: moved ? `last moved ${formatUtc8DateTime(moved.timestamp)}` : undefined,
       value:
         last && moves !== null ? (
           moves === 0 ? (
             <span className="text-text">never</span>
           ) : (
-            formatUtc8Date(last.timestamp)
+            formatUtc8Date(moved!.timestamp)
           )
         ) : (
           <span className="text-text">Loading cell history…</span>
@@ -271,8 +276,8 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
           ) : (
             <>
               <span className="text-text">
-                <AppLink look="inline" href={`/blocks/${last.blockNumber}`}>
-                  {formatBlockNumber(last.blockNumber)}
+                <AppLink look="inline" href={`/blocks/${moved!.blockNumber}`}>
+                  {formatBlockNumber(moved!.blockNumber)}
                 </AppLink>
               </span>{' '}
               ·{' '}

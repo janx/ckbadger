@@ -1,6 +1,6 @@
 import { bytes, envelope, transaction } from '@/__tests__/utils/bitcoin-tx';
 import { fetchTransactionHex, MAX_TX_HEX, readInscription } from '@/lib/btcfs-inscription';
-import { PICTURE_LAYERS, readLayers } from '@/lib/object-picture';
+import { PICTURE_LAYERS, pictureBudget, readLayers } from '@/lib/object-picture';
 
 // Fix round (READ-M M7): a click always ends. What a click asks of another host is bounded and
 // each bound is named in the failure it causes: the bytes read (a Bitcoin transaction is at most
@@ -45,6 +45,7 @@ describe('the bounds of what a click reads', () => {
         { kind: 'layered', markup: '<svg/>', layers },
         'mainnet',
         new Map(),
+        pictureBudget(),
         new AbortController().signal,
         () => {}
       )
@@ -80,6 +81,7 @@ describe('the bounds of what a click reads', () => {
       },
       'mainnet',
       new Map(),
+      pictureBudget(),
       new AbortController().signal,
       () => {}
     );

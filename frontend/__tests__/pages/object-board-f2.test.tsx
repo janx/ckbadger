@@ -56,8 +56,9 @@ function lifeVersions(): ItemCellVersions {
       },
       {
         ...minted,
-        // its transfer, as the indexer records it (fix round, READ-M M4)
-        createdBy: madeBy('transfer'),
+        // its transfer, as the route states it: a cell handed on under another lock (fix round,
+        // READ-M M4; the route's versionDiff, which the head counts by: READ-M3 M3-3)
+        createdBy: madeBy('transfer', { versionDiff: { ownerChanged: true, dataChanged: false } }),
         txHash: '0x' + 'be'.repeat(32),
         outputIndex: 1,
         blockNumber: 20801533,

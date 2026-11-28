@@ -2,11 +2,12 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useActiveNetwork } from '@/hooks/useActiveNetwork';
 import { bitcoinTxHref, type BtcfsInscription } from '@/lib/btcfs';
-import { INSCRIPTION_HOST, inscriptionTxUrl } from '@/lib/btcfs-inscription';
+import { INSCRIPTION_HOST, inscriptionTxUrl, Refused } from '@/lib/btcfs-inscription';
 import {
   composePicture,
   layerKey,
   pictureAddress,
+  pictureBudget,
   pictureLayers,
   pictureSrc,
   readLayers,
@@ -121,7 +122,8 @@ type Load =
   | { state: 'idle' }
   | { state: 'loading'; read: number; total: number }
   | { state: 'loaded'; src: string }
-  | { state: 'failed'; reason: string };
+  // `again`: whether another click can change it (READ-M3 M3-6 d)
+  | { state: 'failed'; reason: string; again: boolean };
 
 export interface OffChainPictureProps {
   picture: ObjectPicture;
@@ -168,19 +170,23 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
   const [load, setLoad] = useState<Load>({ state: 'idle' });
   const reading = useRef<AbortController | null>(null);
   const made = useRef<string | null>(null);
-  // what this plate has read, kept for its next click (READ-M2 M2-5)
+  // what this plate has read, kept for its next click (READ-M2 M2-5), and what is left of its
+  // bound, for its life (READ-M3 M3-6 a)
   const files = useRef<ReadFiles>(new Map());
+  const budget = useRef(pictureBudget());
   const limit = useRef<ReturnType<typeof setTimeout> | null>(null);
   const figure = useRef<HTMLElement | null>(null);
   // the picture takes the focus the button had once it is drawn (READ-M M13: the button went, and
   // the focus with it), only if the reader left it there: the button gone, the focus is on the body
   // (or nowhere); a control the reader went to meanwhile keeps it, and the page does not scroll to
   // the picture (second fix round, READ-M2 M2-3)
+  // the same when a refusal takes the button for good (READ-M3 M3-6 d): the plate says why
+  const settled = load.state === 'loaded' || (load.state === 'failed' && !load.again);
   useEffect(() => {
-    if (load.state !== 'loaded') return;
+    if (!settled) return;
     const at = document.activeElement;
     if (at === null || at === document.body) figure.current?.focus({ preventScroll: true });
-  }, [load.state]);
+  }, [settled]);
   const stopLimit = () => {
     if (limit.current !== null) clearTimeout(limit.current);
     limit.current = null;
@@ -193,9 +199,9 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
     },
     []
   );
-  const failed = (reason: string) => {
+  const failed = (reason: string, again = true) => {
     stopLimit();
-    setLoad({ state: 'failed', reason });
+    setLoad({ state: 'failed', reason, again });
   };
   const start = () => {
     if (picture.kind === 'elsewhere') return;
@@ -218,14 +224,19 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
     setLoad({ state: 'loading', read: readCount(), total });
     const controller = new AbortController();
     reading.current = controller;
-    readLayers(picture, network, files.current, controller.signal, (read) => {
+    readLayers(picture, network, files.current, budget.current, controller.signal, (read) => {
       if (!controller.signal.aborted) setLoad({ state: 'loading', read, total });
     })
-      .then(() => composePicture(picture, files.current))
+      // the address is made inside the chain, so a refusal there is the failure sentence (third
+      // fix round, READ-M3 M3-1: thrown in the fulfilment handler, it reached no handler and left
+      // the button loading for ever)
+      .then(() => pictureSrc(composePicture(picture, files.current)))
       .then(
-        (file) => {
-          if (controller.signal.aborted) return;
-          const { src, objectUrl } = pictureSrc(file);
+        ({ src, objectUrl }) => {
+          if (controller.signal.aborted) {
+            if (objectUrl) URL.revokeObjectURL(src);
+            return;
+          }
           // the object URL made before is revoked before it is replaced (READ-M M14)
           if (made.current) URL.revokeObjectURL(made.current);
           made.current = objectUrl ? src : null;
@@ -235,9 +246,12 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
           if (controller.signal.aborted) return;
           const why =
             error instanceof RequestTimeout
-              ? `${host} did not answer within ${LIMIT_WORDS}`
+              ? `${host} did not ${error.answered ? 'finish answering' : 'answer'} within ${LIMIT_WORDS}`
               : (error as Error).message;
-          failed(total > 1 ? `${readCount()} of ${total} layers read; ${why}` : why);
+          failed(
+            total > 1 ? `${readCount()} of ${total} layers read; ${why}` : why,
+            !(error instanceof Refused)
+          );
         }
       );
   };
@@ -279,11 +293,10 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
                 // an object URL the browser could not draw is revoked at once (READ-M2 M2-9)
                 if (made.current) URL.revokeObjectURL(made.current);
                 made.current = null;
-                failed(
-                  picture.kind === 'web'
-                    ? `no image came from ${picture.host}`
-                    : 'this browser could not draw the file'
-                );
+                // a file read and kept that this browser could not draw draws no better on
+                // another click (READ-M3 M3-6 d); a web server may send an image next time
+                if (picture.kind === 'web') failed(`no image came from ${picture.host}`);
+                else failed('this browser could not draw the file', false);
               }}
               className={
                 load.state === 'loaded'
@@ -303,23 +316,27 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
                 </p>
               )}
               {/* one control through the read: disabled while it reads, saying so (READ-M M13:
-                  it was swapped for a line, and the focus went with it) */}
-              <button
-                type="button"
-                onClick={start}
-                disabled={load.state === 'loading'}
-                className="bg-jade text-base-bg text-body focus-visible:outline-jade inline-flex h-9 items-center px-4 font-mono font-medium transition-opacity hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-wait disabled:opacity-60"
-              >
-                {load.state === 'loading'
-                  ? `Loading from ${host}…${load.total > 1 ? ` ${load.read} of ${load.total}` : ''}`
-                  : 'Load the image'}
-              </button>
+                  it was swapped for a line, and the focus went with it); none after a refusal
+                  another click cannot change (READ-M3 M3-6 d) */}
+              {(load.state !== 'failed' || load.again) && (
+                <button
+                  type="button"
+                  onClick={start}
+                  disabled={load.state === 'loading'}
+                  className="bg-jade text-base-bg text-body focus-visible:outline-jade inline-flex h-9 items-center px-4 font-mono font-medium transition-opacity hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-wait disabled:opacity-60"
+                >
+                  {load.state === 'loading'
+                    ? `Loading from ${host}…${load.total > 1 ? ` ${load.read} of ${load.total}` : ''}`
+                    : 'Load the image'}
+                </button>
+              )}
             </div>
           )}
         </div>
       )}
-      {/* the words, the same in every state, at the plate's left edge (4.6: they were the page's
-          only centred text); a sentence, the reading ink at 13 px */}
+      {/* the words at the plate's left edge (4.6: they were the page's only centred text); a
+          sentence, the reading ink at 13 px; after a load, what was done, in the past (third fix
+          round, the lead's item i: "A click reads it" stood under the drawn picture) */}
       <figcaption className="text-text text-small max-w-measure min-w-0 space-y-1">
         <span className="block">Its image is not on CKB: {whereWords(picture, network)}.</span>{' '}
         {note && (
@@ -330,8 +347,10 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
         <span className="block">
           {host !== null
             ? picture.kind === 'web'
-              ? `A click asks ${host} for it, with no referrer. Until then this page fetches nothing from it, and it keeps nothing.`
-              : `A click reads it from ${host}, as that host sends it: CKB names the Bitcoin ${picture.kind === 'layered' && new Set(picture.layers.map((l) => l.txid)).size > 1 ? 'transactions' : 'transaction'}, and this page cannot check the picture against Bitcoin.`
+              ? load.state === 'loaded'
+                ? `Asked of ${host} on the click, with no referrer; this page keeps nothing.`
+                : `A click asks ${host} for it, with no referrer. Until then this page fetches nothing from it, and it keeps nothing.`
+              : `${load.state === 'loaded' ? `Read from ${host}, as that host sent it` : `A click reads it from ${host}, as that host sends it`}: CKB names the Bitcoin ${picture.kind === 'layered' && new Set(picture.layers.map((l) => l.txid)).size > 1 ? 'transactions' : 'transaction'}, and this page cannot check the picture against Bitcoin.`
             : picture.kind === 'elsewhere'
               ? 'This page names no way to load it from there.'
               : 'The Bitcoin network of testnet inscriptions is not established, so it is not loaded here.'}

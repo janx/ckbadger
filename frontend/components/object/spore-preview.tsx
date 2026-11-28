@@ -19,6 +19,11 @@ export type PreviewPhysicality = 'onchain' | 'onchain-btc' | 'default';
 export interface SporePreviewProps {
   preview: PreviewKind;
   physicality?: PreviewPhysicality;
+  /**
+   * Called when an SVG preview does not draw as an image (third fix round, READ-M3 M3-5): the
+   * caller then says so in place of the preview, with no frame, tilt or glow around nothing.
+   */
+  onSvgError?: () => void;
 }
 
 const MAX_TILT_DEG = 8;
@@ -38,28 +43,34 @@ const GLOW_COLORS: Record<PreviewPhysicality, string> = {
  * - An ambient glow behind the artwork that breathes slowly
  * - Dynamic drop shadow that adjusts with tilt
  */
-export function SporePreview({ preview, physicality = 'default' }: SporePreviewProps) {
+export function SporePreview({ preview, physicality = 'default', onSvgError }: SporePreviewProps) {
   if (!preview) return null;
 
   const hasPhysics = physicality !== 'default';
 
   if (hasPhysics) {
-    return <PhysicalPreview preview={preview} physicality={physicality} />;
+    return <PhysicalPreview preview={preview} physicality={physicality} onSvgError={onSvgError} />;
   }
 
-  return <StaticPreview preview={preview} />;
+  return <StaticPreview preview={preview} onSvgError={onSvgError} />;
 }
 
 /* ---------- Static (non-onchain) ---------- */
 
-function StaticPreview({ preview }: { preview: NonNullable<PreviewKind> }) {
+function StaticPreview({
+  preview,
+  onSvgError,
+}: {
+  preview: NonNullable<PreviewKind>;
+  onSvgError?: () => void;
+}) {
   return (
     <div className="flex items-center justify-center p-8" style={FRAME_STYLE}>
       <div
         className="relative"
         style={{ filter: `drop-shadow(0 4px 12px ${material('preview-cast')})` }}
       >
-        <PreviewContent preview={preview} />
+        <PreviewContent preview={preview} onSvgError={onSvgError} />
       </div>
     </div>
   );
@@ -70,9 +81,11 @@ function StaticPreview({ preview }: { preview: NonNullable<PreviewKind> }) {
 function PhysicalPreview({
   preview,
   physicality,
+  onSvgError,
 }: {
   preview: NonNullable<PreviewKind>;
   physicality: PreviewPhysicality;
+  onSvgError?: () => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const [tilt, setTilt] = useState({ rx: 0, ry: 0, active: false });
@@ -147,7 +160,7 @@ function PhysicalPreview({
               mixBlendMode: 'overlay',
             }}
           />
-          <PreviewContent preview={preview} />
+          <PreviewContent preview={preview} onSvgError={onSvgError} />
         </div>
       </div>
     </div>
@@ -156,14 +169,20 @@ function PhysicalPreview({
 
 /* ---------- Shared content renderers ---------- */
 
-function PreviewContent({ preview }: { preview: NonNullable<PreviewKind> }) {
+function PreviewContent({
+  preview,
+  onSvgError,
+}: {
+  preview: NonNullable<PreviewKind>;
+  onSvgError?: () => void;
+}) {
   if (preview.type === 'image') {
     return <ImagePreview dataUrl={preview.dataUrl} />;
   }
   if (preview.type === 'media-url') {
     return <MediaUrlPreview url={preview.url} mediaType={preview.mediaType} />;
   }
-  return <SvgPreview markup={preview.markup} />;
+  return <SvgPreview markup={preview.markup} onError={onSvgError} />;
 }
 
 function ImagePreview({ dataUrl }: { dataUrl: string }) {
@@ -215,9 +234,11 @@ function MediaUrlPreview({ url, mediaType }: { url: string; mediaType: string })
  * an embedded `data:` image, its animations) it draws the same. One difference: an image's SVG is
  * read as XML, so a markup that is not well-formed, or names no SVG namespace, which the frame's
  * HTML parser drew, draws nothing (no live object's content is drawn here: 0 of the 6,512 live
- * text-like Spore contents holds an `<svg>`, 2026-11-28).
+ * text-like Spore contents holds an `<svg>`, 2026-11-28); its error goes to the caller, which says
+ * so in its place (third fix round, READ-M3 M3-5: a broken-image mark stood in a tilting, glowing
+ * frame).
  */
-function SvgPreview({ markup }: { markup: string }) {
+function SvgPreview({ markup, onError }: { markup: string; onError?: () => void }) {
   const src = useMemo(() => {
     const bytes = new TextEncoder().encode(markup);
     let binary = '';
@@ -231,6 +252,7 @@ function SvgPreview({ markup }: { markup: string }) {
       alt="Spore SVG preview"
       className="h-80 w-80 max-w-full object-contain"
       draggable={false}
+      onError={onError}
     />
   );
 }

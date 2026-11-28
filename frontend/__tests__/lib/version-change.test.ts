@@ -1,4 +1,5 @@
-import { versionChange } from '@/lib/version-change';
+import { transfersOf, versionChange } from '@/lib/version-change';
+import { madeBy } from '@/__tests__/utils/version-made';
 import { dotbitV4ProtocolProducer } from '@/__tests__/msw/fixtures/item-producer';
 import type { ItemCellVersion } from '@/lib/api';
 
@@ -57,5 +58,23 @@ describe('what changed in a cell against the version before it', () => {
       owner: false,
       bytes: false,
     });
+  });
+});
+
+// Third fix round (READ-M3 M3-3): the one count of an item's transfers is the versions after its
+// making whose lock changed, as the route's versionDiff says; a cell remade under its lock, a
+// version with no diff, and the first version (its making) are none.
+describe('transfersOf', () => {
+  const row = (ownerChanged: boolean | null | undefined) => ({
+    ...v({}),
+    createdBy: madeBy(
+      'transfer',
+      ownerChanged === undefined ? {} : { versionDiff: { ownerChanged, dataChanged: false } }
+    ),
+  });
+  it('counts the versions after the first whose owner changed', () => {
+    const [mint, remade, moved, unknown, again] = [true, false, true, null, undefined].map(row);
+    expect(transfersOf([mint, remade, moved, unknown, again])).toEqual([moved]);
+    expect(transfersOf([mint])).toEqual([]);
   });
 });

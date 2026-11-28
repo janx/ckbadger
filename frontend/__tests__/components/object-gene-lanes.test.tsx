@@ -310,3 +310,27 @@ it('keeps a variant named "others" apart from the folded band', () => {
   expect(Number(real.dataset.count)).toBe(50);
   expect(bar.getAttribute('aria-label')).toMatch(/^Name: 31\svariants, others 50, /);
 });
+
+// Third fix round (READ-M3 M3-8 d): the folded band is found by its flag in the accessible name
+// too. Its key is the empty string, a value a variant can have: a folded variant named "" was named
+// in the label beside the others it was counted among.
+it('names no folded variant in the label, the empty string among them', () => {
+  const values: [string, number][] = [
+    ...Array.from({ length: 30 }, (_, i) => [`v${i}`, 2] as [string, number]),
+    ['', 1],
+  ];
+  const many = lane('Name', values);
+  render(
+    <ObjectGeneLanes
+      rows={[row(many)]}
+      own={new Map([['Name', 'v0']])}
+      total={61}
+      runCounts={new Map()}
+      ink="other"
+      subject="X"
+    />
+  );
+  const label = screen.getByRole('img', { name: /^Name/ }).getAttribute('aria-label')!;
+  expect(label).toMatch(/, v22 2, and 8\sother\svariants of 15\sobjects$/);
+  expect(label).not.toMatch(/, {2}1/);
+});

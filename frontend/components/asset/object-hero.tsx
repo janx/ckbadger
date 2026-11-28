@@ -6,7 +6,8 @@ import { columnPx, fontPx, foreignTextPx } from '@/lib/type-metrics';
 import { ckbAmountText } from '@/lib/amount-form';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { versionFree } from '@/lib/held-point';
-import type { ItemCellVersion } from '@/lib/api';
+import type { ItemCellVersion, ItemCellVersionRow } from '@/lib/api';
+import { transfersOf } from '@/lib/version-change';
 import { cellLockSentence, cellLockWords, lockWordsText } from '@/components/ui/lock-kind';
 import { PartReadError, readPart } from '@/components/read-failure';
 import type { CompositionTier } from '@/lib/asset-utils';
@@ -186,7 +187,7 @@ function timeOf(v: ItemCellVersion): number {
  * no figure, which the metrics row states (C7): no count of moves, no span, no block.
  */
 export function itemLifeSentence(
-  versions: readonly ItemCellVersion[],
+  versions: readonly ItemCellVersionRow[],
   protocol: ThingProtocol,
   by?: string,
   lede = false
@@ -201,7 +202,9 @@ export function itemLifeSentence(
   // the lock a cell sits under, through the one decision's sentence form (lane P2's follow-up,
   // item 6): never silent, a lock the registry does not name by its code hash
   const born = `${verb}${by ? ` by ${by}` : ''} to ${cellLockSentence(first, 'row')}`;
-  const moves = versions.length - 1;
+  // a move is a transfer the rows say (READ-M3 M3-3): a cell remade under its lock moved nowhere
+  const transfers = transfersOf(versions);
+  const moves = transfers.length;
   if (!last.isLive) {
     const gone = last.consumedAtBlock;
     if (lede)
@@ -212,7 +215,7 @@ export function itemLifeSentence(
   const now = cellLockSentence(last, 'row');
   // Two header times need not run forward (a block's timestamp only has to pass the median of the
   // 37 before it), so a move whose header time is earlier than the mint's is told without a span.
-  const span = timeOf(last) - timeOf(first);
+  const span = timeOf(transfers.at(-1)!) - timeOf(first);
   const later = !lede && span >= 0 ? ` ${spelledDuration(span)} later` : '';
   return moves === 1
     ? `${born}, then moved${later} to ${now}, where it sits now.`
@@ -224,7 +227,7 @@ export function itemLifeSentence(
  * moved, how long ago it last moved — the ages the sentence itself dates.
  */
 export function itemLifeAges(
-  versions: readonly ItemCellVersion[],
+  versions: readonly ItemCellVersionRow[],
   now: number,
   protocol: ThingProtocol
 ): string {
@@ -241,7 +244,8 @@ export function itemLifeAges(
       : `${label} ${spelledDuration(age.seconds * 1000)} ago`;
   };
   const born = ago(verb.toLowerCase(), first);
-  return versions.length > 1 ? `${born} · ${ago('last moved', last)}` : born;
+  const moved = transfersOf(versions).at(-1);
+  return moved ? `${born} · ${ago('last moved', moved)}` : born;
 }
 
 /**
@@ -254,7 +258,7 @@ export function ItemLife({
   by,
   lede = false,
 }: {
-  versions: readonly ItemCellVersion[];
+  versions: readonly ItemCellVersionRow[];
   /** Whose words its making takes (`lib/event-words.ts`): "Minted" for a Spore, "Issued" for an m-NFT. */
   protocol: ThingProtocol;
   by?: string;
@@ -288,7 +292,7 @@ export function CellLifeSentence({
   versions,
   noun,
 }: {
-  versions: readonly ItemCellVersion[];
+  versions: readonly ItemCellVersionRow[];
   noun: 'object' | 'token';
 }) {
   const first = versions[0],
@@ -334,7 +338,8 @@ export function CellLifeSentence({
   );
   if (versions.length === 1) return state;
   const at = noun === 'token' ? 'At issue' : 'At minting';
-  const moves = versions.length - 1;
+  // moves are the transfers the rows say (READ-M3 M3-3); a cell remade under its lock did not move
+  const moves = transfersOf(versions).length;
   const parts = (['lock', 'type', 'data'] as const).filter(
     (part) => first.anatomy[`${part}Bytes`] !== last.anatomy[`${part}Bytes`]
   );
@@ -342,15 +347,19 @@ export function CellLifeSentence({
     formatCount(v.anatomy[`${part}Bytes`], 'byte');
   const then = parts.map((part) => `, its ${part} ${size(first, part)}`).join('');
   const after = parts.length
-    ? `; after ${formatCount(moves, 'move')} ${parts
+    ? `; ${moves ? `after ${formatCount(moves, 'move')}` : 'in its last cell'} ${parts
         .map(
           (part, k) =>
             `${k === 0 ? 'its' : 'and its'} ${part} ${live ? 'is' : 'was'} ${size(last, part)}`
         )
         .join(' ')}.`
-    : live
-      ? `; it has moved ${formatCount(moves, 'time')} since.`
-      : `; it moved ${formatCount(moves, 'time')} before its last cell was consumed.`;
+    : moves === 0
+      ? live
+        ? '; it has not changed hands since.'
+        : '; it did not change hands before its last cell was consumed.'
+      : live
+        ? `; it has moved ${formatCount(moves, 'time')} since.`
+        : `; it moved ${formatCount(moves, 'time')} before its last cell was consumed.`;
   return (
     <>
       {state} {at} it held {ckb(BigInt(first.capacity))}

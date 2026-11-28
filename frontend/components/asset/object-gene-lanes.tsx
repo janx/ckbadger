@@ -244,7 +244,9 @@ export function ObjectGeneLanes({
             }))
           );
           bands = drawn;
-          const named = lane.bands.filter((b) => drawn.some((d) => d.key === b.value));
+          // the folded band by its flag, never its key: its key is the empty string, a value a
+          // variant can have (third fix round, READ-M3 M3-8 d)
+          const named = lane.bands.filter((b) => drawn.some((d) => !d.folded && d.key === b.value));
           barLabel = `${row.label}: ${formatCount(lane.variants, 'variant')}, ${named
             .map((b) => `${b.label} ${b.count.toLocaleString('en-US')}`)
             .join(

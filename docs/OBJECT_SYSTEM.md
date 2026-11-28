@@ -267,27 +267,39 @@ with `detectPreview` (`frontend/lib/preview-utils.ts`):
 Every picture the page draws from CKB is an image: the cell's bytes as a `data:` address, an SVG
 too (an `<img>` of a `data:` address: it has no links, runs nothing and loads nothing, so it is in no
 frame), or the API's own render of a decoded DOB. Where the picture is decides what the media column
-shows, in this order (`frontend/lib/object-picture.ts`, `objectPicture`): a DOB/1 decoder's `IMAGE`
-SVG whose layers (what its `<image>`, `<feImage>` and `<use>` draw) are Bitcoin inscriptions; else a
-DOB/0's render hint, `prev.bg` with `prev.type` "image" (an inscription, a file on a web server that
-parses as `http:` or `https:`, or a place such as IPFS); else nothing off CKB, and the page draws what
-it can from CKB. A media source the indexer found in a content's text or a trait's words names no
-picture. A `prev.bg` at a `ckbfs://` address is on CKB, and the page says where it is ("Its image is
-on CKB, at ckbfs://…, which this page does not draw."). The page says where a picture off CKB is and
+shows, in this order, each step final (`frontend/lib/object-picture.ts`, `objectPicture`): a DOB/1
+decoder's `IMAGE` trait that is an SVG decides alone, there the rule stops: layers (what its
+`<image>`, `<feImage>` and `<use>` draw) that are all Bitcoin inscriptions make a picture the page
+loads on a click, a layer elsewhere one it names, and an SVG with no layer off CKB is no picture off
+CKB, whatever `prev.bg` says; else a DOB/0's render hint, `prev.bg` with `prev.type` "image" (an
+inscription, a file on a web server that parses as `http:` or `https:`, or a place such as IPFS);
+else nothing off CKB. The page draws what it can from CKB where the rule names no picture off CKB. A
+media source the indexer found in a content's text or a trait's words names no picture. The `IMAGE`
+SVG is read by the browser's own XML parser, a document never inserted anywhere (it loads and runs
+nothing), at most 262,144 characters; a layer is an `image`, `feImage` or `use` element in the SVG
+namespace, its address its `href`, else its `xlink:href`; an SVG the parser cannot read is said
+("This page cannot read the picture’s layers: …"). A `prev.bg` at a `ckbfs://` address names a file
+on CKB, and the page says what it names ("It names its image at ckbfs://…, a file on CKB, which this
+page does not draw."). The page says where a picture off CKB is and
 fetches nothing from it on its own; one click of the reader's loads it in place, and nothing is
 remembered (`frontend/components/asset/off-chain-picture.tsx`; the owner's ruling of 2026-11-26). An
 inscription is read out of its Bitcoin transaction, fetched from mempool.space with no referrer, no
 credentials and no cache, as that host sends it: CKB names the Bitcoin transaction, and the page
 cannot check the picture against Bitcoin (a txid does not cover the witness the picture is in). Each
 transaction is read once, each request within 20 seconds, at most 16 a picture and 16,000,000 hex
-characters a click; what was read is kept for the next click. A web file is an `<img>` made on the
+characters a picture for the plate's life (what it holds counts); what was read is kept for the next
+click, and a refusal another click cannot change (that bound, the layers' count, a file refused or
+one the browser could not draw) offers none. A failure is said as what happened: no answer, an answer
+not finished, the host not reached, by the host's name. A web file is an `<img>` made on the
 click, with no referrer. What the host learns from a click: the reader's network address, the
 transaction id or file it is asked for, and, for an inscription, this site's `Origin` (the read is a
 cross-origin request; a web file's `<img>` sends no `Origin`, but its server's own cookies if the
 reader holds any). A picture on IPFS or Arweave is named, not loaded: the page names no gateway. An
-m-NFT class's renderer is read the same way; one that is a `data:` address is said by its type and
-size. Without a picture it shows a placeholder ("Decode pending · awaiting DOB execution." while a
-DOB waits for its decoder, else "No renderable media available.").
+m-NFT class's renderer is read the same way; one that is a `data:` address is said by its declared
+type and its length in characters, never decoded. Without a picture it shows a placeholder ("Decode
+pending · awaiting DOB execution." while a DOB waits for its decoder; "Its content is an SVG on CKB
+that a browser does not draw as an image." where the cell's own SVG does not draw as an image, with
+no frame around nothing; else "No renderable media available.").
 
 ## Key Files
 

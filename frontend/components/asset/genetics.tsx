@@ -279,8 +279,10 @@ export function ObjectGeneticsView({
                   onGeneHover={setActive}
                 />
                 <p className="text-text text-small max-w-measure">
+                  {/* the tick at the start of this object's band named, by no colour: the gel's
+                      overlay ink is pale by night, dark by day (third fix round, the lead's item h) */}
                   A bar is the collection’s variants of one gene, each as wide as its share; this
-                  object’s is lit.
+                  object’s is lit, from its tick.
                   {/* a run's bar is its own combination alone (how the others split is not read) */}
                   {lanes.rows.some((row) => row.genes.length > 1) &&
                     ' A run’s bar is the objects that carry all its values.'}

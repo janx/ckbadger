@@ -455,3 +455,46 @@ describe('MnftItemDetailPage', () => {
     expect(sentence.textContent).not.toMatch(/holds/);
   });
 });
+
+// Third fix round (READ-M3 M3-2): chain text does not take the page down. A class renderer that
+// is a `data:` address was sized from its payload and handed to formatCount, which threw in render
+// on an unpadded payload (`YQ` is 1.5 bytes): every token page of the class went to the error
+// boundary. The page says what it knows without decoding: the address's length in characters and
+// its declared type, bounded and breakable; a `data:` with no comma is said as what it is.
+describe('a class renderer that is a data: address', () => {
+  const draw = async (renderer: string) => {
+    vi.mocked(api.getMnftItemDetail).mockResolvedValue({
+      ...detail,
+      class: { ...detail.class, renderer },
+    });
+    render(<MnftItemDetailPage objectId={id} />);
+    expect(await screen.findByRole('heading', { name: 'Class A #99' })).toBeInTheDocument();
+    return screen.getByText(/^Its class’s renderer is/);
+  };
+  it.each([
+    ['data:text/plain;base64,YQ', 'text/plain', 25],
+    ['data:text/plain,%E4%B8%AD%E6', 'text/plain', 28],
+    ['data:image/png;base64,=', 'image/png', 23],
+  ])('says %s by its type and its length, the page drawn', async (renderer, type, length) => {
+    expect(await draw(renderer)).toHaveTextContent(
+      new RegExp(
+        `^Its class’s renderer is a data: address of ${type.replace('/', '\\/')}, ${length}\\scharacters\\.$`
+      )
+    );
+  });
+  it('bounds a declared type of 60 KB, and breaks it', async () => {
+    const said = await draw(`data:${'a'.repeat(60_000)},x`);
+    expect(said.textContent!.length).toBeLessThan(200);
+    expect(said).toHaveTextContent(
+      // 64 characters with the ellipsis (the one cut of a label, clipLabel: follow-up of the gates)
+      /^Its class’s renderer is a data: address of a{63}…, 60,007\scharacters\.$/
+    );
+    expect(said.querySelector('[class*="overflow-wrap:anywhere"]')).not.toBeNull();
+  });
+  it('says a data: address with no comma as what it is, not printed whole', async () => {
+    const said = await draw(`data:text/plain;base64${'A'.repeat(5000)}`);
+    expect(said).toHaveTextContent(
+      /^Its class’s renderer is a data: address with no comma, 5,022\scharacters, which names no file\.$/
+    );
+  });
+});

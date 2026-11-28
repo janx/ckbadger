@@ -12,7 +12,7 @@
  * which is its free part). A version with nothing before it to compare (the first, or an issue of a
  * token unrelated to the one before, `unrelated`) has no detail and draws both.
  */
-import type { ItemCellVersion } from '@/lib/api';
+import type { ItemCellVersion, ItemCellVersionRow } from '@/lib/api';
 
 export interface VersionChange {
   detail: string | null;
@@ -51,4 +51,15 @@ export function versionChange(
     previous.anatomy.dataBytes !== version.anatomy.dataBytes ||
     (scaled && previous.capacity !== version.capacity);
   return { detail, owner: lock, bytes };
+}
+
+/**
+ * The versions a transfer made: after the first (the item's making), those whose
+ * `createdBy.versionDiff.ownerChanged` is true; the one count of the head's "N transfers", its
+ * "Last moved" and the life sentences, so they count what the rows say (third fix round, READ-M3
+ * M3-3: they counted every cell spent and made again, over a History that calls only a changed
+ * lock a transfer).
+ */
+export function transfersOf<V extends ItemCellVersionRow>(versions: readonly V[]): V[] {
+  return versions.slice(1).filter((v) => v.createdBy.versionDiff?.ownerChanged === true);
 }
