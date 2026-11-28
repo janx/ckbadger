@@ -267,7 +267,12 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
       // the address is made inside the chain, so a refusal there is the failure sentence (third
       // fix round, READ-M3 M3-1: thrown in the fulfilment handler, it reached no handler and left
       // the button loading for ever)
-      .then(() => pictureSrc(composePicture(picture, files.current)))
+      .then(() => {
+        // every layer read whole: what the host sent was read (the caption says so of any refusal
+        // after this point: READ-M4 M4-3)
+        read.current = true;
+        return pictureSrc(composePicture(picture, files.current));
+      })
       .then(
         ({ src, objectUrl }) => {
           if (controller.signal.aborted) {
@@ -277,7 +282,6 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
           // the object URL made before is revoked before it is replaced (READ-M M14)
           if (made.current) URL.revokeObjectURL(made.current);
           made.current = objectUrl ? src : null;
-          read.current = true;
           setLoad({ state: 'loaded', src });
         },
         (error: unknown) => {

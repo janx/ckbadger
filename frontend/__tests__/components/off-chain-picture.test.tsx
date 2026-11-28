@@ -931,6 +931,11 @@ it('says a picture whose SVG it cannot compose did not load, after reading its l
   );
   expect(fetchSpy).toHaveBeenCalledTimes(1);
   expect(screen.queryByRole('button')).toBeNull();
+  // what the host sent was read whole, then refused at compose (READ-M4 M4-3, follow-up found on
+  // the preview: it said "Asked of", as of a file refused while read)
+  expect(document.querySelector('figcaption')!.lastElementChild).toHaveTextContent(
+    /^Read from mempool\.space, as that host sent it: /
+  );
 });
 
 // Fourth fix round (READ-M4 M4-5): a <use> is no layer this page reads (an SVG drawn as an image
