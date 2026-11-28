@@ -125,7 +125,7 @@ function PhysicalPreview({
           perspectiveOrigin: 'center center',
         }}
       >
-        {/* Mouse tracking overlay — sits above iframe to capture events */}
+        {/* Mouse tracking overlay: sits above the picture to take the pointer for the tilt */}
         <div
           className="absolute inset-0 z-20"
           onMouseMove={handleMouseMove}
@@ -207,27 +207,30 @@ function MediaUrlPreview({ url, mediaType }: { url: string; mediaType: string })
 }
 
 /**
- * The policy an on-chain SVG's document opens with (fix round, READ-M M5): the API's own render
- * route's (`crates/api/src/routes/spore.rs`). The frame's empty sandbox stops script, not requests:
- * without it an SVG anyone can mint loaded `<image href="//host/p.png">`, an address written with a
- * character reference, or a CSS `@import`, as the page opened, under a "fully on CKB" badge.
+ * An on-chain SVG, drawn as an image of a `data:` address holding its bytes (second fix round,
+ * READ-M2 M2-2). It was a sandboxed frame of an HTML document: the policy its document opened with
+ * (READ-M M5) stopped what the SVG loaded, but not a click on an `<a href>` in it navigating the
+ * frame to another site inside the explorer's page, nor a hint opening a connection. An image has
+ * no links, runs no script and loads nothing; what an SVG draws from its own bytes (shapes, text,
+ * an embedded `data:` image, its animations) it draws the same. One difference: an image's SVG is
+ * read as XML, so a markup that is not well-formed, or names no SVG namespace, which the frame's
+ * HTML parser drew, draws nothing (no live object's content is drawn here: 0 of the 6,512 live
+ * text-like Spore contents holds an `<svg>`, 2026-11-28).
  */
-export const ON_CHAIN_SVG_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:";
-
 function SvgPreview({ markup }: { markup: string }) {
-  const srcDoc = useMemo(
-    () =>
-      `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="${ON_CHAIN_SVG_POLICY}"><style>*{margin:0;padding:0;box-sizing:border-box}html,body{height:100%;background:transparent;display:flex;align-items:center;justify-content:center;overflow:hidden}svg{display:block;max-width:100%;max-height:100%;height:100%}</style></head><body>${markup}</body></html>`,
-    [markup]
-  );
-
+  const src = useMemo(() => {
+    const bytes = new TextEncoder().encode(markup);
+    let binary = '';
+    for (let at = 0; at < bytes.length; at += 0x8000)
+      binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+    return `data:image/svg+xml;base64,${btoa(binary)}`;
+  }, [markup]);
   return (
-    <iframe
-      sandbox=""
-      srcDoc={srcDoc}
-      title="Spore SVG preview"
-      className="h-80 w-80 border-0"
-      style={{ colorScheme: 'normal' }}
+    <img
+      src={src}
+      alt="Spore SVG preview"
+      className="h-80 w-80 max-w-full object-contain"
+      draggable={false}
     />
   );
 }
