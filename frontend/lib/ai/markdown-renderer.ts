@@ -945,11 +945,12 @@ export async function renderMarkdownPage(
       return { status: 200, body };
     }
     case 'block_detail': {
-      const [block, feeStats, proposals] = await Promise.all([
+      const [block, feeStats, proposalsAnswer] = await Promise.all([
         api.getBlock(page.id),
         api.getBlockFeeStats(page.id),
         api.getBlockProposals(page.id),
       ]);
+      const { proposals, window: proposalWindow } = proposalsAnswer;
       const txs = await api.getTransactions({
         blockNumber: block.number,
         limit: parseLimit(searchParams),
@@ -993,6 +994,9 @@ export async function renderMarkdownPage(
         ),
         '',
         '## Proposals',
+        '',
+        // the proposals' commitment window, of the same read as the rows (READ-Q Q2)
+        `Commitment window ${proposalWindow.from} to ${proposalWindow.to}, ${proposalWindow.closed ? 'closed' : 'open: a transaction not committed yet may still be'}.`,
         '',
         // what became of every transaction each names, as the page's rows say it (closing
         // P1-2; READ-Q Q1): one entry each, its block, inside or outside the proposal's window,

@@ -15,6 +15,7 @@ import { numberStrings } from '@/__tests__/utils/lede-rule';
 import { seededAddress } from '@/__tests__/utils/ckb-address';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { activityRead } from '@/__tests__/utils/activity-read';
+import { proposalsAnswer } from '@/__tests__/utils/proposals-answer';
 
 /** A block's seal: its hash and its transaction count, as the API serves them. */
 const sealOf = (b: { hash: string; transactionsCount: number }): SealId => ({
@@ -228,20 +229,22 @@ beforeEach(() => {
       nextCursor: null,
     })
   );
-  vi.mocked(api.getBlockProposals).mockResolvedValue([
-    {
-      proposalIndex: 0,
-      proposalId: '0xd42214475044ac71888b',
-      commitments: [{ txHash: h('d4'), blockNumber: N + 2, inWindow: true, committedOn: null }],
-      uncle: null,
-    },
-    {
-      proposalIndex: 1,
-      proposalId: '0x6feb58e242396aae0567',
-      commitments: [{ txHash: h('6f'), blockNumber: N + 2, inWindow: true, committedOn: null }],
-      uncle: null,
-    },
-  ]);
+  vi.mocked(api.getBlockProposals).mockResolvedValue(
+    proposalsAnswer(N, [
+      {
+        proposalIndex: 0,
+        proposalId: '0xd42214475044ac71888b',
+        commitments: [{ txHash: h('d4'), blockNumber: N + 2, inWindow: true, committedOn: null }],
+        uncle: null,
+      },
+      {
+        proposalIndex: 1,
+        proposalId: '0x6feb58e242396aae0567',
+        commitments: [{ txHash: h('6f'), blockNumber: N + 2, inWindow: true, committedOn: null }],
+        uncle: null,
+      },
+    ])
+  );
 });
 
 describe('Block board · first tier', () => {

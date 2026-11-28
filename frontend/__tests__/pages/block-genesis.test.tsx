@@ -14,6 +14,7 @@ import {
 import BlockDetailPage from '@/app/blocks/[id]/client-page';
 import { api } from '@/lib/api';
 import { pagedRead } from '@/__tests__/utils/paged-read';
+import { proposalsAnswer } from '@/__tests__/utils/proposals-answer';
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -47,7 +48,7 @@ beforeEach(() => {
   });
   vi.mocked(api.getTransactions).mockResolvedValue(page(genesisTransactions));
   vi.mocked(api.getGlobalActivities).mockResolvedValue(page(genesisActivities));
-  vi.mocked(api.getBlockProposals).mockResolvedValue([]);
+  vi.mocked(api.getBlockProposals).mockResolvedValue(proposalsAnswer(0, []));
   vi.mocked(api.getBlockProposalFees).mockResolvedValue(genesisProposalFees);
   vi.mocked(api.getBlockUncle).mockRejectedValue(new Error('genesis has no uncles'));
   vi.mocked(api.getHardforks).mockRejectedValue(new Error('genesis activates no hardfork'));

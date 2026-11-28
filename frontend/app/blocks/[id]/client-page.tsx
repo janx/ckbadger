@@ -132,17 +132,16 @@ const neighboursQuery = (blockNumber: number | undefined) =>
 
 /**
  * The fees of the proposals this block's reward pays for, and their commitment window as the API
- * states it (`commitWindow`, `complete`): asked for a paid reward's breakdown and for a block with
- * proposals, whose rows say whether their window has closed (fix round, READ-F F9: the window's end
- * was the page's own `rewardFinalizesAt − 1`, a second path).
+ * states it (`commitWindow`, `complete`): asked for a paid reward's breakdown. The proposal rows
+ * read their window from the proposals' own answer (lane Q fix round, READ-Q Q2: this read takes
+ * 17 to 19 s on a block of 1,500 proposals, and a row read "Not committed yet." until it answered).
  */
 const proposalFeesQuery = (blockNumber: number | undefined) =>
   queryOptions({
     queryKey: ['block-proposal-fees', blockNumber] as const,
     queryFn: () => api.getBlockProposalFees(blockNumber!),
   });
-const asksProposalFees = (block: Block) =>
-  block.rewardBreakdown !== null || (block.number > 0 && asksProposals(block));
+const asksProposalFees = (block: Block) => block.rewardBreakdown !== null;
 
 /** One of the block's uncles, by its index. */
 const uncleQuery = (blockNumber: number | undefined, index: number) =>
@@ -207,7 +206,10 @@ export default function BlockDetailPage() {
     ...proposalsQuery(id as string),
     enabled: !!block && asksProposals(block),
   });
-  const { data: proposals, error: proposalsError } = proposalsRead;
+  const { error: proposalsError } = proposalsRead;
+  const proposals = proposalsRead.data?.proposals;
+  // the proposals' own window, of the same read as the rows (READ-Q Q2)
+  const proposalWindow = proposalsRead.data?.window;
   const neighbours = useQuery({ ...neighboursQuery(block?.number), enabled: !!block });
   const proposalFees = useQuery({
     ...proposalFeesQuery(block?.number),
@@ -238,15 +240,12 @@ export default function BlockDetailPage() {
   const tip = useKnownTip();
   const tipRead = useRef(tip);
   const rewardPending = !!block && readRewardPayment(block).kind === 'pending';
-  // The proposals' window, as the proposal fees state it: while it is open the proposals and the
-  // window are read again on each tip too. A row says its window closed with no commitment only on
-  // a proposals read taken after the window was known complete; an older one is asked again first
-  // (READ-F F9: two reads of different moments made one final-sounding sentence).
-  const windowOpen = proposalFees.data !== undefined && !proposalFees.data.complete;
-  const windowClosedAsRead =
-    proposalFees.data?.complete === true &&
-    proposalsRead.dataUpdatedAt >= proposalFees.dataUpdatedAt &&
-    !proposalsRead.isFetching;
+  // While a window is open its read is asked again on each tip: the proposals by their own answer's
+  // window, the reward's proposal fees by theirs. A row's words come from one proposals answer, its
+  // rows and its window of one moment (READ-Q Q2), so the two-reads guard of READ-F F9 (a proposals
+  // read older than the fees' completion asked again before a row said "closed") is retired.
+  const proposalsWindowOpen = proposalWindow !== undefined && !proposalWindow.closed;
+  const feesWindowOpen = proposalFees.data !== undefined && !proposalFees.data.complete;
   const { refetch } = read;
   const { refetch: refetchProposals } = proposalsRead;
   const { refetch: refetchFees } = proposalFees;
@@ -255,19 +254,17 @@ export default function BlockDetailPage() {
     tipRead.current = tip;
     if (before === null || tip === null || before === tip) return;
     if (rewardPending) void refetch();
-    if (windowOpen) {
-      void refetchFees();
-      void refetchProposals();
-    }
-  }, [tip, rewardPending, windowOpen, refetch, refetchFees, refetchProposals]);
-  const proposalsOlderThanWindow =
-    proposalFees.data?.complete === true &&
-    proposalsRead.data !== undefined &&
-    proposalsRead.dataUpdatedAt < proposalFees.dataUpdatedAt &&
-    !proposalsRead.isFetching;
-  useEffect(() => {
-    if (proposalsOlderThanWindow) void refetchProposals();
-  }, [proposalsOlderThanWindow, refetchProposals]);
+    if (feesWindowOpen) void refetchFees();
+    if (proposalsWindowOpen) void refetchProposals();
+  }, [
+    tip,
+    rewardPending,
+    feesWindowOpen,
+    proposalsWindowOpen,
+    refetch,
+    refetchFees,
+    refetchProposals,
+  ]);
   useEffect(() => {
     if (!block) return;
     const navigate = (event: KeyboardEvent) => {
@@ -739,7 +736,7 @@ export default function BlockDetailPage() {
                     // the count is the proposals read's own
                     proposals && (
                       <span className="text-text text-small">
-                        {proposalsCount(proposals, block.number)}
+                        {proposalsCount(proposals, block.number, proposalWindow!.closed)}
                       </span>
                     )
                   }
@@ -798,23 +795,19 @@ export default function BlockDetailPage() {
                           ) : (
                             // in the chain's words (polish lane H, 2.4: "No indexed commitment in
                             // its proposal window"): its window closed with no commitment, or it
-                            // runs to a block not mined yet, which is no link
+                            // runs to a block not mined yet, which is no link; both from the
+                            // proposals' own answer (READ-Q Q2)
                             <p className="text-text max-w-measure">
-                              {windowClosedAsRead ? (
+                              {proposalWindow!.closed ? (
                                 <>
                                   Not committed in its proposal window, to{' '}
-                                  <Link
-                                    look="inline"
-                                    href={`/blocks/${proposalFees.data!.commitWindow.to}`}
-                                  >
-                                    {formatBlockNumber(proposalFees.data!.commitWindow.to)}
+                                  <Link look="inline" href={`/blocks/${proposalWindow!.to}`}>
+                                    {formatBlockNumber(proposalWindow!.to)}
                                   </Link>
                                   .
                                 </>
-                              ) : proposalFees.data ? (
-                                `Not committed yet; its window runs to ${formatBlockNumber(proposalFees.data.commitWindow.to)}.`
                               ) : (
-                                'Not committed yet.'
+                                `Not committed yet; its window runs to ${formatBlockNumber(proposalWindow!.to)}.`
                               )}
                             </p>
                           )}
@@ -1096,9 +1089,14 @@ function minerClient(block: Pick<Block, 'number' | 'minerMessage' | 'minerMessag
  * carried one; then how many of the transactions they name the chain committed, every row counted,
  * inside its window or outside it ("· all committed", "· 126 committed"). It said "2 · both
  * committed" of the block's own over six rows, four of them its uncle's; a block with no uncle reads
- * as it did. Whether a window is still open is the rows' to say ("not committed yet").
+ * as it did. With none committed it says "none committed yet" while the window is open, "none
+ * committed" once it closed (READ-Q Q6), from the proposals' own window.
  */
-function proposalsCount(proposals: readonly BlockProposal[], block: number): string {
+function proposalsCount(
+  proposals: readonly BlockProposal[],
+  block: number,
+  windowClosed: boolean
+): string {
   const total = proposals.length;
   if (total === 0) return '0';
   const n = (v: number) => v.toLocaleString('en-US');
@@ -1111,7 +1109,9 @@ function proposalsCount(proposals: readonly BlockProposal[], block: number): str
   const committed = proposals.filter((p) => proposalCommitments(p, block).length > 0).length;
   const fate =
     committed === 0
-      ? 'none committed'
+      ? windowClosed
+        ? 'none committed'
+        : 'none committed yet'
       : committed === total
         ? total === 1
           ? 'committed'

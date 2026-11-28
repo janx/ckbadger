@@ -461,7 +461,11 @@ absent while none has stated them. Its `protocol` evidence decodes the same enti
   detail's `uncles[]` carry the same two time fields. `msAfterSibling` is `null` when
   `sameParentAs` is, or when the uncle's time is no date. Uncles are not canonical blocks, so
   `/blocks/{uncle hash}` stays 404; an unknown index or a non-canonical including block is 404
-- `Vec<BlockProposal>` — the block's whole proposal zone (its own, then its uncles'): `proposalIndex`,
+- `BlockProposalsResponse` — `{number, window: {from, to, closed}, proposals}`: the window is the
+  block's commitment window (`number + closest ..= number + farthest`), `closed` once the store holds
+  its last block, read in the same view as the rows, so a row with no commitment is "not committed"
+  or "not committed yet" from this one answer. `proposals` is the block's whole proposal zone (its
+  own, then its uncles'), each `BlockProposal`: `proposalIndex`,
   `proposalId`, `uncle` (`{number, hash}` of the uncle that carried it, `null` for its own), and
   `commitments`: every canonical transaction the short id names, in chain order (RFC 0020: "when
   multiple transactions share the same txpids, all of them are considered proposed"), read from the

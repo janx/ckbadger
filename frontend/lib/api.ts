@@ -3851,6 +3851,17 @@ interface BlockFeeStats {
   cyclesPending?: boolean;
 }
 
+/**
+ * `GET /blocks/{id}/proposals`: the block's proposal zone and its commitment window as the store
+ * stood at this read (`closed` once the window's last block is indexed): one answer of one moment
+ * says of a row with no commitment "not committed" or "not committed yet".
+ */
+interface BlockProposals {
+  number: number;
+  window: { from: number; to: number; closed: boolean };
+  proposals: BlockProposal[];
+}
+
 interface BlockProposal {
   proposalIndex: number;
   proposalId: string;
@@ -4483,6 +4494,7 @@ export type {
   PendingProposalsResponse,
   BlockFeeStats,
   BlockProposal,
+  BlockProposals,
   ProposalCommitment,
   PipelineStatus,
   PipelineConsensus,
@@ -4975,7 +4987,7 @@ export const api = {
     return fetchApi(`/blocks/${id}/fee-stats`);
   },
 
-  getBlockProposals: (id: string | number): Promise<BlockProposal[]> => {
+  getBlockProposals: (id: string | number): Promise<BlockProposals> => {
     return fetchApi(`/blocks/${id}/proposals`);
   },
 

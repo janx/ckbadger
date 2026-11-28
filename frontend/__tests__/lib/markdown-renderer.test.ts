@@ -8,6 +8,7 @@ import { api } from '@/lib/api';
 import { blockUncle } from '@/__tests__/msw/fixtures/block-uncle';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { activityRead } from '@/__tests__/utils/activity-read';
+import { proposalsAnswer } from '@/__tests__/utils/proposals-answer';
 
 // the module's own constants (its tags, which an activity's classification reads) beside the
 // mocked reads (the lead's final round, item 7: a called lock's activity reaches the tags)
@@ -1840,27 +1841,31 @@ describe('renderMarkdownPage', () => {
     vi.mocked(api.getTransactions).mockResolvedValue(
       pagedRead({ data: [], total: 0, limit: 20, hasMore: false, nextCursor: null })
     );
-    vi.mocked(api.getBlockProposals).mockResolvedValue([
-      {
-        proposalIndex: 2,
-        proposalId: '0xa21571e8f05e6f328512',
-        commitments: [
-          {
-            txHash: tx,
-            blockNumber: 21_120_342,
-            inWindow: false,
-            committedOn: { blockNumber: 21_120_340, uncle: null },
-          },
-          { txHash: twin, blockNumber: 21_120_345, inWindow: true, committedOn: null },
-        ],
-        uncle: { number: 21_120_340, hash: `0x${'23'.repeat(32)}` },
-      },
-    ]);
+    vi.mocked(api.getBlockProposals).mockResolvedValue(
+      proposalsAnswer(21_120_342, [
+        {
+          proposalIndex: 2,
+          proposalId: '0xa21571e8f05e6f328512',
+          commitments: [
+            {
+              txHash: tx,
+              blockNumber: 21_120_342,
+              inWindow: false,
+              committedOn: { blockNumber: 21_120_340, uncle: null },
+            },
+            { txHash: twin, blockNumber: 21_120_345, inWindow: true, committedOn: null },
+          ],
+          uncle: { number: 21_120_340, hash: `0x${'23'.repeat(32)}` },
+        },
+      ])
+    );
     const result = await renderMarkdownPage({
       page: parseMarkdownSourcePath('/blocks/21120342'),
       searchParams: new URLSearchParams(),
       origin: 'http://localhost:3000',
     });
+    // the window, of the same read as the rows (READ-Q Q2)
+    expect(result.body).toContain('Commitment window 21120344 to 21120352, closed.');
     expect(result.body).toContain('| proposalIndex | proposalId | commitments |');
     expect(result.body).toContain(
       `| 2 | 0xa21571e8f05e6f328512 | ${tx} in 21120342, outside its window, on 21120340; ${twin} in 21120345, inside its window |`

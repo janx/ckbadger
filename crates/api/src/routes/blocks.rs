@@ -1689,6 +1689,30 @@ async fn get_block_fee_stats(
     })
 }
 
+/// `/blocks/{id}/proposals`: the block's proposal zone, each row with what
+/// became of the transactions it names, and the proposals' commitment window
+/// as the store stands at this read (one read of one moment: a row with no
+/// commitment says "not committed" or "not yet" from this answer alone).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockProposalsResponse {
+    pub number: i64,
+    pub window: ProposalWindowState,
+    pub proposals: Vec<BlockProposal>,
+}
+
+/// A block's commitment window (`number + closest ..= number + farthest`): the
+/// same for its own proposals and its uncles'. `closed` once the window's
+/// last block is indexed (the store's tip at or past `to`): no block can
+/// commit on these proposals any more.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposalWindowState {
+    pub from: i64,
+    pub to: i64,
+    pub closed: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockProposal {
@@ -1757,7 +1781,7 @@ pub struct ProposalUncle {
 async fn get_block_proposals(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
-) -> ApiResult<Vec<BlockProposal>> {
+) -> ApiResult<BlockProposalsResponse> {
     let store = state.store.clone();
 
     let block_number: i64 = if id.starts_with("0x") {
@@ -1808,7 +1832,7 @@ fn read_block_proposals(
     window: ProposalWindow,
     block_number: i64,
     hash: [u8; 32],
-) -> Result<Vec<BlockProposal>, ApiRouteError> {
+) -> Result<BlockProposalsResponse, ApiRouteError> {
     let block = node
         .get_block(&hash)
         .map_err(ApiError::node_store)?
@@ -1842,7 +1866,9 @@ fn read_block_proposals(
         |n| canonical_zone(node, store, tip, n).map_err(error),
         error,
     )?;
-    zone.into_iter()
+    let commit_window = window.commit_range(block_number);
+    let proposals = zone
+        .into_iter()
         .zip(resolved)
         .enumerate()
         .map(|(i, (proposal, commitments))| {
@@ -1857,7 +1883,16 @@ fn read_block_proposals(
                 commitments: commitments.into_iter().map(commitment_response).collect(),
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, ApiRouteError>>()?;
+    Ok(BlockProposalsResponse {
+        number: block_number,
+        window: ProposalWindowState {
+            from: *commit_window.start(),
+            to: *commit_window.end(),
+            closed: tip >= *commit_window.end(),
+        },
+        proposals,
+    })
 }
 
 /// A resolved commitment as the proposal routes serve it.

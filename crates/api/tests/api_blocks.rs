@@ -420,7 +420,7 @@ async fn test_block_proposals_resolve_commitments_via_shared_window() {
 
     let (status, json) = get_json(&app, "/blocks/440/proposals").await;
     assert_eq!(status, StatusCode::OK, "got {json}");
-    let proposals = json.as_array().expect("proposals array");
+    let proposals = json["proposals"].as_array().expect("proposals array");
     assert_eq!(proposals.len(), 3);
 
     let tx_a_hash: [u8; 32] = tx_a.hash().unpack();
@@ -518,7 +518,7 @@ async fn test_block_proposals_include_uncle_proposals() {
 
     let (status, json) = get_json(&app, "/blocks/440/proposals").await;
     assert_eq!(status, StatusCode::OK, "got {json}");
-    let proposals = json.as_array().expect("proposals array");
+    let proposals = json["proposals"].as_array().expect("proposals array");
     assert_eq!(
         proposals.len(),
         3,
@@ -2044,7 +2044,8 @@ async fn fate_row(
     let (status, json) = get_json(app, &format!("/blocks/{number}/proposals")).await;
     assert_eq!(status, StatusCode::OK, "{json}");
     let id = hex0x(tx.proposal_short_id().as_slice());
-    json.as_array()
+    json["proposals"]
+        .as_array()
         .unwrap()
         .iter()
         .find(|row| row["proposalId"] == id)
@@ -2178,6 +2179,14 @@ async fn a_proposal_never_committed_with_its_window_closed() {
     let FateTxs { d, .. } = fate_txs();
     let app = proposal_fate_fixture(115, &[]).await;
     assert_eq!(fate_of(&fate_row(&app, 100, &d).await), nothing());
+    // Lane Q fix round (READ-Q Q2): the proposals answer states its window itself, closed once the
+    // store holds its last block, so the row's "not committed" needs no other read
+    let (_, json) = get_json(&app, "/blocks/100/proposals").await;
+    assert_eq!(
+        json["window"],
+        serde_json::json!({ "from": 102, "to": 110, "closed": true }),
+        "{json}"
+    );
     let (_, fees) = get_json(&app, "/blocks/100/proposal-fees").await;
     assert_eq!(fees["complete"], true, "{fees}");
 }
@@ -2194,6 +2203,12 @@ async fn a_proposal_whose_window_is_still_open() {
     assert_eq!(
         fate_of(&fate_row(&app, 102, &a).await),
         serde_json::json!([commitment(&tx_hash_of(&a), 102, false, on_block(100))])
+    );
+    let (_, json) = get_json(&app, "/blocks/102/proposals").await;
+    assert_eq!(
+        json["window"],
+        serde_json::json!({ "from": 104, "to": 112, "closed": false }),
+        "the store's tip is 104: the window runs on, {json}"
     );
     let (_, fees) = get_json(&app, "/blocks/102/proposal-fees").await;
     assert_eq!(fees["complete"], false, "{fees}");
