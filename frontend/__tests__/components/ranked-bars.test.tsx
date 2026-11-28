@@ -1,12 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@/__tests__/utils/test-utils';
-import {
-  RankedBars,
-  RankedPair,
-  rankedPairLayout,
-  type RankedList,
-} from '@/components/home/ranked-bars';
+import { RankedPair, rankedPairLayout, type RankedList } from '@/components/home/ranked-bars';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
+
+/** One ranked list alone: the pair the component draws, of one list. */
+const RankedBars = (list: RankedList) => <RankedPair lists={[list]} />;
 
 describe('RankedBars', () => {
   it('draws each share as a jade fill on a 6 px track, with its percentage, linking where it can', () => {

@@ -156,11 +156,6 @@ export function RankedPair({ lists }: { lists: readonly RankedList[] }) {
   );
 }
 
-/** One ranked list, alone: a pair of one (its layout, its measure). */
-export function RankedBars(props: RankedList) {
-  return <RankedPair lists={[props]} />;
-}
-
 /**
  * Ranked shares as thin bars: a label, a 6 px track with a jade fill (at least 2 px), and the
  * percentage. Replaces the homepage donuts; every row is a link when it has somewhere to go. The
