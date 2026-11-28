@@ -1,4 +1,10 @@
-import { objectPicture, onCkbAt, pictureAt, type ObjectPicture } from '@/lib/object-picture';
+import {
+  IMAGE_TRAIT_CHARS,
+  objectPicture,
+  onCkbAt,
+  pictureAt,
+  type ObjectPicture,
+} from '@/lib/object-picture';
 import type { SporeDetail } from '@/lib/api';
 
 const T1 = '02017289951230c061fb11af6553b6b923285a9cbee90c63a1b76d1262bccb69';
@@ -30,7 +36,9 @@ describe('where an object’s picture is (ruling 5: the plate says it, a click l
   });
 
   it('reads a DOB/1 picture as its decoder’s SVG drawn over the inscriptions its layers name', () => {
-    const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 500 500'><image href='btcfs://${T2}i0' /><image xlink:href="btcfs://${T3}i1"/><image href='btcfs://${T2}i0' /></svg>`;
+    // its xlink prefix declared: an undeclared one is no well-formed XML (third fix round, READ-M3
+    // M3-4: the layers are read by the XML parser; every live IMAGE trait declares its namespaces)
+    const svg = `<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' viewBox='0 0 500 500'><image href='btcfs://${T2}i0' /><image xlink:href="btcfs://${T3}i1"/><image href='btcfs://${T2}i0' /></svg>`;
     const picture = objectPicture([
       { name: 'Background', value: 'Flames Red' },
       { name: 'IMAGE', value: svg },
@@ -47,12 +55,12 @@ describe('where an object’s picture is (ruling 5: the plate says it, a click l
   });
 
   it('says a DOB/1 picture with a layer elsewhere is there, not loaded; one drawn on CKB is none', () => {
-    const mixed = `<svg><image href='btcfs://${T2}i0'/><image href='ipfs://QmYDvPAX/108.png'/></svg>`;
+    const mixed = `<svg xmlns='http://www.w3.org/2000/svg'><image href='btcfs://${T2}i0'/><image href='ipfs://QmYDvPAX/108.png'/></svg>`;
     expect(objectPicture([{ name: 'IMAGE', value: mixed }])).toEqual<ObjectPicture>({
       kind: 'elsewhere',
       uri: 'ipfs://QmYDvPAX/108.png',
     });
-    const onChain = `<svg><rect width='9' height='9' fill='#fff'/><image href='data:image/png;base64,AAAA'/></svg>`;
+    const onChain = `<svg xmlns='http://www.w3.org/2000/svg'><rect width='9' height='9' fill='#fff'/><image href='data:image/png;base64,AAAA'/></svg>`;
     expect(objectPicture([{ name: 'IMAGE', value: onChain }])).toBeNull();
   });
 
@@ -147,7 +155,7 @@ describe('the picture rule has no last branch', () => {
   it('reads layers from <image>, <feImage> and <use> only, never an <a href>', () => {
     const linked = `<svg xmlns="http://www.w3.org/2000/svg"><a href="https://creator.example"><image href="data:image/png;base64,AAAA"/></a></svg>`;
     expect(objectPicture([{ name: 'IMAGE', value: linked }])).toBeNull();
-    const layers = `<svg xmlns="http://www.w3.org/2000/svg"><a href="https://creator.example"><feImage href="btcfs://${T1}i0"/></a><use xlink:href="btcfs://${T2}i0"/></svg>`;
+    const layers = `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><a href="https://creator.example"><feImage href="btcfs://${T1}i0"/></a><use xlink:href="btcfs://${T2}i0"/></svg>`;
     expect(objectPicture([{ name: 'IMAGE', value: layers }])).toMatchObject({
       kind: 'layered',
       layers: [
@@ -180,5 +188,87 @@ describe('what an address that names no file is', () => {
       ])
     ).toBeNull();
     expect(onCkbAt(undefined)).toBeNull();
+  });
+});
+
+// Third fix round (READ-M3 M3-4 with M3-7): a layer is what the XML says, read in linear time. The
+// IMAGE trait is read by the browser's own XML parser (never inserted, inert: established in
+// Chrome, the hand-back says how) on a text bounded first; a layer is an `image`, `feImage` or `use`
+// element in the SVG namespace, its address its `href` (or `xlink:href`) as XML reads it. The
+// expression it replaces took comments, CDATA and upper case for layers, missed `svg:image`, a `>`
+// in an attribute and a character reference in the scheme, and ran in quadratic time.
+describe('the layers of an IMAGE trait, as XML reads them', () => {
+  const S = 'xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"';
+  const at = (svg: string) => objectPicture([{ name: 'IMAGE', value: svg }]);
+  it('reads no layer in a comment, a CDATA section or an upper-case name', () => {
+    expect(
+      at(`<svg ${S}><!-- <image href="ipfs://Qm1"/> --><rect width="1" height="1"/></svg>`)
+    ).toBeNull();
+    expect(
+      at(
+        `<svg ${S}><style><![CDATA[ /* btcfs://${T1}i0 <image href="btcfs://${T1}i0"/> */ ]]></style></svg>`
+      )
+    ).toBeNull();
+    expect(at(`<svg ${S}><IMAGE HREF="ipfs://Qm1"/></svg>`)).toBeNull();
+  });
+  it('reads a character reference in the scheme as XML does', () => {
+    expect(at(`<svg ${S}><image href="&#100;ata:image/png;base64,AAAA"/></svg>`)).toBeNull();
+  });
+  it('reads a prefixed SVG element, a > in an attribute, and any prefix of the xlink namespace', () => {
+    const layered = (svg: string) => at(svg) as { kind: string; layers?: unknown[] } | null;
+    expect(
+      layered(
+        `<s:svg xmlns:s="http://www.w3.org/2000/svg"><s:image href="btcfs://${T1}i0"/></s:svg>`
+      )
+    ).toMatchObject({ kind: 'layered', layers: [{ txid: T1, index: 0 }] });
+    expect(
+      layered(`<svg ${S}><image aria-label="a > b" href="btcfs://${T1}i0"/></svg>`)
+    ).toMatchObject({
+      kind: 'layered',
+      layers: [{ txid: T1, index: 0 }],
+    });
+    expect(
+      layered(
+        `<svg xmlns="http://www.w3.org/2000/svg" xmlns:l="http://www.w3.org/1999/xlink"><use l:href="btcfs://${T2}i0"/></svg>`
+      )
+    ).toMatchObject({ kind: 'layered', layers: [{ txid: T2, index: 0 }] });
+  });
+  it('reads href before xlink:href, as a browser draws it', () => {
+    expect(
+      at(`<svg ${S}><image xlink:href="data:image/png;base64,AAAA" href="btcfs://${T1}i0"/></svg>`)
+    ).toMatchObject({ kind: 'layered', layers: [{ txid: T1, index: 0 }] });
+  });
+  it('says a text it cannot read, and one longer than it reads, as unreadable', () => {
+    expect(at(`<svg ${S}><image href="btcfs://${T1}i0"></svg>`)).toEqual({
+      kind: 'unreadable',
+      why: 'its IMAGE trait is not well-formed SVG',
+    });
+    // an undeclared prefix is no XML: its element no layer (it was one to the expression)
+    expect(
+      at(`<svg xmlns="http://www.w3.org/2000/svg"><image xlink:href="btcfs://${T1}i0"/></svg>`)
+    ).toEqual({ kind: 'unreadable', why: 'its IMAGE trait is not well-formed SVG' });
+    expect(at(`<svg ${S}>${' '.repeat(IMAGE_TRAIT_CHARS)}</svg>`)).toEqual({
+      kind: 'unreadable',
+      why: `its IMAGE trait is longer than this page reads (${IMAGE_TRAIT_CHARS.toLocaleString('en-US')} characters)`,
+    });
+  });
+  it('finishes on a 1 MB adversarial text, and on one within the bound', () => {
+    const t0 = performance.now();
+    expect(at(`<svg ${S} ` + '<image '.repeat(150_000))).toMatchObject({ kind: 'unreadable' });
+    expect(
+      at(`<svg ${S} ` + '<image '.repeat(Math.floor((IMAGE_TRAIT_CHARS - 200) / 7)))
+    ).toMatchObject({
+      kind: 'unreadable',
+    });
+    // generous: the suite runs under load; the expression took 5.4 s on 438 KB
+    expect(performance.now() - t0).toBeLessThan(3000);
+  });
+  it('reads one text once', () => {
+    const parse = vi.spyOn(DOMParser.prototype, 'parseFromString');
+    const svg = `<svg ${S}><image href="btcfs://${T3}i7"/></svg>`;
+    at(svg);
+    at(svg);
+    expect(parse).toHaveBeenCalledTimes(1);
+    parse.mockRestore();
   });
 });

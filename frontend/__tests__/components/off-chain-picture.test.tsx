@@ -153,8 +153,9 @@ describe('the plate of a picture that is not on CKB', () => {
       Uint8Array.from(atob(src.slice(src.indexOf(',') + 1)), (c) => c.charCodeAt(0))
     );
     expect(svg).not.toContain('btcfs://');
-    expect(svg).toContain(`href='data:image/png;base64,`);
-    expect(svg).toContain(`href='data:image/jpeg;base64,`);
+    // the layers written into the parsed document, serialized (third fix round, READ-M3 M3-4)
+    expect(svg).toContain(`href="data:image/png;base64,`);
+    expect(svg).toContain(`href="data:image/jpeg;base64,`);
   });
 
   it('loads a file on a web server as an <img> made on the click, with no referrer', () => {

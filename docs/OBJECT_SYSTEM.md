@@ -272,7 +272,10 @@ SVG whose layers (what its `<image>`, `<feImage>` and `<use>` draw) are Bitcoin 
 DOB/0's render hint, `prev.bg` with `prev.type` "image" (an inscription, a file on a web server that
 parses as `http:` or `https:`, or a place such as IPFS); else nothing off CKB, and the page draws what
 it can from CKB. A media source the indexer found in a content's text or a trait's words names no
-picture. A `prev.bg` at a `ckbfs://` address is on CKB, and the page says where it is ("Its image is
+picture. The `IMAGE` SVG is read by the browser's own XML parser, a document never inserted anywhere
+(it loads and runs nothing), at most 262,144 characters; a layer is an `image`, `feImage` or `use`
+element in the SVG namespace, its address its `href`, else its `xlink:href`; an SVG the parser cannot
+read is said ("This page cannot read the picture’s layers: …"). A `prev.bg` at a `ckbfs://` address is on CKB, and the page says where it is ("Its image is
 on CKB, at ckbfs://…, which this page does not draw."). The page says where a picture off CKB is and
 fetches nothing from it on its own; one click of the reader's loads it in place, and nothing is
 remembered (`frontend/components/asset/off-chain-picture.tsx`; the owner's ruling of 2026-11-26). An

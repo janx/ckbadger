@@ -455,3 +455,52 @@ it('says where a picture on CKB at a ckbfs:// address is, which this page does n
   );
   expect(box).not.toHaveTextContent('No renderable media available.');
 });
+
+// Third fix round (READ-M3 M3-4): an IMAGE trait anyone can write does not freeze the page. A text
+// of 1 MB that opens an SVG and goes on `<image <image …` ran the layer expression for about half a
+// minute in render; it is read by the XML parser on a bounded text, and said where it cannot be.
+it('draws the media column at once for a 1 MB adversarial IMAGE trait, saying it cannot read it', () => {
+  const huge = `<svg xmlns="http://www.w3.org/2000/svg" ` + '<image '.repeat(150_000);
+  const t0 = performance.now();
+  render(
+    <ObjectMedia
+      object={{
+        ...object,
+        contentType: 'dob/1',
+        mediaProfile: { tier: 'pure_ckb', sources: [], issues: [] },
+      }}
+      contentHex="0x00"
+      decoded={{ ...namedBy('ipfs://unused'), traits: [{ name: 'IMAGE', value: huge }] }}
+    />
+  );
+  expect(performance.now() - t0).toBeLessThan(3000);
+  expect(screen.getByRole('figure')).toHaveTextContent(
+    'This page cannot read the picture’s layers: its IMAGE trait is longer than this page reads (262,144 characters).'
+  );
+});
+
+it('says an IMAGE trait that is no well-formed SVG, and draws no layer of it', () => {
+  render(
+    <ObjectMedia
+      object={{
+        ...object,
+        contentType: 'dob/1',
+        mediaProfile: { tier: 'pure_ckb', sources: [], issues: [] },
+      }}
+      contentHex="0x00"
+      decoded={{
+        ...namedBy('ipfs://unused'),
+        traits: [
+          {
+            name: 'IMAGE',
+            value: `<svg xmlns="http://www.w3.org/2000/svg"><image href="btcfs://${'a'.repeat(64)}i0"></svg>`,
+          },
+        ],
+      }}
+    />
+  );
+  expect(screen.getByRole('figure')).toHaveTextContent(
+    'This page cannot read the picture’s layers: its IMAGE trait is not well-formed SVG.'
+  );
+  expect(screen.queryByRole('button')).toBeNull();
+});

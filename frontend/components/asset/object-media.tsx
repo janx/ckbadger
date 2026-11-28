@@ -99,7 +99,10 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
   // what the page draws from CKB comes first (fix round, READ-M M2): the cell's own image or SVG,
   // the decoder's stored image, its render; a picture a decoded DOB names off CKB decides before it
   const onCkb = detectPreview(object.contentType, bytes, decoded);
-  const picture = objectPicture(decoded?.traits);
+  const reading = objectPicture(decoded?.traits);
+  // an IMAGE trait the page cannot read is said in the placeholder (READ-M3 M3-4)
+  const unreadable = reading?.kind === 'unreadable' ? reading.why : null;
+  const picture = reading?.kind === 'unreadable' ? null : reading;
   const ckbfs = onCkbAt(decoded?.traits);
   // the inscription the plate names is read there; every other Bitcoin reference is read in the
   // disclosure that follows the plate (PB-15)
@@ -113,7 +116,7 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
     const one = parseBtcfsUri(uri);
     return !!named && !!one && one.txid === named.txid && one.index === named.index;
   };
-  const preview = picture ? null : onCkb;
+  const preview = picture || unreadable !== null ? null : onCkb;
   return (
     <section aria-label="Object media" className="min-w-0 space-y-4">
       {/* F2 objects (OB-6): the composition badge and its sentence now open the page hero. */}
@@ -137,11 +140,13 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
           <p className="text-text text-small max-w-measure [overflow-wrap:anywhere]">
             {profile?.tier === 'decode_pending'
               ? 'Decode pending · awaiting DOB execution.'
-              : ckbfs !== null
-                ? // a picture on CKB at a ckbfs:// address, which this page does not draw: said where
-                  // it is (second fix round, READ-M2 M2-10)
-                  `Its image is on CKB, at ${ckbfs}, which this page does not draw.`
-                : 'No renderable media available.'}
+              : unreadable !== null
+                ? `This page cannot read the picture’s layers: ${unreadable}.`
+                : ckbfs !== null
+                  ? // a picture on CKB at a ckbfs:// address, which this page does not draw: said where
+                    // it is (second fix round, READ-M2 M2-10)
+                    `Its image is on CKB, at ${ckbfs}, which this page does not draw.`
+                  : 'No renderable media available.'}
           </p>
         </figure>
       )}

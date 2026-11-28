@@ -63,18 +63,77 @@ export function pictureAt(uri: string): ObjectPicture | null {
   return null;
 }
 
-const SVG = /^\s*(<\?xml[^>]*>\s*)?<svg[\s>]/i;
+/** Whether a trait's head opens an SVG document (its root `svg`, with or without a prefix). */
+const SVG = /^\s*(<\?xml[^>]*>\s*)?<([A-Za-z_][\w.-]*:)?svg[\s>]/;
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const XLINK_NS = 'http://www.w3.org/1999/xlink';
+
 /**
- * A layer of a DOB/1 SVG: the address an `<image>`, `<feImage>` or `<use>` draws (second fix round,
- * READ-M2 M2-4: every `href` was taken, so an `<a href>` around a picture on CKB made it "a file
- * outside CKB"). The element is matched to its first `>`; the address is its `href` or `xlink:href`.
+ * The longest `IMAGE` trait this page reads: 262,144 characters (256 KB, the bound of an SVG the
+ * page draws from a cell; the live ones run from 214 to 22,883). A longer one is said unreadable.
  */
-const LAYER = /<(?:image|feImage|use)\b[^>]*?\s(?:xlink:)?href\s*=\s*(["'])(.*?)\1/gi;
+export const IMAGE_TRAIT_CHARS = 262_144;
+
+/** What the rule says of an object's picture: a picture, or an `IMAGE` trait it cannot read. */
+export type PictureReading = ObjectPicture | { kind: 'unreadable'; why: string };
+
+/**
+ * An `IMAGE` trait read by the browser's own XML parser (third fix round, READ-M3 M3-4 with M3-7):
+ * a document of its own, never inserted anywhere, so it loads nothing and runs nothing (established
+ * in Chrome: no connection to a listener from an `<image>`, a `<use>`, a `<script>`, an XHTML
+ * `<img>`, an `@import`, an `xml-stylesheet`, an external entity or DTD; an entity bomb is a parse
+ * error), in linear time (a 1 MB adversarial text 5 ms in Chrome). It replaced an expression that
+ * ran in quadratic time in render (438 KB: 5.4 s) and read comments, CDATA and upper case as layers.
+ */
+function readSvg(markup: string): Document | string {
+  if (markup.length > IMAGE_TRAIT_CHARS)
+    return `its IMAGE trait is longer than this page reads (${IMAGE_TRAIT_CHARS.toLocaleString('en-US')} characters)`;
+  const doc = new DOMParser().parseFromString(markup, 'image/svg+xml');
+  const root = doc.documentElement;
+  if (
+    doc.getElementsByTagName('parsererror').length > 0 ||
+    root?.localName !== 'svg' ||
+    root.namespaceURI !== SVG_NS
+  )
+    return 'its IMAGE trait is not well-formed SVG';
+  return doc;
+}
+
+/**
+ * A layer of a DOB/1 SVG: an `image`, `feImage` or `use` element in the SVG namespace, as XML reads
+ * it (any prefix, any case of its attributes' values, character references decoded); its address
+ * its `href`, else its `xlink:href` (the order a browser draws them in).
+ */
+function layerElements(doc: Document): { element: Element; attribute: Attr }[] {
+  const out: { element: Element; attribute: Attr }[] = [];
+  for (const name of ['image', 'feImage', 'use'])
+    for (const element of Array.from(doc.getElementsByTagNameNS(SVG_NS, name))) {
+      const attribute =
+        element.getAttributeNodeNS(null, 'href') ?? element.getAttributeNodeNS(XLINK_NS, 'href');
+      if (attribute) out.push({ element, attribute });
+    }
+  return out;
+}
+
+/** Each `IMAGE` text read once (memoised by the text; a few kept, the oldest dropped first). */
+const READ = new Map<string, PictureReading | null>();
+const READ_KEPT = 16;
 
 /** The picture a DOB/1 decoder's SVG draws: null when it draws nothing from off CKB. */
-function layeredPicture(markup: string): ObjectPicture | null {
-  const external = [...markup.matchAll(LAYER)]
-    .map((m) => m[2].trim())
+function layeredPicture(markup: string): PictureReading | null {
+  const known = READ.get(markup);
+  if (known !== undefined) return known;
+  const reading = readImageTrait(markup);
+  if (READ.size >= READ_KEPT) READ.delete(READ.keys().next().value!);
+  READ.set(markup, reading);
+  return reading;
+}
+
+function readImageTrait(markup: string): PictureReading | null {
+  const doc = readSvg(markup);
+  if (typeof doc === 'string') return { kind: 'unreadable', why: doc };
+  const external = layerElements(doc)
+    .map(({ attribute }) => attribute.value.trim())
     .filter((href) => !ON_CKB.test(href) && !href.startsWith('#'));
   if (external.length === 0) return null;
   const layers: BtcfsInscription[] = [];
@@ -114,10 +173,11 @@ export function onCkbAt(
  */
 export function objectPicture(
   traits: readonly { name: string; value: string }[] | undefined
-): ObjectPicture | null {
+): PictureReading | null {
   const trait = (name: string) => traits?.find((t) => t.name === name)?.value;
   const image = trait('IMAGE');
-  if (image !== undefined && SVG.test(image)) return layeredPicture(image);
+  // whether it is an SVG, read from its head alone: the expression never meets the whole text
+  if (image !== undefined && SVG.test(image.slice(0, 1024))) return layeredPicture(image);
   const background = trait('prev.bg');
   if (trait('prev.type') === 'image' && background !== undefined) return pictureAt(background);
   return null;
@@ -236,15 +296,19 @@ export function composePicture(
     return file;
   };
   if (picture.kind === 'inscription') return fileOf(picture.inscription);
-  const svg = picture.markup.replace(LAYER, (whole, _quote: string, href: string) => {
-    const inscription = parseBtcfsUri(href.trim());
-    if (!inscription) return whole;
+  // each layer's address written as its file's data: address, into a document of the picture's
+  // own text read anew (never inserted), then serialized: the SVG the plate's <img> draws
+  const doc = readSvg(picture.markup);
+  if (typeof doc === 'string') throw new Error(doc);
+  for (const { attribute } of layerElements(doc)) {
+    const inscription = parseBtcfsUri(attribute.value.trim());
+    if (!inscription) continue;
     if (!picture.layers.some((l) => l.txid === inscription.txid && l.index === inscription.index))
-      throw new Error(`a layer ${href} is not among the picture's layers`);
+      throw new Error(`a layer ${attribute.value} is not among the picture's layers`);
     const file = fileOf(inscription);
-    // a replacement by function: nothing in it is read as a pattern (`$&`; READ-M M6)
-    return whole.replace(href, () => dataUrl(file.mediaType, file.bytes));
-  });
+    attribute.value = dataUrl(file.mediaType, file.bytes);
+  }
+  const svg = new XMLSerializer().serializeToString(doc);
   return { mediaType: 'image/svg+xml', bytes: new TextEncoder().encode(svg) };
 }
 
