@@ -252,7 +252,7 @@ export function laneRows(
 /**
  * The object page's lanes from its collection's counts (polish lane M, 4.7): the genes that vary
  * among the collection (`laneRule`, the gel's own rule), in DNA order, folded by the pattern's rows
- * (`laneRows`), and the genes without a lane for the caption that names them; null until every
+ * (`laneRows`), and the genes no drawn row holds for the caption that names them; null until every
  * object is decoded (the counts are complete only then).
  */
 export function objectLanes(
@@ -277,7 +277,13 @@ export function objectLanes(
             : []
         )
       : [];
-  return { rows: laneRows(ruled.lanes, genes, geneLabel), dropped: ruled.dropped };
+  const rows = laneRows(ruled.lanes, genes, geneLabel);
+  // the genes left out are those no drawn row holds: a folded run reads every gene of it, one with
+  // no lane of its own included (lane M, seventh round, the lead's finding on `.cell deeds`: under
+  // "_m0 – _m65 · 66 genes", which reads `_m18`'s 0, the sentence said "… and _m18 is 0 for every
+  // object"); a run none of whose genes has a lane is no row, and all its genes are named
+  const held = new Set(rows.flatMap((row) => row.genes));
+  return { rows, dropped: ruled.dropped.filter((d) => !held.has(d.gene)) };
 }
 
 /**

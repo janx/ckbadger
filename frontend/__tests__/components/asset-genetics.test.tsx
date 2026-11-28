@@ -959,6 +959,69 @@ describe('the lanes’ legend', () => {
   });
 });
 
+// Lane M, seventh round (the lead's finding on `.cell deeds`): the lane "_m0 – _m65 · 66 genes"
+// reads 66 values, `_m18`'s 0 among them, and the line under it said "Left out: _fit is xl and _m18
+// is 0 for every object". The sentence names no gene a drawn lane holds.
+describe('what the lanes leave out', () => {
+  it('names no gene that its run’s lane reads', () => {
+    const insights = structuredClone(collectionInsightsProducer);
+    const step = insights.currentPattern.steps[0];
+    const face = step.description.genes[0];
+    step.description.genes = [
+      face,
+      ...Array.from({ length: 4 }, (_, i) => ({
+        ...face,
+        index: i + 1,
+        traitIndex: i + 1,
+        name: `_m${i}`,
+        byteOffset: String(1 + i),
+        ruleArguments: ['0', '1'],
+      })),
+      { ...face, index: 5, traitIndex: 5, name: '_fit', byteOffset: '5', ruleArguments: ['xl'] },
+    ];
+    insights.genetics.traits = [
+      ...insights.genetics.traits,
+      // _m2 one value for every object, inside a run whose other genes vary
+      ...Array.from({ length: 4 }, (_, i) => ({
+        name: `_m${i}`,
+        values:
+          i === 2
+            ? [{ value: '0', count: 8 }]
+            : [
+                { value: '0', count: 3 },
+                { value: '1', count: 5 },
+              ],
+      })),
+      { name: '_fit', values: [{ value: 'xl', count: 8 }] },
+    ];
+    const evidence = structuredClone(objectGeneticsProducer);
+    evidence.cachedVmTraits.traits = [
+      ...evidence.cachedVmTraits.traits,
+      ...['1', '1', '0', '1'].map((value, i) => ({ name: `_m${i}`, value })),
+      { name: '_fit', value: 'xl' },
+    ];
+    const lanes = objectLanes(insights as never, 'Genes')!;
+    const { container } = render(
+      <ObjectGeneticsView
+        evidence={evidence as never}
+        subject="Spore"
+        collection={insights as never}
+        collectionName="Genes"
+        lanes={lanes}
+        runCounts={new Map([['_m0 – _m3', { state: 'answered', count: 2 }]])}
+      />
+    );
+    // the run's lane reads its four values, _m2's 0 the third
+    const run = container.querySelector('[data-lane="_m0 – _m3"]')!;
+    expect(run).toHaveTextContent('_m0 – _m3 · 4 genes');
+    expect(run).toHaveTextContent('this object: 1101 · 25.00%');
+    const among = screen.getByRole('region', { name: 'Among Genes' });
+    expect(among.querySelector('[data-role="caption"]')).toHaveTextContent(
+      /^Left out: _fit is xl for every object\.$/
+    );
+  });
+});
+
 // Fix round (READ-M M11): a gene's name is the creator's text; its column holds its longest run
 // that cannot break (it kept 12 characters, and a longer name drew into the bytes column).
 describe('the gene name column', () => {
