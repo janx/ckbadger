@@ -15,7 +15,7 @@ import { useCursorPagination } from '@/hooks/useCursorPagination';
 import { timePageAt } from '@/lib/pagination';
 import { usePathname, useRouter, useSearchParams } from '@/src/navigation';
 import { AssetReadState } from '@/components/asset/detail-shell';
-import { AlleleGel, NotGenesNote } from '@/components/ui/allele-gel';
+import { AlleleGel } from '@/components/ui/allele-gel';
 import { AppLink } from '@/components/ui/app-link';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { Address } from '@/components/ui/address';
@@ -438,7 +438,6 @@ function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObject
                 // C10: the readout row's own "tap or hover" is the section's one hint.
                 idle="A band reads its variant, a row its genotype; a band filters the list."
               />
-              <NotGenesNote traits={outside} />
             </>
           ) : ruled ? null : genetics.eligibleItems === 0 ? (
             <p className="text-text text-small">This collection has no DOB objects to compare.</p>
@@ -449,8 +448,15 @@ function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObject
               {genetics.eligibleItems.toLocaleString('en-US')} decoded.
             </p>
           )}
-          {/* the caption as narrow as it was (400 px), in its own box, drawn only with it */}
-          {ruled && <DroppedGenesCaption dropped={ruled.dropped} objects={total} narrow />}
+          {/* what the gel leaves out, one sentence, once, as on the object page: the genes with
+              nothing to compare and the decoder outputs that are no genes (lane M, seventh round,
+              READ-M6 M6-2: the outputs stood in a note of their own under the gel, which did not
+              say they were left out). Drawn whenever the counts are complete, with a gel, with the
+              phone's gene list, or with no lane at all: neither draws an output that is no gene.
+              As narrow as it was (400 px), in its own box. */}
+          {ruled && (
+            <DroppedGenesCaption dropped={ruled.dropped} objects={total} outside={outside} narrow />
+          )}
         </div>
         <div className="min-w-0 space-y-1.5">
           <div className="text-text-dim text-small flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">

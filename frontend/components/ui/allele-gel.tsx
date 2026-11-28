@@ -10,7 +10,7 @@
 // below md become a ranked gene list that keeps every variant one tap away. In the gel a hovered
 // band reads in the line under it, and a tap pins it until a second tap or Escape (R6, board V2).
 import { useState, type ReactNode } from 'react';
-import { notGenesClause, type AlleleLane } from '@/lib/dob-genes';
+import type { AlleleLane } from '@/lib/dob-genes';
 import { GEL_COLORS, GEL_INK, GEL_INK_KEYS } from '@/lib/design-tokens';
 import { color, inkOnColours, overGround, type PaletteKey, type ThemeName } from '@/lib/palette';
 import { useScanFill } from '@/components/ui/scan-fill';
@@ -627,21 +627,5 @@ function GeneList({
         variant
       </p>
     </div>
-  );
-}
-
-/**
- * Says which decoder outputs are not drawn because the pattern does not declare them as genes
- * (a DOB/1 renderer's IMAGE), so the gene count matches the pattern and nothing goes unmentioned.
- */
-export function NotGenesNote({ traits }: { traits: readonly string[] }) {
-  if (traits.length === 0) return null;
-  return (
-    // a sentence: the reading ink at 13 px (lane cd-fixes-controls, the ink and size round); the
-    // fact in the left-out sentence's own words (lane M, sixth round, closing C8: "Not drawn: IMAGE,
-    // an output of the decoder that the pattern does not declare as a gene.")
-    <p className="text-text text-small max-w-measure [overflow-wrap:anywhere]">
-      {notGenesClause(traits)}.
-    </p>
   );
 }

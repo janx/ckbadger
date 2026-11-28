@@ -180,7 +180,7 @@ it('refuses a gallery page whose rows do not say their minting block’s time', 
   spy.mockRestore();
 });
 
-it('counts genes from the pattern and says a decoder output is not drawn as one (V2)', async () => {
+it('counts genes from the pattern and names a decoder output among what the gel leaves out, in its one sentence (V2)', async () => {
   const insights = {
     ...collectionInsightsProducer,
     currentPattern: {
@@ -223,10 +223,18 @@ it('counts genes from the pattern and says a decoder output is not drawn as one 
   expect(heading).toHaveAttribute('id', 'h-objects');
   expect(container.querySelectorAll('[data-lane]')).toHaveLength(1);
   expect(container.querySelector('[data-lane="IMAGE"]')).toBeNull();
-  // re-pinned on purpose (lane M, sixth round, closing C8): the fact in the fewest true words,
-  // the left-out sentence's own clause
-  expect(section).toHaveTextContent('IMAGE is a decoder output, not a gene of the pattern.');
-  expect(section).not.toHaveTextContent('Not drawn');
+  // re-pinned on purpose (lane M, seventh round, READ-M6 M6-2): what the gel leaves out is one
+  // sentence, once, as on the object page, and the decoder output is named in it as left out (the
+  // sixth round's note, "IMAGE is a decoder output, not a gene of the pattern.", stood alone, a fact
+  // with no consequence, before a "Left out: …" that did not name it)
+  const said = [...section.querySelectorAll('p')].filter((p) =>
+    /Left out|decoder output|Not drawn/.test(p.textContent ?? '')
+  );
+  expect(said).toHaveLength(1);
+  expect(said[0]).toHaveTextContent(
+    /^Left out: IMAGE is a decoder output, not a gene of the pattern\.$/
+  );
+  expect(section.textContent!.match(/decoder output/g)).toHaveLength(1);
 });
 
 // Table-rows round, lane L2-4: a Newest row is one line — the object's name bright at 13 px; the
