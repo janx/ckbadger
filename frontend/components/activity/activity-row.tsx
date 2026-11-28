@@ -592,6 +592,8 @@ function withCount(parts: readonly ReactNode[], count: number): ReactNode[] {
 interface ProtocolActionView {
   /** What reads alike inline (`protocolLineKey`): identical lines are said once with "×k". */
   lineKey: string;
+  /** What reads alike when no line is the headline's own: the key with no primary flag. */
+  readKey: string;
   /** `protocol:action`, what "the same action" compares. */
   action: string;
   label: string;
@@ -656,15 +658,13 @@ function groupProtocolLines(
 ): ProtocolLineGroup[] {
   const groups: ProtocolLineGroup[] = [];
   for (const a of actions) {
-    const same = groups.find((g) => g.key === a.lineKey);
+    // under a feed's own headline the primary action is no line apart: lines that read alike are
+    // one, "×2" (a Spore's two RGB++ transfers read as two lines of the same words)
+    const named = said === undefined ? !a.isPrimary : !said.has(a.action);
+    const key = said === undefined ? a.lineKey : JSON.stringify([named, a.readKey]);
+    const same = groups.find((g) => g.key === key);
     if (same) same.count += 1;
-    else
-      groups.push({
-        key: a.lineKey,
-        first: a,
-        count: 1,
-        named: said === undefined ? !a.isPrimary : !said.has(a.action),
-      });
+    else groups.push({ key, first: a, count: 1, named });
   }
   return groups;
 }
@@ -902,6 +902,7 @@ function activityDetails(
     const { facts } = read;
     actions.push({
       lineKey: protocolLineKey(e.action, e.action === primary),
+      readKey: protocolLineKey(e.action, false),
       action: `${e.action.protocol}:${e.action.action}`,
       label: protocolActionLabel(e.action),
       isPrimary: e.action === primary,

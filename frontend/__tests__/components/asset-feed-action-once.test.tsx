@@ -252,7 +252,11 @@ describe('the actions a feed’s headline was built from are the ones it says (S
     await screen.findByRole('article');
     const head = headText();
     expect(head).toMatch(/^Transferred/);
-    expect(head).toMatch(/RGB\+\+ · Transfer/);
+    // the two transfers read alike: one line, its label once, "×2" (they were two lines, the
+    // activity's primary keyed apart from its twin though no headline said either)
+    expect(head).toBe(
+      'Transferred · RGB++ · Transfer · Bitcoin-controlled cells change ownership ×2'
+    );
   });
 
   it('a collection’s row says its own protocol’s actions once and keeps another protocol’s', async () => {
