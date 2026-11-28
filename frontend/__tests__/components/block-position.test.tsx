@@ -46,6 +46,8 @@ const outgoing = {
   proposalId: '0xproposal',
   committedTxHash: '0xtx2',
   committedBlockNumber: 934,
+  committedOutsideWindow: null,
+  committedOn: null,
   uncle: null,
 };
 

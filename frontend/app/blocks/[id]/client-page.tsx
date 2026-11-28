@@ -24,6 +24,7 @@ import { LimitBar } from '@/components/blocks/block-visual';
 import { BlockPosition } from '@/components/blocks/block-position';
 import { BlockTransactionsTable } from '@/components/blocks/block-transactions-table';
 import { RewardBreakdown, RewardPaidBy } from '@/components/blocks/reward-breakdown';
+import { ProposalCommitmentLine, proposalCommitment } from '@/components/blocks/proposal-fate';
 import { decodeDaoHeader } from '@/lib/dao-header';
 import { readRewardPayment, rewardPayment } from '@/lib/block-reward';
 import { PaidByCellbase, PayingBlock, RewardInBlocks } from '@/components/blocks/reward-payment';
@@ -38,6 +39,7 @@ import {
   api,
   isNotFoundApiError,
   type Block,
+  type BlockProposal,
   type BlockUncle,
   type GlobalActivity,
   type Transaction,
@@ -56,13 +58,6 @@ import { Utc8Age, Utc8DateTime } from '@/components/ui/utc8-date';
 import { HeadId } from '@/components/ui/head-id';
 import { RowSeal } from '@/components/ui/row-seal';
 import { unitNode } from '@/components/ui/units';
-
-/** A proposal with a committing tx was committed in a block; a missing number is a contract bug. */
-function committedBlock(block: number | null, txHash: string): number {
-  if (block === null)
-    throw new Error(`Proposal committed by ${txHash} has no committed block number`);
-  return block;
-}
 
 /**
  * The block itself, asked again every 3 s while its cycles are being calculated, and every
@@ -376,9 +371,6 @@ export default function BlockDetailPage() {
       `Block ${block.number}: the API counts ${block.sizeWithoutUncleProposals} bytes against the limit, more than the block's ${block.size}`
     );
   const wholeSizeDiffers = block.sizeWithoutUncleProposals !== block.size;
-  // Block and proposals are two reads (a reorg may fall between them, #6): the summary counts
-  // the proposals read itself.
-  const ownProposals = proposals?.filter((p) => p.uncle === null);
   const activityRows = activities.data?.data;
   // Both lists are read in tx order: the pager's pages mode, null for one page, counted only where
   // a page's own response counts its rows (lane c2-finish, 1c: the block's transaction count is
@@ -738,13 +730,10 @@ export default function BlockDetailPage() {
                 <DetailSection
                   title="Proposals"
                   actions={
-                    ownProposals && (
-                      <span className="text-text text-small">
-                        {proposalsSummary(
-                          ownProposals.length,
-                          ownProposals.filter((p) => p.committedTxHash !== null).length
-                        )}
-                      </span>
+                    // Block and proposals are two reads (a reorg may fall between them, #6):
+                    // the count is the proposals read's own
+                    proposals && (
+                      <span className="text-text text-small">{proposalsCount(proposals)}</span>
                     )
                   }
                 >
@@ -757,79 +746,66 @@ export default function BlockDetailPage() {
                       Failed to load proposals: {proposalsError.message}
                     </p>
                   ) : (
-                    proposals?.map((proposal) => (
-                      <article
-                        key={`${proposal.uncle?.hash}:${proposal.proposalIndex}`}
-                        data-testid="block-proposal-row"
-                        className="border-row-rule text-small flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b py-2.5"
-                      >
-                        <p className="flex flex-wrap items-baseline gap-2">
-                          <span className="text-gold">●</span>
-                          {proposal.proposalId}
-                          {proposal.uncle &&
-                            (uncleIndex(proposal.uncle.hash) >= 0 ? (
-                              <Link
-                                look="inline"
-                                href={getUncleDetailHref(
-                                  block.number,
-                                  uncleIndex(proposal.uncle.hash)
-                                )}
-                              >
-                                uncle {formatBlockNumber(proposal.uncle.number)}
-                              </Link>
-                            ) : (
-                              <span className="text-text">
-                                uncle {formatBlockNumber(proposal.uncle.number)}
-                              </span>
-                            ))}
-                        </p>
-                        {/* a proposal's commitment, or that it has none in its window: a
-                            statement, the reading ink (R3; lane P1 follow-up) */}
-                        {proposal.committedTxHash ? (
-                          <p className="text-text max-w-measure">
-                            →{' '}
-                            <Link look="inline" href={`/tx/${proposal.committedTxHash}`}>
-                              <Hash
-                                hash={proposal.committedTxHash}
-                                size="row"
-                                className="text-small"
-                              />
-                            </Link>{' '}
-                            in{' '}
-                            <Link look="inline" href={`/blocks/${proposal.committedBlockNumber}`}>
-                              {formatBlockNumber(
-                                committedBlock(
-                                  proposal.committedBlockNumber,
-                                  proposal.committedTxHash
-                                )
-                              )}
-                            </Link>
-                          </p>
-                        ) : (
-                          // in the chain's words (polish lane H, 2.4: "No indexed commitment in
-                          // its proposal window"): its window closed with no commitment, or it
-                          // runs to a block not mined yet, which is no link
-                          <p className="text-text max-w-measure">
-                            {windowClosedAsRead ? (
-                              <>
-                                Not committed in its proposal window, to{' '}
+                    proposals?.map((proposal) => {
+                      const commitment = proposalCommitment(proposal, block.number);
+                      return (
+                        <article
+                          key={`${proposal.uncle?.hash}:${proposal.proposalIndex}`}
+                          data-testid="block-proposal-row"
+                          className="border-row-rule text-small flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b py-2.5"
+                        >
+                          <p className="flex flex-wrap items-baseline gap-2">
+                            <span className="text-gold">●</span>
+                            {proposal.proposalId}
+                            {proposal.uncle &&
+                              (uncleIndex(proposal.uncle.hash) >= 0 ? (
                                 <Link
                                   look="inline"
-                                  href={`/blocks/${proposalFees.data!.commitWindow.to}`}
+                                  href={getUncleDetailHref(
+                                    block.number,
+                                    uncleIndex(proposal.uncle.hash)
+                                  )}
                                 >
-                                  {formatBlockNumber(proposalFees.data!.commitWindow.to)}
+                                  uncle {formatBlockNumber(proposal.uncle.number)}
                                 </Link>
-                                .
-                              </>
-                            ) : proposalFees.data ? (
-                              `Not committed yet; its window runs to ${formatBlockNumber(proposalFees.data.commitWindow.to)}.`
-                            ) : (
-                              'Not committed yet.'
-                            )}
+                              ) : (
+                                <span className="text-text">
+                                  uncle {formatBlockNumber(proposal.uncle.number)}
+                                </span>
+                              ))}
                           </p>
-                        )}
-                      </article>
-                    ))
+                          {/* what became of the transaction it names (closing P1-2): committed,
+                            inside its window or outside it, and on which other block's proposal;
+                            or that it has none: a statement, the reading ink (R3; lane P1
+                            follow-up) */}
+                          {commitment ? (
+                            <ProposalCommitmentLine commitment={commitment} />
+                          ) : (
+                            // in the chain's words (polish lane H, 2.4: "No indexed commitment in
+                            // its proposal window"): its window closed with no commitment, or it
+                            // runs to a block not mined yet, which is no link
+                            <p className="text-text max-w-measure">
+                              {windowClosedAsRead ? (
+                                <>
+                                  Not committed in its proposal window, to{' '}
+                                  <Link
+                                    look="inline"
+                                    href={`/blocks/${proposalFees.data!.commitWindow.to}`}
+                                  >
+                                    {formatBlockNumber(proposalFees.data!.commitWindow.to)}
+                                  </Link>
+                                  .
+                                </>
+                              ) : proposalFees.data ? (
+                                `Not committed yet; its window runs to ${formatBlockNumber(proposalFees.data.commitWindow.to)}.`
+                              ) : (
+                                'Not committed yet.'
+                              )}
+                            </p>
+                          )}
+                        </article>
+                      );
+                    })
                   )}
                   {!proposalsError &&
                     (proposals?.length === 0 ||
@@ -1097,13 +1073,19 @@ function minerClient(block: Pick<Block, 'number' | 'minerMessage' | 'minerMessag
   return { line: 'No readable text; see the raw bytes below', decoded: false };
 }
 
-/** "2 · both committed": the block's own proposals and how many a later block committed. */
-function proposalsSummary(total: number, committed: number): string {
-  if (total === 0) return '0';
-  if (committed === 0) return `${total.toLocaleString('en-US')} · none committed yet`;
-  if (committed === total)
-    return `${total.toLocaleString('en-US')} · ${total === 1 ? 'committed' : total === 2 ? 'both committed' : 'all committed'}`;
-  return `${total.toLocaleString('en-US')} · ${committed.toLocaleString('en-US')} committed`;
+/**
+ * The proposals' heading count (closing P1-2): the rows it heads, the block's own and those its
+ * uncles carried, each said once, "6 · 2 its own, 4 its uncle’s", the number alone where no uncle
+ * carried one. Each row says what became of its transaction, so the count says no fate (it said "2
+ * · both committed" of the block's own over six rows, four of them its uncle's).
+ */
+function proposalsCount(proposals: readonly BlockProposal[]): string {
+  const total = proposals.length.toLocaleString('en-US');
+  const carried = proposals.filter((p) => p.uncle !== null);
+  if (carried.length === 0) return total;
+  const uncles = new Set(carried.map((p) => p.uncle!.hash)).size;
+  const own = (proposals.length - carried.length).toLocaleString('en-US');
+  return `${total} · ${own} its own, ${carried.length.toLocaleString('en-US')} its ${uncles === 1 ? 'uncle’s' : 'uncles’'}`;
 }
 
 /** "3 committed from #20,827,930's proposals, 2 blocks later", from each tx's proposal origin. */

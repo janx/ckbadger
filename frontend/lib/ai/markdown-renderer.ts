@@ -994,13 +994,28 @@ export async function renderMarkdownPage(
         '',
         '## Proposals',
         '',
+        // what became of the transaction each names, as the page's rows say it (closing P1-2):
+        // committed inside its window, or outside it, and on which other block's proposal
         markdownTable(
-          ['proposalIndex', 'proposalId', 'committedTxHash', 'committedBlockNumber'],
+          [
+            'proposalIndex',
+            'proposalId',
+            'committedTxHash',
+            'committedBlockNumber',
+            'committedOutsideWindow',
+            'committedOn',
+          ],
           proposals.map((proposal) => [
             proposal.proposalIndex,
             proposal.proposalId,
             proposal.committedTxHash ?? '-',
             proposal.committedBlockNumber ?? '-',
+            proposal.committedOutsideWindow
+              ? `${proposal.committedOutsideWindow.txHash} in ${proposal.committedOutsideWindow.blockNumber}`
+              : '-',
+            proposal.committedOn
+              ? `${proposal.committedOn.blockNumber}${proposal.committedOn.uncle ? ` (its uncle ${proposal.committedOn.uncle.number})` : ''}`
+              : '-',
           ])
         ),
         '',

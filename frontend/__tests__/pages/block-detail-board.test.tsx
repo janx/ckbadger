@@ -234,6 +234,8 @@ beforeEach(() => {
       proposalId: '0xd42214475044ac71888b',
       committedTxHash: h('d4'),
       committedBlockNumber: N + 2,
+      committedOutsideWindow: null,
+      committedOn: null,
       uncle: null,
     },
     {
@@ -241,6 +243,8 @@ beforeEach(() => {
       proposalId: '0x6feb58e242396aae0567',
       committedTxHash: h('6f'),
       committedBlockNumber: N + 2,
+      committedOutsideWindow: null,
+      committedOn: null,
       uncle: null,
     },
   ]);
@@ -834,7 +838,10 @@ describe('Block board · second tier', () => {
     ).toEqual(['/mainnet/blocks/20827932/uncles/0', `/mainnet/blocks/0x${'95'.repeat(32)}`]);
     expect(uncles).toHaveTextContent('92 ms after its sibling · 0 proposals');
     const proposals = screen.getByRole('heading', { name: 'Proposals' }).closest('section')!;
-    expect(await within(proposals).findByText('2 · both committed')).toBeInTheDocument();
+    // re-pinned (lane Q, closing P1-2): the heading counts the rows it heads (its own two, no
+    // uncle's); "both committed" counted the block's own alone over six rows on #21,120,342, and
+    // each row says its transaction's fate
+    expect(await within(proposals).findByText('2')).toBeInTheDocument();
   });
 
   // R6 (lane J): consensus does not check an uncle's timestamp; one that is not a date is stated

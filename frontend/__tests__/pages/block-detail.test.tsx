@@ -592,6 +592,8 @@ describe('BlockDetailPage', () => {
         proposalId: '0x00112233445566778899',
         committedTxHash: null,
         committedBlockNumber: null,
+        committedOutsideWindow: null,
+        committedOn: null,
         uncle: null,
       },
       {
@@ -599,6 +601,8 @@ describe('BlockDetailPage', () => {
         proposalId: '0xaabbccddeeff00112233',
         committedTxHash: null,
         committedBlockNumber: null,
+        committedOutsideWindow: null,
+        committedOn: null,
         uncle: { number: 8_775_637, hash: uncleHash },
       },
     ]);
@@ -620,6 +624,128 @@ describe('BlockDetailPage', () => {
     expect(ownRow).not.toHaveTextContent(/uncle/);
   });
 
+  // Polish batch 4, lane Q (closing P1-2): block #21,120,342's uncle carried four proposals its
+  // sibling #21,120,340 had already made itself, and #21,120,342 committed the four on those, before
+  // the copies' window opened. Each copy's row said "Not committed in its proposal window" of a
+  // transaction the activities above list as committed here. A row states the transaction's fate,
+  // with its links, and the other block's proposal the chain committed it on.
+  const fateBlock = () =>
+    vi.mocked(api.getBlock).mockResolvedValue({
+      ...mockBlock,
+      proposalsCount: 1,
+      unclesCount: 1,
+      uncles: [carrier],
+    });
+  const copied = `0xaabbccddeeff00112233${'5a'.repeat(22)}`;
+  const copy = {
+    proposalIndex: 1,
+    proposalId: '0xaabbccddeeff00112233',
+    committedTxHash: null,
+    committedBlockNumber: null,
+    committedOutsideWindow: { txHash: copied, blockNumber: mockBlock.number },
+    committedOn: { blockNumber: 8_775_637, uncle: null },
+    uncle: { number: 8_775_637, hash: carrier.hash },
+  };
+  const own = {
+    proposalIndex: 0,
+    proposalId: '0x00112233445566778899',
+    committedTxHash: `0x00112233445566778899${'77'.repeat(22)}`,
+    committedBlockNumber: mockBlock.number + 2,
+    committedOutsideWindow: null,
+    committedOn: null,
+    uncle: null,
+  };
+  const rowOf = async (id: string) =>
+    (await screen.findByText(id)).closest('[data-testid="block-proposal-row"]') as HTMLElement;
+  /** A row's second line, what became of its transaction. */
+  const fateLine = (row: HTMLElement) =>
+    [...row.querySelectorAll('p')].find((p) => p !== row.querySelector('p')) as HTMLElement;
+
+  it('states an uncle copy’s transaction as committed, on the earlier block’s own proposal (closing P1-2)', async () => {
+    fateBlock();
+    vi.mocked(api.getBlockProposals).mockResolvedValue([own, copy]);
+    render(<BlockDetailPage />);
+    const row = await rowOf(copy.proposalId);
+    expect(row).toHaveTextContent('uncle #8,775,637');
+    expect(fateLine(row)).toHaveTextContent(
+      /^→ 0xaabbccdd.*5a5a5a in #8,775,638, on #8,775,637’s own proposal$/
+    );
+    expect(row).not.toHaveTextContent('Not committed');
+    // the transaction and the block that committed it, and the canonical block whose proposal it
+    // was: its own page, not the uncle's of the same height
+    expect(within(row).getByRole('link', { name: /0xaabbccdd/ })).toHaveAttribute(
+      'href',
+      `/mainnet/tx/${copied}`
+    );
+    expect(within(row).getByRole('link', { name: '#8,775,638' })).toHaveAttribute(
+      'href',
+      `/mainnet/blocks/${mockBlock.number}`
+    );
+    expect(
+      within(row)
+        .getAllByRole('link', { name: /#8,775,637$/ })
+        .map((a) => a.getAttribute('href'))
+    ).toEqual([`/mainnet/blocks/${mockBlock.number}/uncles/0`, '/mainnet/blocks/8775637']);
+    // the block's own proposal committed in its window, on itself: the commitment alone
+    expect(fateLine(await rowOf(own.proposalId))).toHaveTextContent(
+      /^→ 0x00112233.*777777 in #8,775,640$/
+    );
+  });
+
+  it('counts the rows it heads: its own proposals and its uncle’s, each once (closing P1-2)', async () => {
+    fateBlock();
+    const carried = [1, 2, 3, 4].map((i) => ({
+      ...copy,
+      proposalIndex: i + 1,
+      proposalId: `0xaabbccddeeff0011223${i}`,
+    }));
+    vi.mocked(api.getBlockProposals).mockResolvedValue([
+      own,
+      { ...own, proposalIndex: 1, proposalId: '0x00112233445566778800' },
+      ...carried,
+    ]);
+    render(<BlockDetailPage />);
+    const proposals = (await screen.findByRole('heading', { name: 'Proposals' })).closest(
+      'section'
+    )!;
+    await waitFor(() =>
+      expect(proposals.querySelectorAll('[data-testid="block-proposal-row"]')).toHaveLength(6)
+    );
+    expect(within(proposals).getByText('6 · 2 its own, 4 its uncle’s')).toBeInTheDocument();
+    expect(proposals).not.toHaveTextContent(/both committed|all committed/);
+  });
+
+  it('names the block that proposed it first beside a commitment inside its window', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 1 });
+    vi.mocked(api.getBlockProposals).mockResolvedValue([
+      { ...own, committedOn: { blockNumber: mockBlock.number - 3, uncle: null } },
+    ]);
+    render(<BlockDetailPage />);
+    expect(fateLine(await rowOf(own.proposalId))).toHaveTextContent(
+      /^→ 0x00112233.*777777 in #8,775,640, on #8,775,635’s own proposal$/
+    );
+  });
+
+  it('names the uncle that carried the proposal a later commitment was made on', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 1 });
+    vi.mocked(api.getBlockProposals).mockResolvedValue([
+      {
+        ...own,
+        committedTxHash: null,
+        committedBlockNumber: null,
+        committedOutsideWindow: { txHash: own.committedTxHash, blockNumber: mockBlock.number + 14 },
+        committedOn: {
+          blockNumber: mockBlock.number + 12,
+          uncle: { number: mockBlock.number + 11, hash: `0x${'ab'.repeat(32)}` },
+        },
+      },
+    ]);
+    render(<BlockDetailPage />);
+    expect(fateLine(await rowOf(own.proposalId))).toHaveTextContent(
+      /^→ 0x00112233.*777777 in #8,775,652, on #8,775,650’s proposal, carried by its uncle #8,775,649$/
+    );
+  });
+
   // Polish lane H (2.4): a proposal no transaction committed is said in the chain's words: its
   // window (the block's height + 2 … + 10, which closes one block before the block that pays this
   // block's reward) has closed with no commitment, or it runs on to a block not mined yet (no
@@ -631,6 +757,8 @@ describe('BlockDetailPage', () => {
       proposalId: '0x00112233445566778899',
       committedTxHash: null,
       committedBlockNumber: null,
+      committedOutsideWindow: null,
+      committedOn: null,
       uncle: null,
     };
     vi.mocked(api.getBlockProposals).mockResolvedValue([proposal]);
@@ -675,6 +803,8 @@ describe('BlockDetailPage', () => {
       proposalId: '0x00112233445566778899',
       committedTxHash: null,
       committedBlockNumber: null,
+      committedOutsideWindow: null,
+      committedOn: null,
       uncle: null,
     };
     const committed = {
@@ -727,6 +857,8 @@ describe('BlockDetailPage', () => {
         proposalId: '0xaabbccddeeff00112233',
         committedTxHash: null,
         committedBlockNumber: null,
+        committedOutsideWindow: null,
+        committedOn: null,
         uncle: { number: 8_775_637, hash: `0x${'ee'.repeat(32)}` },
       },
     ]);
@@ -781,6 +913,8 @@ describe('BlockDetailPage', () => {
         proposalId: '0xaabbccddeeff00112233',
         committedTxHash: null,
         committedBlockNumber: null,
+        committedOutsideWindow: null,
+        committedOn: null,
         uncle: { number: 8_775_637, hash: `0x${'ee'.repeat(32)}` },
       },
     ]);
@@ -1054,6 +1188,8 @@ describe('BlockDetailPage', () => {
         proposalId: '0x00112233445566778899',
         committedTxHash: null,
         committedBlockNumber: null,
+        committedOutsideWindow: null,
+        committedOn: null,
         uncle: null,
       },
     ]);
@@ -1067,7 +1203,9 @@ describe('BlockDetailPage', () => {
     expect(last).toHaveTextContent(/1\s+proposal$/);
     expect(inkOf(last)).toBe(READING);
     expect(inkOf(screen.getByText('1 · counted toward the uncle rate'))).toBe(READING);
-    expect(inkOf(await screen.findByText('1 · none committed yet'))).toBe(READING);
+    // re-pinned (lane Q, closing P1-2): the heading counts the rows it heads; each row says its fate
+    const proposalsSection = screen.getByRole('heading', { name: 'Proposals' }).closest('section')!;
+    expect(inkOf(await within(proposalsSection).findByText('1'))).toBe(READING);
   });
 
   // Re-pinned (polish 2026-11-26, lane C; finding 3.1): the bars were drawn on the blocks list's
