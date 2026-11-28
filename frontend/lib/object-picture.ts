@@ -89,7 +89,15 @@ const XLINK_NS = 'http://www.w3.org/1999/xlink';
 export const IMAGE_TRAIT_CHARS = 262_144;
 
 /** What the rule says of an object's picture: a picture, or an `IMAGE` trait it cannot read. */
-export type PictureReading = ObjectPicture | { kind: 'unreadable'; why: string };
+export type PictureReading =
+  | ObjectPicture
+  | { kind: 'unreadable'; why: string }
+  /**
+   * An SVG whose only parts off CKB are `<use>`s, which this page does not draw: drawn from CKB,
+   * the parts said (fifth round, READ-M5 M5-5: it was "a file outside CKB", by the `<use>`'s
+   * address, and nothing was drawn).
+   */
+  | { kind: 'onCkb'; undrawnParts: number };
 
 /**
  * An `IMAGE` trait read by the browser's own XML parser (third fix round, READ-M3 M3-4 with M3-7):
@@ -179,8 +187,9 @@ function readImageTrait(markup: string): PictureReading | null {
   if (typeof doc === 'string') return { kind: 'unreadable', why: doc };
   const external = layerElements(doc).map(({ attribute }) => attribute.value.trim());
   const uses = undrawnUses(doc);
-  // a picture whose only part off CKB is a <use>: named, not loaded (no layer of it is drawn)
-  if (external.length === 0) return uses.length > 0 ? { kind: 'elsewhere', uri: uses[0] } : null;
+  // a picture whose only parts off CKB are <use>s: drawn from CKB, the parts said (READ-M5 M5-5)
+  if (external.length === 0)
+    return uses.length > 0 ? { kind: 'onCkb', undrawnParts: uses.length } : null;
   const layers: BtcfsInscription[] = [];
   for (const href of external) {
     const inscription = parseBtcfsUri(href);

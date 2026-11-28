@@ -280,7 +280,8 @@ nothing), at most 262,144 characters; a layer is an `image` or `feImage` element
 namespace whose address (its `href`, else its `xlink:href`) has a scheme and is off CKB (an empty or
 scheme-less address names no file); a `<use>` is no layer (an SVG drawn as an image draws no
 `<use>` of a `data:` address, established in Chrome), and a picture with one off CKB says it has a
-part this page does not draw; the parser's error is found by its namespace, and an SVG the parser
+part this page does not draw (one whose only part off CKB is a `<use>` is drawn from CKB, the part
+said); the parser's error is found by its namespace, and an SVG the parser
 cannot read is said ("This page cannot read the picture’s layers: …"). A `prev.bg` at a `ckbfs://` address names a file
 on CKB, and the page says what it names ("It names its image at ckbfs://…, a file on CKB, which this
 page does not draw."). The page says where a picture off CKB is and

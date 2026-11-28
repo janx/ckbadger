@@ -317,10 +317,11 @@ describe('what is a layer, and what is an error', () => {
     expect(at(`<svg ${S}><image href="btcfs://${T1}i0"/></svg>`)).toMatchObject({
       undrawnParts: 0,
     });
-    // a picture whose only part off CKB is a <use> is one this page names and does not load
+    // re-pinned on purpose (fifth round, READ-M5 M5-5): a picture whose only part off CKB is a
+    // <use> is drawn from CKB, with the part it does not draw said (it was "a file outside CKB")
     expect(at(`<svg ${S}><use xlink:href="btcfs://${T2}i0"/></svg>`)).toEqual({
-      kind: 'elsewhere',
-      uri: `btcfs://${T2}i0`,
+      kind: 'onCkb',
+      undrawnParts: 1,
     });
     // a <use> of a part of its own document is the SVG's own
     expect(at(`<svg ${S}><defs><rect id="a"/></defs><use href="#a"/></svg>`)).toBeNull();

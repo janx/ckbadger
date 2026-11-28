@@ -681,3 +681,38 @@ it('draws the render from CKB for an IMAGE whose addresses name no file', () => 
   expect(screen.getByRole('img', { name: 'Spore decoded media preview' })).toBeInTheDocument();
   expect(document.querySelector('[data-off-chain-picture]')).toBeNull();
 });
+
+// Fifth round (READ-M5 M5-5): one rule for a part the page does not read. An SVG whose only part off
+// CKB is a <use> (which an SVG drawn as an image does not draw) is drawn from CKB, here the API's
+// render, with the part it does not draw said; it read "a file outside CKB, btcfs://…" and drew
+// nothing.
+it('draws from CKB a picture whose only part off CKB is a <use>, saying the part', () => {
+  render(
+    <ObjectMedia
+      object={{
+        ...object,
+        contentType: 'dob/1',
+        mediaProfile: { tier: 'pure_ckb', sources: [], issues: [] },
+      }}
+      contentHex="0x00"
+      decoded={{
+        ...namedBy('ipfs://unused'),
+        traits: [
+          {
+            name: 'IMAGE',
+            value: `<svg xmlns="http://www.w3.org/2000/svg"><use href="btcfs://${txid}i0"/></svg>`,
+          },
+        ],
+        render: { mediaType: 'image/svg+xml', url: '/spore/objects/x/render' },
+      }}
+    />
+  );
+  expect(screen.getByRole('img', { name: 'Spore decoded media preview' })).toBeInTheDocument();
+  expect(document.querySelector('[data-off-chain-picture]')).toBeNull();
+  expect(screen.getByRole('region', { name: 'Object media' })).toHaveTextContent(
+    'Its SVG has 1 part drawn by <use> from off CKB, which this page does not draw.'
+  );
+  expect(screen.getByRole('region', { name: 'Object media' }).textContent).not.toMatch(
+    /outside CKB/
+  );
+});
