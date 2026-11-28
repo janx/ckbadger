@@ -541,8 +541,8 @@ export interface AssetFeedProps {
    */
   plain?: boolean;
   /**
-   * F2 objects: this page's object, which a folded batch leads with. Its feed's rows state it
-   * (`itemContext.itemId`, the row's entity: polish lane S); a row that states another is refused.
+   * F2 objects: this page's object, which a folded batch leads with: on an object's own feed the
+   * entity its rows lead with (polish lane S).
    */
   focusItemId?: string;
   /**
@@ -681,8 +681,9 @@ interface FeedRowOptions {
  * - a token's feed: the token, by its type script's hash;
  * - a collection's or an m-NFT class's feed: the items of it the row touched (its
  *   `collectionContext`'s items), objects or identities of the collection's standard;
- * - an item's own feed: the item (its `itemContext.itemId`), an object, or an identity of the
- *   feed's standard (`ItemFeedSubject.standard`).
+ * - an item's own feed: the item, an object as its page names it (`focusItemId`), else as each
+ *   row states it (`itemContext.itemId`), or an identity of the feed's standard
+ *   (`ItemFeedSubject.standard`) as each row states it.
  *
  * Undefined on a feed about no asset.
  */
@@ -716,12 +717,11 @@ export function feedEntity(
   if (item) {
     const context = (a as ItemActivity).itemContext;
     if (!context) throw new Error(`${a.txHash}: item feed row has no item context`);
-    if (focusItemId !== undefined && focusItemId.toLowerCase() !== context.itemId.toLowerCase())
-      throw new Error(
-        `${a.txHash}: the row is about ${context.itemId}, not this page's ${focusItemId}`
-      );
+    // an object's page names its object (`focusItemId`, what a folded batch has led with since
+    // OB-M3); every other item's page reads it from the rows, as the route states it
+    if (item.kind === 'object')
+      return { kind: 'object', of: 'item', ids: new Set([focusItemId ?? context.itemId]) };
     const ids = new Set([context.itemId]);
-    if (item.kind === 'object') return { kind: 'object', of: 'item', ids };
     if (item.standard === undefined)
       throw new Error(`${a.txHash}: an identity's feed names no standard for ${context.itemId}`);
     return { kind: 'identity', of: 'item', standard: item.standard, ids };
