@@ -1314,3 +1314,238 @@ async fn token_tab_cursor_walks_every_transaction_once() {
         assert_eq!(seen, expected, "{route}");
     }
 }
+
+/// The many-party transaction of [`a_token_row_draws_the_parties_whose_holding_of_it_changed`]:
+/// nine parties at block 3. Parties 0 to 5 move CKB alone, `1_000 + i` CKB each way (5 and 4 the
+/// largest); 6 gives 30 of the token, 7 gets 20 and 8 gets 10, each with a CKB change of a
+/// shannon or none: the five largest CKB changes hold none of the token.
+const MANY_TX: [u8; 32] = [0x8f; 32];
+
+fn many_party_lock(i: u8) -> [u8; 32] {
+    [0x40 + i; 32]
+}
+
+fn token_delta(magnitude: u128, negative: bool) -> ItemDelta {
+    ItemDelta {
+        item_id: TOKEN.to_vec(),
+        kind: ItemKind::Token,
+        magnitude: magnitude.into(),
+        negative,
+    }
+}
+
+fn many_party(i: u8, ckb_delta: i128, item_deltas: Vec<ItemDelta>) -> ParticipantDelta {
+    ParticipantDelta {
+        id: ParticipantId::Lock(many_party_lock(i)),
+        ckb_delta,
+        used_delta: 0,
+        tags: if item_deltas.is_empty() {
+            0
+        } else {
+            ckbadger_store::types::TAG_TOKEN
+        },
+        item_deltas,
+        roles: 0,
+    }
+}
+
+fn seed_many_party_token_row(store: &Arc<CkbadgerStore>) {
+    let token = token_delta;
+    let participants = (0..9u8)
+        .map(|i| {
+            let (ckb_delta, item_deltas): (i128, _) = match i {
+                0..=5 => (
+                    if i % 2 == 0 { -1 } else { 1 } * (100_000_000_000 + i128::from(i)),
+                    vec![],
+                ),
+                6 => (-1, vec![token(30, true)]),
+                7 => (1, vec![token(20, false)]),
+                _ => (0, vec![token(10, false)]),
+            };
+            ParticipantDelta {
+                id: ParticipantId::Lock(many_party_lock(i)),
+                ckb_delta,
+                used_delta: 0,
+                tags: if item_deltas.is_empty() {
+                    0
+                } else {
+                    ckbadger_store::types::TAG_TOKEN
+                },
+                item_deltas,
+                roles: 0,
+            }
+        })
+        .collect();
+    seed_token_row(store, participants);
+}
+
+/// `participants` as the transaction `MANY_TX` at block 3, one of the token's feed rows.
+fn seed_token_row(store: &Arc<CkbadgerStore>, participants: Vec<ParticipantDelta>) {
+    let timestamp = store.get_block_header(3).unwrap().unwrap().timestamp;
+    let mut batch = StoreBatch::new(store);
+    batch.put_tx_hash_map(&MANY_TX, 3, 0);
+    batch.put_tx_index(
+        3,
+        0,
+        &TxIndexEntry {
+            tx_hash: MANY_TX,
+            is_cellbase: false,
+            timestamp,
+            inputs_count: 4,
+            outputs_count: 6,
+            fee: 1,
+            tx_size: 900,
+            cycles: None,
+            semantic_tags: 0,
+        },
+    );
+    batch.put_tx_actions(&TxActions {
+        tx_hash: MANY_TX.to_vec(),
+        block_hash: vec![3; 32],
+        block_number: 3,
+        tx_index: 0,
+        timestamp,
+        is_cellbase: false,
+        protocol_actions: vec![],
+        type_calls: vec![],
+        lock_calls: vec![],
+        recognized_type_codes: vec![ckbadger_store::types::TypeCode {
+            code_hash: [0x72; 32],
+            hash_type: 1,
+        }],
+        participants,
+    });
+    for (seq, (to, amount)) in [(7u8, 20u128), (8, 10)].into_iter().enumerate() {
+        batch.put_token_transfer(
+            &TOKEN,
+            3,
+            i32::try_from(seq).unwrap(),
+            &TokenTransferRecord {
+                tx_hash: MANY_TX.to_vec(),
+                block_number: 3,
+                from_lock_hash: Some(many_party_lock(6).to_vec()),
+                to_lock_hash: many_party_lock(to).to_vec(),
+                amount: amount.into(),
+                is_mint: false,
+                is_burn: false,
+                timestamp,
+            },
+        );
+    }
+    batch.commit().unwrap();
+    store
+        .put_token_daily_delta(
+            &TOKEN,
+            20261012,
+            &TokenDailyDelta {
+                tx_count: 1,
+                transfer_tx_count: 1,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+}
+
+fn drawn_locks(row: &serde_json::Value) -> Vec<String> {
+    row["participants"]
+        .as_array()
+        .unwrap_or_else(|| panic!("a row draws its parties: {row}"))
+        .iter()
+        .map(|p| p["lockHash"].as_str().unwrap().to_string())
+        .collect()
+}
+
+fn locks_of(parties: &[u8]) -> Vec<String> {
+    parties
+        .iter()
+        .map(|i| format!("0x{}", hex::encode(many_party_lock(*i))))
+        .collect()
+}
+
+/// Polish lane S (closing P1-3): on dCKB's own page a Godwoken row drew the five largest CKB
+/// changes, none of whom moved dCKB, and the token stood only in a grey line under them. A row of
+/// a token's own feed draws first the parties whose holding of the token changed, the largest
+/// change of it first (here all three: 6 gave 30, 7 got 20, 8 got 10), then the largest CKB
+/// changes to five (5 and 4); the global feed's row of the same transaction still draws the five
+/// largest CKB changes, and the transaction's own activity every party.
+#[tokio::test]
+async fn a_token_row_draws_the_parties_whose_holding_of_it_changed() {
+    let store = fixture();
+    seed_many_party_token_row(&store);
+    let app = create_router(test_config(store)).await;
+    let (status, feed) = response_json(
+        &app,
+        &format!("/tokens/0x{}/activity-feed?limit=1", hex::encode(TOKEN)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{feed}");
+    let row = &feed["data"][0];
+    assert_eq!(
+        row["txHash"],
+        format!("0x{}", hex::encode(MANY_TX)),
+        "{feed}"
+    );
+    assert_eq!(row["participantCount"], 9, "{row}");
+    assert_eq!(drawn_locks(row), locks_of(&[4, 5, 6, 7, 8]), "{row}");
+
+    let (status, global) = response_json(&app, "/activities?limit=1").await;
+    assert_eq!(status, StatusCode::OK, "{global}");
+    let row = &global["data"][0];
+    assert_eq!(
+        row["txHash"],
+        format!("0x{}", hex::encode(MANY_TX)),
+        "{global}"
+    );
+    assert_eq!(drawn_locks(row), locks_of(&[1, 2, 3, 4, 5]), "{row}");
+
+    let (status, own) = response_json(
+        &app,
+        &format!("/transactions/0x{}/activity", hex::encode(MANY_TX)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{own}");
+    assert_eq!(drawn_locks(&own), locks_of(&[0, 1, 2, 3, 4, 5, 6, 7, 8]));
+}
+
+/// Polish lane S, fix round (READ-S S3): the rank's other half, through the token's feed. Ten
+/// parties, eight holders of the token: the row draws the five largest changes of it (110, 40,
+/// 30, 20, then one of the three at 6), not the holders with the largest CKB changes; of the
+/// three at 6 the larger CKB change (700 CKB twice, 500 once) and of the two equal ones the
+/// earlier; a party whose deltas net to 2 (10 in, 8 out) ranks by 2, not by 18. The global feed
+/// draws the five largest CKB changes.
+#[tokio::test]
+async fn a_token_row_draws_the_largest_changes_of_it_netted_ties_by_ckb_then_order() {
+    let store = fixture();
+    seed_token_row(
+        &store,
+        vec![
+            many_party(0, -300, vec![token_delta(110, true)]),
+            many_party(1, 1, vec![token_delta(40, false)]),
+            many_party(2, 2, vec![token_delta(30, false)]),
+            many_party(3, 500_000_000_000, vec![token_delta(6, false)]),
+            many_party(4, 700_000_000_000, vec![token_delta(6, false)]),
+            many_party(5, 700_000_000_000, vec![token_delta(6, false)]),
+            many_party(6, 3, vec![token_delta(20, false)]),
+            many_party(
+                7,
+                900_000_000_000,
+                vec![token_delta(10, false), token_delta(8, true)],
+            ),
+            many_party(8, -1_000_000_000_000, vec![]),
+            many_party(9, -950_000_000_000, vec![]),
+        ],
+    );
+    let app = create_router(test_config(store)).await;
+    let (status, feed) = response_json(
+        &app,
+        &format!("/tokens/0x{}/activity-feed?limit=1", hex::encode(TOKEN)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{feed}");
+    let row = &feed["data"][0];
+    assert_eq!(row["participantCount"], 10, "{row}");
+    assert_eq!(drawn_locks(row), locks_of(&[0, 1, 2, 4, 6]), "{row}");
+    let (status, global) = response_json(&app, "/activities?limit=1").await;
+    assert_eq!(status, StatusCode::OK, "{global}");
+    assert_eq!(drawn_locks(&global["data"][0]), locks_of(&[4, 5, 7, 8, 9]));
+}

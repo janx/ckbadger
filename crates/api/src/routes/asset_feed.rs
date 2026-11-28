@@ -5,7 +5,7 @@ use anyhow::{ensure, Context};
 use ckbadger_store::{CkbadgerStore, ResolvedTx, TxActions, TxIndexEntry};
 
 use super::{
-    activities::{build_global_activity_response, Draw, GlobalActivityResponse},
+    activities::{build_global_activity_response, Draw, Focus, GlobalActivityResponse},
     transactions::{transaction_response, TransactionResponse},
 };
 use crate::{
@@ -137,15 +137,17 @@ fn page(
     Ok((rows, total, limit, next))
 }
 
+/// One page of an asset's own feed about `focus`, its entity ([`project_activities`]).
 pub(crate) fn activities(
     state: &AppState,
     scope: Vec<AssetTransaction>,
     limit: i64,
     cursor: Option<&str>,
+    focus: &Focus,
 ) -> ApiResult<CursorPaginatedResponse<GlobalActivityResponse>> {
     let (rows, total, limit, next) = page(scope, limit, cursor)?;
     ok(CursorPaginatedResponse::new(
-        project_activities(state, rows)?,
+        project_activities(state, rows, focus)?,
         total,
         limit,
         next,
@@ -153,31 +155,45 @@ pub(crate) fn activities(
 }
 
 /// The one activity projection of already-paged canonical rows, shared by
-/// in-memory scopes ([`activities`]) and feeds paged at their source index.
+/// in-memory scopes ([`activities`]) and feeds paged at their source index:
+/// every row of the feed about one entity, `focus` (a token, an item).
 pub(crate) fn project_activities(
     state: &AppState,
     rows: Vec<AssetTransaction>,
+    focus: &Focus,
 ) -> Result<Vec<GlobalActivityResponse>, ApiRouteError> {
     let actions =
         canonical_actions(state, &rows).map_err(|e| ApiError::internal(format!("{e:#}")))?;
-    project_actions(state, &actions)
+    project_actions(state, &actions, &vec![focus; actions.len()])
 }
 
-/// [`project_activities`] of a page whose `TxActions` the caller has read.
+/// [`project_activities`] of a page whose `TxActions` the caller has read, each row with the
+/// entity of the feed it stands in (`focus`, one a row: a collection's row is about the items of
+/// it the row touched). A row of an asset's own feed draws its parties by [`Draw::RowOf`] (polish
+/// lane S, closing P1-3): those whose holding of the entity changed first.
 pub(crate) fn project_actions(
     state: &AppState,
     actions: &[TxActions],
+    focus: &[&Focus],
 ) -> Result<Vec<GlobalActivityResponse>, ApiRouteError> {
+    if focus.len() != actions.len() {
+        return Err(ApiError::internal(format!(
+            "asset feed: {} rows with {} entities",
+            actions.len(),
+            focus.len()
+        )));
+    }
     let mut scripts = crate::utils::ScriptNamer::new(&state.store);
     let mut addresses = HashMap::new();
     actions
         .iter()
-        .map(|actions| {
+        .zip(focus)
+        .map(|(actions, focus)| {
             build_global_activity_response(
                 &state.store,
                 &state.ckb_network,
                 actions,
-                Draw::Row,
+                Draw::RowOf(focus),
                 &mut scripts,
                 &mut addresses,
             )

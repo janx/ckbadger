@@ -243,6 +243,27 @@ it('names m-NFT class rows by the class name and the token index', async () => {
   expect(screen.getByRole('link', { name: '#1' })).toBeInTheDocument();
 });
 
+// Polish lane S, fix round (READ-S S7): the list writes a token's name by the one writer, its index
+// grouped as the token's own page writes it ("#1,400"; it wrote "#1400").
+it('names an m-NFT class row by the one writer of a token’s name', async () => {
+  const row = {
+    nftId: `0x8f67${'00'.repeat(24)}00000578`,
+    name: 'Non-Fungible Santa Claus',
+    standard: 'm-nft',
+    ownerLockHash: `0x${'12'.repeat(32)}`,
+    ownerAddress: 'ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsq4s93hhsj',
+    tokenIndex: 1400,
+    isLive: true,
+    createdAtBlock: 7_000_000,
+    createdBlockTimestamp: '1700000000000',
+  };
+  vi.mocked(api.getObjectCollectionItems).mockResolvedValue(emptyPage([row]));
+  render(<CollectionItems id="class" kind="object" protocol="m-nft" />);
+  expect(
+    await screen.findByRole('link', { name: 'Non-Fungible Santa Claus #1,400' })
+  ).toBeInTheDocument();
+});
+
 it('refuses an m-NFT row without its token index', async () => {
   vi.mocked(api.getObjectCollectionItems).mockResolvedValue(
     emptyPage([

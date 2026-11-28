@@ -961,7 +961,7 @@ describe('a run is set back as its rows are (R4)', () => {
       <AssetFeed
         queryKey="runs-neighbour"
         scope="This identity's whole life"
-        item={{ kind: 'identity', protocolName: '.cell' }}
+        item={{ kind: 'identity', standard: 'dotcell', protocolName: '.cell' }}
         loadActivities={async () => ({ ...page(rows), total: 3 })}
         loadTransactions={async () =>
           pagedRead({

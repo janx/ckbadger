@@ -108,7 +108,7 @@ feed and a transaction's own activity.
   drew them all; the token page measured 2,342,234 bytes with them):
   `{ kind, …what the item's deltas name it by, movement, parties[, amount] }`. A token:
   `typeScriptHash`, `symbol`, `decimals`, `amount`; an object: `objectId`, `collection`, `class`,
-  `composition`, `role`; an identity: `identityId`, `standard`, `name`. Each party's change of the item is
+  `composition`, `role` and an m-NFT token's `tokenIndex`; an identity: `identityId`, `standard`, `name`. Each party's change of the item is
   netted first (a party that gave 5 from one cell and took 3 back in another changed by −2);
   `parties` counts the parties whose holdings of it changed; `movement` is `mint` where they
   gained more than they gave, `burn` where they gave more, `transfer` where the two are equal;
@@ -124,11 +124,18 @@ feed and a transaction's own activity.
   feed's amount moved), never from the parties a row draws.
 - `participants` (a `GlobalActivityResponse`; an address's row has none) — the parties DRAWN, in
   full, in the transaction's order, each once, each with its own item deltas. A feed's or a
-  list's row draws every party of a row of at most six; beyond six, the five largest CKB changes
-  (by size, the earlier party first where two are equal) and the fee payer: at most six, five
-  where a fee payer is (it is then the largest). A page reads a count from `participantCount`,
-  the fee from `feePayer` and the items from `items`, never from `participants`. The
-  transaction's own activity draws every party.
+  list's row draws every party of a row of at most six; beyond six, the five first by one rank
+  and the fee payer: at most six, five where a fee payer is (it is then the largest). The rank:
+  the largest CKB changes (by size, the earlier party first where two are equal). On an asset's
+  own feed (`/tokens/{hash}/activity-feed`, a collection's and an item's `…/activity-feed`) the
+  same rank takes the page's entity as its argument (polish lane S, closing P1-3: on dCKB's page
+  a Godwoken row drew five parties who moved no dCKB): first the parties whose holding of it
+  changed, the largest change of it first (each of a party's items netted, the sizes summed: a
+  token's amount, a count of items), then the largest CKB changes. The entity: a token's feed,
+  the token; an item's feed, the item; a collection's feed, the items of it the row touched
+  (its `collectionContext.items`). Every other feed and list ranks by the CKB change alone. A
+  page reads a count from `participantCount`, the fee from `feePayer` and the items from
+  `items`, never from `participants`. The transaction's own activity draws every party.
 - An address's row draws the address alone (its own changes are the row's fields) and sends no
   other party in full: it reads no other party's lock.
 
@@ -230,6 +237,12 @@ Each item a transaction moves is one `ItemDeltaResponse`, tagged by `kind`:
   delta (`ItemKind::Identity(standard)`), not a store lookup, so a pending registration of a name
   the store does not hold yet carries it too. `.cell`, `.bit` and short did:ckb ids are all 20
   bytes, so the id alone cannot say which item page it belongs to.
+
+- `tokenIndex` on an object delta of an m-NFT token (`role: "mnft_token"`) is its index in its
+  class, as the indexer read it from the token's type args (the m-NFT row's `token_index`, read
+  with the row the delta's `collection` comes from: no further read). Its own page, its class's
+  item list and its class's feed name it `<class name> #<index>` (polish lane S: the class's feed
+  named it by its id). Absent on every other object delta.
 
 ---
 

@@ -1,8 +1,9 @@
 /**
  * What the route states of every party of an activity (lane feed, ruling 14 of gate P; docs/API.md,
  * "The parties a row draws"): a row sends in full only the parties it draws (every party of a row
- * of at most six; beyond, the five largest CKB changes, the fee payer and every party whose items
- * moved), so what a page says of all of them it reads here, computed by the route once from all of
+ * of at most six; beyond, five by the route's rank, on an asset's own feed the largest changes of
+ * its entity first, then the largest CKB changes, and the fee payer), so what a page says of all
+ * of them it reads here, computed by the route once from all of
  * them, never from `participants`: how many there are, each by its short id (the fold counts
  * distinct parties from them), and the party whose only movement is the fee. Each reader refuses a
  * response without its field, as an API older than this page (`sentField`).

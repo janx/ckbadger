@@ -3,7 +3,7 @@ import {
   AssetFeed,
   AssetTransactions,
   type AssetFeedProps,
-  itemFeedHeadline,
+  itemFeedRowHeadline,
   movedFeedAsset,
   tokenMoved,
 } from '@/components/asset/asset-feed';
@@ -15,6 +15,9 @@ import { IDENTITY_ACTION_WORDS } from '@/lib/feed-headlines';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
+/** A row's headline alone (the feed's one build also states what it says: READ-S S1). */
+const itemFeedHeadline = (...args: Parameters<typeof itemFeedRowHeadline>) =>
+  itemFeedRowHeadline(...args).headline;
 const token = '0x' + 'ab'.repeat(32);
 const activity: GlobalActivity = activityRead({
   txHash: '0x' + 'cd'.repeat(32),
@@ -92,7 +95,7 @@ describe('Shared asset feeds', () => {
         ...context,
       },
     }) as ItemActivity;
-  const cell = { kind: 'identity', protocolName: '.cell' } as const;
+  const cell = { kind: 'identity', standard: 'dotcell', protocolName: '.cell' } as const;
 
   // re-pinned on purpose (polish lane L, 6.2): a .cell action in the boards' voice, the vocabulary's (it was ".cell · edit records")
   it('names a .cell row by the protocol action the API attributes to this item (ID-C1, #5)', () => {
@@ -129,15 +132,15 @@ describe('Shared asset feeds', () => {
 
   it('names other standards by the exact item action, never a net-delta guess or "Item"', () => {
     // One casing site-wide (OB-C14): sentence case, as the collection rows.
-    expect(itemFeedHeadline(row({ action: 'renew' }), { kind: 'identity' }).text).toBe(
-      'Identity renew'
-    );
+    expect(
+      itemFeedHeadline(row({ action: 'renew' }), { kind: 'identity', standard: 'dotbit' }).text
+    ).toBe('Identity renew');
     expect(itemFeedHeadline(row({ action: 'transfer' }), { kind: 'object' }).text).toBe(
       'Object transfer'
     );
-    expect(() => itemFeedHeadline(row({ action: '' }), { kind: 'identity' })).toThrow(
-      'item feed row has no item action'
-    );
+    expect(() =>
+      itemFeedHeadline(row({ action: '' }), { kind: 'identity', standard: 'dotbit' })
+    ).toThrow('item feed row has no item action');
   });
 
   it.each([
@@ -269,7 +272,7 @@ describe('Shared asset feeds', () => {
       <AssetFeed
         queryKey="dotbit:valar"
         scope="This identity's whole life"
-        item={{ kind: 'identity', protocol: 'dotbit' }}
+        item={{ kind: 'identity', standard: 'dotbit', protocol: 'dotbit' }}
         loadActivities={async () =>
           pagedRead({
             data: [own, neighbour],
@@ -616,6 +619,8 @@ describe('an asset’s own feed never folds a row that moved it (ruling 3)', () 
       queryKey: 'collection',
       token: undefined,
       collection: 'spore',
+      // a collection of objects names its own id (READ-S S5)
+      collectionId: '0x' + 'cc'.repeat(32),
       mark: 'objects',
     });
     await waitFor(() =>
@@ -687,18 +692,30 @@ describe('an item’s own feed never folds a row that acted on it (ruling 3, fol
     ],
     [
       'a .bit name',
-      { item: { kind: 'identity', protocol: 'dotbit' } },
+      { item: { kind: 'identity', standard: 'dotbit', protocol: 'dotbit' } },
       { protocolActions: ['dotbit:transfer_account'] },
     ],
-    ['a did:ckb', { item: { kind: 'identity', actionWords: IDENTITY_ACTION_WORDS.did_ckb } }, {}],
+    [
+      'a did:ckb',
+      {
+        item: { kind: 'identity', standard: 'did_ckb', actionWords: IDENTITY_ACTION_WORDS.did_ckb },
+      },
+      {},
+    ],
     [
       'a .bit Cell',
-      { item: { kind: 'identity', actionWords: IDENTITY_ACTION_WORDS.bit_cell } },
+      {
+        item: {
+          kind: 'identity',
+          standard: 'bit_cell',
+          actionWords: IDENTITY_ACTION_WORDS.bit_cell,
+        },
+      },
       {},
     ],
     [
       'a .cell name',
-      { item: { kind: 'identity', protocolName: '.cell' } },
+      { item: { kind: 'identity', standard: 'dotcell', protocolName: '.cell' } },
       { protocolActions: ['transfer'] },
     ],
   ];
@@ -727,7 +744,7 @@ describe('an item’s own feed never folds a row that acted on it (ruling 3, fol
     const own = (n: number) => itemRow(n, { protocolActions: ['dotbit:renew_account'] });
     feed([neighbour(0), neighbour(1), own(2), own(3)], {
       queryKey: 'dotbit-neighbours',
-      item: { kind: 'identity', protocol: 'dotbit' },
+      item: { kind: 'identity', standard: 'dotbit', protocol: 'dotbit' },
     });
     await waitFor(() => expect(drawn()).toEqual(['run of 2', 'row', 'row']));
     expect(document.querySelector('[data-role="activity-run"]')).toHaveClass('quiet');
@@ -830,13 +847,15 @@ describe('a token feed row that draws no holder of the token says how much of it
     );
     // the feed's own form for it ("dCKB moved", the summary form of a feed line, four significant
     // digits, the exact amount its title), first on the line that names the 377 parties not drawn
-    const moved = within(rest).getByText('dCKB moved');
+    // re-pinned on purpose (polish lane S, READ-S S6): the amount is the whole transaction's, said
+    // so ("moved in all"); beside "N more participants" it read as what those N moved
+    const moved = within(rest).getByText('dCKB moved in all');
     expect(moved).toHaveAttribute('data-role', 'figure-label');
     const amount = rest.querySelector('[data-token-amount]') as HTMLElement;
     expect(amount).toHaveAttribute('data-form', 'summary');
     expect(amount).toHaveAttribute('title', '8,401.30407394');
     expect(rest).toHaveTextContent(
-      /^8,401 dCKB moved · 377\smore participants on the transaction page/
+      /^8,401 dCKB moved in all · 377\smore participants on the transaction page/
     );
   });
 
@@ -892,7 +911,7 @@ describe('a token feed row that draws no holder of the token says how much of it
       }),
     ]);
     await waitFor(() => expect(document.querySelectorAll('[data-role="item"]').length).toBe(2));
-    expect(screen.queryByText('dCKB moved')).toBeNull();
+    expect(screen.queryByText(/dCKB moved/)).toBeNull();
   });
 });
 

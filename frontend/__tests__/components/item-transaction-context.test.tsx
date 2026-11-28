@@ -15,7 +15,7 @@ describe('ItemTransactionContext · Transactions tab action names (ID-C4)', () =
     render(
       <ItemTransactionContext
         transaction={tx({ action: 'update', protocolActions: ['dotbit:edit_records'] })}
-        item={{ kind: 'identity', protocol: 'dotbit' }}
+        item={{ kind: 'identity', standard: 'dotbit', protocol: 'dotbit' }}
       />
     );
     expect(screen.getByText('Records edited')).toBeInTheDocument();
@@ -26,7 +26,7 @@ describe('ItemTransactionContext · Transactions tab action names (ID-C4)', () =
     render(
       <ItemTransactionContext
         transaction={tx({ actedOn: 'neighbour', ringRelink: { by: 'register', byId: '0xcc' } })}
-        item={{ kind: 'identity', protocolName: '.cell' }}
+        item={{ kind: 'identity', standard: 'dotcell', protocolName: '.cell' }}
       />
     );
     expect(screen.getByText('Neighbour registered').closest('[data-acted-on]')).toHaveAttribute(

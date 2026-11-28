@@ -1,5 +1,6 @@
 //! Entity membership discovery plus the one shared canonical feed projection.
 use super::{
+    activities::Focus,
     asset_feed, asset_history,
     assets::{self, NftLifecycleStandard},
     collection_context::{collection_context, CollectionMembers},
@@ -14,6 +15,7 @@ use axum::{
     routing::get,
     Router,
 };
+use ckbadger_store::{types::ItemKind, IdentityStandard};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::Arc};
@@ -23,6 +25,26 @@ struct Params {
     #[serde(default = "default_limit")]
     limit: i64,
     cursor: Option<String>,
+}
+
+/// The kind of the item deltas that move an item of `standard`: a Spore and an m-NFT token are
+/// objects, an identity is its standard's.
+fn item_kind(standard: NftLifecycleStandard) -> ItemKind {
+    match standard {
+        NftLifecycleStandard::Spore | NftLifecycleStandard::MnftToken => ItemKind::Object,
+        NftLifecycleStandard::DotBit => ItemKind::Identity(IdentityStandard::DotBit),
+        NftLifecycleStandard::BitCell => ItemKind::Identity(IdentityStandard::BitCell),
+        NftLifecycleStandard::DidCkb => ItemKind::Identity(IdentityStandard::DidCkb),
+        NftLifecycleStandard::DotCell => ItemKind::Identity(IdentityStandard::DotCell),
+    }
+}
+
+/// The kind of the item deltas that move an item of a collection of `members`.
+fn member_kind(members: &CollectionMembers) -> ItemKind {
+    match members {
+        CollectionMembers::SporeCluster(_) | CollectionMembers::MnftClass(_) => ItemKind::Object,
+        CollectionMembers::Identity(standard) => ItemKind::Identity(*standard),
+    }
 }
 
 fn item_feed(
@@ -67,13 +89,15 @@ fn item_feed(
         ),
         _ => None,
     };
+    // the feed's entity: the item, whose parties a row leads with (polish lane S, P1-3)
+    let focus = Focus::items(item_kind(standard), [id.clone()]);
     let mut result = if transactions {
         serde_json::to_value(
             asset_feed::transactions(state, scope, params.limit, params.cursor.as_deref())?.0,
         )
     } else {
         serde_json::to_value(
-            asset_feed::activities(state, scope, params.limit, params.cursor.as_deref())?.0,
+            asset_feed::activities(state, scope, params.limit, params.cursor.as_deref(), &focus)?.0,
         )
     }
     .map_err(|e| ApiError::internal(e.to_string()))?;
@@ -184,8 +208,17 @@ fn collection_feed(
             next,
         ))
     } else {
+        // Each row's entity: the items of this collection it touched, as its context states them
+        // (polish lane S, P1-3: a row leads with the parties whose holding of them changed).
+        let kind = member_kind(&members);
+        let focus: Vec<Focus> = contexts
+            .iter()
+            .map(|context| {
+                Focus::items(kind, context.items.iter().map(|item| item.id_bytes.clone()))
+            })
+            .collect();
         serde_json::to_value(CursorPaginatedResponse::with_optional_total(
-            asset_feed::project_actions(state, &actions)?,
+            asset_feed::project_actions(state, &actions, &focus.iter().collect::<Vec<_>>())?,
             total,
             limit,
             next,

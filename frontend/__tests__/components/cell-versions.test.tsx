@@ -13,7 +13,7 @@ import { IDENTITY_ACTION_WORDS } from '@/lib/feed-headlines';
 import type { ItemCellVersionRow } from '@/lib/api';
 
 // a .bit account's versions, worded as its feed words its rows (fix round, READ-M M4)
-const DOTBIT = { kind: 'identity', protocol: 'dotbit' } as const;
+const DOTBIT = { kind: 'identity', standard: 'dotbit', protocol: 'dotbit' } as const;
 const REGISTERED = madeBy('mint', { protocolActions: ['dotbit:confirm_proposal'] });
 const EDITED = madeBy('update', { protocolActions: ['dotbit:edit_records'] });
 const TRANSFERRED = madeBy('transfer', {
@@ -64,7 +64,7 @@ it('names the first version by its protocol’s word for being made (lane L, 6.2
     <CellVersions
       history={versionsOf(cells, [madeBy('mint', { protocolActions: ['register'] })])}
       subject="a.cell"
-      item={{ kind: 'identity', protocolName: '.cell' }}
+      item={{ kind: 'identity', standard: 'dotcell', protocolName: '.cell' }}
     />
   );
   // re-pinned on purpose (polish lane M, 4.10): a row leads with what its version changed, the
@@ -77,7 +77,7 @@ it('names the first version by its protocol’s word for being made (lane L, 6.2
     <CellVersions
       history={versionsOf(cells, ['mint'])}
       subject="b.bit"
-      item={{ kind: 'identity', actionWords: IDENTITY_ACTION_WORDS.bit_cell }}
+      item={{ kind: 'identity', standard: 'bit_cell', actionWords: IDENTITY_ACTION_WORDS.bit_cell }}
     />
   );
   expect(
@@ -381,7 +381,7 @@ describe('cell versions: what made each version, as recorded', () => {
     ];
     render(
       <CellVersions
-        item={{ kind: 'identity', protocolName: '.cell' }}
+        item={{ kind: 'identity', standard: 'dotcell', protocolName: '.cell' }}
         history={versionsOf(cells, [
           madeBy('mint', { protocolActions: ['register'] }),
           madeBy('update', { protocolActions: ['list'] }),
@@ -418,7 +418,7 @@ describe('cell versions: what made each version, as recorded', () => {
     ];
     render(
       <CellVersions
-        item={{ kind: 'identity', protocol: 'dotbit' }}
+        item={{ kind: 'identity', standard: 'dotbit', protocol: 'dotbit' }}
         history={versionsOf(cells, [
           madeBy('mint', { protocolActions: ['dotbit:confirm_proposal'] }),
           madeBy('update', {

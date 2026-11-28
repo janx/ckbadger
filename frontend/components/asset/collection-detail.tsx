@@ -67,6 +67,7 @@ import { Dotted } from '@/components/ui/phone-row';
 import { NoBreak } from '@/components/ui/no-break';
 import { NoteCount, unitNode } from '@/components/ui/units';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
+import { mnftItemName } from '@/lib/mnft-name';
 
 // ── F2 identities (round 2) ──
 const IDENTITY_STANDARDS: readonly IdentityStandard[] = [
@@ -726,6 +727,14 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
               recent={{ rows: 5, transactions: data.activitiesCount }}
               loadActivities={(p) => api.getCollectionActivityFeed(kind, id, p)}
               loadTransactions={(p) => api.getCollectionTransactions(kind, id, p)}
+              // polish lane S (item 2): an m-NFT class's rows name its tokens as its list does
+              itemName={
+                kind === 'object' ? (o, form) => mnftItemName(data.name, o, form) : undefined
+              }
+              // READ-S S2: the chip a phone row drops is the one every live object shares
+              sharedTier={sharedTier(counts, data.liveCount)}
+              // READ-S S5: its own objects stay on a line; other collections' are counted
+              collectionId={id}
               // OB-C9 (CollectionTxs board): the collection's own column, named by it, after Cells.
               context={{
                 label: title,

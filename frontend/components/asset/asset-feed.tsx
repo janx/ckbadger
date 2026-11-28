@@ -11,14 +11,21 @@ import type {
   ItemActivity,
   Transaction,
 } from '@/lib/api';
-import { ActivityRow, ActivityTitle, activityTitleText } from '@/components/activity/activity-row';
+import {
+  ActivityRow,
+  ActivityTitle,
+  activityTitleText,
+  type EntityItemName,
+} from '@/components/activity/activity-row';
+import type { FeedEntity } from '@/lib/participant-order';
 import { ActivityRuns, runSubject, type FeedRow } from '@/components/activity/activity-runs';
 import { ActivityReadError } from '@/components/activity-event-row';
 import { namesLock, partyIds, rowItems } from '@/lib/activity-parties';
 import {
   collectionFeedHeadline,
-  itemFeedHeadline as itemHeadlineFromContext,
-  type ItemFeedHeadline,
+  collectionSaidActions,
+  itemFeedHeadlineSaying,
+  type SayingHeadline,
   type ItemFeedSubject,
 } from '@/lib/feed-headlines';
 import { CELL_GAP_PX, ListTable, type ListColumn } from '@/components/ui/list-table';
@@ -40,6 +47,7 @@ import { Utc8Age } from '@/components/ui/utc8-date';
 import { formatBlockNumber } from '@/lib/format-block';
 import { FeedHeadlineText } from '@/components/asset/feed-headline-text';
 import type { AssetClass } from '@/lib/design-tokens';
+import type { CompositionTier } from '@/lib/asset-utils';
 import { formatCount } from '@/lib/format-count';
 import { unitNode } from '@/components/ui/units';
 import { tokenAmountText } from '@/lib/amount-form';
@@ -85,9 +93,12 @@ export function widestTokenAmount(decimals: number | null): string {
   return tokenAmountText(BigInt(10) ** BigInt(9 + decimals) - BigInt(1), decimals, 'column');
 }
 
-/** One item-feed row's headline from its API `itemContext` (see lib/feed-headlines). */
-export function itemFeedHeadline(activity: ItemActivity, item: ItemFeedSubject): ItemFeedHeadline {
-  return itemHeadlineFromContext(
+/**
+ * One item-feed row's headline from its API `itemContext` (see lib/feed-headlines), and the
+ * protocol actions it says (`SayingHeadline`, READ-S S1), from one build.
+ */
+export function itemFeedRowHeadline(activity: ItemActivity, item: ItemFeedSubject): SayingHeadline {
+  return itemFeedHeadlineSaying(
     activity.itemContext,
     activity.protocolActions,
     activity.txHash,
@@ -521,7 +532,7 @@ export interface AssetFeedProps {
   token?: AssetTransactionsProps['token'];
   context?: AssetTransactionsProps['context'];
   identity?: AssetTransactionsProps['identity'];
-  /** One item's own feed: every row carries its item context (see itemFeedHeadline). */
+  /** One item's own feed: every row carries its item context (see itemFeedRowHeadline). */
   item?: ItemFeedSubject;
   /**
    * A collection's feed: every row carries its collection context (OB-C13); its items' protocol,
@@ -534,8 +545,30 @@ export interface AssetFeedProps {
    * lock kind as its own column, and a batch of objects folded behind "+N more objects".
    */
   plain?: boolean;
-  /** F2 objects: the object a folded batch leads with (this page's item). */
+  /**
+   * F2 objects: this page's object. Its feed's rows state the item they are about
+   * (`itemContext.itemId`), which a folded batch leads with; a row about another is refused in its
+   * place, naming both (READ-S S4).
+   */
   focusItemId?: string;
+  /**
+   * The name this page gives its own objects, as its list writes them (polish lane S, item 2: an
+   * m-NFT class's page, "Non-Fungible Santa Claus #276"): its rows name the collection's objects
+   * so. Absent: by their collection's name and id.
+   */
+  itemName?: EntityItemName;
+  /**
+   * A collection's page: the one composition tier every live object of it shares (its
+   * `sharedTier`), null where they differ; below sm its rows write an object of that tier without
+   * the chip that never changes on the page (READ-S S2).
+   */
+  sharedTier?: CompositionTier | null;
+  /**
+   * A collection's page: the collection's own id, as its objects' deltas name their collection;
+   * an object of it stays on a party's line, the objects of other collections are counted (READ-S
+   * S5). Required on a collection of objects.
+   */
+  collectionId?: string;
   /** F2 objects (IV-14): every row of this feed is about one class (the token board's mark). */
   mark?: AssetClass;
   /**
@@ -594,6 +627,9 @@ function RecentAssetFeed({
   collection,
   plain = false,
   focusItemId,
+  itemName,
+  sharedTier,
+  collectionId,
   mark,
   token,
   recent,
@@ -626,6 +662,9 @@ function RecentAssetFeed({
                     collection,
                     plain,
                     focusItemId,
+                    itemName,
+                    sharedTier,
+                    collectionId,
                     mark,
                     focusTokenTypeHash: token?.typeHash,
                   })
@@ -649,9 +688,78 @@ interface FeedRowOptions {
   collection?: ThingProtocol;
   plain: boolean;
   focusItemId?: string;
+  itemName?: EntityItemName;
+  sharedTier?: CompositionTier | null;
+  collectionId?: string;
   mark?: AssetClass;
   /** A token page's token (`AssetFeedProps.token`): its amount leads each line (B4). */
   focusTokenTypeHash?: string;
+}
+
+/**
+ * What a row of an asset's own feed is about, its entity (polish lane S, closing P1-3: on dCKB's
+ * page the rows' lines named other assets and other people; on a class's page the row named
+ * another class's object), as the route draws the row's parties by it (`Focus`,
+ * crates/api/src/routes/activities.rs), read from what the route states of the row:
+ *
+ * - a token's feed: the token, by its type script's hash;
+ * - a collection's or an m-NFT class's feed: the items of it the row touched (its
+ *   `collectionContext`'s items), objects or identities of the collection's standard;
+ * - an item's own feed: the item each row states it is about (`itemContext.itemId`), an object or
+ *   an identity of the feed's standard (`ItemFeedSubject.standard`); an object's page's own id
+ *   (`focusItemId`) is checked against it, a row about another item refused in its place.
+ *
+ * Undefined on a feed about no asset.
+ */
+export function feedEntity(
+  a: GlobalActivity,
+  {
+    collection,
+    collectionId,
+    focusTokenTypeHash,
+    item,
+    focusItemId,
+  }: Pick<
+    FeedRowOptions,
+    'collection' | 'collectionId' | 'focusTokenTypeHash' | 'item' | 'focusItemId'
+  >
+): FeedEntity | undefined {
+  if (focusTokenTypeHash !== undefined) return { kind: 'token', typeHash: focusTokenTypeHash };
+  if (collection) {
+    const context = (a as CollectionFeedActivity).collectionContext;
+    if (!context) throw new Error(`${a.txHash}: collection feed row has no collection context`);
+    const ids = new Set(context.items.map((i) => i.id));
+    switch (collection) {
+      case 'spore':
+      case 'm-nft':
+        if (collectionId === undefined)
+          throw new Error(`${a.txHash}: a collection of objects names no collection id`);
+        return { kind: 'object', of: 'collection', collectionId, ids };
+      case 'dotbit':
+      case 'bit_cell':
+      case 'did_ckb':
+      case 'dotcell':
+        return { kind: 'identity', of: 'collection', standard: collection, ids };
+      default:
+        throw new Error(`${a.txHash}: a collection of ${collection} has no items of its own`);
+    }
+  }
+  if (item) {
+    const context = (a as ItemActivity).itemContext;
+    if (!context) throw new Error(`${a.txHash}: item feed row has no item context`);
+    // one source: the row's own statement of its item (READ-S S4); an object's page names its
+    // object too (`focusItemId`), checked against it, never put in its place
+    if (focusItemId !== undefined && focusItemId.toLowerCase() !== context.itemId.toLowerCase())
+      throw new Error(
+        `${a.txHash}: the row is about ${context.itemId}, not this page's object ${focusItemId}`
+      );
+    const ids = new Set([context.itemId]);
+    if (item.kind === 'object') return { kind: 'object', of: 'item', ids };
+    if (item.standard === undefined)
+      throw new Error(`${a.txHash}: an identity's feed names no standard for ${context.itemId}`);
+    return { kind: 'identity', of: 'item', standard: item.standard, ids };
+  }
+  return undefined;
 }
 
 /**
@@ -706,23 +814,38 @@ export function movedFeedAsset(
  */
 function feedActivityRow(
   a: GlobalActivity,
-  { item, collection, plain, focusItemId, mark, focusTokenTypeHash }: FeedRowOptions
+  {
+    item,
+    collection,
+    plain,
+    focusItemId,
+    itemName,
+    sharedTier,
+    collectionId,
+    mark,
+    focusTokenTypeHash,
+  }: FeedRowOptions
 ): FeedRow {
-  let headline: ItemFeedHeadline | undefined;
+  let saying: SayingHeadline | undefined;
   let notes: ReadonlyMap<string, string> | undefined;
   let movedAsset: boolean | undefined;
+  let entity: FeedEntity | undefined;
   try {
+    entity = feedEntity(a, { collection, collectionId, focusTokenTypeHash, item, focusItemId });
     notes = item ? classCellNote(a as ItemActivity) : undefined;
-    headline = item
-      ? itemFeedHeadline(a as ItemActivity, item)
+    saying = item
+      ? itemFeedRowHeadline(a as ItemActivity, item)
       : collection
         ? {
-            text: collectionFeedHeadline(
-              (a as CollectionFeedActivity).collectionContext,
-              a.txHash,
-              collection
-            ),
-            neighbour: false,
+            headline: {
+              text: collectionFeedHeadline(
+                (a as CollectionFeedActivity).collectionContext,
+                a.txHash,
+                collection
+              ),
+              neighbour: false,
+            },
+            said: collectionSaidActions(a.protocolActions, collection),
           }
         : undefined;
     movedAsset = movedFeedAsset(a, { collection, focusTokenTypeHash, item });
@@ -740,6 +863,7 @@ function feedActivityRow(
       ),
     };
   }
+  const headline = saying?.headline;
   // F2 identities (round 2, ID-C13): every row of an identity's feed is about it.
   const rowMark = mark ?? (item?.kind === 'identity' ? 'identities' : undefined);
   const headlineNode = headline && <FeedHeadlineText headline={headline} />;
@@ -763,8 +887,10 @@ function feedActivityRow(
         mark={rowMark}
         showScriptDetails={!plain}
         foldObjects={plain}
-        focusItemId={focusItemId}
-        focusTokenTypeHash={focusTokenTypeHash}
+        entity={entity}
+        entityItemName={itemName}
+        sharedTier={sharedTier}
+        saidActions={saying?.said}
         participantNotes={notes}
       />
     ),
@@ -792,6 +918,9 @@ function FullAssetFeed({
   collection,
   plain = false,
   focusItemId,
+  itemName,
+  sharedTier,
+  collectionId,
   mark,
   initialTab = 'activities',
 }: AssetFeedProps & { initialTab?: FeedLayer }) {
@@ -853,6 +982,9 @@ function FullAssetFeed({
                       collection,
                       plain,
                       focusItemId,
+                      itemName,
+                      sharedTier,
+                      collectionId,
                       mark,
                       focusTokenTypeHash: token?.typeHash,
                     })

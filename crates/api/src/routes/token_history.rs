@@ -314,8 +314,13 @@ pub(super) async fn activity_feed(
     tokio::task::spawn_blocking(move || {
         let (rows, total, limit, next) =
             token_feed_page(&state.store, &hash, params.limit, params.cursor.as_deref())?;
+        // the feed's entity: the token, whose parties a row leads with (polish lane S, P1-3)
+        let focus = super::activities::Focus::items(
+            ckbadger_store::types::ItemKind::Token,
+            [hash.to_vec()],
+        );
         ok(CursorPaginatedResponse::new(
-            asset_feed::project_activities(&state, rows)?,
+            asset_feed::project_activities(&state, rows, &focus)?,
             total,
             limit,
             next,
