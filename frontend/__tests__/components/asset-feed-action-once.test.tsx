@@ -215,7 +215,9 @@ describe('the actions a feed’s headline was built from are the ones it says (S
     expect(head).not.toMatch(/\.cell ·/);
   });
 
-  it('a Spore moved by RGB++ transfers: its headline "Transferred" never said "RGB++ · Transfer"', async () => {
+  // second fix round (READ-S2 S2-4): with the metadata the indexer writes, each transfer's Bitcoin
+  // out point (rgbpp_detector.rs), the row the owner meets: two lines, each with its label
+  const sporeRow = (metadata: (i: number) => ActivityProtocolAction['metadata']) => {
     const spore = '0x' + '06'.repeat(32);
     const object = (delta: 1 | -1): ItemDelta => ({
       kind: 'object',
@@ -237,24 +239,37 @@ describe('the actions a feed’s headline was built from are the ones it says (S
         typeCalls: [],
         lockCalls: [],
         recognizedTypes: [ITEM_TYPE.spore],
-        protocolActions: [
-          action('rgbpp', 'RGB++', 'transfer'),
-          action('rgbpp', 'RGB++', 'transfer'),
-        ],
+        protocolActions: [0, 1].map((i) => ({
+          ...action('rgbpp', 'RGB++', 'transfer'),
+          metadata: metadata(i),
+        })),
       }),
       itemContext: itemContext(spore, 'transfer', []),
     } as GlobalActivity;
-    show('spore', row, {
+    show(`spore-${JSON.stringify(metadata(0))}`, row, {
       item: { kind: 'object', actionWords: { transfer: 'Transferred' } },
       focusItemId: spore,
       plain: true,
     });
+  };
+
+  it('a Spore moved by RGB++ transfers: its headline "Transferred" never said "RGB++ · Transfer"', async () => {
+    // an integer of the metadata as the API sends it, an exact integer string
+    sporeRow((i) => ({ btcTxid: 'ab'.repeat(32), outIndex: String(i) }));
     await screen.findByRole('article');
-    const head = headText();
-    expect(head).toMatch(/^Transferred/);
-    // the two transfers read alike: one line, its label once, "×2" (they were two lines, the
-    // activity's primary keyed apart from its twin though no headline said either)
-    expect(head).toBe(
+    expect(headText()).toBe(
+      'Transferred · RGB++ · Transfer · Bitcoin-controlled cells change ownership · Bitcoin tx ' +
+        'ababababab…ababab:0 · RGB++ · Transfer · Bitcoin-controlled cells change ownership · ' +
+        'Bitcoin tx ababababab…ababab:1'
+    );
+  });
+
+  it('two transfers whose out points the indexer could not read: one line, "×2"', async () => {
+    sporeRow(() => ({}));
+    await screen.findByRole('article');
+    // the two read alike: one line, its label once, "×2" (they were two lines, the activity's
+    // primary keyed apart from its twin though no headline said either)
+    expect(headText()).toBe(
       'Transferred · RGB++ · Transfer · Bitcoin-controlled cells change ownership ×2'
     );
   });
@@ -611,5 +626,108 @@ describe('a collection’s headline says its counts, not its actions (S2-3)', ()
     );
     // the DAO deposit is the activity's primary: its amount read as the .bit edit's
     expect(await show(row, {})).toMatch(/^DAO Deposit · 500 CKB locked · \.bit · Records edited/);
+  });
+});
+
+// Second fix round, READ-S2 S2-4: the two branches of the rule no row drew, drawn.
+describe('a .bit name’s rows beside other accounts’ actions (S2-4)', () => {
+  const OWN_ID = '0x' + '0b'.repeat(20);
+  const dotbit = (action: string, accountId: string): ActivityProtocolAction => ({
+    protocol: 'dotbit',
+    protocolName: '.bit',
+    action,
+    metadata: { accountId },
+  });
+  const row = (
+    seed: string,
+    protocolActions: ActivityProtocolAction[],
+    own: string[],
+    actedOn: 'self' | 'neighbour'
+  ) =>
+    ({
+      ...activityRead({
+        txHash: '0x' + seed.repeat(32),
+        blockNumber: 20_000_020,
+        txIndex: 1,
+        timestamp: '1790000020000',
+        isCellbase: false,
+        participants: [
+          {
+            address: seededAddress('81'),
+            lockHash: '0x' + '81'.repeat(32),
+            lockHashPrefix: null,
+            lockKind: '.bit Lock',
+            roles: [],
+            tags: 64,
+            ckbDelta: '-100',
+            usedDelta: '0',
+            itemDeltas: [],
+            sent: true,
+          },
+        ],
+        typeCalls: [],
+        lockCalls: [],
+        recognizedTypes: [ITEM_TYPE.dotbit],
+        protocolActions,
+      }),
+      itemContext: {
+        itemId: OWN_ID,
+        action: 'update',
+        protocolActions: own,
+        ringRelink: null,
+        actedOn,
+        createdCell: null,
+        consumedCell: null,
+      },
+    }) as GlobalActivity;
+  const show = async (key: string, activity: GlobalActivity) => {
+    render(
+      <AssetFeed
+        queryKey={`s2-4-${key}`}
+        scope="Its whole life"
+        item={{ kind: 'identity', standard: 'dotbit', protocol: 'dotbit' }}
+        loadActivities={async () =>
+          pagedRead({ data: [activity], total: 1, limit: 20, hasMore: false, nextCursor: null })
+        }
+        loadTransactions={vi.fn()}
+      />
+    );
+    await screen.findByRole('article');
+    return headText();
+  };
+
+  it('its own action beside other accounts’ actions of other kinds: those keep their labels', async () => {
+    expect(
+      await show(
+        'own',
+        row(
+          'd1',
+          [
+            dotbit('edit_records', OWN_ID),
+            dotbit('renew_account', '0x' + '0c'.repeat(20)),
+            dotbit('transfer_account', '0x' + '0d'.repeat(20)),
+          ],
+          ['dotbit:edit_records'],
+          'self'
+        )
+      )
+    ).toBe('Records edited · .bit · Renewed · .bit · Transferred · .bit Account');
+  });
+
+  it('a neighbour’s row: its headline names the transaction’s .bit actions, said once', async () => {
+    expect(
+      await show(
+        'neighbour',
+        row(
+          'd2',
+          [
+            dotbit('confirm_proposal', '0x' + '0e'.repeat(20)),
+            dotbit('confirm_proposal', '0x' + '0f'.repeat(20)),
+          ],
+          [],
+          'neighbour'
+        )
+      )
+    ).toBe('Neighbour registered · .bit Account');
   });
 });

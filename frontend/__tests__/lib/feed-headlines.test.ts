@@ -3,8 +3,11 @@ import { describe, expect, it } from 'vitest';
 import {
   collectionFeedHeadline,
   collectionFeedHeadlineSaying,
+  IDENTITY_ACTION_WORDS,
   itemFeedHeadline,
+  itemFeedHeadlineSaying,
   OBJECT_FEED_SUBJECT,
+  type ItemFeedSubject,
 } from '@/lib/feed-headlines';
 import type { ActivityProtocolAction, CollectionFeedContext, ItemFeedContext } from '@/lib/api';
 
@@ -400,5 +403,119 @@ describe('collectionFeedHeadlineSaying: what a collection’s headline repeats (
       [dotcell('buy'), dotcell('list')]
     );
     expect(built.says).toEqual({ of: 'collection', repeats: new Map() });
+  });
+});
+
+// Second fix round, READ-S2 S2-4: what an item feed's headline says (`said`, the actions its row's
+// lines do not name again), one case a branch of the headline's one build, each in the shape the
+// route sends (a `.cell` relink: no own action, `actedOn` neighbour; a `.bit` neighbour: the
+// transaction's `.bit` actions; own actions: the item's, `dotbit:`-prefixed or bare `.cell` ones).
+describe('itemFeedHeadlineSaying: what each branch of the headline says (S2-4)', () => {
+  const cell = { kind: 'identity', standard: 'dotcell', protocolName: '.cell' } as const;
+  const relink = (by: 'register' | 'register_subname' | 'recycle' | 'unattributed') =>
+    itemCtx({
+      actedOn: 'neighbour',
+      ringRelink: { by, byId: by === 'unattributed' ? null : '0x' + 'cc'.repeat(20) },
+    });
+  const rgbpp: ActivityProtocolAction = {
+    protocol: 'rgbpp',
+    protocolName: 'RGB++',
+    action: 'transfer',
+    metadata: {},
+  };
+  it.each([
+    [
+      'a neighbour’s registration relinked the name',
+      relink('register'),
+      [],
+      cell,
+      'Neighbour registered',
+      ['dotcell:register'],
+    ],
+    [
+      'a neighbour’s sub-name relinked it',
+      relink('register_subname'),
+      [],
+      cell,
+      'Neighbour registered a sub-name',
+      ['dotcell:register_subname'],
+    ],
+    [
+      'a neighbour’s recycle relinked it',
+      relink('recycle'),
+      [],
+      cell,
+      'Neighbour recycled',
+      ['dotcell:recycle'],
+    ],
+    [
+      'no action explains the rewrite (the indexer’s ring_relink)',
+      relink('unattributed'),
+      [],
+      cell,
+      'Ring pointer changed',
+      ['dotcell:ring_relink'],
+    ],
+    [
+      'a .bit neighbour: every .bit action kind of the transaction, no other protocol’s',
+      itemCtx({ actedOn: 'neighbour' }),
+      [
+        dotbit('confirm_proposal', '0xa1'),
+        dotbit('confirm_proposal', '0xa2'),
+        dotbit('edit_records', '0xa3'),
+        rgbpp,
+      ],
+      bit,
+      'Neighbour registered · records edited',
+      ['dotbit:confirm_proposal', 'dotbit:edit_records'],
+    ],
+    [
+      'a .bit name’s own actions, one with no word (written raw, so said)',
+      itemCtx({ protocolActions: ['dotbit:renew_account', 'dotbit:lock_account_for_cross_chain'] }),
+      [
+        dotbit('renew_account'),
+        dotbit('lock_account_for_cross_chain'),
+        dotbit('transfer_account', '0xb1'),
+      ],
+      bit,
+      'Renewed',
+      ['dotbit:renew_account', 'dotbit:lock_account_for_cross_chain'],
+    ],
+    [
+      'a .cell name’s own actions',
+      itemCtx({ action: 'transfer', protocolActions: ['buy', 'list'] }),
+      [],
+      cell,
+      'Bought, listed for sale',
+      ['dotcell:buy', 'dotcell:list'],
+    ],
+    [
+      'a did:ckb by its coarse action, in its words',
+      itemCtx({ action: 'update' }),
+      [],
+      { kind: 'identity', standard: 'did_ckb', actionWords: IDENTITY_ACTION_WORDS.did_ckb },
+      'Document updated',
+      [],
+    ],
+    [
+      'a Spore by its coarse action: never its transaction’s RGB++',
+      itemCtx({ action: 'transfer' }),
+      [rgbpp],
+      OBJECT_FEED_SUBJECT.spore,
+      'Transferred',
+      [],
+    ],
+    [
+      'an item with no words for its action',
+      itemCtx({ action: 'renew' }),
+      [],
+      { kind: 'identity', standard: 'dotbit' },
+      'Identity renew',
+      [],
+    ],
+  ] as const)('%s', (_, context, txActions, item, text, said) => {
+    const built = itemFeedHeadlineSaying(context, [...txActions], TX, item as ItemFeedSubject);
+    expect(built.headline.text).toBe(text);
+    expect([...built.said].sort()).toEqual([...said].sort());
   });
 });
