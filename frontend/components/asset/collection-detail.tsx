@@ -316,11 +316,15 @@ export interface CollectionDetailProps {
 export function mnftItemName(
   className: string | null,
   item: Extract<ItemDelta, { kind: 'object' }>,
-  classId: string
+  classId: string,
+  form: 'full' | 'number' = 'full'
 ): string {
   if (item.tokenIndex === undefined)
     throw new Error(`${classId}: its m-NFT token ${item.objectId} states no tokenIndex`);
-  return className === null ? `#${item.tokenIndex}` : `${className} #${item.tokenIndex}`;
+  // a phone's line keeps its number alone, the class's name being the page's title (item 3)
+  return className === null || form === 'number'
+    ? `#${item.tokenIndex}`
+    : `${className} #${item.tokenIndex}`;
 }
 
 export function CollectionDetail(props: CollectionDetailProps) {
@@ -743,7 +747,9 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
               loadActivities={(p) => api.getCollectionActivityFeed(kind, id, p)}
               loadTransactions={(p) => api.getCollectionTransactions(kind, id, p)}
               // polish lane S (item 2): an m-NFT class's rows name its tokens as its list does
-              itemName={kind === 'object' ? (o) => mnftItemName(data.name, o, id) : undefined}
+              itemName={
+                kind === 'object' ? (o, form) => mnftItemName(data.name, o, id, form) : undefined
+              }
               // OB-C9 (CollectionTxs board): the collection's own column, named by it, after Cells.
               context={{
                 label: title,

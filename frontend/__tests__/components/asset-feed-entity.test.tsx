@@ -27,7 +27,12 @@ const OTHER_TOKEN = '0x' + 'ee'.repeat(32);
 /** The participant tag bits of the kinds of item a party moved (TAG_TOKEN, TAG_OBJECT, TAG_IDENTITY). */
 const KIND_TAG = { token: 1, object: 2, identity: 4 } as const;
 
-function party(seed: number, ckbDelta: string, itemDeltas: ItemDelta[]): WrittenParty {
+function party(
+  seed: number,
+  ckbDelta: string,
+  itemDeltas: ItemDelta[],
+  usedDelta = '0'
+): WrittenParty {
   const hex = seed.toString(16).padStart(2, '0');
   return {
     address: seededAddress(hex),
@@ -37,7 +42,7 @@ function party(seed: number, ckbDelta: string, itemDeltas: ItemDelta[]): Written
     roles: [],
     tags: itemDeltas.reduce((tags, item) => tags | KIND_TAG[item.kind], 0),
     ckbDelta,
-    usedDelta: '0',
+    usedDelta,
     itemDeltas,
     sent: ckbDelta.startsWith('-'),
   };
@@ -196,8 +201,8 @@ function classRow(): GlobalActivity {
       timestamp: '1786000000000',
       isCellbase: false,
       participants: [
-        party(0x11, '-175600000000', moved(-1)),
-        party(0x12, '175600000000', moved(1)),
+        party(0x11, '-175600000000', moved(-1), '-13300000000'),
+        party(0x12, '175600000000', moved(1), '13500000000'),
       ],
       typeCalls: [],
       lockCalls: [],
@@ -225,7 +230,7 @@ function classFeed() {
       plain
       mark="objects"
       recent={{ rows: 5, transactions: 3212 }}
-      itemName={(o) => mnftItemName('Non-Fungible Santa Claus', o, CLASS)}
+      itemName={(o, form) => mnftItemName('Non-Fungible Santa Claus', o, CLASS, form)}
       loadActivities={async () =>
         pagedRead({ data: [classRow()], total: 1, limit: 5, hasMore: false, nextCursor: null })
       }
@@ -267,79 +272,112 @@ describe('an m-NFT class’s page: a row names this class’s object, as its lis
 });
 
 // Lane S, item 3: a collection's phone row read "-1 object [BTC+CKB]", the object's id and link
-// gone; it keeps the object's identity (a cluster: its name and shortened id; a class: its name).
+// gone, the chip that never changes on the page kept. Below sm the line keeps the object's identity,
+// its number (an m-NFT's "#276") or its shortened id, a link, and not the collection's name (the
+// page's own title) nor the composition chip, so the object, its direction and the occupied bytes
+// stand on one line; from sm the line names it in full, its chip after it.
+function clusterRow(): GlobalActivity {
+  const sporeDelta = (delta: 1 | -1): ItemDelta => ({
+    kind: 'object',
+    objectId: SPORE,
+    delta,
+    collection: { id: '0x' + 'b0'.repeat(32), name: '拯救民主' },
+    class: 'object',
+    composition: 'btc_ckb',
+    role: 'spore',
+  });
+  return {
+    ...activityRead({
+      txHash: '0x' + 'c5'.repeat(32),
+      blockNumber: 19_221_897,
+      txIndex: 1,
+      timestamp: '1777000000000',
+      isCellbase: false,
+      participants: [
+        party(0x21, '-28800000000', [sporeDelta(-1)], '-21700000000'),
+        party(0x22, '28800000000', [sporeDelta(1)], '28700000000'),
+      ],
+      typeCalls: [],
+      lockCalls: [],
+      recognizedTypes: [ITEM_TYPE.spore],
+      protocolActions: [],
+    }),
+    collectionContext: {
+      action: 'transfer',
+      minted: 0,
+      burned: 0,
+      transferred: 1,
+      remadeSameLock: 0,
+      updated: 0,
+      items: [{ id: SPORE, change: 'transferred' }],
+    },
+  } as GlobalActivity;
+}
+const SPORE = '0x' + 'b8'.repeat(31) + '9c';
+
+function clusterFeed() {
+  return render(
+    <AssetFeed
+      queryKey="entity-cluster"
+      scope="This collection"
+      collection="spore"
+      plain
+      mark="objects"
+      recent={{ rows: 5, transactions: 2 }}
+      loadActivities={async () =>
+        pagedRead({ data: [clusterRow()], total: 1, limit: 5, hasMore: false, nextCursor: null })
+      }
+      loadTransactions={vi.fn()}
+    />
+  );
+}
+
+/** The parts of the line that carries a party's objects: its items, its chip, its bytes. */
+function objectLine(line: Element): string[] {
+  const figures = line.querySelector('[data-role="party-figures"]') ?? line;
+  return [...figures.children]
+    .filter((e) => !e.classList.contains('hidden'))
+    .map((e) => `${e.getAttribute('data-role')}:${e.textContent!.replace(/\s+/g, ' ').trim()}`);
+}
+
 describe('a collection’s page on a phone keeps each object’s identity (item 3)', () => {
-  it('draws the class’s token by its name, not a count chip', async () => {
+  it('draws the class’s token by its number, a link, beside its bytes: no count chip', async () => {
     stubViewportFromMd(false);
     classFeed();
     await screen.findByText('Transferred 1');
     expect(document.querySelector('[data-role="object-count"]')).toBeNull();
     const line = document.querySelector('[data-role="participant"]') as HTMLElement;
-    const name = within(line).getByRole('link', { name: 'Non-Fungible Santa Claus #276' });
-    expect(name.closest('[data-role="item"]')).not.toHaveClass('hidden');
+    const number = within(line).getByRole('link', { name: '#276' });
+    expect(number).toHaveAttribute('href', expect.stringContaining(`${CLASS}00000114`));
+    expect(objectLine(line)).toEqual([
+      'item:#276 departed',
+      'objects-elsewhere:12 objects of other collections →',
+      'occupied:occupied −133 B',
+    ]);
   });
 
-  it('draws a cluster’s spore by its cluster’s name and its id', async () => {
+  it('draws a cluster’s spore by its shortened id, without the cluster’s name or the chip', async () => {
     stubViewportFromMd(false);
-    const spore = '0x' + 'b8'.repeat(32);
-    const sporeDelta = (delta: 1 | -1): ItemDelta => ({
-      kind: 'object',
-      objectId: spore,
-      delta,
-      collection: { id: '0x' + 'b0'.repeat(32), name: '拯救民主' },
-      class: 'object',
-      composition: 'btc_ckb',
-      role: 'spore',
-    });
-    const row = {
-      ...activityRead({
-        txHash: '0x' + 'c5'.repeat(32),
-        blockNumber: 19_221_897,
-        txIndex: 1,
-        timestamp: '1777000000000',
-        isCellbase: false,
-        participants: [
-          party(0x21, '-28800000000', [sporeDelta(-1)]),
-          party(0x22, '28800000000', [sporeDelta(1)]),
-        ],
-        typeCalls: [],
-        lockCalls: [],
-        recognizedTypes: [ITEM_TYPE.spore],
-        protocolActions: [],
-      }),
-      collectionContext: {
-        action: 'transfer',
-        minted: 0,
-        burned: 0,
-        transferred: 1,
-        remadeSameLock: 0,
-        updated: 0,
-        items: [{ id: spore, change: 'transferred' }],
-      },
-    } as GlobalActivity;
-    render(
-      <AssetFeed
-        queryKey="entity-cluster-phone"
-        scope="This collection"
-        collection="spore"
-        plain
-        mark="objects"
-        recent={{ rows: 5, transactions: 2 }}
-        loadActivities={async () =>
-          pagedRead({ data: [row], total: 1, limit: 5, hasMore: false, nextCursor: null })
-        }
-        loadTransactions={vi.fn()}
-      />
-    );
+    clusterFeed();
     await screen.findByText('Transferred 1');
     expect(document.querySelector('[data-role="object-count"]')).toBeNull();
-    const links = [
-      ...document.querySelectorAll('[data-role="participant"] a[href*="/objects/"]'),
-    ] as HTMLElement[];
-    expect(links).toHaveLength(2);
-    for (const link of links) {
-      expect(link.closest('[data-role="item"]')).not.toHaveClass('hidden');
-      expect(link.closest('[data-role="item"]')).toHaveTextContent(/^拯救民主 0xb8b8/);
+    for (const line of document.querySelectorAll('[data-role="participant"]')) {
+      const parts = objectLine(line);
+      expect(parts).toHaveLength(2);
+      expect(parts[0]).toMatch(/^item:0xb8b8…b89c (departed|arrived)$/);
+      expect(parts[1]).toMatch(/^occupied:/);
+      expect(line.querySelector('a[href*="/objects/"]')).toHaveTextContent('0xb8b8…b89c');
+    }
+  });
+
+  it('names them in full from sm: the cluster’s name and id, its chip after them', async () => {
+    clusterFeed();
+    await screen.findByText('Transferred 1');
+    for (const line of document.querySelectorAll('[data-role="participant"]')) {
+      const parts = objectLine(line).filter((p) => /^(item|composition):/.test(p));
+      expect(parts).toHaveLength(2);
+      expect(parts[0]).toMatch(/^item:拯救民主 0xb8b8b8b8…b8b89c (departed|arrived)$/);
+      expect(parts[1]).toBe('composition:BTC+CKB');
     }
   });
 });

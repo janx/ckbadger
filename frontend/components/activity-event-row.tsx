@@ -248,6 +248,7 @@ export function ItemDeltaFact({
   tone = 'plain',
   showComposition = true,
   name,
+  bare = false,
 }: {
   item: ItemDelta;
   size: ShortSize;
@@ -259,6 +260,11 @@ export function ItemDeltaFact({
    * place; else its collection's name and its id.
    */
   name?: string;
+  /**
+   * An object of the collection the page is about, on a phone (polish lane S, item 3): its name or
+   * its id alone, not its collection's name, which is the page's own title.
+   */
+  bare?: boolean;
 }) {
   switch (item.kind) {
     case 'token': {
@@ -297,7 +303,7 @@ export function ItemDeltaFact({
         <span className="text-text-bright">
           <ClassMark kind="objects" size={12} className="mr-1.5" />
           {/* the id is the unit (ShortId); the collection's name is words (A4 Chrome sweep) */}
-          {name === undefined && (collectionName ? `${collectionName} ` : 'object ')}
+          {name === undefined && !bare && (collectionName ? `${collectionName} ` : 'object ')}
           <Link
             href={getObjectDetailHref(item.objectId)}
             look="inline"

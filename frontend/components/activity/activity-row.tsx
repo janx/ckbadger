@@ -958,9 +958,13 @@ function partyKey(p: ParticipantInfo, i: number): string {
 /**
  * The name a page gives the objects of its own entity, as its own list writes them (polish lane S,
  * item 2: an m-NFT class's page names its tokens "Non-Fungible Santa Claus #276", and its feed
- * wrote "object 0x8f67efed…000114"); null where it names them by their ids.
+ * wrote "object 0x8f67efed…000114"): in `full` from sm, its `number` alone below it (item 3: a
+ * phone line keeps the object's number, the class's name being the page's title).
  */
-export type EntityItemName = (item: Extract<ItemDelta, { kind: 'object' }>) => string;
+export type EntityItemName = (
+  item: Extract<ItemDelta, { kind: 'object' }>,
+  form: 'full' | 'number'
+) => string;
 
 /** One Layer-2 fact as one item of the participant line: it wraps whole, never inside. */
 function ItemOnLine({
@@ -969,6 +973,7 @@ function ItemOnLine({
   showComposition,
   className,
   name,
+  bare = false,
 }: {
   item: ItemDelta;
   tone: 'plain' | 'sign';
@@ -977,15 +982,18 @@ function ItemOnLine({
   className?: string;
   /** An object of the page's entity, by the name its page gives it (`EntityItemName`). */
   name?: string;
+  /** An object of the collection the page is about, on a phone: by its own number or id alone. */
+  bare?: boolean;
 }) {
   return (
     <span data-role="item" className={cn('min-w-0 max-w-full', className)}>
       <ItemDeltaFact
         item={item}
-        size="row"
+        size={bare ? 'tight' : 'row'}
         tone={tone}
         showComposition={showComposition}
         name={name}
+        bare={bare}
       />
     </span>
   );
@@ -1019,13 +1027,15 @@ function collectionEntity(entity: FeedEntity | undefined): boolean {
  * object named another class's): the objects of other collections are the transaction page's, a
  * count and the way there, "12 objects of other collections →". `className` hides the run below
  * md where the phone form draws the objects as one count chip instead (every plain feed but a
- * collection's: there the line keeps each object's identity at every width, item 3).
+ * collection's: there the line keeps each object's identity at every width, item 3; below sm by
+ * its number or its shortened id alone, `phone`).
  */
 function ItemsOnLine({
   items,
   foldObjects,
   entity,
   entityItemName,
+  phone,
   txHash,
   itemTone,
   showComposition,
@@ -1036,6 +1046,8 @@ function ItemsOnLine({
   foldObjects: boolean;
   entity?: FeedEntity;
   entityItemName?: EntityItemName;
+  /** A collection's own page below sm: its objects by their own number or id alone. */
+  phone: boolean;
   /** The row's transaction: the way to what it did to other collections. */
   txHash: string;
   itemTone: 'plain' | 'sign';
@@ -1065,7 +1077,12 @@ function ItemsOnLine({
           tone={itemTone}
           showComposition={showComposition}
           className={className}
-          name={item.kind === 'object' && own(item) ? entityItemName?.(item) : undefined}
+          name={
+            item.kind === 'object' && own(item)
+              ? entityItemName?.(item, phone ? 'number' : 'full')
+              : undefined
+          }
+          bare={phone && item.kind === 'object' && own(item)}
         />
       ))}
       {/* the rest of the batch inside the line: FoldToggle's inline form, which stays and folds
@@ -1158,9 +1175,13 @@ function ParticipantLine({
     foldObjects && !collectionEntity(entity) && p.itemDeltas.some((i) => i.kind === 'object');
   const otherItems = rest.filter((i) => i.kind !== 'object');
   const lineTier = lineCompositionTier(p.itemDeltas);
-  const showComposition = lineTier === null;
-  const lock = partyLock(p);
   const fromSm = useFromSm();
+  // item 3: on a collection's own page below sm the line keeps each object's identity (its number
+  // or its shortened id), and the chip that never changes on the page goes: the collection's head
+  // states its composition, and each object's page its own
+  const phoneCollection = collectionEntity(entity) && !fromSm;
+  const showComposition = lineTier === null && !phoneCollection;
+  const lock = partyLock(p);
   const party = (
     <span
       data-role="party"
@@ -1252,13 +1273,14 @@ function ParticipantLine({
         foldObjects={foldObjects}
         entity={entity}
         entityItemName={entityItemName}
+        phone={phoneCollection}
         txHash={txHash}
         itemTone={itemTone}
         showComposition={showComposition}
         className={phoneObjects ? 'hidden md:inline-flex' : undefined}
         controls={lineId}
       />
-      {lineTier !== null && (
+      {lineTier !== null && !phoneCollection && (
         <span data-role="composition" className="inline-flex">
           <CompositionBadge tier={lineTier} size="sm" />
         </span>
