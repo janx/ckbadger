@@ -932,8 +932,11 @@ describe('the lanes’ legend', () => {
         lanes={lanes}
       />
     );
+    // re-pinned on purpose (third fix round, the lead's item h): the legend names the tick at the
+    // start of this object's band, a mark it had no key for; by no colour (pale by night, dark ink
+    // by day: the gel's overlay ink)
     expect(legendOf(container)).toHaveTextContent(
-      /^A bar is the collection’s variants of one gene, each as wide as its share; this object’s is lit\.$/
+      /^A bar is the collection’s variants of one gene, each as wide as its share; this object’s is lit, from its tick\.$/
     );
     const run = { label: '_a – _c', genes: ['_a', '_b', '_c'], lanes: lanes.rows[0].lanes };
     rerender(
@@ -948,7 +951,8 @@ describe('the lanes’ legend', () => {
     );
     const legend = legendOf(container);
     expect(legend).toHaveTextContent('A run’s bar is the objects that carry all its values.');
-    expect(legend.textContent!.length).toBeLessThanOrEqual(160);
+    // re-pinned on purpose (the lead's item h): 170, the tick named (it was 160)
+    expect(legend.textContent!.length).toBeLessThanOrEqual(170);
   });
 });
 
