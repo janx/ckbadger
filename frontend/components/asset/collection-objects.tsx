@@ -420,25 +420,23 @@ function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObject
       >
         <div className="min-w-0 space-y-3">
           {lanes ? (
-            <>
-              <AlleleGel
-                lanes={lanes}
-                total={total}
-                // the page's figure: the collection's live objects
-                figure={genetics.liveItems}
-                subject={title}
-                ink={ink}
-                overlays={overlays}
-                activeOverlay={row}
-                activeGene={gene}
-                onGeneHover={setGene}
-                onBandClick={(name, value) => filter(name, value)}
-                selected={traits}
-                labelOf={geneLabel}
-                // C10: the readout row's own "tap or hover" is the section's one hint.
-                idle="A band reads its variant, a row its genotype; a band filters the list."
-              />
-            </>
+            <AlleleGel
+              lanes={lanes}
+              total={total}
+              // the page's figure: the collection's live objects
+              figure={genetics.liveItems}
+              subject={title}
+              ink={ink}
+              overlays={overlays}
+              activeOverlay={row}
+              activeGene={gene}
+              onGeneHover={setGene}
+              onBandClick={(name, value) => filter(name, value)}
+              selected={traits}
+              labelOf={geneLabel}
+              // C10: the readout row's own "tap or hover" is the section's one hint.
+              idle="A band reads its variant, a row its genotype; a band filters the list."
+            />
           ) : ruled ? null : genetics.eligibleItems === 0 ? (
             <p className="text-text text-small">This collection has no DOB objects to compare.</p>
           ) : (
