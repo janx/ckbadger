@@ -678,12 +678,18 @@ it('sticks the picture beside the title column by its class alone, whatever its 
   // the column grows past any window (a disclosure opened in it), and the window shortens:
   // its class is the same
   tall = 2000;
-  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 620 });
-  act(() => {
-    window.dispatchEvent(new Event('resize'));
-  });
-  expect(media).toHaveClass(...sticky);
-  expect(media.className).not.toMatch(/(^| )md:sticky( |$)/);
+  // the window is put back for the file's later tests (ninth round, READ-M8 M8-6)
+  const height = Object.getOwnPropertyDescriptor(window, 'innerHeight')!;
+  try {
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 620 });
+    act(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    expect(media).toHaveClass(...sticky);
+    expect(media.className).not.toMatch(/(^| )md:sticky( |$)/);
+  } finally {
+    Object.defineProperty(window, 'innerHeight', height);
+  }
 });
 
 // Sixth round (closing review C11, C12): a fact's helper line is separated parts, each a phrase
