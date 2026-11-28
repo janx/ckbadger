@@ -290,7 +290,7 @@ describe('the sentence that closes a tip whose mark opens a page', () => {
     expect(tip.rows).toContainEqual(['status', 'committed']);
     expect(tip.rows).toContainEqual([
       'tx committed in',
-      `#${block.number.toLocaleString('en-US')}, on #${(block.number - 2).toLocaleString('en-US')}’s own proposal`,
+      `#${block.number.toLocaleString('en-US')}, on block #${(block.number - 2).toLocaleString('en-US')}’s own proposal`,
     ]);
     expect(tip.foot).not.toMatch(/expired|Not committed|re-queues or drops/);
     // and a proposal committed later, on its own proposal, reads as before

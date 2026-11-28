@@ -42,10 +42,14 @@ describe('proposalCommitments', () => {
 });
 
 describe('ProposalCommitmentLine', () => {
+  // The lead's finding (second fix round): "uncle #21,120,340 → … on #21,120,340's own proposal"
+  // read as the uncle's own proposal, the opposite of what it says; an uncle is the sibling of the
+  // main-chain block of its number, so the number after "uncle #N" is usually N again. The words
+  // name the main-chain block as one.
   it('says the commitment and the other block’s own proposal it was made on, each a link', () => {
     const { container } = render(<ProposalCommitmentLine commitment={outside} />);
     expect(container).toHaveTextContent(
-      /^→ 0xa21571e8.*fafafa in #21,120,342, on #21,120,340’s own proposal$/
+      /^→ 0xa21571e8.*fafafa in #21,120,342, on block #21,120,340’s own proposal$/
     );
     expect([...container.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual([
       `/mainnet/tx/${tx}`,
@@ -78,7 +82,7 @@ describe('ProposalCommitmentLine', () => {
       />
     );
     expect(container).toHaveTextContent(
-      /in #21,120,356, on #21,120,354’s proposal, carried by its uncle #21,120,353$/
+      /in #21,120,356, on block #21,120,354’s proposal, carried by its uncle #21,120,353$/
     );
   });
 });

@@ -21,6 +21,7 @@ import { percentOf } from '@/lib/format-unit';
 import { cutScaledInteger } from '@/lib/exact-integer';
 import { MINUS } from '@/lib/chart-ticks';
 import { ClockText } from '@/components/ui/utc8-date';
+import { committedOnText } from '@/lib/proposal-words';
 
 /**
  * A row's value: a text, or what the page's one clock writes while the tooltip is up (a pending
@@ -228,7 +229,7 @@ export function chipTip(b: PipelineBlock, p: PipelineProposal, s: PipelineSnapsh
     rows.push([
       'tx committed in',
       c.committedOn
-        ? `${num(c.block)}, on ${num(c.committedOn.block)}’s ${c.committedOn.uncleNumber === null ? 'own proposal' : `proposal, carried by its uncle ${num(c.committedOn.uncleNumber)}`}`
+        ? `${num(c.block)}, ${committedOnText({ block: c.committedOn.block, uncle: c.committedOn.uncleNumber }, num)}`
         : `${num(c.block)} (${formatCount(c.block - b.number, 'block')} later)`,
     ]);
   }

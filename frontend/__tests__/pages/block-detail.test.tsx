@@ -676,7 +676,7 @@ describe('BlockDetailPage', () => {
     const row = await rowOf(copy.proposalId);
     expect(row).toHaveTextContent('uncle #8,775,637');
     expect(fateLine(row)).toHaveTextContent(
-      /^→ 0xaabbccdd.*5a5a5a in #8,775,638, on #8,775,637’s own proposal$/
+      /^→ 0xaabbccdd.*5a5a5a in #8,775,638, on block #8,775,637’s own proposal$/
     );
     expect(row).not.toHaveTextContent('Not committed');
     // the transaction and the block that committed it, and the canonical block whose proposal it
@@ -729,7 +729,9 @@ describe('BlockDetailPage', () => {
     expect(lines.map((line) => line.textContent)).toEqual([
       expect.stringMatching(/^→ 0x00112233.*777777 in #8,775,640$/),
       expect.stringMatching(/^→ 0x00112233.*7a7a7a in #8,775,640$/),
-      expect.stringMatching(/^→ 0x00112233.*7c7c7c in #8,775,651, on #8,775,642’s own proposal$/),
+      expect.stringMatching(
+        /^→ 0x00112233.*7c7c7c in #8,775,651, on block #8,775,642’s own proposal$/
+      ),
     ]);
     const proposals = screen.getByRole('heading', { name: 'Proposals' }).closest('section')!;
     expect(proposals).not.toHaveTextContent('Not committed');
@@ -817,7 +819,7 @@ describe('BlockDetailPage', () => {
     );
     render(<BlockDetailPage />);
     expect(fateLine(await rowOf(own.proposalId))).toHaveTextContent(
-      /^→ 0x00112233.*777777 in #8,775,640, on #8,775,635’s own proposal$/
+      /^→ 0x00112233.*777777 in #8,775,640, on block #8,775,635’s own proposal$/
     );
   });
 
@@ -843,7 +845,7 @@ describe('BlockDetailPage', () => {
     );
     render(<BlockDetailPage />);
     expect(fateLine(await rowOf(own.proposalId))).toHaveTextContent(
-      /^→ 0x00112233.*777777 in #8,775,652, on #8,775,650’s proposal, carried by its uncle #8,775,649$/
+      /^→ 0x00112233.*777777 in #8,775,652, on block #8,775,650’s proposal, carried by its uncle #8,775,649$/
     );
   });
 

@@ -39,6 +39,7 @@ import { forkEventHref, parseForkRoute } from '@/lib/fork-format';
 import { formatBlockNumber } from '@/lib/format-block';
 import { analyzeWitness, buildScriptGroupLens, inferWitnessInsights } from '@/lib/witness-analysis';
 import { identityWords } from '@/lib/identity-words';
+import { committedOnText } from '@/lib/proposal-words';
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 200;
@@ -1012,7 +1013,7 @@ export async function renderMarkdownPage(
               ? proposal.commitments
                   .map(
                     (c) =>
-                      `${c.txHash} in ${c.blockNumber}, ${c.inWindow ? 'inside' : 'outside'} its window${c.committedOn ? `, on ${c.committedOn.blockNumber}${c.committedOn.uncle ? ` (its uncle ${c.committedOn.uncle.number})` : ''}` : ''}`
+                      `${c.txHash} in ${c.blockNumber}, ${c.inWindow ? 'inside' : 'outside'} its window${c.committedOn ? `, ${committedOnText({ block: c.committedOn.blockNumber, uncle: c.committedOn.uncle?.number ?? null }, String)}` : ''}`
                   )
                   .join('; ')
               : '-',
