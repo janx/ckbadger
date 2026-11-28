@@ -4,6 +4,7 @@ import { type ReactElement, type ReactNode } from 'react';
 import Link from '@/components/ui/link';
 import { ErrorBoundary } from '@/components/error-boundary';
 import {
+  getClusterDetailHref,
   getObjectDetailHref,
   getIdentityItemDetailHref,
   getTokenDetailHref,
@@ -247,11 +248,24 @@ export function ItemDeltaFact({
   size,
   tone = 'plain',
   showComposition = true,
+  name,
+  bare = false,
 }: {
   item: ItemDelta;
   size: ShortSize;
   tone?: 'plain' | 'sign';
   showComposition?: boolean;
+  /**
+   * An object by the name the page it stands on gives it, its own list's (polish lane S: an
+   * m-NFT class's feed names its tokens "Non-Fungible Santa Claus #276"), the link in the id's
+   * place; else its collection's name and its id.
+   */
+  name?: string;
+  /**
+   * An object of the collection the page is about, on a phone (polish lane S, item 3): its name or
+   * its id alone, not its collection's name, which is the page's own title.
+   */
+  bare?: boolean;
 }) {
   switch (item.kind) {
     case 'token': {
@@ -290,13 +304,19 @@ export function ItemDeltaFact({
         <span className="text-text-bright">
           <ClassMark kind="objects" size={12} className="mr-1.5" />
           {/* the id is the unit (ShortId); the collection's name is words (A4 Chrome sweep) */}
-          {collectionName ? `${collectionName} ` : 'object '}
+          {name === undefined && !bare && (collectionName ? `${collectionName} ` : 'object ')}
           <Link
-            href={getObjectDetailHref(item.objectId)}
+            // a cluster's cell, its cluster's page (READ-S2 S2-6: /objects/<cluster id> drew the
+            // same page under another address)
+            href={
+              item.role === 'cluster'
+                ? getClusterDetailHref(item.objectId)
+                : getObjectDetailHref(item.objectId)
+            }
             look="inline"
             onClick={(e) => e.stopPropagation()}
           >
-            <ShortId value={item.objectId} kind="hash" size={size} />
+            {name ?? <ShortId value={item.objectId} kind="hash" size={size} />}
           </Link>{' '}
           {/* the direction of the change is a value: the reading ink (R3) */}
           <span className="text-text">{item.delta > 0 ? 'arrived' : 'departed'}</span>

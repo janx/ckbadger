@@ -9,7 +9,7 @@ import { NetworkClientPage } from '@/app/network/client-page';
 import { layoutCountryClusters } from '@/app/network/network-map';
 import { NetworkMapView } from '@/__tests__/utils/network-map-view';
 import { PeersTable } from '@/app/network/nodes-table';
-import { HostingBar, NetworkDistributions } from '@/app/network/distributions';
+import { HostingBar, NetworkDistributions, versionRows } from '@/app/network/distributions';
 import { NetworkTrends } from '@/app/network/trends';
 import type { NetworkMap } from '@/lib/api';
 import { SVG_TEXT, lineAscentPx } from '@/lib/chart-type';
@@ -348,6 +348,108 @@ describe('Network board (F2 charts)', () => {
   // The list is one grid: the names' column as wide as the widest name, the bar right after it,
   // then the count; the top eight by count stand with a release's builds together, the release of
   // the most nodes first. Nothing is totalled: a release's total is not the API's figure.
+  // Polish 2026-11-26, finding 3.8: the list was neither by count nor by version (39, 6, 4, 3, 15,
+  // 6, 6, 4: a release's builds together, the releases unnamed) and its eight rows added up to 83
+  // under the 90 verified nodes, with no rest. Now a release is a row, largest first, with the
+  // route's count; a release of several builds stands over its builds; the five largest releases,
+  // then the others as one row: the releases and the rest are every verified node.
+  it('lists the releases largest first, a release over its builds, the rest one row: they add up to the head (3.8)', async () => {
+    const versions = [
+      { label: '0.210.0 (2592ddf 2026-09-17)', count: 39 },
+      { label: '0.5.3', count: 15 },
+      { label: '0.207.0 (8f6cacf 2026-06-10)', count: 6 },
+      { label: '0.209.0 (d166e28 2026-07-29)', count: 6 },
+      { label: '0.210.0 (860c9bb 2026-09-21)', count: 6 },
+      { label: '0.202.0 (d0a6c95 2025-06-11)', count: 4 },
+      { label: '0.210.0 (599a397 2026-10-27)', count: 4 },
+      { label: '0.210.0 (a4aa128-dirty 2026-10-30)', count: 3 },
+      { label: '0.211.0-rc4 (632abbc 2026-11-26)', count: 2 },
+      { label: '0.203.0 (88d1126 2025-10-22)', count: 1 },
+      { label: '0.204.0 (555140e 2025-12-15)', count: 1 },
+      { label: '0.205.0 (b75a785 2026-03-17)', count: 1 },
+      { label: '0.211.0-rc3 (890e8f5 2026-11-12)', count: 1 },
+      { label: '0.5.4', count: 1 },
+    ];
+    server.use(
+      http.get(`${API_BASE}/network/distributions`, () =>
+        HttpResponse.json(
+          withGroupings({
+            verifiedRetained: 90,
+            sameNetworkReachable: 57,
+            verifiedUnavailable: 33,
+            versions,
+            countries: [{ label: 'US', count: 90 }],
+            asns: [{ label: 'AS1 Example', count: 90 }],
+            protocols: [],
+          })
+        )
+      )
+    );
+    render(wrap(<NetworkDistributions />));
+    const section = await screen.findByRole('region', { name: 'Which software they run' });
+    const list = within(section).getByRole('list', { name: 'Client versions' });
+    const row = (li: HTMLElement) =>
+      [...li.children].filter((c) => c.tagName !== 'UL').map((c) => c.textContent);
+    const top = [...list.children] as HTMLElement[];
+    expect(top.map(row)).toEqual([
+      ['0.210.0', '', '52'],
+      ['0.5.3', '', '15'],
+      ['0.207.0 (8f6cacf 2026-06-10)', '', '6'],
+      ['0.209.0 (d166e28 2026-07-29)', '', '6'],
+      ['0.202.0 (d0a6c95 2025-06-11)', '', '4'],
+      ['6 other releases', '', '7'],
+    ]);
+    // the parts and the head are one whole: every verified node, each once
+    expect(top.reduce((sum, li) => sum + Number(row(li)[2]), 0)).toBe(90);
+    // a release of several builds stands over its builds, largest first, each written after its
+    // release (the route's release is a build's first word)
+    const builds = within(top[0]).getByRole('list', { name: '0.210.0 builds' });
+    expect([...builds.children].map((li) => row(li as HTMLElement))).toEqual([
+      ['(2592ddf 2026-09-17)', '', '39'],
+      ['(860c9bb 2026-09-21)', '', '6'],
+      ['(599a397 2026-10-27)', '', '4'],
+      ['(a4aa128-dirty 2026-10-30)', '', '3'],
+    ]);
+    // one scale for every bar: the largest release fills its track
+    const fill = (li: Element) =>
+      parseFloat((li.querySelector(':scope > * [data-version-bar]') as HTMLElement).style.width);
+    expect(fill(top[0])).toBe(100);
+    expect(fill(top[5])).toBeCloseTo((100 * 7) / 52, 6);
+    // READ-N N10: a release's builds draw no bar of their own (one of 39 had the list's second
+    // longest bar, and the drawn bars added up to 142 under the 90): what is drawn is the head
+    for (const build of builds.children) {
+      expect(build.querySelector('[data-version-bar]')).toBeNull();
+      expect(build.querySelector('.bg-bar-track')).toBeNull();
+    }
+    const drawn = [...list.querySelectorAll('[data-version-bar]')].map((bar) =>
+      Number(bar.closest('li')!.children[2].textContent)
+    );
+    expect(drawn.reduce((sum, n) => sum + n, 0)).toBe(90);
+  });
+
+  it('refuses releases that are not every verified node, or a release its builds do not make', () => {
+    const release = (name: string, count: number, builds = [{ label: name, count }]) => ({
+      release: name,
+      count,
+      builds,
+    });
+    expect(() => versionRows([release('0.204.0', 7)], 9)).toThrow(
+      'the releases hold 7 nodes, not the 9 verified'
+    );
+    expect(() =>
+      versionRows([release('0.204.0', 7, [{ label: '0.204.0 (a)', count: 6 }])], 7)
+    ).toThrow('release 0.204.0 holds 7 nodes, its builds 6');
+    expect(() =>
+      versionRows([release('0.204.0', 7, [{ label: '0.205.0 (a)', count: 7 }])], 7)
+    ).toThrow('build 0.205.0 (a) is not of release 0.204.0');
+    expect(() => versionRows([release('0.204.0', 2), release('0.205.0', 5)], 7)).toThrow(
+      'releases not largest first: 0.205.0 (5) after 0.204.0 (2)'
+    );
+    // six releases: the sixth stands as itself, not as "1 other release"
+    const six = ['a', 'b', 'c', 'd', 'e', 'f'].map((name, i) => release(name, 6 - i));
+    expect(versionRows(six, 21).map((row) => row.label)).toEqual(['a', 'b', 'c', 'd', 'e', 'f']);
+  });
+
   it('keeps a release’s builds together, each bar beside its name, nothing totalled (P4)', async () => {
     server.use(
       http.get(`${API_BASE}/network/distributions`, () =>
@@ -378,16 +480,24 @@ describe('Network board (F2 charts)', () => {
     expect(list).toHaveClass('grid', 'w-fit', 'grid-cols-[minmax(0,max-content)_90px_max-content]');
     const rows = within(list).getAllByRole('listitem');
     for (const row of rows) expect(row).toHaveClass('contents');
+    // re-pinned on purpose (polish 2026-11-26, 3.8): a release stands as a row with its count, the
+    // route's figure (`releases[].count`, lane exactness A5 iii; P4 had no such figure and made
+    // none), over its builds, each written after its release; the page still totals nothing of
+    // its own but the rest row (none here: three releases)
     expect(rows.map((row) => row.textContent)).toEqual([
-      '0.210.0 (2592ddf 2026-09-17)37',
-      '0.210.0 (a1b2c3d 2026-10-01)6',
-      '0.210.0 (e4f5a6b 2026-10-20)4',
-      '0.210.0 (c7d8e9f 2026-11-02)3',
+      '0.210.0' +
+        '50' +
+        '(2592ddf 2026-09-17)37' +
+        '(a1b2c3d 2026-10-01)6' +
+        '(e4f5a6b 2026-10-20)4' +
+        '(c7d8e9f 2026-11-02)3',
+      '(2592ddf 2026-09-17)37',
+      '(a1b2c3d 2026-10-01)6',
+      '(e4f5a6b 2026-10-20)4',
+      '(c7d8e9f 2026-11-02)3',
       '0.209.0 (d166e28 2026-07-29)10',
       '0.5.3' + '5',
     ]);
-    // no release total is made in the page (37 + 6 + 4 + 3)
-    expect(section).not.toHaveTextContent('50');
   });
 
   it('draws verified as a line over the reachable area, with its first and last day on the axis (CH-58, R14)', async () => {
@@ -591,11 +701,14 @@ describe('Network board (F2 charts)', () => {
       const lines = labels.map((l) => {
         const text = `${l.country} ${l.count.toLocaleString('en-US')}`;
         const w = textPx(text.length, px);
+        // re-pinned on purpose (polish 2026-11-26, READ-N N1): a label stands under its cluster,
+        // or over or beside it where under would lie on a place mark: its box by its anchor
+        const left = l.anchor === 'start' ? l.x : l.anchor === 'end' ? l.x - w : l.x - w / 2;
         return {
           text,
           size: px,
-          left: l.x - w / 2,
-          right: l.x + w / 2,
+          left,
+          right: left + w,
           top: l.y - lineAscentPx(px),
           bottom: l.y + descentPx(px),
         };
@@ -604,10 +717,17 @@ describe('Network board (F2 charts)', () => {
       for (const line of lines) expectInside(line, map, 'the map', 'flush');
       expectApart(lines, `the labels at ${width}`);
       // a dot's ring (6.2 px and its 1.2 px stroke) is the most a dot reaches
+      // (re-pinned on purpose, READ-N N1: wherever the label stands, it clears every ring of its
+      // own dots; it was its top under the lowest)
       for (const [i, l] of labels.entries()) {
-        const own = dots.filter((d) => d.point.country === l.country);
-        const foot = Math.max(...own.map((d) => d.y)) + 6.2 + 0.6;
-        expect(lines[i].top, `${lines[i].text} clears its dots`).toBeGreaterThan(foot);
+        const box = lines[i];
+        for (const d of dots.filter((dot) => dot.point.country === l.country)) {
+          const nx = Math.max(box.left, Math.min(d.x, box.right));
+          const ny = Math.max(box.top, Math.min(d.y, box.bottom));
+          expect(Math.hypot(d.x - nx, d.y - ny), `${box.text} clears its dots`).toBeGreaterThan(
+            6.2 + 0.6
+          );
+        }
       }
     }
   );

@@ -282,6 +282,11 @@ pub enum ItemDeltaResponse {
         /// (`ObjectDeltaRole::as_str`); `null` only on a pool row whose object
         /// is not indexed yet. A cluster's `collection` is the cluster itself.
         role: Option<&'static str>,
+        /// An m-NFT token's index in its class
+        /// (`transaction_cells::ObjectDeltaContext::token_index`); absent for
+        /// every other object.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        token_index: Option<u32>,
     },
     #[serde(rename = "identity", rename_all = "camelCase")]
     Identity {
@@ -562,6 +567,10 @@ pub enum RowItemResponse {
         class: &'static str,
         composition: Option<&'static str>,
         role: Option<&'static str>,
+        /// An m-NFT token's index in its class, as its delta carries it
+        /// ([`ItemDeltaResponse::Object`]); absent for every other object.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        token_index: Option<u32>,
         movement: &'static str,
         parties: usize,
     },
@@ -610,6 +619,7 @@ fn row_items(
                     class,
                     composition,
                     role,
+                    token_index,
                     ..
                 } => RowItemResponse::Object {
                     object_id,
@@ -617,6 +627,7 @@ fn row_items(
                     class,
                     composition,
                     role,
+                    token_index,
                     movement,
                     parties,
                 },
@@ -640,7 +651,9 @@ fn row_items(
 /// Up to this many parties, a row draws every one; beyond it, the parties [`drawn_parties`] names.
 /// The page's `PARTICIPANT_LIMIT` (frontend/lib/participant-order.ts): what a row lists in full.
 pub(crate) const ROW_PARTY_LIMIT: usize = 6;
-/// How many of the largest CKB changes a row of more than [`ROW_PARTY_LIMIT`] parties draws.
+/// How many parties a row of more than [`ROW_PARTY_LIMIT`] parties draws by its rank (the largest
+/// changes of its page's entity, then the largest CKB changes: [`drawn_parties`]), beside the fee
+/// payer.
 const ROW_LARGEST_PARTIES: usize = 5;
 
 /// A party by its short id, `["0x<the first 20 bytes of its lock hash>", tags]` on the wire: the
@@ -663,17 +676,69 @@ pub struct ActivityParties {
     /// The lock hash of the party whose only movement is the fee ([`fee_payer`]), or `None`.
     pub fee_payer: Option<String>,
     /// Every item of the transaction, once, from every party ([`row_items`], lane feed part 4): a
-    /// row draws no party for moving an item, so what a page says of an item it reads here.
+    /// row draws only some parties (on a feed about no asset, none for moving an item; on an
+    /// asset's own feed, its entity's holders first: [`drawn_parties`]), so what a page says of a
+    /// transaction's items it reads here.
     pub items: Vec<RowItemResponse>,
 }
 
 /// Which of an activity's parties a response sends in full.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Draw {
-    /// A row of a feed or a list ([`drawn_parties`]).
+pub(crate) enum Draw<'a> {
+    /// A row of a feed or a list about no asset ([`drawn_parties`]): the global feed, the latest
+    /// feed, a block's, the tx pool's, a transaction list's.
     Row,
+    /// A row of an asset's own feed (a token's, a collection's, an item's): [`drawn_parties`]'s
+    /// one rule with the page's entity as its argument, the parties whose holding of it changed
+    /// first (polish lane S, closing P1-3).
+    RowOf(&'a Focus),
     /// The transaction's own page, which lists every party's change.
     Every,
+}
+
+/// The entity an asset's own feed is about, as the item deltas that move it name it (polish lane
+/// S, closing P1-3): a token by its type script's hash, a collection by the items of it a row
+/// touched (its `collectionContext`'s items, the route's own statement), one item by its id. A
+/// party's holding of it changed where one of its items' deltas, netted, is not zero.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Focus {
+    kind: ItemKind,
+    ids: std::collections::HashSet<Vec<u8>>,
+}
+
+impl Focus {
+    /// The items `ids` of `kind`: one item (its id alone), or the items of a collection a row
+    /// touched. A token is `ItemKind::Token` and its type script's hash.
+    pub(crate) fn items(kind: ItemKind, ids: impl IntoIterator<Item = Vec<u8>>) -> Self {
+        Self {
+            kind,
+            ids: ids.into_iter().collect(),
+        }
+    }
+
+    fn moves(&self, delta: &ItemDelta) -> bool {
+        delta.kind == self.kind && self.ids.contains(&delta.item_id)
+    }
+
+    /// How much of the entity `party`'s holding changed: each of its items' deltas netted (a
+    /// party that gave 5 from one cell and took 3 back in another changed by 2), the sizes summed.
+    /// A token's amount; a collection's count of items. Zero for a party that holds none of it, or
+    /// whose deltas of it net to nothing.
+    fn change(&self, party: &ParticipantDelta) -> BigUint {
+        let mut nets: Vec<(&[u8], BigInt)> = Vec::new();
+        for delta in party.item_deltas.iter().filter(|delta| self.moves(delta)) {
+            let size = token_sum(&delta.magnitude);
+            let signed = if delta.negative { -size } else { size };
+            match nets
+                .iter_mut()
+                .find(|(id, _)| *id == delta.item_id.as_slice())
+            {
+                Some((_, net)) => *net += signed,
+                None => nets.push((&delta.item_id, signed)),
+            }
+        }
+        nets.into_iter().map(|(_, net)| net.into_parts().1).sum()
+    }
 }
 
 /// A party's short id: the first 20 bytes of its lock hash, or the prefix a protocol named it by.
@@ -769,24 +834,41 @@ pub(crate) fn activity_parties(
 }
 
 /// The parties a response sends in full, by their indexes in the transaction's order, each once.
-/// [`Draw::Every`]: all of them. [`Draw::Row`], the one rule of a feed's or a list's row: every
-/// party of a row of at most [`ROW_PARTY_LIMIT`]; beyond it, the [`ROW_LARGEST_PARTIES`] largest
-/// CKB changes (by size, the earlier party first where two are equal: the page's own pick of the
-/// five it shows folded, `participantsToShow`) and the fee payer (lane feed, part 4: no party is
-/// drawn for moving an item; the row states its items once, [`ActivityParties::items`]). A drawn
-/// party keeps its own item deltas.
-fn drawn_parties(actions: &TxActions, draw: Draw) -> Vec<usize> {
+/// [`Draw::Every`]: all of them. A row's one rule ([`Draw::Row`], and [`Draw::RowOf`] with the
+/// page's entity as its argument): every party of a row of at most [`ROW_PARTY_LIMIT`]; beyond it,
+/// the [`ROW_LARGEST_PARTIES`] first by the parties' rank and the fee payer. The rank: on an
+/// asset's own feed, the parties whose holding of its entity changed first, the largest change of
+/// it first ([`Focus::change`]; polish lane S, closing P1-3: on dCKB's page a Godwoken row drew
+/// five parties who moved no dCKB); then the largest CKB changes (by size); the earlier party
+/// first where two are equal: the page's own pick of the five it shows folded,
+/// `participantsToShow`. A row about no asset ranks by the CKB change alone (lane feed, part 4: no
+/// party is drawn for moving an item there; the row states its items once,
+/// [`ActivityParties::items`]). A drawn party keeps its own item deltas.
+fn drawn_parties(actions: &TxActions, draw: Draw<'_>) -> Vec<usize> {
     let parties = &actions.participants;
-    if draw == Draw::Every || parties.len() <= ROW_PARTY_LIMIT {
+    let focus = match draw {
+        Draw::Every => return (0..parties.len()).collect(),
+        Draw::Row => None,
+        Draw::RowOf(focus) => Some(focus),
+    };
+    if parties.len() <= ROW_PARTY_LIMIT {
         return (0..parties.len()).collect();
     }
     let mut drawn = vec![false; parties.len()];
+    let changes: Vec<BigUint> = parties
+        .iter()
+        .map(|party| focus.map_or_else(BigUint::default, |focus| focus.change(party)))
+        .collect();
     let mut by_size: Vec<usize> = (0..parties.len()).collect();
     by_size.sort_by(|a, b| {
-        parties[*b]
-            .ckb_delta
-            .unsigned_abs()
-            .cmp(&parties[*a].ckb_delta.unsigned_abs())
+        changes[*b]
+            .cmp(&changes[*a])
+            .then(
+                parties[*b]
+                    .ckb_delta
+                    .unsigned_abs()
+                    .cmp(&parties[*a].ckb_delta.unsigned_abs()),
+            )
             .then(a.cmp(b))
     });
     for index in by_size.into_iter().take(ROW_LARGEST_PARTIES) {
@@ -977,6 +1059,7 @@ fn convert_item_delta(
                 class: context.class,
                 composition: context.composition,
                 role: context.role,
+                token_index: context.token_index,
             })
         }
         ItemKind::Identity(standard) => Ok(ItemDeltaResponse::Identity {
@@ -1638,7 +1721,7 @@ pub(crate) fn build_global_activity_response(
     store: &CkbadgerStore,
     network: &str,
     actions: &TxActions,
-    draw: Draw,
+    draw: Draw<'_>,
     script_info_cache: &mut ScriptNameCache<'_>,
     address_cache: &mut HashMap<Vec<u8>, Option<String>>,
 ) -> anyhow::Result<GlobalActivityResponse> {
@@ -1658,7 +1741,7 @@ pub(crate) fn build_global_activity_response_with_pool(
     store: &CkbadgerStore,
     network: &str,
     actions: &TxActions,
-    draw: Draw,
+    draw: Draw<'_>,
     script_info_cache: &mut ScriptNameCache<'_>,
     address_cache: &mut HashMap<Vec<u8>, Option<String>>,
     pool_record: Option<&PoolTxRecord>,
@@ -2479,6 +2562,128 @@ async fn get_latest_activities(
 mod tests {
     use super::*;
 
+    fn delta(id: &[u8], kind: ItemKind, magnitude: u128, negative: bool) -> ItemDelta {
+        ItemDelta {
+            item_id: id.to_vec(),
+            kind,
+            magnitude: magnitude.into(),
+            negative,
+        }
+    }
+
+    fn party(lock: u8, ckb_delta: i128, item_deltas: Vec<ItemDelta>) -> ParticipantDelta {
+        ParticipantDelta {
+            id: ParticipantId::Lock([lock; 32]),
+            ckb_delta,
+            used_delta: 0,
+            item_deltas,
+            tags: 0,
+            roles: 0,
+        }
+    }
+
+    /// Polish lane S, fix round (READ-S S3): how much of the entity a party's holding changed is
+    /// each of its items' deltas netted, then the sizes summed; of the entity's kind only.
+    #[test]
+    fn focus_change_nets_each_item_and_sums_the_sizes_of_the_entitys_kind_only() {
+        let (a, b, c) = (vec![0xA1; 28], vec![0xA2; 28], vec![0xA3; 28]);
+        let collection = Focus::items(ItemKind::Object, [a.clone(), b.clone()]);
+        // two cells of one m-NFT id, one given and one received: its holding of it did not change
+        let both_sides = party(
+            1,
+            0,
+            vec![
+                delta(&a, ItemKind::Object, 1, true),
+                delta(&a, ItemKind::Object, 1, false),
+            ],
+        );
+        assert_eq!(collection.change(&both_sides), BigUint::from(0u8));
+        // gave one item of the collection and got another: two changes
+        let swapped = party(
+            2,
+            0,
+            vec![
+                delta(&a, ItemKind::Object, 1, true),
+                delta(&b, ItemKind::Object, 1, false),
+            ],
+        );
+        assert_eq!(collection.change(&swapped), BigUint::from(2u8));
+        // an item of another collection, and the entity's id under another kind: no change of it
+        let elsewhere = party(
+            3,
+            0,
+            vec![
+                delta(&c, ItemKind::Object, 1, false),
+                delta(
+                    &a,
+                    ItemKind::Identity(ckbadger_store::types::IdentityStandard::DidCkb),
+                    1,
+                    false,
+                ),
+            ],
+        );
+        assert_eq!(collection.change(&elsewhere), BigUint::from(0u8));
+        // a token: 10 in from one cell, 8 out of another, nets to 2 (gross would be 18)
+        let token = Focus::items(ItemKind::Token, [vec![0x7e; 32]]);
+        let netted = party(
+            4,
+            0,
+            vec![
+                delta(&[0x7e; 32], ItemKind::Token, 10, false),
+                delta(&[0x7e; 32], ItemKind::Token, 8, true),
+            ],
+        );
+        assert_eq!(token.change(&netted), BigUint::from(2u8));
+    }
+
+    /// READ-S S3: the rank's other half. Ten parties, eight of them holders of the token: the five
+    /// a token's feed draws are the five largest changes of it (110, 40, 30, 20, then one of three
+    /// at 6), not the holders with the largest CKB changes; of the three at 6 the larger CKB change
+    /// (two at 7,000 CKB, one at 5,000), and of the two equal ones the earlier party. A party whose
+    /// deltas net to 2 (10 in, 8 out) ranks by 2, not 18. The global rank draws the five largest
+    /// CKB changes.
+    #[test]
+    fn a_row_of_an_asset_feed_draws_the_largest_changes_of_it_netted_with_ties_by_ckb_then_order() {
+        let t = [0x7e; 32];
+        let token =
+            |magnitude: u128, negative: bool| delta(&t, ItemKind::Token, magnitude, negative);
+        let actions = TxActions {
+            tx_hash: vec![0xa1; 32],
+            block_hash: vec![0xb1; 32],
+            block_number: 1,
+            tx_index: 0,
+            timestamp: 0,
+            is_cellbase: false,
+            protocol_actions: vec![],
+            type_calls: vec![],
+            lock_calls: vec![],
+            recognized_type_codes: vec![],
+            participants: vec![
+                party(0, -300, vec![token(110, true)]),
+                party(1, 1, vec![token(40, false)]),
+                party(2, 2, vec![token(30, false)]),
+                party(3, 500_000_000_000, vec![token(6, false)]),
+                party(4, 700_000_000_000, vec![token(6, false)]),
+                party(5, 700_000_000_000, vec![token(6, false)]),
+                party(6, 3, vec![token(20, false)]),
+                party(7, 900_000_000_000, vec![token(10, false), token(8, true)]),
+                party(8, -1_000_000_000_000, vec![]),
+                party(9, -950_000_000_000, vec![]),
+            ],
+        };
+        let focus = Focus::items(ItemKind::Token, [t.to_vec()]);
+        assert_eq!(
+            drawn_parties(&actions, Draw::RowOf(&focus)),
+            vec![0, 1, 2, 4, 6],
+            "the five largest changes of the token, in the transaction's order"
+        );
+        assert_eq!(drawn_parties(&actions, Draw::Row), vec![4, 5, 7, 8, 9]);
+        assert_eq!(
+            drawn_parties(&actions, Draw::Every),
+            (0..10).collect::<Vec<_>>()
+        );
+    }
+
     #[test]
     fn discrete_item_delta_requires_exact_unit_magnitude() {
         let item = ItemDelta {
@@ -3165,6 +3370,7 @@ mod tests {
             class: "object",
             composition: None,
             role: None,
+            token_index: None,
         };
         let json = serde_json::to_string(&object).unwrap();
         assert!(json.contains("\"objectId\""), "missing objectId: {}", json);

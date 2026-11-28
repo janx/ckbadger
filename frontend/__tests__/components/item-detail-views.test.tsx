@@ -3,7 +3,7 @@ import { render, screen, within, act, createTestQueryClient } from '@/__tests__/
 import { SporeDetailView } from '@/components/asset/spore-detail';
 import { CollectionDetail } from '@/components/asset/collection-detail';
 import { CanonicalIdentityDetail } from '@/components/asset/identity-detail';
-import { api, type ItemCellVersion } from '@/lib/api';
+import { api, type ItemCellVersionRow } from '@/lib/api';
 import { mockItemReads, dotcellItem } from '@/__tests__/utils/item-read-fixtures';
 import {
   sporeDetailProducer,
@@ -191,7 +191,10 @@ it("titles collection feed rows from the API's collectionContext, never the tx's
   render(<CollectionDetail id={clusterDetailProducer.clusterId} kind="spore" />);
   // Main.dc.html: the cluster's "Recent activity" rows, then its full feed's Transactions tab.
   const recent = await screen.findByRole('region', { name: 'Recent activity' });
+  // re-pinned on purpose (fourth fix round, READ-M4 M4-1): the route counts a transfer some holder
+  // gained apart from a cell remade under its lock, and the row says each for what it is
   expect(await within(recent).findByText('Transferred 1')).toBeInTheDocument();
+  expect(within(recent).getAllByText('Remade 1').length).toBeGreaterThan(0);
   expect(within(recent).queryByText(/^Object (mint|transfer|burn)$/)).toBeNull();
   // re-pinned on purpose (lane P2's follow-up, item 10): the fold's one control, "all N
   // transactions ↓" under the rows (it was "N transactions →" in the heading's note)
@@ -207,7 +210,7 @@ it("titles collection feed rows from the API's collectionContext, never the tx's
 // when it was consumed, in the past tense.
 it('says what a melted object’s last cell held, in the past tense, under its History', async () => {
   const live = (await api.getItemCellVersions('spore', sporeDetailProducer.sporeId)).data;
-  const consumed: ItemCellVersion[] = live.map((v) => ({
+  const consumed: ItemCellVersionRow[] = live.map((v) => ({
     ...v,
     isLive: false,
     consumedByTx: v.consumedByTx ?? `0x${'56'.repeat(32)}`,

@@ -8,7 +8,12 @@ import type {
   SporeDobDecoded,
 } from '@/lib/api';
 import { apiBaseFor, resolveActiveNetwork } from '@/lib/active-network';
-import { AlleleGel, NotGenesNote } from '@/components/ui/allele-gel';
+import {
+  LANE_BANDS,
+  ObjectGeneLanes,
+  laneFolds,
+  type RunCount,
+} from '@/components/asset/object-gene-lanes';
 import { SectionDisclosure } from '@/components/ui/section-disclosure';
 import { SequencingGel } from '@/components/ui/sequencing-gel';
 import { TerminalPanel, TerminalPanelContent } from '@/components/ui/terminal-panel';
@@ -24,16 +29,15 @@ import { PhoneRow } from '@/components/ui/phone-row';
 import { usePinnedReadout } from '@/hooks/usePinnedReadout';
 import { hexBytes } from '@/lib/hex-bytes';
 import { COMPOSITION_BADGES, GENE_COLORS } from '@/lib/design-tokens';
-import type { PaletteKey } from '@/lib/palette';
 import {
-  alleleLanes,
-  geneLabel,
   geneOrder,
-  genotypePoints,
-  laneRule,
   sequencingGenes,
   traitDisplay,
   traitsOutsidePattern,
+  type DroppedGene,
+  geneLabel,
+  undecodedClause,
+  variantCounts,
 } from '@/lib/dob-genes';
 import {
   dnaRulerParts,
@@ -44,27 +48,37 @@ import {
   patternExtent,
   patternReading,
   ruleWords,
+  runReading,
   type GeneRow,
+  type LaneRow,
   type PatternGene,
 } from '@/lib/dob-pattern';
 import type { CompositionTier } from '@/lib/asset-utils';
 import { cn, formatUnixSecondsUtc8 } from '@/lib/utils';
 import { DroppedGenesCaption } from '@/components/asset/dropped-genes-caption';
 import { TraitText } from '@/components/asset/trait-text';
-import { formatCount, countNoun } from '@/lib/format-count';
+import { formatCount, countNoun, groupCount } from '@/lib/format-count';
 import { ShortId } from '@/components/ui/short-id';
 import { unitText } from '@/components/ui/units';
 
 /**
  * The gene tables' columns (readability F3-e), the 13 px cells at 0.6 em a glyph and the 16 px
  * gap after every column but the last. A gene's name, its rule and what an object shows are
- * pattern text that ends in the one ellipsis (the row's title holds it): each holds 12 characters
- * at its minimum, the last column is the flexible one and takes what the container gives beyond
- * the sum. A byte range is whole: a DNA under 1,000 bytes, "bytes 999–999" (WIDEST_DNA_SPAN).
+ * pattern text, printed whole, wrapping between words (polish lane M, 6.4: they ended in an
+ * ellipsis): each holds 12 characters at its minimum, or its longest run that cannot break where
+ * that is longer (`geneTextFor`; fix round, READ-M M11: a longer name drew into the next column);
+ * the flexible columns take what the container gives beyond the sum. A byte range is whole: a DNA
+ * under 1,000 bytes, "bytes 999–999" (WIDEST_DNA_SPAN).
  */
 const GENE_TEXT_CHARS = 12;
 const geneText = (last = false) =>
   columnPx(textPx(GENE_TEXT_CHARS, fontPx('small')) + (last ? 0 : CELL_GAP_PX));
+/** A text column's minimum for these texts: 12 characters, or their longest unbreakable run. */
+const geneTextFor = (texts: readonly string[], last = false) =>
+  Math.max(
+    geneText(last),
+    columnPx(textPx(longestRun(texts), fontPx('small')) + (last ? 0 : CELL_GAP_PX))
+  );
 const geneSpanPx = (text: string) => columnPx(textPx(text.length, fontPx('small')) + CELL_GAP_PX);
 
 // ── F2 objects (round 2): the Object board's DNA section (OB-4, OB-5, OB-7, OB-8) ──
@@ -86,6 +100,62 @@ export interface ObjectGeneticsViewProps {
   onActive?: (gene: string | null) => void;
   /** Lane E follow-up: the cluster's description, for a pattern it declares (`sequencingGenes`). */
   description?: string | null;
+  /**
+   * The object's gene lanes (`objectLanes`, polish lane M, 4.7), null while the collection is not
+   * wholly decoded; and each folded run's count (`useRunCounts`), read by the page.
+   */
+  lanes?: { rows: LaneRow[]; dropped: DroppedGene[] } | null;
+  runCounts?: ReadonlyMap<string, RunCount>;
+  /**
+   * The collection read's state (its failure, while it is awaited), in the lanes' place: the DNA
+   * section's body as the lanes' plate is (lane M, seventh round, READ-M6 M6-6).
+   */
+  collectionRead?: ReactNode;
+  /**
+   * Whether the object is in a collection; one in none has no variants to compare, said in the
+   * lanes' place (lane M, eighth round, READ-M7 M7-7 e: its heading stood alone).
+   */
+  inCollection?: boolean;
+}
+
+/**
+ * Why a collection's counts draw no lanes, by the rule the collection page reads too
+ * (`variantCounts`; lane M, eighth round, READ-M7 M7-7 f: "await complete decoding" stood for ever
+ * where nothing was awaited; ninth round, READ-M8 M8-1: a collection with no live DOB object read
+ * "decode to no traits"), in this section's words.
+ */
+function NoLanesLine({ genetics }: { genetics: CollectionInsights['genetics'] }) {
+  const counts = variantCounts(genetics);
+  switch (counts.state) {
+    case 'noObjects':
+      return (
+        <p className="text-text text-small max-w-measure">
+          Its collection has no live DOB objects to compare.
+        </p>
+      );
+    case 'failed':
+      return (
+        <p className="text-text text-small max-w-measure">
+          Collection variant frequencies are not drawn:{' '}
+          {unitText(undecodedClause(counts.failed, counts.eligible))}.
+        </p>
+      );
+    case 'pending':
+      return (
+        <p role="status" className="text-text text-small max-w-measure">
+          Collection variant frequencies await complete decoding: {groupCount(counts.decoded)} of{' '}
+          {groupCount(counts.eligible)} decoded.
+        </p>
+      );
+    case 'noTraits':
+      return (
+        <p className="text-text text-small max-w-measure">
+          Its collection’s objects decode to no traits: there are no variants to compare.
+        </p>
+      );
+    case 'drawn':
+      throw new Error('the DNA section draws no lanes where its collection’s counts are drawn');
+  }
 }
 function plateStyle(tier: CompositionTier | undefined): CSSProperties | undefined {
   if (tier !== 'btc_ckb' && tier !== 'pure_ckb') return undefined;
@@ -95,15 +165,6 @@ function plateStyle(tier: CompositionTier | undefined): CSSProperties | undefine
     backgroundOrigin: 'padding-box, border-box',
     border: '1px solid transparent',
   };
-}
-/**
- * The colour a gel is drawn on inside its plate: the copper plate's inner fill, else the instrument
- * frame's glass, which is the surface in both themes. A band's label is inked for it.
- */
-function plateGround(tier: CompositionTier | undefined): PaletteKey {
-  if (tier === 'btc_ckb') return 'badge-inner-btc';
-  if (tier === 'pure_ckb') return 'badge-inner-pure';
-  return 'base-surface';
 }
 /**
  * The plate a gel sits on. A BTC+CKB or pure-CKB object keeps its copper plate (the object pages'
@@ -143,12 +204,15 @@ function dnaWords(
   subject: string,
   tier: CompositionTier | undefined,
   description: string | null | undefined
-): { bytes: number; pointer: string | null } {
+): { bytes: number; pointer: { label: string; name: string } | null } {
   const layout = sequencingGenes(evidence, subject, description);
   const pointer = layout.genes.find((g) => g.owns && /^btcfs/i.test(g.ruleName));
   return {
     bytes: layout.bytes.length,
-    pointer: pointer && tier === 'btc_ckb' ? pointer.name : null,
+    // the gene by the lane's name in tier 1 (sixth round, closing C8: "its prev.bg gene" stood over
+    // a lane named "Background"), and by the pattern's beside it in tier 2, whose marks print it
+    pointer:
+      pointer && tier === 'btc_ckb' ? { label: geneLabel(pointer.name), name: pointer.name } : null,
   };
 }
 
@@ -167,14 +231,23 @@ export function DnaParagraph({
 }) {
   if (evidence.dnaHex === null) return null;
   const { bytes, pointer } = dnaWords(evidence, subject, tier, description);
-  // Set in the object page's "in words" Prose: the paragraph carries no classes of its own.
+  // Set in the object page's "in words" Prose: the paragraph carries no classes of its own. The
+  // gene by both its names where they differ, once: the lanes' word in tier 1, and the pattern's,
+  // which this tier's byte map, sequencing gel and gene table print (seventh round, READ-M6 M6-4:
+  // "Its Background gene" headed a column that says "prev.bg")
+  const gene =
+    pointer === null
+      ? null
+      : pointer.label === pointer.name
+        ? `Its ${pointer.name} gene`
+        : `Its ${pointer.label} gene (${pointer.name} in the pattern)`;
   return (
     <p>
       The object’s traits are not stored as text. It carries {unitText(formatCount(bytes, 'byte'))}{' '}
       of DNA, and the collection’s decoder reads each gene to express a trait.
-      {pointer
-        ? ` Its ${pointer} gene is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.`
-        : ''}
+      {gene === null
+        ? ''
+        : ` ${gene} is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.`}
     </p>
   );
 }
@@ -198,6 +271,10 @@ export function ObjectGeneticsView({
   active: controlled,
   onActive,
   description,
+  lanes,
+  runCounts,
+  collectionRead,
+  inCollection = true,
 }: ObjectGeneticsViewProps) {
   const [own, setOwn] = useState<string | null>(null);
   const active = controlled === undefined ? own : controlled;
@@ -206,60 +283,57 @@ export function ObjectGeneticsView({
     onActive?.(gene);
   };
   const { dnaHex, cachedVmTraits: cached } = evidence;
-  if (dnaHex === null) return <p className="text-text text-small">This object has no DOB DNA.</p>;
+  // with no DNA, the collection read's state still follows the line (lane M, seventh round: the
+  // page drew it after this view in every case before it moved into the DNA section)
+  if (dnaHex === null)
+    return (
+      <>
+        <p className="text-text text-small">This object has no DOB DNA.</p>
+        {collectionRead}
+      </>
+    );
   const layout = sequencingGenes(evidence, subject, description);
   const geneNames = [...new Set(layout.genes.map((g) => g.name))];
   const words = dnaWords(evidence, subject, tier, description);
-  // C9: on the object page too, only the genes that vary among the collection get a lane.
-  const ruled =
-    collection?.genetics.complete && collection.genetics.traits.length
-      ? laneRule(
-          alleleLanes(
-            collection.genetics,
-            geneOrder(collection.currentPattern),
-            collectionName ?? subject
-          ),
-          collection.currentPattern,
-          collection.genetics.eligibleItems
-        )
-      : null;
-  const bridge = ruled && ruled.lanes.length ? ruled.lanes : null;
-  const own3 = bridge ? genotypePoints(bridge, cached.traits) : null;
   const among = collectionName ?? 'its collection';
+  const values = new Map(cached.traits.map((t) => [t.name, t.value]));
   return (
-    <>
-      <section aria-labelledby="h-dna" className="min-w-0 space-y-3">
-        {/* Rubbing × Song print, phase 5 (A13): the DNA, run on its size, its genes and its
+    <section aria-labelledby="h-dna" className="min-w-0 space-y-3">
+      {/* Rubbing × Song print, phase 5 (A13): the DNA, run on its size, its genes and its
             number; the section is named by it, args and all. */}
-        <PromptHeading
-          id="h-dna"
-          command="DNA"
-          args={`${formatCount(layout.bytes.length, 'byte')} · ${formatCount(geneNames.length, 'gene')}${evidence.number !== null ? ` · number ${evidence.number}` : ''}`}
-        />
-        {cached.status === 'pending' && (
-          <p role="status" className="text-text">
-            Decode pending · awaiting DOB execution.
-          </p>
-        )}
-        {cached.status === 'failed' && (
-          <p className="max-w-measure" role="alert">
-            DOB execution failed: {cached.reason ?? 'Failure reason unavailable'}
-          </p>
-        )}
-        {/* Hierarchy v3 (F4): one caption; the paragraph and the bytes, gene by gene, are tier 2
-            (the caption's 160-character budget holds no pointer to them). */}
-        <p data-role="caption" className="text-text text-body max-w-measure">
-          Its traits are read from {unitText(formatCount(words.bytes, 'byte'))} of DNA
-          {words.pointer
-            ? `; its ${words.pointer} gene points to a Bitcoin inscription, which makes it BTC+CKB`
-            : ''}
-          .
+      <PromptHeading
+        id="h-dna"
+        command="DNA"
+        args={`${formatCount(layout.bytes.length, 'byte')} · ${formatCount(geneNames.length, 'gene')}${evidence.number !== null ? ` · number ${evidence.number}` : ''}`}
+      />
+      {cached.status === 'pending' && (
+        <p role="status" className="text-text">
+          Decode pending · awaiting DOB execution.
         </p>
-      </section>
-      {/* C10: the collection's gel is its own section (and plate), so each section keeps one hint. */}
+      )}
+      {cached.status === 'failed' && (
+        <p className="max-w-measure" role="alert">
+          DOB execution failed: {cached.reason ?? 'Failure reason unavailable'}
+        </p>
+      )}
+      {/* Hierarchy v3 (F4): one caption; the paragraph and the bytes, gene by gene, are tier 2
+            (the caption's 160-character budget holds no pointer to them). The heading says the
+            bytes and the genes; the caption says only what it does not (sixth round, closing C8:
+            "Its traits are read from 7 bytes of DNA." under "dna 7 bytes · 6 genes") */}
+      {words.pointer && (
+        <p data-role="caption" className="text-text text-body max-w-measure">
+          Its {words.pointer.label} gene points to a Bitcoin inscription, which makes it BTC+CKB.
+        </p>
+      )}
+      {/* C10: the collection's lanes are their own section (and plate). Polish lane M (4.7, 7.3):
+            they say what each gene says about THIS object, in words on every lane, a run of
+            numbered genes one lane, the bands flat; the notes under them one size. They are the
+            DNA section's body, 12 px under its heading (lane M, seventh round, READ-M6 M6-6: the
+            heading stood alone, the plate a sibling section 40 px below it); where the collection
+            is not read, its read's state stands there */}
       {collection && (
         <section aria-label={`Among ${among}`} className="min-w-0 space-y-3">
-          <GelPlate tier={tier} className="space-y-2 px-4 py-4 sm:px-5">
+          <GelPlate tier={tier} className="space-y-3 px-4 py-4 sm:px-5">
             <div className="flex flex-wrap items-baseline justify-between gap-4">
               <span className="text-text text-body">
                 Among {among} · its variant in each gene, and how common it is
@@ -272,53 +346,65 @@ export function ObjectGeneticsView({
                 </AppLink>
               )}
             </div>
-            {bridge && own3 ? (
+            {lanes && lanes.rows.length > 0 ? (
               <>
-                <AlleleGel
-                  lanes={bridge}
+                <ObjectGeneLanes
+                  rows={lanes.rows}
+                  own={values}
                   total={collection.genetics.eligibleItems}
-                  // the section's own line states "among the N" of these
-                  figure={collection.genetics.eligibleItems}
-                  subject={collectionName ?? subject}
+                  runCounts={runCounts ?? new Map()}
                   ink={tier === 'btc_ckb' || tier === 'pure_ckb' ? tier : 'other'}
-                  ground={plateGround(tier)}
-                  bandHeight={170}
-                  overlays={[
-                    { key: 'me', label: 'this one', points: own3.points, persistent: true },
-                  ]}
+                  subject={collectionName ?? subject}
                   activeGene={active}
                   onGeneHover={setActive}
-                  labelOf={geneLabel}
-                  idle="Its own band is outlined in every lane; a band reads how many share it."
                 />
-                <NotGenesNote
-                  traits={traitsOutsidePattern(
-                    collection.genetics,
-                    geneOrder(collection.currentPattern)
+                {/* the one key line: every mark by the gel's names, a gene's lane and its variants'
+                      bands, as the collection's gel names them (sixth round, closing C8: it said bar,
+                      lane and band of two marks); the tick at the start of this object's band named,
+                      by no colour: the gel's overlay ink is pale by night, dark by day (third fix
+                      round, the lead's item h); a run's lane is its own combination alone (how the
+                      others split is not read) */}
+                {/* and the band of a lane's rarest variants past LANE_BANDS, where one is drawn
+                    (seventh round, READ-M6 M6-8: the folded band had no word) */}
+                <p className="text-text text-small max-w-measure">
+                  A lane is one gene, a band one of its variants, as wide as its share
+                  {lanes.rows.some((row) => row.genes.length > 1) &&
+                    '; a run’s lane, the objects that carry all its values'}
+                  {lanes.rows.some(laneFolds) && (
+                    <>
+                      ; past {unitText(formatCount(LANE_BANDS, 'variant'))}, the rarest are one band
+                    </>
                   )}
-                />
-                {own3.absent.length > 0 && (
-                  <p role="status" className="text-text text-small max-w-measure">
-                    Its {own3.absent.join(', ')} variant is not among the collection’s counted
-                    variants.
-                  </p>
-                )}
+                  ; this object’s band is lit, from its tick.
+                </p>
               </>
-            ) : ruled ? null : (
-              <p role="status" className="text-text text-small">
-                Collection variant frequencies await complete decoding.
-              </p>
+            ) : lanes ? null : (
+              <NoLanesLine genetics={collection.genetics} />
             )}
-            {ruled && (
+            {/* what the lanes leave out, said once: the genes with nothing to compare and the
+                  decoder outputs that are no genes (lane M, sixth round, closing C8: a second line,
+                  "Not drawn: IMAGE, …", stood under the one that ended "so none of them gets a
+                  lane") */}
+            {lanes && (
               <DroppedGenesCaption
-                dropped={ruled.dropped}
+                dropped={lanes.dropped}
                 objects={collection.genetics.eligibleItems}
+                outside={traitsOutsidePattern(
+                  collection.genetics,
+                  geneOrder(collection.currentPattern)
+                )}
               />
             )}
           </GelPlate>
         </section>
       )}
-    </>
+      {collectionRead}
+      {!inCollection && (
+        <p className="text-text text-small max-w-measure">
+          It is in no collection: there are no variants to compare.
+        </p>
+      )}
+    </section>
   );
 }
 /**
@@ -600,13 +686,10 @@ function ObjectDnaReading({
             {
               key: 'gene',
               label: 'gene',
-              minWidth: geneText(),
+              minWidth: geneTextFor(layout.genes.map((g) => g.name)),
               header: <span className="text-meta">gene</span>,
               render: (g) => (
-                <span
-                  className="leading-row block truncate"
-                  style={{ color: g.owns ? g.color : undefined }}
-                >
+                <span className="leading-row block" style={{ color: g.owns ? g.color : undefined }}>
                   {g.name}
                 </span>
               ),
@@ -618,7 +701,7 @@ function ObjectDnaReading({
               minWidth: geneSpanPx(`${WIDEST_DNA_SPAN} · clipped`),
               header: <span className="text-meta">bytes</span>,
               render: (g) => (
-                <span className="text-text leading-row block truncate tabular-nums">
+                <span className="text-text leading-row block tabular-nums">
                   {span(g.offset, g.length)}
                   {g.truncated ? ' · clipped' : ''}
                 </span>
@@ -629,7 +712,7 @@ function ObjectDnaReading({
               label: 'rule',
               minWidth: geneText(),
               header: <span className="text-meta">rule</span>,
-              render: (g) => <span className="text-text leading-row block truncate">{g.rule}</span>,
+              render: (g) => <span className="text-text leading-row block">{g.rule}</span>,
             },
             {
               key: 'value',
@@ -638,13 +721,10 @@ function ObjectDnaReading({
               width: 'auto',
               header: <span className="text-meta">this object</span>,
               render: (g) => (
-                // a cut value carries the whole of it in its title (the lead's finding)
-                <span
-                  className="text-text leading-row block truncate"
-                  title={g.value ?? `0x${g.raw}`}
-                >
-                  {g.value ?? `0x${g.raw}`}
-                </span>
+                // whole, as the phone row prints it (polish lane M, 6.4: it was cut at 1440, its
+                // whole in a title, and whole at 390); only a run no line can hold, raw bytes of
+                // 40 characters or more, is clipped in its cell, the whole of it its title
+                <WholeValue text={g.value ?? `0x${g.raw}`} />
               ),
             },
           ]}
@@ -807,7 +887,9 @@ function PatternReading({
       .join(' · ');
   const steps = pattern.steps;
   const foundHead = genetics?.complete ? `found across ${count(genetics.eligibleItems)}` : 'found';
-  const cell = 'block truncate leading-row';
+  // a cell prints its words whole, wrapping where it must (polish lane M, 6.4: "options · G…" at
+  // 1440, whole in the phone row at 390)
+  const cell = 'block leading-row';
   // Responsive R1: a table while its columns fit the measured column, else one phone row a gene.
   const geneTable = (shown: readonly GeneRow[], label: string) => (
     <ListTable
@@ -823,7 +905,7 @@ function PatternReading({
         {
           key: 'gene',
           label: 'gene',
-          minWidth: geneText(),
+          minWidth: geneTextFor(shown.map((row) => row.label)),
           header: <span className="text-meta">gene</span>,
           render: (row) => <span className={cn(cell, 'text-text-bright')}>{row.label}</span>,
         },
@@ -837,14 +919,26 @@ function PatternReading({
         {
           key: 'rule',
           label: 'rule',
-          minWidth: geneText(),
+          // the rule and what the objects show share the width the gene and its bytes leave
+          // (polish lane M, 6.4: the rule kept 12 characters and stood eight lines tall), each at
+          // least its longest run that cannot break ("5 inscriptions": a count is one unit)
+          minWidth: Math.max(
+            geneText(),
+            columnPx(
+              textPx(longestRun(shown.map((row) => row.rule)), fontPx('small')) + CELL_GAP_PX
+            )
+          ),
+          width: 'auto',
           header: <span className="text-meta">rule</span>,
           render: (row) => <span className={cn(cell, 'text-text')}>{row.rule}</span>,
         },
         {
           key: 'found',
           label: foundHead,
-          minWidth: geneText(true),
+          minWidth: Math.max(
+            geneText(true),
+            columnPx(textPx(longestRun(shown.map((row) => found(row) ?? '—')), fontPx('small')))
+          ),
           width: 'auto',
           header: <span className="text-meta">{foundHead}</span>,
           render: (row) => <span className={cn(cell, 'text-text')}>{found(row) ?? '—'}</span>,
@@ -871,18 +965,16 @@ function PatternReading({
     rule: ruleWords(g.gene),
   }));
   const sampleTraits = sample?.traits ?? [];
-  const valueOf = (row: GeneRow) => {
-    const values = row.genes.map((g) =>
-      sampleTraits
-        .filter((t) => t.name === g.gene.name)
-        .map((t) => traitDisplay(t.value))
-        .join(' · ')
+  // a row's reading, through the one rule the object page's lanes read a run by (`runReading`)
+  const valueOf = (row: GeneRow) =>
+    runReading(
+      row.genes.map((g) =>
+        sampleTraits
+          .filter((t) => t.name === g.gene.name)
+          .map((t) => traitDisplay(t.value))
+          .join(' · ')
+      )
     );
-    if (row.genes.length === 1) return values[0] || '—';
-    return values.every((v) => [...v].length === 1)
-      ? values.join('')
-      : values.map((v) => v || '—').join(' · ');
-  };
   const geneNames = new Set(genes.map((g) => g.gene.name));
   const outside = sampleTraits.filter((t) => !geneNames.has(t.name));
   return (
@@ -1147,6 +1239,28 @@ function PatternReading({
       )}
       {status}
     </section>
+  );
+}
+
+/** The longest run of characters no line can break, of a column's texts (a space breaks; a no-break space does not). */
+function longestRun(texts: readonly string[]): number {
+  return Math.max(0, ...texts.flatMap((text) => text.split(' ').map((run) => [...run].length)));
+}
+
+/**
+ * A gene table's value, whole: its words wrap between them, as every list-table cell's do; a run
+ * of 40 characters or more (raw bytes as hex), wider than any column, is clipped in its cell and is
+ * its own title (the list table's rule for a whole id).
+ */
+function WholeValue({ text }: { text: string }) {
+  const run = /\S{40,}/.test(text);
+  return (
+    <span
+      className={cn('text-text leading-row block', run && 'truncate')}
+      title={run ? text : undefined}
+    >
+      {text}
+    </span>
   );
 }
 

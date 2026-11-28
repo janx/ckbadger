@@ -24,14 +24,24 @@ export type ThingProtocol =
   | 'dotcell'
   | 'did_ckb';
 
-/** What happens to a thing: it is made, changes hands, is changed, ends. */
-export type ThingEvent = 'create' | 'transfer' | 'update' | 'end';
+/**
+ * What happens to a thing: it is made, changes hands, is changed, ends; or, for a thing whose
+ * cell is consumed and created again with no recorded action (a Spore, an m-NFT), its cell is
+ * remade under the lock it was under: no one received it (lane M, READ-M4 M4-1).
+ */
+export type ThingEvent = 'create' | 'transfer' | 'remake' | 'update' | 'end';
 
 /** The table: protocol × event → the word, a past participle in lower case. */
 export const EVENT_WORDS = {
-  spore: { create: 'minted', transfer: 'transferred', end: 'melted' },
+  spore: { create: 'minted', transfer: 'transferred', remake: 'remade', end: 'melted' },
   cluster: { create: 'created', transfer: 'transferred' },
-  'm-nft': { create: 'issued', transfer: 'transferred', update: 'updated', end: 'burned' },
+  'm-nft': {
+    create: 'issued',
+    transfer: 'transferred',
+    remake: 'remade',
+    update: 'updated',
+    end: 'burned',
+  },
   'm-nft-class': { create: 'created' },
   dotbit: { create: 'registered', transfer: 'transferred', update: 'updated', end: 'recycled' },
   bit_cell: { create: 'minted', transfer: 'transferred', update: 'updated', end: 'burned' },

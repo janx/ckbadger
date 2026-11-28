@@ -1,17 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { FIBER_GRAPH, fiberGraphData, fiberGraphLayout } from '@/lib/fiber-network-model';
+import {
+  FIBER_GRAPH,
+  fiberGraphData,
+  fiberGraphLayout,
+  fiberNodeReach,
+} from '@/lib/fiber-network-model';
 import type { FiberNetwork } from '@/lib/api';
 import mainnet from '@/__tests__/fixtures/fiber-network-mainnet.json';
 import small from '@/__tests__/fixtures/fiber-network.json';
 
 /** The graph as the Fiber page builds it: the data, then its layout at a width (lane E3 moved this
  * composition here when its last caller in the app went). */
+// a canvas under 600 px is a phone's (its viewport below sm), where a party is written tight
 const fiberGraphModel = (network: FiberNetwork, width: number) =>
-  fiberGraphLayout(fiberGraphData(network), width);
+  fiberGraphLayout(fiberGraphData(network), width, width < 600 ? 'tight' : 'row');
 
 const network = mainnet as FiberNetwork;
+// re-pinned (polish 2026-11-26, 3.8): a party's label is its short form ("ckb1…4qhspqyz"); the
+// tests still find a party by the six characters the label used to be, its end
+const tail6 = (label: string) => label.slice(-6);
 const byTail = (model: ReturnType<typeof fiberGraphModel>, tail: string) => {
-  const node = model.nodes.find((n) => n.label === tail);
+  const node = model.nodes.find((n) => tail6(n.label) === tail);
   if (!node) throw new Error(`no node ${tail}`);
   return node;
 };
@@ -24,7 +33,12 @@ describe('fiberGraphModel (Fiber board V65 encodings, FF-F1 / FF-F2)', () => {
     const main = model.nodes.filter((n) => !n.side);
     const side = model.nodes.filter((n) => n.side);
     expect(main).toHaveLength(21);
-    expect(side.map((n) => n.label).sort()).toEqual(['5eyy6y', 'as20ze', 'nhk9ej', 'ppedrr']);
+    expect(side.map((n) => tail6(n.label)).sort()).toEqual([
+      '5eyy6y',
+      'as20ze',
+      'nhk9ej',
+      'ppedrr',
+    ]);
     expect(Math.max(...main.map((n) => n.x))).toBeLessThan(model.sideX!);
     for (const n of side) expect(n.x).toBeGreaterThan(model.sideX!);
     // Kamada–Kawai, not a ring: the two hubs are near the middle, a leaf is at the edge.
@@ -69,9 +83,13 @@ describe('fiberGraphModel (Fiber board V65 encodings, FF-F1 / FF-F2)', () => {
     expect([...model.neighbours.get(ppedrr.id)!]).toEqual([yy.id]);
   });
 
-  it('labels a party without an indexed lock script by its lock hash tail', () => {
+  // re-pinned (polish 2026-11-26, 3.8): by its lock hash in the short form, as the table writes it
+  it('labels a party without an indexed lock script by its lock hash, short', () => {
     const model = fiberGraphModel(small as FiberNetwork, 860);
-    expect(model.nodes.map((n) => n.label).sort()).toEqual(['aaaaaa', 'bbbbbb']);
+    expect(model.nodes.map((n) => n.label).sort()).toEqual([
+      '0xaaaaaaaa…aaaaaa',
+      '0xbbbbbbbb…bbbbbb',
+    ]);
     expect(model.unpairedChannels).toBe(1);
   });
 
@@ -87,8 +105,8 @@ describe('fiberGraphModel (Fiber board V65 encodings, FF-F1 / FF-F2)', () => {
 });
 
 describe('fiberGraphModel laid out at the measured width (R4, responsive V1)', () => {
-  /** How far a node reaches sideways: its ring, or half its 11 px six-character label. */
-  const reach = (n: { r: number }) => Math.max(n.r + 4, FIBER_GRAPH.labelHalf);
+  /** How far a node reaches sideways: its ring, or half its label (re-pinned, 3.8: its own). */
+  const reach = (n: { r: number; label: string }) => fiberNodeReach(n.r, n.label).x;
 
   it('keeps every party, ring and label inside a 358 px canvas and sinks the islands below', () => {
     const model = fiberGraphModel(network, 358);
@@ -105,7 +123,12 @@ describe('fiberGraphModel laid out at the measured width (R4, responsive V1)', (
     const main = model.nodes.filter((n) => !n.side);
     const islands = model.nodes.filter((n) => n.side);
     expect(main).toHaveLength(21);
-    expect(islands.map((n) => n.label).sort()).toEqual(['5eyy6y', 'as20ze', 'nhk9ej', 'ppedrr']);
+    expect(islands.map((n) => tail6(n.label)).sort()).toEqual([
+      '5eyy6y',
+      'as20ze',
+      'nhk9ej',
+      'ppedrr',
+    ]);
     // the islands' note sits under the lowest label of the main component, the islands under it
     const mainBottom = Math.max(...main.map((n) => n.y + n.r + 18));
     expect(model.islandsNote).not.toBeNull();
@@ -198,7 +221,7 @@ describe('fiberGraphModel laid out at the measured width (R4, responsive V1)', (
     const model = fiberGraphModel(network, 1200);
     expect(model.sideX).toBe(1200 - FIBER_GRAPH.side);
     const island = model.nodes.filter((n) => n.side);
-    expect(island.map((n) => n.label).sort()).toEqual(['cccccc', 'dddddd', 'eeeeee']);
+    expect(island.map((n) => tail6(n.label)).sort()).toEqual(['cccccc', 'dddddd', 'eeeeee']);
     for (const n of model.nodes) {
       expect(n.x - reach(n)).toBeGreaterThanOrEqual(0);
       expect(n.x + reach(n)).toBeLessThanOrEqual(1200);
@@ -248,5 +271,74 @@ describe('fiberGraphModel laid out at the measured width (R4, responsive V1)', (
   it('refuses a width that cannot hold its biggest party, naming the width', () => {
     expect(() => fiberGraphModel(network, 70)).toThrow(/70 px/);
     expect(() => fiberGraphModel(network, Number.NaN)).toThrow(/width/);
+  });
+});
+
+// READ-N N2: with footprints as wide as the table's short names, `separate` gave up and threw in
+// render (the route's error page) at about 36 parties on a phone; mainnet's main component is 21.
+// The layout has no size at which it falls: the canvas grows downward until the footprints fit.
+describe('fiberGraphLayout has no size at which it throws (N2)', () => {
+  /** A hub-heavy network of one component, as mainnet's: parties i, each tied to a hub. */
+  function hubby(n: number): FiberNetwork {
+    const base = mainnet as FiberNetwork;
+    const tail = (i: number) => i.toString(36).padStart(8, '0');
+    const hash = (i: number) => `0x${i.toString(16).padStart(64, '0')}`;
+    const parties = Array.from({ length: n }, (_, i) => ({
+      ...base.parties[0],
+      lockScriptHash: hash(i),
+      address: `ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqg${tail(i)}`,
+      channels: i < 3 ? 40 : 2,
+      openChannels: i % 3 === 0 ? 1 : 0,
+    }));
+    const pairs = Array.from({ length: n - 1 }, (_, k) => {
+      const i = k + 1;
+      return {
+        ...base.pairs[0],
+        firstLockScriptHash: hash(i % 3 === 0 || i < 3 ? 0 : i % 3),
+        secondLockScriptHash: hash(i),
+        channels: 1,
+        openChannels: 0,
+        openCapacity: '0',
+        forceClosedSettledChannels: 0,
+        forceClosedWaitingChannels: 0,
+      };
+    });
+    return {
+      ...base,
+      parties,
+      pairs,
+      summary: {
+        ...base.summary,
+        observedParties: n,
+        observedPairs: pairs.length,
+        totalChannels: pairs.length,
+      },
+    };
+  }
+
+  it.each([
+    [326, 60, 'tight'],
+    [326, 100, 'tight'],
+    [1232, 100, 'row'],
+  ] as const)('lays out at %i px with %i parties (%s), every footprint apart', (width, n, size) => {
+    const model = fiberGraphLayout(fiberGraphData(hubby(n)), width, size);
+    expect(model.nodes).toHaveLength(n);
+    // nothing past the width, and no two parties' footprints (ring and label under it) meet
+    const boxes = model.nodes.map((node) => {
+      const reach = fiberNodeReach(node.r, node.label);
+      expect(node.x - reach.x).toBeGreaterThanOrEqual(-1e-6);
+      expect(node.x + reach.x).toBeLessThanOrEqual(width + 1e-6);
+      return {
+        x0: node.x - reach.x,
+        x1: node.x + reach.x,
+        y0: node.y - reach.up,
+        y1: node.y + reach.down,
+      };
+    });
+    const meet = boxes.flatMap((a, i) =>
+      boxes.slice(i + 1).filter((b) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1)
+    );
+    expect(meet).toHaveLength(0);
+    for (const b of boxes) expect(b.y1).toBeLessThanOrEqual(model.height + 1e-6);
   });
 });

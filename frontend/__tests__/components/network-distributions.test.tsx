@@ -28,9 +28,12 @@ describe('NetworkDistributions', () => {
             verifiedRetained: 7,
             sameNetworkReachable: 5,
             verifiedUnavailable: 2,
+            // re-pinned on purpose (polish 2026-11-26, 3.8): the versions are the 7 verified
+            // nodes' (they were 5 of 7, which the route never sends: its releases are counted
+            // from the same nodes), and the software list now refuses releases that are not
             versions: [
               { label: '0.114.0', count: 4 },
-              { label: '0.113.0', count: 1 },
+              { label: '0.113.0', count: 3 },
             ],
             countries: [
               { label: 'United States', count: 3 },
@@ -110,10 +113,10 @@ describe('NetworkDistributions', () => {
     expect(segment.textContent).toBe('');
     const line = container.querySelector('[data-provider-line="中国电信"]') as HTMLElement;
     expect(line.textContent).toBe('中国电信 50.00% · 5 nodes');
-    // two parts of 5 rank by their names, Hetzner first: from its part's left edge, 121 px (119
-    // and the 2 px gap), its line, 9 + 6 + 197.6 = 212.6 px, would run past the bar's end, so it
-    // ends at its part's right edge, the bar's end: 240 − 212.6
-    expect(parseFloat(line.style.marginLeft)).toBeCloseTo(240 - 212.6, 6);
+    // re-pinned on purpose (polish 2026-11-26, 3.8): it ended at its part's right edge (240 −
+    // 212.6); a part named under the bar is now an item of the one legend line, at no offset
+    expect(line.style.marginLeft).toBe('');
+    expect(line.parentElement).toHaveClass('flex', 'flex-wrap');
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
   });

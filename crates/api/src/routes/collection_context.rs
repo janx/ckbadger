@@ -204,18 +204,30 @@ impl CollectionMembers {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct CollectionItemChange {
     pub(super) id: String,
+    /// The item's id as bytes, what `id` writes in hex: what the feed's row is about, its entity
+    /// (polish lane S; READ-S S9: the feed decoded the hex it had just written). Not sent.
+    #[serde(skip)]
+    pub(super) id_bytes: Vec<u8>,
     pub(super) change: &'static str,
 }
 
 /// What one transaction did to the items of one collection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub(super) struct CollectionContext {
-    /// The single non-zero kind (`mint`, `burn`, `transfer`, `update`), or
-    /// `mixed` when more than one kind is non-zero.
+    /// The single non-zero kind (`mint`, `burn`, `transfer`, `remake`,
+    /// `update`), or `mixed` when more than one kind is non-zero.
     pub(super) action: &'static str,
     pub(super) minted: u32,
     pub(super) burned: u32,
     pub(super) transferred: u32,
+    /// Items of a classified standard (Spore, m-NFT: no recorded action) whose
+    /// cell the transaction consumed and created again under the same lock: a
+    /// created cell no holder gained (the indexer writes no item delta for an
+    /// id on both sides of one lock). Their classified action is a transfer;
+    /// nobody received them. Always 0 for an identity collection, whose
+    /// transfer is the indexer's recorded action.
+    #[serde(rename = "remadeSameLock")]
+    pub(super) remade_same_lock: u32,
     pub(super) updated: u32,
     /// Only items of this collection, by item id.
     pub(super) items: Vec<CollectionItemChange>,
@@ -223,10 +235,17 @@ pub(super) struct CollectionContext {
 
 /// An item's change from the collection's side: the item feed's action,
 /// in the collection vocabulary, the one mapping the collection's daily
-/// counts count by too (`AssetAction::collection_change`).
+/// counts count by too (`AssetAction::collection_change`), but for a Spore's
+/// or an m-NFT's classified transfer that no holder gained and no holder lost,
+/// which the context calls `remadeSameLock` and the daily counts a transfer
+/// (lane M, READ-M5 M5-4).
 fn change_of(action: AssetAction) -> &'static str {
     action.collection_change().as_str()
 }
+
+/// An item's change, and the count's name, for a classified item's cell
+/// remade under its lock (see [`CollectionContext::remade_same_lock`]).
+const REMADE_SAME_LOCK: &str = "remadeSameLock";
 
 #[derive(Default)]
 struct ItemFacts {
@@ -309,11 +328,19 @@ pub(super) fn collection_context(
         .collect();
 
     let standard = members.lifecycle_standard();
+    // The standards whose item action the route classifies (no recorded
+    // action: `nft_item_tx_meaning`); their "transfer" is any cell consumed
+    // and created again, so the holders' deltas tell who received it.
+    let classified = matches!(
+        standard,
+        NftLifecycleStandard::Spore | NftLifecycleStandard::MnftToken
+    );
     let mut context = CollectionContext {
         action: "mixed",
         minted: 0,
         burned: 0,
         transferred: 0,
+        remade_same_lock: 0,
         updated: 0,
         items: Vec::new(),
     };
@@ -352,15 +379,29 @@ pub(super) fn collection_context(
             consumed,
             &actions.protocol_actions,
         )?;
-        let change = change_of(meaning.action);
+        let mut change = change_of(meaning.action);
+        // A classified transfer no holder gained AND no holder lost is a cell
+        // remade under its lock (lane M, READ-M4 M4-1: the collection's row
+        // said "Transferred" of it, its item's own page "Remade, same lock";
+        // READ-M5 M5-1 b: a departure with no arrival is a holder that lost
+        // it, a transfer). For an m-NFT id of several cells the deltas are by
+        // presence: a holder on both sides of the transaction has none,
+        // whatever its counts, so a token remade into two cells under its lock
+        // is remade, and one handed on to a holder it was not with, or lost by
+        // one, is transferred.
+        if classified && change == "transferred" && item.arrived == 0 && item.departed == 0 {
+            change = REMADE_SAME_LOCK;
+        }
         match change {
             "minted" => context.minted += 1,
             "burned" => context.burned += 1,
             "transferred" => context.transferred += 1,
+            REMADE_SAME_LOCK => context.remade_same_lock += 1,
             _ => context.updated += 1,
         }
         context.items.push(CollectionItemChange {
             id: format!("0x{}", hex::encode(&id)),
+            id_bytes: id,
             change,
         });
     }
@@ -368,6 +409,7 @@ pub(super) fn collection_context(
         ("mint", context.minted),
         ("burn", context.burned),
         ("transfer", context.transferred),
+        ("remake", context.remade_same_lock),
         ("update", context.updated),
     ];
     let mut non_zero = kinds.iter().filter(|(_, count)| *count > 0);

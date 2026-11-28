@@ -30,7 +30,13 @@ import { formatCount, countNoun } from '@/lib/format-count';
 import { classifyActivity } from '@/lib/activity-classify';
 import { feePayer, participantCount, rowItems } from '@/lib/activity-parties';
 import { formatOccupiedDelta } from '@/lib/occupied';
-import { PARTICIPANT_LIMIT, participantsToShow } from '@/lib/participant-order';
+import {
+  PARTICIPANT_LIMIT,
+  entityChange,
+  movesEntity,
+  participantsToShow,
+  type FeedEntity,
+} from '@/lib/participant-order';
 import { getScriptDetailHref } from '@/lib/detail-routes';
 import { lockArgsLine } from '@/lib/lock-args';
 import type {
@@ -61,6 +67,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { ROW_LINE_PX, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { WIDEST_AGE, WIDEST_BLOCK_NUMBER, WIDEST_TX_VALUE_SUMMARY } from '@/lib/list-bounds';
 import { useFromSm } from '@/hooks/useFromMd';
+import { headlineSaysLine, type HeadlineSays } from '@/lib/feed-headlines';
 export type ActivityParticipant = ParticipantInfo & { lockKind?: string | null };
 // T7: 8 px padding, 2 px between the headline line and the participant lines.
 const ROW_CLASS = 'flex flex-col gap-0.5 border-b border-row-rule py-2 transition-colors';
@@ -586,6 +593,8 @@ function withCount(parts: readonly ReactNode[], count: number): ReactNode[] {
 interface ProtocolActionView {
   /** What reads alike inline (`protocolLineKey`): identical lines are said once with "×k". */
   lineKey: string;
+  /** What reads alike when no line is the headline's own: the key with no primary flag. */
+  readKey: string;
   /** `protocol:action`, what "the same action" compares. */
   action: string;
   label: string;
@@ -631,22 +640,49 @@ interface ProtocolLineGroup {
   key: string;
   first: ProtocolActionView;
   count: number;
+  /** The actions it stands for, `first` the first of them. */
+  members: ProtocolActionView[];
+  /** Whether its line names its action (`groupProtocolLines`). */
+  named: boolean;
 }
 
-function groupProtocolLines(actions: ProtocolActionView[]): ProtocolLineGroup[] {
+/**
+ * The actions in lines, each line named by its label unless the headline says it: under the
+ * activity's own headline, its primary action (`isPrimary`, the action that headline names); under
+ * a feed's own headline (an item's, a collection's), what that headline says (`HeadlineSays`:
+ * polish lane S, item 4, READ-S S1 and READ-S2 S2-3), and no other. There the row said its action
+ * twice: "Registered · .bit · Registered ×17" on a .bit name's page, the transaction's seventeen
+ * other registrations, whose names its parties' lines carry and whose whole the transaction page
+ * states. A line named by nothing and with no facts says nothing; an unnamed line's facts stand
+ * first, right after the headline that says its action, never after another line, where they read
+ * as that line's ("Ring pointer changed · .cell · Registered · for old.cell", "DAO Deposit · .bit ·
+ * Records edited · 500 CKB locked": READ-S2 S2-3).
+ */
+function groupProtocolLines(
+  actions: ProtocolActionView[],
+  says: HeadlineSays | undefined
+): ProtocolLineGroup[] {
   const groups: ProtocolLineGroup[] = [];
   for (const a of actions) {
-    const same = groups.find((g) => g.key === a.lineKey);
-    if (same) same.count += 1;
-    else groups.push({ key: a.lineKey, first: a, count: 1 });
+    // under a feed's own headline the primary action is no line apart: lines that read alike are
+    // one, "×2" (a Spore's two RGB++ transfers read as two lines of the same words)
+    const key = says === undefined ? a.lineKey : a.readKey;
+    const same = groups.find((g) => g.key === key);
+    if (same) {
+      same.count += 1;
+      same.members.push(a);
+    } else groups.push({ key, first: a, count: 1, members: [a], named: true });
   }
-  return groups;
+  for (const g of groups)
+    g.named =
+      says === undefined ? !g.first.isPrimary : !headlineSaysLine(says, g.first.action, g.count);
+  return [...groups.filter((g) => !g.named), ...groups.filter((g) => g.named)];
 }
 
-/** A group's inline parts: its facts, led by its label unless it is the headline's own action. */
+/** A group's inline parts: its facts, led by its label unless the headline says its action. */
 function inlineParts(g: ProtocolLineGroup): ReactNode[] {
   const facts = g.first.facts.map((f) => f.node);
-  return g.first.isPrimary ? facts : [g.first.label, ...facts];
+  return g.named ? [g.first.label, ...facts] : facts;
 }
 
 /** Each line of the head's protocol facts as one run of its list. */
@@ -662,7 +698,9 @@ function inlineProtocolRuns(groups: ProtocolLineGroup[]): DottedGroup[] {
  */
 function protocolRunSummary(
   actions: ProtocolActionView[],
-  primaryAction: string | null
+  primaryAction: string | null,
+  groups: ProtocolLineGroup[],
+  says: HeadlineSays | undefined
 ): DottedGroup[] {
   const one = actions.every((a) => a.action === actions[0].action);
   const amounts = actions.map((a) => a.facts.find((f) => f.kind === 'capacity'));
@@ -672,7 +710,12 @@ function protocolRunSummary(
       : null;
   const count = runCount(actions);
   return [
-    detailRun([one && actions[0].action !== primaryAction && actions[0].label, count]),
+    detailRun([
+      one &&
+        (says === undefined ? actions[0].action !== primaryAction : groups[0].named) &&
+        actions[0].label,
+      count,
+    ]),
     detailRun([
       // a feed line: the summary form, exact in its title (R5; polish lane L, 6.1: it was the padded
       // column form); the count beside it says what it sums
@@ -749,9 +792,12 @@ function ProtocolActionLine({
 function ProtocolActionList({
   actions,
   groups,
+  nameEvery,
 }: {
   actions: ProtocolActionView[];
   groups: ProtocolLineGroup[];
+  /** Under the activity's own headline a mixed list names every line, its primary's too. */
+  nameEvery: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const one = actions.every((a) => a.action === actions[0].action);
@@ -779,7 +825,7 @@ function ProtocolActionList({
             <ProtocolActionLine
               key={g.key}
               group={g}
-              named={!one}
+              named={!one && (nameEvery || g.named)}
               labelChars={labelChars}
               amountWidth={amountWidth}
             />
@@ -870,6 +916,7 @@ function activityDetails(
     const { facts } = read;
     actions.push({
       lineKey: protocolLineKey(e.action, e.action === primary),
+      readKey: protocolLineKey(e.action, false),
       action: `${e.action.protocol}:${e.action.action}`,
       label: protocolActionLabel(e.action),
       isPrimary: e.action === primary,
@@ -930,22 +977,52 @@ function partyKey(p: ParticipantInfo, i: number): string {
   return `${p.lockHash ?? p.lockHashPrefix ?? p.address ?? 'party'}:${i}`;
 }
 
+/**
+ * The name a page gives the objects of one collection, as its own list writes them (polish lane S,
+ * item 2: an m-NFT class's page names its tokens "Non-Fungible Santa Claus #276", and its feed
+ * wrote "object 0x8f67efed…000114"): every object whose collection is `collectionId` (an object's
+ * `collection.id`, the API's own) is named by `name`, in `full` from sm, its `number` alone below
+ * it (item 3: a phone line keeps the object's number, the class's name being the page's title). A
+ * class's page names its tokens so, and a token's page its class's, its own and the others the
+ * class issued with it (READ-S2 S2-5: they read "object 0x8f67efed…000115" beside its own name).
+ */
+export interface EntityItemName {
+  collectionId: string;
+  name: (item: Extract<ItemDelta, { kind: 'object' }>, form: 'full' | 'number') => string;
+}
+
 /** One Layer-2 fact as one item of the participant line: it wraps whole, never inside. */
 function ItemOnLine({
   item,
   tone,
   showComposition,
   className,
+  name,
+  bare = false,
+  quiet = false,
 }: {
   item: ItemDelta;
   tone: 'plain' | 'sign';
   /** False when the line says its objects' one shared tier once (`lineCompositionTier`). */
   showComposition: boolean;
+  /** Its chip goes: it never changes on the page (`ParticipantLine`'s quiet objects). */
+  quiet?: boolean;
   className?: string;
+  /** An object of the collection the page names, by that name (`EntityItemName`). */
+  name?: string;
+  /** An object of the collection the page is about, on a phone: by its own number or id alone. */
+  bare?: boolean;
 }) {
   return (
     <span data-role="item" className={cn('min-w-0 max-w-full', className)}>
-      <ItemDeltaFact item={item} size="row" tone={tone} showComposition={showComposition} />
+      <ItemDeltaFact
+        item={item}
+        size={bare ? 'tight' : 'row'}
+        tone={tone}
+        showComposition={showComposition && !quiet}
+        name={name}
+        bare={bare}
+      />
     </span>
   );
 }
@@ -963,16 +1040,37 @@ export function lineCompositionTier(items: ItemDelta[]): CompositionTier | null 
   return items.every((i) => i.kind === 'object' && i.composition === tier) ? tier : null;
 }
 
+/** Whether the page is a collection's own: its entity is the collection's items a row touched. */
+function collectionEntity(entity: FeedEntity | undefined): boolean {
+  return entity !== undefined && entity.kind !== 'token' && entity.of === 'collection';
+}
+
+/** Whether the page is about objects: a collection's (a cluster's, a class's) or one object's. */
+function objectEntity(entity: FeedEntity | undefined): boolean {
+  return entity?.kind === 'object';
+}
+
 /**
- * The item facts of one participant line. `foldObjects` (F2 objects, OB-M3): a batch of objects
- * shows its lead (this page's object, else the first) and "+N more objects", which opens the rest
- * in place; the participant's tokens and identities always show. `className` hides the run below
- * md where the phone form draws the objects as one count chip instead.
+ * The item facts of one participant line, the page's own items first (`entity`, polish lane S,
+ * closing P1-3: the line names what the page is about before anything else it moved).
+ * `foldObjects` (F2 objects, OB-M3): a batch of objects shows its lead (this page's object, else
+ * the first) and "+N more objects", which opens the rest in place; the participant's tokens and
+ * identities always show. On a collection's own page the line's objects are the collection's
+ * (item 2: "Transferred 1" stood over "object 0x34d5b504…00009c departed +12 more objects", the
+ * object named another class's): the objects of other collections are the transaction page's, a
+ * count and the way there, "12 objects of other collections →". `className` hides the run below
+ * md where the phone form draws the objects as one count chip instead (every plain feed but a
+ * collection's: there the line keeps each object's identity at every width, item 3; below sm by
+ * its number or its shortened id alone, `phone`).
  */
 function ItemsOnLine({
   items,
   foldObjects,
-  focusItemId,
+  entity,
+  entityItemName,
+  phone,
+  quiet,
+  txHash,
   itemTone,
   showComposition,
   className,
@@ -980,7 +1078,14 @@ function ItemsOnLine({
 }: {
   items: ItemDelta[];
   foldObjects: boolean;
-  focusItemId?: string;
+  entity?: FeedEntity;
+  entityItemName?: EntityItemName;
+  /** A collection's own page below sm: its objects by their own number or id alone. */
+  phone: boolean;
+  /** Whether an object's chip goes below sm (`ParticipantLine`'s quiet objects). */
+  quiet: (item: ItemDelta) => boolean;
+  /** The row's transaction: the way to what it did to other collections. */
+  txHash: string;
   itemTone: 'plain' | 'sign';
   showComposition: boolean;
   className?: string;
@@ -988,13 +1093,41 @@ function ItemsOnLine({
   controls: string;
 }) {
   const [open, setOpen] = useState(false);
-  const objects = items.filter((i) => i.kind === 'object');
+  const own = (i: ItemDelta) => entity !== undefined && movesEntity(i, entity);
+  // the objects of other collections than the page's (READ-S S5: an object of the page's own
+  // collection that is none of the row's items of it, the cluster's own cell, stays on the line)
+  const pageCollection =
+    entity?.kind === 'object' && entity.of === 'collection'
+      ? entity.collectionId.toLowerCase()
+      : null;
+  const elsewhere = collectionEntity(entity)
+    ? items.filter(
+        (i) =>
+          i.kind === 'object' &&
+          !own(i) &&
+          (pageCollection === null || i.collection?.id.toLowerCase() !== pageCollection)
+      )
+    : [];
+  const line = [...items.filter(own), ...items.filter((i) => !own(i) && !elsewhere.includes(i))];
+  // an object of the collection the page names (`EntityItemName`): by that name, in its number
+  // alone on a phone, as the page's own
+  const pageNamed = (i: ItemDelta): i is Extract<ItemDelta, { kind: 'object' }> =>
+    i.kind === 'object' &&
+    entityItemName !== undefined &&
+    i.collection?.id.toLowerCase() === entityItemName.collectionId.toLowerCase();
+  // the cluster's own cell on its page, by its role, never as one of its spores reads (READ-S2
+  // S2-6: "Genes 0x7777…7777 departed")
+  const clusterCell = (i: ItemDelta) =>
+    pageCollection !== null &&
+    i.kind === 'object' &&
+    i.role === 'cluster' &&
+    i.objectId.toLowerCase() === pageCollection;
+  const objects = line.filter((i) => i.kind === 'object');
   const foldable = foldObjects && objects.length >= 2;
   const folded = foldable && !open;
-  const lead = folded
-    ? (objects.find((o) => o.kind === 'object' && o.objectId === focusItemId) ?? objects[0])
-    : null;
-  const shown = folded ? items.filter((i) => i.kind !== 'object' || i === lead) : items;
+  // the page's own object leads (the line's order): an item page's object, a collection's first
+  const lead = folded ? objects[0] : null;
+  const shown = folded ? line.filter((i) => i.kind !== 'object' || i === lead) : line;
   return (
     <>
       {shown.map((item, i) => (
@@ -1003,7 +1136,18 @@ function ItemsOnLine({
           item={item}
           tone={itemTone}
           showComposition={showComposition}
+          quiet={quiet(item)}
           className={className}
+          name={
+            clusterCell(item)
+              ? 'the cluster’s cell'
+              : pageNamed(item)
+                ? entityItemName?.name(item, phone ? 'number' : 'full')
+                : undefined
+          }
+          bare={
+            phone && item.kind === 'object' && (own(item) || pageNamed(item) || clusterCell(item))
+          }
         />
       ))}
       {/* the rest of the batch inside the line: FoldToggle's inline form, which stays and folds
@@ -1018,6 +1162,14 @@ function ItemsOnLine({
             controls={controls}
             onToggle={setOpen}
           />
+        </span>
+      )}
+      {/* what the transaction did to other collections: the transaction page's (item 2) */}
+      {elsewhere.length > 0 && (
+        <span data-role="objects-elsewhere" className={cn('inline-flex', className)}>
+          <Link href={`/tx/${txHash}`} look="onward">
+            {unitNode(`${formatCount(elsewhere.length, 'object')} of other collections`)}
+          </Link>
         </span>
       )}
     </>
@@ -1056,8 +1208,9 @@ function ParticipantLine({
   focus,
   fee,
   foldObjects,
-  focusItemId,
-  focusTokenTypeHash,
+  entity,
+  entityItemName,
+  sharedTier,
   itemTone,
   notes,
 }: {
@@ -1068,26 +1221,47 @@ function ParticipantLine({
   /** Its only movement is the fee (`feeOnlyParty`): "fee" and the fee, in the reading ink. */
   fee: boolean;
   foldObjects: boolean;
-  focusItemId?: string;
-  /** The token the page is about: its amount leads the line, before the CKB (B4). */
-  focusTokenTypeHash?: string;
+  /**
+   * What the page is about (polish lane S): its items first on the line; a token's amount before
+   * the CKB (B4).
+   */
+  entity?: FeedEntity;
+  entityItemName?: EntityItemName;
+  /** A collection's page: the one tier its live objects share, null where they differ. */
+  sharedTier?: CompositionTier | null;
   itemTone: 'plain' | 'sign';
   notes?: ReadonlyMap<string, string>;
 }) {
   const [objectsOpen, setObjectsOpen] = useState(false);
   const lineId = useId();
-  const leads = (i: ItemDelta) =>
-    focusTokenTypeHash !== undefined &&
-    i.kind === 'token' &&
-    i.typeScriptHash === focusTokenTypeHash;
+  const leads = (i: ItemDelta) => entity?.kind === 'token' && movesEntity(i, entity);
   const lead = p.itemDeltas.filter(leads);
   const rest = p.itemDeltas.filter((i) => !leads(i));
-  const phoneObjects = foldObjects && p.itemDeltas.some((i) => i.kind === 'object');
+  // the phone's one count chip for a batch of objects (B#12), but on a page about objects (a
+  // collection's, an object's own), where the line keeps each object's identity (item 3: it read
+  // "-1 object", its id gone; READ-S S8: an object's own page too)
+  const phoneObjects =
+    foldObjects && !objectEntity(entity) && p.itemDeltas.some((i) => i.kind === 'object');
   const otherItems = rest.filter((i) => i.kind !== 'object');
   const lineTier = lineCompositionTier(p.itemDeltas);
+  const fromSm = useFromSm();
+  // item 3: on a page about objects below sm the line keeps each of its objects' identity (its
+  // number or its shortened id), and the chip that never changes on the page goes: the
+  // collection's head states its composition, an object's page its own
+  const phoneObjectsPage = objectEntity(entity) && !fromSm;
+  // the chip that goes below sm is the one that never changes on the page (READ-S S2): on a
+  // collection's, an object of the tier every live object of it shares (`sharedTier`; none where
+  // its objects differ, a mixed cluster, the Sole Spores, and then each object keeps its own); on
+  // an object's own page, its own object's alone (READ-S S8): another object's tier is that
+  // object's fact (READ-S2 S2-2: a batch of the cluster's spores stated no tier for the others)
+  const quiet = (i: ItemDelta): boolean =>
+    phoneObjectsPage &&
+    i.kind === 'object' &&
+    (collectionEntity(entity)
+      ? sharedTier !== null && sharedTier !== undefined && i.composition === sharedTier
+      : entity !== undefined && movesEntity(i, entity));
   const showComposition = lineTier === null;
   const lock = partyLock(p);
-  const fromSm = useFromSm();
   const party = (
     <span
       data-role="party"
@@ -1177,13 +1351,19 @@ function ParticipantLine({
       <ItemsOnLine
         items={rest}
         foldObjects={foldObjects}
-        focusItemId={focusItemId}
+        entity={entity}
+        entityItemName={entityItemName}
+        phone={phoneObjectsPage}
+        quiet={quiet}
+        txHash={txHash}
         itemTone={itemTone}
         showComposition={showComposition}
         className={phoneObjects ? 'hidden md:inline-flex' : undefined}
         controls={lineId}
       />
-      {lineTier !== null && (
+      {/* the line's one tier, unless every object on it is quiet (on an object's own page: it
+          is the line's only object) */}
+      {lineTier !== null && !p.itemDeltas.every(quiet) && (
         <span data-role="composition" className="inline-flex">
           <CompositionBadge tier={lineTier} size="sm" />
         </span>
@@ -1287,7 +1467,8 @@ function changedNothing(p: ActivityParticipant, notes: ReadonlyMap<string, strin
 /**
  * The parties a row's head shows, the one rule for an ordinary row and a folded run (lane B4 fix
  * round, review NOTE 2): the focus first, always shown (consistency C3), then the others by
- * `participantsToShow` (over six, the five largest, in the feed's order), and how many are folded.
+ * `participantsToShow` with the page's entity (polish lane S: those whose holding of it changed
+ * first; over six, five, in the feed's order), and how many are folded.
  * A party whose every change is nothing (`changedNothing`) is not one of them (polish lane O, 7.3:
  * every UTXOSwap row ended with a party of 0 CKB): it is `unchanged`, said once and opened in place;
  * the focus never is.
@@ -1297,7 +1478,8 @@ function partiesShown<T extends ActivityParticipant>(
   focusLockHash: string | undefined,
   txHash: string,
   expanded: boolean,
-  notes: ReadonlyMap<string, string> | undefined
+  notes: ReadonlyMap<string, string> | undefined,
+  entity: FeedEntity | undefined
 ): {
   focus: (T & { key: string }) | null;
   shown: (T & { key: string })[];
@@ -1308,7 +1490,8 @@ function partiesShown<T extends ActivityParticipant>(
   const { focus, others } = splitFocus(indexed, focusLockHash, txHash);
   const { shown, hidden } = participantsToShow(
     others.filter((p) => !changedNothing(p, notes)),
-    expanded
+    expanded,
+    entity && { entity, txHash }
   );
   return {
     focus,
@@ -1318,43 +1501,70 @@ function partiesShown<T extends ActivityParticipant>(
   };
 }
 
-/** How much of the page's token a row moved, said where it draws no party holding it. */
+/** How much of the page's token a row moved, said where it draws only some of its holders. */
 interface UndrawnTokenMoved {
   /** Raw units, an exact decimal integer: the row's `items` amount. */
   amount: string;
   decimals: number | null;
   symbol: string | null;
+  /** How many parties' holdings of it changed (the route's count), and how many the row draws. */
+  holders: number;
+  drawnHolders: number;
 }
 
 /**
- * On a token's own feed (`focusTokenTypeHash`), how much of the token a row moved where it draws no
- * party holding it (the lead's follow-up B to ruling 3 of the polish review): the route draws a
- * transaction of more than six parties by its five largest CKB changes and its fee payer, who may
- * hold none of the token (13 of dCKB's 100 newest rows, Godwoken withdrawal batches of 383 to 766
- * parties). The amount is the row's own statement of the token (`items`), made by the route over
- * every party: the larger of what its holders gained and what they gave, each party's deltas netted
- * first, so one transfer is counted once (`ItemTotals::amount`); the feed's transactions layer says
- * the same figure as "dCKB moved". Null on a row that did not move the token, and on one that draws
- * a holder of it (that party's line says its amount); a token the row moved with no amount stated
- * is refused.
+ * On a token's own feed (`entity`), how much of the token a row moved where it draws only some of
+ * the parties whose holding of it changed (the lead's follow-up B to ruling 3 of the polish review,
+ * where it drew none of them; polish lane S: the route now draws them first, five at most: of a
+ * Godwoken batch of 383 parties and 23 holders of dCKB, five lines with an amount each and "378
+ * more participants", every party not drawn). The amount is the row's own statement of the token
+ * (`items`), made by the route over every party: the larger of what its holders gained and what
+ * they gave, each party's deltas netted first, so one transfer is counted once
+ * (`ItemTotals::amount`), the five drawn among them, and the line says so, "8,401 dCKB moved in
+ * all" (READ-S S6: beside "378 more participants" it read as what those moved); the feed's
+ * transactions layer says the same figure as "dCKB moved". Null on a row that did not move the
+ * token, and on one that draws every party whose
+ * holding of it changed (their lines say it all); a token the row moved with no amount stated, or
+ * more holders drawn than the route counts, is refused.
  */
 function undrawnTokenMoved(
   activity: ActivityRowData,
   drawn: readonly ActivityParticipant[],
-  focusTokenTypeHash: string | undefined
+  entity: FeedEntity | undefined
 ): UndrawnTokenMoved | null {
-  if (focusTokenTypeHash === undefined) return null;
-  const isFocus = (i: { kind: string; typeScriptHash?: string }) =>
-    i.kind === 'token' && i.typeScriptHash === focusTokenTypeHash;
-  const item = rowItems(activity).find(isFocus);
+  if (entity?.kind !== 'token') return null;
+  const item = rowItems(activity).find(
+    (i) => i.kind === 'token' && i.typeScriptHash === entity.typeHash
+  );
   if (item === undefined || item.kind !== 'token') return null;
-  if (drawn.some((p) => p.itemDeltas.some(isFocus))) return null;
+  // how many parties' holdings of it changed, as the route counts them over every party
+  const holders = (item as { parties?: unknown }).parties;
+  if (typeof holders !== 'number' || !Number.isSafeInteger(holders) || holders < 1)
+    throw new Error(
+      `transaction ${activity.txHash}: the token ${entity.typeHash} it moved states no count of holders (${String(holders)})`
+    );
+  const zero = BigInt(0);
+  const holdersDrawn = drawn.filter((p) => {
+    const { gave, got } = entityChange(p, { entity, txHash: activity.txHash });
+    return gave > zero || got > zero;
+  }).length;
+  if (holdersDrawn > holders)
+    throw new Error(
+      `transaction ${activity.txHash}: it draws ${holdersDrawn} holders of the token ${entity.typeHash}, of ${holders}`
+    );
+  if (holdersDrawn === holders) return null;
   const amount = (item as { amount?: unknown }).amount;
   if (typeof amount !== 'string' || !/^(0|[1-9]\d*)$/.test(amount))
     throw new Error(
-      `transaction ${activity.txHash}: the token ${focusTokenTypeHash} it moved states no amount (${String(amount)})`
+      `transaction ${activity.txHash}: the token ${entity.typeHash} it moved states no amount (${String(amount)})`
     );
-  return { amount, decimals: item.decimals ?? null, symbol: item.symbol?.trim() || null };
+  return {
+    amount,
+    decimals: item.decimals ?? null,
+    symbol: item.symbol?.trim() || null,
+    holders,
+    drawnHolders: holdersDrawn,
+  };
 }
 
 /**
@@ -1364,12 +1574,14 @@ function undrawnTokenMoved(
  * Over six, the five largest and an explicit "+N" to expand (the homepage rule, unchanged); that
  * box opens every party, the ones with no change among them. Consistency C3: with `focusLockHash` that
  * participant comes first, always shown; the others keep their order and that rule among
- * themselves. A row that draws some of the transaction's parties (lane feed: the route draws the
- * five largest CKB changes and the fee payer, at most six, so all are shown) names the others as
- * a way onward to the transaction's page, where every party stands ("765 more participants on the
+ * themselves. A row that draws some of the transaction's parties (lane feed: the route draws at
+ * most six, the fee payer among them, so all are shown: the five largest CKB changes on a feed
+ * about no asset, the five largest changes of the page's entity first on an asset's own feed,
+ * polish lane S, READ-S2 S2-8) names the others as a way onward to the transaction's page, where every party stands ("765 more participants on the
  * transaction page"); one that draws more than six of them is refused (a fold would say "all").
- * On a token's own feed, a row that draws no holder of the token says first on that line how much
- * of it moved (`undrawnTokenMoved`), in the feed's form for it: "8,401.3 dCKB moved".
+ * On a token's own feed, a row that draws only some of the token's holders says first on that line
+ * how much of it moved (`undrawnTokenMoved`), in the feed's form for it: "8,401.3 dCKB moved". On
+ * an asset's own page the parties whose holding of its entity changed come first (polish lane S).
  */
 function Participants({
   participants,
@@ -1377,11 +1589,12 @@ function Participants({
   txHash,
   focusLockHash,
   foldObjects = false,
-  focusItemId,
+  entity,
+  entityItemName,
+  sharedTier,
   itemTone,
   notes,
   feePayer,
-  focusTokenTypeHash,
   tokenMoved,
 }: {
   participants: ActivityParticipant[];
@@ -1394,11 +1607,13 @@ function Participants({
   focusLockHash?: string;
   /** The index of the party whose only movement is the fee, as the route names it (`feePayerAt`), or null. */
   feePayer: number | null;
-  focusTokenTypeHash?: string;
-  /** How much of the page's token the row moved, where it draws no holder of it (`undrawnTokenMoved`). */
+  /** What the page is about (polish lane S): its parties first, its items first on their lines. */
+  entity?: FeedEntity;
+  entityItemName?: EntityItemName;
+  sharedTier?: CompositionTier | null;
+  /** How much of the page's token the row moved, where it draws only some of its holders (`undrawnTokenMoved`). */
   tokenMoved: UndrawnTokenMoved | null;
   foldObjects?: boolean;
-  focusItemId?: string;
   itemTone: 'plain' | 'sign';
   /** A fact the API attaches to one participant, by its lock hash (R-4 "holds the class cell"). */
   notes?: ReadonlyMap<string, string>;
@@ -1412,7 +1627,8 @@ function Participants({
     focusLockHash,
     txHash,
     expanded,
-    notes
+    notes,
+    entity
   );
   const foldable = expanded || hidden > 0;
   const rest = participantCount === null ? 0 : participantCount - participants.length;
@@ -1424,10 +1640,10 @@ function Participants({
     throw new Error(
       `transaction ${txHash}: it draws ${participants.length} of its ${participantCount} parties, where a row draws at most ${PARTICIPANT_LIMIT}`
     );
-  // the token moved with no holder drawn: its holders are among the parties not drawn
+  // the token moved with some of its holders not drawn: they are among the parties not drawn
   if (tokenMoved !== null && rest === 0)
     throw new Error(
-      `transaction ${txHash}: it draws every party, none holding the token its items say it moved`
+      `transaction ${txHash}: it draws every party, ${tokenMoved.drawnHolders === 0 ? 'none' : `${tokenMoved.drawnHolders} of ${tokenMoved.holders}`} holding the token its items say it moved`
     );
   if (participants.length === 0) return null;
   const onward = (
@@ -1445,8 +1661,9 @@ function Participants({
           focus={p === focus}
           fee={feePayer !== null && p.key === partyKey(participants[feePayer], feePayer)}
           foldObjects={foldObjects}
-          focusItemId={focusItemId}
-          focusTokenTypeHash={focusTokenTypeHash}
+          entity={entity}
+          entityItemName={entityItemName}
+          sharedTier={sharedTier}
           itemTone={itemTone}
           notes={notes}
         />
@@ -1464,8 +1681,9 @@ function Participants({
                 focus={false}
                 fee={false}
                 foldObjects={foldObjects}
-                focusItemId={focusItemId}
-                focusTokenTypeHash={focusTokenTypeHash}
+                entity={entity}
+                entityItemName={entityItemName}
+                sharedTier={sharedTier}
                 itemTone={itemTone}
                 notes={notes}
               />
@@ -1509,10 +1727,11 @@ function Participants({
             onward
           ) : (
             // the feed's own form for a transaction's amount of its token (the transactions
-            // layer's "dCKB moved"): the summary form of a feed line (R5), its exact value its title
+            // layer's "dCKB moved"): the summary form of a feed line (R5), its exact value its
+            // title; the whole transaction's, said so (READ-S S6), the drawn lines' included
             <Dotted
               parts={[
-                <Labelled key="moved" label={`${tokenMoved.symbol ?? 'token'} moved`} after>
+                <Labelled key="moved" label={`${tokenMoved.symbol ?? 'token'} moved in all`} after>
                   <TokenAmount
                     form="summary"
                     amount={tokenMoved.amount}
@@ -1554,14 +1773,29 @@ export type ActivityRowProps = {
   showEvidence?: boolean;
   /** F2 blocks: the row's own evidence line (see `ActivityRowHead.evidence`). */
   evidence?: ReactNode;
-  /** F2 objects: fold a batch of objects behind "+N more objects", leading with `focusItemId` (OB-M3). */
+  /** F2 objects: fold a batch of objects behind "+N more objects", leading with the page's (OB-M3). */
   foldObjects?: boolean;
-  focusItemId?: string;
   /**
-   * Readability B4: the token the page is about (a token page's feed). Its amount leads each
-   * participant line that moved it, the CKB after it; any other item keeps its place.
+   * What the page is about (polish lane S, closing P1-3), on an asset's own feed: a token, a
+   * collection's items the row touched, an item. The parties whose holding of it changed come
+   * first, its items first on their lines, a batch of objects led by its; a token's amount leads
+   * each participant line that moved it, the CKB after it (readability B4).
    */
-  focusTokenTypeHash?: string;
+  entity?: FeedEntity;
+  /** The name the page gives its entity's objects (`EntityItemName`). */
+  entityItemName?: EntityItemName;
+  /**
+   * A collection's page: the one composition tier every live object of it shares, null where they
+   * differ; below sm an object of that tier is written without its chip, which never changes on
+   * the page (item 3, READ-S S2).
+   */
+  sharedTier?: CompositionTier | null;
+  /**
+   * With a feed's own `headline`: what it says of the row's protocol actions, which the row's
+   * lines do not name again (`HeadlineSays`, READ-S S1, READ-S2 S2-3). Absent: the activity's own
+   * headline, which names its primary action.
+   */
+  says?: HeadlineSays;
   /**
    * Token amounts: by sign (jade +, rouge −) by default — an asset delta is a signed delta, like
    * the CKB beside it (T7 ruling, 2026-11-02; was the Address board only, BA-35). `plain` draws
@@ -1597,8 +1831,10 @@ export function ActivityRow({
   showEvidence = true,
   evidence,
   foldObjects = false,
-  focusItemId,
-  focusTokenTypeHash,
+  entity,
+  entityItemName,
+  says,
+  sharedTier,
   itemTone = 'sign',
   participantNotes,
   focusLockHash,
@@ -1618,8 +1854,16 @@ export function ActivityRow({
   // stay inline while the rendered head stays one line (`headIsOneLine`, measured once per
   // transaction, before paint), else the same list. One line is always inline. Lines are the
   // head's distinct readings: actions that read alike are one line ("×18", A12c).
-  const groups = groupProtocolLines(actions);
-  const lines = groups.filter((g) => inlineParts(g).length > 0).length;
+  // a row headed by its feed's own words: they say the actions they were built from (item 4, S1)
+  const groups = groupProtocolLines(actions, says);
+  const drawn = groups.filter((g) => inlineParts(g).length > 0);
+  const lines = drawn.length;
+  // a listed run counts, in its head and its opened list, the lines the row draws: under a feed's
+  // own headline a line it says with no facts is no line (READ-S2 S2-8: "Registered · 25 actions"
+  // over a .bit name's eighteen registrations and seven deposits); under the activity's own
+  // headline every action, as before
+  const listedGroups = says === undefined ? groups : drawn;
+  const listedActions = says === undefined ? actions : drawn.flatMap((g) => g.members);
   const articleRef = useRef<HTMLElement>(null);
   const [fit, setFit] = useState<{ tx: string; fits: boolean } | null>(null);
   const measured = lines >= 2 && lines <= PARTICIPANT_LIMIT;
@@ -1636,7 +1880,7 @@ export function ActivityRow({
     ...(actions.length === 0
       ? []
       : listed
-        ? protocolRunSummary(actions, primaryAction)
+        ? protocolRunSummary(listedActions, primaryAction, listedGroups, says)
         : inlineProtocolRuns(groups)),
     ...calls,
   ];
@@ -1669,7 +1913,13 @@ export function ActivityRow({
         age={age}
         figure={figure}
       />
-      {listed && <ProtocolActionList actions={actions} groups={groups} />}
+      {listed && (
+        <ProtocolActionList
+          actions={listedActions}
+          groups={listedGroups}
+          nameEvery={says === undefined}
+        />
+      )}
       {errors}
       <PoolInterpretationNotice interpretation={activity.interpretation} />
       {showParticipants && (
@@ -1678,7 +1928,9 @@ export function ActivityRow({
           txHash={activity.txHash}
           focusLockHash={focusLockHash}
           foldObjects={foldObjects}
-          focusItemId={focusItemId}
+          entity={entity}
+          entityItemName={entityItemName}
+          sharedTier={sharedTier}
           itemTone={itemTone}
           notes={participantNotes}
           // a cross-user row names the parties it does not draw; a focus row (the address page)
@@ -1689,11 +1941,8 @@ export function ActivityRow({
           feePayer={
             mode === 'cross-user' ? feePayerAt(activity, focusLockHash !== undefined) : null
           }
-          focusTokenTypeHash={focusTokenTypeHash}
           tokenMoved={
-            mode === 'cross-user'
-              ? undrawnTokenMoved(activity, shown.participants, focusTokenTypeHash)
-              : null
+            mode === 'cross-user' ? undrawnTokenMoved(activity, shown.participants, entity) : null
           }
         />
       )}

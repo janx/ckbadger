@@ -63,8 +63,9 @@ describe('the caption built from the real pattern', () => {
 
   it('stays a sentence: under 120 characters, no run longer than 15 without a break', () => {
     const caption = droppedGenesCaption(dropped(REAL_LIST), 1000);
+    // re-pinned on purpose (lane M, sixth round, closing C8)
     expect(caption).toBe(
-      'Type is image, Author is 秦晖 and Source is 5 inscriptions for every object, so none of them gets a lane.'
+      'Left out: Type is image, Author is 秦晖 and Source is 5 inscriptions for every object.'
     );
     expect(caption.length).toBeLessThan(120);
     // the longest run with no space (a no-break space joins a count to its noun, as everywhere)

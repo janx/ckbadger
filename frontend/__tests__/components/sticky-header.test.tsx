@@ -1,9 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render } from '../utils/test-utils';
 import { Header } from '@/components/layout/header';
+import resolveConfig from 'tailwindcss/resolveConfig';
+import tailwindConfig from '@/tailwind.config';
 import {
   BELOW_STICKY_HEADER,
   STICKY_HEADER_VAR,
+  STICKY_RAIL,
+  STICKY_RAIL_MD,
   stickyHeaderHeight,
 } from '@/components/layout/sticky-header';
 
@@ -63,5 +67,31 @@ describe('sticky header height', () => {
 
   it('is what every sticky offset below the header reads', () => {
     expect(BELOW_STICKY_HEADER).toBe(`top-[var(${STICKY_HEADER_VAR})]`);
+  });
+});
+
+// Lane M, eighth round (READ-M7 M7-1): the object page's picture sticks as every rail of the site
+// sticks, by a class alone, from md up in a window at least so tall (520 px). The
+// seventh round's measured rule (a ResizeObserver on the column, a MutationObserver on <html>, a
+// resize listener) switched sticky and static whenever the column's own height changed: opening
+// "Media dependencies" in the stuck column at 1366 × 660 threw it about 640 px up, out of view.
+describe('the picture’s rail from md up', () => {
+  // `as unknown as`, kept: resolveConfig types the theme as the config's input, where a screen may
+  // be a string, an object or a list; resolved, as it is here, Tailwind's screens are strings
+  const screens = (
+    resolveConfig(tailwindConfig).theme as unknown as { screens: Record<string, string> }
+  ).screens;
+  const media = /^\[@media\(min-width:(\d+px)\)_and_\(min-height:(\d+)px\)\]:sticky$/;
+
+  it('sticks by a media condition in its class: Tailwind’s md, and a window at least so tall', () => {
+    const [sticky, top, ...rest] = STICKY_RAIL_MD.split(' ');
+    expect(rest).toEqual([]);
+    const [, minWidth, minHeight] = sticky.match(media)!;
+    expect(minWidth).toBe(screens.md);
+    // a phone on its side (393 to 430 px tall) out, every laptop window (600 px and up) in
+    expect(Number(minHeight)).toBeGreaterThan(430);
+    expect(Number(minHeight)).toBeLessThan(600);
+    // where it rests is STICKY_RAIL's place, with the md prefix
+    expect(top).toBe(STICKY_RAIL.split(' ')[1].replace(/^lg:/, 'md:'));
   });
 });

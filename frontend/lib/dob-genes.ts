@@ -7,7 +7,7 @@ import { parseBtcfsUri, type BtcfsInscription } from '@/lib/btcfs';
 import { ELLIPSIS, SHORT_FORMS, shortenHash } from '@/lib/shorten';
 import { GENE_COLORS } from '@/lib/design-tokens';
 import { stepGenes } from '@/lib/dob-declared';
-import { formatCount } from '@/lib/format-count';
+import { formatCount, groupCount } from '@/lib/format-count';
 
 export interface DnaTrait {
   name: string;
@@ -449,9 +449,14 @@ export function laneRule(
 const andList = (items: readonly string[]) =>
   items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 
-/** The one caption under a gel that names the genes without a lane, and why (C9). */
-export function droppedGenesCaption(dropped: readonly DroppedGene[], objects: number): string {
-  if (dropped.length === 0) return '';
+/** The one caption under a gel that names what it leaves out, and why (C9). */
+export function droppedGenesCaption(
+  dropped: readonly DroppedGene[],
+  objects: number,
+  /** Decoder outputs the pattern does not declare as genes (`traitsOutsidePattern`), named in the same sentence. */
+  outside: readonly string[] = []
+): string {
+  if (dropped.length === 0 && outside.length === 0) return '';
   const n = (v: number) => v.toLocaleString('en-US');
   const singles = dropped.filter((d) => d.reason === 'single');
   const clauses: string[] = [];
@@ -470,11 +475,66 @@ export function droppedGenesCaption(dropped: readonly DroppedGene[], objects: nu
             `${d.label} differs for almost every object (${n(d.variants)} variants)`
       );
   }
-  const tail =
-    dropped.length === 1
-      ? 'so it gets no lane'
-      : dropped.length === 2
-        ? 'so neither gets a lane'
-        : 'so none of them gets a lane';
-  return `${andList(clauses)}, ${tail}.`;
+  if (outside.length) clauses.push(notGenesClause(outside));
+  // Lane M, sixth round (closing C8): what is left out is said once, in no mark's name (", so none
+  // of them gets a lane" stood under a phone's gene list, which has no lanes, and beside a second
+  // line, "Not drawn: IMAGE, …"); a clause per reason, the reasons apart by a semicolon
+  return `Left out: ${clauses.join('; ')}.`;
+}
+
+/**
+ * The decoder outputs the pattern does not declare as genes, in the fewest true words: "IMAGE is a
+ * decoder output, not a gene of the pattern", a clause of the left-out sentence on the object page
+ * and the collection page alike (lane M, seventh round, READ-M6 M6-2: the collection page said it
+ * as a note of its own, before a "Left out: …" that did not name it).
+ */
+function notGenesClause(traits: readonly string[]): string {
+  if (traits.length === 0) throw new Error('notGenesClause: no traits to name');
+  return traits.length > 1
+    ? `${andList(traits)} are decoder outputs, not genes of the pattern`
+    : `${traits[0]} is a decoder output, not a gene of the pattern`;
+}
+
+/**
+ * What a collection's counts can draw (lane M, ninth round, READ-M8 M8-1): one rule the object
+ * page's DNA section and the collection page read, each in its own words for its own marks. The
+ * counts are the API's, over its live objects: no live DOB object; a failed decode, which keeps them
+ * incomplete for good (complete is no decode pending and none failed); a pending one; complete with
+ * no traits; else drawn. Counts that do not close, or a completeness they deny, are refused.
+ */
+export type VariantCounts =
+  | { state: 'noObjects' }
+  | { state: 'failed'; failed: number; eligible: number }
+  | { state: 'pending'; decoded: number; eligible: number }
+  | { state: 'noTraits' }
+  | { state: 'drawn' };
+
+export function variantCounts(genetics: CollectionInsights['genetics']): VariantCounts {
+  const { eligibleItems: eligible, decodedItems: decoded, pendingItems: pending } = genetics;
+  const failed = genetics.failedItems;
+  if (decoded + pending + failed !== eligible)
+    throw new Error(
+      `collection counts do not close: ${decoded} decoded + ${pending} pending + ${failed} failed ≠ ${eligible} DOB objects`
+    );
+  if (genetics.complete !== (pending === 0 && failed === 0))
+    throw new Error(
+      `collection counts say complete ${genetics.complete} with ${pending} pending and ${failed} failed`
+    );
+  if (eligible === 0) return { state: 'noObjects' };
+  if (failed > 0) return { state: 'failed', failed, eligible };
+  if (pending > 0) return { state: 'pending', decoded, eligible };
+  if (genetics.traits.length === 0) return { state: 'noTraits' };
+  return { state: 'drawn' };
+}
+
+/**
+ * The objects of a collection that did not decode, all of them in their own words: "2 of its 8
+ * objects did not decode", "none of its 4 objects decoded", "its one object did not decode".
+ */
+export function undecodedClause(failed: number, eligible: number): string {
+  if (failed <= 0 || failed > eligible)
+    throw new Error(`undecodedClause: ${failed} failed of ${eligible} objects`);
+  if (eligible === 1) return 'its one object did not decode';
+  if (failed === eligible) return `none of its ${formatCount(eligible, 'object')} decoded`;
+  return `${groupCount(failed)} of its ${formatCount(eligible, 'object')} did not decode`;
 }

@@ -14,6 +14,7 @@ import { containerContentPx } from '@/__tests__/utils/tailwind-box';
 import { sectionsWithManyHints } from '@/__tests__/utils/hints';
 import { MINUS } from '@/lib/chart-ticks';
 import type { CkbytesAllocation } from '@/lib/api';
+import { PAGE_COLUMNS, PAGE_COLUMNS_XL, SMALL_MULTIPLES_CLASS } from '@/components/home/section';
 
 const API = '/api/:network/v1';
 
@@ -195,10 +196,15 @@ describe('CkbytesSection', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'supply' })).toBeInTheDocument();
   });
 
-  // The Main board's composition: from lg a 7 / 3 grid, 48 px apart — the figure, the bar, the
-  // legend and the change figures at the left, the note (the comment, then the formula) at the
-  // right; below lg one column in the order it always had: the note after the legend.
-  it('lays the body out as the board: the 7 / 3 grid from lg, the note after the legend below', async () => {
+  // The Main board's composition: the figure, the bar, the legend and the change figures at the
+  // left, the note (the comment, then the formula) at the right; below lg one column in the order
+  // it always had: the note after the legend. Re-pinned on purpose twice (polish 2026-11-26, 3.6;
+  // READ-N N4): from xl, where the page's container (1,232 px) holds four of the small multiples'
+  // 220 px tracks, the body takes those tracks, the allocation across three and the note in the
+  // fourth (its own 7 / 3 grid ended the bar at x 933 and began the note at 984, off the lines
+  // 104 / 422 / 740 / 1058); from lg to xl (976 px: three tracks) the 7 / 3 split that stood,
+  // the note beside the bar (in the tracks it fell under the bar, two thirds of its row empty).
+  it('lays the body out on the page’s column lines from xl, the 7 / 3 split from lg, the note after the legend below', async () => {
     render(<CkbytesSection />);
     await screen.findByTestId('ckbytes-circulating');
     const body = screen.getByTestId('ckbytes-body');
@@ -206,24 +212,34 @@ describe('CkbytesSection', () => {
       'grid',
       'grid-cols-1',
       'lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)]',
-      'lg:gap-x-12'
+      'lg:gap-x-12',
+      ...PAGE_COLUMNS_XL.split(' ')
     );
+    // the page's columns are the small multiples' tracks: one definition
+    expect(PAGE_COLUMNS_XL.split(' ').map((c) => c.replace(/^xl:/, ''))).toEqual(
+      PAGE_COLUMNS.split(' ')
+    );
+    for (const c of PAGE_COLUMNS.split(' ')) expect(SMALL_MULTIPLES_CLASS.split(' ')).toContain(c);
     const [allocation, note, changes] = Array.from(body.children) as HTMLElement[];
     expect(body.children).toHaveLength(3);
     expect(allocation).toContainElement(screen.getByTestId('ckbytes-circulating'));
     expect(allocation).toContainElement(screen.getByRole('img', { name: /^Knowledge/ }));
     expect(allocation).toContainElement(screen.getByRole('button', { name: /^DAO free/ }));
-    expect(allocation).toHaveClass('lg:col-start-1', 'lg:row-start-1');
+    expect(allocation).toHaveClass('lg:col-start-1', 'lg:row-start-1', 'xl:col-span-3');
     expect(note).toBe(screen.getByRole('complementary', { name: 'Note' }));
     expect(note.tagName).toBe('ASIDE');
-    expect(note).toHaveClass('lg:col-start-2', 'lg:row-start-1');
+    expect(note).toHaveClass('lg:col-start-2', 'lg:row-start-1', 'xl:col-start-4');
     expect(note).not.toHaveClass('lg:row-span-2');
     expect(changes).toContainElement(screen.getByTestId('home-knowledge-change'));
     expect(changes).toContainElement(screen.getByTestId('home-dao-change'));
     expect(changes).toContainElement(screen.getByTestId('home-dao'));
-    // the change row keeps the full width under the 7 / 3 split: the DAO block stands beside
-    // the change figures, nothing is left empty under the note
-    expect(changes).toHaveClass('lg:col-span-2', 'lg:col-start-1', 'lg:row-start-2');
+    // the change row keeps the full width under the allocation and its note
+    expect(changes).toHaveClass(
+      'lg:col-span-2',
+      'lg:col-start-1',
+      'lg:row-start-2',
+      'xl:col-span-full'
+    );
   });
 
   it('writes the formula under the comment: C − burnt − S from the DAO header of the block', async () => {

@@ -11,8 +11,14 @@ const MAX_SVG_BYTES = 256 * 1024; // 256 KB
 
 export type PreviewKind =
   | { type: 'image'; dataUrl: string }
-  | { type: 'svg'; markup: string }
-  | { type: 'media-url'; url: string; mediaType: string }
+  /** `within`: the content is text holding the SVG, not an SVG (READ-M4 M4-7: its words). */
+  | { type: 'svg'; markup: string; within: boolean }
+  /**
+   * `stored`: the decoder's own stored image output; `render`: the picture this site's `/render`
+   * draws from the traits (fifth round, READ-M5: the two have their own words where they do not
+   * draw).
+   */
+  | { type: 'media-url'; url: string; mediaType: string; source: 'stored' | 'render' }
   | null;
 
 const BINARY_IMAGE_TYPES = new Set([
@@ -75,7 +81,13 @@ export function detectPreview(
   if (dob) {
     const images = dob.media.filter((m) => m.mediaType.startsWith('image/'));
     const picture = images.length > 0 ? [...images].sort((a, b) => b.step - a.step)[0] : dob.render;
-    if (picture) return { type: 'media-url', url: picture.url, mediaType: picture.mediaType };
+    if (picture)
+      return {
+        type: 'media-url',
+        url: picture.url,
+        mediaType: picture.mediaType,
+        source: images.length > 0 ? 'stored' : 'render',
+      };
   }
 
   if (!contentBytes || contentBytes.length === 0) {
@@ -95,7 +107,7 @@ export function detectPreview(
     const text = new TextDecoder('utf-8', { fatal: false }).decode(contentBytes);
     const svg = extractSvgFromText(text);
     if (svg) {
-      return { type: 'svg', markup: svg };
+      return { type: 'svg', markup: svg, within: false };
     }
   }
 
@@ -104,7 +116,7 @@ export function detectPreview(
     const text = new TextDecoder('utf-8', { fatal: false }).decode(contentBytes);
     const svg = extractSvgFromText(text);
     if (svg) {
-      return { type: 'svg', markup: svg };
+      return { type: 'svg', markup: svg, within: true };
     }
   }
 

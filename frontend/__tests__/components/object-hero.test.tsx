@@ -13,10 +13,11 @@ import {
 import { DEFAULT_LOCK_CODE_HASH } from '@/lib/lock-script';
 import { ckbAddress, JOYID_CODE_HASH } from '@/__tests__/utils/ckb-address';
 import { sporeCellVersionsProducer } from '@/__tests__/msw/fixtures/item-producer';
-import type { ItemCellVersion } from '@/lib/api';
+import type { ItemCellVersionRow } from '@/lib/api';
+import { madeBy } from '@/__tests__/utils/version-made';
 
 /** The cell's life sentence as it reads (polish lane L's fix round, READ-L L7: its figures are drawn). */
-function said(versions: readonly ItemCellVersion[], noun: 'object' | 'token'): string {
+function said(versions: readonly ItemCellVersionRow[], noun: 'object' | 'token'): string {
   const { container, unmount } = render(
     <p>
       <CellLifeSentence versions={versions} noun={noun} />
@@ -29,8 +30,15 @@ function said(versions: readonly ItemCellVersion[], noun: 'object' | 'token'): s
 
 // a version as the route states it: its free part the capacity less the occupied part, unless the
 // test states one (lane exactness, part B5: the route sends freeCapacity beside the two)
-const v = (over: Partial<ItemCellVersion>): ItemCellVersion => {
-  const version = { ...sporeCellVersionsProducer.data[0], ...over };
+// what made it: by default a transfer (its lock changed), as the route states one; the first
+// version of a list is its making whatever it says (third fix round, READ-M3 M3-3: the moves are
+// the transfers the rows say)
+const v = (over: Partial<ItemCellVersionRow>): ItemCellVersionRow => {
+  const version = {
+    ...sporeCellVersionsProducer.data[0],
+    createdBy: madeBy('transfer', { versionDiff: { ownerChanged: true, dataChanged: false } }),
+    ...over,
+  };
   return {
     ...version,
     freeCapacity:
@@ -119,7 +127,7 @@ it('tells an item’s life as a lede: its path and its state, no figure', () => 
   const minted = v({ timestamp: '0', lockName: 'secp256k1', isLive: false });
   const moved = v({ timestamp: '30000', lockName: 'Nervape Shadow Lock', isLive: true });
   const third = v({ timestamp: String(8 * 86_400_000), lockName: 'JoyID', isLive: true });
-  const lede = (versions: ItemCellVersion[]) =>
+  const lede = (versions: ItemCellVersionRow[]) =>
     itemLifeSentence(versions, 'spore', undefined, true);
   expect(lede([{ ...moved, timestamp: '0' }])).toBe(
     'Minted to a Nervape Shadow Lock, where it sits now.'
@@ -183,7 +191,7 @@ it('tells a move without a duration when the later header time runs backwards', 
 // are units (`unitText`), each one unbreakable with a plain space inside (they were formatCount's
 // no-break spaces in a plain string)
 describe('the cell’s life in one sentence, in the state it is in', () => {
-  const cell = (capacity: number, lockBytes: number, over: Partial<ItemCellVersion> = {}) =>
+  const cell = (capacity: number, lockBytes: number, over: Partial<ItemCellVersionRow> = {}) =>
     v({
       capacity: `${capacity}00000000`,
       occupiedCapacity: `${capacity}00000000`,
@@ -553,4 +561,62 @@ describe('the lock footnote says where the lock changed', () => {
       'Lock: Default Lock throughout. Type and data never changed.'
     );
   });
+});
+
+// Third fix round (READ-M3 M3-3): a move is a transfer the rows say. A cell spent and made again
+// under its lock ("Remade, same lock") moved nowhere: the life sentences and the hover do not count
+// it, and the cell's sentence says it did not change hands.
+describe('a cell remade under its lock', () => {
+  const remade = madeBy('transfer', { versionDiff: { ownerChanged: false, dataChanged: false } });
+  it('is no move in the life sentence, its lede, or its hover', () => {
+    const minted = v({ timestamp: '0', lockName: 'secp256k1', isLive: false });
+    const again = v({ timestamp: '30000', lockName: 'secp256k1', isLive: true, createdBy: remade });
+    expect(itemLifeSentence([minted, again], 'm-nft', 'X')).toBe(
+      'Issued by X to a secp256k1 lock, where it sits now.'
+    );
+    expect(itemLifeSentence([minted, again], 'm-nft', 'X', true)).toBe(
+      'Issued by X to a secp256k1 lock, where it sits now.'
+    );
+    expect(itemLifeAges([minted, again], 86_400_000, 'm-nft')).toBe('issued 1\u00a0day ago');
+    const moved = v({ timestamp: '60000', lockName: 'JoyID', isLive: true });
+    expect(itemLifeSentence([minted, { ...again, isLive: false }, moved], 'spore')).toBe(
+      'Minted to a secp256k1 lock, then moved 1\u00a0minute later to a JoyID lock, where it sits now.'
+    );
+  });
+  it('says the cell did not change hands', () => {
+    const first = v({ isLive: false });
+    expect(said([first, v({ isLive: true, createdBy: remade })], 'token')).toMatch(
+      /At issue it held .+; it has not changed hands since\.$/
+    );
+  });
+});
+
+// Sixth round (closing review C12): the punctuation after a count stays with it; on a phone the
+// cell's sentence broke "…its lock 53 bytes / ; after 1 move…". The ";" is in one unbreakable
+// unit with the figure before it.
+it('holds the semicolon to the count before it in the cell’s sentence', () => {
+  const minted = v({
+    isLive: false,
+    anatomy: { capacityBytes: 8, lockBytes: 53, typeBytes: 65, dataBytes: 181 },
+  });
+  const moved = v({
+    isLive: true,
+    anatomy: { capacityBytes: 8, lockBytes: 66, typeBytes: 65, dataBytes: 181 },
+  });
+  const { container } = render(
+    <p>
+      <CellLifeSentence versions={[minted, moved]} noun="object" />
+    </p>
+  );
+  const units = [...container.querySelectorAll('[data-nobreak]')].map((u) => u.textContent);
+  expect(units.map((u) => u!.replace(/\s/g, ' '))).toContain('53 bytes;');
+  // with no part changed, what minting held keeps the ";" (moves alone are told)
+  const same = render(
+    <p>
+      <CellLifeSentence versions={[minted, { ...moved, anatomy: minted.anatomy }]} noun="object" />
+    </p>
+  );
+  expect(
+    [...same.container.querySelectorAll('[data-nobreak]')].some((u) => /CKB;$/.test(u.textContent!))
+  ).toBe(true);
 });

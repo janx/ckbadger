@@ -238,7 +238,8 @@ activity rows (`object_collection_activities` / `identity_collection_activities`
 - **Rule.** `CollectionActivityDailyCounts::of_actions`: each activity row adds 1 to each of
   minted / transferred / burned its `actions` carry, by the one collection vocabulary
   (`AssetAction::collection_change`, the mapping the API's `collectionContext` names each item's
-  change by): Mint is minted, Transfer transferred, Burn and Recycle burned (a row with both is one
+  change by, but for a Spore's or an m-NFT's classified Transfer that no holder gained and no holder
+  lost, which the feed calls `remadeSameLock` and this counts a transfer): Mint is minted, Transfer transferred, Burn and Recycle burned (a row with both is one
   burn transaction), Renew and Update updated, which adds nothing. A row can add to more than one,
   and a day whose rows add nothing has no row. Before layout 14 a Recycle added nothing, so the
   `.bit` collection's calendar showed no burn (252,391 mainnet rows carry one) and a `.cell`

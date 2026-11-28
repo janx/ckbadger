@@ -1,5 +1,6 @@
 //! Entity membership discovery plus the one shared canonical feed projection.
 use super::{
+    activities::Focus,
     asset_feed, asset_history,
     assets::{self, NftLifecycleStandard},
     collection_context::{collection_context, CollectionMembers},
@@ -14,6 +15,7 @@ use axum::{
     routing::get,
     Router,
 };
+use ckbadger_store::{types::ItemKind, IdentityStandard};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::Arc};
@@ -23,6 +25,26 @@ struct Params {
     #[serde(default = "default_limit")]
     limit: i64,
     cursor: Option<String>,
+}
+
+/// The kind of the item deltas that move an item of `standard`: a Spore and an m-NFT token are
+/// objects, an identity is its standard's.
+fn item_kind(standard: NftLifecycleStandard) -> ItemKind {
+    match standard {
+        NftLifecycleStandard::Spore | NftLifecycleStandard::MnftToken => ItemKind::Object,
+        NftLifecycleStandard::DotBit => ItemKind::Identity(IdentityStandard::DotBit),
+        NftLifecycleStandard::BitCell => ItemKind::Identity(IdentityStandard::BitCell),
+        NftLifecycleStandard::DidCkb => ItemKind::Identity(IdentityStandard::DidCkb),
+        NftLifecycleStandard::DotCell => ItemKind::Identity(IdentityStandard::DotCell),
+    }
+}
+
+/// The kind of the item deltas that move an item of a collection of `members`.
+fn member_kind(members: &CollectionMembers) -> ItemKind {
+    match members {
+        CollectionMembers::SporeCluster(_) | CollectionMembers::MnftClass(_) => ItemKind::Object,
+        CollectionMembers::Identity(standard) => ItemKind::Identity(*standard),
+    }
 }
 
 fn item_feed(
@@ -67,13 +89,15 @@ fn item_feed(
         ),
         _ => None,
     };
+    // the feed's entity: the item, whose parties a row leads with (polish lane S, P1-3)
+    let focus = Focus::items(item_kind(standard), [id.clone()]);
     let mut result = if transactions {
         serde_json::to_value(
             asset_feed::transactions(state, scope, params.limit, params.cursor.as_deref())?.0,
         )
     } else {
         serde_json::to_value(
-            asset_feed::activities(state, scope, params.limit, params.cursor.as_deref())?.0,
+            asset_feed::activities(state, scope, params.limit, params.cursor.as_deref(), &focus)?.0,
         )
     }
     .map_err(|e| ApiError::internal(e.to_string()))?;
@@ -86,69 +110,15 @@ fn item_feed(
         let meaning = lifecycle_by_tx
             .get(hash)
             .ok_or_else(|| ApiError::internal("canonical item feed action missing"))?;
-        let created: Vec<_> = versions
-            .iter()
-            .filter(|v| v.response.tx_hash == hash)
-            .collect();
-        let consumed: Vec<_> = versions
-            .iter()
-            .filter(|v| v.response.consumed_by_tx.as_deref() == Some(hash))
-            .collect();
-        // Rule M (re-sync round E, round 4, J1): an m-NFT token id can have
-        // several cells (round C, round 2, R1), so one transaction can create
-        // or consume more than one of its versions; the row names ONE created
-        // and ONE consumed, each the one created last (block, transaction
-        // index, output index): of the created, the cell the id's row was
-        // last written from. Every other item has one cell an id: a second
-        // version is the store contradicting itself.
-        let several = standard == super::assets::NftLifecycleStandard::MnftToken;
-        if !several && (created.len() > 1 || consumed.len() > 1) {
-            return Err(ApiError::internal(format!(
-                "item=0x{} transaction={hash} has multiple item cell versions",
-                hex::encode(&id)
-            )));
-        }
-        fn last_created<'a>(
-            versions: &[&'a asset_history::CanonicalCellVersion],
-        ) -> Option<&'a asset_history::CanonicalCellVersion> {
-            versions.iter().copied().max_by_key(|v| {
-                (
-                    v.response.block_number,
-                    v.response.tx_index,
-                    v.response.output_index,
-                )
-            })
-        }
-        let created: Vec<_> = last_created(&created).into_iter().collect();
-        let consumed: Vec<_> = last_created(&consumed).into_iter().collect();
         // The row's meaning for this item is the lifecycle computation's,
-        // never re-derived: `protocolActions` (the item's own actions, in
-        // protocol order: bare `.cell` action names, `dotbit:<action>` for
-        // `.bit`), `ringRelink` (why a `.cell` neighbour's cell was rewritten)
-        // and `actedOn` (`neighbour` when the actions were about another item).
-        // `versionDiff` joins the two versions this row moves between; a mint or
-        // burn row has only one, so it has none.
-        let version_diff = match (consumed.first(), created.first()) {
-            (Some(old), Some(new)) => Some(
-                super::asset_protocol::version_diff(state, standard, old, new).map_err(|e| {
-                    ApiError::internal(format!(
-                        "item=0x{} transaction={hash}: {e:#}",
-                        hex::encode(&id)
-                    ))
-                })?,
-            ),
-            _ => None,
-        };
-        row["itemContext"] = json!({
-            "itemId": format!("0x{}", hex::encode(&id)),
-            "action": meaning.action,
-            "protocolActions": meaning.protocol_actions,
-            "ringRelink": meaning.ring_relink,
-            "actedOn": meaning.acted_on,
-            "createdCell": created.first().map(|v| &v.response),
-            "consumedCell": consumed.first().map(|v| &v.response),
-            "versionDiff": version_diff,
-        });
+        // never re-derived, joined to the versions it moves between by the
+        // one join the item's versions route states too
+        // (`asset_history::item_tx_context`).
+        let (created, consumed, mut context) =
+            asset_history::item_tx_context(state, standard, &id, &versions, meaning, hash)?;
+        context["createdCell"] = json!(created.map(|v| &v.response));
+        context["consumedCell"] = json!(consumed.map(|v| &v.response));
+        row["itemContext"] = context;
         if let (Some(class_id), "mint") = (&mnft_class, meaning.action) {
             let class_cell = assets::mnft_class_cell_of_tx(state, &meaning.tx_hash, class_id)
                 .map_err(|e| {
@@ -238,8 +208,17 @@ fn collection_feed(
             next,
         ))
     } else {
+        // Each row's entity: the items of this collection it touched, as its context states them
+        // (polish lane S, P1-3: a row leads with the parties whose holding of them changed).
+        let kind = member_kind(&members);
+        let focus: Vec<Focus> = contexts
+            .iter()
+            .map(|context| {
+                Focus::items(kind, context.items.iter().map(|item| item.id_bytes.clone()))
+            })
+            .collect();
         serde_json::to_value(CursorPaginatedResponse::with_optional_total(
-            asset_feed::project_actions(state, &actions)?,
+            asset_feed::project_actions(state, &actions, &focus.iter().collect::<Vec<_>>())?,
             total,
             limit,
             next,

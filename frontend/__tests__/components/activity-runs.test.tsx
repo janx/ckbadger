@@ -940,17 +940,20 @@ describe('a run is set back as its rows are (R4)', () => {
 
   // Lane B4 fix round (review-rules-tests SHOULD-2, the coordinator's item 8): the feed's own
   // decision, through the feed. An identity's feed with two of a neighbour's rows and then one of
-  // its own, all three saying ".cell · ring pointer changed" with the same scripts and party: the
-  // neighbour's two fold into one run, set back as their rows are, and the identity's own row is
-  // not in it (its rows are compared apart from a neighbour's).
+  // its own, with the same scripts and party: the neighbour's two ("Ring pointer changed") fold
+  // into one run, set back as their rows are, and the identity's own row is not in it (its rows
+  // are compared apart from a neighbour's). In the route's shapes (READ-S2 S2-1: the three were
+  // the name's own `ring_relink`, a shape the route never sends): a relink is the name's
+  // `ringRelink`, by `unattributed`, a neighbour's act; its own row, its own action.
   it('folds a neighbour’s rows in an identity’s feed apart from its own, set back', async () => {
     const relinked = (n: number, actedOn: 'self' | 'neighbour'): ItemActivity => ({
       ...oracle(n, 'q3q7ue', '0x00', n * 49),
       itemContext: {
         itemId: `0x${'a7'.repeat(20)}`,
         action: 'update',
-        protocolActions: ['ring_relink'],
-        ringRelink: null,
+        ...(actedOn === 'neighbour'
+          ? { protocolActions: [], ringRelink: { by: 'unattributed' as const, byId: null } }
+          : { protocolActions: ['touch'], ringRelink: null }),
         actedOn,
         createdCell: null,
         consumedCell: null,
@@ -961,7 +964,7 @@ describe('a run is set back as its rows are (R4)', () => {
       <AssetFeed
         queryKey="runs-neighbour"
         scope="This identity's whole life"
-        item={{ kind: 'identity', protocolName: '.cell' }}
+        item={{ kind: 'identity', standard: 'dotcell', protocolName: '.cell' }}
         loadActivities={async () => ({ ...page(rows), total: 3 })}
         loadTransactions={async () =>
           pagedRead({

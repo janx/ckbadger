@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BAR_EMPTY, BAR_FULL, SPARK_GLYPHS, blockBarCells, sparkline } from '@/lib/blocks-text';
+import { BAR_EMPTY, BAR_FULL, blockBarCells } from '@/lib/blocks-text';
 
 // Lane E3 removed blockBar (the bar as one string), which nothing drew; the stats bar draws
 // blockBarCells' count in BAR_FULL and BAR_EMPTY itself, and the refusals were always its.
@@ -31,28 +31,5 @@ describe('blockBarCells', () => {
   });
 });
 
-describe('sparkline', () => {
-  it('gives each value an eighth block, from zero to the largest', () => {
-    expect(sparkline([0, 1, 2, 3, 4, 5, 6, 7])).toBe('▁▂▃▄▅▆▇█');
-    expect(sparkline([7, 0])).toBe('█▁');
-    expect(sparkline([533])).toBe('█');
-    // from zero, not from the smallest: close values read as close
-    expect(sparkline([500, 600, 700])).toBe('▆▇█');
-    expect(SPARK_GLYPHS).toBe('▁▂▃▄▅▆▇█');
-  });
-
-  it('rounds to the nearest eighth', () => {
-    // 7 × 50 / 100 = 3.5 → 4 (▅); 7 × 49 / 100 = 3.43 → 3 (▄)
-    expect(sparkline([100, 50, 49])).toBe('█▅▄');
-  });
-
-  it('draws a series of zeros on the floor', () => {
-    expect(sparkline([0, 0, 0])).toBe('▁▁▁');
-  });
-
-  it('refuses no values, a negative or a non-finite one', () => {
-    expect(() => sparkline([])).toThrow('sparkline: no values');
-    expect(() => sparkline([1, -1])).toThrow('sparkline: -1 is not a count (finite, ≥ 0)');
-    expect(() => sparkline([1, Infinity])).toThrow('sparkline: Infinity is not a count');
-  });
-});
+// (sparkline and its glyphs went with the home page's Transactions tile, which draws bars now:
+// polish 2026-11-26, 3.6; their tests went with them)

@@ -1,6 +1,14 @@
 import { dotbitActionWord } from '@/lib/event-words';
 import { describe, expect, it } from 'vitest';
-import { collectionFeedHeadline, itemFeedHeadline } from '@/lib/feed-headlines';
+import {
+  collectionFeedHeadline,
+  collectionFeedHeadlineSaying,
+  IDENTITY_ACTION_WORDS,
+  itemFeedHeadline,
+  itemFeedHeadlineSaying,
+  OBJECT_FEED_SUBJECT,
+  type ItemFeedSubject,
+} from '@/lib/feed-headlines';
 import type { ActivityProtocolAction, CollectionFeedContext, ItemFeedContext } from '@/lib/api';
 
 const TX = '0x' + 'f9'.repeat(32);
@@ -9,6 +17,7 @@ const ctx = (over: Partial<CollectionFeedContext>): CollectionFeedContext => ({
   minted: 0,
   burned: 0,
   transferred: 0,
+  remadeSameLock: 0,
   updated: 0,
   items: [],
   ...over,
@@ -33,7 +42,9 @@ describe('collectionFeedHeadline (OB-C13, OB-C14)', () => {
         TX,
         'spore'
       )
-      // re-pinned on purpose (polish lane L's fix round, §2): a Spore's end is melted, Spore's word
+      // re-pinned on purpose (polish lane L's fix round, §2): a Spore's end is melted, Spore's word;
+      // and back (fourth fix round, READ-M4 M4-1): the route counts a cell remade under its lock
+      // apart, so `transferred` is a transfer some holder gained
     ).toBe('Transferred 12 · melted 1');
     expect(
       collectionFeedHeadline(
@@ -92,7 +103,7 @@ const dotbit = (action: string, accountId = '0xffff'): ActivityProtocolAction =>
   action,
   metadata: { accountId },
 });
-const bit = { kind: 'identity', protocol: 'dotbit' } as const;
+const bit = { kind: 'identity', standard: 'dotbit', protocol: 'dotbit' } as const;
 
 describe('itemFeedHeadline · .bit board wording (ID-C1, ID-C4)', () => {
   it.each([
@@ -159,7 +170,7 @@ describe('itemFeedHeadline · .bit board wording (ID-C1, ID-C4)', () => {
 });
 
 describe('itemFeedHeadline · other standards', () => {
-  const cell = { kind: 'identity', protocolName: '.cell' } as const;
+  const cell = { kind: 'identity', standard: 'dotcell', protocolName: '.cell' } as const;
   it('keeps the .cell mapping and dims exactly the rows the API says a neighbour acted on', () => {
     // re-pinned on purpose (polish lane L, 6.2): a .cell action in the boards' voice, the vocabulary's
     expect(itemFeedHeadline(itemCtx({ protocolActions: ['edit_records'] }), [], TX, cell)).toEqual({
@@ -179,9 +190,12 @@ describe('itemFeedHeadline · other standards', () => {
     expect(itemFeedHeadline(itemCtx({ action: 'transfer' }), [], TX, { kind: 'object' }).text).toBe(
       'Object transfer'
     );
-    expect(itemFeedHeadline(itemCtx({ action: 'renew' }), [], TX, { kind: 'identity' }).text).toBe(
-      'Identity renew'
-    );
+    expect(
+      itemFeedHeadline(itemCtx({ action: 'renew' }), [], TX, {
+        kind: 'identity',
+        standard: 'dotbit',
+      }).text
+    ).toBe('Identity renew');
   });
 });
 
@@ -200,8 +214,16 @@ describe('identity standards word their coarse item action (ID-C1)', () => {
   });
   it('names did:ckb and .bit Cell rows in their own words', async () => {
     const { IDENTITY_ACTION_WORDS } = await import('@/lib/feed-headlines');
-    const did = { kind: 'identity' as const, actionWords: IDENTITY_ACTION_WORDS.did_ckb };
-    const bitCell = { kind: 'identity' as const, actionWords: IDENTITY_ACTION_WORDS.bit_cell };
+    const did = {
+      kind: 'identity' as const,
+      standard: 'did_ckb' as const,
+      actionWords: IDENTITY_ACTION_WORDS.did_ckb,
+    };
+    const bitCell = {
+      kind: 'identity' as const,
+      standard: 'bit_cell' as const,
+      actionWords: IDENTITY_ACTION_WORDS.bit_cell,
+    };
     expect(itemFeedHeadline(self('mint'), null, TX, did).text).toBe('Created');
     expect(itemFeedHeadline(self('update'), null, TX, did).text).toBe('Document updated');
     // re-pinned on purpose (polish lane L, 6.2): the vocabulary's word, "Minted" (it was a phrase)
@@ -227,14 +249,22 @@ describe('identity rows read the API version diff (ID-C1)', () => {
     }) as ItemFeedContext;
   it("says a .bit transfer kept its owner, and a .bit Cell update was its owner's", async () => {
     const { IDENTITY_ACTION_WORDS } = await import('@/lib/feed-headlines');
-    const bit = { kind: 'identity' as const, protocol: 'dotbit' as const };
+    const bit = {
+      kind: 'identity' as const,
+      standard: 'dotbit' as const,
+      protocol: 'dotbit' as const,
+    };
     expect(
       itemFeedHeadline(row('update', ['dotbit:transfer_account'], false), null, TX, bit).text
     ).toBe('Transferred to the same owner');
     expect(
       itemFeedHeadline(row('update', ['dotbit:transfer_account'], true), null, TX, bit).text
     ).toBe('Transferred');
-    const bitCell = { kind: 'identity' as const, actionWords: IDENTITY_ACTION_WORDS.bit_cell };
+    const bitCell = {
+      kind: 'identity' as const,
+      standard: 'bit_cell' as const,
+      actionWords: IDENTITY_ACTION_WORDS.bit_cell,
+    };
     expect(itemFeedHeadline(row('update', [], false), null, TX, bitCell).text).toBe(
       'Updated by its owner'
     );
@@ -257,9 +287,235 @@ describe('did:ckb rows read versionDiff.handleChanged (R-11)', () => {
   });
   it('says Handle changed only when the API says so', async () => {
     const { IDENTITY_ACTION_WORDS } = await import('@/lib/feed-headlines');
-    const did = { kind: 'identity' as const, actionWords: IDENTITY_ACTION_WORDS.did_ckb };
+    const did = {
+      kind: 'identity' as const,
+      standard: 'did_ckb' as const,
+      actionWords: IDENTITY_ACTION_WORDS.did_ckb,
+    };
     expect(itemFeedHeadline(update(true), null, TX, did).text).toBe('Handle changed');
     expect(itemFeedHeadline(update(false), null, TX, did).text).toBe('Document updated');
     expect(itemFeedHeadline(update(null), null, TX, did).text).toBe('Document updated');
+  });
+});
+
+// Second fix round (READ-M2 M2-1): an event word only where the store holds the event. For a Spore
+// or an m-NFT the store records no action; the route classifies a cell created and consumed as a
+// transfer. Where the route's own versionDiff says the lock did not change, no one received it:
+// the row says what is known of the cell, in plain words, and no event word, in the feed and the
+// versions alike (one function).
+describe('a Spore or m-NFT cell spent and made again under the same lock', () => {
+  it('reads as remade under the same lock, never "Transferred"', () => {
+    for (const subject of [OBJECT_FEED_SUBJECT.spore, OBJECT_FEED_SUBJECT['m-nft']]) {
+      for (const dataChanged of [false, true])
+        expect(
+          itemFeedHeadline(
+            itemCtx({ action: 'transfer', versionDiff: { ownerChanged: false, dataChanged } }),
+            [],
+            TX,
+            subject
+          ).text
+        ).toBe('Remade, same lock');
+      expect(
+        itemFeedHeadline(
+          itemCtx({ action: 'transfer', versionDiff: { ownerChanged: true, dataChanged: false } }),
+          [],
+          TX,
+          subject
+        ).text
+      ).toBe('Transferred');
+    }
+  });
+  it('has no word for an m-NFT update, which the route never sends for it', () => {
+    expect(OBJECT_FEED_SUBJECT['m-nft'].actionWords).not.toHaveProperty('update');
+  });
+});
+
+// Third fix round (READ-M3 M3-3): the collection's feed counts the API's classification. For a
+// Spore or an m-NFT the store records no action: a "transferred" item is one whose cell was spent
+// and made again, whether or not its lock changed (the token's own feed calls the second "Remade,
+// same lock"); the collection's row says that count plainly, with no event word.
+describe('a collection row of a classified protocol', () => {
+  // Fourth fix round (READ-M4 M4-1): re-pinned on purpose. The route tells the two apart by the
+  // holders' deltas: a transfer some holder gained is `transferred`, a cell remade under its lock
+  // `remadeSameLock`; the row says each for what it is, as the item's own page does (last round
+  // it said "Remade N" of every classified transfer, a change of owner included).
+  it('says a transfer "Transferred" and a cell remade under its lock "Remade", by the route', () => {
+    const handed = ctx({ action: 'transfer', transferred: 2, items: items('transferred', 2) });
+    expect(collectionFeedHeadline(handed, TX, 'm-nft')).toBe('Transferred 2');
+    expect(collectionFeedHeadline(handed, TX, 'spore')).toBe('Transferred 2');
+    const remade = ctx({ action: 'remake', remadeSameLock: 1, items: items('remadeSameLock', 1) });
+    expect(collectionFeedHeadline(remade, TX, 'spore')).toBe('Remade 1');
+    expect(collectionFeedHeadline(remade, TX, 'm-nft')).toBe('Remade 1');
+    const both = ctx({
+      action: 'mixed',
+      minted: 1,
+      transferred: 1,
+      remadeSameLock: 2,
+      items: [...items('minted', 1), ...items('transferred', 1), ...items('remadeSameLock', 2)],
+    });
+    expect(collectionFeedHeadline(both, TX, 'spore')).toBe('Minted 1 · transferred 1 · remade 2');
+  });
+  it('has no word for a remake of a thing that is never remade, and refuses a count it is not told', () => {
+    const remade = ctx({ action: 'remake', remadeSameLock: 1, items: items('remadeSameLock', 1) });
+    expect(() => collectionFeedHeadline(remade, TX, 'dotbit')).toThrow(
+      'dotbit has no word for remake'
+    );
+    expect(() =>
+      collectionFeedHeadline(
+        { ...remade, remadeSameLock: undefined } as unknown as CollectionFeedContext,
+        TX,
+        'spore'
+      )
+    ).toThrow('invalid remadeSameLock count');
+  });
+});
+
+// Second fix round, READ-S2 S2-3: a collection's headline is built from its counts and says no
+// action; what it repeats is an action of its own protocol whose word is a word of it, with the
+// count the headline gives that word (a line of that action and count says nothing more).
+describe('collectionFeedHeadlineSaying: what a collection’s headline repeats (S2-3)', () => {
+  const dotcell = (action: string): ActivityProtocolAction => ({
+    protocol: 'dotcell',
+    protocolName: '.cell',
+    action,
+    metadata: { id: '0x' + '5c'.repeat(20) },
+  });
+  it('repeats an action of its protocol by word, with that word’s count, and nothing else', () => {
+    const built = collectionFeedHeadlineSaying(
+      ctx({
+        action: 'mixed',
+        minted: 1,
+        updated: 1,
+        items: [...items('minted', 1), ...items('updated', 1)],
+      }),
+      TX,
+      'dotcell',
+      [dotcell('register'), dotcell('ring_relink'), dotcell('list'), dotbit('confirm_proposal')]
+    );
+    expect(built.text).toBe('Registered 1 · updated 1');
+    expect(built.says).toEqual({ of: 'collection', repeats: new Map([['dotcell:register', 1]]) });
+  });
+  it('repeats nothing where no action’s word is the headline’s ("Transferred 1" over a purchase)', () => {
+    const built = collectionFeedHeadlineSaying(
+      ctx({ action: 'transfer', transferred: 1, items: items('transferred', 1) }),
+      TX,
+      'dotcell',
+      [dotcell('buy'), dotcell('list')]
+    );
+    expect(built.says).toEqual({ of: 'collection', repeats: new Map() });
+  });
+});
+
+// Second fix round, READ-S2 S2-4: what an item feed's headline says (`said`, the actions its row's
+// lines do not name again), one case a branch of the headline's one build, each in the shape the
+// route sends (a `.cell` relink: no own action, `actedOn` neighbour; a `.bit` neighbour: the
+// transaction's `.bit` actions; own actions: the item's, `dotbit:`-prefixed or bare `.cell` ones).
+describe('itemFeedHeadlineSaying: what each branch of the headline says (S2-4)', () => {
+  const cell = { kind: 'identity', standard: 'dotcell', protocolName: '.cell' } as const;
+  const relink = (by: 'register' | 'register_subname' | 'recycle' | 'unattributed') =>
+    itemCtx({
+      actedOn: 'neighbour',
+      ringRelink: { by, byId: by === 'unattributed' ? null : '0x' + 'cc'.repeat(20) },
+    });
+  const rgbpp: ActivityProtocolAction = {
+    protocol: 'rgbpp',
+    protocolName: 'RGB++',
+    action: 'transfer',
+    metadata: {},
+  };
+  it.each([
+    [
+      'a neighbour’s registration relinked the name',
+      relink('register'),
+      [],
+      cell,
+      'Neighbour registered',
+      ['dotcell:register'],
+    ],
+    [
+      'a neighbour’s sub-name relinked it',
+      relink('register_subname'),
+      [],
+      cell,
+      'Neighbour registered a sub-name',
+      ['dotcell:register_subname'],
+    ],
+    [
+      'a neighbour’s recycle relinked it',
+      relink('recycle'),
+      [],
+      cell,
+      'Neighbour recycled',
+      ['dotcell:recycle'],
+    ],
+    [
+      'no action explains the rewrite (the indexer’s ring_relink)',
+      relink('unattributed'),
+      [],
+      cell,
+      'Ring pointer changed',
+      ['dotcell:ring_relink'],
+    ],
+    [
+      'a .bit neighbour: every .bit action kind of the transaction, no other protocol’s',
+      itemCtx({ actedOn: 'neighbour' }),
+      [
+        dotbit('confirm_proposal', '0xa1'),
+        dotbit('confirm_proposal', '0xa2'),
+        dotbit('edit_records', '0xa3'),
+        rgbpp,
+      ],
+      bit,
+      'Neighbour registered · records edited',
+      ['dotbit:confirm_proposal', 'dotbit:edit_records'],
+    ],
+    [
+      'a .bit name’s own actions, one with no word (written raw, so said)',
+      itemCtx({ protocolActions: ['dotbit:renew_account', 'dotbit:lock_account_for_cross_chain'] }),
+      [
+        dotbit('renew_account'),
+        dotbit('lock_account_for_cross_chain'),
+        dotbit('transfer_account', '0xb1'),
+      ],
+      bit,
+      'Renewed',
+      ['dotbit:renew_account', 'dotbit:lock_account_for_cross_chain'],
+    ],
+    [
+      'a .cell name’s own actions',
+      itemCtx({ action: 'transfer', protocolActions: ['buy', 'list'] }),
+      [],
+      cell,
+      'Bought, listed for sale',
+      ['dotcell:buy', 'dotcell:list'],
+    ],
+    [
+      'a did:ckb by its coarse action, in its words',
+      itemCtx({ action: 'update' }),
+      [],
+      { kind: 'identity', standard: 'did_ckb', actionWords: IDENTITY_ACTION_WORDS.did_ckb },
+      'Document updated',
+      [],
+    ],
+    [
+      'a Spore by its coarse action: never its transaction’s RGB++',
+      itemCtx({ action: 'transfer' }),
+      [rgbpp],
+      OBJECT_FEED_SUBJECT.spore,
+      'Transferred',
+      [],
+    ],
+    [
+      'an item with no words for its action',
+      itemCtx({ action: 'renew' }),
+      [],
+      { kind: 'identity', standard: 'dotbit' },
+      'Identity renew',
+      [],
+    ],
+  ] as const)('%s', (_, context, txActions, item, text, said) => {
+    const built = itemFeedHeadlineSaying(context, [...txActions], TX, item as ItemFeedSubject);
+    expect(built.headline.text).toBe(text);
+    expect([...built.said].sort()).toEqual([...said].sort());
   });
 });

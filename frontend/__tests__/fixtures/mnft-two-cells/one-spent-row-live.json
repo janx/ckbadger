@@ -365,5 +365,148 @@
         ]
       }
     ]
+  },
+  "versions": {
+    "data": [
+      {
+        "anatomy": {
+          "capacityBytes": 8,
+          "dataBytes": 11,
+          "lockBytes": 53,
+          "typeBytes": 61
+        },
+        "blockNumber": 2,
+        "capacity": "50000000000",
+        "consumedAtBlock": 3,
+        "consumedByTx": "0xfbc655ef3ae26eb126670b394d3af9667dd2f9213c7647d947a794369defdda2",
+        "createdBy": {
+          "actedOn": "self",
+          "action": "mint",
+          "itemId": "0x75757575757575757575757575757575757575750000000000000000",
+          "neighbourActions": [],
+          "protocolActions": [],
+          "ringRelink": null,
+          "versionDiff": null
+        },
+        "dataHash": "0x2ce9add36fddfab9aaffca5f2cb55e546b3e61ede38abdd431a750aa70436b8b",
+        "freeCapacity": "36700000000",
+        "isLive": false,
+        "lock": {
+          "args": "0x0303030303030303030303030303030303030303",
+          "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+          "hashType": "type"
+        },
+        "lockName": null,
+        "lockNameBy": null,
+        "occupiedCapacity": "13300000000",
+        "outputIndex": 1,
+        "ownerAddress": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqgrqvpsxqcrqvpsxqcrqvpsxqcrqvpsxqcgaaeew",
+        "ownerLockHash": "0xad316c44980df4736e26a0dd6efe24118a928655a25c297553f5113645934388",
+        "timestamp": "1790040000000",
+        "txHash": "0x406e9146c76528c13e5b70db8c6b948eba4afc582acef2899a6a597d47024560",
+        "txIndex": 1,
+        "type": {
+          "args": "0x75757575757575757575757575757575757575750000000000000000",
+          "codeHash": "0x2b24f0d644ccbdd77bbf86b27c8cca02efa0ad051e447c212636d9ee7acaaec9",
+          "hashType": "type"
+        },
+        "typeName": null,
+        "typeNameBy": null
+      },
+      {
+        "anatomy": {
+          "capacityBytes": 8,
+          "dataBytes": 11,
+          "lockBytes": 53,
+          "typeBytes": 61
+        },
+        "blockNumber": 2,
+        "capacity": "50000000000",
+        "consumedAtBlock": null,
+        "consumedByTx": null,
+        "createdBy": {
+          "actedOn": "self",
+          "action": "mint",
+          "itemId": "0x75757575757575757575757575757575757575750000000000000000",
+          "neighbourActions": [],
+          "protocolActions": [],
+          "ringRelink": null,
+          "versionDiff": null
+        },
+        "dataHash": "0x2ce9add36fddfab9aaffca5f2cb55e546b3e61ede38abdd431a750aa70436b8b",
+        "freeCapacity": "36700000000",
+        "isLive": true,
+        "lock": {
+          "args": "0x0404040404040404040404040404040404040404",
+          "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+          "hashType": "type"
+        },
+        "lockName": null,
+        "lockNameBy": null,
+        "occupiedCapacity": "13300000000",
+        "outputIndex": 2,
+        "ownerAddress": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqgyqszqgpqyqszqgpqyqszqgpqyqszqgpqevtte2",
+        "ownerLockHash": "0xee63ec4fa5c653d7f11379af129a860b890e36ea314ea0d7d635a4b6afd05139",
+        "timestamp": "1790040000000",
+        "txHash": "0x406e9146c76528c13e5b70db8c6b948eba4afc582acef2899a6a597d47024560",
+        "txIndex": 1,
+        "type": {
+          "args": "0x75757575757575757575757575757575757575750000000000000000",
+          "codeHash": "0xf677aac8b653741126c760f1c76a24bd9f49e01949cb68f67f998cf62ac350df",
+          "hashType": "data1"
+        },
+        "typeName": "M-NFT",
+        "typeNameBy": "data1"
+      },
+      {
+        "anatomy": {
+          "capacityBytes": 8,
+          "dataBytes": 11,
+          "lockBytes": 53,
+          "typeBytes": 61
+        },
+        "blockNumber": 3,
+        "capacity": "49900000000",
+        "consumedAtBlock": null,
+        "consumedByTx": null,
+        "createdBy": {
+          "actedOn": "self",
+          "action": "transfer",
+          "itemId": "0x75757575757575757575757575757575757575750000000000000000",
+          "neighbourActions": [],
+          "protocolActions": [],
+          "ringRelink": null,
+          "versionDiff": {
+            "dataChanged": false,
+            "ownerChanged": true
+          }
+        },
+        "dataHash": "0x2ce9add36fddfab9aaffca5f2cb55e546b3e61ede38abdd431a750aa70436b8b",
+        "freeCapacity": "36600000000",
+        "isLive": true,
+        "lock": {
+          "args": "0x0505050505050505050505050505050505050505",
+          "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+          "hashType": "type"
+        },
+        "lockName": null,
+        "lockNameBy": null,
+        "occupiedCapacity": "13300000000",
+        "outputIndex": 0,
+        "ownerAddress": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqg9q5zs2pg9q5zs2pg9q5zs2pg9q5zs2pgky7660",
+        "ownerLockHash": "0x4dd0e2a5926e468a264177639aac0670e0bb26922826be165cd03e1bbe2852bb",
+        "timestamp": "1790040600000",
+        "txHash": "0xfbc655ef3ae26eb126670b394d3af9667dd2f9213c7647d947a794369defdda2",
+        "txIndex": 1,
+        "type": {
+          "args": "0x75757575757575757575757575757575757575750000000000000000",
+          "codeHash": "0x2b24f0d644ccbdd77bbf86b27c8cca02efa0ad051e447c212636d9ee7acaaec9",
+          "hashType": "type"
+        },
+        "typeName": null,
+        "typeNameBy": null
+      }
+    ],
+    "total": 3
   }
 }

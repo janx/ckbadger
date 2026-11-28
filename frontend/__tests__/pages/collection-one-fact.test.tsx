@@ -103,6 +103,7 @@ describe('the genes without a lane (2.3)', () => {
   it('says how many variants a gene has, not of how many objects again', () => {
     expect(
       droppedGenesCaption([{ gene: 'ID', label: 'ID', variants: 4788, reason: 'unique' }], 5040)
-    ).toBe('ID differs for almost every object (4,788 variants), so it gets no lane.');
+      // re-pinned on purpose (lane M, sixth round, closing C8: the shared sentence names no mark)
+    ).toBe('Left out: ID differs for almost every object (4,788 variants).');
   });
 });
