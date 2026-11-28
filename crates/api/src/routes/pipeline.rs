@@ -490,7 +490,9 @@ async fn pin_sync_tip(store: &Arc<CkbadgerStore>) -> Result<PinnedTip, ApiRouteE
 
 /// How many tips' resolutions [`PipelineCommitmentsCache`] keeps: the tip and
 /// a few before it (a reorg back to a tip finds it), each the 24 shown
-/// blocks' commitments.
+/// blocks' commitments. Sized (READ-Q3 Q3-5 b): a commitment is about 120
+/// bytes; 24 blocks of 4,500 ids each naming one transaction is about 16 MB
+/// a tip, 65 MB for the four, at that shape; today's tips hold tens.
 pub(crate) const PIPELINE_COMMITMENTS_CACHE: NonZeroUsize = match NonZeroUsize::new(4) {
     Some(capacity) => capacity,
     None => unreachable!(),
@@ -617,7 +619,7 @@ fn load_chain(
                 let zone = &blocks[&number].body.zone;
                 let resolution = resolve_block_proposals(store, window, number, zone, |n| {
                     match blocks.get(&n) {
-                        Some(loaded) => Ok(loaded.body.zone.clone()),
+                        Some(loaded) => Ok(Arc::new(loaded.body.zone.clone())),
                         None => canonical_zone(ckb, store, zones, tip, n),
                     }
                 })

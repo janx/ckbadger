@@ -207,11 +207,13 @@ impl<T: ProposalZone + ?Sized> ProposalZone for &T {
 pub(crate) struct IndexedZone(HashMap<Vec<u8>, ZoneProposal>);
 
 impl IndexedZone {
-    pub(crate) fn new(zone: Vec<ZoneProposal>, keep: &HashSet<&[u8]>) -> Self {
+    /// The entries of `zone` under the ids in `keep`, by id (copies of those
+    /// entries only: a kept zone is shared, READ-Q3 Q3-5 a).
+    pub(crate) fn new(zone: &[ZoneProposal], keep: &HashSet<&[u8]>) -> Self {
         IndexedZone(
-            zone.into_iter()
+            zone.iter()
                 .filter(|p| keep.contains(p.short_id.as_slice()))
-                .map(|p| (p.short_id.clone(), p))
+                .map(|p| (p.short_id.clone(), p.clone()))
                 .collect(),
         )
     }
@@ -290,7 +292,7 @@ pub(crate) fn resolve_proposals<E>(
     block_number: i64,
     zone: &[ZoneProposal],
     candidates: &[Vec<([u8; 32], i64, i32)>],
-    mut zone_at: impl FnMut(i64) -> Result<Vec<ZoneProposal>, E>,
+    mut zone_at: impl FnMut(i64) -> Result<Arc<Vec<ZoneProposal>>, E>,
     error: impl Fn(String) -> E,
 ) -> Result<Vec<Vec<ProposalCommitment>>, E> {
     if candidates.len() != zone.len() {
@@ -308,11 +310,11 @@ pub(crate) fn resolve_proposals<E>(
         .map_err(&error)?;
     let asked: HashSet<&[u8]> = zone.iter().map(|p| p.short_id.as_slice()).collect();
     let mut zones: HashMap<i64, IndexedZone> =
-        HashMap::from([(block_number, IndexedZone::new(zone.to_vec(), &asked))]);
+        HashMap::from([(block_number, IndexedZone::new(zone, &asked))]);
     for (_, commit_block, _) in named.iter().flatten() {
         for n in proposing_heights(window, *commit_block) {
             if let Entry::Vacant(slot) = zones.entry(n) {
-                slot.insert(IndexedZone::new(zone_at(n)?, &asked));
+                slot.insert(IndexedZone::new(&zone_at(n)?, &asked));
             }
         }
     }
@@ -369,8 +371,11 @@ pub(crate) fn resolve_proposals<E>(
 
 /// How many canonical zones [`ProposalZoneCache`] keeps: the range blocks of
 /// many resolutions (a resolution reads at most `farthest - closest + 1`
-/// blocks a commitment, mostly shared), small enough that a spam-era zone of
-/// 1,500 ids each stays within a few tens of MB. The oldest insert goes first.
+/// blocks a commitment, mostly shared). The oldest insert goes first. Sized
+/// (READ-Q3 Q3-5 b): a zone entry is 80 bytes and its 10-byte id one more
+/// allocation, about 110 bytes; a zone holds up to 4,500 ids (a block's own
+/// 1,500 and two uncles' 1,500 each), about 0.5 MB, so the bound is about
+/// 130 MB at that shape everywhere; today's zones hold tens of ids.
 pub(crate) const PROPOSAL_ZONE_CACHE: NonZeroUsize = match NonZeroUsize::new(256) {
     Some(capacity) => capacity,
     None => unreachable!(),
@@ -412,7 +417,7 @@ pub(crate) fn canonical_zone(
     zones: &ProposalZoneCache,
     tip: i64,
     number: i64,
-) -> Result<Vec<ZoneProposal>, String> {
+) -> Result<Arc<Vec<ZoneProposal>>, String> {
     if number > tip {
         return Err(format!("block {number} is above the canonical tip {tip}"));
     }
@@ -441,17 +446,17 @@ pub(crate) fn canonical_zone(
 }
 
 /// Block `hash`'s zone from `zones`, else `read()` once and kept by the hash
-/// (a failed read keeps nothing).
+/// (a failed read keeps nothing). The kept zone itself, shared, never a copy.
 fn zone_by_hash(
     zones: &ProposalZoneCache,
     hash: [u8; 32],
     read: impl FnOnce() -> Result<Vec<ZoneProposal>, String>,
-) -> Result<Vec<ZoneProposal>, String> {
+) -> Result<Arc<Vec<ZoneProposal>>, String> {
     if let Some(zone) = zones.0.get(&hash) {
-        return Ok(zone.as_ref().clone());
+        return Ok(zone);
     }
-    let zone = read()?;
-    zones.0.insert(hash, Arc::new(zone.clone()));
+    let zone = Arc::new(read()?);
+    zones.0.insert(hash, zone.clone());
     Ok(zone)
 }
 
@@ -499,7 +504,7 @@ pub(crate) fn resolve_block_proposals(
     window: ProposalWindow,
     block_number: i64,
     zone: &[ZoneProposal],
-    zone_at: impl FnMut(i64) -> Result<Vec<ZoneProposal>, String>,
+    zone_at: impl FnMut(i64) -> Result<Arc<Vec<ZoneProposal>>, String>,
 ) -> Result<Vec<Vec<ProposalCommitment>>, String> {
     let candidates = store
         .get_tx_locations_by_hash_prefixes(
@@ -641,7 +646,7 @@ mod tests {
             &candidates,
             |n| {
                 asked.push(n);
-                Ok::<_, String>(zones.get(&n).cloned().unwrap_or_default())
+                Ok::<_, String>(Arc::new(zones.get(&n).cloned().unwrap_or_default()))
             },
             |e| e,
         )
@@ -697,7 +702,7 @@ mod tests {
             100,
             &zone[..1],
             &[vec![(hash(0x0A, 5), 120, 1)]],
-            |_| Ok::<_, String>(Vec::new()),
+            |_| Ok::<_, String>(Arc::new(Vec::new())),
             |e| e,
         )
         .unwrap_err();
@@ -786,15 +791,20 @@ mod tests {
     fn a_zone_is_read_once_by_its_block_hash() {
         let zones = ProposalZoneCache::new();
         let mut reads = 0;
-        for _ in 0..2 {
-            let zone = zone_by_hash(&zones, [1; 32], || {
-                reads += 1;
-                Ok(vec![own(7)])
-            })
-            .unwrap();
-            assert_eq!(zone, vec![own(7)]);
-        }
+        let first = zone_by_hash(&zones, [1; 32], || {
+            reads += 1;
+            Ok(vec![own(7)])
+        })
+        .unwrap();
+        let again = zone_by_hash(&zones, [1; 32], || {
+            reads += 1;
+            Ok(vec![own(7)])
+        })
+        .unwrap();
+        assert_eq!(*again, vec![own(7)]);
         assert_eq!(reads, 1);
+        // READ-Q3 Q3-5 a: the kept zone itself, no copy of its entries
+        assert!(Arc::ptr_eq(&first, &again));
         zone_by_hash(&zones, [2; 32], || {
             reads += 1;
             Ok(Vec::new())

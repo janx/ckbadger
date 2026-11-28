@@ -368,6 +368,35 @@ describe('the sentence that closes a tip whose mark opens a page', () => {
     ]);
   });
 
+  // READ-Q3 Q3-5 c: a pool transaction under the id of a committed one, which no open proposal
+  // stages, waits in pending: it was never proposed out of it, so it is not "back in pending".
+  it('says a twin waiting in pending is in the pool, pending, not back in it', () => {
+    const block = blockAt(T - 1);
+    const waiting = pool.pending[0];
+    const twin = `${waiting.hash.slice(0, 22)}${'7e'.repeat(22)}`;
+    const chip = {
+      shortId: waiting.hash.slice(0, 22),
+      uncleIndex: null,
+      state: 'committed' as const,
+      txHash: twin,
+      poolTxHash: waiting.hash,
+      commitments: [{ txHash: twin, block: block.number + 2, committedOn: null }],
+    };
+    const tip = chipTip(block, chip, snapshot);
+    expect(tip.rows).toContainEqual([
+      `tx ${waiting.hash.slice(0, 10)}…${waiting.hash.slice(-6)}`,
+      'in the pool, pending',
+    ]);
+    // a proposal that committed nothing and whose transaction went back: as before
+    const expired = snapshot.blocks
+      .flatMap((b) => b.proposals.map((p) => [b, p] as const))
+      .find(([, p]) => p.state === 'expired' && p.poolTxHash !== null)!;
+    expect(chipTip(expired[0], expired[1], snapshot).rows).toContainEqual([
+      `tx ${expired[1].poolTxHash!.slice(0, 10)}…${expired[1].poolTxHash!.slice(-6)}`,
+      'back in pending',
+    ]);
+  });
+
   it.each(tipCases)('builds the tip of %s without a word about clicking or pinning', (_, tip) => {
     expect(tip.foot ?? '').not.toMatch(/\b(click|tap|pin)/i);
   });

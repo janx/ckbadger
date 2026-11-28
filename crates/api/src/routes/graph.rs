@@ -657,7 +657,7 @@ async fn get_proposal_graph(
             let commitments = resolve_block_proposals(&store, window, block_number, &zone, |n| {
                 canonical_zone(&node, &store, &zones, tip, n)
             })?;
-            Ok(zone.into_iter().zip(commitments).collect())
+            Ok(zone.iter().cloned().zip(commitments).collect())
         })
         .await
         .map_err(|e| ApiError::internal(format!("block {block_number} graph task: {e}")))?

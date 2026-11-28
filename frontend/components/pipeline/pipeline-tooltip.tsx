@@ -236,10 +236,14 @@ export function chipTip(b: PipelineBlock, p: PipelineProposal, s: PipelineSnapsh
   }
   // The pool tx its id names now, beside what it committed (READ-Q2 Q2-2: T1 committed in #c, T2
   // waiting), named as the commitment rows are
+  // A pending pool tx is "back in pending" when this proposal's own tx went back; under the id of
+  // a committed one it is another tx, which no open proposal stages, never out of pending (READ-Q3
+  // Q3-5 c)
   const poolTx = p.poolTxHash;
   if (poolTx && s.pool) {
     const label = `tx ${shortenHash(poolTx, 'row')}`;
-    if (s.pool.pending.some((t) => t.hash === poolTx)) rows.push([label, 'back in pending']);
+    if (s.pool.pending.some((t) => t.hash === poolTx))
+      rows.push([label, p.commitments.length > 0 ? 'in the pool, pending' : 'back in pending']);
     else if (s.pool.proposed.some((t) => t.hash === poolTx))
       rows.push([label, 'in the pool, proposed']);
   }
