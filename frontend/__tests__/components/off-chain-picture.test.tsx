@@ -482,3 +482,15 @@ describe('a picture of several layers, read in turn', () => {
     expect(String(fetchSpy.mock.calls[0][0])).toContain(third.txid);
   });
 });
+
+// Second fix round (READ-M2 M2-9): an object URL the browser could not draw is revoked at once.
+it('revokes the object URL of a file the browser could not draw', async () => {
+  answer({ [one.txid]: one.raw });
+  render(<OffChainPicture picture={inscription} subject="Object #1" />);
+  fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+  const img = await screen.findByRole('img');
+  act(() => {
+    fireEvent.error(img);
+  });
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:test/1');
+});

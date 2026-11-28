@@ -260,15 +260,28 @@ export interface PictureFile {
   bytes: Uint8Array<ArrayBuffer>;
 }
 
+/** The raster types a plate draws from a `blob:` URL (READ-M2 M2-9). */
+const RASTER = new Set([
+  'image/png',
+  'image/jpeg',
+  'image/gif',
+  'image/webp',
+  'image/avif',
+  'image/bmp',
+]);
+
 /**
  * The address the plate's `<img>` draws a file from (fix round, READ-M M6): an SVG as a `data:`
  * address, never a `blob:` URL of this site (opened in a tab by the browser's own menu, a `blob:`
  * URL is a document of this origin and its script runs; a `data:` address is no origin's); a raster
- * file as a `blob:` URL, which the plate revokes (`objectUrl`).
+ * file of a closed list as a `blob:` URL, which the plate revokes (`objectUrl`); any other type is
+ * refused by name (second fix round, READ-M2 M2-9: an `image/x+xml` blob is an XML document of this
+ * origin).
  */
 export function pictureSrc(file: PictureFile): { src: string; objectUrl: boolean } {
   if (file.mediaType === 'image/svg+xml')
     return { src: dataUrl(file.mediaType, file.bytes), objectUrl: false };
+  if (!RASTER.has(file.mediaType)) throw new Error(`this page draws no ${file.mediaType} file`);
   return {
     src: URL.createObjectURL(new Blob([file.bytes], { type: file.mediaType })),
     objectUrl: true,

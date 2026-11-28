@@ -3,6 +3,7 @@ import {
   CLICK_HEX,
   composePicture,
   layerKey,
+  pictureSrc,
   readLayers,
   REQUEST_LIMIT_MS,
   RequestTimeout,
@@ -107,5 +108,38 @@ describe('what a click reads', () => {
     );
     expect(fetchSpy).toHaveBeenCalledTimes(3);
     expect(files.size).toBe(2);
+  });
+});
+
+// Second fix round (READ-M2 M2-9): a blob: URL of this site is made only for a raster image of a
+// closed list; any other type is refused by name (an `image/x+xml` blob is an XML document of this
+// origin, in which a script runs).
+describe('the address a file is drawn from', () => {
+  beforeEach(() => {
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: () => 'blob:t/1' });
+  });
+  it('makes a blob only of png, jpeg, gif, webp, avif or bmp; an SVG a data: address', () => {
+    const b = new Uint8Array([1, 2, 3]);
+    for (const t of [
+      'image/png',
+      'image/jpeg',
+      'image/gif',
+      'image/webp',
+      'image/avif',
+      'image/bmp',
+    ])
+      expect(pictureSrc({ mediaType: t, bytes: b }), t).toEqual({
+        src: 'blob:t/1',
+        objectUrl: true,
+      });
+    expect(pictureSrc({ mediaType: 'image/svg+xml', bytes: b }).src).toMatch(
+      /^data:image\/svg\+xml;base64,/
+    );
+    expect(() => pictureSrc({ mediaType: 'image/x+xml', bytes: b })).toThrow(
+      'this page draws no image/x+xml file'
+    );
+    expect(() => pictureSrc({ mediaType: 'image/vnd.microsoft.icon', bytes: b })).toThrow(
+      'this page draws no image/vnd.microsoft.icon file'
+    );
   });
 });

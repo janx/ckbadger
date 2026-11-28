@@ -275,13 +275,16 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
                 stopLimit();
                 setLoad({ state: 'loaded', src });
               }}
-              onError={() =>
+              onError={() => {
+                // an object URL the browser could not draw is revoked at once (READ-M2 M2-9)
+                if (made.current) URL.revokeObjectURL(made.current);
+                made.current = null;
                 failed(
                   picture.kind === 'web'
                     ? `no image came from ${picture.host}`
                     : 'this browser could not draw the file'
-                )
-              }
+                );
+              }}
               className={
                 load.state === 'loaded'
                   ? 'block h-full w-full object-contain'
