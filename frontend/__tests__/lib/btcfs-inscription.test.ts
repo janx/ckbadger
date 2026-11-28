@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { bytes, envelope, hex, transaction } from '@/__tests__/utils/bitcoin-tx';
 import {
@@ -134,6 +134,33 @@ describe('what the id comparison is, and is not', () => {
       expect(text, file).not.toMatch(/checked (by|against) (its|the) (transaction )?id/i);
       expect(text, file).not.toMatch(/what Bitcoin holds/i);
     }
+  });
+
+  // Second fix round (READ-M2 M2-6): three comments still said the transaction was "checked" or
+  // "the one asked for", which only its id is (a forged witness hashes to the same id). In lib/, no
+  // "checked" and no "the one asked for" stands within 200 characters of "inscription" or
+  // "transaction".
+  it('is said nowhere in lib/ as checked, or as the one asked for', () => {
+    const lib = join(__dirname, '..', '..', 'lib');
+    const found: string[] = [];
+    const walk = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory()
+          ? walk(join(dir, e.name))
+          : e.name.endsWith('.ts')
+            ? [join(dir, e.name)]
+            : []
+      );
+    for (const file of walk(lib)) {
+      // a comment's words, its line breaks and leading stars read as one space
+      const text = readFileSync(file, 'utf8').replace(/\s*\n\s*(\*|\/\/)?\s*/g, ' ');
+      for (const m of text.matchAll(/\bchecked\b|the one asked for/gi)) {
+        const near = text.slice(Math.max(0, m.index - 200), m.index + m[0].length + 200);
+        if (/inscription|transaction/i.test(near))
+          found.push(`${file.slice(lib.length + 1)}: ${m[0]}`);
+      }
+    }
+    expect(found).toEqual([]);
   });
 });
 

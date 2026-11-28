@@ -9,8 +9,8 @@
  * GET of the raw transaction from mempool.space (the explorer the page already links for the
  * inscription), with no referrer, no credentials and no cache.
  *
- * What is NOT checked (polish lane M, fix round, READ-M M1): the bytes are compared with the id
- * asked for, and a Bitcoin txid is the double SHA-256 of the transaction WITHOUT its witness,
+ * What this page does not establish (polish lane M, fix round, READ-M M1): the answer is hashed
+ * and its id compared with the txid CKB names, and a Bitcoin txid is the double SHA-256 of the transaction WITHOUT its witness,
  * while the inscription's bytes are IN the witness. So the comparison only refuses an answer that
  * is plainly another transaction; it covers no byte of the picture. The picture is as
  * mempool.space sends it; CKB names the Bitcoin transaction, and this page cannot check the
@@ -221,8 +221,9 @@ function envelopes(script: Uint8Array): { contentType: string; body: Uint8Array<
 }
 
 /**
- * The image an inscription holds, read from its transaction's raw hex: the transaction must be the
- * one asked for, hold the n-th DOB envelope, and that envelope's file must be an image.
+ * The image an inscription holds, read from its transaction's raw hex as the host sent it: the
+ * answer must hash to the txid CKB names (which a forged witness also does: see this file's head),
+ * hold the n-th DOB envelope, and that envelope's file must be an image.
  */
 export function readInscription(rawHex: string, inscription: BtcfsInscription): InscriptionFile {
   const raw = hexBytes(rawHex.trim());

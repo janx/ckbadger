@@ -1,7 +1,7 @@
 /**
  * SHA-256 (FIPS 180-4), exact, synchronous, in this file: the hash a Bitcoin transaction id is
- * made of (`lib/btcfs-inscription.ts` checks that the transaction a host sends is the one asked
- * for). The browser's `crypto.subtle` is not used: it exists only on a secure origin, and a local
+ * made of (`lib/btcfs-inscription.ts` compares the id of the answer a host sends with the txid CKB
+ * names: a refusal of an answer that is plainly another transaction, no check of its witness). The browser's `crypto.subtle` is not used: it exists only on a secure origin, and a local
  * ckbadger is often opened over plain http from another machine on the LAN.
  */
 const K = new Uint32Array([
