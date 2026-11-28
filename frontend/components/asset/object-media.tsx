@@ -1,4 +1,5 @@
 'use client';
+import { useState } from 'react';
 import type { SporeDetail, SporeDobDecoded } from '@/lib/api';
 import { SporePreview } from '@/components/object/spore-preview';
 import { detectPreview } from '@/lib/preview-utils';
@@ -116,7 +117,10 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
     const one = parseBtcfsUri(uri);
     return !!named && !!one && one.txid === named.txid && one.index === named.index;
   };
-  const preview = picture || unreadable !== null ? null : onCkb;
+  // an SVG on CKB that did not draw as an image, by its markup (READ-M3 M3-5)
+  const [undrawn, setUndrawn] = useState<string | null>(null);
+  const svgUndrawn = onCkb?.type === 'svg' && undrawn === onCkb.markup;
+  const preview = picture || unreadable !== null || svgUndrawn ? null : onCkb;
   return (
     <section aria-label="Object media" className="min-w-0 space-y-4">
       {/* F2 objects (OB-6): the composition badge and its sentence now open the page hero. */}
@@ -127,6 +131,7 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
           <SporePreview
             preview={preview}
             physicality={profile?.tier === 'pure_ckb' ? 'onchain' : 'default'}
+            onSvgError={() => setUndrawn(preview.type === 'svg' ? preview.markup : null)}
           />
         </div>
       ) : (
@@ -138,15 +143,17 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
         >
           <ClassMark kind="objects" size={24} />
           <p className="text-text text-small max-w-measure [overflow-wrap:anywhere]">
-            {profile?.tier === 'decode_pending'
-              ? 'Decode pending · awaiting DOB execution.'
-              : unreadable !== null
-                ? `This page cannot read the picture’s layers: ${unreadable}.`
-                : ckbfs !== null
-                  ? // a picture on CKB at a ckbfs:// address, which this page does not draw: said where
-                    // it is (second fix round, READ-M2 M2-10)
-                    `Its image is on CKB, at ${ckbfs}, which this page does not draw.`
-                  : 'No renderable media available.'}
+            {svgUndrawn
+              ? 'Its content is an SVG on CKB that a browser does not draw as an image.'
+              : profile?.tier === 'decode_pending'
+                ? 'Decode pending · awaiting DOB execution.'
+                : unreadable !== null
+                  ? `This page cannot read the picture’s layers: ${unreadable}.`
+                  : ckbfs !== null
+                    ? // a picture on CKB at a ckbfs:// address, which this page does not draw: said where
+                      // it is (second fix round, READ-M2 M2-10)
+                      `Its image is on CKB, at ${ckbfs}, which this page does not draw.`
+                    : 'No renderable media available.'}
           </p>
         </figure>
       )}

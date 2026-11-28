@@ -289,8 +289,10 @@ transaction id or file it is asked for, and, for an inscription, this site's `Or
 cross-origin request; a web file's `<img>` sends no `Origin`, but its server's own cookies if the
 reader holds any). A picture on IPFS or Arweave is named, not loaded: the page names no gateway. An
 m-NFT class's renderer is read the same way; one that is a `data:` address is said by its declared
-type and its length in characters, never decoded. Without a picture it shows a placeholder ("Decode pending · awaiting DOB execution." while a
-DOB waits for its decoder, else "No renderable media available.").
+type and its length in characters, never decoded. Without a picture it shows a placeholder ("Decode
+pending · awaiting DOB execution." while a DOB waits for its decoder; "Its content is an SVG on CKB
+that a browser does not draw as an image." where the cell's own SVG does not draw as an image, with
+no frame around nothing; else "No renderable media available.").
 
 ## Key Files
 

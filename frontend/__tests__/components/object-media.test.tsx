@@ -1,5 +1,5 @@
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { render, screen, within } from '@/__tests__/utils/test-utils';
+import { fireEvent, render, screen, within } from '@/__tests__/utils/test-utils';
 import { ObjectMedia } from '@/components/asset/object-media';
 import type { SporeDetail, SporeDobDecoded } from '@/lib/api';
 import { bitcoinTxHref, omigaDobHref, parseBtcfsUri } from '@/lib/btcfs';
@@ -503,4 +503,40 @@ it('says an IMAGE trait that is no well-formed SVG, and draws no layer of it', (
     'This page cannot read the picture’s layers: its IMAGE trait is not well-formed SVG.'
   );
   expect(screen.queryByRole('button')).toBeNull();
+});
+
+// Third fix round (READ-M3 M3-5): an on-chain SVG is drawn as an image, which reads it as XML; one
+// a browser does not draw (not well-formed, no SVG namespace) said so where it would stand, with no
+// broken-image mark and no frame, tilt or glow around nothing; on both previews (the flat one and
+// the fully on-chain one with its tilt).
+describe('an SVG on CKB that a browser does not draw as an image', () => {
+  const svgHex = (markup: string) =>
+    '0x' +
+    Array.from(new TextEncoder().encode(markup), (b) => b.toString(16).padStart(2, '0')).join('');
+  for (const tier of ['pure_ckb', 'unknown'] as const)
+    it(`says so in the placeholder, on the ${tier === 'pure_ckb' ? 'on-chain' : 'flat'} preview`, () => {
+      render(
+        <ObjectMedia
+          object={{
+            ...object,
+            contentType: 'image/svg+xml',
+            mediaProfile: { tier, sources: [], issues: [] },
+          }}
+          contentHex={svgHex('<svg><rect width="1" height="1"/></svg>')}
+        />
+      );
+      const img = screen.getByRole('img', { name: 'Spore SVG preview' });
+      // the on-chain preview stands in its glow before the error
+      if (tier === 'pure_ckb')
+        expect(document.querySelector('.preview-ambient-glow')).not.toBeNull();
+      fireEvent.error(img);
+      expect(screen.queryByRole('img', { name: 'Spore SVG preview' })).toBeNull();
+      const figure = screen.getByRole('figure', { name: 'No picture shown here' });
+      expect(figure).toHaveTextContent(
+        'Its content is an SVG on CKB that a browser does not draw as an image.'
+      );
+      // no tilt surface or glow left around the sentence
+      expect(document.querySelector('.preview-ambient-glow')).toBeNull();
+      expect(document.querySelector('[style*="perspective"]')).toBeNull();
+    });
 });
