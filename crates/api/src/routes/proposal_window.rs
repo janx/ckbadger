@@ -8,11 +8,13 @@
 //!   proposals plus those of the uncles it embeds),
 //! - which transaction a proposal's window committed, over the window's
 //!   blocks ([`resolve_committed_txs`], [`resolve_committed_txs_with`]),
-//! - which committed transaction a short id names, wherever the chain
-//!   committed it ([`named_commitment`], over the store's hash-prefix read:
-//!   a block's proposal rows, whose transaction may have been committed
+//! - which committed transactions a short id names, wherever the chain
+//!   committed them ([`named_commitments`], over the store's hash-prefix
+//!   read: a block's proposal rows, whose transaction may have been committed
 //!   before the window opened, on an earlier proposal), and
-//! - which proposal a commitment was made on ([`earliest_proposal_in_window`]).
+//! - which proposal a commitment was made on ([`earliest_proposal_in_window`]),
+//!
+//! put together by [`resolve_proposals`].
 //!
 //! Keeping one implementation of each is what stops the endpoints from
 //! disagreeing about the same chain data. The window itself is the chain's
@@ -22,7 +24,8 @@
 use ckb_store_reader::CkbChainReader;
 use ckb_types::prelude::*;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::hash_map::Entry;
+use std::collections::{HashMap, HashSet};
 
 use crate::consensus::ProposalWindow;
 
@@ -175,34 +178,24 @@ where
     Ok(resolved)
 }
 
-/// The transaction a proposal short id names, where the chain committed it:
-/// `(tx_hash, committing block number)`.
-pub(crate) type NamedCommitment = ([u8; 32], i64);
-
-/// The committed transaction a proposal short id names, from the canonical
-/// transactions whose hash starts with it (`candidates`: `(tx_hash, block,
-/// index)`, the store's hash-prefix read), wherever the chain committed it —
-/// inside the proposal's window or not.
+/// The canonical transactions a proposal short id names, in chain order (block,
+/// then index in the block), from the store's hash-prefix read (`candidates`:
+/// `(tx_hash, block, index)`), wherever the chain committed them.
 ///
 /// A short id is the first ten bytes of a transaction hash (RFC 0020: the
-/// proposal id is "the first p_len bits of the transaction hash"), so a match
-/// is told from a collision by the chain's own rule, never guessed:
-/// - a cellbase (index 0) and a genesis transaction (block 0) are committed
-///   without any proposal (commitment is of non-cellbase transactions; block
-///   0 is the chain spec's), so one sharing the bytes is another transaction
-///   and is not what a proposal names;
-/// - of the rest, none means the chain has not committed it; one is it;
-/// - two or more cannot be told apart: "when multiple transactions share the
-///   same txpids, all of them are considered proposed", and a proposal row
-///   states one transaction. That is an error naming every one of them.
-///
-/// Whether the one transaction was proposed in its own commitment window is
-/// [`earliest_proposal_in_window`]'s to check (consensus guarantees it).
-pub(crate) fn named_commitment(
+/// proposal id is "the first p_len bits of the transaction hash"), and "when
+/// multiple transactions share the same txpids, all of them are considered
+/// proposed": the id names every one of them. A cellbase (index 0) and a
+/// genesis transaction (block 0) are committed without any proposal
+/// (commitment is of non-cellbase transactions; block 0 is the chain spec's),
+/// so one sharing the bytes is not what a proposal names: told apart by the
+/// chain's rule and left out. An index row that does not start with the id is
+/// the index's error.
+pub(crate) fn named_commitments(
     short_id: &[u8],
     candidates: &[([u8; 32], i64, i32)],
-) -> Result<Option<NamedCommitment>, String> {
-    let mut proposed = Vec::new();
+) -> Result<Vec<([u8; 32], i64, i32)>, String> {
+    let mut named = Vec::with_capacity(candidates.len());
     for (tx_hash, block, index) in candidates {
         if !tx_hash.starts_with(short_id) {
             return Err(format!(
@@ -212,23 +205,11 @@ pub(crate) fn named_commitment(
             ));
         }
         if *index != 0 && *block != 0 {
-            proposed.push((*tx_hash, *block));
+            named.push((*tx_hash, *block, *index));
         }
     }
-    match proposed.as_slice() {
-        [] => Ok(None),
-        [one] => Ok(Some(*one)),
-        many => Err(format!(
-            "short id 0x{} names {} committed transactions ({}): RFC 0020 counts all of them \
-             proposed, and a proposal row states one",
-            hex::encode(short_id),
-            many.len(),
-            many.iter()
-                .map(|(tx_hash, block)| format!("0x{} in {block}", hex::encode(tx_hash)))
-                .collect::<Vec<_>>()
-                .join(", ")
-        )),
-    }
+    named.sort_by_key(|(_, block, index)| (*block, *index));
+    Ok(named)
 }
 
 /// Where a committed transaction's proposal was found.
@@ -237,6 +218,54 @@ pub(crate) struct ProposalHit {
     /// Main-chain block whose zone (own or uncle-borne) carried the short id.
     pub block_number: i64,
     pub uncle: Option<ZoneUncle>,
+}
+
+/// A block's proposal zone as [`earliest_proposal_in_window`] asks it: the
+/// entry for a short id, if the zone carries it. A zone as read
+/// ([`block_proposal_zone`]) answers by a scan; an [`IndexedZone`] by a lookup.
+pub(crate) trait ProposalZone {
+    fn entry(&self, short_id: &[u8]) -> Option<&ZoneProposal>;
+}
+
+impl ProposalZone for [ZoneProposal] {
+    fn entry(&self, short_id: &[u8]) -> Option<&ZoneProposal> {
+        self.iter().find(|p| p.short_id == short_id)
+    }
+}
+
+impl ProposalZone for Vec<ZoneProposal> {
+    fn entry(&self, short_id: &[u8]) -> Option<&ZoneProposal> {
+        self.as_slice().entry(short_id)
+    }
+}
+
+impl<T: ProposalZone + ?Sized> ProposalZone for &T {
+    fn entry(&self, short_id: &[u8]) -> Option<&ZoneProposal> {
+        (**self).entry(short_id)
+    }
+}
+
+/// A proposal zone indexed by short id, kept to the ids a request asks
+/// (`keep`): the entry of an asked id is the zone's own (the zone carries each
+/// id once, [`block_proposal_zone`]), so the earliest proposal of an asked id
+/// is the same as in the whole zone.
+pub(crate) struct IndexedZone(HashMap<Vec<u8>, ZoneProposal>);
+
+impl IndexedZone {
+    pub(crate) fn new(zone: Vec<ZoneProposal>, keep: &HashSet<&[u8]>) -> Self {
+        IndexedZone(
+            zone.into_iter()
+                .filter(|p| keep.contains(p.short_id.as_slice()))
+                .map(|p| (p.short_id.clone(), p))
+                .collect(),
+        )
+    }
+}
+
+impl ProposalZone for IndexedZone {
+    fn entry(&self, short_id: &[u8]) -> Option<&ZoneProposal> {
+        self.0.get(short_id)
+    }
 }
 
 /// The proposal a transaction committed in `commit_block` was committed
@@ -253,13 +282,13 @@ pub(crate) fn earliest_proposal_in_window<Z, E>(
     mut zone_of: impl FnMut(i64) -> Result<Option<Z>, E>,
 ) -> Result<Option<ProposalHit>, E>
 where
-    Z: AsRef<[ZoneProposal]>,
+    Z: ProposalZone,
 {
     for block_number in window.proposal_range(commit_block).filter(|n| *n >= 0) {
         let Some(zone) = zone_of(block_number)? else {
             continue;
         };
-        if let Some(entry) = zone.as_ref().iter().find(|p| p.short_id == short_id) {
+        if let Some(entry) = zone.entry(short_id) {
             return Ok(Some(ProposalHit {
                 block_number,
                 uncle: entry.uncle.clone(),
@@ -267,6 +296,120 @@ where
         }
     }
     Ok(None)
+}
+
+/// One canonical transaction a block's proposal names, and where the chain
+/// committed it ([`resolve_proposals`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ProposalCommitment {
+    pub tx_hash: [u8; 32],
+    pub block_number: i64,
+    /// Its index in the committing block.
+    pub tx_index: i32,
+    /// Committed inside the proposing block's commitment window
+    /// (`number + closest ..= number + farthest`).
+    pub in_window: bool,
+    /// The proposal it was committed on — the earliest in the committing
+    /// block's proposal range, the one CKB pays the proposal reward for — when
+    /// that is another block's; `None` when it is the proposing block's own
+    /// zone (then it is inside the window).
+    pub committed_on: Option<ProposalHit>,
+}
+
+/// THE resolver of "which transactions did a block's proposals commit": for
+/// each entry of `zone` (block `block_number`'s proposal zone), index-aligned,
+/// every canonical transaction its short id names ([`named_commitments`] over
+/// `candidates`, the store's hash-prefix read for that id), each classified
+/// as inside the block's window or not, with the proposal it was committed on
+/// ([`earliest_proposal_in_window`]). Every route that says what a proposal
+/// committed reads this: `/blocks/{id}/proposals`, `/blocks/{id}/proposal-fees`,
+/// `/graph/proposals/{n}` and `/pipeline`.
+///
+/// `zone_at(n)` yields canonical block `n`'s zone: asked once for each block of
+/// a commitment's proposal range (every one exists, at or below the committing
+/// block); each read zone is indexed by id, kept to the asked ids. A
+/// commitment no block in its range proposed breaks the chain's rule: an error
+/// naming it, as is an index row not under its id.
+pub(crate) fn resolve_proposals<E>(
+    window: ProposalWindow,
+    block_number: i64,
+    zone: &[ZoneProposal],
+    candidates: &[Vec<([u8; 32], i64, i32)>],
+    mut zone_at: impl FnMut(i64) -> Result<Vec<ZoneProposal>, E>,
+    error: impl Fn(String) -> E,
+) -> Result<Vec<Vec<ProposalCommitment>>, E> {
+    if candidates.len() != zone.len() {
+        return Err(error(format!(
+            "block {block_number}: {} candidate lists for {} proposals",
+            candidates.len(),
+            zone.len()
+        )));
+    }
+    let named = zone
+        .iter()
+        .zip(candidates)
+        .map(|(proposal, found)| named_commitments(&proposal.short_id, found))
+        .collect::<Result<Vec<_>, String>>()
+        .map_err(&error)?;
+    let asked: HashSet<&[u8]> = zone.iter().map(|p| p.short_id.as_slice()).collect();
+    let mut zones: HashMap<i64, IndexedZone> =
+        HashMap::from([(block_number, IndexedZone::new(zone.to_vec(), &asked))]);
+    for (_, commit_block, _) in named.iter().flatten() {
+        for n in window.proposal_range(*commit_block).filter(|n| *n >= 0) {
+            if let Entry::Vacant(slot) = zones.entry(n) {
+                slot.insert(IndexedZone::new(zone_at(n)?, &asked));
+            }
+        }
+    }
+    let window_blocks = window.commit_range(block_number);
+    zone.iter()
+        .zip(named)
+        .map(|(proposal, named)| {
+            named
+                .into_iter()
+                .map(|(tx_hash, commit_block, tx_index)| {
+                    let hit = earliest_proposal_in_window(
+                        window,
+                        commit_block,
+                        &proposal.short_id,
+                        |n| {
+                            zones.get(&n).map(Some).ok_or_else(|| {
+                                error(format!("proposal-range block {n} was not read"))
+                            })
+                        },
+                    )?
+                    .ok_or_else(|| {
+                        error(format!(
+                            "tx 0x{} committed in {commit_block} under short id 0x{}: no block \
+                             in its proposal range {}..={} proposed it",
+                            hex::encode(tx_hash),
+                            hex::encode(&proposal.short_id),
+                            commit_block - window.farthest(),
+                            commit_block - window.closest()
+                        ))
+                    })?;
+                    let in_window = window_blocks.contains(&commit_block);
+                    // Inside the window this block is in the commitment's range,
+                    // so the earliest proposal is this block's or an earlier one.
+                    if in_window && hit.block_number > block_number {
+                        return Err(error(format!(
+                            "tx 0x{} committed in {commit_block} inside block {block_number}'s \
+                             window, yet its earliest proposal is the later block {}",
+                            hex::encode(tx_hash),
+                            hit.block_number
+                        )));
+                    }
+                    Ok(ProposalCommitment {
+                        tx_hash,
+                        block_number: commit_block,
+                        tx_index,
+                        in_window,
+                        committed_on: (hit.block_number != block_number).then_some(hit),
+                    })
+                })
+                .collect::<Result<Vec<_>, E>>()
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -372,7 +515,7 @@ mod tests {
     }
 
     #[test]
-    fn named_commitment_tells_a_match_from_a_collision_by_the_chains_rule() {
+    fn named_commitments_are_every_proposed_transaction_under_the_id_in_chain_order() {
         let short_id = [0xA2u8; 10];
         let hash = |tail: u8| {
             let mut hash = [tail; 32];
@@ -380,31 +523,31 @@ mod tests {
             hash
         };
         // nothing under the id: not committed
-        assert_eq!(named_commitment(&short_id, &[]), Ok(None));
+        assert_eq!(named_commitments(&short_id, &[]), Ok(vec![]));
         // one transaction: it, wherever it was committed
         assert_eq!(
-            named_commitment(&short_id, &[(hash(1), 21_120_342, 3)]),
-            Ok(Some((hash(1), 21_120_342)))
+            named_commitments(&short_id, &[(hash(1), 21_120_342, 3)]),
+            Ok(vec![(hash(1), 21_120_342, 3)])
         );
-        // a cellbase and a genesis transaction are never proposed: not it
+        // a cellbase and a genesis transaction are never proposed: not named
         assert_eq!(
-            named_commitment(
+            named_commitments(
                 &short_id,
                 &[(hash(2), 500, 0), (hash(3), 0, 1), (hash(1), 21_120_342, 3)]
             ),
-            Ok(Some((hash(1), 21_120_342)))
+            Ok(vec![(hash(1), 21_120_342, 3)])
         );
-        // two proposed transactions under one id: which one cannot be told
-        let error = named_commitment(&short_id, &[(hash(1), 9, 2), (hash(4), 12, 1)]).unwrap_err();
-        for needle in [
-            hex::encode(short_id),
-            hex::encode(hash(1)),
-            hex::encode(hash(4)),
-        ] {
-            assert!(error.contains(&needle), "{needle} in {error}");
-        }
+        // two proposed transactions under one id: RFC 0020 counts both proposed, and the id
+        // names both, in chain order (the index answers in hash order)
+        assert_eq!(
+            named_commitments(
+                &short_id,
+                &[(hash(1), 12, 1), (hash(4), 9, 2), (hash(5), 9, 1)]
+            ),
+            Ok(vec![(hash(5), 9, 1), (hash(4), 9, 2), (hash(1), 12, 1)])
+        );
         // an index row that is not under the id is the index's error, not a match
-        assert!(named_commitment(&short_id, &[([0x11; 32], 9, 1)]).is_err());
+        assert!(named_commitments(&short_id, &[([0x11; 32], 9, 1)]).is_err());
     }
 
     #[test]

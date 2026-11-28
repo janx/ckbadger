@@ -24,7 +24,7 @@ import { LimitBar } from '@/components/blocks/block-visual';
 import { BlockPosition } from '@/components/blocks/block-position';
 import { BlockTransactionsTable } from '@/components/blocks/block-transactions-table';
 import { RewardBreakdown, RewardPaidBy } from '@/components/blocks/reward-breakdown';
-import { ProposalCommitmentLine, proposalCommitment } from '@/components/blocks/proposal-fate';
+import { ProposalCommitmentLine, proposalCommitments } from '@/components/blocks/proposal-fate';
 import { decodeDaoHeader } from '@/lib/dao-header';
 import { readRewardPayment, rewardPayment } from '@/lib/block-reward';
 import { PaidByCellbase, PayingBlock, RewardInBlocks } from '@/components/blocks/reward-payment';
@@ -754,7 +754,7 @@ export default function BlockDetailPage() {
                     </p>
                   ) : (
                     proposals?.map((proposal) => {
-                      const commitment = proposalCommitment(proposal, block.number);
+                      const commitments = proposalCommitments(proposal, block.number);
                       return (
                         <article
                           key={`${proposal.uncle?.hash}:${proposal.proposalIndex}`}
@@ -781,12 +781,20 @@ export default function BlockDetailPage() {
                                 </span>
                               ))}
                           </p>
-                          {/* what became of the transaction it names (closing P1-2): committed,
-                            inside its window or outside it, and on which other block's proposal;
-                            or that it has none: a statement, the reading ink (R3; lane P1
+                          {/* what became of every transaction it names (closing P1-2; READ-Q
+                            Q1: an id may name more than one), one line each: committed, inside
+                            its window or outside it, and on which other block's proposal; or
+                            that it has none: a statement, the reading ink (R3; lane P1
                             follow-up) */}
-                          {commitment ? (
-                            <ProposalCommitmentLine commitment={commitment} />
+                          {commitments.length > 0 ? (
+                            <div className="flex min-w-0 flex-col gap-1">
+                              {commitments.map((commitment) => (
+                                <ProposalCommitmentLine
+                                  key={commitment.txHash}
+                                  commitment={commitment}
+                                />
+                              ))}
+                            </div>
                           ) : (
                             // in the chain's words (polish lane H, 2.4: "No indexed commitment in
                             // its proposal window"): its window closed with no commitment, or it
@@ -1100,7 +1108,7 @@ function proposalsCount(proposals: readonly BlockProposal[], block: number): str
     carried.length === 0
       ? ''
       : ` · ${n(total - carried.length)} its own, ${n(carried.length)} its ${uncles === 1 ? 'uncle’s' : 'uncles’'}`;
-  const committed = proposals.filter((p) => proposalCommitment(p, block) !== null).length;
+  const committed = proposals.filter((p) => proposalCommitments(p, block).length > 0).length;
   const fate =
     committed === 0
       ? 'none committed'

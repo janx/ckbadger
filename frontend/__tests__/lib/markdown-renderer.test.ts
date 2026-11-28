@@ -1829,10 +1829,12 @@ describe('renderMarkdownPage', () => {
     expect(bad.status).toBe(404);
   });
 
-  // Polish batch 4, lane Q (closing P1-2): the block's proposals say what the page's rows say, an
-  // uncle's copy committed before its window opened, on the earlier block's own proposal.
-  it('states each proposal’s commitment, outside its window and on which proposal', async () => {
+  // Polish batch 4, lane Q (closing P1-2; READ-Q Q1): the block's proposals say what the page's
+  // rows say: every transaction an id names, its block, inside or outside the window, and the
+  // other block's proposal it was committed on.
+  it('states every transaction each proposal names, inside or outside its window and on which proposal', async () => {
     const tx = `0xa21571e8f05e6f328512${'fa'.repeat(22)}`;
+    const twin = `0xa21571e8f05e6f328512${'fb'.repeat(22)}`;
     vi.mocked(api.getBlock).mockResolvedValue({ number: 21_120_342 } as any);
     vi.mocked(api.getBlockFeeStats).mockResolvedValue({} as any);
     vi.mocked(api.getTransactions).mockResolvedValue(
@@ -1842,10 +1844,15 @@ describe('renderMarkdownPage', () => {
       {
         proposalIndex: 2,
         proposalId: '0xa21571e8f05e6f328512',
-        committedTxHash: null,
-        committedBlockNumber: null,
-        committedOutsideWindow: { txHash: tx, blockNumber: 21_120_342 },
-        committedOn: { blockNumber: 21_120_340, uncle: null },
+        commitments: [
+          {
+            txHash: tx,
+            blockNumber: 21_120_342,
+            inWindow: false,
+            committedOn: { blockNumber: 21_120_340, uncle: null },
+          },
+          { txHash: twin, blockNumber: 21_120_345, inWindow: true, committedOn: null },
+        ],
         uncle: { number: 21_120_340, hash: `0x${'23'.repeat(32)}` },
       },
     ]);
@@ -1854,11 +1861,9 @@ describe('renderMarkdownPage', () => {
       searchParams: new URLSearchParams(),
       origin: 'http://localhost:3000',
     });
+    expect(result.body).toContain('| proposalIndex | proposalId | commitments |');
     expect(result.body).toContain(
-      '| proposalIndex | proposalId | committedTxHash | committedBlockNumber | committedOutsideWindow | committedOn |'
-    );
-    expect(result.body).toContain(
-      `| 2 | 0xa21571e8f05e6f328512 | - | - | ${tx} in 21120342 | 21120340 |`
+      `| 2 | 0xa21571e8f05e6f328512 | ${tx} in 21120342, outside its window, on 21120340; ${twin} in 21120345, inside its window |`
     );
   });
 });

@@ -232,19 +232,13 @@ beforeEach(() => {
     {
       proposalIndex: 0,
       proposalId: '0xd42214475044ac71888b',
-      committedTxHash: h('d4'),
-      committedBlockNumber: N + 2,
-      committedOutsideWindow: null,
-      committedOn: null,
+      commitments: [{ txHash: h('d4'), blockNumber: N + 2, inWindow: true, committedOn: null }],
       uncle: null,
     },
     {
       proposalIndex: 1,
       proposalId: '0x6feb58e242396aae0567',
-      committedTxHash: h('6f'),
-      committedBlockNumber: N + 2,
-      committedOutsideWindow: null,
-      committedOn: null,
+      commitments: [{ txHash: h('6f'), blockNumber: N + 2, inWindow: true, committedOn: null }],
       uncle: null,
     },
   ]);

@@ -3854,27 +3854,31 @@ interface BlockFeeStats {
 interface BlockProposal {
   proposalIndex: number;
   proposalId: string;
-  /**
-   * The transaction this short id names, committed by a block inside this proposal's window
-   * (`number + closest … number + farthest`), and that block; null otherwise.
-   */
-  committedTxHash: string | null;
-  committedBlockNumber: number | null;
-  /**
-   * The same transaction, committed outside this proposal's window: before it opened (on an
-   * earlier proposal, of which this one is a copy) or after it closed (on a later one). Null
-   * when it was committed inside the window, or not at all.
-   */
-  committedOutsideWindow: { txHash: string; blockNumber: number } | null;
-  /**
-   * The proposal the chain committed the transaction on (the earliest one in the committing
-   * block's window, the one CKB pays the proposal reward for), when it is not this one: always
-   * beside `committedOutsideWindow`, and beside a commitment inside the window that an earlier
-   * block proposed first. Null when this proposal is that one, or nothing committed it.
-   */
-  committedOn: { blockNumber: number; uncle: { number: number; hash: string } | null } | null;
   /** The uncle that carried this proposal; null for the block's own proposals. */
   uncle: { number: number; hash: string } | null;
+  /**
+   * Every canonical transaction this short id names, in chain order (RFC 0020: all the
+   * transactions that share an id are proposed by it); empty while the chain committed none.
+   */
+  commitments: ProposalCommitment[];
+}
+
+interface ProposalCommitment {
+  txHash: string;
+  blockNumber: number;
+  /**
+   * Committed by a block inside this proposal's window (`number + closest … number + farthest`);
+   * outside it: before the window opened (on an earlier proposal, of which this one is a copy) or
+   * after it closed (on a later one).
+   */
+  inWindow: boolean;
+  /**
+   * The proposal it was committed on (the earliest one in the committing block's proposal range,
+   * the one CKB pays the proposal reward for), when that is another block's: always beside a
+   * commitment outside the window, and beside one inside it that an earlier block proposed first.
+   * Null when this proposal is that one.
+   */
+  committedOn: { blockNumber: number; uncle: { number: number; hash: string } | null } | null;
 }
 
 /**
@@ -4479,6 +4483,7 @@ export type {
   PendingProposalsResponse,
   BlockFeeStats,
   BlockProposal,
+  ProposalCommitment,
   PipelineStatus,
   PipelineConsensus,
   PipelineBlockRef,

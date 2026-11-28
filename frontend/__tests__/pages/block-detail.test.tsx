@@ -590,19 +590,13 @@ describe('BlockDetailPage', () => {
       {
         proposalIndex: 0,
         proposalId: '0x00112233445566778899',
-        committedTxHash: null,
-        committedBlockNumber: null,
-        committedOutsideWindow: null,
-        committedOn: null,
+        commitments: [],
         uncle: null,
       },
       {
         proposalIndex: 1,
         proposalId: '0xaabbccddeeff00112233',
-        committedTxHash: null,
-        committedBlockNumber: null,
-        committedOutsideWindow: null,
-        committedOn: null,
+        commitments: [],
         uncle: { number: 8_775_637, hash: uncleHash },
       },
     ]);
@@ -640,26 +634,35 @@ describe('BlockDetailPage', () => {
   const copy = {
     proposalIndex: 1,
     proposalId: '0xaabbccddeeff00112233',
-    committedTxHash: null,
-    committedBlockNumber: null,
-    committedOutsideWindow: { txHash: copied, blockNumber: mockBlock.number },
-    committedOn: { blockNumber: 8_775_637, uncle: null },
+    commitments: [
+      {
+        txHash: copied,
+        blockNumber: mockBlock.number,
+        inWindow: false,
+        committedOn: { blockNumber: 8_775_637, uncle: null },
+      },
+    ],
     uncle: { number: 8_775_637, hash: carrier.hash },
+  };
+  const ownTx = `0x00112233445566778899${'77'.repeat(22)}`;
+  const ownCommitment = {
+    txHash: ownTx,
+    blockNumber: mockBlock.number + 2,
+    inWindow: true,
+    committedOn: null,
   };
   const own = {
     proposalIndex: 0,
     proposalId: '0x00112233445566778899',
-    committedTxHash: `0x00112233445566778899${'77'.repeat(22)}`,
-    committedBlockNumber: mockBlock.number + 2,
-    committedOutsideWindow: null,
-    committedOn: null,
+    commitments: [ownCommitment],
     uncle: null,
   };
   const rowOf = async (id: string) =>
     (await screen.findByText(id)).closest('[data-testid="block-proposal-row"]') as HTMLElement;
-  /** A row's second line, what became of its transaction. */
-  const fateLine = (row: HTMLElement) =>
-    [...row.querySelectorAll('p')].find((p) => p !== row.querySelector('p')) as HTMLElement;
+  /** A row's lines after its first, what became of each transaction it names. */
+  const fateLines = (row: HTMLElement) =>
+    [...row.querySelectorAll('p')].filter((p) => p !== row.querySelector('p')) as HTMLElement[];
+  const fateLine = (row: HTMLElement) => fateLines(row)[0];
 
   it('states an uncle copy’s transaction as committed, on the earlier block’s own proposal (closing P1-2)', async () => {
     fateBlock();
@@ -690,6 +693,40 @@ describe('BlockDetailPage', () => {
     expect(fateLine(await rowOf(own.proposalId))).toHaveTextContent(
       /^→ 0x00112233.*777777 in #8,775,640$/
     );
+  });
+
+  // Lane Q fix round (READ-Q Q1): two transactions may share an id (RFC 0020: all of them are
+  // proposed), a legal chain state that answered 500 for the whole block. The row states each, one
+  // line a transaction, in chain order.
+  it('states every transaction one short id names, one line each', async () => {
+    vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 1 });
+    const twin = `0x00112233445566778899${'7a'.repeat(22)}`;
+    const late = `0x00112233445566778899${'7c'.repeat(22)}`;
+    vi.mocked(api.getBlockProposals).mockResolvedValue([
+      {
+        ...own,
+        commitments: [
+          ownCommitment,
+          { ...ownCommitment, txHash: twin },
+          {
+            txHash: late,
+            blockNumber: mockBlock.number + 13,
+            inWindow: false,
+            committedOn: { blockNumber: mockBlock.number + 4, uncle: null },
+          },
+        ],
+      },
+    ]);
+    render(<BlockDetailPage />);
+    const lines = fateLines(await rowOf(own.proposalId));
+    expect(lines.map((line) => line.textContent)).toEqual([
+      expect.stringMatching(/^→ 0x00112233.*777777 in #8,775,640$/),
+      expect.stringMatching(/^→ 0x00112233.*7a7a7a in #8,775,640$/),
+      expect.stringMatching(/^→ 0x00112233.*7c7c7c in #8,775,651, on #8,775,642’s own proposal$/),
+    ]);
+    const proposals = screen.getByRole('heading', { name: 'Proposals' }).closest('section')!;
+    expect(proposals).not.toHaveTextContent('Not committed');
+    expect(screen.queryByTestId('block-proposals-error')).toBeNull();
   });
 
   it('counts the rows it heads: its own proposals and its uncle’s, each once (closing P1-2)', async () => {
@@ -727,18 +764,16 @@ describe('BlockDetailPage', () => {
         ...own,
         proposalIndex: 1,
         proposalId: '0x00112233445566778800',
-        committedTxHash: null,
-        committedBlockNumber: null,
-        committedOutsideWindow: { txHash: copied, blockNumber: mockBlock.number + 14 },
-        committedOn: { blockNumber: mockBlock.number + 12, uncle: null },
+        commitments: [
+          {
+            txHash: copied,
+            blockNumber: mockBlock.number + 14,
+            inWindow: false,
+            committedOn: { blockNumber: mockBlock.number + 12, uncle: null },
+          },
+        ],
       },
-      {
-        ...own,
-        proposalIndex: 2,
-        proposalId: '0x00112233445566778811',
-        committedTxHash: null,
-        committedBlockNumber: null,
-      },
+      { ...own, proposalIndex: 2, proposalId: '0x00112233445566778811', commitments: [] },
     ]);
     render(<BlockDetailPage />);
     const proposals = (await screen.findByRole('heading', { name: 'Proposals' })).closest(
@@ -750,7 +785,12 @@ describe('BlockDetailPage', () => {
   it('names the block that proposed it first beside a commitment inside its window', async () => {
     vi.mocked(api.getBlock).mockResolvedValue({ ...mockBlock, proposalsCount: 1 });
     vi.mocked(api.getBlockProposals).mockResolvedValue([
-      { ...own, committedOn: { blockNumber: mockBlock.number - 3, uncle: null } },
+      {
+        ...own,
+        commitments: [
+          { ...ownCommitment, committedOn: { blockNumber: mockBlock.number - 3, uncle: null } },
+        ],
+      },
     ]);
     render(<BlockDetailPage />);
     expect(fateLine(await rowOf(own.proposalId))).toHaveTextContent(
@@ -763,13 +803,17 @@ describe('BlockDetailPage', () => {
     vi.mocked(api.getBlockProposals).mockResolvedValue([
       {
         ...own,
-        committedTxHash: null,
-        committedBlockNumber: null,
-        committedOutsideWindow: { txHash: own.committedTxHash, blockNumber: mockBlock.number + 14 },
-        committedOn: {
-          blockNumber: mockBlock.number + 12,
-          uncle: { number: mockBlock.number + 11, hash: `0x${'ab'.repeat(32)}` },
-        },
+        commitments: [
+          {
+            txHash: ownTx,
+            blockNumber: mockBlock.number + 14,
+            inWindow: false,
+            committedOn: {
+              blockNumber: mockBlock.number + 12,
+              uncle: { number: mockBlock.number + 11, hash: `0x${'ab'.repeat(32)}` },
+            },
+          },
+        ],
       },
     ]);
     render(<BlockDetailPage />);
@@ -787,10 +831,7 @@ describe('BlockDetailPage', () => {
     const proposal = {
       proposalIndex: 0,
       proposalId: '0x00112233445566778899',
-      committedTxHash: null,
-      committedBlockNumber: null,
-      committedOutsideWindow: null,
-      committedOn: null,
+      commitments: [],
       uncle: null,
     };
     vi.mocked(api.getBlockProposals).mockResolvedValue([proposal]);
@@ -833,16 +874,19 @@ describe('BlockDetailPage', () => {
     const proposal = {
       proposalIndex: 0,
       proposalId: '0x00112233445566778899',
-      committedTxHash: null,
-      committedBlockNumber: null,
-      committedOutsideWindow: null,
-      committedOn: null,
+      commitments: [],
       uncle: null,
     };
     const committed = {
       ...proposal,
-      committedTxHash: `0x${'5a'.repeat(32)}`,
-      committedBlockNumber: mockBlock.number + 10,
+      commitments: [
+        {
+          txHash: `0x${'5a'.repeat(32)}`,
+          blockNumber: mockBlock.number + 10,
+          inWindow: true,
+          committedOn: null,
+        },
+      ],
     };
     // the proposals answer first, from before the window's last block; the fees, later, say the
     // window is complete
@@ -887,10 +931,7 @@ describe('BlockDetailPage', () => {
       {
         proposalIndex: 0,
         proposalId: '0xaabbccddeeff00112233',
-        committedTxHash: null,
-        committedBlockNumber: null,
-        committedOutsideWindow: null,
-        committedOn: null,
+        commitments: [],
         uncle: { number: 8_775_637, hash: `0x${'ee'.repeat(32)}` },
       },
     ]);
@@ -943,10 +984,7 @@ describe('BlockDetailPage', () => {
       {
         proposalIndex: 0,
         proposalId: '0xaabbccddeeff00112233',
-        committedTxHash: null,
-        committedBlockNumber: null,
-        committedOutsideWindow: null,
-        committedOn: null,
+        commitments: [],
         uncle: { number: 8_775_637, hash: `0x${'ee'.repeat(32)}` },
       },
     ]);
@@ -1221,10 +1259,7 @@ describe('BlockDetailPage', () => {
       {
         proposalIndex: 0,
         proposalId: '0x00112233445566778899',
-        committedTxHash: null,
-        committedBlockNumber: null,
-        committedOutsideWindow: null,
-        committedOn: null,
+        commitments: [],
         uncle: null,
       },
     ]);
