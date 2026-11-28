@@ -1866,9 +1866,10 @@ describe('renderMarkdownPage', () => {
     });
     // the window, of the same read as the rows (READ-Q Q2)
     expect(result.body).toContain('Commitment window 21120344 to 21120352, closed.');
-    expect(result.body).toContain('| proposalIndex | proposalId | commitments |');
+    // and the uncle that carried each copy, number and hash (READ-Q Q7)
+    expect(result.body).toContain('| proposalIndex | proposalId | uncle | commitments |');
     expect(result.body).toContain(
-      `| 2 | 0xa21571e8f05e6f328512 | ${tx} in 21120342, outside its window, on 21120340; ${twin} in 21120345, inside its window |`
+      `| 2 | 0xa21571e8f05e6f328512 | 21120340 0x${'23'.repeat(32)} | ${tx} in 21120342, outside its window, on 21120340; ${twin} in 21120345, inside its window |`
     );
   });
 });

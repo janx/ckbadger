@@ -1002,10 +1002,12 @@ export async function renderMarkdownPage(
         // P1-2; READ-Q Q1): one entry each, its block, inside or outside the proposal's window,
         // and the other block's proposal it was committed on
         markdownTable(
-          ['proposalIndex', 'proposalId', 'commitments'],
+          ['proposalIndex', 'proposalId', 'uncle', 'commitments'],
           proposals.map((proposal) => [
             proposal.proposalIndex,
             proposal.proposalId,
+            // the uncle that carried it, as the JSON has it (READ-Q Q7): it explains the copy
+            proposal.uncle ? `${proposal.uncle.number} ${proposal.uncle.hash}` : '-',
             proposal.commitments.length
               ? proposal.commitments
                   .map(
