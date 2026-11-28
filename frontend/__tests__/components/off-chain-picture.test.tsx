@@ -44,6 +44,17 @@ const answer = (raw: Record<string, string>) =>
       : new Response('', { status: 404 });
   });
 
+/**
+ * What the plate says of its host now: the one sentence of its state cell seen and heard (eighth
+ * round, READ-M7 M7-2: every sentence a state can say stands in the cell, the others out of sight,
+ * so a test reads the said one, not the caption's text).
+ */
+const saidOf = (c: HTMLElement) =>
+  [...c.querySelector('[data-state-sentence]')!.children]
+    .filter((s) => !s.hasAttribute('aria-hidden'))
+    .map((s) => s.textContent)
+    .join('');
+
 describe('the plate of a picture that is not on CKB', () => {
   it('says where it is and fetches nothing, no image, before the click', () => {
     const fetchSpy = answer({ [one.txid]: one.raw });
@@ -61,7 +72,8 @@ describe('the plate of a picture that is not on CKB', () => {
     expect(screen.getByRole('button', { name: 'Load the image' })).toBeInTheDocument();
     expect(caption).toHaveTextContent(/mempool\.space/);
     // fix round (READ-M M1): the page says what it knows: the host's copy, which it cannot check
-    expect(caption).toHaveTextContent(
+    // re-pinned on purpose (eighth round, READ-M7 M7-2): the said sentence, not the caption's text
+    expect(saidOf(container)).toBe(
       'A click reads it from mempool.space, as that host sends it: CKB names the Bitcoin transaction, and this page cannot check the picture against Bitcoin.'
     );
     expect(caption.textContent).not.toMatch(/checked|verified|from Bitcoin/i);
@@ -719,11 +731,10 @@ describe('the plate’s words after a load', () => {
     const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
     fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
     await screen.findByRole('img');
-    const caption = container.querySelector('figcaption')!;
-    expect(caption).toHaveTextContent(
+    // re-pinned on purpose (eighth round, READ-M7 M7-2): the said sentence, not the caption's text
+    expect(saidOf(container)).toBe(
       'Read from mempool.space, as that host sent it: CKB names the Bitcoin transaction, and this page cannot check the picture against Bitcoin.'
     );
-    expect(caption.textContent).not.toMatch(/A click/);
   });
 
   it('says the transactions of a layered picture were read', async () => {
@@ -742,7 +753,8 @@ describe('the plate’s words after a load', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
     await screen.findByRole('img');
-    expect(container.querySelector('figcaption')).toHaveTextContent(
+    // re-pinned on purpose (eighth round, READ-M7 M7-2): the said sentence, not the caption's text
+    expect(saidOf(container)).toBe(
       'Read from mempool.space, as that host sent it: CKB names the Bitcoin transactions, and this page cannot check the picture against Bitcoin.'
     );
   });
@@ -758,11 +770,10 @@ describe('the plate’s words after a load', () => {
     act(() => {
       fireEvent.load(container.querySelector('img')!);
     });
-    const caption = container.querySelector('figcaption')!;
-    expect(caption).toHaveTextContent(
+    // re-pinned on purpose (eighth round, READ-M7 M7-2): the said sentence, not the caption's text
+    expect(saidOf(container)).toBe(
       'Asked of r.nervina.cn on the click, with no referrer; this page keeps nothing.'
     );
-    expect(caption.textContent).not.toMatch(/A click|Until then/);
   });
 });
 
@@ -840,7 +851,8 @@ describe('the size of what a click composes', () => {
 // host had been asked.
 describe('the plate’s words by what happened', () => {
   afterEach(() => vi.useRealTimers());
-  const caption = (c: HTMLElement) => c.querySelector('figcaption')!.lastElementChild!.textContent;
+  // re-pinned on purpose (eighth round, READ-M7 M7-2): the said sentence of the state cell
+  const caption = saidOf;
   const tail =
     'CKB names the Bitcoin transaction, and this page cannot check the picture against Bitcoin.';
   it('says the click again after a failure another click can change', async () => {
@@ -941,9 +953,8 @@ it('says a picture whose SVG it cannot compose did not load, after reading its l
   expect(screen.queryByRole('button')).toBeNull();
   // what the host sent was read whole, then refused at compose (READ-M4 M4-3, follow-up found on
   // the preview: it said "Asked of", as of a file refused while read)
-  expect(document.querySelector('figcaption')!.lastElementChild).toHaveTextContent(
-    /^Read from mempool\.space, as that host sent it: /
-  );
+  // re-pinned on purpose (eighth round, READ-M7 M7-2): the said sentence of the state cell
+  expect(saidOf(document.body)).toMatch(/^Read from mempool\.space, as that host sent it: /);
 });
 
 // Fourth fix round (READ-M4 M4-5): a <use> is no layer this page reads (an SVG drawn as an image
@@ -1036,5 +1047,66 @@ describe('the well’s size', () => {
     const frame = frameOf(container);
     expectSquare(frame);
     expect(frame.querySelector('[data-well-controls]')).toContainElement(alert);
+  });
+});
+
+// Eighth round (READ-M7 M7-2): the plate's state sentence (what was or will be asked of the host)
+// is rewritten by the state, and its line count changed with it at some widths (at 412 the loaded
+// sentence one line shorter, at 320 too): on a phone everything under the plate moved a line at the
+// host's moment. Its box is now as tall as its tallest state: every sentence the plate can say
+// stands in one cell, the current one seen and heard, the others kept out of sight and out of the
+// accessibility tree, so the box is the same in every state. Measured on phones: the hand-back.
+describe('the plate’s state sentence', () => {
+  const cell = (c: HTMLElement) => c.querySelector('[data-state-sentence]')!;
+  const said = (c: HTMLElement) =>
+    [...cell(c).children].filter((s) => !s.hasAttribute('aria-hidden')).map((s) => s.textContent);
+  const box = (c: HTMLElement) => [...cell(c).children].map((s) => s.textContent);
+  const tail =
+    'CKB names the Bitcoin transaction, and this page cannot check the picture against Bitcoin.';
+
+  it('holds the same sentences in every state of an inscription, one of them said', async () => {
+    answer({ [one.txid]: one.raw });
+    const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    const idle = box(container);
+    expect(idle).toEqual([
+      `A click reads it from mempool.space, as that host sends it: ${tail}`,
+      `Reading it from mempool.space, as that host sends it: ${tail}`,
+      `Read from mempool.space, as that host sent it: ${tail}`,
+      `A click reads it from mempool.space again, as that host sends it: ${tail}`,
+      `Asked of mempool.space, as that host sends it: ${tail}`,
+      `This page did not ask mempool.space for it: ${tail}`,
+    ]);
+    expect(said(container)).toEqual([idle[0]]);
+    // the others out of sight, not only out of the tree
+    for (const s of [...cell(container).children].filter((x) => x.hasAttribute('aria-hidden')))
+      expect(s).toHaveClass('invisible');
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    expect(box(container)).toEqual(idle);
+    expect(said(container)).toEqual([idle[1]]);
+    await screen.findByRole('img');
+    expect(box(container)).toEqual(idle);
+    expect(said(container)).toEqual([idle[2]]);
+  });
+
+  it('holds the same sentences after a failure of a web file', () => {
+    const { container } = render(
+      <OffChainPicture
+        picture={{ kind: 'web', url: 'https://r.nervina.cn/meta_santa.png', host: 'r.nervina.cn' }}
+        subject="Santa #1"
+      />
+    );
+    const idle = box(container);
+    expect(said(container)).toEqual([
+      'A click asks r.nervina.cn for it, with no referrer. Until then this page fetches nothing from it, and it keeps nothing.',
+    ]);
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    expect(box(container)).toEqual(idle);
+    act(() => {
+      fireEvent.error(container.querySelector('img')!);
+    });
+    expect(box(container)).toEqual(idle);
+    expect(said(container)).toEqual([
+      'Asked of r.nervina.cn, with no referrer; a click asks again. This page keeps nothing.',
+    ]);
   });
 });
