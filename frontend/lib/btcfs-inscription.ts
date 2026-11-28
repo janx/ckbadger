@@ -330,16 +330,3 @@ export async function fetchTransactionHex(
   budget.left -= text.length;
   return text;
 }
-
-/** One inscription's file, read on the reader's click (one GET of its transaction). */
-export async function fetchInscription(
-  inscription: BtcfsInscription,
-  network: string,
-  signal: AbortSignal
-): Promise<InscriptionFile> {
-  const budget = { left: MAX_TX_HEX, total: MAX_TX_HEX };
-  return readInscription(
-    await fetchTransactionHex(inscription.txid, network, signal, budget),
-    inscription
-  );
-}

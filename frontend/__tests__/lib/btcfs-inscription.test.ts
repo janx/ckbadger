@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { bytes, envelope, hex, transaction } from '@/__tests__/utils/bitcoin-tx';
 import {
   INSCRIPTION_HOST,
-  fetchInscription,
+  fetchTransactionHex,
+  MAX_TX_HEX,
   imageType,
   inscriptionTxUrl,
   readInscription,
@@ -79,8 +80,12 @@ describe('fetching it, on the reader’s click only', () => {
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue(new Response(tx.raw, { status: 200 }));
     const controller = new AbortController();
-    const file = await fetchInscription({ txid: tx.txid, index: 0 }, 'mainnet', controller.signal);
-    expect(file.mediaType).toBe('image/png');
+    // the transaction is read once and its inscriptions out of it (second fix round, READ-M2 M2-5:
+    // the one-inscription fetch is gone)
+    const budget = { left: MAX_TX_HEX, total: MAX_TX_HEX };
+    const raw = await fetchTransactionHex(tx.txid, 'mainnet', controller.signal, budget);
+    expect(readInscription(raw, { txid: tx.txid, index: 0 }).mediaType).toBe('image/png');
+    expect(budget.left).toBe(MAX_TX_HEX - raw.length);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [url, init] = fetchSpy.mock.calls[0];
     expect(url).toBe(`https://mempool.space/api/tx/${tx.txid}/hex`);
@@ -96,7 +101,10 @@ describe('fetching it, on the reader’s click only', () => {
   it('says what the host answered when it is no transaction', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('nope', { status: 404 }));
     await expect(
-      fetchInscription({ txid: 'ab'.repeat(32), index: 0 }, 'mainnet', new AbortController().signal)
+      fetchTransactionHex('ab'.repeat(32), 'mainnet', new AbortController().signal, {
+        left: MAX_TX_HEX,
+        total: MAX_TX_HEX,
+      })
     ).rejects.toThrow('mempool.space answered 404');
   });
 

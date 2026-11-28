@@ -108,7 +108,8 @@ describe('what a click reads', () => {
     );
     expect(fetchSpy).toHaveBeenCalledTimes(3);
     expect(files.size).toBe(2);
-  });
+    // building three transactions of 2.9 MB takes seconds, more under a loaded machine
+  }, 60_000);
 });
 
 // Second fix round (READ-M2 M2-9): a blob: URL of this site is made only for a raster image of a

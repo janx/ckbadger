@@ -1,5 +1,5 @@
 import { bytes, envelope, transaction } from '@/__tests__/utils/bitcoin-tx';
-import { fetchInscription, readInscription } from '@/lib/btcfs-inscription';
+import { fetchTransactionHex, MAX_TX_HEX, readInscription } from '@/lib/btcfs-inscription';
 import { PICTURE_LAYERS, readLayers } from '@/lib/object-picture';
 
 // Fix round (READ-M M7): a click always ends. What a click asks of another host is bounded and
@@ -17,7 +17,10 @@ describe('the bounds of what a click reads', () => {
       new Response('ab'.repeat(4_000_001), { status: 200 })
     );
     await expect(
-      fetchInscription({ txid: tx.txid, index: 0 }, 'mainnet', new AbortController().signal)
+      fetchTransactionHex(tx.txid, 'mainnet', new AbortController().signal, {
+        left: MAX_TX_HEX * 2,
+        total: MAX_TX_HEX * 2,
+      })
     ).rejects.toThrow(
       'the answer is longer than a Bitcoin transaction can be (8,000,000 hex characters)'
     );
