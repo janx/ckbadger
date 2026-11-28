@@ -962,17 +962,79 @@ it('says a picture has a part it does not draw, drawn by <use> from off CKB', ()
 });
 
 // Sixth round (closing review C1): on a phone the plate before a click is short (its well was a
-// 300 × 300 dark square before any picture); it takes its picture's room when the picture is there,
-// after the reader's click. From md up the well keeps its square beside the facts.
+// 300 × 300 dark square before any picture). Seventh round (READ-M6 M6-1): the one change of its
+// height is the reader's click. From the click on the well has its picture's square for the
+// plate's life, reading, loaded, failed, refused, and the failure's words stand inside it as they
+// do from md up (the well was 68 px while it read and grew to 300 when the host answered, up to 16
+// requests × 20 s after the click; a failure line grew it by its lines, at the host's moment too).
+// From md up the well is its square in every state. Measured on a phone in Chrome: the hand-back.
 describe('the well’s size', () => {
-  it('is short below md before a picture, square from md up, and square once loaded', async () => {
+  const LOAD = { name: 'Load the image' };
+  /** The well as a square in every width, its controls (where drawn) laid inside it. */
+  const expectSquare = (frame: Element) => {
+    expect(frame).toHaveClass('aspect-square', 'md:aspect-square');
+    const controls = frame.querySelector('[data-well-controls]');
+    if (controls) expect(controls).toHaveClass('absolute', 'inset-0');
+  };
+  const frameOf = (container: HTMLElement) => container.querySelector('[data-picture-frame]')!;
+
+  it('is its button alone below md before the click, and square from md up', () => {
     answer({ [one.txid]: one.raw });
     const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
-    const frame = container.querySelector('[data-picture-frame]')!;
+    const frame = frameOf(container);
     expect(frame).toHaveClass('md:aspect-square');
     expect(frame).not.toHaveClass('aspect-square');
-    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    // in the flow below md (the well is as tall as its button), in the square's foot from md up
+    const controls = frame.querySelector('[data-well-controls]')!;
+    expect(controls).toHaveClass('md:absolute', 'md:inset-0');
+    expect(controls).not.toHaveClass('absolute');
+  });
+
+  it('is square from the click on, while the host has not answered', () => {
+    // a host that never answers: the plate reads for as long as the test looks
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>(() => {}));
+    const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', LOAD));
+    expect(screen.getByRole('button', { name: /^Loading from mempool\.space/ })).toBeDisabled();
+    expectSquare(frameOf(container));
+  });
+
+  it('is square once its picture is drawn', async () => {
+    answer({ [one.txid]: one.raw });
+    const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', LOAD));
     await screen.findByRole('img');
-    expect(frame).toHaveClass('aspect-square');
+    expectSquare(frameOf(container));
+  });
+
+  it('is square after a failure another click can change, its words inside the square', async () => {
+    answer({});
+    const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    fireEvent.click(screen.getByRole('button', LOAD));
+    const alert = await screen.findByRole('alert');
+    const frame = frameOf(container);
+    expectSquare(frame);
+    expect(frame.querySelector('[data-well-controls]')).toContainElement(alert);
+    expect(screen.getByRole('button', LOAD)).toBeEnabled();
+  });
+
+  it('is square after a refusal another click cannot change, its words inside the square', async () => {
+    const icon = transaction(
+      [envelope('image/x-icon', bytes([0, 0, 1, 0], new Array(16).fill(1)))],
+      { prevout: 0x52 }
+    );
+    answer({ [icon.txid]: icon.raw });
+    const { container } = render(
+      <OffChainPicture
+        picture={{ kind: 'inscription', inscription: { txid: icon.txid, index: 0 } }}
+        subject="Object #1"
+      />
+    );
+    fireEvent.click(screen.getByRole('button', LOAD));
+    const alert = await screen.findByRole('alert');
+    expect(screen.queryByRole('button')).toBeNull();
+    const frame = frameOf(container);
+    expectSquare(frame);
+    expect(frame.querySelector('[data-well-controls]')).toContainElement(alert);
   });
 });

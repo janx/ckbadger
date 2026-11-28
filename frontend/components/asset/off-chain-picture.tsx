@@ -145,8 +145,11 @@ export interface OffChainPictureProps {
  * Nothing is fetched and no image element exists until the click. The click reads the picture
  * from the one host the caption names (an inscription: its Bitcoin transaction from mempool.space,
  * as that host sends it, which the page cannot check against Bitcoin; a web file: an `<img>` made
- * then, with no referrer) and draws it in the same
- * well, so nothing on the page moves. A failed read says why, in the well, and offers the click
+ * then, with no referrer) and draws it in the same well, so nothing on the page moves when the
+ * host answers. From md up the well is its square in every state; on a phone it is its button
+ * alone until the click, which gives it the square for the plate's life (reading, loaded, failed,
+ * refused), the one change of its height and the reader's own (seventh round, READ-M6 M6-1). A
+ * failed read says why, in the well, and offers the click
  * again. The state is this plate's own: no storage, no cookie, no shared cache; a page opened anew
  * starts unloaded. A picture at a place this page names no way to load from (IPFS, Arweave) is said
  * only: no control, and no empty well.
@@ -320,6 +323,11 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
         : null;
   // what the page knows of the bytes it draws: the host that sent them (READ-M M1)
   const drawn = host ?? '';
+  // the reader has clicked: from then on, for the plate's life, the well has its picture's square
+  // on a phone too, so its one change of height is the click's (seventh round, READ-M6 M6-1: it
+  // stayed its button's 68 px while it read and grew to 300 px, or by a failure's lines, when the
+  // host answered)
+  const clicked = load.state !== 'idle';
   return (
     <figure ref={figure} tabIndex={-1} data-off-chain-picture="" className="m-0 min-w-0 space-y-3">
       {/* the read announced, in a region there before it changes (READ-M M13) */}
@@ -333,12 +341,12 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
       {host !== null && (
         <div
           data-picture-frame=""
-          // a square from md up, beside the facts; on a phone short before a picture is there (its
-          // controls and words only) and square once it is (on the reader's click: lane M, sixth
-          // round, closing C1: a 300 × 300 dark square stood before the facts)
+          // a square from md up, beside the facts; on a phone its button alone before the click
+          // (lane M, sixth round, closing C1: a 300 × 300 dark square stood before the facts) and
+          // its square from the click on
           className={cn(
             'relative w-full max-w-[300px] overflow-hidden md:aspect-square',
-            load.state === 'loaded' && 'aspect-square'
+            clicked && 'aspect-square'
           )}
           style={FRAME_STYLE}
         >
@@ -369,8 +377,16 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
             />
           )}
           {load.state !== 'loaded' && (
-            // in the square's foot from md up; on a phone the controls are the short well itself
-            <div className="flex flex-col items-start justify-end gap-2 p-4 md:absolute md:inset-0">
+            // in the square's foot from md up, and on a phone from the click on (a failure's words
+            // inside the square, not under it); before the click on a phone the controls are the
+            // short well itself
+            <div
+              data-well-controls=""
+              className={cn(
+                'flex flex-col items-start justify-end gap-2 p-4',
+                clicked ? 'absolute inset-0' : 'md:absolute md:inset-0'
+              )}
+            >
               {load.state === 'failed' && (
                 <p
                   role="alert"
