@@ -2265,6 +2265,26 @@ async fn the_genesis_blocks_zone_is_no_proposal_a_commitment_was_made_on() {
     assert_eq!(fees["fees"], "10000", "{fees}");
 }
 
+/// Lane Q, second fix round (READ-Q2 Q2-6 c): `window.closed` and the fee
+/// basis's `complete` are one fact, the store holding the window's last
+/// block: open at `to - 1`, closed at `to`, on both routes.
+#[tokio::test]
+async fn the_window_closes_when_the_store_holds_its_last_block() {
+    for (top, closed) in [(109u64, false), (110, true)] {
+        let app = proposal_fate_fixture(top, &[]).await;
+        let (status, json) = get_json(&app, "/blocks/100/proposals").await;
+        assert_eq!(status, StatusCode::OK, "{json}");
+        assert_eq!(
+            json["window"],
+            serde_json::json!({ "from": 102, "to": 110, "closed": closed }),
+            "tip {top}: {json}"
+        );
+        let (status, fees) = get_json(&app, "/blocks/100/proposal-fees").await;
+        assert_eq!(status, StatusCode::OK, "{fees}");
+        assert_eq!(fees["complete"], closed, "tip {top}: {fees}");
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Polish batch 4, lane Q (closing P1-2): a proposal row states what became of
 // the transaction its short id names. Block #21,120,342 carried, in its uncle

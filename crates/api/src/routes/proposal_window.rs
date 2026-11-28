@@ -538,6 +538,112 @@ mod tests {
         assert_eq!(hit, None);
     }
 
+    /// READ-Q2 Q2-6 (d): the resolver on its own, over zones and candidates
+    /// handed to it. Block 100's zone: its own id 0x0A, then 0x0B carried by
+    /// its uncle (number 99). Under 0x0A: one transaction committed in 103
+    /// (inside the window, on 100's own proposal) and one in 113 (after the
+    /// window, on 111's proposal); under 0x0B: one committed in 100 itself,
+    /// before the window, on 95's proposal, and a cellbase sharing the bytes.
+    /// Every range block is asked once, the zones read kept to the asked ids.
+    #[test]
+    fn resolve_proposals_states_every_named_transaction_its_window_and_proposal() {
+        let uncle = ZoneUncle {
+            index: 0,
+            number: 99,
+            hash: [0x99; 32],
+        };
+        let zone = vec![
+            own(0x0A),
+            ZoneProposal {
+                short_id: vec![0x0B; 10],
+                uncle: Some(uncle.clone()),
+            },
+        ];
+        let hash = |id: u8, tail: u8| {
+            let mut hash = [tail; 32];
+            hash[..10].copy_from_slice(&[id; 10]);
+            hash
+        };
+        let candidates = vec![
+            vec![(hash(0x0A, 2), 113, 1), (hash(0x0A, 1), 103, 2)],
+            vec![(hash(0x0B, 3), 100, 1), (hash(0x0B, 4), 107, 0)],
+        ];
+        let zones: HashMap<i64, Vec<ZoneProposal>> =
+            [(95, vec![own(0x0B), own(0x0C)]), (111, vec![own(0x0A)])].into();
+        let mut asked = Vec::new();
+        let resolved = resolve_proposals(
+            window(),
+            100,
+            &zone,
+            &candidates,
+            |n| {
+                asked.push(n);
+                Ok::<_, String>(zones.get(&n).cloned().unwrap_or_default())
+            },
+            |e| e,
+        )
+        .unwrap();
+        let mut asked_sorted = asked.clone();
+        asked_sorted.sort_unstable();
+        asked_sorted.dedup();
+        assert_eq!(
+            asked.len(),
+            asked_sorted.len(),
+            "each block once: {asked:?}"
+        );
+        // 100's range 90..=98, 103's 93..=101, 113's 103..=111; the block itself not asked
+        let expected: Vec<i64> = (90..=101).filter(|n| *n != 100).chain(103..=111).collect();
+        assert_eq!(asked_sorted, expected);
+        assert_eq!(
+            resolved,
+            vec![
+                vec![
+                    ProposalCommitment {
+                        tx_hash: hash(0x0A, 1),
+                        block_number: 103,
+                        tx_index: 2,
+                        in_window: true,
+                        committed_on: None,
+                    },
+                    ProposalCommitment {
+                        tx_hash: hash(0x0A, 2),
+                        block_number: 113,
+                        tx_index: 1,
+                        in_window: false,
+                        committed_on: Some(ProposalHit {
+                            block_number: 111,
+                            uncle: None,
+                        }),
+                    },
+                ],
+                vec![ProposalCommitment {
+                    tx_hash: hash(0x0B, 3),
+                    block_number: 100,
+                    tx_index: 1,
+                    in_window: false,
+                    committed_on: Some(ProposalHit {
+                        block_number: 95,
+                        uncle: None,
+                    }),
+                }],
+            ]
+        );
+        // a commitment no block in its range proposed is the chain's rule broken
+        let error = resolve_proposals(
+            window(),
+            100,
+            &zone[..1],
+            &[vec![(hash(0x0A, 5), 120, 1)]],
+            |_| Ok::<_, String>(Vec::new()),
+            |e| e,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("no block in its proposal range 110..=118"),
+            "{error}"
+        );
+    }
+
     /// READ-Q2 Q2-3: ckb pays one commitment an id, the first its reward walk
     /// meets from the window's last block back: the latest block's, the first
     /// by index there; a commitment outside the window is never it.

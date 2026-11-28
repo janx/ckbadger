@@ -3,7 +3,12 @@ import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-li
 import { QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTestQueryClient } from '@/__tests__/utils/test-utils';
-import { useLiveHead, useStreamHead, type LiveHeadOptions } from '@/hooks/useLiveHead';
+import {
+  useKnownTipHeight,
+  useLiveHead,
+  useStreamHead,
+  type LiveHeadOptions,
+} from '@/hooks/useLiveHead';
 
 /** A row of a list newest first: a block's height and its hash. */
 interface Row {
@@ -458,5 +463,24 @@ describe('useStreamHead', () => {
     );
     await waitFor(() => expect(result.current.error?.message).toBe('head read failed'));
     expect(hashes(result.current.rows)).toEqual(['0x2', '0x1']);
+  });
+});
+
+// Lane Q, second fix round (READ-Q2 Q2-6 b): the known tip's height, from the same observed vitals.
+describe('useKnownTipHeight', () => {
+  it('is the vitals’ latest block, observed, null until they answered', async () => {
+    const client = createTestQueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useKnownTipHeight(), { wrapper });
+    expect(result.current).toBeNull();
+    act(() => {
+      client.setQueryData(['network-stats'], {
+        latestBlock: 21_120_342,
+        latestBlockHash: `0x${'42'.repeat(32)}`,
+      });
+    });
+    await waitFor(() => expect(result.current).toBe(21_120_342));
   });
 });

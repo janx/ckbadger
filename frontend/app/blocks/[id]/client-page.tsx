@@ -6,7 +6,7 @@ import type { FirstReads } from '@/lib/first-reads';
 import type { CursorWalk } from '@/lib/pagination';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
-import { useKnownTip } from '@/hooks/useLiveHead';
+import { useKnownTip, useKnownTipHeight } from '@/hooks/useLiveHead';
 import Link from '@/components/ui/link';
 import { ExternalLink } from '@/components/ui/external-link';
 import { useParams, useRouter } from '@/src/navigation';
@@ -265,6 +265,21 @@ export default function BlockDetailPage() {
     refetchFees,
     refetchProposals,
   ]);
+  // An open answer that arrives when the page's tip already reads its window's last block (taken
+  // at `to - 1`, answered after the status line moved to `to`) is asked again at once, not at the
+  // next tip (READ-Q2 Q2-6 b): one block of "yet; its window runs to #X" under a status line at
+  // #X. Once: a store still behind the status line is asked again on the next tip, as above.
+  const tipHeight = useKnownTipHeight();
+  const proposalsOpenPastTip =
+    proposalsWindowOpen && tipHeight !== null && tipHeight >= proposalWindow.to;
+  const feesOpenPastTip =
+    feesWindowOpen && tipHeight !== null && tipHeight >= proposalFees.data.commitWindow.to;
+  useEffect(() => {
+    if (proposalsOpenPastTip) void refetchProposals();
+  }, [proposalsOpenPastTip, refetchProposals]);
+  useEffect(() => {
+    if (feesOpenPastTip) void refetchFees();
+  }, [feesOpenPastTip, refetchFees]);
   useEffect(() => {
     if (!block) return;
     const navigate = (event: KeyboardEvent) => {
