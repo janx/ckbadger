@@ -247,9 +247,12 @@ it('draws the sequencing gel and the collection’s lanes with this object’s v
   const geneTable = within(evidence).getByRole('table', { name: /DOB blueprint|genes/i });
   expect(geneTable).toHaveTextContent('prev.bg');
   expect(container.querySelectorAll('[data-nibble]')).toHaveLength(106);
-  // C10: the collection's gel is its own section beside the DNA, so each has one hint.
+  // C10: the collection's gel is its own section, so each has one hint. Re-pinned on purpose (lane
+  // M, seventh round, READ-M6 M6-6): it is the DNA section's body, 12 px under its heading as every
+  // section's content is (the heading stood alone, the plate a sibling 40 px below it)
   const among = screen.getByRole('region', { name: 'Among Nervape 3x' });
-  expect(dna.contains(among)).toBe(false);
+  expect(among.parentElement).toBe(dna);
+  expect(dna).toHaveClass('space-y-3');
   // re-pinned on purpose (polish lane H2, one fact, once): the gel's base is the Collection fact's 90, so the line does not restate it
   expect(among).toHaveTextContent(
     'Among Nervape 3x · its variant in each gene, and how common it is'

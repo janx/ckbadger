@@ -960,6 +960,47 @@ describe('the lanes’ legend', () => {
   });
 });
 
+// Lane M, seventh round (READ-M6 M6-6): an object whose DNA has no pointer to say (not BTC+CKB)
+// has no caption under its DNA heading, and the lanes' plate is the section's body, 12 px under
+// the heading; it was a sibling section 40 px below a heading that stood alone.
+describe('the DNA section with no pointer to say', () => {
+  it('holds the lanes’ plate under its heading', () => {
+    const lanes = objectLanes(collectionInsightsProducer, 'Genes')!;
+    const { container } = render(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collection={collectionInsightsProducer}
+        collectionName="Genes"
+        lanes={lanes}
+      />
+    );
+    const dna = container.querySelector('section[aria-labelledby="h-dna"]')!;
+    expect(dna).toHaveClass('space-y-3');
+    const among = screen.getByRole('region', { name: 'Among Genes' });
+    // the heading, then the plate: no caption between them, nothing standing alone
+    expect([...dna.children].map((c) => c.getAttribute('aria-label') ?? c.tagName)).toEqual([
+      'H2',
+      'Among Genes',
+    ]);
+    expect(among.parentElement).toBe(dna);
+  });
+
+  it('holds the collection read’s state in the plate’s place', () => {
+    render(
+      <ObjectGeneticsView
+        evidence={objectGeneticsProducer}
+        subject="Spore"
+        collectionRead={
+          <p role="alert">Could not load collection variants: gateway answered 502.</p>
+        }
+      />
+    );
+    const dna = document.querySelector('section[aria-labelledby="h-dna"]')!;
+    expect(dna).toContainElement(screen.getByRole('alert'));
+  });
+});
+
 // Lane M, seventh round (READ-M6 M6-4): the evidence tier's paragraph names the pointer's gene as
 // its own column does: where the lanes' word and the pattern's name differ, both, once ("Its
 // Background gene (prev.bg in the pattern) …"); a gene with no word of its own, by its name alone.
