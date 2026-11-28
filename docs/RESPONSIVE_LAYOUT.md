@@ -161,7 +161,13 @@ The 640–767 band has one content width to design for. Below 640 the container 
   an optional right part that keeps the right edge and drops under the left whole; the right part
   is never wider than its line (`PhoneRow`), so a run of figures longer than a line of its own
   breaks between its figures from the line's left edge: a long row grows taller, the page never
-  wider.
+  wider. A pair of ranked lists (the home page's By type and By script, `RankedPair`) measures its
+  box: a list's label column is the width its names need, never a share of the row; the two stand
+  side by side where every name is whole beside two equal tracks of at least 48 px (from 529.6 px
+  with the names of 2026-11-28), else one over the other with one label column, as wide as the
+  wider names where that leaves the track its 48 px; a name wider than its column is cut by the
+  name rule (`lib/name-cut.ts`: after a whole word, a shortened id whole, two lines before a word
+  is cut), and the twin titles break alike before their counts (polish batch 4, closing P1-4).
 - **Analytic tables** that explain a page (balance changes, script groups, peer evidence) get a
   phone form of their own; they are never a sideways scroller in a first screen.
 - **Prose** (readability 2026-11-18, R4, lane B7): running text — a lede, a paragraph that
