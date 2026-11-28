@@ -909,6 +909,30 @@ describe('the plate’s words by what happened', () => {
   });
 });
 
+// Fourth fix round (READ-M4 M4-4 a): the compose step is in the read's chain, so a refusal there
+// is the failure sentence. Its tests passed with the step put back in the fulfilment handler (the
+// type refusal is the read's); a layered picture whose markup does not parse fails at compose.
+it('says a picture whose SVG it cannot compose did not load, after reading its layer', async () => {
+  const fetchSpy = answer({ [two.txid]: two.raw });
+  render(
+    <OffChainPicture
+      picture={{
+        kind: 'layered',
+        undrawnParts: 0,
+        markup: `<svg xmlns="http://www.w3.org/2000/svg"><image href="btcfs://${two.txid}i0"></svg>`,
+        layers: [{ txid: two.txid, index: 0 }],
+      }}
+      subject="O"
+    />
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'The image did not load: its IMAGE trait is not well-formed SVG.'
+  );
+  expect(fetchSpy).toHaveBeenCalledTimes(1);
+  expect(screen.queryByRole('button')).toBeNull();
+});
+
 // Fourth fix round (READ-M4 M4-5): a <use> is no layer this page reads (an SVG drawn as an image
 // draws no <use> of a data: address, in Chrome); a picture that has one says so on its plate.
 it('says a picture has a part it does not draw, drawn by <use> from off CKB', () => {

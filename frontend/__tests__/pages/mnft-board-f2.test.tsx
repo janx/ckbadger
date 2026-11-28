@@ -405,3 +405,30 @@ describe('Mnft board (F2 objects)', () => {
     expect(tokenId).toHaveTextContent(/Token index · big-endian = \d+/);
   });
 });
+
+// Fourth fix round (READ-M4 M4-4 c): "Last moved" is the last transfer, told apart by a fixture
+// where it is not the last version: issued, transferred to another lock, remade under that lock.
+describe('Mnft board with a remake after its transfer', () => {
+  beforeEach(() => {
+    const p = threeOwners();
+    // the second version under the third's lock: issued (UniPass), transferred (PW Lock), remade
+    const moved = structuredClone(p.versions[2].cell);
+    p.versions[1].cell = {
+      ...p.versions[1].cell,
+      lock: moved.lock,
+      ownerAddress: moved.ownerAddress,
+      ownerLockHash: moved.ownerLockHash,
+      lockName: moved.lockName,
+    };
+    vi.mocked(api.getItemProtocol).mockResolvedValue(p);
+  });
+  it('counts one transfer and dates "Last moved" by it', async () => {
+    render(<MnftItemDetailPage objectId={id} />);
+    await screen.findByRole('heading', { name: 'Class A #99' });
+    const rail = await screen.findByRole('region', { name: 'Metrics' });
+    await waitFor(() => expect(rail).toHaveTextContent('1 transfer since issue'));
+    const moved = within(rail).getByText('Last moved').parentElement!;
+    expect(moved).toHaveTextContent('#6,142,203');
+    expect(moved).not.toHaveTextContent('#6,143,203');
+  });
+});
