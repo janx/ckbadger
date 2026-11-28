@@ -1,6 +1,7 @@
 import type {
   ActivityProtocolAction,
   CollectionFeedContext,
+  ItemDelta,
   ItemFeedContext,
   ItemVersionCreatedBy,
 } from '@/lib/api';
@@ -47,6 +48,12 @@ export interface ItemFeedSubject {
   protocol?: 'dotbit';
   /** F2 identities (round 2): this standard's words for the API's coarse item action. */
   actionWords?: Readonly<Record<string, string>>;
+  /**
+   * An identity's standard as its item changes name it (`dotbit | bit_cell | did_ckb | dotcell`):
+   * what its feed's rows lead with is the identity of this standard and id (polish lane S; one id
+   * can be a `.bit Cell` and a did:ckb item at once). Required on an identity's own feed.
+   */
+  standard?: Extract<ItemDelta, { kind: 'identity' }>['standard'];
 }
 
 const sentence = (labels: string[]) =>

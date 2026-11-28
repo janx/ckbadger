@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { orderParticipants, participantsToShow, PARTICIPANT_LIMIT } from '@/lib/participant-order';
+import {
+  entityChange,
+  movesEntity,
+  orderParticipants,
+  participantsToShow,
+  PARTICIPANT_LIMIT,
+  type FeedEntity,
+} from '@/lib/participant-order';
+import type { ItemDelta } from '@/lib/api';
 
 const p = (id: string, ckbDelta: string) => ({ id, ckbDelta });
 const ids = (list: { id: string }[]) => list.map((x) => x.id);
@@ -61,5 +69,124 @@ describe('participantsToShow', () => {
   it('expanded, shows them all in display order', () => {
     const list = Array.from({ length: 8 }, (_, i) => p(`p${i}`, String(i % 2 ? i : -i)));
     expect(participantsToShow(list, true)).toEqual({ shown: orderParticipants(list), hidden: 0 });
+  });
+});
+
+// Polish lane S (closing P1-3): on an entity's own page a row's parties are ordered by the page's
+// entity first, by the one rule with the entity as its argument.
+describe('orderParticipants with the page’s entity', () => {
+  const T = '0x' + '77'.repeat(32);
+  const token = (delta: string) =>
+    ({ kind: 'token', typeScriptHash: T, delta, symbol: 'T', decimals: 0 }) as const;
+  const other = (delta: string) =>
+    ({
+      kind: 'token',
+      typeScriptHash: '0x' + '88'.repeat(32),
+      delta,
+      symbol: 'O',
+      decimals: 0,
+    }) as const;
+  const object = (id: string, delta: 1 | -1) =>
+    ({
+      kind: 'object',
+      objectId: id,
+      delta,
+      collection: null,
+      class: 'object',
+      composition: null,
+    }) as const;
+  const identity = (id: string, standard: 'did_ckb' | 'bit_cell', delta: 1 | -1) =>
+    ({ kind: 'identity', identityId: id, standard, delta, name: null }) as const;
+  const q = (id: string, ckbDelta: string, itemDeltas: ItemDelta[] = []) => ({
+    id,
+    ckbDelta,
+    itemDeltas,
+  });
+
+  it('a token’s page: who gave it, then who got it, largest change of it first; then the CKB rule', () => {
+    const list = [
+      q('ckb-out-big', '-900000000000'),
+      q('got-10', '1', [token('10')]),
+      q('ckb-in-big', '800000000000'),
+      q('gave-30', '-1', [token('-30')]),
+      q('got-20', '0', [token('20'), other('-5')]),
+      q('other-only', '-700000000000', [other('5')]),
+    ];
+    const entity: FeedEntity = { kind: 'token', typeHash: T };
+    expect(ids(orderParticipants(list, entity))).toEqual([
+      'gave-30',
+      'got-20',
+      'got-10',
+      'ckb-out-big',
+      'other-only',
+      'ckb-in-big',
+    ]);
+    // the same parties on a feed about no asset: the CKB rule alone
+    expect(ids(orderParticipants(list))).toEqual([
+      'ckb-out-big',
+      'other-only',
+      'gave-30',
+      'ckb-in-big',
+      'got-10',
+      'got-20',
+    ]);
+  });
+
+  it('a collection’s page: a party’s change is its count of the collection’s items, netted per item', () => {
+    const entity: FeedEntity = {
+      kind: 'object',
+      of: 'collection',
+      ids: new Set(['0xa', '0xb', '0xc']),
+    };
+    const list = [
+      q('foreign', '-100', [object('0xf', -1)]),
+      q('got-two', '0', [object('0xa', 1), object('0xb', 1)]),
+      q('swapped', '0', [object('0xc', -1), object('0xa', -1), object('0xa', 1)]),
+      q('got-one', '0', [object('0xc', 1), object('0xf', 1)]),
+    ];
+    // "swapped" gave 0xc (its 0xa netted to nothing): a giver of one
+    expect(ids(orderParticipants(list, entity))).toEqual([
+      'swapped',
+      'got-two',
+      'got-one',
+      'foreign',
+    ]);
+    expect(entityChange(list[2], entity)).toEqual({ gave: BigInt(1), got: BigInt(0) });
+  });
+
+  it('an identity’s page: the identity of its own standard, never another standard’s of one id', () => {
+    const id = '0x' + '44'.repeat(20);
+    const entity: FeedEntity = {
+      kind: 'identity',
+      of: 'item',
+      standard: 'did_ckb',
+      ids: new Set([id]),
+    };
+    expect(movesEntity(identity(id, 'did_ckb', 1), entity)).toBe(true);
+    expect(movesEntity(identity(id, 'bit_cell', 1), entity)).toBe(false);
+    const list = [
+      q('bit-cell', '-5', [identity(id, 'bit_cell', 1)]),
+      q('did', '0', [identity(id, 'did_ckb', 1)]),
+    ];
+    expect(ids(orderParticipants(list, entity))).toEqual(['did', 'bit-cell']);
+  });
+
+  it('over six, the five drawn are the entity’s holders first, then the largest |CKB delta|', () => {
+    const entity: FeedEntity = { kind: 'token', typeHash: T };
+    const list = [
+      q('c1', '-1000'),
+      q('c2', '2000'),
+      q('c3', '-3000'),
+      q('c4', '4000'),
+      q('c5', '-5000'),
+      q('c6', '6000'),
+      q('h1', '0', [token('-1')]),
+      q('h2', '1', [token('1')]),
+    ];
+    const view = participantsToShow(list, false, entity);
+    expect(ids(view.shown)).toEqual(['h1', 'h2', 'c5', 'c6', 'c4']);
+    expect(view.hidden).toBe(3);
+    // with no entity: the five largest by CKB, as before
+    expect(ids(participantsToShow(list, false).shown)).toEqual(['c5', 'c3', 'c6', 'c4', 'c2']);
   });
 });

@@ -92,7 +92,7 @@ describe('Shared asset feeds', () => {
         ...context,
       },
     }) as ItemActivity;
-  const cell = { kind: 'identity', protocolName: '.cell' } as const;
+  const cell = { kind: 'identity', standard: 'dotcell', protocolName: '.cell' } as const;
 
   // re-pinned on purpose (polish lane L, 6.2): a .cell action in the boards' voice, the vocabulary's (it was ".cell · edit records")
   it('names a .cell row by the protocol action the API attributes to this item (ID-C1, #5)', () => {
@@ -269,7 +269,7 @@ describe('Shared asset feeds', () => {
       <AssetFeed
         queryKey="dotbit:valar"
         scope="This identity's whole life"
-        item={{ kind: 'identity', protocol: 'dotbit' }}
+        item={{ kind: 'identity', standard: 'dotbit', protocol: 'dotbit' }}
         loadActivities={async () =>
           pagedRead({
             data: [own, neighbour],
@@ -687,18 +687,30 @@ describe('an item’s own feed never folds a row that acted on it (ruling 3, fol
     ],
     [
       'a .bit name',
-      { item: { kind: 'identity', protocol: 'dotbit' } },
+      { item: { kind: 'identity', standard: 'dotbit', protocol: 'dotbit' } },
       { protocolActions: ['dotbit:transfer_account'] },
     ],
-    ['a did:ckb', { item: { kind: 'identity', actionWords: IDENTITY_ACTION_WORDS.did_ckb } }, {}],
+    [
+      'a did:ckb',
+      {
+        item: { kind: 'identity', standard: 'did_ckb', actionWords: IDENTITY_ACTION_WORDS.did_ckb },
+      },
+      {},
+    ],
     [
       'a .bit Cell',
-      { item: { kind: 'identity', actionWords: IDENTITY_ACTION_WORDS.bit_cell } },
+      {
+        item: {
+          kind: 'identity',
+          standard: 'bit_cell',
+          actionWords: IDENTITY_ACTION_WORDS.bit_cell,
+        },
+      },
       {},
     ],
     [
       'a .cell name',
-      { item: { kind: 'identity', protocolName: '.cell' } },
+      { item: { kind: 'identity', standard: 'dotcell', protocolName: '.cell' } },
       { protocolActions: ['transfer'] },
     ],
   ];
@@ -727,7 +739,7 @@ describe('an item’s own feed never folds a row that acted on it (ruling 3, fol
     const own = (n: number) => itemRow(n, { protocolActions: ['dotbit:renew_account'] });
     feed([neighbour(0), neighbour(1), own(2), own(3)], {
       queryKey: 'dotbit-neighbours',
-      item: { kind: 'identity', protocol: 'dotbit' },
+      item: { kind: 'identity', standard: 'dotbit', protocol: 'dotbit' },
     });
     await waitFor(() => expect(drawn()).toEqual(['run of 2', 'row', 'row']));
     expect(document.querySelector('[data-role="activity-run"]')).toHaveClass('quiet');

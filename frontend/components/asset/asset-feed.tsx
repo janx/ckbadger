@@ -11,7 +11,13 @@ import type {
   ItemActivity,
   Transaction,
 } from '@/lib/api';
-import { ActivityRow, ActivityTitle, activityTitleText } from '@/components/activity/activity-row';
+import {
+  ActivityRow,
+  ActivityTitle,
+  activityTitleText,
+  type EntityItemName,
+} from '@/components/activity/activity-row';
+import type { FeedEntity } from '@/lib/participant-order';
 import { ActivityRuns, runSubject, type FeedRow } from '@/components/activity/activity-runs';
 import { ActivityReadError } from '@/components/activity-event-row';
 import { namesLock, partyIds, rowItems } from '@/lib/activity-parties';
@@ -534,8 +540,17 @@ export interface AssetFeedProps {
    * lock kind as its own column, and a batch of objects folded behind "+N more objects".
    */
   plain?: boolean;
-  /** F2 objects: the object a folded batch leads with (this page's item). */
+  /**
+   * F2 objects: this page's object, which a folded batch leads with. Its feed's rows state it
+   * (`itemContext.itemId`, the row's entity: polish lane S); a row that states another is refused.
+   */
   focusItemId?: string;
+  /**
+   * The name this page gives its own objects, as its list writes them (polish lane S, item 2: an
+   * m-NFT class's page, "Non-Fungible Santa Claus #276"): its rows name the collection's objects
+   * so. Absent: by their collection's name and id.
+   */
+  itemName?: EntityItemName;
   /** F2 objects (IV-14): every row of this feed is about one class (the token board's mark). */
   mark?: AssetClass;
   /**
@@ -594,6 +609,7 @@ function RecentAssetFeed({
   collection,
   plain = false,
   focusItemId,
+  itemName,
   mark,
   token,
   recent,
@@ -626,6 +642,7 @@ function RecentAssetFeed({
                     collection,
                     plain,
                     focusItemId,
+                    itemName,
                     mark,
                     focusTokenTypeHash: token?.typeHash,
                   })
@@ -649,9 +666,67 @@ interface FeedRowOptions {
   collection?: ThingProtocol;
   plain: boolean;
   focusItemId?: string;
+  itemName?: EntityItemName;
   mark?: AssetClass;
   /** A token page's token (`AssetFeedProps.token`): its amount leads each line (B4). */
   focusTokenTypeHash?: string;
+}
+
+/**
+ * What a row of an asset's own feed is about, its entity (polish lane S, closing P1-3: on dCKB's
+ * page the rows' lines named other assets and other people; on a class's page the row named
+ * another class's object), as the route draws the row's parties by it (`Focus`,
+ * crates/api/src/routes/activities.rs), read from what the route states of the row:
+ *
+ * - a token's feed: the token, by its type script's hash;
+ * - a collection's or an m-NFT class's feed: the items of it the row touched (its
+ *   `collectionContext`'s items), objects or identities of the collection's standard;
+ * - an item's own feed: the item (its `itemContext.itemId`), an object, or an identity of the
+ *   feed's standard (`ItemFeedSubject.standard`).
+ *
+ * Undefined on a feed about no asset.
+ */
+export function feedEntity(
+  a: GlobalActivity,
+  {
+    collection,
+    focusTokenTypeHash,
+    item,
+    focusItemId,
+  }: Pick<FeedRowOptions, 'collection' | 'focusTokenTypeHash' | 'item' | 'focusItemId'>
+): FeedEntity | undefined {
+  if (focusTokenTypeHash !== undefined) return { kind: 'token', typeHash: focusTokenTypeHash };
+  if (collection) {
+    const context = (a as CollectionFeedActivity).collectionContext;
+    if (!context) throw new Error(`${a.txHash}: collection feed row has no collection context`);
+    const ids = new Set(context.items.map((i) => i.id));
+    switch (collection) {
+      case 'spore':
+      case 'm-nft':
+        return { kind: 'object', of: 'collection', ids };
+      case 'dotbit':
+      case 'bit_cell':
+      case 'did_ckb':
+      case 'dotcell':
+        return { kind: 'identity', of: 'collection', standard: collection, ids };
+      default:
+        throw new Error(`${a.txHash}: a collection of ${collection} has no items of its own`);
+    }
+  }
+  if (item) {
+    const context = (a as ItemActivity).itemContext;
+    if (!context) throw new Error(`${a.txHash}: item feed row has no item context`);
+    if (focusItemId !== undefined && focusItemId.toLowerCase() !== context.itemId.toLowerCase())
+      throw new Error(
+        `${a.txHash}: the row is about ${context.itemId}, not this page's ${focusItemId}`
+      );
+    const ids = new Set([context.itemId]);
+    if (item.kind === 'object') return { kind: 'object', of: 'item', ids };
+    if (item.standard === undefined)
+      throw new Error(`${a.txHash}: an identity's feed names no standard for ${context.itemId}`);
+    return { kind: 'identity', of: 'item', standard: item.standard, ids };
+  }
+  return undefined;
 }
 
 /**
@@ -706,12 +781,14 @@ export function movedFeedAsset(
  */
 function feedActivityRow(
   a: GlobalActivity,
-  { item, collection, plain, focusItemId, mark, focusTokenTypeHash }: FeedRowOptions
+  { item, collection, plain, focusItemId, itemName, mark, focusTokenTypeHash }: FeedRowOptions
 ): FeedRow {
   let headline: ItemFeedHeadline | undefined;
   let notes: ReadonlyMap<string, string> | undefined;
   let movedAsset: boolean | undefined;
+  let entity: FeedEntity | undefined;
   try {
+    entity = feedEntity(a, { collection, focusTokenTypeHash, item, focusItemId });
     notes = item ? classCellNote(a as ItemActivity) : undefined;
     headline = item
       ? itemFeedHeadline(a as ItemActivity, item)
@@ -763,8 +840,8 @@ function feedActivityRow(
         mark={rowMark}
         showScriptDetails={!plain}
         foldObjects={plain}
-        focusItemId={focusItemId}
-        focusTokenTypeHash={focusTokenTypeHash}
+        entity={entity}
+        entityItemName={itemName}
         participantNotes={notes}
       />
     ),
@@ -792,6 +869,7 @@ function FullAssetFeed({
   collection,
   plain = false,
   focusItemId,
+  itemName,
   mark,
   initialTab = 'activities',
 }: AssetFeedProps & { initialTab?: FeedLayer }) {
@@ -853,6 +931,7 @@ function FullAssetFeed({
                       collection,
                       plain,
                       focusItemId,
+                      itemName,
                       mark,
                       focusTokenTypeHash: token?.typeHash,
                     })

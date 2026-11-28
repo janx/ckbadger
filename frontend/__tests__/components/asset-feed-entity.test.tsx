@@ -1,0 +1,446 @@
+// Polish lane S (closing P1-3): on an entity's own page a feed row leads with that entity.
+//
+// The closing blind review found, on four kinds of page: dCKB's rows listing five parties none of
+// whom moved dCKB (the token only in the last grey line); an m-NFT class's row "Transferred 1"
+// over "object 0x34d5b504…00009c departed +12 more objects", the object another class's, while the
+// list above names the class's objects "Non-Fungible Santa Claus #N"; a collection's phone row
+// "-1 object" with the object's id gone; a .bit name's registration row without the name.
+//
+// The route now draws the parties whose holding of the entity changed first (`Focus`, crates/api);
+// the page orders them first, by one ordering function with the entity as its argument
+// (`orderParticipants`), and names the entity's items on their lines.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { render, screen, waitFor, within } from '@/__tests__/utils/test-utils';
+import { AssetFeed } from '@/components/asset/asset-feed';
+import { mnftItemName } from '@/components/asset/collection-detail';
+import type { GlobalActivity, ItemDelta, PartyId } from '@/lib/api';
+import { pagedRead } from '@/__tests__/utils/paged-read';
+import { activityRead, ITEM_TYPE, type WrittenParty } from '@/__tests__/utils/activity-read';
+import { seededAddress } from '@/__tests__/utils/ckb-address';
+import { stubViewportFromMd } from '@/__tests__/utils/viewport';
+
+afterEach(() => vi.unstubAllGlobals());
+
+const TOKEN = '0x' + 'dc'.repeat(32);
+const OTHER_TOKEN = '0x' + 'ee'.repeat(32);
+
+/** The participant tag bits of the kinds of item a party moved (TAG_TOKEN, TAG_OBJECT, TAG_IDENTITY). */
+const KIND_TAG = { token: 1, object: 2, identity: 4 } as const;
+
+function party(seed: number, ckbDelta: string, itemDeltas: ItemDelta[]): WrittenParty {
+  const hex = seed.toString(16).padStart(2, '0');
+  return {
+    address: seededAddress(hex),
+    lockHash: '0x' + hex.repeat(32),
+    lockHashPrefix: null,
+    lockKind: 'Default Lock',
+    roles: [],
+    tags: itemDeltas.reduce((tags, item) => tags | KIND_TAG[item.kind], 0),
+    ckbDelta,
+    usedDelta: '0',
+    itemDeltas,
+    sent: ckbDelta.startsWith('-'),
+  };
+}
+
+const token = (delta: string, hash = TOKEN): ItemDelta => ({
+  kind: 'token',
+  typeScriptHash: hash,
+  delta,
+  symbol: hash === TOKEN ? 'dCKB' : 'ETH',
+  decimals: 0,
+});
+
+/** The parties' short ids as the route names every party, the drawn ones first. */
+function partyIds(drawn: WrittenParty[], undrawn: number): PartyId[] {
+  return [
+    ...drawn.map((p): PartyId => [p.lockHash!.slice(0, 42), p.tags | (p.sent ? 256 : 0)]),
+    ...Array.from(
+      { length: undrawn },
+      (_, i): PartyId => ['0x' + (0x900 + i).toString(16).padStart(40, '0'), 0]
+    ),
+  ];
+}
+
+/**
+ * A Godwoken-like row of nine parties as the route sends it for a token's own feed: the holders of
+ * the token drawn first (gave 30; got 20; got 10), then the two largest CKB changes, none of them
+ * holding the token; four parties not drawn. `holders`: how many parties' holdings of the token
+ * changed, over every party.
+ */
+function tokenRow(holders: number): GlobalActivity {
+  const drawn = [
+    party(1, '-100000000000', [token('5', OTHER_TOKEN)]),
+    party(2, '1', [token('20')]),
+    party(3, '99900000000', []),
+    party(4, '-1', [token('-30')]),
+    party(5, '0', [token('10')]),
+  ];
+  return activityRead({
+    txHash: '0x' + 'd7'.repeat(32),
+    blockNumber: 21_039_809,
+    txIndex: 4,
+    timestamp: '1795100000000',
+    isCellbase: false,
+    participants: drawn,
+    participantCount: 9,
+    partyIds: partyIds(drawn, 4),
+    feePayer: null,
+    items: [
+      {
+        kind: 'token',
+        typeScriptHash: TOKEN,
+        symbol: 'dCKB',
+        decimals: 0,
+        movement: 'transfer',
+        amount: '40',
+        parties: holders,
+      },
+      {
+        kind: 'token',
+        typeScriptHash: OTHER_TOKEN,
+        symbol: 'ETH',
+        decimals: 0,
+        movement: 'transfer',
+        amount: '5',
+        parties: 2,
+      },
+    ],
+    value: '99900000021',
+    typeCalls: [],
+    lockCalls: [],
+    recognizedTypes: [ITEM_TYPE.sudt],
+    protocolActions: [],
+  });
+}
+
+function tokenFeed(row: GlobalActivity, page: boolean) {
+  return render(
+    <AssetFeed
+      queryKey={`entity-token-${page}-${row.items?.[0] && 'parties' in row.items[0] ? row.items[0].parties : 0}`}
+      scope="Every transaction that moved dCKB"
+      plain
+      mark="tokens"
+      token={page ? { typeHash: TOKEN, symbol: 'dCKB', decimals: 0 } : undefined}
+      loadActivities={async () =>
+        pagedRead({ data: [row], total: 1, limit: 20, hasMore: false, nextCursor: null })
+      }
+      loadTransactions={vi.fn()}
+    />
+  );
+}
+
+/** The drawn parties' seeds, in the row's order. */
+function partyOrder(): string[] {
+  return [...document.querySelectorAll('[data-role="participant"] [data-party]')].map((el) =>
+    el.getAttribute('data-party')!.slice(2, 4)
+  );
+}
+
+describe('a token’s page: its row leads with the parties whose holding of the token changed', () => {
+  it('lists who gave it, then who got it, largest change of it first; then the CKB rule', async () => {
+    tokenFeed(tokenRow(3), true);
+    await screen.findByRole('article');
+    expect(partyOrder()).toEqual(['04', '02', '05', '01', '03']);
+    // every holder is drawn: the lines say what moved, and the rest is the way onward alone
+    const rest = document.querySelector('[data-role="participants-rest"]')!;
+    expect(rest).toHaveTextContent(/^4\smore participants on the transaction page/);
+    expect(within(rest as HTMLElement).queryByText('dCKB moved')).toBeNull();
+  });
+
+  it('says how much of it moved where some of its holders are not drawn', async () => {
+    tokenFeed(tokenRow(4), true);
+    const rest = await waitFor(() => {
+      const el = document.querySelector('[data-role="participants-rest"]');
+      expect(el).not.toBeNull();
+      return el as HTMLElement;
+    });
+    expect(rest).toHaveTextContent(/^40 dCKB moved · 4\smore participants on the transaction page/);
+  });
+
+  it('keeps the CKB rule on a feed that is about no token', async () => {
+    tokenFeed(tokenRow(3), false);
+    await screen.findByRole('article');
+    expect(partyOrder()).toEqual(['01', '04', '03', '02', '05']);
+  });
+});
+
+// An m-NFT class: its id is the class's 24 bytes; a token's id the class's and its index's 4.
+const CLASS = '0x8f67efedd50c61c9dd332defd4051f08a02d797700000014';
+const OTHER_CLASS = '0x34d5b504' + '00'.repeat(20);
+const classObject = (cls: string, index: number, delta: 1 | -1): ItemDelta => ({
+  kind: 'object',
+  objectId: cls + index.toString(16).padStart(8, '0'),
+  delta,
+  collection: { id: cls, name: null },
+  class: 'object',
+  composition: null,
+  role: 'mnft_token',
+  tokenIndex: index,
+});
+
+/**
+ * Block 20,183,370's shape: one transfer moved thirteen m-NFT tokens, twelve of another class and
+ * this class's #276; the other class's come first on each party's line.
+ */
+function classRow(): GlobalActivity {
+  const moved = (delta: 1 | -1) => [
+    ...Array.from({ length: 12 }, (_, i) => classObject(OTHER_CLASS, 0x90 + i, delta)),
+    classObject(CLASS, 276, delta),
+  ];
+  return {
+    ...activityRead({
+      txHash: '0x' + 'c4'.repeat(32),
+      blockNumber: 20_183_370,
+      txIndex: 2,
+      timestamp: '1786000000000',
+      isCellbase: false,
+      participants: [
+        party(0x11, '-175600000000', moved(-1)),
+        party(0x12, '175600000000', moved(1)),
+      ],
+      typeCalls: [],
+      lockCalls: [],
+      recognizedTypes: [ITEM_TYPE.spore],
+      protocolActions: [],
+    }),
+    collectionContext: {
+      action: 'transfer',
+      minted: 0,
+      burned: 0,
+      transferred: 1,
+      remadeSameLock: 0,
+      updated: 0,
+      items: [{ id: CLASS + (276).toString(16).padStart(8, '0'), change: 'transferred' }],
+    },
+  } as GlobalActivity;
+}
+
+function classFeed() {
+  return render(
+    <AssetFeed
+      queryKey="entity-class"
+      scope="This collection"
+      collection="m-nft"
+      plain
+      mark="objects"
+      recent={{ rows: 5, transactions: 3212 }}
+      itemName={(o) => mnftItemName('Non-Fungible Santa Claus', o, CLASS)}
+      loadActivities={async () =>
+        pagedRead({ data: [classRow()], total: 1, limit: 5, hasMore: false, nextCursor: null })
+      }
+      loadTransactions={vi.fn()}
+    />
+  );
+}
+
+describe('an m-NFT class’s page: a row names this class’s object, as its list does (item 2)', () => {
+  it('stands "Transferred 1" over the class’s one token, named by its class and index', async () => {
+    classFeed();
+    await screen.findByText('Transferred 1');
+    const lines = [...document.querySelectorAll('[data-role="participant"]')] as HTMLElement[];
+    expect(lines).toHaveLength(2);
+    for (const line of lines) {
+      const name = within(line).getByRole('link', { name: 'Non-Fungible Santa Claus #276' });
+      expect(name).toHaveAttribute('href', expect.stringContaining(`${CLASS}00000114`));
+      // no other class's object is named, and nothing opens them in place
+      expect(line.querySelectorAll('a[href*="/objects/"]')).toHaveLength(1);
+      expect(within(line).queryByRole('button', { name: /more objects/ })).toBeNull();
+      // what the transaction did to other collections: a count and the way there
+      const elsewhere = within(line).getByRole('link', {
+        name: /^12 objects of other collections/,
+      });
+      expect(elsewhere).toHaveAttribute(
+        'href',
+        expect.stringContaining(`/tx/0x${'c4'.repeat(32)}`)
+      );
+    }
+  });
+
+  it('names a class’s token by its index alone where the class has no name', () => {
+    const o = classObject(CLASS, 7, 1) as Extract<ItemDelta, { kind: 'object' }>;
+    expect(mnftItemName(null, o, CLASS)).toBe('#7');
+    expect(() => mnftItemName('X', { ...o, tokenIndex: undefined }, CLASS)).toThrow(
+      'states no tokenIndex'
+    );
+  });
+});
+
+// Lane S, item 3: a collection's phone row read "-1 object [BTC+CKB]", the object's id and link
+// gone; it keeps the object's identity (a cluster: its name and shortened id; a class: its name).
+describe('a collection’s page on a phone keeps each object’s identity (item 3)', () => {
+  it('draws the class’s token by its name, not a count chip', async () => {
+    stubViewportFromMd(false);
+    classFeed();
+    await screen.findByText('Transferred 1');
+    expect(document.querySelector('[data-role="object-count"]')).toBeNull();
+    const line = document.querySelector('[data-role="participant"]') as HTMLElement;
+    const name = within(line).getByRole('link', { name: 'Non-Fungible Santa Claus #276' });
+    expect(name.closest('[data-role="item"]')).not.toHaveClass('hidden');
+  });
+
+  it('draws a cluster’s spore by its cluster’s name and its id', async () => {
+    stubViewportFromMd(false);
+    const spore = '0x' + 'b8'.repeat(32);
+    const sporeDelta = (delta: 1 | -1): ItemDelta => ({
+      kind: 'object',
+      objectId: spore,
+      delta,
+      collection: { id: '0x' + 'b0'.repeat(32), name: '拯救民主' },
+      class: 'object',
+      composition: 'btc_ckb',
+      role: 'spore',
+    });
+    const row = {
+      ...activityRead({
+        txHash: '0x' + 'c5'.repeat(32),
+        blockNumber: 19_221_897,
+        txIndex: 1,
+        timestamp: '1777000000000',
+        isCellbase: false,
+        participants: [
+          party(0x21, '-28800000000', [sporeDelta(-1)]),
+          party(0x22, '28800000000', [sporeDelta(1)]),
+        ],
+        typeCalls: [],
+        lockCalls: [],
+        recognizedTypes: [ITEM_TYPE.spore],
+        protocolActions: [],
+      }),
+      collectionContext: {
+        action: 'transfer',
+        minted: 0,
+        burned: 0,
+        transferred: 1,
+        remadeSameLock: 0,
+        updated: 0,
+        items: [{ id: spore, change: 'transferred' }],
+      },
+    } as GlobalActivity;
+    render(
+      <AssetFeed
+        queryKey="entity-cluster-phone"
+        scope="This collection"
+        collection="spore"
+        plain
+        mark="objects"
+        recent={{ rows: 5, transactions: 2 }}
+        loadActivities={async () =>
+          pagedRead({ data: [row], total: 1, limit: 5, hasMore: false, nextCursor: null })
+        }
+        loadTransactions={vi.fn()}
+      />
+    );
+    await screen.findByText('Transferred 1');
+    expect(document.querySelector('[data-role="object-count"]')).toBeNull();
+    const links = [
+      ...document.querySelectorAll('[data-role="participant"] a[href*="/objects/"]'),
+    ] as HTMLElement[];
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      expect(link.closest('[data-role="item"]')).not.toHaveClass('hidden');
+      expect(link.closest('[data-role="item"]')).toHaveTextContent(/^拯救民主 0xb8b8/);
+    }
+  });
+});
+
+// D11: on 21523.bit's page the row of its own registration drew eight other names and not its own.
+describe('an identity’s page: its row leads with the party the identity went to', () => {
+  it('draws that party first, and the page’s name first on its line', async () => {
+    const own = '0x' + '00'.repeat(3) + '6c18b43833ffdfbdd5aba20c28c9affdc6';
+    const name = (n: number, id = '0x' + n.toString(16).padStart(40, '0')): ItemDelta => ({
+      kind: 'identity',
+      identityId: id,
+      standard: 'dotbit',
+      delta: 1,
+      name: `${n}.bit`,
+    });
+    const drawn = [
+      party(0x31, '-399400000000', []),
+      party(0x32, '43200000000', [name(21565), name(21531)]),
+      party(0x33, '43200000000', [name(21535), name(21571)]),
+      party(0x34, '43200000000', [name(21527), name(21561)]),
+      party(0x35, '43100000000', [name(21568), name(21523, own)]),
+    ];
+    const row = {
+      ...activityRead({
+        txHash: '0x' + 'e1'.repeat(32),
+        blockNumber: 8_864_628,
+        txIndex: 1,
+        timestamp: '1672300000000',
+        isCellbase: false,
+        participants: drawn,
+        participantCount: 31,
+        partyIds: partyIds(drawn, 26),
+        feePayer: null,
+        items: drawn
+          .flatMap((p) => p.itemDeltas)
+          .map((d) => ({
+            ...(d as Extract<ItemDelta, { kind: 'identity' }>),
+            movement: 'mint' as const,
+            parties: 1,
+          })),
+        value: '172700000000',
+        typeCalls: [],
+        lockCalls: [],
+        recognizedTypes: [ITEM_TYPE.dotbit],
+        protocolActions: [],
+      }),
+      itemContext: {
+        itemId: own,
+        action: 'mint',
+        protocolActions: ['dotbit:confirm_proposal'],
+        ringRelink: null,
+        actedOn: 'self',
+        createdCell: null,
+        consumedCell: null,
+      },
+    } as GlobalActivity;
+    render(
+      <AssetFeed
+        queryKey="entity-dotbit"
+        scope="Its whole life"
+        item={{ kind: 'identity', standard: 'dotbit', protocol: 'dotbit' }}
+        loadActivities={async () =>
+          pagedRead({ data: [row], total: 1, limit: 20, hasMore: false, nextCursor: null })
+        }
+        loadTransactions={vi.fn()}
+      />
+    );
+    await screen.findByRole('article');
+    expect(partyOrder()[0]).toBe('35');
+    const first = document.querySelector('[data-role="participant"]') as HTMLElement;
+    const names = [...first.querySelectorAll('[data-role="item"] a')].map((a) => a.textContent);
+    expect(names).toEqual(['21523.bit', '21568.bit']);
+  });
+
+  it('refuses in its place an identity feed that names no standard', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const row = {
+      ...tokenRow(3),
+      itemContext: {
+        itemId: '0x' + '44'.repeat(20),
+        action: 'transfer',
+        protocolActions: [],
+        ringRelink: null,
+        actedOn: 'self',
+        createdCell: null,
+        consumedCell: null,
+      },
+    } as GlobalActivity;
+    render(
+      <AssetFeed
+        queryKey="entity-no-standard"
+        scope="Its whole life"
+        item={{ kind: 'identity', actionWords: { transfer: 'Transferred' } }}
+        loadActivities={async () =>
+          pagedRead({ data: [row], total: 1, limit: 20, hasMore: false, nextCursor: null })
+        }
+        loadTransactions={vi.fn()}
+      />
+    );
+    expect(await screen.findByTestId('activity-read-error')).toHaveTextContent(
+      "an identity's feed names no standard"
+    );
+  });
+});
