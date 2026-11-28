@@ -154,6 +154,25 @@ it('refuses in its place a row about another object than its page’s', async ()
   );
 });
 
+// Second fix round (READ-S2 S2-8): a page's object named to a feed about no item is refused, not
+// ignored (no entity, no check: the row read as a feed about no asset).
+it('refuses a page’s object given to a feed about no item', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  render(
+    <AssetFeed
+      queryKey="plain-object-no-item"
+      scope="Its whole life"
+      plain
+      focusItemId={obj(2, 1).objectId}
+      loadActivities={async () => ({ ...page, data: [about(2)] })}
+      loadTransactions={async () => ({ ...page, data: [] })}
+    />
+  );
+  expect(await screen.findByTestId('activity-read-error')).toHaveTextContent(
+    `the feed names the page's object ${obj(2, 1).objectId}, but it is about no item`
+  );
+});
+
 // L6 (responsive plan, B#12): below md a participant is one line — party, lock, a count chip for
 // its objects that opens them in place, the amount and occupied — and every participant is kept.
 describe('phone form of a collection activity entry (L6)', () => {

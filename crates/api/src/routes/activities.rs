@@ -2639,7 +2639,7 @@ mod tests {
     /// READ-S S3: the rank's other half. Ten parties, eight of them holders of the token: the five
     /// a token's feed draws are the five largest changes of it (110, 40, 30, 20, then one of three
     /// at 6), not the holders with the largest CKB changes; of the three at 6 the larger CKB change
-    /// (two at 700 CKB, one at 500), and of the two equal ones the earlier party. A party whose
+    /// (two at 7,000 CKB, one at 5,000), and of the two equal ones the earlier party. A party whose
     /// deltas net to 2 (10 in, 8 out) ranks by 2, not 18. The global rank draws the five largest
     /// CKB changes.
     #[test]

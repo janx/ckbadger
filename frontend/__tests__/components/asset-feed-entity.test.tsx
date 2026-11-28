@@ -280,7 +280,10 @@ function classFeed() {
       plain
       mark="objects"
       recent={{ rows: 5, transactions: 3212 }}
-      itemName={(o, form) => mnftItemName('Non-Fungible Santa Claus', o, form)}
+      itemName={{
+        collectionId: CLASS,
+        name: (o, form) => mnftItemName('Non-Fungible Santa Claus', o, form),
+      }}
       loadActivities={async () =>
         pagedRead({ data: [classRow()], total: 1, limit: 5, hasMore: false, nextCursor: null })
       }
@@ -643,8 +646,38 @@ describe('an object’s own page: its rows lead with the object (S8)', () => {
       },
     } as GlobalActivity;
   }
+  /**
+   * The class issuing a batch (READ-S2 S2-5): the page's token, two more of its class and one of
+   * another class, from one party to another.
+   */
+  function tokenBatchRow(): GlobalActivity {
+    const batch = (delta: 1 | -1) => [
+      classObject(CLASS, 276, delta),
+      classObject(CLASS, 277, delta),
+      classObject(OTHER_CLASS, 5, delta),
+      classObject(CLASS, 1400, delta),
+    ];
+    return {
+      ...tokenPageRow(),
+      ...activityRead({
+        txHash: '0x' + 'ca'.repeat(32),
+        blockNumber: 17_280_498,
+        txIndex: 1,
+        timestamp: '1757900001000',
+        isCellbase: false,
+        participants: [
+          party(0x54, '-1000', batch(-1), '-53200000000'),
+          party(0x55, '999', batch(1), '53200000000'),
+        ],
+        typeCalls: [],
+        lockCalls: [],
+        recognizedTypes: [ITEM_TYPE.spore],
+        protocolActions: [],
+      }),
+    } as GlobalActivity;
+  }
   // the token's own page's feed, as mnft-detail passes it
-  const tokenPage = () =>
+  const tokenPage = (row = tokenPageRow()) =>
     render(
       <AssetFeed
         queryKey="entity-token-page"
@@ -653,10 +686,13 @@ describe('an object’s own page: its rows lead with the object (S8)', () => {
         plain
         mark="objects"
         focusItemId={TOKEN_ID}
-        itemName={(o, form) => mnftItemName('Non-Fungible Santa Claus', o, form)}
+        itemName={{
+          collectionId: CLASS,
+          name: (o, form) => mnftItemName('Non-Fungible Santa Claus', o, form),
+        }}
         loadActivities={async () =>
           pagedRead({
-            data: [tokenPageRow()],
+            data: [row],
             total: 1,
             limit: 20,
             hasMore: false,
@@ -680,6 +716,36 @@ describe('an object’s own page: its rows lead with the object (S8)', () => {
     expect(
       within(giver).getByRole('link', { name: 'Non-Fungible Santa Claus #276' })
     ).toHaveAttribute('href', expect.stringContaining(TOKEN_ID));
+  });
+
+  // READ-S2 S2-5: the class issues in batches, and its other tokens on the line read "object
+  // 0x8f67efed…000115" beside "Non-Fungible Santa Claus #276": every token of the page's class is
+  // named by the one writer, the page's own first; another class's keeps its id
+  it('names the other tokens of the page’s class by the class, the page’s own first', async () => {
+    tokenPage(tokenBatchRow());
+    await screen.findByText('Transferred');
+    const giver = document.querySelector('[data-role="participant"]') as HTMLElement;
+    fireEvent.click(within(giver).getByRole('button', { name: /^\+3\smore\sobjects$/ }));
+    expect(objectLine(giver).filter((p) => p.startsWith('item:'))).toEqual([
+      'item:Non-Fungible Santa Claus #276 departed',
+      'item:Non-Fungible Santa Claus #277 departed',
+      'item:object 0x34d5b504…000005 departed',
+      'item:Non-Fungible Santa Claus #1,400 departed',
+    ]);
+  });
+
+  it('names them by their numbers on a phone', async () => {
+    stubViewportFromMd(false);
+    tokenPage(tokenBatchRow());
+    await screen.findByText('Transferred');
+    const giver = document.querySelector('[data-role="participant"]') as HTMLElement;
+    fireEvent.click(within(giver).getByRole('button', { name: /^\+3\smore\sobjects$/ }));
+    expect(objectLine(giver).filter((p) => p.startsWith('item:'))).toEqual([
+      'item:#276 departed',
+      'item:#277 departed',
+      'item:object 0x34d5b504…000005 departed',
+      'item:#1,400 departed',
+    ]);
   });
 
   it('keeps the object’s number and its link on a phone, beside its bytes', async () => {
@@ -731,13 +797,108 @@ describe('an object’s own page: its rows lead with the object (S8)', () => {
     const giver = document.querySelector('[data-role="participant"]') as HTMLElement;
     expect(objectLine(giver)).toEqual(['item:0xb8b8…b89c departed', 'occupied:occupied −217 B']);
   });
+
+  // READ-S2 S2-2: below sm the quiet tier was the page's object's, taken off every object on the
+  // line: a batch of the cluster's spores of one tier stated no tier for the others, and with one
+  // of another tier one neighbour carried its chip and the other none. Only the page's own object
+  // is quiet; the line's one badge stays unless the page's object is the line's only object.
+  describe('a batch on a Spore’s own page, on a phone (S2-2)', () => {
+    const [a, b] = ['0x' + 'c1'.repeat(32), '0x' + 'c3'.repeat(32)];
+    const batchPage = (aTier: CompositionTier) => {
+      stubViewportFromMd(false);
+      const batch = (delta: 1 | -1) => [
+        spore(SPORE, delta, 'btc_ckb'),
+        spore(a, delta, aTier),
+        spore(b, delta, 'btc_ckb'),
+      ];
+      render(
+        <AssetFeed
+          queryKey={`entity-spore-batch-${aTier}`}
+          scope="This object's whole life"
+          item={{ kind: 'object', actionWords: { transfer: 'Transferred' } }}
+          plain
+          mark="objects"
+          focusItemId={SPORE}
+          loadActivities={async () =>
+            pagedRead({
+              data: [
+                {
+                  ...activityRead({
+                    txHash: '0x' + 'c9'.repeat(32),
+                    blockNumber: 19_221_900,
+                    txIndex: 1,
+                    timestamp: '1777000003000',
+                    isCellbase: false,
+                    participants: [
+                      party(0x27, '-1000', batch(-1), '-65100000000'),
+                      party(0x28, '999', batch(1), '65100000000'),
+                    ],
+                    typeCalls: [],
+                    lockCalls: [],
+                    recognizedTypes: [ITEM_TYPE.spore],
+                    protocolActions: [],
+                  }),
+                  itemContext: {
+                    itemId: SPORE,
+                    action: 'transfer',
+                    protocolActions: [],
+                    ringRelink: null,
+                    actedOn: 'self',
+                    createdCell: null,
+                    consumedCell: null,
+                  },
+                } as GlobalActivity,
+              ],
+              total: 1,
+              limit: 20,
+              hasMore: false,
+              nextCursor: null,
+            })
+          }
+          loadTransactions={vi.fn()}
+        />
+      );
+    };
+    const openedGiver = async () => {
+      await screen.findByText('Transferred');
+      const giver = document.querySelector('[data-role="participant"]') as HTMLElement;
+      fireEvent.click(within(giver).getByRole('button', { name: /^\+2\smore\sobjects$/ }));
+      return giver;
+    };
+
+    it('keeps the line’s one badge where every object shares the page object’s tier', async () => {
+      batchPage('btc_ckb');
+      const giver = await openedGiver();
+      expect(objectLine(giver).filter((p) => /^(item|composition):/.test(p))).toEqual([
+        'item:0xb8b8…b89c departed',
+        'item:拯救民主 0xc1c1c1c1…c1c1c1 departed',
+        'item:拯救民主 0xc3c3c3c3…c3c3c3 departed',
+        'composition:BTC+CKB',
+      ]);
+    });
+
+    it('keeps another object’s chip of the page object’s tier where the line’s tiers differ', async () => {
+      batchPage('pure_ckb');
+      const giver = await openedGiver();
+      const badges = [...giver.querySelectorAll('[data-composition]')].map((badge) => [
+        badge.closest('[data-role="item"]')?.querySelector('a')?.textContent,
+        badge.getAttribute('data-composition'),
+      ]);
+      expect(badges).toEqual([
+        ['0xc1c1c1c1…c1c1c1', 'pure_ckb'],
+        ['0xc3c3c3c3…c3c3c3', 'btc_ckb'],
+      ]);
+    });
+  });
 });
 
 // READ-S S5: on a collection's page an object counts as "of other collections" only where its own
 // collection is not the page's: the cluster's own cell, moving in the transaction, stayed on no
 // line and was counted "1 object of other collections".
 describe('a collection’s page counts only other collections’ objects as theirs (S5)', () => {
-  it('keeps the cluster’s own cell on the line by its name', async () => {
+  // re-pinned on purpose (READ-S2 S2-6): the cell stays on the line by its role, "the cluster’s
+  // cell", linked to the cluster's page (it read as a spore of the cluster, "拯救民主 0xb0b0…")
+  it('keeps the cluster’s own cell on the line by its role', async () => {
     const other = '0x' + 'd1'.repeat(32);
     const cell = (delta: 1 | -1): ItemDelta => ({
       kind: 'object',
@@ -794,13 +955,17 @@ describe('a collection’s page counts only other collections’ objects as thei
     // the party that gave the cluster's cell and the other cluster's spore: the cell on its line
     // by its name, the spore counted
     const giver = line('25');
-    expect(giver.querySelector(`a[href*="${CLUSTER_ID}"]`)).toHaveTextContent(/^0xb0b0/);
+    expect(giver.querySelector(`a[href$="/clusters/${CLUSTER_ID}"]`)).toHaveTextContent(
+      'the cluster’s cell'
+    );
     expect(elsewhere(giver)).toBe('1 object of other collections →');
     // the party that got the minted spore, the cell and the other spore: the cell is the batch's
     // second object of this collection, opened in place, never counted as another collection's
     const getter = line('26');
     expect(elsewhere(getter)).toBe('1 object of other collections →');
     fireEvent.click(within(getter).getByRole('button', { name: /^\+1\smore\sobject$/ }));
-    expect(getter.querySelector(`a[href*="${CLUSTER_ID}"]`)).not.toBeNull();
+    expect(getter.querySelector(`a[href$="/clusters/${CLUSTER_ID}"]`)).toHaveTextContent(
+      'the cluster’s cell'
+    );
   });
 });

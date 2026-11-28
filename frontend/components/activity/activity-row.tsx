@@ -67,6 +67,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { ROW_LINE_PX, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { WIDEST_AGE, WIDEST_BLOCK_NUMBER, WIDEST_TX_VALUE_SUMMARY } from '@/lib/list-bounds';
 import { useFromSm } from '@/hooks/useFromMd';
+import { headlineSaysLine, type HeadlineSays } from '@/lib/feed-headlines';
 export type ActivityParticipant = ParticipantInfo & { lockKind?: string | null };
 // T7: 8 px padding, 2 px between the headline line and the participant lines.
 const ROW_CLASS = 'flex flex-col gap-0.5 border-b border-row-rule py-2 transition-colors';
@@ -639,34 +640,43 @@ interface ProtocolLineGroup {
   key: string;
   first: ProtocolActionView;
   count: number;
+  /** The actions it stands for, `first` the first of them. */
+  members: ProtocolActionView[];
   /** Whether its line names its action (`groupProtocolLines`). */
   named: boolean;
 }
 
 /**
- * The actions in lines, each line named by its label unless the headline says its action: under
- * the activity's own headline, its primary action (`isPrimary`, the action that headline names);
- * under a feed's own headline (an item's, a collection's), every action it was built from
- * (`said`, `ItemFeedHeadline.said`: polish lane S, item 4, and READ-S S1), and no other. There the
- * row said its action twice: "Registered · .bit · Registered ×17" on a .bit name's page, the
- * transaction's seventeen other registrations, whose names its parties' lines carry and whose
- * whole the transaction page states. A line named by nothing and with no facts says nothing.
+ * The actions in lines, each line named by its label unless the headline says it: under the
+ * activity's own headline, its primary action (`isPrimary`, the action that headline names); under
+ * a feed's own headline (an item's, a collection's), what that headline says (`HeadlineSays`:
+ * polish lane S, item 4, READ-S S1 and READ-S2 S2-3), and no other. There the row said its action
+ * twice: "Registered · .bit · Registered ×17" on a .bit name's page, the transaction's seventeen
+ * other registrations, whose names its parties' lines carry and whose whole the transaction page
+ * states. A line named by nothing and with no facts says nothing; an unnamed line's facts stand
+ * first, right after the headline that says its action, never after another line, where they read
+ * as that line's ("Ring pointer changed · .cell · Registered · for old.cell", "DAO Deposit · .bit ·
+ * Records edited · 500 CKB locked": READ-S2 S2-3).
  */
 function groupProtocolLines(
   actions: ProtocolActionView[],
-  said: ReadonlySet<string> | undefined
+  says: HeadlineSays | undefined
 ): ProtocolLineGroup[] {
   const groups: ProtocolLineGroup[] = [];
   for (const a of actions) {
     // under a feed's own headline the primary action is no line apart: lines that read alike are
     // one, "×2" (a Spore's two RGB++ transfers read as two lines of the same words)
-    const named = said === undefined ? !a.isPrimary : !said.has(a.action);
-    const key = said === undefined ? a.lineKey : JSON.stringify([named, a.readKey]);
+    const key = says === undefined ? a.lineKey : a.readKey;
     const same = groups.find((g) => g.key === key);
-    if (same) same.count += 1;
-    else groups.push({ key, first: a, count: 1, named });
+    if (same) {
+      same.count += 1;
+      same.members.push(a);
+    } else groups.push({ key, first: a, count: 1, members: [a], named: true });
   }
-  return groups;
+  for (const g of groups)
+    g.named =
+      says === undefined ? !g.first.isPrimary : !headlineSaysLine(says, g.first.action, g.count);
+  return [...groups.filter((g) => !g.named), ...groups.filter((g) => g.named)];
 }
 
 /** A group's inline parts: its facts, led by its label unless the headline says its action. */
@@ -689,7 +699,8 @@ function inlineProtocolRuns(groups: ProtocolLineGroup[]): DottedGroup[] {
 function protocolRunSummary(
   actions: ProtocolActionView[],
   primaryAction: string | null,
-  said: ReadonlySet<string> | undefined
+  groups: ProtocolLineGroup[],
+  says: HeadlineSays | undefined
 ): DottedGroup[] {
   const one = actions.every((a) => a.action === actions[0].action);
   const amounts = actions.map((a) => a.facts.find((f) => f.kind === 'capacity'));
@@ -701,7 +712,7 @@ function protocolRunSummary(
   return [
     detailRun([
       one &&
-        (said === undefined ? actions[0].action !== primaryAction : !said.has(actions[0].action)) &&
+        (says === undefined ? actions[0].action !== primaryAction : groups[0].named) &&
         actions[0].label,
       count,
     ]),
@@ -781,9 +792,12 @@ function ProtocolActionLine({
 function ProtocolActionList({
   actions,
   groups,
+  nameEvery,
 }: {
   actions: ProtocolActionView[];
   groups: ProtocolLineGroup[];
+  /** Under the activity's own headline a mixed list names every line, its primary's too. */
+  nameEvery: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const one = actions.every((a) => a.action === actions[0].action);
@@ -811,7 +825,7 @@ function ProtocolActionList({
             <ProtocolActionLine
               key={g.key}
               group={g}
-              named={!one}
+              named={!one && (nameEvery || g.named)}
               labelChars={labelChars}
               amountWidth={amountWidth}
             />
@@ -964,15 +978,18 @@ function partyKey(p: ParticipantInfo, i: number): string {
 }
 
 /**
- * The name a page gives the objects of its own entity, as its own list writes them (polish lane S,
+ * The name a page gives the objects of one collection, as its own list writes them (polish lane S,
  * item 2: an m-NFT class's page names its tokens "Non-Fungible Santa Claus #276", and its feed
- * wrote "object 0x8f67efed…000114"): in `full` from sm, its `number` alone below it (item 3: a
- * phone line keeps the object's number, the class's name being the page's title).
+ * wrote "object 0x8f67efed…000114"): every object whose collection is `collectionId` (an object's
+ * `collection.id`, the API's own) is named by `name`, in `full` from sm, its `number` alone below
+ * it (item 3: a phone line keeps the object's number, the class's name being the page's title). A
+ * class's page names its tokens so, and a token's page its class's, its own and the others the
+ * class issued with it (READ-S2 S2-5: they read "object 0x8f67efed…000115" beside its own name).
  */
-export type EntityItemName = (
-  item: Extract<ItemDelta, { kind: 'object' }>,
-  form: 'full' | 'number'
-) => string;
+export interface EntityItemName {
+  collectionId: string;
+  name: (item: Extract<ItemDelta, { kind: 'object' }>, form: 'full' | 'number') => string;
+}
 
 /** One Layer-2 fact as one item of the participant line: it wraps whole, never inside. */
 function ItemOnLine({
@@ -982,16 +999,16 @@ function ItemOnLine({
   className,
   name,
   bare = false,
-  quietTier = null,
+  quiet = false,
 }: {
   item: ItemDelta;
   tone: 'plain' | 'sign';
   /** False when the line says its objects' one shared tier once (`lineCompositionTier`). */
   showComposition: boolean;
-  /** A tier whose chip goes (`ParticipantLine`'s quiet tier): it never changes on the page. */
-  quietTier?: CompositionTier | null;
+  /** Its chip goes: it never changes on the page (`ParticipantLine`'s quiet objects). */
+  quiet?: boolean;
   className?: string;
-  /** An object of the page's entity, by the name its page gives it (`EntityItemName`). */
+  /** An object of the collection the page names, by that name (`EntityItemName`). */
   name?: string;
   /** An object of the collection the page is about, on a phone: by its own number or id alone. */
   bare?: boolean;
@@ -1002,10 +1019,7 @@ function ItemOnLine({
         item={item}
         size={bare ? 'tight' : 'row'}
         tone={tone}
-        showComposition={
-          showComposition &&
-          !(quietTier !== null && item.kind === 'object' && item.composition === quietTier)
-        }
+        showComposition={showComposition && !quiet}
         name={name}
         bare={bare}
       />
@@ -1055,7 +1069,7 @@ function ItemsOnLine({
   entity,
   entityItemName,
   phone,
-  quietTier,
+  quiet,
   txHash,
   itemTone,
   showComposition,
@@ -1068,8 +1082,8 @@ function ItemsOnLine({
   entityItemName?: EntityItemName;
   /** A collection's own page below sm: its objects by their own number or id alone. */
   phone: boolean;
-  /** The tier whose chip goes (`ParticipantLine`'s quiet tier), or null. */
-  quietTier: CompositionTier | null;
+  /** Whether an object's chip goes below sm (`ParticipantLine`'s quiet objects). */
+  quiet: (item: ItemDelta) => boolean;
   /** The row's transaction: the way to what it did to other collections. */
   txHash: string;
   itemTone: 'plain' | 'sign';
@@ -1095,6 +1109,19 @@ function ItemsOnLine({
       )
     : [];
   const line = [...items.filter(own), ...items.filter((i) => !own(i) && !elsewhere.includes(i))];
+  // an object of the collection the page names (`EntityItemName`): by that name, in its number
+  // alone on a phone, as the page's own
+  const pageNamed = (i: ItemDelta): i is Extract<ItemDelta, { kind: 'object' }> =>
+    i.kind === 'object' &&
+    entityItemName !== undefined &&
+    i.collection?.id.toLowerCase() === entityItemName.collectionId.toLowerCase();
+  // the cluster's own cell on its page, by its role, never as one of its spores reads (READ-S2
+  // S2-6: "Genes 0x7777…7777 departed")
+  const clusterCell = (i: ItemDelta) =>
+    pageCollection !== null &&
+    i.kind === 'object' &&
+    i.role === 'cluster' &&
+    i.objectId.toLowerCase() === pageCollection;
   const objects = line.filter((i) => i.kind === 'object');
   const foldable = foldObjects && objects.length >= 2;
   const folded = foldable && !open;
@@ -1109,14 +1136,18 @@ function ItemsOnLine({
           item={item}
           tone={itemTone}
           showComposition={showComposition}
-          quietTier={quietTier}
+          quiet={quiet(item)}
           className={className}
           name={
-            item.kind === 'object' && own(item)
-              ? entityItemName?.(item, phone ? 'number' : 'full')
-              : undefined
+            clusterCell(item)
+              ? 'the cluster’s cell'
+              : pageNamed(item)
+                ? entityItemName?.name(item, phone ? 'number' : 'full')
+                : undefined
           }
-          bare={phone && item.kind === 'object' && own(item)}
+          bare={
+            phone && item.kind === 'object' && (own(item) || pageNamed(item) || clusterCell(item))
+          }
         />
       ))}
       {/* the rest of the batch inside the line: FoldToggle's inline form, which stays and folds
@@ -1219,19 +1250,16 @@ function ParticipantLine({
   // collection's head states its composition, an object's page its own
   const phoneObjectsPage = objectEntity(entity) && !fromSm;
   // the chip that goes below sm is the one that never changes on the page (READ-S S2): on a
-  // collection's, the tier every live object of it shares (`sharedTier`; none where its objects
-  // differ, a mixed cluster, the Sole Spores, and then each object keeps its own); on an object's
-  // own page, its object's (READ-S S8)
-  const pageObject = p.itemDeltas.find(
-    (i) => i.kind === 'object' && entity !== undefined && movesEntity(i, entity)
-  );
-  const quietTier = !phoneObjectsPage
-    ? null
-    : collectionEntity(entity)
-      ? (sharedTier ?? null)
-      : pageObject?.kind === 'object'
-        ? (pageObject.composition ?? null)
-        : null;
+  // collection's, an object of the tier every live object of it shares (`sharedTier`; none where
+  // its objects differ, a mixed cluster, the Sole Spores, and then each object keeps its own); on
+  // an object's own page, its own object's alone (READ-S S8): another object's tier is that
+  // object's fact (READ-S2 S2-2: a batch of the cluster's spores stated no tier for the others)
+  const quiet = (i: ItemDelta): boolean =>
+    phoneObjectsPage &&
+    i.kind === 'object' &&
+    (collectionEntity(entity)
+      ? sharedTier !== null && sharedTier !== undefined && i.composition === sharedTier
+      : entity !== undefined && movesEntity(i, entity));
   const showComposition = lineTier === null;
   const lock = partyLock(p);
   const party = (
@@ -1326,14 +1354,16 @@ function ParticipantLine({
         entity={entity}
         entityItemName={entityItemName}
         phone={phoneObjectsPage}
-        quietTier={quietTier}
+        quiet={quiet}
         txHash={txHash}
         itemTone={itemTone}
         showComposition={showComposition}
         className={phoneObjects ? 'hidden md:inline-flex' : undefined}
         controls={lineId}
       />
-      {lineTier !== null && lineTier !== quietTier && (
+      {/* the line's one tier, unless every object on it is quiet (on an object's own page: it
+          is the line's only object) */}
+      {lineTier !== null && !p.itemDeltas.every(quiet) && (
         <span data-role="composition" className="inline-flex">
           <CompositionBadge tier={lineTier} size="sm" />
         </span>
@@ -1461,7 +1491,7 @@ function partiesShown<T extends ActivityParticipant>(
   const { shown, hidden } = participantsToShow(
     others.filter((p) => !changedNothing(p, notes)),
     expanded,
-    entity
+    entity && { entity, txHash }
   );
   return {
     focus,
@@ -1515,7 +1545,7 @@ function undrawnTokenMoved(
     );
   const zero = BigInt(0);
   const holdersDrawn = drawn.filter((p) => {
-    const { gave, got } = entityChange(p, entity);
+    const { gave, got } = entityChange(p, { entity, txHash: activity.txHash });
     return gave > zero || got > zero;
   }).length;
   if (holdersDrawn > holders)
@@ -1544,9 +1574,10 @@ function undrawnTokenMoved(
  * Over six, the five largest and an explicit "+N" to expand (the homepage rule, unchanged); that
  * box opens every party, the ones with no change among them. Consistency C3: with `focusLockHash` that
  * participant comes first, always shown; the others keep their order and that rule among
- * themselves. A row that draws some of the transaction's parties (lane feed: the route draws the
- * five largest CKB changes and the fee payer, at most six, so all are shown) names the others as
- * a way onward to the transaction's page, where every party stands ("765 more participants on the
+ * themselves. A row that draws some of the transaction's parties (lane feed: the route draws at
+ * most six, the fee payer among them, so all are shown: the five largest CKB changes on a feed
+ * about no asset, the five largest changes of the page's entity first on an asset's own feed,
+ * polish lane S, READ-S2 S2-8) names the others as a way onward to the transaction's page, where every party stands ("765 more participants on the
  * transaction page"); one that draws more than six of them is refused (a fold would say "all").
  * On a token's own feed, a row that draws only some of the token's holders says first on that line
  * how much of it moved (`undrawnTokenMoved`), in the feed's form for it: "8,401.3 dCKB moved". On
@@ -1760,11 +1791,11 @@ export type ActivityRowProps = {
    */
   sharedTier?: CompositionTier | null;
   /**
-   * With a feed's own `headline`: the protocol actions (`protocol:action`) it was built from,
-   * which the row's lines do not name again (`ItemFeedHeadline.said`, READ-S S1). Absent: the
-   * activity's own headline, which names its primary action.
+   * With a feed's own `headline`: what it says of the row's protocol actions, which the row's
+   * lines do not name again (`HeadlineSays`, READ-S S1, READ-S2 S2-3). Absent: the activity's own
+   * headline, which names its primary action.
    */
-  saidActions?: ReadonlySet<string>;
+  says?: HeadlineSays;
   /**
    * Token amounts: by sign (jade +, rouge −) by default — an asset delta is a signed delta, like
    * the CKB beside it (T7 ruling, 2026-11-02; was the Address board only, BA-35). `plain` draws
@@ -1802,7 +1833,7 @@ export function ActivityRow({
   foldObjects = false,
   entity,
   entityItemName,
-  saidActions,
+  says,
   sharedTier,
   itemTone = 'sign',
   participantNotes,
@@ -1824,8 +1855,15 @@ export function ActivityRow({
   // transaction, before paint), else the same list. One line is always inline. Lines are the
   // head's distinct readings: actions that read alike are one line ("×18", A12c).
   // a row headed by its feed's own words: they say the actions they were built from (item 4, S1)
-  const groups = groupProtocolLines(actions, saidActions);
-  const lines = groups.filter((g) => inlineParts(g).length > 0).length;
+  const groups = groupProtocolLines(actions, says);
+  const drawn = groups.filter((g) => inlineParts(g).length > 0);
+  const lines = drawn.length;
+  // a listed run counts, in its head and its opened list, the lines the row draws: under a feed's
+  // own headline a line it says with no facts is no line (READ-S2 S2-8: "Registered · 25 actions"
+  // over a .bit name's eighteen registrations and seven deposits); under the activity's own
+  // headline every action, as before
+  const listedGroups = says === undefined ? groups : drawn;
+  const listedActions = says === undefined ? actions : drawn.flatMap((g) => g.members);
   const articleRef = useRef<HTMLElement>(null);
   const [fit, setFit] = useState<{ tx: string; fits: boolean } | null>(null);
   const measured = lines >= 2 && lines <= PARTICIPANT_LIMIT;
@@ -1842,7 +1880,7 @@ export function ActivityRow({
     ...(actions.length === 0
       ? []
       : listed
-        ? protocolRunSummary(actions, primaryAction, saidActions)
+        ? protocolRunSummary(listedActions, primaryAction, listedGroups, says)
         : inlineProtocolRuns(groups)),
     ...calls,
   ];
@@ -1875,7 +1913,13 @@ export function ActivityRow({
         age={age}
         figure={figure}
       />
-      {listed && <ProtocolActionList actions={actions} groups={groups} />}
+      {listed && (
+        <ProtocolActionList
+          actions={listedActions}
+          groups={listedGroups}
+          nameEvery={says === undefined}
+        />
+      )}
       {errors}
       <PoolInterpretationNotice interpretation={activity.interpretation} />
       {showParticipants && (

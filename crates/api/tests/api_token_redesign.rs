@@ -1510,7 +1510,7 @@ async fn a_token_row_draws_the_parties_whose_holding_of_it_changed() {
 /// Polish lane S, fix round (READ-S S3): the rank's other half, through the token's feed. Ten
 /// parties, eight holders of the token: the row draws the five largest changes of it (110, 40,
 /// 30, 20, then one of the three at 6), not the holders with the largest CKB changes; of the
-/// three at 6 the larger CKB change (700 CKB twice, 500 once) and of the two equal ones the
+/// three at 6 the larger CKB change (7,000 CKB twice, 5,000 once) and of the two equal ones the
 /// earlier; a party whose deltas net to 2 (10 in, 8 out) ranks by 2, not by 18. The global feed
 /// draws the five largest CKB changes.
 #[tokio::test]

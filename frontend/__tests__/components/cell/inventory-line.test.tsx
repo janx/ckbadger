@@ -327,6 +327,7 @@ describe('CellInventoryLine (lane U, U6)', () => {
   // Polish lane S, fix round (READ-S S7): by the one writer of a token's name; a class with no
   // on-chain name wrote "null #1400"
   it('names an m-NFT cell of a class with no name by its index alone', async () => {
+    // a partial answer, cast: the line reads only these fields of a token's detail
     vi.mocked(api.getMnftItemDetail).mockResolvedValue({
       nftId: mnft.type.args,
       tokenIndex: 1400,
@@ -334,9 +335,12 @@ describe('CellInventoryLine (lane U, U6)', () => {
       composition: { tier: 'centralized_mixture' },
     } as never);
     view(mnft);
-    expect(await screen.findByText('#1,400')).toHaveAttribute(
-      'href',
-      `/mainnet/objects/mnft/${mnft.type.args}`
+    const link = await screen.findByText('#1,400');
+    expect(link).toHaveAttribute('href', `/mainnet/objects/mnft/${mnft.type.args}`);
+    // second fix round (READ-S2 S2-7): the line carries the noun the name does not, "m-NFT":
+    // nothing else on it says what the cell is (it read "This cell is #1,400")
+    expect(link.closest('[data-testid="cell-inventory"]')).toHaveTextContent(
+      /^This cell is m-NFT #1,400/
     );
   });
 

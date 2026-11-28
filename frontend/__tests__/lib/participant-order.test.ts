@@ -10,6 +10,7 @@ import {
 import type { ItemDelta } from '@/lib/api';
 
 const p = (id: string, ckbDelta: string) => ({ id, ckbDelta });
+const TX = '0x' + 'f1'.repeat(32);
 const ids = (list: { id: string }[]) => list.map((x) => x.id);
 
 describe('orderParticipants', () => {
@@ -113,7 +114,7 @@ describe('orderParticipants with the page’s entity', () => {
       q('other-only', '-700000000000', [other('5')]),
     ];
     const entity: FeedEntity = { kind: 'token', typeHash: T };
-    expect(ids(orderParticipants(list, entity))).toEqual([
+    expect(ids(orderParticipants(list, { entity, txHash: TX }))).toEqual([
       'gave-30',
       'got-20',
       'got-10',
@@ -146,13 +147,16 @@ describe('orderParticipants with the page’s entity', () => {
       q('got-one', '0', [object('0xc', 1), object('0xf', 1)]),
     ];
     // "swapped" gave 0xc (its 0xa netted to nothing): a giver of one
-    expect(ids(orderParticipants(list, entity))).toEqual([
+    expect(ids(orderParticipants(list, { entity, txHash: TX }))).toEqual([
       'swapped',
       'got-two',
       'got-one',
       'foreign',
     ]);
-    expect(entityChange(list[2], entity)).toEqual({ gave: BigInt(1), got: BigInt(0) });
+    expect(entityChange(list[2], { entity, txHash: TX })).toEqual({
+      gave: BigInt(1),
+      got: BigInt(0),
+    });
   });
 
   it('an identity’s page: the identity of its own standard, never another standard’s of one id', () => {
@@ -169,7 +173,7 @@ describe('orderParticipants with the page’s entity', () => {
       q('bit-cell', '-5', [identity(id, 'bit_cell', 1)]),
       q('did', '0', [identity(id, 'did_ckb', 1)]),
     ];
-    expect(ids(orderParticipants(list, entity))).toEqual(['did', 'bit-cell']);
+    expect(ids(orderParticipants(list, { entity, txHash: TX }))).toEqual(['did', 'bit-cell']);
   });
 
   it('over six, the five drawn are the entity’s holders first, then the largest |CKB delta|', () => {
@@ -184,7 +188,7 @@ describe('orderParticipants with the page’s entity', () => {
       q('h1', '0', [token('-1')]),
       q('h2', '1', [token('1')]),
     ];
-    const view = participantsToShow(list, false, entity);
+    const view = participantsToShow(list, false, { entity, txHash: TX });
     expect(ids(view.shown)).toEqual(['h1', 'h2', 'c5', 'c6', 'c4']);
     expect(view.hidden).toBe(3);
     // with no entity: the five largest by CKB, as before
@@ -197,7 +201,15 @@ describe('orderParticipants with the page’s entity', () => {
 describe('entityChange', () => {
   it('refuses a party with no item changes stated where an entity is asked of it', () => {
     const entity: FeedEntity = { kind: 'token', typeHash: '0x' + '77'.repeat(32) };
-    expect(() => entityChange({ ckbDelta: '0' }, entity)).toThrow('states no item changes');
+    // second fix round (READ-S2 S2-8): the refusal names the transaction and the party
+    expect(() =>
+      entityChange(
+        { ckbDelta: '0', lockHash: '0x' + '41'.repeat(32), address: 'ckb1qparty' },
+        { entity, txHash: TX }
+      )
+    ).toThrow(
+      `transaction ${TX}: the party ${'0x' + '41'.repeat(32)} read for the page’s entity states no item changes`
+    );
     // with no entity the party's items are not read
     expect(entityChange({ ckbDelta: '0' }, undefined)).toEqual({ gave: BigInt(0), got: BigInt(0) });
   });

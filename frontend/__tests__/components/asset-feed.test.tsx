@@ -119,15 +119,20 @@ describe('Shared asset feeds', () => {
       text: 'Bought, listed for sale',
       neighbour: false,
     });
-    // A rewrite nothing else attributes is its own ring_relink action: named, and dimmed exactly
-    // when the API says a neighbour acted (contracts §5.1 actedOn), never by a frontend rule.
+    // A rewrite nothing else attributes is the name's relink by `unattributed`, as the route states
+    // it (no own action; `dotcell_name_changes` keeps `ring_relink` out of a name's own actions):
+    // named, and dimmed because the API says a neighbour acted (contracts §5.1 actedOn), never by a
+    // frontend rule (READ-S2 S2-1: this fixture wrote the relink as the name's own action, a shape
+    // the route never sends; it is refused now).
     expect(
-      itemFeedHeadline(row({ protocolActions: ['ring_relink'], actedOn: 'neighbour' }), cell)
+      itemFeedHeadline(
+        row({ ringRelink: { by: 'unattributed', byId: null }, actedOn: 'neighbour' }),
+        cell
+      )
     ).toEqual({ text: 'Ring pointer changed', neighbour: true });
-    expect(itemFeedHeadline(row({ protocolActions: ['ring_relink'] }), cell)).toEqual({
-      text: 'Ring pointer changed',
-      neighbour: false,
-    });
+    expect(() => itemFeedHeadline(row({ protocolActions: ['ring_relink'] }), cell)).toThrow(
+      "a .cell name's own actions carry ring_relink"
+    );
   });
 
   it('names other standards by the exact item action, never a net-delta guess or "Item"', () => {

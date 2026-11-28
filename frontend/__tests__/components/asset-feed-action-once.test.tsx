@@ -5,7 +5,7 @@
 // the transaction page's (its parties' lines name them, and "N more participants" goes there).
 // A feed headed by the activity's own words (the global feed, a token's) is unchanged.
 import { describe, expect, it, vi } from 'vitest';
-import { render, screen } from '@/__tests__/utils/test-utils';
+import { fireEvent, render, screen } from '@/__tests__/utils/test-utils';
 import { AssetFeed } from '@/components/asset/asset-feed';
 import type { ActivityProtocolAction, GlobalActivity, ItemDelta } from '@/lib/api';
 import { pagedRead } from '@/__tests__/utils/paged-read';
@@ -215,7 +215,9 @@ describe('the actions a feed’s headline was built from are the ones it says (S
     expect(head).not.toMatch(/\.cell ·/);
   });
 
-  it('a Spore moved by RGB++ transfers: its headline "Transferred" never said "RGB++ · Transfer"', async () => {
+  // second fix round (READ-S2 S2-4): with the metadata the indexer writes, each transfer's Bitcoin
+  // out point (rgbpp_detector.rs), the row the owner meets: two lines, each with its label
+  const sporeRow = (metadata: (i: number) => ActivityProtocolAction['metadata']) => {
     const spore = '0x' + '06'.repeat(32);
     const object = (delta: 1 | -1): ItemDelta => ({
       kind: 'object',
@@ -237,29 +239,44 @@ describe('the actions a feed’s headline was built from are the ones it says (S
         typeCalls: [],
         lockCalls: [],
         recognizedTypes: [ITEM_TYPE.spore],
-        protocolActions: [
-          action('rgbpp', 'RGB++', 'transfer'),
-          action('rgbpp', 'RGB++', 'transfer'),
-        ],
+        protocolActions: [0, 1].map((i) => ({
+          ...action('rgbpp', 'RGB++', 'transfer'),
+          metadata: metadata(i),
+        })),
       }),
       itemContext: itemContext(spore, 'transfer', []),
     } as GlobalActivity;
-    show('spore', row, {
+    show(`spore-${JSON.stringify(metadata(0))}`, row, {
       item: { kind: 'object', actionWords: { transfer: 'Transferred' } },
       focusItemId: spore,
       plain: true,
     });
+  };
+
+  it('a Spore moved by RGB++ transfers: its headline "Transferred" never said "RGB++ · Transfer"', async () => {
+    // an integer of the metadata as the API sends it, an exact integer string
+    sporeRow((i) => ({ btcTxid: 'ab'.repeat(32), outIndex: String(i) }));
     await screen.findByRole('article');
-    const head = headText();
-    expect(head).toMatch(/^Transferred/);
-    // the two transfers read alike: one line, its label once, "×2" (they were two lines, the
-    // activity's primary keyed apart from its twin though no headline said either)
-    expect(head).toBe(
+    expect(headText()).toBe(
+      'Transferred · RGB++ · Transfer · Bitcoin-controlled cells change ownership · Bitcoin tx ' +
+        'ababababab…ababab:0 · RGB++ · Transfer · Bitcoin-controlled cells change ownership · ' +
+        'Bitcoin tx ababababab…ababab:1'
+    );
+  });
+
+  it('two transfers whose out points the indexer could not read: one line, "×2"', async () => {
+    sporeRow(() => ({}));
+    await screen.findByRole('article');
+    // the two read alike: one line, its label once, "×2" (they were two lines, the activity's
+    // primary keyed apart from its twin though no headline said either)
+    expect(headText()).toBe(
       'Transferred · RGB++ · Transfer · Bitcoin-controlled cells change ownership ×2'
     );
   });
 
-  it('a collection’s row says its own protocol’s actions once and keeps another protocol’s', async () => {
+  // second fix round (S2-3): its two registrations repeat "Registered 2", word and count, and are
+  // not named; the RGB++ action keeps its label
+  it('a collection’s row drops a line that repeats its headline and keeps another protocol’s', async () => {
     const id = (n: number) => '0x' + n.toString(16).padStart(40, '0');
     const name = (n: number): ItemDelta => ({
       kind: 'identity',
@@ -305,5 +322,497 @@ describe('the actions a feed’s headline was built from are the ones it says (S
     expect(head).toMatch(/^Registered 2/);
     expect(head.match(/Registered/g)).toHaveLength(1);
     expect(head).toMatch(/RGB\+\+ · Transfer/);
+  });
+});
+
+// Second fix round, READ-S2 S2-1: a `.cell` name's ring pointer rewritten by no action of the
+// transaction. The route states it as the name's relink by `unattributed`, no own action
+// (`dotcell_name_changes` keeps `ring_relink` out of a name's own actions), and the transaction
+// carries the indexer's `dotcell:ring_relink` naming it: the headline "Ring pointer changed" was
+// built from that action, so it says it. It read "Ring pointer changed · .cell · Ring pointer
+// changed · for resold.cell".
+describe('an unattributed ring relink says its action once (S2-1)', () => {
+  it('on a .cell name’s page, in the route’s shape: "Ring pointer changed · for resold.cell"', async () => {
+    const name = '0x' + '5c'.repeat(20);
+    const row = {
+      ...activityRead({
+        txHash: '0x' + 'a3'.repeat(32),
+        blockNumber: 20_000_003,
+        txIndex: 1,
+        timestamp: '1790000003000',
+        isCellbase: false,
+        participants: [
+          {
+            address: seededAddress('41'),
+            lockHash: '0x' + '41'.repeat(32),
+            lockHashPrefix: null,
+            lockKind: null,
+            roles: [],
+            tags: 64,
+            ckbDelta: '-100',
+            usedDelta: '0',
+            itemDeltas: [],
+            sent: true,
+          },
+        ],
+        typeCalls: [],
+        lockCalls: [],
+        recognizedTypes: [ITEM_TYPE.dotcell],
+        protocolActions: [
+          {
+            protocol: 'dotcell',
+            protocolName: '.cell',
+            action: 'ring_relink',
+            metadata: { id: name, name: 'resold.cell' },
+          },
+        ],
+      }),
+      itemContext: {
+        itemId: name,
+        action: 'update',
+        protocolActions: [],
+        ringRelink: { by: 'unattributed', byId: null },
+        actedOn: 'neighbour',
+        createdCell: null,
+        consumedCell: null,
+      },
+    } as GlobalActivity;
+    render(
+      <AssetFeed
+        queryKey="said-ring-relink"
+        scope="Its whole life"
+        item={{ kind: 'identity', standard: 'dotcell', protocolName: '.cell' }}
+        loadActivities={async () =>
+          pagedRead({ data: [row], total: 1, limit: 20, hasMore: false, nextCursor: null })
+        }
+        loadTransactions={vi.fn()}
+      />
+    );
+    await screen.findByRole('article');
+    expect(headText()).toBe('Ring pointer changed · for resold.cell · Cells Account');
+  });
+});
+
+// Second fix round, READ-S2 S2-3 (the lead's correction of the round's rule): a collection's
+// headline is built from its counts ("Transferred 1", "Registered 1 · updated 1"), so it says none
+// of its protocol's actions; the round took it to say every one, and "Transferred 1" stood alone
+// over a name bought and listed again. A line whose word and count repeat a part of the headline
+// ("Registered 18" over ".bit · Registered ×18") says nothing more and is not named; every other
+// line keeps its label. And wherever a line is unnamed, its facts stand first, right after the
+// headline, never after another line, where they read as that line's ("for old.cell").
+describe('a collection’s headline says its counts, not its actions (S2-3)', () => {
+  const CELL = '0x' + '5c'.repeat(20);
+  const OTHER = '0x' + '6d'.repeat(20);
+  const dotcell = (action: string, id: string, name: string): ActivityProtocolAction => ({
+    protocol: 'dotcell',
+    protocolName: '.cell',
+    action,
+    metadata: { id, name },
+  });
+  const bitId = (i: number) => '0x' + (0x1000 + i).toString(16).padStart(40, '0');
+  const dotbit = (action: string, i: number): ActivityProtocolAction => ({
+    protocol: 'dotbit',
+    protocolName: '.bit',
+    action,
+    metadata: { accountId: bitId(i) },
+  });
+  const identity = (
+    standard: 'dotcell' | 'dotbit',
+    identityId: string,
+    name: string,
+    delta: 1 | -1
+  ): ItemDelta => ({ kind: 'identity', identityId, standard, delta, name });
+  const party = (seed: string, ckbDelta: string, itemDeltas: ItemDelta[]) => ({
+    address: seededAddress(seed),
+    lockHash: '0x' + seed.repeat(32),
+    lockHashPrefix: null,
+    lockKind: null,
+    roles: [],
+    tags: itemDeltas.length ? 4 : 64,
+    ckbDelta,
+    usedDelta: '0',
+    itemDeltas,
+    sent: ckbDelta.startsWith('-'),
+  });
+  const counts = (
+    action: string,
+    changes: Partial<Record<'minted' | 'transferred' | 'updated', number>>,
+    items: { id: string; change: string }[]
+  ) => ({
+    action,
+    minted: 0,
+    burned: 0,
+    transferred: 0,
+    remadeSameLock: 0,
+    updated: 0,
+    ...changes,
+    items,
+  });
+  let n = 0;
+  const show = async (row: GlobalActivity, props: Record<string, unknown>) => {
+    render(
+      <AssetFeed
+        queryKey={`s2-3-${n++}`}
+        scope="Its whole life"
+        loadActivities={async () =>
+          pagedRead({ data: [row], total: 1, limit: 20, hasMore: false, nextCursor: null })
+        }
+        loadTransactions={vi.fn()}
+        {...props}
+      />
+    );
+    await screen.findByRole('article');
+    return headText();
+  };
+  const tx = (
+    seed: string,
+    protocolActions: ActivityProtocolAction[],
+    participants: ReturnType<typeof party>[],
+    recognizedTypes = [ITEM_TYPE.dotcell]
+  ) =>
+    activityRead({
+      txHash: '0x' + seed.repeat(32),
+      blockNumber: 20_000_010,
+      txIndex: 1,
+      timestamp: '1790000010000',
+      isCellbase: false,
+      participants,
+      typeCalls: [],
+      lockCalls: [],
+      recognizedTypes,
+      protocolActions,
+    });
+  const relinkBesideRegistration = () =>
+    tx(
+      'b1',
+      [dotcell('register', OTHER, 'new.cell'), dotcell('ring_relink', CELL, 'old.cell')],
+      [party('41', '-100', [identity('dotcell', OTHER, 'new.cell', 1)])]
+    );
+
+  it('a .cell name bought and listed again, on its collection’s page: both actions named', async () => {
+    const row = {
+      ...tx(
+        'a2',
+        [dotcell('buy', CELL, 'resold.cell'), dotcell('list', CELL, 'resold.cell')],
+        [
+          party('41', '100', [identity('dotcell', CELL, 'resold.cell', -1)]),
+          party('42', '-200', [identity('dotcell', CELL, 'resold.cell', 1)]),
+        ]
+      ),
+      collectionContext: counts('transfer', { transferred: 1 }, [
+        { id: CELL, change: 'transferred' },
+      ]),
+    } as GlobalActivity;
+    expect(await show(row, { collection: 'dotcell' })).toBe(
+      'Transferred 1 · .cell · Bought · .cell · Listed for sale · Cells Account'
+    );
+  });
+
+  it('a registration beside another name’s unattributed relink: the relink keeps its label', async () => {
+    const row = {
+      ...relinkBesideRegistration(),
+      collectionContext: counts('mixed', { minted: 1, updated: 1 }, [
+        { id: OTHER, change: 'minted' },
+        { id: CELL, change: 'updated' },
+      ]),
+    } as GlobalActivity;
+    expect(await show(row, { collection: 'dotcell' })).toBe(
+      'Registered 1 · updated 1 · .cell · Ring pointer changed · for old.cell · Cells Account'
+    );
+  });
+
+  it('a .bit account renewed, two edited and a fourth transferred: only "Transferred" goes', async () => {
+    const row = {
+      ...tx(
+        'b5',
+        [
+          dotbit('renew_account', 1),
+          dotbit('edit_records', 2),
+          dotbit('edit_records', 3),
+          dotbit('transfer_account', 4),
+        ],
+        [
+          party('51', '-100', [identity('dotbit', bitId(4), 'n4.bit', -1)]),
+          party('52', '99', [identity('dotbit', bitId(4), 'n4.bit', 1)]),
+        ],
+        [ITEM_TYPE.dotbit]
+      ),
+      collectionContext: counts('mixed', { transferred: 1, updated: 3 }, [
+        { id: bitId(1), change: 'updated' },
+        { id: bitId(2), change: 'updated' },
+        { id: bitId(3), change: 'updated' },
+        { id: bitId(4), change: 'transferred' },
+      ]),
+    } as GlobalActivity;
+    expect(await show(row, { collection: 'dotbit' })).toBe(
+      'Transferred 1 · updated 3 · .bit · Renewed · .bit · Records edited ×2 · .bit Account'
+    );
+  });
+
+  it('eighteen registrations under "Registered 18": the line repeats it, word and count', async () => {
+    const names = Array.from({ length: 18 }, (_, i) => i);
+    const row = {
+      ...tx(
+        'b6',
+        names.map((i) => dotbit('confirm_proposal', i)),
+        [
+          party('61', '-1800', []),
+          party(
+            '62',
+            '1700',
+            names.map((i) => identity('dotbit', bitId(i), `n${i}.bit`, 1))
+          ),
+        ],
+        [ITEM_TYPE.dotbit]
+      ),
+      collectionContext: counts(
+        'mint',
+        { minted: 18 },
+        names.map((i) => ({ id: bitId(i), change: 'minted' }))
+      ),
+    } as GlobalActivity;
+    expect(await show(row, { collection: 'dotbit' })).toBe('Registered 18 · .bit Account');
+  });
+
+  it('keeps a count the headline does not say: "Registered 1" over two registrations', async () => {
+    const row = {
+      ...tx(
+        'b7',
+        [dotbit('confirm_proposal', 0), dotbit('confirm_proposal', 1)],
+        [party('63', '-200', []), party('64', '199', [identity('dotbit', bitId(0), 'n0.bit', 1)])],
+        [ITEM_TYPE.dotbit]
+      ),
+      collectionContext: counts('mint', { minted: 1 }, [{ id: bitId(0), change: 'minted' }]),
+    } as GlobalActivity;
+    expect(await show(row, { collection: 'dotbit' })).toBe(
+      'Registered 1 · .bit · Registered ×2 · .bit Account'
+    );
+  });
+
+  it('an unnamed line’s facts stand right after the headline, before another line', async () => {
+    const row = {
+      ...relinkBesideRegistration(),
+      itemContext: {
+        itemId: CELL,
+        action: 'update',
+        protocolActions: [],
+        ringRelink: { by: 'unattributed', byId: null },
+        actedOn: 'neighbour',
+        createdCell: null,
+        consumedCell: null,
+      },
+    } as GlobalActivity;
+    // it read "Ring pointer changed · .cell · Registered · for old.cell": the relinked name read
+    // as the registration's
+    expect(
+      await show(row, { item: { kind: 'identity', standard: 'dotcell', protocolName: '.cell' } })
+    ).toBe('Ring pointer changed · for old.cell · .cell · Registered · Cells Account');
+  });
+
+  it('under the activity’s own headline too: a DAO deposit’s amount before another line', async () => {
+    const row = tx(
+      'b8',
+      [
+        dotbit('edit_records', 0),
+        {
+          protocol: 'dao',
+          protocolName: 'Nervos DAO',
+          action: 'deposit',
+          metadata: { capacity: String(500 * 100_000_000) },
+        },
+      ],
+      [party('65', '-50000000000', [])],
+      [ITEM_TYPE.dotbit, ITEM_TYPE.dao]
+    );
+    // the DAO deposit is the activity's primary: its amount read as the .bit edit's
+    expect(await show(row, {})).toMatch(/^DAO Deposit · 500 CKB locked · \.bit · Records edited/);
+  });
+});
+
+// Second fix round, READ-S2 S2-4: the two branches of the rule no row drew, drawn.
+describe('a .bit name’s rows beside other accounts’ actions (S2-4)', () => {
+  const OWN_ID = '0x' + '0b'.repeat(20);
+  const dotbit = (action: string, accountId: string): ActivityProtocolAction => ({
+    protocol: 'dotbit',
+    protocolName: '.bit',
+    action,
+    metadata: { accountId },
+  });
+  const row = (
+    seed: string,
+    protocolActions: ActivityProtocolAction[],
+    own: string[],
+    actedOn: 'self' | 'neighbour'
+  ) =>
+    ({
+      ...activityRead({
+        txHash: '0x' + seed.repeat(32),
+        blockNumber: 20_000_020,
+        txIndex: 1,
+        timestamp: '1790000020000',
+        isCellbase: false,
+        participants: [
+          {
+            address: seededAddress('81'),
+            lockHash: '0x' + '81'.repeat(32),
+            lockHashPrefix: null,
+            lockKind: '.bit Lock',
+            roles: [],
+            tags: 64,
+            ckbDelta: '-100',
+            usedDelta: '0',
+            itemDeltas: [],
+            sent: true,
+          },
+        ],
+        typeCalls: [],
+        lockCalls: [],
+        recognizedTypes: [ITEM_TYPE.dotbit],
+        protocolActions,
+      }),
+      itemContext: {
+        itemId: OWN_ID,
+        action: 'update',
+        protocolActions: own,
+        ringRelink: null,
+        actedOn,
+        createdCell: null,
+        consumedCell: null,
+      },
+    }) as GlobalActivity;
+  const show = async (key: string, activity: GlobalActivity) => {
+    render(
+      <AssetFeed
+        queryKey={`s2-4-${key}`}
+        scope="Its whole life"
+        item={{ kind: 'identity', standard: 'dotbit', protocol: 'dotbit' }}
+        loadActivities={async () =>
+          pagedRead({ data: [activity], total: 1, limit: 20, hasMore: false, nextCursor: null })
+        }
+        loadTransactions={vi.fn()}
+      />
+    );
+    await screen.findByRole('article');
+    return headText();
+  };
+
+  it('its own action beside other accounts’ actions of other kinds: those keep their labels', async () => {
+    expect(
+      await show(
+        'own',
+        row(
+          'd1',
+          [
+            dotbit('edit_records', OWN_ID),
+            dotbit('renew_account', '0x' + '0c'.repeat(20)),
+            dotbit('transfer_account', '0x' + '0d'.repeat(20)),
+          ],
+          ['dotbit:edit_records'],
+          'self'
+        )
+      )
+    ).toBe('Records edited · .bit · Renewed · .bit · Transferred · .bit Account');
+  });
+
+  it('a neighbour’s row: its headline names the transaction’s .bit actions, said once', async () => {
+    expect(
+      await show(
+        'neighbour',
+        row(
+          'd2',
+          [
+            dotbit('confirm_proposal', '0x' + '0e'.repeat(20)),
+            dotbit('confirm_proposal', '0x' + '0f'.repeat(20)),
+          ],
+          [],
+          'neighbour'
+        )
+      )
+    ).toBe('Neighbour registered · .bit Account');
+  });
+});
+
+// Second fix round, READ-S2 S2-8: a row long enough to be listed counted, in its head and in its
+// opened list, the actions its inline form does not name ("Registered · 25 actions", opened
+// ".bit · Registered ×18" among the deposits). The list and its head count the lines the row
+// draws: here the seven deposits, the eighteen registrations said by the headline.
+describe('a listed row counts what its inline form draws (S2-8)', () => {
+  it('on a .bit name’s page: seven deposits listed, its registrations said by the headline', async () => {
+    const own = '0x' + '0a'.repeat(20);
+    const dao = (ckb: number): ActivityProtocolAction => ({
+      protocol: 'dao',
+      protocolName: 'Nervos DAO',
+      action: 'deposit',
+      metadata: { capacity: String(ckb * 100_000_000) },
+    });
+    const confirm = (i: number): ActivityProtocolAction => ({
+      protocol: 'dotbit',
+      protocolName: '.bit',
+      action: 'confirm_proposal',
+      metadata: { accountId: i === 0 ? own : '0x' + (0x1000 + i).toString(16).padStart(40, '0') },
+    });
+    const row = {
+      ...activityRead({
+        txHash: '0x' + 'b2'.repeat(32),
+        blockNumber: 20_000_030,
+        txIndex: 1,
+        timestamp: '1790000030000',
+        isCellbase: false,
+        participants: [
+          {
+            address: seededAddress('71'),
+            lockHash: '0x' + '71'.repeat(32),
+            lockHashPrefix: null,
+            lockKind: '.bit Lock',
+            roles: [],
+            tags: 4,
+            ckbDelta: '-5000000000000',
+            usedDelta: '0',
+            itemDeltas: [
+              { kind: 'identity', identityId: own, standard: 'dotbit', delta: 1, name: 'n0.bit' },
+            ],
+            sent: true,
+          },
+        ],
+        typeCalls: [],
+        lockCalls: [],
+        recognizedTypes: [ITEM_TYPE.dotbit, ITEM_TYPE.dao],
+        protocolActions: [
+          ...Array.from({ length: 7 }, (_, i) => dao(500 + i)),
+          ...Array.from({ length: 18 }, (_, i) => confirm(i)),
+        ],
+      }),
+      itemContext: {
+        itemId: own,
+        action: 'mint',
+        protocolActions: ['dotbit:confirm_proposal'],
+        ringRelink: null,
+        actedOn: 'self',
+        createdCell: null,
+        consumedCell: null,
+      },
+    } as GlobalActivity;
+    render(
+      <AssetFeed
+        queryKey="s2-8-listed"
+        scope="Its whole life"
+        item={{ kind: 'identity', standard: 'dotbit', protocol: 'dotbit' }}
+        loadActivities={async () =>
+          pagedRead({ data: [row], total: 1, limit: 20, hasMore: false, nextCursor: null })
+        }
+        loadTransactions={vi.fn()}
+      />
+    );
+    await screen.findByRole('article');
+    expect(headText()).toBe(
+      'Registered · DAO Deposit · 7 deposits · 3,521 CKB · .bit Account · Nervos DAO'
+    );
+    fireEvent.click(
+      document.querySelector('[data-role="protocol-list-toggle"] button') as HTMLElement
+    );
+    const lines = [...document.querySelectorAll('[data-role="protocol-line"]')].map((l) =>
+      l.textContent!.replace(/\s+/g, ' ').trim()
+    );
+    expect(lines).toEqual([500, 501, 502, 503, 504, 505, 506].map((n) => `${n} CKB locked`));
   });
 });

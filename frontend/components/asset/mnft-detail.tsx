@@ -567,8 +567,12 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
           plain
           mark="objects"
           focusItemId={objectId}
-          // its rows name this token as its h1 does (polish lane S, READ-S S8)
-          itemName={(o, form) => mnftItemName(item.class.name, o, form)}
+          // its rows name this token as its h1 does, and its class's other tokens so (polish lane
+          // S, READ-S S8, READ-S2 S2-5)
+          itemName={{
+            collectionId: item.class.classId,
+            name: (o, form) => mnftItemName(item.class.name, o, form),
+          }}
           loadActivities={(params) => api.getItemActivityFeed('mnft', objectId, params)}
           loadTransactions={(params) => api.getItemTransactions('mnft', objectId, params)}
           context={{
