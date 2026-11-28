@@ -47,17 +47,20 @@ const RFC_TEXT: Record<string, string> = {
  * stand in columns as wide as their widest ("RFC 0000", 62.4 px; "not activated", 101.4 px), 10 px
  * apart; the line takes the rest of the row where it has room for 32 characters (249.6 px) and
  * goes under them where it has not (a 390 phone's 358 px leaves it 174.2 px beside them: 22
- * characters a line, three lines for the longest; under them 45). The list runs to the frame's
- * edge as the edition cards above it do (lane T, the closing review's P2-2: it was as wide as its
- * widest line, 690.8 px, and stopped at x 795 under two cards that use both halves), and so do its
- * columns: from 640 px (where the line always has its room beside them) the epoch, a figure, is the
- * row's last item, set right on the edge, and the line takes the room between (docs/
- * RESPONSIVE_LAYOUT.md principle 6); on a phone the row is as it was, its DOM order.
+ * characters a line, three lines for the longest; under them 45). The list is as wide as its
+ * widest row, every line on one (62.4 + 10 + 101.4 + 10 + 65 × 7.8 = 690.8 px), so its rules end
+ * where its words do.
  */
 const RFC_GAP = 10;
 const RFC_COLUMN = textPx('RFC 0000'.length, fontPx('small'));
 const EPOCH_COLUMN = textPx('not activated'.length, fontPx('small'));
 const RFC_LINE_MIN = textPx(32, fontPx('small'));
+const CONSENSUS_WIDTH =
+  RFC_COLUMN +
+  RFC_GAP +
+  EPOCH_COLUMN +
+  RFC_GAP +
+  textPx(Math.max(...Object.values(RFC_TEXT).map((line) => line.length)), fontPx('small'));
 
 const DAY_MS = 86_400_000;
 
@@ -449,7 +452,7 @@ export default function HardforksPage() {
                 {/* One row per RFC: its number, its epoch and its one line (RFC_TEXT, the
                     page's one wording of an RFC, the edition cards'). The RPC they come from is
                     said in tier 2. */}
-                <dl className="text-small">
+                <dl className="text-small" style={{ maxWidth: CONSENSUS_WIDTH }}>
                   {consensusRows.map((feature) => (
                     <div
                       key={feature.rfc}
@@ -459,10 +462,7 @@ export default function HardforksPage() {
                       <dt className="text-text-bright shrink-0" style={{ width: RFC_COLUMN }}>
                         RFC {feature.rfc}
                       </dt>
-                      <dd
-                        className="text-text shrink-0 sm:order-last sm:ml-auto sm:text-right"
-                        style={{ width: EPOCH_COLUMN }}
-                      >
+                      <dd className="text-text shrink-0" style={{ width: EPOCH_COLUMN }}>
                         {feature.activationEpoch === null
                           ? 'not activated'
                           : `epoch ${feature.activationEpoch.toLocaleString('en-US')}`}
