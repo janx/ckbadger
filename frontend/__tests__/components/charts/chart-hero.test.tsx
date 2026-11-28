@@ -5,6 +5,7 @@ import { ChartDetail } from '@/components/charts/chart-detail';
 import { ACTIVITY_KINDS_SLUG, CHARTS } from '@/components/charts/chart-catalogue';
 import { api } from '@/lib/api';
 import { CHART_FIXTURES, days } from './chart-hero-fixtures';
+import { stubChartWidth } from '../../utils/chart-width';
 
 /**
  * Gate for the chart pages on the chart-hero board the owner passed (gate D0′, lane D1): the 29
@@ -410,6 +411,56 @@ describe('the chart pages on the chart-hero board (lane D1)', () => {
       '1 day to 1 week',
       'under 1 day',
     ]);
+  });
+
+  // Lane T (the closing review's P2-2, E6: at 1440 the band table was 300 px wide in a 1,232 px
+  // row, a phone's table left on a desktop). Where its row holds every band as a column, name over
+  // share, the table lies across it, the bands its columns and their shares right-aligned, the last
+  // on the frame's edge; where it does not (the 640 band, a phone), it is the table it was, a band
+  // a row. The form is the measured width's (principle 4); jsdom is given one. Pinned: the form and
+  // the cells' order and alignment; the probe measures the table's right edge, 1336, in Chrome.
+  it('lays the HODL wave’s eight ages across a desktop row, down a phone’s (closing P2-2)', async () => {
+    const ages = [
+      '3 years or more',
+      '1 to 3 years',
+      '6 to 12 months',
+      '3 to 6 months',
+      '1 to 3 months',
+      '1 week to 1 month',
+      '1 day to 1 week',
+      'under 1 day',
+    ];
+    const read = async (width: number) => {
+      stubChartWidth(width);
+      const view = render(<ChartDetail slug="hodl-wave" />);
+      await screen.findByRole('heading', { level: 1, name: 'HODL wave' });
+      const table = screen.getByRole('table', { name: 'HODL wave, every band' });
+      const rows = within(table)
+        .getAllByRole('row')
+        .map((row) => [...row.children] as HTMLElement[]);
+      const form = table.parentElement!.getAttribute('data-band-form');
+      view.unmount();
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+      return { rows, form };
+    };
+    const down = await read(358);
+    expect(down.form).toBe('down');
+    expect(down.rows).toHaveLength(9);
+    const shares = down.rows.slice(1).map(([, share]) => share.textContent);
+    const across = await read(1232);
+    expect(across.form).toBe('across');
+    const [head, body] = across.rows;
+    expect(across.rows).toHaveLength(2);
+    expect(head.map((cell) => cell.textContent)).toEqual(['band', ...ages]);
+    expect(body.map((cell) => cell.textContent)).toEqual([down.rows[0][1].textContent, ...shares]);
+    // a band's name over its share, both right-aligned on the figure; the heads' column at the left
+    for (const cells of [head, body]) {
+      expect(cells[0]).toHaveClass('text-left');
+      for (const cell of cells.slice(1))
+        expect(cell).toHaveClass('text-right', 'whitespace-nowrap');
+    }
+    expect(body.slice(1).every((cell) => cell.classList.contains('tabular-nums'))).toBe(true);
   });
 
   // The figure fits a 360 px phone (328 px of line): at 26 px a digit is 15.6 px and the unit, at
