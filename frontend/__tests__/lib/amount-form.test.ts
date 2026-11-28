@@ -6,6 +6,8 @@ import {
   ckbShortenedTitle,
   tokenAmountText,
   type AmountForm,
+  tokenDigits,
+  tokenFigureText,
 } from '@/lib/amount-form';
 import { MINUS } from '@/lib/chart-ticks';
 
@@ -231,5 +233,24 @@ describe('a token amount as text (the widest figure of a column)', () => {
     expect(() => tokenAmountText(BigInt(-1), 8, 'exact')).toThrow(
       'token amount -1 is negative where a sign is not written'
     );
+  });
+});
+
+// Polish lane O (6.4): a column of token amounts is budgeted by the text `TokenAmount` writes, from
+// the one source of its digits.
+describe('tokenDigits and tokenFigureText (polish 6.4)', () => {
+  it('writes a known token in its form and a raw amount exact and whole', () => {
+    expect(tokenFigureText('1009602761233189450000000', 8, 'summary')).toBe(
+      '10,096,027,612,331,894'
+    );
+    expect(tokenFigureText('123456', 8, 'summary')).toBe('0.001234');
+    expect(tokenFigureText('12345678901234567890123', null, 'summary')).toBe(
+      '12,345,678,901,234,567,890,123 (raw)'
+    );
+    expect(tokenDigits(BigInt('12345678901234567890123'), null, 'compact').shortened).toBe(false);
+  });
+  it('refuses a signed or non-integer amount', () => {
+    expect(() => tokenFigureText('-1', 8, 'summary')).toThrow('is not an unsigned integer');
+    expect(() => tokenFigureText('1.5', 8, 'summary')).toThrow('is not an unsigned integer');
   });
 });

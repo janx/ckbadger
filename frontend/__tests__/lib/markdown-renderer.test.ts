@@ -665,6 +665,82 @@ describe('renderMarkdownPage', () => {
     expect(cell('detail')).toBe('USDC burn amount=1234567890123456789012345678901');
   });
 
+  // READ-O O5: a row's stated identity is written by the name its item carries, as the pages write
+  // it (it wrote `identity 0xe8f5…`); an item with no name keeps the standard and the id
+  it.each([
+    ['kingdom.bit', 'kingdom.bit transfer'],
+    [null, '.bit 0xe8f5119c...f6354b09 transfer'],
+  ])('details an identity row by its stated item named %s', async (name, detail) => {
+    vi.mocked(api.getActivitySummary24h).mockResolvedValue({
+      activityCount: 1,
+      kindCounts: { dao: 0, token: 0, object: 0, identity: 1, protocol: 0, script: 0, ckb: 0 },
+      coinbaseCount: 0,
+      uniqueAddressCount: 2,
+      totalCkbMoved: '0',
+      scriptCounts: [],
+      scriptCalls: 0,
+      scriptRest: null,
+      protocolActionCounts: {},
+      hoursCovered: 24,
+    });
+    const party = (i: number) => ({
+      address: `ckt1qyq9party${String(i).padStart(4, '0')}0000000000000000000000000`,
+      lockHash: `0x${String(i).padStart(64, '0')}`,
+      lockHashPrefix: null,
+      roles: [],
+      ckbDelta: `-${9 - i}00000000`,
+      usedDelta: '0',
+      itemDeltas: [],
+      tags: 0,
+    });
+    vi.mocked(api.getGlobalActivities).mockResolvedValue(
+      pagedRead({
+        data: [
+          {
+            txHash: `0x${'d'.repeat(64)}`,
+            blockNumber: 127,
+            txIndex: 1,
+            timestamp: '1700000000',
+            isCellbase: false,
+            typeCalls: [],
+            lockCalls: [],
+            protocolActions: [],
+            participants: [0, 1].map(party),
+            participantCount: 2,
+            partyIds: [0, 1].map((i) => [party(i).lockHash, 0]),
+            feePayer: null,
+            items: [
+              {
+                kind: 'identity',
+                standard: 'dotbit',
+                identityId: '0xe8f5119c78e133ebd2d15133fdf39e78f6354b09',
+                name,
+                movement: 'transfer',
+                parties: 2,
+              },
+            ],
+          },
+        ],
+        limit: 1,
+        hasMore: false,
+        nextCursor: null,
+      }) as any
+    );
+
+    const result = await renderMarkdownPage({
+      page: parseMarkdownSourcePath('/activities'),
+      searchParams: new URLSearchParams('limit=1'),
+      origin: 'http://localhost:3000',
+    });
+
+    expect(result.status).toBe(200);
+    const lines = result.body.split('\n');
+    const head = lines.find((line) => line.startsWith('| timestamp'))!;
+    const row = lines.find((line) => line.includes('0xdddddddd'))!;
+    const names = head.split('|').map((c) => c.trim());
+    expect(row.split('|').map((c) => c.trim())[names.indexOf('detail')]).toBe(detail);
+  });
+
   it('names a lock party without an address by its lock hash in the activities table', async () => {
     // A Lock participant whose lock script the store does not know encodes to
     // no address; the API sends its lock hash instead.

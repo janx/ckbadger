@@ -141,6 +141,10 @@ describe('focusLockHash: the participant the page is about', () => {
     const { container } = render(
       <ActivityRow activity={many} focusLockHash={receiver.lockHash!} />
     );
+    // re-pinned on purpose (polish lane O, 7.3): the fourth changed nothing; it is said once and
+    // its line opens in place, last
+    for (const c of [plain, container])
+      fireEvent.click(within(c).getByRole('button', { name: /^\+1\sparticipant with no change$/ }));
     expect(lines(plain)).toHaveLength(4);
     expect(lines(container)).toHaveLength(4);
     expect(container.querySelectorAll('[data-party]')).toHaveLength(4);
@@ -268,6 +272,7 @@ describe('composition badges: once per participant line when all its items share
               standard: 'dotcell',
               identityId: '0x' + 'f6'.repeat(20),
               delta: -1,
+              name: null,
             },
           ],
         }),

@@ -1,8 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { render } from '../utils/test-utils';
 import { stubLayoutWidths } from '@/__tests__/utils/phone-row';
-import ScriptByCodeHashPage from '@/app/script/[codeHash]/client-page';
+import ScriptByCodeHashPage, {
+  firstReads as codeHashFirstReads,
+} from '@/app/script/[codeHash]/client-page';
+import { renderWarmed } from '@/__tests__/utils/warmed';
 import { api } from '@/lib/api';
 import { scriptLookupKey } from '@/lib/script-pair';
 import { pagedRead } from '@/__tests__/utils/paged-read';
@@ -173,6 +176,20 @@ describe('ScriptByCodeHashPage', () => {
       'href',
       `/mainnet/cell/${mockDeploymentTxHash}-0`
     );
+  });
+
+  // Polish lane O (4.8): a code hash one script uses lands on its pair's page, whose head facts
+  // read a family's usage, a read the page never makes by code hash: they said "unavailable" for
+  // every pair. They are the pair's own lookup's (15 live cells, 250 CKB in the fixture).
+  it('states the pair’s live cells and the CKB they hold from its lookup', async () => {
+    render(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
+    await waitFor(() => {
+      expect(screen.getByRole('table', { name: 'Code versions' })).toBeInTheDocument();
+    });
+    const fact = (label: string) =>
+      screen.getByText(label, { selector: 'dt' }).closest('div') as HTMLElement;
+    expect(fact('Live cells')).toHaveTextContent(/^Live cells15$/);
+    expect(fact('CKB held in its cells')).toHaveTextContent(/^CKB held in its cells250$/);
   });
 
   // Rubbing × Song print, phase 5 (D6): an ambiguous reference's command runs on the number of
@@ -649,8 +666,32 @@ describe('ScriptByCodeHashPage', () => {
 
   // Lane rd/api-lock-names: CKB names a script by the pair (code hash, hash type). A code hash
   // alone is ambiguous: the page says so and lists the pairs on it that exist, each a link to its
-  // own page; it guesses none and redirects nowhere.
-  it('lists the pairs on a code hash asked alone, guessing none', async () => {
+  // own page; it guesses none.
+  // Re-pinned on purpose (polish lane O, 4.8): the page read as a failed load (no breadcrumb, no
+  // kind word, a body-size hash for a title, `by data` links with no name and no count). It has the
+  // entity pages' head, the breadcrumb, the h1 at the entity size beside its kind word and the
+  // hash's id line, and one row a script: its name ("Unlabeled" where the registry has none), its
+  // hash type and its live cells.
+  const pairEntry = (hashType: string, name: string, liveCellsCount: number) => ({
+    referenceHash: mockCodeHash,
+    codeHash: mockCodeHash,
+    name,
+    scriptKind: 'lock',
+    decoderType: null,
+    hashType,
+    codeCellTxHash: null,
+    codeCellOutputIndex: null,
+    cellsCount: liveCellsCount,
+    liveCellsCount,
+    ownedCapacitySum: '10000000000',
+    ownedKnowledgeSum: '6100000000',
+    codeCellsLiveCount: 0,
+    codeCellsTotal: 0,
+    resolutionState: 'unresolved' as const,
+    ambiguity: null,
+  });
+
+  it('heads a code hash as an entity and lists its scripts, one row each, guessing none', async () => {
     currentSearch = new URLSearchParams();
     vi.mocked(api.lookupScripts).mockImplementation(async (scripts) => {
       expect(scripts).toEqual(
@@ -659,51 +700,147 @@ describe('ScriptByCodeHashPage', () => {
           hashType,
         }))
       );
-      const entry = (hashType: string, name: string) => ({
-        referenceHash: mockCodeHash,
-        codeHash: mockCodeHash,
-        name,
-        scriptKind: 'lock',
-        decoderType: null,
-        hashType,
-        codeCellTxHash: null,
-        codeCellOutputIndex: null,
-        cellsCount: 1,
-        liveCellsCount: 1,
-        ownedCapacitySum: '10000000000',
-        ownedKnowledgeSum: '6100000000',
-        codeCellsLiveCount: 0,
-        codeCellsTotal: 0,
-        resolutionState: 'unresolved' as const,
-        ambiguity: null,
-      });
       return {
-        [scriptLookupKey(mockCodeHash, 'type')]: entry('type', 'Default Lock'),
-        [scriptLookupKey(mockCodeHash, 'data')]: entry('data', 'Unknown'),
+        [scriptLookupKey(mockCodeHash, 'type')]: pairEntry('type', 'Default Lock', 849644),
+        [scriptLookupKey(mockCodeHash, 'data')]: pairEntry('data', 'Unknown', 385),
       };
     });
 
     render(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
 
+    const nav = await screen.findByRole('navigation', { name: 'Breadcrumb' });
+    expect(within(nav).getByRole('link', { name: 'Scripts' })).toHaveAttribute(
+      'href',
+      '/mainnet/scripts'
+    );
+    const h1 = screen.getByRole('heading', { level: 1 });
+    expect(h1).toHaveClass('text-entity');
+    // the id at the row size until its line is measured (TitleId), whole on its id line
+    expect(h1).toHaveTextContent(`${mockCodeHash.slice(0, 10)}…${mockCodeHash.slice(-6)}`);
+    expect(screen.getByText('code hash', { selector: '[data-role="kind"]' })).toBeInTheDocument();
+    expect(screen.getAllByText(mockCodeHash).length).toBeGreaterThan(0);
     expect(
-      await screen.findByText(
-        'a code hash alone names no script: a script is its code hash and its hash type.'
+      screen.getByText(
+        'A code hash alone names no script: a script is its code hash and its hash type.'
       )
     ).toBeInTheDocument();
-    expect(await screen.findByRole('link', { name: 'by type' })).toHaveAttribute(
+    const table = screen.getByRole('table', { name: 'Scripts on this code hash' });
+    expect(
+      within(table)
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) => [...row.children].map((cell) => cell.textContent))
+    ).toEqual([
+      ['Default Lock', 'type', '849,644'],
+      ['Unlabeled', 'data', '385'],
+    ]);
+    expect(within(table).getByRole('link', { name: 'Default Lock' })).toHaveAttribute(
       'href',
       `/mainnet/script/${mockCodeHash}?hashType=type`
     );
-    expect(screen.getByRole('heading', { level: 1, name: mockCodeHash })).toBeInTheDocument();
-    expect(screen.getByText('Default Lock')).toBeInTheDocument();
-    expect(document.title).toMatch(/ · script · CKBadger$/);
-    expect(screen.getByRole('link', { name: 'by data' })).toHaveAttribute(
+    expect(within(table).getByRole('link', { name: 'Unlabeled' })).toHaveAttribute(
       'href',
       `/mainnet/script/${mockCodeHash}?hashType=data`
     );
-    expect(screen.queryByRole('link', { name: 'by data1' })).toBeNull();
+    expect(document.title).toMatch(/ · code hash · CKBadger$/);
     expect(replaceMock).not.toHaveBeenCalled();
     expect(screen.queryByRole('table', { name: 'Code versions' })).toBeNull();
+  });
+
+  // the table's three columns take 343 px: a 390 phone's 358 px line holds the table, a 360 phone's
+  // 328 px the rows
+  it('writes each script on a 360 phone as its name and its live cells, by its hash type under them', async () => {
+    currentSearch = new URLSearchParams();
+    vi.mocked(api.lookupScripts).mockResolvedValue({
+      [scriptLookupKey(mockCodeHash, 'type')]: pairEntry('type', 'Default Lock', 849644),
+      [scriptLookupKey(mockCodeHash, 'data')]: pairEntry('data', 'Unknown', 385),
+    });
+    stubLayoutWidths({ chart: 328, list: 328 });
+    try {
+      render(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
+      const rows = await screen.findAllByTestId('code-hash-script-row-mobile');
+      expect(rows.map((row) => row.textContent)).toEqual([
+        'Default Lock849,644 liveby type',
+        'Unlabeled385 liveby data',
+      ]);
+      expect(screen.queryByRole('table', { name: 'Scripts on this code hash' })).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.restoreAllMocks();
+    }
+  });
+
+  // Polish lane O (4.8): a code hash one script uses (Nervos DAO's) goes straight to that script's
+  // page; no head of the code hash is drawn on the way, so the page's h1 is the script's alone.
+  it('goes straight to the page of the one script on its code hash', async () => {
+    currentSearch = new URLSearchParams();
+    vi.mocked(api.lookupScripts).mockResolvedValue({
+      [scriptLookupKey(mockCodeHash, 'type')]: pairEntry('type', 'Nervos DAO', 22307),
+    });
+    render(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
+    await waitFor(() =>
+      expect(replaceMock).toHaveBeenCalledWith(`/script/${mockCodeHash}?hashType=type`)
+    );
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+  });
+
+  // READ-O O4: on main's API the one script's pair names its family (`familyId`), so the pair route
+  // goes on to the family page. It asked the same lookup again under its own key and drew the
+  // reference page's skeleton while it waited: three loading looks and one wasted request for one
+  // arrival. The code-hash page hands the pair route the answer it holds; the pair route still
+  // decides the family, in its one place. Both hops driven: the mocked router's replace moves the
+  // search the page reads.
+  it('arrives once at the family page of its one script: no second lookup, no skeleton between', async () => {
+    currentSearch = new URLSearchParams();
+    vi.mocked(api.lookupScripts).mockResolvedValue({
+      [scriptLookupKey(mockCodeHash, 'type')]: {
+        ...pairEntry('type', 'Nervos DAO', 22307),
+        scriptKind: 'type',
+        familyId: 'nervos-dao',
+        resolutionState: 'resolved' as const,
+      },
+    });
+    const { rerender } = render(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
+    await waitFor(() =>
+      expect(replaceMock).toHaveBeenCalledWith(`/script/${mockCodeHash}?hashType=type`)
+    );
+    // the router takes the replace: the same route, the pair in its search
+    currentSearch = new URLSearchParams('hashType=type');
+    rerender(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
+    expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
+    expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
+    await waitFor(() =>
+      expect(replaceMock).toHaveBeenLastCalledWith(
+        `/scripts/${encodeURIComponent('Nervos DAO')}?ref=${mockCodeHash}&hashType=type&kind=type`
+      )
+    );
+    expect(api.lookupScripts).toHaveBeenCalledTimes(1);
+  });
+
+  it('says so where no script on its code hash is indexed, under its head', async () => {
+    currentSearch = new URLSearchParams();
+    vi.mocked(api.lookupScripts).mockResolvedValue({});
+    render(<ScriptByCodeHashPage codeHash={mockCodeHash} />);
+    expect(await screen.findByText('No script on this code hash is indexed.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveClass('text-entity');
+    expect(replaceMock).not.toHaveBeenCalled();
+  });
+
+  // Arrival (polish lane A3): the route warms the pairs, so the page draws them at once, its h1 the
+  // first it shows.
+  it('draws its scripts at once from its warmed first read', async () => {
+    vi.mocked(api.lookupScripts).mockResolvedValue({
+      [scriptLookupKey(mockCodeHash, 'type')]: pairEntry('type', 'Default Lock', 849644),
+      [scriptLookupKey(mockCodeHash, 'data')]: pairEntry('data', 'Unknown', 385),
+    });
+    currentSearch = new URLSearchParams();
+    await renderWarmed(
+      codeHashFirstReads,
+      { codeHash: mockCodeHash },
+      <ScriptByCodeHashPage codeHash={mockCodeHash} />
+    );
+    expect(screen.getByRole('table', { name: 'Scripts on this code hash' })).toBeInTheDocument();
+    expect(api.lookupScripts).toHaveBeenCalledTimes(1);
   });
 
   // A failed read of the pairs says so in the page's words; it is never left "Reading…".

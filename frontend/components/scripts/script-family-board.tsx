@@ -21,7 +21,7 @@ import type {
   ScriptHistoryMarkerApi,
   StackedAreaChartResponse,
 } from '@/lib/api';
-import { cutScaledInteger, exactUnsignedInteger, formatExactDecimal } from '@/lib/exact-integer';
+import { cutScaledInteger, exactUnsignedInteger } from '@/lib/exact-integer';
 import { SHANNONS_PER_CKB } from '@/lib/ckb-decimal';
 import { formatUtc8Date } from '@/lib/utils';
 import { formatBlockNumber } from '@/lib/format-block';
@@ -45,7 +45,7 @@ import {
   historyCut,
   HistoryCutNote,
 } from '@/components/asset/asset-history';
-import { axisTicks } from '@/components/charts/chart-model';
+import { axisTicks, formatChartHover } from '@/components/charts/chart-model';
 import { NoteCount, unitNode, unitText } from '@/components/ui/units';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
 import { charPx } from '@/lib/type-metrics';
@@ -576,7 +576,8 @@ export function ScriptHistoryFigure({
     hideCaption: true,
     activeIndex: active,
     onActiveIndexChange: onActive,
-    formatValue: (value: string) => formatExactDecimal(value, 'script cell capacity'),
+    // a readout: R5's exact form, its trailing zeros dropped (the charts' one function)
+    formatValue: (value: string) => formatChartHover(value, 'CKB'),
   } as const;
   // R7: the sentence over the plots, from the series' own points: CKB held is each day's
   // `capacity`, which the route states beside its parts (the page sums nothing)

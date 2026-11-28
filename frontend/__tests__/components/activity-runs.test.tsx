@@ -759,9 +759,11 @@ describe('a folded run counts its senders and names no party (Gate B)', () => {
     );
     expect(folded.querySelectorAll('[data-role="party"]')).toHaveLength(0);
     await user.click(within(folded).getByRole('button', { name: /^all 2\stransactions ↓$/ }));
-    // opened, each row draws its own parties by the rows' rule (over six, five and the count)
+    // opened, each row draws its own parties by the rows' rule; re-pinned on purpose (polish lane
+    // O, 7.3): the one that changed nothing (its CKB 0) is said once, so six that changed are drawn
     const row = document.querySelector(`article[data-feed-row="${rows[1].txHash}"]`)!;
-    expect(row).toHaveTextContent(/all 7\sparticipants ↓/);
+    expect(row.querySelectorAll('[data-role="participant"]')).toHaveLength(6);
+    expect(row).toHaveTextContent(/\+1\sparticipant with no change/);
   });
 });
 

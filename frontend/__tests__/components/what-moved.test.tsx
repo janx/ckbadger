@@ -582,3 +582,33 @@ describe('What moved · one fact, once (polish H2)', () => {
     expect(both.querySelector('[data-flow-total]')).toHaveTextContent('1,070 CKB in all');
   });
 });
+
+// READ-O O5: an identity's plate is written as the page's other lines write it, by the name its
+// delta carries (it wrote `.bit 0xe8f5119c…354b09` above a balance table that wrote
+// `kingdom.bit`); a delta with no name keeps the standard and the id
+describe('an identity in What moved', () => {
+  const ID = '0xe8f5119c78e133ebd2d15133fdf39e78f6354b09';
+  const account = (delta: number, name: string | null): ItemDelta =>
+    ({ kind: 'identity', standard: 'dotbit', identityId: ID, delta, name }) as ItemDelta;
+  const moved = (name: string | null) =>
+    activity(
+      [
+        party('ct4hxv', '-100000000', [account(-1, name)]),
+        party('ay02wn', '99991112', [account(1, name)]),
+      ],
+      { recognizedTypes: [ITEM_TYPE.dotbit] }
+    );
+
+  for (const width of [1440, 390])
+    it(`writes the name its delta carries, at ${width}`, () => {
+      atViewportWidth(width);
+      const { container } = renderAt(width, moved('kingdom.bit'));
+      expect(container).toHaveTextContent('kingdom.bit');
+      expect(container).not.toHaveTextContent('0xe8f5119c');
+    });
+
+  it('keeps the standard and the id of a name the store does not hold', () => {
+    const { container } = renderAt(1440, moved(null));
+    expect(container).toHaveTextContent(/\.bit 0xe8f5119c…354b09/);
+  });
+});

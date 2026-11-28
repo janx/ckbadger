@@ -1,9 +1,18 @@
 'use client';
 
 import Link from '@/components/ui/link';
+import { useElementWidth } from '@/hooks/useElementWidth';
 import { formatShare } from '@/lib/activity-stats';
 import { formatPercent } from '@/lib/ckb-decimal';
+import { cutNames } from '@/lib/name-cut';
+import { fontPx } from '@/lib/type-metrics';
 import { cn } from '@/lib/utils';
+
+/**
+ * The least label column a list cuts its names in: an ellipsis, a glyph and an ellipsis at the
+ * label's 13 px (23.4 px; lib/name-cut.ts refuses less).
+ */
+const LABEL_FLOOR_PX = 24;
 
 export interface RankedRow {
   key: string;
@@ -43,6 +52,24 @@ export function RankedBars({
   testId?: string;
 }) {
   const grid = cn('grid items-center gap-2.5 py-1 text-small', RANKED_ROW_GRID);
+  // The label column's measured width, and the rows' names cut to it where their difference is
+  // kept (polish lane O, 6.4: `.bit Time Index State` and `.bit Time Info` both read `.bit Time
+  // Ind…`); until it is measured, the names stand whole. It is measured on the label cell of a row
+  // of the list's own grid that is always there, out of flow and unseen (READ-O O9: measured on the
+  // first row's label, a list mounted with no rows was never measured, and a first row that left
+  // the list left its observer on a detached node)
+  const [labelRef, labelWidth] = useElementWidth<HTMLSpanElement>(
+    LABEL_FLOOR_PX,
+    'ranked list labels'
+  );
+  const shown =
+    labelWidth === null
+      ? null
+      : cutNames(
+          rows.map((row) => row.label),
+          fontPx('small'),
+          labelWidth
+        );
   return (
     <div
       data-testid={testId}
@@ -57,18 +84,33 @@ export function RankedBars({
       ) : (
         <span className="text-text-dim text-small">{title}</span>
       )}
-      <ul className="m-0 flex list-none flex-col gap-0.5 p-0">
+      <ul className="relative m-0 flex list-none flex-col gap-0.5 p-0">
+        <li
+          aria-hidden="true"
+          data-role="rank-label-measure"
+          className={cn(
+            'invisible absolute inset-x-0 top-0 grid h-0 gap-2.5 overflow-hidden',
+            RANKED_ROW_GRID
+          )}
+        >
+          <span ref={labelRef} />
+          <span />
+          <span />
+        </li>
         {rows.map((row) => {
           const body = (
             <>
               <span
+                data-role="rank-label"
+                // `truncate` keeps the cut name on its line where a grapheme outside the served
+                // Latin subset draws wider than the bound it is counted at (lib/type-metrics.ts)
                 className={cn(
                   'text-text truncate transition-colors',
                   row.href && 'group-hover:text-text-bright group-focus-visible:text-text-bright'
                 )}
                 title={row.label}
               >
-                {row.label}
+                {shown === null ? row.label : shown.get(row.label)}
               </span>
               <span className="bg-bar-track flex h-1.5">
                 <span

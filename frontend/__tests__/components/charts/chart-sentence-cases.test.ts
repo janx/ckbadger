@@ -30,21 +30,43 @@ function daily(values: readonly string[], extra: Record<string, unknown> = {}) {
   return { title: 't', yAxisLabel: 't', data, peak: peak ?? null, peak2: null, ...extra };
 }
 
-describe('a flow’s day against the past (sinceSentence)', () => {
+// Polish lane O (6.5): a flow's lede offered a record days old as a fact ("The highest since
+// 2026-11-23", two days before). Every dated chart now reads in the peak-and-change form the
+// knowledge-size and hash-rate pages use: how far under its peak, and the change on the day before.
+describe('a flow against its peak and the day before (polish 6.5)', () => {
   const s = (values: string[]) => head('transaction-count', daily(values)).sentence;
 
-  it('says the first day of a series is the first on record', () => {
-    expect(s(['5'])).toBe('The first day on record.');
+  it('never offers a record "since" a date', () => {
+    for (const values of [
+      ['9', '4', '9'],
+      ['9', '4', '5'],
+      ['5', '9', '0'],
+      ['9', '4', '4'],
+    ])
+      expect(s(values)).not.toMatch(/ since \d{4}-\d{2}-\d{2}|on record;/);
   });
   it('says nothing was recorded on an empty range', () => {
     expect(head('transaction-count', daily([])).sentence).toBe('No indexed observations yet.');
   });
-  it('calls a fall to zero the fewest on record', () => {
-    expect(s(['5', '9', '0'])).toBe('The fewest in a day on record; the peak was 9 on 2026-11-17.');
+  // READ-O O10: the case was deleted with the record sentence, not re-pinned; one point has no
+  // peak to stand under and no day before (it read "At its peak.")
+  it('says the first day of a series is the first on record', () => {
+    expect(s(['5'])).toBe('The first day on record.');
+    expect(head('daily-deposit', daily(['5'])).sentence).toBe('The first day on record.');
   });
-  it('says a day equal to the day before is the same, not the most since it (S6)', () => {
-    expect(s(['9', '4', '4'])).toBe('The same as the day before; the peak was 9 on 2026-11-16.');
-    expect(s(['4', '9', '9'])).toBe('The same as the day before, the most in a day on record.');
+  it('says how far under its peak and the change on the day before', () => {
+    expect(s(['9', '4', '5'])).toBe(
+      '44.44% under its peak of 9 transactions on 2026-11-16, and 1 transaction up on the day before.'
+    );
+    expect(s(['5', '9', '0'])).toBe(
+      '100.00% under its peak of 9 transactions on 2026-11-17, and 9 transactions down on the day before.'
+    );
+  });
+  it('says a day equal to the day before is unchanged', () => {
+    expect(s(['9', '4', '4'])).toBe(
+      '55.55% under its peak of 9 transactions on 2026-11-16, and unchanged from the day before.'
+    );
+    expect(s(['4', '9', '9'])).toBe('At its peak, unchanged from the day before.');
   });
   // lane exactness, part A2 (S3): a series whose every day equals the newest has its own words, and a day of nothing
   // is never "the most … on record" (it read "The same as the day before, the most in a day on
@@ -61,9 +83,6 @@ describe('a flow’s day against the past (sinceSentence)', () => {
     });
     expect(turnover.sentence).toBe('The same 0.00% every day on record.');
   });
-  it('names a tie with an earlier day as the most since it, no peak beside it', () => {
-    expect(s(['9', '4', '9'])).toBe('The most in a day since 2026-11-16.');
-  });
   it('reads a percentage series by the figures it shows (S9: turnover)', () => {
     // 2.171181 and 2.17 shown alike; the day before 2.179 is 2.17 too: the same shown figure
     // the weekly turnover is the page's series (value2), its peak the route's peak2
@@ -74,7 +93,7 @@ describe('a flow’s day against the past (sinceSentence)', () => {
       peak2: payload.peak,
     });
     expect(turnover.sentence).toBe(
-      'The same 2.17% as the day before; the peak was 2.50% on 2026-11-16.'
+      'Its peak was 2.50% on 2026-11-16; the same 2.17% as the day before.'
     );
   });
 });

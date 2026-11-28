@@ -1241,3 +1241,114 @@ describe('the inventory’s held lines at 360 px with their widest values (I2)',
       }
     });
 });
+
+// Polish lane O (6.4): the token list cut Clown's supply to "10,096,027,612,331…" beside 200 px of
+// empty name column (the phone printed it whole): a number takes room from its neighbour, never an
+// ellipsis. The supply column is as wide as the widest supply the page shows; the name column,
+// the flexible one, gives up the room.
+describe('a supply is never cut (polish 6.4)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  const at = (text: string, px: number) => (text.length * px * 3) / 5; // 0.6 em, as textPx
+  const clown: Asset = {
+    ...asset,
+    id: '0x' + 'cd'.repeat(32),
+    name: 'Clown',
+    symbol: 'CLOWN',
+    decimals: 8,
+    // 10,096,027,612,331,894.5 whole units: 22 characters in the summary form
+    totalSupply: '1009602761233189450000000',
+  };
+
+  it('widens the supply column to its widest supply and writes every digit', () => {
+    render(<InventoryRows assetType="token" rows={[asset, clown]} />);
+    const table = screen.getByRole('table', { name: 'Tokens' });
+    const cols = Array.from(table.querySelectorAll('col')).map((c) => (c as HTMLElement).style);
+    const widest = '10,096,027,612,331,894';
+    expect(Number.parseFloat(cols[3].minWidth)).toBe(Math.ceil(at(widest, 13) + 16));
+    // the name column is the one that gives the room
+    expect(cols[0].width).toBe('auto');
+    const supply = cellUnder(table, 2, 'Supply');
+    expect(supply).toHaveTextContent(new RegExp(`^${widest}$`));
+    expect(supply.querySelector('.truncate')).toBeNull();
+    expect(supply).not.toHaveClass('truncate');
+  });
+
+  it('keeps its 19-character floor where every supply is shorter', () => {
+    render(<InventoryRows assetType="token" rows={[asset]} />);
+    const table = screen.getByRole('table', { name: 'Tokens' });
+    const cols = Array.from(table.querySelectorAll('col')).map((c) => (c as HTMLElement).style);
+    expect(Number.parseFloat(cols[3].minWidth)).toBe(Math.ceil(at('100,000,000,000,000', 13) + 16));
+  });
+
+  // re-pinned on purpose (READ-O O12): its supply is one under the column's bound (it was 36
+  // characters, past the bound the case below holds)
+  it('budgets a raw supply as it is written, " (raw)" with it', () => {
+    const raw: Asset = { ...clown, decimals: null, totalSupply: '123456789012345' };
+    render(<InventoryRows assetType="token" rows={[raw]} />);
+    const table = screen.getByRole('table', { name: 'Tokens' });
+    const cols = Array.from(table.querySelectorAll('col')).map((c) => (c as HTMLElement).style);
+    const written = '123,456,789,012,345 (raw)';
+    expect(cellUnder(table, 1, 'Supply')).toHaveTextContent(written);
+    expect(Number.parseFloat(cols[3].minWidth)).toBe(Math.ceil(at(written, 13) + 16));
+  });
+
+  // READ-O O12: the column had no bound. A raw supply is written whole with " (raw)": a u128 at its
+  // largest is 57 characters, 461 px with the gap, and one such row decided the form of a page of
+  // fifty (its table's minimum past a 1280 window's container: phone rows). The column stops at a
+  // 27-character figure; a longer one breaks after a thousands separator, every digit kept, and
+  // the other rows are as they were.
+  it('stops at a 27-character figure; past it the one long figure breaks after a separator', () => {
+    const huge: Asset = {
+      ...clown,
+      id: '0x' + 'ab'.repeat(32),
+      decimals: null,
+      totalSupply: '340282366920938463463374607431768211455',
+    };
+    render(<InventoryRows assetType="token" rows={[clown, huge]} />);
+    const table = screen.getByRole('table', { name: 'Tokens' });
+    const cols = Array.from(table.querySelectorAll('col')).map((c) => (c as HTMLElement).style);
+    expect(Number.parseFloat(cols[3].minWidth)).toBe(
+      Math.ceil(at('100,000,000,000,000,000,000', 13) + 16)
+    );
+    const long = cellUnder(table, 2, 'Supply');
+    expect(long).toHaveTextContent('340,282,366,920,938,463,463,374,607,431,768,211,455 (raw)');
+    expect(long).toHaveClass('!whitespace-normal');
+    const figure = long.querySelector('[data-token-amount]')!;
+    const breaks = Array.from(figure.querySelectorAll('wbr'));
+    expect(breaks).toHaveLength(12);
+    for (const wbr of breaks) expect(wbr.previousSibling?.textContent).toMatch(/,$/);
+    expect(figure.closest('.truncate')).toBeNull();
+    // Clown's, shorter than the bound, keeps its one line in the same column
+    expect(cellUnder(table, 1, 'Supply')).toHaveTextContent(/^10,096,027,612,331,894$/);
+  });
+});
+
+// Polish lane O (6.4): 26 of the token list's 50 rows drew a chip that said the name again
+// (`Seal [Seal]`, `MEMES [MEMES]`). A symbol that is the name is not drawn, nor said twice in the
+// row's title; a symbol that differs from the name keeps its chip.
+describe('a symbol chip that repeats the name is not drawn (polish 6.4)', () => {
+  const tags = (row: HTMLElement) =>
+    Array.from(row.querySelectorAll('[data-row-tag]')).map((t) => t.textContent);
+  const same: Asset = { ...asset, id: '0x' + 'ee'.repeat(32), name: 'Seal', symbol: 'Seal' };
+  const differs: Asset = {
+    ...asset,
+    id: '0x' + 'dd'.repeat(32),
+    name: 'Wrapped CKB',
+    symbol: 'wCKB',
+  };
+
+  it('draws no chip for a symbol that is the name, and one for a symbol that is not', () => {
+    render(<InventoryRows assetType="token" rows={[same, differs]} />);
+    const table = screen.getByRole('table', { name: 'Tokens' });
+    const [, sealRow, wckbRow] = within(table).getAllByRole('row');
+    expect(within(sealRow).getByRole('link', { name: 'Seal' })).toBeInTheDocument();
+    expect(tags(sealRow)).toEqual([]);
+    expect(tags(wckbRow)).toEqual(['wCKB']);
+    // the row's title names it once
+    expect(sealRow.getAttribute('title')).toMatch(/^Seal · xUDT · /);
+    expect(wckbRow.getAttribute('title')).toMatch(/^Wrapped CKB · wCKB · xUDT · /);
+  });
+});

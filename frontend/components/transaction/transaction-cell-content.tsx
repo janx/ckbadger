@@ -3,7 +3,7 @@
 import Link from '@/components/ui/link';
 import { Hash } from '@/components/ui/hash';
 import { NoBreak } from '@/components/ui/no-break';
-import { formatStandard } from '@/components/activity-event-row';
+import { formatStandard } from '@/lib/standard-words';
 import type { TransactionCellDisplay } from '@/lib/api';
 import { formatCompositionTier } from '@/lib/asset-utils';
 import { CompositionBadge } from '@/components/ui/composition-mark';

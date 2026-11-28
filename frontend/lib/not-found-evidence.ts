@@ -3,6 +3,7 @@ import { api, type SearchResponse } from '@/lib/api';
 import { resolveActiveNetwork } from '@/lib/active-network';
 import { readErrorText } from '@/lib/read-error';
 import { searchResultTitle } from '@/lib/search-result';
+import { formatBlockNumber } from '@/lib/format-block';
 
 export type EntityKind =
   | 'block'
@@ -33,7 +34,12 @@ export interface NotFoundEvidence {
   checkedEndpoint: string;
   /** A separate, scoped classifier lookup; null where no exact lookup is suitable. */
   query: string | null;
-  searchEndpoint: string | null;
+  /**
+   * Every search asked, in order, as its request (encoded; the page writes it decoded): the
+   * classifier lookup and, for a missing cell that search does not list, its transaction's
+   * (polish lane O, 6.5). Empty where no exact lookup was run.
+   */
+  searchEndpoints: readonly string[];
   /**
    * What /search said, as the tail of the not-found page's one diagnostics line (after
    * "checked … → 404"); null where no exact lookup was run.
@@ -86,19 +92,16 @@ export async function resolveNotFoundEvidence(
     return {
       checkedEndpoint,
       query: null,
-      searchEndpoint: null,
+      searchEndpoints: [],
       finding: null,
       reason: null,
     };
   }
-  const response = await search(plan.query);
-  if (response.query !== plan.query || !Array.isArray(response.results)) {
-    throw new Error(`Search response for ${plan.query} did not match the requested query`);
-  }
+  const response = await asked(search, plan.query);
   const base = {
     checkedEndpoint,
     query: plan.query,
-    searchEndpoint: `/search?q=${encodeURIComponent(plan.query)}`,
+    searchEndpoints: [searchEndpoint(plan.query)],
   };
   if (plan.kind === 'cell') {
     const outpoint = entity.identifier.toLowerCase();
@@ -143,18 +146,82 @@ export async function resolveNotFoundEvidence(
       };
     }
   }
+  if (plan.kind === 'cell') return missingCell(entity.identifier, base, search);
   // The search asks the other namespace (a transaction's hash as a block's, a block's as a
   // transaction's), so a miss says that kind, with "either": the 404 already said this one.
   return {
     ...base,
+    finding: `/search: no ${plan.kind} has this hash either`,
+    reason: `no ${plan.kind} has this hash either.`,
+  };
+}
+
+/** A search's request as the page records it. */
+const searchEndpoint = (query: string) => `/search?q=${encodeURIComponent(query)}`;
+
+/** One search, refused where its answer is not of the query asked. */
+async function asked(
+  search: (query: string) => Promise<SearchResponse>,
+  query: string
+): Promise<SearchResponse> {
+  const response = await search(query);
+  if (response.query !== query || !Array.isArray(response.results)) {
+    throw new Error(`Search response for ${query} did not match the requested query`);
+  }
+  return response;
+}
+
+/**
+ * A cell neither its route nor the search lists (polish lane O, 6.5: the page's two lines said
+ * one thing, "no cell at this out point." / "the index has seen no cell at this out point."): the
+ * second line asks its transaction, by the out point's hash. A committed transaction is in a block
+ * and has no output at the index; one not yet in a block has no cells yet; else no transaction
+ * has the hash either. A transaction found is the way on.
+ */
+async function missingCell(
+  outpoint: string,
+  base: Pick<NotFoundEvidence, 'checkedEndpoint' | 'query' | 'searchEndpoints'>,
+  search: (query: string) => Promise<SearchResponse>
+): Promise<NotFoundEvidence> {
+  const [, txHash, index] = OUTPOINT.exec(outpoint) ?? [];
+  if (txHash === undefined) throw new Error(`${outpoint} is not an out point`);
+  const hash = txHash.toLowerCase();
+  const query = `tx:${hash}`;
+  const response = await asked(search, query);
+  const searched = { ...base, searchEndpoints: [...base.searchEndpoints, searchEndpoint(query)] };
+  const hit = response.results.find(
+    (result) =>
+      result.resultType === 'transaction' &&
+      result.matchKind === 'exact_hash' &&
+      result.id.toLowerCase() === hash &&
+      result.url.toLowerCase() === `/tx/${hash}`
+  );
+  if (!hit)
+    return {
+      ...searched,
+      finding: '/search: no cell at this out point, and no transaction has its hash',
+      reason: 'no transaction has this hash either.',
+    };
+  const block =
+    hit.blockNumber === undefined || hit.blockNumber === null
+      ? null
+      : formatBlockNumber(hit.blockNumber);
+  return {
+    ...searched,
     finding:
-      plan.kind === 'cell'
-        ? '/search: no cell at this out point either'
-        : `/search: no ${plan.kind} has this hash either`,
+      block === null
+        ? '/search: no cell at this out point; its transaction is not in a block yet'
+        : `/search: no cell at this out point; its transaction is in block ${block}`,
     reason:
-      plan.kind === 'cell'
-        ? 'the index has seen no cell at this out point.'
-        : `no ${plan.kind} has this hash either.`,
+      block === null
+        ? 'its transaction is not in a block yet; its outputs are cells once it is.'
+        : `its transaction is in block ${block} and has no output ${index}.`,
+    alternative: {
+      label: searchResultTitle(hit),
+      href: hit.url,
+      resultType: 'transaction',
+      matchKind: 'exact_hash',
+    },
   };
 }
 

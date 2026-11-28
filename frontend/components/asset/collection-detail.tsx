@@ -41,7 +41,7 @@ import { CLASS_COLORS, DATA_COLOR } from '@/lib/design-tokens';
 import { HeadId } from '@/components/ui/head-id';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { Address } from '@/components/ui/address';
-import { formatStandard } from '@/components/activity-event-row';
+import { formatStandard } from '@/lib/standard-words';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { parseSporeClusterDescription } from '@/lib/spore-cluster-description';
 import { isDidCkbCollectionAlias } from '@/lib/detail-routes';

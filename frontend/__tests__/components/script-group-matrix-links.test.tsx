@@ -11,12 +11,12 @@ const inputs = [
     id: 'in:0',
     top: 'plain',
     label: 'in #0',
-    cap: '400',
+    cap: BigInt(40000000000),
     href: `/cell/${PREV}-2`,
     title: `${PREV}:2`,
   },
 ];
-const outputs = [{ id: 'out:0', top: 'plain', label: 'out #0', cap: '400' }];
+const outputs = [{ id: 'out:0', top: 'plain', label: 'out #0', cap: BigInt(40000000000) }];
 const groups: MatrixGroup[] = [
   {
     id: 'lock:run:0xl1',

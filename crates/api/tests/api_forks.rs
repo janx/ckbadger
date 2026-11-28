@@ -1402,11 +1402,14 @@ async fn overview_reports_the_node_switch_record_over_all_events() {
     let (status, json) = get_json(&app, "/forks/overview?days=3").await;
     assert_eq!(status, StatusCode::OK, "{json}");
     let record = &json["nodeRecord"];
+    // re-pinned on purpose (polish lane O; lane J's G11): the instant switches are counted from,
+    // in its own name (it was `observedSince`, filled with the time bulk sync finished)
     assert_eq!(
-        record["observedSince"], "2026-10-20T04:00:00+00:00",
+        record["switchesCountedFrom"], "2026-10-20T04:00:00+00:00",
         "{json}"
     );
-    assert_eq!(record["observedSinceBlock"], 0);
+    assert_eq!(record["switchesCountedFromBlock"], 0);
+    assert!(record.get("observedSince").is_none(), "{json}");
     assert_eq!(record["firstSwitchDetectedAt"], "2026-10-21T04:00:00+00:00");
     assert_eq!(json["nodeSwitchesAllTime"], 2);
     assert_eq!(record["switchesDeeperThanOneBlock"], 1);

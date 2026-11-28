@@ -355,9 +355,9 @@ describe('txFlows', () => {
 
   it('keys objects and identities by what they are', () => {
     expect(flowKey({ kind: 'object', objectId: '0xo1', delta: 1 })).toBe('object:0xo1');
-    expect(flowKey({ kind: 'identity', standard: 'dotbit', identityId: 'a.bit', delta: -1 })).toBe(
-      'identity:dotbit:a.bit'
-    );
+    expect(
+      flowKey({ kind: 'identity', standard: 'dotbit', identityId: 'a.bit', delta: -1, name: null })
+    ).toBe('identity:dotbit:a.bit');
   });
 });
 

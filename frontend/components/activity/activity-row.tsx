@@ -1,8 +1,6 @@
 'use client';
 import { withNameBy } from '@/lib/lock-words';
 import {
-  createContext,
-  useContext,
   useId,
   useLayoutEffect,
   useRef,
@@ -47,7 +45,7 @@ import type {
   PoolStatus,
   PoolInterpretation,
 } from '@/lib/api';
-import { dotcellNames, protocolActionMeta } from '@/lib/protocol-action-meta';
+import { protocolActionMeta } from '@/lib/protocol-action-meta';
 import { PoolStatusBadge, TimeInPool, PoolInterpretationNotice } from '@/components/ui/pool-status';
 import { CompositionBadge } from '@/components/ui/composition-mark';
 import type { ActivityBody } from '@/lib/activity-classify';
@@ -60,7 +58,7 @@ import { useClockText, Utc8Age, Utc8Date } from '@/components/ui/utc8-date';
 import { FoldToggle } from '@/components/ui/fold-toggle';
 import { unitNode } from '@/components/ui/units';
 import { ShortId } from '@/components/ui/short-id';
-import { PHONE_PART_GAP_PX, ROW_LINE_PX, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
+import { ROW_LINE_PX, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { WIDEST_AGE, WIDEST_BLOCK_NUMBER, WIDEST_TX_VALUE_SUMMARY } from '@/lib/list-bounds';
 import { useFromSm } from '@/hooks/useFromMd';
 export type ActivityParticipant = ParticipantInfo & { lockKind?: string | null };
@@ -100,15 +98,14 @@ function RowDate({ timestamp, age }: { timestamp: string; age: boolean }) {
 }
 
 /**
- * Line 1 of an activity row on a phone (the phone-rows board's head(): 262 of 328 px there for "CKB
- * Transfer" beside "#21,009,129 · 50s ago"), at its widest: the class mark and its 8 px (24), the
- * headline's first 12 characters at the key's 14 px (100.8), the 12 px between the parts and the
- * evidence at the meta step, the widest block with the oldest age a live list writes, "#99,999,999
- * · 10y 364d ago" (26 characters, 187.2): 324 of a 360 px phone's 328 px line (16 characters of
- * headline at 390). A longer headline wraps between its words beside the evidence, which keeps its
- * place on the line; so the headline's longest word and the evidence must fit together, "Withdraw"
- * (67.2) the longest of the site's own headlines' words.
+ * Line 1 of an activity row on a phone: the headline's own (polish lane O, 7.3: beside the block
+ * and the age a protocol's headline wrapped into three lines, `UTXOSwap · / remove liquidity /
+ * settled`; the block and the age stand on the line under it). At its widest: the class mark and
+ * its 8 px (24) and 36 characters of headline at the key's 14 px (302.4): 326.4 of a 360 px
+ * phone's 328 px line; `UTXOSwap · remove liquidity settled` is 35. A longer headline wraps
+ * between its words.
  */
+const PHONE_HEADLINE_CHARS = 36;
 /**
  * A feed's figure column (lane K, 4.4; /activities): a row's one comparable number, the CKB its
  * transaction moved, in the summary form (R5: a feed is no table), right-aligned in a box of the
@@ -140,11 +137,7 @@ export const ROW_EVIDENCE_PX = Math.ceil(
 
 const ACTIVITY_PHONE_HEAD_PX = phoneHead(
   'activities',
-  16 +
-    8 +
-    textPx(12, fontPx('body')) +
-    PHONE_PART_GAP_PX +
-    textPx(`${WIDEST_BLOCK_NUMBER} · ${WIDEST_AGE}`.length, fontPx('meta'))
+  16 + 8 + textPx(PHONE_HEADLINE_CHARS, fontPx('body'))
 );
 
 /**
@@ -204,11 +197,11 @@ export function ActivityRowHead({
   const line = layout === 'line';
   const linked = line && href !== undefined;
   const titleClass = cn('text-text-bright text-body font-medium', line && 'leading-row');
-  // Below sm (the phone-rows board, PA-10): the headline and the evidence share line 1 and the line
-  // does not wrap its parts — the headline takes the room the evidence leaves it (basis 0) and
-  // wraps between its words; the evidence shrinks only where it alone is wider than the line (this
-  // device's clock behind), its list then breaking between its parts. What was called stands on a
-  // line of its own under it (`head-details`).
+  // Below sm (the phone-rows board, PA-10; polish lane O, 7.3): the headline takes line 1 alone and
+  // wraps between its words only where it is wider than the line; the evidence, the block and the
+  // date, is the line under it, its list breaking between its parts where it alone is wider than
+  // the line (this device's clock behind). What was called stands on a line of its own under that
+  // (`head-details`).
   const fromSm = useFromSm();
   const phone = line && !fromSm;
   if (figure !== undefined && (!showEvidence || evidence !== undefined))
@@ -229,6 +222,35 @@ export function ActivityRowHead({
     <span data-role="headline" className={titleClass}>
       {title}
     </span>
+  );
+  // the block (or the pool's state), the transaction where the title does not link it, and the time
+  const defaultEvidence = (
+    <Dotted
+      parts={[
+        blockNumber !== null ? (
+          // its ink said on itself, the evidence's (a part handed to the list)
+          <Link href={`/blocks/${blockNumber}`} look="inline">
+            {formatBlockNumber(blockNumber)}
+          </Link>
+        ) : poolStatus ? (
+          <PoolStatusBadge status={poolStatus} />
+        ) : (
+          <span>Unconfirmed</span>
+        ),
+        !linked && (
+          <Link href={`/tx/${hash}`} look="inline">
+            <ShortId value={hash} kind="hash" size="row" />
+          </Link>
+        ),
+        timestamp !== null ? (
+          <RowDate timestamp={timestamp} age={age} />
+        ) : timeAddedToPool ? (
+          <TimeInPool since={timeAddedToPool} />
+        ) : (
+          'Time unavailable'
+        ),
+      ]}
+    />
   );
   const head = (
     <div
@@ -253,12 +275,12 @@ export function ActivityRowHead({
           {title}
         </span>
       )}
-      {showEvidence && evidence !== undefined && (
+      {showEvidence && evidence !== undefined && !phone && (
         <span
           data-role="evidence"
           // links and values (the block, the hash, the date or age, the pool's state): the row's
           // reading ink at 13 px (BRIEF-ink-size-roles items 1 and 2: the evidence was quiet at 12)
-          className={cn('text-small', line && 'leading-row ml-auto', phone && 'min-w-0')}
+          className={cn('text-small', line && 'leading-row ml-auto')}
         >
           {evidence}
         </span>
@@ -285,76 +307,25 @@ export function ActivityRowHead({
             className="text-small flex shrink-0 justify-end"
             style={{ width: ROW_EVIDENCE_PX }}
           >
-            <Dotted
-              parts={[
-                blockNumber !== null ? (
-                  // its ink said on itself, the evidence's (a part handed to the list)
-                  <Link href={`/blocks/${blockNumber}`} look="inline">
-                    {formatBlockNumber(blockNumber)}
-                  </Link>
-                ) : poolStatus ? (
-                  <PoolStatusBadge status={poolStatus} />
-                ) : (
-                  <span>Unconfirmed</span>
-                ),
-                !linked && (
-                  <Link href={`/tx/${hash}`} look="inline">
-                    <ShortId value={hash} kind="hash" size="row" />
-                  </Link>
-                ),
-                timestamp !== null ? (
-                  <RowDate timestamp={timestamp} age={age} />
-                ) : timeAddedToPool ? (
-                  <TimeInPool since={timeAddedToPool} />
-                ) : (
-                  'Time unavailable'
-                ),
-              ]}
-            />
+            {defaultEvidence}
           </span>
         </span>
       )}
-      {showEvidence && evidence === undefined && (figure === undefined || phone) && (
+      {showEvidence && evidence === undefined && figure === undefined && !phone && (
         <span
           data-role="evidence"
-          // An item of the head's wrapping row that may shrink (lane B4 fix round: it was
-          // shrink-0, so it stood at its whole width, one line past a phone's): beside the headline
-          // while both fit, on its own line when not, where it takes the line's room. Its parts are
-          // a separated list (second fix round: the separators have one owner, and a line never
-          // starts or ends with one): it breaks between the parts, each separator hung before the
-          // part after it, and inside a part only where the part lets it (the block number has no
-          // space to break at, the status is one badge, `Utc8Age` keeps an age whole and lets "this
-          // device's clock is behind" break between its words).
+          // An item of the head's wrapping row (lane B4 fix round): beside the headline while both
+          // fit, on its own line when not, where it takes the line's room. Its parts are a separated
+          // list (second fix round: the separators have one owner, and a line never starts or ends
+          // with one): it breaks between the parts, each separator hung before the part after it,
+          // and inside a part only where the part lets it (the block number has no space to break
+          // at, the status is one badge, `Utc8Age` keeps an age whole and lets "this device's clock
+          // is behind" break between its words).
           // links and values (the block, the hash, the date or age, the pool's state): the row's
           // reading ink at 13 px (BRIEF-ink-size-roles items 1 and 2: the evidence was quiet at 12)
-          className={cn('text-small', line && 'leading-row ml-auto', phone && 'min-w-0')}
+          className={cn('text-small', line && 'leading-row ml-auto')}
         >
-          <Dotted
-            parts={[
-              blockNumber !== null ? (
-                // its ink said on itself, the evidence's (a part handed to the list)
-                <Link href={`/blocks/${blockNumber}`} look="inline">
-                  {formatBlockNumber(blockNumber)}
-                </Link>
-              ) : poolStatus ? (
-                <PoolStatusBadge status={poolStatus} />
-              ) : (
-                <span>Unconfirmed</span>
-              ),
-              !linked && (
-                <Link href={`/tx/${hash}`} look="inline">
-                  <ShortId value={hash} kind="hash" size="row" />
-                </Link>
-              ),
-              timestamp !== null ? (
-                <RowDate timestamp={timestamp} age={age} />
-              ) : timeAddedToPool ? (
-                <TimeInPool since={timeAddedToPool} />
-              ) : (
-                'Time unavailable'
-              ),
-            ]}
-          />
+          {defaultEvidence}
         </span>
       )}
     </div>
@@ -369,21 +340,23 @@ export function ActivityRowHead({
       </Labelled>
     </div>
   );
-  if (!phone || !details || details.length === 0)
-    return phoneFigure ? (
-      <>
-        {head}
-        {phoneFigure}
-      </>
-    ) : (
-      head
-    );
+  if (!phone) return head;
   return (
     <>
       {head}
-      <div id={detailsId} data-role="head-details" className="text-small leading-row min-w-0">
-        <Dotted parts={details} />
-      </div>
+      {showEvidence && (
+        // the block and the date (or the row's own evidence), the line under the headline (polish
+        // lane O, 7.3); the row's reading ink at 13 px, its list breaking between its parts where
+        // it alone is wider than the line
+        <div data-role="evidence" className="text-small leading-row min-w-0">
+          {evidence ?? defaultEvidence}
+        </div>
+      )}
+      {details && details.length > 0 && (
+        <div id={detailsId} data-role="head-details" className="text-small leading-row min-w-0">
+          <Dotted parts={details} />
+        </div>
+      )}
       {/* after what the head calls, so the head and its names stay together */}
       {phoneFigure}
     </>
@@ -970,30 +943,12 @@ function ItemOnLine({
   showComposition: boolean;
   className?: string;
 }) {
-  const names = useContext(ItemNames);
   return (
     <span data-role="item" className={cn('min-w-0 max-w-full', className)}>
-      <ItemDeltaFact
-        item={item}
-        size="row"
-        tone={tone}
-        showComposition={showComposition}
-        // a .cell action's name names a .cell change only
-        name={
-          item.kind === 'identity' && item.standard === 'dotcell'
-            ? names.get(item.identityId.toLowerCase())
-            : undefined
-        }
-      />
+      <ItemDeltaFact item={item} size="row" tone={tone} showComposition={showComposition} />
     </span>
   );
 }
-
-/**
- * The names a row's actions state for its identities, by id (`dotcellNames`; polish lane H, 2.4):
- * every item line of the row reads them, so a name's change says the name, not only its id.
- */
-const ItemNames = createContext<ReadonlyMap<string, string>>(new Map());
 
 /**
  * Consistency C3: the one composition tier every item of a participant line shares, said once at
@@ -1315,20 +1270,52 @@ function splitFocus<T extends ActivityParticipant>(
 }
 
 /**
+ * A party whose every change is nothing (polish lane O, 7.3): no CKB, no bytes, no item, and
+ * nothing else the row says of it: no role the protocol gave it and no note naming it (READ-O O2:
+ * the new manager of a `.cell` name stands at zero, and its role is the row's fact).
+ */
+function changedNothing(p: ActivityParticipant, notes: ReadonlyMap<string, string> | undefined) {
+  return (
+    BigInt(p.ckbDelta) === BigInt(0) &&
+    BigInt(p.usedDelta) === BigInt(0) &&
+    !p.itemDeltas.length &&
+    p.roles.length === 0 &&
+    !(p.lockHash !== null && notes?.has(p.lockHash))
+  );
+}
+
+/**
  * The parties a row's head shows, the one rule for an ordinary row and a folded run (lane B4 fix
  * round, review NOTE 2): the focus first, always shown (consistency C3), then the others by
  * `participantsToShow` (over six, the five largest, in the feed's order), and how many are folded.
+ * A party whose every change is nothing (`changedNothing`) is not one of them (polish lane O, 7.3:
+ * every UTXOSwap row ended with a party of 0 CKB): it is `unchanged`, said once and opened in place;
+ * the focus never is.
  */
 function partiesShown<T extends ActivityParticipant>(
   participants: T[],
   focusLockHash: string | undefined,
   txHash: string,
-  expanded: boolean
-): { focus: (T & { key: string }) | null; shown: (T & { key: string })[]; hidden: number } {
+  expanded: boolean,
+  notes: ReadonlyMap<string, string> | undefined
+): {
+  focus: (T & { key: string }) | null;
+  shown: (T & { key: string })[];
+  hidden: number;
+  unchanged: (T & { key: string })[];
+} {
   const indexed = participants.map((p, i) => ({ ...p, key: partyKey(p, i) }));
   const { focus, others } = splitFocus(indexed, focusLockHash, txHash);
-  const { shown, hidden } = participantsToShow(others, expanded);
-  return { focus, shown: focus === null ? shown : [focus, ...shown], hidden };
+  const { shown, hidden } = participantsToShow(
+    others.filter((p) => !changedNothing(p, notes)),
+    expanded
+  );
+  return {
+    focus,
+    shown: focus === null ? shown : [focus, ...shown],
+    hidden,
+    unchanged: others.filter((p) => changedNothing(p, notes)),
+  };
 }
 
 /** How much of the page's token a row moved, said where it draws no party holding it. */
@@ -1371,9 +1358,11 @@ function undrawnTokenMoved(
 }
 
 /**
- * Every participant the row draws, Layer 1 and Layer 2, one line each (D1: none is dropped). Named
- * parties with no change are listed — their zero is the fact. Over six, the five largest and an
- * explicit "+N" to expand (the homepage rule, unchanged). Consistency C3: with `focusLockHash` that
+ * Every participant the row draws, Layer 1 and Layer 2, one line each (D1: none is dropped). A party
+ * whose every change is nothing is said once, "+N participants with no change", and opened in
+ * place (`changedNothing`; a party with a role or a note is drawn: that is the row's fact of it).
+ * Over six, the five largest and an explicit "+N" to expand (the homepage rule, unchanged); that
+ * box opens every party, the ones with no change among them. Consistency C3: with `focusLockHash` that
  * participant comes first, always shown; the others keep their order and that rule among
  * themselves. A row that draws some of the transaction's parties (lane feed: the route draws the
  * five largest CKB changes and the fee payer, at most six, so all are shown) names the others as
@@ -1415,8 +1404,16 @@ function Participants({
   notes?: ReadonlyMap<string, string>;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [unchangedOpen, setUnchangedOpen] = useState(false);
   const listId = useId();
-  const { focus, shown, hidden } = partiesShown(participants, focusLockHash, txHash, expanded);
+  const unchangedId = useId();
+  const { focus, shown, hidden, unchanged } = partiesShown(
+    participants,
+    focusLockHash,
+    txHash,
+    expanded,
+    notes
+  );
   const foldable = expanded || hidden > 0;
   const rest = participantCount === null ? 0 : participantCount - participants.length;
   if (rest < 0)
@@ -1454,12 +1451,49 @@ function Participants({
           notes={notes}
         />
       ))}
+      {/* the parties that changed nothing, said once (polish lane O, 7.3), their lines opened in
+          place above the fold's words */}
+      {unchanged.length > 0 && (
+        <div id={unchangedId} className="contents">
+          {(unchangedOpen || expanded) &&
+            unchanged.map((p) => (
+              <ParticipantLine
+                key={p.key}
+                p={p}
+                txHash={txHash}
+                focus={false}
+                fee={false}
+                foldObjects={foldObjects}
+                focusItemId={focusItemId}
+                focusTokenTypeHash={focusTokenTypeHash}
+                itemTone={itemTone}
+                notes={notes}
+              />
+            ))}
+          {/* the box below, open, has opened them too: its "fewer" closes every party */}
+          {!expanded && (
+            <div className="text-small leading-row self-start pl-[18px]">
+              <FoldToggle
+                form="inline"
+                open={unchangedOpen}
+                count={unchanged.length}
+                singular="participant"
+                words={`+${formatCount(unchanged.length, 'participant')} with no change`}
+                controls={unchangedId}
+                onToggle={setUnchangedOpen}
+              />
+            </div>
+          )}
+        </div>
+      )}
       {/* the participants' way to go under their lines: FoldToggle's box, "all 8 participants ↓"
           and "fewer ↑" on one button (the lead's final round, item 3) */}
       {foldable && (
         <div className="self-start pl-[18px]">
           <FoldToggle
             open={expanded}
+            // what it opens: every party the row draws, the ones with no change among them (READ-O
+            // O2: it said "all 7 participants" on a row of 8)
             count={participants.length}
             singular="participant"
             controls={listId}
@@ -1639,34 +1673,29 @@ export function ActivityRow({
       {errors}
       <PoolInterpretationNotice interpretation={activity.interpretation} />
       {showParticipants && (
-        // the names the row's own actions state, for its identity changes (polish lane H, 2.4)
-        <ItemNames.Provider value={dotcellNames(activity.protocolActions)}>
-          <Participants
-            participants={shown.participants}
-            txHash={activity.txHash}
-            focusLockHash={focusLockHash}
-            foldObjects={foldObjects}
-            focusItemId={focusItemId}
-            itemTone={itemTone}
-            notes={participantNotes}
-            // a cross-user row names the parties it does not draw; a focus row (the address page)
-            // draws its own party alone, and the others are on the transaction's page
-            participantCount={
-              mode === 'cross-user' && focusLockHash === undefined
-                ? participantCount(activity)
-                : null
-            }
-            feePayer={
-              mode === 'cross-user' ? feePayerAt(activity, focusLockHash !== undefined) : null
-            }
-            focusTokenTypeHash={focusTokenTypeHash}
-            tokenMoved={
-              mode === 'cross-user'
-                ? undrawnTokenMoved(activity, shown.participants, focusTokenTypeHash)
-                : null
-            }
-          />
-        </ItemNames.Provider>
+        <Participants
+          participants={shown.participants}
+          txHash={activity.txHash}
+          focusLockHash={focusLockHash}
+          foldObjects={foldObjects}
+          focusItemId={focusItemId}
+          itemTone={itemTone}
+          notes={participantNotes}
+          // a cross-user row names the parties it does not draw; a focus row (the address page)
+          // draws its own party alone, and the others are on the transaction's page
+          participantCount={
+            mode === 'cross-user' && focusLockHash === undefined ? participantCount(activity) : null
+          }
+          feePayer={
+            mode === 'cross-user' ? feePayerAt(activity, focusLockHash !== undefined) : null
+          }
+          focusTokenTypeHash={focusTokenTypeHash}
+          tokenMoved={
+            mode === 'cross-user'
+              ? undrawnTokenMoved(activity, shown.participants, focusTokenTypeHash)
+              : null
+          }
+        />
       )}
     </RowArticle>
   );

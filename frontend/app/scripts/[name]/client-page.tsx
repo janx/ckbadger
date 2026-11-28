@@ -1449,25 +1449,28 @@ export default function ScriptDetailPage({
             )
           }
           facts={[
+            // By code hash, the pair's own lookup's counts (polish lane O, 4.8: they read a
+            // family's usage, a read this page never makes by code hash, and said "unavailable"
+            // for every pair); "unavailable" only where the lookup found no such pair
             {
               label: 'Live cells',
               value: !isCodeHashMode
                 ? formatNumber(namedScriptDetail!.liveCellsCount)
-                : usage
-                  ? formatNumber(usage.liveCellsCount)
+                : codeHashLookup
+                  ? formatNumber(codeHashLookup.liveCellsCount)
                   : 'unavailable',
             },
             {
               label: 'CKB held in its cells',
               // A stat tile: the summary form (R5), the exact value in its title.
               value:
-                !isCodeHashMode || usage ? (
+                !isCodeHashMode || codeHashLookup ? (
                   <CkbAmount
                     form="summary"
                     shannons={parseShannons(
                       !isCodeHashMode
                         ? namedScriptDetail!.ownedCapacitySum
-                        : usage!.ownedCapacitySum,
+                        : codeHashLookup!.ownedCapacitySum,
                       'script CKB held in its cells'
                     )}
                     signed={false}

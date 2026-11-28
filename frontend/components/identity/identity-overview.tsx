@@ -109,8 +109,12 @@ function expiryFact(term: IdentityTerm, now: number, grace?: number): AssetMetri
             <NoBreak>{formatUtc8Date(last.at)}</NoBreak>
           </V>
         </>
-      ) : (
+      ) : expired ? (
         <V>never renewed</V>
+      ) : (
+        // a name in its first term says so (polish lane O, 6.5): "never renewed" read as a warning
+        // on a healthy name; once it has expired unrenewed, that is what it says
+        <V>first term</V>
       ),
       grace !== undefined && (
         <>

@@ -363,7 +363,10 @@ describe('.bit whose latest version has no account witness', () => {
     expect(fact('Registered')).toHaveTextContent('2024-02-21');
     // the expiry is the latest cell's own; no renewal is read across to the versions before it
     expect(fact('Expires')).toHaveTextContent('2027-02-19');
-    expect(fact('Expires')).toHaveTextContent('never renewed');
+    // polish lane O (6.5): a name in its first term says so; "never renewed" read as a warning on
+    // a healthy name (it stays the word of an Expired name that was never renewed)
+    expect(fact('Expires')).toHaveTextContent('first term');
+    expect(fact('Expires')).not.toHaveTextContent('never renewed');
     expect(fact('Sub-accounts')).toBeNull();
   });
 

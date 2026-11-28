@@ -6,7 +6,6 @@
  * API's own numbers disagree.
  */
 import type { ItemDelta, ParticipantInfo } from '@/lib/api';
-import { SHANNONS_PER_CKB } from '@/lib/ckb-decimal';
 
 export interface TxLinkGroup {
   id: string;
@@ -199,13 +198,4 @@ export function txMovements(activity: {
   const from = activity.participants.filter((p) => BigInt(p.ckbDelta) < BigInt(0));
   const to = activity.participants.filter((p) => BigInt(p.ckbDelta) > BigInt(0));
   return to.length > 0 ? [{ item: null, from, to }] : [];
-}
-
-/** A column-head capacity: whole CKB, with `…` when a fraction is dropped (`42,081.5…`). */
-export function shortCkb(shannons: bigint): string {
-  if (shannons < BigInt(0)) throw new Error(`shortCkb: negative capacity ${shannons}`);
-  const whole = (shannons / SHANNONS_PER_CKB).toLocaleString('en-US');
-  const frac = shannons % SHANNONS_PER_CKB;
-  if (frac === BigInt(0)) return whole;
-  return `${whole}.${frac.toString().padStart(8, '0')[0]}…`;
 }

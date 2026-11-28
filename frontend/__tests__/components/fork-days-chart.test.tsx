@@ -316,7 +316,8 @@ describe('ForkDaysChart (grey uncles with jade node switches, FF-L2)', () => {
       );
     });
 
-    // Re-pinned on purpose (fix round, G11): the start is the route's `observedSince`, which is
+    // Re-pinned on purpose (fix round, G11): the start is the route's `switchesCountedFrom` (it was
+    // `observedSince`; polish lane O), which is
     // when bulk sync finished; on a store that went live without a bulk build it is null while
     // switches are recorded. With no stated start the page draws no not-observed band and claims
     // nothing about a day it cannot know (it drew every day as not observed, and threw on a switch).
@@ -328,11 +329,14 @@ describe('ForkDaysChart (grey uncles with jade node switches, FF-L2)', () => {
       expect(screen.getByTestId('fork-day-reading')).toHaveTextContent(
         /this node switched branches 12 times(tap or hover)?$/
       );
-      // a day without a recorded switch: no claim of none
+      // a day without a recorded switch: no claim of none; it says what the page's note says
+      // (READ-O O7: the two readers of the null say one true thing)
       fireEvent.mouseEnter(container.querySelectorAll('[data-day]')[0]);
       const reading = screen.getByTestId('fork-day-reading').textContent!;
       expect(reading).not.toMatch(/0 times|not watching/);
-      expect(reading).toMatch(/^2026-10-20 · uncle rate .+ in 9,000 blocks/);
+      expect(reading).toMatch(
+        /^2026-10-20 · uncle rate .+ in 9,000 blocks · this node has not said when it began counting(tap or hover)?$/
+      );
     });
 
     it('reads the first watched day as watched from the instant switches are counted from', () => {

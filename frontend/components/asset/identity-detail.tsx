@@ -46,7 +46,7 @@ import { IDENTITY_ACTION_WORDS, type ItemFeedSubject } from '@/lib/feed-headline
 import { identityTerm, termDays, type IdentityTerm } from '@/lib/identity-term';
 import { cn, formatUtc8Date } from '@/lib/utils';
 import { identityTitleParts, type IdentityItemKind } from '@/lib/identity-title';
-import { formatStandard } from '@/components/activity-event-row';
+import { formatStandard } from '@/lib/standard-words';
 import { retryTransientOnly } from '@/lib/query-client';
 import { countNoun } from '@/lib/format-count';
 import { versionFree } from '@/lib/held-point';
@@ -193,7 +193,7 @@ function termClock(term: IdentityTerm | null, now: number): string {
 /**
  * The term bar's caption: how the term was paid and its renewals, "paid at registration · 2
  * renewals". What the Expires fact states is not said again (polish lane H, 2.3): "not renewed"
- * (its "never renewed") and a `.cell`'s grace (its "grace to …"; the bar draws the grace's days).
+ * (its "first term", or "never renewed" once expired) and a `.cell`'s grace (its "grace to …"; the bar draws the grace's days).
  */
 function termNote(term: Extract<IdentityTerm, { kind: 'term' }>, kind: IdentityKind) {
   const n = term.renewals.length;

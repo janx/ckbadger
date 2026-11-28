@@ -38,6 +38,7 @@ import { resolveActiveNetwork } from '@/lib/active-network';
 import { forkEventHref, parseForkRoute } from '@/lib/fork-format';
 import { formatBlockNumber } from '@/lib/format-block';
 import { analyzeWitness, buildScriptGroupLens, inferWitnessInsights } from '@/lib/witness-analysis';
+import { identityWords } from '@/lib/identity-words';
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 200;
@@ -275,8 +276,13 @@ function renderActivityDetail(activity: GlobalActivity): string {
         return `${item.symbol ?? hashShort(item.typeScriptHash)} ${item.movement} amount=${item.amount}`;
       case 'object':
         return `object ${hashShort(item.objectId)} ${item.movement}`;
-      case 'identity':
-        return `identity ${hashShort(item.identityId)} ${item.movement}`;
+      case 'identity': {
+        // as the pages write an identity: its name, else its standard and id (READ-O O5)
+        const { standard, name } = identityWords(item);
+        return [standard, name ?? hashShort(item.identityId), item.movement]
+          .filter((part) => part !== null)
+          .join(' ');
+      }
     }
   }
 

@@ -1,20 +1,29 @@
 // Polish 2026-11-26, finding 2.4 (lane H, item 4): a name's activity names the name. On
 // verification.cell's own page every row said `.cell 0x0b340d49…485ce4 arrived` and never the
-// name, while the row's own `.cell` action carries it (`metadata.name`, with the id it names). A
-// standard whose actions carry no name (.bit, .bit Cell, did:ckb) keeps its id: the page derives
-// none.
-import { describe, expect, it } from 'vitest';
+// name. Lane H named a `.cell` change from its row's `.cell` action; `.bit`, `.bit Cell` and
+// did:ckb changes kept their ids, their actions carrying no name.
+// Re-pinned on purpose (polish lane O, the API item): every identity delta carries the name its
+// page is titled by (`name`: the identity row's, a did:ckb identity's DID; docs/API.md, "Item
+// deltas"), the one source of an identity's name in a row; an identity the store holds no name for
+// keeps its id.
+import { describe, expect, it, vi } from 'vitest';
 import { render } from '@/__tests__/utils/test-utils';
 import { ActivityRow, type ActivityRowData } from '@/components/activity/activity-row';
-import type { ActivityProtocolAction, ParticipantInfo } from '@/lib/api';
+import type { ParticipantInfo } from '@/lib/api';
 import { activityRead, ITEM_TYPE } from '@/__tests__/utils/activity-read';
-import { dotcellNames } from '@/lib/protocol-action-meta';
 
 const ID = '0x0b340d49874bf09f050bf079b862d61a3e485ce4';
 const ADDRESS =
   'ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxeeh0qtxeeu05my2z7pfn7d45k4t8rvvsfavygk';
 
-function party(standard: 'dotcell' | 'dotbit', identityId: string, delta: number): ParticipantInfo {
+type Standard = 'dotcell' | 'dotbit' | 'bit_cell' | 'did_ckb';
+
+function party(
+  standard: Standard,
+  identityId: string,
+  delta: number,
+  name: string | null | undefined
+): ParticipantInfo {
   return {
     address: ADDRESS,
     lockHash: `0x${'07'.repeat(32)}`,
@@ -24,50 +33,45 @@ function party(standard: 'dotcell' | 'dotbit', identityId: string, delta: number
     tags: 0,
     ckbDelta: '0',
     usedDelta: '0',
-    itemDeltas: [{ kind: 'identity', standard, identityId, delta, movement: 'transfer' } as never],
+    itemDeltas: [
+      {
+        kind: 'identity',
+        standard,
+        identityId,
+        delta,
+        ...(name === undefined ? {} : { name }),
+        movement: 'transfer',
+      } as never,
+    ],
     sent: delta < 0,
   };
 }
 
-const action = (metadata: Record<string, string>): ActivityProtocolAction =>
-  ({
-    protocol: 'dotcell',
-    protocolName: '.cell',
-    action: 'transfer',
-    metadata,
-  }) as ActivityProtocolAction;
-
-const row = (
-  participants: ParticipantInfo[],
-  protocolActions: ActivityProtocolAction[],
-  standard: 'dotcell' | 'dotbit'
-): ActivityRowData =>
+const row = (participants: ParticipantInfo[], standard: Standard): ActivityRowData =>
   activityRead({
     txHash: `0x${'ab'.repeat(32)}`,
     blockNumber: 20518589,
     timestamp: String(Date.now() - 60_000),
     isCellbase: false,
-    protocolActions,
+    protocolActions: [],
     typeCalls: [],
     lockCalls: [],
-    recognizedTypes: [ITEM_TYPE[standard]],
+    recognizedTypes: [
+      ITEM_TYPE[standard === 'bit_cell' || standard === 'did_ckb' ? 'dotbit' : standard],
+    ],
     participants,
   });
 
-describe("a name's activity names the name (polish lane H, 2.4)", () => {
-  it('writes a .cell name the row’s action carries, where it wrote the name’s id', () => {
-    const { container } = render(
-      <ActivityRow
-        activity={row(
-          [party('dotcell', ID, 1)],
-          [action({ label: 'verification', name: 'verification.cell', id: ID, changes: '[]' })],
-          'dotcell'
-        )}
-      />
-    );
-    const line = container.querySelector('[data-role="participant"]') as HTMLElement;
-    // re-pinned on purpose (fix round, READ-F F7): the name ends in its standard, so the leading
-    // standard goes (".cell verification.cell" said .cell twice in three words)
+/** The row's one party line (the party changed an item, so it is drawn). */
+const lineOf = (activity: ActivityRowData) => {
+  const { container } = render(<ActivityRow activity={activity} />);
+  return container.querySelector('[data-role="participant"]') as HTMLElement;
+};
+
+describe("a name's activity names the name (polish lane H, 2.4; lane O)", () => {
+  it('writes a .cell name its delta carries, where it wrote the name’s id', () => {
+    const line = lineOf(row([party('dotcell', ID, 1, 'verification.cell')], 'dotcell'));
+    // the name ends in its standard, so the leading standard goes (fix round, READ-F F7)
     expect(line).toHaveTextContent('verification.cell arrived');
     expect(line).not.toHaveTextContent('.cell verification.cell');
     expect(line).not.toHaveTextContent('0x0b340d49');
@@ -76,51 +80,36 @@ describe("a name's activity names the name (polish lane H, 2.4)", () => {
     expect(link?.getAttribute('href')).toContain(`/identities/dotcell/${ID}`);
   });
 
-  it('keeps the id of a .bit account, whose actions carry no name', () => {
+  // re-pinned on purpose (READ-O O11): a `.bit Cell`'s name ends in `.bit` too, so it keeps its
+  // standard's words before it; it read `eleven.bit departed`, as the `.bit` account of the same
+  // name does, and a row that retires the account and makes its Cell read as one thing leaving
+  // and coming back
+  it.each([
+    ['dotbit', 'alice.bit', 'alice.bit departed'],
+    ['bit_cell', 'eleven.bit', '.bit Cell eleven.bit departed'],
+    [
+      'did_ckb',
+      'did:ckb:almulti2h2t75bci2u6spnnslvav36s7',
+      'did:ckb:almulti2h2t75bci2u6spnnslvav36s7 departed',
+    ],
+  ] as const)('writes a %s change by its name, %s', (standard, name, words) => {
+    const line = lineOf(row([party(standard, ID, -1, name)], standard));
+    expect(line).toHaveTextContent(words);
+    expect(line).not.toHaveTextContent('0x0b340d49');
+  });
+
+  it('keeps the id of a .bit account the store holds no name for', () => {
     const accountId = '0x0000006c18b43833ffdfbdd5aba20c28c9affdc6';
-    const { container } = render(
-      <ActivityRow activity={row([party('dotbit', accountId, -1)], [], 'dotbit')} />
-    );
-    const line = container.querySelector('[data-role="participant"]') as HTMLElement;
+    const line = lineOf(row([party('dotbit', accountId, -1, null)], 'dotbit'));
     expect(line).toHaveTextContent(/\.bit 0x0000006c…affdc6 departed/);
   });
-});
 
-describe('a .cell name names only a .cell change', () => {
-  it('never writes a .cell action’s name on another standard’s change that shares its id', () => {
-    const { container } = render(
-      <ActivityRow
-        activity={row(
-          [party('dotbit', ID, 1)],
-          [action({ label: 'verification', name: 'verification.cell', id: ID, changes: '[]' })],
-          'dotbit'
-        )}
-      />
+  it('refuses a delta that states no name, the API’s contract broken', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() => lineOf(row([party('dotbit', ID, 1, undefined)], 'dotbit'))).toThrow(
+      `identity ${ID}: its delta states no name`
     );
-    const line = container.querySelector('[data-role="participant"]') as HTMLElement;
-    expect(line).not.toHaveTextContent('verification.cell');
-    expect(line).toHaveTextContent(/\.bit 0x0b340d49…485ce4 arrived/);
-  });
-});
-
-describe('dotcellNames', () => {
-  it('reads each .cell action’s name by the id it names, any case', () => {
-    const names = dotcellNames([
-      action({ name: 'verification.cell', id: ID.toUpperCase().replace('0X', '0x') }),
-      { protocol: 'dao', protocolName: 'Nervos DAO', action: 'deposit', metadata: {} } as never,
-    ]);
-    expect(names.get(ID)).toBe('verification.cell');
-    expect(names.size).toBe(1);
-  });
-
-  it('refuses a .cell action without its name or its id, and two names for one id', () => {
-    expect(() => dotcellNames([action({ id: ID })])).toThrow(/dotcell:transfer metadata.name/);
-    expect(() => dotcellNames([action({ name: 'a.cell' })])).toThrow(
-      /dotcell:transfer metadata.id/
-    );
-    expect(() =>
-      dotcellNames([action({ name: 'a.cell', id: ID }), action({ name: 'b.cell', id: ID })])
-    ).toThrow(/both "a\.cell" and "b\.cell"/);
+    vi.restoreAllMocks();
   });
 });
 
@@ -131,13 +120,7 @@ describe('a long .cell name in a row', () => {
   it('may break anywhere inside its item', () => {
     const long = 'anameanyonecouldregisterwithnobreakopportunityanywhere0.cell';
     const { container } = render(
-      <ActivityRow
-        activity={row(
-          [party('dotcell', ID, 1)],
-          [action({ label: long.slice(0, -5), name: long, id: ID, changes: '[]' })],
-          'dotcell'
-        )}
-      />
+      <ActivityRow activity={row([party('dotcell', ID, 1, long)], 'dotcell')} />
     );
     const link = [...container.querySelectorAll('a')].find((a) => a.textContent === long)!;
     expect(link).toHaveClass('[overflow-wrap:anywhere]');

@@ -9,14 +9,20 @@ import { formatCount } from '@/lib/format-count';
 import type { TxHover, TxLinkSets } from '@/lib/tx-detail-model';
 import { cn } from '@/lib/utils';
 import { unitNode } from '@/components/ui/units';
+import { cutNames } from '@/lib/name-cut';
+import { CkbAmount } from '@/components/ui/ckb-amount';
+import { fontPx } from '@/lib/type-metrics';
 
 export interface MatrixColumn {
   id: string;
   /** What the cell holds, one word (`Spore`, `plain`). */
   top: string;
   label: string;
-  /** Short capacity; null while the cell's capacity is not known (a pending input). */
-  cap: string | null;
+  /**
+   * The cell's capacity in shannons, drawn in R5's summary form with its exact value its title (READ-O
+   * O13: a cut `2,612.1…`); null while it is not known (a pending input).
+   */
+  cap: bigint | null;
   /** Lane L (L1): the cell's page; the label links to it. Absent: the label is text. */
   href?: string;
   /** The label's hover title: the full out point, or why the label is not a link. */
@@ -59,6 +65,12 @@ export interface MatrixGroup {
 }
 
 const CELL_W = 72;
+/**
+ * A cell column's head word, what the cell holds: 68 px of its 72 at the meta step, cut where its
+ * difference with the other columns' words is kept (lib/name-cut.ts; polish lane O, 6.4: two
+ * cells read `.bit Tim…`).
+ */
+const TOP_W = 68;
 const ARROW_W = 36;
 const SCRIPT_W = 250;
 const WITNESS_W = 230;
@@ -204,6 +216,11 @@ export function ScriptGroupMatrix({
   const template = `${SCRIPT_W}px ${WITNESS_W}px ${cellsWidth}px minmax(${CODE_MIN}px, 1fr)`;
   const cellTemplate = widths.map((w) => `${w}px`).join(' ');
   const index = new Map(order.flatMap((c, i) => (c ? [[c.id, i] as const] : [])));
+  const tops = cutNames(
+    order.flatMap((c) => (c ? [c.top] : [])),
+    fontPx('meta'),
+    TOP_W
+  );
   for (const g of groups) {
     if (g.cellIds.length === 0) throw new Error(`${txHash}: script group ${g.id} has no cells`);
     for (const id of g.cellIds)
@@ -258,8 +275,11 @@ export function ScriptGroupMatrix({
                     dim(lit?.cells.has(c.id) ?? false) && 'opacity-25'
                   )}
                 >
-                  <span title={c.top} className="text-text-dim text-meta max-w-[68px] truncate">
-                    {c.top}
+                  <span
+                    title={c.top}
+                    className="text-text-dim text-meta max-w-[68px] whitespace-nowrap"
+                  >
+                    {tops.get(c.top)}
                   </span>
                   {c.href ? (
                     <Link look="inline" href={c.href} title={c.title}>
@@ -268,7 +288,19 @@ export function ScriptGroupMatrix({
                   ) : (
                     <span title={c.title}>{c.label}</span>
                   )}
-                  <span className="text-text-dim text-meta">{c.cap ?? ''}</span>
+                  <span className="text-text text-meta">
+                    {/* the head names no unit; a capacity's figure as a summary writes it, a value
+                        in the reading ink (R3: it was a label's quiet ink while it was text) */}
+                    {c.cap !== null && (
+                      <CkbAmount
+                        form="summary"
+                        shannons={c.cap}
+                        signed={false}
+                        tone="inherit"
+                        unit={false}
+                      />
+                    )}
+                  </span>
                 </span>
               ) : (
                 <span key={`arrow-${i}`} aria-hidden="true" className="text-text-ghost text-center">

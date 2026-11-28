@@ -407,6 +407,33 @@ beforeEach(() => {
 const row = (seed: string) => `ckb1…${seededAddress(seed).slice(-8)}`;
 
 describe('Transaction board, tier 1', () => {
+  // READ-O O5: the summary writes an identity as the page's other lines do, by the name its delta
+  // carries (it wrote `.bit 0xe8f5119c…354b09` where What moved and the balance changes name it)
+  it('names an identity in its summary by the name its delta carries', async () => {
+    const account = (delta: number) => ({
+      kind: 'identity' as const,
+      standard: 'dotbit' as const,
+      identityId: '0xe8f5119c78e133ebd2d15133fdf39e78f6354b09',
+      delta,
+      name: 'kingdom.bit',
+    });
+    const [from, to, third] = feedSamples.objectTransfer.participants;
+    readActivity = activityRead({
+      ...feedSamples.objectTransfer,
+      txHash: TX_HASH,
+      recognizedTypes: [ITEM_TYPE.dotbit],
+      participants: [
+        { ...from, itemDeltas: [account(-1)] },
+        { ...to, itemDeltas: [account(1)] },
+        third,
+      ],
+    });
+    render(<TransactionDetailPage />);
+    const summary = await screen.findByTestId('tx-summary');
+    expect(summary).toHaveTextContent(/^kingdom\.bit moved from /);
+    expect(summary).not.toHaveTextContent('0xe8f5119c');
+  });
+
   it('heads the page with the action, a plain summary and a copy button (TX-11)', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });

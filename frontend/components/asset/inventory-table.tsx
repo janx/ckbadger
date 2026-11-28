@@ -3,11 +3,11 @@ import { CELL_GAP_PX, ListTable, type ListColumn } from '@/components/ui/list-ta
 import { AppLink } from '@/components/ui/app-link';
 import { Hash } from '@/components/ui/hash';
 import { ClassMark } from '@/components/ui/class-mark';
-import { formatStandard } from '@/components/activity-event-row';
+import { formatStandard } from '@/lib/standard-words';
 import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import { formatTokenBalanceWithRawMarker } from '@/lib/format-asset';
 import { exactUnsignedInteger, formatExactDecimal } from '@/lib/exact-integer';
-import { ckbAmountText } from '@/lib/amount-form';
+import { ckbAmountText, tokenFigureText } from '@/lib/amount-form';
 import { Labelled } from '@/components/ui/phone-row';
 import { SLOT_INDENT_PX, SlotRow, type SlotLine } from '@/components/ui/slot-row';
 import { RowTag } from '@/components/ui/row-tag';
@@ -462,15 +462,26 @@ const RATIO_COLUMN: ListColumn<Asset> = {
   render: (a) => <HMultiplier value={a.hMultiplier} />,
 };
 
+/**
+ * The symbol a token row tags beside its name: none where the token has no name (its symbol is the
+ * name the row writes) or where the symbol is the name (polish lane O, 6.4: 26 of 50 rows drew
+ * `Seal [Seal]`, the chip saying the name again).
+ */
+function symbolTag(a: Asset): string | null {
+  if (!a.name || !a.symbol) return null;
+  return a.symbol.trim() === a.name.trim() ? null : a.symbol;
+}
+
 /** Board tokens row: 16 px mark, the name bright, the symbol a tag, a set-back tag for sUDT. */
 function TokenName({ asset: a }: { asset: Asset }) {
+  const symbol = symbolTag(a);
   return (
     <span className="flex min-w-0 items-center gap-2">
       <ClassMark kind="tokens" size={16} />
       <AppLink look="key" href={assetHref(a)} className="text-body leading-row min-w-0 truncate">
         {a.name ?? a.symbol ?? <Hash hash={a.id} size="row" className="text-small" />}
       </AppLink>
-      {a.name && a.symbol && <RowTag>{a.symbol}</RowTag>}
+      {symbol !== null && <RowTag>{symbol}</RowTag>}
       {a.standard !== 'xudt' && a.standard !== 'xudt_compatible' && (
         <RowTag className="text-text-dim">{formatStandard(a.standard)}</RowTag>
       )}
@@ -479,9 +490,10 @@ function TokenName({ asset: a }: { asset: Asset }) {
 }
 
 function tokenTitle(a: Asset): string {
+  const symbol = symbolTag(a);
   return [
     a.name ?? a.symbol ?? a.id,
-    ...(a.name && a.symbol ? [a.symbol] : []),
+    ...(symbol === null ? [] : [symbol]),
     formatStandard(a.standard),
     `${countText(a.transfers24h, 'transfer', 'transfers')} in 24 h`,
     heldTitle(a),
@@ -494,7 +506,38 @@ function tokenTitle(a: Asset): string {
   ].join(' · ');
 }
 
-function tokenColumns(): ListColumn<Asset>[] {
+/**
+ * The supply column's width: 19 characters of a supply, "100,000,000,000,000" (a hundred trillion
+ * whole units, 148.2 at 13 px), or the widest supply the page shows as it is written, and the gap
+ * (polish lane O, 6.4: a supply wider than the column ended in an ellipsis, "10,096,027,612,331…",
+ * beside a name column with room to spare; a number takes room from its neighbour, never an
+ * ellipsis, and the name column is the flexible one).
+ */
+/**
+ * The supply column's bound (READ-O O12): a 27-character figure, nine groups. A raw supply is
+ * written whole with " (raw)" (a u128 at its largest, 57 characters), and the unbounded column let
+ * one such row push its page's table past a 1280 window's container into phone rows. Bounded, one
+ * row adds at most 62.4 px to the table's minimum over the 19-character floor, which moves no
+ * standard viewport's form; a longer figure breaks after a thousands separator (`TokenAmount`'s
+ * `wrap`, the cell `!whitespace-normal`), every digit kept, the other rows unaffected.
+ */
+const SUPPLY_BOUND = '100,000,000,000,000,000,000';
+
+function supplyColumnPx(rows: readonly Asset[]): number {
+  const widest = Math.max(
+    cell('100,000,000,000,000'),
+    ...rows.map((a) =>
+      cell(
+        a.totalSupply === null
+          ? 'Unavailable'
+          : tokenFigureText(a.totalSupply, a.decimals, 'summary')
+      )
+    )
+  );
+  return columnPx(Math.min(widest, cell(SUPPLY_BOUND)) + CELL_GAP_PX);
+}
+
+function tokenColumns(rows: readonly Asset[]): ListColumn<Asset>[] {
   return [
     {
       key: 'identity',
@@ -532,18 +575,19 @@ function tokenColumns(): ListColumn<Asset>[] {
     {
       key: 'supply',
       label: 'Supply',
-      // 19 characters of a supply, "100,000,000,000,000" (a hundred trillion whole units, 148.2 at
-      // 13 px), and the gap; a wider one ends in the one ellipsis, its exact value in its title.
-      minWidth: columnPx(cell('100,000,000,000,000') + CELL_GAP_PX),
+      minWidth: supplyColumnPx(rows),
       numeric: true,
-      // One line; a supply too long for the column ends in an ellipsis, every digit in its hover.
-      // A figure in a cell, the reading ink (BRIEF-ink-size-roles item 1: the column was quiet).
+      // Every digit: on one line up to the column's bound (the column is as wide as its widest
+      // supply under it), past it broken after a thousands separator (READ-O O12); its exact value
+      // in its title where the summary form shortened it. A figure in a cell, the reading ink
+      // (BRIEF-ink-size-roles item 1: the column was quiet).
+      className: '!whitespace-normal',
       render: (a) =>
         a.totalSupply === null ? (
           <span>Unavailable</span>
         ) : (
-          <span className="block truncate">
-            <TokenAmount form="summary" amount={a.totalSupply} decimals={a.decimals} />
+          <span>
+            <TokenAmount form="summary" amount={a.totalSupply} decimals={a.decimals} wrap />
           </span>
         ),
     },
@@ -756,7 +800,7 @@ export function InventoryRows({ rows, assetType }: InventoryRowsProps) {
     return (
       <ListTable
         label="Tokens"
-        columns={wordHeads(tokenColumns())}
+        columns={wordHeads(tokenColumns(rows))}
         rows={rows}
         rowKey={(a) => a.id}
         empty="No tokens."

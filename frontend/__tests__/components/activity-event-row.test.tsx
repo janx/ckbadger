@@ -4,10 +4,10 @@ import {
   ItemDeltaFact,
   protocolActionNoteParts,
   activityHeadline,
-  formatStandard,
   globalTxEvents,
   readable,
 } from '@/components/activity-event-row';
+import { formatStandard } from '@/lib/standard-words';
 import { MINUS } from '@/lib/chart-ticks';
 import { expectBreaksOnlyAfterSeparators } from '@/__tests__/utils/raw-amount';
 import type { GlobalActivity } from '@/lib/api';
@@ -214,6 +214,7 @@ describe('ItemDeltaFact', () => {
             standard: 'dotbit',
             identityId: '0xabc0000000000000000def',
             delta: 1,
+            name: null,
           }}
         />
       </>
@@ -256,6 +257,7 @@ describe('ItemDeltaFact marks (IV-24, TX-12, TX-29)', () => {
             standard: 'dotbit',
             identityId: '0xabc0000000000000000def',
             delta: 1,
+            name: null,
           }}
         />
       </>

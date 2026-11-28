@@ -1683,6 +1683,31 @@ async fn test_address_activities_include_named_participation_with_zero_ckb_delta
     cells.commit().unwrap();
     let mut batch = StoreBatch::new(core_store.as_ref());
     batch.put_item_outpoint(ckbadger_store::ItemById::DotCell, &tx_hash, 0, &[0xEE; 20]);
+    // re-pinned on purpose (polish lane O): its identity row too, as the indexer writes one for
+    // every name it tracks; the delta carries its name from it
+    batch.put_identity(
+        &[0xEE; 20],
+        &ckbadger_store::types::IdentityEntry {
+            standard: IdentityStandard::DotCell,
+            owner_lock_hash: None,
+            name: Some("owner.cell".to_string()),
+            is_live: true,
+            created_at_block: 10,
+            created_at_tx: tx_hash.clone(),
+            extra: ckbadger_store::types::IdentityExtra::DotCell {
+                label: "owner".to_string(),
+                namespace_args: [0x5c; 20],
+                layout_version: 1,
+                expired_at: 1_900_000_000,
+                owner_hash20: prefix,
+                manager_hash20: prefix,
+                next_id: [0; 20],
+                records_hash: [0; 32],
+                records: vec![],
+                parent_id: None,
+            },
+        },
+    );
     batch.put_addr_tx_by_prefix(
         &prefix,
         10,
@@ -1730,6 +1755,7 @@ async fn test_address_activities_include_named_participation_with_zero_ckb_delta
     assert_eq!(rows[0]["itemDeltas"][0]["kind"], "identity");
     assert_eq!(rows[0]["itemDeltas"][0]["delta"], 1);
     assert_eq!(rows[0]["itemDeltas"][0]["standard"], "dotcell");
+    assert_eq!(rows[0]["itemDeltas"][0]["name"], "owner.cell");
     assert_eq!(rows[0]["roles"][0], "owner_to");
     // re-pinned on purpose (lane feed, ruling 14 of gate P): the address row draws this party
     // alone and names every party by its short id, the other one too, and sends no other party in
@@ -2643,12 +2669,16 @@ async fn pending_tx_paying_a_never_seen_lock_shows_its_real_address() {
 /// it, in the standard's one wire value (`IdentityStandard::asset_standard`):
 /// the frontend links the item to its page with it. Re-pinned on purpose (the
 /// P3 follow-up): the four identities have their cells in the item outpoint
-/// index, as the indexer records them; they still have no identity row, which
-/// the standard needs none of.
+/// index, as the indexer records them. Re-pinned on purpose (polish lane O):
+/// each also has its identity row, as the indexer writes one for every identity
+/// it tracks, and its delta carries the name its page is titled by — the row's
+/// name, a did:ckb identity's DID — on the address row, the global row and the
+/// row's items alike.
 #[tokio::test]
 async fn identity_item_deltas_name_their_standard() {
     use ckbadger_store::types::{
-        ItemDelta, ItemKind, ParticipantDelta, ParticipantId, TypeCode, TAG_IDENTITY,
+        IdentityEntry, IdentityExtra, ItemDelta, ItemKind, ParticipantDelta, ParticipantId,
+        TypeCode, TAG_IDENTITY,
     };
 
     let store = test_store();
@@ -2708,6 +2738,57 @@ async fn identity_item_deltas_name_their_standard() {
     ] {
         batch.put_item_outpoint(item, &created, index, &[byte; 20]);
     }
+    let row = |standard, name: &str, extra| IdentityEntry {
+        standard,
+        owner_lock_hash: Some(lock_hash.to_vec()),
+        name: Some(name.to_string()),
+        is_live: true,
+        created_at_block: 10,
+        created_at_tx: tx_hash.clone(),
+        extra,
+    };
+    batch.put_identity(
+        &[0x01; 20],
+        &row(
+            IdentityStandard::DotBit,
+            "alice.bit",
+            IdentityExtra::DotBit {
+                expired_at: Some(1_900_000_000),
+                registered_at: None,
+                status: None,
+            },
+        ),
+    );
+    batch.put_identity(
+        &[0x02; 20],
+        &row(
+            IdentityStandard::BitCell,
+            "eleven.bit",
+            IdentityExtra::BitCell {
+                account_id: vec![0x05; 20],
+                expired_at: 1_900_000_000,
+            },
+        ),
+    );
+    batch.put_identity(
+        &[0x04; 20],
+        &row(
+            IdentityStandard::DotCell,
+            "verification.cell",
+            IdentityExtra::DotCell {
+                label: "verification".to_string(),
+                namespace_args: [0x06; 20],
+                layout_version: 1,
+                expired_at: 1_900_000_000,
+                owner_hash20: [0x42; 20],
+                manager_hash20: [0x42; 20],
+                next_id: [0; 20],
+                records_hash: [0; 32],
+                records: vec![],
+                parent_id: None,
+            },
+        ),
+    );
     batch.put_addr_tx(
         &lock_hash,
         10,
@@ -2740,6 +2821,34 @@ async fn identity_item_deltas_name_their_standard() {
         global["data"][0]["participants"][0]["itemDeltas"][3]["standard"], "dotcell",
         "{global}"
     );
+    // the name its page is titled by (polish lane O): the identity row's, a DID's from its id
+    let did = format!(
+        "did:ckb:{}",
+        data_encoding::BASE32_NOPAD
+            .encode(&[0x03; 20])
+            .to_ascii_lowercase()
+    );
+    let names = |deltas: &serde_json::Value| -> Vec<serde_json::Value> {
+        deltas
+            .as_array()
+            .unwrap_or_else(|| panic!("a list of identities: {deltas}"))
+            .iter()
+            .map(|d| d["name"].clone())
+            .collect()
+    };
+    let expected = vec![
+        serde_json::json!("alice.bit"),
+        serde_json::json!("eleven.bit"),
+        serde_json::json!(did),
+        serde_json::json!("verification.cell"),
+    ];
+    assert_eq!(names(&json["data"][0]["itemDeltas"]), expected, "{json}");
+    assert_eq!(
+        names(&global["data"][0]["participants"][0]["itemDeltas"]),
+        expected,
+        "{global}"
+    );
+    assert_eq!(names(&global["data"][0]["items"]), expected, "{global}");
     // the third read's T SHOULD-2, carried to C7: each identity's code is stated, on the address
     // row and the global row alike; it was read from each identity's recorded cell per request,
     // and is the row's now (`recognizedTypes`, no cell read)
@@ -2761,10 +2870,11 @@ async fn identity_item_deltas_name_their_standard() {
 
 /// A pending `.cell` registration: the name is not in the store yet, and the
 /// pool row still names its standard — carried by the item delta the mirror's
-/// builder produced, not looked up.
+/// builder produced, not looked up — and its name, the one its transaction's own
+/// `register` action states (READ-O O6).
 #[tokio::test]
 async fn pending_dotcell_registration_item_delta_carries_its_standard() {
-    use ckbadger_store::types::{ItemDelta, ItemKind, TAG_IDENTITY};
+    use ckbadger_store::types::{ItemDelta, ItemKind, ProtocolAction, TAG_IDENTITY};
 
     let mut record = make_test_pool_record_with(
         &[0xf9; 32],
@@ -2784,6 +2894,21 @@ async fn pending_dotcell_registration_item_delta_carries_its_standard() {
             magnitude: 1.into(),
             negative: false,
         });
+    record
+        .actions
+        .as_mut()
+        .unwrap()
+        .protocol_actions
+        .push(ProtocolAction::new(
+            "dotcell",
+            "register",
+            serde_json::json!({
+                "label": "brandnew",
+                "name": "brandnew.cell",
+                "id": format!("0x{}", hex::encode(new_name)),
+                "changes": [],
+            }),
+        ));
 
     let state = test_app_state(test_config(test_store()));
     state
@@ -2805,6 +2930,106 @@ async fn pending_dotcell_registration_item_delta_carries_its_standard() {
         format!("0x{}", hex::encode(new_name))
     );
     assert_eq!(row["itemDeltas"][0]["standard"], "dotcell", "{json}");
+    // re-pinned on purpose (READ-O O6): the name is not in the store yet, and the
+    // transaction's own `.cell` action states it (it was null, and the row wrote
+    // the name's id where the page before lane O wrote `brandnew.cell`)
+    assert_eq!(row["itemDeltas"][0]["name"], "brandnew.cell", "{json}");
+}
+
+/// READ-O O6: a pending `.cell` delta whose name the store does not hold and
+/// no action of its transaction names is the detector's broken invariant
+/// (every `dotcell` action states its name's id and name): refused by the
+/// transaction and the name's id, never a null.
+#[tokio::test]
+async fn a_pending_dotcell_delta_no_action_names_is_refused_by_its_key() {
+    use ckbadger_store::types::{ItemDelta, ItemKind, TAG_IDENTITY};
+
+    let mut record = make_test_pool_record_with(
+        &[0xfa; 32],
+        &POOL_LOCK_HASH,
+        -24_000_000_000,
+        1_700_000_500_000,
+        ckbadger_api::pool::PoolStatus::Pending,
+        TAG_IDENTITY,
+        ckbadger_api::pool::Interpretation::Complete,
+    );
+    let unnamed = ckbadger_store::types::derive_dotcell_id("nobodysaid");
+    record.actions.as_mut().unwrap().participants[0]
+        .item_deltas
+        .push(ItemDelta {
+            item_id: unnamed.to_vec(),
+            kind: ItemKind::Identity(IdentityStandard::DotCell),
+            magnitude: 1.into(),
+            negative: false,
+        });
+
+    let state = test_app_state(test_config(test_store()));
+    state
+        .pool_mirror
+        .publish(healthy_pool_snapshot(vec![record]));
+    let app = create_router_with_state(state).await;
+
+    let (status, json) = get_json(
+        &app,
+        &format!("/addresses/0x{}/activities", hex::encode(POOL_LOCK_HASH)),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    let said = json.to_string();
+    assert!(
+        said.contains("no action of its transaction names it"),
+        "{json}"
+    );
+    assert!(said.contains(&hex::encode(unnamed)), "{json}");
+    assert!(said.contains(&hex::encode([0xfa_u8; 32])), "{json}");
+}
+
+/// Polish lane O: a committed row's identity delta with no identity row is the
+/// indexer's broken invariant; the answer refuses it by its key, never a null.
+#[tokio::test]
+async fn a_committed_identity_delta_with_no_identity_row_is_refused_by_its_key() {
+    use ckbadger_store::types::{
+        ItemDelta, ItemKind, ParticipantDelta, ParticipantId, TAG_IDENTITY,
+    };
+
+    let store = test_store();
+    let lock_hash = [0x43u8; 32];
+    let tx_hash = vec![0xac; 32];
+    let actions = TxActions {
+        tx_hash: tx_hash.clone(),
+        block_hash: vec![0xbb; 32],
+        block_number: 10,
+        tx_index: 0,
+        timestamp: 1_700_000_000_000,
+        is_cellbase: false,
+        protocol_actions: vec![],
+        type_calls: vec![],
+        lock_calls: vec![],
+        recognized_type_codes: vec![],
+        participants: vec![ParticipantDelta {
+            id: ParticipantId::Lock(lock_hash),
+            ckb_delta: 0,
+            used_delta: 0,
+            item_deltas: vec![ItemDelta {
+                item_id: vec![0x07; 20],
+                kind: ItemKind::Identity(IdentityStandard::DotBit),
+                magnitude: 1.into(),
+                negative: false,
+            }],
+            tags: TAG_IDENTITY,
+            roles: 0,
+        }],
+    };
+    seed_named_tx(&store, 10, &tx_hash, &actions);
+    let app = create_router(test_config(store)).await;
+    let (status, json) = get_json(&app, "/activities").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    let said = json.to_string();
+    assert!(
+        said.contains("no identity row") && said.contains("standard=dotbit"),
+        "{json}"
+    );
+    assert!(said.contains(&hex::encode([0x07u8; 20])), "{json}");
 }
 
 // ── R12: object item deltas carry collection / class / composition ───────
