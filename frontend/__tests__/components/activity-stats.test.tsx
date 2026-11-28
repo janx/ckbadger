@@ -153,6 +153,25 @@ describe('ActivityStats', () => {
   // Lane rd/api-lock-names (T N9): each share row is a pair. An unnamed pair links to its code
   // hash with its hash type (no guess of another pair's page); a pair named by another reference
   // writes its hash type beside the name and links to its family's page.
+  // Lane R (closing P1-4): at 1440 (a 596 px column) the lists stood side by side in 278 px each,
+  // a label 1.3 parts of what its row left (116 px): `Bitcoin SPV T…`, `0xc6d2…76af b…`. The label
+  // column is its names' width, the lists side by side where every name stands whole, the twin
+  // titles broken alike before their counts.
+  it('writes the By script names whole at 1440’s column, the twin titles broken alike', async () => {
+    stubChartWidth(596);
+    render(<ActivityStats />);
+    const scripts = await screen.findByTestId('home-activity-scripts');
+    const types = screen.getByTestId('home-activity-types');
+    expect(scripts.closest('[data-ranked-pair]')).toHaveAttribute('data-ranked-pair', 'side');
+    // `.bit Time Index State` and `Bitcoin SPV Type Lock`, 21 glyphs at 13 px; `Script call`, 11
+    expect(scripts).toHaveAttribute('data-label-width', '163.8');
+    expect(types).toHaveAttribute('data-label-width', '85.8');
+    for (const label of scripts.querySelectorAll('[data-role="rank-label"]'))
+      expect(label.textContent).toBe(label.getAttribute('title'));
+    for (const list of [types, scripts])
+      expect(list.querySelector('[data-role="title-count"]')).toHaveClass('block');
+  });
+
   it('links an unnamed pair with its hash type and writes a name by another reference', async () => {
     const codeHash = `0x${'9b'.repeat(32)}`;
     server.use(

@@ -4,7 +4,7 @@ import { useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import Link from '@/components/ui/link';
 import { BarChart, ChartFigure, type Bar } from '@/components/home/mini-chart';
-import { RankedBars, type RankedRow } from '@/components/home/ranked-bars';
+import { RankedPair, type RankedRow } from '@/components/home/ranked-bars';
 import {
   ACTIVITY_HEAD_CLASS,
   SectionHeading,
@@ -141,21 +141,26 @@ function Summary({ view }: { view: SummaryView }) {
           {view.ckbMoved.text}
         </Kpi>
       </dl>
-      {/* the pair's one grid (lane K, 4.9): each list two of its rows, title and rows */}
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(240px,1fr))] gap-x-10 gap-y-[22px]">
-        <RankedBars
-          testId="home-activity-types"
-          title={`By type, share of ${formatCount(view.activities, 'transaction')}`}
-          titleHref={TYPE_BREAKDOWN}
-          rows={view.types}
-        />
-        <RankedBars
-          testId="home-activity-scripts"
-          title={`By script, share of ${formatCount(view.scriptCalls, 'call')}`}
-          titleHref="/charts/most-utilized-scripts"
-          rows={view.scripts}
-        />
-      </div>
+      {/* the pair's one grid (lane K, 4.9): each list two of its rows, title and rows; side by
+          side where every name stands whole, the label columns the names' widths (lane R) */}
+      <RankedPair
+        lists={[
+          {
+            testId: 'home-activity-types',
+            title: 'By type, share of',
+            titleCount: formatCount(view.activities, 'transaction'),
+            titleHref: TYPE_BREAKDOWN,
+            rows: view.types,
+          },
+          {
+            testId: 'home-activity-scripts',
+            title: 'By script, share of',
+            titleCount: formatCount(view.scriptCalls, 'call'),
+            titleHref: '/charts/most-utilized-scripts',
+            rows: view.scripts,
+          },
+        ]}
+      />
     </>
   );
 }
