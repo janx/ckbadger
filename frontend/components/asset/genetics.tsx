@@ -127,20 +127,20 @@ function NoLanesLine({ genetics }: { genetics: CollectionInsights['genetics'] })
   const n = (v: number) => v.toLocaleString('en-US');
   if (genetics.failedItems > 0)
     return (
-      <p className="text-text text-small">
+      <p className="text-text text-small max-w-measure">
         Collection variant frequencies are not drawn: {n(genetics.failedItems)} of its{' '}
         {unitText(formatCount(genetics.eligibleItems, 'object'))} did not decode.
       </p>
     );
   if (genetics.pendingItems > 0)
     return (
-      <p role="status" className="text-text text-small">
+      <p role="status" className="text-text text-small max-w-measure">
         Collection variant frequencies await complete decoding: {n(genetics.decodedItems)} of{' '}
         {n(genetics.eligibleItems)} decoded.
       </p>
     );
   return (
-    <p className="text-text text-small">
+    <p className="text-text text-small max-w-measure">
       Its collection’s objects decode to no traits: there are no variants to compare.
     </p>
   );
@@ -388,7 +388,7 @@ export function ObjectGeneticsView({
       )}
       {collectionRead}
       {!inCollection && (
-        <p className="text-text text-small">
+        <p className="text-text text-small max-w-measure">
           It is in no collection: there are no variants to compare.
         </p>
       )}
