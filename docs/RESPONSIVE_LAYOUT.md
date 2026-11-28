@@ -44,6 +44,17 @@ The 640–767 band has one content width to design for. Below 640 the container 
    grids of cards).
 5. **One visual language across widths.** The same label/value pairs, the same materials, the
    same colours, type sizes at most one step smaller — so a reader recognises the page on a phone.
+6. **A block uses the row it stands in.** At desktop width a table's columns run to the frame's
+   edge its section's rules run to, or the block takes a neighbour; no section draws its rules or
+   its head band into a field of nothing, and no block keeps the form it has on a phone (a list
+   down the row, a fixed width) where the row holds a wider one. The room a table's row gives
+   beyond its columns' sum goes to the column that can use it: the one column whose content is
+   unbounded (a name, what a transaction did), else a bar's track, which tells its rows apart the
+   better for it — never to a column of labels (a rank, a count, a short id), whose content is
+   bounded and gains nothing; a table with neither shares the room among its columns. The last
+   column ends on the frame's edge: a figure is set right on it, and a bar's figure stands at its
+   column's end. Running text keeps its measure, so no block is widened by stretching its lines,
+   and a neighbour is taken from the page's own content, never invented to fill a row.
 
 ## Rules for the shared pieces
 
