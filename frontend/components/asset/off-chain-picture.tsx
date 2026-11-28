@@ -489,7 +489,13 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
               <span
                 key={sentence}
                 aria-hidden={sentence === said ? undefined : true}
-                className={cn('col-start-1 row-start-1', sentence !== said && 'invisible')}
+                // a host is anyone's text and one word: the sentence breaks anywhere, as the
+                // plate's other minted text does, or the cell grows as wide as the host (ninth
+                // round, READ-M8 M8-3: 585 px in a 300 px caption)
+                className={cn(
+                  'col-start-1 row-start-1 [overflow-wrap:anywhere]',
+                  sentence !== said && 'invisible'
+                )}
               >
                 {sentence}
               </span>

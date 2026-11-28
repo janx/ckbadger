@@ -1136,3 +1136,24 @@ describe('the well’s controls on a phone', () => {
     expect(controls).not.toHaveClass('flex-col');
   });
 });
+
+// Ninth round (READ-M8 M8-3): a host is anyone's text and one word, and a grid's track is never
+// narrower than its longest word: a 74-glyph host (an IPFS subdomain gateway) made the state cell
+// 585 px wide in a 300 px caption, two lines past its edge and a phone's page scrolling sideways
+// (one line before the cell). Its sentences break anywhere, as the plate's other minted text does.
+// Measured in Chrome at 390 and 320: the hand-back.
+describe('a web host longer than the caption’s line', () => {
+  it('breaks anywhere in every sentence of the state cell', () => {
+    const host = 'bafybeigdyrzt5sfp7udm7hu76uh7y26nf3efuylqabf3oclgtqy55fbzdi.ipfs.dweb.link';
+    expect(host).toHaveLength(74);
+    const { container } = render(
+      <OffChainPicture
+        picture={{ kind: 'web', url: `https://${host}/santa.png`, host }}
+        subject="Santa #1"
+      />
+    );
+    const sentences = [...container.querySelector('[data-state-sentence]')!.children];
+    expect(sentences).toHaveLength(3);
+    for (const s of sentences) expect(s).toHaveClass('[overflow-wrap:anywhere]');
+  });
+});
