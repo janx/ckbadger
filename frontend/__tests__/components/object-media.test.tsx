@@ -433,3 +433,25 @@ it('draws the decoder’s stored image from CKB beside a btcfs source no trait n
     within(named.container).getByRole('button', { name: 'Load the image' })
   ).toBeInTheDocument();
 });
+
+// Second fix round (READ-M2 M2-10): four Nervape collections (543 objects in the sample) name their
+// picture by prev.bg at a ckbfs:// address: it is on CKB, and this page does not draw it; the box
+// says so (it read "No renderable media available.").
+it('says where a picture on CKB at a ckbfs:// address is, which this page does not draw', () => {
+  render(
+    <ObjectMedia
+      object={{
+        ...object,
+        contentType: 'dob/0',
+        mediaProfile: { tier: 'pure_ckb', sources: [], issues: [] },
+      }}
+      contentHex="0x00"
+      decoded={namedBy('ckbfs://ab12cd34i0')}
+    />
+  );
+  const box = screen.getByRole('figure');
+  expect(box).toHaveTextContent(
+    'Its image is on CKB, at ckbfs://ab12cd34i0, which this page does not draw.'
+  );
+  expect(box).not.toHaveTextContent('No renderable media available.');
+});

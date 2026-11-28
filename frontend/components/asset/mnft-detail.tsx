@@ -94,8 +94,27 @@ export function MnftRenderer({ renderer, subject }: { renderer: string | null; s
   if (renderer === null || renderer.trim() === '')
     return <p className="text-text text-small">No class renderer recorded.</p>;
   const picture = pictureAt(renderer);
-  // a renderer that names no file elsewhere (plain words, a data: or ckbfs: address) is said as
-  // written, with no plate (fix round, READ-M M2: it read "a file outside CKB, none")
+  // a data: renderer is on CKB: said by its type and size, never printed (second fix round, READ-M2
+  // M2-10: a renderer may be 64 KB)
+  const data = /^data:([^;,]*)(;[^,]*)?,([\s\S]*)$/i.exec(renderer.trim());
+  if (data) {
+    const base64 = /;base64$/i.test(data[2] ?? '');
+    const payload = data[3].replace(/\s/g, '');
+    const size = base64
+      ? formatCount(
+          (payload.length * 3) / 4 - (payload.endsWith('==') ? 2 : payload.endsWith('=') ? 1 : 0),
+          'byte'
+        )
+      : formatCount(data[0].length, 'character');
+    return (
+      <p className="text-text text-small max-w-measure">
+        Its class’s renderer is on CKB, a data: address of {data[1] || 'text/plain'}, {size}.
+      </p>
+    );
+  }
+  // a renderer that names no file elsewhere (plain words, a ckbfs: address, an http address that
+  // does not parse) is said as written, with no plate (fix round, READ-M M2: it read "a file
+  // outside CKB, none")
   if (picture === null)
     return (
       <p className="text-text text-small max-w-measure">

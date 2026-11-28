@@ -1,5 +1,6 @@
 import {
   objectPicture,
+  onCkbAt,
   pictureAt,
   type MediaProfile,
   type ObjectPicture,
@@ -128,10 +129,12 @@ describe('an address anyone can mint', () => {
       host: 'example.com',
     });
   });
-  it('says an address that does not parse, never throwing', () => {
+  // re-pinned on purpose (second fix round, READ-M2 M2-10): one that does not parse is no picture
+  // (it was "elsewhere": "a file outside CKB, http://"); it never throws
+  it('takes an address that does not parse for no picture, never throwing', () => {
     for (const bad of ['http://', 'https://example.com:99999/x.png', 'http://[::1']) {
       expect(() => pictureAt(bad), bad).not.toThrow();
-      expect(pictureAt(bad), bad).toEqual({ kind: 'elsewhere', uri: bad });
+      expect(pictureAt(bad), bad).toBeNull();
     }
   });
 });
@@ -156,5 +159,30 @@ describe('the picture rule has no last branch', () => {
         { txid: T2, index: 0 },
       ],
     });
+  });
+});
+
+// Second fix round (READ-M2 M2-10): an address that does not parse as http(s) is no file: it is
+// not a picture at all (it read "a file outside CKB, http://"); and a picture its traits name on
+// CKB at a ckbfs:// address is said where it is (`onCkbAt`).
+describe('what an address that names no file is', () => {
+  it('is no picture when it does not parse as http(s)', () => {
+    for (const bad of ['http://', 'https://example.com:99999/x.png', 'http://[::1'])
+      expect(pictureAt(bad), bad).toBeNull();
+  });
+  it('names the ckbfs:// address a DOB/0 picture is at on CKB', () => {
+    const traits = [
+      { name: 'prev.type', value: 'image' },
+      { name: 'prev.bg', value: 'ckbfs://ab12i0' },
+    ];
+    expect(objectPicture(traits)).toBeNull();
+    expect(onCkbAt(traits)).toBe('ckbfs://ab12i0');
+    expect(
+      onCkbAt([
+        { name: 'prev.type', value: 'image' },
+        { name: 'prev.bg', value: `btcfs://${T1}i0` },
+      ])
+    ).toBeNull();
+    expect(onCkbAt(undefined)).toBeNull();
   });
 });

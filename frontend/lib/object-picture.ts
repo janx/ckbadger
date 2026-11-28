@@ -50,16 +50,16 @@ export function pictureAt(uri: string): ObjectPicture | null {
   const inscription = parseBtcfsUri(value);
   if (inscription) return { kind: 'inscription', inscription };
   // an http(s) address is parsed once (fix round, READ-M M3: `http://` alone, a port of 99999 or
-  // an upper-case scheme threw in render and took the page down); one that does not parse is said
+  // an upper-case scheme threw in render and took the page down); one that does not parse names no
+  // file, and is no picture (second fix round, READ-M2 M2-10: it read "a file outside CKB, http://")
   if (/^https?:/i.test(value)) {
     let url: URL;
     try {
       url = new URL(value);
     } catch {
-      return { kind: 'elsewhere', uri: value };
+      return null;
     }
-    if (url.protocol !== 'http:' && url.protocol !== 'https:')
-      return { kind: 'elsewhere', uri: value };
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
     return { kind: 'web', url: url.href, host: url.host };
   }
   if (ELSEWHERE.test(value)) return { kind: 'elsewhere', uri: value };
@@ -88,6 +88,24 @@ function layeredPicture(markup: string): ObjectPicture | null {
       layers.push(inscription);
   }
   return { kind: 'layered', markup, layers };
+}
+
+/**
+ * The ckbfs:// address a DOB/0's render hint names its picture at (`prev.bg` with `prev.type`
+ * "image"), or null: a picture on CKB this page does not draw, said where it is (second fix round,
+ * READ-M2 M2-10: 543 objects of four Nervape collections in the live sample read "No renderable
+ * media available.").
+ */
+export function onCkbAt(
+  traits: readonly { name: string; value: string }[] | undefined
+): string | null {
+  const trait = (name: string) => traits?.find((t) => t.name === name)?.value;
+  const background = trait('prev.bg')?.trim();
+  return trait('prev.type') === 'image' &&
+    background !== undefined &&
+    /^ckbfs:\/\//i.test(background)
+    ? background
+    : null;
 }
 
 /**

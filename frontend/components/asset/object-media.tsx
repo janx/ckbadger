@@ -5,7 +5,7 @@ import { detectPreview } from '@/lib/preview-utils';
 import { hexBytes } from '@/lib/hex-bytes';
 import { omigaDobHref, parseBtcfsUri } from '@/lib/btcfs';
 import { inscriptionList } from '@/lib/dob-genes';
-import { objectPicture } from '@/lib/object-picture';
+import { objectPicture, onCkbAt } from '@/lib/object-picture';
 import { useActiveNetwork } from '@/hooks/useActiveNetwork';
 import { ClassMark } from '@/components/ui/class-mark';
 import { formatCount } from '@/lib/format-count';
@@ -100,6 +100,7 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
   // the decoder's stored image, its render; a picture a decoded DOB names off CKB decides before it
   const onCkb = detectPreview(object.contentType, bytes, decoded);
   const picture = objectPicture(decoded?.traits);
+  const ckbfs = onCkbAt(decoded?.traits);
   // the inscription the plate names is read there; every other Bitcoin reference is read in the
   // disclosure that follows the plate (PB-15)
   const named =
@@ -133,10 +134,14 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
           className="border-base-border m-0 flex aspect-square flex-col items-center justify-center gap-4 border p-6 text-center"
         >
           <ClassMark kind="objects" size={24} />
-          <p className="text-text text-small max-w-measure">
+          <p className="text-text text-small max-w-measure [overflow-wrap:anywhere]">
             {profile?.tier === 'decode_pending'
               ? 'Decode pending · awaiting DOB execution.'
-              : 'No renderable media available.'}
+              : ckbfs !== null
+                ? // a picture on CKB at a ckbfs:// address, which this page does not draw: said where
+                  // it is (second fix round, READ-M2 M2-10)
+                  `Its image is on CKB, at ${ckbfs}, which this page does not draw.`
+                : 'No renderable media available.'}
           </p>
         </figure>
       )}
