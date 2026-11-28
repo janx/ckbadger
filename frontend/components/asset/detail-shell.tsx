@@ -325,7 +325,8 @@ export function AssetMetrics({
     }
     // a note's phrase that stays whole (a `NoBreak` part: "1 transfer since minting") is measured
     // as the figure is: wider than its column, the fact takes the row rather than overflow it
-    // (lane M, sixth round, closing C11)
+    // (lane M, sixth round, closing C11); every caller's facts, beside a picture or not (the token,
+    // collection and identity pages' too)
     for (const unit of dl.querySelectorAll<HTMLElement>('[data-metric] [data-nobreak]')) {
       const label = unit.closest<HTMLElement>('[data-metric]')!.dataset.metric!;
       if (textPx((unit.textContent ?? '').length, fontPx('small')) > room) next.add(label);

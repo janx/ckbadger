@@ -4,6 +4,7 @@
 import { render, screen } from '@/__tests__/utils/test-utils';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { AssetMetrics } from '@/components/asset/detail-shell';
+import { NoBreak } from '@/components/ui/no-break';
 
 describe('AssetMetrics on a phone (7.2)', () => {
   it('sets its facts in two columns below lg, in one row from lg, never one column', () => {
@@ -112,5 +113,63 @@ describe('AssetMetrics beside a picture: no half row left empty (C11)', () => {
     // Issued and Standard fill one row; the wide fact after them leaves no hole
     expect(fact('Issued')).not.toHaveClass('col-span-2');
     expect(fact('Standard')).not.toHaveClass('col-span-2');
+  });
+});
+
+// Lane M, seventh round (READ-M6 M6-3): the two measures the sixth round added, one test a rule.
+// With either taken out the suite stayed green (the reading's mutation probe: 65 of 65 passed).
+describe('AssetMetrics: a phrase that stays whole, and the columns it is measured against (C11)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  const fact = (label: string) =>
+    screen.getByText(label, { selector: 'dt' }).parentElement as HTMLElement;
+
+  it('gives the row to a fact whose whole phrase is wider than its column, and none to one that fits', () => {
+    stubChartWidth(328); // two halves of (328 − 32) / 2 = 148 px
+    render(
+      <AssetMetrics
+        items={[
+          // 24 glyphs at the note's step (13 px, 7.8 a glyph): 187.2 px, wider than its 148
+          {
+            label: 'Minted',
+            value: '#1',
+            note: [<NoBreak key="p">1,234 transfers since issue</NoBreak>],
+          },
+          // 18 glyphs: 140.4 px, inside its 148
+          { label: 'Moved', value: '#2', note: [<NoBreak key="p">2 transfers since</NoBreak>] },
+          { label: 'Held', value: '3' },
+        ]}
+      />
+    );
+    expect(fact('Minted')).toHaveClass('col-span-2', 'lg:col-span-1');
+    expect(fact('Moved')).not.toHaveClass('col-span-2');
+    expect(fact('Held')).not.toHaveClass('col-span-2');
+  });
+
+  it('measures a fact beside a picture against a third where the grid has three tracks, with no half-row rule', () => {
+    stubChartWidth(600); // halves of 284 px, thirds of (600 − 64) / 3 = 178.7 px
+    const real = window.getComputedStyle;
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+      const style = real(el, pseudo);
+      if ((el as Element).tagName !== 'DL') return style;
+      return { ...style, gridTemplateColumns: '178.7px 178.7px 178.7px' } as CSSStyleDeclaration;
+    });
+    render(
+      <AssetMetrics
+        beside
+        items={[
+          { label: 'Owner', value: 'ckb1…kg9aagjh', size: 'body' },
+          // 20 glyphs at the section step (17 px, 10.2 a glyph): 204 px, inside a half, not a third
+          { label: 'Held', value: '1,234,567.123456 CKB' },
+          { label: 'Minted', value: '#3' },
+        ]}
+      />
+    );
+    expect(fact('Held')).toHaveClass('col-span-2', 'xl:col-span-1');
+    // a row of three: the fact before it is not given the row (the half-row rule is two tracks')
+    expect(fact('Owner')).not.toHaveClass('col-span-2');
+    expect(fact('Minted')).not.toHaveClass('col-span-2');
   });
 });
