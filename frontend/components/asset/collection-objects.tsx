@@ -33,6 +33,8 @@ import {
   inscriptionText,
   traitDisplay,
   traitsOutsidePattern,
+  undecodedClause,
+  variantCounts,
   type AlleleLane,
 } from '@/lib/dob-genes';
 import { GEL_INK } from '@/lib/design-tokens';
@@ -44,7 +46,7 @@ import { cn, formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
 import { DroppedGenesCaption } from '@/components/asset/dropped-genes-caption';
 import { TraitText } from '@/components/asset/trait-text';
 import { LockWordsView, lockWordsText, rowLock, type LockWords } from '@/components/ui/lock-kind';
-import { formatCount } from '@/lib/format-count';
+import { formatCount, groupCount } from '@/lib/format-count';
 import { unitText } from '@/components/ui/units';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { PartReadBoundary } from '@/components/read-failure';
@@ -280,6 +282,42 @@ export interface CollectionObjectsProps {
   tier?: CompositionTier;
 }
 
+/**
+ * Why the collection's counts draw no gel, by the rule the object page's DNA section reads too
+ * (`variantCounts`; lane M, ninth round, READ-M8 M8-1: "await complete decoding: 0 of 4 decoded"
+ * stood for ever of a collection whose decodes failed, and "8 of 8 decoded" of one whose objects
+ * decode to no traits), in this page's words for its marks.
+ */
+function NoGelLine({ genetics }: { genetics: CollectionInsights['genetics'] }) {
+  const counts = variantCounts(genetics);
+  switch (counts.state) {
+    case 'noObjects':
+      return <p className="text-text text-small">This collection has no DOB objects to compare.</p>;
+    case 'failed':
+      return (
+        <p className="text-text text-small max-w-measure">
+          Allele frequencies and filtering are not drawn:{' '}
+          {unitText(undecodedClause(counts.failed, counts.eligible))}.
+        </p>
+      );
+    case 'pending':
+      return (
+        <p role="status" className="text-text text-small max-w-measure">
+          Allele frequencies and filtering await complete decoding: {groupCount(counts.decoded)} of{' '}
+          {groupCount(counts.eligible)} decoded.
+        </p>
+      );
+    case 'noTraits':
+      return (
+        <p className="text-text text-small max-w-measure">
+          This collection’s objects decode to no traits: there are no variants to compare.
+        </p>
+      );
+    case 'drawn':
+      throw new Error('the collection page draws no gel where its counts are drawn');
+  }
+}
+
 export function CollectionObjects(props: CollectionObjectsProps) {
   return <ScopedCollectionObjects key={props.id} {...props} />;
 }
@@ -437,14 +475,8 @@ function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObject
               // C10: the readout row's own "tap or hover" is the section's one hint.
               idle="A band reads its variant, a row its genotype; a band filters the list."
             />
-          ) : ruled ? null : genetics.eligibleItems === 0 ? (
-            <p className="text-text text-small">This collection has no DOB objects to compare.</p>
-          ) : (
-            <p role="status" className="text-text text-small max-w-measure">
-              Allele frequencies and filtering await complete decoding:{' '}
-              {genetics.decodedItems.toLocaleString('en-US')} of{' '}
-              {genetics.eligibleItems.toLocaleString('en-US')} decoded.
-            </p>
+          ) : ruled ? null : (
+            <NoGelLine genetics={genetics} />
           )}
           {/* what the gel leaves out, one sentence, once, as on the object page: the genes with
               nothing to compare and the decoder outputs that are no genes (lane M, seventh round,
