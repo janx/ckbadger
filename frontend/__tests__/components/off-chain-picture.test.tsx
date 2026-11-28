@@ -1157,3 +1157,28 @@ describe('a web host longer than the caption’s line', () => {
     for (const s of sentences) expect(s).toHaveClass('[overflow-wrap:anywhere]');
   });
 });
+
+// Ninth round (READ-M8 M8-5): a layered picture's label while it reads, "Loading from
+// mempool.space… 3 of 9" (285.6 px and its padding in a well that gives the button 268), is two
+// lines, and stood in an `h-9` box, the words touching both its edges, on every DOB/1 object for the
+// whole read (a single inscription's at 320 too). The button grows with its label, a least height
+// and its own padding, inside the well's square, which does not change.
+describe('the plate’s one control and a long label', () => {
+  it('is at least its one line tall and grows with its label', () => {
+    vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise<Response>(() => {}));
+    const nine = Array.from({ length: 9 }, (_, i) => ({ txid: one.txid, index: i }));
+    const markup = `<svg xmlns="http://www.w3.org/2000/svg">${nine.map((l) => `<image href="btcfs://${l.txid}i${l.index}"/>`).join('')}</svg>`;
+    render(
+      <OffChainPicture
+        picture={{ kind: 'layered', undrawnParts: 0, markup, layers: nine }}
+        subject="O"
+      />
+    );
+    for (const name of ['Load the image', /^Loading from mempool\.space… \d of 9$/]) {
+      if (typeof name !== 'string') fireEvent.click(screen.getByRole('button'));
+      const button = screen.getByRole('button', { name });
+      expect(button).toHaveClass('min-h-9', 'py-1.5');
+      expect(button).not.toHaveClass('h-9');
+    }
+  });
+});

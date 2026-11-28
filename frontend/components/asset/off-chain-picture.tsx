@@ -453,7 +453,10 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
                   type="button"
                   onClick={start}
                   disabled={load.state === 'loading'}
-                  className="bg-jade text-base-bg text-body focus-visible:outline-jade inline-flex h-9 items-center px-4 font-mono font-medium transition-opacity hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-wait disabled:opacity-60"
+                  // at least its one line tall, growing with its label (ninth round, READ-M8
+                  // M8-5: "Loading from mempool.space… 3 of 9" is two lines in the well, and an
+                  // h-9 box held one); inside the well's square, which does not change
+                  className="bg-jade text-base-bg text-body focus-visible:outline-jade inline-flex min-h-9 items-center px-4 py-1.5 text-left font-mono font-medium transition-opacity hover:opacity-90 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 disabled:cursor-wait disabled:opacity-60"
                 >
                   {load.state === 'loading'
                     ? `Loading from ${host}…${load.total > 1 ? ` ${load.read} of ${load.total}` : ''}`
