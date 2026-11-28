@@ -15,17 +15,20 @@ import { TraitText } from '@/components/asset/trait-text';
 export function DroppedGenesCaption({
   dropped,
   objects,
+  outside = [],
   narrow = false,
 }: {
   dropped: readonly DroppedGene[];
   objects: number;
+  /** Decoder outputs that are no genes, left out in the same sentence (the object page's lanes). */
+  outside?: readonly string[];
   /** The collection page's gel column: the caption in a 400 px box. */
   narrow?: boolean;
 }) {
-  if (dropped.length === 0) return null;
+  if (dropped.length === 0 && outside.length === 0) return null;
   const caption = (
     <p data-role="caption" className="text-text text-small max-w-measure [overflow-wrap:anywhere]">
-      <TraitText text={droppedGenesCaption(dropped, objects)} />
+      <TraitText text={droppedGenesCaption(dropped, objects, outside)} />
     </p>
   );
   return narrow ? <div className="max-w-[400px]">{caption}</div> : caption;

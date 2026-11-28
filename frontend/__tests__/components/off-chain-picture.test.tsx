@@ -71,7 +71,9 @@ describe('the plate of a picture that is not on CKB', () => {
     const fetchSpy = answer({ [one.txid]: one.raw });
     const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
     const frame = container.querySelector('[data-picture-frame]')!;
-    expect(frame).toHaveClass('aspect-square');
+    // re-pinned on purpose (sixth round, closing C1): square from md up before a picture, short on
+    // a phone (the well's size test below)
+    expect(frame).toHaveClass('md:aspect-square');
     fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
     const img = await screen.findByRole('img', {
       name: 'Object #1: its image, as mempool.space sent it',
@@ -957,4 +959,20 @@ it('says a picture has a part it does not draw, drawn by <use> from off CKB', ()
   expect(container.querySelector('figcaption')).toHaveTextContent(
     'Its SVG has 1 part drawn by <use> from off CKB, which this page does not draw.'
   );
+});
+
+// Sixth round (closing review C1): on a phone the plate before a click is short (its well was a
+// 300 × 300 dark square before any picture); it takes its picture's room when the picture is there,
+// after the reader's click. From md up the well keeps its square beside the facts.
+describe('the well’s size', () => {
+  it('is short below md before a picture, square from md up, and square once loaded', async () => {
+    answer({ [one.txid]: one.raw });
+    const { container } = render(<OffChainPicture picture={inscription} subject="Object #1" />);
+    const frame = container.querySelector('[data-picture-frame]')!;
+    expect(frame).toHaveClass('md:aspect-square');
+    expect(frame).not.toHaveClass('aspect-square');
+    fireEvent.click(screen.getByRole('button', { name: 'Load the image' }));
+    await screen.findByRole('img');
+    expect(frame).toHaveClass('aspect-square');
+  });
 });

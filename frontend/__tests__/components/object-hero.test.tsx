@@ -590,3 +590,33 @@ describe('a cell remade under its lock', () => {
     );
   });
 });
+
+// Sixth round (closing review C12): the punctuation after a count stays with it; on a phone the
+// cell's sentence broke "…its lock 53 bytes / ; after 1 move…". The ";" is in one unbreakable
+// unit with the figure before it.
+it('holds the semicolon to the count before it in the cell’s sentence', () => {
+  const minted = v({
+    isLive: false,
+    anatomy: { capacityBytes: 8, lockBytes: 53, typeBytes: 65, dataBytes: 181 },
+  });
+  const moved = v({
+    isLive: true,
+    anatomy: { capacityBytes: 8, lockBytes: 66, typeBytes: 65, dataBytes: 181 },
+  });
+  const { container } = render(
+    <p>
+      <CellLifeSentence versions={[minted, moved]} noun="object" />
+    </p>
+  );
+  const units = [...container.querySelectorAll('[data-nobreak]')].map((u) => u.textContent);
+  expect(units.map((u) => u!.replace(/\s/g, ' '))).toContain('53 bytes;');
+  // with no part changed, what minting held keeps the ";" (moves alone are told)
+  const same = render(
+    <p>
+      <CellLifeSentence versions={[minted, { ...moved, anatomy: minted.anatomy }]} noun="object" />
+    </p>
+  );
+  expect(
+    [...same.container.querySelectorAll('[data-nobreak]')].some((u) => /CKB;$/.test(u.textContent!))
+  ).toBe(true);
+});

@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { cn } from '@/lib/utils';
 import { useActiveNetwork } from '@/hooks/useActiveNetwork';
 import { bitcoinTxHref, type BtcfsInscription } from '@/lib/btcfs';
 import { INSCRIPTION_HOST, inscriptionTxUrl, Refused } from '@/lib/btcfs-inscription';
@@ -332,7 +333,13 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
       {host !== null && (
         <div
           data-picture-frame=""
-          className="relative aspect-square w-full max-w-[300px] overflow-hidden"
+          // a square from md up, beside the facts; on a phone short before a picture is there (its
+          // controls and words only) and square once it is (on the reader's click: lane M, sixth
+          // round, closing C1: a 300 × 300 dark square stood before the facts)
+          className={cn(
+            'relative w-full max-w-[300px] overflow-hidden md:aspect-square',
+            load.state === 'loaded' && 'aspect-square'
+          )}
           style={FRAME_STYLE}
         >
           {src !== null && (
@@ -362,7 +369,8 @@ function Plate({ picture, subject, note }: OffChainPictureProps) {
             />
           )}
           {load.state !== 'loaded' && (
-            <div className="absolute inset-0 flex flex-col items-start justify-end gap-2 p-4">
+            // in the square's foot from md up; on a phone the controls are the short well itself
+            <div className="flex flex-col items-start justify-end gap-2 p-4 md:absolute md:inset-0">
               {load.state === 'failed' && (
                 <p
                   role="alert"

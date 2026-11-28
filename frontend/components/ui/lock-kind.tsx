@@ -9,6 +9,7 @@ import { addressScript } from '@/lib/lock-script';
 import { normalizeScriptRefHashType, type ScriptRefHashType } from '@/lib/script-ref';
 import type { ShortSize } from '@/lib/shorten';
 import { PartReadError, readPart } from '@/components/read-failure';
+import { NoBreak } from '@/components/ui/no-break';
 import type { ReactNode } from 'react';
 import {
   lockPhrase,
@@ -217,7 +218,13 @@ function itemCellLockFacts(cell: ItemCellLock): LockFacts {
  * none is written, so a list leaves the part out; a lock the decision refuses fails this part in
  * its place, said with the refusal (ruling D7; lane B4 third round), never the page.
  */
-export function cellOwnerLockPart(cell: ItemCellLock, className?: string): ReactNode {
+export function cellOwnerLockPart(
+  cell: ItemCellLock,
+  className?: string,
+  /** The lock's words as one phrase that never breaks inside (a head fact's helper: lane M,
+   * sixth round, closing C11, "Nervape Shadow / Lock" in a half column at 360); a refusal wraps. */
+  whole = false
+): ReactNode {
   const read = readPart(() => cellOwnerLock(cell));
   if (read.error !== undefined)
     return (
@@ -227,7 +234,9 @@ export function cellOwnerLockPart(cell: ItemCellLock, className?: string): React
         error={read.error}
       />
     );
-  return read.value && <LockWordsView words={read.value} size="row" className={className} />;
+  if (!read.value) return read.value;
+  const view = <LockWordsView words={read.value} size="row" className={className} />;
+  return whole ? <NoBreak>{view}</NoBreak> : view;
 }
 
 /**

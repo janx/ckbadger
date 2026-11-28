@@ -920,7 +920,7 @@ describe('the gene tables print every cell whole', () => {
 // carry all of them), and only there.
 describe('the lanes’ legend', () => {
   const legendOf = (container: HTMLElement) =>
-    [...container.querySelectorAll('p')].find((p) => /^A bar is/.test(p.textContent ?? ''))!;
+    [...container.querySelectorAll('p')].find((p) => /^A lane is/.test(p.textContent ?? ''))!;
   it('names a run’s bar only where a lane is a run', () => {
     const lanes = objectLanes(collectionInsightsProducer, 'Genes')!;
     const { container, rerender } = render(
@@ -935,9 +935,12 @@ describe('the lanes’ legend', () => {
     // re-pinned on purpose (third fix round, the lead's item h): the legend names the tick at the
     // start of this object's band, a mark it had no key for; by no colour (pale by night, dark ink
     // by day: the gel's overlay ink)
+    // and again (sixth round, closing C8): one name a mark, the gel's: a gene's lane and its
+    // variants' bands, as the collection's gel names them (it said bar, lane and band of two marks)
     expect(legendOf(container)).toHaveTextContent(
-      /^A bar is the collection’s variants of one gene, each as wide as its share; this object’s is lit, from its tick\.$/
+      /^A lane is one gene, a band one of its variants, as wide as its share; this object’s band is lit, from its tick\.$/
     );
+    expect(container.textContent).not.toMatch(/\bbars?\b/);
     const run = { label: '_a – _c', genes: ['_a', '_b', '_c'], lanes: lanes.rows[0].lanes };
     rerender(
       <ObjectGeneticsView
@@ -950,7 +953,7 @@ describe('the lanes’ legend', () => {
       />
     );
     const legend = legendOf(container);
-    expect(legend).toHaveTextContent('A run’s bar is the objects that carry all its values.');
+    expect(legend).toHaveTextContent('; a run’s lane, the objects that carry all its values;');
     // re-pinned on purpose (the lead's item h): 170, the tick named (it was 160)
     expect(legend.textContent!.length).toBeLessThanOrEqual(170);
   });

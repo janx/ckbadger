@@ -182,8 +182,10 @@ describe('the gel lane rule (C9)', () => {
       ['relief', 'single'],
       ['Note', 'single'],
     ]);
+    // re-pinned on purpose (lane M, sixth round, closing C8): what is left out said once, in no
+    // mark's name (a phone's gene list has no lanes)
     expect(droppedGenesCaption(ruled.dropped, 90)).toBe(
-      'Type is image, relief is NERVAPE 3X and Note is empty for every object, so none of them gets a lane.'
+      'Left out: Type is image, relief is NERVAPE 3X and Note is empty for every object.'
     );
   });
   it('drops a raw-rule gene and a gene that is (nearly) unique to each object', () => {
@@ -209,7 +211,7 @@ describe('the gel lane rule (C9)', () => {
         80
       )
       // re-pinned on purpose (polish lane H, 2.3): the objects' count is the page's figure
-    ).toBe('Serial differs for almost every object (73 variants), so it gets no lane.');
+    ).toBe('Left out: Serial differs for almost every object (73 variants).');
     expect(
       droppedGenesCaption(
         [
@@ -218,9 +220,21 @@ describe('the gel lane rule (C9)', () => {
         ],
         1298
       )
-    ).toBe(
-      'Type is image for every object and Entity is a raw number unique to each, so neither gets a lane.'
+    ).toBe('Left out: Type is image for every object; Entity is a raw number unique to each.');
+  });
+  // Lane M, sixth round (closing C8): a decoder output the pattern does not declare as a gene is
+  // left out in the same sentence, once ("Not drawn: IMAGE, …" stood as a second line under it)
+  it('names a decoder output that is no gene in the one left-out sentence', () => {
+    const single = [
+      { gene: 'prev.type', label: 'Type', reason: 'single', variants: 1, value: 'image' },
+    ] as const;
+    expect(droppedGenesCaption(single, 90, ['IMAGE'])).toBe(
+      'Left out: Type is image for every object; IMAGE is a decoder output, not a gene of the pattern.'
     );
+    expect(droppedGenesCaption([], 90, ['IMAGE', 'SVG'])).toBe(
+      'Left out: IMAGE and SVG are decoder outputs, not genes of the pattern.'
+    );
+    expect(droppedGenesCaption([], 90, [])).toBe('');
   });
   it('reads a known DOB/1 name as a word and keeps every other name', () => {
     expect(geneLabel('prev.bg')).toBe('Background');

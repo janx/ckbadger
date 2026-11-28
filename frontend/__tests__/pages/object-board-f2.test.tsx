@@ -225,9 +225,12 @@ it('draws the sequencing gel and the collection’s lanes with this object’s v
   expect(within(evidence).getByRole('status', { name: 'Gene readout' })).toBeInTheDocument();
   // one caption in tier 1, the full paragraph in tier 2 (F4, R13)
   const caption = dna.querySelector('p[data-role="caption"]')!;
+  // re-pinned on purpose (sixth round, closing C8): the heading's fact ("53 bytes") is not said
+  // again under it, and a gene has one name, the lane's ("Background", not "prev.bg")
   expect(caption).toHaveTextContent(
-    'Its traits are read from 53 bytes of DNA; its prev.bg gene points to a Bitcoin inscription, which makes it BTC+CKB.'
+    'Its Background gene points to a Bitcoin inscription, which makes it BTC+CKB.'
   );
+  expect(caption).not.toHaveTextContent(/53 bytes|prev\.bg/);
   // re-pinned with readability R4 (lane B7): on the measure, 76 characters (was max-w-[640px])
   expect(caption).toHaveClass('text-body', 'max-w-measure');
   expect(caption.textContent!.length).toBeLessThanOrEqual(160);
@@ -235,7 +238,8 @@ it('draws the sequencing gel and the collection’s lanes with this object’s v
   expect(evidence).toContainElement(plate as HTMLElement);
   expect(dna).not.toHaveTextContent('The object’s traits are not stored as text.');
   expect(container.querySelector('[data-tier="2"]')).toHaveTextContent(
-    'The object’s traits are not stored as text. It carries 53 bytes of DNA, and the collection’s decoder reads each gene to express a trait. Its prev.bg gene is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.'
+    // the gene by its one name (sixth round, closing C8)
+    'The object’s traits are not stored as text. It carries 53 bytes of DNA, and the collection’s decoder reads each gene to express a trait. Its Background gene is a pointer to a Bitcoin inscription; that is what makes it BTC+CKB.'
   );
   expect(container.querySelectorAll('[data-nibble]')).toHaveLength(106);
   // C10: the collection's gel is its own section beside the DNA, so each has one hint.
@@ -257,9 +261,13 @@ it('draws the sequencing gel and the collection’s lanes with this object’s v
   expect(
     [...among.querySelectorAll('[data-lane]')].map((l) => l.getAttribute('data-lane'))
   ).toEqual(['prev.bg', 'Color', 'Serial']);
+  // re-pinned on purpose (lane M, sixth round, closing C8): what is left out is said once, and
+  // the key line alone names the marks
   expect(among.querySelector('[data-role="caption"]')).toHaveTextContent(
-    'Type is image, relief is NERVAPE 3X and Note is empty for every object, so none of them gets a lane.'
+    'Left out: Type is image, relief is NERVAPE 3X and Note is empty for every object.'
   );
+  expect(among).not.toHaveTextContent(/Not drawn|gets? (a|no) lane/);
+  expect(among.textContent!.match(/Left out/g)).toHaveLength(1);
   // C10: one hint in each section that draws a gel (tier 1's DNA caption holds none now);
   // re-pinned on purpose (polish lane M, 4.7): the lanes say their readings in words and hold no
   // readout, so no hint; the evidence's gel keeps its one
@@ -609,4 +617,56 @@ it('says in the head that the cell versions could not be read', async () => {
   expect(within(rail).getAllByRole('alert')).toHaveLength(1);
   const owner = within(rail).getByText('Owner').parentElement!;
   expect(owner).not.toHaveTextContent('Could not load cell versions');
+});
+
+// Sixth round (closing review C1): the first screen holds the object's facts. The facts row stands
+// in the head's title column beside the picture, after the lede and before the traits (it stood
+// under the head's two columns, at y ≈ 805 at 1440 beside a field of nothing, at y ≈ 1,200 on a
+// phone); on a phone the column order puts the facts before the plate. Measured in Chrome, the
+// hand-back.
+it('stands the facts row in the head beside the picture, after the lede and before the traits', async () => {
+  await page();
+  const header = screen.getByRole('banner');
+  const media = header.querySelector('[data-hero-media]')!;
+  const column = media.parentElement!.querySelector<HTMLElement>(
+    ':scope > div:not([data-hero-media])'
+  )!;
+  const metrics = within(header).getByRole('region', { name: 'Metrics' });
+  expect(column).toContainElement(metrics);
+  const lede = column.querySelector('[data-role="lede"]')!;
+  const traits = within(column).getByLabelText('Traits');
+  expect(lede.compareDocumentPosition(metrics) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(metrics.compareDocumentPosition(traits) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // in the document's order (a phone's one column), the facts before the plate
+  expect(metrics.compareDocumentPosition(media) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // beside a picture the facts stand three a row from xl, two below
+  expect(metrics.querySelector('dl')).toHaveClass('grid-cols-2', 'xl:grid-cols-3');
+  // and the picture stays beside a long title column, as the facts rail does
+  expect(media).toHaveClass('md:sticky');
+});
+
+// Sixth round (closing review C11, C12): a fact's helper line is separated parts, each a phrase
+// that stays whole, so it breaks at its separator or not at all ("#20,801,533 · / 1 transfer since
+// / minting" and "215 occupied · 0 / free" broke inside a phrase, a separator at a line's end).
+it('draws each fact’s helper as whole phrases between separators', async () => {
+  await page();
+  const rail = screen.getByRole('region', { name: 'Metrics' });
+  const note = (label: string) =>
+    [
+      ...within(rail)
+        .getByText(label)
+        .parentElement!.querySelectorAll('[data-role="metric-note"] > [data-dotted-item]'),
+    ].map((item) => item.textContent!.replace(/\s+/g, ' ').replace(/^ · /, '').trim());
+  await within(rail).findByText(fullText('1 transfer since minting'));
+  expect(note('Last moved')).toEqual(['#20,801,533', '1 transfer since minting']);
+  expect(note('CKB held in its cell')).toEqual(['320 occupied', '0 free']);
+  expect(note('Minted')[1]).toMatch(/^by ckb1/);
+  // each phrase after the first stays whole
+  for (const label of ['Last moved', 'CKB held in its cell', 'Minted'])
+    for (const item of [
+      ...within(rail)
+        .getByText(label)
+        .parentElement!.querySelectorAll('[data-role="metric-note"] > [data-dotted-item]'),
+    ].slice(1))
+      expect(item.querySelector('[data-nobreak]')).not.toBeNull();
 });

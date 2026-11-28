@@ -510,3 +510,16 @@ describe('a class renderer that is a data: address', () => {
     );
   });
 });
+
+// Sixth round (closing review C12): a breadcrumb's separator stays with the crumb before it, so a
+// wrapped line never begins with "/" (on a phone it read "/ Non-Fungible Santa Claus").
+it('keeps each breadcrumb separator with the crumb before it', async () => {
+  render(<MnftItemDetailPage objectId={id} />);
+  await screen.findByRole('heading', { name: 'Class A #99' });
+  const crumbs = [...screen.getByRole('navigation', { name: 'Breadcrumb' }).children];
+  expect(crumbs.length).toBeGreaterThan(1);
+  crumbs.forEach((crumb, i) => {
+    expect(crumb.firstElementChild!.tagName).toBe('A');
+    expect(crumb.textContent!.trim().endsWith('/')).toBe(i < crumbs.length - 1);
+  });
+});

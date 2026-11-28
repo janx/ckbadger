@@ -8,7 +8,6 @@ import type {
   SporeDobDecoded,
 } from '@/lib/api';
 import { apiBaseFor, resolveActiveNetwork } from '@/lib/active-network';
-import { NotGenesNote } from '@/components/ui/allele-gel';
 import { ObjectGeneLanes, type RunCount } from '@/components/asset/object-gene-lanes';
 import { SectionDisclosure } from '@/components/ui/section-disclosure';
 import { SequencingGel } from '@/components/ui/sequencing-gel';
@@ -31,6 +30,7 @@ import {
   traitDisplay,
   traitsOutsidePattern,
   type DroppedGene,
+  geneLabel,
 } from '@/lib/dob-genes';
 import {
   dnaRulerParts,
@@ -152,7 +152,9 @@ function dnaWords(
   const pointer = layout.genes.find((g) => g.owns && /^btcfs/i.test(g.ruleName));
   return {
     bytes: layout.bytes.length,
-    pointer: pointer && tier === 'btc_ckb' ? pointer.name : null,
+    // the gene by its one name, the lane's (sixth round, closing C8: "its prev.bg gene" stood over
+    // a lane named "Background")
+    pointer: pointer && tier === 'btc_ckb' ? geneLabel(pointer.name) : null,
   };
 }
 
@@ -239,14 +241,14 @@ export function ObjectGeneticsView({
           </p>
         )}
         {/* Hierarchy v3 (F4): one caption; the paragraph and the bytes, gene by gene, are tier 2
-            (the caption's 160-character budget holds no pointer to them). */}
-        <p data-role="caption" className="text-text text-body max-w-measure">
-          Its traits are read from {unitText(formatCount(words.bytes, 'byte'))} of DNA
-          {words.pointer
-            ? `; its ${words.pointer} gene points to a Bitcoin inscription, which makes it BTC+CKB`
-            : ''}
-          .
-        </p>
+            (the caption's 160-character budget holds no pointer to them). The heading says the
+            bytes and the genes; the caption says only what it does not (sixth round, closing C8:
+            "Its traits are read from 7 bytes of DNA." under "dna 7 bytes · 6 genes") */}
+        {words.pointer && (
+          <p data-role="caption" className="text-text text-body max-w-measure">
+            Its {words.pointer} gene points to a Bitcoin inscription, which makes it BTC+CKB.
+          </p>
+        )}
       </section>
       {/* C10: the collection's lanes are their own section (and plate). Polish lane M (4.7, 7.3):
           they say what each gene says about THIS object, in words on every lane, a run of
@@ -278,31 +280,36 @@ export function ObjectGeneticsView({
                   activeGene={active}
                   onGeneHover={setActive}
                 />
+                {/* the one key line: every mark by the gel's names, a gene's lane and its variants'
+                    bands, as the collection's gel names them (sixth round, closing C8: it said bar,
+                    lane and band of two marks); the tick at the start of this object's band named,
+                    by no colour: the gel's overlay ink is pale by night, dark by day (third fix
+                    round, the lead's item h); a run's lane is its own combination alone (how the
+                    others split is not read) */}
                 <p className="text-text text-small max-w-measure">
-                  {/* the tick at the start of this object's band named, by no colour: the gel's
-                      overlay ink is pale by night, dark by day (third fix round, the lead's item h) */}
-                  A bar is the collection’s variants of one gene, each as wide as its share; this
-                  object’s is lit, from its tick.
-                  {/* a run's bar is its own combination alone (how the others split is not read) */}
+                  A lane is one gene, a band one of its variants, as wide as its share
                   {lanes.rows.some((row) => row.genes.length > 1) &&
-                    ' A run’s bar is the objects that carry all its values.'}
+                    '; a run’s lane, the objects that carry all its values'}
+                  ; this object’s band is lit, from its tick.
                 </p>
-                <NotGenesNote
-                  traits={traitsOutsidePattern(
-                    collection.genetics,
-                    geneOrder(collection.currentPattern)
-                  )}
-                />
               </>
             ) : lanes ? null : (
               <p role="status" className="text-text text-small">
                 Collection variant frequencies await complete decoding.
               </p>
             )}
+            {/* what the lanes leave out, said once: the genes with nothing to compare and the
+                decoder outputs that are no genes (lane M, sixth round, closing C8: a second line,
+                "Not drawn: IMAGE, …", stood under the one that ended "so none of them gets a
+                lane") */}
             {lanes && (
               <DroppedGenesCaption
                 dropped={lanes.dropped}
                 objects={collection.genetics.eligibleItems}
+                outside={traitsOutsidePattern(
+                  collection.genetics,
+                  geneOrder(collection.currentPattern)
+                )}
               />
             )}
           </GelPlate>

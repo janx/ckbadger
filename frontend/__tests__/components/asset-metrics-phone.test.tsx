@@ -73,3 +73,44 @@ describe('AssetMetrics: a figure wider than its half column (F5)', () => {
     expect(fact('Holders')).not.toHaveClass('col-span-2');
   });
 });
+
+// Lane M, sixth round (closing C11): beside a picture, a half-row fact before a fact that takes
+// the row would stand beside nothing (the m-NFT's Owner ran three lines at 390, "ckb1…kg9aagjh /
+// PW Lock / since 2024-08-29", the half to its right empty, its Class taking the next row): it
+// takes the row too, where its note reads on one line.
+describe('AssetMetrics beside a picture: no half row left empty (C11)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  it('gives the row to a half fact whose neighbour takes the next row, and to no other', () => {
+    stubChartWidth(328); // two halves of (328 − 32) / 2 = 148 px
+    const real = window.getComputedStyle;
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((el, pseudo) => {
+      const style = real(el, pseudo);
+      if ((el as Element).tagName !== 'DL') return style;
+      return { ...style, gridTemplateColumns: '148px 148px' } as CSSStyleDeclaration;
+    });
+    render(
+      <AssetMetrics
+        beside
+        items={[
+          { label: 'Owner', value: 'ckb1…kg9aagjh', size: 'body', note: ['PW Lock'] },
+          // 24 glyphs at the body step (14 px, 8.4 a glyph): 201.6 px, wider than its 148
+          { label: 'Class', value: 'Non-Fungible Santa Claus', size: 'body' },
+          { label: 'Issued', value: '2021-12-24' },
+          { label: 'Standard', value: 'm-NFT', size: 'body' },
+          { label: 'Note', value: '1', note: 'a sentence', wide: true },
+        ]}
+      />
+    );
+    const fact = (label: string) =>
+      screen.getByText(label, { selector: 'dt' }).parentElement as HTMLElement;
+    expect(fact('Class')).toHaveClass('col-span-2', 'xl:col-span-1');
+    // Owner would stand beside nothing: it takes the row
+    expect(fact('Owner')).toHaveClass('col-span-2', 'xl:col-span-1');
+    // Issued and Standard fill one row; the wide fact after them leaves no hole
+    expect(fact('Issued')).not.toHaveClass('col-span-2');
+    expect(fact('Standard')).not.toHaveClass('col-span-2');
+  });
+});
