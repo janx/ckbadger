@@ -273,12 +273,17 @@ export const REQUEST_LIMIT_MS = 20_000;
 export const PICTURE_HEX = 16_000_000;
 
 /**
- * The longest SVG a plate composes: 16,000,000 characters, counted before it is made as the
- * trait's own text plus, for every layer ELEMENT, the `data:` address written into it (fourth fix
- * round, READ-M4 M4-2: the bounds above are of what is read, and a trait of 262,144 characters can
- * name one inscription in 2,900 elements, so a 20 KB file made an SVG of 77 MB). Room for every
- * layer `PICTURE_HEX` lets in drawn once (8,000,000 bytes as base64 is 10,666,668 characters) and
- * the trait; a picture past it is refused by name, nothing composed.
+ * The longest SVG a plate composes: 16,000,000 characters, its exact length counted before it is
+ * made (fourth fix round, READ-M4 M4-2: the bounds above are of what is read, and a trait of
+ * 262,144 characters can name one inscription in 2,900 elements, so a 20 KB file made an SVG of
+ * 77 MB): the trait serialized as the plate will write it with every layer's address emptied (its
+ * escapes included), plus, for every layer ELEMENT, the `data:` address written into it, whose
+ * characters need no escape (fifth round, READ-M5 M5-3: the count added the addresses to the
+ * trait as written, the replaced ones and no escape counted). Room for every layer `PICTURE_HEX`
+ * lets in drawn once (8,000,000 bytes as base64 is 10,666,668 characters) and the trait; a picture
+ * past it is refused by name, nothing composed. The `<img>`'s `src` is the SVG's UTF-8 bytes as
+ * base64 again, four thirds of them: about 21,333,336 characters for 16,000,000 ASCII ones (a
+ * character of the trait outside ASCII is two or three bytes).
  */
 export const PICTURE_COMPOSED_CHARS = 16_000_000;
 
@@ -400,7 +405,7 @@ export function composePicture(
   // each element's layer, and each distinct layer's address once (a length, then the address)
   const written: { attribute: Attr; key: string }[] = [];
   const addresses = new Map<string, { file: InscriptionFile; chars: number }>();
-  let chars = picture.markup.length;
+  let chars = 0;
   for (const { attribute } of layerElements(doc)) {
     const inscription = parseBtcfsUri(attribute.value.trim());
     if (!inscription) continue;
@@ -416,6 +421,10 @@ export function composePicture(
     chars += address.chars;
     written.push({ attribute, key });
   }
+  // the rest of the SVG, exactly as it will be written: serialized with every address emptied (a
+  // string of the trait's size, before any address is made)
+  for (const { attribute } of written) attribute.value = '';
+  chars += new XMLSerializer().serializeToString(doc).length;
   if (chars > PICTURE_COMPOSED_CHARS)
     throw new Refused(
       `its layers written into its SVG would be ${chars.toLocaleString('en-US')} characters, longer than this page draws (${PICTURE_COMPOSED_CHARS.toLocaleString('en-US')})`
