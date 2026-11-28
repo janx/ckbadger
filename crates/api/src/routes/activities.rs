@@ -2552,6 +2552,128 @@ async fn get_latest_activities(
 mod tests {
     use super::*;
 
+    fn delta(id: &[u8], kind: ItemKind, magnitude: u128, negative: bool) -> ItemDelta {
+        ItemDelta {
+            item_id: id.to_vec(),
+            kind,
+            magnitude: magnitude.into(),
+            negative,
+        }
+    }
+
+    fn party(lock: u8, ckb_delta: i128, item_deltas: Vec<ItemDelta>) -> ParticipantDelta {
+        ParticipantDelta {
+            id: ParticipantId::Lock([lock; 32]),
+            ckb_delta,
+            used_delta: 0,
+            item_deltas,
+            tags: 0,
+            roles: 0,
+        }
+    }
+
+    /// Polish lane S, fix round (READ-S S3): how much of the entity a party's holding changed is
+    /// each of its items' deltas netted, then the sizes summed; of the entity's kind only.
+    #[test]
+    fn focus_change_nets_each_item_and_sums_the_sizes_of_the_entitys_kind_only() {
+        let (a, b, c) = (vec![0xA1; 28], vec![0xA2; 28], vec![0xA3; 28]);
+        let collection = Focus::items(ItemKind::Object, [a.clone(), b.clone()]);
+        // two cells of one m-NFT id, one given and one received: its holding of it did not change
+        let both_sides = party(
+            1,
+            0,
+            vec![
+                delta(&a, ItemKind::Object, 1, true),
+                delta(&a, ItemKind::Object, 1, false),
+            ],
+        );
+        assert_eq!(collection.change(&both_sides), BigUint::from(0u8));
+        // gave one item of the collection and got another: two changes
+        let swapped = party(
+            2,
+            0,
+            vec![
+                delta(&a, ItemKind::Object, 1, true),
+                delta(&b, ItemKind::Object, 1, false),
+            ],
+        );
+        assert_eq!(collection.change(&swapped), BigUint::from(2u8));
+        // an item of another collection, and the entity's id under another kind: no change of it
+        let elsewhere = party(
+            3,
+            0,
+            vec![
+                delta(&c, ItemKind::Object, 1, false),
+                delta(
+                    &a,
+                    ItemKind::Identity(ckbadger_store::types::IdentityStandard::DidCkb),
+                    1,
+                    false,
+                ),
+            ],
+        );
+        assert_eq!(collection.change(&elsewhere), BigUint::from(0u8));
+        // a token: 10 in from one cell, 8 out of another, nets to 2 (gross would be 18)
+        let token = Focus::items(ItemKind::Token, [vec![0x7e; 32]]);
+        let netted = party(
+            4,
+            0,
+            vec![
+                delta(&[0x7e; 32], ItemKind::Token, 10, false),
+                delta(&[0x7e; 32], ItemKind::Token, 8, true),
+            ],
+        );
+        assert_eq!(token.change(&netted), BigUint::from(2u8));
+    }
+
+    /// READ-S S3: the rank's other half. Ten parties, eight of them holders of the token: the five
+    /// a token's feed draws are the five largest changes of it (110, 40, 30, 20, then one of three
+    /// at 6), not the holders with the largest CKB changes; of the three at 6 the larger CKB change
+    /// (two at 700 CKB, one at 500), and of the two equal ones the earlier party. A party whose
+    /// deltas net to 2 (10 in, 8 out) ranks by 2, not 18. The global rank draws the five largest
+    /// CKB changes.
+    #[test]
+    fn a_row_of_an_asset_feed_draws_the_largest_changes_of_it_netted_with_ties_by_ckb_then_order() {
+        let t = [0x7e; 32];
+        let token =
+            |magnitude: u128, negative: bool| delta(&t, ItemKind::Token, magnitude, negative);
+        let actions = TxActions {
+            tx_hash: vec![0xa1; 32],
+            block_hash: vec![0xb1; 32],
+            block_number: 1,
+            tx_index: 0,
+            timestamp: 0,
+            is_cellbase: false,
+            protocol_actions: vec![],
+            type_calls: vec![],
+            lock_calls: vec![],
+            recognized_type_codes: vec![],
+            participants: vec![
+                party(0, -300, vec![token(110, true)]),
+                party(1, 1, vec![token(40, false)]),
+                party(2, 2, vec![token(30, false)]),
+                party(3, 500_000_000_000, vec![token(6, false)]),
+                party(4, 700_000_000_000, vec![token(6, false)]),
+                party(5, 700_000_000_000, vec![token(6, false)]),
+                party(6, 3, vec![token(20, false)]),
+                party(7, 900_000_000_000, vec![token(10, false), token(8, true)]),
+                party(8, -1_000_000_000_000, vec![]),
+                party(9, -950_000_000_000, vec![]),
+            ],
+        };
+        let focus = Focus::items(ItemKind::Token, [t.to_vec()]);
+        assert_eq!(
+            drawn_parties(&actions, Draw::RowOf(&focus)),
+            vec![0, 1, 2, 4, 6],
+            "the five largest changes of the token, in the transaction's order"
+        );
+        assert_eq!(drawn_parties(&actions, Draw::Row), vec![4, 5, 7, 8, 9]);
+        assert_eq!(
+            drawn_parties(&actions, Draw::Every),
+            (0..10).collect::<Vec<_>>()
+        );
+    }
+
     #[test]
     fn discrete_item_delta_requires_exact_unit_magnitude() {
         let item = ItemDelta {

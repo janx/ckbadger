@@ -119,10 +119,53 @@ function tokenRow(holders: number): GlobalActivity {
   });
 }
 
+/**
+ * A row the route sends of a transaction of ten parties, six of them holders of the token (READ-S
+ * S3: the row it replaced drew three of four holders beside two who held none, which the route
+ * cannot send): the five largest changes of the token are drawn (gave 60; got 25, 15, 10, 6), the
+ * sixth holder (got 4) among the five parties not drawn.
+ */
+function sixHolderRow(): GlobalActivity {
+  const drawn = [
+    party(1, '2', [token('15')]),
+    party(2, '-1', [token('-60')]),
+    party(3, '1', [token('25')]),
+    party(4, '500000000000', [token('6')]),
+    party(5, '3', [token('10')]),
+  ];
+  return activityRead({
+    txHash: '0x' + 'd9'.repeat(32),
+    blockNumber: 21_039_810,
+    txIndex: 4,
+    timestamp: '1795100001000',
+    isCellbase: false,
+    participants: drawn,
+    participantCount: 10,
+    partyIds: partyIds(drawn, 5),
+    feePayer: null,
+    items: [
+      {
+        kind: 'token',
+        typeScriptHash: TOKEN,
+        symbol: 'dCKB',
+        decimals: 0,
+        movement: 'transfer',
+        amount: '60',
+        parties: 6,
+      },
+    ],
+    value: '500000000010',
+    typeCalls: [],
+    lockCalls: [],
+    recognizedTypes: [ITEM_TYPE.sudt],
+    protocolActions: [],
+  });
+}
+
 function tokenFeed(row: GlobalActivity, page: boolean) {
   return render(
     <AssetFeed
-      queryKey={`entity-token-${page}-${row.items?.[0] && 'parties' in row.items[0] ? row.items[0].parties : 0}`}
+      queryKey={`entity-token-${page}-${row.txHash}`}
       scope="Every transaction that moved dCKB"
       plain
       mark="tokens"
@@ -153,14 +196,16 @@ describe('a token’s page: its row leads with the parties whose holding of the 
     expect(within(rest as HTMLElement).queryByText('dCKB moved')).toBeNull();
   });
 
-  it('says how much of it moved where some of its holders are not drawn', async () => {
-    tokenFeed(tokenRow(4), true);
+  it('says how much of it moved where the route draws five of its six holders', async () => {
+    tokenFeed(sixHolderRow(), true);
     const rest = await waitFor(() => {
       const el = document.querySelector('[data-role="participants-rest"]');
       expect(el).not.toBeNull();
       return el as HTMLElement;
     });
-    expect(rest).toHaveTextContent(/^40 dCKB moved · 4\smore participants on the transaction page/);
+    // who gave it, then who got it, largest change of it first
+    expect(partyOrder()).toEqual(['02', '03', '01', '05', '04']);
+    expect(rest).toHaveTextContent(/^60 dCKB moved · 5\smore participants on the transaction page/);
   });
 
   it('keeps the CKB rule on a feed that is about no token', async () => {
