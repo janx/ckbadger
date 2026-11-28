@@ -1,6 +1,6 @@
 'use client';
 
-import { useLayoutEffect, useState, type RefObject } from 'react';
+import { useLayoutEffect, type RefObject } from 'react';
 
 /**
  * The site header's sticky height, measured by the header and published on <html> as one CSS
@@ -19,57 +19,24 @@ export const BELOW_STICKY_HEADER = 'top-[var(--sticky-header-h)]';
 export const STICKY_RAIL = 'lg:sticky lg:top-[calc(var(--sticky-header-h)+1rem)]';
 
 /**
- * Where a rail rests from md up, STICKY_RAIL's place with the `md:` prefix: given to a rail whether
- * or not it sticks, so where it would rest can be read from it (`railSeenWhole`; inert while it
- * does not stick).
+ * The least window height the object page's picture sticks in from md up: above a phone on its side
+ * (a window of 393 to 430 px, less its own bars), where its column (455 px and up) would hold its
+ * button under the status line, and below every laptop window (600 px and up: a 1280 × 720 or
+ * 1366 × 768 screen less a browser's bars).
  */
-export const RAIL_TOP_MD = 'md:top-[calc(var(--sticky-header-h)+1rem)]';
-
-/** STICKY_RAIL from md up: the object page's picture beside its title column (lane M). */
-export const STICKY_RAIL_MD = `md:sticky ${RAIL_TOP_MD}`;
+export const STICKY_RAIL_MIN_WINDOW_PX = 520;
 
 /**
- * Whether a rail resting under the header is seen whole there: from where it rests (its own
- * resolved `top`) to the page's floor, the window less the body's bottom padding (the status
- * line's room, app/globals.css). False where it has no resting place (`top: auto`: below md, or
- * before the header publishes its height) or the floor is not known.
+ * STICKY_RAIL from md up, in a window at least STICKY_RAIL_MIN_WINDOW_PX tall: the object page's
+ * picture beside its title column (lane M). Like every rail of the site it sticks by a class alone
+ * (lane M, eighth round, READ-M7 M7-1: a measured rule switched it to static whenever the column's
+ * own height changed, and an opened disclosure in the stuck column threw it out of view). In a
+ * window that tall but shorter than a tall column, its foot is under the status line until the
+ * head's end, as every other rail's is. The media condition is written whole: Tailwind reads a class
+ * only as it stands in the source (its md is pinned to the config's screens by a test).
  */
-export function railSeenWhole(rail: HTMLElement): boolean {
-  const top = getComputedStyle(rail).top;
-  if (!top.endsWith('px')) return false;
-  const statusLine = parseFloat(getComputedStyle(document.body).paddingBottom);
-  if (!Number.isFinite(statusLine)) return false;
-  return parseFloat(top) + rail.getBoundingClientRect().height <= window.innerHeight - statusLine;
-}
-
-/**
- * `railSeenWhole`, followed as the rail, the window and the header change height (lane M, seventh
- * round, READ-M6 M6-5): a rail taller than its window kept its foot under the status line for as
- * long as it was stuck (the object page's picture at 1280 × 720: its last sentence, Omiga and Media
- * dependencies; on a phone on its side, its button); it sticks only where it is seen whole, and
- * elsewhere scrolls with its column.
- */
-export function useRailSeenWhole(rail: RefObject<HTMLElement | null>): boolean {
-  const [whole, setWhole] = useState(false);
-  useLayoutEffect(() => {
-    const el = rail.current;
-    if (!el) return;
-    const measure = () => setWhole(railSeenWhole(el));
-    measure();
-    // the rail's words change with its state; the header writes its height on <html>
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    const mo = new MutationObserver(measure);
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
-    window.addEventListener('resize', measure);
-    return () => {
-      ro.disconnect();
-      mo.disconnect();
-      window.removeEventListener('resize', measure);
-    };
-  }, [rail]);
-  return whole;
-}
+export const STICKY_RAIL_MD =
+  '[@media(min-width:768px)_and_(min-height:520px)]:sticky md:top-[calc(var(--sticky-header-h)+1rem)]';
 
 /**
  * What sticks: from md up the wrapper around the header row and the vitals strip is the sticky
