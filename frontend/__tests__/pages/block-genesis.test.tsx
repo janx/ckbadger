@@ -14,6 +14,7 @@ import {
 import BlockDetailPage from '@/app/blocks/[id]/client-page';
 import { api } from '@/lib/api';
 import { pagedRead } from '@/__tests__/utils/paged-read';
+import { proposalsAnswer } from '@/__tests__/utils/proposals-answer';
 
 vi.mock('@/lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/api')>()),
@@ -47,7 +48,7 @@ beforeEach(() => {
   });
   vi.mocked(api.getTransactions).mockResolvedValue(page(genesisTransactions));
   vi.mocked(api.getGlobalActivities).mockResolvedValue(page(genesisActivities));
-  vi.mocked(api.getBlockProposals).mockResolvedValue([]);
+  vi.mocked(api.getBlockProposals).mockResolvedValue(proposalsAnswer(0, []));
   vi.mocked(api.getBlockProposalFees).mockResolvedValue(genesisProposalFees);
   vi.mocked(api.getBlockUncle).mockRejectedValue(new Error('genesis has no uncles'));
   vi.mocked(api.getHardforks).mockRejectedValue(new Error('genesis activates no hardfork'));
@@ -167,14 +168,15 @@ describe('the genesis block page', () => {
     render(<BlockDetailPage />);
     // re-pinned on purpose (lane Q, closing B14's "not sure"): the first part is the cellbase (the
     // genesis cellbase holds the chain's first allocations) and the overhead, the second the other
-    // transactions, so the words say so; it read "overhead 1,235,678 · transactions 593"
+    // transactions, so the words say so; it read "overhead 1,235,678 · transactions 593". And
+    // (READ-Q Q9) genesis's second transaction is the chain spec's, not a user's: "other"
     expect(
       await screen.findByText(
-        /^207\.08% of the limit · cellbase and overhead 1,235,678 · user transactions 593$/
+        /^207\.08% of the limit · cellbase and overhead 1,235,678 · other transactions 593$/
       )
     ).toBeInTheDocument();
     const bar = await screen.findByRole('img', {
-      name: 'Size, bytes: 1,236,271 of the 597,000 limit, 207.08%: 1,235,678 cellbase and overhead, 593 user transactions',
+      name: 'Size, bytes: 1,236,271 of the 597,000 limit, 207.08%: 1,235,678 cellbase and overhead, 593 other transactions',
     });
     const fill = Array.from(bar.querySelectorAll<HTMLElement>('[data-part]')).reduce(
       (sum, part) => sum + parseFloat(part.style.width),

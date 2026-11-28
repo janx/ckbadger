@@ -387,7 +387,7 @@ fn build_proposal_block(
 }
 
 #[tokio::test]
-async fn test_block_proposals_resolve_commitments_via_shared_window() {
+async fn test_block_proposals_resolve_commitments_inside_their_window() {
     use ckb_types::prelude::*;
 
     let txs = proposal_fixture_txs(2);
@@ -420,7 +420,7 @@ async fn test_block_proposals_resolve_commitments_via_shared_window() {
 
     let (status, json) = get_json(&app, "/blocks/440/proposals").await;
     assert_eq!(status, StatusCode::OK, "got {json}");
-    let proposals = json.as_array().expect("proposals array");
+    let proposals = json["proposals"].as_array().expect("proposals array");
     assert_eq!(proposals.len(), 3);
 
     let tx_a_hash: [u8; 32] = tx_a.hash().unpack();
@@ -431,19 +431,20 @@ async fn test_block_proposals_resolve_commitments_via_shared_window() {
         proposals[0]["proposalId"],
         format!("0x{}", hex::encode(tx_a.proposal_short_id().as_slice()))
     );
+    // re-pinned (lane Q fix round, READ-Q Q1): a row lists every transaction its id names
+    // (`commitments`), each with its block and whether inside the window; the values are the
+    // ones the old fields held
     assert_eq!(
-        proposals[0]["committedTxHash"],
-        format!("0x{}", hex::encode(tx_a_hash)),
-        "the commit-window resolution the graph endpoint already performs must populate this field, got {json}"
+        proposals[0]["commitments"],
+        serde_json::json!([commitment(&tx_a_hash, 442, true, serde_json::Value::Null)]),
+        "the commit-window resolution must populate this row, got {json}"
     );
-    assert_eq!(proposals[0]["committedBlockNumber"], 442);
 
     assert_eq!(proposals[1]["proposalIndex"], 1);
     assert_eq!(
-        proposals[1]["committedTxHash"],
-        format!("0x{}", hex::encode(tx_b_hash))
+        proposals[1]["commitments"],
+        serde_json::json!([commitment(&tx_b_hash, 445, true, serde_json::Value::Null)])
     );
-    assert_eq!(proposals[1]["committedBlockNumber"], 445);
 
     assert_eq!(proposals[2]["proposalIndex"], 2);
     assert_eq!(
@@ -451,13 +452,9 @@ async fn test_block_proposals_resolve_commitments_via_shared_window() {
         format!("0x{}", hex::encode([0x5A; 10]))
     );
     assert_eq!(
-        proposals[2]["committedTxHash"],
-        serde_json::Value::Null,
-        "a proposal with no committing tx within the available window stays null — honest data, not a fallback"
-    );
-    assert_eq!(
-        proposals[2]["committedBlockNumber"],
-        serde_json::Value::Null
+        proposals[2]["commitments"],
+        serde_json::json!([]),
+        "a proposal no indexed transaction committed lists none — honest data, not a fallback"
     );
 }
 
@@ -521,7 +518,7 @@ async fn test_block_proposals_include_uncle_proposals() {
 
     let (status, json) = get_json(&app, "/blocks/440/proposals").await;
     assert_eq!(status, StatusCode::OK, "got {json}");
-    let proposals = json.as_array().expect("proposals array");
+    let proposals = json["proposals"].as_array().expect("proposals array");
     assert_eq!(
         proposals.len(),
         3,
@@ -530,7 +527,7 @@ async fn test_block_proposals_include_uncle_proposals() {
 
     assert_eq!(proposals[0]["proposalIndex"], 0);
     assert_eq!(proposals[0]["uncle"], serde_json::Value::Null);
-    assert_eq!(proposals[0]["committedBlockNumber"], 443);
+    assert_eq!(proposals[0]["commitments"][0]["blockNumber"], 443);
 
     let uncle =
         serde_json::json!({ "number": 439, "hash": format!("0x{}", hex::encode(uncle_hash)) });
@@ -542,14 +539,18 @@ async fn test_block_proposals_include_uncle_proposals() {
     assert_eq!(proposals[1]["uncle"], uncle);
     let tx_uncle_hash: [u8; 32] = tx_uncle.hash().unpack();
     assert_eq!(
-        proposals[1]["committedTxHash"],
-        format!("0x{}", hex::encode(tx_uncle_hash))
+        proposals[1]["commitments"],
+        serde_json::json!([commitment(
+            &tx_uncle_hash,
+            443,
+            true,
+            serde_json::Value::Null
+        )])
     );
-    assert_eq!(proposals[1]["committedBlockNumber"], 443);
 
     assert_eq!(proposals[2]["proposalIndex"], 2);
     assert_eq!(proposals[2]["uncle"], uncle);
-    assert_eq!(proposals[2]["committedTxHash"], serde_json::Value::Null);
+    assert_eq!(proposals[2]["commitments"], serde_json::json!([]));
 }
 
 #[tokio::test]
@@ -1810,6 +1811,19 @@ fn seed_canonical_chain(
     fees: &std::collections::HashMap<[u8; 32], i64>,
     shape: impl Fn(u64, ckb_types::core::BlockBuilder) -> ckb_types::core::BlockBuilder,
 ) -> (Arc<CkbadgerStore>, TestCkbChain) {
+    let top = *heights.end();
+    seed_canonical_chain_indexed_to(heights, top, fees, shape)
+}
+
+/// [`seed_canonical_chain`] with the store indexed only up to `store_top`: the
+/// node holds the blocks above it, as it does a moment before the indexer
+/// writes them.
+fn seed_canonical_chain_indexed_to(
+    heights: std::ops::RangeInclusive<u64>,
+    store_top: u64,
+    fees: &std::collections::HashMap<[u8; 32], i64>,
+    shape: impl Fn(u64, ckb_types::core::BlockBuilder) -> ckb_types::core::BlockBuilder,
+) -> (Arc<CkbadgerStore>, TestCkbChain) {
     use ckb_types::{core, packed, prelude::*};
     let epoch = core::EpochNumberWithFraction::new(1, 0, 1800);
     let mut parent = packed::Byte32::zero();
@@ -1829,7 +1843,7 @@ fn seed_canonical_chain(
     }
     let store = test_store();
     let mut batch = StoreBatch::new(store.as_ref());
-    for block in &blocks {
+    for block in blocks.iter().filter(|b| b.number() <= store_top) {
         let number = block.number() as i64;
         batch.put_block_header(
             number,
@@ -2043,7 +2057,8 @@ async fn fate_row(
     let (status, json) = get_json(app, &format!("/blocks/{number}/proposals")).await;
     assert_eq!(status, StatusCode::OK, "{json}");
     let id = hex0x(tx.proposal_short_id().as_slice());
-    json.as_array()
+    json["proposals"]
+        .as_array()
         .unwrap()
         .iter()
         .find(|row| row["proposalId"] == id)
@@ -2051,38 +2066,40 @@ async fn fate_row(
         .clone()
 }
 
-/// What a row says of the transaction: committed inside the window
-/// (`committedTxHash` / `committedBlockNumber`), outside it
-/// (`committedOutsideWindow`), and on which other block's proposal
-/// (`committedOn`).
+/// What a row says of the transactions its id names: one entry each, in chain
+/// order (`commitments`).
 fn fate_of(row: &serde_json::Value) -> serde_json::Value {
-    serde_json::json!({
-        "committedTxHash": row["committedTxHash"],
-        "committedBlockNumber": row["committedBlockNumber"],
-        "committedOutsideWindow": row["committedOutsideWindow"],
-        "committedOn": row["committedOn"],
-    })
+    row["commitments"].clone()
 }
 
-fn fate(
-    inside: Option<(&ckb_types::core::TransactionView, i64)>,
-    outside: Option<(&ckb_types::core::TransactionView, i64)>,
+/// One entry of a row's `commitments`: the transaction (by hash), the block
+/// that committed it, whether inside the proposal's window, and the other
+/// block's proposal it was committed on (`null`: this one).
+fn commitment(
+    tx_hash: &[u8],
+    block: i64,
+    in_window: bool,
     on: serde_json::Value,
 ) -> serde_json::Value {
-    use ckb_types::prelude::*;
     serde_json::json!({
-        "committedTxHash": inside.map(|(tx, _)| hex0x(tx.hash().as_slice())),
-        "committedBlockNumber": inside.map(|(_, number)| number),
-        "committedOutsideWindow": outside.map(|(tx, number)| serde_json::json!({
-            "txHash": hex0x(tx.hash().as_slice()),
-            "blockNumber": number,
-        })),
+        "txHash": hex0x(tx_hash),
+        "blockNumber": block,
+        "inWindow": in_window,
         "committedOn": on,
     })
 }
 
+fn tx_hash_of(tx: &ckb_types::core::TransactionView) -> [u8; 32] {
+    use ckb_types::prelude::*;
+    tx.hash().unpack()
+}
+
 fn on_block(number: i64) -> serde_json::Value {
     serde_json::json!({ "blockNumber": number, "uncle": null })
+}
+
+fn nothing() -> serde_json::Value {
+    serde_json::json!([])
 }
 
 /// The finding's case: an uncle's copy of a proposal the chain had already
@@ -2097,17 +2114,21 @@ async fn an_uncle_copy_states_the_commitment_made_on_an_earlier_proposal() {
     assert_eq!(row["uncle"]["number"], 100, "{row}");
     assert_eq!(
         fate_of(&row),
-        fate(None, Some((&a, 102)), on_block(100)),
+        serde_json::json!([commitment(&tx_hash_of(&a), 102, false, on_block(100))]),
         "102's window is 104..=112: its copy did not commit a, 100's proposal did, in 102"
     );
     // 100's own proposal is the one it was committed on: inside its window
     assert_eq!(
         fate_of(&fate_row(&app, 100, &a).await),
-        fate(Some((&a, 102)), None, serde_json::Value::Null)
+        serde_json::json!([commitment(
+            &tx_hash_of(&a),
+            102,
+            true,
+            serde_json::Value::Null
+        )])
     );
     // the uncle's other proposal was never committed anywhere
-    let uncommitted = fate(None, None, serde_json::Value::Null);
-    assert_eq!(fate_of(&fate_row(&app, 102, &e).await), uncommitted);
+    assert_eq!(fate_of(&fate_row(&app, 102, &e).await), nothing());
 }
 
 /// A proposal committed inside its own window, on its own proposal.
@@ -2117,7 +2138,12 @@ async fn a_proposal_committed_in_its_window_on_its_own_proposal() {
     let app = proposal_fate_fixture(115, &[]).await;
     assert_eq!(
         fate_of(&fate_row(&app, 100, &b).await),
-        fate(Some((&b, 105)), None, serde_json::Value::Null)
+        serde_json::json!([commitment(
+            &tx_hash_of(&b),
+            105,
+            true,
+            serde_json::Value::Null
+        )])
     );
 }
 
@@ -2131,11 +2157,16 @@ async fn a_proposal_made_twice_names_the_first_on_the_later_row() {
     let app = proposal_fate_fixture(115, &[]).await;
     assert_eq!(
         fate_of(&fate_row(&app, 101, &c).await),
-        fate(Some((&c, 106)), None, serde_json::Value::Null)
+        serde_json::json!([commitment(
+            &tx_hash_of(&c),
+            106,
+            true,
+            serde_json::Value::Null
+        )])
     );
     assert_eq!(
         fate_of(&fate_row(&app, 103, &c).await),
-        fate(Some((&c, 106)), None, on_block(101))
+        serde_json::json!([commitment(&tx_hash_of(&c), 106, true, on_block(101))])
     );
 }
 
@@ -2143,17 +2174,16 @@ async fn a_proposal_made_twice_names_the_first_on_the_later_row() {
 /// proposal (an uncle's, included by 112): the row names both.
 #[tokio::test]
 async fn a_proposal_committed_after_its_window_on_a_later_proposal() {
-    use ckb_types::prelude::*;
     let FateTxs { f, .. } = fate_txs();
     let app = proposal_fate_fixture(115, &[]).await;
     let row = fate_row(&app, 100, &f).await;
-    assert_eq!(
-        fate_of(&row)["committedOutsideWindow"],
-        serde_json::json!({ "txHash": hex0x(f.hash().as_slice()), "blockNumber": 114 })
-    );
-    assert_eq!(row["committedTxHash"], serde_json::Value::Null, "{row}");
-    assert_eq!(row["committedOn"]["blockNumber"], 112, "{row}");
-    assert_eq!(row["committedOn"]["uncle"]["number"], 111, "{row}");
+    let fate = fate_of(&row);
+    assert_eq!(fate.as_array().unwrap().len(), 1, "{row}");
+    assert_eq!(fate[0]["txHash"], hex0x(&tx_hash_of(&f)), "{row}");
+    assert_eq!(fate[0]["blockNumber"], 114, "{row}");
+    assert_eq!(fate[0]["inWindow"], false, "{row}");
+    assert_eq!(fate[0]["committedOn"]["blockNumber"], 112, "{row}");
+    assert_eq!(fate[0]["committedOn"]["uncle"]["number"], 111, "{row}");
 }
 
 /// Never committed, its window closed: nothing anywhere.
@@ -2161,9 +2191,14 @@ async fn a_proposal_committed_after_its_window_on_a_later_proposal() {
 async fn a_proposal_never_committed_with_its_window_closed() {
     let FateTxs { d, .. } = fate_txs();
     let app = proposal_fate_fixture(115, &[]).await;
+    assert_eq!(fate_of(&fate_row(&app, 100, &d).await), nothing());
+    // Lane Q fix round (READ-Q Q2): the proposals answer states its window itself, closed once the
+    // store holds its last block, so the row's "not committed" needs no other read
+    let (_, json) = get_json(&app, "/blocks/100/proposals").await;
     assert_eq!(
-        fate_of(&fate_row(&app, 100, &d).await),
-        fate(None, None, serde_json::Value::Null)
+        json["window"],
+        serde_json::json!({ "from": 102, "to": 110, "closed": true }),
+        "{json}"
     );
     let (_, fees) = get_json(&app, "/blocks/100/proposal-fees").await;
     assert_eq!(fees["complete"], true, "{fees}");
@@ -2176,12 +2211,17 @@ async fn a_proposal_never_committed_with_its_window_closed() {
 async fn a_proposal_whose_window_is_still_open() {
     let FateTxs { a, e, f, .. } = fate_txs();
     let app = proposal_fate_fixture(104, &[]).await;
-    let uncommitted = fate(None, None, serde_json::Value::Null);
-    assert_eq!(fate_of(&fate_row(&app, 102, &e).await), uncommitted);
-    assert_eq!(fate_of(&fate_row(&app, 100, &f).await), uncommitted);
+    assert_eq!(fate_of(&fate_row(&app, 102, &e).await), nothing());
+    assert_eq!(fate_of(&fate_row(&app, 100, &f).await), nothing());
     assert_eq!(
         fate_of(&fate_row(&app, 102, &a).await),
-        fate(None, Some((&a, 102)), on_block(100))
+        serde_json::json!([commitment(&tx_hash_of(&a), 102, false, on_block(100))])
+    );
+    let (_, json) = get_json(&app, "/blocks/102/proposals").await;
+    assert_eq!(
+        json["window"],
+        serde_json::json!({ "from": 104, "to": 112, "closed": false }),
+        "the store's tip is 104: the window runs on, {json}"
     );
     let (_, fees) = get_json(&app, "/blocks/102/proposal-fees").await;
     assert_eq!(fees["complete"], false, "{fees}");
@@ -2200,30 +2240,117 @@ async fn a_cellbase_or_genesis_transaction_sharing_a_short_id_is_not_its_commitm
     let mut genesis = [0x6Eu8; 32];
     genesis[..10].copy_from_slice(d.proposal_short_id().as_slice());
     let app = proposal_fate_fixture(115, &[(cellbase, 107, 0), (genesis, 0, 1)]).await;
+    assert_eq!(fate_of(&fate_row(&app, 100, &d).await), nothing());
+}
+
+/// Lane Q fix round (READ-Q Q1): two canonical transactions under one short
+/// id are a legal chain state — RFC 0020: "when multiple transactions share
+/// the same txpids, all of them are considered proposed" — and the id names
+/// every one of them. a (committed in 102) shares its id with three more: one
+/// in 102 too, one in 107, one in 111. 100's window is 102..=110, the uncle
+/// copy's (in 102) 104..=112; 111's proposal range is 101..=109, where the
+/// copy (102) is the earliest to carry the id.
+#[tokio::test]
+async fn every_transaction_a_short_id_names_is_stated_with_its_block_and_window() {
+    use ckb_types::prelude::*;
+    let FateTxs { a, .. } = fate_txs();
+    let twin = |tail: u8| {
+        let mut hash = [tail; 32];
+        hash[..10].copy_from_slice(a.proposal_short_id().as_slice());
+        hash
+    };
+    let (same_block, other_block, outside) = (twin(0x7A), twin(0x7B), twin(0x7C));
+    let app = proposal_fate_fixture(
+        115,
+        &[
+            (same_block, 102, 2),
+            (other_block, 107, 1),
+            (outside, 111, 1),
+        ],
+    )
+    .await;
+    let copy = serde_json::json!({
+        "blockNumber": 102,
+        "uncle": fate_row(&app, 102, &a).await["uncle"],
+    });
+    assert_eq!(copy["uncle"]["number"], 100, "{copy}");
     assert_eq!(
-        fate_of(&fate_row(&app, 100, &d).await),
-        fate(None, None, serde_json::Value::Null)
+        fate_of(&fate_row(&app, 100, &a).await),
+        serde_json::json!([
+            commitment(&tx_hash_of(&a), 102, true, serde_json::Value::Null),
+            commitment(&same_block, 102, true, serde_json::Value::Null),
+            commitment(&other_block, 107, true, serde_json::Value::Null),
+            commitment(&outside, 111, false, copy),
+        ])
+    );
+    assert_eq!(
+        fate_of(&fate_row(&app, 102, &a).await),
+        serde_json::json!([
+            commitment(&tx_hash_of(&a), 102, false, on_block(100)),
+            commitment(&same_block, 102, false, on_block(100)),
+            commitment(&other_block, 107, true, on_block(100)),
+            commitment(&outside, 111, true, serde_json::Value::Null),
+        ])
     );
 }
 
-/// Two canonical transactions sharing a short id are both proposed by it
-/// (RFC 0020); a row states one transaction, so which one it is cannot be
-/// told: the route fails, naming the short id and both transactions.
+/// Lane Q fix round (READ-Q Q8): the route reads the store's view. A block the
+/// node holds but the store has not indexed yet has committed nothing yet: the
+/// node commits a in 102, the store stands at 101, and 100's row says nothing
+/// committed, its window open.
 #[tokio::test]
-async fn two_transactions_sharing_a_short_id_fail_naming_both() {
-    use ckb_types::prelude::*;
+async fn a_commitment_the_store_has_not_indexed_is_not_stated_yet() {
     let FateTxs { a, .. } = fate_txs();
-    let mut twin = [0x7Au8; 32];
-    twin[..10].copy_from_slice(a.proposal_short_id().as_slice());
-    let app = proposal_fate_fixture(115, &[(twin, 107, 1)]).await;
+    let (store, chain) =
+        seed_canonical_chain_indexed_to(90..=102, 101, &Default::default(), |number, builder| {
+            match number {
+                100 => builder.proposal(a.proposal_short_id()),
+                102 => builder.transaction(a.clone()),
+                _ => builder,
+            }
+        });
+    let app = canonical_chain_router(store, chain).await;
+    let row = fate_row(&app, 100, &a).await;
+    assert_eq!(fate_of(&row), nothing(), "{row}");
+    let (_, json) = get_json(&app, "/blocks/100/proposals").await;
+    assert_eq!(
+        json["window"],
+        serde_json::json!({ "from": 102, "to": 110, "closed": false })
+    );
+}
+
+/// Lane Q fix round (READ-Q Q8): near the tip, during a reorg the node may hold
+/// another block at a height the store indexed: a block of a commitment's
+/// proposal range read from the node must be the store's, else a 500 naming
+/// the height and both hashes, never a zone read from the wrong block.
+#[tokio::test]
+async fn a_range_block_the_node_holds_another_of_fails_naming_both() {
+    let FateTxs { a, .. } = fate_txs();
+    let (store, chain) =
+        seed_canonical_chain(
+            90..=105,
+            &Default::default(),
+            |number, builder| match number {
+                100 => builder.proposal(a.proposal_short_id()),
+                102 => builder.transaction(a.clone()),
+                _ => builder,
+            },
+        );
+    // the store's header at 95 (in 102's proposal range, 92..=100) names another block
+    let mut header = store.get_block_header(95).unwrap().unwrap();
+    let node_hash = header.hash.clone();
+    header.hash = vec![0x95; 32];
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_block_header(95, &header);
+    batch.commit().unwrap();
+    let app = canonical_chain_router(store, chain).await;
     let (status, json) = get_json(&app, "/blocks/100/proposals").await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
     let message = json["message"].as_str().unwrap();
-    let a_hash: [u8; 32] = a.hash().unpack();
     for needle in [
-        hex0x(a.proposal_short_id().as_slice()),
-        hex0x(&a_hash),
-        hex0x(&twin),
+        "node block 95".to_string(),
+        hex::encode(&node_hash),
+        hex::encode([0x95u8; 32]),
     ] {
         assert!(message.contains(&needle), "{needle} in {message}");
     }

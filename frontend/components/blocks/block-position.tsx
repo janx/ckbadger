@@ -203,18 +203,14 @@ export function BlockPosition({
       throw new Error(`Block ${block.number}: proposal distance disagrees for ${tx.hash}`);
     addArc(origin.blockNumber, block.number, tx.hash, origin.uncle?.hash);
   }
+  // An outgoing arc is a commitment this block's proposal was in force for: one inside its
+  // window (lane Q: a proposal's transaction committed outside its window, on another block's
+  // proposal, draws no arc from this block; the arcs are the ones drawn before)
   for (const proposal of proposals ?? []) {
-    if (proposal.committedTxHash === null && proposal.committedBlockNumber === null) continue;
-    if (proposal.committedTxHash === null || proposal.committedBlockNumber === null)
-      throw new Error(
-        `Block ${block.number}: incomplete commitment for proposal ${proposal.proposalId}`
-      );
-    addArc(
-      block.number,
-      proposal.committedBlockNumber,
-      proposal.committedTxHash,
-      proposal.uncle?.hash
-    );
+    for (const commitment of proposal.commitments) {
+      if (!commitment.inWindow) continue;
+      addArc(block.number, commitment.blockNumber, commitment.txHash, proposal.uncle?.hash);
+    }
   }
   const links = [...arcs.values()].sort((a, b) => a.from - b.from || a.to - b.to);
   const heights = new Set([block.number]);

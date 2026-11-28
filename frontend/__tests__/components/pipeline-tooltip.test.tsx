@@ -267,6 +267,40 @@ describe('the sentence that closes a tip whose mark opens a page', () => {
     ['the window', windowTip(T + 1, snapshot)],
   ];
 
+  // Lane Q fix round (READ-Q Q3): an uncle's copy of a proposal the chain had already made, its tx
+  // committed (in the copy's own block) on the earlier block's proposal, before the copy's window
+  // opened. The window scan the pipeline kept called it expired: "Not committed within 10 blocks;
+  // the pool re-queues or drops the tx". It says what the block page says.
+  it('says an uncle’s copy committed on an earlier proposal is committed, there, on that proposal', () => {
+    const block = blockAt(T - 1);
+    const copy = {
+      shortId: '0xa21571e8f05e6f328512',
+      uncleIndex: 0,
+      state: 'committed' as const,
+      txHash: `0xa21571e8f05e6f328512${'fa'.repeat(22)}`,
+      commitments: [
+        {
+          txHash: `0xa21571e8f05e6f328512${'fa'.repeat(22)}`,
+          block: block.number,
+          committedOn: { block: block.number - 2, uncleNumber: null },
+        },
+      ],
+    };
+    const tip = chipTip(block, copy, snapshot);
+    expect(tip.rows).toContainEqual(['status', 'committed']);
+    expect(tip.rows).toContainEqual([
+      'tx committed in',
+      `#${block.number.toLocaleString('en-US')}, on #${(block.number - 2).toLocaleString('en-US')}’s own proposal`,
+    ]);
+    expect(tip.foot).not.toMatch(/expired|Not committed|re-queues or drops/);
+    // and a proposal committed later, on its own proposal, reads as before
+    const proposer = snapshot.blocks.find((b) => b.proposals.some((p) => p.state === 'committed'))!;
+    const own = proposer.proposals.find((p) => p.state === 'committed')!;
+    const ownTip = chipTip(proposer, own, snapshot);
+    expect(ownTip.rows).toContainEqual(['status', 'committed later']);
+    expect(ownTip.rows.find(([k]) => k === 'tx committed in')?.[1]).toMatch(/blocks? later\)$/);
+  });
+
   it.each(tipCases)('builds the tip of %s without a word about clicking or pinning', (_, tip) => {
     expect(tip.foot ?? '').not.toMatch(/\b(click|tap|pin)/i);
   });

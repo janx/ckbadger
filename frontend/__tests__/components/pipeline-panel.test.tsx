@@ -3157,7 +3157,7 @@ const withTwoUncles = (s: PipelineSnapshot): PipelineSnapshot => ({
               uncleIndex: 1,
               state: 'waiting' as const,
               txHash: null,
-              committedBlock: null,
+              commitments: [],
             })),
           ],
         }

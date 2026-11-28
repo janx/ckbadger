@@ -44,10 +44,7 @@ const incoming = {
 const outgoing = {
   proposalIndex: 0,
   proposalId: '0xproposal',
-  committedTxHash: '0xtx2',
-  committedBlockNumber: 934,
-  committedOutsideWindow: null,
-  committedOn: null,
+  commitments: [{ txHash: '0xtx2', blockNumber: 934, inWindow: true, committedOn: null }],
   uncle: null,
 };
 
@@ -322,7 +319,9 @@ describe('BlockPosition: every word inside its tile (readability F3)', () => {
             proposalOrigin: { blockNumber: at - 10, distance: 10 },
           },
         ]}
-        proposals={[{ ...outgoing, committedBlockNumber: at + 2 }]}
+        proposals={[
+          { ...outgoing, commitments: [{ ...outgoing.commitments[0], blockNumber: at + 2 }] },
+        ]}
         neighbours={[at - 2, at - 1, at, at + 1, at + 2].map(neighbour)}
         page={1}
         hasMore={false}

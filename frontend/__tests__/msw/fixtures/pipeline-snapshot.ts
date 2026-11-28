@@ -140,7 +140,7 @@ export function buildPipelineSnapshot(): PipelineSnapshot {
       uncleIndex: opts.uncleIndex ?? null,
       state: 'committed',
       txHash: hash,
-      committedBlock: c,
+      commitments: [{ txHash: hash, block: c, committedOn: null }],
     });
   };
 
@@ -204,7 +204,7 @@ export function buildPipelineSnapshot(): PipelineSnapshot {
       uncleIndex: p.uncleIndex,
       state: p.block === T ? 'early' : 'waiting',
       txHash: tx.hash,
-      committedBlock: null,
+      commitments: [],
     });
   }
   // Expired proposals: one whose tx left the pool, one whose tx returned to pending (q4).
@@ -213,14 +213,14 @@ export function buildPipelineSnapshot(): PipelineSnapshot {
     uncleIndex: null,
     state: 'expired',
     txHash: null,
-    committedBlock: null,
+    commitments: [],
   });
   propose(T - 12, {
     shortId: shortIdOf(pending[4].hash),
     uncleIndex: null,
     state: 'expired',
     txHash: pending[4].hash,
-    committedBlock: null,
+    commitments: [],
   });
 
   for (const [n, b] of blocks) {
@@ -310,7 +310,7 @@ export function mineNext(s: PipelineSnapshot, o: MineOptions): PipelineSnapshot 
       ?.proposals.find((q) => q.txHash === hash && q.uncleIndex === t.proposedIn?.uncleIndex);
     if (!proposal) throw new Error(`fixture: no proposal for ${hash} in #${p}`);
     proposal.state = 'committed';
-    proposal.committedBlock = n;
+    proposal.commitments = [{ txHash: hash, block: n, committedOn: null }];
     proposed.delete(hash);
     return {
       hash,
@@ -341,7 +341,7 @@ export function mineNext(s: PipelineSnapshot, o: MineOptions): PipelineSnapshot 
       uncleIndex: null,
       state: 'early',
       txHash: hash,
-      committedBlock: null,
+      commitments: [],
     };
   });
   const sorted = txs.slice().sort((a, b) => b.size - a.size);

@@ -9,7 +9,7 @@ use ckb_store_reader::CkbChainReader;
 use ckb_types::{prelude::*, utilities::compact_to_difficulty};
 use ckbadger_common::hardforks_for_network;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::cache::{CacheBackend, CacheKeys, CacheTtl};
@@ -20,8 +20,8 @@ use crate::response::{
 };
 use crate::routes::hardforks::HardforkResourceResponse;
 use crate::routes::proposal_window::{
-    block_proposal_zone, cellbase_reward_target, earliest_proposal_in_window, named_commitment,
-    resolve_committed_txs_with, ZoneProposal,
+    canonical_zone, cellbase_reward_target, resolve_block_proposals, zone_from_rows,
+    ProposalCommitment,
 };
 use crate::routes::transactions::tx_serialized_size_in_block;
 use crate::utils::exact_fee::{mean_rate, FeeRate};
@@ -1689,6 +1689,30 @@ async fn get_block_fee_stats(
     })
 }
 
+/// `/blocks/{id}/proposals`: the block's proposal zone, each row with what
+/// became of the transactions it names, and the proposals' commitment window
+/// as the store stands at this read (one read of one moment: a row with no
+/// commitment says "not committed" or "not yet" from this answer alone).
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BlockProposalsResponse {
+    pub number: i64,
+    pub window: ProposalWindowState,
+    pub proposals: Vec<BlockProposal>,
+}
+
+/// A block's commitment window (`number + closest ..= number + farthest`): the
+/// same for its own proposals and its uncles'. `closed` once the window's
+/// last block is indexed (the store's tip at or past `to`): no block can
+/// commit on these proposals any more.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProposalWindowState {
+    pub from: i64,
+    pub to: i64,
+    pub closed: bool,
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BlockProposal {
@@ -1699,30 +1723,30 @@ pub struct BlockProposal {
     /// The embedded uncle that carried this proposal; `None` for one of the
     /// block's own proposals.
     pub uncle: Option<ProposalUncle>,
-    /// The transaction this short id names, when a block inside this
-    /// proposal's commitment window (`number + closest ..= number + farthest`)
-    /// committed it, and that block.
-    pub committed_tx_hash: Option<String>,
-    pub committed_block_number: Option<i64>,
-    /// The same transaction, when the chain committed it outside this
-    /// proposal's window: before the window opened, on an earlier proposal
-    /// (this one a copy of a proposal the chain already had, as an uncle's
-    /// often is), or after it closed, on a later one.
-    pub committed_outside_window: Option<ProposalCommitment>,
-    /// The proposal the chain committed the transaction on — the earliest one
-    /// in the committing block's proposal range, the one CKB pays the
-    /// proposal reward for — when that is not this one: always beside
-    /// `committed_outside_window`, and beside a commitment inside the window
-    /// that an earlier block proposed first. `None` when this proposal is
-    /// that one, or nothing committed the transaction.
-    pub committed_on: Option<CommittedOn>,
+    /// Every canonical transaction this short id names, in chain order (RFC
+    /// 0020: "when multiple transactions share the same txpids, all of them are
+    /// considered proposed"): where the chain committed each, inside this
+    /// proposal's window or not, and the other block's proposal it was
+    /// committed on. Empty while the chain has committed none.
+    pub commitments: Vec<CommitmentResponse>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ProposalCommitment {
+pub struct CommitmentResponse {
     pub tx_hash: String,
     pub block_number: i64,
+    /// Committed by a block inside this proposal's commitment window
+    /// (`number + closest ..= number + farthest`); outside it, before the
+    /// window opened (on an earlier proposal, of which this one is a copy, as
+    /// an uncle's often is) or after it closed (on a later one).
+    pub in_window: bool,
+    /// The proposal it was committed on — the earliest one in the committing
+    /// block's proposal range, the one CKB pays the proposal reward for — when
+    /// that is another block's: always for a commitment outside the window,
+    /// and for one inside it that an earlier block proposed first. `None` when
+    /// this proposal is that one.
+    pub committed_on: Option<CommittedOn>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1743,13 +1767,12 @@ pub struct ProposalUncle {
 }
 
 /// The block's whole proposal zone — its own proposals plus those of the
-/// uncles it embeds ([`block_proposal_zone`]) — each with what became of the
-/// transaction its short id names ([`named_commitment`], from the store's
-/// canonical transactions): committed inside this proposal's window, or
-/// outside it, and on which other block's proposal
-/// ([`earliest_proposal_in_window`], the rule the proposal fees and every
-/// transaction's proposal origin use). Read in the store's view: a block the
-/// store has not indexed has committed nothing yet.
+/// uncles it embeds ([`zone_from_rows`]) — each with what became of every
+/// transaction its short id names ([`resolve_block_proposals`], the one
+/// resolver the proposal fees, the graph and the pipeline read too):
+/// committed inside this proposal's window, or outside it, and on which other
+/// block's proposal. Read in the store's view: a block the store has not
+/// indexed has committed nothing yet.
 ///
 /// The zone lives only in the node DB. Without the reader, or when the node DB
 /// does not hold the block the store indexed, the proposals are unknown, not
@@ -1757,7 +1780,7 @@ pub struct ProposalUncle {
 async fn get_block_proposals(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
-) -> ApiResult<Vec<BlockProposal>> {
+) -> ApiResult<BlockProposalsResponse> {
     let store = state.store.clone();
 
     let block_number: i64 = if id.starts_with("0x") {
@@ -1808,9 +1831,9 @@ fn read_block_proposals(
     window: ProposalWindow,
     block_number: i64,
     hash: [u8; 32],
-) -> Result<Vec<BlockProposal>, ApiRouteError> {
-    let block = node
-        .get_block(&hash)
+) -> Result<BlockProposalsResponse, ApiRouteError> {
+    let (own, uncles) = node
+        .get_block_proposal_rows(&hash)
         .map_err(ApiError::node_store)?
         .ok_or_else(|| {
             ApiError::internal(format!(
@@ -1825,155 +1848,66 @@ fn read_block_proposals(
         .map_err(|e| error(e.to_string()))?
         .ok_or_else(|| error("indexed block exists without a canonical tip".into()))?
         .0;
-    let zone = block_proposal_zone(&block);
-    let window_blocks = window.commit_range(block_number);
-
-    // What each short id names, from the store's canonical transactions.
-    let commitments = zone
-        .iter()
-        .map(|proposal| {
-            let candidates = store
-                .get_tx_locations_by_hash_prefix(&proposal.short_id)
-                .map_err(|e| error(e.to_string()))?;
-            named_commitment(&proposal.short_id, &candidates).map_err(error)
+    let zone = zone_from_rows(&own, uncles);
+    let resolved = resolve_block_proposals(store, window, block_number, &zone, |n| {
+        canonical_zone(node, store, tip, n)
+    })
+    .map_err(error)?;
+    let commit_window = window.commit_range(block_number);
+    let proposals = zone
+        .into_iter()
+        .zip(resolved)
+        .enumerate()
+        .map(|(i, (proposal, commitments))| {
+            Ok(BlockProposal {
+                proposal_index: i16::try_from(i)
+                    .map_err(|_| error(format!("proposal zone index {i} exceeds i16")))?,
+                proposal_id: format_hash(&proposal.short_id),
+                uncle: proposal.uncle.map(|uncle| ProposalUncle {
+                    number: uncle.number,
+                    hash: format_hash(&uncle.hash),
+                }),
+                commitments: commitments.into_iter().map(commitment_response).collect(),
+            })
         })
         .collect::<Result<Vec<_>, ApiRouteError>>()?;
-    // The proposal zones the commitments' proposal ranges read, this block's
-    // with them: each canonical block's read once, before any is searched (a
-    // block of 1,500 proposals asks the same few blocks 1,500 times), and each
-    // kept to the short ids this block proposes, the only ones asked of it: the
-    // earliest proposal of an asked id is the same in the narrowed zone.
-    let asked: HashSet<&[u8]> = zone.iter().map(|p| p.short_id.as_slice()).collect();
-    let mut zones: HashMap<i64, Vec<ZoneProposal>> = HashMap::from([(block_number, zone.clone())]);
-    for (_, commit_block) in commitments.iter().flatten() {
-        for n in window.proposal_range(*commit_block).filter(|n| *n >= 0) {
-            if zones.contains_key(&n) {
-                continue;
-            }
-            let block = canonical_node_block(node, store, tip, n)
-                .map_err(error)?
-                .ok_or_else(|| {
-                    error(format!(
-                        "proposal-range block {n} of a commitment in {commit_block} is above the \
-                         canonical tip {tip}"
-                    ))
-                })?;
-            let mut zone = block_proposal_zone(&block);
-            zone.retain(|p| asked.contains(p.short_id.as_slice()));
-            zones.insert(n, zone);
-        }
-    }
+    Ok(BlockProposalsResponse {
+        number: block_number,
+        window: ProposalWindowState {
+            from: *commit_window.start(),
+            to: *commit_window.end(),
+            closed: tip >= *commit_window.end(),
+        },
+        proposals,
+    })
+}
 
-    let mut proposals = Vec::with_capacity(zone.len());
-    for (i, (proposal, commitment)) in zone.into_iter().zip(commitments).enumerate() {
-        let proposal_index =
-            i16::try_from(i).map_err(|_| error(format!("proposal zone index {i} exceeds i16")))?;
-        let short_id = format!("0x{}", hex::encode(&proposal.short_id));
-        let (inside, outside, committed_on) = match commitment {
-            None => (None, None, None),
-            Some((tx_hash, commit_block)) => {
-                let hit =
-                    earliest_proposal_in_window(window, commit_block, &proposal.short_id, |n| {
-                        zones
-                            .get(&n)
-                            .map(|zone| Some(zone.as_slice()))
-                            .ok_or_else(|| format!("proposal-range block {n} was not read"))
-                    })
-                    .map_err(error)?
-                    .ok_or_else(|| {
-                        error(format!(
-                        "tx 0x{} committed in {commit_block} under short id {short_id}: no block \
-                         in its proposal range {}..={} proposed it",
-                        hex::encode(tx_hash),
-                        commit_block - window.farthest(),
-                        commit_block - window.closest()
-                    ))
-                    })?;
-                let in_window = window_blocks.contains(&commit_block);
-                // Inside the window this block's own proposal is in the
-                // commit's range, so the earliest is this block or before it.
-                if in_window && hit.block_number > block_number {
-                    return Err(error(format!(
-                        "tx 0x{} committed in {commit_block} inside this block's window, yet \
-                         its earliest proposal is the later block {}",
-                        hex::encode(tx_hash),
-                        hit.block_number
-                    )));
-                }
-                let committed_on = (hit.block_number != block_number).then(|| CommittedOn {
-                    block_number: hit.block_number,
-                    uncle: hit.uncle.map(|uncle| ProposalUncle {
-                        number: uncle.number,
-                        hash: format_hash(&uncle.hash),
-                    }),
-                });
-                let committed = (tx_hash, commit_block);
-                if in_window {
-                    (Some(committed), None, committed_on)
-                } else {
-                    (None, Some(committed), committed_on)
-                }
-            }
-        };
-        proposals.push(BlockProposal {
-            proposal_index,
-            proposal_id: short_id,
-            uncle: proposal.uncle.map(|uncle| ProposalUncle {
+/// A resolved commitment as the proposal routes serve it.
+fn commitment_response(commitment: ProposalCommitment) -> CommitmentResponse {
+    CommitmentResponse {
+        tx_hash: format_hash(&commitment.tx_hash),
+        block_number: commitment.block_number,
+        in_window: commitment.in_window,
+        committed_on: commitment.committed_on.map(|hit| CommittedOn {
+            block_number: hit.block_number,
+            uncle: hit.uncle.map(|uncle| ProposalUncle {
                 number: uncle.number,
                 hash: format_hash(&uncle.hash),
             }),
-            committed_tx_hash: inside.map(|(tx_hash, _)| format_hash(&tx_hash)),
-            committed_block_number: inside.map(|(_, number)| number),
-            committed_outside_window: outside.map(|(tx_hash, number)| ProposalCommitment {
-                tx_hash: format_hash(&tx_hash),
-                block_number: number,
-            }),
-            committed_on,
-        });
+        }),
     }
-    Ok(proposals)
-}
-
-/// The canonical block `number` from the node DB, as the store indexed it:
-/// `Ok(None)` above the store's tip (not indexed yet); an error where the
-/// store has no header below its tip, the node lacks the block, or the node's
-/// block at that height is not the one the store indexed.
-fn canonical_node_block(
-    node: &CkbChainReader,
-    store: &ckbadger_store::CkbadgerStore,
-    tip: i64,
-    number: i64,
-) -> Result<Option<ckb_types::core::BlockView>, String> {
-    if number > tip {
-        return Ok(None);
-    }
-    let indexed = store
-        .get_block_header(number)
-        .map_err(|e| format!("block {number} header read: {e}"))?
-        .ok_or_else(|| format!("no canonical header at block {number} below tip {tip}"))?;
-    let block = node
-        .get_block_by_number(number as u64)
-        .map_err(|e| format!("canonical block {number}: CKB node store read failed: {e:#}"))?
-        .ok_or_else(|| format!("canonical block {number} is not in the node DB"))?;
-    if block.hash().as_slice() != indexed.hash.as_slice() {
-        return Err(format!(
-            "node block {number} 0x{} is not the indexed canonical block 0x{}",
-            hex::encode(block.hash().as_slice()),
-            hex::encode(&indexed.hash)
-        ));
-    }
-    Ok(Some(block))
 }
 
 /// `/blocks/{id}/proposal-fees`: the fees a block's proposal reward is paid
 /// from (BA-13) — every transaction its proposal zone (own proposals and
-/// those of the uncles it embeds, [`block_proposal_zone`]) proposed FIRST in
+/// those of the uncles it embeds, [`zone_from_rows`]) proposed FIRST in
 /// its commitment window, with the block that committed it.
 ///
 /// CKB pays a block's proposers `proposer_reward_ratio` (40%) of each such
-/// fee (ckb `RewardCalculator::proposal_reward`): the commit is found by the
-/// shared [`resolve_committed_txs_with`] rule, and it counts only when this
-/// block is [`earliest_proposal_in_window`] for it. Fees are the indexer's
+/// fee (ckb `RewardCalculator::proposal_reward`): the commitments are the one
+/// resolver's ([`resolve_block_proposals`], the proposal rows' too), and one
+/// counts when it is inside this block's window and this block's proposal is
+/// the earliest in its range (`committed_on` none). Fees are the indexer's
 /// per-transaction fees. The set is final once the window's last block
 /// (`number + farthest`) is indexed; before that `complete` is `false` and
 /// the rows are those committed so far.
@@ -2049,97 +1983,58 @@ fn read_proposal_fees(
         .map_err(|e| error(e.to_string()))?
         .ok_or_else(|| error("indexed block exists without a canonical tip".into()))?
         .0;
-    // A window block the store has indexed must be the node's block at that
-    // height; one above the store's tip is not indexed yet (window still open).
-    let canonical_block = |number: i64| canonical_node_block(node, store, tip, number);
-    let block = canonical_block(block_num)
-        .map_err(error)?
-        .ok_or_else(|| error(format!("block is above the canonical tip {tip}")))?;
-    let zone = block_proposal_zone(&block);
-    let short_ids: Vec<Vec<u8>> = zone.iter().map(|p| p.short_id.clone()).collect();
-    let commitments = resolve_committed_txs_with(window, block_num, &short_ids, |number| {
-        canonical_block(number).map(|block| {
-            block.map(|block| {
-                block
-                    .transactions()
-                    .iter()
-                    .map(|tx| tx.hash().unpack())
-                    .collect::<Vec<[u8; 32]>>()
-            })
-        })
+    // The block's zone and what its proposals committed: the one resolver the proposal rows read
+    // (READ-Q Q3); a commitment counts toward this block's proposal reward when it is inside the
+    // window and this block's proposal is the earliest in its range (`committed_on` none).
+    let zone = canonical_zone(node, store, tip, block_num).map_err(error)?;
+    let resolved = resolve_block_proposals(store, window, block_num, &zone, |n| {
+        canonical_zone(node, store, tip, n)
     })
     .map_err(error)?;
-    let mut zones: HashMap<i64, Vec<ZoneProposal>> = HashMap::from([(block_num, zone.clone())]);
     let mut transactions = Vec::new();
     let mut total = 0u128;
     let mut committed_in = std::collections::BTreeSet::new();
-    for (proposal, commitment) in zone.into_iter().zip(commitments) {
-        let Some((tx_hash, commit_block)) = commitment else {
-            continue;
-        };
-        let hit = earliest_proposal_in_window(window, commit_block, &proposal.short_id, |n| {
-            if let Some(zone) = zones.get(&n) {
-                return Ok(Some(zone.clone()));
+    for (proposal, commitments) in zone.into_iter().zip(resolved) {
+        for commitment in commitments {
+            if !commitment.in_window || commitment.committed_on.is_some() {
+                // An earlier block in the commit's range proposed it first (or the commitment
+                // lies outside this block's window): its proposers, not this block's, are paid.
+                continue;
             }
-            let zone = canonical_block(n)?
-                .map(|block| block_proposal_zone(&block))
-                .ok_or_else(|| format!("proposal-window block {n} is above the canonical tip"))?;
-            zones.insert(n, zone.clone());
-            Ok(Some(zone))
-        })
-        .map_err(error)?
-        .ok_or_else(|| {
-            error(format!(
-                "tx 0x{} committed in {commit_block} has no proposal in its window, yet this \
-                 block proposed it",
-                hex::encode(&tx_hash)
-            ))
-        })?;
-        if hit.block_number != block_num {
-            // An earlier block in the commit's window proposed it first: its
-            // proposers, not this block's, are paid for it.
-            continue;
-        }
-        let (located, index) = store
-            .get_tx_location(&tx_hash)
-            .map_err(|e| error(e.to_string()))?
-            .ok_or_else(|| {
+            let (block, index) = (commitment.block_number, commitment.tx_index);
+            let entry = store
+                .get_tx_index(block, index)
+                .map_err(|e| error(e.to_string()))?
+                .ok_or_else(|| error(format!("tx index row {block}:{index} missing")))?;
+            if entry.tx_hash != commitment.tx_hash {
+                return Err(error(format!(
+                    "tx index row {block}:{index} holds 0x{}, the hash map puts 0x{} there",
+                    hex::encode(entry.tx_hash),
+                    hex::encode(commitment.tx_hash)
+                )));
+            }
+            let fee = u128::try_from(entry.fee).map_err(|_| {
                 error(format!(
-                    "committed tx 0x{} is not in the transaction index",
-                    hex::encode(&tx_hash)
+                    "tx 0x{} has negative fee {}",
+                    hex::encode(commitment.tx_hash),
+                    entry.fee
                 ))
             })?;
-        if located != commit_block {
-            return Err(error(format!(
-                "tx 0x{} is indexed at block {located}, the node commits it in {commit_block}",
-                hex::encode(&tx_hash)
-            )));
+            total = total
+                .checked_add(fee)
+                .ok_or_else(|| error("fee sum overflow".into()))?;
+            committed_in.insert(block);
+            transactions.push(ProposalFeeTransaction {
+                proposal_id: format_hash(&proposal.short_id),
+                tx_hash: format_hash(&commitment.tx_hash),
+                committed_in: block,
+                fee: fee.to_string(),
+                uncle: proposal.uncle.clone().map(|uncle| ProposalUncle {
+                    number: uncle.number,
+                    hash: format_hash(&uncle.hash),
+                }),
+            });
         }
-        let entry = store
-            .get_tx_index(located, index)
-            .map_err(|e| error(e.to_string()))?
-            .ok_or_else(|| error(format!("tx index row {located}:{index} missing")))?;
-        let fee = u128::try_from(entry.fee).map_err(|_| {
-            error(format!(
-                "tx 0x{} has negative fee {}",
-                hex::encode(&tx_hash),
-                entry.fee
-            ))
-        })?;
-        total = total
-            .checked_add(fee)
-            .ok_or_else(|| error("fee sum overflow".into()))?;
-        committed_in.insert(commit_block);
-        transactions.push(ProposalFeeTransaction {
-            proposal_id: format_hash(&proposal.short_id),
-            tx_hash: format_hash(&tx_hash),
-            committed_in: commit_block,
-            fee: fee.to_string(),
-            uncle: proposal.uncle.map(|uncle| ProposalUncle {
-                number: uncle.number,
-                hash: format_hash(&uncle.hash),
-            }),
-        });
     }
     let commit_range = window.commit_range(block_num);
     Ok(ProposalFeesResponse {

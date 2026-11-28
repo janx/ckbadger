@@ -8,6 +8,9 @@ use crate::store::CkbadgerStore;
 use crate::types::TxIndexEntry;
 
 pub(crate) type TxByHashBatchEntry = (Vec<u8>, Option<(i64, i32, TxIndexEntry)>);
+/// A canonical transaction's hash and its location: `(tx_hash, block_num, tx_idx)`.
+pub type TxLocation = ([u8; 32], i64, i32);
+
 pub(crate) type CanonicalTxIdentityBatchEntry = (Vec<u8>, Option<(i64, i32, Vec<u8>)>);
 
 use crate::bytes_to_hex;
@@ -59,46 +62,55 @@ impl CkbadgerStore {
         }
     }
 
-    /// Every canonical transaction whose hash starts with `prefix`, in hash
-    /// order, with its location: `(tx_hash, block_num, tx_idx)`. One seek of
-    /// the hash map. A proposal short id is such a prefix (RFC 0020: a
-    /// transaction's proposal id is the first bits of its hash), so this is
-    /// how a short id is resolved to the transactions it names.
-    pub fn get_tx_locations_by_hash_prefix(
+    /// For each of `prefixes`, every canonical transaction whose hash starts
+    /// with it, in hash order, with its location: `(tx_hash, block_num,
+    /// tx_idx)`, index-aligned with `prefixes`. One iterator over the hash map
+    /// for them all ([`CkbadgerStore::prefix_rows_many_cf`]). A proposal short
+    /// id is such a prefix (RFC 0020: a transaction's proposal id is the first
+    /// bits of its hash), so this is how a block's short ids are resolved to
+    /// the transactions they name.
+    pub fn get_tx_locations_by_hash_prefixes(
         &self,
-        prefix: &[u8],
-    ) -> anyhow::Result<Vec<([u8; 32], i64, i32)>> {
-        anyhow::ensure!(
-            (1..=32).contains(&prefix.len()),
-            "tx_hash_map: a hash prefix is 1 to 32 bytes, got {} (0x{})",
-            prefix.len(),
-            bytes_to_hex(prefix)
-        );
-        let mut found = Vec::new();
-        for row in self.prefix_iterator_cf(self.cf_tx_hash_map(), prefix) {
-            let (key, value) = row.with_context(|| {
-                format!("tx_hash_map: read under prefix 0x{}", bytes_to_hex(prefix))
-            })?;
-            let tx_hash: [u8; 32] = key.as_ref().try_into().map_err(|_| {
-                anyhow!(
-                    "tx_hash_map: key 0x{} is {} bytes, expected 32",
-                    bytes_to_hex(&key),
-                    key.len()
-                )
-            })?;
+        prefixes: &[&[u8]],
+    ) -> anyhow::Result<Vec<Vec<TxLocation>>> {
+        for prefix in prefixes {
             anyhow::ensure!(
-                value.len() == 12,
-                "tx_hash_map: corrupt value length {} (expected 12) for tx_hash=0x{}",
-                value.len(),
-                bytes_to_hex(&tx_hash)
+                (1..=32).contains(&prefix.len()),
+                "tx_hash_map: a hash prefix is 1 to 32 bytes, got {} (0x{})",
+                prefix.len(),
+                bytes_to_hex(prefix)
             );
-            found.push((
-                tx_hash,
-                keys::decode_block_num(&value[..8]),
-                keys::decode_tx_idx(&value[8..12]),
-            ));
         }
-        Ok(found)
+        let rows = self
+            .prefix_rows_many_cf(self.cf_tx_hash_map(), prefixes)
+            .context("tx_hash_map: prefix read")?;
+        rows.into_iter()
+            .map(|under| {
+                under
+                    .into_iter()
+                    .map(|(key, value)| {
+                        let tx_hash: [u8; 32] = key.as_ref().try_into().map_err(|_| {
+                            anyhow!(
+                                "tx_hash_map: key 0x{} is {} bytes, expected 32",
+                                bytes_to_hex(&key),
+                                key.len()
+                            )
+                        })?;
+                        anyhow::ensure!(
+                            value.len() == 12,
+                            "tx_hash_map: corrupt value length {} (expected 12) for tx_hash=0x{}",
+                            value.len(),
+                            bytes_to_hex(&tx_hash)
+                        );
+                        Ok((
+                            tx_hash,
+                            keys::decode_block_num(&value[..8]),
+                            keys::decode_tx_idx(&value[8..12]),
+                        ))
+                    })
+                    .collect()
+            })
+            .collect()
     }
 
     /// Get full transaction info: location + index entry.
@@ -557,15 +569,19 @@ mod tests {
         batch.put_tx_hash_map(&past, 8, 1);
         batch.commit().unwrap();
 
+        // asked out of order and next to each other, one iterator answers each prefix exactly
+        let other: &[u8] = &[0xA2, 0xA2, 0x00];
         assert_eq!(
-            store.get_tx_locations_by_hash_prefix(&short_id).unwrap(),
-            vec![(under(0x01), 21_120_401, 1), (under(0x02), 21_120_342, 3)]
+            store
+                .get_tx_locations_by_hash_prefixes(&[other, &short_id, &near[..10]])
+                .unwrap(),
+            vec![
+                vec![],
+                vec![(under(0x01), 21_120_401, 1), (under(0x02), 21_120_342, 3)],
+                vec![(near, 7, 1)],
+            ]
         );
-        assert!(store
-            .get_tx_locations_by_hash_prefix(&[0xA2, 0xA2, 0x00])
-            .unwrap()
-            .is_empty());
-        assert!(store.get_tx_locations_by_hash_prefix(&[]).is_err());
+        assert!(store.get_tx_locations_by_hash_prefixes(&[&[]]).is_err());
     }
 
     #[test]

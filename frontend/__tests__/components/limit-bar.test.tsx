@@ -143,6 +143,24 @@ describe('LimitBar', () => {
     );
   });
 
+  // READ-Q Q9: genesis's second transaction is the chain spec's: its word there is "other"
+  it('names its second part "other transactions" where its caller says so', () => {
+    const { container } = render(
+      <LimitBar
+        label="Size, bytes"
+        subject="Block 0"
+        value={BigInt(3_205)}
+        limit={BigInt(597_000)}
+        transactions={BigInt(2_322)}
+        transactionsWord="other transactions"
+      />
+    );
+    expect(container.querySelector('[data-limit-share]')).toHaveTextContent(
+      /· other transactions 2,322$/
+    );
+    expect(screen.getByRole('img')).toHaveAccessibleName(/2,322 other transactions$/);
+  });
+
   it('refuses a limit of zero and user transactions larger than the value', () => {
     expect(() =>
       render(<LimitBar label="Cycles" subject="Block 1" value={BigInt(1)} limit={BigInt(0)} />)

@@ -945,11 +945,12 @@ export async function renderMarkdownPage(
       return { status: 200, body };
     }
     case 'block_detail': {
-      const [block, feeStats, proposals] = await Promise.all([
+      const [block, feeStats, proposalsAnswer] = await Promise.all([
         api.getBlock(page.id),
         api.getBlockFeeStats(page.id),
         api.getBlockProposals(page.id),
       ]);
+      const { proposals, window: proposalWindow } = proposalsAnswer;
       const txs = await api.getTransactions({
         blockNumber: block.number,
         limit: parseLimit(searchParams),
@@ -994,27 +995,26 @@ export async function renderMarkdownPage(
         '',
         '## Proposals',
         '',
-        // what became of the transaction each names, as the page's rows say it (closing P1-2):
-        // committed inside its window, or outside it, and on which other block's proposal
+        // the proposals' commitment window, of the same read as the rows (READ-Q Q2)
+        `Commitment window ${proposalWindow.from} to ${proposalWindow.to}, ${proposalWindow.closed ? 'closed' : 'open: a transaction not committed yet may still be'}.`,
+        '',
+        // what became of every transaction each names, as the page's rows say it (closing
+        // P1-2; READ-Q Q1): one entry each, its block, inside or outside the proposal's window,
+        // and the other block's proposal it was committed on
         markdownTable(
-          [
-            'proposalIndex',
-            'proposalId',
-            'committedTxHash',
-            'committedBlockNumber',
-            'committedOutsideWindow',
-            'committedOn',
-          ],
+          ['proposalIndex', 'proposalId', 'uncle', 'commitments'],
           proposals.map((proposal) => [
             proposal.proposalIndex,
             proposal.proposalId,
-            proposal.committedTxHash ?? '-',
-            proposal.committedBlockNumber ?? '-',
-            proposal.committedOutsideWindow
-              ? `${proposal.committedOutsideWindow.txHash} in ${proposal.committedOutsideWindow.blockNumber}`
-              : '-',
-            proposal.committedOn
-              ? `${proposal.committedOn.blockNumber}${proposal.committedOn.uncle ? ` (its uncle ${proposal.committedOn.uncle.number})` : ''}`
+            // the uncle that carried it, as the JSON has it (READ-Q Q7): it explains the copy
+            proposal.uncle ? `${proposal.uncle.number} ${proposal.uncle.hash}` : '-',
+            proposal.commitments.length
+              ? proposal.commitments
+                  .map(
+                    (c) =>
+                      `${c.txHash} in ${c.blockNumber}, ${c.inWindow ? 'inside' : 'outside'} its window${c.committedOn ? `, on ${c.committedOn.blockNumber}${c.committedOn.uncle ? ` (its uncle ${c.committedOn.uncle.number})` : ''}` : ''}`
+                  )
+                  .join('; ')
               : '-',
           ])
         ),

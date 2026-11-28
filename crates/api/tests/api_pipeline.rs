@@ -682,17 +682,23 @@ async fn test_pipeline_chain_blocks_and_proposal_states() {
     let expired = proposal_json(block_json(&json, 2), &expired_id);
     assert_eq!(expired["state"], "expired");
     assert_eq!(expired["txHash"], serde_json::Value::Null);
-    assert_eq!(expired["committedBlock"], serde_json::Value::Null);
+    // re-pinned (lane Q fix round, READ-Q Q3): a proposal's commitments are the one resolver's
+    // list (`commitments`), not one `committedBlock`
+    assert_eq!(expired["commitments"], serde_json::json!([]));
     assert_eq!(expired["uncleIndex"], serde_json::Value::Null);
 
     let close = proposal_json(block_json(&json, 3), &short_id(&committed_close));
     assert_eq!(close["state"], "committed");
     assert_eq!(close["txHash"], tx_hash(&committed_close));
-    assert_eq!(close["committedBlock"], 5);
+    assert_eq!(close["commitments"][0]["block"], 5);
+    assert_eq!(
+        close["commitments"][0]["committedOn"],
+        serde_json::Value::Null
+    );
 
     let far = proposal_json(block_json(&json, 4), &short_id(&committed_far));
     assert_eq!(far["state"], "committed");
-    assert_eq!(far["committedBlock"], 11);
+    assert_eq!(far["commitments"][0]["block"], 11);
 
     let waiting = proposal_json(block_json(&json, 12), &waiting_id);
     assert_eq!(waiting["state"], "waiting");
@@ -745,6 +751,61 @@ async fn test_pipeline_chain_blocks_and_proposal_states() {
     assert_eq!(
         tx_json(b11, &tx_hash(&committed_far))["proposedIn"]["block"],
         4
+    );
+}
+
+/// Lane Q fix round (READ-Q Q3): the finding's case on the home page. 6 proposes
+/// a transaction itself; 8 includes an uncle (a sibling at 7) that carried the
+/// same id; 8 commits the transaction on 6's proposal, before the copy's
+/// window (10..) opens. The window scan the pipeline kept called the copy
+/// waiting, then expired; the one resolver says what the block page says.
+#[tokio::test]
+async fn pipeline_states_an_uncle_copy_committed_on_an_earlier_proposal() {
+    let tx = fixture_tx(9, 10);
+    let chain = FixtureChain::build(
+        12,
+        specs(vec![
+            (
+                6,
+                BlockSpec {
+                    proposals: vec![short_id(&tx)],
+                    ..Default::default()
+                },
+            ),
+            (
+                8,
+                BlockSpec {
+                    uncles: vec![vec![short_id(&tx)]],
+                    txs: vec![tx.clone()],
+                    ..Default::default()
+                },
+            ),
+        ]),
+    );
+    let fixture = pipeline_app(&chain, StoreSeed::default()).await;
+    let (status, json) = get_json(&fixture.app, "/pipeline").await;
+    assert_eq!(status, StatusCode::OK, "got {json}");
+
+    let copy = proposal_json(block_json(&json, 8), &short_id(&tx));
+    assert_eq!(copy["uncleIndex"], 0, "{copy}");
+    assert_eq!(copy["state"], "committed", "{copy}");
+    assert_eq!(copy["txHash"], tx_hash(&tx), "{copy}");
+    assert_eq!(
+        copy["commitments"],
+        serde_json::json!([{
+            "txHash": tx_hash(&tx),
+            "block": 8,
+            "committedOn": { "block": 6, "uncleNumber": null },
+        }]),
+        "{copy}"
+    );
+    // 6's own proposal is the one it was committed on: inside its window, no other block
+    let own = proposal_json(block_json(&json, 6), &short_id(&tx));
+    assert_eq!(own["commitments"][0]["block"], 8, "{own}");
+    assert_eq!(
+        own["commitments"][0]["committedOn"],
+        serde_json::Value::Null,
+        "{own}"
     );
 }
 
@@ -805,7 +866,7 @@ async fn test_pipeline_uncle_proposals_count_at_including_block() {
     let carried = proposal_json(b6, &short_id(&via_uncle));
     assert_eq!(carried["uncleIndex"], 0);
     assert_eq!(carried["state"], "committed");
-    assert_eq!(carried["committedBlock"], 8);
+    assert_eq!(carried["commitments"][0]["block"], 8);
     assert_eq!(proposal_json(b6, &uncle_only)["uncleIndex"], 0);
 
     // The uncle-borne proposal counts at the block that embeds the uncle (6),

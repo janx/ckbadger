@@ -215,11 +215,21 @@ export function chipTip(b: PipelineBlock, p: PipelineProposal, s: PipelineSnapsh
     ['in block', num(b.number)],
   ];
   if (uncle) rows.push(['carried by', `uncle ${num(uncle.number)}`]);
-  rows.push(['status', CHIP_WORDS[p.state]]);
-  if (p.state === 'committed' && p.committedBlock !== null) {
+  if ((p.state === 'committed') !== p.commitments.length > 0)
+    throw new Error(
+      `pipeline: proposal ${p.shortId} of ${num(b.number)} is ${p.state} with ${p.commitments.length} commitments`
+    );
+  // What the block page's row says (lane Q fix round, READ-Q Q3): a copy committed on another
+  // block's proposal is "committed", in that block, on that proposal; it read "expired", "Not
+  // committed within 10 blocks; the pool re-queues or drops the tx", of a committed tx
+  const onAnother = p.commitments.some((c) => c.committedOn !== null);
+  rows.push(['status', onAnother ? 'committed' : CHIP_WORDS[p.state]]);
+  for (const c of p.commitments) {
     rows.push([
       'tx committed in',
-      `${num(p.committedBlock)} (${formatCount(p.committedBlock - b.number, 'block')} later)`,
+      c.committedOn
+        ? `${num(c.block)}, on ${num(c.committedOn.block)}’s ${c.committedOn.uncleNumber === null ? 'own proposal' : `proposal, carried by its uncle ${num(c.committedOn.uncleNumber)}`}`
+        : `${num(c.block)} (${formatCount(c.block - b.number, 'block')} later)`,
     ]);
   }
   if (p.state !== 'committed' && p.txHash && s.pool) {
