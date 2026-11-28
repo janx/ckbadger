@@ -28,6 +28,7 @@ import { itemFeedAbout } from '@/__tests__/utils/item-read-fixtures';
 import { expectAnswerUnclipped } from '@/__tests__/utils/copy-answer';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { mnftVersionsOf } from '@/__tests__/utils/version-made';
+import { activityRead, ITEM_TYPE } from '@/__tests__/utils/activity-read';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
@@ -223,11 +224,27 @@ describe('MnftItemDetailPage', () => {
       tokenIndex: 99,
       movement: 'transfer' as const,
     });
+    // the producer's row, its one party the token arriving to it, stated by the checker
     const [row] = feed.data;
-    // the row's one party, the token arriving to it
     vi.mocked(api.getItemActivityFeed).mockResolvedValue({
       ...feed,
-      data: [{ ...row, participants: [{ ...row.participants[0], itemDeltas: [token(1)] }] }],
+      data: [
+        {
+          ...activityRead({
+            txHash: row.txHash,
+            blockNumber: row.blockNumber,
+            txIndex: row.txIndex,
+            timestamp: row.timestamp,
+            isCellbase: false,
+            protocolActions: [],
+            typeCalls: [],
+            lockCalls: [],
+            recognizedTypes: [ITEM_TYPE.spore],
+            participants: [{ ...row.participants[0], itemDeltas: [token(1)] }],
+          }),
+          itemContext: row.itemContext,
+        },
+      ],
     } as never);
     render(<MnftItemDetailPage objectId={id} />);
     await screen.findByRole('heading', { name: 'Class A #99' });

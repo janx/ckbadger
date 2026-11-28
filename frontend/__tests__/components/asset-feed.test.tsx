@@ -3,7 +3,7 @@ import {
   AssetFeed,
   AssetTransactions,
   type AssetFeedProps,
-  itemFeedHeadline,
+  itemFeedRowHeadline,
   movedFeedAsset,
   tokenMoved,
 } from '@/components/asset/asset-feed';
@@ -15,6 +15,9 @@ import { IDENTITY_ACTION_WORDS } from '@/lib/feed-headlines';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
+/** A row's headline alone (the feed's one build also states what it says: READ-S S1). */
+const itemFeedHeadline = (...args: Parameters<typeof itemFeedRowHeadline>) =>
+  itemFeedRowHeadline(...args).headline;
 const token = '0x' + 'ab'.repeat(32);
 const activity: GlobalActivity = activityRead({
   txHash: '0x' + 'cd'.repeat(32),

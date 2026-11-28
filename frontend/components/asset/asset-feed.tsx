@@ -26,7 +26,6 @@ import {
   collectionSaidActions,
   itemFeedHeadlineSaying,
   type SayingHeadline,
-  type ItemFeedHeadline,
   type ItemFeedSubject,
 } from '@/lib/feed-headlines';
 import { CELL_GAP_PX, ListTable, type ListColumn } from '@/components/ui/list-table';
@@ -94,13 +93,11 @@ export function widestTokenAmount(decimals: number | null): string {
   return tokenAmountText(BigInt(10) ** BigInt(9 + decimals) - BigInt(1), decimals, 'column');
 }
 
-/** One item-feed row's headline from its API `itemContext` (see lib/feed-headlines). */
-export function itemFeedHeadline(activity: ItemActivity, item: ItemFeedSubject): ItemFeedHeadline {
-  return itemFeedRowHeadline(activity, item).headline;
-}
-
-/** The same headline and the protocol actions it says (`SayingHeadline`, READ-S S1). */
-function itemFeedRowHeadline(activity: ItemActivity, item: ItemFeedSubject): SayingHeadline {
+/**
+ * One item-feed row's headline from its API `itemContext` (see lib/feed-headlines), and the
+ * protocol actions it says (`SayingHeadline`, READ-S S1), from one build.
+ */
+export function itemFeedRowHeadline(activity: ItemActivity, item: ItemFeedSubject): SayingHeadline {
   return itemFeedHeadlineSaying(
     activity.itemContext,
     activity.protocolActions,
@@ -535,7 +532,7 @@ export interface AssetFeedProps {
   token?: AssetTransactionsProps['token'];
   context?: AssetTransactionsProps['context'];
   identity?: AssetTransactionsProps['identity'];
-  /** One item's own feed: every row carries its item context (see itemFeedHeadline). */
+  /** One item's own feed: every row carries its item context (see itemFeedRowHeadline). */
   item?: ItemFeedSubject;
   /**
    * A collection's feed: every row carries its collection context (OB-C13); its items' protocol,
