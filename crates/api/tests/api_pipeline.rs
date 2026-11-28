@@ -1339,6 +1339,50 @@ async fn pipeline_resolves_the_shown_proposals_once_a_tip() {
     assert_eq!(chip(&third)["commitments"][0]["block"], 14, "{third}");
 }
 
+/// Lane Q third fix round (READ-Q3 Q3-2): `/blocks/{n}/proposal-fees` asks
+/// the node for the block's reward with no read view pinned (catch-up is
+/// exclusive with pinned scopes: a node that accepts the call and does not
+/// answer held the whole API's view still). Block 2 proposes nothing; its
+/// reward, finalized at 13, is asked with the answer held back.
+#[tokio::test]
+async fn proposal_fees_hold_no_read_view_while_the_node_is_asked() {
+    let chain = FixtureChain::build(14, BTreeMap::new());
+    let fixture = pipeline_app_with(&chain, StoreSeed::default(), &chain.blocks, false, None).await;
+    mount_block_economic_state_rpc_with(
+        &fixture.server,
+        &[(&chain.hash_hex(2), &chain.hash_hex(13))],
+        MockMinerReward {
+            proposal: 0,
+            ..MOCK_MINER_REWARD
+        },
+        Duration::from_millis(1_500),
+    )
+    .await;
+
+    // No other test's request runs while this one counts pinned views.
+    let exclusive = REQUESTS.write().await;
+    let app = fixture.ungated_app.clone();
+    let request = tokio::spawn(async move { get_json(&app, "/blocks/2/proposal-fees").await });
+    let started = std::time::Instant::now();
+    while economic_state_calls(&fixture.server).await == 0 {
+        assert!(
+            started.elapsed() < Duration::from_secs(10),
+            "the node was never asked"
+        );
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert_eq!(
+        ckbadger_store::read_view::pinned_read_scopes(),
+        0,
+        "the request keeps a read view pinned while the node answers"
+    );
+    assert!(!request.is_finished(), "the node has not answered yet");
+    drop(exclusive);
+    let (status, json) = request.await.unwrap();
+    assert_eq!(status, StatusCode::OK, "got {json}");
+    assert_eq!(json["fees"], "0", "{json}");
+}
+
 #[tokio::test]
 async fn test_pipeline_committed_tx_without_proposal_fails() {
     let unproposed = fixture_tx(21, 0);

@@ -3,7 +3,7 @@
 use axum::{
     extract::{Path, Query, State},
     routing::get,
-    Router,
+    Extension, Router,
 };
 use ckb_store_reader::CkbChainReader;
 use ckb_types::{prelude::*, utilities::compact_to_difficulty};
@@ -27,7 +27,7 @@ use crate::routes::transactions::tx_serialized_size_in_block;
 use crate::utils::exact_fee::{mean_rate, FeeRate};
 use crate::utils::miner::{CellbaseMiner, MinerNaming};
 use crate::utils::{parse_block_number, parse_hash32, parse_optional_block_cursor_start};
-use crate::AppState;
+use crate::{AppState, RequestReadView};
 
 pub fn routes() -> Router<Arc<AppState>> {
     Router::new()
@@ -1351,6 +1351,11 @@ struct MiningRewardInfo {
     cellbase_tx_hash: String,
     breakdown: RewardBreakdownResponse,
     paid_at_block: i64,
+    /// The block that finalized the reward (`finalized_at`), 0x hex: a hash
+    /// fixes the chain the reward was computed over, so a reader holds this
+    /// kept answer against the store's block at that height (the proposal
+    /// fees' check, READ-Q3 Q3-2).
+    finalized_at: String,
 }
 
 fn parse_hex_u128(hex: &str, field_name: &str) -> Result<u128, String> {
@@ -1480,6 +1485,7 @@ async fn get_mining_reward(
         return Ok(None);
     };
     let info = MiningRewardInfo {
+        finalized_at: format!("0x{}", hex::encode(economic_state.finalized_at)),
         reward: economic_state.miner_reward_total.to_string(),
         cellbase_tx_hash,
         breakdown: RewardBreakdownResponse {
@@ -1954,6 +1960,9 @@ pub struct ProposalFeeTransaction {
 async fn get_block_proposal_fees(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
+    // Optional so the handler still works in routers built without the
+    // read-view middleware.
+    read_view: Option<Extension<RequestReadView>>,
 ) -> ApiResult<ProposalFeesResponse> {
     let (block_num, header) = resolve_canonical_block(&state, &id)
         .await?
@@ -1981,48 +1990,80 @@ async fn get_block_proposal_fees(
     })
     .await
     .map_err(|e| ApiError::internal(format!("block {block_num} proposal fees task: {e}")))??;
+    // Everything this answer reads of the store has been read, in one view: the
+    // request's view goes before the node is asked (READ-Q3 Q3-2: catch-up is
+    // exclusive with pinned scopes, and a node that accepts the call and does
+    // not answer held the whole API's view still).
+    if let Some(Extension(view)) = read_view {
+        view.release();
+    }
     // The node's own figure, where both are of one chain: ckb computes a reward
     // over the blocks below the block that finalizes it, so when the store's
-    // block at that height is the node's `finalized_at`, the two read the same
-    // window. A finalizing block the store does not hold (not indexed yet, or a
-    // reorg the store has not caught up with) is another view: not compared.
+    // block at that height (read with the fees, in their view) is the node's
+    // `finalized_at`, the two read the same window. A finalizing block the
+    // store does not hold (not indexed yet, or a reorg the store has not caught
+    // up with) is another view: not compared. The figure is the block detail's
+    // kept answer where it is there (one kept answer, one key), else the
+    // node's.
+    let Some(store_finalizing) = basis.finalizing else {
+        return ok(fees);
+    };
     let finalizing = block_num + window.farthest() + 1;
-    if basis.tip >= finalizing {
-        if let Some(economic) = fetch_block_economic_state(&state.ckb_rpc_url, &block_hash).await? {
-            let store_finalizing = state
-                .store
-                .get_block_header(finalizing)
-                .map_err(|e| {
-                    ApiError::internal(format!(
-                        "block {block_num} proposal fees: block {finalizing} header read: {e}"
-                    ))
-                })?
-                .map(|header| header.hash);
-            if store_finalizing.as_deref() == Some(economic.finalized_at.as_slice())
-                && economic.miner_reward.proposal != basis.proposer_share
-            {
-                return Err(ApiError::internal(format!(
-                    "block {block_num} 0x{} proposal fees: the basis's proposer share {} \
-                     ({ratio} of each of its {} fees, rounded down) is not the node's \
-                     proposal reward {} (get_block_economic_state, finalized at {finalizing} \
-                     0x{})",
-                    hex::encode(block_hash),
-                    basis.proposer_share,
-                    fees.transactions_count,
-                    economic.miner_reward.proposal,
-                    hex::encode(economic.finalized_at)
-                )));
-            }
+    let kept = state
+        .cache
+        .get::<MiningRewardInfo>(&CacheKeys::mining_reward(&format!(
+            "0x{}",
+            hex::encode(block_hash)
+        )))
+        .await;
+    let node = match kept {
+        Some(info) => Some(kept_proposal_reward(&info).map_err(|detail| {
+            ApiError::internal(format!(
+                "block {block_num} proposal fees: the kept reward answer: {detail}"
+            ))
+        })?),
+        None => fetch_block_economic_state(&state.ckb_rpc_url, &block_hash)
+            .await?
+            .map(|economic| (economic.finalized_at, economic.miner_reward.proposal)),
+    };
+    if let Some((finalized_at, proposal)) = node {
+        if store_finalizing == finalized_at && proposal != basis.proposer_share {
+            return Err(ApiError::internal(format!(
+                "block {block_num} 0x{} proposal fees: the basis's proposer share {} \
+                 ({ratio} of each of its {} fees, rounded down) is not the node's \
+                 proposal reward {proposal} (get_block_economic_state, finalized at \
+                 {finalizing} 0x{})",
+                hex::encode(block_hash),
+                basis.proposer_share,
+                fees.transactions_count,
+                hex::encode(finalized_at)
+            )));
         }
     }
     ok(fees)
 }
 
-/// What [`read_proposal_fees`] read beside its answer: the store's tip of
-/// that view and the sum of each counted fee's proposer share, shannons.
+/// The block detail's kept reward answer as the proposal fees' check reads
+/// it: the finalizing block's hash and the proposal part, shannons.
+fn kept_proposal_reward(info: &MiningRewardInfo) -> Result<([u8; 32], u64), String> {
+    let finalized_at = hex::decode(info.finalized_at.trim_start_matches("0x"))
+        .ok()
+        .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+        .ok_or_else(|| format!("finalized_at {} is not a 32-byte hash", info.finalized_at))?;
+    let proposal = info
+        .breakdown
+        .proposal
+        .parse::<u64>()
+        .map_err(|e| format!("proposal {} is not shannons: {e}", info.breakdown.proposal))?;
+    Ok((finalized_at, proposal))
+}
+
+/// What [`read_proposal_fees`] read beside its answer, in the same view: the
+/// sum of each counted fee's proposer share, shannons, and the hash of the
+/// store's block that finalizes the reward, once the store holds it.
 struct ProposalFeeBasis {
-    tip: i64,
     proposer_share: u64,
+    finalizing: Option<[u8; 32]>,
 }
 
 fn read_proposal_fees(
@@ -2107,6 +2148,26 @@ fn read_proposal_fees(
         }
     }
     let commit_range = window.commit_range(block_num);
+    // The block that finalizes this block's reward, read here, in the fees' view.
+    let finalizing_number = block_num + window.farthest() + 1;
+    let finalizing = if tip >= finalizing_number {
+        let header = store
+            .get_block_header(finalizing_number)
+            .map_err(|e| error(format!("block {finalizing_number} header read: {e}")))?
+            .ok_or_else(|| {
+                error(format!(
+                    "no canonical header at block {finalizing_number} below tip {tip}"
+                ))
+            })?;
+        Some(<[u8; 32]>::try_from(header.hash.as_slice()).map_err(|_| {
+            error(format!(
+                "block {finalizing_number} hash is {} bytes, not 32",
+                header.hash.len()
+            ))
+        })?)
+    } else {
+        None
+    };
     Ok((
         ProposalFeesResponse {
             number: block_num,
@@ -2122,8 +2183,8 @@ fn read_proposal_fees(
             transactions,
         },
         ProposalFeeBasis {
-            tip,
             proposer_share,
+            finalizing,
         },
     ))
 }

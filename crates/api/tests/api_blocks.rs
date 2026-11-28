@@ -1840,8 +1840,23 @@ fn canonical_blocks(
     let mut parent = packed::Byte32::zero();
     let mut blocks = Vec::new();
     for number in heights {
+        // a cellbase names its miner in its witness, as on a real chain (the block detail reads
+        // it; a witness is no part of the transaction's hash)
+        let mut args = [0u8; 20];
+        args[..8].copy_from_slice(&number.to_le_bytes());
+        let witness = packed::CellbaseWitness::new_builder()
+            .lock(
+                packed::Script::new_builder()
+                    .code_hash(packed::Byte32::new([0x9B; 32]))
+                    .hash_type(core::ScriptHashType::Type.into())
+                    .args(ckb_types::bytes::Bytes::from(args.to_vec()).pack())
+                    .build(),
+            )
+            .message(ckb_types::bytes::Bytes::new().pack())
+            .build();
         let cellbase = core::TransactionBuilder::default()
             .input(packed::CellInput::new_cellbase_input(number))
+            .witness(witness.as_bytes().pack())
             .build();
         let builder = core::BlockBuilder::default()
             .number(number.pack())
@@ -2318,6 +2333,32 @@ fn block_one_chain() -> BlockOne {
         _ => builder,
     });
     BlockOne { store, chain, a }
+}
+
+/// READ-Q3 Q3-2: the node's figure is the block detail's kept answer where
+/// it is there (one kept answer, one key): the fee basis read after the
+/// block's page asks the node nothing more. (Block 1: its own cellbase pays
+/// no reward, so its page needs no older block.)
+#[tokio::test]
+async fn the_fee_basis_takes_the_reward_the_block_detail_kept() {
+    let BlockOne { store, chain, .. } = block_one_chain();
+    let block_1 = store.get_block_header(1).unwrap().unwrap().hash;
+    let block_12 = store.get_block_header(12).unwrap().unwrap().hash;
+    let server = MockServer::start().await;
+    mount_proposal_reward(&server, &block_1, &block_12, 8_000).await;
+    let app = canonical_chain_router_with_rpc(store, chain, &server).await;
+    let (status, block) = get_json(&app, "/blocks/1").await;
+    assert_eq!(status, StatusCode::OK, "{block}");
+    assert_eq!(block["rewardBreakdown"]["proposal"], "8000", "{block}");
+    let asked = economic_state_requests(&server, &block_1).await;
+    let (status, json) = get_json(&app, "/blocks/1/proposal-fees").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["fees"], "20000", "{json}");
+    assert_eq!(
+        economic_state_requests(&server, &block_1).await,
+        asked,
+        "the fee basis asked the node again for the reward the block detail kept"
+    );
 }
 
 /// Lane Q, second fix round (READ-Q2 Q2-6 c): `window.closed` and the fee
