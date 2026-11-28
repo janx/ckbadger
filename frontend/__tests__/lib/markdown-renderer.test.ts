@@ -1836,6 +1836,7 @@ describe('renderMarkdownPage', () => {
   it('states every transaction each proposal names, inside or outside its window and on which proposal', async () => {
     const tx = `0xa21571e8f05e6f328512${'fa'.repeat(22)}`;
     const twin = `0xa21571e8f05e6f328512${'fb'.repeat(22)}`;
+    const third = `0xa21571e8f05e6f328512${'fc'.repeat(22)}`;
     vi.mocked(api.getBlock).mockResolvedValue({ number: 21_120_342 } as any);
     vi.mocked(api.getBlockFeeStats).mockResolvedValue({} as any);
     vi.mocked(api.getTransactions).mockResolvedValue(
@@ -1854,6 +1855,15 @@ describe('renderMarkdownPage', () => {
               committedOn: { blockNumber: 21_120_340, uncle: null },
             },
             { txHash: twin, blockNumber: 21_120_345, inWindow: true, committedOn: null },
+            {
+              txHash: third,
+              blockNumber: 21_120_356,
+              inWindow: false,
+              committedOn: {
+                blockNumber: 21_120_354,
+                uncle: { number: 21_120_353, hash: `0x${'35'.repeat(32)}` },
+              },
+            },
           ],
           uncle: { number: 21_120_340, hash: `0x${'23'.repeat(32)}` },
         },
@@ -1869,7 +1879,7 @@ describe('renderMarkdownPage', () => {
     // and the uncle that carried each copy, number and hash (READ-Q Q7)
     expect(result.body).toContain('| proposalIndex | proposalId | uncle | commitments |');
     expect(result.body).toContain(
-      `| 2 | 0xa21571e8f05e6f328512 | 21120340 0x${'23'.repeat(32)} | ${tx} in 21120342, outside its window, on 21120340; ${twin} in 21120345, inside its window |`
+      `| 2 | 0xa21571e8f05e6f328512 | 21120340 0x${'23'.repeat(32)} | ${tx} in 21120342, outside its window, on block 21120340’s own proposal; ${twin} in 21120345, inside its window; ${third} in 21120356, outside its window, on block 21120354’s proposal, carried by its uncle 21120353 |`
     );
   });
 });

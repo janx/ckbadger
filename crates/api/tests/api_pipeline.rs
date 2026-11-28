@@ -1265,6 +1265,80 @@ async fn test_pipeline_cellbase_rewards_are_cached_per_paying_block() {
     );
 }
 
+/// Lane Q, second fix round (READ-Q2 Q2-5): what each shown block's
+/// proposals committed is kept for as long as the store's tip hash is the one
+/// it was computed at, so a poll at one tip reads nothing of the resolver; a
+/// new tip resolves again. The probe: after the first poll a hash-map row of
+/// a second transaction under 15's proposed id appears at block 13 (no
+/// indexer writes a row below its tip; it stands for "what the resolver
+/// would read"). The second poll at tip 14 does not see it; at tip 15 it is
+/// read.
+#[tokio::test]
+async fn pipeline_resolves_the_shown_proposals_once_a_tip() {
+    let waiting_id = [0xC5; 10];
+    let chain = FixtureChain::build(
+        15,
+        specs(vec![(
+            12,
+            BlockSpec {
+                proposals: vec![ProposalShortId::new(waiting_id)],
+                ..Default::default()
+            },
+        )]),
+    );
+    let fixture = pipeline_app_with(
+        &chain,
+        StoreSeed {
+            indexed_tip: Some(14),
+            ..Default::default()
+        },
+        &chain.blocks,
+        true,
+        Some(PoolRpc {
+            tip_number: 14,
+            tip_hash: chain.hash_hex(14),
+            pending: vec![],
+            proposed: vec![],
+        }),
+    )
+    .await;
+    let (status, first) = get_json(&fixture.app, "/pipeline").await;
+    assert_eq!(status, StatusCode::OK, "got {first}");
+    let chip = |json: &serde_json::Value| {
+        proposal_json(block_json(json, 12), &ProposalShortId::new(waiting_id)).clone()
+    };
+    assert_eq!(chip(&first)["state"], "waiting", "{first}");
+
+    let twin = pool_hash(waiting_id, 0x5C);
+    let mut batch = StoreBatch::new(fixture.store.as_ref());
+    batch.put_tx_hash_map(&twin, 14, 1);
+    batch.commit().unwrap();
+
+    let (status, second) = get_json(&fixture.app, "/pipeline").await;
+    assert_eq!(status, StatusCode::OK, "got {second}");
+    assert_eq!(chip(&second), chip(&first), "one tip, one resolution");
+
+    index_block(&fixture.store, &chain, 15);
+    Mock::given(method("POST"))
+        .and(body_partial_json(
+            serde_json::json!({ "method": "tx_pool_info" }),
+        ))
+        .respond_with(pool_info_at(15, &chain.hash_hex(15)))
+        .with_priority(1)
+        .mount(&fixture.server)
+        .await;
+    let (status, third) = get_json(&fixture.app, "/pipeline").await;
+    assert_eq!(status, StatusCode::OK, "got {third}");
+    assert_eq!(third["tip"]["number"], 15, "{third}");
+    assert_eq!(chip(&third)["state"], "committed", "{third}");
+    assert_eq!(
+        chip(&third)["commitments"][0]["txHash"],
+        hex32(twin),
+        "{third}"
+    );
+    assert_eq!(chip(&third)["commitments"][0]["block"], 14, "{third}");
+}
+
 #[tokio::test]
 async fn test_pipeline_committed_tx_without_proposal_fails() {
     let unproposed = fixture_tx(21, 0);
@@ -1597,6 +1671,96 @@ async fn test_pipeline_pool_stage_from_chain_zones() {
     assert_eq!(next.len(), 2, "{json}");
     assert!(next.contains(&set.hash.as_str()) && next.contains(&uncle.hash.as_str()));
     assert_eq!(json["next"]["proposals"], 1, "one unproposed tx to propose");
+}
+
+/// Lane Q, second fix round (READ-Q2 Q2-2): T1, short id S, was committed
+/// in 10 on 8's proposal; T2, another transaction under S, enters the pool
+/// and a later block proposes S again, which stages T2 (RFC 0020: all that
+/// share an id are proposed). The ordinary road into a twin. The chip named
+/// the first committed transaction as "its" one and P3 demanded the pool's:
+/// a 500 on the home page's poll for as long as T2 stayed proposed. The pool
+/// transaction a chip names is a fact of its own beside its commitments, and
+/// whether the next block may commit a staged transaction is the
+/// transaction's own (`committable`), not read from a chip a twin made
+/// "committed": staged on 19 it may, staged on the tip (the node's gap,
+/// listed pending) it may not.
+#[tokio::test]
+async fn pipeline_stages_a_pool_transaction_whose_twin_the_chain_committed() {
+    let t1 = fixture_tx(21, 10);
+    let s: [u8; 10] = short_id(&t1).as_slice().try_into().unwrap();
+    let t2 = pool_entry(pool_hash(s, 0x2B), 500, 2_000, 10, 1);
+    for (staging, committable) in [(19u64, true), (20, false)] {
+        let chain = FixtureChain::build(
+            20,
+            specs(vec![
+                (
+                    8,
+                    BlockSpec {
+                        proposals: vec![short_id(&t1)],
+                        ..Default::default()
+                    },
+                ),
+                (
+                    10,
+                    BlockSpec {
+                        txs: vec![t1.clone()],
+                        ..Default::default()
+                    },
+                ),
+                (
+                    staging,
+                    BlockSpec {
+                        proposals: vec![short_id(&t1)],
+                        ..Default::default()
+                    },
+                ),
+            ]),
+        );
+        // the node lists a committable entry as proposed, its gap as pending
+        let pool = if committable {
+            pool_at_tip(&chain, vec![], vec![t2.clone()])
+        } else {
+            pool_at_tip(&chain, vec![t2.clone()], vec![])
+        };
+        let fixture = pipeline_app_with(
+            &chain,
+            StoreSeed::default(),
+            &chain.blocks,
+            true,
+            Some(pool),
+        )
+        .await;
+        let (status, json) = get_json(&fixture.app, "/pipeline").await;
+        assert_eq!(status, StatusCode::OK, "staged on {staging}: {json}");
+        let chip = proposal_json(block_json(&json, staging), &short_id(&t1));
+        assert_eq!(
+            chip,
+            &serde_json::json!({
+                "shortId": short_id_hex(&short_id(&t1)),
+                "uncleIndex": null,
+                "state": "committed",
+                // the chip links to the committed one; the pool's is named beside it
+                "txHash": tx_hash(&t1),
+                "poolTxHash": t2.hash,
+                "commitments": [{
+                    "txHash": tx_hash(&t1),
+                    "block": 10,
+                    "committedOn": { "block": 8, "uncleNumber": null },
+                }],
+            }),
+            "staged on {staging}"
+        );
+        let staged = pool_tx_json(&json["pool"]["proposed"], pool_hash(s, 0x2B));
+        assert_eq!(
+            staged["proposedIn"],
+            serde_json::json!({ "block": staging, "uncleIndex": null })
+        );
+        assert_eq!(staged["committable"], committable, "staged on {staging}");
+        // 8's own chip: T1 committed inside its window, and T2 named as the pool's
+        let own = proposal_json(block_json(&json, 8), &short_id(&t1));
+        assert_eq!(own["commitments"][0]["block"], 10, "{own}");
+        assert_eq!(own["poolTxHash"], t2.hash, "{own}");
+    }
 }
 
 #[tokio::test]

@@ -13,15 +13,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::cache::{CacheBackend, CacheKeys, CacheTtl};
-use crate::consensus::ProposalWindow;
+use crate::consensus::{ProposalWindow, ProposerRewardRatio};
 use crate::cycles::cycles_replay_paused_by_deep_fork;
 use crate::response::{
     default_limit, ok, ApiError, ApiResult, ApiRouteError, CursorPaginatedResponse,
 };
 use crate::routes::hardforks::HardforkResourceResponse;
 use crate::routes::proposal_window::{
-    canonical_zone, cellbase_reward_target, resolve_block_proposals, zone_from_rows,
-    ProposalCommitment,
+    canonical_zone, cellbase_reward_target, paid_commitment, resolve_block_proposals,
+    zone_from_rows, ProposalCommitment, ProposalZoneCache,
 };
 use crate::routes::transactions::tx_serialized_size_in_block;
 use crate::utils::exact_fee::{mean_rate, FeeRate};
@@ -1816,8 +1816,9 @@ async fn get_block_proposals(
         ))
     })?;
     let window = state.consensus().await?.tx_proposal_window;
+    let zones = state.proposal_zones.clone();
     let proposals = tokio::task::spawn_blocking(move || {
-        read_block_proposals(&ckb_store, &store, window, block_number, hash)
+        read_block_proposals(&ckb_store, &store, &zones, window, block_number, hash)
     })
     .await
     .map_err(|e| ApiError::internal(format!("block {block_number} proposals task: {e}")))??;
@@ -1828,6 +1829,7 @@ async fn get_block_proposals(
 fn read_block_proposals(
     node: &CkbChainReader,
     store: &ckbadger_store::CkbadgerStore,
+    zones: &ProposalZoneCache,
     window: ProposalWindow,
     block_number: i64,
     hash: [u8; 32],
@@ -1850,7 +1852,7 @@ fn read_block_proposals(
         .0;
     let zone = zone_from_rows(&own, uncles);
     let resolved = resolve_block_proposals(store, window, block_number, &zone, |n| {
-        canonical_zone(node, store, tip, n)
+        canonical_zone(node, store, zones, tip, n)
     })
     .map_err(error)?;
     let commit_window = window.commit_range(block_number);
@@ -1905,12 +1907,17 @@ fn commitment_response(commitment: ProposalCommitment) -> CommitmentResponse {
 ///
 /// CKB pays a block's proposers `proposer_reward_ratio` (40%) of each such
 /// fee (ckb `RewardCalculator::proposal_reward`): the commitments are the one
-/// resolver's ([`resolve_block_proposals`], the proposal rows' too), and one
-/// counts when it is inside this block's window and this block's proposal is
-/// the earliest in its range (`committed_on` none). Fees are the indexer's
-/// per-transaction fees. The set is final once the window's last block
-/// (`number + farthest`) is indexed; before that `complete` is `false` and
-/// the rows are those committed so far.
+/// resolver's ([`resolve_block_proposals`], the proposal rows' too); per id of
+/// the zone the one CKB pays for ([`paid_commitment`]: the latest block's
+/// inside the window, the first by index there) counts when this block's
+/// proposal is the earliest in its range (`committed_on` none). Fees are the
+/// indexer's per-transaction fees. The set is final once the window's last
+/// block (`number + farthest`) is indexed; before that `complete` is `false`
+/// and the rows are those committed so far. Once the store holds the block
+/// that finalizes this block's reward (`number + farthest + 1`), the basis is
+/// checked against the node's own figure: the sum of each counted fee's
+/// proposer share is `get_block_economic_state`'s `miner_reward.proposal`,
+/// else a 500 naming both (READ-Q2 Q2-3).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProposalFeesResponse {
@@ -1956,23 +1963,77 @@ async fn get_block_proposal_fees(
             "block {block_num} proposal fees are read from the node DB; configure ckb_db_path"
         ))
     })?;
-    let window = state.consensus().await?.tx_proposal_window;
+    let consensus = state.consensus().await?;
+    let (window, ratio) = (
+        consensus.tx_proposal_window,
+        consensus.proposer_reward_ratio,
+    );
+    let block_hash: [u8; 32] = header.hash.as_slice().try_into().map_err(|_| {
+        ApiError::internal(format!(
+            "block {block_num} hash in the store is {} bytes, not 32",
+            header.hash.len()
+        ))
+    })?;
     let store = state.store.clone();
-    let fees = tokio::task::spawn_blocking(move || {
-        read_proposal_fees(&node, &store, window, block_num, &header)
+    let zones = state.proposal_zones.clone();
+    let (fees, basis) = tokio::task::spawn_blocking(move || {
+        read_proposal_fees(&node, &store, &zones, window, ratio, block_num, &header)
     })
     .await
     .map_err(|e| ApiError::internal(format!("block {block_num} proposal fees task: {e}")))??;
+    // The node's own figure, where both are of one chain: ckb computes a reward
+    // over the blocks below the block that finalizes it, so when the store's
+    // block at that height is the node's `finalized_at`, the two read the same
+    // window. A finalizing block the store does not hold (not indexed yet, or a
+    // reorg the store has not caught up with) is another view: not compared.
+    let finalizing = block_num + window.farthest() + 1;
+    if basis.tip >= finalizing {
+        if let Some(economic) = fetch_block_economic_state(&state.ckb_rpc_url, &block_hash).await? {
+            let store_finalizing = state
+                .store
+                .get_block_header(finalizing)
+                .map_err(|e| {
+                    ApiError::internal(format!(
+                        "block {block_num} proposal fees: block {finalizing} header read: {e}"
+                    ))
+                })?
+                .map(|header| header.hash);
+            if store_finalizing.as_deref() == Some(economic.finalized_at.as_slice())
+                && economic.miner_reward.proposal != basis.proposer_share
+            {
+                return Err(ApiError::internal(format!(
+                    "block {block_num} 0x{} proposal fees: the basis's proposer share {} \
+                     ({ratio} of each of its {} fees, rounded down) is not the node's \
+                     proposal reward {} (get_block_economic_state, finalized at {finalizing} \
+                     0x{})",
+                    hex::encode(block_hash),
+                    basis.proposer_share,
+                    fees.transactions_count,
+                    economic.miner_reward.proposal,
+                    hex::encode(economic.finalized_at)
+                )));
+            }
+        }
+    }
     ok(fees)
+}
+
+/// What [`read_proposal_fees`] read beside its answer: the store's tip of
+/// that view and the sum of each counted fee's proposer share, shannons.
+struct ProposalFeeBasis {
+    tip: i64,
+    proposer_share: u64,
 }
 
 fn read_proposal_fees(
     node: &CkbChainReader,
     store: &ckbadger_store::CkbadgerStore,
+    zones: &ProposalZoneCache,
     window: ProposalWindow,
+    ratio: ProposerRewardRatio,
     block_num: i64,
     header: &ckbadger_store::CachedBlockHeader,
-) -> Result<ProposalFeesResponse, ApiRouteError> {
+) -> Result<(ProposalFeesResponse, ProposalFeeBasis), ApiRouteError> {
     let context = format!(
         "block {block_num} 0x{} proposal fees",
         hex::encode(&header.hash)
@@ -1984,23 +2045,27 @@ fn read_proposal_fees(
         .ok_or_else(|| error("indexed block exists without a canonical tip".into()))?
         .0;
     // The block's zone and what its proposals committed: the one resolver the proposal rows read
-    // (READ-Q Q3); a commitment counts toward this block's proposal reward when it is inside the
-    // window and this block's proposal is the earliest in its range (`committed_on` none).
-    let zone = canonical_zone(node, store, tip, block_num).map_err(error)?;
+    // (READ-Q Q3); per id, the commitment CKB pays for counts toward this block's proposal reward
+    // when this block's proposal is the earliest in its range (`committed_on` none).
+    let zone = canonical_zone(node, store, zones, tip, block_num).map_err(error)?;
     let resolved = resolve_block_proposals(store, window, block_num, &zone, |n| {
-        canonical_zone(node, store, tip, n)
+        canonical_zone(node, store, zones, tip, n)
     })
     .map_err(error)?;
     let mut transactions = Vec::new();
     let mut total = 0u128;
+    let mut proposer_share = 0u64;
     let mut committed_in = std::collections::BTreeSet::new();
     for (proposal, commitments) in zone.into_iter().zip(resolved) {
-        for commitment in commitments {
-            if !commitment.in_window || commitment.committed_on.is_some() {
-                // An earlier block in the commit's range proposed it first (or the commitment
-                // lies outside this block's window): its proposers, not this block's, are paid.
-                continue;
-            }
+        // CKB pays one commitment an id ([`paid_commitment`]), and only when an earlier block
+        // in its range did not propose it first (then that block's proposers are paid)
+        let Some(commitment) = paid_commitment(&commitments) else {
+            continue;
+        };
+        if commitment.committed_on.is_some() {
+            continue;
+        }
+        {
             let (block, index) = (commitment.block_number, commitment.tx_index);
             let entry = store
                 .get_tx_index(block, index)
@@ -2013,7 +2078,7 @@ fn read_proposal_fees(
                     hex::encode(commitment.tx_hash)
                 )));
             }
-            let fee = u128::try_from(entry.fee).map_err(|_| {
+            let fee = u64::try_from(entry.fee).map_err(|_| {
                 error(format!(
                     "tx 0x{} has negative fee {}",
                     hex::encode(commitment.tx_hash),
@@ -2021,8 +2086,16 @@ fn read_proposal_fees(
                 ))
             })?;
             total = total
-                .checked_add(fee)
+                .checked_add(u128::from(fee))
                 .ok_or_else(|| error("fee sum overflow".into()))?;
+            proposer_share = ratio
+                .share(fee)
+                .and_then(|share| {
+                    proposer_share
+                        .checked_add(share)
+                        .ok_or_else(|| "proposer share sum overflows a CKB capacity".to_string())
+                })
+                .map_err(error)?;
             committed_in.insert(block);
             transactions.push(ProposalFeeTransaction {
                 proposal_id: format_hash(&proposal.short_id),
@@ -2037,19 +2110,25 @@ fn read_proposal_fees(
         }
     }
     let commit_range = window.commit_range(block_num);
-    Ok(ProposalFeesResponse {
-        number: block_num,
-        hash: format_hash(&header.hash),
-        commit_window: CommitWindowResponse {
-            from: *commit_range.start(),
-            to: *commit_range.end(),
+    Ok((
+        ProposalFeesResponse {
+            number: block_num,
+            hash: format_hash(&header.hash),
+            commit_window: CommitWindowResponse {
+                from: *commit_range.start(),
+                to: *commit_range.end(),
+            },
+            complete: *commit_range.end() <= tip,
+            fees: total.to_string(),
+            transactions_count: transactions.len(),
+            committed_in: committed_in.into_iter().collect(),
+            transactions,
         },
-        complete: *commit_range.end() <= tip,
-        fees: total.to_string(),
-        transactions_count: transactions.len(),
-        committed_in: committed_in.into_iter().collect(),
-        transactions,
-    })
+        ProposalFeeBasis {
+            tip,
+            proposer_share,
+        },
+    ))
 }
 
 #[cfg(test)]

@@ -75,7 +75,9 @@ class Fixture(http.server.BaseHTTPRequestHandler):
             '/api/v1/blocks/42': block,
             '/api/v1/blocks/42/fee-stats': {'totalSize': 500, 'totalCycles': 123,
                 'avgFeeRate': '2', 'minFeeRate': '1', 'maxFeeRate': '3'},
-            '/api/v1/blocks/42/proposals': [],
+            # the route's shape since lane Q (closing P1-2): the window of the same read as the rows
+            '/api/v1/blocks/42/proposals': {'number': 42,
+                'window': {'from': 44, 'to': 52, 'closed': True}, 'proposals': []},
             '/api/v1/transactions': {'data': [], 'limit': 20, 'nextCursor': None, 'hasMore': False},
             f'/api/v1/transactions/{TX}/detail': transaction,
             f'/api/v1/transactions/{TX}/cell-deps': [],

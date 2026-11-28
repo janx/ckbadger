@@ -55,7 +55,7 @@ use crate::response::{ok, ApiError, ApiResult, ApiRouteError};
 use crate::routes::blocks::{fetch_block_economic_state, BlockEconomicState};
 use crate::routes::proposal_window::{
     block_proposal_zone, canonical_zone, cellbase_reward_target, earliest_proposal_in_window,
-    resolve_block_proposals, ProposalCommitment, ZoneProposal,
+    resolve_block_proposals, ProposalCommitment, ProposalZoneCache, ZoneProposal,
 };
 use crate::routes::transactions::{
     tx_cycles_status, tx_fee_rate, tx_fee_rate_value, tx_serialized_size_in_block, TxCyclesStatus,
@@ -167,6 +167,12 @@ pub struct PipelinePoolTx {
     pub arrived_at: u64,
     /// Set exactly for the transactions in `proposed`.
     pub proposed_in: Option<ProposedIn>,
+    /// The next block (tip + 1) may commit it: staged on a proposal of
+    /// `[tip + 1 - farthest, tip + 1 - closest]`. False for a pending one and
+    /// for one staged on a proposal still too recent (the node's gap). The
+    /// transaction's own fact (lane Q, READ-Q2 Q2-2): a chip its committed twin
+    /// made `committed` says nothing of it.
+    pub committable: bool,
 }
 
 /// The predicted next block, cellbase excluded.
@@ -266,8 +272,13 @@ pub struct PipelineProposal {
     pub uncle_index: Option<usize>,
     pub state: ProposalState,
     /// The transaction the chip links to: the first its id names that the
-    /// chain committed (chain order), else the pool transaction it stages.
+    /// chain committed (chain order), else `pool_tx_hash`.
     pub tx_hash: Option<String>,
+    /// The pool transaction its id names now (pending or proposed), whatever
+    /// its commitments: a fact of its own beside them (READ-Q2 Q2-2). T1
+    /// committed under the id, T2 under it in the pool: `commitments` names
+    /// T1, this T2, and P3 checks a staged transaction against this.
+    pub pool_tx_hash: Option<String>,
     /// Every committed transaction its id names, in chain order (RFC 0020: all
     /// that share an id are proposed), each with its block and, when another
     /// block's proposal is the one it was committed on (an uncle's copy of a
@@ -404,8 +415,9 @@ struct LoadedBlock {
     body: NodeBody,
     txs: Option<Vec<TxIndexEntry>>,
     /// A shown block's: what each proposal of its zone committed, index-aligned
-    /// with `body.zone` ([`resolve_block_proposals`]).
-    commitments: Option<Vec<Vec<ProposalCommitment>>>,
+    /// with `body.zone` ([`resolve_block_proposals`]), kept by the store's tip
+    /// hash ([`PipelineCommitmentsCache`]).
+    commitments: Option<BlockCommitments>,
 }
 
 /// The chain the snapshot is derived from: the shown blocks plus the
@@ -476,15 +488,69 @@ async fn pin_sync_tip(store: &Arc<CkbadgerStore>) -> Result<PinnedTip, ApiRouteE
     .map_err(|e| ApiError::internal(format!("pipeline sync tip read panicked: {e}")))?
 }
 
+/// How many tips' resolutions [`PipelineCommitmentsCache`] keeps: the tip and
+/// a few before it (a reorg back to a tip finds it), each the 24 shown
+/// blocks' commitments.
+pub(crate) const PIPELINE_COMMITMENTS_CACHE: NonZeroUsize = match NonZeroUsize::new(4) {
+    Some(capacity) => capacity,
+    None => unreachable!(),
+};
+
+/// What each shown block's proposals committed ([`resolve_block_proposals`]),
+/// by shown block number, kept by the STORE'S TIP HASH it was resolved at
+/// (READ-Q2 Q2-5: every poll of every client resolved the 24 blocks again).
+///
+/// That key fixes the value: a tip hash fixes the canonical chain below it,
+/// hence the shown blocks (the 24 ending at the tip), their zones and the
+/// range blocks' zones (each fixed by its hash), and the store's transaction
+/// hash map at that tip (the indexer commits a block's rows and the sync tip
+/// that names it in one batch, so the rows a view holds are exactly the
+/// canonical transactions up to its tip). A new tip resolves again (a new
+/// commitment may name any shown proposal); a reorg at the same height is
+/// another hash; the consensus window is the process's. The oldest insert
+/// goes first.
+pub struct PipelineCommitmentsCache(BoundedCache<[u8; 32], Arc<ShownCommitments>>);
+
+/// A shown block's resolution: what each proposal of its zone committed.
+type BlockCommitments = Arc<Vec<Vec<ProposalCommitment>>>;
+
+/// The shown blocks' resolutions at one tip, by block number.
+type ShownCommitments = BTreeMap<i64, BlockCommitments>;
+
+impl PipelineCommitmentsCache {
+    pub fn new() -> Self {
+        Self(BoundedCache::new(PIPELINE_COMMITMENTS_CACHE))
+    }
+}
+
+impl Default for PipelineCommitmentsCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The caches [`load_chain`] reads through: node bodies, canonical zones by
+/// block hash, the shown blocks' resolution by tip hash.
+struct ChainCaches<'a> {
+    mem_cache: &'a InMemoryCache,
+    zones: &'a ProposalZoneCache,
+    commitments: &'a PipelineCommitmentsCache,
+}
+
 /// Load the chain ending at `tip`, the sync tip read under the caller's pinned
 /// view (the one the pool read was compared against).
 fn load_chain(
     store: &CkbadgerStore,
     ckb: &CkbChainReader,
-    mem_cache: &InMemoryCache,
+    caches: ChainCaches<'_>,
     window: ProposalWindow,
     sync_tip: SyncTip,
 ) -> Result<LoadedChain, ApiRouteError> {
+    let ChainCaches {
+        mem_cache,
+        zones,
+        commitments: kept,
+    } = caches;
     let SyncTip {
         number: tip,
         hash: tip_hash,
@@ -534,26 +600,46 @@ fn load_chain(
     }
 
     // What each shown block's proposals committed: the one resolver (READ-Q
-    // Q3). A loaded block's zone is the store's canonical block's (C1), the
-    // zone `canonical_zone` reads; a range block older than the loaded chain
-    // (a copy of a proposal committed long before) is read by it.
+    // Q3), once a tip (READ-Q2 Q2-5). A loaded block's zone is the store's
+    // canonical block's (C1), the zone `canonical_zone` reads; a range block
+    // older than the loaded chain (a copy of a proposal committed long before)
+    // is read by it.
     let shown: Vec<i64> = blocks
         .keys()
         .copied()
         .filter(|n| *n >= lowest_shown && *n > GENESIS)
         .collect();
+    let resolved = match kept.0.get(&tip_hash) {
+        Some(resolved) => resolved,
+        None => {
+            let mut by_block = BTreeMap::new();
+            for &number in &shown {
+                let zone = &blocks[&number].body.zone;
+                let resolution = resolve_block_proposals(store, window, number, zone, |n| {
+                    match blocks.get(&n) {
+                        Some(loaded) => Ok(loaded.body.zone.clone()),
+                        None => canonical_zone(ckb, store, zones, tip, n),
+                    }
+                })
+                .map_err(|e| ApiError::internal(format!("pipeline: {e}")))?;
+                by_block.insert(number, Arc::new(resolution));
+            }
+            let resolved = Arc::new(by_block);
+            kept.0.insert(tip_hash, resolved.clone());
+            resolved
+        }
+    };
     for number in shown {
-        let zone = blocks[&number].body.zone.clone();
-        let resolved =
-            resolve_block_proposals(store, window, number, &zone, |n| match blocks.get(&n) {
-                Some(loaded) => Ok(loaded.body.zone.clone()),
-                None => canonical_zone(ckb, store, tip, n),
-            })
-            .map_err(|e| ApiError::internal(format!("pipeline: {e}")))?;
+        let resolution = resolved.get(&number).cloned().ok_or_else(|| {
+            ApiError::internal(format!(
+                "pipeline: the resolution kept at tip {tip} {} has no shown block {number}",
+                hex(&tip_hash)
+            ))
+        })?;
         let block = blocks.get_mut(&number).ok_or_else(|| {
             ApiError::internal(format!("pipeline: shown block {number} was not loaded"))
         })?;
-        block.commitments = Some(resolved);
+        block.commitments = Some(resolution);
     }
 
     Ok(LoadedChain { tip, blocks })
@@ -733,12 +819,13 @@ fn build_chain(
             .body
             .zone
             .iter()
-            .zip(resolved)
+            .zip(resolved.iter())
             .map(|(proposal, commitments)| PipelineProposal {
                 short_id: hex(&proposal.short_id),
                 uncle_index: proposal.uncle.as_ref().map(|u| u.index),
                 state: proposal_state(window, chain.tip, number, !commitments.is_empty()),
                 tx_hash: commitments.first().map(|c| hex(&c.tx_hash)),
+                pool_tx_hash: None,
                 commitments: commitments
                     .iter()
                     .map(|c| PipelineCommitment {
@@ -1244,6 +1331,7 @@ fn pool_tx(tx: &ClassifiedPoolTx) -> PipelinePoolTx {
         cycles: tx.entry.cycles,
         arrived_at: tx.entry.arrived_at_ms,
         proposed_in: tx.proposed_in,
+        committable: tx.committable,
     }
 }
 
@@ -1288,9 +1376,13 @@ fn build_pool(classified: &[ClassifiedPoolTx]) -> PipelinePool {
     }
 }
 
-/// Name, on every not-yet-committed proposal of a shown block, the pool
-/// transaction it proposes; then check P3: every staged pool transaction is
-/// named by the proposal its `proposedIn` points at (block and uncle).
+/// Name, on every proposal of a shown block, the pool transaction its id
+/// names (`pool_tx_hash`), and on one that committed nothing, link the chip to
+/// it; then check P3: every staged pool transaction is named by the proposal
+/// its `proposedIn` points at (block and uncle). A proposal whose id named a
+/// transaction the chain committed may stage another under the same id (RFC
+/// 0020: all that share an id are proposed; READ-Q2 Q2-2): P3 compares the
+/// pool transaction the proposal names, never the committed one.
 fn link_pool_to_proposals(
     blocks: &mut [PipelineBlock],
     classified: &[ClassifiedPoolTx],
@@ -1308,10 +1400,11 @@ fn link_pool_to_proposals(
     }
     for block in blocks.iter_mut() {
         for proposal in block.proposals.iter_mut() {
+            proposal.pool_tx_hash = by_short_id
+                .get(&proposal.short_id)
+                .map(|tx| hex(&tx.entry.hash));
             if proposal.tx_hash.is_none() {
-                proposal.tx_hash = by_short_id
-                    .get(&proposal.short_id)
-                    .map(|tx| hex(&tx.entry.hash));
+                proposal.tx_hash = proposal.pool_tx_hash.clone();
             }
         }
     }
@@ -1326,7 +1419,8 @@ fn link_pool_to_proposals(
             .find(|b| b.number == proposed_in.block)
             .and_then(|b| b.proposals.iter().find(|p| p.short_id == short_id))
             .is_some_and(|p| {
-                p.uncle_index == proposed_in.uncle_index && p.tx_hash.as_deref() == Some(&tx_hash)
+                p.uncle_index == proposed_in.uncle_index
+                    && p.pool_tx_hash.as_deref() == Some(&tx_hash)
             });
         if !named {
             return Err(format!(
@@ -1495,10 +1589,19 @@ async fn build_snapshot(
         let store = state.store.clone();
         let ckb = ckb.clone();
         let mem_cache = state.mem_cache.clone();
+        let zones = state.proposal_zones.clone();
+        let commitments = state.pipeline_commitments.clone();
         let tip = pinned.tip;
-        tokio::task::spawn_blocking(move || load_chain(&store, &ckb, &mem_cache, window, tip))
-            .await
-            .map_err(|e| ApiError::internal(format!("pipeline chain load panicked: {e}")))??
+        tokio::task::spawn_blocking(move || {
+            let caches = ChainCaches {
+                mem_cache: &mem_cache,
+                zones: &zones,
+                commitments: &commitments,
+            };
+            load_chain(&store, &ckb, caches, window, tip)
+        })
+        .await
+        .map_err(|e| ApiError::internal(format!("pipeline chain load panicked: {e}")))??
     };
 
     let mut pays = HashMap::new();
@@ -1607,6 +1710,7 @@ mod tests {
     fn consensus(max_block_proposals_limit: u64) -> ConsensusParams {
         ConsensusParams {
             tx_proposal_window: mainnet_window(),
+            proposer_reward_ratio: crate::consensus::ProposerRewardRatio::new(4, 10).unwrap(),
             orphan_rate_target: OrphanRateTarget::new(1, 40).unwrap(),
             max_block_bytes: 1_000,
             max_block_cycles: 1_000,
@@ -1845,6 +1949,7 @@ mod tests {
             uncle_index,
             state: ProposalState::Waiting,
             tx_hash: None,
+            pool_tx_hash: None,
             commitments: Vec::new(),
         }
     }
@@ -1856,6 +1961,30 @@ mod tests {
         link_pool_to_proposals(&mut blocks, &classified).unwrap();
         assert_eq!(
             blocks[0].proposals[0].tx_hash,
+            Some(hex(&classified[0].entry.hash))
+        );
+        assert_eq!(
+            blocks[0].proposals[0].pool_tx_hash,
+            Some(hex(&classified[0].entry.hash))
+        );
+    }
+
+    /// READ-Q2 Q2-2: a proposal whose id named a committed transaction stages
+    /// another under the same id: it names the pool's beside its commitment,
+    /// links to the committed one, and P3 holds.
+    #[test]
+    fn link_names_the_pool_tx_beside_a_committed_twin() {
+        let classified = classify(vec![entry(1, RpcPoolStage::Proposed, 100, 1, 1)]).unwrap();
+        let mut committed = open_proposal(1, None);
+        committed.state = ProposalState::Committed;
+        let mut twin = [0x1Eu8; 32];
+        twin[..10].copy_from_slice(&[1; 10]);
+        committed.tx_hash = Some(hex(&twin));
+        let mut blocks = vec![shown_block(95, vec![committed])];
+        link_pool_to_proposals(&mut blocks, &classified).unwrap();
+        assert_eq!(blocks[0].proposals[0].tx_hash, Some(hex(&twin)));
+        assert_eq!(
+            blocks[0].proposals[0].pool_tx_hash,
             Some(hex(&classified[0].entry.hash))
         );
     }

@@ -419,13 +419,14 @@ absent while none has stated them. Its `protocol` evidence decodes the same enti
 
 ### blocks (crates/api/src/routes/blocks.rs)
 
-| Method | Path                                 | Handler               | Purpose                                                              |
-| ------ | ------------------------------------ | --------------------- | -------------------------------------------------------------------- |
-| GET    | `/api/v1/blocks`                     | `list_blocks`         | List blocks (cursor-paginated, DESC)                                 |
-| GET    | `/api/v1/blocks/{id}`                | `get_block`           | Get block by number or 0x-prefixed hash (with miner/reward/hardfork) |
-| GET    | `/api/v1/blocks/{id}/fee-stats`      | `get_block_fee_stats` | Per-block fee-rate stats (avg/min/max) and cycles                    |
-| GET    | `/api/v1/blocks/{id}/proposals`      | `get_block_proposals` | List block proposals with linkage to committed transactions          |
-| GET    | `/api/v1/blocks/{id}/uncles/{index}` | `get_block_uncle`     | Full header of the uncle at `index` in canonical block `{id}`        |
+| Method | Path                                 | Handler                   | Purpose                                                              |
+| ------ | ------------------------------------ | ------------------------- | -------------------------------------------------------------------- |
+| GET    | `/api/v1/blocks`                     | `list_blocks`             | List blocks (cursor-paginated, DESC)                                 |
+| GET    | `/api/v1/blocks/{id}`                | `get_block`               | Get block by number or 0x-prefixed hash (with miner/reward/hardfork) |
+| GET    | `/api/v1/blocks/{id}/fee-stats`      | `get_block_fee_stats`     | Per-block fee-rate stats (avg/min/max) and cycles                    |
+| GET    | `/api/v1/blocks/{id}/proposals`      | `get_block_proposals`     | List block proposals with linkage to committed transactions          |
+| GET    | `/api/v1/blocks/{id}/proposal-fees`  | `get_block_proposal_fees` | The fees the block's proposal reward is paid from                    |
+| GET    | `/api/v1/blocks/{id}/uncles/{index}` | `get_block_uncle`         | Full header of the uncle at `index` in canonical block `{id}`        |
 
 **Params**
 
@@ -461,7 +462,13 @@ absent while none has stated them. Its `protocol` evidence decodes the same enti
   detail's `uncles[]` carry the same two time fields. `msAfterSibling` is `null` when
   `sameParentAs` is, or when the uncle's time is no date. Uncles are not canonical blocks, so
   `/blocks/{uncle hash}` stays 404; an unknown index or a non-canonical including block is 404
-- `BlockProposalsResponse` — `{number, window: {from, to, closed}, proposals}`: the window is the
+- `BlockProposalsResponse` — breaking since lane Q (polish batch 4, 2026-11-28): the route
+  answered a bare array of `{proposalIndex, proposalId, uncle, committedTxHash,
+  committedBlockNumber}`; it answers an object, and `committedTxHash` / `committedBlockNumber` are
+  gone (one id may name several transactions: `commitments`). Likewise the proposals graph's node
+  `data.txHash`, `data.commitBlock` and `data.distance` gave way to `data.commitments`, and
+  `/pipeline`'s proposal `committedBlock` to `commitments`. The answer is
+  `{number, window: {from, to, closed}, proposals}`: the window is the
   block's commitment window (`number + closest ..= number + farthest`), `closed` once the store holds
   its last block, read in the same view as the rows, so a row with no commitment is "not committed"
   or "not committed yet" from this one answer. `proposals` is the block's whole proposal zone (its
@@ -482,6 +489,19 @@ number + farthest`, `+2..=+10` on mainnet) committed it, else it was committed b
   one resolver (`proposal_window::resolve_block_proposals`: `/proposal-fees`, `/graph/proposals`,
   `/pipeline`). A committed transaction with no proposal
   in its range, or an index row not under its id, is a `500` naming it.
+- `ProposalFeesResponse` (`/blocks/{id}/proposal-fees`) — `{number, hash, commitWindow: {from, to},
+complete, fees, transactionsCount, committedIn, transactions}`: the fees the block's proposal
+  reward is paid from, from the same resolver. Per id of the block's zone it counts the one
+  commitment CKB pays for (ckb `RewardCalculator::proposal_reward` walks the window from its last
+  block back and takes the id out at the first transaction it meets, block order inside a block):
+  the commitment inside the window in the latest block, the first by index there, when this
+  block's proposal is the earliest in its range (`committedOn` `null`). Two transactions under one
+  id, both committed in the window, count once. `complete` once the store holds the window's last
+  block (the proposals answer's `window.closed`, one fact). Once the store holds the block that
+  finalizes this block's reward (`number + farthest + 1`) and it is the block the node names as
+  `finalized_at`, the sum of each counted fee's proposer share (`proposer_reward_ratio`, 4/10,
+  rounded down per fee as ckb rounds) is checked against the node's `get_block_economic_state`
+  `miner_reward.proposal`: a difference is a `500` naming both figures.
 
 ---
 
@@ -1168,11 +1188,11 @@ network store too), no re-sync:
 
 ### graph (crates/api/src/routes/graph.rs)
 
-| Method | Path                                          | Handler              | Purpose                                                                  |
-| ------ | --------------------------------------------- | -------------------- | ------------------------------------------------------------------------ |
-| GET    | `/api/v1/graph/cell/{tx_hash}/{output_index}` | `get_cell_graph`     | Build cell-centric graph (creating tx, inputs at depth>1, consumer)      |
-| GET    | `/api/v1/graph/transaction/{hash}`            | `get_tx_graph`       | Build tx-centric graph (inputs, outputs with live/dead status)           |
-| GET    | `/api/v1/graph/proposals/{block_number}`      | `get_proposal_graph` | Build proposal-commitment graph for a block (window w_close=2, w_far=10) |
+| Method | Path                                          | Handler              | Purpose                                                                        |
+| ------ | --------------------------------------------- | -------------------- | ------------------------------------------------------------------------------ |
+| GET    | `/api/v1/graph/cell/{tx_hash}/{output_index}` | `get_cell_graph`     | Build cell-centric graph (creating tx, inputs at depth>1, consumer)            |
+| GET    | `/api/v1/graph/transaction/{hash}`            | `get_tx_graph`       | Build tx-centric graph (inputs, outputs with live/dead status)                 |
+| GET    | `/api/v1/graph/proposals/{block_number}`      | `get_proposal_graph` | Build proposal-commitment graph for a block (window from the node's consensus) |
 
 **Params**
 
@@ -1187,7 +1207,9 @@ network store too), no re-sync:
   as `/blocks/{id}/proposals`, `/proposal-fees` and `/pipeline`): a proposal node for each id that names
   a committed transaction, its `data.commitments` every such transaction (`txHash`, `commitBlock`,
   `distance`, `inWindow`, `committedOn`); a `commits` link and `committed_count` only for commitments
-  inside the window.
+  inside the window (the block page's tally and the pipeline's chip state count a proposal whose id
+  names any committed transaction). Without the node reader the route answers the error naming the
+  missing configuration, as the three other proposal routes do.
 
 ---
 

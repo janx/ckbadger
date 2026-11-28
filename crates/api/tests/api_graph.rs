@@ -612,6 +612,7 @@ async fn proposal_graph_fails_on_an_unreadable_window_block_index_row() {
         },
     ];
     let (store, chain) = seed_proposal_fixture(&specs);
+    let hash_441 = store.get_block_header(441).unwrap().unwrap().hash;
     {
         let mut options = Options::default();
         options.create_missing_column_families(true);
@@ -619,11 +620,14 @@ async fn proposal_graph_fails_on_an_unreadable_window_block_index_row() {
             .map(|index| ColumnFamilyDescriptor::new(index.to_string(), Options::default()))
             .collect();
         let db = DB::open_cf_descriptors(&options, &chain.path, descriptors).unwrap();
-        let index = db.cf_handle("0").unwrap();
+        let proposals = db.cf_handle("7").unwrap();
         // re-pinned (lane Q fix round): the commitment of tx_a in 443 is the store's; the node's
-        // blocks read are those of its proposal range, 433..=441, 441 the one made unreadable
-        db.put_cf(&index, 441u64.to_le_bytes(), [1, 2, 3]).unwrap();
-        db.flush_cf(&index).unwrap();
+        // blocks read are those of its proposal range, 433..=441, 441 the one made unreadable.
+        // Re-pinned again (second fix round, READ-Q2 Q2-7): a range block is read by the store's
+        // hash, never through the node's number index, so the row made unreadable is the one the
+        // read touches, 441's proposals row
+        db.put_cf(&proposals, &hash_441, [1, 2, 3]).unwrap();
+        db.flush_cf(&proposals).unwrap();
     }
     let app = create_router(test_config_with_ckb_db_path(
         store.clone(),
@@ -637,7 +641,24 @@ async fn proposal_graph_fails_on_an_unreadable_window_block_index_row() {
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
     let message = json["message"].as_str().unwrap();
     assert!(
-        message.contains("CKB block hash index row for number 441 has 3 bytes"),
+        message.contains("canonical block 441: CKB node store read failed"),
         "{message}"
     );
+}
+
+/// Lane Q, second fix round (READ-Q2 Q2-4): without the node reader a
+/// block's proposal zone is unknown, and unknown is not zero: the graph
+/// answers the error the three other proposal routes answer, naming the
+/// configuration, where it answered 200 with `totalProposals: 0` and no
+/// proposal (POSTMORTEM API-012, API-013).
+#[tokio::test]
+async fn proposal_graph_without_the_node_reader_names_the_missing_configuration() {
+    let store = test_store();
+    seed_block_headers_at(&store, &[(SOURCE_BLOCK as i64, 1_700_000_000_000)]);
+    let app = create_router_without_warmup(test_config(store));
+    let (status, json) = get_json(&app, &format!("/graph/proposals/{SOURCE_BLOCK}")).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    let message = json["message"].as_str().unwrap();
+    assert!(message.contains("configure ckb_db_path"), "{message}");
+    assert!(message.contains(&SOURCE_BLOCK.to_string()), "{message}");
 }

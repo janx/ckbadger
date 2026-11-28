@@ -29,7 +29,10 @@ use ckbadger_store::CkbadgerStore;
 use serde::{Deserialize, Serialize};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroUsize;
+use std::sync::Arc;
 
+use crate::cache::BoundedCache;
 use crate::consensus::ProposalWindow;
 
 /// One entry of a block's proposal zone: the short id, plus the uncle that
@@ -153,6 +156,17 @@ pub(crate) fn named_commitments(
     Ok(named)
 }
 
+/// The heights whose proposal zones count for a commitment in `commit_block`:
+/// its proposal range `[commit_block - farthest, commit_block - closest]`
+/// above genesis. ckb counts no proposal of the genesis block: its commit
+/// verifier stops at genesis (`TwoPhaseCommitVerifier`, `header.is_genesis()`)
+/// and its reward walk starts a proposal range at 1 (`proposal_reward`,
+/// `H(p) > H(0)`); numbers below genesis are not blocks (READ-Q2: block 0's
+/// zone was counted, the one difference from ckb).
+fn proposing_heights(window: ProposalWindow, commit_block: i64) -> impl Iterator<Item = i64> {
+    window.proposal_range(commit_block).filter(|n| *n > 0)
+}
+
 /// Where a committed transaction's proposal was found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ProposalHit {
@@ -211,8 +225,8 @@ impl ProposalZone for IndexedZone {
 
 /// The proposal a transaction committed in `commit_block` was committed
 /// under: the EARLIEST one inside `[commit_block - farthest, commit_block -
-/// closest]` — the proposal CKB pays the proposal reward for. Window numbers
-/// below genesis are not blocks and are not asked for.
+/// closest]` — the proposal CKB pays the proposal reward for. Only blocks
+/// above genesis are asked ([`proposing_heights`]).
 ///
 /// `zone_of(n)` yields block `n`'s proposal zone ([`block_proposal_zone`]),
 /// `Ok(None)` for a block the caller does not have, or an error that aborts.
@@ -225,7 +239,7 @@ pub(crate) fn earliest_proposal_in_window<Z, E>(
 where
     Z: ProposalZone,
 {
-    for block_number in window.proposal_range(commit_block).filter(|n| *n >= 0) {
+    for block_number in proposing_heights(window, commit_block) {
         let Some(zone) = zone_of(block_number)? else {
             continue;
         };
@@ -296,7 +310,7 @@ pub(crate) fn resolve_proposals<E>(
     let mut zones: HashMap<i64, IndexedZone> =
         HashMap::from([(block_number, IndexedZone::new(zone.to_vec(), &asked))]);
     for (_, commit_block, _) in named.iter().flatten() {
-        for n in window.proposal_range(*commit_block).filter(|n| *n >= 0) {
+        for n in proposing_heights(window, *commit_block) {
             if let Entry::Vacant(slot) = zones.entry(n) {
                 slot.insert(IndexedZone::new(zone_at(n)?, &asked));
             }
@@ -353,15 +367,49 @@ pub(crate) fn resolve_proposals<E>(
         .collect()
 }
 
+/// How many canonical zones [`ProposalZoneCache`] keeps: the range blocks of
+/// many resolutions (a resolution reads at most `farthest - closest + 1`
+/// blocks a commitment, mostly shared), small enough that a spam-era zone of
+/// 1,500 ids each stays within a few tens of MB. The oldest insert goes first.
+pub(crate) const PROPOSAL_ZONE_CACHE: NonZeroUsize = match NonZeroUsize::new(256) {
+    Some(capacity) => capacity,
+    None => unreachable!(),
+};
+
+/// The canonical zones [`canonical_zone`] has read, kept by BLOCK HASH
+/// (READ-Q2 Q2-5): a block hash fixes the block's own proposals and the
+/// uncles it embeds, so a kept zone can never go stale; a reorg replaces a
+/// height's block, which is another hash, and the store's hash at a height
+/// is read on every call. Shared by the four routes that resolve proposals.
+pub struct ProposalZoneCache(BoundedCache<[u8; 32], Arc<Vec<ZoneProposal>>>);
+
+impl ProposalZoneCache {
+    pub fn new() -> Self {
+        Self(BoundedCache::new(PROPOSAL_ZONE_CACHE))
+    }
+}
+
+impl Default for ProposalZoneCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 /// Canonical block `number`'s proposal zone, read from the node's proposals
 /// and uncles rows only ([`zone_from_rows`]; READ-Q Q4: the whole block with
-/// its transactions was read for them): the block the node holds at that
-/// height must be the one the store indexed there (a reorg in flight between
-/// the two is an error naming both hashes). Above the store's tip is an error:
+/// its transactions was read for them), BY THE HASH THE STORE INDEXED AT THAT
+/// HEIGHT, as every other reader of the node's rows reads a block (READ-Q2
+/// Q2-7): a hash names one block, so no other block's zone can be read, and a
+/// reorg in flight does not fail it (ckb's `detach_block` deletes a detached
+/// block's index and transaction-info rows only; its header, uncles and
+/// proposals rows stay). The store indexed a block the node does not hold: an
+/// error naming the height and the hash. Above the store's tip is an error:
 /// every block a resolution reads is at or below a commitment the store holds.
+/// A zone read once is kept by that hash in `zones` and not read again.
 pub(crate) fn canonical_zone(
     node: &CkbChainReader,
     store: &CkbadgerStore,
+    zones: &ProposalZoneCache,
     tip: i64,
     number: i64,
 ) -> Result<Vec<ZoneProposal>, String> {
@@ -372,27 +420,60 @@ pub(crate) fn canonical_zone(
         .get_block_header(number)
         .map_err(|e| format!("block {number} header read: {e}"))?
         .ok_or_else(|| format!("no canonical header at block {number} below tip {tip}"))?;
-    let hash = node
-        .get_block_hash(number as u64)
-        .map_err(|e| format!("canonical block {number}: CKB node store read failed: {e:#}"))?
-        .ok_or_else(|| format!("canonical block {number} is not in the node DB"))?;
-    if hash.as_slice() != indexed.hash.as_slice() {
-        return Err(format!(
-            "node block {number} 0x{} is not the indexed canonical block 0x{}",
-            hex::encode(hash),
-            hex::encode(&indexed.hash)
-        ));
+    let hash = <[u8; 32]>::try_from(indexed.hash.as_slice()).map_err(|_| {
+        format!(
+            "canonical block {number} hash is {} bytes, not 32",
+            indexed.hash.len()
+        )
+    })?;
+    zone_by_hash(zones, hash, || {
+        let (own, uncles) = node
+            .get_block_proposal_rows(&hash)
+            .map_err(|e| format!("canonical block {number}: CKB node store read failed: {e:#}"))?
+            .ok_or_else(|| {
+                format!(
+                    "canonical block {number} 0x{} is not in the node DB",
+                    hex::encode(hash)
+                )
+            })?;
+        Ok(zone_from_rows(&own, uncles))
+    })
+}
+
+/// Block `hash`'s zone from `zones`, else `read()` once and kept by the hash
+/// (a failed read keeps nothing).
+fn zone_by_hash(
+    zones: &ProposalZoneCache,
+    hash: [u8; 32],
+    read: impl FnOnce() -> Result<Vec<ZoneProposal>, String>,
+) -> Result<Vec<ZoneProposal>, String> {
+    if let Some(zone) = zones.0.get(&hash) {
+        return Ok(zone.as_ref().clone());
     }
-    let (own, uncles) = node
-        .get_block_proposal_rows(&hash)
-        .map_err(|e| format!("canonical block {number}: CKB node store read failed: {e:#}"))?
-        .ok_or_else(|| {
-            format!(
-                "canonical block {number} 0x{} is not in the node DB",
-                hex::encode(hash)
-            )
-        })?;
-    Ok(zone_from_rows(&own, uncles))
+    let zone = read()?;
+    zones.0.insert(hash, Arc::new(zone.clone()));
+    Ok(zone)
+}
+
+/// Of the commitments one id of block `N`'s zone names ([`resolve_proposals`],
+/// chain order), the one CKB pays `N`'s proposal reward for, if any: ckb's
+/// `proposal_reward` walks `N`'s window from its last block back and takes the
+/// id out of `N`'s proposals at the FIRST transaction it meets under it, block
+/// order inside a block, so of the commitments inside the window it is the one
+/// in the latest block, the first by index there (READ-Q2 Q2-3: two
+/// transactions under one id, both committed in the window, were both
+/// counted). It is paid only when `N`'s proposal is the earliest in its range
+/// (`committed_on` none); the caller asks that.
+pub(crate) fn paid_commitment(commitments: &[ProposalCommitment]) -> Option<&ProposalCommitment> {
+    let last = commitments
+        .iter()
+        .filter(|c| c.in_window)
+        .map(|c| c.block_number)
+        .max()?;
+    commitments
+        .iter()
+        .filter(|c| c.in_window && c.block_number == last)
+        .min_by_key(|c| c.tx_index)
 }
 
 /// [`resolve_proposals`] over the store and the node, in the store's view up
@@ -485,6 +566,188 @@ mod tests {
         // Commit at 6: window [-4, 4] reaches block 3 but not 5.
         let hit = earliest_proposal_in_window(window(), 6, &[8; 10], zone_of).unwrap();
         assert_eq!(hit, None);
+    }
+
+    /// ckb counts no proposal of the genesis block: its commit verifier stops
+    /// at genesis and its reward walk starts a proposal range at 1 ("H(p) >
+    /// H(0)"). Block 0's zone is no proposal a commitment was made on (READ-Q2,
+    /// the one difference from ckb).
+    #[test]
+    fn earliest_proposal_is_never_the_genesis_blocks() {
+        let zones: std::collections::HashMap<i64, Vec<ZoneProposal>> =
+            [(0, vec![own(7)]), (1, vec![own(7)])].into();
+        let zone_of = |n: i64| Ok::<_, Infallible>(zones.get(&n).map(Vec::as_slice));
+        let hit = earliest_proposal_in_window(window(), 5, &[7; 10], zone_of).unwrap();
+        assert_eq!(hit.map(|h| h.block_number), Some(1));
+        let only_genesis: std::collections::HashMap<i64, Vec<ZoneProposal>> =
+            [(0, vec![own(7)])].into();
+        let hit = earliest_proposal_in_window(window(), 5, &[7; 10], |n| {
+            Ok::<_, Infallible>(only_genesis.get(&n).map(Vec::as_slice))
+        })
+        .unwrap();
+        assert_eq!(hit, None);
+    }
+
+    /// READ-Q2 Q2-6 (d): the resolver on its own, over zones and candidates
+    /// handed to it. Block 100's zone: its own id 0x0A, then 0x0B carried by
+    /// its uncle (number 99). Under 0x0A: one transaction committed in 103
+    /// (inside the window, on 100's own proposal) and one in 113 (after the
+    /// window, on 111's proposal); under 0x0B: one committed in 100 itself,
+    /// before the window, on 95's proposal, and a cellbase sharing the bytes.
+    /// Every range block is asked once, the zones read kept to the asked ids.
+    #[test]
+    fn resolve_proposals_states_every_named_transaction_its_window_and_proposal() {
+        let uncle = ZoneUncle {
+            index: 0,
+            number: 99,
+            hash: [0x99; 32],
+        };
+        let zone = vec![
+            own(0x0A),
+            ZoneProposal {
+                short_id: vec![0x0B; 10],
+                uncle: Some(uncle.clone()),
+            },
+        ];
+        let hash = |id: u8, tail: u8| {
+            let mut hash = [tail; 32];
+            hash[..10].copy_from_slice(&[id; 10]);
+            hash
+        };
+        let candidates = vec![
+            vec![(hash(0x0A, 2), 113, 1), (hash(0x0A, 1), 103, 2)],
+            vec![(hash(0x0B, 3), 100, 1), (hash(0x0B, 4), 107, 0)],
+        ];
+        let zones: HashMap<i64, Vec<ZoneProposal>> =
+            [(95, vec![own(0x0B), own(0x0C)]), (111, vec![own(0x0A)])].into();
+        let mut asked = Vec::new();
+        let resolved = resolve_proposals(
+            window(),
+            100,
+            &zone,
+            &candidates,
+            |n| {
+                asked.push(n);
+                Ok::<_, String>(zones.get(&n).cloned().unwrap_or_default())
+            },
+            |e| e,
+        )
+        .unwrap();
+        let mut asked_sorted = asked.clone();
+        asked_sorted.sort_unstable();
+        asked_sorted.dedup();
+        assert_eq!(
+            asked.len(),
+            asked_sorted.len(),
+            "each block once: {asked:?}"
+        );
+        // 100's range 90..=98, 103's 93..=101, 113's 103..=111; the block itself not asked
+        let expected: Vec<i64> = (90..=101).filter(|n| *n != 100).chain(103..=111).collect();
+        assert_eq!(asked_sorted, expected);
+        assert_eq!(
+            resolved,
+            vec![
+                vec![
+                    ProposalCommitment {
+                        tx_hash: hash(0x0A, 1),
+                        block_number: 103,
+                        tx_index: 2,
+                        in_window: true,
+                        committed_on: None,
+                    },
+                    ProposalCommitment {
+                        tx_hash: hash(0x0A, 2),
+                        block_number: 113,
+                        tx_index: 1,
+                        in_window: false,
+                        committed_on: Some(ProposalHit {
+                            block_number: 111,
+                            uncle: None,
+                        }),
+                    },
+                ],
+                vec![ProposalCommitment {
+                    tx_hash: hash(0x0B, 3),
+                    block_number: 100,
+                    tx_index: 1,
+                    in_window: false,
+                    committed_on: Some(ProposalHit {
+                        block_number: 95,
+                        uncle: None,
+                    }),
+                }],
+            ]
+        );
+        // a commitment no block in its range proposed is the chain's rule broken
+        let error = resolve_proposals(
+            window(),
+            100,
+            &zone[..1],
+            &[vec![(hash(0x0A, 5), 120, 1)]],
+            |_| Ok::<_, String>(Vec::new()),
+            |e| e,
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("no block in its proposal range 110..=118"),
+            "{error}"
+        );
+    }
+
+    /// READ-Q2 Q2-3: ckb pays one commitment an id, the first its reward walk
+    /// meets from the window's last block back: the latest block's, the first
+    /// by index there; a commitment outside the window is never it.
+    #[test]
+    fn the_paid_commitment_is_the_latest_blocks_first_inside_the_window() {
+        let at = |block_number: i64, tx_index: i32, in_window: bool| ProposalCommitment {
+            tx_hash: [tx_index as u8; 32],
+            block_number,
+            tx_index,
+            in_window,
+            committed_on: None,
+        };
+        assert_eq!(paid_commitment(&[]), None);
+        assert_eq!(paid_commitment(&[at(99, 1, false)]), None);
+        assert_eq!(
+            paid_commitment(&[at(103, 1, true), at(106, 1, true), at(113, 1, false)]),
+            Some(&at(106, 1, true))
+        );
+        assert_eq!(
+            paid_commitment(&[at(104, 2, true), at(104, 1, true)]),
+            Some(&at(104, 1, true))
+        );
+    }
+
+    /// READ-Q2 Q2-5: a canonical zone is read once by its block hash (a hash
+    /// fixes the block's proposals and uncles); another hash is read; a failed
+    /// read keeps nothing.
+    #[test]
+    fn a_zone_is_read_once_by_its_block_hash() {
+        let zones = ProposalZoneCache::new();
+        let mut reads = 0;
+        for _ in 0..2 {
+            let zone = zone_by_hash(&zones, [1; 32], || {
+                reads += 1;
+                Ok(vec![own(7)])
+            })
+            .unwrap();
+            assert_eq!(zone, vec![own(7)]);
+        }
+        assert_eq!(reads, 1);
+        zone_by_hash(&zones, [2; 32], || {
+            reads += 1;
+            Ok(Vec::new())
+        })
+        .unwrap();
+        assert_eq!(reads, 2);
+        assert!(zone_by_hash(&zones, [3; 32], || Err("unreadable".to_string())).is_err());
+        let mut read_again = false;
+        zone_by_hash(&zones, [3; 32], || {
+            read_again = true;
+            Ok(Vec::new())
+        })
+        .unwrap();
+        assert!(read_again);
     }
 
     #[test]

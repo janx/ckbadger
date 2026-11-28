@@ -1,7 +1,9 @@
+import { Fragment } from 'react';
 import Link from '@/components/ui/link';
 import { Hash } from '@/components/ui/hash';
 import { formatBlockNumber } from '@/lib/format-block';
 import type { BlockProposal, ProposalCommitment } from '@/lib/api';
+import { committedOnParts } from '@/lib/proposal-words';
 
 /**
  * Every transaction a proposal of block `block` names, as the API states it (closing P1-2; READ-Q
@@ -30,9 +32,10 @@ export function proposalCommitments(
 
 /**
  * One commitment line of a proposal row, in the chain's words: "→ 0x… in #N", and where another
- * block's proposal is the one the chain committed it on, "on #M’s own proposal" (or "on #M’s
- * proposal, carried by its uncle #U"). The block word "own" keeps the canonical block apart from an
- * uncle of the same height, the copy the row may be.
+ * block's proposal is the one the chain committed it on, "on block #M’s own proposal" (or "on
+ * block #M’s proposal, carried by its uncle #U"), the words of `lib/proposal-words.ts`, which the
+ * pipeline tooltip and the Markdown view write too. "block" and "own" keep the canonical block
+ * apart from an uncle of the same height, the copy the row may be.
  */
 export function ProposalCommitmentLine({ commitment }: { commitment: ProposalCommitment }) {
   const { txHash, blockNumber, committedOn: on } = commitment;
@@ -48,13 +51,20 @@ export function ProposalCommitmentLine({ commitment }: { commitment: ProposalCom
       </Link>
       {on && (
         <>
-          , on{' '}
-          <Link look="inline" href={`/blocks/${on.blockNumber}`}>
-            {formatBlockNumber(on.blockNumber)}
-          </Link>
-          {on.uncle
-            ? `’s proposal, carried by its uncle ${formatBlockNumber(on.uncle.number)}`
-            : '’s own proposal'}
+          ,{' '}
+          {committedOnParts({ block: on.blockNumber, uncle: on.uncle?.number ?? null }).map(
+            (part, i) =>
+              typeof part === 'string' ? (
+                <Fragment key={i}>{part}</Fragment>
+              ) : 'block' in part ? (
+                <Link key={i} look="inline" href={`/blocks/${part.block}`}>
+                  {formatBlockNumber(part.block)}
+                </Link>
+              ) : (
+                // an uncle's own number: no block page is its page
+                <Fragment key={i}>{formatBlockNumber(part.uncle)}</Fragment>
+              )
+          )}
         </>
       )}
     </p>

@@ -589,9 +589,13 @@ pub struct ProposalGraphResponse {
 pub struct ProposalGraphMetadata {
     pub source_block: i64,
     pub total_proposals: i32,
-    /// Proposals whose id names a transaction committed inside this block's
-    /// window (the graph's commit blocks); a copy committed outside it, on
-    /// another block's proposal, has its node and no "commits" link.
+    /// Proposals whose id names a transaction committed INSIDE this block's
+    /// window (the graph's commit blocks, the ones it draws a "commits" link
+    /// to); a copy committed outside it, on another block's proposal, has its
+    /// node and no link, and is not counted. The block page's tally and the
+    /// pipeline's chip state count a proposal whose id names any committed
+    /// transaction (READ-Q2 Q2-8 a): #21,120,342 is "all committed" on its
+    /// page and 2 of 6 here.
     pub committed_count: i32,
     pub commitment_window: ProposalCommitmentWindow,
 }
@@ -629,31 +633,35 @@ async fn get_proposal_graph(
     // The block's proposal zone (own + embedded uncles') and what every
     // proposal committed: the one resolver the block page's rows, the proposal
     // fees and the pipeline read (READ-Q Q3; it was the window scan, first
-    // match wins). Without the node reader the zone is unknown: no proposals.
-    let resolved: Vec<(ZoneProposal, Vec<ProposalCommitment>)> = match state.ckb_store.clone() {
-        Some(node) => {
-            let store = state.store.clone();
-            tokio::task::spawn_blocking(move || -> Result<_, String> {
-                let tip = store
-                    .get_sync_tip_block()
-                    .map_err(|e| format!("block {block_number} graph: sync tip read: {e}"))?
-                    .ok_or_else(|| {
-                        format!("block {block_number} graph: indexed block exists without a tip")
-                    })?
-                    .0;
-                let zone = canonical_zone(&node, &store, tip, block_number)?;
-                let commitments =
-                    resolve_block_proposals(&store, window, block_number, &zone, |n| {
-                        canonical_zone(&node, &store, tip, n)
-                    })?;
-                Ok(zone.into_iter().zip(commitments).collect())
-            })
-            .await
-            .map_err(|e| ApiError::internal(format!("block {block_number} graph task: {e}")))?
-            .map_err(ApiError::internal)?
-        }
-        None => Vec::new(),
-    };
+    // match wins). Without the node reader the zone is unknown, and unknown is
+    // not zero: the error the three other proposal routes answer (READ-Q2
+    // Q2-4; POSTMORTEM API-012, API-013), where it answered no proposals.
+    let node = state.ckb_store.clone().ok_or_else(|| {
+        ApiError::internal(format!(
+            "block {block_number} proposals graph reads the block's proposal zone from the \
+             node DB; configure ckb_db_path so the API can open it"
+        ))
+    })?;
+    let store = state.store.clone();
+    let zones = state.proposal_zones.clone();
+    let resolved: Vec<(ZoneProposal, Vec<ProposalCommitment>)> =
+        tokio::task::spawn_blocking(move || -> Result<_, String> {
+            let tip = store
+                .get_sync_tip_block()
+                .map_err(|e| format!("block {block_number} graph: sync tip read: {e}"))?
+                .ok_or_else(|| {
+                    format!("block {block_number} graph: indexed block exists without a tip")
+                })?
+                .0;
+            let zone = canonical_zone(&node, &store, &zones, tip, block_number)?;
+            let commitments = resolve_block_proposals(&store, window, block_number, &zone, |n| {
+                canonical_zone(&node, &store, &zones, tip, n)
+            })?;
+            Ok(zone.into_iter().zip(commitments).collect())
+        })
+        .await
+        .map_err(|e| ApiError::internal(format!("block {block_number} graph task: {e}")))?
+        .map_err(ApiError::internal)?;
 
     let proposals_count = resolved.len() as i32;
 
