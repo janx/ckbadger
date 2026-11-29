@@ -112,7 +112,7 @@ describe('activityHeadline — the Layer-3 narrative from the classifier', () =>
       roles: [],
       ckbDelta: '0',
       usedDelta: '0',
-      itemDeltas: [{ kind: 'object' as const, objectId: '0x51', delta: 1 }],
+      itemDeltas: [{ kind: 'object' as const, role: 'spore' as const, objectId: '0x51', delta: 1 }],
       tags: 2,
       sent: false,
     };
@@ -205,7 +205,12 @@ describe('ItemDeltaFact', () => {
       <>
         <ItemDeltaFact
           size="row"
-          item={{ kind: 'object', objectId: '0x51c75a0000000000000096f2', delta: -1 }}
+          item={{
+            kind: 'object',
+            role: 'spore',
+            objectId: '0x51c75a0000000000000096f2',
+            delta: -1,
+          }}
         />
         <ItemDeltaFact
           size="row"
@@ -248,7 +253,12 @@ describe('ItemDeltaFact marks (IV-24, TX-12, TX-29)', () => {
         />
         <ItemDeltaFact
           size="row"
-          item={{ kind: 'object', objectId: '0x51c75a0000000000000096f2', delta: -1 }}
+          item={{
+            kind: 'object',
+            role: 'spore',
+            objectId: '0x51c75a0000000000000096f2',
+            delta: -1,
+          }}
         />
         <ItemDeltaFact
           size="row"
@@ -277,6 +287,7 @@ describe('ItemDeltaFact marks (IV-24, TX-12, TX-29)', () => {
         size="row"
         item={{
           kind: 'object',
+          role: 'spore',
           objectId: '0x51c75a0000000000000096f2',
           delta: -1,
           collection: { id: '0xd585', name: 'Nervape 3x' },
@@ -289,7 +300,7 @@ describe('ItemDeltaFact marks (IV-24, TX-12, TX-29)', () => {
     rerender(
       <ItemDeltaFact
         size="row"
-        item={{ kind: 'object', objectId: '0x51c75a0000000000000096f2', delta: -1 }}
+        item={{ kind: 'object', role: 'spore', objectId: '0x51c75a0000000000000096f2', delta: -1 }}
       />
     );
     // No field, no badge and no guessed name.
@@ -306,6 +317,7 @@ describe('ItemDeltaFact marks (IV-24, TX-12, TX-29)', () => {
         size="row"
         item={{
           kind: 'object',
+          role: 'spore',
           objectId: '0x51c75a0000000000000096f2',
           delta: -1,
           collection: { id: '0xd585', name: 'Spore Blind Box Series 2' },
@@ -426,7 +438,7 @@ describe('row parts (F2-tx)', () => {
     render(
       <ItemDeltaFact
         size="row"
-        item={{ kind: 'object', objectId: `0x51c7${'00'.repeat(28)}96f2`, delta: 1 }}
+        item={{ kind: 'object', role: 'spore', objectId: `0x51c7${'00'.repeat(28)}96f2`, delta: 1 }}
       />
     );
     expect(screen.getByText('arrived')).toHaveClass('text-text');

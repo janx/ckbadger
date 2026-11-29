@@ -28,6 +28,7 @@ function party(over: Partial<WrittenParty> = {}): WrittenParty {
 
 const objectArrived: ItemDelta = {
   kind: 'object',
+  role: 'spore',
   objectId: '0x8e3821' + '00'.repeat(26) + '7e6f',
   delta: 1,
   collection: { name: '.cell deeds' },

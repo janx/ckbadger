@@ -68,6 +68,7 @@ function party(
 }
 const suit = (delta: number): ItemDelta => ({
   kind: 'object',
+  role: 'spore',
   objectId: NERVAPE,
   delta,
   collection: { id: `0x${'ff'.repeat(32)}`, name: 'Nervape Suit' },
@@ -1055,5 +1056,57 @@ describe('What moved’s folds of parties: one grammar, the focus kept (READ-U U
     expect(document.activeElement).toBe(
       within(from).getByRole('button', { name: /4\smore\sparties/ })
     );
+  });
+});
+
+// Lane L3 fix round 3 (READ-L3 L3-3): What moved linked every object to /objects/<id>: an m-NFT
+// token's 28-byte id went to the not-an-id page (65 such links on /tx/0x81e66dcc…cc30f721) and a
+// cluster's cell to the object route. Each item links to the page the one builder names from the
+// role the API states (`itemDeltaPage`); an object whose role the API cannot state yet (a pool
+// row's, `role: null`) is text.
+describe('What moved links each object to the page of its kind (L3-3)', () => {
+  const TOKEN = '0x34d5b504e5b30b88843462146da44a92be0ed083000000020000009c';
+  const CLUSTER = `0x${'cc'.repeat(32)}`;
+  const object = (objectId: string, role: 'mnft_token' | 'cluster' | null, delta: number) =>
+    ({
+      kind: 'object',
+      objectId,
+      delta,
+      collection: null,
+      class: 'object',
+      composition: null,
+      role,
+    }) as ItemDelta;
+  const moved = (objectId: string, role: 'mnft_token' | 'cluster' | null) =>
+    activity(
+      [
+        party('ay02wn', '-9888', [object(objectId, role, -1)]),
+        party('sp7v9m', '1000', [object(objectId, role, 1)]),
+      ],
+      { recognizedTypes: [ITEM_TYPE.spore] }
+    );
+  const objectLinks = () =>
+    screen
+      .getAllByRole('link')
+      .map((a) => a.getAttribute('href')!)
+      .filter((h) => /\/(objects|clusters)\//.test(h));
+
+  it('an m-NFT token links to its token page', () => {
+    renderAt(1440, moved(TOKEN, 'mnft_token'));
+    const links = objectLinks();
+    expect(links.length).toBeGreaterThan(0);
+    for (const href of links) expect(href).toBe(`/mainnet/objects/mnft/${TOKEN}`);
+  });
+
+  it('a cluster’s cell links to its cluster’s page', () => {
+    renderAt(1440, moved(CLUSTER, 'cluster'));
+    const links = objectLinks();
+    expect(links.length).toBeGreaterThan(0);
+    for (const href of links) expect(href).toBe(`/mainnet/clusters/${CLUSTER}`);
+  });
+
+  it('an object the API cannot name yet is text, no link', () => {
+    renderAt(1440, moved(TOKEN, null));
+    expect(objectLinks()).toEqual([]);
   });
 });

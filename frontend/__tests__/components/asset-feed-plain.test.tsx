@@ -18,6 +18,7 @@ import { namedLockCodeHash, seededAddress } from '@/__tests__/utils/ckb-address'
 
 const obj = (n: number, delta: 1 | -1) => ({
   kind: 'object' as const,
+  role: 'mnft_token' as const,
   objectId: `0x${n.toString(16).padStart(2, '0').repeat(28)}`,
   delta,
   collection: { id: '0x' + '77'.repeat(24), name: null },

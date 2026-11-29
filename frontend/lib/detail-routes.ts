@@ -1,3 +1,5 @@
+import type { ItemDelta, TransactionCellDisplay } from '@/lib/api';
+
 function hasKnownScriptName(name: string | null | undefined): boolean {
   return Boolean(name && name.trim() && name.trim().toLowerCase() !== 'unknown');
 }
@@ -38,11 +40,105 @@ export function getObjectDetailHref(assetId: string): string {
 }
 
 /**
- * An m-NFT token's page (lane L3 fix round, 2): its 28-byte id is no id of the object route, which
- * takes a Spore's or a cluster's 32 bytes or a class's 24 and refuses the rest.
+ * What the API says an item is, as much as names its page (lane L3 fix rounds 2 and 3, READ-L3
+ * L3-3): a token by its type hash; a Spore, a cluster's cell, an m-NFT token or an m-NFT class's
+ * cell by its id; an identity by its standard and id.
  */
-export function getMnftTokenDetailHref(tokenId: string): string {
-  return `/objects/mnft/${encodeURIComponent(tokenId)}`;
+export type ItemPage =
+  | { kind: 'token'; id: string }
+  | { kind: 'spore'; id: string }
+  | { kind: 'cluster'; id: string }
+  | { kind: 'mnft-token'; id: string }
+  | { kind: 'mnft-class'; id: string }
+  | { kind: 'identity'; standard: string; id: string };
+
+/**
+ * The one builder of an item's page, which every place that links an item calls. An m-NFT token's
+ * 28-byte id is no id of the object route (it takes a Spore's or a cluster's 32 bytes or a class's
+ * 24 and refuses the rest): its page is its own; a cluster's cell is its cluster's page.
+ */
+export function itemPageHref(page: ItemPage): string {
+  switch (page.kind) {
+    case 'token':
+      return getTokenDetailHref(page.id);
+    case 'spore':
+      return getObjectDetailHref(page.id);
+    case 'cluster':
+      return getClusterDetailHref(page.id);
+    case 'mnft-token':
+      return `/objects/mnft/${encodeURIComponent(page.id)}`;
+    case 'mnft-class':
+      return getMnftClassDetailHref(page.id);
+    case 'identity':
+      return getIdentityItemDetailHref(page.standard, page.id);
+  }
+}
+
+/**
+ * An item change's page, by what the API says of it (`ItemDelta`): an object by the role the route
+ * states. Null where that is not enough to name one: an object whose role the API cannot state
+ * yet (`role: null`, a pool row's object not indexed yet), which is drawn as text, never sent to a
+ * page that may not exist (the transaction page and a pool row sent such a token to the not-an-id
+ * page). The route states `role` on every object change; one with none is refused.
+ */
+export function itemDeltaPage(item: ItemDelta): ItemPage | null {
+  switch (item.kind) {
+    case 'token':
+      return { kind: 'token', id: item.typeScriptHash };
+    case 'identity':
+      return { kind: 'identity', standard: item.standard, id: item.identityId };
+    case 'object':
+      switch (item.role) {
+        case 'spore':
+          return { kind: 'spore', id: item.objectId };
+        case 'cluster':
+          return { kind: 'cluster', id: item.objectId };
+        case 'mnft_token':
+          return { kind: 'mnft-token', id: item.objectId };
+        case null:
+          return null;
+        default:
+          throw new Error(
+            `object ${item.objectId}: the change states no role (${JSON.stringify(item.role)}), which the route always states`
+          );
+      }
+  }
+}
+
+/**
+ * A cell's item page, by the API's statement of what the cell is (its `display`): a token cell,
+ * its token's; an object cell, a Spore's or an m-NFT token's by its standard; a collection cell, a
+ * cluster's or an m-NFT class's; an identity cell, its identity's by its canonical id. A CKBFS
+ * file is no item: null. A standard with no page of its kind is refused.
+ */
+export function cellDisplayPage(display: TransactionCellDisplay): ItemPage | null {
+  const refuse = () => {
+    throw new Error(
+      `${display.kind} display of standard ${display.standard} (${display.id}) names no item page`
+    );
+  };
+  switch (display.kind) {
+    case 'token':
+      return { kind: 'token', id: display.id };
+    case 'file':
+      return null;
+    case 'object':
+      if (display.standard === 'spore') return { kind: 'spore', id: display.id };
+      if (display.standard === 'm-nft') return { kind: 'mnft-token', id: display.id };
+      return refuse();
+    case 'collection':
+      if (display.standard === 'spore') return { kind: 'cluster', id: display.id };
+      if (display.standard === 'm-nft') return { kind: 'mnft-class', id: display.id };
+      return refuse();
+    case 'identity':
+      return { kind: 'identity', standard: display.standard, id: display.id };
+  }
+}
+
+/** An item change's page as an address (`itemDeltaPage`, `itemPageHref`); null where it has none. */
+export function itemDeltaHref(item: ItemDelta): string | null {
+  const page = itemDeltaPage(item);
+  return page === null ? null : itemPageHref(page);
 }
 
 export function getMnftClassDetailHref(classId: string): string {

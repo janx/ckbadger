@@ -3,13 +3,7 @@
 import { type ReactElement, type ReactNode } from 'react';
 import Link from '@/components/ui/link';
 import { ErrorBoundary } from '@/components/error-boundary';
-import {
-  getClusterDetailHref,
-  getMnftTokenDetailHref,
-  getObjectDetailHref,
-  getIdentityItemDetailHref,
-  getTokenDetailHref,
-} from '@/lib/detail-routes';
+import { itemDeltaHref } from '@/lib/detail-routes';
 import { shortenHash, type ShortSize } from '@/lib/shorten';
 import { classifyActivity, type ActivityBody } from '@/lib/activity-classify';
 import { protocolActionMeta } from '@/lib/protocol-action-meta';
@@ -283,7 +277,7 @@ export function ItemDeltaFact({
         <span className="inline-flex items-baseline gap-1.5">
           <ClassMark kind="tokens" size={12} className="self-center" />
           <Link
-            href={getTokenDetailHref(item.typeScriptHash)}
+            href={itemDeltaHref(item)!}
             look="inline"
             className="tabular-nums"
             onClick={(e) => e.stopPropagation()}
@@ -307,27 +301,18 @@ export function ItemDeltaFact({
     }
     case 'object': {
       const collectionName = item.collection?.name?.trim();
+      // the page of the object's kind, by the role the route states (`itemDeltaHref`): a cluster's
+      // cell, its cluster's page (READ-S2 S2-6); an m-NFT token, its token's page (lane L3 fix
+      // round, 2); a Spore, the object's; none for an object the API cannot name yet (a pool
+      // row's, `role: null`), drawn as text (fix round 3, READ-L3 L3-4)
+      const href = linked ? itemDeltaHref(item) : null;
       return (
         <span className="text-text-bright">
           <ClassMark kind="objects" size={12} className="mr-1.5" />
           {/* the id is the unit (ShortId); the collection's name is words (A4 Chrome sweep) */}
           {name === undefined && !bare && (collectionName ? `${collectionName} ` : 'object ')}
-          {linked ? (
-            <Link
-              // the page of the object's kind, by the role the route states: a cluster's cell, its
-              // cluster's page (READ-S2 S2-6: /objects/<cluster id> drew the same page under
-              // another address); an m-NFT token, its token's page (lane L3 fix round, 2: its
-              // 28-byte id at /objects/ was the not-an-id page); a Spore, the object's
-              href={
-                item.role === 'cluster'
-                  ? getClusterDetailHref(item.objectId)
-                  : item.role === 'mnft_token'
-                    ? getMnftTokenDetailHref(item.objectId)
-                    : getObjectDetailHref(item.objectId)
-              }
-              look="inline"
-              onClick={(e) => e.stopPropagation()}
-            >
+          {href !== null ? (
+            <Link href={href} look="inline" onClick={(e) => e.stopPropagation()}>
               {name ?? <ShortId value={item.objectId} kind="hash" size={size} />}
             </Link>
           ) : (
@@ -354,7 +339,7 @@ export function ItemDeltaFact({
               said before it (fix round, READ-F F7) */}
           {standard !== null && `${standard} `}
           <Link
-            href={getIdentityItemDetailHref(item.standard, item.identityId)}
+            href={itemDeltaHref(item)!}
             look="inline"
             // a name anyone mints, of any length and no break point, breaks inside its item rather
             // than push the row sideways (fix round, READ-F F6)

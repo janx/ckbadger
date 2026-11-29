@@ -437,7 +437,7 @@ describe('ItemDeltaFact: an object or an identity arrived or departed, a value',
       <>
         <ItemDeltaFact
           size="row"
-          item={{ kind: 'object', objectId: `0x${'cd'.repeat(32)}`, delta: 1 }}
+          item={{ kind: 'object', role: 'spore', objectId: `0x${'cd'.repeat(32)}`, delta: 1 }}
         />
         <ItemDeltaFact
           size="row"
