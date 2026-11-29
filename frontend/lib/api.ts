@@ -673,7 +673,7 @@ export interface HardforkHashTypeLaneF2 {
   knownVersions: number;
   /**
    * Exact decimal: live cells whose lock or type references those versions' forms: on `type` the
-   * Type IDs they were bound to (whatever code each holds at the tip), on a data hash type the
+   * Type IDs they were bound to (whatever code each holds at the tip, if any), on a data hash type the
    * registry's forms (READ-H3 H4: both numbers count the set the lane draws).
    */
   liveReferences: string;

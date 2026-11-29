@@ -1292,7 +1292,8 @@ network store too), no re-sync:
   ID binding, on a data hash type the known versions registered under it; `liveReferences` the
   live cells that reference those versions' forms (a cell using one as both lock and type counts
   twice), an exact decimal: on `type` the Type IDs the versions were bound to, whatever code each
-  holds at the tip; on a data hash type the registry's forms of it. Both numbers count the one set
+  holds at the tip, if any (a Type ID whose code cell was spent with no successor holds none, and
+  the live cells naming it still count); on a data hash type the registry's forms of it. Both numbers count the one set
   the lane draws.
 - `liveUse[]` — `{ hashType, knownVersions, severalReferences }`, one a hash type in lane order,
   today's use at `tipBlock`: `knownVersions` the known versions some live cell runs with that hash
