@@ -231,7 +231,7 @@ it('shows an expired .bit Cell as expired, grey and dashed, while its cell remai
   // The cell itself is still live and holds CKB: re-pinned on purpose (polish lane H, 2.3), the
   // section drew its split to scale; re-pinned on purpose again (lane Y, Y2; the lead's direction,
   // ruled: the "ckb held" section merged into the head's fact): the "CKB held in its cell" fact
-  // states the figures and draws the split under them; no section, no "1 CKB per byte"
+  // states the figures and draws the split under them; no section
   expect(screen.queryByRole('region', { name: 'CKB held in its cell' })).toBeNull();
   const held = within(screen.getByRole('region', { name: 'Metrics' })).getByText(
     'CKB held in its cell',
@@ -241,7 +241,9 @@ it('shows an expired .bit Cell as expired, grey and dashed, while its cell remai
     within(held).getByRole('img', { name: /^CKB held in its cell: occupied / })
   ).toBeInTheDocument();
   expect(held).not.toHaveTextContent('pay for its bytes');
-  expect(screen.queryByText(/1 CKB per byte/)).toBeNull();
+  // re-pinned on purpose (lane Y's fix round, READ-Y 1): the rule stands once, in the fact
+  expect(held).toHaveTextContent('1 CKB per byte');
+  expect(document.body.textContent!.match(/1 CKB per byte/g)).toHaveLength(1);
 });
 
 // Polish 2026-11-26, M1 step 4 (finding 1.2): the page was drawn once its item answered, and the

@@ -812,3 +812,32 @@ describe('the facts say nothing the lede says (lane Y, Y2)', () => {
     expect(fact('.bit account')).toHaveTextContent(/^\.bit account888899\.bit$/);
   });
 });
+
+// Lane Y's fix round (READ-Y 1): the "ckb held" section's note, "1 CKB per byte", merged into the
+// head's fact with the split; it was dropped. Every kind's live fact says it, once.
+describe('the CKB held fact says the rule its occupied CKB is by (fix round, READ-Y 1)', () => {
+  const kinds = [
+    ['.bit', () => valar()],
+    ['.bit Cell', () => structuredClone(bitCellProtocolProducer) as IdentityProtocol],
+    ['did:ckb', () => structuredClone(didProtocolProducer) as IdentityProtocol],
+    ['.cell', () => structuredClone(dotcellProtocolProducer) as IdentityProtocol],
+  ] as const;
+  it.each(kinds)('%s', (_kind, make) => {
+    const protocol = make() as IdentityProtocol;
+    const item = dotcellItem();
+    render(
+      <Facts
+        protocol={protocol}
+        term={termOf(protocol, { graceEndsAt: item.graceEndsAt })}
+        now={NOW}
+        isLive
+        createdAtBlock={100}
+        dotcell={protocol.kind === 'dotcell' ? item : undefined}
+        bitCells={protocol.kind === 'dotbit' ? [] : undefined}
+      />
+    );
+    const held = fact('CKB held in its cell')!;
+    expect(held).toHaveTextContent('1 CKB per byte');
+    expect(document.body.textContent!.match(/1 CKB per byte/g)).toHaveLength(1);
+  });
+});

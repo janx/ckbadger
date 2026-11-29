@@ -45,7 +45,10 @@ describe('an identity’s CKB: the head’s fact states the figures and draws th
     // no section says it again: no "ckb held" heading, no shares in words, no amount but the fact's
     expect(screen.queryByRole('region', { name: 'CKB held in its cell' })).toBeNull();
     expect(screen.queryByRole('heading', { name: /^CKB held/ })).toBeNull();
-    expect(document.body).not.toHaveTextContent(/1 CKB per byte/);
+    // the section's note went with it into the fact (lane Y's fix round, READ-Y 1: it was dropped;
+    // the Spore and m-NFT pages say it beside their CKB held): once, in the CKB held fact
+    expect(held).toHaveTextContent('1 CKB per byte');
+    expect(document.body.textContent!.match(/1 CKB per byte/g)).toHaveLength(1);
   });
 
   it('draws no split for a cell that is not live: the fact says its 0', async () => {

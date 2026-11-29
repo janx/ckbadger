@@ -96,13 +96,19 @@ function heldFact(
       />
     ),
     // that no cell holds it is the lede's where the lede says it (polish lane Y, Y2)
+    // and the rule its occupied CKB is by, "1 CKB per byte", the merged section's note (lane Y's
+    // fix round, READ-Y 1: it was dropped with the section; the Spore and m-NFT pages say it
+    // beside their CKB held)
     note: isLive ? (
-      <>
-        <span className="text-text">
-          <CkbAmount form="summary" shannons={occupied} signed={false} tone="plain" />
-        </span>{' '}
-        occupied · <CkbAmount form="summary" shannons={free} signed={false} tone="plain" /> free
-      </>
+      [
+        <>
+          <span className="text-text">
+            <CkbAmount form="summary" shannons={occupied} signed={false} tone="plain" />
+          </span>{' '}
+          occupied · <CkbAmount form="summary" shannons={free} signed={false} tone="plain" /> free
+        </>,
+        '1 CKB per byte',
+      ]
     ) : lede?.noLiveCell ? undefined : (
       <V>no live cell</V>
     ),
