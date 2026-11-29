@@ -487,7 +487,9 @@ describe('an identity collection says each fact once (lane Y, Y2)', () => {
     const pds = await screen.findByRole('region', { name: 'PDS distribution' });
     const note = await within(pds).findByText(/more than one/);
     expect(note).toHaveTextContent(
-      /^1 live identity names none; an identity can name more than one\.$/
+      // re-pinned on purpose (lane Y's fix round, READ-Y 5): the sentence names what it counts,
+      // a server (it read "names none", leaning on the heading two lines up)
+      /^1 live identity names no server; an identity can name more than one\.$/
     );
     expect(pds).not.toHaveTextContent(/114/);
   });
@@ -502,7 +504,7 @@ describe('an identity collection says each fact once (lane Y, Y2)', () => {
     render(<Page collectionId="did:ckb" />);
     const pds = await screen.findByRole('region', { name: 'PDS distribution' });
     expect(await within(pds).findByText(/more than one/)).toHaveTextContent(
-      /^Every live identity names one; an identity can name more than one\.$/
+      /^Every live identity names a server; an identity can name more than one\.$/
     );
   });
 });

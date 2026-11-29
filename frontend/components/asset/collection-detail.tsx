@@ -896,10 +896,12 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
                   lane Y, Y2: it counted the live identities again, "114 live identities · 1
                   without a PDS", the head's figure) */}
               <p className="text-text text-small max-w-measure">
+                {/* the sentence names what it counts, a server (lane Y's fix round, READ-Y 5: it
+                    read "names none", leaning on the heading) */}
                 {pds.data.withoutPds === 0
-                  ? 'Every live identity names one'
+                  ? 'Every live identity names a server'
                   : unitNode(
-                      `${formatCount(pds.data.withoutPds, 'live identity names', 'live identities name')} none`
+                      `${formatCount(pds.data.withoutPds, 'live identity names', 'live identities name')} no server`
                     )}
                 ; an identity can name more than one.
               </p>
