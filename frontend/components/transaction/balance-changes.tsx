@@ -402,7 +402,7 @@ export function BalanceChanges({
                       <span data-role="ckb">
                         <span className="text-text-dim">Net</span> <NetCkb net={n} form="summary" />
                       </span>
-                      <span data-role="occupied" className="whitespace-nowrap">
+                      <span data-role="occupied" className="ml-auto whitespace-nowrap text-right">
                         <span className="text-text-dim">occupied</span>{' '}
                         <span className="text-text tabular-nums">
                           {formatOccupiedDelta(

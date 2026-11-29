@@ -545,6 +545,10 @@ describe('BalanceChanges · each cell of the Net row says what its column holds 
       expect(bytes).toHaveTextContent(/^occupied \+26\sB$/);
       // nothing after the bytes: no note reads as theirs
       expect(net.lastElementChild).toBe(bytes);
+      // a phone row's right part (docs/RESPONSIVE_LAYOUT.md, Lists and tables): where a long note
+      // leaves the bytes no room beside the sum, they drop under it whole and keep the right edge
+      // (the lane's look at 390: a compensation's card set them at the left, under the note)
+      expect(bytes).toHaveClass('ml-auto', 'text-right', 'whitespace-nowrap');
     }
   );
 });
