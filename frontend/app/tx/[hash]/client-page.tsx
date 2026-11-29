@@ -1101,6 +1101,17 @@ export default function TransactionDetailPage() {
   // waits for the read that decides it (polish 2026-11-26, M1 step 3; finding 1.2): the
   // transaction with its activity, so its h1 never says `Transaction` and then its headline, and
   // what moved is not inserted above the cells. A poll's refetch is not awaited: the page stays.
+  // the cells' tiles and their continuity, read once per answer (READ-U U6: the sheets' fold and
+  // fill are memoised on them, so a hover does not read them again); a cell the lock decision
+  // refuses fails the Cells section in its place (D7)
+  const tilesRead = useMemo(
+    () => (tx && !provisional(tx) ? readCellTiles(tx, lookup) : null),
+    [tx, lookup]
+  );
+  const continuity = useMemo(
+    () => (tx && tilesRead?.value ? txContinuity(tx, tilesRead.value.inputs) : []),
+    [tx, tilesRead]
+  );
   if (isAwaited(read)) return shell(<DetailSkeleton />);
   if (awaitingInputs && !tx)
     return shell(
@@ -1183,8 +1194,6 @@ export default function TransactionDetailPage() {
   // carried too and not drawn (its head is the block it pays); a committed answer without the key is
   // an API that did not honour `activity=true`, said in the summary's place (`undefined`).
   const activity = tx.isCellbase ? null : tx.activity;
-  // the cells' tiles; a cell the lock decision refuses fails the Cells section in its place (D7)
-  const tilesRead = isProvisional ? null : readCellTiles(tx, lookup);
   const tiles = tilesRead?.value ?? null;
   const compensation = activity ? daoCompensation(activity) : undefined;
   // Lane P1: only the fee moved (`onlyFeeMoved`, the figure's own flows); an activity whose flows
@@ -1258,7 +1267,7 @@ export default function TransactionDetailPage() {
   const ran = groups.filter((g) => g.ran).length;
 
   // ---- continuity (same Type ID / object / identity / file cell continues) ----
-  const continuity = tiles ? txContinuity(tx, tiles.inputs) : [];
+
   const legend = [...new Set(continuity.map((l) => l.label))].map((label) => ({
     label,
     links: continuity.filter((l) => l.label === label),

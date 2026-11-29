@@ -1,5 +1,5 @@
 'use client';
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CellGroup, CellTile, type CellTileData } from '@/components/ui/cell-tile';
 import { TerminalPanel } from '@/components/ui/terminal-panel';
 import { CkbAmount } from '@/components/ui/ckb-amount';
@@ -174,6 +174,9 @@ export interface TxInflow {
   /** Exact shannons. */
   amount: string;
 }
+/** No continuity link: one array, so the fold's memo does not see a new one on every render. */
+const NO_CONTINUITY: readonly TxContinuity[] = [];
+
 /** One hover selection ties cells, continuity and the script evidence together. */
 export function TxStructure({
   txHash,
@@ -182,7 +185,7 @@ export function TxStructure({
   fee,
   consumedCapacity,
   createdCapacity,
-  continuity = [],
+  continuity = NO_CONTINUITY,
   focusedCellIds = [],
   onClearFocus,
   onCellHover,
@@ -206,7 +209,26 @@ export function TxStructure({
   const sideBySide = useFromLg();
   const layout: SheetLayout | null =
     fold?.fill && sideBySide ? { group: groupPlainCells, inflow: inflow !== undefined } : null;
-  const sheets = foldSheets(txHash, inputs, outputs, continuity, fold, layout);
+  // what the fold and the fill read, and only that (READ-U U6: the fill's model ran on every
+  // render, a hover's too): the cells, their links, the fold's head, kept cells and open sheets,
+  // and the layout
+  const keepKey = fold ? fold.keep.join(',') : '';
+  const sheets = useMemo(
+    () => foldSheets(txHash, inputs, outputs, continuity, fold, layout),
+    // the fold's and the layout's fields, not their objects (rebuilt on every render)
+    [
+      txHash,
+      inputs,
+      outputs,
+      continuity,
+      fold?.head,
+      keepKey,
+      fold?.open.consumed,
+      fold?.open.created,
+      layout?.group,
+      layout?.inflow,
+    ]
+  );
   // the tiles drawn: a fold that opens or closes moves them, so the links are measured again
   const drawnKey = [...sheets.consumed.shown, ...sheets.created.shown].map((c) => c.id).join(',');
   useLayoutEffect(() => {
@@ -287,11 +309,6 @@ export function TxStructure({
       <TerminalPanel
         data-sheet={side}
         data-sheet-bare={bare ? '' : undefined}
-        // the height model's two bounds for what this closed sheet draws, side by side (lane U fix
-        // round, F2), for a probe to hold against the drawn sheet
-        {...(layout &&
-          !sheets[side].opened &&
-          modelData(sheetParts(side, cells, sheets.drawn, layout)))}
         className={cn('min-w-0', bare && 'lg:self-start')}
       >
         {/* the sheet's lane on its seam side (SHEETS.lane: 35 px and the 1 px border); 12 px on
@@ -533,15 +550,6 @@ interface SheetLayout {
   group: boolean;
   /** The consumed sheet's first row is an inflow (DAO compensation, a block reward). */
   inflow: boolean;
-}
-
-/** The height model's bounds of a sheet's parts as data attributes (`data-height-least`, `-most`). */
-function modelData(parts: readonly SheetPart[]) {
-  const most = sheetHeightPx(parts, 'most');
-  return {
-    'data-height-least': sheetHeightPx(parts, 'least'),
-    ...(most !== null && { 'data-height-most': most }),
-  };
 }
 
 /** A sheet's parts as `TxStructure` draws them with `drawn` its drawn cells, its fold closed. */
