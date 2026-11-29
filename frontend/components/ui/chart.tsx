@@ -2215,6 +2215,17 @@ export function Chart({
               [activeReading.head, ...activeReading.figures].join(' · ')
             ) : (activeIndex !== null || pinnedReadout.idle === undefined) && selected ? (
               <>
+                {/* Lane X, fix round X5: a series drawn by column keeps the newest point's dot
+                    off its median line's end; at rest the row reads that point, and carries the
+                    same dot before it, so the dot is named */}
+                {columns !== null && activeIndex === null && (
+                  <span
+                    aria-hidden="true"
+                    data-latest-dot
+                    className="mr-1.5 inline-block h-2 w-2 rounded-full align-middle"
+                    style={{ backgroundColor: color(0) }}
+                  />
+                )}
                 {formatLabel(selected.label)}
                 {/* a keyed chart's line reads the day alone, its values the key's under it (fix
                     round, G12: it said "values in the key below", a sentence about the line) */}

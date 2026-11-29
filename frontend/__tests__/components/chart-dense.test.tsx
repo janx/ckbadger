@@ -135,6 +135,27 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
     expect(readout()).toHaveTextContent(/^epoch #300 · 3 h/);
   });
 
+  // Fix round, X5: the newest point's dot stands at the plot's right edge off the median line's
+  // end (6.9 to 12.5 px on the live figures) and nothing named it: the readout row at rest, which
+  // reads that point, carries the same dot before it
+  it('names the newest point’s dot: the row at rest carries the same dot before its reading', () => {
+    const { container } = render(<Chart {...base(301)} />);
+    const dot = readout().querySelector('[data-latest-dot]') as HTMLElement;
+    expect(dot).not.toBeNull();
+    expect(dot.style.backgroundColor).toBe('var(--c-jade)');
+    expect(dot.getAttribute('aria-hidden')).toBe('true');
+    expect(container.querySelector('[data-end-dot="h"]')!.getAttribute('fill')).toBe(
+      'var(--c-jade)'
+    );
+    expect(readout()).toHaveTextContent(/^epoch #300 · 3 h/);
+    // a column read: the row reads the column, and carries no dot
+    fireEvent.pointerMove(plot(), { clientX: at(0.5) });
+    expect(readout().querySelector('[data-latest-dot]')).toBeNull();
+    // drawn point by point, the dot is the line's own end, as on every chart: no dot in the row
+    const { container: points } = render(<Chart {...base(150)} />);
+    expect(points.querySelector('[data-latest-dot]')).toBeNull();
+  });
+
   it('keeps the room of its longest column reading in its row, so a reading never moves the page', () => {
     render(<Chart {...base(301)} />);
     const columns = denseColumns(
