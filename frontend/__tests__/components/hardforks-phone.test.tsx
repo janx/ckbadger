@@ -27,6 +27,8 @@ const lanes: HardforkHashTypeLaneF2[] = [
 const genesisMs = Date.parse('2019-11-15T21:49:50.812Z');
 const tipMs = Date.parse('2026-10-30T00:00:00.000Z');
 const base = producer.scriptDeployments[0];
+// Polish lane H3: the type lane's dots are a version's bindings to a Type ID; a version declared
+// under `type` here is bound once, at its deployment.
 const dep = (name: string, hex: string, iso: string, hashTypes: ('type' | 'data1' | 'data')[]) => ({
   ...base,
   versionName: name,
@@ -34,6 +36,19 @@ const dep = (name: string, hex: string, iso: string, hashTypes: ('type' | 'data1
   versionHash: `0x${hex.repeat(64)}`,
   timestampMs: Date.parse(iso),
   hashTypes,
+  typeIdBindings: hashTypes.includes('type')
+    ? [
+        {
+          typeIdHash: `0x${'7'.repeat(64)}`,
+          blockNumber: 100,
+          timestampMs: Date.parse(iso),
+          epochNumber: 1,
+          txHash: `0x${hex.repeat(64)}`,
+          txIndex: 0,
+          outputIndex: 0,
+        },
+      ]
+    : [],
 });
 const deployments = [
   dep('Default Lock', 'a', '2019-11-16T00:00:00Z', ['type']),

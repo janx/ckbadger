@@ -4,7 +4,7 @@ import Link from '@/components/ui/link';
 import { ReadoutRow } from '@/components/ui/readout-row';
 import { usePinnedReadout, type PinnedReadout } from '@/hooks/usePinnedReadout';
 import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
-import type { HardforkScriptDeployment } from '@/lib/api';
+import type { HardforkScriptDeployment, HardforkTypeIdBinding } from '@/lib/api';
 import { formatBlockNumber } from '@/lib/format-block';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
 import { ShortId } from '@/components/ui/short-id';
@@ -207,15 +207,42 @@ export function ScriptDeploymentTimeline({
 
 /**
  * One deployment's evidence under the timeline: its readout line (name and day, "tapped" when
- * pinned, R6), then what the mark means, header time, epoch, version and links.
+ * pinned, R6), then what the mark means, header time, epoch, version and links. A `type` dot reads
+ * its binding to a Type ID (polish lane H3): the code cell that transaction created under the Type
+ * ID, its block, its time and the Type ID; any other dot the version's first code cell. `since`: a
+ * data dot standing at its hash type's edition says from when it runs that way.
  */
 export function DeploymentEvidence({
   selected,
+  binding = null,
+  since,
   pinned,
 }: {
   selected: HardforkScriptDeployment | null;
+  binding?: HardforkTypeIdBinding | null;
+  since?: string;
   pinned: boolean;
 }) {
+  // the event the dot stands for: its binding's code cell, or the version's first one
+  const event = selected
+    ? binding
+      ? {
+          verb: 'bound to a Type ID',
+          timestampMs: binding.timestampMs,
+          epochNumber: binding.epochNumber,
+          txHash: binding.txHash,
+          outputIndex: binding.outputIndex,
+          blockNumber: binding.blockNumber,
+        }
+      : {
+          verb: 'deployed',
+          timestampMs: selected.timestampMs,
+          epochNumber: selected.epochNumber,
+          txHash: selected.codeCellTxHash,
+          outputIndex: selected.codeCellOutputIndex,
+          blockNumber: selected.blockNumber,
+        }
+    : null;
   return (
     <aside aria-label="Selected script deployment evidence" className="text-small mt-3 min-w-0">
       {/* The row's own "tap or hover" is the section's one hint (R14); the idle line says what a
@@ -223,29 +250,36 @@ export function DeploymentEvidence({
       <ReadoutRow
         label="Script version readout"
         pinned={pinned}
-        idle="a dot reads its script version, its first code cell and its block (keyboard: focus it)"
+        idle="a dot reads its script version, its code cell and its block (keyboard: focus it)"
       >
         {unitNode(
-          selected
-            ? `${markName(selected, 'row')} · deployed ${formatUtc8Date(selected.timestampMs)}`
+          selected && event
+            ? `${markName(selected, 'row')} · ${event.verb} ${formatUtc8Date(event.timestampMs)}${since ? ` · ${since}` : ''}`
             : null
         )}
       </ReadoutRow>
-      {selected && (
+      {selected && event && (
         <>
           <p className="text-text max-w-measure mt-2 leading-relaxed">
-            Earliest indexed code-cell creation for this named version. This is a code-cell event,
-            not proof that a script instance used a particular VM or that the code remains live.
+            {binding
+              ? 'A binding to a Type ID: this transaction created a code cell holding this named version under the Type ID. A script naming the Type ID’s hash runs the code its live cell holds.'
+              : 'Earliest indexed code-cell creation for this named version. This is a code-cell event, not proof that a script instance used a particular VM or that the code remains live.'}
           </p>
           <dl className="mt-3 grid grid-cols-[5rem_minmax(0,1fr)] gap-y-2">
             <dt className="text-text-dim">Header time</dt>
             <dd className="break-words">
-              <Utc8DateTime timestamp={selected.timestampMs} />
+              <Utc8DateTime timestamp={event.timestampMs} />
             </dd>
             <dt className="text-text-dim">Epoch</dt>
-            <dd>{selected.epochNumber.toLocaleString('en-US')}</dd>
+            <dd>{event.epochNumber.toLocaleString('en-US')}</dd>
             <dt className="text-text-dim">Version</dt>
             <dd className="break-all font-mono">{selected.versionHash}</dd>
+            {binding && (
+              <>
+                <dt className="text-text-dim">Type ID</dt>
+                <dd className="break-all font-mono">{binding.typeIdHash}</dd>
+              </>
+            )}
             <dt className="text-text-dim">Evidence</dt>
             {/* Plain ink: no coloured words in the hardforks page's tier 1 (R11): links inside
                 the line, in its reading ink and underlined (the inline look). */}
@@ -253,15 +287,12 @@ export function DeploymentEvidence({
               <Link href={`/scripts/${encodeURIComponent(selected.familyName)}`} look="inline">
                 {selected.familyName} family
               </Link>
-              <Link
-                href={`/cell/${selected.codeCellTxHash}-${selected.codeCellOutputIndex}`}
-                look="inline"
-              >
-                Code cell <ShortId value={selected.codeCellTxHash} kind="hash" size="row" />
-                <OutpointIndex index={selected.codeCellOutputIndex} />
+              <Link href={`/cell/${event.txHash}-${event.outputIndex}`} look="inline">
+                Code cell <ShortId value={event.txHash} kind="hash" size="row" />
+                <OutpointIndex index={event.outputIndex} />
               </Link>
-              <Link href={`/blocks/${selected.blockNumber}`} look="inline">
-                Block {formatBlockNumber(selected.blockNumber)}
+              <Link href={`/blocks/${event.blockNumber}`} look="inline">
+                Block {formatBlockNumber(event.blockNumber)}
               </Link>
             </dd>
           </dl>

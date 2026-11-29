@@ -336,8 +336,11 @@ export default function HardforksPage() {
   const lanes = data?.hashTypeLanes;
   const lanesValid =
     lanes !== undefined && lanes.map((lane) => lane.hashType).join() === LANE_ORDER.join();
-  // R2b-b: every deployment says which hash types it is registered under.
-  const unlaned = data?.scriptDeployments.find((deployment) => !deployment.hashTypes);
+  // R2b-b: every deployment says which hash types it is registered under, and (polish lane H3)
+  // which Type IDs it was bound to.
+  const unlaned = data?.scriptDeployments.find(
+    (deployment) => !deployment.hashTypes || !deployment.typeIdBindings
+  );
   // The consensus rows: the RFCs no edition switches on. An edition's own RFCs stand on its card,
   // their one home in tier 1 (polish lane H2, 2.3: every RFC stood again here with its epoch, an
   // edition's epoch three times).
@@ -389,8 +392,8 @@ export default function HardforksPage() {
               )}
               {data && unlaned && (
                 <p role="alert" className="text-negative max-w-measure mt-8">
-                  Script deployment {unlaned.versionHash} has no registered hash types; the versions
-                  cannot be placed on their lanes.
+                  Script deployment {unlaned.versionHash} does not state its registered hash types
+                  and its Type ID bindings; the versions cannot be placed on their lanes.
                 </p>
               )}
               {ready && (

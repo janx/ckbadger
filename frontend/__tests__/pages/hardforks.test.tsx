@@ -168,6 +168,7 @@ describe('HardforksPage', () => {
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
         hashTypes: [],
+        typeIdBindings: [],
       })),
     });
     render(<HardforksPage />);
@@ -306,6 +307,7 @@ describe('HardforksPage', () => {
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
         hashTypes: [],
+        typeIdBindings: [],
       })),
     });
     render(<HardforksPage />);
@@ -344,6 +346,7 @@ describe('HardforksPage', () => {
           versionHash: `0x${'c'.repeat(64)}`,
           timestampMs: Date.parse('2024-02-01T00:00:00+08:00'),
           hashTypes: ['data1'],
+          typeIdBindings: [],
         },
         {
           ...base,
@@ -351,6 +354,7 @@ describe('HardforksPage', () => {
           versionHash: `0x${'b'.repeat(64)}`,
           timestampMs: Date.parse('2024-01-08T12:00:00+08:00'),
           hashTypes: ['data1'],
+          typeIdBindings: [],
         },
       ],
     });
@@ -391,6 +395,7 @@ describe('HardforksPage', () => {
       versionHash: `0x${'a'.repeat(64)}`,
       timestampMs,
       hashTypes: ['data1'],
+      typeIdBindings: [],
     });
 
     for (const [label, tipMs] of [
@@ -494,11 +499,35 @@ describe('HardforksPage', () => {
     }
   });
 
+  // Re-pinned (polish lane H3): a deployment states its Type ID bindings too, so the refusal names
+  // both (it said "has no registered hash types").
   it('refuses deployments without their registered hash types', async () => {
     const { default: HardforksPage } = await import('@/app/hardforks/page');
     getHardforksMock.mockResolvedValue({ ...producerDeployments, ...ends, hashTypeLanes: lanes });
     render(<HardforksPage />);
-    expect(await screen.findByRole('alert')).toHaveTextContent(/has no registered hash types/);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /does not state its registered hash types and its Type ID bindings/
+    );
+  });
+
+  // Polish lane H3 (a): the type lane reads each deployment's bindings to a Type ID; a deployment
+  // that states its hash types and not its bindings is refused, never drawn as unbound.
+  it('refuses deployments without their Type ID bindings', async () => {
+    const { default: HardforksPage } = await import('@/app/hardforks/page');
+    getHardforksMock.mockResolvedValue({
+      ...producerDeployments,
+      ...ends,
+      hashTypeLanes: lanes,
+      scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
+        ...d,
+        hashTypes: ['type'],
+      })),
+    });
+    render(<HardforksPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /does not state its registered hash types and its Type ID bindings/
+    );
+    expect(screen.queryByRole('img', { name: /which VM each hash type runs/i })).toBeNull();
   });
 
   // --- Hierarchy v3 (lane H, plan §1b R11–R16) ---
@@ -718,6 +747,7 @@ describe('HardforksPage', () => {
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
         hashTypes: [],
+        typeIdBindings: [],
       })),
     });
     const { container } = render(<HardforksPage />);
@@ -764,7 +794,11 @@ describe('HardforksPage', () => {
     expect(key.compareDocumentPosition(timeline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const rows = within(key).getAllByRole('listitem');
     expect(rows.map((row) => row.textContent)).toEqual([
-      'a known script version, when its code was first deployed',
+      // re-pinned (polish lane H3, (a)): a dot on `type` is a binding to a Type ID, a chain fact;
+      // a dot on a data lane the registry's declaration; one row each, so neither reads as the
+      // other (the one row said "a known script version, when its code was first deployed")
+      'on type: a known script version, at each block it was bound to a Type ID',
+      'on a data lane: a known script version the registry pins with that hash type, once its code could run that way',
       'not valid yet: before the edition that brought the hash type',
     ]);
     // each row's glyph is the figure's own mark, drawn as the lanes draw it
@@ -775,7 +809,9 @@ describe('HardforksPage', () => {
     expect(dot).toHaveAttribute('stroke', 'var(--c-text-bright)');
     expect(rows[0].querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
     if (lane) expect(lane.getAttribute('stroke')).toBe(dot.getAttribute('stroke'));
-    const dash = rows[1].querySelector('svg line')!;
+    // both dot rows draw the one dot glyph: the words, not a new mark, tell the lanes apart
+    expect(rows[1].querySelector('svg circle')!.outerHTML).toBe(dot.outerHTML);
+    const dash = rows[2].querySelector('svg line')!;
     const laneDash = timeline.querySelector('line[stroke-dasharray]')!;
     expect(dash.getAttribute('stroke-dasharray')).toBe(laneDash.getAttribute('stroke-dasharray'));
     expect(dash.getAttribute('stroke')).toBe(laneDash.getAttribute('stroke'));
@@ -802,6 +838,7 @@ describe('HardforksPage', () => {
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
         hashTypes: [],
+        typeIdBindings: [],
       })),
     });
     render(<HardforksPage />);
@@ -811,7 +848,9 @@ describe('HardforksPage', () => {
       (_, el) =>
         el?.tagName === 'P' &&
         el.textContent!.replace(/\u00a0/g, ' ') ===
-          '2 known script versions are registered under no hash type, so no lane holds them.'
+          // re-pinned (polish lane H3): "no lane" is never bound and registered under no data
+          // hash type (it said "registered under no hash type")
+          '2 known script versions were neither bound to a Type ID nor registered under a data hash type, so no lane holds them.'
     );
     expect(count.tagName).toBe('P');
     expect(count).toHaveClass('text-text');
@@ -869,6 +908,7 @@ describe('HardforksPage', () => {
           versionHash: `0x${'b'.repeat(64)}`,
           timestampMs: Date.parse('2024-01-08T12:00:00+08:00'),
           hashTypes: ['data1'],
+          typeIdBindings: [],
         },
       ],
     });

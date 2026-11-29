@@ -40,14 +40,32 @@ const lanes: HardforkHashTypeLaneF2[] = [
 ];
 const genesisMs = Date.parse('2019-11-15T21:49:50.812Z');
 const tipMs = Date.parse('2026-10-30T00:00:00.000Z');
-// R2b-b: each version carries the hash types it is registered under.
-const unregistered = producer.scriptDeployments.map((d) => ({ ...d, hashTypes: [] }));
+// R2b-b: each version carries the hash types it is registered under, and (polish lane H3) its
+// bindings to a Type ID, the type lane's dots.
+const unregistered = producer.scriptDeployments.map((d) => ({
+  ...d,
+  hashTypes: [],
+  typeIdBindings: [],
+}));
 const base = producer.scriptDeployments[0];
+/** A binding to the Type ID `0x77…` (or `typeId`) at `iso`, in block `block`. */
+const binding = (iso: string, block: number, typeId = `0x${'7'.repeat(64)}`) => ({
+  typeIdHash: typeId,
+  blockNumber: block,
+  timestampMs: Date.parse(iso),
+  epochNumber: 4321,
+  txHash: `0x${block.toString(16).padStart(64, '0')}`,
+  txIndex: 1,
+  outputIndex: 0,
+});
 const dep = (
   name: string,
   hash: string,
   iso: string,
-  hashTypes: ('type' | 'data1' | 'data')[]
+  hashTypes: ('type' | 'data1' | 'data2' | 'data')[],
+  typeIdBindings: ReturnType<typeof binding>[] = hashTypes.includes('type')
+    ? [binding(iso, 100)]
+    : []
 ) => ({
   ...base,
   versionName: name,
@@ -55,6 +73,7 @@ const dep = (
   versionHash: hash,
   timestampMs: Date.parse(iso),
   hashTypes,
+  typeIdBindings,
 });
 const laned = [
   dep('Default Lock', `0x${'a'.repeat(64)}`, '2019-11-16T00:00:00Z', ['type']),
@@ -195,19 +214,21 @@ describe('VmLaneTimeline', () => {
     expect(onLane('data2')).toEqual([]);
     // Only the unregistered version stays off the lanes: re-pinned (readability plan P4), it is
     // one count under them, its strip on demand (the strip's label was "no registered reference ·
-    // 1"; the count is a sentence now, the strip's label "no hash type · 1").
+    // 1"; the count is a sentence now). Re-pinned (polish lane H3): "no lane" is now two facts,
+    // never bound to a Type ID and registered under no data hash type (it said "registered under no
+    // hash type"); the strip's label "no lane · 1" (it was "no hash type · 1").
     expect(
       screen.getByText(
         (_, el) =>
           el?.tagName === 'P' &&
           el.textContent!.replace(/\u00a0/g, ' ') ===
-            '1 known script version is registered under no hash type, so no lane holds it.'
+            '1 known script version was neither bound to a Type ID nor registered under a data hash type, so no lane holds it.'
       )
     ).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: /^all \d+\s+versions? ↓$/ }));
     const strip = screen.getByRole('list', { name: 'Known script-version deployment timeline' });
     expect(within(strip).getAllByRole('button')).toHaveLength(1);
-    expect(screen.getByText('no hash type · 1')).toBeInTheDocument();
+    expect(screen.getByText('no lane · 1')).toBeInTheDocument();
     // A lane dot and a strip dot share one evidence panel.
     fireEvent.focus(svg.querySelector('[data-lane-dot="data1"]')!);
     const evidence = screen.getByRole('complementary', {
@@ -222,6 +243,138 @@ describe('VmLaneTimeline', () => {
       (n) => n.getAttribute('data-edition') === 'Mirana'
     )!;
     expect(Number(note.getAttribute('x')) - 70).toBeGreaterThan(Number(mirana.getAttribute('x1')));
+  });
+
+  // Polish lane H3 (board 6, ask 1, (a)): the type lane is the chain's. A dot on it is a binding of
+  // a known version to a Type ID, at that binding's block: a version bound twice is two dots, a
+  // version the registry declares under no hash type stands there once bound, and a version the
+  // registry declares under `type` that was never bound (a generic type reference) does not. Its
+  // evidence is the binding's code cell, its block and its Type ID.
+  it('puts every binding to a Type ID on the type lane at its block, and only those (H3 a)', () => {
+    stubChartWidth(1200);
+    const rebound = dep(
+      'Rebound Lock',
+      `0x${'f'.repeat(64)}`,
+      '2021-01-01T00:00:00Z',
+      [],
+      [
+        binding('2021-01-01T00:00:00Z', 3_000_000),
+        binding('2024-06-01T00:00:00Z', 13_000_000, `0x${'8'.repeat(64)}`),
+      ]
+    );
+    const generic = dep(
+      'Generic Typed',
+      `0x${'9'.repeat(64)}`,
+      '2023-01-01T00:00:00Z',
+      ['type'],
+      []
+    );
+    render(
+      <VmLaneTimeline
+        editions={editions}
+        lanes={lanes}
+        deployments={[...laned, rebound, generic]}
+        genesisMs={genesisMs}
+        tipMs={tipMs}
+        tipEpoch={15203}
+      />
+    );
+    const svg = screen.getByRole('img');
+    const typeDots = [...svg.querySelectorAll('[data-lane-dot="type"]')];
+    expect(typeDots.map((n) => n.getAttribute('aria-label')!.split(' · ')[0])).toEqual([
+      'Default Lock',
+      'Rebound Lock',
+      'Omni Lock',
+      'Rebound Lock',
+    ]);
+    const cx = (n: Element) => Number(n.querySelector('circle')!.getAttribute('cx'));
+    const rule = (edition: string) =>
+      Number(svg.querySelector(`line[data-edition="${edition}"]`)!.getAttribute('x1'));
+    // each binding at its own block's time: the first before Mirana, the second between the two
+    expect(cx(typeDots[1])).toBeLessThan(rule('Mirana'));
+    expect(cx(typeDots[3])).toBeGreaterThan(rule('Mirana'));
+    expect(cx(typeDots[3])).toBeLessThan(rule('Meepo'));
+    expect(typeDots[3]).toHaveAccessibleName(
+      /^Rebound Lock · Rebound Lock · version 0xffffffff…ffffff, type, bound to Type ID 0x88888888…888888 at block #13,000,000, 2024-06-01$/
+    );
+    // the never-bound one is on no lane, with the unregistered one
+    expect(
+      screen.getByText(
+        (_, el) =>
+          el?.tagName === 'P' &&
+          el.textContent!.replace(/\u00a0/g, ' ') ===
+            '2 known script versions were neither bound to a Type ID nor registered under a data hash type, so no lane holds them.'
+      )
+    ).toBeInTheDocument();
+    // the binding's evidence: its code cell, its block, its Type ID
+    fireEvent.click(typeDots[3]);
+    const readout = screen.getByRole('status', { name: 'Script version readout' });
+    expect(readout).toHaveTextContent(
+      /^selected Rebound Lock · Rebound Lock · version 0xffffffff…ffffff · bound to a Type ID 2024-06-01/
+    );
+    const evidence = screen.getByRole('complementary', {
+      name: 'Selected script deployment evidence',
+    });
+    expect(evidence).toHaveTextContent(`Type ID0x${'8'.repeat(64)}`);
+    expect(evidence).toHaveTextContent('A binding to a Type ID');
+    const txHash = `0x${(13_000_000).toString(16).padStart(64, '0')}`;
+    expect(within(evidence).getByRole('link', { name: /^Code cell/ })).toHaveAttribute(
+      'href',
+      expect.stringContaining(`/cell/${txHash}-0`)
+    );
+    expect(within(evidence).getByRole('link', { name: 'Block #13,000,000' })).toBeInTheDocument();
+  });
+
+  // Polish lane H3, (iii): no dot may stand on a lane before that lane's hash type was valid. Lane
+  // O drew today's use as history and put a 2019 genesis binary on the data1 lane, two and a half
+  // years before data1 existed (READ-O O1). Whatever the deployments say, every data1 dot stands at
+  // or after Mirana's day and every data2 dot at or after Meepo's; a version whose code is older
+  // than its hash type stands at the edition, and says so.
+  it('stands no dot on a lane before the edition that brought its hash type (H3 iii)', () => {
+    stubChartWidth(1200);
+    const genesisBinary = dep(
+      'Genesis Binary',
+      `0x${'1'.repeat(64)}`,
+      '2019-11-16T00:00:00Z',
+      ['type', 'data1', 'data2', 'data'],
+      [binding('2019-11-16T00:00:00Z', 0)]
+    );
+    render(
+      <VmLaneTimeline
+        editions={editions}
+        lanes={lanes}
+        deployments={[...laned, genesisBinary]}
+        genesisMs={genesisMs}
+        tipMs={tipMs}
+        tipEpoch={15203}
+      />
+    );
+    const svg = screen.getByRole('img');
+    const rule = (edition: string) =>
+      Number(svg.querySelector(`line[data-edition="${edition}"]`)!.getAttribute('x1'));
+    const validFrom = { type: 0, data1: rule('Mirana'), data2: rule('Meepo'), data: 0 };
+    const early: string[] = [];
+    for (const [lane, from] of Object.entries(validFrom))
+      for (const dot of svg.querySelectorAll(`[data-lane-dot="${lane}"]`)) {
+        const cx = Number(dot.querySelector('circle')!.getAttribute('cx'));
+        if (cx < from) early.push(`${dot.getAttribute('aria-label')} at ${cx} < ${from}`);
+      }
+    expect(early).toEqual([]);
+    // the genesis binary's data1 and data2 dots stand on their editions' lines, and say why
+    const own = (lane: string) =>
+      [...svg.querySelectorAll(`[data-lane-dot="${lane}"]`)].find((n) =>
+        n.getAttribute('aria-label')!.startsWith('Genesis Binary')
+      )!;
+    expect(Number(own('data1').querySelector('circle')!.getAttribute('cx'))).toBe(rule('Mirana'));
+    expect(Number(own('data2').querySelector('circle')!.getAttribute('cx'))).toBe(rule('Meepo'));
+    expect(own('data1')).toHaveAccessibleName(
+      /, data1, runs with data1 from Mirana, deployed 2019-11-16$/
+    );
+    // the type lane and the data lane were valid from genesis: there it stands at its deployment
+    expect(own('type')).toHaveAccessibleName(
+      /, type, bound to Type ID .* at block #0, 2019-11-16$/
+    );
+    expect(own('data')).toHaveAccessibleName(/, data, deployed 2019-11-16$/);
   });
 
   it('a tap pins a dot’s script version in the line under the timeline; a second tap clears it (R6)', () => {
@@ -246,9 +399,11 @@ describe('VmLaneTimeline', () => {
       name: 'Selected script deployment evidence',
     });
     expect(svg.compareDocumentPosition(readout) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // R14: the row's own "tap or hover" is the hint; the idle line does not repeat it.
+    // R14: the row's own "tap or hover" is the hint; the idle line does not repeat it. Re-pinned
+    // (polish lane H3): a type dot reads its binding's code cell, not the version's first one, so
+    // the line says "its code cell" (it said "its first code cell").
     expect(readout).toHaveTextContent(
-      /^a dot reads its script version, its first code cell and its block \(keyboard: focus it\)tap or hover$/
+      /^a dot reads its script version, its code cell and its block \(keyboard: focus it\)tap or hover$/
     );
     // a hover still names the version and keeps it once the pointer moves on, as before
     fireEvent.mouseEnter(xudt);

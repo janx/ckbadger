@@ -633,13 +633,29 @@ interface HardforkTimelineResponse {
 }
 
 // --- F2 charts group (R11 contract) ---
-/** How the script registry's versions are referenced with one hash_type (CH-41). */
+/** The known script versions of one hash_type lane (CH-41). */
 export interface HardforkHashTypeLaneF2 {
   hashType: 'type' | 'data1' | 'data2' | 'data';
-  /** Registered versions with at least one registered reference form of this hash_type. */
+  /**
+   * `type`: the known versions ever bound to a Type ID (polish lane H3, the chain's record). A data
+   * hash type: the known versions with at least one registered reference form of it.
+   */
   knownVersions: number;
-  /** Exact decimal: live cells whose lock or type references one of those forms. */
+  /** Exact decimal: live cells whose lock or type references the registry's forms of it. */
   liveReferences: string;
+}
+
+/** One binding of a known version to a Type ID (polish lane H3, (a)). */
+export interface HardforkTypeIdBinding {
+  /** The Type ID's reference: the hash a script names with hash type `type`. */
+  typeIdHash: string;
+  blockNumber: number;
+  timestampMs: number;
+  epochNumber: number;
+  /** The transaction that created the code cell holding the version under the Type ID. */
+  txHash: string;
+  txIndex: number;
+  outputIndex: number;
 }
 
 export interface HardforkScriptDeployment {
@@ -652,8 +668,16 @@ export interface HardforkScriptDeployment {
   blockNumber: number;
   timestampMs: number;
   epochNumber: number;
-  /** F2 charts group (R2b-b contract, CH-40/42): the hash types the version is registered under. */
+  /**
+   * F2 charts group (R2b-b contract, CH-40/42): the hash types the version is registered under. The
+   * data lanes read their own; the type lane reads `typeIdBindings` (polish lane H3).
+   */
   hashTypes?: Array<'type' | 'data1' | 'data2' | 'data'>;
+  /**
+   * Polish lane H3 (a): every binding of the version to a Type ID, in chain order (none when never
+   * bound). Typed optional as `hashTypes` is; the lanes refuse a deployment without it.
+   */
+  typeIdBindings?: HardforkTypeIdBinding[];
 }
 
 interface CursorQueryParams {
