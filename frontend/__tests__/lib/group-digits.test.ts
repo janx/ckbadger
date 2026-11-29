@@ -9,7 +9,10 @@ import { cutDecimal, cutRatio } from '@/components/charts/chart-model';
  * width (the readout row keeps the room of the longest), and every word was grouped by
  * `toLocaleString('en-US')`: about 15 µs a BigInt, 84 ms of the page's load in
  * `formatExactDecimal`, 40 in `cutDecimal`, 23 in `groupCount` (a CPU profile of one cold load).
- * The grouping writes exactly what `toLocaleString('en-US')` wrote.
+ * The grouping writes what `toLocaleString('en-US')` wrote for every whole number's digits; one
+ * output changed (READ-X X6): `groupCount(-0)` wrote "-0" through the locale and writes "0" now,
+ * which is right (a count of none has no sign). The equivalence below feeds digit strings, which
+ * cannot carry −0: the last test pins it.
  */
 
 /** A fixed sequence of whole numbers of 1 to 40 digits (a linear congruential generator). */
@@ -44,6 +47,13 @@ describe('groupDigits', () => {
   it('refuses what is not a whole number’s digits', () => {
     for (const bad of ['', '-1', '1.5', '0012', '1,000', ' 1'])
       expect(() => groupDigits(bad), bad).toThrow(/no whole number/);
+  });
+});
+
+describe('groupCount of −0', () => {
+  it('writes 0: a count of none has no sign (the locale wrote "-0")', () => {
+    expect(groupCount(-0)).toBe('0');
+    expect(groupCount(0)).toBe('0');
   });
 });
 
