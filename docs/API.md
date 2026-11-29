@@ -1265,7 +1265,30 @@ network store too), no re-sync:
 
 **Responses**
 
-- `HardforkTimelineResponse` — `network`, `tip_epoch`, `tip_block`, `events: Vec<HardforkEventResponse>` (with `resources: Vec<HardforkResourceResponse>`)
+- `HardforkTimelineResponse` — `network`, `tip_epoch`, `tip_block`, `events: Vec<HardforkEventResponse>` (with `resources: Vec<HardforkResourceResponse>`), `scriptDeployments`, `hashTypeLanes`, `liveUse`
+- `scriptDeployments[]` — one per known script version (the registry's, with a family) with a
+  code cell: its first code cell (`codeCellTxHash`, `codeCellOutputIndex`, `txIndex`,
+  `blockNumber`, `timestampMs`, `epochNumber`); `hashTypes`, the hash types the registry declares
+  its reference forms under, lane order; and `typeIdBindings`, every block where a code cell
+  holding it was created under a Type ID (the store's `type_id_deployments`, written by the
+  indexer and undone with its block), each `{ typeIdHash, blockNumber, timestampMs, epochNumber,
+txHash, txIndex, outputIndex }` with the code cell that made it (the first of its block among
+  the version's code cells whose type script hashes to the Type ID), in chain order. A version
+  bound twice has two; a binding with no such code cell is an error naming the version, the Type
+  ID and the block (polish lane H3).
+- `hashTypeLanes[]` — `{ hashType, knownVersions, liveReferences }`, one a hash type in lane
+  order `type`, `data1`, `data2`, `data`: `knownVersions` on `type` the known versions with a Type
+  ID binding, on a data hash type the known versions registered under it; `liveReferences` the
+  live cells that reference the registry's forms of that hash type (a cell using one as both lock
+  and type counts twice), an exact decimal.
+- `liveUse[]` — `{ hashType, knownVersions, severalReferences }`, one a hash type in lane order,
+  today's use at `tipBlock`: `knownVersions` the known versions some live cell runs with that hash
+  type (every observed reference form with a live cell resolved by the one resolver the scripts
+  routes use: a data form its own hash, a type form its Type ID's binding or its live code cells'
+  binary), `severalReferences` the forms with a live cell whose live code cells hold several
+  binaries, a known one among them (they run no one version, and none is counted for them). The
+  page says it as one sentence beside the lanes, never as dots on them (polish lane H3; lane O's
+  `liveHashTypes`, per version, put it on the lanes and was reverted).
 
 ---
 

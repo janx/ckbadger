@@ -5889,6 +5889,183 @@ async fn hardforks_counts_live_references_and_known_versions_per_hash_type() {
     );
 }
 
+/// Polish lane H3 (board 6, ask 1, (c)): today's use is a present-tense
+/// sentence beside the lanes, never a dot on them. `liveUse` says, per hash
+/// type, how many known versions live cells run with it at the response's tip
+/// (every observed reference form with a live cell resolved to what it runs by
+/// the one resolver, as lane O's reverted `liveHashTypes` did), and how many
+/// such forms run one of several binaries, a known one among them, so no one
+/// version (counted apart, never as a version). A version deployed at genesis
+/// that live cells run by data1 counts under data1 today (lane O's case); no
+/// deployment marker carries today's use, so nothing on the lanes can draw it.
+#[tokio::test]
+async fn hardforks_states_todays_use_of_the_known_versions_by_hash_type() {
+    use ckbadger_store::ScriptReferenceInfo;
+
+    let store = test_store();
+    let type_id = type_id_script(&[0x07; 32]);
+    let ref_a = ckbadger_common::script_hash(&type_id.0, 1, &type_id.1).to_vec();
+    let (v1, v2, v3, v4, unknown, unknown_two) = (
+        vec![0x01; 32],
+        vec![0x02; 32],
+        vec![0x03; 32],
+        vec![0x04; 32],
+        vec![0x05; 32],
+        vec![0x06; 32],
+    );
+    let (ref_c, ref_g) = (vec![0xc1; 32], vec![0x9a; 32]);
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_script_family(
+        "today",
+        &ScriptFamilyInfo {
+            family_id: "today".into(),
+            name: "Today".into(),
+            versions_count: 4,
+            ..Default::default()
+        },
+    );
+    for (version, registered, bindings) in [
+        // bound to a Type ID at 5; live cells name the Type ID
+        (&v1, vec![(ref_a.clone(), 1u8)], vec![(ref_a.clone(), 5i64)]),
+        // registered by data1; live cells use it so
+        (&v2, vec![(v2.clone(), 2u8)], vec![]),
+        // deployed at genesis, registered under no hash type; live cells use
+        // it by data1 and by data
+        (&v3, vec![], vec![]),
+        // run through a generic type reference whose live code cells hold it
+        // and a binary of no family
+        (&v4, vec![], vec![]),
+    ] {
+        batch.put_script_version(
+            version,
+            &ScriptVersionInfo {
+                version_hash: version.clone(),
+                family_id: Some("today".into()),
+                registered_references: registered,
+                type_id_deployments: bindings,
+                ..Default::default()
+            },
+        );
+    }
+    batch.put_script_version(
+        &unknown,
+        &ScriptVersionInfo {
+            version_hash: unknown.clone(),
+            ..Default::default()
+        },
+    );
+    put_binding_fixture_header(&mut batch, 0, 1_573_852_190_812, 0);
+    put_binding_fixture_header(&mut batch, 5, 1_700_000_000_000, 9);
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &v3,
+        0,
+        &[0x30; 32],
+        0,
+        0,
+        1_573_852_190_812,
+        None,
+    );
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &v1,
+        5,
+        &[0x10; 32],
+        0,
+        0,
+        1_700_000_000_000,
+        Some(&type_id),
+    );
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &v2,
+        5,
+        &[0x20; 32],
+        1,
+        0,
+        1_700_000_000_000,
+        None,
+    );
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &v4,
+        5,
+        &[0x40; 32],
+        2,
+        0,
+        1_700_000_000_000,
+        None,
+    );
+    batch.put_live_code_cell(&ref_g, &[0x40; 32], 0, &generic_code_cell_row(&v4));
+    batch.put_live_code_cell(&ref_g, &[0x60; 32], 0, &generic_code_cell_row(&unknown_two));
+    batch.commit().unwrap();
+    store
+        .put_script_reference_to_version_direct(1, &ref_a, &v1)
+        .unwrap();
+    for (hash_type, reference, lock_live, type_live) in [
+        (1u8, &ref_a, 5, 2),
+        (2u8, &v2, 3, 0),
+        (2u8, &v3, 1, 0),
+        (0u8, &v3, 4, 0),
+        (1u8, &ref_g, 2, 0),
+        // no live cell: runs nothing today
+        (1u8, &ref_c, 0, 0),
+        // a binary of no family: no known version
+        (2u8, &unknown, 9, 0),
+    ] {
+        store
+            .put_script_reference_info_direct(
+                hash_type,
+                reference,
+                &ScriptReferenceInfo {
+                    reference_hash: reference.clone(),
+                    hash_type,
+                    lock_cells_count: lock_live + 1,
+                    lock_live_cells_count: lock_live,
+                    type_cells_count: type_live,
+                    type_live_cells_count: type_live,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let mut config = test_config(store);
+    let rpc = MockServer::start().await;
+    mount_consensus_rpc(&rpc, mainnet_get_consensus_result()).await;
+    config.ckb_rpc_url = rpc.uri();
+    let app = create_router(config).await;
+    let (status, body) = get_json(&app, "/hardforks").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["tipBlock"], 5,
+        "today is the tip it was read at: {body}"
+    );
+    assert_eq!(
+        body["liveUse"],
+        serde_json::json!([
+            {"hashType": "type", "knownVersions": 1, "severalReferences": 1},
+            {"hashType": "data1", "knownVersions": 2, "severalReferences": 0},
+            {"hashType": "data2", "knownVersions": 0, "severalReferences": 0},
+            {"hashType": "data", "knownVersions": 1, "severalReferences": 0},
+        ]),
+        "{body}"
+    );
+    // nothing on the lanes reads today's use: the genesis version stays off
+    // the data1 lane (it is registered under no hash type and never bound)
+    for mark in body["scriptDeployments"].as_array().unwrap() {
+        assert!(mark.get("liveHashTypes").is_none(), "{mark}");
+    }
+    let v3_mark = body["scriptDeployments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|mark| mark["versionHash"] == format!("0x{}", hex::encode(&v3)))
+        .unwrap();
+    assert_eq!(v3_mark["hashTypes"], serde_json::json!([]), "{body}");
+    assert_eq!(v3_mark["typeIdBindings"], serde_json::json!([]), "{body}");
+    assert_eq!(body["hashTypeLanes"][1]["knownVersions"], 1, "{body}");
+}
+
 /// Lane rd/api-lock-names: a day's script counts count each script by its
 /// pair (code hash, hash type) and name it by its pair. A day that called the
 /// default lock (its code hash by `type`) once and the same code hash by
