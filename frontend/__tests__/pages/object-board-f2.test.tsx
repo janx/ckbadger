@@ -164,8 +164,11 @@ it('opens with one hero section — name, status, id, its life and the compositi
   const hero = within(header).getByRole('region', { name: 'Nervape 3x' });
   expect(within(hero).getByText('BTC+CKB')).toBeInTheDocument();
   expect(within(hero).getByText('Live')).toBeInTheDocument();
+  // re-pinned on purpose (polish lane Z, Z5; board 7, ask 2, ruled as recommended, (b)): the
+  // sentence says what CKB holds and that it names an inscription; "fully on-chain" claimed an image
+  // this page cannot check against Bitcoin
   const lede = within(hero).getByText(
-    'Fully on-chain: its record lives in a CKB cell, its image in a Bitcoin inscription.'
+    'Its record lives in a CKB cell, which names a Bitcoin inscription for its image.'
   );
   // re-pinned with readability R4 (lane B7): on the measure, 76 characters (was max-w-[560px])
   // re-pinned with readability R3 / R4 (lane B7): a lede is a sentence that explains, the
@@ -516,7 +519,8 @@ it('reads the name, status, composition and summary before the media, in DOM ord
     screen.getByRole('heading', { level: 1, name: 'Nervape 3x' }),
     within(header).getByText('Live'),
     within(header).getByText('BTC+CKB'),
-    within(header).getByText(/^Fully on-chain: /),
+    // re-pinned on purpose (polish lane Z, Z5): the BTC+CKB sentence begins with its record
+    within(header).getByText(/^Its record lives in a CKB cell, /),
   ])
     expect(before(first, media), first.textContent ?? '').toBe(true);
   // From md up the media still takes the left column beside the title.
