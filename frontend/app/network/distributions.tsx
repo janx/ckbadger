@@ -71,6 +71,14 @@ function grouping<K extends 'hosting' | 'releases'>(
  */
 const BAR_LIST =
   'text-small grid w-fit max-w-full grid-cols-[minmax(0,max-content)_90px_max-content] items-center gap-x-2.5 gap-y-1';
+/**
+ * The software list's grid (lane L3, L5; closing P2-2, E6): `BAR_LIST` below sm, a phone's form;
+ * from sm it uses the row it stands in (principle 6, docs/RESPONSIVE_LAYOUT.md): the names' column
+ * as wide as the widest name, the bar's track the rest of the row (it was 90 px of a 1,232 px row,
+ * the list 345 px, and 14, 6, 6, 4 and 7 looked alike), each count right-aligned by its bar in a box
+ * as wide as the widest (the largest release's, the scale's top), the last on the frame's edge.
+ */
+const VERSION_LIST = `${BAR_LIST} sm:w-full sm:grid-cols-[minmax(0,max-content)_minmax(90px,1fr)_max-content]`;
 
 /**
  * A row's three cells: its name (cut where wider than the line, whole in its title), its bar on
@@ -239,7 +247,7 @@ function VersionList({ rows }: { rows: readonly VersionRow[] }) {
   // the largest release is the first row, and no build is larger than its release
   const max = rows[0].count;
   return (
-    <ul aria-label="Client versions" className={BAR_LIST}>
+    <ul aria-label="Client versions" className={VERSION_LIST}>
       {rows.map((row, i) => (
         <li key={row.key} data-version-row={row.key} className="contents">
           <BarCells

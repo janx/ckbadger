@@ -476,8 +476,18 @@ describe('Network board (F2 charts)', () => {
     render(wrap(<NetworkDistributions />));
     const section = await screen.findByRole('region', { name: 'Which software they run' });
     const list = within(section).getByRole('list', { name: 'Client versions' });
-    // one grid for every row: the names' column is the widest name, then a 90 px bar, then counts
-    expect(list).toHaveClass('grid', 'w-fit', 'grid-cols-[minmax(0,max-content)_90px_max-content]');
+    // one grid for every row: the names' column is the widest name, then a 90 px bar, then counts.
+    // Re-pinned on purpose (lane L3, L5; closing P2-2, E6, principle 6): that is its phone's form,
+    // below sm; from sm the list takes its row (it stood 345 px wide in a 1,232 px row, its bars
+    // too short to compare) and the bar's track takes the room, each count set right by its bar,
+    // the last on the frame's edge
+    expect(list).toHaveClass(
+      'grid',
+      'w-fit',
+      'grid-cols-[minmax(0,max-content)_90px_max-content]',
+      'sm:w-full',
+      'sm:grid-cols-[minmax(0,max-content)_minmax(90px,1fr)_max-content]'
+    );
     const rows = within(list).getAllByRole('listitem');
     for (const row of rows) expect(row).toHaveClass('contents');
     // re-pinned on purpose (polish 2026-11-26, 3.8): a release stands as a row with its count, the
