@@ -37,7 +37,7 @@ vi.mock('@/lib/api', () => ({
     getActivityTypeBreakdownChart: vi.fn(),
     getActiveAddressesChart: vi.fn(),
     getCkbVolumeChart: vi.fn(),
-    getHardforks: vi.fn(),
+    getHardforkEvents: vi.fn(),
   },
 }));
 
@@ -294,7 +294,7 @@ describe('ChartsPage', () => {
     vi.mocked(api.getActivityTypeBreakdownChart).mockResolvedValue(mockStackedAreaResponse);
     vi.mocked(api.getActiveAddressesChart).mockResolvedValue(mockChartResponse);
     vi.mocked(api.getCkbVolumeChart).mockResolvedValue(mockChartResponse);
-    vi.mocked(api.getHardforks).mockResolvedValue(mockHardforkTimeline);
+    vi.mocked(api.getHardforkEvents).mockResolvedValue(mockHardforkTimeline);
   });
 
   it('renders the charts overview with its title and chart sections', async () => {

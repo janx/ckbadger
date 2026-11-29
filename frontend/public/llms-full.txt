@@ -101,7 +101,7 @@ API:
   stand in for the current DAO inventory.
 - Chain switches and upgrades: `/forks`, `/forks/overview`,
   `/forks/{fork_point_height}/{orphan_hash_prefix8}` (fork point + first 8 hex of the first dropped
-  block) and `/hardforks` expose
+  block), `/hardforks` and `/hardforks/events` (the events alone) expose
   recorded local reorg events, branch/uncle fate and hardfork chronology. A recorded branch
   adoption can differ from today's canonical branch; uncles are chain history, not a count of this
   node's observed switches.

@@ -51,7 +51,7 @@ import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
 import { isAwaited } from '@/lib/query-state';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { transfersOf } from '@/lib/version-change';
-import { mnftItemName, mnftTokenName } from '@/lib/mnft-name';
+import { mnftItemName, mnftTokenName, mnftTokenNumber } from '@/lib/mnft-name';
 
 export function MnftTokenIdentity({ id }: { id: string }) {
   const bytes = hexBytes(id, 'm-NFT token ID');
@@ -287,7 +287,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
   const classHref = getMnftClassDetailHref(item.class.classId);
   const className = item.class.name ?? 'm-NFT class';
   // The token's name, by the one writer of it (READ-S S7: its class's list and feed wrote "#1400"
-  // where this h1 wrote "#1,400"; a class with no on-chain name: its index alone)
+  // where this h1 wrote "#1,400"; a class with no on-chain name: "m-NFT #1,400", polish lane Z, Z4)
   const tokenName = mnftTokenName(item.class.name, item.tokenIndex);
   const historyState = (
     <AssetReadState error={versions.error} read={versions} label="cell versions" />
@@ -368,7 +368,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
             <div className={PROPERTY_ROW} style={PROPERTY_COLUMNS}>
               <dt className="text-text-dim">Number</dt>
               <dd className="text-text-bright">
-                {mnftTokenName(null, item.tokenIndex)}{' '}
+                {mnftTokenNumber(item.tokenIndex)}{' '}
                 <span className="text-text-dim">
                   of <AssetCount value={item.class.issued} /> {eventWord('m-nft', 'create')} ·{' '}
                   <AssetCount value={item.class.total} /> planned
@@ -511,8 +511,10 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               label: 'CKB held in its cell',
               value: history ? (
                 current ? (
+                  // the page's one exact amount, its subject's (polish lane Z, Z6; board 5, ask 2;
+                  // R5 and ruling 4): it was a summary, exact only in a hover
                   <CkbAmount
-                    form="summary"
+                    form="exact"
                     shannons={BigInt(current.capacity)}
                     signed={false}
                     tone="plain"

@@ -307,6 +307,24 @@ describe('the cell’s life in one sentence, in the state it is in', () => {
   });
 });
 
+// Polish lane Z, Z5 (board 7, ask 2, ruled as recommended, (b)): beside the plate that says "this
+// page cannot check the picture against Bitcoin", the BTC+CKB sentence said "Fully on-chain: … its
+// image in a Bitcoin inscription", more than the page knows. It says what CKB holds (the record, in
+// a CKB cell) and that the cell names an inscription for its image; a tier whose content is in CKB
+// cells keeps "fully on-chain"; the off-chain tiers say where the record points, as they did.
+it('says a BTC+CKB object’s cell names its inscription, and claims on-chain only for CKB content', () => {
+  expect(COMPOSITION_SENTENCES.btc_ckb).toBe(
+    'Its record lives in a CKB cell, which names a Bitcoin inscription for its image.'
+  );
+  expect(COMPOSITION_SENTENCES.btc_ckb).not.toMatch(/on-chain|its image in/i);
+  expect(COMPOSITION_SENTENCES.pure_ckb).toBe(
+    'Fully on-chain: its record and its content both live in CKB cells.'
+  );
+  // the owner's length: no longer than the sentence it replaces (83 characters), so the lede keeps
+  // its lines on a phone (42 characters a line at 390)
+  expect(COMPOSITION_SENTENCES.btc_ckb.length).toBeLessThanOrEqual(83);
+});
+
 it('pairs every composition tier with one sentence and keeps Live one style', () => {
   expect(Object.keys(COMPOSITION_SENTENCES)).toHaveLength(6);
   const { rerender } = render(<LiveBadge live protocol="spore" />);

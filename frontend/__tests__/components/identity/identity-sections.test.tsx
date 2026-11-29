@@ -166,12 +166,14 @@ describe('DotcellRoles (ID-DC4)', () => {
   it('shows owner and manager cards and every owner so far, newest last', () => {
     render(<DotcellRoles protocol={dotcellHistory()} ownerNameCount={1} />);
     const section = screen.getByRole('region', { name: 'Owner and manager' });
-    // Phase 5 (A6): the roles, run on the two it names; the storage note stays beside.
+    // Phase 5 (A6): the roles, run on the two it names. Re-pinned on purpose (polish lane P3, the
+    // closing review's P2-3): how the name's cell stores a role ("stored as 20-byte lock-hash
+    // prefixes in the name's cell") is the evidence tier's, where the name cell data's owner and
+    // manager fields say it; the heading carries no note.
     const heading = within(section).getByRole('heading', { name: 'Roles owner · manager' });
     expectPrompt(heading, 'Roles', 'owner · manager');
-    expect(promptNote(heading)).toHaveTextContent(
-      "stored as 20-byte lock-hash prefixes in the name's cell"
-    );
+    expect(() => promptNote(heading)).toThrow(/no right-prompt note/);
+    expect(section).not.toHaveTextContent(/stored as|lock-hash prefix/);
     const owner = within(section).getByLabelText('Owner · holds the name');
     expect(owner).toHaveTextContent('since 2026-09-23');
     // Re-pinned on purpose (polish lane H, 2.3): a card says what its role does and since when;

@@ -12,7 +12,7 @@ vi.mock('@/lib/api', () => ({
     getHodlWaveChart: vi.fn(),
     getHashRateChart: vi.fn(),
     getNetworkStats: vi.fn().mockResolvedValue({ syncStatus: { chartDataMayBeIncomplete: false } }),
-    getHardforks: vi.fn().mockResolvedValue({ events: [] }),
+    getHardforkEvents: vi.fn().mockResolvedValue({ events: [] }),
     getBlocksByDay: vi.fn(),
   },
 }));

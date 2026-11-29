@@ -46,7 +46,7 @@ import { isBadRequestApiError } from '@/lib/api-errors';
 import { ReadFailure } from '@/components/read-failure';
 import { useParams } from '@/src/navigation';
 import { POOL_POLL_INTERVAL_MS, poolRefetchInterval } from '@/lib/pool-polling';
-import { getIdentityItemDetailHref, getScriptDetailHref } from '@/lib/detail-routes';
+import { getScriptDetailHref, itemPageHref } from '@/lib/detail-routes';
 import { formatUtc8Date } from '@/lib/utils';
 import { CLASS_KEYS } from '@/lib/design-tokens';
 import type { PaletteKey } from '@/lib/palette';
@@ -458,7 +458,14 @@ function AddressDetailPageContent({ addr }: { addr: string }) {
                         key={n.identityId}
                         className="border-row-rule text-small flex flex-wrap justify-between gap-2 border-b py-2"
                       >
-                        <Link look="key" href={getIdentityItemDetailHref('dotcell', n.identityId)}>
+                        <Link
+                          look="key"
+                          href={itemPageHref({
+                            kind: 'identity',
+                            standard: 'dotcell',
+                            id: n.identityId,
+                          })}
+                        >
                           {n.name}
                         </Link>
                         <span className="text-text-dim">

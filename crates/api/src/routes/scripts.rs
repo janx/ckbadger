@@ -2090,16 +2090,65 @@ fn script_history(
                 hex::encode(version_hash)
             )));
         }
-        for deployment in &response.deployments {
+        // The version's code cells as the Type ID entry reading reads them
+        // (polish lane H3, fix rounds: one reading for this route and
+        // `/hardforks`, `utils::type_id_entries`; each asks its own question).
+        let candidates = response
+            .deployments
+            .iter()
+            .map(|deployment| {
+                let decode = |hex_hash: &str| {
+                    hex::decode(hex_hash.trim_start_matches("0x"))
+                        .map_err(|e| ApiError::internal(e.to_string()))
+                };
+                Ok(crate::utils::type_id_entries::EntryCandidate {
+                    tx_hash: decode(&deployment.code_cell_tx_hash)?,
+                    output_index: i16::try_from(deployment.code_cell_output_index).map_err(
+                        |_| {
+                            ApiError::internal(format!(
+                                "code cell output index {} exceeds i16",
+                                deployment.code_cell_output_index
+                            ))
+                        },
+                    )?,
+                    block: deployment.created_at_block,
+                    tx_index: u32::try_from(deployment.created_tx_index).map_err(|_| {
+                        ApiError::internal(format!(
+                            "code cell 0x{}:{} transaction index {} is negative",
+                            deployment.code_cell_tx_hash,
+                            deployment.code_cell_output_index,
+                            deployment.created_tx_index
+                        ))
+                    })?,
+                    type_script_hash: deployment
+                        .type_reference_hash
+                        .as_deref()
+                        .map(|hash| {
+                            <[u8; 32]>::try_from(decode(hash)?).map_err(|_| {
+                                ApiError::internal(format!(
+                                    "type script hash {hash} is not 32 bytes"
+                                ))
+                            })
+                        })
+                        .transpose()?,
+                })
+            })
+            .collect::<Result<Vec<_>, ApiRouteError>>()?;
+        for (deployment, candidate) in response.deployments.iter().zip(&candidates) {
             let mut references: Vec<(String, String)> = Vec::new();
             if let Some(type_hash) = &deployment.type_reference_hash {
-                let raw = hex::decode(type_hash.trim_start_matches("0x"))
-                    .map_err(|e| ApiError::internal(e.to_string()))?;
-                if info
-                    .type_id_deployments
-                    .iter()
-                    .any(|(hash, block)| hash == &raw && *block == deployment.created_at_block)
-                {
+                // a "deployed by type" marker: every code cell one of the
+                // version's Type ID entries stands for (a block can create
+                // several under its Type ID; each is a deployment, with its
+                // own consumption)
+                if info.type_id_deployments.iter().any(|(reference, block)| {
+                    crate::utils::type_id_entries::type_id_entry_cells(
+                        &candidates,
+                        reference,
+                        *block,
+                    )
+                    .contains(&candidate)
+                }) {
                     references.push((type_hash.clone(), "type".to_string()));
                 }
             }

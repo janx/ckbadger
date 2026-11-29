@@ -57,9 +57,16 @@ type Built = ItemFeedHeadline & { said: ReadonlySet<string> };
 const actionKey = (protocol: string, action: string) => `${protocol}:${action}`;
 
 /**
- * What a feed's own headline says of a row's protocol actions (`protocol:action`), which the row's
- * lines therefore do not name again (polish lane S, item 4):
+ * What a row's headline says of its protocol actions (`protocol:action`), which the row's lines
+ * therefore do not name again (polish lane S, item 4; lane L3, L4): a line is unnamed exactly where
+ * its headline says it, by what the headline was built from.
  *
+ * - the activity's own (`of: 'activity'`, a row headed by none of a feed's words: the global feed,
+ *   the home feed, a block's, an address's, a token's): it is built from the activity's primary
+ *   action, and it says that action's line, the primary and every action that reads alike with it;
+ *   their count stands after their facts, or, where the line has none, after the headline itself
+ *   (".bit · Registered ×18": it read ".bit · Registered · .bit · Registered ×17"). An action that
+ *   reads otherwise (another amount, another channel) is a line of its own, named;
  * - an item's (`of: 'item'`): the actions it was built from (`SayingHeadline.said`, READ-S S1),
  *   every line of them unnamed, its facts kept;
  * - a collection's (`of: 'collection'`): it is built from its counts, so it says no action; a line
@@ -70,12 +77,33 @@ const actionKey = (protocol: string, action: string) => `${protocol}:${action}`;
  *   say every action of its protocol, and "Transferred 1" stood alone).
  */
 export type HeadlineSays =
+  | { of: 'activity' }
   | { of: 'item'; actions: ReadonlySet<string> }
   | { of: 'collection'; repeats: ReadonlyMap<string, number> };
 
-/** Whether a feed's headline says a row's line of `count` actions alike of `action`. */
-export function headlineSaysLine(says: HeadlineSays, action: string, count: number): boolean {
-  return says.of === 'item' ? says.actions.has(action) : says.repeats.get(action) === count;
+/** The activity's own headline: what a row says where no feed heads it with its own words. */
+export const ACTIVITY_HEADLINE_SAYS: HeadlineSays = { of: 'activity' };
+
+/** A row's line, as a headline's rule reads it: the actions alike that it stands for. */
+export interface SaidLine {
+  /** Their action, `protocol:action`. */
+  action: string;
+  /** How many actions alike it stands for ("×k"). */
+  count: number;
+  /** Whether one of them is the activity's primary action, the one its own headline names. */
+  primary: boolean;
+}
+
+/** Whether a row's headline says a line of its actions (`HeadlineSays`). */
+export function headlineSaysLine(says: HeadlineSays, line: SaidLine): boolean {
+  switch (says.of) {
+    case 'activity':
+      return line.primary;
+    case 'item':
+      return says.actions.has(line.action);
+    case 'collection':
+      return says.repeats.get(line.action) === line.count;
+  }
 }
 
 /** How a feed's rows name an item's protocol actions. */

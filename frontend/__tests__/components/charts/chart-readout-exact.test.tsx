@@ -16,7 +16,7 @@ vi.mock('@/lib/api', () => ({
     getKnowledgeSizeChart: vi.fn(),
     getTotalSupplyChart: vi.fn(),
     getNetworkStats: vi.fn().mockResolvedValue({ syncStatus: { chartDataMayBeIncomplete: false } }),
-    getHardforks: vi.fn().mockResolvedValue({ events: [] }),
+    getHardforkEvents: vi.fn().mockResolvedValue({ events: [] }),
   },
 }));
 vi.mock('@/components/layout/header', () => ({ Header: () => <div>Header</div> }));

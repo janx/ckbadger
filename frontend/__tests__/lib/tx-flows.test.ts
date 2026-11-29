@@ -384,7 +384,9 @@ describe('txFlows', () => {
   });
 
   it('keys objects and identities by what they are', () => {
-    expect(flowKey({ kind: 'object', objectId: '0xo1', delta: 1 })).toBe('object:0xo1');
+    expect(flowKey({ kind: 'object', role: 'spore', objectId: '0xo1', delta: 1 })).toBe(
+      'object:0xo1'
+    );
     expect(
       flowKey({ kind: 'identity', standard: 'dotbit', identityId: 'a.bit', delta: -1, name: null })
     ).toBe('identity:dotbit:a.bit');
@@ -477,6 +479,7 @@ describe('sideWeights: a ribbon’s weight never stands for a fee (closing P1-1)
   });
   const object = (delta: number): ItemDelta => ({
     kind: 'object',
+    role: 'spore',
     objectId: `0x${'5e'.repeat(32)}`,
     delta,
     collection: { id: `0x${'ee'.repeat(32)}`, name: 'Nervape Original' },
@@ -1192,6 +1195,7 @@ describe('onlyTheFeeChangedHands: the fee’s figure stays at its payer only the
   });
   const object = (delta: number): ItemDelta => ({
     kind: 'object',
+    role: 'spore',
     objectId: `0x${'5e'.repeat(32)}`,
     delta,
     collection: { id: `0x${'ee'.repeat(32)}`, name: 'Nervape Original' },

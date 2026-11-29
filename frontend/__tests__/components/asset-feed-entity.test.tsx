@@ -315,9 +315,13 @@ describe('an m-NFT class’s page: a row names this class’s object, as its lis
     }
   });
 
-  it('names a class’s token by its index alone where the class has no name', () => {
+  // re-pinned on purpose (polish lane Z, Z4): a class with no name names its token "m-NFT #7",
+  // one noun and its number; a phone's line keeps the number alone (the page's title names it)
+  it('names a class’s token "m-NFT #7" where the class has no name, its number alone on a phone', () => {
     const o = classObject(CLASS, 7, 1) as Extract<ItemDelta, { kind: 'object' }>;
-    expect(mnftItemName(null, o)).toBe('#7');
+    expect(mnftItemName(null, o)).toBe('m-NFT #7');
+    expect(mnftItemName(null, o, 'number')).toBe('#7');
+    expect(mnftItemName('Non-Fungible Santa Claus', o, 'number')).toBe('#7');
     expect(() => mnftItemName('X', { ...o, tokenIndex: undefined })).toThrow(
       'states no tokenIndex'
     );
@@ -954,18 +958,18 @@ describe('a collection’s page counts only other collections’ objects as thei
       l.querySelector('[data-role="objects-elsewhere"]')?.textContent?.replace(/\s+/g, ' ');
     // the party that gave the cluster's cell and the other cluster's spore: the cell on its line
     // by its name, the spore counted
+    // re-pinned on purpose (lane L3, L2): on the cluster's own page its cell is text, never a link
+    // to the page it stands on
     const giver = line('25');
-    expect(giver.querySelector(`a[href$="/clusters/${CLUSTER_ID}"]`)).toHaveTextContent(
-      'the cluster’s cell'
-    );
+    expect(giver.querySelector(`a[href$="/clusters/${CLUSTER_ID}"]`)).toBeNull();
+    expect(giver).toHaveTextContent(/the cluster’s cell departed/);
     expect(elsewhere(giver)).toBe('1 object of other collections →');
     // the party that got the minted spore, the cell and the other spore: the cell is the batch's
     // second object of this collection, opened in place, never counted as another collection's
     const getter = line('26');
     expect(elsewhere(getter)).toBe('1 object of other collections →');
     fireEvent.click(within(getter).getByRole('button', { name: /^\+1\smore\sobject$/ }));
-    expect(getter.querySelector(`a[href$="/clusters/${CLUSTER_ID}"]`)).toHaveTextContent(
-      'the cluster’s cell'
-    );
+    expect(getter.querySelector(`a[href$="/clusters/${CLUSTER_ID}"]`)).toBeNull();
+    expect(getter).toHaveTextContent(/the cluster’s cell arrived/);
   });
 });

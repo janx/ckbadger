@@ -13,11 +13,7 @@ import { ParticipantRefView } from '@/components/participant-ref';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import type { GlobalActivity, ParticipantInfo } from '@/lib/api';
 import { CLASS_COLORS, FLOW_COLORS, type AssetClass } from '@/lib/design-tokens';
-import {
-  getIdentityItemDetailHref,
-  getObjectDetailHref,
-  getTokenDetailHref,
-} from '@/lib/detail-routes';
+import { itemDeltaHref } from '@/lib/detail-routes';
 import { formatCount } from '@/lib/format-count';
 import { unitNode } from '@/components/ui/units';
 import {
@@ -193,22 +189,18 @@ function assetName(asset: FlowAsset, size: ShortSize): string {
   }
 }
 
-function assetHref(asset: FlowAsset): string | null {
-  switch (asset.kind) {
-    case 'ckb':
-      return null;
-    // lane W: the Nervos DAO node links nowhere. It names the script the deposit cells' type runs,
-    // not an asset with a page; a link would draw it as the parties' addresses are drawn, and it is
-    // no party (the cells and their script are on the sheets below)
-    case 'dao-deposit':
-      return null;
-    case 'token':
-      return getTokenDetailHref(asset.item.typeScriptHash);
-    case 'object':
-      return getObjectDetailHref(asset.item.objectId);
-    case 'identity':
-      return getIdentityItemDetailHref(asset.item.standard, asset.item.identityId);
-  }
+/**
+ * An asset's page: CKB has none; an item's is the one builder's, from what the API says of it
+ * (fix round 3, READ-L3 L3-3: every object went to /objects/<id>, an m-NFT token's id to the
+ * not-an-id page); none for an object the API cannot name yet (`role: null`), drawn as text. The
+ * Nervos DAO node of a deposit's flow (lane W) links nowhere either: it names the script the
+ * deposit cells' type runs, not an asset with a page; a link would draw it as the parties'
+ * addresses are drawn, and it is no party (the cells and their script are on the sheets below).
+ */
+function assetHref(asset: FlowAsset, at: string): string | null {
+  return asset.kind === 'ckb' || asset.kind === 'dao-deposit'
+    ? null
+    : itemDeltaHref(asset.item, at);
 }
 
 /**
@@ -548,13 +540,16 @@ function Plate({
   flow,
   size,
   plateRef,
+  at,
 }: {
   asset: FlowAsset;
   flow: TxFlow;
   size: ShortSize;
   plateRef?: Ref<HTMLDivElement>;
+  /** Where the flow was read (`transaction 0x…`), named where its item cannot be linked. */
+  at: string;
 }) {
-  const href = assetHref(asset);
+  const href = assetHref(asset, at);
   const name = assetName(asset, size);
   // The flow's total, where no one end states it (polish lane H2, finding 2.3): a side of one end
   // is the whole (a lone giver's amount, what was minted to the receivers), and the plate said it
@@ -585,12 +580,16 @@ function Plate({
           <CompositionBadge tier={asset.item.composition} size="sm" />
         )}
       </span>
-      {asset.kind === 'object' && (
-        // the object's id is a link, at the plate's 13 px (lane P1, the ink and size roles: 12)
-        <Link look="inline" href={getObjectDetailHref(asset.item.objectId)}>
+      {asset.kind === 'object' &&
+        // the object's id is a link to the plate's own page, at the plate's 13 px (lane P1, the
+        // ink and size roles: 12); text where the object has none
+        (href ? (
+          <Link look="inline" href={href}>
+            <ShortId value={asset.item.objectId} kind="hash" size={size} />
+          </Link>
+        ) : (
           <ShortId value={asset.item.objectId} kind="hash" size={size} />
-        </Link>
-      )}
+        ))}
       {showTotal && (
         <span data-flow-total>
           <Amount asset={asset} amount={flow.total} size={size} />{' '}
@@ -663,7 +662,9 @@ function RibbonStrip({
   stepsOf,
   onlyTheFee,
   onHover,
+  at,
 }: {
+  at: string;
   flow: TxFlow;
   /** The Nervos DAO steps an end of this flow carries (`stepsAt`). */
   stepsOf: (flow: TxFlow, end: FlowEnd) => DaoStep[] | null;
@@ -808,7 +809,7 @@ function RibbonStrip({
           onMouseEnter={() => onHover?.({ t: 'asset', asset: flow.asset })}
           onMouseLeave={() => onHover?.(null)}
         >
-          <Plate asset={flow.asset} flow={flow} size="row" plateRef={plateRef} />
+          <Plate asset={flow.asset} flow={flow} size="row" plateRef={plateRef} at={at} />
         </div>
       </div>
       {column(right, 'to')}
@@ -822,7 +823,9 @@ function ListStrip({
   stepsOf,
   onlyTheFee,
   onHover,
+  at,
 }: {
+  at: string;
   flow: TxFlow;
   /** The Nervos DAO steps an end of this flow carries (`stepsAt`). */
   stepsOf: (flow: TxFlow, end: FlowEnd) => DaoStep[] | null;
@@ -892,7 +895,7 @@ function ListStrip({
           onMouseEnter={() => onHover?.({ t: 'asset', asset: flow.asset })}
           onMouseLeave={() => onHover?.(null)}
         >
-          <Plate asset={flow.asset} flow={flow} size={size} />
+          <Plate asset={flow.asset} flow={flow} size={size} at={at} />
         </div>
       </div>
       <span className="eyebrow text-text-dim text-meta">to</span>
@@ -971,7 +974,13 @@ export function WhatMoved({
       <div ref={ref} className="divide-row-rule flex min-w-0 flex-col divide-y px-3">
         {flows.map((flow) => (
           <div key={flow.key} className="py-4">
-            <Strip flow={flow} stepsOf={stepsOf} onlyTheFee={onlyTheFee} onHover={onHover} />
+            <Strip
+              flow={flow}
+              stepsOf={stepsOf}
+              onlyTheFee={onlyTheFee}
+              onHover={onHover}
+              at={`transaction ${hash}`}
+            />
           </div>
         ))}
         {/* The Nervos DAO steps of owners whose CKB did not change (lane exactness, part B6, the

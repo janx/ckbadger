@@ -306,6 +306,27 @@ describe('ActivityFeed', () => {
     expect(row).not.toHaveTextContent('+1 more');
   });
 
+  // Lane L3 (L4): the home feed draws the global feed's rows, under the activity's own headline,
+  // and says a step alike to its primary once with its count (it read "DAO Withdraw Request ·
+  // 26,050 CKB · deposited at #19,695,550 · DAO Withdraw Request · 26,050 CKB · deposited at …")
+  it('says a step alike to its headline’s once, with its count', async () => {
+    const twice = activityRead({
+      ...feedSamples.daoWithdrawRequest,
+      protocolActions: [
+        ...feedSamples.daoWithdrawRequest.protocolActions,
+        ...feedSamples.daoWithdrawRequest.protocolActions,
+      ],
+    });
+    server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json([twice])));
+    render(<ActivityFeed />);
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    const head = (rows()[0] as HTMLElement).querySelector('[data-role="head-main"]')!;
+    expect(head.textContent!.replace(/\s+/g, ' ')).toMatch(
+      /^DAO Withdraw Request · 26,050 CKB · deposited at #19,695,550 ×2( · |$)/
+    );
+    expect(head.textContent!.match(/DAO Withdraw Request/g)).toHaveLength(1);
+  });
+
   it('shows an unreadable DAO step as an error in its row, naming the tx', async () => {
     const broken = activityRead({
       ...feedSamples.daoWithdrawRequest,

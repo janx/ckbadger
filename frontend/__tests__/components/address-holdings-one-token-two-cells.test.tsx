@@ -22,8 +22,13 @@ describe('the holdings of a lock holding both cells of one m-NFT token id', () =
       http.get('/api/:network/v1/addresses/:addr/cells', () => HttpResponse.json(objects))
     );
     render(<AddressHoldingsSection holdings={answer} />);
-    // the section's count of live cells, and the one collection's object count
-    expect(screen.getByRole('heading', { name: /Holdings/ })).toHaveTextContent('2 cells');
+    // the one collection's object count. Re-pinned on purpose (lane Y, Y2): the section's heading
+    // runs on no count (the live cells, "2 cells", are the head's status strip's), and the
+    // objects' note counts their collection, never their cells or the objects the strip counts
+    expect(screen.getByRole('heading', { name: 'Holdings' })).not.toHaveTextContent(/cells?/);
+    expect(
+      screen.getByRole('heading', { name: /Objects$/ }).nextElementSibling!.textContent
+    ).toMatch(/^1 collection · .+ CKB held$/);
     const group = answer.objectCollections[0];
     const row = document.querySelector(`[data-collection-row="${group.name}"]`) as HTMLElement;
     expect(row).not.toBeNull();

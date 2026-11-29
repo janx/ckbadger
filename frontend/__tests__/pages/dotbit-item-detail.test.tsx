@@ -198,8 +198,19 @@ it('keeps recycled identity history while showing no live capacity', async () =>
   vi.mocked(api.getItemCellVersions).mockResolvedValue(cells);
   render(<Page identityId={evidence.itemId} />);
   expect(await screen.findByText('Recycled')).toBeInTheDocument();
-  expect(await screen.findByText('no live cell')).toBeInTheDocument();
-  expect(screen.getAllByText('0').length).toBeGreaterThan(0);
+  // re-pinned on purpose (lane Y, Y2): the lede says no cell holds it ("no CKB cell holds it now"), so the CKB held fact
+  // reads its 0 alone (it said "0 CKB · no live cell" too)
+  expect(await screen.findByTestId('identity-state-sentence')).toHaveTextContent(
+    /no CKB cell holds it now/
+  );
+  // re-pinned on purpose again (lane Y's fix round, READ-Y 2): where the lede says no cell holds
+  // it, the head has no CKB held fact ("0 CKB" said it twice, and of a cell that cannot exist)
+  expect(
+    within(screen.getByRole('region', { name: 'Metrics' })).queryByText('CKB held in its cell', {
+      selector: 'dt',
+    })
+  ).toBeNull();
+  expect(screen.queryByText('no live cell')).toBeNull();
   expect(screen.getByLabelText('Raw item evidence')).toBeInTheDocument();
   // Readability R8 (lane p-assets): the head says the state in words, as the page's lede; the
   // standard's sentence ("The name and everything about it live in one CKB cell.") contradicted it

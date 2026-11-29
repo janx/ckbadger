@@ -136,6 +136,8 @@ Spore Transfer                                       <- Layer 3
   Bob:   +0.001 CKB, Spore #abc arrived              <- Layer 1 + 2
 ```
 
+A participant with no change at all (no CKB, no occupied bytes, no item, no role, not named by a note) is folded into one line, "+N participants with no change", that opens in place, while a participant with a role is never folded; the transaction page's "what moved" names such participants under the same words.
+
 **Per-participant view (address feed):**
 
 Filtered to one participant, with TX-level context:

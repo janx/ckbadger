@@ -224,9 +224,9 @@ function MnftLine({ item }: { item: Extract<CellInventoryItem, { kind: 'm-nft' }
   return (
     <Line
       mark="objects"
-      // a class with no on-chain name: the token's name is its number alone, and the line carries
-      // the noun nothing else on it says (READ-S2 S2-7: "This cell is #7")
-      lead={d ? (d.class.name === null ? 'This cell is m-NFT' : 'This cell is') : 'This cell is an'}
+      // a class with no on-chain name: the token's name carries the noun itself, "m-NFT #7" (polish
+      // lane Z, Z4; READ-S2 S2-7 had the lead carry it when the name was "#7" alone)
+      lead={d ? 'This cell is' : 'This cell is an'}
       href={item.href}
       name={
         d ? (

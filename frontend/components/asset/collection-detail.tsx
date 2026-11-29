@@ -556,9 +556,9 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
       : []),
   ];
   // Lane D2 (PB-13): the live count and the CKB held are the head's figure and bar, said once; the
-  // metrics row keeps the standard, the holders and the activities.
+  // metrics row keeps the holders and the activities. The standard is the page's h1 (polish lane
+  // Y, Y2; reviewer D's D4: "Standard .bit Cell" repeated the h1, a stat that told nothing new).
   const identityMetrics: AssetMetric[] = [
-    { label: 'Standard', size: 'body', value: formatStandard(data.standard) },
     { label: 'Holders', value: data.holdersCount.toLocaleString('en-US') },
     ...(data.activitiesCount === null
       ? []
@@ -603,6 +603,11 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
     </div>
   );
   const objectsKind = kind !== 'identity';
+  // The collection's own id, as the API's answer names it (lane L3, L3): the page asks with its
+  // address's id as written, which the API reads with or without its `0x` and in either case, and
+  // writes the id its answer gives, as the transaction page writes its answer's hash (an address
+  // without `0x` threw at the head's id: "HeadId: b09a7b… is not a hex id")
+  const collectionId = data.collectionId;
   // the items' protocol, whose words the page says for their events (lib/event-words.ts)
   const itemsProtocol: ThingProtocol =
     kind === 'spore' ? 'spore' : kind === 'object' ? 'm-nft' : standardProtocol(data.standard);
@@ -638,7 +643,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
       identity={
         kind === 'identity' ? undefined : (
           <HeadId
-            value={id}
+            value={collectionId}
             kind="hash"
             copy={kind === 'spore' ? 'copy cluster id' : 'copy class id'}
           />
@@ -731,7 +736,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
               itemName={
                 kind === 'object'
                   ? {
-                      collectionId: data.collectionId,
+                      collectionId,
                       name: (o, form) => mnftItemName(data.name, o, form),
                     }
                   : undefined
@@ -740,7 +745,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
               sharedTier={sharedTier(counts, data.liveCount)}
               // READ-S S5: its own objects stay on a line; other collections' are counted, by the
               // API's own id of the collection, not the address's (READ-S2 S2-6)
-              collectionId={data.collectionId}
+              collectionId={collectionId}
               // OB-C9 (CollectionTxs board): the collection's own column, named by it, after Cells.
               context={{
                 label: title,
@@ -802,7 +807,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
                     read={protocol}
                   />
                   {protocol.data?.current ? (
-                    <ClusterCellEvidence clusterId={id} current={protocol.data.current} />
+                    <ClusterCellEvidence clusterId={collectionId} current={protocol.data.current} />
                   ) : (
                     protocol.data && (
                       <p className="text-text text-small">
@@ -814,7 +819,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
                 </section>
                 {insights.data && (
                   <ClusterPatternReading
-                    clusterId={id}
+                    clusterId={collectionId}
                     insights={insights.data}
                     description={cluster.data?.description}
                   />
@@ -892,11 +897,18 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           {pds.data ? (
             <>
               <AssetReadState label="PDS distribution" error={pds.error} retained />
+              {/* the figure this section adds: how many live identities name no server (polish
+                  lane Y, Y2: it counted the live identities again, "114 live identities · 1
+                  without a PDS", the head's figure) */}
               <p className="text-text text-small max-w-measure">
-                {unitNode(
-                  formatCount(pds.data.totalLiveIdentities, 'live identity', 'live identities')
-                )}{' '}
-                · {pds.data.withoutPds} without a PDS. An identity can name more than one endpoint.
+                {/* the sentence names what it counts, a server (lane Y's fix round, READ-Y 5: it
+                    read "names none", leaning on the heading) */}
+                {pds.data.withoutPds === 0
+                  ? 'Every live identity names a server'
+                  : unitNode(
+                      `${formatCount(pds.data.withoutPds, 'live identity names', 'live identities name')} no server`
+                    )}
+                ; an identity can name more than one.
               </p>
               <dl className="space-y-3">
                 {pds.data.groups.map((g) => (

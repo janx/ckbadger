@@ -170,6 +170,7 @@ describe('Activities board (TX-30, TX-32, TX-29)', () => {
     row.participants[0].itemDeltas = [
       {
         kind: 'object',
+        role: 'spore',
         objectId: `0x0a3a5c${'00'.repeat(26)}6129`,
         delta: -1,
         collection: { id: `0x${'cc'.repeat(32)}`, name: 'Nervape Headwear' },

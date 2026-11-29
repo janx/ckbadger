@@ -11,11 +11,9 @@ import { api, type DotbitBitCellRef, type DotCellItem } from '@/lib/api';
 import { AssetDetailShell, AssetMetrics, AssetReadState } from '@/components/asset/detail-shell';
 import { DetailSection } from '@/components/ui/detail-layout';
 import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
-import { PromptHeading } from '@/components/ui/prompt-heading';
 import { AssetFeed } from '@/components/asset/asset-feed';
 import { ItemEvidence, ItemTransactionContext } from '@/components/asset/item-evidence';
 import { CellVersions } from '@/components/asset/cell-versions';
-import { CapacityPartition } from '@/components/ui/capacity-partition';
 import { HeadId } from '@/components/ui/head-id';
 import { TenureBar } from '@/components/ui/tenure-bar';
 import { useClockTime } from '@/components/ui/utc8-date';
@@ -23,6 +21,7 @@ import {
   IdentityName,
   IdentityPositioning,
   IdentityStatusBadge,
+  ledeStates,
   type IdentityStandard,
   type IdentityState,
 } from '@/components/identity/identity-header';
@@ -49,7 +48,6 @@ import { identityTitleParts, type IdentityItemKind } from '@/lib/identity-title'
 import { formatStandard } from '@/lib/standard-words';
 import { retryTransientOnly } from '@/lib/query-client';
 import { countNoun } from '@/lib/format-count';
-import { versionFree } from '@/lib/held-point';
 
 type IdentityKind = IdentityItemKind;
 /** An identity page's kind as its protocol in the one vocabulary (`lib/event-words.ts`). */
@@ -266,17 +264,15 @@ export function CanonicalIdentityDetail({
   const firstDraw = useAnsweredOnce([protocol, versions, pds].some(isAwaited));
   if (!firstDraw) return <DetailSkeletonPage />;
   const state = identityState(kind, isLive, term, now, dotcell);
+  // a .bit Cell past its term whose .bit account is gone too: the lede's own sentence
+  const accountGone =
+    state === 'expired' &&
+    p?.kind === 'bit_cell' &&
+    p.versions.at(-1)!.decoded.linkedAccount?.isLive === false;
+  // what the lede says, which the head's facts do not say again (polish lane Y, Y2)
+  const lede = state ? ledeStates(standard, state, accountGone) : null;
   const parts = identityTitleParts(kind, title, p);
   const subject = parts.full;
-  const current = versions.data?.data.at(-1);
-  const held = current ? (current.isLive ? current.capacity : '0') : null,
-    occupied = current ? (current.isLive ? current.occupiedCapacity : '0') : null,
-    // the free part, the route's (lane exactness, part B5: it was held − occupied, in two places below)
-    free = current
-      ? current.isLive
-        ? versionFree(current, `${current.txHash}:${current.outputIndex}`).toString()
-        : '0'
-      : null;
   const collectionHref = getIdentityCollectionHref(standard, kind);
   const didDecoded = p?.kind === 'did_ckb' ? p.versions.at(-1)!.decoded : undefined;
   const dotbitLast = p?.kind === 'dotbit' ? p.versions.at(-1)!.decoded : undefined;
@@ -362,17 +358,7 @@ export function CanonicalIdentityDetail({
       // sentence of "in words" that says so (it was the standard's sentence, which a recycled name
       // contradicted); the facts are the metrics row (C7), the rest of "in words" tier 2's
       lede={
-        state && (
-          <IdentityPositioning
-            standard={standard}
-            state={state}
-            accountGone={
-              state === 'expired' &&
-              p?.kind === 'bit_cell' &&
-              p.versions.at(-1)!.decoded.linkedAccount?.isLive === false
-            }
-          />
-        )
+        state && <IdentityPositioning standard={standard} state={state} accountGone={accountGone} />
       }
       metrics={
         p && term ? (
@@ -386,6 +372,7 @@ export function CanonicalIdentityDetail({
               dotcell,
               bitCells,
               createdBlockTimestamp,
+              lede,
             })}
           />
         ) : undefined
@@ -499,24 +486,10 @@ export function CanonicalIdentityDetail({
         <IdentityRecords subject={subject} records={records} />
       )}
       {children}
-      {/* The cell's CKB (polish lane H, 2.3; the fact ledger): the "CKB held in its cell" fact
-          above states the figures, held, occupied and free; this section says only what that fact
-          cannot, the split to scale, and the cell's versions follow it. It wrote them twice more, a sentence
-          ("The cell holds 228.99997627 CKB. 228 CKB pay for its bytes; …") and the partition's
-          amounts: the .bit Cell page's CKB stood five times in three forms. A cell that is not
-          live has no split to draw. */}
-      {held !== null && occupied !== null && current?.isLive && (
-        <section aria-label="CKB held in its cell" className="space-y-4">
-          <PromptHeading command="CKB held" note="1 CKB per byte" />
-          <CapacityPartition
-            subject={subject}
-            total={held}
-            occupied={occupied}
-            free={free!}
-            figures={false}
-          />
-        </section>
-      )}
+      {/* The cell's CKB is the "CKB held in its cell" fact's, its figures and its split drawn under
+          them (polish lane Y, Y2; the lead's direction on the closing review's P1-6, ruled: the
+          "ckb held" section, which restated the split as a bar and two shares, merged into the
+          head's fact). It stood here as a section of its own (polish lane H, 2.3). */}
       {/* the cell's versions, a section of the page's own (lane K, 4.9): inside the CKB held
           section it stood 16 px under the split, where every other head stands the page's
           section gap under what is above it */}
@@ -528,6 +501,8 @@ export function CanonicalIdentityDetail({
             history={versions.data}
             lockAddressLabel={kind === 'dotcell' ? 'Lock' : 'Owner'}
             item={feedSubject}
+            // a version's CKB that most say steps back (lane Y, Y2; the closing review's P2-10)
+            commonQuiet
           />
         </>
       ) : (

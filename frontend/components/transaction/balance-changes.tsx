@@ -138,13 +138,22 @@ function LockLabel({
   );
 }
 
-function Items({ participant, size }: { participant: ParticipantInfo; size: ShortSize }) {
+function Items({
+  participant,
+  size,
+  at,
+}: {
+  participant: ParticipantInfo;
+  size: ShortSize;
+  /** Where the changes were read (`transaction 0x…`; `ItemDeltaFact`). */
+  at: string;
+}) {
   return (
     <>
       {participant.itemDeltas.map((item, j) => (
         // an identity's change by the name its delta states, as the activity rows write it
         // (polish lane O; lane H fix round, READ-F F7)
-        <ItemDeltaFact key={j} item={item} size={size} />
+        <ItemDeltaFact key={j} item={item} size={size} at={at} />
       ))}
     </>
   );
@@ -327,7 +336,7 @@ export function BalanceChanges({
                     </span>
                     {itemsDrawn && (
                       <span role="cell" className="flex min-w-0 flex-wrap gap-x-3.5 gap-y-0.5">
-                        <Items participant={p} size="row" />
+                        <Items participant={p} size="row" at={`transaction ${activity.txHash}`} />
                       </span>
                     )}
                   </div>
@@ -408,7 +417,11 @@ export function BalanceChanges({
                           data-line="items"
                           className="text-small flex flex-wrap items-baseline gap-x-3.5 gap-y-0.5"
                         >
-                          <Items participant={p} size={size} />
+                          <Items
+                            participant={p}
+                            size={size}
+                            at={`transaction ${activity.txHash}`}
+                          />
                         </div>
                       )}
                     </li>
@@ -434,7 +447,7 @@ export function BalanceChanges({
                         data-role="items"
                         className="text-small flex min-w-0 flex-wrap items-baseline gap-x-3.5 gap-y-0.5"
                       >
-                        <Items participant={p} size={size} />
+                        <Items participant={p} size={size} at={`transaction ${activity.txHash}`} />
                       </div>
                       <div
                         data-role="occupied"

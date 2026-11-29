@@ -42,9 +42,15 @@ export function LiveBadge({ live, protocol }: { live: boolean; protocol: ThingPr
   );
 }
 
-/** What each composition tier means, in one sentence (Object / Mnft boards). */
+/**
+ * What each composition tier means, in one sentence (Object / Mnft boards). The BTC+CKB sentence
+ * says what CKB holds and that its cell names an inscription (polish lane Z, Z5; board 7, ask 2,
+ * the owner's (b)): it was "Fully on-chain: its record lives in a CKB cell, its image in a Bitcoin
+ * inscription.", beside a plate that says the page cannot check the picture against Bitcoin.
+ * "Fully on-chain" is said only where the content is in CKB cells, which the page reads.
+ */
 export const COMPOSITION_SENTENCES: Record<CompositionTier, string> = {
-  btc_ckb: 'Fully on-chain: its record lives in a CKB cell, its image in a Bitcoin inscription.',
+  btc_ckb: 'Its record lives in a CKB cell, which names a Bitcoin inscription for its image.',
   pure_ckb: 'Fully on-chain: its record and its content both live in CKB cells.',
   decentralized_mixture:
     'Partly off-chain: its content lives on decentralized storage (IPFS or Arweave), outside CKB.',

@@ -1499,9 +1499,12 @@ describe('TransactionDetailPage', () => {
     fireEvent.click(screen.getByTestId('tx-witness-item-1'));
     const section = screen.getByTestId('tx-witness-dotcell-records');
     expect(section).toHaveTextContent('records payload of joaom.cell (output #1)');
+    // re-pinned on purpose (lane L3 fix round 4, READ-L3-2 M3): the name's page by its canonical
+    // id, the one address every other .cell link gives it (it passed the label, `joaom`, where the
+    // builder takes an id)
     expect(within(section).getByRole('link', { name: 'joaom.cell' })).toHaveAttribute(
       'href',
-      '/mainnet/identities/dotcell/joaom'
+      '/mainnet/identities/dotcell/0x241e3586a41eb75dd6d68bf555acea74d6649ed5'
     );
     // Lane L: "output #1" names the name's cell in this transaction, so it links to it.
     const cellLink = within(section).getByRole('link', { name: 'output #1' });

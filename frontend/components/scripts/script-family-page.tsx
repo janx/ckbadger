@@ -1427,6 +1427,10 @@ export function ScriptFamilyPage({
                       binaries={binaries}
                       inline
                     />
+                    {/* how the page builds its newest cells (polish lane P3, the closing review's
+                        P2-3: it closed the list's caption in tier 1), said where the list is */}
+                    {newest.kind &&
+                      ' The list of its newest live cells is not a list of transactions.'}
                   </p>
                 </Prose>
               </DetailSection>

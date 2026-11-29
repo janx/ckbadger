@@ -16,7 +16,6 @@ import {
 } from '@/__tests__/utils/seals';
 import { addressCellSealId } from '@/lib/address-cell-seal';
 import { expectPrompt } from '@/__tests__/utils/prompt-heading';
-import { PromptHeading } from '@/components/ui/prompt-heading';
 import { QueryClientProvider } from '@tanstack/react-query';
 import {
   addressProducerCells,
@@ -145,9 +144,9 @@ const namedRight = {
 // re-pinned on purpose (the lead's final round, item 4): through the row's form on its line, a tab
 // or, on a stubbed line that cannot hold the names, the row's Select
 const tab = async (name: string) => chooseView(new RegExp(`^${name}`, 'i'));
-// Phase 5 (A21): the holdings heading runs on the address's live cells (U-16, re-pinned: the count
-// and its noun are one unit, a no-break space between them).
-const loaded = () => screen.findByRole('heading', { name: /^Holdings [\d,]+\scells?$/ });
+// Phase 5 (A21): the holdings heading. Re-pinned on purpose (lane Y, Y2): it is "Holdings" alone,
+// the live cells' count being the head's status strip's (it ran on the count, "Holdings 40 cells").
+const loaded = () => screen.findByRole('heading', { name: 'Holdings' });
 /** `n` distinct live cells, the address's object cells repeated, numbered from `from` (a page of
  * them agrees with itself: pagedRead). */
 /** `n` distinct activities, the address's repeated with their own tx hashes, from `from`. */
@@ -436,9 +435,9 @@ describe('Address v3', () => {
     });
     const { container } = render(<AddressDetailPage />);
     await loaded();
-    // the balance figure in the summary form, exact in its title (readability R5, re-pinned on
-    // purpose: was every decimal)
-    expect(screen.getByLabelText('Balance')).toHaveTextContent('balance9,651,178 CKB');
+    // the balance figure, the page's one exact amount (re-pinned on purpose, lane Y, Y1: it was
+    // the summary form, "9,651,178", its exact value in its title)
+    expect(screen.getByLabelText('Balance')).toHaveTextContent('balance9,651,178.35338057 CKB');
     // re-pinned on purpose (lane P1, third round; the lead's ruling on review p-logic-chain MUST
     // 3): beside the balance its unclaimed compensation alone; its free part is one of the three
     // parts under the bar (it stood beside the balance as "spendable")
@@ -453,7 +452,9 @@ describe('Address v3', () => {
       )
       // re-pinned on purpose (lane P1, third round; SHOULD 3): its DAO cells whole (it was "in the
       // DAO 9,589,480 CKB, free part of 5 deposits", their free part alone)
-    ).toContainEqual(['in Nervos DAO cells', '9,590,000 CKB in 5 deposits']);
+      // re-pinned on purpose again (lane Y, Y2): the CKB its DAO cells hold; their count by kind
+      // is the DAO panel's heading's (it was "9,590,000 CKB in 5 deposits")
+    ).toContainEqual(['in Nervos DAO cells', '9,590,000 CKB']);
     expect(container.querySelector('[data-tier="2"]')).toHaveClass(
       'mt-24',
       'border-t',
@@ -486,6 +487,25 @@ describe('Address v3', () => {
     for (const p of stated) expect(p.share).toBe(percentOf(p.shannons, whole));
   });
 
+  // Lane Y (Y1; board 5, ask 2, ruled as recommended; R5 and the plan's ruling 4): the address
+  // page's one exact amount is its balance, written once in the balance area; every other amount
+  // of its tier 1 (the balance's parts, the compensation, the deposits, the feed) stays summary.
+  it('writes exactly one amount of its tier 1 in the exact form: the balance (lane Y, Y1)', async () => {
+    const { container } = render(<AddressDetailPage />);
+    await loaded();
+    await screen.findAllByText(/^deposited$/);
+    const tier1 = container.querySelector('[data-tier="1"]')!;
+    const exact = Array.from(
+      tier1.querySelectorAll<HTMLElement>('[data-ckb-amount][data-form="exact"]')
+    );
+    expect(exact).toHaveLength(1);
+    expect(exact[0].closest('[data-role="balance-figure"]')).not.toBeNull();
+    expect(exact[0]).toHaveTextContent(/^9,651,178\.35338057 CKB$/);
+    expect(tier1.querySelectorAll('[data-ckb-amount][data-form="summary"]').length).toBeGreaterThan(
+      5
+    );
+  });
+
   it('shows all four holdings classes with exact distinct counts', async () => {
     render(<AddressDetailPage />);
     await loaded();
@@ -495,14 +515,18 @@ describe('Address v3', () => {
       within(nav)
         .getAllByRole('link')
         .map((l) => l.textContent)
-      // re-pinned (A4 round 2): each count a unit, its number and noun joined by a plain space
-    ).toEqual(['5 DAO cells', '9 tokens', '14 objects', '1 identity']);
+      // re-pinned (A4 round 2): each count a unit, its number and noun joined by a plain space.
+      // Re-pinned on purpose (lane Y, Y2): each class by its name, the head's status strip having
+      // counted it ("5 DAO cells · 9 tokens · 14 objects · 1 identity" stood there and here);
+      // lane Y's fix round (READ-Y 6a): the name as the strip writes that class, "identity" for its
+      // one (it was always plural, "identities" beside the strip's "1 identity")
+    ).toEqual(['DAO cells', 'tokens', 'objects', 'identity']);
     // PA-25 (the lead's follow-up): the nav opened with a loose "·" that was left alone at a line's
     // start when the nav wrapped under the heading. The heading and the links are one separated
     // list: each link carries its own dot, none is loose text.
     const list = nav.closest('[data-dotted]');
     expect(list).not.toBeNull();
-    expect(list).toContainElement(screen.getByRole('heading', { name: 'Holdings 40 cells' }));
+    expect(list).toContainElement(screen.getByRole('heading', { name: 'Holdings' }));
     expect(nav.querySelectorAll('[data-dotted-separator]')).toHaveLength(4);
     const loose = [...nav.querySelectorAll('*'), nav].flatMap((el) =>
       [...el.childNodes].filter(
@@ -513,14 +537,15 @@ describe('Address v3', () => {
       )
     );
     expect(loose).toHaveLength(0);
-    // Phase 5 (A21): the holdings run on the live cells; the count nav stands beside the heading,
-    // outside its name, and the section is named by the heading.
-    const heading = screen.getByRole('heading', { name: 'Holdings 40 cells' });
-    expectPrompt(heading, 'Holdings', '40 cells');
+    // Phase 5 (A21): the count nav stands beside the heading, outside its name, and the section is
+    // named by the heading. Re-pinned on purpose (lane Y, Y2): the heading runs on no count (it
+    // ran on the live cells, "40 cells", which the status strip states).
+    const heading = screen.getByRole('heading', { name: 'Holdings' });
+    expectPrompt(heading, 'Holdings');
     // re-pinned (PA-25): the heading and the nav are items of one separated list
     expect(heading.closest('[data-dotted]')).toContainElement(nav);
     expect(heading).not.toContainElement(nav);
-    expect(screen.getByRole('region', { name: 'Holdings 40 cells' })).toContainElement(heading);
+    expect(screen.getByRole('region', { name: 'Holdings' })).toContainElement(heading);
     expect(screen.queryByText(/holdings, one mark each/)).toBeNull();
     expect(await screen.findByRole('link', { name: 'valar.bit' })).toHaveAttribute(
       'href',
@@ -766,15 +791,22 @@ describe('Address v3', () => {
     );
     render(<AddressDetailPage />);
     await loaded();
-    // C14: classes it does not hold are one line by the heading, not four empty sections.
-    const none = screen.getByText('no DAO deposits · no tokens · no objects · no identities');
-    // Phase 5 (A21): the line is the heading's right-prompt note, drawn as PromptHeading's note
-    // (the count nav stands between them), outside the heading's name.
-    const heading = screen.getByRole('heading', { name: /^Holdings / });
-    expect(none).toHaveAttribute('data-prompt-note');
-    const { container: own } = render(<PromptHeading command="c" note="n" />);
-    expect(none.className).toBe(own.querySelector('[data-prompt-note]')!.className);
-    expect(heading).not.toContainElement(none);
+    // C14: classes it does not hold are one line, not four empty sections. Re-pinned on purpose
+    // (lane Y, Y2; B12: "no tokens · no objects · no identities" stood as the heading's note and
+    // again 140 px lower as the space bar's "nothing in …"), and again (lane Y's fix round, READ-Y
+    // 6b): what it holds none of is the holdings' counts' to say, here the strip's "none", so the
+    // heading has no note; the space bar's line names the classes the holdings do not count.
+    const none = screen.getByText('nothing in other scripts or plain CKB');
+    const heading = screen.getByRole('heading', { name: 'Holdings' });
+    expect(
+      heading.closest('[data-dotted]')!.parentElement!.querySelector('[data-prompt-note]')
+    ).toBeNull();
+    expect(screen.queryByText(/no DAO deposits|no tokens/)).toBeNull();
+    expect(none.closest('[data-space-legend]')).not.toBeNull();
+    expect(factsOf(screen.getByRole('group', { name: 'Address status' }))).toContainEqual([
+      'holdings',
+      'none',
+    ]);
     expect(screen.queryByRole('heading', { level: 3 })).toBeNull();
     expect(await screen.findByRole('link', { name: 'support.cell' })).toHaveAttribute(
       'href',
@@ -1412,9 +1444,9 @@ describe('Address v3', () => {
     render(<AddressDetailPage />);
     await loaded();
     expect(screen.getByLabelText('Unconfirmed')).toHaveTextContent('2 tx');
-    // the balance figure in the summary form, exact in its title (readability R5, re-pinned on
-    // purpose: was every decimal)
-    expect(screen.getByLabelText('Balance')).toHaveTextContent('balance9,651,178 CKB');
+    // the balance figure, the page's one exact amount (re-pinned on purpose, lane Y, Y1: it was
+    // the summary form, "9,651,178", its exact value in its title)
+    expect(screen.getByLabelText('Balance')).toHaveTextContent('balance9,651,178.35338057 CKB');
     await tab('Live cells');
     expect(screen.getByLabelText('Unconfirmed')).toBeInTheDocument();
   });
@@ -1665,9 +1697,9 @@ describe('Address v3', () => {
         el.textContent?.includes('Showing previously loaded')
       )
     ).toBe(true);
-    // the balance figure in the summary form, exact in its title (readability R5, re-pinned on
-    // purpose: was every decimal)
-    expect(screen.getByLabelText('Balance')).toHaveTextContent('balance9,651,178 CKB');
+    // the balance figure, the page's one exact amount (re-pinned on purpose, lane Y, Y1: it was
+    // the summary form, "9,651,178", its exact value in its title)
+    expect(screen.getByLabelText('Balance')).toHaveTextContent('balance9,651,178.35338057 CKB');
   });
   it('names every identity standard with its canonical label', async () => {
     render(<AddressDetailPage />);
@@ -1763,7 +1795,9 @@ describe('Address board · F2 blocks', () => {
     expect(parts.map((p) => p.dataset.part)).toEqual(['in Nervos DAO cells', 'occupied', 'free']);
     for (const part of parts) expect(part).toHaveClass('min-w-[3px]');
     expect(parts[0].parentElement).toHaveClass('h-[18px]', 'gap-0.5');
-    expect(balance).toHaveTextContent('9,590,000 CKB in 5 deposits');
+    // re-pinned on purpose (lane Y, Y2): the deposits' count is the DAO panel's heading's
+    expect(balance).toHaveTextContent('9,590,000 CKB');
+    expect(balance).not.toHaveTextContent('in 5 deposits');
   });
 
   // Polish lane L (6.1, R5): the holdings' DAO cells and tokens are lists of rows, not table
@@ -2036,10 +2070,15 @@ describe('Address board · F2 blocks', () => {
     expect(names).toHaveTextContent(addressFixture.address!);
   });
 
-  it('writes "1 cell" for a single identity cell (BA-45)', async () => {
+  // Re-pinned on purpose (lane Y, Y2): an identity is its cell, and the head's status strip counts
+  // the identities ("1 identity"), so the section's note says the CKB they hold alone (it read
+  // "1 cell · 227.99 CKB held"; BA-45 had made it "1 cell", not "1 cells").
+  it('says a single identity’s CKB held, its count being the head’s (BA-45, Y2)', async () => {
     render(<AddressDetailPage />);
     const identities = await section(/Identities$/);
-    expect(identities).toHaveTextContent(/1 cell · 227\.99 CKB held/);
+    expect(identities.querySelector('h3')!.nextElementSibling).toHaveTextContent(
+      /^227\.99 CKB held$/
+    );
   });
 
   // F2 blocks visual pass + R2b-a order=capacity (BA-34).
@@ -2087,10 +2126,15 @@ describe('Address board · F2 blocks', () => {
     expect(chips).toHaveClass('mt-3.5');
   });
 
-  it('writes the class headers as the board: "9 kinds in 15 cells", "14 in 7 collections"', async () => {
+  // Re-pinned on purpose (lane Y, Y2): the head's status strip counts the token kinds and the
+  // objects ("9 tokens", "14 objects"); a class's head says its cells or its collections and the
+  // CKB they hold (it read "9 kinds in 15 cells", "14 in 7 collections", as the board did).
+  it('writes the class headers with their own facts: "15 cells", "7 collections"', async () => {
     render(<AddressDetailPage />);
-    expect(await section(/Tokens$/)).toHaveTextContent(/9 kinds in 15 cells · 21,507 CKB held/);
-    expect(await section(/Objects$/)).toHaveTextContent(/14 in 7 collections · 4,093 CKB held/);
+    expect(await section(/Tokens$/)).toHaveTextContent(/15 cells · 21,507 CKB held/);
+    expect(await section(/Tokens$/)).not.toHaveTextContent(/9 kinds/);
+    expect(await section(/Objects$/)).toHaveTextContent(/7 collections · 4,093 CKB held/);
+    expect(await section(/Objects$/)).not.toHaveTextContent(/14 in/);
   });
 });
 
@@ -2114,6 +2158,10 @@ describe('Address · consistency round (C13, C14)', () => {
     expect(screen.queryByRole('heading', { level: 1, name: 'Address' })).toBeNull();
   });
 
+  // Lane Y's fix round (READ-Y 6b): main's fixture again (lane Y had zeroed the token class to keep
+  // the space bar's line true): the holdings count no token with a balance while the token class
+  // still has its cells. What the address holds none of is said from the holdings' own counts, by
+  // the heading, once; the space bar keys space, and draws the token cells' bytes.
   it('collapses only the classes it does not hold into the line by the heading', async () => {
     vi.mocked(api.getAddressHoldings).mockResolvedValue({
       ...holdingsFixture,
@@ -2122,8 +2170,12 @@ describe('Address · consistency round (C13, C14)', () => {
     vi.mocked(api.getAddressTokens).mockResolvedValue(pageFixture([]));
     render(<AddressDetailPage />);
     await loaded();
-    const holdings = screen.getByRole('heading', { name: 'Holdings 40 cells' }).closest('section')!;
-    expect(within(holdings).getByText('no tokens')).toBeInTheDocument();
+    const holdings = screen.getByRole('heading', { name: 'Holdings' }).closest('section')!;
+    expect(within(holdings).getByText('no tokens')).toHaveAttribute('data-prompt-note');
+    expect(holdings.textContent!.match(/no tokens|nothing in tokens/g)).toHaveLength(1);
+    expect(
+      within(document.querySelector<HTMLElement>('[data-space-legend]')!).getByText('Tokens')
+    ).toBeInTheDocument();
     expect(within(holdings).queryByRole('heading', { name: /Tokens$/ })).toBeNull();
     expect(within(holdings).getByRole('heading', { name: /Objects$/ })).toBeInTheDocument();
     expect(api.getAddressTokens).not.toHaveBeenCalled();
@@ -2132,7 +2184,7 @@ describe('Address · consistency round (C13, C14)', () => {
   it('leads Holdings with the composition block, every tier counted', async () => {
     render(<AddressDetailPage />);
     await loaded();
-    const holdings = screen.getByRole('heading', { name: 'Holdings 40 cells' }).closest('section')!;
+    const holdings = screen.getByRole('heading', { name: 'Holdings' }).closest('section')!;
     const comp = within(holdings).getByRole('group', { name: 'Object composition' });
     expect(comp).toHaveTextContent('11 of 14 fully on-chain');
     expect(
@@ -2220,19 +2272,19 @@ describe('Address · consistency round (C13, C14)', () => {
     const balance = screen.getByRole('region', { name: 'Balance' });
     const strip = screen.getByRole('group', { name: 'Address status' });
     expect(screen.queryByRole('region', { name: 'Metrics' })).toBeNull();
-    const holdings = screen.getByRole('heading', { name: 'Holdings 40 cells' });
+    const holdings = screen.getByRole('heading', { name: 'Holdings' });
     expect(strip.compareDocumentPosition(balance) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(
       balance.compareDocumentPosition(holdings) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
-    // the summary form (R5, re-pinned on purpose: was "9,651,178.35338057 CKB")
+    // the exact form, the page's one exact amount (re-pinned on purpose again, lane Y, Y1; board 5,
+    // ask 2: it was the summary form, "9,651,178", the exact value in its title)
     expect(balance.querySelector('[data-role="balance-figure"]')).toHaveTextContent(
-      /^9,651,178 CKB$/
+      /^9,651,178\.35338057 CKB$/
     );
-    expect(balance.querySelector('[data-role="balance-figure"] [data-ckb-amount]')).toHaveAttribute(
-      'title',
-      '9,651,178.35338057 CKB'
-    );
+    expect(
+      balance.querySelector('[data-role="balance-figure"] [data-ckb-amount]')
+    ).not.toHaveAttribute('title');
     expect([...strip.querySelectorAll('dt')].map((d) => d.textContent)).toEqual([
       'lock',
       'live cells',
@@ -2352,18 +2404,25 @@ describe('Address · space legend (lane A follow-up)', () => {
       // re-pinned on purpose (polish lane L, 6.1; the owner: percentages in a pair add up to 100):
       // the two classes it holds are a pair, Objects (drawn first) its cut, Plain CKB what is left
     ).toEqual(['Objects3,761\u00a0B96.75%', 'Plain CKB126\u00a0B3.25%']);
-    const rest = within(legend).getByText('nothing in DAO, tokens, identities or other scripts');
+    // re-pinned on purpose (lane Y's fix round, READ-Y 6b): the space bar's line names the
+    // classes the holdings do not count; DAO, tokens and identities are the heading's note's
+    expect(
+      screen
+        .getByRole('heading', { name: 'Holdings' })
+        .closest('[data-dotted]')!
+        .parentElement!.querySelector(':scope > [data-prompt-note]')
+    ).toHaveTextContent(/^no DAO deposits · no tokens · no identities$/);
+    const rest = within(legend).getByText('nothing in other scripts');
     // re-pinned on purpose (lane P1, the ink and size roles: a sentence outside a <p> takes the
     // reading ink; it was the quiet ink)
     expect(inkOf(rest)).toBe(READING);
-    expect(rest).toHaveAttribute(
-      'title',
-      'Nervos DAO 0 B · Tokens 0 B · Identities 0 B · Other scripts 0 B'
-    );
+    expect(rest).toHaveAttribute('title', 'Other scripts 0 B');
     // the bar's own line says it measures bytes, and its total is bytes
     const space = legend.closest('div')!.parentElement!;
     expect(within(space).getByText('On-chain space they take, in bytes')).toBeInTheDocument();
-    expect(space).toHaveTextContent('3,887 B occupied in 16 cells');
+    // re-pinned on purpose (lane Y, Y2): in how many cells is the status strip's live cells
+    expect(space).toHaveTextContent(/^On-chain space they take, in bytes3,887 B occupiedObjects/);
+    expect(space).not.toHaveTextContent(/occupied in/);
     expect(
       [...document.querySelectorAll<HTMLElement>('[data-space-class]')].map(
         (b) => b.dataset.spaceClass
@@ -2496,10 +2555,11 @@ describe('Address · the Nervos DAO deposits panel (polish H2)', () => {
         .getAllByRole('term')
         .map((t) => t.textContent)
     ).toEqual(['Estimated APC']);
-    // the balance's part is the figure's one home
-    expect(await screen.findByLabelText('Address capacity partition')).toHaveTextContent(
-      '9,590,000 CKB in 5 deposits'
-    );
+    // the balance's part is the figure's one home; the deposits' count is this panel's (re-pinned
+    // on purpose, lane Y, Y2: the part said "in 5 deposits" too)
+    const part = await screen.findByLabelText('Address capacity partition');
+    expect(part).toHaveTextContent('9,590,000 CKB');
+    expect(part).not.toHaveTextContent('deposit');
   });
 
   it('sets a holding section’s note on its heading’s baseline, the class mark centred beside the words', async () => {
@@ -2573,5 +2633,114 @@ describe('Address · the Nervos DAO deposits panel (polish H2)', () => {
       return r!;
     });
     expect(row.parentElement!.className).not.toMatch(/columns-2/);
+  });
+});
+
+// Lane Y (Y2; the closing review's P1-6, reviewer B's B12: "the number of deposits is given four
+// times in one screen … 'no tokens · no objects · no identities' is repeated 140 px lower"): each
+// fact of the address page's tier 1 stands in one place. The head's status strip states what the
+// address is and holds (its live cells, its transactions, each class's count); the balance states
+// its parts; a holding section states only what is its own (the DAO panel its cells by kind, ruled
+// on the amounts board, ask 4; a class's cells, collections and the CKB they hold); the space
+// bar's legend says once which classes take no space. A control's count (a tab's, a chip's) is
+// the size of the list it opens, as on every list of the site, and stays.
+describe('Address · one fact, one place (lane Y, Y2)', () => {
+  // the heading's right-prompt note, beside it in its row (the count nav between them)
+  const promptNoteOf = (heading: HTMLElement) =>
+    heading
+      .closest('[data-dotted]')!
+      .parentElement!.querySelector<HTMLElement>(':scope > [data-prompt-note]')!;
+  it('counts the live cells in the head alone: the holdings heading and the space line name no count', async () => {
+    render(<AddressDetailPage />);
+    const heading = await screen.findByRole('heading', { name: 'Holdings' });
+    expectPrompt(heading, 'Holdings');
+    expect(factsOf(screen.getByRole('group', { name: 'Address status' }))[1]).toEqual([
+      'live cells',
+      '40',
+    ]);
+    const legend = document.querySelector<HTMLElement>('[data-space-legend]')!;
+    const space = legend.closest('div')!.parentElement!;
+    expect(space).toHaveTextContent(/^On-chain space they take, in bytes7,127 B occupied/);
+    expect(space).not.toHaveTextContent(/occupied in \d+ cells?/);
+    // the history's tab keeps its count: a control's, the size of the list it opens
+    expect(screen.getByRole('tab', { name: /live cells/ })).toHaveTextContent(/40/);
+  });
+
+  it('counts the DAO cells in the head and by kind in the DAO panel, nowhere else', async () => {
+    render(<AddressDetailPage />);
+    await screen.findByRole('heading', { name: 'Holdings' });
+    expect(factsOf(screen.getByRole('group', { name: 'Address status' }))[3]).toEqual([
+      'holdings',
+      '5 DAO cells · 9 tokens · 14 objects · 1 identity',
+    ]);
+    // the balance's DAO part is the CKB they hold, and no count of them
+    expect(
+      factsOf(within(screen.getByLabelText('Balance')).getByTestId('balance-parts'))
+    ).toContainEqual(['in Nervos DAO cells', '9,590,000 CKB']);
+    expect(screen.getByLabelText('Balance')).not.toHaveTextContent(/deposit/);
+    // the holdings' links name each class as the strip writes it, the strip having counted it
+    expect(
+      within(screen.getByRole('navigation', { name: 'Holdings' }))
+        .getAllByRole('link')
+        .map((l) => l.textContent)
+    ).toEqual(['DAO cells', 'tokens', 'objects', 'identity']);
+    const dao = (await screen.findByRole('heading', { name: /Nervos DAO deposits$/ })).closest(
+      'section'
+    )!;
+    expect(dao.querySelector('h3')!.nextElementSibling).toHaveTextContent(
+      /^5 deposits · 0 withdrawal requests$/
+    );
+  });
+
+  it('says each class section’s own facts: its cells, its collections, the CKB they hold', async () => {
+    render(<AddressDetailPage />);
+    await screen.findByRole('heading', { name: 'Holdings' });
+    const summary = (name: RegExp) =>
+      screen.getByRole('heading', { name }).nextElementSibling!.textContent;
+    // the head counts 9 tokens, 14 objects and 1 identity: a section does not count them again
+    expect(summary(/Tokens$/)).toBe('15 cells · 21,507 CKB held');
+    expect(summary(/Objects$/)).toBe('7 collections · 4,093 CKB held');
+    expect(summary(/Identities$/)).toBe('227.99 CKB held');
+  });
+
+  // Re-pinned on purpose (lane Y's fix round, READ-Y 6b): the classes it holds none of are said
+  // from the holdings' own counts, once, by the heading's note (lane Y had moved them to the space
+  // bar's line, which keys occupied space: a token class whose cells hold no balance takes space and
+  // is held by no count, so "no tokens" stood nowhere). The space bar's line says only the classes
+  // the holdings do not count (other scripts, plain CKB) that take no space.
+  it('says once, from the holdings, which classes it holds none of; the space bar keys space', async () => {
+    // the address holds no token balance and no identity, while their classes keep their cells
+    vi.mocked(api.getAddressHoldings).mockResolvedValue({
+      ...holdingsFixture,
+      holdings: { ...holdingsFixture.holdings, token: 0, identity: 0 },
+    });
+    vi.mocked(api.getAddressTokens).mockResolvedValue(pageFixture([]));
+    render(<AddressDetailPage />);
+    const heading = await screen.findByRole('heading', { name: 'Holdings' });
+    const note = promptNoteOf(heading);
+    expect(note).toHaveTextContent(/^no tokens · no identities$/);
+    const legend = document.querySelector<HTMLElement>('[data-space-legend]')!;
+    expect(within(legend).getByText('Tokens')).toBeInTheDocument();
+    expect(within(legend).queryByText(/^nothing in/)).toBeNull();
+    const holdings = heading.closest('section')!;
+    expect(holdings.textContent!.match(/no tokens|nothing in tokens/g)).toHaveLength(1);
+  });
+
+  it('draws no note where it holds nothing: the strip’s "none" says it', async () => {
+    vi.mocked(api.getAddressHoldings).mockResolvedValue(emptyHoldings);
+    render(<AddressDetailPage />);
+    const heading = await screen.findByRole('heading', { name: 'Holdings' });
+    expect(
+      heading.closest('[data-dotted]')!.parentElement!.querySelector('[data-prompt-note]')
+    ).toBeNull();
+    expect(factsOf(screen.getByRole('group', { name: 'Address status' }))).toContainEqual([
+      'holdings',
+      'none',
+    ]);
+    expect(
+      within(document.querySelector<HTMLElement>('[data-space-legend]')!).getByText(
+        'nothing in other scripts or plain CKB'
+      )
+    ).toBeInTheDocument();
   });
 });

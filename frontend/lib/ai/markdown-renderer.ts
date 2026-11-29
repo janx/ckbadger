@@ -14,7 +14,7 @@ import {
   type GlobalActivityFilter,
   type RowItem,
   type GraphResponse,
-  type HardforkTimelineResponse,
+  type HardforkEventsResponse,
   type MinerDistributionResponse,
   type MostUtilizedAssetsChartResponse,
   type MostUtilizedScriptsChartResponse,
@@ -40,6 +40,8 @@ import { formatBlockNumber } from '@/lib/format-block';
 import { analyzeWitness, buildScriptGroupLens, inferWitnessInsights } from '@/lib/witness-analysis';
 import { identityWords } from '@/lib/identity-words';
 import { committedOnText } from '@/lib/proposal-words';
+import { mnftTokenName } from '@/lib/mnft-name';
+import { assetsListParams, listSort, viewOf } from '@/lib/inventory-view';
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 200;
@@ -624,7 +626,7 @@ function renderGraphSummary(graph: GraphResponse) {
   );
 }
 
-function renderHardforkTimeline(data: HardforkTimelineResponse) {
+function renderHardforkTimeline(data: HardforkEventsResponse) {
   return [
     '## Network',
     '',
@@ -767,7 +769,8 @@ export async function renderMarkdownPage(
       return { status: 200, body };
     }
     case 'hardforks': {
-      const hardforks = await api.getHardforks({ network: resolveActiveNetwork() });
+      // the events alone: this document renders the network and the events, not the lanes
+      const hardforks = await api.getHardforkEvents({ network: resolveActiveNetwork() });
       const body = buildMarkdownDocument(buildMeta(page.pathname, page.kind, origin), [
         '# Hardforks',
         '',
@@ -1267,13 +1270,35 @@ export async function renderMarkdownPage(
         inventory_identities: 'Identities',
       };
       const assetType = typeMap[page.kind];
-      const assets = await api.getAssets({ limit, cursor, type: assetType });
+      // the URL's words by the page's own parser (lane L3 fix round 3, READ-L3 L3-6): one URL, one
+      // list; a sort the page refuses is refused here by the same words
+      const view = viewOf(searchParams);
+      const sort = listSort(view);
+      if ('refused' in sort) throw new MarkdownRenderError(400, `Invalid query: ${sort.refused}`);
+      const assets = await api.getAssets({
+        limit,
+        cursor,
+        ...assetsListParams(assetType, view, sort),
+      });
       const body = buildMarkdownDocument(buildMeta(page.pathname, page.kind, origin), [
         `# ${titleMap[page.kind]}`,
         '',
         '## Query',
         '',
-        renderCursorMeta(searchParams),
+        markdownTable(
+          ['param', 'value'],
+          [
+            ['limit', limit],
+            ['cursor', cursor ?? '-'],
+            ['sort', sort.sortKey],
+            ['direction', sort.sortDirection],
+            ['search', view.search ?? '-'],
+            ['standard', view.standard ?? '-'],
+            ...(assetType === 'object'
+              ? [['compositionTier', view.compositionTier ?? '-'] as [string, string]]
+              : []),
+          ]
+        ),
         '',
         '## Results',
         '',
@@ -1372,7 +1397,9 @@ export async function renderMarkdownPage(
         api.getMnftItemActivities(page.objectId, { limit, cursor, action }),
       ]);
       const body = buildMarkdownDocument(buildMeta(page.pathname, page.kind, origin), [
-        `# mNFT ${hashShort(item.nftId, 14, 12)}`,
+        // the token by the one writer of its name, as its page's h1 (polish lane Z's fix round,
+        // READ-Z Z-5: "# mNFT 0x…" was a second writer); its id is the Token table's first row
+        `# ${mnftTokenName(item.class.name, item.tokenIndex)}`,
         '',
         '## Token',
         '',
