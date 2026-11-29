@@ -3,7 +3,8 @@
 // deposit 25 screens down on a phone. The page folds each sheet after six tiles; the fold's open
 // state is one URL parameter (`cells`), pushed so that back walks it; a cell the URL points at by
 // its out point (`#<tx hash>-<index>`, the anchor the cell page links with) is never folded.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { atViewportWidth } from '@/__tests__/utils/viewport';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { render } from '@/__tests__/utils/test-utils';
 import TransactionDetailPage from '@/app/tx/[hash]/client-page';
@@ -92,6 +93,11 @@ async function sheets() {
 }
 
 describe('the transaction page folds a long sheet (lane D3)', () => {
+  // re-pinned on purpose (lane U fix round, F2): the six-cell fold is the stacked sheets' (below
+  // lg); side by side a sheet draws further cells beside a taller one (the describe after this)
+  beforeEach(() => atViewportWidth(1000));
+  afterEach(() => vi.unstubAllGlobals());
+
   it('draws six consumed cells and one row that says the rest share the sender’s lock', async () => {
     render(<TransactionDetailPage />);
     const { consumed, created } = await sheets();
@@ -206,6 +212,24 @@ describe('the transaction page folds a long sheet (lane D3)', () => {
     } finally {
       quiet.mockRestore();
     }
+  });
+});
+
+// Lane U fix round, F2: side by side (from lg), the consumed sheet's group of plain cells of one
+// owner draws further rows beside the created sheet (the deposit, the change, the fee: 451 px at
+// the least) while it stays no taller: six rows and the fold are 404.5 px, a seventh row fits
+// (430.5), an eighth does not; its fold counts the rest.
+describe('side by side, a folded sheet draws further cells beside a taller one (lane U, F2)', () => {
+  it('draws seven consumed cells beside the deposit and its change, the fold counting 151', async () => {
+    render(<TransactionDetailPage />);
+    const { consumed } = await sheets();
+    expect(consumed.tiles).toEqual(Array.from({ length: 7 }, (_, i) => `tx-io-input-${i}`));
+    expect(consumed.fold!.querySelector('[data-fold-words]')).toHaveTextContent(
+      new RegExp(`^151 more cells from ${SHORT_SENDER}$`)
+    );
+    expect(
+      within(consumed.fold!).getByRole('button', { name: /^all 158\scells ↓$/ })
+    ).toBeInTheDocument();
   });
 });
 

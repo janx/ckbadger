@@ -86,6 +86,15 @@ export interface ListTableProps<T> {
    * header's height down into the box.
    */
   headSticksTo?: 'page' | 'box';
+  /**
+   * How wide the table is drawn (docs/RESPONSIVE_LAYOUT.md, principle 6). `frame`, the default:
+   * the container's width, the room beyond the columns' sum going to a column whose `width` takes
+   * it. `columns`: exactly the columns' sum, each column its budget, so the head band and the row
+   * rules end where the last column ends and draw nothing into the room after it (polish lane Y,
+   * Y3: the Fiber channels, a table with neither an unbounded column nor a bar, whose sort key
+   * must stay by its parties). A column with its own `width` is refused there.
+   */
+  width?: 'frame' | 'columns';
 }
 
 export type ListTableDensity = 'default' | 'row';
@@ -304,7 +313,14 @@ export function ListTable<T>({
   rowTitle,
   onForm,
   headSticksTo = 'page',
+  width: drawnWidth = 'frame',
 }: ListTableProps<T>) {
+  if (drawnWidth === 'columns')
+    for (const c of [...columns, ...(narrowColumns ?? [])])
+      if (c.width !== undefined)
+        throw new Error(
+          `${label}: a table as wide as its columns gives no column room of its own, but ${c.key} sets width ${c.width}`
+        );
   // the one rule of the quiet and the empty, over the rows drawn (lib/column-rule.ts): a voice per
   // column object (a key in both tables is two columns, READ-E E9). A column of nothing is not
   // drawn and takes no room; the form is chosen from the columns drawn (the owner's ruling;
@@ -364,8 +380,15 @@ export function ListTable<T>({
       ) : (
         <table
           aria-label={label}
-          className="text-small w-full table-fixed border-collapse"
-          style={{ minWidth: form === 'table' ? minimum : narrowMinimum! }}
+          className={cn(
+            'text-small table-fixed border-collapse',
+            drawnWidth === 'frame' && 'w-full'
+          )}
+          style={{
+            minWidth: form === 'table' ? minimum : narrowMinimum!,
+            // as wide as its columns: a fixed table's width is what its columns are laid out in
+            ...(drawnWidth === 'columns' && { width: form === 'table' ? minimum : narrowMinimum! }),
+          }}
         >
           <colgroup>
             {shown.map((c) => (

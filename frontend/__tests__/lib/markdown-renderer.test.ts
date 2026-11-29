@@ -1317,7 +1317,12 @@ describe('renderMarkdownPage', () => {
     });
 
     expect(result.status).toBe(200);
-    expect(result.body).toContain('# mNFT 0xmnft');
+    // re-pinned on purpose (polish lane Z's fix round, READ-Z Z-5): the token is titled by the one
+    // writer of its name, as its page's h1 is ("# mNFT 0xmnft" spelled the standard another way and
+    // named neither its class nor its number); its id stays in the Token table
+    expect(result.body).toContain('\n# Class A #9\n');
+    expect(result.body).not.toContain('# mNFT');
+    expect(result.body).toContain('| nftId | 0xmnft |');
     expect(result.body).toContain('## Token');
     expect(result.body).toContain('Class A');
     expect(result.body).toContain('Issuer A');

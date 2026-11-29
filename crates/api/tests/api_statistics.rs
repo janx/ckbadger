@@ -5874,10 +5874,30 @@ const BLOCK_11_CSU: (i128, i128, i128) = (
 );
 
 /// The DAO aggregate as the indexer writes it at `tip_block_number` (10 or
-/// 11), carrying that block's C, S and U.
+/// 11), carrying that block's C, S and U: every DAO cell a deposit.
 fn seed_dao_latest(
     store: &CkbadgerStore,
     tip_block_number: i64,
+    dao_capacity: i128,
+    dao_free: i128,
+) {
+    seed_dao_latest_parts(
+        store,
+        tip_block_number,
+        dao_capacity,
+        0,
+        dao_capacity,
+        dao_free,
+    );
+}
+
+/// [`seed_dao_latest`] with the DAO cells' capacity in its two parts: the
+/// deposit cells' and the withdrawal-request cells'.
+fn seed_dao_latest_parts(
+    store: &CkbadgerStore,
+    tip_block_number: i64,
+    total_deposited: i128,
+    pending_withdrawal_capacity: i128,
     dao_capacity: i128,
     dao_free: i128,
 ) {
@@ -5897,7 +5917,7 @@ fn seed_dao_latest(
     let latest = ckbadger_store::DaoLatestStatistics {
         tip_block_number,
         tip_block_hash,
-        total_deposited: dao_capacity,
+        total_deposited,
         total_depositors: 1,
         active_deposits: 1,
         deposit_cells_count: 1,
@@ -5909,7 +5929,7 @@ fn seed_dao_latest(
         mining_reward: 0,
         deposit_compensation: 0,
         burnt: 0,
-        pending_withdrawal_capacity: 0,
+        pending_withdrawal_capacity,
         dao_capacity,
         dao_free_capacity: dao_free,
         depositor_allocation_weight: 0,
@@ -5996,8 +6016,80 @@ async fn test_ckbytes_allocation_partitions_circulation_at_one_block() {
             "daoFree": "812661306043799700",
             // circulating − knowledge − daoFree
             "free": "3091370947256200300",
-            "daoCapacity": "812889561643799700"
+            "daoCapacity": "812889561643799700",
+            // every DAO cell of this fixture is a deposit
+            "daoWithdrawing": "0"
         })
+    );
+}
+
+/// Polish lane V (V2): the home page's supply legend says how much of the
+/// DAO cells is withdrawing ("9.12B in DAO cells, 0.86B of it withdrawing"),
+/// beside the DAO cells' free part and their whole capacity. All three come
+/// from the one aggregate row the allocation is read from, at its one block:
+/// the withdrawing part is the withdrawal-request cells' capacity, and the
+/// deposit cells' and the request cells' capacity make the DAO cells'.
+#[tokio::test]
+async fn test_ckbytes_allocation_says_how_much_of_the_dao_cells_is_withdrawing() {
+    let store = test_store();
+    seed_genesis_baseline(&store);
+    seed_allocation_headers(&store);
+    // 8,257,495,111.12 CKB in deposit cells and 863,282,157.20 in
+    // withdrawal requests (the shape of mainnet's on 2026-11-28), 22,309 cells
+    // of 102 CKB occupied each
+    let deposited = 825_749_511_112_258_109;
+    let withdrawing = 86_328_215_720_000_000;
+    let dao_capacity = deposited + withdrawing;
+    seed_dao_latest_parts(
+        &store,
+        10,
+        deposited,
+        withdrawing,
+        dao_capacity,
+        dao_capacity - 22_309 * 102_00000000,
+    );
+    let app = create_router(test_config(store)).await;
+
+    let (status, json) = get_json(&app, "/statistics/ckbytes-allocation").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["blockNumber"], 10, "{json}");
+    assert_eq!(json["daoCapacity"], dao_capacity.to_string(), "{json}");
+    assert_eq!(json["daoWithdrawing"], withdrawing.to_string(), "{json}");
+    assert_eq!(
+        json["daoFree"],
+        (dao_capacity - 22_309 * 102_00000000).to_string(),
+        "{json}"
+    );
+}
+
+/// The withdrawing part is a part of the DAO cells: a row whose deposit cells
+/// and request cells do not make its DAO cells is corruption, and the route
+/// says so with the block and every term rather than print "of it".
+#[tokio::test]
+async fn test_ckbytes_allocation_fails_fast_when_deposits_and_withdrawals_do_not_make_the_dao_cells(
+) {
+    let store = test_store();
+    seed_genesis_baseline(&store);
+    seed_allocation_headers(&store);
+    seed_dao_latest_parts(
+        &store,
+        10,
+        800_000_000_000_000_000,
+        20_000_000_000_000_000,
+        812_889_561_643_799_700,
+        812_661_306_043_799_700,
+    );
+    let app = create_router(test_config(store)).await;
+
+    let (status, json) = get_json(&app, "/statistics/ckbytes-allocation").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{json}");
+    let message = json["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("block 10")
+            && message.contains("800000000000000000")
+            && message.contains("20000000000000000")
+            && message.contains("812889561643799700"),
+        "error must name the block and the terms: {json}"
     );
 }
 

@@ -239,8 +239,9 @@ it('names m-NFT class rows by the class name and the token index', async () => {
     'href',
     `/mainnet/objects/mnft/${mnft(0, null).nftId}`
   );
-  // A class without an on-chain name: the index alone, no invented name.
-  expect(screen.getByRole('link', { name: '#1' })).toBeInTheDocument();
+  // A class without an on-chain name: no invented name; re-pinned on purpose (polish lane Z, Z4):
+  // the standard's noun and the index, "m-NFT #1" (it was the index alone, "#1")
+  expect(screen.getByRole('link', { name: 'm-NFT #1' })).toBeInTheDocument();
 });
 
 // Polish lane S, fix round (READ-S S7): the list writes a token's name by the one writer, its index

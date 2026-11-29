@@ -643,7 +643,7 @@ All values use `bincode::serialize()` — compact binary, fast to serialize/dese
 
 **`list_tx_actions_recent(limit, cursor)`**: Forward scan on `CF_TX_ACTIONS`, returns newest `TxActions` records first.
 
-**`get_latest_activities()`**: Scans `CF_TX_ACTIONS`, skips cellbase transactions, returns up to 64 `TxActions` records for the global feed.
+**`get_latest_activities(limit)`**: Scans `CF_TX_ACTIONS` and returns exactly the `limit` newest `TxActions` records (fewer only where the chain holds fewer), `limit` in `1..=LATEST_ACTIVITIES_MAX` (256); any other limit is an error. `activities` holds no cellbase row, so one found is an error. `GET /activities/latest` reads it (the home feed asks 256; the socket's push of the newest reads 8).
 
 **`list_activities(lock_hash, limit, cursor, filter)`**: Scans the address index, multi-gets `TxActions` from `CF_TX_ACTIONS`, applies filter via `matches_activity_filter()`.
 
@@ -747,11 +747,13 @@ Query parameters:
 
 Response: `CursorPaginatedResponse<GlobalActivityResponse>`.
 
-**`GET /activities/latest`** — Small global latest-activities feed (homepage).
+**`GET /activities/latest`** — Global latest-activities feed (homepage).
 
 Query parameters:
 
-- `limit` (default: 8, max: 64)
+- `limit` (default: 8, 1 to 256; any other limit is refused with 400, never clamped). The home
+  feed reads 256 and folds them into at most eight rows (`LATEST_ACTIVITIES_MAX` in
+  `crates/ckbadger-store/src/activity_ops.rs` states the measure behind the bound).
 
 Response: `Vec<GlobalActivityResponse>` with per-participant data.
 

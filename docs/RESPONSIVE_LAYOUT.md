@@ -56,9 +56,15 @@ The 640–767 band has one content width to design for. Below 640 the container 
    of short pairs (an age band and its share) lies across its row, a column a pair, from the width
    where every pair fits, and down it below that width. Running text keeps its measure, so no block
    is widened by stretching its lines, and a neighbour is taken from the page's own content, never
-   invented to fill a row. A table with neither an unbounded column nor a bar, and a list kept at a
-   fixed width, are not yet brought under this rule: the Fiber channels, a token's mints and burns
-   and a script's cells, and the hardforks page's consensus.
+   invented to fill a row. A transaction's balance changes follow it where a party moved an item:
+   the table uses its row and its Items column (what each party moved) takes the spare. A table
+   with neither an unbounded column nor a bar, and a list kept at a fixed width, are not yet brought
+   under this rule: a token's mints and burns and a script's cells, a transaction's balance changes
+   where no party moved an item (as wide as its columns, its rules ending with them), and the
+   hardforks page's consensus. The Fiber channels' table draws no rule into nothing and takes no
+   neighbour: it is as wide as its columns (`ListTable` `width="columns"`), its head band and its
+   rules ending where its last column ends and the room after it empty ground; spread to the edge,
+   that room would stand between the channels' parties and their capacity, the list's sort key.
 
 ## Rules for the shared pieces
 

@@ -8,13 +8,13 @@ import { render, screen, within } from '@/__tests__/utils/test-utils';
 import BitCellPage from '@/app/identities/bit-cell/[identityId]/client-page';
 import DotcellPage from '@/app/identities/dotcell/[identityId]/client-page';
 import { api } from '@/lib/api';
-import { dotcellItem, mockItemReads } from '@/__tests__/utils/item-read-fixtures';
+import { dotcellItem, identityItem, mockItemReads } from '@/__tests__/utils/item-read-fixtures';
 import {
   bitCellProtocolProducer,
   dotcellProtocolProducer,
 } from '@/__tests__/msw/fixtures/item-producer';
 import { seededAddress, JOYID_CODE_HASH } from '@/__tests__/utils/ckb-address';
-import { FIRST_MADE, madeBy } from '@/__tests__/utils/version-made';
+import { FIRST_MADE, madeBy, versionsOf } from '@/__tests__/utils/version-made';
 
 vi.mock('@/components/layout/header', () => ({ Header: () => null }));
 beforeEach(mockItemReads);
@@ -24,22 +24,53 @@ const metrics = () => screen.findByRole('region', { name: 'Metrics' });
 const fact = (region: HTMLElement, label: string) =>
   within(region).queryByText(label, { selector: 'dt' })?.parentElement ?? null;
 
-describe('an identity’s CKB: the fact states the figures, the section only the split (2.3)', () => {
-  it('writes the held, occupied and free figures once, in the fact', async () => {
+// Re-pinned on purpose (lane Y, Y2; the closing review's P1-6, D8: "'ckb held' is a full-width
+// section for one bar and 'occupied 99.56% · free 0.44%'"; the lead's direction, ruled: "身份页的
+// 'ckb held' 一节可以并进页头那一格"): the section was the restated split alone, no history, so it
+// is merged into the head's fact: the fact states the figures and draws the split to scale under
+// them, its shares the drawing's accessible name. No section restates it.
+describe('an identity’s CKB: the head’s fact states the figures and draws the split (2.3, Y2)', () => {
+  it('writes the held, occupied and free figures once, in the fact, its split drawn under them', async () => {
     render(<BitCellPage identityId={bitCellProtocolProducer.itemId} />);
     const facts = await metrics();
-    expect(fact(facts, 'CKB held in its cell')).toHaveTextContent(/CKB · .* occupied · .* free/);
-    const section = screen.getByRole('region', { name: 'CKB held in its cell' });
-    // no sentence restating them ("The cell holds … CKB. … pay for its bytes; … are free.")
-    expect(section).not.toHaveTextContent(/The cell holds|pay for its bytes/);
-    // the split to scale: each part's name and share, no amount and no total
-    const split = section.querySelector('[aria-label$="capacity partition"]') as HTMLElement;
-    expect(split.querySelectorAll('[data-ckb-amount]')).toHaveLength(0);
-    expect(split).not.toHaveTextContent('CKB held');
-    expect(split).toHaveTextContent(/occupied\d+\.\d\d%free\d+\.\d\d%/);
+    const held = fact(facts, 'CKB held in its cell')!;
+    const split = within(held).getByRole('img', { name: /^CKB held in its cell: occupied / });
+    expect(split).toHaveAccessibleName(
+      /^CKB held in its cell: occupied \d+\.\d\d%, free \d+\.\d\d%$/
+    );
+    // lane Y's fix round (READ-Y 4): the drawing's figures for a reader who sees, in the fact's own
+    // lines under it, as the collection head's bar keys them: each part's name, its CKB and its
+    // share (the shares were only the drawing's accessible name); the amounts are said here once
+    // (the note above says the held CKB and its rule, no part)
+    const legend = held.querySelector('[data-role="held-legend"]')!;
+    const lines = Array.from(legend.children).map((l) => l.textContent);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/^occupied [\d,.]+ CKB \d+\.\d\d%$/);
+    expect(lines[1]).toMatch(/^free [\d,.]+ CKB \d+\.\d\d%$/);
+    const shares = (split.getAttribute('aria-label') ?? '').match(/\d+\.\d\d%/g);
+    expect(lines.map((l) => l!.match(/\d+\.\d\d%$/)![0])).toEqual(shares);
+    for (const line of Array.from(legend.children))
+      expect(line.querySelector('[data-nobreak]')).toHaveTextContent(line.textContent!);
+    expect(legend.compareDocumentPosition(split) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(held.textContent!.match(/occupied/g)).toHaveLength(1);
+    expect(
+      Array.from(split.querySelectorAll('[data-part]')).map((p) => p.getAttribute('data-part'))
+    ).toEqual(['occupied', 'free']);
+    // no section says it again: no "ckb held" heading, no shares in words, no amount but the fact's
+    expect(screen.queryByRole('region', { name: 'CKB held in its cell' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: /^CKB held/ })).toBeNull();
+    // the section's note went with it into the fact (lane Y's fix round, READ-Y 1: it was dropped;
+    // the Spore and m-NFT pages say it beside their CKB held): once, in the CKB held fact
+    expect(held).toHaveTextContent('1 CKB per byte');
+    expect(document.body.textContent!.match(/1 CKB per byte/g)).toHaveLength(1);
   });
 
-  it('draws no split for a cell that is not live: the fact says "no live cell"', async () => {
+  it('draws no CKB held fact for a cell no one holds: the lede says it', async () => {
+    // a cell no one holds: the item and its versions say so (the fact reads the item's liveness)
+    vi.mocked(api.getBitCellItemDetail).mockResolvedValue({
+      ...identityItem('bit-cell'),
+      isLive: false,
+    });
     vi.mocked(api.getItemCellVersions).mockResolvedValue({
       data: bitCellProtocolProducer.versions.map((v) => ({
         ...v.cell,
@@ -51,23 +82,11 @@ describe('an identity’s CKB: the fact states the figures, the section only the
       total: bitCellProtocolProducer.versions.length,
     });
     render(<BitCellPage identityId={bitCellProtocolProducer.itemId} />);
-    await metrics();
-    // re-pinned on purpose (lane K, 4.9): with no split to draw there is no CKB held section (it
-    // stood as a head over the cell's versions alone); the versions are a section of their own
-    expect(screen.queryByRole('region', { name: 'CKB held in its cell' })).toBeNull();
+    const facts = await metrics();
+    // lane Y's fix round (READ-Y 2): no CKB held fact; the lede says no cell holds it
+    expect(fact(facts, 'CKB held in its cell')).toBeNull();
+    expect(screen.getByTestId('identity-state-sentence')).toHaveTextContent(/no cell holds/);
     expect(screen.getByRole('heading', { name: /^Cell versions/ })).toBeInTheDocument();
-  });
-
-  // Lane K (4.9): the cell's versions are a section of the page's own, so their head stands the
-  // page's section gap under what is above it (inside the CKB held section it stood 16 px under
-  // the split, where every other head stands 40 or more)
-  it('draws the cell’s versions as a section of the page, not inside the CKB held one', async () => {
-    render(<BitCellPage identityId={bitCellProtocolProducer.itemId} />);
-    await metrics();
-    const held = screen.getByRole('region', { name: 'CKB held in its cell' });
-    const versions = screen.getByRole('heading', { name: /^Cell versions/ });
-    expect(held.contains(versions)).toBe(false);
-    expect(held.parentElement).toBe(versions.closest('section')!.parentElement);
   });
 });
 
@@ -141,5 +160,35 @@ describe('a .cell name’s owner and manager (2.3)', () => {
     const tier1 = facts.closest('[data-tier="1"]') as HTMLElement;
     expect(within(tier1).queryByRole('heading', { name: /^Records/ })).toBeNull();
     expect(within(tier1).queryByText('No records.')).toBeNull();
+  });
+});
+
+// Lane Y (Y2; the closing review's P2-10 and D8: every version of verification.cell said "240 CKB
+// · 36 CKB free", the head's split again): an identity's page asks its versions for the list's
+// rule of the quiet, so a CKB held and free that most versions say steps back, every figure kept.
+describe('an identity’s versions: a CKB the rows all say steps back (P2-10, Y2)', () => {
+  it('sets back the CKB every version of a .cell name says', async () => {
+    const base = dotcellProtocolProducer.versions[0].cell;
+    const cells = [0, 1, 2].map((i) => ({
+      ...base,
+      txHash: `0x${String(i + 1).repeat(64)}`,
+      outputIndex: 0,
+      blockNumber: base.blockNumber + i,
+      dataHash: `0x${String(i + 4).repeat(64)}`,
+      isLive: i === 2,
+      consumedByTx: i === 2 ? null : `0x${String(i + 7).repeat(64)}`,
+      consumedAtBlock: i === 2 ? null : base.blockNumber + i + 1,
+    }));
+    vi.mocked(api.getItemCellVersions).mockResolvedValue(
+      versionsOf(cells, [madeBy('mint', { protocolActions: ['register'] }), 'update', 'update'])
+    );
+    render(<DotcellPage identityId={dotcellProtocolProducer.itemId} />);
+    await metrics();
+    const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-version-amounts]'));
+    expect(rows).toHaveLength(3);
+    for (const row of rows) {
+      expect(row).toHaveClass('quiet');
+      expect(row).toHaveTextContent(/CKB.*CKB free/);
+    }
   });
 });

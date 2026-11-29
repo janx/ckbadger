@@ -1,3 +1,4 @@
+import { onTestFinished } from 'vitest';
 import { ckbAddress, namedLockCodeHash, seededAddress } from '@/__tests__/utils/ckb-address';
 import { DEFAULT_LOCK_CODE_HASH } from '@/lib/lock-script';
 import { AssetMetrics } from '@/components/asset/detail-shell';
@@ -17,6 +18,8 @@ import {
 } from '@/__tests__/msw/fixtures/item-producer';
 import { dotcellItem } from '@/__tests__/utils/item-read-fixtures';
 import { inkOf, QUIET, READING } from '@/__tests__/utils/ink-role';
+import { stubChartWidth } from '@/__tests__/utils/chart-width';
+import { ledeStates } from '@/components/identity/identity-header';
 
 const NOW = Date.parse('2026-10-25T13:54:13Z');
 const sec = (iso: string) => String(Date.parse(iso) / 1000);
@@ -75,11 +78,17 @@ const termOf = (protocol: IdentityProtocol, options: { graceEndsAt?: number } = 
  * READ-L L11: the facts rail says the block's time beside the block, as the list row does).
  */
 const DOTBIT_BLOCK_TIME = String(Date.parse('2024-02-21T03:00:00Z'));
-function Facts(props: Parameters<typeof identityFacts>[0]) {
+// what the lede says (lane Y, Y2): nothing unless a test gives it, as a page whose state the lede
+// does not state
+function Facts(
+  props: Omit<Parameters<typeof identityFacts>[0], 'lede'> &
+    Partial<Pick<Parameters<typeof identityFacts>[0], 'lede'>>
+) {
   return (
     <AssetMetrics
       items={identityFacts({
         createdBlockTimestamp: props.protocol.kind === 'dotbit' ? DOTBIT_BLOCK_TIME : undefined,
+        lede: null,
         ...props,
       })}
     />
@@ -717,4 +726,170 @@ it('says an unresolved .cell owner in one word, in the summary and the fact', ()
   );
   expect(fact('Owner')).toHaveTextContent('prefix · lock not uniquely resolved');
   expect(document.body).not.toHaveTextContent('not indexed');
+});
+
+// Lane Y (Y2; the closing review's P1-6, reviewer D's D8 and patterns): a fact of the head says
+// nothing its lede says. The lede of an identity no cell holds says so ("no CKB cell holds it
+// now"), a live did:ckb's that it has no expiry, a .bit Cell's past its term that its account is
+// gone: the CKB held fact then reads its 0 alone, the did:ckb has no Expiry fact, the .bit account
+// fact names the account alone. Where the lede does not say it, the fact does.
+describe('the facts say nothing the lede says (lane Y, Y2)', () => {
+  it('reads a cell no one holds as 0 CKB, the lede saying no cell holds it', () => {
+    const protocol = structuredClone(didProtocolProducer) as IdentityProtocol;
+    render(
+      <Facts
+        protocol={protocol}
+        term={termOf(protocol)}
+        now={NOW}
+        isLive={false}
+        createdAtBlock={100}
+        lede={ledeStates('did_ckb', 'ended', false)}
+      />
+    );
+    // lane Y's fix round (READ-Y 2): where the lede says no cell holds it, no CKB held fact ("0
+    // CKB" said the lede's fact again, of a cell that cannot exist)
+    expect(fact('CKB held in its cell')).toBeNull();
+    cleanup();
+    render(
+      <Facts
+        protocol={protocol}
+        term={termOf(protocol)}
+        now={NOW}
+        isLive={false}
+        createdAtBlock={100}
+      />
+    );
+    // where no lede says it, the fact says what is true: no live cell (not "0 CKB")
+    expect(fact('CKB held in its cell')).toHaveTextContent(/^CKB held in its cellno live cell$/);
+  });
+
+  it('gives a live did:ckb no Expiry fact, its lede saying it has none', () => {
+    const protocol = structuredClone(didProtocolProducer) as IdentityProtocol;
+    render(
+      <Facts
+        protocol={protocol}
+        term={termOf(protocol)}
+        now={NOW}
+        isLive
+        createdAtBlock={100}
+        lede={ledeStates('did_ckb', 'live', false)}
+      />
+    );
+    expect(fact('Expiry')).toBeNull();
+    expect(fact('Created')).toBeInTheDocument();
+    cleanup();
+    render(
+      <Facts
+        protocol={protocol}
+        term={termOf(protocol)}
+        now={NOW}
+        isLive={false}
+        createdAtBlock={100}
+        lede={ledeStates('did_ckb', 'ended', false)}
+      />
+    );
+    expect(fact('Expiry')).toHaveTextContent('none');
+  });
+
+  it('names a .bit Cell’s gone account alone, its lede saying it is no longer live', () => {
+    const protocol = structuredClone(bitCellProtocolProducer) as Extract<
+      ItemProtocol,
+      { kind: 'bit_cell' }
+    >;
+    protocol.versions[0].decoded.expiredAt = sec('2026-04-24T04:57:22Z');
+    protocol.versions[0].decoded.linkedAccount = {
+      id: '0x' + 'c9'.repeat(20),
+      name: '888899.bit',
+      isLive: false,
+      registeredAt: null,
+      expiredAt: null,
+    };
+    render(
+      <Facts
+        protocol={protocol}
+        term={termOf(protocol)}
+        now={NOW}
+        isLive
+        createdAtBlock={100}
+        lede={ledeStates('bit_cell', 'expired', true)}
+      />
+    );
+    expect(fact('.bit account')).toHaveTextContent(/^\.bit account888899\.bit$/);
+  });
+});
+
+// Lane Y's fix round (READ-Y 1): the "ckb held" section's note, "1 CKB per byte", merged into the
+// head's fact with the split; it was dropped. Every kind's live fact says it, once.
+describe('the CKB held fact says the rule its occupied CKB is by (fix round, READ-Y 1)', () => {
+  const kinds = [
+    ['.bit', () => valar()],
+    ['.bit Cell', () => structuredClone(bitCellProtocolProducer) as IdentityProtocol],
+    ['did:ckb', () => structuredClone(didProtocolProducer) as IdentityProtocol],
+    ['.cell', () => structuredClone(dotcellProtocolProducer) as IdentityProtocol],
+  ] as const;
+  it.each(kinds)('%s', (_kind, make) => {
+    const protocol = make() as IdentityProtocol;
+    const item = dotcellItem();
+    render(
+      <Facts
+        protocol={protocol}
+        term={termOf(protocol, { graceEndsAt: item.graceEndsAt })}
+        now={NOW}
+        isLive
+        createdAtBlock={100}
+        dotcell={protocol.kind === 'dotcell' ? item : undefined}
+        bitCells={protocol.kind === 'dotbit' ? [] : undefined}
+      />
+    );
+    const held = fact('CKB held in its cell')!;
+    expect(held).toHaveTextContent('1 CKB per byte');
+    expect(document.body.textContent!.match(/1 CKB per byte/g)).toHaveLength(1);
+  });
+});
+
+// Lane Y's fix round (READ-Y 4): the split drawn in the head's fact carries its figures for a reader
+// who sees: under the bar, a line a part (its name, its CKB, its share), as the collection head's
+// bar keys them; the note above it says the held CKB's rule, no part again.
+it('keys the CKB held fact’s split in its own lines: occupied and free, CKB and share (fix round, READ-Y 4)', () => {
+  const protocol = structuredClone(bitCellProtocolProducer) as IdentityProtocol;
+  render(
+    <Facts protocol={protocol} term={termOf(protocol)} now={NOW} isLive createdAtBlock={100} />
+  );
+  const held = fact('CKB held in its cell') as HTMLElement;
+  const legend = held.querySelector('[data-role="held-legend"]')!;
+  expect(Array.from(legend.children).map((l) => l.textContent)).toEqual([
+    'occupied 204 CKB 20.40%',
+    'free 796 CKB 79.60%',
+  ]);
+  expect(held).toHaveTextContent(/^CKB held in its cell1,000 CKB · 1 CKB per byteoccupied /);
+  expect(within(held).getByRole('img')).toHaveAccessibleName(
+    'CKB held in its cell: occupied 20.40%, free 79.60%'
+  );
+  // its words keep their roles: a part's name is a label, its figures read
+  const [occupied] = Array.from(legend.children);
+  expect(inkOf(within(occupied as HTMLElement).getByText('occupied'))).toBe(QUIET);
+  expect(inkOf(within(occupied as HTMLElement).getByText('20.40%'))).toBe(READING);
+});
+
+// Lane Y's fix round (READ-Y 4), measured at 390: a split's line ("free 0.99997627 CKB 0.44%",
+// 195 px at 13 px) is one unit; wider than a phone's half column (163 px), the fact takes the row.
+it('gives the CKB held fact the row on a phone where a line of its split is wider than half', () => {
+  const protocol = structuredClone(bitCellProtocolProducer) as IdentityProtocol;
+  const cell = protocol.versions.at(-1)!.cell;
+  cell.capacity = '22899997627';
+  cell.occupiedCapacity = '22800000000';
+  cell.freeCapacity = '99997627';
+  stubChartWidth(358);
+  onTestFinished(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  render(
+    <Facts protocol={protocol} term={termOf(protocol)} now={NOW} isLive createdAtBlock={100} />
+  );
+  const held = fact('CKB held in its cell') as HTMLElement;
+  expect(held.querySelector('[data-role="held-legend"]')!.children[1]).toHaveTextContent(
+    'free 0.99997627 CKB 0.44%'
+  );
+  expect(held).toHaveClass('col-span-2');
 });

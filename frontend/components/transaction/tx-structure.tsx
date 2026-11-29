@@ -1,6 +1,6 @@
 'use client';
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { CellTile, type CellTileData } from '@/components/ui/cell-tile';
+import { useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { CellGroup, CellTile, type CellTileData } from '@/components/ui/cell-tile';
 import { TerminalPanel } from '@/components/ui/terminal-panel';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { PAGE_SEAL_HEIGHTS, PAGE_SEAL_TILT } from '@/components/ui/page-seal';
@@ -12,6 +12,8 @@ import { CELL_COLORS, CLASS_COLORS, type AssetClass } from '@/lib/design-tokens'
 import { formatCount } from '@/lib/format-count';
 import { unitNode } from '@/components/ui/units';
 import { FoldToggle } from '@/components/ui/fold-toggle';
+import { useFromLg } from '@/hooks/useFromMd';
+import { sheetHeightPx, type SheetPart } from '@/components/transaction/tx-sheet-height';
 
 /** A transaction's stone (the seals by kind): its hash and the cells it consumed and created. */
 export type TxSealId = Extract<SealId, { kind: 'tx' }>;
@@ -42,6 +44,13 @@ export interface TxFold {
    * rest is its one link to the transaction.
    */
   onToggle?: (side: Side, open: boolean) => void;
+  /**
+   * Lane U fix round, F2 (the transaction page): where the two sheets stand side by side (from
+   * `lg`), a closed sheet with cells behind its fold draws further cells, in the transaction's
+   * order, while it stays no taller than the sheet beside it as its own fold draws it
+   * (`fillBeside`). Stacked, a sheet folds at `head` as ever.
+   */
+  fill?: boolean;
 }
 
 /**
@@ -150,6 +159,13 @@ export interface TxStructureProps {
   seamSeal?: { id: TxSealId; state?: SealState };
   /** The fold (`TxFold`); absent, every cell is drawn (the Fiber channel's steps). */
   fold?: TxFold;
+  /**
+   * Lane U, U2 (board 10, ask 4, the owner's ruling for the transaction page): each sheet draws a
+   * run of plain CKB cells of one owner as one group (`sheetItems`, `CellGroup`). The transaction
+   * page asks for it; every other page that draws the sheets (a cell's transactions, a Fiber
+   * channel's steps) draws a tile a cell, as before.
+   */
+  groupPlainCells?: boolean;
 }
 /** F2-tx (D4): a source that is not a consumed cell. */
 export interface TxInflow {
@@ -158,6 +174,9 @@ export interface TxInflow {
   /** Exact shannons. */
   amount: string;
 }
+/** No continuity link: one array, so the fold's memo does not see a new one on every render. */
+const NO_CONTINUITY: readonly TxContinuity[] = [];
+
 /** One hover selection ties cells, continuity and the script evidence together. */
 export function TxStructure({
   txHash,
@@ -166,7 +185,7 @@ export function TxStructure({
   fee,
   consumedCapacity,
   createdCapacity,
-  continuity = [],
+  continuity = NO_CONTINUITY,
   focusedCellIds = [],
   onClearFocus,
   onCellHover,
@@ -178,13 +197,38 @@ export function TxStructure({
   afterOnward,
   seamSeal,
   fold,
+  groupPlainCells = false,
 }: TxStructureProps) {
   const [hover, setHover] = useState<{ kind: 'cell'; id: string } | null>(null);
   const canvas = useRef<HTMLDivElement>(null);
   // each sheet's rows, the element its fold control opens and folds (aria-controls)
   const rowsIds = { consumed: useId(), created: useId() };
   const [centers, setCenters] = useState<Record<string, number>>({});
-  const sheets = foldSheets(txHash, inputs, outputs, continuity, fold);
+  // side by side from lg (the frame's `lg:grid-cols-…`), read as the page's components read a
+  // breakpoint, before the first paint
+  const sideBySide = useFromLg();
+  const layout: SheetLayout | null =
+    fold?.fill && sideBySide ? { group: groupPlainCells, inflow: inflow !== undefined } : null;
+  // what the fold and the fill read, and only that (READ-U U6: the fill's model ran on every
+  // render, a hover's too): the cells, their links, the fold's head, kept cells and open sheets,
+  // and the layout
+  const keepKey = fold ? fold.keep.join(',') : '';
+  const sheets = useMemo(
+    () => foldSheets(txHash, inputs, outputs, continuity, fold, layout),
+    // the fold's and the layout's fields, not their objects (rebuilt on every render)
+    [
+      txHash,
+      inputs,
+      outputs,
+      continuity,
+      fold?.head,
+      keepKey,
+      fold?.open.consumed,
+      fold?.open.created,
+      layout?.group,
+      layout?.inflow,
+    ]
+  );
   // the tiles drawn: a fold that opens or closes moves them, so the links are measured again
   const drawnKey = [...sheets.consumed.shown, ...sheets.created.shown].map((c) => c.id).join(',');
   useLayoutEffect(() => {
@@ -233,23 +277,28 @@ export function TxStructure({
         : focusedCellIds
   );
   const ys = Object.values(centers);
+  // the page's focus on one cell, a tile's or a group row's
+  const focusOf = (cell: CellTileData) => ({
+    highlighted: linked.has(cell.id) || cell.id === meOut,
+    dimmed:
+      ((linking === 'continuity' && Boolean(hover)) || focusedCellIds.length > 0) &&
+      !linked.has(cell.id) &&
+      cell.id !== meOut,
+    onClick: focusedCellIds.includes(cell.id) ? onClearFocus : undefined,
+  });
+  const onTileHover = (id: string | null) => {
+    if (linking === 'continuity') setHover(id ? { kind: 'cell', id } : null);
+    onCellHover?.(id);
+  };
   const tile = (cell: CellTileData) => (
-    <CellTile
-      key={cell.id}
-      cell={cell}
-      highlighted={linked.has(cell.id) || cell.id === meOut}
-      dimmed={
-        ((linking === 'continuity' && Boolean(hover)) || focusedCellIds.length > 0) &&
-        !linked.has(cell.id) &&
-        cell.id !== meOut
-      }
-      onClick={focusedCellIds.includes(cell.id) ? onClearFocus : undefined}
-      onHover={(id) => {
-        if (linking === 'continuity') setHover(id ? { kind: 'cell', id } : null);
-        onCellHover?.(id);
-      }}
-    />
+    <CellTile key={cell.id} cell={cell} {...focusOf(cell)} onHover={onTileHover} />
   );
+  const item = (it: SheetItem) =>
+    it.t === 'tile' ? (
+      tile(it.cell)
+    ) : (
+      <CellGroup key={it.cells[0].id} cells={it.cells} focus={focusOf} onHover={onTileHover} />
+    );
   const sheet = (side: Side, cells: readonly CellTileData[], total: string | undefined) => {
     const { shown, folded } = sheets[side];
     // A sheet that draws no cell (the cell page's embed: its rows only the fold's count, and the
@@ -292,7 +341,7 @@ export function TxStructure({
               rows keep their exact form. */}
           <div id={rowsIds[side]} data-sheet-rows="" data-amount-column="" className="space-y-3">
             {side === 'consumed' && inflow && <InflowSource txHash={txHash} inflow={inflow} />}
-            {shown.map(tile)}
+            {groupPlainCells ? sheetItems(cells, sheets.drawn).map(item) : shown.map(tile)}
             {fold && (folded.length > 0 || sheets[side].opened) && (
               <FoldRow
                 side={side}
@@ -438,6 +487,33 @@ interface FoldedSheet {
   opened: boolean;
 }
 
+/** Both sheets closed. */
+const CLOSED: Readonly<Record<Side, boolean>> = { consumed: false, created: false };
+
+/**
+ * The cells drawn with the sheets `open` or not: each sheet's head, the cells the page keeps,
+ * every cell of an open sheet, a closed sheet's further cells beside a taller one (`further`, the
+ * fill's), then the continuity partner of each of them. The one function of a sheet's drawn cells,
+ * for its state now and its closed state alike.
+ */
+function drawsWhen(
+  all: Record<Side, readonly CellTileData[]>,
+  continuity: readonly TxContinuity[],
+  fold: TxFold,
+  open: Readonly<Record<Side, boolean>>,
+  further: ReadonlySet<string> = new Set<string>()
+): Set<string> {
+  const set = new Set<string>(fold.keep);
+  further.forEach((id) => set.add(id));
+  for (const side of ['consumed', 'created'] as const)
+    all[side].slice(0, open[side] ? undefined : fold.head).forEach((c) => set.add(c.id));
+  for (const l of continuity) {
+    if (set.has(l.from)) set.add(l.to);
+    else if (set.has(l.to)) set.add(l.from);
+  }
+  return set;
+}
+
 /**
  * What each sheet draws under the fold (`TxFold`): with no fold, every cell. Folded, a sheet draws
  * its first `head` cells, the cells the page keeps, and the continuity partner of any of those
@@ -449,7 +525,9 @@ function foldSheets(
   inputs: readonly CellTileData[],
   outputs: readonly CellTileData[],
   continuity: readonly TxContinuity[],
-  fold: TxFold | undefined
+  fold: TxFold | undefined,
+  /** Where the sheets stand side by side and the page asks it (`TxFold.fill`): how they draw. */
+  fill: SheetLayout | null
 ): Record<Side, FoldedSheet> & { drawn: ReadonlySet<string> } {
   const all = { consumed: inputs, created: outputs };
   if (!fold) {
@@ -464,29 +542,144 @@ function foldSheets(
   for (const id of fold.keep)
     if (!ids.has(id))
       throw new Error(`${txHash}: the fold keeps cell ${id}, which the transaction does not have`);
-  // the cells drawn on their own: each sheet's head, the kept ones, every cell of an open sheet;
-  // then the continuity partner of each of them
-  const own = (closedOnly: boolean) => {
-    const set = new Set<string>(fold.keep);
-    for (const side of ['consumed', 'created'] as const)
-      all[side]
-        .slice(0, !closedOnly && fold.open[side] ? undefined : fold.head)
-        .forEach((c) => set.add(c.id));
-    for (const l of continuity) {
-      if (set.has(l.from)) set.add(l.to);
-      else if (set.has(l.to)) set.add(l.from);
-    }
-    return set;
-  };
-  const drawn = own(false);
-  // what a closed sheet would draw: an open sheet with more than that has a way back
-  const closed = own(true);
+  // a sheet's further cells beside a taller one, side by side (`fillBeside`): what its closed
+  // state draws whether it is open now or not (READ-U U2: an open sheet's closed state left the
+  // fill out, so it offered a "fewer" that drew the same cells)
+  const further = fill
+    ? fillBeside(all, continuity, drawsWhen(all, continuity, fold, CLOSED), fill)
+    : new Set<string>();
+  // what each state draws, by one function: open now, and every sheet closed (an open sheet
+  // drawing more than its closed state has a way back)
+  const drawn = drawsWhen(all, continuity, fold, fold.open, further);
+  const closed = drawsWhen(all, continuity, fold, CLOSED, further);
   const sheet = (side: Side): FoldedSheet => ({
     shown: all[side].filter((c) => drawn.has(c.id)),
     folded: all[side].filter((c) => !drawn.has(c.id)),
     opened: fold.open[side] && all[side].some((c) => !closed.has(c.id)),
   });
   return { consumed: sheet('consumed'), created: sheet('created'), drawn };
+}
+
+/** What the sheets draw beside their cells, for the height model (`tx-sheet-height.ts`). */
+interface SheetLayout {
+  /** Runs of plain CKB cells of one owner drawn as groups (`groupPlainCells`). */
+  group: boolean;
+  /** The consumed sheet's first row is an inflow (DAO compensation, a block reward). */
+  inflow: boolean;
+}
+
+/** A sheet's parts as `TxStructure` draws them with `drawn` its drawn cells, its fold closed. */
+function sheetParts(
+  side: Side,
+  cells: readonly CellTileData[],
+  drawn: ReadonlySet<string>,
+  layout: SheetLayout
+): SheetPart[] {
+  const parts: SheetPart[] = [];
+  if (side === 'consumed' && layout.inflow) parts.push({ t: 'ledger' });
+  const items: SheetItem[] = layout.group
+    ? sheetItems(cells, drawn)
+    : cells.filter((c) => drawn.has(c.id)).map((cell) => ({ t: 'tile', cell }));
+  for (const item of items) parts.push(item);
+  const folded = cells.filter((c) => !drawn.has(c.id));
+  if (folded.length > 0)
+    parts.push({
+      t: 'fold',
+      folded: folded.length,
+      total: cells.length,
+      sharedOwner:
+        folded.length > 1 && folded.every((c) => c.seal.id.lock === folded[0].seal.id.lock),
+      side,
+    });
+  if (side === 'created') parts.push({ t: 'ledger' });
+  return parts;
+}
+
+/**
+ * Lane U fix round, F2 (the lead's look at tx-many-cells: 33 inputs of one owner, a group of six
+ * rows and its fold, about 650 px, beside a created sheet of about 1,790 px, an empty panel main
+ * did not have): where the sheets stand side by side, a closed sheet with cells behind its fold
+ * draws its next cells, in the transaction's order, while it stays no taller than the sheet beside
+ * it as that sheet's own fold draws it. Its height is the model's `most` (the narrowest side-by-side
+ * column's line breaks; known only where every cell it draws is plain CKB, else it does not grow),
+ * the other's its `least` (every line one line), so the page is never taller than the fold alone
+ * makes it and a grown sheet never stands below the other. A cell continued across the seam, or the
+ * first that does not fit, stops it: a sheet never skips a cell. Asked of a sheet whether it is open
+ * now or not: what its closed state draws (READ-U U2). Returns the further cells, by id.
+ */
+function fillBeside(
+  all: Record<Side, readonly CellTileData[]>,
+  continuity: readonly TxContinuity[],
+  closed: ReadonlySet<string>,
+  layout: SheetLayout
+): Set<string> {
+  const further = new Set<string>();
+  const beside = { consumed: 'created', created: 'consumed' } as const;
+  const linked = new Set(continuity.flatMap((l) => [l.from, l.to]));
+  for (const side of ['consumed', 'created'] as const) {
+    const other = beside[side];
+    const budget = sheetHeightPx(sheetParts(other, all[other], closed, layout), 'least')!;
+    // every cell, its fold row gone: the one step the height falls at, so it is asked first
+    const rest = all[side].filter((c) => !closed.has(c.id));
+    if (rest.length > 0 && rest.every((c) => !linked.has(c.id))) {
+      const whole = new Set([...closed, ...rest.map((c) => c.id)]);
+      const height = sheetHeightPx(sheetParts(side, all[side], whole, layout), 'most');
+      if (height !== null && height <= budget) {
+        rest.forEach((c) => further.add(c.id));
+        continue;
+      }
+    }
+    const drawn = new Set(closed);
+    for (const cell of all[side]) {
+      if (drawn.has(cell.id)) continue;
+      if (linked.has(cell.id)) break;
+      drawn.add(cell.id);
+      const height = sheetHeightPx(sheetParts(side, all[side], drawn, layout), 'most');
+      if (height === null || height > budget) break;
+      further.add(cell.id);
+    }
+  }
+  return further;
+}
+
+/** A sheet's rows as drawn (U2): a cell's tile, or a group of plain CKB cells of one owner. */
+export type SheetItem =
+  | { t: 'tile'; cell: CellTileData }
+  | { t: 'group'; cells: readonly CellTileData[] };
+
+/**
+ * Lane U, U2: a sheet's drawn cells as its rows, in the transaction's order, never reordered. A
+ * run of two or more cells that stand next to each other in the transaction (consecutive positions
+ * of the sheet, both drawn) and share a plain key (`plainCkbKey`, the rule) is one group; every
+ * other cell is its tile, one alone too. A cell of another kind between two plain cells of one
+ * owner ends the run, so a group's rows are always consecutive inputs or outputs and a reader who
+ * takes them for a run of consecutive indices is right; the cells on either side are drawn where
+ * the transaction has them, each run its own group. A folded cell ends a run as well: a group
+ * never spans what the fold hides.
+ */
+export function sheetItems(
+  cells: readonly CellTileData[],
+  drawn: ReadonlySet<string>
+): SheetItem[] {
+  const items: SheetItem[] = [];
+  let run: CellTileData[] = [];
+  const close = () => {
+    if (run.length > 1) items.push({ t: 'group', cells: run });
+    else run.forEach((cell) => items.push({ t: 'tile', cell }));
+    run = [];
+  };
+  for (const cell of cells) {
+    if (!drawn.has(cell.id)) {
+      close();
+      continue;
+    }
+    const key = cell.plainKey ?? null;
+    if (key === null || run.length === 0 || run[0].plainKey !== key) close();
+    if (key === null) items.push({ t: 'tile', cell });
+    else run.push(cell);
+  }
+  close();
+  return items;
 }
 
 /**

@@ -59,7 +59,7 @@ activity and transaction lists, and the address detail's `pendingSummary`).
 | ------ | ------------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------- |
 | GET    | `/api/v1/addresses/{addr}/activities` | `get_address_activities` | List a single address's transaction activities (cursor-paginated, optional `filter`)     |
 | GET    | `/api/v1/activities`                  | `get_global_activities`  | List global recent activities across all addresses (cursor-paginated, optional `filter`) |
-| GET    | `/api/v1/activities/latest`           | `get_latest_activities`  | Return the latest N activities (no cursor; capped 1-64)                                  |
+| GET    | `/api/v1/activities/latest`           | `get_latest_activities`  | Return the latest N activities (no cursor; N in 1-256, any other N refused with 400)     |
 
 **Params**
 
@@ -1047,9 +1047,12 @@ bands it draws and the wholes it divides by, read-only on the store:
   `daoDeposited + daoWithdrawing` is `protocol_deposited`, the capacity of
   every live DAO cell (deposits and withdrawal requests) at the day's end: the
   amount `/statistics/ckbytes-allocation`'s `daoCapacity` states at its block
-  (the home page's "in all DAO cells"; the indexer sums the same live DAO
+  (the home page's "in DAO cells"; the indexer sums the same live DAO
   entries' capacity for both), the two figures one amount at two moments
-  (part B5).
+  (part B5); the allocation's `daoWithdrawing` is `daoWithdrawing`'s amount at
+  its block, the withdrawal-request cells' capacity (the home page's "… of it
+  withdrawing"), and the route fails where the deposit cells and the request
+  cells do not make `daoCapacity` (polish lane V).
 - `GET /charts/secondary-issuance` — one whole, each point's
   `protocolTotalShannons`: the secondary issuance since genesis,
   `miner + S + claimed`, in shannons. Its three destinations make it: `compensation` (DAO

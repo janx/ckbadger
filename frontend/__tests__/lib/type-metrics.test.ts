@@ -22,6 +22,7 @@ import {
   foreignTextPx,
   lineHeightPx,
   phoneHead,
+  runsPx,
   textPx,
   tightLinePx,
 } from '@/lib/type-metrics';
@@ -129,6 +130,21 @@ describe('text that is not ours: an upper bound by grapheme', () => {
     expect(foreignTextPx('é', 12)).toBe(7.2);
     // an accent the subset does not hold (U+0302) takes its letter to the fallback bound
     expect(foreignTextPx('ê', 12)).toBe(15);
+  });
+});
+
+// Polish lane Z's fix round (READ-Z Z-3): runs drawn at two steps are counted at two sizes.
+describe('runs at their own steps', () => {
+  it('counts each run at its step and adds them', () => {
+    // "221.99997729" at the section step (17 px): 122.4; " CKB" at the meta step (12 px): 28.8
+    expect(
+      runsPx([
+        { text: '221.99997729', step: 'section' },
+        { text: ' CKB', step: 'meta' },
+      ])
+    ).toBeCloseTo(151.2, 10);
+    expect(runsPx([{ text: '颜色', step: 'small' }])).toBe(foreignTextPx('颜色', 13));
+    expect(runsPx([])).toBe(0);
   });
 });
 

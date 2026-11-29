@@ -23,6 +23,10 @@ import { ShortId } from '@/components/ui/short-id';
 import { formatCount } from '@/lib/format-count';
 import { NoBreak } from '@/components/ui/no-break';
 import { NoteCount, unitNode } from '@/components/ui/units';
+import type { LedeStates } from '@/components/identity/identity-header';
+import { FigureTrack, figureShares, type FigureBarPart } from '@/components/ui/figure-bar';
+import { versionFree } from '@/lib/held-point';
+import { CLASS_COLORS, DATA_COLOR } from '@/lib/design-tokens';
 
 export type IdentityProtocol = Exclude<ItemProtocol, { kind: 'spore' } | { kind: 'm-nft' }>;
 
@@ -55,28 +59,92 @@ function currentCell(protocol: IdentityProtocol) {
   return last.cell;
 }
 
+/**
+ * A cell's CKB held as its split (lane Y's fix round, READ-Y 4): the collection head's bar
+ * (`FigureTrack`), and under it a line a part, its name, its CKB and its share, as that head's bar
+ * keys them, so a reader who sees reads what each colour is and holds (the shares were only the
+ * bar's accessible name; on 888899.bit the free part is under a pixel). The shares are the bar's
+ * own (`figureShares`, one path). Each line is one unit; a fact column too narrow for it gives the
+ * fact the row (a phone's half column: "free 0.99997627 CKB 0.44%" is 195 px at 13 px).
+ */
+function HeldSplit({ held, parts }: { held: bigint; parts: FigureBarPart[] }) {
+  const shares = figureShares('CKB held in its cell', held, held, parts);
+  return (
+    <>
+      <FigureTrack
+        label="CKB held in its cell"
+        value={held}
+        of={held}
+        parts={parts}
+        className="mt-2"
+      />
+      <div data-role="held-legend" className="text-small mt-1.5">
+        {/* each line one unit (`NoBreak`): wider than the fact's half column on a phone, the
+            fact takes the row (AssetMetrics measures a fact's NoBreak parts) */}
+        {parts.map((p, i) => (
+          <div key={p.key}>
+            <NoBreak>
+              <span className="text-text-dim">{p.label}</span>{' '}
+              <CkbAmount form="summary" shannons={p.value} signed={false} tone="plain" />{' '}
+              <span className="text-text">{shares[i]}</span>
+            </NoBreak>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
 // Consistency round C7: every fact is one metric of the row under the hero — its value, and what
-// used to be the rail's second line as the inline note (R13).
-function heldFact(protocol: IdentityProtocol, isLive: boolean): AssetMetric {
+// used to be the rail's second line as the inline note (R13). The CKB held in its cell draws its
+// split to scale under its figures (polish lane Y, Y2; the closing review's P1-6, D8, and the lead's
+// direction, ruled: the "ckb held" section, the split restated as a bar and two shares, merged into
+// this fact): occupied and free in the colours the collection's head draws them in, their shares
+// the drawing's accessible name. A cell no one holds draws nothing.
+function heldFacts(
+  protocol: IdentityProtocol,
+  isLive: boolean,
+  lede: LedeStates | null
+): AssetMetric[] {
+  // no cell holds it: the lede says so, and the head has no CKB held fact (lane Y's fix round,
+  // READ-Y 2: "CKB held in its cell · 0 CKB" said the lede's fact again, of a cell that cannot be:
+  // every cell holds at least what its bytes occupy); where no lede says it, the fact says what is
+  // true, no live cell
+  if (!isLive)
+    return lede?.noLiveCell
+      ? []
+      : [
+          {
+            label: 'CKB held in its cell',
+            size: 'body',
+            value: <span className="text-text">no live cell</span>,
+          },
+        ];
   const cell = currentCell(protocol);
-  const held = isLive ? BigInt(cell.capacity) : BigInt(0);
-  const occupied = isLive ? BigInt(cell.occupiedCapacity) : BigInt(0);
+  const held = BigInt(cell.capacity);
+  const occupied = BigInt(cell.occupiedCapacity);
   if (occupied > held) throw new Error(`${protocol.itemId}: occupied exceeds the cell's capacity`);
-  return {
-    label: 'CKB held in its cell',
-    value: <CkbAmount form="summary" shannons={held} signed={false} tone="plain" />,
-    note: isLive ? (
-      <>
-        <span className="text-text">
-          <CkbAmount form="summary" shannons={occupied} signed={false} tone="plain" />
-        </span>{' '}
-        occupied ·{' '}
-        <CkbAmount form="summary" shannons={held - occupied} signed={false} tone="plain" /> free
-      </>
-    ) : (
-      <V>no live cell</V>
-    ),
-  };
+  // the free part, the route's (lane exactness, part B5), the one the note and the split both read
+  const free = versionFree(cell, `${protocol.itemId} current cell`);
+  if (occupied + free !== held)
+    throw new Error(
+      `${protocol.itemId}: occupied ${occupied} + free ${free} ≠ the cell's capacity ${held} shannons`
+    );
+  const parts = [
+    { key: 'occupied', label: 'occupied', value: occupied, color: DATA_COLOR },
+    { key: 'free', label: 'free', value: free, color: CLASS_COLORS.ckb },
+  ];
+  return [
+    {
+      label: 'CKB held in its cell',
+      value: <CkbAmount form="summary" shannons={held} signed={false} tone="plain" />,
+      figure: <HeldSplit held={held} parts={parts} />,
+      // the rule its occupied CKB is by, "1 CKB per byte", the merged section's note (lane Y's fix
+      // round, READ-Y 1: it was dropped with the section; the Spore and m-NFT pages say it beside
+      // their CKB held); the parts' CKB are the split's lines, under it (READ-Y 4)
+      note: '1 CKB per byte',
+    },
+  ];
 }
 
 /**
@@ -274,6 +342,11 @@ export interface IdentityFactsInput {
    * block by the protocol's time cell). The page always passes it for a `.bit` account.
    */
   createdBlockTimestamp?: string;
+  /**
+   * What the page's lede says (`ledeStates`; null where the page draws no state sentence): a fact
+   * says none of it again (polish lane Y, Y2; the closing review's P1-6: one fact, one place).
+   */
+  lede: LedeStates | null;
 }
 
 /** A `.bit` account's creating block's time, which its page must be given (the item's). */
@@ -334,6 +407,7 @@ export function identityFacts({
   dotcell,
   bitCells,
   createdBlockTimestamp,
+  lede,
 }: IdentityFactsInput): AssetMetric[] {
   switch (protocol.kind) {
     case 'dotbit': {
@@ -384,7 +458,7 @@ export function identityFacts({
         ...subAccountsFact(protocol),
         // null: the indexer has not derived the .bit Cell index yet — say nothing (L3 ruling).
         ...(bitCells ? [bitCellsFact(bitCells)] : []),
-        heldFact(protocol, isLive),
+        ...heldFacts(protocol, isLive, lede),
       ];
     }
     case 'bit_cell': {
@@ -407,9 +481,13 @@ export function identityFacts({
           ) : (
             <span className="text-text">not indexed</span>
           ),
-          note: d.linkedAccount ? <V>{d.linkedAccount.isLive ? 'live' : 'not live'}</V> : undefined,
+          // whether the account is live, but where the lede says it is gone (lane Y, Y2)
+          note:
+            d.linkedAccount && !lede?.accountGone ? (
+              <V>{d.linkedAccount.isLive ? 'live' : 'not live'}</V>
+            ) : undefined,
         },
-        heldFact(protocol, isLive),
+        ...heldFacts(protocol, isLive, lede),
       ];
     }
     case 'did_ckb': {
@@ -421,8 +499,17 @@ export function identityFacts({
         ...(protocol.versions.length > 1
           ? [blockFact(`Last ${eventWord('did_ckb', 'update')}`, last.timestamp, last.blockNumber)]
           : []),
-        { label: 'Expiry', size: 'body', value: <span className="text-text">none</span> },
-        heldFact(protocol, isLive),
+        // a live one's lede says it has no expiry (lane Y, Y2)
+        ...(lede?.noExpiry
+          ? []
+          : [
+              {
+                label: 'Expiry',
+                size: 'body' as const,
+                value: <span className="text-text">none</span>,
+              },
+            ]),
+        ...heldFacts(protocol, isLive, lede),
       ];
     }
     case 'dotcell': {
@@ -491,7 +578,7 @@ export function identityFacts({
               },
             ]
           : []),
-        heldFact(protocol, isLive),
+        ...heldFacts(protocol, isLive, lede),
       ];
     }
   }

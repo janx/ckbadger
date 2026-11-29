@@ -260,7 +260,8 @@ fn broadcast_latest_activities(
     ws_manager: &Arc<WsManager>,
     ckb_network: &str,
 ) {
-    let items = match store.get_latest_activities() {
+    // the push carries the eight newest: the store reads those eight
+    let items = match store.get_latest_activities(8) {
         Ok(items) if !items.is_empty() => items,
         Ok(_) => return,
         Err(e) => {
@@ -272,7 +273,6 @@ fn broadcast_latest_activities(
     let mut address_cache = HashMap::new();
     let activities = items
         .iter()
-        .take(8)
         .map(|actions| {
             build_global_activity_response(
                 store,

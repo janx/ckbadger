@@ -850,6 +850,98 @@ async fn test_latest_activities_return_type_calls() {
     assert_eq!(lock_calls.len(), 0);
 }
 
+/// Polish lane V (V1): the home feed folds the latest activities into at most eight rows and reads
+/// 256 of them, so that eight stand after folding (it read 64: eight stood at 51 % of the moments
+/// of 15 days of mainnet, 2026-11-14 to 11-29; 256 held them at every one). The route answers the
+/// rows asked for, newest first, up to that bound, and refuses any other limit by name: it clamped
+/// them to 1..=64, so a caller that asked for more read less in silence.
+#[tokio::test]
+async fn test_latest_activities_answer_up_to_256_rows_and_refuse_any_other_limit() {
+    let store = test_store();
+    let rows: i64 = 300;
+    let mut batch = StoreBatch::new(store.as_ref());
+    for n in 0..rows {
+        let block = 5_000 + n;
+        let mut tx_hash = vec![0x5A; 32];
+        tx_hash[..8].copy_from_slice(&(n as u64).to_be_bytes());
+        let block_hash = vec![0xB5; 32];
+        batch.put_block_header(
+            block,
+            &CachedBlockHeader {
+                hash: block_hash.clone(),
+                timestamp: 1_700_000_000_000 + block,
+                epoch_number: 0,
+                epoch_index: 0,
+                epoch_length: 1,
+                dao: vec![0; 32],
+                transactions_count: 2,
+                uncles_count: 0,
+                proposals_count: 0,
+                compact_target: 0,
+                miner_lock_hash: None,
+                cycles: None,
+                chain_time_ms: 1_700_000_000_000 + block,
+            },
+        );
+        batch.put_tx_hash_map(&tx_hash, block, 1);
+        batch.put_tx_index(
+            block,
+            1,
+            &TxIndexEntry {
+                tx_hash: tx_hash.as_slice().try_into().unwrap(),
+                is_cellbase: false,
+                timestamp: 1_700_000_000_000 + block,
+                inputs_count: 1,
+                outputs_count: 1,
+                fee: 0,
+                tx_size: 100,
+                cycles: None,
+                semantic_tags: 0,
+            },
+        );
+        batch.put_tx_actions(&make_test_tx_actions(
+            &[0x31; 32],
+            &tx_hash,
+            &block_hash,
+            block,
+            1,
+            -100,
+            0,
+        ));
+    }
+    batch.commit().unwrap();
+    let app = create_router(test_config(store)).await;
+
+    let (status, json) = get_json(&app, "/activities/latest?limit=256").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let read = json.as_array().expect("an array of activities");
+    assert_eq!(read.len(), 256, "the rows asked for, up to the bound");
+    let blocks: Vec<i64> = read
+        .iter()
+        .map(|a| a["blockNumber"].as_i64().unwrap())
+        .collect();
+    let newest = 5_000 + rows - 1;
+    assert_eq!(
+        blocks,
+        (0..256).map(|n| newest - n).collect::<Vec<_>>(),
+        "newest first, none skipped"
+    );
+    // a short read is the rows asked for
+    let (status, json) = get_json(&app, "/activities/latest?limit=8").await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json.as_array().unwrap().len(), 8);
+
+    for limit in [0, 257, 1_000] {
+        let (status, json) = get_json(&app, &format!("/activities/latest?limit={limit}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "limit={limit}: {json}");
+        let message = json["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains(&format!("limit={limit}")) && message.contains("1..=256"),
+            "the refusal names the limit and the bound: {json}"
+        );
+    }
+}
+
 // Global activities cursor pagination test removed: owner-level pagination replaced with TX-level
 // in the TxActions model. The /api/v1/activities endpoint now returns TX-level items.
 
