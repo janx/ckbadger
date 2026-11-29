@@ -49,8 +49,14 @@ const unregistered = producer.scriptDeployments.map((d) => ({
 }));
 const base = producer.scriptDeployments[0];
 /** A binding to the Type ID `0x77…` (or `typeId`) at `iso`, in block `block`. */
-const binding = (iso: string, block: number, typeId = `0x${'7'.repeat(64)}`) => ({
+const binding = (
+  iso: string,
+  block: number,
+  typeId = `0x${'7'.repeat(64)}`,
+  registeredForFamily = true
+) => ({
   typeIdHash: typeId,
+  registeredForFamily,
   blockNumber: block,
   timestampMs: Date.parse(iso),
   epochNumber: 4321,
@@ -259,7 +265,8 @@ describe('VmLaneTimeline', () => {
       [],
       [
         binding('2021-01-01T00:00:00Z', 3_000_000),
-        binding('2024-06-01T00:00:00Z', 13_000_000, `0x${'8'.repeat(64)}`),
+        // fix round (READ-H3 H7): a Type ID the registry does not name for the script
+        binding('2024-06-01T00:00:00Z', 13_000_000, `0x${'8'.repeat(64)}`, false),
       ]
     );
     const generic = dep(
@@ -294,8 +301,13 @@ describe('VmLaneTimeline', () => {
     expect(cx(typeDots[1])).toBeLessThan(rule('Mirana'));
     expect(cx(typeDots[3])).toBeGreaterThan(rule('Mirana'));
     expect(cx(typeDots[3])).toBeLessThan(rule('Meepo'));
+    // re-pinned (fix round, READ-H3 H7): a dot says whose Type ID it is, the registry's for the
+    // script or not, so a copy under anyone's Type ID cannot read as the script's own deployment
     expect(typeDots[3]).toHaveAccessibleName(
-      /^Rebound Lock · Rebound Lock · version 0xffffffff…ffffff, type, bound to Type ID 0x88888888…888888 at block #13,000,000, 2024-06-01$/
+      /^Rebound Lock · Rebound Lock · version 0xffffffff…ffffff, type, bound to Type ID 0x88888888…888888, one the registry does not name for Rebound Lock, at block #13,000,000, 2024-06-01$/
+    );
+    expect(typeDots[1]).toHaveAccessibleName(
+      /, type, bound to Type ID 0x77777777…777777, the registry’s for Rebound Lock, at block #3,000,000, 2021-01-01$/
     );
     // the never-bound one is on no lane, with the unregistered one
     expect(
@@ -310,12 +322,14 @@ describe('VmLaneTimeline', () => {
     fireEvent.click(typeDots[3]);
     const readout = screen.getByRole('status', { name: 'Script version readout' });
     expect(readout).toHaveTextContent(
-      /^selected Rebound Lock · Rebound Lock · version 0xffffffff…ffffff · bound to a Type ID 2024-06-01/
+      /^selected Rebound Lock · Rebound Lock · version 0xffffffff…ffffff · bound to Type ID 0x88888888…888888, one the registry does not name for Rebound Lock · 2024-06-01/
     );
     const evidence = screen.getByRole('complementary', {
       name: 'Selected script deployment evidence',
     });
-    expect(evidence).toHaveTextContent(`Type ID0x${'8'.repeat(64)}`);
+    expect(evidence).toHaveTextContent(
+      `Type ID0x${'8'.repeat(64)} · the registry does not name it for Rebound Lock`
+    );
     expect(evidence).toHaveTextContent('A binding to a Type ID');
     const txHash = `0x${(13_000_000).toString(16).padStart(64, '0')}`;
     expect(within(evidence).getByRole('link', { name: /^Code cell/ })).toHaveAttribute(

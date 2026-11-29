@@ -40,6 +40,7 @@ const dep = (name: string, hex: string, iso: string, hashTypes: ('type' | 'data1
     ? [
         {
           typeIdHash: `0x${'7'.repeat(64)}`,
+          registeredForFamily: true,
           blockNumber: 100,
           timestampMs: Date.parse(iso),
           epochNumber: 1,

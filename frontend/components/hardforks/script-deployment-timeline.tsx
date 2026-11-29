@@ -63,6 +63,20 @@ export function markName(mark: HardforkScriptDeployment, size: ShortSize): strin
 }
 
 /**
+ * Whose Type ID a binding's is (fix round, READ-H3 H7): the registry's for the script, or one it does
+ * not name for it (anyone may bind a copy of a known binary to a Type ID of their own), so a copy
+ * cannot read as the script's own deployment. One wording, the dot's name, the readout and the
+ * evidence.
+ */
+export function typeIdWhose(binding: HardforkTypeIdBinding, familyName: string): string {
+  return `Type ID ${shortenHash(binding.typeIdHash, 'row')}, ${
+    binding.registeredForFamily
+      ? `the registry’s for ${familyName}`
+      : `one the registry does not name for ${familyName}`
+  }`;
+}
+
+/**
  * The deployment dots' readout (R6): a hovered or focused dot names its version and keeps it until
  * another is hovered, so the pointer can reach the evidence links; a tap pins it until a second
  * tap on it or Escape.
@@ -224,7 +238,7 @@ export function DeploymentEvidence({
   const event = selected
     ? binding
       ? {
-          verb: 'bound to a Type ID',
+          verb: `bound to ${typeIdWhose(binding, selected.familyName)} ·`,
           timestampMs: binding.timestampMs,
           epochNumber: binding.epochNumber,
           txHash: binding.txHash,
@@ -274,7 +288,12 @@ export function DeploymentEvidence({
             {binding && (
               <>
                 <dt className="text-text-dim">Type ID</dt>
-                <dd className="break-all font-mono">{binding.typeIdHash}</dd>
+                <dd className="break-words">
+                  <span className="break-all font-mono">{binding.typeIdHash}</span>
+                  {binding.registeredForFamily
+                    ? ` · the registry names it for ${selected.familyName}`
+                    : ` · the registry does not name it for ${selected.familyName}`}
+                </dd>
               </>
             )}
             <dt className="text-text-dim">Evidence</dt>

@@ -690,6 +690,11 @@ export interface HardforkTypeIdBinding {
   txHash: string;
   txIndex: number;
   outputIndex: number;
+  /**
+   * Whether the registry names this Type ID for the version's family (READ-H3 H7): anyone may bind
+   * a copy of a known binary to a Type ID of their own.
+   */
+  registeredForFamily: boolean;
 }
 
 export interface HardforkScriptDeployment {

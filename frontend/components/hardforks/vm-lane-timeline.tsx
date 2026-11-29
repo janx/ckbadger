@@ -8,6 +8,7 @@ import {
   DeploymentEvidence,
   ScriptDeploymentTimeline,
   markName,
+  typeIdWhose,
   useDeploymentReadout,
 } from '@/components/hardforks/script-deployment-timeline';
 import { DATA_COLOR, DATA_KEY } from '@/lib/design-tokens';
@@ -22,7 +23,6 @@ import type {
   HardforkScriptDeployment,
   HardforkTypeIdBinding,
 } from '@/lib/api';
-import { shortenHash } from '@/lib/shorten';
 import { formatBlockNumber } from '@/lib/format-block';
 import { SVG_TEXT, lineAscentPx, wrapWords } from '@/lib/chart-type';
 import { advancePx, descentPx, tightLinePx } from '@/lib/type-metrics';
@@ -741,7 +741,7 @@ export function VmLaneTimeline({
 function laneMarkLabel(mark: LaneMark): string {
   const { deployment, binding } = mark;
   if (binding !== null)
-    return `${markName(deployment, 'row')}, type, bound to Type ID ${shortenHash(binding.typeIdHash, 'row')} at block ${formatBlockNumber(binding.blockNumber)}, ${formatUtc8Date(binding.timestampMs)}`;
+    return `${markName(deployment, 'row')}, type, bound to ${typeIdWhose(binding, deployment.familyName)}, at block ${formatBlockNumber(binding.blockNumber)}, ${formatUtc8Date(binding.timestampMs)}`;
   return `${markName(deployment, 'row')}, ${mark.lane}, deployed ${formatUtc8Date(deployment.timestampMs)}`;
 }
 
@@ -749,7 +749,7 @@ function laneMarkLabel(mark: LaneMark): string {
 function laneMarkTitle(mark: LaneMark): string {
   const { deployment, binding } = mark;
   if (binding !== null)
-    return `${deployment.versionName} · bound to a Type ID ${formatUtc8Date(binding.timestampMs)}`;
+    return `${deployment.versionName} · bound to ${typeIdWhose(binding, deployment.familyName)} · ${formatUtc8Date(binding.timestampMs)}`;
   return `${deployment.versionName} · deployed ${formatUtc8Date(deployment.timestampMs)}`;
 }
 
