@@ -916,6 +916,21 @@ export function Chart({
           span: denseWords.span,
         })
       : null;
+  // the longest column reading, whose room the readout row keeps (a reading that wraps at 390 px
+  // never moves the page): every column's words, once per series and width
+  const reserve = useMemo(() => {
+    if (columns === null || !denseWords) return undefined;
+    let longest = '';
+    for (const column of columns) {
+      const { head, figures } = columnReading(column, data, denseKey, unit, formatValue, {
+        label: formatLabel,
+        span: denseWords.span,
+      });
+      const text = [head, ...figures].join(' · ');
+      if (text.length > longest.length) longest = text;
+    }
+    return longest;
+  }, [columns, denseWords, data, denseKey, unit, formatValue, formatLabel]);
   // hierarchy v3: an in-plot name keeps its own band above the data, a line more for each line
   // its words take where the plot cannot hold them on one (from left + 8 to the plot's right).
   const nameLines =
@@ -2181,7 +2196,12 @@ export function Chart({
       )}
       {pinnedReadout && (
         <div className="mt-2">
-          <ReadoutRow label={pinnedReadout.label} pinned={tap.showingPin} idle={pinnedReadout.idle}>
+          <ReadoutRow
+            label={pinnedReadout.label}
+            pinned={tap.showingPin}
+            idle={pinnedReadout.idle}
+            reserve={reserve}
+          >
             {/* Idle, the line reads the point the chart reads (its `reading`, else its last: the
                 last complete day), as a hover reads one (2.4: it said how to use the line) */}
             {/* a dense series' column, read as a column: its span, its range, its median (lane

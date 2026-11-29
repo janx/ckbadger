@@ -137,6 +137,26 @@ describe('ReadoutRow (the line under a figure that a tap pins, R6)', () => {
     expect(reading).not.toHaveAttribute('data-idle');
   });
 
+  // Lane X: a figure read by column says more in its row than its reading at rest ("#7,514 –
+  // #7,557 · 44 epochs · 3.70 – 4.37 h · median 3.98 h" against "epoch #15,380 · 3.91 h"), and
+  // at 390 px it wraps to a second line: the row keeps the room of its longest reading, pinned,
+  // under every reading, so a pointer or a tap never moves the page under it.
+  it('reserves the room of its longest reading, pinned, without adding it to the reading', () => {
+    const longest = '#7,514 – #7,557 · 44 epochs · 3.70 – 4.37 h · median 3.98 h';
+    render(
+      <ReadoutRow label="r" pinned={false} reserve={longest}>
+        epoch #15,380 · 3.91 h
+      </ReadoutRow>
+    );
+    const row = screen.getByRole('status', { name: 'r' });
+    const reading = row.firstElementChild as HTMLElement;
+    // the pin word as a pinned reading writes it, then the longest reading
+    expect(reading.getAttribute('data-idle')).toMatch(/^(selected|tapped) #7,514 – #7,557/);
+    expect(reading.getAttribute('data-idle')!.endsWith(longest)).toBe(true);
+    expect(reading).toHaveClass('after:invisible', 'after:content-[attr(data-idle)]');
+    expect(reading).toHaveTextContent(/^epoch #15,380 · 3\.91 h$/);
+  });
+
   it('refuses a pinned row with nothing to read', () => {
     expect(() =>
       render(

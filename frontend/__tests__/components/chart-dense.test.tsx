@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@/__tests__/utils/test-utils';
 import { stubChartWidth, stubPointerEvents } from '@/__tests__/utils/chart-width';
 import { Chart, type ChartPoint, type ChartProps } from '@/components/ui/chart';
-import { DENSE_BAND_STRENGTH, bandPath, medianPath } from '@/components/charts/dense-series';
+import {
+  DENSE_BAND_STRENGTH,
+  bandPath,
+  columnReading,
+  medianPath,
+} from '@/components/charts/dense-series';
 import { denseColumns } from '@/lib/dense-columns';
 
 /**
@@ -111,6 +116,27 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
     ]);
     fireEvent.pointerLeave(plot());
     expect(readout()).toHaveTextContent(/^epoch #300 · 3 h/);
+  });
+
+  it('keeps the room of its longest column reading in its row, so a reading never moves the page', () => {
+    render(<Chart {...base(301)} />);
+    const columns = denseColumns(
+      points(301).map((p) => p.values.h),
+      150,
+      'test'
+    );
+    const texts = columns.map((column) => {
+      const { head, figures } = columnReading(column, points(301), 'h', 'h', (v) => v, {
+        label: (label) => `epoch #${label}`,
+        span,
+      });
+      return [head, ...figures].join(' · ');
+    });
+    const longest = texts.reduce((a, b) => (b.length > a.length ? b : a));
+    const reading = readout().firstElementChild as HTMLElement;
+    expect(reading.getAttribute('data-idle')!.endsWith(longest)).toBe(true);
+    // the row's own words at rest stay the latest point's
+    expect(reading).toHaveTextContent(/^epoch #300 · 3 h$/);
   });
 
   it('pins a column on a tap, and steps column by column with the arrow keys', () => {
