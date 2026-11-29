@@ -5,6 +5,7 @@
 // once, then a row a cell (its stone, its label, its out point linked to its cell page, its CKB in
 // the column form). Any cell that differs in what its tile would say keeps its tile; one alone
 // keeps its tile; the transaction's order is never changed.
+import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { TransactionDetail } from '@/lib/api';
@@ -484,5 +485,67 @@ describe('a folded sheet draws further cells beside a taller one (lane U fix rou
     expect(sheet(container, 'consumed').querySelector('[data-fold-words]')).toHaveTextContent(
       /^27 more cells from/
     );
+  });
+});
+
+// Lane U second fix round, READ-U U2: an open sheet whose fill already draws every cell offered a
+// lone "fewer ↑" (tx-many-cells with `?cells=consumed` from 1024 up): closing changed no cell, the
+// row and its button unmounted, and focus fell to <body>. What a closed sheet draws, the fill
+// included, is one function for both states; a fold control is drawn only where using it changes
+// what is drawn, and where it does, the fold row stays and keeps the focus.
+describe('a fold control only where it changes the sheet, its focus kept (READ-U U2)', () => {
+  const owners = (n: number) =>
+    Array.from({ length: n }, (_, i) => {
+      const cell = plain(`out:${i}`, `owner ${i}`);
+      return { ...cell, seal: { ...cell.seal, id: { ...cell.seal.id, lock: sealHash(`o${i}`) } } };
+    });
+  const inputs = Array.from({ length: 33 }, (_, i) => plain(`in:${i}`));
+  /** The page's own state of the fold: the URL's `cells`, opened and folded by its control. */
+  function Harness({ initial }: { initial: { consumed: boolean; created: boolean } }) {
+    const [open, setOpen] = useState(initial);
+    return (
+      <TxStructure
+        txHash={sealHash('this tx')}
+        inputs={inputs}
+        outputs={owners(13)}
+        fee="3327"
+        continuityList={false}
+        linking="page"
+        groupPlainCells
+        fold={{
+          head: FOLD_HEAD,
+          keep: [],
+          open,
+          onToggle: (side, o) => setOpen((s) => ({ ...s, [side]: o })),
+          fill: true,
+        }}
+      />
+    );
+  }
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('offers no "fewer" on an open sheet whose fill draws it whole (side by side, 1,024 px)', () => {
+    const { container } = render(<Harness initial={{ consumed: true, created: false }} />);
+    const consumed = sheet(container, 'consumed');
+    expect(consumed.querySelectorAll('[data-cell-id]')).toHaveLength(33);
+    expect(consumed.querySelector('[data-fold]')).toBeNull();
+    expect(within(consumed).queryByRole('button', { name: 'fewer ↑' })).toBeNull();
+  });
+
+  it('folds an open sheet by "fewer" where the sheets are stacked, the focus on its control', () => {
+    vi.stubGlobal('innerWidth', 1000);
+    const { container } = render(<Harness initial={{ consumed: true, created: false }} />);
+    const consumed = sheet(container, 'consumed');
+    expect(consumed.querySelectorAll('[data-cell-id]')).toHaveLength(33);
+    const fewer = within(consumed).getByRole('button', { name: 'fewer ↑' });
+    fewer.focus();
+    fireEvent.click(fewer);
+    expect(consumed.querySelectorAll('[data-cell-id]')).toHaveLength(6);
+    const control = within(consumed).getByRole('button', { name: /^all 33\scells ↓$/ });
+    expect(control).toBe(fewer);
+    expect(document.activeElement).toBe(control);
+    // and back, the same control
+    fireEvent.click(control);
+    expect(document.activeElement).toBe(within(consumed).getByRole('button', { name: 'fewer ↑' }));
   });
 });

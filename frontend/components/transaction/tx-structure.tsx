@@ -487,6 +487,33 @@ interface FoldedSheet {
   opened: boolean;
 }
 
+/** Both sheets closed. */
+const CLOSED: Readonly<Record<Side, boolean>> = { consumed: false, created: false };
+
+/**
+ * The cells drawn with the sheets `open` or not: each sheet's head, the cells the page keeps,
+ * every cell of an open sheet, a closed sheet's further cells beside a taller one (`further`, the
+ * fill's), then the continuity partner of each of them. The one function of a sheet's drawn cells,
+ * for its state now and its closed state alike.
+ */
+function drawsWhen(
+  all: Record<Side, readonly CellTileData[]>,
+  continuity: readonly TxContinuity[],
+  fold: TxFold,
+  open: Readonly<Record<Side, boolean>>,
+  further: ReadonlySet<string> = new Set<string>()
+): Set<string> {
+  const set = new Set<string>(fold.keep);
+  further.forEach((id) => set.add(id));
+  for (const side of ['consumed', 'created'] as const)
+    all[side].slice(0, open[side] ? undefined : fold.head).forEach((c) => set.add(c.id));
+  for (const l of continuity) {
+    if (set.has(l.from)) set.add(l.to);
+    else if (set.has(l.to)) set.add(l.from);
+  }
+  return set;
+}
+
 /**
  * What each sheet draws under the fold (`TxFold`): with no fold, every cell. Folded, a sheet draws
  * its first `head` cells, the cells the page keeps, and the continuity partner of any of those
@@ -515,27 +542,16 @@ function foldSheets(
   for (const id of fold.keep)
     if (!ids.has(id))
       throw new Error(`${txHash}: the fold keeps cell ${id}, which the transaction does not have`);
-  // the cells drawn on their own: each sheet's head, the kept ones, every cell of an open sheet;
-  // then the continuity partner of each of them
-  const own = (closedOnly: boolean) => {
-    const set = new Set<string>(fold.keep);
-    for (const side of ['consumed', 'created'] as const)
-      all[side]
-        .slice(0, !closedOnly && fold.open[side] ? undefined : fold.head)
-        .forEach((c) => set.add(c.id));
-    for (const l of continuity) {
-      if (set.has(l.from)) set.add(l.to);
-      else if (set.has(l.to)) set.add(l.from);
-    }
-    return set;
-  };
-  // what a closed sheet would draw: an open sheet with more than that has a way back; side by
-  // side, a closed sheet's further cells beside a taller one (`fillBeside`)
-  const closed = own(true);
-  const further = fill ? fillBeside(all, continuity, fold, closed, fill) : new Set<string>();
-  further.forEach((id) => closed.add(id));
-  const drawn = own(false);
-  further.forEach((id) => drawn.add(id));
+  // a sheet's further cells beside a taller one, side by side (`fillBeside`): what its closed
+  // state draws whether it is open now or not (READ-U U2: an open sheet's closed state left the
+  // fill out, so it offered a "fewer" that drew the same cells)
+  const further = fill
+    ? fillBeside(all, continuity, drawsWhen(all, continuity, fold, CLOSED), fill)
+    : new Set<string>();
+  // what each state draws, by one function: open now, and every sheet closed (an open sheet
+  // drawing more than its closed state has a way back)
+  const drawn = drawsWhen(all, continuity, fold, fold.open, further);
+  const closed = drawsWhen(all, continuity, fold, CLOSED, further);
   const sheet = (side: Side): FoldedSheet => ({
     shown: all[side].filter((c) => drawn.has(c.id)),
     folded: all[side].filter((c) => !drawn.has(c.id)),
@@ -588,12 +604,12 @@ function sheetParts(
  * column's line breaks; known only where every cell it draws is plain CKB, else it does not grow),
  * the other's its `least` (every line one line), so the page is never taller than the fold alone
  * makes it and a grown sheet never stands below the other. A cell continued across the seam, or the
- * first that does not fit, stops it: a sheet never skips a cell. Returns the further cells, by id.
+ * first that does not fit, stops it: a sheet never skips a cell. Asked of a sheet whether it is open
+ * now or not: what its closed state draws (READ-U U2). Returns the further cells, by id.
  */
 function fillBeside(
   all: Record<Side, readonly CellTileData[]>,
   continuity: readonly TxContinuity[],
-  fold: TxFold,
   closed: ReadonlySet<string>,
   layout: SheetLayout
 ): Set<string> {
@@ -601,7 +617,6 @@ function fillBeside(
   const beside = { consumed: 'created', created: 'consumed' } as const;
   const linked = new Set(continuity.flatMap((l) => [l.from, l.to]));
   for (const side of ['consumed', 'created'] as const) {
-    if (fold.open[side]) continue;
     const other = beside[side];
     const budget = sheetHeightPx(sheetParts(other, all[other], closed, layout), 'least')!;
     // every cell, its fold row gone: the one step the height falls at, so it is asked first
