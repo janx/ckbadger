@@ -153,13 +153,15 @@ describe('FiberChannelBoard', () => {
     // where the measure holds MEASURE_CHARS, 76, at the body step (it said 560 px, 8.3 px a
     // character at 13 px)
     expect(lede.textContent!.length).toBeLessThanOrEqual(67);
-    // the display figure: the channel's capacity, bright (R4, R11), in the summary form, one run
-    // (readability R5, re-pinned on purpose: was "1,062.00000000", its decimals a hero-sized dim
-    // run)
+    // the display figure: the channel's capacity, bright (R4, R11), one run; the page's one exact
+    // amount (re-pinned on purpose, lane Y, Y1; board 5, ask 2, ruled as recommended: "Fiber
+    // channel 留通道容量"; it was the summary form, readability R5, and before it the padded
+    // "1,062.00000000"): this one is whole CKB, so exact writes no point
     const capacity = within(hero).getByText(
       (_, el) => el?.getAttribute('data-role') === 'capacity'
     );
     expect(capacity).toHaveTextContent(/^1,062 CKB$/);
+    expect(capacity.querySelector('[data-ckb-amount]')).toHaveAttribute('data-form', 'exact');
     expect(capacity).toHaveClass('text-index', 'sm:text-display', 'text-text-bright');
     expect(capacity.querySelector('.text-hero')).toBeNull();
     // the pair on the figure's baseline row, each party at the row size (R9, re-pinned: 4…8)
@@ -171,6 +173,25 @@ describe('FiberChannelBoard', () => {
     // no raw four-cell developer strip in tier 1 and no "0 d" durations
     expect(screen.queryByText('Funding cell capacity')).toBeNull();
     expect(screen.queryByText(/\b0 d\b/)).toBeNull();
+  });
+
+  // Lane Y (Y1; board 5, ask 2, ruled as recommended; R5 and the plan's ruling 4): the channel's
+  // capacity is the page's one exact amount in tier 1, every digit on chain where a phone can read
+  // it; the parties' figures (the split, the opening flows) stay summary, each exact in its title.
+  it('writes the capacity exact, the one exact amount of tier 1, every other figure summary (lane Y, Y1)', () => {
+    const odd = { ...channel, capacity: '106200000569' };
+    const { container } = render(<FiberChannelBoard channel={odd} evidence={evidence} />);
+    const tier1 = container.querySelector('[data-tier="1"]') as HTMLElement;
+    const exact = Array.from(tier1.querySelectorAll('[data-ckb-amount][data-form="exact"]'));
+    expect(exact).toHaveLength(1);
+    expect(exact[0].closest('[data-role="capacity"]')).not.toBeNull();
+    expect(exact[0]).toHaveTextContent(/^1,062\.00000569 CKB$/);
+    expect(exact[0]).not.toHaveAttribute('title');
+    const others = Array.from(tier1.querySelectorAll('[data-ckb-amount]')).filter(
+      (el) => !exact.includes(el)
+    );
+    expect(others.length).toBeGreaterThan(2);
+    for (const el of others) expect(el).toHaveAttribute('data-form', 'summary');
   });
 
   it('moves the full story and the fee caveat to tier 2, every sentence kept (F2)', () => {
@@ -226,10 +247,12 @@ describe('FiberChannelBoard', () => {
     );
     const bar = container.querySelector('[data-split="left"]') as HTMLElement;
     expect(parseFloat(bar.style.width)).toBeGreaterThan(94);
-    expect(
-      // re-pinned (A4 round 2): the date is a unit of its own in the note
-      screen.getByText(fullText(/^at open, 2025-03-06 · net input to the opening transaction/))
-    ).toBeInTheDocument();
+    // re-pinned on purpose (lane Y, Y2; B7): the note names its stage and what its figures are,
+    // no more: the day it opened is the timeline's ("opened #… · 2025-03-06"), and that the fee is
+    // in the net input is the opening transaction's caption's (it read "at open, 2025-03-06 · net
+    // input to the opening transaction, its fee included")
+    const note = bar.closest('[data-split-bar]')!.lastElementChild!;
+    expect(note).toHaveTextContent(/^at open · net input to the opening transaction$/);
   });
 
   it('draws the split at the close beside the split at open, from the stages’ party flows (FF-C3)', () => {
@@ -241,8 +264,10 @@ describe('FiberChannelBoard', () => {
     expect(
       Array.from(close.querySelectorAll('[data-ckb-amount]')).map((el) => el.textContent)
     ).toEqual(['899.99 CKB', '161.99 CKB']);
-    expect(close).toHaveTextContent(
-      'at the close, 2025-03-15 · net received in the settlement transaction, payout and change alike'
+    // re-pinned on purpose (lane Y, Y2): the close's day is the timeline's (it read "at the close,
+    // 2025-03-15 · …")
+    expect(close.lastElementChild).toHaveTextContent(
+      /^at the close · net received in the settlement transaction, payout and change alike$/
     );
     // evidence first: the bars; re-pinned on purpose (polish lane H fix round, READ-F F10): the
     // caption, the page's one statement that payments are off chain, stands under the timeline,
@@ -535,7 +560,12 @@ describe('FiberChannelBoard', () => {
       'ckb1…7sppedrr put in 1,000 CKB and got back 1,061 CKB; ckb1…rc5eyy6y put in 62 CKB and got back nothing.'
     );
   });
-  it('says what a waiting channel’s parties put in, and that nothing is paid out yet (P4)', () => {
+  // Re-pinned on purpose (lane Y, Y2; B7: "the 250 / 500 split four times"): where the split at
+  // the open is drawn, its figures are the bar's labels (a chart that shows amounts carries
+  // values, the readability plan's P4) and the opening transaction's net; the sentence says what
+  // the bar cannot, that nothing has been paid out (it read "ckb1…7sppedrr put in 1,000 CKB and
+  // ckb1…rc5eyy6y 62 CKB; nothing has been paid out yet.", the bar's two labels again).
+  it('says what a waiting channel’s parties put in, and that nothing is paid out yet (P4, Y2)', () => {
     render(
       <FiberChannelBoard
         channel={{
@@ -548,9 +578,13 @@ describe('FiberChannelBoard', () => {
         evidence={{ ...evidence, stages: evidence.stages.filter((s) => s.stage !== 'settlement') }}
       />
     );
-    expect(screen.getByTestId('what-moved')).toHaveTextContent(
-      'ckb1…7sppedrr put in 1,000 CKB and ckb1…rc5eyy6y 62 CKB; nothing has been paid out yet.'
-    );
+    const moved = screen.getByTestId('what-moved');
+    expect(moved).toHaveTextContent(/^Both put CKB in; nothing has been paid out yet\.$/);
+    expect(moved.querySelector('[data-ckb-amount]')).toBeNull();
+    const bar = document.querySelector('[data-split-bar]') as HTMLElement;
+    expect(
+      Array.from(bar.querySelectorAll('[data-ckb-amount]')).map((el) => el.textContent)
+    ).toEqual(['1,000 CKB', '62 CKB']);
   });
 
   it('shows each party’s in, back and net of the opening transaction in tier 1 (P4)', () => {

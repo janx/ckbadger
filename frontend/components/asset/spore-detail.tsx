@@ -299,7 +299,9 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
     },
     {
       label: 'CKB held in its cell',
-      value: <CkbAmount form="summary" shannons={held} signed={false} tone="plain" />,
+      // the page's one exact amount, its subject's (polish lane Z, Z6; board 5, ask 2; R5 and the
+      // plan's ruling 4): it was a summary, the exact value in a hover a phone cannot reach
+      value: <CkbAmount form="exact" shannons={held} signed={false} tone="plain" />,
       // R11: tier 1's words stay uncoloured; the bars keep the occupied colour.
       // both figures are values, the reading ink; "occupied" and "free" their labels, quiet (the
       // free figure stood quiet: BRIEF-roles-rest part A); the summary form, exact in its title

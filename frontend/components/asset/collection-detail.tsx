@@ -556,9 +556,9 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
       : []),
   ];
   // Lane D2 (PB-13): the live count and the CKB held are the head's figure and bar, said once; the
-  // metrics row keeps the standard, the holders and the activities.
+  // metrics row keeps the holders and the activities. The standard is the page's h1 (polish lane
+  // Y, Y2; reviewer D's D4: "Standard .bit Cell" repeated the h1, a stat that told nothing new).
   const identityMetrics: AssetMetric[] = [
-    { label: 'Standard', size: 'body', value: formatStandard(data.standard) },
     { label: 'Holders', value: data.holdersCount.toLocaleString('en-US') },
     ...(data.activitiesCount === null
       ? []
@@ -892,11 +892,18 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
           {pds.data ? (
             <>
               <AssetReadState label="PDS distribution" error={pds.error} retained />
+              {/* the figure this section adds: how many live identities name no server (polish
+                  lane Y, Y2: it counted the live identities again, "114 live identities · 1
+                  without a PDS", the head's figure) */}
               <p className="text-text text-small max-w-measure">
-                {unitNode(
-                  formatCount(pds.data.totalLiveIdentities, 'live identity', 'live identities')
-                )}{' '}
-                · {pds.data.withoutPds} without a PDS. An identity can name more than one endpoint.
+                {/* the sentence names what it counts, a server (lane Y's fix round, READ-Y 5: it
+                    read "names none", leaning on the heading) */}
+                {pds.data.withoutPds === 0
+                  ? 'Every live identity names a server'
+                  : unitNode(
+                      `${formatCount(pds.data.withoutPds, 'live identity names', 'live identities name')} no server`
+                    )}
+                ; an identity can name more than one.
               </p>
               <dl className="space-y-3">
                 {pds.data.groups.map((g) => (

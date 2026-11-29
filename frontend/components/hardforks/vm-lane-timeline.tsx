@@ -8,6 +8,7 @@ import {
   DeploymentEvidence,
   ScriptDeploymentTimeline,
   markName,
+  typeIdWhose,
   useDeploymentReadout,
 } from '@/components/hardforks/script-deployment-timeline';
 import { DATA_COLOR, DATA_KEY } from '@/lib/design-tokens';
@@ -17,7 +18,12 @@ import { formatExactDecimal } from '@/lib/exact-integer';
 import { formatCount, countNoun } from '@/lib/format-count';
 import { unitNode } from '@/components/ui/units';
 import { formatUtc8Date } from '@/lib/utils';
-import type { HardforkHashTypeLaneF2, HardforkScriptDeployment } from '@/lib/api';
+import type {
+  HardforkHashTypeLaneF2,
+  HardforkScriptDeployment,
+  HardforkTypeIdBinding,
+} from '@/lib/api';
+import { formatBlockNumber } from '@/lib/format-block';
 import { SVG_TEXT, lineAscentPx, wrapWords } from '@/lib/chart-type';
 import { advancePx, descentPx, tightLinePx } from '@/lib/type-metrics';
 
@@ -51,6 +57,43 @@ const LANE_TEXT: Record<Lane, string> = {
   data1: 'pinned to VM1',
   data2: 'pinned to VM2',
   data: 'pinned to VM0',
+};
+/**
+ * What a lane's live references are, the title over its count (polish lane H3, fix round 2,
+ * READ-H3-2 R2): references, not cells. A live cell's lock and its type each count where it names
+ * what the lane counts, so a cell whose lock and type both do counts twice.
+ */
+export function laneLiveTitle(hashType: Lane, live: string): string {
+  const what =
+    hashType === 'type'
+      ? 'name a Type ID these versions were bound to'
+      : `pin a version the registry pins with ${hashType}`;
+  return `${live} live references: the locks and types of today’s live cells that ${what} (a cell whose lock and type both do counts twice)`;
+}
+/**
+ * What a lane's version count counts (polish lane H3, fix round 2, READ-H3-2 R7). On `type`, the
+ * versions bound to a Type ID: each has a dot at each binding. On a data lane, the versions the
+ * registry pins with that hash type, deployed or not: a dot stands only for one whose code was
+ * first deployed after the hash type's edition (`edition`; `null` for `data`, valid from genesis),
+ * so the count can be more than the lane's versions with a dot.
+ */
+export function laneVersionsTitle(hashType: Lane, count: number, edition: string | null): string {
+  const versions = `${count.toLocaleString('en-US')} known ${countNoun(count, 'version')}`;
+  if (hashType === 'type') return `${versions}: bound to a Type ID, a dot at each binding`;
+  const after = edition === null ? '' : ` after ${edition} brought ${hashType}`;
+  return `${versions}: the registry pins them with ${hashType}, deployed or not; a dot for each whose code was first deployed${after}`;
+}
+/**
+ * What an empty lane says on its bar and its phone header line (READ-H3-2 R6): the base its count
+ * stands on. A data lane counts what the registry pins, so a lane with none says that, never "no
+ * known script", which a cell naming a known version with that hash type would contradict (the
+ * edition's card counts what cells have referenced).
+ */
+const EMPTY_LANE: Record<Lane, string> = {
+  type: 'none bound',
+  data1: 'none registered',
+  data2: 'none registered',
+  data: 'none registered',
 };
 /**
  * The VMs are one hue, deeper for newer: the board's encoding, in even steps of 0.14. A VM's name
@@ -150,12 +193,95 @@ function laneDotRows(xs: readonly number[]): number[] {
 }
 
 /**
+ * One dot on a lane (polish lane H3, board 6 ask 1). On `type`: a binding of a known version to a
+ * Type ID, at its block (the chain's record, `typeIdBindings`: the blocks where the Type ID starts
+ * running the version). On a data lane: a known version the registry pins with that hash type, at
+ * its code's first deployment. A dot stands at its own event's time, never moved (fix round,
+ * READ-H3 H3: a dot moved to its edition's day stood where nothing happened on chain).
+ */
+export interface LaneMark {
+  /**
+   * The readout's key, one a dot: the lane, the version and, on `type`, the binding (its block,
+   * Type ID, transaction and output: one block can hold two bindings of one version under one Type
+   * ID, READ-H3-2 R4).
+   */
+  key: string;
+  lane: Lane;
+  deployment: HardforkScriptDeployment;
+  /** The binding a `type` dot stands for; null on a data lane. */
+  binding: HardforkTypeIdBinding | null;
+  /** Where the dot stands on the time axis (ms): its binding's or its deployment's time. */
+  atMs: number;
+}
+
+/** The data hash types, the lanes whose dots are the registry's declarations. */
+export const DATA_LANES = ['data1', 'data2', 'data'] as const;
+export type DataLane = (typeof DATA_LANES)[number];
+
+/**
+ * The lanes' dots, each lane's in time order: THE reading of the deployments onto the lanes; and,
+ * per data lane, the versions the registry pins with its hash type whose code was deployed before
+ * that hash type was valid (`validFrom`, the edition's day): no dot stands for them, since a dot at
+ * the deployment would put the hash type before its edition (lane O's 2019 genesis binary on data1)
+ * and a dot anywhere else would mark a time where nothing happened. The page says them in words.
+ */
+export function laneMarks(
+  deployments: readonly HardforkScriptDeployment[],
+  validFrom: Readonly<Record<Lane, number>>
+): { marks: Record<Lane, LaneMark[]>; early: Record<DataLane, HardforkScriptDeployment[]> } {
+  const marks: Record<Lane, LaneMark[]> = { type: [], data1: [], data2: [], data: [] };
+  const early: Record<DataLane, HardforkScriptDeployment[]> = { data1: [], data2: [], data: [] };
+  for (const deployment of deployments) {
+    if (!deployment.hashTypes || !deployment.typeIdBindings)
+      throw new Error(`script deployment ${deployment.versionHash} has no lanes stated`);
+    for (const binding of deployment.typeIdBindings)
+      marks.type.push({
+        key: `type ${deployment.versionHash} ${binding.blockNumber} ${binding.typeIdHash} ${binding.txIndex}:${binding.outputIndex}`,
+        lane: 'type',
+        deployment,
+        binding,
+        atMs: binding.timestampMs,
+      });
+    for (const lane of DATA_LANES) {
+      if (!deployment.hashTypes.includes(lane)) continue;
+      if (deployment.timestampMs < validFrom[lane]) {
+        early[lane].push(deployment);
+        continue;
+      }
+      marks[lane].push({
+        key: `${lane} ${deployment.versionHash}`,
+        lane,
+        deployment,
+        binding: null,
+        atMs: deployment.timestampMs,
+      });
+    }
+  }
+  for (const lane of LANE_ORDER)
+    marks[lane].sort((a, b) => a.atMs - b.atMs || a.key.localeCompare(b.key));
+  for (const lane of DATA_LANES)
+    early[lane].sort(
+      (a, b) => a.timestampMs - b.timestampMs || a.versionHash.localeCompare(b.versionHash)
+    );
+  return { marks, early };
+}
+
+/** A version on no lane: never bound to a Type ID, and registered under no data hash type. */
+export function onNoLane(deployment: HardforkScriptDeployment): boolean {
+  return (
+    deployment.typeIdBindings!.length === 0 &&
+    !deployment.hashTypes!.some((hashType) => hashType !== 'type')
+  );
+}
+
+/**
  * Which VM runs a script, over time (CH-40): genesis to now with the two edition lines, one lane
- * per hash type with its VM segments, each registered script version as a dot on the lane of every
- * hash type it is registered under (R2b-b), and each lane's live references from R11 (CH-41).
- * Versions with no registered reference sit on a strip below. Lanes follow the protocol rule —
- * `type` follows the newest VM, each data hash type pins one — and nothing more. Below 640 px the
- * labels move above each lane so the time axis keeps the full width.
+ * per hash type with its VM segments, the known script versions as dots ({@link laneMarks}: on
+ * `type` each binding to a Type ID, on a data lane each version the registry pins that way), and
+ * each lane's live references from R11 (CH-41). The versions on no lane are a count under the
+ * lanes, their strip on demand. Lanes follow the protocol rule — `type` follows the newest VM,
+ * each data hash type pins one — and nothing more. Below 640 px the labels move above each lane so
+ * the time axis keeps the full width.
  */
 export function VmLaneTimeline({
   editions,
@@ -175,14 +301,23 @@ export function VmLaneTimeline({
   if (!(genesisMs < tipMs)) throw new Error('VM lane timeline needs a tip after genesis');
   if (lanes.map((lane) => lane.hashType).join() !== LANE_ORDER.join())
     throw new Error(`hash-type lanes out of VM order: ${lanes.map((l) => l.hashType).join()}`);
-  for (const deployment of deployments)
-    if (!deployment.hashTypes)
-      throw new Error(`script deployment ${deployment.versionHash} has no registered hash types`);
   const [vm1, vm2] = editions;
   const t1 = dayStartMs(vm1.activationDate);
   const t2 = dayStartMs(vm2.activationDate);
   if (!(genesisMs < t1 && t1 < t2 && t2 <= tipMs))
     throw new Error('hardfork activations must lie in order between genesis and the tip');
+  const { marks, early } = laneMarks(deployments, {
+    type: genesisMs,
+    data1: t1,
+    data2: t2,
+    data: genesisMs,
+  });
+  for (const lane of LANE_ORDER)
+    for (const mark of marks[lane])
+      if (mark.atMs < genesisMs || mark.atMs > tipMs)
+        throw new Error(
+          `script version ${mark.deployment.versionHash} on the ${lane} lane at ${mark.atMs} lies outside the indexed chain time`
+        );
   const narrow = width !== null && width < 640;
   const left = narrow ? 8 : 190;
   const right = narrow ? 8 : 150;
@@ -294,10 +429,17 @@ export function VmLaneTimeline({
   const byTime = [...deployments].sort(
     (a, b) => a.timestampMs - b.timestampMs || a.versionHash.localeCompare(b.versionHash)
   );
-  const unregistered = byTime.filter((deployment) => deployment.hashTypes!.length === 0);
-  // The versions under no hash type are a count under the lanes; their strip opens on demand.
-  const selected = deployments.find((d) => d.versionHash === readout.active) ?? null;
-  // A reading names a version on the timeline: one the deployments no longer hold lets go.
+  // The versions on no lane are a count under the lanes; their strip opens on demand.
+  const unplaced = byTime.filter(onNoLane);
+  // A reading names a lane's dot (its key) or a strip's (its version hash): one the deployments no
+  // longer hold lets go.
+  const readable = new Map<string, Pick<LaneMark, 'deployment' | 'binding'>>();
+  for (const lane of LANE_ORDER)
+    for (const mark of marks[lane])
+      readable.set(mark.key, { deployment: mark.deployment, binding: mark.binding });
+  for (const deployment of unplaced)
+    readable.set(deployment.versionHash, { deployment, binding: null });
+  const selected = readout.active === null ? null : (readable.get(readout.active) ?? null);
   if (readout.active !== null && selected === null) readout.clear();
   return (
     <div ref={ref} className="min-w-0">
@@ -404,12 +546,13 @@ export function VmLaneTimeline({
             const lane = lanes[i];
             const pinnedFrom = hashType === 'data1' ? t1 : hashType === 'data2' ? t2 : null;
             const pinnedBy = hashType === 'data1' ? vm1.shortName : vm2.shortName;
+            const editionOf = pinnedFrom === null ? null : pinnedBy;
             // data2's note sits between the editions, clear of the Mirana line.
             const noteFrom = hashType === 'data2' ? t1 : genesisMs;
             const live = formatExactDecimal(lane.liveReferences, `${hashType} live references`);
             const versions = `${lane.knownVersions.toLocaleString('en-US')} known ${countNoun(lane.knownVersions, 'version')}`;
-            const dots = byTime.filter((deployment) => deployment.hashTypes!.includes(hashType));
-            const rows = laneDotRows(dots.map((deployment) => x(deployment.timestampMs)));
+            const dots = marks[hashType];
+            const rows = laneDotRows(dots.map((mark) => x(mark.atMs)));
             return (
               <g key={hashType} data-lane={hashType}>
                 {narrow ? (
@@ -436,22 +579,25 @@ export function VmLaneTimeline({
                     >
                       {`hash_type ${hashType}`}
                     </text>
-                    <text
-                      x={width}
-                      y={y + HEADER2_Y}
-                      textAnchor="end"
-                      fontSize={SVG_TEXT.note}
-                      fill="var(--c-text)"
-                      stroke="var(--c-base-bg)"
-                      strokeWidth="3"
-                      paintOrder="stroke"
-                    >
-                      {`${live} · ${
-                        lane.knownVersions === 0
-                          ? 'no known script yet'
-                          : formatCount(lane.knownVersions, 'version')
-                      }`}
-                    </text>
+                    <g data-lane-count={hashType}>
+                      <title>{`${laneLiveTitle(hashType, live)}. ${laneVersionsTitle(hashType, lane.knownVersions, editionOf)}`}</title>
+                      <text
+                        x={width}
+                        y={y + HEADER2_Y}
+                        textAnchor="end"
+                        fontSize={SVG_TEXT.note}
+                        fill="var(--c-text)"
+                        stroke="var(--c-base-bg)"
+                        strokeWidth="3"
+                        paintOrder="stroke"
+                      >
+                        {`${live} · ${
+                          lane.knownVersions === 0
+                            ? EMPTY_LANE[hashType]
+                            : formatCount(lane.knownVersions, 'version')
+                        }`}
+                      </text>
+                    </g>
                   </>
                 ) : (
                   <>
@@ -461,24 +607,27 @@ export function VmLaneTimeline({
                     <text x="0" y={y + NOTE_Y} fontSize={SVG_TEXT.note} fill="var(--c-text-dim)">
                       {`hash_type ${hashType}`}
                     </text>
-                    <text
-                      x={width}
-                      y={y + HEAD_Y}
-                      textAnchor="end"
-                      fontSize={SVG_TEXT.head}
-                      fill="var(--c-text-bright)"
-                    >
-                      {live}
-                    </text>
-                    <text
-                      x={width}
-                      y={y + NOTE_Y}
-                      textAnchor="end"
-                      fontSize={SVG_TEXT.note}
-                      fill="var(--c-text-dim)"
-                    >
-                      {versions}
-                    </text>
+                    <g data-lane-count={hashType}>
+                      <title>{`${laneLiveTitle(hashType, live)}. ${laneVersionsTitle(hashType, lane.knownVersions, editionOf)}`}</title>
+                      <text
+                        x={width}
+                        y={y + HEAD_Y}
+                        textAnchor="end"
+                        fontSize={SVG_TEXT.head}
+                        fill="var(--c-text-bright)"
+                      >
+                        {live}
+                      </text>
+                      <text
+                        x={width}
+                        y={y + NOTE_Y}
+                        textAnchor="end"
+                        fontSize={SVG_TEXT.note}
+                        fill="var(--c-text-dim)"
+                      >
+                        {versions}
+                      </text>
+                    </g>
                   </>
                 )}
                 {pinnedFrom !== null && (
@@ -533,24 +682,23 @@ export function VmLaneTimeline({
                     fontSize={SVG_TEXT.note}
                     fill={onBar(segments[hashType][0][2])}
                   >
-                    no known script yet
+                    {EMPTY_LANE[hashType]}
                   </text>
                 )}
-                {dots.map((deployment, k) => {
-                  const active = deployment.versionHash === selected?.versionHash;
+                {dots.map((mark, k) => {
+                  // a version's dots light together, on every lane (as before)
+                  const active = mark.deployment.versionHash === selected?.deployment.versionHash;
                   return (
                     <g
-                      key={deployment.versionHash}
-                      {...readout.bind(deployment.versionHash)}
+                      key={mark.key}
+                      {...readout.bind(mark.key)}
                       data-lane-dot={hashType}
-                      aria-label={`${markName(deployment, 'row')}, ${hashType}, deployed ${formatUtc8Date(deployment.timestampMs)}`}
+                      aria-label={laneMarkLabel(mark)}
                       className="cursor-pointer"
                     >
-                      <title>
-                        {`${deployment.versionName} · deployed ${formatUtc8Date(deployment.timestampMs)}`}
-                      </title>
+                      <title>{laneMarkTitle(mark)}</title>
                       <circle
-                        cx={x(deployment.timestampMs)}
+                        cx={x(mark.atMs)}
                         cy={y + bar.dots[rows[k]]}
                         r={DOT.r}
                         fill={active ? DATA_COLOR : DOT.fill}
@@ -560,15 +708,36 @@ export function VmLaneTimeline({
                     </g>
                   );
                 })}
+                {/* The read version's dots once more, over their neighbours (polish lane H3): on a
+                    crowded lane (every binding on the type lane) a dot drawn later covers an
+                    earlier one in its row, so a lit dot could stand unseen. Drawn, not focusable:
+                    the dots above keep their order for the keyboard. */}
+                {selected !== null && (
+                  <g aria-hidden="true" pointerEvents="none" data-read-dots={hashType}>
+                    {dots.map((mark, k) =>
+                      mark.deployment.versionHash === selected.deployment.versionHash ? (
+                        <circle
+                          key={mark.key}
+                          cx={x(mark.atMs)}
+                          cy={y + bar.dots[rows[k]]}
+                          r={DOT.r}
+                          fill={DATA_COLOR}
+                          stroke={DATA_COLOR}
+                          strokeWidth="1"
+                        />
+                      ) : null
+                    )}
+                  </g>
+                )}
                 {dots.length > 0 && (
                   <DotHitArea
                     lane={hashType}
                     x={left}
                     y={y + (bar.dots[0] + bar.dots[1]) / 2 - DOT_HIT_PX / 2}
                     width={w - left - right}
-                    dots={dots.map((deployment, k) => ({
-                      key: deployment.versionHash,
-                      cx: x(deployment.timestampMs),
+                    dots={dots.map((mark, k) => ({
+                      key: mark.key,
+                      cx: x(mark.atMs),
                       cy: y + bar.dots[rows[k]],
                     }))}
                     readout={readout}
@@ -588,28 +757,67 @@ export function VmLaneTimeline({
           </text>
         </svg>
       )}
-      {unregistered.length > 0 && (
+      {unplaced.length > 0 && (
         <Unplaced
-          deployments={unregistered}
+          deployments={unplaced}
           domain={[genesisMs, tipMs]}
           inset={{ left, right }}
           readout={readout}
         />
       )}
+      {DATA_LANES.map(
+        (lane) =>
+          early[lane].length > 0 && (
+            <BeforeItsHashType
+              key={lane}
+              lane={lane}
+              edition={lane === 'data1' ? vm1.shortName : vm2.shortName}
+              deployments={early[lane]}
+            />
+          )
+      )}
       <DeploymentEvidence
-        selected={selected}
-        pinned={selected !== null && readout.isPinned(selected.versionHash)}
+        selected={selected?.deployment ?? null}
+        binding={selected?.binding ?? null}
+        pinned={selected !== null && readout.active !== null && readout.isPinned(readout.active)}
       />
     </div>
   );
 }
 
+/** A lane dot's accessible name, at the row size (R9): what it is, on which lane, and when. */
+function laneMarkLabel(mark: LaneMark): string {
+  const { deployment, binding } = mark;
+  if (binding !== null)
+    return `${markName(deployment, 'row')}, type, bound to ${typeIdWhose(binding, deployment.familyName)}, at block ${formatBlockNumber(binding.blockNumber)}, ${formatUtc8Date(binding.timestampMs)}`;
+  return `${markName(deployment, 'row')}, ${mark.lane}, deployed ${formatUtc8Date(deployment.timestampMs)}`;
+}
+
+/** A lane dot's title: the name and its event, as the readout writes them. */
+function laneMarkTitle(mark: LaneMark): string {
+  const { deployment, binding } = mark;
+  if (binding !== null)
+    return `${deployment.versionName} · bound to ${typeIdWhose(binding, deployment.familyName)} · ${formatUtc8Date(binding.timestampMs)}`;
+  return `${deployment.versionName} · deployed ${formatUtc8Date(deployment.timestampMs)}`;
+}
+
+/**
+ * What a dot is, by its lane (polish lane H3, board 6 ask 1): on `type` a chain fact, a binding to
+ * a Type ID; on a data lane the registry's declaration. Said in the key so neither reads as the
+ * other.
+ */
+export const KEY_WORDS = {
+  type: 'on type: a known script version, at each block it was bound to a Type ID',
+  data: 'on a data lane: a known script version the registry pins with that hash type, at its code’s first deployment',
+} as const;
+
 /**
  * The key to the lanes (readability plan P4: a key a tier-1 figure needs is a drawn legend in tier
  * 1, not prose in tier 2 or a hint in its name): the figure's own marks, each with its words, over
- * the figure. The dot is a lane's version mark; the dash is a hash type before the edition that
- * brought it, which a phone draws with no words of its own. The words at the small step in the
- * reading ink (a key's words, as the network map's); a row wraps under its glyph on a phone.
+ * the figure. The dot is a lane's version mark, one row a lane kind ({@link KEY_WORDS}); the dash is
+ * a hash type before the edition that brought it, which a phone draws with no words of its own. The
+ * words at the small step in the reading ink (a key's words, as the network map's); a row wraps
+ * under its glyph on a phone.
  */
 function LanesKey() {
   return (
@@ -617,12 +825,14 @@ function LanesKey() {
       aria-label="Key to the lanes"
       className="text-small text-text mb-3 flex flex-wrap gap-x-6 gap-y-1"
     >
-      <li className="flex items-start gap-2">
-        <svg width="10" height="10" aria-hidden="true" className="mt-1 shrink-0">
-          <circle cx="5" cy="5" r={DOT.r} fill={DOT.fill} stroke={DOT.stroke} strokeWidth="1" />
-        </svg>
-        a known script version, when its code was first deployed
-      </li>
+      {[KEY_WORDS.type, KEY_WORDS.data].map((words) => (
+        <li key={words} className="flex items-start gap-2">
+          <svg width="10" height="10" aria-hidden="true" className="mt-1 shrink-0">
+            <circle cx="5" cy="5" r={DOT.r} fill={DOT.fill} stroke={DOT.stroke} strokeWidth="1" />
+          </svg>
+          {words}
+        </li>
+      ))}
       <li className="flex items-start gap-2">
         <svg width="18" height="10" aria-hidden="true" className="mt-1 shrink-0">
           <line
@@ -641,11 +851,13 @@ function LanesKey() {
 }
 
 /**
- * The known script versions registered under no hash type (the review: "no registered reference ·
+ * The known script versions on no lane ({@link onNoLane}; the review: "no registered reference ·
  * 174", a heap of hollow dots stacked by the strip's columns, the heaviest mass on the screen and
  * the least explained; its height said only how many fell in a column): one count in a sentence
- * under the lanes, the API's list's length; their strip, every one at its deployment, opens on
- * demand in the short list's own form (the Pager's `more`: "all 174 versions ↓").
+ * under the lanes, counted from the deployments; their strip, every one at its deployment, opens on
+ * demand in the short list's own form (the Pager's `more`: "all 174 versions ↓"). Polish lane H3:
+ * a version the registry declares under `type` alone now stands here unless it was bound to a Type
+ * ID, so the sentence says both halves of "no lane" (it said "registered under no hash type").
  */
 function Unplaced({
   deployments,
@@ -663,8 +875,9 @@ function Unplaced({
   return (
     <div className="mt-2 min-w-0">
       <p className="text-text text-body max-w-measure">
-        {unitNode(formatCount(n, 'known script version'))} {countNoun(n, 'is', 'are')} registered
-        under no hash type, so no lane holds {countNoun(n, 'it', 'them')}.
+        {unitNode(formatCount(n, 'known script version'))} {countNoun(n, 'was', 'were')} neither
+        bound to a Type ID nor registered under a data hash type, so no lane holds{' '}
+        {countNoun(n, 'it', 'them')}.
       </p>
       {open ? (
         <div className="mt-2">
@@ -672,7 +885,7 @@ function Unplaced({
             deployments={deployments}
             domain={domain}
             inset={inset}
-            label={`no hash type · ${n.toLocaleString('en-US')}`}
+            label={`no lane · ${n.toLocaleString('en-US')}`}
             readout={readout}
             hideEvidence
           />
@@ -683,6 +896,33 @@ function Unplaced({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * The known versions the registry pins with a data hash type whose code was deployed before that
+ * hash type was valid (fix round, READ-H3 H3): no dot stands for them on that lane (a dot at the
+ * deployment would put the hash type before its edition, one anywhere else would mark a time where
+ * nothing happened), so the page says them, one sentence a lane, with their names. No mainnet
+ * version is one today.
+ */
+function BeforeItsHashType({
+  lane,
+  edition,
+  deployments,
+}: {
+  lane: DataLane;
+  edition: string;
+  deployments: readonly HardforkScriptDeployment[];
+}) {
+  const n = deployments.length;
+  return (
+    <p className="text-text text-body max-w-measure mt-2">
+      {unitNode(formatCount(n, 'known script version'))} the registry pins with {lane}{' '}
+      {countNoun(n, 'was', 'were')} deployed before {edition} brought {lane} (
+      {deployments.map((deployment) => deployment.versionName).join(', ')}): no dot stands for{' '}
+      {countNoun(n, 'it', 'them')} on the {lane} lane.
+    </p>
   );
 }
 

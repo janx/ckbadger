@@ -242,10 +242,17 @@ export function txFlows({
   const feeShannons = exact(fee, 'fee', hash);
   if (feeShannons < ZERO) throw new Error(`${hash}: negative fee ${fee}`);
   if (feeShannons > ZERO) to.push({ t: 'miner', amount: feeShannons });
+  // Nervos DAO compensation entering: a giver where it is above zero. A withdrawal of a deposit
+  // whose capacity is wholly occupied earns exactly 0 (compensation is on the free capacity,
+  // docs/DAO_CALCULATIONS.md; mainnet's 0xec4dbbb9…923e60): a fact, and nothing entered, so no end
+  // is drawn for it (polish lane W, part A: it was refused as "not positive"). Below zero is no
+  // amount the chain can hold: refused with the transaction and its terms.
   if (compensation !== null) {
-    if (compensation <= ZERO)
-      throw new Error(`${hash}: DAO compensation ${compensation} is not positive`);
-    from.unshift({ t: 'compensation', amount: compensation });
+    if (compensation < ZERO)
+      throw new Error(
+        `${hash}: the Nervos DAO withdrawals' compensation is ${compensation} shannons, below zero (fee ${feeShannons})`
+      );
+    if (compensation > ZERO) from.unshift({ t: 'compensation', amount: compensation });
   }
   if (from.length > 0 || to.length > 0) {
     const given = sum(from);

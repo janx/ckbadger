@@ -72,7 +72,7 @@ export function rangePoints(points: readonly ChartPoint[], range: ChartRange): C
   return points.filter((point) => point.label >= first && point.label <= last);
 }
 
-type HardforkEvent = Awaited<ReturnType<typeof api.getHardforks>>['events'][number];
+type HardforkEvent = Awaited<ReturnType<typeof api.getHardforkEvents>>['events'][number];
 export function chartHardforkMarkers(
   definition: ChartDefinition,
   points: readonly ChartPoint[],
@@ -801,9 +801,11 @@ export function ChartDetail({ slug }: { slug: string }) {
   if (!definition) throw new Error(`unknown chart route ${slug}`);
   const network = useActiveNetwork();
   const data = useQuery({ queryKey: [definition.queryKey], queryFn: definition.fetch });
+  // the events alone: a chart marks the editions, never pays for or fails with the hardforks
+  // page's lanes (polish lane H3, fix round 2, READ-H3-2 R3)
   const hardforks = useQuery({
-    queryKey: ['hardforks-for-charts', network],
-    queryFn: () => api.getHardforks({ network }),
+    queryKey: ['hardfork-events', network],
+    queryFn: () => api.getHardforkEvents({ network }),
     staleTime: 60_000,
   });
   const sync = useQuery({ queryKey: ['network-stats'], queryFn: api.getNetworkStats });

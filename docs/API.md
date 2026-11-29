@@ -1258,17 +1258,77 @@ network store too), no re-sync:
 
 ### hardforks (crates/api/src/routes/hardforks.rs)
 
-| Method | Path                | Handler          | Purpose                                                 |
-| ------ | ------------------- | ---------------- | ------------------------------------------------------- |
-| GET    | `/api/v1/hardforks` | `list_hardforks` | List CKB hardforks for a network with activation status |
+| Method | Path                       | Handler                | Purpose                                                                          |
+| ------ | -------------------------- | ---------------------- | -------------------------------------------------------------------------------- |
+| GET    | `/api/v1/hardforks`        | `list_hardforks`       | List CKB hardforks for a network with activation status, and the hash-type lanes |
+| GET    | `/api/v1/hardforks/events` | `list_hardfork_events` | The hardfork events alone (chart pages, an activation block's page)              |
 
 **Params**
 
-- `HardforksQuery` — `network` (defaults to `state.ckb_network`)
+- `HardforksQuery` — `network` (defaults to `state.ckb_network`), both routes
 
 **Responses**
 
-- `HardforkTimelineResponse` — `network`, `tip_epoch`, `tip_block`, `events: Vec<HardforkEventResponse>` (with `resources: Vec<HardforkResourceResponse>`)
+- `HardforkEventsResponse` (`/hardforks/events`) — `network`, `tipEpoch`, `tipBlock`,
+  `events: Vec<HardforkEventResponse>` (with `resources: Vec<HardforkResourceResponse>`),
+  `consensusFeatures` (the node's `get_consensus` activation of RFC 0032 and 0049, checked against
+  each edition's epoch). One computation (`hardfork_events`), also the head of `/hardforks`; none of
+  the lanes' reads or refusals, so a page that only marks the editions neither pays for them nor
+  fails with them (polish lane H3, fix round 2).
+- `HardforkTimelineResponse` (`/hardforks`) — the events' answer's fields, then
+  `genesisTimestampMs` and `tipTimestampMs` (the header times of block 0 and of `tipBlock`, the
+  timeline's ends; null while no header is indexed), `scriptDeployments`, `hashTypeLanes`,
+  `liveUse`, `referencedEver`
+- `scriptDeployments[]` — one per known script version (the registry's, with a family) with a
+  code cell: its first code cell (`codeCellTxHash`, `codeCellOutputIndex`, `txIndex`,
+  `blockNumber`, `timestampMs`, `epochNumber`); `hashTypes`, the hash types the registry declares
+  its reference forms under, lane order; and `typeIdBindings`, every block where a Type ID STARTS
+  running the version, each with its Type ID, block, header time, epoch and the code cell that
+  made it (`typeIdHash`, `blockNumber`, `timestampMs`, `epochNumber`, `txHash`, `txIndex`,
+  `outputIndex`) and `registeredForFamily` (whether the registry names that Type ID for the
+  version's family: anyone may bind a copy of a known binary to a Type ID of their own), in chain
+  order. Read from the store's `type_id_deployments` (an entry a version, Type ID and block
+  whenever the block created a code cell holding the version under the Type ID, written by the
+  indexer and undone with its block): per Type ID, all its entries of every version row, and
+  every code cell each entry stands for (a block can create the same code under the Type ID more
+  than once), in chain order (block, transaction index, output); a cell is a binding where it is
+  the Type ID's first, where the cell before it holds another version (a change, or a return to
+  an earlier one), or where the cell before it, of the same version, was consumed by another
+  transaction than this cell's (the Type ID held no code in between). The same code re-created by
+  the transaction that consumed it (to change the cell's lock or capacity) is no binding. The
+  reading of an entry's cells is the one a script's history uses (`utils::type_id_entries`, where
+  every such cell is a deployment with its own consumption): among the version's code cells of
+  that block (the code index), each read for its type script, every one whose type script hashes
+  to the Type ID, in chain order. An entry with no such cell, or a code index row whose cell the
+  append-only store does not hold, is an error naming the version, the Type ID or out point, and
+  the block (polish lane H3).
+- `hashTypeLanes[]` — `{ hashType, knownVersions, liveReferences }`, one a hash type in lane
+  order `type`, `data1`, `data2`, `data`. `knownVersions`: on `type` the known versions with a Type
+  ID binding (each drawn at each binding); on a data hash type the known versions the registry
+  pins with it, deployed or not (the page draws a dot only for one whose code was first deployed
+  after the hash type's edition: a version never deployed, or deployed before, is counted and has
+  no dot). `liveReferences`: the live references to those versions' forms, an exact decimal: the
+  locks and types of live cells that name one of the forms, each counted (a cell whose lock and
+  type both name forms of the set counts twice, one form or two: a count of references, not of
+  cells). On `type` the forms are the Type IDs the versions were bound to, whatever code each holds
+  at the tip, if any (a Type ID whose code cell was spent with no successor holds none, and the
+  live references naming it still count); on a data hash type the registry's forms of it. A data
+  lane's two numbers are what the registry pins, not what cells have done: `referencedEver` counts
+  that.
+- `liveUse[]` — `{ hashType, knownVersions, severalReferences }`, one a hash type in lane order,
+  today's use at `tipBlock`: `knownVersions` the known versions some live cell runs with that hash
+  type (every observed reference form with a live cell resolved by the one resolver the scripts
+  routes use: a data form its own hash, a type form its Type ID's binding or its live code cells'
+  binary), `severalReferences` the forms with a live cell whose live code cells hold several
+  binaries, a known one among them (they run no one version, and none is counted for them). The
+  page says it as one sentence beside the lanes, never as dots on them (polish lane H3; lane O's
+  `liveHashTypes`, per version, put it on the lanes and was reverted).
+- `referencedEver[]` — `{ hashType, knownVersions }`, one a data hash type in lane order
+  (`data1`, `data2`, `data`): the known versions some cell, live or spent, has ever referenced
+  with it. A data form names its own binary, so it is the form's cumulative cell counter
+  (`script_reference_info`, cells ever created with it as lock or type; consumption leaves it, a
+  rolled-back block takes its cells back). History, exact; no block of first use (the store keeps
+  none).
 
 ---
 

@@ -27,6 +27,8 @@ const lanes: HardforkHashTypeLaneF2[] = [
 const genesisMs = Date.parse('2019-11-15T21:49:50.812Z');
 const tipMs = Date.parse('2026-10-30T00:00:00.000Z');
 const base = producer.scriptDeployments[0];
+// Polish lane H3: the type lane's dots are a version's bindings to a Type ID; a version declared
+// under `type` here is bound once, at its deployment.
 const dep = (name: string, hex: string, iso: string, hashTypes: ('type' | 'data1' | 'data')[]) => ({
   ...base,
   versionName: name,
@@ -34,6 +36,20 @@ const dep = (name: string, hex: string, iso: string, hashTypes: ('type' | 'data1
   versionHash: `0x${hex.repeat(64)}`,
   timestampMs: Date.parse(iso),
   hashTypes,
+  typeIdBindings: hashTypes.includes('type')
+    ? [
+        {
+          typeIdHash: `0x${'7'.repeat(64)}`,
+          registeredForFamily: true,
+          blockNumber: 100,
+          timestampMs: Date.parse(iso),
+          epochNumber: 1,
+          txHash: `0x${hex.repeat(64)}`,
+          txIndex: 0,
+          outputIndex: 0,
+        },
+      ]
+    : [],
 });
 const deployments = [
   dep('Default Lock', 'a', '2019-11-16T00:00:00Z', ['type']),
@@ -71,7 +87,8 @@ describe('the VM lanes on a phone (PB-02)', () => {
     const heads = [
       ['follows the newest VM', 'hash_type type', '1,765,012 · 60\u00a0versions'],
       ['pinned to VM1', 'hash_type data1', '97,771 · 19\u00a0versions'],
-      ['pinned to VM2', 'hash_type data2', '0 · no known script yet'],
+      // re-pinned (polish lane H3, fix round 2, READ-H3-2 R6): an empty lane names its base
+      ['pinned to VM2', 'hash_type data2', '0 · none registered'],
       ['pinned to VM0', 'hash_type data', '472 · 1\u00a0version'],
     ];
     const rules = [...svg.querySelectorAll('line[data-edition]')];
@@ -99,7 +116,7 @@ describe('the VM lanes on a phone (PB-02)', () => {
         }
     }
     // the empty lane says so on its own line, not on its dotted lane line
-    expect(textNode(svg, 'no known script yet')).toBeUndefined();
+    expect(textNode(svg, 'none registered')).toBeUndefined();
   });
 
   it('counts one version in the singular', () => {

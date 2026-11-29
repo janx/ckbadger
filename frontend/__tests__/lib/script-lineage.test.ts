@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import fixture from '@/__tests__/fixtures/scripts/joyid-family-detail.json';
+import recreatedFixture from '@/__tests__/fixtures/scripts/same-block-recreated-family-detail.json';
+import returnedFixture from '@/__tests__/fixtures/scripts/same-block-returned-family-detail.json';
 import type { ScriptFamilyDetail, ScriptHistoryMarkerApi } from '@/lib/api';
 import {
   codeHolders,
@@ -7,6 +9,7 @@ import {
   holderName,
   holderParts,
   orderedVersions,
+  retiredLineageEnd,
   signerOf,
   signingText,
   typeLineage,
@@ -110,5 +113,55 @@ describe('script lineage (JoyID, five binaries under one Type ID)', () => {
     // the one string form joins the two with a space
     expect(holderName(custody, 'tight')).toBe('multisig 0x6598…d696');
     expect(holderName({ ...custody, class: 'unspendable' }, 'tight')).toBe('an unspendable lock');
+  });
+});
+
+/**
+ * Polish lane H3, fix round 2 (READ-H3-2 R1): the holders and the retirement a script's history
+ * gives when one block creates more than one code cell under the Type ID. The fixtures are the
+ * scripts route's answers in `api_scripts::a_scripts_history_marks_a_same_block_*`, captured from
+ * the route: every code cell is "deployed" with its own consumption.
+ */
+describe('script lineage when one block creates several code cells under the Type ID', () => {
+  const holderArgs = (byte: string) => `0x${byte.repeat(20)}`;
+
+  it('a same-block re-creation under a new lock: two holders, retired where the second was spent', () => {
+    const family = recreatedFixture.family as unknown as ScriptFamilyDetail;
+    const markers = family.history as ScriptHistoryMarkerApi[];
+    const lineage = typeLineage(markers)!;
+    const end = retiredLineageEnd(family, lineage, markers);
+    expect(end!.blockNumber).toBe(12);
+    const holders = codeHolders(lineage, markers, versionNumbers(family), end);
+    expect(holders.map((holder) => holder.lockArgs)).toEqual([holderArgs('01'), holderArgs('02')]);
+    expect(holders.map((holder) => holder.until?.blockNumber)).toEqual([10, 12]);
+  });
+
+  it('what the history gave while it marked one cell a block: one holder, retired at block 10', () => {
+    const family = recreatedFixture.family as unknown as ScriptFamilyDetail;
+    const second = (family.history as ScriptHistoryMarkerApi[]).find(
+      (marker) => marker.event === 'deployed' && marker.txIndex === 2
+    )!;
+    const markers = (family.history as ScriptHistoryMarkerApi[]).filter(
+      (marker) => marker.codeCellTxHash !== second.codeCellTxHash
+    );
+    const lineage = typeLineage(markers)!;
+    const end = retiredLineageEnd(family, lineage, markers);
+    expect(end!.blockNumber).toBe(10);
+    const holders = codeHolders(lineage, markers, versionNumbers(family), end);
+    expect(holders.map((holder) => holder.lockArgs)).toEqual([holderArgs('01')]);
+  });
+
+  it('a same-block return: three holders, the last holding the code', () => {
+    const family = returnedFixture.family as unknown as ScriptFamilyDetail;
+    const markers = family.history as ScriptHistoryMarkerApi[];
+    const lineage = typeLineage(markers)!;
+    expect(retiredLineageEnd(family, lineage, markers)).toBeNull();
+    const holders = codeHolders(lineage, markers, versionNumbers(family));
+    expect(holders.map((holder) => holder.lockArgs)).toEqual([
+      holderArgs('01'),
+      holderArgs('02'),
+      holderArgs('03'),
+    ]);
+    expect(holders.at(-1)!.until).toBeNull();
   });
 });

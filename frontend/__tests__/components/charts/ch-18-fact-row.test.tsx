@@ -22,7 +22,7 @@ vi.mock('@/lib/api', () => ({
     getSecondaryIssuanceChart: vi.fn(),
     getHodlWaveChart: vi.fn(),
     getNetworkStats: vi.fn(),
-    getHardforks: vi.fn(),
+    getHardforkEvents: vi.fn(),
   },
 }));
 vi.mock('@/components/layout/header', () => ({ Header: () => <div>Header</div> }));
@@ -41,8 +41,8 @@ describe('the fact row under the lede (CH-18)', () => {
     vi.mocked(api.getNetworkStats).mockResolvedValue({
       syncStatus: { chartDataMayBeIncomplete: false },
     } as Awaited<ReturnType<typeof api.getNetworkStats>>);
-    vi.mocked(api.getHardforks).mockResolvedValue({ events: [] } as unknown as Awaited<
-      ReturnType<typeof api.getHardforks>
+    vi.mocked(api.getHardforkEvents).mockResolvedValue({ events: [] } as unknown as Awaited<
+      ReturnType<typeof api.getHardforkEvents>
     >);
   });
 

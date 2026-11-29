@@ -5,6 +5,7 @@ import { render, screen } from '@/__tests__/utils/test-utils';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { AssetMetrics } from '@/components/asset/detail-shell';
 import { NoBreak } from '@/components/ui/no-break';
+import { CkbAmount } from '@/components/ui/ckb-amount';
 import { LockWordsView, namedLockWords } from '@/components/ui/lock-kind';
 
 describe('AssetMetrics on a phone (7.2)', () => {
@@ -321,6 +322,161 @@ describe('AssetMetrics beside a picture from xl (M7-5)', () => {
     expect(fact('Minted')).toHaveClass('col-span-2');
     expect(fact('Minted')).not.toHaveClass('xl:col-span-1');
     expect(fact('Transactions')).toHaveClass('col-span-2', 'xl:col-span-1');
+    expect(fact('Held')).not.toHaveClass('col-span-2');
+  });
+});
+
+// Polish lane Z, Z3 (board 9, ask 7, ruled as recommended; READ-M8 M8-4): from 1280 (xl) beside a
+// picture, a fact the measure gave two of three tracks could leave a third of a row empty, and a
+// collection's name of 34 Latin glyphs or more (16 CJK at their bound), which wrapped in its third,
+// took two and added a row. From xl only what cannot wrap counts as too wide: a figure, and a phrase
+// that stays whole (a `NoBreak` unit, in the value or the note); a name wraps in its third.
+describe('AssetMetrics beside a picture from xl: only what cannot wrap is too wide (Z3)', () => {
+  const width = Object.getOwnPropertyDescriptor(window, 'innerWidth')!;
+  const windowWidth = (px: number) =>
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: px });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    Object.defineProperty(window, 'innerWidth', width);
+  });
+  const fact = (label: string) =>
+    screen.getByText(label, { selector: 'dt' }).parentElement as HTMLElement;
+  // 36 glyphs at the body step (14 px, 8.4 a glyph): 302.4 px, wider than a third of 278.7
+  const longName = 'Lightning Offline Trailblazer Badges';
+  // 17 CJK graphemes at the body step at 1.25 em: 297.5 px
+  const cjkName = '拯救民主纪念收藏第二辑之长长的名字';
+
+  it('lets a long name wrap in its third, Latin or CJK, and gives the row to a figure too wide', () => {
+    stubChartWidth(900); // thirds of (900 − 64) / 3 = 278.7 px: the title column at 1280 and 1440
+    windowWidth(1440);
+    render(
+      <AssetMetrics
+        beside
+        items={[
+          { label: 'Owner', value: 'ckb1…kg9aagjh', size: 'body' },
+          { label: 'Collection', value: longName, size: 'body' },
+          { label: 'Class', value: cjkName, size: 'body' },
+          // 28 glyphs at the section step (17 px, 10.2 a glyph): 285.6 px, a figure, unbreakable
+          { label: 'Held', value: '123,456,789,012.12345678 CKB' },
+          { label: 'Minted', value: '2026-10-22' },
+        ]}
+      />
+    );
+    expect(fact('Collection')).not.toHaveClass('col-span-2');
+    expect(fact('Class')).not.toHaveClass('col-span-2');
+    expect(fact('Held')).toHaveClass('col-span-2');
+    expect(fact('Owner')).not.toHaveClass('col-span-2');
+    expect(fact('Minted')).not.toHaveClass('col-span-2');
+  });
+
+  it('gives the row to a name’s value whose unit cannot wrap, measured at the value’s step', () => {
+    stubChartWidth(900);
+    windowWidth(1440);
+    render(
+      <AssetMetrics
+        beside
+        items={[
+          // a unit of 34 glyphs at the body step: 285.6 px, wider than a third (at the note's 13 px
+          // it would be 265.2, inside)
+          {
+            label: 'Owner',
+            value: <NoBreak>ckb1qzda0cr08m85hc8jlnfp3zer7xulej</NoBreak>,
+            size: 'body',
+          },
+          { label: 'Minted', value: '#3' },
+        ]}
+      />
+    );
+    expect(fact('Owner')).toHaveClass('col-span-2');
+    expect(fact('Minted')).not.toHaveClass('col-span-2');
+  });
+
+  it('keeps the whole value’s measure below xl, where a name wider than its half takes the row', () => {
+    stubChartWidth(600); // halves of (600 − 32) / 2 = 284 px
+    windowWidth(1024);
+    render(
+      <AssetMetrics
+        beside
+        items={[
+          { label: 'Owner', value: 'ckb1…kg9aagjh', size: 'body' },
+          { label: 'Collection', value: longName, size: 'body' },
+        ]}
+      />
+    );
+    expect(fact('Collection')).toHaveClass('col-span-2');
+  });
+});
+
+// Fix round (READ-Z Z-3, lane Z's question 4): the measure counted a value's whole text at the
+// value's step, an amount's unit too, which the amount draws at the meta step: "221.99997729 CKB"
+// was counted 163.2 px against a 163 px half at 390 (16 glyphs at 17 px) and its fact took the row,
+// though it draws 12 glyphs at 17 px and " CKB" at 12, 151.2 px. Each run is counted at the step it
+// is drawn at, the step its nearest element names, else the value's.
+describe('AssetMetrics counts each run of a value at the step it is drawn at (Z-3)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  const fact = (label: string) =>
+    screen.getByText(label, { selector: 'dt' }).parentElement as HTMLElement;
+  const held = (shannons: bigint) => (
+    <CkbAmount form="exact" shannons={shannons} signed={false} tone="plain" />
+  );
+
+  it('keeps an exact amount in its half where its digits and its unit, each at its step, fit', () => {
+    stubChartWidth(358); // the head at 390: halves of (358 − 32) / 2 = 163 px
+    render(
+      <AssetMetrics
+        beside
+        items={[
+          { label: 'Last moved', value: 'never' },
+          // 12 glyphs at 17 px (122.4) and " CKB" at 12 px (28.8): 151.2 px, inside 163
+          { label: 'CKB held in its cell', value: held(BigInt('22199997729')) },
+          { label: 'Content', value: 'dob/1', size: 'body' },
+          { label: 'Standard', value: 'Spore', size: 'body' },
+        ]}
+      />
+    );
+    expect(fact('CKB held in its cell')).not.toHaveClass('col-span-2');
+    expect(fact('Content')).not.toHaveClass('col-span-2');
+  });
+
+  it('still gives the row to an amount whose runs, each at its step, are wider than the half', () => {
+    stubChartWidth(358);
+    render(
+      <AssetMetrics
+        beside
+        items={[
+          { label: 'Last moved', value: 'never' },
+          // 22 glyphs at 17 px (224.4) and " CKB" at 12 px (28.8): 253.2 px
+          { label: 'CKB held in its cell', value: held(BigInt('123456789012345678')) },
+        ]}
+      />
+    );
+    expect(fact('CKB held in its cell')).toHaveClass('col-span-2');
+  });
+
+  it('counts a run in a phrase that stays whole at the step its element names', () => {
+    stubChartWidth(358);
+    render(
+      <AssetMetrics
+        items={[
+          { label: 'Held', value: '3' },
+          {
+            label: 'Moved',
+            value: '#2',
+            // 16 glyphs: at the note's 13 px 124.8 px (inside 163); drawn at 22 px, 211.2
+            note: [
+              <NoBreak key="p">
+                <span className="text-hero">1,234,567 blocks</span>
+              </NoBreak>,
+            ],
+          },
+        ]}
+      />
+    );
+    expect(fact('Moved')).toHaveClass('col-span-2');
     expect(fact('Held')).not.toHaveClass('col-span-2');
   });
 });

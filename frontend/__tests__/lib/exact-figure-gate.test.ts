@@ -280,14 +280,6 @@ const TOLERATED: readonly Tolerated[] = [
     reason: "a field's index read from its key ('field-N'), an integer index into the fields",
   },
   {
-    path: 'components/ui/capacity-partition.tsx',
-    lane: 'p2-assets',
-    what: 'drawing',
-    sites: { 'number-to-text': 2 },
-    reason:
-      "a capacity partition's parts as widths in % of their sum; each part's figure is written exact in its legend",
-  },
-  {
     path: 'components/ui/allele-gel.tsx',
     lane: 'p2-assets',
     what: 'drawing',
@@ -447,8 +439,9 @@ describe('the exact-figure gate (lane exactness, part A, A8)', () => {
       'p1-chain': 12,
       // polish lane L (6.1): 8 → 7, the object hero's own exact formatter went (its figures are the
       // one renderer's summary form); polish lane M (4.7): 7 → 6, the allele gel's colour step
-      // between two inks went with its gradient (its bands are flat fills)
-      'p2-assets': 6,
+      // between two inks went with its gradient (its bands are flat fills); polish lane Y (Y2): 6 →
+      // 4, the capacity partition went with its last caller (its two widths in % of their sum)
+      'p2-assets': 4,
       // lane exactness, part B3: 53 → 38, the stated figures cut (the network charts' float path
       // 3, the clipped bar's label 4, the pool tooltip 5, the sync banner 3); the rest named
       'p3-lists': 38,

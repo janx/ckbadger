@@ -42,6 +42,21 @@ const features = [
   { rfc: '0049', activationEpoch: 12293 },
 ];
 // R-10: the timeline's ends ride on /hardforks (the captured producer payloads predate them).
+// Polish lane H3 (c): today's use of the known versions, which the API now always sends; the
+// captured producer payloads predate it.
+const liveUse = [
+  { hashType: 'type', knownVersions: 56, severalReferences: 0 },
+  { hashType: 'data1', knownVersions: 16, severalReferences: 0 },
+  { hashType: 'data2', knownVersions: 0, severalReferences: 0 },
+  { hashType: 'data', knownVersions: 2, severalReferences: 0 },
+];
+// Fix round (READ-H3 H2): what cells have ever done per data hash type, which the API now always
+// sends (Meepo's card stands on it).
+const referencedEver = [
+  { hashType: 'data1', knownVersions: 17 },
+  { hashType: 'data2', knownVersions: 0 },
+  { hashType: 'data', knownVersions: 2 },
+];
 const ends = {
   genesisTimestampMs: Date.parse('2019-11-15T21:49:50.812Z'),
   tipTimestampMs: Date.parse('2026-10-30T00:00:00.000Z'),
@@ -50,6 +65,8 @@ const mockTimeline = {
   ...ends,
   network: 'mainnet',
   hashTypeLanes: lanes,
+  liveUse,
+  referencedEver,
   consensusFeatures: features,
   scriptDeployments: [],
   tipEpoch: 13000,
@@ -92,13 +109,22 @@ describe('HardforksPage', () => {
 
   it('renders the mainnet consensus producer payload at its unsynced tip', async () => {
     const { default: HardforksPage } = await import('@/app/hardforks/page');
-    getHardforksMock.mockResolvedValue({ ...producerMainnet, ...ends, hashTypeLanes: lanes });
+    getHardforksMock.mockResolvedValue({
+      ...producerMainnet,
+      ...ends,
+      hashTypeLanes: lanes,
+      liveUse,
+      referencedEver,
+    });
     render(<HardforksPage />);
     expect(await screen.findByText('CKB Edition Mirana')).toBeInTheDocument();
     expect(screen.getAllByText('RFC 0049').length).toBeGreaterThan(0);
     expect(screen.getByText(/mainnet · tip epoch 0/)).toBeInTheDocument();
-    // No activation block indexed yet: no block link is invented.
-    expect(screen.queryByRole('link', { name: /^block #/ })).not.toBeInTheDocument();
+    // No activation block indexed yet: no block link is invented. Re-pinned (polish lane H3, (c)):
+    // asked of the edition cards, whose block links these are; today's use beside the lanes links
+    // the tip it was read at (block #0 in this captured unsynced payload).
+    for (const card of screen.getAllByRole('article'))
+      expect(within(card).queryByRole('link', { name: /^block #/ })).not.toBeInTheDocument();
   });
 
   it('draws the VM timeline from the response’s genesis and tip times, reading no block (R-10)', async () => {
@@ -165,9 +191,12 @@ describe('HardforksPage', () => {
       ...producerDeployments,
       ...ends,
       hashTypeLanes: lanes,
+      liveUse,
+      referencedEver,
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
         hashTypes: [],
+        typeIdBindings: [],
       })),
     });
     render(<HardforksPage />);
@@ -241,7 +270,8 @@ describe('HardforksPage', () => {
       'epoch 12,293 · 2025-07-01',
       'not valid before Mirana',
       'not valid before Meepo',
-      'no known script yet',
+      // re-pinned (polish lane H3, fix round 2, READ-H3-2 R6): the empty data2 lane names its base
+      'none registered',
       'live references',
       'now · epoch 13,000',
       '2020',
@@ -267,10 +297,17 @@ describe('HardforksPage', () => {
       '1 known version',
     ])
       expect(text).toContain(label);
-    // Hierarchy v3 (H2): the sentence with every lane's count is tier 2's.
+    // Hierarchy v3 (H2): the sentence with every lane's count is tier 2's. Re-pinned (polish lane
+    // H3, fix round, H4): one sentence a lane kind says what its two numbers count; "if any": on
+    // mainnet one Type ID a known version was bound to holds no code at the tip (its code cell
+    // spent with no successor) while 65 live cells still name it, and they are counted. Re-pinned
+    // (fix round 2, READ-H3-2 R2): the number counts references, not cells (a cell whose lock and
+    // type both name the lane's set counts twice), so it is called what the column's head calls it;
+    // (R7) a data lane's versions are the registry's pins, deployed or not, so more than its dots
+    // where one has none.
     expect(
       within(document.querySelector('[data-tier="2"]') as HTMLElement).getByText(
-        /Live cells reference registered scripts 1,830,780 times by type hash, 98,551 by data1, 0 by data2 and 472 by data\./
+        /On the type lane a version is counted once it was bound to a Type ID, and a dot stands at each binding; on a data lane a version is counted where the registry pins it with that hash type, deployed or not, and a dot stands only where its code was first deployed after the hash type's edition\. A lane's live references are the locks and types of today's live cells that name what the lane counts \(a cell whose lock and type both do counts twice\): on the type lane the Type IDs those versions were bound to, whatever code each holds now, if any: 1,830,780; on a data lane the versions the registry pins with it: 98,551 by data1, 0 by data2 and 472 by data\./
       )
     ).toBeInTheDocument();
   });
@@ -289,7 +326,9 @@ describe('HardforksPage', () => {
     const meepo = screen.getByRole('article', { name: 'CKB Edition Meepo activated' });
     expect(meepo).toHaveTextContent(/with the Spawn syscalls/);
     // R-10: the tip time arrives with the timeline, so the story counts the days since Meepo (CH-42).
-    expect(meepo).toHaveTextContent('No script CKBadger knows uses data2 yet, 486 days on.');
+    expect(meepo).toHaveTextContent(
+      'No cell has referenced a known script version with data2 yet, 486 days on.'
+    );
     expect(meepo).toHaveTextContent('RFC 0049CKB-VM version 2');
     // re-pinned on purpose (polish lane H2, one fact, once): an edition's RFCs stand on its card; the consensus lists the ones no edition switches on
     expect(
@@ -303,9 +342,12 @@ describe('HardforksPage', () => {
       ...producerDeployments,
       ...ends,
       hashTypeLanes: lanes,
+      liveUse,
+      referencedEver,
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
         hashTypes: [],
+        typeIdBindings: [],
       })),
     });
     render(<HardforksPage />);
@@ -322,6 +364,86 @@ describe('HardforksPage', () => {
       expect.stringMatching(/^Known Lock v2 · Known Lock · version 0x[0-9a-f]{8}…[0-9a-f]{6},/),
       expect.stringMatching(/^Known Lock v3 · Known Lock · version 0x[0-9a-f]{8}…[0-9a-f]{6},/),
     ]);
+  });
+
+  // Polish lane H3 (board 6, ask 1, (c)): today's use is one sentence in the present tense beside
+  // the figure, never a dot on a lane of history (lane O drew it there and stood a 2019 genesis
+  // binary on data1). It says "today" and the tip it was read at, so it cannot read as history,
+  // and nothing on the lanes is drawn from it: with no deployment, no lane has a dot, whatever
+  // live cells run today.
+  it('says today’s use in one present-tense sentence beside the lanes, at its tip, drawing nothing (H3 c)', async () => {
+    const { default: HardforksPage } = await import('@/app/hardforks/page');
+    getHardforksMock.mockResolvedValue(mockTimeline);
+    const { container } = render(<HardforksPage />);
+    const timeline = await screen.findByRole('img', { name: /which VM each hash type runs/i });
+    const today = screen.getByText(
+      (_, el) =>
+        el?.tagName === 'P' &&
+        el.textContent!.replace(/\u00a0/g, ' ') ===
+          // re-pinned (fix round, the lead's look): the four hash types are named alike, as the lanes
+          // name them (it read "56 known script versions by type hash, 16 by data1, …")
+          'Today, at block #19,000,000, live cells run known script versions by hash type: 56 by type, 16 by data1, none by data2 and 2 by data.'
+    );
+    expect(today).toHaveClass('text-text', 'text-body');
+    expect(within(today).getByRole('link', { name: 'block #19,000,000' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/19000000'
+    );
+    // beside the figure: after the lanes, in the hero, not inside the svg
+    expect(timeline.compareDocumentPosition(today) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Hardforks' })).toContainElement(today);
+    // no dot comes from it
+    expect(timeline.querySelectorAll('[data-lane-dot]')).toHaveLength(0);
+    expectTier1Budget(container, { maxProseBlocks: 3, maxChars: 160 });
+  });
+
+  it('says how many references run one of several binaries, only where there are any (H3 c)', async () => {
+    const { default: HardforksPage } = await import('@/app/hardforks/page');
+    getHardforksMock.mockResolvedValue({
+      ...mockTimeline,
+      liveUse: [
+        { hashType: 'type', knownVersions: 1, severalReferences: 2 },
+        { hashType: 'data1', knownVersions: 0, severalReferences: 0 },
+        { hashType: 'data2', knownVersions: 0, severalReferences: 0 },
+        { hashType: 'data', knownVersions: 0, severalReferences: 0 },
+      ],
+    });
+    render(<HardforksPage />);
+    await screen.findByRole('img', { name: /which VM each hash type runs/i });
+    expect(
+      screen.getByText(
+        (_, el) =>
+          el?.tagName === 'P' &&
+          el.textContent!.replace(/\u00a0/g, ' ') ===
+            'Today, at block #19,000,000, live cells run known script versions by hash type: 1 by type, none by data1, none by data2 and none by data. 2 references by type run one of several binaries, so no one version.'
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('says one several-binary reference in the singular (H3 c)', async () => {
+    const { default: HardforksPage } = await import('@/app/hardforks/page');
+    getHardforksMock.mockResolvedValue({
+      ...mockTimeline,
+      liveUse: liveUse.map((use) =>
+        use.hashType === 'type' ? { ...use, severalReferences: 1 } : use
+      ),
+    });
+    render(<HardforksPage />);
+    await screen.findByRole('img', { name: /which VM each hash type runs/i });
+    expect(
+      screen
+        .getByText((_, el) => el?.tagName === 'P' && /^Today, at/.test(el.textContent!))
+        .textContent!.replace(/\u00a0/g, ' ')
+    ).toMatch(/ 1 reference by type runs one of several binaries, so no one version\.$/);
+  });
+
+  it('refuses a timeline without today’s use instead of guessing it (H3 c)', async () => {
+    const { default: HardforksPage } = await import('@/app/hardforks/page');
+    const { liveUse: _omitted, ...withoutLiveUse } = mockTimeline;
+    getHardforksMock.mockResolvedValue(withoutLiveUse);
+    render(<HardforksPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/today's use per hash type/);
+    expect(screen.queryByText(/^Today, at/)).toBeNull();
   });
 
   it('refuses a timeline without the hash-type lanes instead of drawing empty ones', async () => {
@@ -344,6 +466,7 @@ describe('HardforksPage', () => {
           versionHash: `0x${'c'.repeat(64)}`,
           timestampMs: Date.parse('2024-02-01T00:00:00+08:00'),
           hashTypes: ['data1'],
+          typeIdBindings: [],
         },
         {
           ...base,
@@ -351,18 +474,101 @@ describe('HardforksPage', () => {
           versionHash: `0x${'b'.repeat(64)}`,
           timestampMs: Date.parse('2024-01-08T12:00:00+08:00'),
           hashTypes: ['data1'],
+          typeIdBindings: [],
         },
       ],
     });
     render(<HardforksPage />);
     const mirana = await screen.findByRole('article', { name: 'CKB Edition Mirana activated' });
-    expect(mirana).toHaveTextContent(
-      'The first known script pinned with data1 came 608 days later: xUDT.'
+    // Re-pinned on purpose (polish lane H3, (c), the cards say only what the page can know): the
+    // card no longer names "the first known script pinned with data1". The page cannot know first
+    // use (no store records when a reference form was first used), and on mainnet the plain reading
+    // was false: a live cell has pinned the genesis Default Lock binary with data1 since block
+    // 7,151,178 (2022-05-17, seven days after Mirana) while the card said "came 608 days later:
+    // xUDT", the first data1 version the registry declares.
+    expect(within(mirana).getByText(/^Added CKB-VM/).textContent).toBe(
+      'Added CKB-VM version 1 and the hash type data1 to pin it.'
     );
+    expect(mirana).not.toHaveTextContent(/first known script/);
     const meepo = screen.getByRole('article', { name: 'CKB Edition Meepo activated' });
     // The days count waits for the tip block's header time.
     await waitFor(() =>
-      expect(meepo).toHaveTextContent('No script CKBadger knows uses data2 yet, 486 days on.')
+      expect(meepo).toHaveTextContent(
+        'No cell has referenced a known script version with data2 yet, 486 days on.'
+      )
+    );
+  });
+
+  // Polish lane H3, fix round (READ-H3 H2), re-pinned: Meepo's card says whether a known script has
+  // been referenced with data2, and "yet, N days on" is a claim about history, so it stands on what
+  // cells have ever done (`referencedEver`, the forms' cumulative cell counters), and says what it
+  // counts. The first round read today's live cells ("uses data2 yet"), one block's state; neither
+  // today's use nor the registry's declarations moves it.
+  it('tells Meepo whether a cell has ever referenced a known script with data2 (H3 H2)', async () => {
+    const { default: HardforksPage } = await import('@/app/hardforks/page');
+    const referencedOnce = referencedEver.map((ever) =>
+      ever.hashType === 'data2' ? { ...ever, knownVersions: 3 } : ever
+    );
+    getHardforksMock.mockResolvedValue({ ...mockTimeline, referencedEver: referencedOnce });
+    const { unmount } = render(<HardforksPage />);
+    const meepo = await screen.findByRole('article', { name: 'CKB Edition Meepo activated' });
+    expect(within(meepo).getByText(/^Added CKB-VM/).textContent).toBe(
+      'Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. Cells have referenced 3 known script versions with data2.'
+    );
+    unmount();
+    // live cells run three known versions with data2 today and the registry declares two: no cell
+    // ever counted here, so the card says none, whatever today's use and the registry say
+    getHardforksMock.mockResolvedValue({
+      ...mockTimeline,
+      hashTypeLanes: lanes.map((lane) =>
+        lane.hashType === 'data2' ? { ...lane, knownVersions: 2 } : lane
+      ),
+      liveUse: liveUse.map((use) =>
+        use.hashType === 'data2' ? { ...use, knownVersions: 3 } : use
+      ),
+    });
+    render(<HardforksPage />);
+    const again = await screen.findByRole('article', { name: 'CKB Edition Meepo activated' });
+    await waitFor(() =>
+      expect(within(again).getByText(/^Added CKB-VM/).textContent).toMatch(
+        /^Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2\. No cell has referenced a known script version with data2 yet, [\d,]+\sdays on\.$/
+      )
+    );
+  });
+
+  it('says the data2 lane and Meepo’s card true together when a cell named a version the registry pins with nothing (H3 R6)', async () => {
+    // polish lane H3, fix round 2 (READ-H3-2 R6): one cell has named a known version with data2,
+    // and the registry pins none with it. The card counts what cells have referenced; the lane
+    // counts the registry's pins and says so, so neither reads as denying the other.
+    const { default: HardforksPage } = await import('@/app/hardforks/page');
+    getHardforksMock.mockResolvedValue({
+      ...mockTimeline,
+      referencedEver: referencedEver.map((ever) =>
+        ever.hashType === 'data2' ? { ...ever, knownVersions: 1 } : ever
+      ),
+    });
+    render(<HardforksPage />);
+    const meepo = await screen.findByRole('article', { name: 'CKB Edition Meepo activated' });
+    expect(within(meepo).getByText(/^Added CKB-VM/).textContent).toBe(
+      'Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. Cells have referenced 1 known script version with data2.'
+    );
+    const svg = await screen.findByRole('img', { name: /Which VM each hash type runs/ });
+    const data2 = svg.querySelector('[data-lane="data2"]') as SVGElement;
+    const words = [...data2.querySelectorAll('text')].map((node) => node.textContent);
+    expect(words).toContain('none registered');
+    expect(words.join(' ')).not.toMatch(/no known script/);
+    expect(data2.querySelector('[data-lane-count] > title')?.textContent).toContain(
+      '0 known versions: the registry pins them with data2, deployed or not'
+    );
+  });
+
+  it('refuses a timeline that does not say what cells have referenced (H3 H2)', async () => {
+    const { default: HardforksPage } = await import('@/app/hardforks/page');
+    const { referencedEver: _omitted, ...without } = mockTimeline;
+    getHardforksMock.mockResolvedValue(without);
+    render(<HardforksPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /does not say what cells have referenced with each data hash type/
     );
   });
 
@@ -391,6 +597,7 @@ describe('HardforksPage', () => {
       versionHash: `0x${'a'.repeat(64)}`,
       timestampMs,
       hashTypes: ['data1'],
+      typeIdBindings: [],
     });
 
     for (const [label, tipMs] of [
@@ -408,7 +615,7 @@ describe('HardforksPage', () => {
         render(<HardforksPage />);
         const meepo = await screen.findByRole('article', { name: 'CKB Edition Meepo upcoming' });
         expect(story(meepo)).toBe(
-          'Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. No script CKBadger knows uses data2 yet. The index has not reached this edition yet.'
+          'Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. No cell has referenced a known script version with data2 yet. The index has not reached this edition yet.'
         );
         noDayClaim(meepo);
         expect(
@@ -429,8 +636,9 @@ describe('HardforksPage', () => {
       });
       render(<HardforksPage />);
       const mirana = await screen.findByRole('article', { name: 'CKB Edition Mirana upcoming' });
+      // re-pinned (polish lane H3): no "first known script pinned with data1" (see above)
       expect(story(mirana)).toBe(
-        'Added CKB-VM version 1 and the hash type data1 to pin it. The first known script pinned with data1, AlwaysSuccess, was deployed before it, on 2020-01-01. The index has not reached this edition yet.'
+        'Added CKB-VM version 1 and the hash type data1 to pin it. The index has not reached this edition yet.'
       );
       noDayClaim(mirana);
       noDayClaim(screen.getByRole('article', { name: 'CKB Edition Meepo upcoming' }));
@@ -444,9 +652,8 @@ describe('HardforksPage', () => {
       });
       render(<HardforksPage />);
       const mirana = await screen.findByRole('article', { name: 'CKB Edition Mirana activated' });
-      expect(story(mirana)).toBe(
-        'Added CKB-VM version 1 and the hash type data1 to pin it. The first known script pinned with data1, AlwaysSuccess, was deployed before it, on 2020-01-01.'
-      );
+      // re-pinned (polish lane H3): no "first known script pinned with data1" (see above)
+      expect(story(mirana)).toBe('Added CKB-VM version 1 and the hash type data1 to pin it.');
       noDayClaim(mirana);
     });
 
@@ -460,13 +667,12 @@ describe('HardforksPage', () => {
       render(<HardforksPage />);
       const meepo = await screen.findByRole('article', { name: 'CKB Edition Meepo activated' });
       expect(story(meepo)).toBe(
-        'Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. No script CKBadger knows uses data2 yet.'
+        'Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. No cell has referenced a known script version with data2 yet.'
       );
       noDayClaim(meepo);
       const mirana = screen.getByRole('article', { name: 'CKB Edition Mirana activated' });
-      expect(story(mirana)).toBe(
-        'Added CKB-VM version 1 and the hash type data1 to pin it. The first known script pinned with data1 came the same day: AlwaysSuccess.'
-      );
+      // re-pinned (polish lane H3): no "first known script pinned with data1" (see above)
+      expect(story(mirana)).toBe('Added CKB-VM version 1 and the hash type data1 to pin it.');
       noDayClaim(mirana);
     });
   });
@@ -494,11 +700,43 @@ describe('HardforksPage', () => {
     }
   });
 
+  // Re-pinned (polish lane H3): a deployment states its Type ID bindings too, so the refusal names
+  // both (it said "has no registered hash types").
   it('refuses deployments without their registered hash types', async () => {
     const { default: HardforksPage } = await import('@/app/hardforks/page');
-    getHardforksMock.mockResolvedValue({ ...producerDeployments, ...ends, hashTypeLanes: lanes });
+    getHardforksMock.mockResolvedValue({
+      ...producerDeployments,
+      ...ends,
+      hashTypeLanes: lanes,
+      liveUse,
+      referencedEver,
+    });
     render(<HardforksPage />);
-    expect(await screen.findByRole('alert')).toHaveTextContent(/has no registered hash types/);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /does not state its registered hash types and its Type ID bindings/
+    );
+  });
+
+  // Polish lane H3 (a): the type lane reads each deployment's bindings to a Type ID; a deployment
+  // that states its hash types and not its bindings is refused, never drawn as unbound.
+  it('refuses deployments without their Type ID bindings', async () => {
+    const { default: HardforksPage } = await import('@/app/hardforks/page');
+    getHardforksMock.mockResolvedValue({
+      ...producerDeployments,
+      ...ends,
+      hashTypeLanes: lanes,
+      liveUse,
+      referencedEver,
+      scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
+        ...d,
+        hashTypes: ['type'],
+      })),
+    });
+    render(<HardforksPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /does not state its registered hash types and its Type ID bindings/
+    );
+    expect(screen.queryByRole('img', { name: /which VM each hash type runs/i })).toBeNull();
   });
 
   // --- Hierarchy v3 (lane H, plan §1b R11–R16) ---
@@ -597,9 +835,9 @@ describe('HardforksPage', () => {
     expect(target).toContainElement(container.querySelector('[data-tier="2"]') as HTMLElement);
     // The 4-line paragraph left tier 1 whole and reads in full in tier 2.
     expect(tier1).not.toHaveTextContent(/data-pinned script runs/);
-    expect(tier1).not.toHaveTextContent(/Live cells reference registered scripts/);
+    expect(tier1).not.toHaveTextContent(/On the type lane a version is counted/);
     expect(target).toHaveTextContent(
-      'A script named by its type hash follows every upgrade: the same code runs on VM0, then VM1, then VM2. A script named by its data hash stays on the VM its hash type pins, so a hardfork never changes how an existing data-pinned script runs. Live cells reference registered scripts 1,830,780 times by type hash, 98,551 by data1, 0 by data2 and 472 by data.'
+      "A script named by its type hash follows every upgrade: the same code runs on VM0, then VM1, then VM2. A script named by its data hash stays on the VM its hash type pins, so a hardfork never changes how an existing data-pinned script runs. On the type lane a version is counted once it was bound to a Type ID, and a dot stands at each binding; on a data lane a version is counted where the registry pins it with that hash type, deployed or not, and a dot stands only where its code was first deployed after the hash type's edition. A lane's live references are the locks and types of today's live cells that name what the lane counts (a cell whose lock and type both do counts twice): on the type lane the Type IDs those versions were bound to, whatever code each holds now, if any: 1,830,780; on a data lane the versions the registry pins with it: 98,551 by data1, 0 by data2 and 472 by data."
     );
   });
 
@@ -622,7 +860,7 @@ describe('HardforksPage', () => {
       /^Added CKB-VM version 1 and the hash type data1 to pin it\.$/
     );
     expect(story(meepo, /^Added CKB-VM version 2/)).toHaveTextContent(
-      /^Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2\. No script CKBadger knows uses data2 yet, 486 days on\.$/
+      /^Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2\. No cell has referenced a known script version with data2 yet, 486 days on\.$/
     );
     for (const card of [mirana, meepo]) {
       // Phase 5 (B13): the edition as a command line, an h3 that draws its own square, the status
@@ -714,10 +952,13 @@ describe('HardforksPage', () => {
       ...producerDeployments,
       ...ends,
       hashTypeLanes: lanes,
+      liveUse,
+      referencedEver,
       consensusFeatures: features,
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
         hashTypes: [],
+        typeIdBindings: [],
       })),
     });
     const { container } = render(<HardforksPage />);
@@ -764,7 +1005,13 @@ describe('HardforksPage', () => {
     expect(key.compareDocumentPosition(timeline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const rows = within(key).getAllByRole('listitem');
     expect(rows.map((row) => row.textContent)).toEqual([
-      'a known script version, when its code was first deployed',
+      // re-pinned (polish lane H3, (a)): a dot on `type` is a binding to a Type ID, a chain fact;
+      // a dot on a data lane the registry's declaration; one row each, so neither reads as the
+      // other (the one row said "a known script version, when its code was first deployed")
+      'on type: a known script version, at each block it was bound to a Type ID',
+      // fix round (READ-H3 H3): no dot is moved to its edition's day, so the row says its time is
+      // the deployment's (it said "once its code could run that way")
+      'on a data lane: a known script version the registry pins with that hash type, at its code’s first deployment',
       'not valid yet: before the edition that brought the hash type',
     ]);
     // each row's glyph is the figure's own mark, drawn as the lanes draw it
@@ -775,7 +1022,9 @@ describe('HardforksPage', () => {
     expect(dot).toHaveAttribute('stroke', 'var(--c-text-bright)');
     expect(rows[0].querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
     if (lane) expect(lane.getAttribute('stroke')).toBe(dot.getAttribute('stroke'));
-    const dash = rows[1].querySelector('svg line')!;
+    // both dot rows draw the one dot glyph: the words, not a new mark, tell the lanes apart
+    expect(rows[1].querySelector('svg circle')!.outerHTML).toBe(dot.outerHTML);
+    const dash = rows[2].querySelector('svg line')!;
     const laneDash = timeline.querySelector('line[stroke-dasharray]')!;
     expect(dash.getAttribute('stroke-dasharray')).toBe(laneDash.getAttribute('stroke-dasharray'));
     expect(dash.getAttribute('stroke')).toBe(laneDash.getAttribute('stroke'));
@@ -799,9 +1048,12 @@ describe('HardforksPage', () => {
       ...producerDeployments,
       ...ends,
       hashTypeLanes: lanes,
+      liveUse,
+      referencedEver,
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
         hashTypes: [],
+        typeIdBindings: [],
       })),
     });
     render(<HardforksPage />);
@@ -811,7 +1063,9 @@ describe('HardforksPage', () => {
       (_, el) =>
         el?.tagName === 'P' &&
         el.textContent!.replace(/\u00a0/g, ' ') ===
-          '2 known script versions are registered under no hash type, so no lane holds them.'
+          // re-pinned (polish lane H3): "no lane" is never bound and registered under no data
+          // hash type (it said "registered under no hash type")
+          '2 known script versions were neither bound to a Type ID nor registered under a data hash type, so no lane holds them.'
     );
     expect(count.tagName).toBe('P');
     expect(count).toHaveClass('text-text');
@@ -869,6 +1123,7 @@ describe('HardforksPage', () => {
           versionHash: `0x${'b'.repeat(64)}`,
           timestampMs: Date.parse('2024-01-08T12:00:00+08:00'),
           hashTypes: ['data1'],
+          typeIdBindings: [],
         },
       ],
     });

@@ -54,6 +54,36 @@ const STATE_SENTENCES: Record<IdentityStandard, Partial<Record<IdentityState, st
 const BIT_CELL_ACCOUNT_GONE =
   'A .bit Cell whose name’s term has ended; the .bit account is no longer live, but this cell remains.';
 
+/**
+ * What an identity's lede says beside what it is (R8), so the head's facts do not say it again
+ * (polish lane Y, Y2; the closing review's P1-6: one fact, one place): that no cell holds it now
+ * (every ended state's sentence), that it has no expiry (a live did:ckb's), that a .bit Cell's
+ * account is gone (`BIT_CELL_ACCOUNT_GONE`). Read off the state the sentence is chosen by, as
+ * `IdentityPositioning` chooses it; a test reads each flag against its sentence's words.
+ */
+export interface LedeStates {
+  noLiveCell: boolean;
+  noExpiry: boolean;
+  accountGone: boolean;
+}
+export function ledeStates(
+  standard: IdentityStandard,
+  state: IdentityState,
+  accountGone: boolean
+): LedeStates {
+  if (accountGone && !(standard === 'bit_cell' && state === 'expired'))
+    throw new Error(
+      `An identity account gone is a .bit Cell past its term, not ${standard} ${state}`
+    );
+  if (!STATE_SENTENCES[standard]?.[state])
+    throw new Error(`No state sentence for a ${standard} identity ${JSON.stringify(state)}`);
+  return {
+    noLiveCell: state === 'ended',
+    noExpiry: standard === 'did_ckb' && state === 'live',
+    accountGone,
+  };
+}
+
 /** Where each standard keeps its names, said of a whole standard on its collection page (ID-COL-5). */
 const COLLECTION_POSITIONING: Record<IdentityStandard, string> = {
   dotbit: 'Each .bit name and everything about it live in one CKB cell.',

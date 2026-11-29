@@ -9,7 +9,7 @@ vi.mock('@/lib/api', () => ({
   api: {
     getSecondaryIssuanceChart: vi.fn(),
     getNetworkStats: vi.fn().mockResolvedValue({ syncStatus: { chartDataMayBeIncomplete: false } }),
-    getHardforks: vi.fn().mockResolvedValue({ events: [] }),
+    getHardforkEvents: vi.fn().mockResolvedValue({ events: [] }),
   },
 }));
 vi.mock('@/components/ui/chart', () => ({ Chart: (props: never) => chartMock(props) }));

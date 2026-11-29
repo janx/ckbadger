@@ -85,7 +85,7 @@ function ItemOwner({ item }: { item: CollectionItem }) {
 
 /**
  * Round 3 (contracts R-A · R-1, OB-K3): an m-NFT token has no name of its own; its row reads
- * "<class name> #<token index>" (only "#<index>" for a class without an on-chain name), by the
+ * "<class name> #<token index>" ("m-NFT #<index>" for a class without an on-chain name), by the
  * one writer of a token's name (`mnftTokenName`; polish lane S, READ-S S7: it wrote "#1400"
  * where the token's own page writes "#1,400").
  */
