@@ -81,9 +81,10 @@ const DAO_STEP: Readonly<Record<string, readonly [string, string]>> = {
 };
 
 /**
- * A party's Nervos DAO step: its words, and the step's own amount (the action's capacity, the
- * figure the lede states) where it is the party's one step of its kind; null where the party took
- * several of a kind (their count is said, and no total: the API states none).
+ * A party's Nervos DAO withdrawal step: its words, and the step's own amount (the action's
+ * capacity, the figure the lede states) where it is the party's one step of its kind; null where
+ * the party took several of a kind: their count is said, and no total (`nervosDaoDeposits` says
+ * the page's one rule on adding DAO amounts).
  */
 export interface DaoStep {
   words: string;
@@ -207,8 +208,14 @@ function parties(ends: readonly FlowEnd[]): FlowEnd[] {
  * owner of the cell it created and the cell's capacity (`daoStepOwners`, which refuses an action
  * that names no participant); a holder's end carries what its cells hold and how many there are.
  * Largest first; equal amounts keep the participants' order.
+ *
+ * The page's one rule on adding Nervos DAO amounts (lane W fix round, READ-W W5): a holder's
+ * deposits are one thing, the CKB its new cells hold, so their capacities are added exactly, here
+ * and only here, and every place that states them reads this sum (What moved's deposit end, the
+ * lede's deposit sentence). Withdrawal steps are each their own step with its own amount: several
+ * of a kind are counted, never added (`daoStepsOf`, the lede's withdrawal sentences).
  */
-function depositsByHolder(
+export function nervosDaoDeposits(
   hash: string,
   activity: Pick<GlobalActivity, 'participants' | 'protocolActions'>
 ): Map<ParticipantInfo, { amount: bigint; cells: number; index: number }> {
@@ -267,7 +274,7 @@ export function txFlows({
   const order: string[] = [];
   const ckbFrom: Entry[] = [];
   const ckbTo: Entry[] = [];
-  const deposits = depositsByHolder(hash, activity);
+  const deposits = nervosDaoDeposits(hash, activity);
   activity.participants.forEach((party, index) => {
     for (const item of party.itemDeltas) {
       const key = flowKey(item);
@@ -326,6 +333,9 @@ export function txFlows({
     if (compensation > ZERO) from.unshift({ t: 'compensation', amount: compensation });
   }
   const holders = [...deposits].map(([party, { amount, cells }]) => ({ party, amount, cells }));
+  // each holder's deposits, for an error that must locate its fault (READ-W W10)
+  const depositTerms = (hs: typeof holders) =>
+    hs.length === 0 ? 'none' : hs.map((h) => `${h.amount} held by ${h.party.lockHash}`).join(', ');
   // the one giver of all the CKB the transaction moved, where there is one (a party: compensation
   // entering is a giver too)
   const source = from.length === 1 && from[0].t === 'party' ? from[0] : null;
@@ -338,7 +348,7 @@ export function txFlows({
     const deposited = holders.reduce((acc, h) => acc + h.amount, ZERO);
     if (source.amount < deposited)
       throw new Error(
-        `${hash}: its one giver gave ${source.amount} shannons, less than the ${deposited} its Nervos DAO deposits hold`
+        `${hash}: its one giver gave ${source.amount} shannons, less than the ${deposited} its Nervos DAO deposits hold (${depositTerms(holders)})`
       );
     splitFrom = source.amount;
     flows.push({
@@ -360,7 +370,7 @@ export function txFlows({
     const received = sum(to);
     if (given !== received)
       throw new Error(
-        `${hash}: the CKB flow does not conserve: ${given} shannons from the givers, ${received} to the receivers (fee ${feeShannons}, compensation ${compensation ?? 0})`
+        `${hash}: the CKB flow does not conserve: ${given} shannons from the givers, ${received} to the receivers (fee ${feeShannons}, compensation ${compensation ?? 0}, Nervos DAO deposits taken out of their holders' changes: ${depositTerms(holders)})`
       );
     flows.push({
       key: 'ckb',
@@ -411,6 +421,37 @@ export function onlyFeeMoved(
  */
 export function feeOnlyFlow(flow: Pick<TxFlow, 'to'>): boolean {
   return flow.to.length > 0 && flow.to.every((e) => e.t === 'miner');
+}
+
+/** The parties an end stands for: a party's, its deposit's, a fold's; a terminal's none. */
+function partiesOf(end: FlowEnd): ParticipantInfo[] {
+  return end.t === 'party' || end.t === 'deposit'
+    ? [end.party]
+    : end.t === 'more'
+      ? end.ends.flatMap(partiesOf)
+      : [];
+}
+
+/**
+ * Whether a flow carried something from a party to another (lane W fix round, READ-W W8): a party
+ * gave, and a party that gave nothing of it received (a token sent, a deposit into another lock's
+ * cell). A mint, a burn, the fee, and a deposit back into its giver's own cell change no hands.
+ */
+export function changedHands(flow: Pick<TxFlow, 'from' | 'to'>): boolean {
+  const givers = new Set(flow.from.flatMap(partiesOf));
+  if (givers.size === 0) return false;
+  return flow.to.some((end) => partiesOf(end).some((p) => !givers.has(p)));
+}
+
+/**
+ * Whether the fee is the only thing that changed hands in the transaction (the owner's ruling on
+ * the fee's one figure, wave-2 board ask 2: "例外：一笔交易只付手续费时（例如自己存入 DAO），付款方那一端仍写金额";
+ * READ-W W8: the condition is asked of the transaction, not of its CKB flow). Where it is, the
+ * payer's end of the fee keeps the fee's figure; where anything else changed hands, the fee's figure
+ * is the status strip's alone (polish lane H2).
+ */
+export function onlyTheFeeChangedHands(flows: readonly TxFlow[]): boolean {
+  return !flows.some(changedHands);
 }
 
 /**

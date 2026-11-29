@@ -26,6 +26,7 @@ import {
   feeOnlyFlow,
   foldEnds,
   isFeeEnd,
+  onlyTheFeeChangedHands,
   sideWeights,
   txFlows,
   type FlowAsset,
@@ -40,14 +41,13 @@ import { ROW_LINE_PX } from '@/lib/type-metrics';
 import { partyIdentity } from '@/lib/tx-detail-model';
 
 /**
- * What the page lights in the cells diagram when a flow's party or asset is hovered. The Nervos DAO
- * node of a deposit's flow (lane W) is no asset and tells nothing: its holder's end lights the
- * holder's cells.
+ * What the page lights in the cells diagram when a flow's party or asset is hovered: a party lights
+ * its cells, a plate the cells that carry what it names (the Nervos DAO node of a deposit's flow,
+ * lane W fix round: the Nervos DAO cells the transaction created).
  */
 export type WhatMovedHover =
   | { t: 'party'; party: ParticipantInfo }
-  | { t: 'asset'; asset: HoverAsset };
-type HoverAsset = Exclude<FlowAsset, { kind: 'dao-deposit' }>;
+  | { t: 'asset'; asset: FlowAsset };
 
 /** The ribbon form needs this much width; narrower, each flow is a list (RESPONSIVE_LAYOUT rule 4). */
 export const RIBBON_FORM_MIN_W = 700;
@@ -485,8 +485,9 @@ function SideFewer({
  * strip draws it: its parties counted once (a fold's parties too, never the fold as one party) and
  * each end that is no party in the figure's own words, "CKB from 1 party to the miner (fee)". It
  * counted every end as a party: a deposit whose one receiver is the miner read "to 1 party". A
- * deposit's flow moves CKB (lane W), its holders counted once by their role: "CKB from 1 party to
- * 1 party (Nervos DAO deposit)".
+ * deposit's flow moves CKB (lane W), and a deposit's end is named by whose cell it is, as its gold
+ * words say it (READ-W W6: "from 1 party to 1 party" was a transfer to a screen reader): "CKB from
+ * 1 party to a Nervos DAO cell it still holds", "… another party holds", "… one of them holds".
  */
 function flowName(
   asset: FlowAsset,
@@ -499,19 +500,20 @@ function flowName(
       (n, e) => n + (e.t === 'party' ? 1 : e.t === 'more' ? e.count : 0),
       0
     );
-    const holders = ends.filter((e) => e.t === 'deposit').length;
     const parts: string[] = [];
     let counted = false;
-    let held = false;
     for (const end of ends) {
       if (end.t === 'party' || end.t === 'more') {
         // the parties once, where the first of them is drawn
         if (!counted) parts.push(formatCount(parties, 'party', 'parties'));
         counted = true;
       } else if (end.t === 'deposit') {
-        // the deposits' holders once, by their role, where the first of them is drawn
-        if (!held) parts.push(`${formatCount(holders, 'party', 'parties')} (Nervos DAO deposit)`);
-        held = true;
+        // whose cell it is: the one giver's own ("it still holds"), one of the givers', another's
+        const cells = end.cells === 1 ? 'a Nervos DAO cell' : `${end.cells} Nervos DAO cells`;
+        const givers = from.flatMap((e) => (e.t === 'party' ? [e.party] : []));
+        parts.push(
+          `${cells} ${end.still ? 'it still holds' : givers.includes(end.party) ? 'one of them holds' : 'another party holds'}`
+        );
       } else {
         const { who, role } = terminalWords(end);
         parts.push(`${who} (${role})`);
@@ -526,18 +528,18 @@ function flowName(
 }
 
 /**
- * Whether a side's ends write their amounts (lane W): every end does, but the giver of a deposit's
- * flow where one holder's end states the same amount: the deposit is said once, at its cell, and
- * the giver's end names the party (the board 8 proposal drew "86,002 CKB" at both ends; with the
- * lede's that made the number three places on tx-dao-deposit, whose one kept number is the fee's).
+ * Whether a side's ends write their amounts. Every end does, but:
+ * - the giver of a deposit's flow where one holder's end states the same amount (lane W): the
+ *   deposit is said once, at its cell (the board 8 proposal drew "86,002 CKB" at both ends; with
+ *   the lede's that made the number three places on tx-dao-deposit);
+ * - the payers of a flow that carries the fee alone, unless the fee is the only thing that changed
+ *   hands in the transaction (`onlyTheFeeChangedHands`, the owner's ruling as worded; READ-W W8: a
+ *   deposit into another lock's cell changed hands, and its fee's figure is the strip's alone).
  */
-function statesAmount(flow: TxFlow, side: 'from' | 'to'): boolean {
-  return !(flow.asset.kind === 'dao-deposit' && side === 'from' && flow.to.length === 1);
-}
-
-/** The asset a plate tells the page it is hovered over; none for the Nervos DAO node (lane W). */
-function hoverAsset(asset: FlowAsset): HoverAsset | null {
-  return asset.kind === 'dao-deposit' ? null : asset;
+function statesAmount(flow: TxFlow, side: 'from' | 'to', onlyTheFee: boolean): boolean {
+  if (side === 'to') return true;
+  if (flow.asset.kind === 'dao-deposit' && flow.to.length === 1) return false;
+  return !feeOnlyFlow(flow) || onlyTheFee;
 }
 
 /** The asset's name plate: its mark and name (a link to its page), an object's composition and id. */
@@ -556,11 +558,13 @@ function Plate({
   const name = assetName(asset, size);
   // The flow's total, where no one end states it (polish lane H2, finding 2.3): a side of one end
   // is the whole (a lone giver's amount, what was minted to the receivers), and the plate said it
-  // again beside it, "19,301.72385651 CKB" and "19,301.72385651 CKB in all".
+  // again beside it, "19,301.72385651 CKB" and "19,301.72385651 CKB in all". A deposit's end is
+  // not counted (lane W fix round, READ-W W3): it states what went into the cell, the lede's
+  // figure, and a deposit and the miner beside it would make the total a third "1,551,130".
   const showTotal =
     (asset.kind === 'ckb' || asset.kind === 'token') &&
     flow.from.length >= 2 &&
-    flow.to.length >= 2;
+    flow.to.filter((e) => e.t !== 'deposit').length >= 2;
   return (
     <div
       ref={plateRef}
@@ -657,15 +661,17 @@ function useEndHeights(
 function RibbonStrip({
   flow,
   stepsOf,
+  onlyTheFee,
   onHover,
 }: {
   flow: TxFlow;
   /** The Nervos DAO steps an end of this flow carries (`stepsAt`). */
   stepsOf: (flow: TxFlow, end: FlowEnd) => DaoStep[] | null;
+  /** Whether the fee is the only thing that changed hands (`onlyTheFeeChangedHands`). */
+  onlyTheFee: boolean;
   onHover?: (hover: WhatMovedHover | null) => void;
 }) {
   const folds = { from: usePartiesFold(), to: usePartiesFold() };
-  const plateHover = hoverAsset(flow.asset);
   const [fieldRef, fieldWidth] = useElementWidth<HTMLDivElement>(1);
   const [plateRef, plateWidth] = useElementWidth<HTMLDivElement>(1);
   const from = foldEnds(flow.from, folds.from.open);
@@ -763,7 +769,7 @@ function RibbonStrip({
                   align={which === 'from' ? 'right' : 'left'}
                   size="row"
                   steps={stepsOf(flow, end)}
-                  stated={statesAmount(flow, which)}
+                  stated={statesAmount(flow, which, onlyTheFee)}
                   fold={folds[which]}
                 />
               </div>
@@ -799,8 +805,8 @@ function RibbonStrip({
         </svg>
         <div
           className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"
-          onMouseEnter={() => plateHover !== null && onHover?.({ t: 'asset', asset: plateHover })}
-          onMouseLeave={() => plateHover !== null && onHover?.(null)}
+          onMouseEnter={() => onHover?.({ t: 'asset', asset: flow.asset })}
+          onMouseLeave={() => onHover?.(null)}
         >
           <Plate asset={flow.asset} flow={flow} size="row" plateRef={plateRef} />
         </div>
@@ -814,15 +820,17 @@ function RibbonStrip({
 function ListStrip({
   flow,
   stepsOf,
+  onlyTheFee,
   onHover,
 }: {
   flow: TxFlow;
   /** The Nervos DAO steps an end of this flow carries (`stepsAt`). */
   stepsOf: (flow: TxFlow, end: FlowEnd) => DaoStep[] | null;
+  /** Whether the fee is the only thing that changed hands (`onlyTheFeeChangedHands`). */
+  onlyTheFee: boolean;
   onHover?: (hover: WhatMovedHover | null) => void;
 }) {
   const folds = { from: usePartiesFold(), to: usePartiesFold() };
-  const plateHover = hoverAsset(flow.asset);
   // the list is drawn at 1024 too (the transaction's 640 px column), beside the summary, the
   // balances and the tiles, which write the same parties at the row size: tight only below sm (R9)
   const size = useTightBelowSm();
@@ -844,7 +852,7 @@ function ListStrip({
               align="left"
               size={size}
               steps={stepsOf(flow, end)}
-              stated={statesAmount(flow, which)}
+              stated={statesAmount(flow, which, onlyTheFee)}
               fold={folds[which]}
             />
           </li>
@@ -881,8 +889,8 @@ function ListStrip({
           <path d="M0 14l6 8 6-8z" fill={step.color} />
         </svg>
         <div
-          onMouseEnter={() => plateHover !== null && onHover?.({ t: 'asset', asset: plateHover })}
-          onMouseLeave={() => plateHover !== null && onHover?.(null)}
+          onMouseEnter={() => onHover?.({ t: 'asset', asset: flow.asset })}
+          onMouseLeave={() => onHover?.(null)}
         >
           <Plate asset={flow.asset} flow={flow} size={size} />
         </div>
@@ -928,6 +936,8 @@ export function WhatMoved({
   const flows = txFlows({ hash, activity, fee, compensation });
   // the one end of each party that carries its Nervos DAO steps (lane W)
   const stepsOf = stepsAt(hash, activity, flows);
+  // whether the fee is the only thing that changed hands: then its payer's end keeps its figure
+  const onlyTheFee = onlyTheFeeChangedHands(flows);
   // the parties no flow draws (lane U fix round, F1: every party of the transaction is said in What
   // moved): what is true of each, in the site's words for it
   const unflowed = partiesInNoFlow(hash, activity, flows);
@@ -961,7 +971,7 @@ export function WhatMoved({
       <div ref={ref} className="divide-row-rule flex min-w-0 flex-col divide-y px-3">
         {flows.map((flow) => (
           <div key={flow.key} className="py-4">
-            <Strip flow={flow} stepsOf={stepsOf} onHover={onHover} />
+            <Strip flow={flow} stepsOf={stepsOf} onlyTheFee={onlyTheFee} onHover={onHover} />
           </div>
         ))}
         {/* The Nervos DAO steps of owners whose CKB did not change (lane exactness, part B6, the
