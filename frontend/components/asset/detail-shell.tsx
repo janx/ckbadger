@@ -307,22 +307,34 @@ export function AssetMetrics({
     if (!dl || width === null) return;
     const room = (width - METRICS_GAP_PX * (columns - 1)) / columns;
     const next = new Set<string>();
+    // From xl beside a picture, a fact is too wide for its third only by what cannot wrap (polish
+    // lane Z, Z3; board 9, ask 7, the owner's ruling as recommended): a figure (a value at the
+    // section step: a number, a date, an amount) and a phrase that stays whole (a `NoBreak` unit, in
+    // a value or a note); a name or an address (a value at the body step) wraps in its third, its
+    // units measured as units. A third is 278.7 px there: a name of 34 Latin glyphs took two tracks
+    // and added a row, and a fact that took two could leave a third of a row empty (READ-M8 M8-4).
+    // Below xl the whole value is measured, as before.
+    const unitsOnly = beside && columns === 3;
     // a value is counted as text that is not ours (a collection's name, a chain's text): its
     // graphemes, those outside the served Latin subset at their fallback's advance, which is
     // exactly the 0.6 em count for ours (lane M, seventh round, READ-M6 M6-8: its UTF-16 units at
     // 0.6 em counted a 12-glyph CJK name 100.8 px, drawn about 170 to 210)
     for (const value of dl.querySelectorAll<HTMLElement>('[data-metric-value]')) {
       const step = value.dataset.step === 'body' ? 'body' : 'section';
+      if (unitsOnly && step === 'body') continue;
       if (foreignTextPx(value.textContent ?? '', fontPx(step)) > room)
         next.add(value.dataset.metricValue!);
     }
-    // a note's phrase that stays whole (a `NoBreak` part: "1 transfer since minting") is measured
-    // as the figure is: wider than its column, the fact takes the row rather than overflow it
-    // (lane M, sixth round, closing C11); every caller's facts, beside a picture or not (the token,
-    // collection and identity pages' too)
+    // a phrase that stays whole (a `NoBreak` part: "1 transfer since minting") is measured as the
+    // figure is: wider than its column, the fact takes the row rather than overflow it (lane M,
+    // sixth round, closing C11); every caller's facts, beside a picture or not (the token,
+    // collection and identity pages' too); a unit in a value at the value's step, in a note at the
+    // note's
     for (const unit of dl.querySelectorAll<HTMLElement>('[data-metric] [data-nobreak]')) {
       const label = unit.closest<HTMLElement>('[data-metric]')!.dataset.metric!;
-      if (foreignTextPx(unit.textContent ?? '', fontPx('small')) > room) next.add(label);
+      const value = unit.closest<HTMLElement>('[data-metric-value]');
+      const step = value === null ? 'small' : value.dataset.step === 'body' ? 'body' : 'section';
+      if (foreignTextPx(unit.textContent ?? '', fontPx(step)) > room) next.add(label);
     }
     // beside a picture, a half-row fact before one that takes the row would stand beside nothing
     // (the m-NFT's Owner ran three lines at 390 beside an empty half, its Class taking the next
@@ -359,8 +371,9 @@ export function AssetMetrics({
             className={cn(
               'min-w-0',
               // beside a picture, a fact the measure gives the row takes two of the three tracks
-              // from xl, where the measure is taken in thirds (lane M, eighth round, READ-M7 M7-5:
-              // it kept its third, and the measure decided nothing there); a sentence's fact is one
+              // from xl, where the measure is taken in thirds and counts only what cannot wrap
+              // (lane M, eighth round, READ-M7 M7-5: it kept its third, and the measure decided
+              // nothing there; polish lane Z, Z3); a sentence's fact is one
               beside && tooWide.has(m.label)
                 ? 'col-span-2'
                 : (m.wide || tooWide.has(m.label)) &&
