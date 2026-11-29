@@ -93,8 +93,6 @@ const SCAN_SITES: Readonly<Record<string, { fills: number; masks: number }>> = {
   'components/ui/aligned-bar.tsx': { fills: 1, masks: 0 },
   // a gene's top variant share; the gel's bands, flat fills (polish lane M, 4.7)
   'components/ui/allele-gel.tsx': { fills: 1, masks: 1 },
-  // the capacity partition, its two forms
-  'components/ui/capacity-partition.tsx': { fills: 2, masks: 0 },
   // a display figure's bar, its parts (polish lane C: the identity collection's head)
   'components/ui/figure-bar.tsx': { fills: 1, masks: 0 },
   // the shared chart: a ranked composition's bars (HTML); the areas and the bars (SVG)

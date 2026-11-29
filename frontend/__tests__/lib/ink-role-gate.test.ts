@@ -752,6 +752,13 @@ const QUIET_SITES: Readonly<Record<string, { count: number; reason: string }>> =
     count: 1,
     reason: "a neighbour's activity row in an asset's feed, set back (R4): every word dim",
   },
+  'components/asset/cell-versions.tsx': {
+    count: 1,
+    reason:
+      "a version's CKB held and free that most versions say, set back by the list's rule (R4; " +
+      'polish 2.6, lib/column-rule.ts; lane Y, Y2, the closing P2-10): every word dim, a version ' +
+      "whose CKB changed in the column's ink",
+  },
   'components/asset/item-evidence.tsx': {
     count: 1,
     reason: "a neighbour's row in an item's evidence, set back (R4): every word dim",
@@ -1153,9 +1160,10 @@ describe('the ink of a word’s role (R3): links, amounts, table cells and parag
   // Review of the fixes (2026-11-19, N4): the pin was per file, so the list could grow by a file
   // without a second look at the whole; its total is pinned too. Re-pinned on purpose (polish
   // 2026-11-26, finding 2.6): the list table's cell of its column's common value is the fourth,
-  // the slot row's fact of it the fifth.
-  it('sets back five elements in all: the pinned total of QUIET_SITES', () => {
-    expect(Object.values(QUIET_SITES).reduce((total, entry) => total + entry.count, 0)).toBe(5);
+  // the slot row's fact of it the fifth. Re-pinned on purpose (polish lane Y, Y2; the closing
+  // P2-10): a version's CKB that most versions say, by the same rule, the sixth.
+  it('sets back six elements in all: the pinned total of QUIET_SITES', () => {
+    expect(Object.values(QUIET_SITES).reduce((total, entry) => total + entry.count, 0)).toBe(6);
   });
 
   // Re-pinned on purpose (BRIEF-ink-size-roles item 1, the inventory: its figures, states and sentences in the reading ink; renamed, it was "107 sites in 51 files").
