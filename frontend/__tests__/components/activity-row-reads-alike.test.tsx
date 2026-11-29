@@ -13,8 +13,8 @@ import type { ActivityProtocolAction } from '@/lib/api';
 import { seededAddress } from '@/__tests__/utils/ckb-address';
 import { activityRead, ITEM_TYPE, type WrittenParty } from '@/__tests__/utils/activity-read';
 
-const LOCK_A = '0x' + 'a1'.repeat(32);
-const LOCK_B = '0x' + 'b2'.repeat(32);
+const LOCK_A = 'a1'.repeat(32);
+const LOCK_B = 'b2'.repeat(32);
 
 function party(tail: string, over: Partial<WrittenParty> = {}): WrittenParty {
   return {

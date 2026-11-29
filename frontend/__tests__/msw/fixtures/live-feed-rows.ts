@@ -398,3 +398,140 @@ export const liveDotbitRegistrations = activityRead({
     },
   ],
 } as unknown as Written<GlobalActivity>);
+
+/**
+ * Block 14,729,171: two Nervos DAO deposits of one amount by one owner (the iCKB Logic lock), each
+ * action's `lockHash` its owner's, hex without the prefix, as the indexer writes it.
+ */
+export const liveDaoDepositPair = activityRead({
+  txHash: '0xe39e50c1c9cc31e0d8054f200025507f849c6d24f23df5e23b1591b3a316fbc6',
+  blockNumber: 14729171,
+  txIndex: 4,
+  timestamp: '1733192978717',
+  isCellbase: false,
+  value: '30019900000000',
+  protocolActions: [
+    {
+      protocol: 'dao',
+      protocolName: 'Nervos DAO',
+      action: 'deposit',
+      metadata: {
+        capacity: '11593041117426',
+        lockHash: 'b73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e8',
+      },
+    },
+    {
+      protocol: 'dao',
+      protocolName: 'Nervos DAO',
+      action: 'deposit',
+      metadata: {
+        capacity: '11593041117426',
+        lockHash: 'b73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e8',
+      },
+    },
+  ],
+  typeCalls: [
+    {
+      typeCodeHash: '0x2a8100ab5990fa055ab1b50891702e1e895c7bd1df6322cd725c1a6115873bd3',
+      typeHashType: 'data1',
+      typeArgs: '0x',
+      scriptHash: '0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e8',
+      scriptName: 'iCKB Logic',
+      scriptNameBy: null,
+    },
+    {
+      typeCodeHash: '0x49dfb6afee5cc8ac4225aeea8cb8928b150caf3cd92fea33750683c74b13254a',
+      typeHashType: 'data1',
+      typeArgs: '0x',
+      scriptHash: '0x9bfa0dc1d09f7fb197fdc1ef18083765237b4f5ee0ce5dbb20436fe71b30e246',
+      scriptName: 'UDT Limit Order',
+      scriptNameBy: null,
+    },
+  ],
+  lockCalls: [
+    {
+      lockCodeHash: '0x2a8100ab5990fa055ab1b50891702e1e895c7bd1df6322cd725c1a6115873bd3',
+      lockHashType: 'data1',
+      lockArgs: '0x',
+      scriptHash: '0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e8',
+      lockScriptName: 'iCKB Logic',
+      lockScriptNameBy: null,
+      decoded: null,
+      decodeError: null,
+    },
+    {
+      lockCodeHash: '0x49dfb6afee5cc8ac4225aeea8cb8928b150caf3cd92fea33750683c74b13254a',
+      lockHashType: 'data1',
+      lockArgs: '0x',
+      scriptHash: '0x9bfa0dc1d09f7fb197fdc1ef18083765237b4f5ee0ce5dbb20436fe71b30e246',
+      lockScriptName: 'UDT Limit Order',
+      lockScriptNameBy: null,
+      decoded: null,
+      decodeError: null,
+    },
+  ],
+  recognizedTypes: [
+    {
+      typeCodeHash: '0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95',
+      typeHashType: 'data1',
+      scriptName: 'xUDT',
+      scriptNameBy: null,
+    },
+    {
+      typeCodeHash: '0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e',
+      typeHashType: 'type',
+      scriptName: 'Nervos DAO',
+      scriptNameBy: null,
+    },
+  ],
+  participants: [
+    {
+      address: 'ckb1qpyald40aewv3tzzykhw4r9cj2932r908nvjl63nw5rg836tzvj55qs0q3akl',
+      lockHash: '0x9bfa0dc1d09f7fb197fdc1ef18083765237b4f5ee0ce5dbb20436fe71b30e246',
+      lockHashPrefix: null,
+      lockKind: 'UDT Limit Order',
+      lockKindBy: null,
+      roles: [],
+      ckbDelta: '6833817765148',
+      usedDelta: '19900000000',
+      itemDeltas: [],
+      tags: 80,
+      sent: false,
+    },
+    {
+      address:
+        'ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqx93mv70836yh0cp8p2gekyar25x5h3yxgkjwrcl',
+      lockHash: '0xa47ef15f097e9fabc0befe7ce037fe9487b4502633ff667aae326bee4cbde87d',
+      lockHashPrefix: null,
+      lockKind: 'JoyID',
+      lockKindBy: null,
+      roles: [],
+      ckbDelta: '-30019900004000',
+      usedDelta: '20400000000',
+      itemDeltas: [],
+      tags: 464,
+      sent: true,
+    },
+    {
+      address: 'ckb1qq4gzq9ttxg05p26kx6s3yts9c0gjhrm680kxgkdwfwp5cg4suaaxqs90vtph',
+      lockHash: '0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e8',
+      lockHashPrefix: null,
+      lockKind: 'iCKB Logic',
+      lockKindBy: null,
+      roles: [],
+      ckbDelta: '23186082234852',
+      usedDelta: '16400000000',
+      itemDeltas: [],
+      tags: 24,
+      sent: false,
+    },
+  ],
+  participantCount: 3,
+  partyIds: [
+    ['0x9bfa0dc1d09f7fb197fdc1ef18083765237b4f5e', 80],
+    ['0xa47ef15f097e9fabc0befe7ce037fe9487b45026', 464],
+    ['0xb73b6ab39d79390c6de90a09c96b290c331baf17', 24],
+  ],
+  feePayer: null,
+  items: [],
+} as unknown as Written<GlobalActivity>);

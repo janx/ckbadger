@@ -4,13 +4,22 @@
 // the one the feeds headed by their own words follow: a line is unnamed exactly where the headline
 // says it, by what it was built from (`HeadlineSays`). The activity's own headline is built from its
 // primary action, and it says that action's line: the primary and every action that reads alike
-// with it, their count after it (".bit · Registered ×18"). An action that reads otherwise (other
-// facts: another amount, another pool) is its own line, named, as before: no fact is lost.
+// with it, their count after it (".bit · Registered ×18"). An action whose line reads otherwise
+// (another fact the line draws: another amount, another deposit block, another name) is its own
+// line, named, as before: no fact is lost. What the line does not draw does not part two actions
+// (fix round 3, READ-L3 L3-2 and L3-5): a swap's line draws no pool, so two settled swaps in two
+// pools read alike and are one line; two owners' equal deposits read alike and are one line, the
+// parties' lines saying whose. The DAO fixtures carry their owner's `lockHash`, hex without the
+// prefix, as every live DAO action does (block 14,729,171's pair is the live row itself).
 import { namedLockCodeHash, seededAddress } from '@/__tests__/utils/ckb-address';
 import { afterEach } from 'vitest';
 import { fireEvent, render } from '@/__tests__/utils/test-utils';
 import { atViewportWidth } from '@/__tests__/utils/viewport';
-import { liveDotbitRegistrations, liveUtxoswapPair } from '@/__tests__/msw/fixtures/live-feed-rows';
+import {
+  liveDaoDepositPair,
+  liveDotbitRegistrations,
+  liveUtxoswapPair,
+} from '@/__tests__/msw/fixtures/live-feed-rows';
 import { ActivityRow, type ActivityRowData } from '@/components/activity/activity-row';
 import type { ActivityProtocolAction } from '@/lib/api';
 import {
@@ -50,7 +59,8 @@ function row(
     typeCalls: [],
     lockCalls: [],
     recognizedTypes: [],
-    participants: [party('r43nr7')],
+    // the depositor: the party whose lock took the DAO steps (`OWNER`)
+    participants: [party('r43nr7', { lockHash: `0x${OWNER}` })],
     ...over,
   });
 }
@@ -61,11 +71,13 @@ const confirm = (n: number): ActivityProtocolAction => ({
   action: 'confirm_proposal',
   metadata: { accountId: '0x' + n.toString(16).padStart(40, '0') },
 });
+/** The depositor's lock hash, as a DAO action's metadata writes it: hex, no prefix. */
+const OWNER = 'd0'.repeat(32);
 const deposit = (ckb: number): ActivityProtocolAction => ({
   protocol: 'dao',
   protocolName: 'Nervos DAO',
   action: 'deposit',
-  metadata: { capacity: `${ckb}00000000` },
+  metadata: { capacity: `${ckb}00000000`, lockHash: OWNER },
 });
 const settled = (amountIn: string): ActivityProtocolAction => ({
   protocol: 'utxoswap',
@@ -125,6 +137,23 @@ describe('a row headed by the activity’s own words says its action once (L4)',
       />
     );
     expect(head(container)).toMatch(/^DAO Deposit · 500 CKB locked ×2 · Nervos DAO$/);
+    // the live pair: block 14,729,171, two deposits of one amount by the iCKB Logic lock
+    const live = render(<ActivityRow activity={liveDaoDepositPair} />);
+    expect(head(live.container)).toMatch(/^DAO Deposit · 115,930 CKB locked ×2 · /);
+  });
+
+  it('says two owners’ equal deposits once: the line names no owner, the parties’ lines do', () => {
+    // the live pair, its second deposit taken by the JoyID party (no live row of two owners'
+    // equal deposits in the 8,405 sampled; the shape is the live one, the owner changed)
+    const [first, second] = liveDaoDepositPair.protocolActions;
+    const joyid = liveDaoDepositPair.participants[1].lockHash!.replace(/^0x/, '');
+    const twoOwners = activityRead({
+      ...liveDaoDepositPair,
+      protocolActions: [first, { ...second, metadata: { ...second.metadata, lockHash: joyid } }],
+    });
+    const { container } = render(<ActivityRow activity={twoOwners} />);
+    expect(head(container)).toMatch(/^DAO Deposit · 115,930 CKB locked ×2 · /);
+    expect(container.querySelectorAll('[data-role="participant"]').length).toBe(3);
   });
 
   it('names an action of the headline’s kind that reads otherwise, as before: each its own facts', () => {
