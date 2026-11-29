@@ -259,6 +259,11 @@ export interface AssetMetric {
   /** What the row leaves out of sight (a full date, an exact amount), on hover. */
   title?: string;
   /**
+   * The value drawn under it and its note (an identity's CKB held in its cell, its split to scale:
+   * polish lane Y, Y2, the section that drew it merged into the fact).
+   */
+  figure?: ReactNode;
+  /**
    * A fact whose note is a sentence (a collection's Transactions: "5,040 mints · … ; a transaction
    * may count in more than one") takes the whole row below lg, where the facts stand two by two:
    * in a half column it ran six lines (polish lane H, 7.2). From lg it is one column of the row.
@@ -396,6 +401,7 @@ export function AssetMetrics({
                     }),
                 ]}
               />
+              {m.figure}
             </dd>
           </div>
         ))}

@@ -1,5 +1,4 @@
 import { render, screen, fireEvent, waitFor, within } from '@/__tests__/utils/test-utils';
-import { expectPrompt, promptNote } from '@/__tests__/utils/prompt-heading';
 import Page from '@/app/identities/bit-cell/[identityId]/client-page';
 import { api, ApiRequestError, type ItemCellVersions } from '@/lib/api';
 import { mockItemReads, identityItem, emptyPage } from '@/__tests__/utils/item-read-fixtures';
@@ -67,8 +66,17 @@ it('keeps recycled identity history while showing no live capacity', async () =>
   // re-pinned on purpose (polish lane L's fix round, READ-L L2): the pill says a .bit Cell's own
   // end, the word its collection's list row and chip say (it said "Inactive" beside "burned")
   expect(await screen.findByText('Burned')).toBeInTheDocument();
-  expect(await screen.findByText('no live cell')).toBeInTheDocument();
-  expect(screen.getAllByText('0').length).toBeGreaterThan(0);
+  // re-pinned on purpose (lane Y, Y2): the lede says no cell holds it ("no cell holds the name now"), so the CKB held fact
+  // reads its 0 alone (it said "0 CKB · no live cell" too)
+  expect(await screen.findByTestId('identity-state-sentence')).toHaveTextContent(
+    /no cell holds the name now/
+  );
+  expect(
+    within(screen.getByRole('region', { name: 'Metrics' })).getByText('CKB held in its cell', {
+      selector: 'dt',
+    }).parentElement!
+  ).toHaveTextContent(/^CKB held in its cell0 CKB$/);
+  expect(screen.queryByText('no live cell')).toBeNull();
   expect(screen.getByLabelText('Raw item evidence')).toBeInTheDocument();
 });
 it('hydrates the explicit activity cursor and advances full-record pagination', async () => {
@@ -221,14 +229,19 @@ it('shows an expired .bit Cell as expired, grey and dashed, while its cell remai
   // renewed"), not said again by the term's caption
   expect(screen.getByText(/held from minting/)).toHaveTextContent(/^held from minting$/);
   // The cell itself is still live and holds CKB: re-pinned on purpose (polish lane H, 2.3), the
-  // section draws its split to scale; the figures are the "CKB held in its cell" fact's
-  const held = screen.getByRole('region', { name: 'CKB held in its cell' });
-  expect(held.querySelector('[aria-label$="capacity partition"]')).not.toBeNull();
+  // section drew its split to scale; re-pinned on purpose again (lane Y, Y2; the lead's direction,
+  // ruled: the "ckb held" section merged into the head's fact): the "CKB held in its cell" fact
+  // states the figures and draws the split under them; no section, no "1 CKB per byte"
+  expect(screen.queryByRole('region', { name: 'CKB held in its cell' })).toBeNull();
+  const held = within(screen.getByRole('region', { name: 'Metrics' })).getByText(
+    'CKB held in its cell',
+    { selector: 'dt' }
+  ).parentElement!;
+  expect(
+    within(held).getByRole('img', { name: /^CKB held in its cell: occupied / })
+  ).toBeInTheDocument();
   expect(held).not.toHaveTextContent('pay for its bytes');
-  // Phase 5 (A9): the command is what the cell holds; its rate is the note.
-  const heading = within(held).getByRole('heading', { name: 'CKB held' });
-  expectPrompt(heading, 'CKB held');
-  expect(promptNote(heading)).toHaveTextContent(/^1 CKB per byte$/);
+  expect(screen.queryByText(/1 CKB per byte/)).toBeNull();
 });
 
 // Polish 2026-11-26, M1 step 4 (finding 1.2): the page was drawn once its item answered, and the
@@ -249,11 +262,17 @@ it('stands on its skeleton until the protocol and the cell’s versions have ans
   await new Promise((r) => setTimeout(r, 20));
   expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
   expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
-  expect(screen.queryByRole('region', { name: 'CKB held in its cell' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Metrics' })).toBeNull();
 
   answerProtocol(evidence);
   expect(await screen.findByRole('heading', { level: 1 })).toBeInTheDocument();
-  expect(screen.getByRole('region', { name: 'CKB held in its cell' })).toBeInTheDocument();
+  // re-pinned on purpose (lane Y, Y2): the CKB held is the head's fact (its section merged into it)
+  expect(
+    within(screen.getByRole('region', { name: 'Metrics' })).getByText('CKB held in its cell', {
+      selector: 'dt',
+    })
+  ).toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: /^Cell versions/ })).toBeInTheDocument();
   expect(screen.getByLabelText('Raw item evidence')).toBeInTheDocument();
   expect(screen.queryByRole('status', { name: 'Loading …' })).toBeNull();
 });

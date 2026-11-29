@@ -16,6 +16,7 @@ import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { cn } from '@/lib/utils';
 import { versionFree } from '@/lib/held-point';
+import { columnVoice } from '@/lib/column-rule';
 import { sameScript, versionChange } from '@/lib/version-change';
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
 
@@ -61,6 +62,14 @@ export interface CellVersionsProps {
    * (`itemVersionHeadline`), so the version and the feed row of one transaction say one thing.
    */
   item: ItemFeedSubject;
+  /**
+   * The rows' CKB held and free take the list's one rule of the quiet (lib/column-rule.ts, the
+   * table's `says`): a pair more than half the versions say steps back into the dim ink, so a
+   * version whose CKB changed stands out (polish lane Y, Y2; the closing review's P2-10, "a
+   * column that says nothing": every version of a .cell name said "240 CKB · 36 CKB free"). Every
+   * row keeps its figures. Asked for by an identity's page.
+   */
+  commonQuiet?: boolean;
 }
 export function CellVersions({
   history,
@@ -72,6 +81,7 @@ export function CellVersions({
   eachByItsState = false,
   lockAddressLabel = 'Owner',
   item,
+  commonQuiet = false,
 }: CellVersionsProps) {
   const [active, setActive] = useState<string | null>(null);
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
@@ -112,6 +122,10 @@ export function CellVersions({
       : `${Number(((BigInt(capacity) * BigInt(200000)) / largest + BigInt(1)) / BigInt(2)) / 1000}%`;
   // a token issued more than once: each issue is its own cell, compared with nothing
   const unrelated = life && eachByItsState;
+  // what a row says of its CKB, its held and its free (the route's), for the list's rule
+  const saysCkb = (v: ItemCellVersion) =>
+    `${v.capacity}:${versionFree(v, `cell version ${v.txHash}:${v.outputIndex}`)}`;
+  const commonCkb = commonQuiet ? columnVoice(history.data.map(saysCkb)).common : null;
   // A row leads with what made its version (fix round, READ-M M4: the page compared two versions'
   // fields), the live one "· current", an issue of a token "· live" or "· spent"; an action the
   // vocabulary has no word for is said verbatim, never hidden
@@ -163,7 +177,13 @@ export function CellVersions({
             <WhenBlock timestamp={v.timestamp} block={v.blockNumber} />
           </span>
         </div>
-        <div className="text-text-bright col-start-2 row-start-1 min-w-0 text-right sm:col-start-3">
+        <div
+          data-version-amounts=""
+          className={cn(
+            'text-text-bright col-start-2 row-start-1 min-w-0 text-right sm:col-start-3',
+            commonCkb !== null && saysCkb(v) === commonCkb && 'quiet'
+          )}
+        >
           {/* a list of versions writes the summary form, exact in its title (R5; ruling 4;
               polish lane L, 6.1: it wrote "228.99997627 CKB" under the head's "228.99") */}
           <CkbAmount

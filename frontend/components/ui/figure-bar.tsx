@@ -60,29 +60,9 @@ export function FigureBar({
   role,
   className,
 }: FigureBarProps) {
-  if (of < BigInt(0) || value < BigInt(0) || value > of)
-    throw new Error(`${label}: the figure ${value} does not stand within its whole ${of}`);
-  for (const p of parts)
-    if (p.value < BigInt(0)) throw new Error(`${label}: part ${p.label} is ${p.value}`);
-  const sum = parts.reduce((s, p) => s + p.value, BigInt(0));
-  if (sum !== value)
-    throw new Error(`${label}: the bar's parts add up to ${sum}, the figure is ${value}`);
+  refuseFigure(label, value, of, parts);
   const legend = parts.filter((p) => p.printed !== undefined);
-  // geometry: a part's width in % of the whole; every figure printed stays exact
-  const widthOf = (part: bigint) => (Number(part) / Number(of)) * 100;
-  // a bar whose parts are its whole is a partition: a pair of parts reads as 100, the first as
-  // listed first (polish lane L, 6.1; `partitionShares`), three or more are each the cut; a figure
-  // below its whole states each part's share of that whole
-  const shares =
-    of === BigInt(0)
-      ? []
-      : value === of
-        ? partitionShares(
-            parts.map((p) => p.value),
-            of,
-            label
-          )
-        : parts.map((p) => percentOf(p.value, of));
+  const shares = figureShares(label, value, of, parts);
   const shareOf = (p: FigureBarPart) => shares[parts.indexOf(p)];
   return (
     <div
@@ -107,23 +87,14 @@ export function FigureBar({
           </>
         )}
       </div>
-      {of > BigInt(0) && (
-        <div
-          data-figure-track
-          role="img"
-          aria-label={`${label}: ${parts.map((p) => `${p.label} ${shareOf(p)}`).join(', ')}${ofLabel ? ` of ${ofLabel}` : ''}`}
-          className="bg-bar-track mt-3 flex h-2 w-full overflow-hidden"
-        >
-          {parts.map((p) => (
-            <span
-              key={p.key}
-              data-part={p.key}
-              className="scan-fill h-full shrink-0"
-              style={{ width: `${widthOf(p.value)}%`, backgroundColor: p.color }}
-            />
-          ))}
-        </div>
-      )}
+      <FigureTrack
+        label={label}
+        value={value}
+        of={of}
+        ofLabel={ofLabel}
+        parts={parts}
+        className="mt-3"
+      />
       {legend.length > 0 && (
         <dl className="text-small mt-3 flex flex-wrap gap-x-6 gap-y-3">
           {legend.map((p) => (
@@ -138,6 +109,77 @@ export function FigureBar({
           ))}
         </dl>
       )}
+    </div>
+  );
+}
+
+/** A figure stands within its whole, and its bar's parts, none negative, add up to it. */
+function refuseFigure(label: string, value: bigint, of: bigint, parts: readonly FigureBarPart[]) {
+  if (of < BigInt(0) || value < BigInt(0) || value > of)
+    throw new Error(`${label}: the figure ${value} does not stand within its whole ${of}`);
+  for (const p of parts)
+    if (p.value < BigInt(0)) throw new Error(`${label}: part ${p.label} is ${p.value}`);
+  const sum = parts.reduce((s, p) => s + p.value, BigInt(0));
+  if (sum !== value)
+    throw new Error(`${label}: the bar's parts add up to ${sum}, the figure is ${value}`);
+}
+
+/**
+ * Each part's share as a figure's bar states it: a bar whose parts are its whole is a partition, a
+ * pair of parts reading as 100, the first as listed first (polish lane L, 6.1; `partitionShares`),
+ * three or more each the cut; a figure below its whole states each part's share of that whole.
+ * None for a whole of nothing.
+ */
+function figureShares(
+  label: string,
+  value: bigint,
+  of: bigint,
+  parts: readonly FigureBarPart[]
+): string[] {
+  if (of === BigInt(0)) return [];
+  return value === of
+    ? partitionShares(
+        parts.map((p) => p.value),
+        of,
+        label
+      )
+    : parts.map((p) => percentOf(p.value, of));
+}
+
+/**
+ * A figure's bar alone, its track (`FigureBar`'s, and a head's fact that draws its value's split
+ * under it: an identity's CKB held in its cell, polish lane Y, Y2): each part to scale of the
+ * whole, in its colour, its shares the bar's accessible name. A whole of nothing draws nothing:
+ * no empty track.
+ */
+export function FigureTrack({
+  label,
+  value,
+  of,
+  ofLabel,
+  parts,
+  className,
+}: Pick<FigureBarProps, 'label' | 'value' | 'of' | 'ofLabel' | 'parts' | 'className'>) {
+  refuseFigure(label, value, of, parts);
+  if (of === BigInt(0)) return null;
+  const shares = figureShares(label, value, of, parts);
+  // geometry: a part's width in % of the whole; every figure printed stays exact
+  const widthOf = (part: bigint) => (Number(part) / Number(of)) * 100;
+  return (
+    <div
+      data-figure-track
+      role="img"
+      aria-label={`${label}: ${parts.map((p, i) => `${p.label} ${shares[i]}`).join(', ')}${ofLabel ? ` of ${ofLabel}` : ''}`}
+      className={cn('bg-bar-track flex h-2 w-full overflow-hidden', className)}
+    >
+      {parts.map((p) => (
+        <span
+          key={p.key}
+          data-part={p.key}
+          className="scan-fill h-full shrink-0"
+          style={{ width: `${widthOf(p.value)}%`, backgroundColor: p.color }}
+        />
+      ))}
     </div>
   );
 }

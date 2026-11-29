@@ -17,6 +17,7 @@ import {
 } from '@/__tests__/msw/fixtures/item-producer';
 import { dotcellItem } from '@/__tests__/utils/item-read-fixtures';
 import { inkOf, QUIET, READING } from '@/__tests__/utils/ink-role';
+import { ledeStates } from '@/components/identity/identity-header';
 
 const NOW = Date.parse('2026-10-25T13:54:13Z');
 const sec = (iso: string) => String(Date.parse(iso) / 1000);
@@ -75,11 +76,17 @@ const termOf = (protocol: IdentityProtocol, options: { graceEndsAt?: number } = 
  * READ-L L11: the facts rail says the block's time beside the block, as the list row does).
  */
 const DOTBIT_BLOCK_TIME = String(Date.parse('2024-02-21T03:00:00Z'));
-function Facts(props: Parameters<typeof identityFacts>[0]) {
+// what the lede says (lane Y, Y2): nothing unless a test gives it, as a page whose state the lede
+// does not state
+function Facts(
+  props: Omit<Parameters<typeof identityFacts>[0], 'lede'> &
+    Partial<Pick<Parameters<typeof identityFacts>[0], 'lede'>>
+) {
   return (
     <AssetMetrics
       items={identityFacts({
         createdBlockTimestamp: props.protocol.kind === 'dotbit' ? DOTBIT_BLOCK_TIME : undefined,
+        lede: null,
         ...props,
       })}
     />
@@ -717,4 +724,91 @@ it('says an unresolved .cell owner in one word, in the summary and the fact', ()
   );
   expect(fact('Owner')).toHaveTextContent('prefix · lock not uniquely resolved');
   expect(document.body).not.toHaveTextContent('not indexed');
+});
+
+// Lane Y (Y2; the closing review's P1-6, reviewer D's D8 and patterns): a fact of the head says
+// nothing its lede says. The lede of an identity no cell holds says so ("no CKB cell holds it
+// now"), a live did:ckb's that it has no expiry, a .bit Cell's past its term that its account is
+// gone: the CKB held fact then reads its 0 alone, the did:ckb has no Expiry fact, the .bit account
+// fact names the account alone. Where the lede does not say it, the fact does.
+describe('the facts say nothing the lede says (lane Y, Y2)', () => {
+  it('reads a cell no one holds as 0 CKB, the lede saying no cell holds it', () => {
+    const protocol = structuredClone(didProtocolProducer) as IdentityProtocol;
+    render(
+      <Facts
+        protocol={protocol}
+        term={termOf(protocol)}
+        now={NOW}
+        isLive={false}
+        createdAtBlock={100}
+        lede={ledeStates('did_ckb', 'ended', false)}
+      />
+    );
+    expect(fact('CKB held in its cell')).toHaveTextContent(/^CKB held in its cell0 CKB$/);
+    cleanup();
+    render(
+      <Facts
+        protocol={protocol}
+        term={termOf(protocol)}
+        now={NOW}
+        isLive={false}
+        createdAtBlock={100}
+      />
+    );
+    expect(fact('CKB held in its cell')).toHaveTextContent('0 CKB · no live cell');
+  });
+
+  it('gives a live did:ckb no Expiry fact, its lede saying it has none', () => {
+    const protocol = structuredClone(didProtocolProducer) as IdentityProtocol;
+    render(
+      <Facts
+        protocol={protocol}
+        term={termOf(protocol)}
+        now={NOW}
+        isLive
+        createdAtBlock={100}
+        lede={ledeStates('did_ckb', 'live', false)}
+      />
+    );
+    expect(fact('Expiry')).toBeNull();
+    expect(fact('Created')).toBeInTheDocument();
+    cleanup();
+    render(
+      <Facts
+        protocol={protocol}
+        term={termOf(protocol)}
+        now={NOW}
+        isLive={false}
+        createdAtBlock={100}
+        lede={ledeStates('did_ckb', 'ended', false)}
+      />
+    );
+    expect(fact('Expiry')).toHaveTextContent('none');
+  });
+
+  it('names a .bit Cell’s gone account alone, its lede saying it is no longer live', () => {
+    const protocol = structuredClone(bitCellProtocolProducer) as Extract<
+      ItemProtocol,
+      { kind: 'bit_cell' }
+    >;
+    protocol.versions[0].decoded.expiredAt = sec('2026-04-24T04:57:22Z');
+    protocol.versions[0].decoded.linkedAccount = {
+      id: '0x' + 'c9'.repeat(20),
+      name: '888899.bit',
+      isLive: false,
+      registeredAt: null,
+      expiredAt: null,
+    };
+    render(
+      <Facts
+        protocol={protocol}
+        term={termOf(protocol)}
+        now={NOW}
+        isLive
+        createdAtBlock={100}
+        lede={ledeStates('bit_cell', 'expired', true)}
+      />
+    );
+    expect(fact('.bit account')).toHaveTextContent(/^\.bit account888899\.bit$/);
+  });
 });

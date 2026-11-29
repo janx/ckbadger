@@ -73,8 +73,17 @@ it('keeps recycled identity history while showing no live capacity', async () =>
   // re-pinned on purpose (polish lane L's fix round, READ-L L2): the pill says did:ckb's own end,
   // the word its collection's list row and chip say (it said "Inactive" beside the list's "burned")
   expect(await screen.findByText('Burned')).toBeInTheDocument();
-  expect(await screen.findByText('no live cell')).toBeInTheDocument();
-  expect(screen.getAllByText('0').length).toBeGreaterThan(0);
+  // re-pinned on purpose (lane Y, Y2): the lede says no cell holds it ("no CKB cell holds its DID document now"), so the CKB held fact
+  // reads its 0 alone (it said "0 CKB · no live cell" too)
+  expect(await screen.findByTestId('identity-state-sentence')).toHaveTextContent(
+    /no CKB cell holds its DID document now/
+  );
+  expect(
+    within(screen.getByRole('region', { name: 'Metrics' })).getByText('CKB held in its cell', {
+      selector: 'dt',
+    }).parentElement!
+  ).toHaveTextContent(/^CKB held in its cell0 CKB$/);
+  expect(screen.queryByText('no live cell')).toBeNull();
   expect(screen.getByLabelText('Raw item evidence')).toBeInTheDocument();
 });
 it('hydrates the explicit activity cursor and advances full-record pagination', async () => {
@@ -234,8 +243,10 @@ it('titles a did:ckb by its handle, reads its document and places it among did:c
   expect(doc).not.toHaveTextContent('Document version 1');
   const among = await screen.findByRole('region', { name: 'Among did:ckb' });
   expect(among).toHaveTextContent('this one');
-  expect(screen.getByRole('region', { name: 'Metrics' })).toHaveTextContent('Expiry');
-  expect(screen.getByRole('region', { name: 'Metrics' })).toHaveTextContent('none');
+  // re-pinned on purpose (lane Y, Y2): a live did:ckb's lede says it has no expiry ("… lives in
+  // this CKB cell, with no expiry."), so the facts carry no "Expiry none" (it was said twice)
+  expect(screen.getByTestId('identity-state-sentence')).toHaveTextContent('with no expiry');
+  expect(screen.getByRole('region', { name: 'Metrics' })).not.toHaveTextContent('Expiry');
 });
 
 /**

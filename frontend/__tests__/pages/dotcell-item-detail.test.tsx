@@ -385,7 +385,17 @@ it('retains recycled name protocol history without a live cell or sale', async (
   // re-pinned on purpose (polish lane L's fix round, READ-L L2): a recycled name is the .cell's
   // end, its pill worded from the one vocabulary ("Recycled", the .cell's own word)
   expect(await screen.findByText('Recycled')).toHaveAttribute('data-identity-state', 'ended');
-  expect(await screen.findByText('no live cell')).toBeInTheDocument();
+  // re-pinned on purpose (lane Y, Y2): the lede says no cell holds it ("no CKB cell holds it now"), so the CKB held fact
+  // reads its 0 alone (it said "0 CKB · no live cell" too)
+  expect(await screen.findByTestId('identity-state-sentence')).toHaveTextContent(
+    /no CKB cell holds it now/
+  );
+  expect(
+    within(screen.getByRole('region', { name: 'Metrics' })).getByText('CKB held in its cell', {
+      selector: 'dt',
+    }).parentElement!
+  ).toHaveTextContent(/^CKB held in its cell0 CKB$/);
+  expect(screen.queryByText('no live cell')).toBeNull();
   expect(screen.queryByRole('heading', { name: 'For sale' })).not.toBeInTheDocument();
   expect(await screen.findByLabelText('Raw item evidence')).toBeInTheDocument();
 });
