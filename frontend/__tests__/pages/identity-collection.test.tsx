@@ -177,9 +177,10 @@ it('uses whole-scope current DID documents for PDS grouping with explicit overla
   });
   render(<Page collectionId="did:ckb" />);
   const pds = await screen.findByRole('region', { name: 'PDS distribution' });
-  expect(
-    await within(pds).findByText(/An identity can name more than one endpoint/)
-  ).toBeInTheDocument();
+  // re-pinned on purpose (lane Y, Y2): the note no longer counts the live identities (the head's
+  // figure); it read "2 live identities · 0 without a PDS. An identity can name more than one
+  // endpoint."
+  expect(await within(pds).findByText(/an identity can name more than one\.$/)).toBeInTheDocument();
   expect(api.getDidPdsDistribution).toHaveBeenCalledOnce();
   // Phase 5 (A16): one PromptHeading, no args (the groups are the section's body).
   expectPrompt(
@@ -445,4 +446,65 @@ it('draws the history, the holders and the feed once the names’ first page has
   expect(await screen.findByRole('region', { name: 'History' })).toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Who holds it' })).toBeInTheDocument();
   expect(await screen.findByRole('heading', { name: /^Activity/ })).toBeInTheDocument();
+});
+
+// Lane Y (Y2; the closing review's P1-6 and reviewer D's D4 and patterns): an identity
+// collection's tier 1 says each fact once. Its h1 is its standard (".bit Cell"), so the facts row
+// does not name the standard again ("Standard .bit Cell", "a stat that tells nothing new"); its
+// head's figure counts the live identities, so the personal data servers' note does not count them
+// again ("114 live identities · 1 without a PDS"); it says the one figure that section adds.
+describe('an identity collection says each fact once (lane Y, Y2)', () => {
+  const did = {
+    collectionId: 'did:ckb',
+    standard: 'did_ckb' as const,
+    name: 'did:ckb',
+    totalCount: 114,
+    liveCount: 114,
+    holdersCount: 105,
+    activitiesCount: 115,
+    ownedCapacity: '4151400000000',
+    ownedKnowledge: '4131400000000',
+  };
+  it('names its standard in its h1 alone, the facts row its holders and activities', async () => {
+    vi.mocked(api.getIdentityCollection).mockResolvedValue(did);
+    render(<Page collectionId="did:ckb" />);
+    const metrics = await screen.findByRole('region', { name: 'Metrics' });
+    expect(Array.from(metrics.querySelectorAll('dt')).map((dt) => dt.textContent)).toEqual([
+      'Holders',
+      'Activities',
+    ]);
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('did:ckb');
+  });
+
+  it('says how many live identities name no server, not how many are live', async () => {
+    vi.mocked(api.getIdentityCollection).mockResolvedValue(did);
+    vi.mocked(api.getDidPdsDistribution).mockResolvedValue({
+      ...(await api.getDidPdsDistribution()),
+      totalLiveIdentities: 114,
+      withoutPds: 1,
+    });
+    render(<Page collectionId="did:ckb" />);
+    const pds = await screen.findByRole('region', { name: 'PDS distribution' });
+    const note = await within(pds).findByText(/more than one/);
+    expect(note).toHaveTextContent(
+      // re-pinned on purpose (lane Y's fix round, READ-Y 5): the sentence names what it counts,
+      // a server (it read "names none", leaning on the heading two lines up)
+      /^1 live identity names no server; an identity can name more than one\.$/
+    );
+    expect(pds).not.toHaveTextContent(/114/);
+  });
+
+  it('says every live identity names a server where none goes without', async () => {
+    vi.mocked(api.getIdentityCollection).mockResolvedValue(did);
+    vi.mocked(api.getDidPdsDistribution).mockResolvedValue({
+      ...(await api.getDidPdsDistribution()),
+      totalLiveIdentities: 114,
+      withoutPds: 0,
+    });
+    render(<Page collectionId="did:ckb" />);
+    const pds = await screen.findByRole('region', { name: 'PDS distribution' });
+    expect(await within(pds).findByText(/more than one/)).toHaveTextContent(
+      /^Every live identity names a server; an identity can name more than one\.$/
+    );
+  });
 });

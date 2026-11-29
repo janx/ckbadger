@@ -14,7 +14,6 @@ import { formatTick } from '@/lib/chart-ticks';
 import { ActivityRow } from '@/components/activity/activity-row';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { ListTable } from '@/components/ui/list-table';
-import { CapacityPartition } from '@/components/ui/capacity-partition';
 import { scriptLabel } from '@/components/address/address-history';
 import type { Transaction } from '@/lib/api';
 import {
@@ -811,24 +810,6 @@ describe('additive shared props (F2 blocks)', () => {
 });
 
 describe('Address board pieces (F2 blocks)', () => {
-  // Re-pinned on purpose (polish lane V's fix round, READ-V V3): the partition draws occupied and
-  // free only; its DAO part ("DAO free", with its note) was passed by no caller and is gone, so the
-  // small part kept visible is occupied beside a large free part, and the zero part left out of
-  // the bar is free beside a whole occupied.
-  it('CapacityPartition keeps small parts visible and leaves a zero part out of the bar', () => {
-    const { unmount } = render(
-      <CapacityPartition subject="A" total="1000" occupied="1" free="999" minSegmentWidth={3} />
-    );
-    const parts = () => Array.from(document.querySelectorAll('[data-part]')) as HTMLElement[];
-    expect(parts().map((p) => p.dataset.part)).toEqual(['occupied', 'free']);
-    expect(parts()[0].style.minWidth).toBe('3px');
-    unmount();
-    render(
-      <CapacityPartition subject="B" total="1000" occupied="1000" free="0" minSegmentWidth={3} />
-    );
-    expect(parts().map((p) => p.dataset.part)).toEqual(['occupied']);
-    expect(screen.getByText('free')).toBeInTheDocument();
-  });
   it('scriptLabel maps the closed label set and refuses an unknown one', () => {
     expect(scriptLabel('NervosDAO', '0x1')).toEqual({ name: 'Nervos DAO', mark: 'dao' });
     expect(() => scriptLabel('Mystery', '0x1')).toThrow('unknown script label "Mystery"');

@@ -6,7 +6,6 @@ import { latestActivities } from '@/__tests__/msw/fixtures/home';
 import { DetailLayout, DetailSection } from '@/components/ui/detail-layout';
 import { ListTable } from '@/components/ui/list-table';
 import { ClassMark } from '@/components/ui/class-mark';
-import { CapacityPartition } from '@/components/ui/capacity-partition';
 import { CellBar } from '@/components/ui/cell-bar';
 import { CellTile, type CellTileData } from '@/components/ui/cell-tile';
 import { sealedTile } from '@/__tests__/utils/cell-tile-seal';
@@ -141,51 +140,10 @@ describe('detail and list foundations', () => {
   });
 });
 
+// CapacityPartition's cases went with it (polish lane Y, Y2: its last caller, the identity's "ckb
+// held" section, merged into the head's fact, which draws `FigureTrack`; figure-bar.test holds the
+// pair's shares and the refusal of parts that do not make their figure)
 describe('exact capacity and cell anatomy', () => {
-  // Re-pinned on purpose and renamed (polish lane V's fix round, READ-V V3: the partition's DAO
-  // part, "DAO free" in gold, was passed by no caller and is gone; it was "… neutral free and DAO
-  // gold", free 29 % beside a DAO part of 10 %)
-  it('draws the supplied partition with jade occupied and neutral free', () => {
-    const { container } = render(
-      <CapacityPartition
-        subject="Alice"
-        total="10000000000"
-        occupied="6100000000"
-        free="3900000000"
-      />
-    );
-    expect(container.querySelector('[data-part="occupied"]')).toHaveStyle({
-      width: '61%',
-      backgroundColor: 'var(--c-jade)',
-    });
-    expect(container.querySelector('[data-part="free"]')).toHaveStyle({
-      width: '39%',
-      backgroundColor: 'var(--c-slate-ckb)',
-    });
-    expect(container.querySelector('[data-part="DAO free"]')).toBeNull();
-    expect(screen.getByText('61.00%')).toBeInTheDocument();
-    // re-pinned on purpose (polish lane L, 6.1; R5: the column form is a table column's, and this is
-    // a legend of figures): the summary form, exact in the title (it was "61.00000000 CKB")
-    expect(container.textContent).toContain('61 CKB');
-    expect(container.textContent).not.toContain('61.00000000');
-  });
-  // Polish lane L (6.1, the owner: percentages in a pair add up to 100; its fix round, §1):
-  // occupied and free are a pair, occupied the cut and free what is left. Re-pinned on purpose and
-  // renamed (polish lane V's fix round, READ-V V3): the three-part case (a DAO part, each part the
-  // cut) is gone with the DAO part no caller passed; it was "…, three parts each by its cut"
-  it('writes occupied and free as a pair that reads as 100 (lane L, 6.1)', () => {
-    render(<CapacityPartition subject="Carol" total="1000000" occupied="571666" free="428334" />);
-    expect(screen.getByText('57.16%')).toBeInTheDocument();
-    expect(screen.getByText('42.84%')).toBeInTheDocument();
-    render(<CapacityPartition subject="Dan" total="1000000" occupied="999999" free="1" />);
-    expect(screen.getByText('99.99%')).toBeInTheDocument();
-    expect(screen.getByText('<0.01%')).toBeInTheDocument();
-  });
-  it('fails with subject context instead of repairing a broken capacity partition', () => {
-    expect(() =>
-      render(<CapacityPartition subject="cell 0xabc:0" total="100" occupied="61" free="40" />)
-    ).toThrow('cell 0xabc:0: capacity partition does not equal total 100');
-  });
   it('accounts for the capacity field and all script/data bytes in canonical colours', () => {
     const { container } = render(
       <CellBar subject="0xabc:0" anatomy={{ lock: '53', type: '33', data: '16' }} />
@@ -491,20 +449,6 @@ describe('transaction and activity foundations', () => {
     expect(screen.getByText(/in pool for/)).toBeInTheDocument();
     expect(screen.getByText(/partial: input not yet resolvable/)).toBeInTheDocument();
     expect(container.querySelector('a[href*="/blocks/"]')).toBeNull();
-  });
-  it('can omit the partition total when the detail hero already displays it', () => {
-    render(
-      <CapacityPartition
-        subject="Address"
-        total="10000000000"
-        occupied="6100000000"
-        free="3900000000"
-        showTotal={false}
-      />
-    );
-    expect(screen.queryByText('CKB held')).not.toBeInTheDocument();
-    expect(screen.getByText('occupied')).toBeInTheDocument();
-    expect(screen.getByText('free')).toBeInTheDocument();
   });
   it('shares cross-user and participant activity grammar, including registered lock kind', () => {
     const activity = latestActivities[0];

@@ -26,11 +26,6 @@ const LINE_Y = 30;
 const OPEN_STROKE = 4;
 const POINT_R = 6;
 const POINT_STROKE = 1.5;
-/**
- * The open segment's words stand a pixel over the points' circles: on a phone they are wider than
- * the segment and cross its ends.
- */
-const SEGMENT_Y = LINE_Y - POINT_R - POINT_STROKE / 2 - 1 - descentPx(SVG_TEXT.label);
 /** A point's words under the line start 14 px under it, clear of its circle and the wait. */
 const BELOW_TOP = LINE_Y + 14;
 /** A point's name over the line: on the svg's top line (the waiting label's), two lines higher below 700 px. */
@@ -181,18 +176,10 @@ export function FiberChannelTimeline({ channel }: { channel: FiberChannelDetail 
           strokeWidth={OPEN_STROKE}
           strokeOpacity=".6"
         />
-        <text
-          x={(X(open.t) + X(second.t)) / 2}
-          y={SEGMENT_Y}
-          textAnchor="middle"
-          fontSize={SVG_TEXT.label}
-          fill={FIBER_COLORS.open}
-        >
-          {/* the segment's length; that the payments are off chain is said once in tier 1, by
-              the lede or the splits' caption (polish lane H, 2.3) */}
-          open {lifetime}
-          {channel.state === 'open' ? ' so far' : ''}
-        </text>
+        {/* The segment says no length (polish lane Y, Y2; the closing review's B7: "12d 3h" four
+            times): it is drawn between its two dated points, and how long the channel was open
+            is the page's lede's ("Open for 12d 3h; …"), and the svg's accessible name's. It
+            read "open 12d 3h so far". */}
         {third && (
           <line
             data-segment="wait"
