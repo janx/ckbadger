@@ -112,11 +112,15 @@ describe('VmLaneTimeline', () => {
       );
       const title = (lane: string) =>
         screen.getByRole('img').querySelector(`[data-lane-count="${lane}"] > title`)?.textContent;
+      // re-pinned (READ-H3-2 R7): the title says the version count's base too
       expect(title('type')).toBe(
-        '1,830,780 live references: the locks and types of today’s live cells that name a Type ID these versions were bound to (a cell whose lock and type both do counts twice)'
+        '1,830,780 live references: the locks and types of today’s live cells that name a Type ID these versions were bound to (a cell whose lock and type both do counts twice). 59 known versions: bound to a Type ID, a dot at each binding'
       );
       expect(title('data1')).toBe(
-        '98,551 live references: the locks and types of today’s live cells that pin a version the registry pins with data1 (a cell whose lock and type both do counts twice)'
+        '98,551 live references: the locks and types of today’s live cells that pin a version the registry pins with data1 (a cell whose lock and type both do counts twice). 19 known versions: the registry pins them with data1, deployed or not; a dot for each whose code was first deployed after Mirana brought data1'
+      );
+      expect(title('data')).toMatch(
+        /\. 1 known version: the registry pins them with data, deployed or not; a dot for each whose code was first deployed$/
       );
       for (const lane of ['type', 'data1', 'data2', 'data'])
         expect(title(lane)).not.toMatch(/live cells? (that )?name those|cells name/);
@@ -158,9 +162,12 @@ describe('VmLaneTimeline', () => {
       expect(texts()).toContain(label);
     expect(texts()).not.toContain('epoch 5,414 · 2022-05-10');
     // Re-pinned with PB-02 (UI review 2026-11-14): on a phone the empty lane says so on its own
-    // header line, after its count, instead of on its dotted lane line.
-    expect(texts()).toContain('0 · no known script yet');
-    expect(texts()).not.toContain('no known script yet');
+    // header line, after its count, instead of on its dotted lane line. Re-pinned (polish lane H3,
+    // fix round 2, READ-H3-2 R6): it names its base, the registry's pins ("no known script yet"
+    // would deny a cell that named a known version with data2, which the edition's card counts).
+    expect(texts()).toContain('0 · none registered');
+    expect(texts()).not.toContain('none registered');
+    expect(texts().join(' ')).not.toMatch(/no known script/);
     // Year labels never touch (visual pass at 390: "2020 2021 2022…" ran together).
     const years = [...svg.querySelectorAll('[data-year]')].map((n) => Number(n.getAttribute('x')));
     expect(years.length).toBeGreaterThan(2);
@@ -796,7 +803,7 @@ describe('VmLaneTimeline: each lane named in plain words, its hash type second (
   const COUNTS = {
     type: '1,830,780 · 59 versions',
     data1: '98,551 · 19 versions',
-    data2: '0 · no known script yet',
+    data2: '0 · none registered',
     data: '472 · 1 version',
   } as const;
   const draw = (width: number) => {

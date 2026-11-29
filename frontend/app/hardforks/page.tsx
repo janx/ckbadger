@@ -283,10 +283,10 @@ const HOW_ID = 'how-hash-type-picks-a-vm';
  * Tier 2 (hierarchy v3): the explanation tier 1 states as a timeline and one caption — the opening
  * paragraph the page used to lead with (CH-43) and the paragraph that stood under the timeline,
  * with every lane's live references (CH-41). Two columns from lg, prose on the measure (76
- * characters, readability R4). Fix round (READ-H3 H4): it defines, in one sentence each, what a
- * lane's two numbers count, both of the set the lane draws (it said "Live cells reference
- * registered scripts N times by type hash", the registry's forms, beside versions bound to any
- * Type ID).
+ * characters, readability R4). Fix rounds (READ-H3 H4, READ-H3-2 R2, R7): it says what a lane's
+ * two numbers count, both of one set: the versions (bound on `type`; the registry's pins on a data
+ * lane, deployed or not, so more than the lane's dots where one has none) and their live
+ * references (the locks and types of live cells, a cell naming the set twice counting twice).
  */
 function HowHashTypePicksAVm({
   lanes,
@@ -318,12 +318,14 @@ function HowHashTypePicksAVm({
           A script named by its type hash follows every upgrade: the same code runs on VM0, then
           VM1, then VM2. A script named by its data hash stays on the VM its hash type pins, so a
           hardfork never changes how an existing data-pinned script runs. On the type lane a version
-          is counted once it was bound to a Type ID; on a data lane, where the registry pins it with
-          that hash type. A lane&apos;s live references are the locks and types of today&apos;s live
-          cells that name what the lane counts (a cell whose lock and type both do counts twice): on
-          the type lane the Type IDs those versions were bound to, whatever code each holds now, if
-          any: {formatExactDecimal(lanes[0].liveReferences, 'type live references')}; on a data lane
-          the versions pinned with it:{' '}
+          is counted once it was bound to a Type ID, and a dot stands at each binding; on a data
+          lane a version is counted where the registry pins it with that hash type, deployed or not,
+          and a dot stands only where its code was first deployed after the hash type&apos;s
+          edition. A lane&apos;s live references are the locks and types of today&apos;s live cells
+          that name what the lane counts (a cell whose lock and type both do counts twice): on the
+          type lane the Type IDs those versions were bound to, whatever code each holds now, if any:{' '}
+          {formatExactDecimal(lanes[0].liveReferences, 'type live references')}; on a data lane the
+          versions the registry pins with it:{' '}
           {formatExactDecimal(lanes[1].liveReferences, 'data1 live references')} by data1,{' '}
           {formatExactDecimal(lanes[2].liveReferences, 'data2 live references')} by data2 and{' '}
           {formatExactDecimal(lanes[3].liveReferences, 'data live references')} by data.

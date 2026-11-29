@@ -252,7 +252,9 @@ pub struct HashTypeLaneResponse {
     /// `type`: the known versions ever bound to a Type ID (each with a
     /// non-empty `typeIdBindings`, a chain fact). A data hash type: the
     /// known versions with at least one registered reference form of it (the
-    /// registry's declaration).
+    /// registry's declaration), deployed or not: a version never deployed, or
+    /// deployed before the hash type's edition, is counted and has no dot on
+    /// the lane (READ-H3-2 R7).
     pub known_versions: i64,
     /// Live references, exact decimal: the locks and types of live cells that
     /// name one of the lane's forms, each counted (a cell whose lock and type
@@ -268,8 +270,8 @@ pub struct HashTypeLaneResponse {
 const HASH_TYPE_LANES: [u8; 4] = [1, 2, 4, 0];
 
 /// Count, per `hash_type`, the known versions of its lane and the live
-/// references of their forms, both of the one set the lane draws (polish lane
-/// H3, fix round, READ-H3 H4): on `type` the known versions bound to a Type
+/// references of their forms, both of one set (polish lane H3, fix rounds,
+/// READ-H3 H4, READ-H3-2 R7): on `type` the known versions bound to a Type
 /// ID (`type_id_deployments`, the chain's record) and the live references
 /// naming the Type IDs they were bound to, whatever code each holds at the
 /// tip; on a data lane the known versions the registry pins with that hash
@@ -289,9 +291,9 @@ fn hash_type_lanes(
             if info.family_id.is_none() {
                 continue;
             }
-            // the forms of the set the lane draws (polish lane H3, fix round,
-            // H4): on `type` the Type IDs the version was bound to, on a data
-            // lane the registry's forms of that hash type
+            // the forms of the lane's set (polish lane H3, fix rounds, H4,
+            // R7): on `type` the Type IDs the version was bound to, on a data
+            // lane the registry's forms of that hash type, deployed or not
             if hash_type == 1 {
                 for (reference, _) in &info.type_id_deployments {
                     forms.insert(reference.clone());

@@ -71,6 +71,31 @@ export function laneLiveTitle(hashType: Lane, live: string): string {
   return `${live} live references: the locks and types of today’s live cells that ${what} (a cell whose lock and type both do counts twice)`;
 }
 /**
+ * What a lane's version count counts (polish lane H3, fix round 2, READ-H3-2 R7). On `type`, the
+ * versions bound to a Type ID: each has a dot at each binding. On a data lane, the versions the
+ * registry pins with that hash type, deployed or not: a dot stands only for one whose code was
+ * first deployed after the hash type's edition (`edition`; `null` for `data`, valid from genesis),
+ * so the count can be more than the lane's versions with a dot.
+ */
+export function laneVersionsTitle(hashType: Lane, count: number, edition: string | null): string {
+  const versions = `${count.toLocaleString('en-US')} known ${countNoun(count, 'version')}`;
+  if (hashType === 'type') return `${versions}: bound to a Type ID, a dot at each binding`;
+  const after = edition === null ? '' : ` after ${edition} brought ${hashType}`;
+  return `${versions}: the registry pins them with ${hashType}, deployed or not; a dot for each whose code was first deployed${after}`;
+}
+/**
+ * What an empty lane says on its bar and its phone header line (READ-H3-2 R6): the base its count
+ * stands on. A data lane counts what the registry pins, so a lane with none says that, never "no
+ * known script", which a cell naming a known version with that hash type would contradict (the
+ * edition's card counts what cells have referenced).
+ */
+const EMPTY_LANE: Record<Lane, string> = {
+  type: 'none bound',
+  data1: 'none registered',
+  data2: 'none registered',
+  data: 'none registered',
+};
+/**
  * The VMs are one hue, deeper for newer: the board's encoding, in even steps of 0.14. A VM's name
  * is written on its bar, so every step keeps the jade where one of the two fill inks reads at
  * 4.5 : 1 in both themes (readability page lane P4, the notes' F1 follow-up: VM2 at 0.55 sat in
@@ -517,6 +542,7 @@ export function VmLaneTimeline({
             const lane = lanes[i];
             const pinnedFrom = hashType === 'data1' ? t1 : hashType === 'data2' ? t2 : null;
             const pinnedBy = hashType === 'data1' ? vm1.shortName : vm2.shortName;
+            const editionOf = pinnedFrom === null ? null : pinnedBy;
             // data2's note sits between the editions, clear of the Mirana line.
             const noteFrom = hashType === 'data2' ? t1 : genesisMs;
             const live = formatExactDecimal(lane.liveReferences, `${hashType} live references`);
@@ -550,7 +576,7 @@ export function VmLaneTimeline({
                       {`hash_type ${hashType}`}
                     </text>
                     <g data-lane-count={hashType}>
-                      <title>{laneLiveTitle(hashType, live)}</title>
+                      <title>{`${laneLiveTitle(hashType, live)}. ${laneVersionsTitle(hashType, lane.knownVersions, editionOf)}`}</title>
                       <text
                         x={width}
                         y={y + HEADER2_Y}
@@ -563,7 +589,7 @@ export function VmLaneTimeline({
                       >
                         {`${live} · ${
                           lane.knownVersions === 0
-                            ? 'no known script yet'
+                            ? EMPTY_LANE[hashType]
                             : formatCount(lane.knownVersions, 'version')
                         }`}
                       </text>
@@ -578,7 +604,7 @@ export function VmLaneTimeline({
                       {`hash_type ${hashType}`}
                     </text>
                     <g data-lane-count={hashType}>
-                      <title>{laneLiveTitle(hashType, live)}</title>
+                      <title>{`${laneLiveTitle(hashType, live)}. ${laneVersionsTitle(hashType, lane.knownVersions, editionOf)}`}</title>
                       <text
                         x={width}
                         y={y + HEAD_Y}
@@ -652,7 +678,7 @@ export function VmLaneTimeline({
                     fontSize={SVG_TEXT.note}
                     fill={onBar(segments[hashType][0][2])}
                   >
-                    no known script yet
+                    {EMPTY_LANE[hashType]}
                   </text>
                 )}
                 {dots.map((mark, k) => {

@@ -1300,15 +1300,18 @@ network store too), no re-sync:
   append-only store does not hold, is an error naming the version, the Type ID or out point, and
   the block (polish lane H3).
 - `hashTypeLanes[]` — `{ hashType, knownVersions, liveReferences }`, one a hash type in lane
-  order `type`, `data1`, `data2`, `data`: `knownVersions` on `type` the known versions with a Type
-  ID binding, on a data hash type the known versions registered under it; `liveReferences` the
-  live references to those versions' forms, an exact decimal: the locks and types of live cells
-  that name one of the forms, each counted (a cell whose lock and type both name forms of the set
-  counts twice, one form or two: a count of references, not of cells). On `type` the forms are the
-  Type IDs the versions were bound to, whatever code each holds at the tip, if any (a Type ID whose
-  code cell was spent with no successor holds none, and the live references naming it still
-  count); on a data hash type the registry's forms of it. Both numbers count the one set the lane
-  draws.
+  order `type`, `data1`, `data2`, `data`. `knownVersions`: on `type` the known versions with a Type
+  ID binding (each drawn at each binding); on a data hash type the known versions the registry
+  pins with it, deployed or not (the page draws a dot only for one whose code was first deployed
+  after the hash type's edition: a version never deployed, or deployed before, is counted and has
+  no dot). `liveReferences`: the live references to those versions' forms, an exact decimal: the
+  locks and types of live cells that name one of the forms, each counted (a cell whose lock and
+  type both name forms of the set counts twice, one form or two: a count of references, not of
+  cells). On `type` the forms are the Type IDs the versions were bound to, whatever code each holds
+  at the tip, if any (a Type ID whose code cell was spent with no successor holds none, and the
+  live references naming it still count); on a data hash type the registry's forms of it. A data
+  lane's two numbers are what the registry pins, not what cells have done: `referencedEver` counts
+  that.
 - `liveUse[]` — `{ hashType, knownVersions, severalReferences }`, one a hash type in lane order,
   today's use at `tipBlock`: `knownVersions` the known versions some live cell runs with that hash
   type (every observed reference form with a live cell resolved by the one resolver the scripts

@@ -270,7 +270,8 @@ describe('HardforksPage', () => {
       'epoch 12,293 · 2025-07-01',
       'not valid before Mirana',
       'not valid before Meepo',
-      'no known script yet',
+      // re-pinned (polish lane H3, fix round 2, READ-H3-2 R6): the empty data2 lane names its base
+      'none registered',
       'live references',
       'now · epoch 13,000',
       '2020',
@@ -301,10 +302,12 @@ describe('HardforksPage', () => {
     // mainnet one Type ID a known version was bound to holds no code at the tip (its code cell
     // spent with no successor) while 65 live cells still name it, and they are counted. Re-pinned
     // (fix round 2, READ-H3-2 R2): the number counts references, not cells (a cell whose lock and
-    // type both name the lane's set counts twice), so it is called what the column's head calls it.
+    // type both name the lane's set counts twice), so it is called what the column's head calls it;
+    // (R7) a data lane's versions are the registry's pins, deployed or not, so more than its dots
+    // where one has none.
     expect(
       within(document.querySelector('[data-tier="2"]') as HTMLElement).getByText(
-        /On the type lane a version is counted once it was bound to a Type ID; on a data lane, where the registry pins it with that hash type\. A lane's live references are the locks and types of today's live cells that name what the lane counts \(a cell whose lock and type both do counts twice\): on the type lane the Type IDs those versions were bound to, whatever code each holds now, if any: 1,830,780; on a data lane the versions pinned with it: 98,551 by data1, 0 by data2 and 472 by data\./
+        /On the type lane a version is counted once it was bound to a Type ID, and a dot stands at each binding; on a data lane a version is counted where the registry pins it with that hash type, deployed or not, and a dot stands only where its code was first deployed after the hash type's edition\. A lane's live references are the locks and types of today's live cells that name what the lane counts \(a cell whose lock and type both do counts twice\): on the type lane the Type IDs those versions were bound to, whatever code each holds now, if any: 1,830,780; on a data lane the versions the registry pins with it: 98,551 by data1, 0 by data2 and 472 by data\./
       )
     ).toBeInTheDocument();
   });
@@ -530,6 +533,32 @@ describe('HardforksPage', () => {
       expect(within(again).getByText(/^Added CKB-VM/).textContent).toMatch(
         /^Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2\. No cell has referenced a known script version with data2 yet, [\d,]+\sdays on\.$/
       )
+    );
+  });
+
+  it('says the data2 lane and Meepo’s card true together when a cell named a version the registry pins with nothing (H3 R6)', async () => {
+    // polish lane H3, fix round 2 (READ-H3-2 R6): one cell has named a known version with data2,
+    // and the registry pins none with it. The card counts what cells have referenced; the lane
+    // counts the registry's pins and says so, so neither reads as denying the other.
+    const { default: HardforksPage } = await import('@/app/hardforks/page');
+    getHardforksMock.mockResolvedValue({
+      ...mockTimeline,
+      referencedEver: referencedEver.map((ever) =>
+        ever.hashType === 'data2' ? { ...ever, knownVersions: 1 } : ever
+      ),
+    });
+    render(<HardforksPage />);
+    const meepo = await screen.findByRole('article', { name: 'CKB Edition Meepo activated' });
+    expect(within(meepo).getByText(/^Added CKB-VM/).textContent).toBe(
+      'Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. Cells have referenced 1 known script version with data2.'
+    );
+    const svg = await screen.findByRole('img', { name: /Which VM each hash type runs/ });
+    const data2 = svg.querySelector('[data-lane="data2"]') as SVGElement;
+    const words = [...data2.querySelectorAll('text')].map((node) => node.textContent);
+    expect(words).toContain('none registered');
+    expect(words.join(' ')).not.toMatch(/no known script/);
+    expect(data2.querySelector('[data-lane-count] > title')?.textContent).toContain(
+      '0 known versions: the registry pins them with data2, deployed or not'
     );
   });
 
@@ -808,7 +837,7 @@ describe('HardforksPage', () => {
     expect(tier1).not.toHaveTextContent(/data-pinned script runs/);
     expect(tier1).not.toHaveTextContent(/On the type lane a version is counted/);
     expect(target).toHaveTextContent(
-      "A script named by its type hash follows every upgrade: the same code runs on VM0, then VM1, then VM2. A script named by its data hash stays on the VM its hash type pins, so a hardfork never changes how an existing data-pinned script runs. On the type lane a version is counted once it was bound to a Type ID; on a data lane, where the registry pins it with that hash type. A lane's live references are the locks and types of today's live cells that name what the lane counts (a cell whose lock and type both do counts twice): on the type lane the Type IDs those versions were bound to, whatever code each holds now, if any: 1,830,780; on a data lane the versions pinned with it: 98,551 by data1, 0 by data2 and 472 by data."
+      "A script named by its type hash follows every upgrade: the same code runs on VM0, then VM1, then VM2. A script named by its data hash stays on the VM its hash type pins, so a hardfork never changes how an existing data-pinned script runs. On the type lane a version is counted once it was bound to a Type ID, and a dot stands at each binding; on a data lane a version is counted where the registry pins it with that hash type, deployed or not, and a dot stands only where its code was first deployed after the hash type's edition. A lane's live references are the locks and types of today's live cells that name what the lane counts (a cell whose lock and type both do counts twice): on the type lane the Type IDs those versions were bound to, whatever code each holds now, if any: 1,830,780; on a data lane the versions the registry pins with it: 98,551 by data1, 0 by data2 and 472 by data."
     );
   });
 

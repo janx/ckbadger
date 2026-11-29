@@ -676,7 +676,8 @@ export interface HardforkHashTypeLaneF2 {
   hashType: 'type' | 'data1' | 'data2' | 'data';
   /**
    * `type`: the known versions ever bound to a Type ID (polish lane H3, the chain's record). A data
-   * hash type: the known versions with at least one registered reference form of it.
+   * hash type: the known versions with at least one registered reference form of it, deployed or
+   * not (one never deployed, or deployed before the hash type's edition, has no dot; READ-H3-2 R7).
    */
   knownVersions: number;
   /**
