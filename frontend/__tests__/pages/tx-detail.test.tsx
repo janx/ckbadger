@@ -899,8 +899,9 @@ describe('TransactionDetailPage', () => {
     expect(moved.querySelector('[data-flow-end="miner"]')).toBeNull();
     expect(moved).not.toHaveTextContent(/genesis|issued/);
     const net = screen.getByTestId('tx-balance-net');
-    // B4 item 2 (re-pinned on purpose): the occupied change carries its unit
-    expect(net).toHaveTextContent(/^Net0 CKB\+173 Bno fee: nothing paid to the miner$/);
+    // B4 item 2 (re-pinned on purpose): the occupied change carries its unit; re-pinned on purpose
+    // (closing P2-20): the note is the sum's, under it, before the bytes
+    expect(net).toHaveTextContent(/^Net0 CKBno fee: nothing paid to the miner\+173 B$/);
     expect(net).toHaveTextContent('no fee: nothing paid to the miner');
     expect(net).not.toHaveTextContent(/fee, paid|genesis|issued/);
     expect(screen.queryByText(/issued in the genesis block/)).toBeNull();
@@ -961,10 +962,12 @@ describe('TransactionDetailPage', () => {
         `${TX_HASH}: participant ckbDelta "abc"`
       );
       expect(within(moved).queryByTestId('tx-what-moved')).toBeNull();
-      // Balance changes keeps its heading; its body is one error, the table is gone
+      // Balance changes keeps its heading; its body is one error, the table is gone. Re-pinned on
+      // purpose (lane U fix round, F1): the table's tracks read the Net row's sum first, so the
+      // error is the model's own, naming the field (it was the bare BigInt's)
       expect(within(balance).getAllByTestId('activity-read-error')).toHaveLength(1);
       expect(within(balance).getByTestId('activity-read-error')).toHaveTextContent(
-        `Cannot read tx ${TX_HASH}: SyntaxError: Cannot convert abc to a BigInt`
+        `Cannot read tx ${TX_HASH}: ${TX_HASH}: participant ckbDelta "abc"`
       );
       expect(within(balance).queryByRole('table')).toBeNull();
       // The sections that do not read the activity render as always (re-pinned on purpose, lane

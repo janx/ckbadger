@@ -1,0 +1,616 @@
+{
+  "hash": "0x740b6cf3a5701dfb74869735373c2057bd3761b9b6392199a0265512af0b14b1",
+  "status": "committed",
+  "blockNumber": 21117766,
+  "blockHash": "0xf117250b31022004b9d44fdd0892e6d9d89a3d7ce5cd5a95ce3bef00c332efef",
+  "index": 1,
+  "inputsCount": 18,
+  "outputsCount": 1,
+  "fee": "82723",
+  "feeRate": "45203",
+  "txSize": 1830,
+  "cycles": 7061531,
+  "cyclesStatus": "complete",
+  "confirmations": 17716,
+  "isCellbase": false,
+  "timestamp": "2026-11-26T20:08:49.983+00:00",
+  "inputsCapacity": "8600255410383",
+  "outputsCapacity": "8600255327660",
+  "inputsCommonKnowledgeSize": "1134",
+  "outputsCommonKnowledgeSize": "104",
+  "inputs": [
+    {
+      "previousOutput": {
+        "txHash": "0xce10fbc11577b08674acb635a94244250df9972b9631471efc72262a800e0692",
+        "index": 1
+      },
+      "since": "0x0",
+      "capacity": "14010179161",
+      "commonKnowledgeSize": "63",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x23eea53b09a61129aca1a1f70c17b0d1013dad7fc8faa2460e8de662aa7d8839",
+        "index": 0
+      },
+      "since": "0x0",
+      "capacity": "508889053405",
+      "commonKnowledgeSize": "63",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x6dccf50d029a7b89f4db9f2fe22432c441f32dea3df3870b445a3e779afc41ad",
+        "index": 0
+      },
+      "since": "0x0",
+      "capacity": "504872737214",
+      "commonKnowledgeSize": "63",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x6634bc7b97e674c83d08cbcd4e7de339e45e8a1bd979569dc6804de3abf97b29",
+        "index": 0
+      },
+      "since": "0x0",
+      "capacity": "503199742187",
+      "commonKnowledgeSize": "63",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x95ff9b10b286c65a23341db2fbf4b0391f9be3953f760906400fc56c2071e6b8",
+        "index": 0
+      },
+      "since": "0x0",
+      "capacity": "505208216129",
+      "commonKnowledgeSize": "63",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x141c2062f588901f1d24d7837b139c2f747cc8f50dd616f571dcd0a647e3e706",
+        "index": 0
+      },
+      "since": "0x0",
+      "capacity": "503946426989",
+      "commonKnowledgeSize": "63",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0xe983a4e8c233d13e601b26375d67310100a1941587f56a00ffa21188fda0f18e",
+        "index": 0
+      },
+      "since": "0x0",
+      "capacity": "501597038143",
+      "commonKnowledgeSize": "63",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x0edfe6fbdc11b87cad20052b474618f214aac900a89531f1a99ef9036d552261",
+        "index": 5
+      },
+      "since": "0x0",
+      "capacity": "501884403351",
+      "commonKnowledgeSize": "63",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x96e660a2e535e1150ff928e1e11c9057738c821ab7bf48123e3b99aba3e9ccd4",
+        "index": 17
+      },
+      "since": "0x0",
+      "capacity": "510621729895",
+      "commonKnowledgeSize": "63",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x67698b988811e956874c90b30d47dfcb0adc5793200b983322ad7c85b2b4eb88",
+        "index": 6
+      },
+      "since": "0x0",
+      "capacity": "504617466408",
+      "commonKnowledgeSize": "63",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x49e49918537357718719c89258a85b0193ed57f8128b2bf604af4b814d483294",
+        "index": 9
+      },
+      "since": "0x0",
+      "capacity": "504581064881",
+      "commonKnowledgeSize": "63",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x73613a7a2bd1e48de995a71c713987046ff5747c878755bd7b6f952a31d6d927",
+        "index": 4
+      },
+      "since": "0x0",
+      "capacity": "500940026012",
+      "commonKnowledgeSize": "63",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x4fd168c904f0b0c7b230c33fe4d82f7d01669c394c20b64e4317940f10fec5f8",
+        "index": 4
+      },
+      "since": "0x0",
+      "capacity": "507473140278",
+      "commonKnowledgeSize": "63",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x5cce2e2a706018c20bb4192165f1099dfdd2798eda2234e3cb32803ef5c7f192",
+        "index": 13
+      },
+      "since": "0x0",
+      "capacity": "509451485831",
+      "commonKnowledgeSize": "63",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x631d107726e1f41b56ec376a65db4afaf13282a891f9ff27579cd2f52708cb5e",
+        "index": 14
+      },
+      "since": "0x0",
+      "capacity": "503371089397",
+      "commonKnowledgeSize": "63",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x605811151c3a4255f73c5637f87fd15704d140456e18e8b378edc95e2bc756ef",
+        "index": 3
+      },
+      "since": "0x0",
+      "capacity": "506019880630",
+      "commonKnowledgeSize": "63",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x91f92de3e9307c03a95bd605da9cc1e2c21a8f13254630c61a0e347f9eba57a4",
+        "index": 18
+      },
+      "since": "0x0",
+      "capacity": "506130172556",
+      "commonKnowledgeSize": "63",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x2fc29bf44912ac2546d27bff5d3a97d619327b543feee775ac8fd7730ec10c5a",
+        "index": 16
+      },
+      "since": "0x0",
+      "capacity": "503441557916",
+      "commonKnowledgeSize": "63",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    }
+  ],
+  "outputs": [
+    {
+      "display": null,
+      "capacity": "8600255327660",
+      "commonKnowledgeSize": "104",
+      "cellType": "nervos-dao",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "type": {
+        "codeHash": "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e",
+        "hashType": "type",
+        "args": "0x"
+      },
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "status": "live",
+      "consumedByTx": null,
+      "isChange": false,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    }
+  ],
+  "scriptGroups": [
+    {
+      "scriptHash": "0x90cee50cfdb5c5a387ff79e7da8edb77d56209f516d1297841e96840baec3c17",
+      "kind": "lock",
+      "ran": true,
+      "inputIndices": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17],
+      "outputIndices": [],
+      "witnessIndex": 0,
+      "script": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "cycles": "7034600"
+    },
+    {
+      "scriptHash": "0xcc77c4deac05d68ab5b26828f0bf4565a8d73113d7bb7e92b8362b8a74e58e58",
+      "kind": "type",
+      "ran": true,
+      "inputIndices": [],
+      "outputIndices": [0],
+      "witnessIndex": 0,
+      "script": {
+        "codeHash": "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e",
+        "hashType": "type",
+        "args": "0x"
+      },
+      "cycles": "26931"
+    },
+    {
+      "scriptHash": "0x90cee50cfdb5c5a387ff79e7da8edb77d56209f516d1297841e96840baec3c17",
+      "kind": "lock",
+      "ran": false,
+      "inputIndices": [],
+      "outputIndices": [0],
+      "witnessIndex": null,
+      "script": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x000186d1a437cb7a28553b9c9713455ac24080edda84"
+      },
+      "cycles": null
+    }
+  ],
+  "witnessDetails": [
+    {
+      "index": 0,
+      "size": 527,
+      "kind": "witness_args",
+      "fields": [
+        {
+          "name": "table header",
+          "start": 0,
+          "end": 16,
+          "hex": "0x0f020000100000006801000068010000"
+        },
+        {
+          "name": "lock",
+          "start": 16,
+          "end": 360,
+          "hex": "0x5401000002ee10557628fbc18a973aa518aa707de47759e2c89535d8ceeb45a82c28763a9bef314f1bb19062a87ddc2027d8adcc2c769651793adb1ad4e0e20bcec498fc8aead2ca7bbe422ec14d87d78f1e3494f676480d3545defc5da71e16d328d8d35d2ee506dfcf15b420cda5fd02674c6789ce42f3d0134cf7ec7aa9b5ba20a46cc6d280d9320d7862ad09b32103900596a08ba01a51863a8aac3f5ac1969360ae301d000000007b2274797065223a22776562617574686e2e676574222c226368616c6c656e6765223a224f4755324d6a566c59325a6c597a4135596d45794e5752695954566d59324a694e6a637a4d325177596a566a4e6d51305a6a59314e5463344e5441344d5463314e6a686d4f47566b4e544e6a4e7a56684d3246684d67222c226f726967696e223a2268747470733a2f2f6170702e6a6f792e6964222c2263726f73734f726967696e223a66616c73657d"
+        },
+        {
+          "name": "outputType",
+          "start": 360,
+          "end": 527,
+          "hex": "0xa3000000a3000000100000001400000016000000000000070001890000004c4f585158cd7a4b1a453297abae9cd3d084ce74e432514b23a0e17215196495e253b5811eff007375626b65790000000000000000000000000000000000000000000000005027a07d6e86c27593eba361a62bfcb7591992e0d5234729c10eb640adb961e79a50d0ff7c49280ff56ea46be574b1e95c8356931c5b33288fe256d3798e8a5edbc74fa5"
+        }
+      ]
+    }
+  ],
+  "witnesses": [
+    "0x0f0200001000000068010000680100005401000002ee10557628fbc18a973aa518aa707de47759e2c89535d8ceeb45a82c28763a9bef314f1bb19062a87ddc2027d8adcc2c769651793adb1ad4e0e20bcec498fc8aead2ca7bbe422ec14d87d78f1e3494f676480d3545defc5da71e16d328d8d35d2ee506dfcf15b420cda5fd02674c6789ce42f3d0134cf7ec7aa9b5ba20a46cc6d280d9320d7862ad09b32103900596a08ba01a51863a8aac3f5ac1969360ae301d000000007b2274797065223a22776562617574686e2e676574222c226368616c6c656e6765223a224f4755324d6a566c59325a6c597a4135596d45794e5752695954566d59324a694e6a637a4d325177596a566a4e6d51305a6a59314e5463344e5441344d5463314e6a686d4f47566b4e544e6a4e7a56684d3246684d67222c226f726967696e223a2268747470733a2f2f6170702e6a6f792e6964222c2263726f73734f726967696e223a66616c73657da3000000a3000000100000001400000016000000000000070001890000004c4f585158cd7a4b1a453297abae9cd3d084ce74e432514b23a0e17215196495e253b5811eff007375626b65790000000000000000000000000000000000000000000000005027a07d6e86c27593eba361a62bfcb7591992e0d5234729c10eb640adb961e79a50d0ff7c49280ff56ea46be574b1e95c8356931c5b33288fe256d3798e8a5edbc74fa5"
+  ],
+  "witnessesAvailable": true,
+  "headerDeps": [],
+  "cellbaseWitness": null,
+  "pays": null,
+  "feePaidBy": [
+    {
+      "lockHash": "0x90cee50cfdb5c5a387ff79e7da8edb77d56209f516d1297841e96840baec3c17",
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+      "outflow": "82723"
+    }
+  ],
+  "activity": {
+    "txHash": "0x740b6cf3a5701dfb74869735373c2057bd3761b9b6392199a0265512af0b14b1",
+    "blockNumber": 21117766,
+    "txIndex": 1,
+    "timestamp": "1795723729983",
+    "isCellbase": false,
+    "value": "0",
+    "protocolActions": [
+      {
+        "protocol": "dao",
+        "protocolName": "Nervos DAO",
+        "action": "deposit",
+        "metadata": {
+          "capacity": "8600255327660",
+          "lockHash": "90cee50cfdb5c5a387ff79e7da8edb77d56209f516d1297841e96840baec3c17"
+        }
+      }
+    ],
+    "typeCalls": [],
+    "lockCalls": [],
+    "recognizedTypes": [
+      {
+        "typeCodeHash": "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e",
+        "typeHashType": "type",
+        "scriptName": "Nervos DAO",
+        "scriptNameBy": null
+      }
+    ],
+    "participants": [
+      {
+        "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxrdrfphedazs4fmnjt3x326cfqgpmw6ssqkjpah",
+        "lockHash": "0x90cee50cfdb5c5a387ff79e7da8edb77d56209f516d1297841e96840baec3c17",
+        "lockHashPrefix": null,
+        "lockKind": "JoyID",
+        "lockKindBy": null,
+        "roles": [],
+        "ckbDelta": "-82723",
+        "usedDelta": "-103000000000",
+        "itemDeltas": [],
+        "tags": 280,
+        "sent": true
+      }
+    ],
+    "participantCount": 1,
+    "partyIds": [["0x90cee50cfdb5c5a387ff79e7da8edb77d56209f5", 280]],
+    "feePayer": "0x90cee50cfdb5c5a387ff79e7da8edb77d56209f516d1297841e96840baec3c17",
+    "items": []
+  }
+}

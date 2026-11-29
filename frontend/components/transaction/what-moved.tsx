@@ -1,11 +1,12 @@
 'use client';
-import { useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import Link from '@/components/ui/link';
 import { ClassMark } from '@/components/ui/class-mark';
 import { CompositionBadge } from '@/components/ui/composition-mark';
 import { LockWordsView, partyLock } from '@/components/ui/lock-kind';
 import { TapOrHoverHint } from '@/components/ui/tap-or-hover-hint';
 import { TerminalPanel } from '@/components/ui/terminal-panel';
+import { FoldToggle } from '@/components/ui/fold-toggle';
 import { identityWords } from '@/lib/identity-words';
 import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import { ParticipantRefView } from '@/components/participant-ref';
@@ -18,6 +19,7 @@ import {
   getTokenDetailHref,
 } from '@/lib/detail-routes';
 import { formatCount } from '@/lib/format-count';
+import { unitNode } from '@/components/ui/units';
 import {
   daoStepsOf,
   type DaoStep,
@@ -35,6 +37,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { shortenHash, type ShortSize } from '@/lib/shorten';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
 import { ROW_LINE_PX } from '@/lib/type-metrics';
+import { partyIdentity } from '@/lib/tx-detail-model';
 
 /** What the page lights in the cells diagram when a flow's party or asset is hovered. */
 export type WhatMovedHover =
@@ -129,10 +132,10 @@ function ribbonLook(
   };
 }
 
-/** An end's identity in its side: a party by its lock, a terminal by its kind. */
-function endKey(end: FlowEnd): string {
+/** An end's identity in its side: a party by its identity (`partyIdentity`), a terminal by its kind. */
+function endKey(end: FlowEnd, flow: TxFlow): string {
   return end.t === 'party'
-    ? `party:${end.party.lockHash ?? end.party.lockHashPrefix ?? end.party.address}`
+    ? `party:${partyIdentity(end.party, `What moved, the ${flow.key} flow`)}`
     : end.t;
 }
 
@@ -216,7 +219,7 @@ function terminalWords(end: FlowEnd): { who: string; role: string } {
 
 /**
  * One end of a flow as text: a party (its address and lock kind, then its amount), or a terminal.
- * The `more` end is a button that unfolds its side.
+ * The `more` end is the control that opens its side (`fold`).
  */
 function EndText({
   asset,
@@ -224,7 +227,7 @@ function EndText({
   align,
   size,
   daoStep,
-  onExpand,
+  fold,
 }: {
   asset: FlowAsset;
   end: FlowEnd;
@@ -232,7 +235,8 @@ function EndText({
   size: ShortSize;
   /** A party's Nervos DAO steps here (`daoStepsOf`), each on its own line under its CKB amount. */
   daoStep: (party: ParticipantInfo) => DaoStep[] | null;
-  onExpand?: () => void;
+  /** The side's fold, which a `more` end opens. */
+  fold: PartiesFold;
 }) {
   const alignClass = align === 'right' ? 'text-right' : 'text-left';
   if (end.t === 'party') {
@@ -305,14 +309,110 @@ function EndText({
     return (
       <button
         type="button"
-        onClick={onExpand}
+        // the fold's folded control (READ-U U9): it says it is folded and what it opens; opened,
+        // the side's "fewer" (FoldToggle) is its way back, and the focus goes there
         aria-expanded={false}
-        className={cn('hover:text-jade leading-row block min-w-0', alignClass)}
+        aria-controls={fold.id}
+        onClick={() => fold.onToggle(true)}
+        className={cn('hover:text-jade leading-row relative block min-w-0', HIT_AREA, alignClass)}
       >
         {body}
       </button>
     );
   return <div className={cn('leading-row min-w-0', alignClass)}>{body}</div>;
+}
+
+/**
+ * A fold control's hit area, its own and not its line's: a box centred on it, at least 32 px high
+ * and wide below 640 and 24 px from it, laid over the line without moving it (FoldToggle's inline
+ * form's, docs/RESPONSIVE_LAYOUT.md: a row's inline toggle).
+ */
+const HIT_AREA =
+  "before:absolute before:left-1/2 before:top-1/2 before:h-8 before:w-full before:min-w-8 before:-translate-x-1/2 before:-translate-y-1/2 before:content-[''] sm:before:h-6 sm:before:min-w-6";
+
+/** A fold of parties in What moved: whether it is open, the id of what it opens, its press. */
+interface PartiesFold {
+  open: boolean;
+  id: string;
+  onToggle: (open: boolean) => void;
+}
+
+/**
+ * A fold of parties (a flow's side; the parties with no change) in the page's one grammar of folds
+ * (READ-U U9, FoldToggle): its control says which way it goes and is pointed at what it opens
+ * (`aria-controls`, this fold's `id`), and the focus stays on the fold's control both ways. A
+ * side's folded control is its `more` end, a node of the figure, and its way back FoldToggle's
+ * "fewer" under the side: where a press swaps the one for the other, the focus goes to the one
+ * drawn now, never to the page.
+ */
+function usePartiesFold(): PartiesFold {
+  const id = useId();
+  const [open, setOpen] = useState(false);
+  const pressed = useRef(false);
+  useLayoutEffect(() => {
+    if (!pressed.current) return;
+    pressed.current = false;
+    if (document.activeElement?.getAttribute('aria-controls') === id) return;
+    const control = Array.from(document.querySelectorAll<HTMLElement>('[aria-controls]')).find(
+      (c) => c.getAttribute('aria-controls') === id
+    );
+    if (!control) throw new Error(`What moved: a fold of parties (${id}) pressed draws no control`);
+    control.focus();
+  }, [open, id]);
+  return {
+    open,
+    id,
+    onToggle: (o) => {
+      pressed.current = true;
+      setOpen(o);
+    },
+  };
+}
+
+/** How many parties a side's fold holds when folded (`foldEnds`'s `more` end); 0 where none. */
+function foldedCount(ends: readonly FlowEnd[]): number {
+  const more = foldEnds(ends, false).find((e) => e.t === 'more');
+  return more ? more.count : 0;
+}
+
+/**
+ * A side's way back where its fold is open (READ-U U9): FoldToggle's "fewer", under the side's
+ * words (`inset`: past the ends' bars, a ribbon end's 4 px bar and 12 px gap, a list end's 3 px rule
+ * and 10 px).
+ */
+function SideFewer({
+  ends,
+  fold,
+  align,
+  inset,
+}: {
+  ends: readonly FlowEnd[];
+  fold: PartiesFold;
+  align: 'left' | 'right';
+  inset: 'pl-4' | 'pr-4' | 'pl-[13px]';
+}) {
+  const count = foldedCount(ends);
+  if (!fold.open || count === 0) return null;
+  return (
+    <div
+      data-side-fewer=""
+      className={cn(
+        'leading-row text-small pt-1',
+        align === 'right' ? 'text-right' : 'text-left',
+        inset
+      )}
+    >
+      <FoldToggle
+        form="inline"
+        open
+        controls={fold.id}
+        onToggle={fold.onToggle}
+        count={count}
+        singular="party"
+        plural="parties"
+      />
+    </div>
+  );
 }
 
 /**
@@ -474,15 +574,12 @@ function RibbonStrip({
   daoStep: (party: ParticipantInfo) => DaoStep[] | null;
   onHover?: (hover: WhatMovedHover | null) => void;
 }) {
-  const [expanded, setExpanded] = useState<{ from: boolean; to: boolean }>({
-    from: false,
-    to: false,
-  });
+  const folds = { from: usePartiesFold(), to: usePartiesFold() };
   const [fieldRef, fieldWidth] = useElementWidth<HTMLDivElement>(1);
   const [plateRef, plateWidth] = useElementWidth<HTMLDivElement>(1);
-  const from = foldEnds(flow.from, expanded.from);
-  const to = foldEnds(flow.to, expanded.to);
-  const keyOf = (ends: FlowEnd[]) => ends.map((e) => endKey(e)).join(',');
+  const from = foldEnds(flow.from, folds.from.open);
+  const to = foldEnds(flow.to, folds.to.open);
+  const keyOf = (ends: FlowEnd[]) => ends.map((e) => endKey(e, flow)).join(',');
   const [fromRef, fromHeights] = useEndHeights(from.length, keyOf(from));
   const [toRef, toHeights] = useEndHeights(to.length, keyOf(to));
   const fromSlots = endSlots(from.map((_, i) => fromHeights[i] ?? 0));
@@ -512,7 +609,7 @@ function RibbonStrip({
       const yB = towardsPlate ? yPlate : yNode;
       const cx = (x1 + x2) / 2;
       return (
-        <g key={`${endKey(end)}:${i}`} data-ribbon={end.t}>
+        <g key={`${endKey(end, flow)}:${i}`} data-ribbon={end.t}>
           <path
             d={`M ${x1} ${yA} C ${cx} ${yA} ${cx} ${yB} ${x2} ${yB}`}
             fill="none"
@@ -533,48 +630,61 @@ function RibbonStrip({
     });
   };
   const column = (s: Side, which: 'from' | 'to') => (
-    <div className="relative min-w-0" style={{ height }} data-flow-side={which}>
-      {s.ends.map((end, i) => {
-        const color = endColor(flow.asset, end);
-        const terminal = end.t !== 'party';
-        return (
-          <div
-            key={`${endKey(end)}:${i}`}
-            data-flow-end={end.t}
-            data-weight={s.weights[i]}
-            className={cn(
-              'absolute inset-x-0 flex items-stretch gap-3',
-              which === 'from' ? 'flex-row-reverse' : 'flex-row'
-            )}
-            style={{ top: s.tops[i], height: s.heights[i] }}
-            onMouseEnter={() => end.t === 'party' && onHover?.({ t: 'party', party: end.party })}
-            onMouseLeave={() => end.t === 'party' && onHover?.(null)}
-            onFocus={() => end.t === 'party' && onHover?.({ t: 'party', party: end.party })}
-            onBlur={() => end.t === 'party' && onHover?.(null)}
-          >
-            <span
-              aria-hidden="true"
-              className={cn('w-1 shrink-0', terminal && 'border border-dashed')}
-              style={terminal ? { borderColor: color } : { background: color, opacity: 0.9 }}
-            />
-            {/* its lines, measured (not stretched to the slot): the slot is as tall as they are */}
+    <div className="min-w-0">
+      <div
+        id={folds[which].id}
+        className="relative min-w-0"
+        style={{ height }}
+        data-flow-side={which}
+      >
+        {s.ends.map((end, i) => {
+          const color = endColor(flow.asset, end);
+          const terminal = end.t !== 'party';
+          return (
             <div
-              ref={(which === 'from' ? fromRef : toRef)(i)}
-              data-end-lines=""
-              className="min-w-0 flex-1 self-start py-0.5"
+              key={`${endKey(end, flow)}:${i}`}
+              data-flow-end={end.t}
+              data-weight={s.weights[i]}
+              className={cn(
+                'absolute inset-x-0 flex items-stretch gap-3',
+                which === 'from' ? 'flex-row-reverse' : 'flex-row'
+              )}
+              style={{ top: s.tops[i], height: s.heights[i] }}
+              onMouseEnter={() => end.t === 'party' && onHover?.({ t: 'party', party: end.party })}
+              onMouseLeave={() => end.t === 'party' && onHover?.(null)}
+              onFocus={() => end.t === 'party' && onHover?.({ t: 'party', party: end.party })}
+              onBlur={() => end.t === 'party' && onHover?.(null)}
             >
-              <EndText
-                asset={flow.asset}
-                end={end}
-                align={which === 'from' ? 'right' : 'left'}
-                size="row"
-                daoStep={daoStep}
-                onExpand={() => setExpanded((e) => ({ ...e, [which]: true }))}
+              <span
+                aria-hidden="true"
+                className={cn('w-1 shrink-0', terminal && 'border border-dashed')}
+                style={terminal ? { borderColor: color } : { background: color, opacity: 0.9 }}
               />
+              {/* its lines, measured (not stretched to the slot): the slot is as tall as they are */}
+              <div
+                ref={(which === 'from' ? fromRef : toRef)(i)}
+                data-end-lines=""
+                className="min-w-0 flex-1 self-start py-0.5"
+              >
+                <EndText
+                  asset={flow.asset}
+                  end={end}
+                  align={which === 'from' ? 'right' : 'left'}
+                  size="row"
+                  daoStep={daoStep}
+                  fold={folds[which]}
+                />
+              </div>
             </div>
-          </div>
-        );
-      })}
+          );
+        })}
+      </div>
+      <SideFewer
+        ends={which === 'from' ? flow.from : flow.to}
+        fold={folds[which]}
+        align={which === 'from' ? 'right' : 'left'}
+        inset={which === 'from' ? 'pr-4' : 'pl-4'}
+      />
     </div>
   );
   return (
@@ -618,38 +728,43 @@ function ListStrip({
   daoStep: (party: ParticipantInfo) => DaoStep[] | null;
   onHover?: (hover: WhatMovedHover | null) => void;
 }) {
-  const [expanded, setExpanded] = useState<{ from: boolean; to: boolean }>({
-    from: false,
-    to: false,
-  });
+  const folds = { from: usePartiesFold(), to: usePartiesFold() };
   // the list is drawn at 1024 too (the transaction's 640 px column), beside the summary, the
   // balances and the tiles, which write the same parties at the row size: tight only below sm (R9)
   const size = useTightBelowSm();
   const list = (ends: FlowEnd[], which: 'from' | 'to') => (
-    <ul data-flow-side={which} className="flex flex-col gap-1.5">
-      {ends.map((end, i) => (
-        <li
-          key={end.t === 'party' ? (end.party.address ?? end.party.lockHashPrefix ?? i) : end.t}
-          data-flow-end={end.t}
-          className={cn('border-l-[3px] pl-2.5', end.t !== 'party' && 'border-dashed')}
-          style={{ borderColor: endColor(flow.asset, end) }}
-          onMouseEnter={() => end.t === 'party' && onHover?.({ t: 'party', party: end.party })}
-          onMouseLeave={() => end.t === 'party' && onHover?.(null)}
-        >
-          <EndText
-            asset={flow.asset}
-            end={end}
-            align="left"
-            size={size}
-            daoStep={daoStep}
-            onExpand={() => setExpanded((e) => ({ ...e, [which]: true }))}
-          />
-        </li>
-      ))}
-    </ul>
+    <div className="min-w-0">
+      <ul id={folds[which].id} data-flow-side={which} className="flex flex-col gap-1.5">
+        {ends.map((end) => (
+          <li
+            key={endKey(end, flow)}
+            data-flow-end={end.t}
+            className={cn('border-l-[3px] pl-2.5', end.t !== 'party' && 'border-dashed')}
+            style={{ borderColor: endColor(flow.asset, end) }}
+            onMouseEnter={() => end.t === 'party' && onHover?.({ t: 'party', party: end.party })}
+            onMouseLeave={() => end.t === 'party' && onHover?.(null)}
+          >
+            <EndText
+              asset={flow.asset}
+              end={end}
+              align="left"
+              size={size}
+              daoStep={daoStep}
+              fold={folds[which]}
+            />
+          </li>
+        ))}
+      </ul>
+      <SideFewer
+        ends={which === 'from' ? flow.from : flow.to}
+        fold={folds[which]}
+        align="left"
+        inset="pl-[13px]"
+      />
+    </div>
   );
-  const from = foldEnds(flow.from, expanded.from);
-  const to = foldEnds(flow.to, expanded.to);
+  const from = foldEnds(flow.from, folds.from.open);
+  const to = foldEnds(flow.to, folds.to.open);
   // the step is the list form's ribbon: through a flow that reached no party it carries the fee
   // alone and has the fee's look, its grey and its dash (closing P1-1)
   const step = feeOnlyFlow(flow)
@@ -712,24 +827,24 @@ export function WhatMoved({
   // the parties' ids at the row size, tight only below sm, as the strips write them
   const size = useTightBelowSm();
   const flows = txFlows({ hash, activity, fee, compensation });
-  // the owners of a Nervos DAO step who are no end of any flow: their CKB did not change (lane
-  // exactness, part B6)
-  const ends = new Set(
-    flows.flatMap((flow) =>
-      [...flow.from, ...flow.to].flatMap((end) =>
-        end.t === 'party'
-          ? [end.party.lockHash]
-          : end.t === 'more'
-            ? end.ends.flatMap((e) => (e.t === 'party' ? [e.party.lockHash] : []))
-            : []
-      )
-    )
-  );
-  const unmoved = activity.participants.flatMap((party) => {
-    if (party.lockHash === null || ends.has(party.lockHash)) return [];
+  // the parties no flow draws (lane U fix round, F1: every party of the transaction is said in What
+  // moved): what is true of each, in the site's words for it
+  const unflowed = partiesInNoFlow(hash, activity, flows);
+  // the owners of a Nervos DAO step whose CKB did not change (lane exactness, part B6), each
+  // step under its owner
+  const unmoved = unflowed.flatMap((party) => {
     const steps = daoStepsOf(activity, party);
     return steps ? [{ party, steps }] : [];
   });
+  // a party whose cells' occupied bytes changed with nothing else, and took no DAO step: "no CKB
+  // moved for" is true of it, on its own line (READ-U U4: it stood in the DAO steps' block)
+  const bytesOnly = unflowed.filter(
+    (party) => !daoStepsOf(activity, party) && BigInt(party.usedDelta) !== BigInt(0)
+  );
+  // the parties nothing of which changed: the feed's words for them, "with no change"
+  const unchanged = unflowed.filter(
+    (party) => !daoStepsOf(activity, party) && BigInt(party.usedDelta) === BigInt(0)
+  );
   const form: 'ribbons' | 'list' =
     width === null || width >= RIBBON_FORM_MIN_W ? 'ribbons' : 'list';
   const Strip = form === 'ribbons' ? RibbonStrip : ListStrip;
@@ -754,7 +869,10 @@ export function WhatMoved({
         {unmoved.length > 0 && (
           <div data-dao-steps-unmoved="" className="py-4">
             {unmoved.map(({ party, steps }) => (
-              <div key={party.lockHash!} className="leading-row min-w-0">
+              <div
+                key={partyIdentity(party, `transaction ${hash}`)}
+                className="leading-row min-w-0"
+              >
                 <span className="text-text text-small">no CKB moved for </span>
                 <ParticipantRefView participant={party} size={size} compact quiet look="inline" />
                 {steps.map((step, i) => (
@@ -777,7 +895,116 @@ export function WhatMoved({
             ))}
           </div>
         )}
+        {/* a party whose cells' occupied bytes changed and nothing else (lane U fix round, F1):
+            the words true of it, on its own line, nothing under them (its bytes are the balance
+            table's); never in the DAO steps' block, which is the step owners' (READ-U U4) */}
+        {bytesOnly.length > 0 && (
+          <div data-bytes-only="" className="py-4">
+            {bytesOnly.map((party) => (
+              <div
+                key={partyIdentity(party, `transaction ${hash}`)}
+                className="leading-row min-w-0"
+              >
+                <span className="text-text text-small">no CKB moved for </span>
+                <ParticipantRefView participant={party} size={size} compact quiet look="inline" />
+              </div>
+            ))}
+          </div>
+        )}
+        {unchanged.length > 0 && <NoChange parties={unchanged} size={size} />}
       </div>
     </TerminalPanel>
+  );
+}
+
+/**
+ * The parties no flow draws (lane U fix round, F1): a party is an end of a flow where its CKB or an
+ * item of it changed, so the rest changed neither. A party stating a change no flow drew (an item
+ * delta of zero, which Layer 2 never records) is an upstream fault, refused with the transaction
+ * named.
+ */
+function partiesInNoFlow(
+  hash: string,
+  activity: GlobalActivity,
+  flows: readonly TxFlow[]
+): ParticipantInfo[] {
+  const where = `transaction ${hash}`;
+  const ends = new Set(
+    flows.flatMap((flow) =>
+      [...flow.from, ...flow.to].flatMap((end) =>
+        end.t === 'party'
+          ? [partyIdentity(end.party, where)]
+          : end.t === 'more'
+            ? end.ends.flatMap((e) => (e.t === 'party' ? [partyIdentity(e.party, where)] : []))
+            : []
+      )
+    )
+  );
+  return activity.participants.filter((party) => {
+    if (ends.has(partyIdentity(party, where))) return false;
+    if (BigInt(party.ckbDelta) !== BigInt(0) || party.itemDeltas.length > 0)
+      throw new Error(
+        `${hash}: party ${partyIdentity(party, where)} states a change (${party.ckbDelta} shannons, ${party.itemDeltas.length} items) no flow draws`
+      );
+    return true;
+  });
+}
+
+/**
+ * The parties nothing of which changed (lane U fix round, F1): no CKB, no occupied byte, no item,
+ * no Nervos DAO step. The feed's words for them, "with no change" (polish lane O, the feed's fold of
+ * the parties that changed nothing), counted, then each party by its address and lock as the ends
+ * name theirs; more than six fold behind the ends' own "N more parties" (`foldEnds`), which opens
+ * them in place. B6's "no CKB moved for" is another state (something happened to the party) and
+ * keeps its words.
+ */
+function NoChange({ parties, size }: { parties: readonly ParticipantInfo[]; size: ShortSize }) {
+  const fold = usePartiesFold();
+  const all = parties.map((party) => ({ t: 'party' as const, party, amount: BigInt(0) }));
+  const ends = foldEnds(all, fold.open);
+  const folded = foldedCount(all);
+  return (
+    <div data-no-change="" className="leading-row text-small min-w-0 py-4">
+      <span data-no-change-words="" className="text-text">
+        {unitNode(formatCount(parties.length, 'participant'))} with no change
+      </span>
+      <ul id={fold.id} className="flex flex-wrap gap-x-4 gap-y-0.5">
+        {ends.map((end) => {
+          // the fold's control is drawn last, after the parties, in both states (below)
+          if (end.t === 'more') return null;
+          if (end.t !== 'party') throw new Error('a party with no change is a party');
+          const lock = partyLock(end.party);
+          return (
+            <li
+              key={partyIdentity(end.party, 'What moved, a party with no change')}
+              className="min-w-0"
+            >
+              <ParticipantRefView participant={end.party} size={size} compact quiet look="inline" />
+              {lock && (
+                <>
+                  {' '}
+                  <LockWordsView words={lock} size={size} />
+                </>
+              )}
+            </li>
+          );
+        })}
+        {/* the fold's one control, last in both states so it stays mounted (and keeps the focus):
+            "+3 more parties", then "fewer" (READ-U U9: the page's inline fold) */}
+        {folded > 0 && (
+          <li key="fold">
+            <FoldToggle
+              form="inline"
+              open={fold.open}
+              controls={fold.id}
+              onToggle={fold.onToggle}
+              count={folded}
+              singular="party"
+              plural="parties"
+            />
+          </li>
+        )}
+      </ul>
+    </div>
   );
 }

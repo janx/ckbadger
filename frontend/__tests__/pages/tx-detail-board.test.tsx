@@ -702,9 +702,10 @@ describe('Transaction board, tier 1', () => {
     expect(table).toHaveTextContent('−502 B');
     expect(table).not.toHaveTextContent('502.00000000');
     // re-pinned on purpose (polish lane H2, one fact, once): the Net row keeps its place and says
-    // its sum in words, the fee's figure being the status strip's
+    // its sum in words, the fee's figure being the status strip's; re-pinned on purpose (closing
+    // P2-20): what the sum is stands under it, before the bytes, never after them
     expect(screen.getByTestId('tx-balance-net')).toHaveTextContent(
-      'Netminus the fee+26 Bpaid to the miner'
+      'Netminus the feepaid to the miner+26 B'
     );
   });
 });
@@ -752,7 +753,8 @@ describe('Transaction board, the status strip (lane D2)', () => {
     const tier1 = container.querySelector('[data-tier="1"]') as HTMLElement;
     expect(tier1.querySelector('aside')).toBeNull();
     expect(tier1.className).not.toMatch(/280px|col-start|row-span/);
-    for (const name of ['What moved', 'Balance changes', 'Cells 1 in → 1 out'])
+    // re-pinned on purpose (lane U fix round, F1): Balance changes stands in the evidence tier now
+    for (const name of ['What moved', 'Cells 1 in → 1 out'])
       expect(
         (await screen.findByRole('heading', { name })).closest('[data-tier="1"] > *')!.className
       ).not.toMatch(/col-start/);
@@ -2124,5 +2126,32 @@ describe('What moved (the asset flows, review 2026-11-03 v2)', () => {
     expect(screen.getByTestId('tx-io-output-0')).toHaveClass('quiet');
     fireEvent.mouseLeave(giver);
     expect(screen.getByTestId('tx-io-output-0')).not.toHaveClass('quiet');
+  });
+});
+
+// Lane U fix round, F1 (board 4, ask 1, ruled "(b)"; the lead's decision on lane U's question 1):
+// tier 1 keeps What moved, which now names every party; Balance changes stands in the evidence
+// tier, after What moved and the cells, under its heading and one line that says what it adds (the
+// bytes of state each party's cells gained or released, beside its CKB to the shannon and its
+// items), designed there: its rules end where its columns end.
+describe('Balance changes stands in the evidence tier (lane U fix round, F1)', () => {
+  it('draws the table in tier 2, under its heading and its line, and nothing of it in tier 1', async () => {
+    render(<TransactionDetailPage />);
+    const table = await screen.findByRole('table', { name: 'Balance changes by participant' });
+    const tier1 = document.querySelector('[data-tier="1"]')!;
+    const tier2 = document.querySelector('[data-tier="2"]')!;
+    expect(tier2).toContainElement(table);
+    expect(tier1).not.toContainElement(table);
+    expect(within(tier1 as HTMLElement).queryByText(/balance changes/i)).toBeNull();
+    const section = table.closest('section')!;
+    expect(within(section).getByRole('heading', { level: 2 })).toHaveTextContent(
+      /^Balance changes$/
+    );
+    expect(section).toHaveTextContent(
+      'Each party’s change written whole: its CKB to the shannon, the bytes of state its cells gained or released, and its items.'
+    );
+    // the evidence tier's first section: what tier 1's What moved leads to
+    const sections = Array.from(tier2.querySelectorAll('section, [data-testid="tx-witness-tab"]'));
+    expect(sections[0]).toBe(section);
   });
 });
