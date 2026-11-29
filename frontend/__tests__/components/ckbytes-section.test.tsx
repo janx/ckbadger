@@ -1,6 +1,9 @@
 // Re-pinned on purpose (lists lane P3: the three DAO figures of the home page each say what they
 // count): the allocation's DAO part is "DAO free", the DAO cells' free CKB, beside "in all DAO
 // cells" (it was "Nervos DAO" and "locked"); the DAO block's figure is "in deposit cells".
+// Re-pinned on purpose again (polish lane V, V2: the owner's ruling on board 8's ask 6): the part
+// is "free in the DAO" (beside "Free", "DAO free" read as "free of the DAO"), its note "… in DAO
+// cells, … of it withdrawing", so the deposit cells' figure below reads as the rest.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { act, fireEvent, render, screen, waitFor, within } from '@/__tests__/utils/test-utils';
@@ -224,7 +227,7 @@ describe('CkbytesSection', () => {
     expect(body.children).toHaveLength(3);
     expect(allocation).toContainElement(screen.getByTestId('ckbytes-circulating'));
     expect(allocation).toContainElement(screen.getByRole('img', { name: /^Knowledge/ }));
-    expect(allocation).toContainElement(screen.getByRole('button', { name: /^DAO free/ }));
+    expect(allocation).toContainElement(screen.getByRole('button', { name: /^free in the DAO/ }));
     expect(allocation).toHaveClass('lg:col-start-1', 'lg:row-start-1', 'xl:col-span-3');
     expect(note).toBe(screen.getByRole('complementary', { name: 'Note' }));
     expect(note.tagName).toBe('ASIDE');
@@ -270,9 +273,10 @@ describe('CkbytesSection', () => {
     render(<CkbytesSection />);
     const bar = await screen.findByRole('img', {
       // lane exactness, part B2: of 49,868,783,034.50933125 CKB circulating, free 41,499,405,173.07133425 is
-      // 83.2172…%, 83.21% (half up 83.22%), DAO free 8,218,243,616.437997 16.4797…%, 16.47% (half up
-      // 16.48%); knowledge 151,134,245 is 0.3030…%, 0.30% either way
-      name: 'Knowledge 0.30 percent, free 83.21 percent, DAO free 16.47 percent',
+      // 83.2172…%, 83.21% (half up 83.22%), free in the DAO 8,218,243,616.437997 16.4797…%, 16.47%
+      // (half up 16.48%); knowledge 151,134,245 is 0.3030…%, 0.30% either way (re-pinned on purpose,
+      // lane V, V2: the DAO part's name, it was "DAO free")
+      name: 'Knowledge 0.30 percent, free 83.21 percent, free in the DAO 16.47 percent',
     });
     expect(bar.querySelector('[data-segment="knowledge"]')).toHaveClass('bg-jade');
     expect(bar.querySelector('[data-segment="knowledge"]')).not.toHaveClass('min-w-[3px]');
@@ -308,9 +312,11 @@ describe('CkbytesSection', () => {
       'Free41.49B CKB83.21%'
     );
     // The DAO part is the DAO cells' free capacity; their whole capacity is context only.
-    expect(document.querySelector('[data-legend="DAO free"]')).toHaveTextContent(
-      // compact, cut (R5, re-pinned on purpose: the DAO's free part was 8.22B, rounded up)
-      'DAO free8.21B CKB16.47% · 8.22B in all DAO cells'
+    expect(document.querySelector('[data-legend="free in the DAO"]')).toHaveTextContent(
+      // compact, cut (R5, re-pinned on purpose: the DAO's free part was 8.22B, rounded up); re-pinned
+      // on purpose (lane V, V2): the name and the note's words (it was "DAO free8.21B CKB16.47% ·
+      // 8.22B in all DAO cells")
+      'free in the DAO8.21B CKB16.47% · 8.22B in DAO cells, 91.63M of it withdrawing'
     );
   });
 
@@ -321,7 +327,7 @@ describe('CkbytesSection', () => {
   it('keeps each part of a legend item whole: the item wraps between its parts', async () => {
     render(<CkbytesSection />);
     await screen.findByRole('img', { name: /^Knowledge/ });
-    for (const name of ['Knowledge', 'Free', 'DAO free']) {
+    for (const name of ['Knowledge', 'Free', 'free in the DAO']) {
       const item = document.querySelector(`[data-legend="${name}"]`) as HTMLElement;
       const [swatch, parts] = Array.from(item.children) as HTMLElement[];
       expect(swatch).toHaveAttribute('aria-hidden', 'true');
@@ -357,7 +363,49 @@ describe('CkbytesSection', () => {
     expect(Number.parseFloat(knowledge.style.width)).toBeLessThan(0.01);
     expect(Number.parseFloat(free.style.width)).toBeGreaterThan(99.99);
     expect(bar.querySelector('[data-segment="dao"]')).toBeNull();
-    expect(bar).toHaveAccessibleName(/DAO free 0\.00 percent/);
+    expect(bar).toHaveAccessibleName(/free in the DAO 0\.00 percent/);
+  });
+
+  // Polish lane V (V2, the owner's ruling on board 8's ask 6): the page gave three DAO totals with
+  // no word on why they differ (the DAO cells' free part, all DAO cells, the deposit cells), and
+  // "DAO free" beside "Free" read as "free of the DAO". The part is "free in the DAO"; its note
+  // says the DAO cells' whole capacity and how much of it is withdrawing, both from the allocation's
+  // one block, so the DAO block's "in deposit cells" below reads as the rest (here 8.22B − 91.63M is
+  // the DAO statistics fixture's 8,128,895,616.43799700 in deposit cells).
+  it('names the DAO part free in the DAO, and says how much of the DAO cells is withdrawing', async () => {
+    render(<CkbytesSection />);
+    await screen.findByRole('img', {
+      name: 'Knowledge 0.30 percent, free 83.21 percent, free in the DAO 16.47 percent',
+    });
+    const dao = document.querySelector('[data-legend="free in the DAO"]') as HTMLElement;
+    const [label, amount, note] = Array.from(dao.children[1].children) as HTMLElement[];
+    expect(label).toHaveTextContent(/^free in the DAO$/);
+    expect(amount).toHaveTextContent(/^8\.21B CKB$/);
+    expect(note).toHaveTextContent(/^16\.47% · 8\.22B in DAO cells, 91\.63M of it withdrawing$/);
+    // the two compact figures are the served DAO cells and withdrawing part, cut (R5), each with
+    // its exact amount in its title
+    const [cells, withdrawing] = Array.from(note.querySelectorAll('[data-ckb-amount]'));
+    expect(cells).toHaveAttribute('title', '8,220,525,616.437997 CKB');
+    expect(withdrawing).toHaveAttribute('title', '91,630,000 CKB');
+    // one word for one thing: the page no longer says "DAO free" or "all DAO cells"
+    expect(document.body).not.toHaveTextContent(/DAO free|all DAO cells/);
+    // its accessible name begins with its label, a word apart from the figures
+    expect(
+      screen.getByRole('button', {
+        name: /^free in the DAO .+ in DAO cells, .+ of it withdrawing$/,
+      })
+    ).toBe(dao);
+  });
+
+  it('fails fast when the withdrawing part is more than the DAO cells hold', async () => {
+    serveAllocation({
+      ...ckbytesAllocation,
+      daoWithdrawing: String(BigInt(ckbytesAllocation.daoCapacity) + BigInt(1)),
+    });
+    render(<CkbytesSection />);
+    expect(await screen.findByTestId('ckbytes-allocation-error')).toHaveTextContent(
+      'The allocation at #20,820,045 has more withdrawing than its DAO cells hold: 822,052,561,643,799,701 > 822,052,561,643,799,700 shannons.'
+    );
   });
 
   it('uses the served free part, never a remainder of its own', async () => {
@@ -385,7 +433,7 @@ describe('CkbytesSection', () => {
     expect(comment).not.toHaveTextContent('#20,820,045');
     // it sits with the allocation it describes, after the legend: the first thing of the note
     // that follows the allocation (phase 5, H3: the note is the board's aside)
-    const legend = document.querySelector('[data-legend="DAO free"]')!.parentElement!;
+    const legend = document.querySelector('[data-legend="free in the DAO"]')!.parentElement!;
     expect(legend.nextElementSibling).toBeNull();
     const note = legend.parentElement!.nextElementSibling as HTMLElement;
     expect(note).toHaveAttribute('aria-label', 'Note');
@@ -407,7 +455,7 @@ describe('CkbytesSection', () => {
     const error = await screen.findByTestId('ckbytes-allocation-error');
     expect(error).toHaveAttribute('role', 'alert');
     expect(error).toHaveTextContent(
-      'The allocation at #20,820,045 does not partition circulation: 4,986,878,303,450,933,125 ≠ knowledge 15,113,424,500,000,000 + DAO free 821,824,361,643,799,700 + free 4,149,940,517,307,133,424 shannons.'
+      'The allocation at #20,820,045 does not partition circulation: 4,986,878,303,450,933,125 ≠ knowledge 15,113,424,500,000,000 + free in the DAO 821,824,361,643,799,700 + free 4,149,940,517,307,133,424 shannons.'
     );
     expect(screen.queryByTestId('ckbytes-circulating')).not.toBeInTheDocument();
   });
@@ -505,7 +553,7 @@ describe('CkbytesSection', () => {
     expect(dao).not.toHaveTextContent('2,578,825');
     expect(dao).not.toHaveTextContent(/Avg deposit/i);
     // the readability plan's P3: the figure says what it counts, the deposit cells (requests under
-    // way apart; the allocation's "DAO free" and "in all DAO cells" are the other two)
+    // way apart; the allocation's "free in the DAO" and "in DAO cells" are the other two)
     expect(dao).toHaveTextContent(/^Nervos DAOin deposit cells/);
     // re-pinned on purpose (lists lane P3, the link-look gate): a way onward, its arrow the look's
     expect(within(dao).getByRole('link', { name: /^DAO details/ })).toHaveAttribute(
@@ -599,11 +647,12 @@ describe('CkbytesSection allocation highlight', () => {
 
   it('highlights the segment of a hovered legend item', async () => {
     const { seg } = await renderBar();
-    const dao = legend(/^DAO free/);
+    // re-pinned on purpose (lane V, V2): the DAO part's name and its note's words
+    const dao = legend(/^free in the DAO/);
     fireEvent.pointerEnter(dao);
     expectHighlighted(seg, 'dao');
     expect(dao).toHaveTextContent(
-      'DAO free8,218,243,616.43799700 CKB16.47% · 8.22B in all DAO cells'
+      'free in the DAO8,218,243,616.43799700 CKB16.47% · 8.22B in DAO cells, 91.63M of it withdrawing'
     );
     fireEvent.pointerLeave(dao);
     expectNoHighlight(seg);

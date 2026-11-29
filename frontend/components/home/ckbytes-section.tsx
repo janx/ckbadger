@@ -164,7 +164,7 @@ function ChangeFigures() {
 }
 
 // ---------------------------------------------------------------------------
-// Allocation: circulating = knowledge + DAO free + free, as the API serves it
+// Allocation: circulating = knowledge + free in the DAO + free, as the API serves it
 // ---------------------------------------------------------------------------
 
 interface AllocationView {
@@ -175,12 +175,15 @@ interface AllocationView {
   free: bigint;
   /** The DAO cells' whole capacity: context, not a part of the split. */
   daoCapacity: bigint;
+  /** The withdraw-request cells' capacity: the part of `daoCapacity` on its way out. */
+  daoWithdrawing: bigint;
 }
 
 /**
  * The served allocation in exact shannons. The three parts must partition the circulation exactly
- * (the endpoint's contract) and none may be negative; anything else is an error, never a bar.
- * Nothing is derived here: `free` is the served part, not a remainder.
+ * (the endpoint's contract), none may be negative, and the withdrawing part is a part of the DAO
+ * cells; anything else is an error, never a bar. Nothing is derived here: `free` is the served
+ * part, not a remainder.
  */
 export function allocationOf(a: CkbytesAllocation): AllocationView {
   const v = {
@@ -190,17 +193,23 @@ export function allocationOf(a: CkbytesAllocation): AllocationView {
     daoFree: parseShannons(a.daoFree, 'daoFree'),
     free: parseShannons(a.free, 'free'),
     daoCapacity: parseShannons(a.daoCapacity, 'daoCapacity'),
+    daoWithdrawing: parseShannons(a.daoWithdrawing, 'daoWithdrawing'),
   };
   const g = (n: bigint) => n.toLocaleString('en-US');
   const at = `The allocation at ${formatBlockNumber(v.blockNumber)}`;
-  const negative = (['circulating', 'knowledge', 'daoFree', 'free', 'daoCapacity'] as const).find(
-    (k) => v[k] < BigInt(0)
-  );
+  const negative = (
+    ['circulating', 'knowledge', 'daoFree', 'free', 'daoCapacity', 'daoWithdrawing'] as const
+  ).find((k) => v[k] < BigInt(0));
   if (negative) throw new Error(`${at} has a negative part: ${negative} ${v[negative]} shannons.`);
   if (v.circulating === BigInt(0)) throw new Error(`${at} has no circulation.`);
   if (v.knowledge + v.daoFree + v.free !== v.circulating) {
     throw new Error(
-      `${at} does not partition circulation: ${g(v.circulating)} ≠ knowledge ${g(v.knowledge)} + DAO free ${g(v.daoFree)} + free ${g(v.free)} shannons.`
+      `${at} does not partition circulation: ${g(v.circulating)} ≠ knowledge ${g(v.knowledge)} + free in the DAO ${g(v.daoFree)} + free ${g(v.free)} shannons.`
+    );
+  }
+  if (v.daoWithdrawing > v.daoCapacity) {
+    throw new Error(
+      `${at} has more withdrawing than its DAO cells hold: ${g(v.daoWithdrawing)} > ${g(v.daoCapacity)} shannons.`
     );
   }
   return v;
@@ -321,7 +330,7 @@ function useHighlight() {
 }
 
 function AllocationReady({ view }: { view: AllocationView }) {
-  const { circulating, knowledge, free, daoFree, daoCapacity } = view;
+  const { circulating, knowledge, free, daoFree, daoCapacity, daoWithdrawing } = view;
   const { active, handlers, focusHandlers } = useHighlight();
   // The page's lit figure flares when the served total changes (material pass v2, move 4).
   const flare = usePhosphor(circulating);
@@ -384,7 +393,7 @@ function AllocationReady({ view }: { view: AllocationView }) {
       </div>
       <div
         role="img"
-        aria-label={`Knowledge ${pct(knowledge)} percent, free ${pct(free)} percent, DAO free ${pct(daoFree)} percent`}
+        aria-label={`Knowledge ${pct(knowledge)} percent, free ${pct(free)} percent, free in the DAO ${pct(daoFree)} percent`}
         className="bg-base-surface flex h-2.5 overflow-hidden"
       >
         {knowledge > BigInt(0) && (
@@ -425,11 +434,13 @@ function AllocationReady({ view }: { view: AllocationView }) {
           {...legend('free')}
         />
         {/* What each DAO figure counts (P3): this one is the DAO cells' free CKB, the part of
-            circulation; beside it the DAO cells' whole capacity; the DAO block below states the
-            CKB in its deposit cells alone */}
+            circulation; beside it the DAO cells' whole capacity and how much of it is withdrawing,
+            so the DAO block below, the CKB in its deposit cells, reads as the rest. Named "free in
+            the DAO" and its note "… in DAO cells, … of it withdrawing" (the owner's ruling on board
+            8's ask 6, polish lane V): "DAO free" beside "Free" read as "free of the DAO" */}
         <LegendItem
           swatch="bg-gold"
-          name="DAO free"
+          name="free in the DAO"
           value={daoFree}
           note={
             <>
@@ -443,7 +454,15 @@ function AllocationReady({ view }: { view: AllocationView }) {
                   unit={false}
                 />
               </Separated>{' '}
-              in all DAO cells
+              in DAO cells,{' '}
+              <CkbAmount
+                form="compact"
+                shannons={daoWithdrawing}
+                signed={false}
+                tone="inherit"
+                unit={false}
+              />{' '}
+              of it withdrawing
             </>
           }
           {...legend('dao')}
@@ -493,8 +512,8 @@ function LegendItem({
     >
       {/* the swatch on the first line's baseline; beside it the item's parts, each one unit, the
           item wrapping between them where its line does not hold it whole (lane R, closing A2: on
-          a phone `DAO free`, `9.11B CKB` and the note each broke inside, three columns of two
-          lines) */}
+          a phone the DAO part's name, `9.11B CKB` and the note each broke inside, three columns of
+          two lines) */}
       <span
         aria-hidden="true"
         className={cn('h-2 w-2 shrink-0', swatch)}

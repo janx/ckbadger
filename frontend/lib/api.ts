@@ -3291,6 +3291,11 @@ interface CkbytesAllocation {
   daoFree: string;
   free: string;
   daoCapacity: string;
+  /**
+   * The withdraw-request cells' capacity, the part of `daoCapacity` on its way out (the deposit
+   * cells are the rest), from the same DAO aggregate row at `blockNumber` (polish lane V).
+   */
+  daoWithdrawing: string;
 }
 
 interface TxStatsDataPoint {
