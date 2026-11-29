@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   cellDisplayPage,
+  collectionPageByStandard,
   itemDeltaHref,
   itemDeltaPage,
   itemPageHref,
+  objectPageByStandard,
   resolveObjectRouteTarget,
 } from '@/lib/detail-routes';
 import type { ItemDelta, TransactionCellDisplay } from '@/lib/api';
@@ -150,5 +152,34 @@ describe('an item of a kind the readers do not know is refused with its context 
     expect(() =>
       itemDeltaPage({ kind: 'object', objectId: SPORE, delta: 1 } as ItemDelta, AT)
     ).toThrow(new RegExp(`^${AT}: object ${SPORE}: the change states no role`));
+  });
+});
+
+// Lane L3 fix round 4 (READ-L3-2 M2): two links still chose a page from an item's standard in
+// place: the address's collections (an m-NFT class's page, else a cluster's) and a collection's
+// items (an m-NFT token's, else a Spore's: any other standard silently a Spore page). The page of
+// an object or a collection by its standard is the builder's, and another standard is refused.
+describe('an object’s and a collection’s page by their standard (M2)', () => {
+  it('names a Spore’s and an m-NFT token’s page, and refuses another standard', () => {
+    expect(objectPageByStandard('spore', SPORE, AT)).toEqual({ kind: 'spore', id: SPORE });
+    expect(objectPageByStandard('m-nft', TOKEN, AT)).toEqual({ kind: 'mnft-token', id: TOKEN });
+    expect(() => objectPageByStandard('nrc-721', SPORE, AT)).toThrow(
+      `${AT}: an object of standard nrc-721 (${SPORE}) names no item page`
+    );
+  });
+
+  it('names a cluster’s and an m-NFT class’s page, and refuses another standard', () => {
+    const classId = TOKEN.slice(0, 50);
+    expect(collectionPageByStandard('spore', CLUSTER, AT)).toEqual({
+      kind: 'cluster',
+      id: CLUSTER,
+    });
+    expect(collectionPageByStandard('m-nft', classId, AT)).toEqual({
+      kind: 'mnft-class',
+      id: classId,
+    });
+    expect(() => collectionPageByStandard('nrc-721', CLUSTER, AT)).toThrow(
+      `${AT}: a collection of standard nrc-721 (${CLUSTER}) names no item page`
+    );
   });
 });

@@ -120,24 +120,15 @@ export function itemDeltaPage(item: ItemDelta, at: string): ItemPage | null {
  * this site does not know, each naming where the cell was read (`at`: `cell 0x…:i`).
  */
 export function cellDisplayPage(display: TransactionCellDisplay, at: string): ItemPage | null {
-  const refuse = () => {
-    throw new Error(
-      `${at}: ${display.kind} display of standard ${display.standard} (${display.id}) names no item page`
-    );
-  };
   switch (display.kind) {
     case 'token':
       return { kind: 'token', id: display.id };
     case 'file':
       return null;
     case 'object':
-      if (display.standard === 'spore') return { kind: 'spore', id: display.id };
-      if (display.standard === 'm-nft') return { kind: 'mnft-token', id: display.id };
-      return refuse();
+      return objectPageByStandard(display.standard, display.id, at);
     case 'collection':
-      if (display.standard === 'spore') return { kind: 'cluster', id: display.id };
-      if (display.standard === 'm-nft') return { kind: 'mnft-class', id: display.id };
-      return refuse();
+      return collectionPageByStandard(display.standard, display.id, at);
     case 'identity':
       return { kind: 'identity', standard: display.standard, id: display.id };
     default:
@@ -145,6 +136,27 @@ export function cellDisplayPage(display: TransactionCellDisplay, at: string): It
         `${at}: a ${(display as { kind: unknown }).kind} display of standard ${display.standard} (${display.id}) names no page this site knows`
       );
   }
+}
+
+/**
+ * An object's page by its standard (fix round 4, READ-L3-2 M2): a Spore's, an m-NFT token's; a
+ * standard with no page of its kind is refused, naming where it was read (`at`). The one decision
+ * for every place that knows an object by its standard (a cell's display, a collection's items).
+ */
+export function objectPageByStandard(standard: string, id: string, at: string): ItemPage {
+  if (standard === 'spore') return { kind: 'spore', id };
+  if (standard === 'm-nft') return { kind: 'mnft-token', id };
+  throw new Error(`${at}: an object of standard ${standard} (${id}) names no item page`);
+}
+
+/**
+ * A collection's page by its standard (fix round 4, READ-L3-2 M2): a Spore cluster's, an m-NFT
+ * class's; another standard is refused (a cell's display, an address's collections).
+ */
+export function collectionPageByStandard(standard: string, id: string, at: string): ItemPage {
+  if (standard === 'spore') return { kind: 'cluster', id };
+  if (standard === 'm-nft') return { kind: 'mnft-class', id };
+  throw new Error(`${at}: a collection of standard ${standard} (${id}) names no item page`);
 }
 
 /** An item change's page as an address (`itemDeltaPage`, `itemPageHref`); null where it has none. */

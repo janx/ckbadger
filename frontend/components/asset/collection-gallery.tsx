@@ -17,7 +17,7 @@ import { Address } from '@/components/ui/address';
 import { AppLink } from '@/components/ui/app-link';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { AssetReadState } from '@/components/asset/detail-shell';
-import { itemPageHref } from '@/lib/detail-routes';
+import { itemPageHref, objectPageByStandard } from '@/lib/detail-routes';
 import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
 import { CompositionBadge } from '@/components/ui/composition-mark';
 import { mnftTokenName } from '@/lib/mnft-name';
@@ -305,12 +305,13 @@ export function CollectionItems({
     ? rankedPageAt(kind === 'identity' ? 'identities' : 'objects', query.data, pages)
     : null;
   // each item's page by the one builder of an item's page (lane L3 fix rounds 2 and 3: a feed
-  // row's m-NFT token links where this list does)
+  // row's m-NFT token links where this list does); an object of a standard with no page of its
+  // kind is refused, never a Spore's page (fix round 4, READ-L3-2 M2)
   const href = (item: CollectionItem) =>
     itemPageHref(
       kind === 'identity'
         ? { kind: 'identity', standard: item.standard, id: item.nftId }
-        : { kind: item.standard === 'm-nft' ? 'mnft-token' : 'spore', id: item.nftId }
+        : objectPageByStandard(item.standard, item.nftId, `the collection ${id}'s items`)
     );
   // Each column budgeted from what it holds at its step (readability F3-e), the 16 px gap after
   // every column but the last.
