@@ -762,7 +762,7 @@ function singleChart(
       // the count read exactly from its digits (no float between the API and the bound)
       const held = exactUnsignedInteger(
         point.value2 ?? '',
-        `${definition.slug} blocks of ${point.date}`
+        `${definition.slug} value2 at ${point.date}`
       );
       if (held < BigInt(fewest) || held > BigInt(most))
         throw new Error(
