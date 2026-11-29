@@ -250,6 +250,7 @@ export function ItemDeltaFact({
   showComposition = true,
   name,
   bare = false,
+  linked = true,
 }: {
   item: ItemDelta;
   size: ShortSize;
@@ -266,6 +267,11 @@ export function ItemDeltaFact({
    * its id alone, not its collection's name, which is the page's own title.
    */
   bare?: boolean;
+  /**
+   * Consistency C3 (lane L3, L2): false writes an object as text, the page's own thing on a row
+   * (a cluster's cell on its cluster's page), never a link to the page it stands on.
+   */
+  linked?: boolean;
 }) {
   switch (item.kind) {
     case 'token': {
@@ -305,19 +311,23 @@ export function ItemDeltaFact({
           <ClassMark kind="objects" size={12} className="mr-1.5" />
           {/* the id is the unit (ShortId); the collection's name is words (A4 Chrome sweep) */}
           {name === undefined && !bare && (collectionName ? `${collectionName} ` : 'object ')}
-          <Link
-            // a cluster's cell, its cluster's page (READ-S2 S2-6: /objects/<cluster id> drew the
-            // same page under another address)
-            href={
-              item.role === 'cluster'
-                ? getClusterDetailHref(item.objectId)
-                : getObjectDetailHref(item.objectId)
-            }
-            look="inline"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {name ?? <ShortId value={item.objectId} kind="hash" size={size} />}
-          </Link>{' '}
+          {linked ? (
+            <Link
+              // a cluster's cell, its cluster's page (READ-S2 S2-6: /objects/<cluster id> drew the
+              // same page under another address)
+              href={
+                item.role === 'cluster'
+                  ? getClusterDetailHref(item.objectId)
+                  : getObjectDetailHref(item.objectId)
+              }
+              look="inline"
+              onClick={(e) => e.stopPropagation()}
+            >
+              {name ?? <ShortId value={item.objectId} kind="hash" size={size} />}
+            </Link>
+          ) : (
+            <span>{name ?? <ShortId value={item.objectId} kind="hash" size={size} />}</span>
+          )}{' '}
           {/* the direction of the change is a value: the reading ink (R3) */}
           <span className="text-text">{item.delta > 0 ? 'arrived' : 'departed'}</span>
           {showComposition && item.composition && (

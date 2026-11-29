@@ -1000,6 +1000,7 @@ function ItemOnLine({
   name,
   bare = false,
   quiet = false,
+  linked = true,
 }: {
   item: ItemDelta;
   tone: 'plain' | 'sign';
@@ -1012,6 +1013,8 @@ function ItemOnLine({
   name?: string;
   /** An object of the collection the page is about, on a phone: by its own number or id alone. */
   bare?: boolean;
+  /** False: the page's own thing, as text (consistency C3, `ItemDeltaFact`). */
+  linked?: boolean;
 }) {
   return (
     <span data-role="item" className={cn('min-w-0 max-w-full', className)}>
@@ -1022,6 +1025,7 @@ function ItemOnLine({
         showComposition={showComposition && !quiet}
         name={name}
         bare={bare}
+        linked={linked}
       />
     </span>
   );
@@ -1116,7 +1120,8 @@ function ItemsOnLine({
     entityItemName !== undefined &&
     i.collection?.id.toLowerCase() === entityItemName.collectionId.toLowerCase();
   // the cluster's own cell on its page, by its role, never as one of its spores reads (READ-S2
-  // S2-6: "Genes 0x7777…7777 departed")
+  // S2-6: "Genes 0x7777…7777 departed"); the page's own thing, so text, never a link to the page
+  // it stands on (consistency C3; lane L3, L2)
   const clusterCell = (i: ItemDelta) =>
     pageCollection !== null &&
     i.kind === 'object' &&
@@ -1148,6 +1153,7 @@ function ItemsOnLine({
           bare={
             phone && item.kind === 'object' && (own(item) || pageNamed(item) || clusterCell(item))
           }
+          linked={!clusterCell(item)}
         />
       ))}
       {/* the rest of the batch inside the line: FoldToggle's inline form, which stays and folds
