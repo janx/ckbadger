@@ -643,7 +643,7 @@ All values use `bincode::serialize()` — compact binary, fast to serialize/dese
 
 **`list_tx_actions_recent(limit, cursor)`**: Forward scan on `CF_TX_ACTIONS`, returns newest `TxActions` records first.
 
-**`get_latest_activities()`**: Scans `CF_TX_ACTIONS`, skips cellbase transactions, returns up to 64 `TxActions` records for the global feed.
+**`get_latest_activities(limit)`**: Scans `CF_TX_ACTIONS` and returns exactly the `limit` newest `TxActions` records (fewer only where the chain holds fewer), `limit` in `1..=LATEST_ACTIVITIES_MAX` (256); any other limit is an error. `activities` holds no cellbase row, so one found is an error. `GET /activities/latest` reads it (the home feed asks 256; the socket's push of the newest reads 8).
 
 **`list_activities(lock_hash, limit, cursor, filter)`**: Scans the address index, multi-gets `TxActions` from `CF_TX_ACTIONS`, applies filter via `matches_activity_filter()`.
 
