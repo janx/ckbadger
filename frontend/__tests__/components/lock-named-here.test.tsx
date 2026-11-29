@@ -446,6 +446,11 @@ describe('the transaction’s cell tiles read the same decision', () => {
       ...output(JOYID_CODE_HASH, false, 'long'),
       address,
       lock: { codeHash: JOYID_CODE_HASH, hashType: 'type', args },
+      // re-pinned on purpose (lane U, U2): the bytes such a cell occupies, its capacity field and
+      // its lock, 8 + 33 + 600 (the tiles refuse a cell that occupies fewer than its lock; the
+      // helper's 61 are a 20-byte-args cell's)
+      commonKnowledgeSize: '641',
+      capacity: '64100000000',
     };
     const [tile] = cellTiles(txOf([cell]), LOOKUP).outputs;
     render(

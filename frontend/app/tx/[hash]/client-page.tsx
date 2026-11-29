@@ -1101,6 +1101,17 @@ export default function TransactionDetailPage() {
   // waits for the read that decides it (polish 2026-11-26, M1 step 3; finding 1.2): the
   // transaction with its activity, so its h1 never says `Transaction` and then its headline, and
   // what moved is not inserted above the cells. A poll's refetch is not awaited: the page stays.
+  // the cells' tiles and their continuity, read once per answer (READ-U U6: the sheets' fold and
+  // fill are memoised on them, so a hover does not read them again); a cell the lock decision
+  // refuses fails the Cells section in its place (D7)
+  const tilesRead = useMemo(
+    () => (tx && !provisional(tx) ? readCellTiles(tx, lookup) : null),
+    [tx, lookup]
+  );
+  const continuity = useMemo(
+    () => (tx && tilesRead?.value ? txContinuity(tx, tilesRead.value.inputs) : []),
+    [tx, tilesRead]
+  );
   if (isAwaited(read)) return shell(<DetailSkeleton />);
   if (awaitingInputs && !tx)
     return shell(
@@ -1183,8 +1194,6 @@ export default function TransactionDetailPage() {
   // carried too and not drawn (its head is the block it pays); a committed answer without the key is
   // an API that did not honour `activity=true`, said in the summary's place (`undefined`).
   const activity = tx.isCellbase ? null : tx.activity;
-  // the cells' tiles; a cell the lock decision refuses fails the Cells section in its place (D7)
-  const tilesRead = isProvisional ? null : readCellTiles(tx, lookup);
   const tiles = tilesRead?.value ?? null;
   const compensation = activity ? daoCompensation(activity) : undefined;
   // Lane P1: only the fee moved (`onlyFeeMoved`, the figure's own flows); an activity whose flows
@@ -1258,7 +1267,7 @@ export default function TransactionDetailPage() {
   const ran = groups.filter((g) => g.ran).length;
 
   // ---- continuity (same Type ID / object / identity / file cell continues) ----
-  const continuity = tiles ? txContinuity(tx, tiles.inputs) : [];
+
   const legend = [...new Set(continuity.map((l) => l.label))].map((label) => ({
     label,
     links: continuity.filter((l) => l.label === label),
@@ -1670,15 +1679,6 @@ export default function TransactionDetailPage() {
             </DetailSection>
           </div>
         )}
-        {/* the balance table splits a transaction's changes by party: with one party there is
-            nothing to split, and its one row restated the page (polish lane H2, one fact, once;
-            lane P1 drew none where only the fee moved): its CKB is What moved's one end, or the
-            lede's where only the fee moved, its bytes the comment's common-knowledge change */}
-        {activity && activity.participants.length > 1 && (
-          <div className="min-w-0">
-            <BalanceChanges activity={activity} fee={tx.fee} compensation={compensation ?? null} />
-          </div>
-        )}
         {tilesRead?.error !== undefined && (
           <div className="min-w-0">
             <DetailSection title="Cells">
@@ -1753,13 +1753,17 @@ export default function TransactionDetailPage() {
                 continuity={continuity}
                 seamSeal={seal}
                 // the fold (lane D3): six cells a sheet, the URL's cell kept, the open sheets the
-                // URL's `cells`
+                // URL's `cells`; side by side, a sheet's further cells beside a taller one (lane U
+                // fix round, F2)
                 fold={{
                   head: FOLD_HEAD,
                   keep: kept.map((t) => t.id),
                   open: openSheets,
                   onToggle: toggleSheet,
+                  fill: true,
                 }}
+                // U2 (board 10, ask 4): a run of plain CKB cells of one owner is one group
+                groupPlainCells
                 // A lit tile clears the selection on click only while there is one: a tile lit
                 // by hover alone has no clearing click (review 2026-11-03 — the clearing replace
                 // used to cancel the out point link's navigation to the cell page).
@@ -1776,6 +1780,16 @@ export default function TransactionDetailPage() {
 
       {/* Tier 2, set quieter: the evidence behind tier 1, linked to it by hover. */}
       <DetailTier2 className="text-small">
+        {/* The balance table (lane U fix round, F1; board 4, ask 1, ruled "(b)"): tier 1 keeps
+            What moved, which names every party; the table writes each party's change whole, its
+            bytes and items beside its CKB to the shannon, first of the evidence. It splits a
+            transaction's changes by party: with one party there is nothing to split, and its one
+            row restated the page (polish lane H2, one fact, once): its CKB is What moved's one
+            end, or the lede's where only the fee moved, its bytes the comment's common-knowledge
+            change */}
+        {activity && activity.participants.length > 1 && (
+          <BalanceChanges activity={activity} fee={tx.fee} compensation={compensation ?? null} />
+        )}
         <section className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,560px),1fr))] gap-x-12 gap-y-7">
           <div className="min-w-0">
             {/* the witnesses counted, each row its own size: the API states no total of their

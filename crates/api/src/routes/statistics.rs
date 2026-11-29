@@ -1708,6 +1708,10 @@ fn knowledge_size_from_u(
 ///   from inputs and not yet paid back to miners by a cellbase.
 /// - `dao_capacity`: Σ capacity of the same live DAO cells, for context; its
 ///   occupied part is inside `knowledge`, so it is not a part of the split.
+/// - `dao_withdrawing`: Σ capacity of the phase-1 withdraw-request cells among
+///   them, the part of `dao_capacity` on its way out (the home page's "in DAO
+///   cells, … of it withdrawing"); the phase-0 deposit cells are the rest, and
+///   a row whose two do not make `dao_capacity` is an error.
 ///
 /// The block (`block_number`) is the one the indexer computed the DAO
 /// aggregate at; C, S and U are stored in that same aggregate row, so the
@@ -1723,6 +1727,7 @@ pub struct CkbytesAllocationResponse {
     pub dao_free: String,
     pub free: String,
     pub dao_capacity: String,
+    pub dao_withdrawing: String,
 }
 
 async fn get_ckbytes_allocation(
@@ -1760,6 +1765,19 @@ async fn get_ckbytes_allocation(
             latest.dao_capacity
         )));
     }
+    // the deposit cells and the withdraw-request cells are every live DAO cell:
+    // the withdrawing part is "of" the DAO cells only where they make them
+    let dao_withdrawing = latest.pending_withdrawal_capacity;
+    if latest.total_deposited < 0
+        || dao_withdrawing < 0
+        || latest.total_deposited.checked_add(dao_withdrawing) != Some(latest.dao_capacity)
+    {
+        return Err(ApiError::internal(format!(
+            "DAO deposit and withdraw-request cells do not make the DAO cells at {at}: \
+             total_deposited={} + pending_withdrawal_capacity={dao_withdrawing} != dao_capacity={}",
+            latest.total_deposited, latest.dao_capacity
+        )));
+    }
     let free = circulating
         .checked_sub(knowledge)
         .and_then(|rest| rest.checked_sub(dao_free))
@@ -1778,6 +1796,7 @@ async fn get_ckbytes_allocation(
         dao_free: dao_free.to_string(),
         free: free.to_string(),
         dao_capacity: latest.dao_capacity.to_string(),
+        dao_withdrawing: dao_withdrawing.to_string(),
     })
 }
 

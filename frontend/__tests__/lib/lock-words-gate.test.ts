@@ -273,8 +273,12 @@ const FEEDS: Reads = {
 /** The decision's words already written: a tile's `lockKind` (`lockWordsText` of the decision). */
 const DECIDED: Reads = {
   'components/ui/cell-tile.tsx': { 'api name': 2 },
-  // the owner's words `ownerOf` wrote, taken apart for an input's and an output's tile
-  'components/transaction/transaction-cell-tiles.tsx': { 'api name': 2 },
+  // the owner's words `ownerOf` wrote, taken apart for an input's and an output's tile; and a
+  // tile's words read into its plain key (lane U, U2: cells of one lock whose words differ, a change
+  // output beside another, are no group)
+  'components/transaction/transaction-cell-tiles.tsx': { 'api name': 3 },
+  // the sheets' height model counts the glyphs of a tile's decided words (lane U fix round, F2)
+  'components/transaction/tx-sheet-height.ts': { 'api name': 1 },
 };
 /**
  * Known writers outside the decision. The second round's six: 1 cell versions, 2 item evidence,
@@ -505,10 +509,14 @@ describe('a lock’s words have one writer (lane B4)', () => {
   // Re-pinned on purpose (the third read's T SHOULD-5; renamed, it was "20 reads in 15 files"):
   // the decision reads a called lock's name itself, so the activity row and the AI view, which
   // fed it one read each, read none: 18 reads in 13 files
-  it('pins the totals: 18 reads in 13 files, and no known writer', () => {
+  // Re-pinned on purpose (lane U, U2; renamed, it was "18 reads in 13 files"): a tile's decided
+  // words read into its plain key, the third read of transaction-cell-tiles.tsx. Re-pinned on
+  // purpose (lane U fix round, F2; renamed, it was "19 reads in 13 files"): the height model counts
+  // a tile's decided words
+  it('pins the totals: 20 reads in 14 files, and no known writer', () => {
     const all = merged(FEEDS, DECIDED, KNOWN);
-    expect(Object.keys(all)).toHaveLength(13);
-    expect(total(all)).toBe(18);
+    expect(Object.keys(all)).toHaveLength(14);
+    expect(total(all)).toBe(20);
     expect(Object.keys(KNOWN)).toHaveLength(0);
     expect(total(KNOWN)).toBe(0);
   });

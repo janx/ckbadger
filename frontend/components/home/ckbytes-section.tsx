@@ -58,8 +58,13 @@ const CHANGE_DAYS = 30;
  * move. Rubbing × Song print, phase 5 (H3, the Main board): the heading is `■ supply` with the
  * block the allocation was read at as its note; from `lg` the body stands on the page's column
  * tracks (polish 2026-11-26, 3.6; it was the board's 7 / 3 grid of its own) — the
- * figure, the bar, the legend and the change figures at the left, the comment and the formula as
- * an aside at the right; below `lg` the aside follows the legend, as the comment did.
+ * figure, the bar, the legend with the formula under it and the change figures at the left, the
+ * comment as an aside at the right. From `lg` the formula stands under the legend (polish lane V,
+ * the owner's ruling on board 8's ask 7, proposal (a)): under the comment it made the aside taller
+ * than the allocation, an empty band lay under the legend, and the knowledge / DAO row, about 80 px
+ * below it, read as a section of its own rather than supply's last row. Below `lg`, one column,
+ * the order is main's: the legend, the comment (the plain words, all readers' first), then the
+ * formula (where the figure comes from), then the row (lane V's fix round, READ-V V5).
  */
 export function CkbytesSection() {
   // The number, the bar, the comment and the heading's block come from one response, so they
@@ -114,7 +119,9 @@ export function CkbytesSection() {
         // from xl the page's column tracks: the allocation across three, the note in the fourth,
         // so the bar ends and the note begins on the lines every other row stands on (3.6); from
         // lg to xl, where there are three tracks, the board's 7 / 3 split, the note beside the
-        // bar (READ-N N4: in the tracks it fell under the bar)
+        // bar (READ-N N4: in the tracks it fell under the bar). In one column the children's
+        // order is the reading order: the allocation, the comment, the formula, the row; from lg
+        // the formula is placed under the allocation, the note beside both
         className={cn(
           'grid grid-cols-1 gap-y-3.5 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)] lg:gap-x-12',
           PAGE_COLUMNS_XL
@@ -122,6 +129,7 @@ export function CkbytesSection() {
       >
         <Allocation d={d} />
         {view !== null && <SupplyNote view={view} />}
+        {view !== null && <SupplyFormula view={view} />}
         <ChangeFigures />
       </div>
     </section>
@@ -139,7 +147,7 @@ function ChangeFigures() {
     // the row's items stand on their first baselines: the DAO block's title on the tiles' titles,
     // which their captions set down to their headlines' line (lane R, closing A7: it stood 3.6 px
     // above them)
-    <div className="mt-[18px] grid grid-cols-[repeat(auto-fit,minmax(min(100%,520px),1fr))] items-baseline gap-x-10 gap-y-8 lg:col-span-2 lg:col-start-1 lg:row-start-2 xl:col-span-full">
+    <div className="mt-[18px] grid grid-cols-[repeat(auto-fit,minmax(min(100%,520px),1fr))] items-baseline gap-x-10 gap-y-8 lg:col-span-2 lg:col-start-1 lg:row-start-3 xl:col-span-full">
       <div className={SMALL_MULTIPLES_CLASS}>
         <ChangeFigure
           testId="home-knowledge-change"
@@ -164,7 +172,7 @@ function ChangeFigures() {
 }
 
 // ---------------------------------------------------------------------------
-// Allocation: circulating = knowledge + DAO free + free, as the API serves it
+// Allocation: circulating = Knowledge + Free in the DAO + Free, as the API serves it
 // ---------------------------------------------------------------------------
 
 interface AllocationView {
@@ -175,12 +183,15 @@ interface AllocationView {
   free: bigint;
   /** The DAO cells' whole capacity: context, not a part of the split. */
   daoCapacity: bigint;
+  /** The withdraw-request cells' capacity: the part of `daoCapacity` on its way out. */
+  daoWithdrawing: bigint;
 }
 
 /**
  * The served allocation in exact shannons. The three parts must partition the circulation exactly
- * (the endpoint's contract) and none may be negative; anything else is an error, never a bar.
- * Nothing is derived here: `free` is the served part, not a remainder.
+ * (the endpoint's contract), none may be negative, and the withdrawing part is a part of the DAO
+ * cells; anything else is an error, never a bar. Nothing is derived here: `free` is the served
+ * part, not a remainder.
  */
 export function allocationOf(a: CkbytesAllocation): AllocationView {
   const v = {
@@ -190,17 +201,23 @@ export function allocationOf(a: CkbytesAllocation): AllocationView {
     daoFree: parseShannons(a.daoFree, 'daoFree'),
     free: parseShannons(a.free, 'free'),
     daoCapacity: parseShannons(a.daoCapacity, 'daoCapacity'),
+    daoWithdrawing: parseShannons(a.daoWithdrawing, 'daoWithdrawing'),
   };
   const g = (n: bigint) => n.toLocaleString('en-US');
   const at = `The allocation at ${formatBlockNumber(v.blockNumber)}`;
-  const negative = (['circulating', 'knowledge', 'daoFree', 'free', 'daoCapacity'] as const).find(
-    (k) => v[k] < BigInt(0)
-  );
+  const negative = (
+    ['circulating', 'knowledge', 'daoFree', 'free', 'daoCapacity', 'daoWithdrawing'] as const
+  ).find((k) => v[k] < BigInt(0));
   if (negative) throw new Error(`${at} has a negative part: ${negative} ${v[negative]} shannons.`);
   if (v.circulating === BigInt(0)) throw new Error(`${at} has no circulation.`);
   if (v.knowledge + v.daoFree + v.free !== v.circulating) {
     throw new Error(
-      `${at} does not partition circulation: ${g(v.circulating)} ≠ knowledge ${g(v.knowledge)} + DAO free ${g(v.daoFree)} + free ${g(v.free)} shannons.`
+      `${at} does not partition circulation: ${g(v.circulating)} ≠ Knowledge ${g(v.knowledge)} + Free in the DAO ${g(v.daoFree)} + Free ${g(v.free)} shannons.`
+    );
+  }
+  if (v.daoWithdrawing > v.daoCapacity) {
+    throw new Error(
+      `${at} has more withdrawing than its DAO cells hold: ${g(v.daoWithdrawing)} > ${g(v.daoCapacity)} shannons.`
     );
   }
   return v;
@@ -231,26 +248,38 @@ export function supplyFormula(view: AllocationView): string {
 }
 
 /**
- * The supply's note (the Main board's aside): the comment, then the formula line in the dim ink,
- * set in under the comment's words. Rendered only for a ready allocation.
+ * The supply's note (the Main board's aside): the comment. Rendered only for a ready allocation.
+ * From `lg` it stands beside the allocation and the formula under it (two rows), so the first row
+ * is the allocation's height and the formula stands under the legend, not under the note.
  */
 function SupplyNote({ view }: { view: AllocationView }) {
   return (
     <aside
       aria-label="Note"
       data-testid="ckbytes-note"
-      className="lg:col-start-2 lg:row-start-1 lg:self-start lg:pt-1 xl:col-start-4"
+      className="lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:self-start lg:pt-1 xl:col-start-4"
     >
       <Comment lines={supplyComment(view)} />
-      <p
-        data-testid="ckbytes-formula"
-        // the figure's caption, where it comes from and the block it is read at: the reading ink at
-        // 13 px (BRIEF-ink-size-roles item 3: it was quiet at 12)
-        className="text-small max-w-measure m-0 mt-3 pl-[18px] font-mono"
-      >
-        {supplyFormula(view)}
-      </p>
     </aside>
+  );
+}
+
+/**
+ * The figure's caption, where it comes from and the block it is read at: the reading ink at 13 px
+ * (BRIEF-ink-size-roles item 3: it was quiet at 12). Rendered only for a ready allocation. From
+ * `lg` it is the allocation column's last line, flush with the legend and 4 px further under it
+ * than the column's gap (polish lane V, ask 7's proposal (a)). Below `lg`, one column, it follows
+ * the comment as on main: 12 px under it and set in under the comment's words (the column's gap
+ * is 14 px, hence the 2 px back).
+ */
+function SupplyFormula({ view }: { view: AllocationView }) {
+  return (
+    <p
+      data-testid="ckbytes-formula"
+      className="text-small max-w-measure m-0 font-mono max-lg:-mt-0.5 max-lg:pl-[18px] lg:col-start-1 lg:row-start-2 lg:mt-1 xl:col-span-3"
+    >
+      {supplyFormula(view)}
+    </p>
   );
 }
 
@@ -321,7 +350,7 @@ function useHighlight() {
 }
 
 function AllocationReady({ view }: { view: AllocationView }) {
-  const { circulating, knowledge, free, daoFree, daoCapacity } = view;
+  const { circulating, knowledge, free, daoFree, daoCapacity, daoWithdrawing } = view;
   const { active, handlers, focusHandlers } = useHighlight();
   // The page's lit figure flares when the served total changes (material pass v2, move 4).
   const flare = usePhosphor(circulating);
@@ -384,7 +413,8 @@ function AllocationReady({ view }: { view: AllocationView }) {
       </div>
       <div
         role="img"
-        aria-label={`Knowledge ${pct(knowledge)} percent, free ${pct(free)} percent, DAO free ${pct(daoFree)} percent`}
+        // each part by its legend label
+        aria-label={`Knowledge ${pct(knowledge)} percent, Free ${pct(free)} percent, Free in the DAO ${pct(daoFree)} percent`}
         className="bg-base-surface flex h-2.5 overflow-hidden"
       >
         {knowledge > BigInt(0) && (
@@ -425,25 +455,43 @@ function AllocationReady({ view }: { view: AllocationView }) {
           {...legend('free')}
         />
         {/* What each DAO figure counts (P3): this one is the DAO cells' free CKB, the part of
-            circulation; beside it the DAO cells' whole capacity; the DAO block below states the
-            CKB in its deposit cells alone */}
+            circulation; beside it the DAO cells' whole capacity and how much of it is withdrawing,
+            so the DAO block below, the CKB in its deposit cells, reads as the rest. Named "Free in
+            the DAO" and its note "… in DAO cells, … of it withdrawing" (the owner's ruling on board
+            8's ask 6, polish lane V; capitalised as its siblings): "DAO free" beside "Free" read
+            as "free of the DAO" */}
         <LegendItem
           swatch="bg-gold"
-          name="DAO free"
+          name="Free in the DAO"
           value={daoFree}
           note={
+            // two clauses, each a unit of the note's line (wrapping inside only where wider than
+            // a line): on a phone the note breaks after the comma, not between "of it" and
+            // "withdrawing"
             <>
-              {pct(daoFree)}%
-              <Separated>
+              <span className={NOTE_CLAUSE}>
+                {pct(daoFree)}%
+                <Separated>
+                  <CkbAmount
+                    form="compact"
+                    shannons={daoCapacity}
+                    signed={false}
+                    tone="inherit"
+                    unit={false}
+                  />
+                </Separated>{' '}
+                in DAO cells,
+              </span>{' '}
+              <span className={NOTE_CLAUSE}>
                 <CkbAmount
                   form="compact"
-                  shannons={daoCapacity}
+                  shannons={daoWithdrawing}
                   signed={false}
                   tone="inherit"
                   unit={false}
-                />
-              </Separated>{' '}
-              in all DAO cells
+                />{' '}
+                of it withdrawing
+              </span>
             </>
           }
           {...legend('dao')}
@@ -454,6 +502,9 @@ function AllocationReady({ view }: { view: AllocationView }) {
 }
 
 const SEGMENT = 'transition-opacity duration-150';
+
+/** A clause of a legend note: one unit of its line, wrapping inside only where wider than it. */
+const NOTE_CLAUSE = 'inline-block max-w-full';
 
 interface LegendItemProps {
   /** The swatch's theme class (`bg-jade`), or … */
@@ -493,8 +544,8 @@ function LegendItem({
     >
       {/* the swatch on the first line's baseline; beside it the item's parts, each one unit, the
           item wrapping between them where its line does not hold it whole (lane R, closing A2: on
-          a phone `DAO free`, `9.11B CKB` and the note each broke inside, three columns of two
-          lines) */}
+          a phone the DAO part's name, `9.11B CKB` and the note each broke inside, three columns of
+          two lines) */}
       <span
         aria-hidden="true"
         className={cn('h-2 w-2 shrink-0', swatch)}

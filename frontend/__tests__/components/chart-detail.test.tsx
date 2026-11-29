@@ -494,11 +494,13 @@ describe('shared chart detail', () => {
       yAxisLabel: 'Milliseconds',
       y2AxisLabel: 'Blocks',
       data: [
+        // (an epoch holds 300 to 1,800 blocks: the page refuses one outside them, lane X's fix
+        // round; this fixture's 1,801 was one)
         { date: '14004', value: '14760000', value2: '1800' },
-        { date: '14005', value: '15120000', value2: '1801' },
+        { date: '14005', value: '15120000', value2: '1799' },
       ],
       peak: { date: '14005', value: '15120000' },
-      peak2: { date: '14005', value: '1801' },
+      peak2: { date: '14004', value: '1800' },
       target: { seconds: 14400, hours: '4.00' },
     });
     render(<ChartDetail slug="epoch-time-length" />);
@@ -512,6 +514,62 @@ describe('shared chart detail', () => {
     expect(
       screen.getByText(/select it to keep it there, select it again to let it go/)
     ).toBeInTheDocument();
+  });
+
+  // Lane X (the closing review's P1-5; the owner's ruling (b) on board 3, ask 6): the Epoch length
+  // page's two figures opt into the drawing by pixel column, named in the page's words; no other
+  // chart does.
+  it('draws the Epoch length page’s two figures by pixel column, and says how they are read', async () => {
+    vi.mocked(api.getEpochTimeLengthChart).mockResolvedValue({
+      title: 'Epoch length',
+      yAxisLabel: 'Milliseconds',
+      y2AxisLabel: 'Blocks',
+      data: [
+        { date: '14004', value: '14760000', value2: '1800' },
+        { date: '14005', value: '15120000', value2: '1799' },
+      ],
+      target: { seconds: 14400, hours: '4.00' },
+    });
+    render(<ChartDetail slug="epoch-time-length" />);
+    await screen.findByTestId('figure-value');
+    type Dense = { dense?: { span: (first: string, last: string, count: number) => string } };
+    // the blocks figure draws the consensus bounds of an epoch's length, one key for both
+    expect(lastChart('Epoch blocks').referenceLines).toEqual([
+      { value: 1800, label: 'bounds 300 – 1,800' },
+      { value: 300, label: 'bounds 300 – 1,800' },
+    ]);
+    for (const title of ['Epoch length', 'Epoch blocks']) {
+      const { dense } = lastChart(title) as Dense;
+      expect(dense, title).toBeDefined();
+      // a column names its epochs, grouped, and how many: the count and its noun one unit
+      // each separator keeps to the word before it (fix round, X4)
+      expect(dense!.span('2000', '2012', 13)).toBe('#2,000\u00a0– #2,012\u00a0· 13\u00a0epochs');
+    }
+    // the help says what a column holds and what a reading of it says, in the chain's words: two
+    // sentences, no device word (fix round, X7)
+    fireEvent.click(screen.getByRole('button', { name: 'How to read and zoom this chart' }));
+    const help = screen.getByText(/A column of each figure holds several epochs/).textContent!;
+    expect(help).toMatch(
+      /^A column of each figure holds several epochs: its band runs from the shortest of them to the longest \(in epoch blocks, from the fewest blocks to the most\), its line through their median\. The line under a figure reads the column under the pointer, how many epochs and from which to which; select it to keep it there, select it again to let it go\./
+    );
+    expect(help).not.toMatch(/pixel/);
+    // the evidence says what each mark is, each figure in its own unit, and which median it is
+    expect(screen.getByText(/from its shortest epoch to its longest/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/from its epoch of the fewest blocks to its epoch of the most/)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/the lesser of the two middle values of an even count, never their mean/)
+    ).toBeInTheDocument();
+  });
+
+  it('draws every other chart point by point (lane X: the drawing by column is opted into)', async () => {
+    vi.mocked(api.getHashRateChart).mockResolvedValue(response);
+    render(<ChartDetail slug="hash-rate" />);
+    await screen.findByRole('img', { name: 'Hash rate: 2 points, linear' });
+    expect(lastChart('Hash rate').dense).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: 'How to read and zoom this chart' }));
+    expect(screen.queryByText(/pixel/)).toBeNull();
   });
 
   // A1 review fix, round 2: a read paused offline, or in a hidden tab between retries, is still

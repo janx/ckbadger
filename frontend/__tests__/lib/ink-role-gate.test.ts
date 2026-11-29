@@ -764,8 +764,11 @@ const QUIET_SITES: Readonly<Record<string, { count: number; reason: string }>> =
     reason: "a neighbour's row in an item's evidence, set back (R4): every word dim",
   },
   'components/ui/cell-tile.tsx': {
-    count: 1,
-    reason: 'a dimmed cell tile, set back (R4): every word dim, its stones in their own ink',
+    count: 3,
+    reason:
+      'a dimmed cell tile, set back (R4): every word dim, its stones in their own ink; and a ' +
+      'group of plain CKB cells of one owner (lane U, U2): a row the page does not follow, set ' +
+      'back as a tile is, and the whole group, its head too, where it follows none of them',
   },
   'components/ui/list-table.tsx': {
     count: 1,
@@ -1160,10 +1163,13 @@ describe('the ink of a word’s role (R3): links, amounts, table cells and parag
   // Review of the fixes (2026-11-19, N4): the pin was per file, so the list could grow by a file
   // without a second look at the whole; its total is pinned too. Re-pinned on purpose (polish
   // 2026-11-26, finding 2.6): the list table's cell of its column's common value is the fourth,
-  // the slot row's fact of it the fifth. Re-pinned on purpose (polish lane Y, Y2; the closing
-  // P2-10): a version's CKB that most versions say, by the same rule, the sixth.
-  it('sets back six elements in all: the pinned total of QUIET_SITES', () => {
-    expect(Object.values(QUIET_SITES).reduce((total, entry) => total + entry.count, 0)).toBe(6);
+  // the slot row's fact of it the fifth. Re-pinned on purpose (lane U, U2; renamed, it was "five
+  // elements"): a group of plain CKB cells sets back a row the page does not follow, and the whole
+  // group where it follows none, the sixth and seventh. Re-pinned on purpose (polish lane Y, Y2;
+  // the closing P2-10; merged with lane U's): a version's CKB that most versions say, by the same
+  // rule, the eighth.
+  it('sets back eight elements in all: the pinned total of QUIET_SITES', () => {
+    expect(Object.values(QUIET_SITES).reduce((total, entry) => total + entry.count, 0)).toBe(8);
   });
 
   // Re-pinned on purpose (BRIEF-ink-size-roles item 1, the inventory: its figures, states and sentences in the reading ink; renamed, it was "107 sites in 51 files").

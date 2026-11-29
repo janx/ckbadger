@@ -145,7 +145,6 @@ const composition = [
   ['unknown', 'unknown'],
   ['decodePending', 'decode_pending'],
 ] as const;
-/** "free part of 5 deposits": what the DAO free figure is made of (BA-37). */
 
 /**
  * Display order (BA-34): the four asset classes by the space they take, largest first; other

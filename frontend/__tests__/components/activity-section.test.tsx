@@ -5,8 +5,9 @@ import { ActivitySection } from '@/components/home/activity-section';
 import { ACTIVITY_HEAD_CLASS } from '@/components/home/section';
 
 // Rubbing × Song print, phase 5 (H4 / H5): the feed and the figures each open on a command line —
-// `■ feed --last 8` and `■ activity --24 h` — in one heading-row class, so where the two columns
-// stand side by side the two lines sit at one height. The section keeps its one name, "Activity".
+// `■ feed` and `■ activity --24 h` — in one heading-row class, so where the two columns stand side
+// by side the two lines sit at one height. The section keeps its one name, "Activity". Re-pinned on
+// purpose (polish lane V, V1): the feed's command says no row count (it was `■ feed --last 8`).
 describe('ActivitySection', () => {
   beforeEach(() => stubChartWidth(560));
   afterEach(() => {
@@ -18,7 +19,7 @@ describe('ActivitySection', () => {
     render(<ActivitySection />);
     const section = screen.getByRole('region', { name: 'Activity' });
     expect(section).not.toHaveAttribute('aria-labelledby');
-    const feed = screen.getByRole('heading', { level: 2, name: 'feed --last 8' });
+    const feed = screen.getByRole('heading', { level: 2, name: 'feed' });
     const stats = screen.getByRole('heading', { level: 2, name: 'activity --24 h' });
     const rowOf = (h: HTMLElement) => h.parentElement!.parentElement as HTMLElement;
     const [feedRow, statsRow] = [rowOf(feed), rowOf(stats)];

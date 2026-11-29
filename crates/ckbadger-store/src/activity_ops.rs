@@ -7,6 +7,15 @@ use crate::types::*;
 
 use crate::bytes_to_hex;
 
+/// The most rows one read of the latest activities takes (`get_latest_activities`,
+/// `GET /activities/latest`). The home feed folds them into at most eight rows
+/// and asks for this many, so that eight stand after folding (polish lane V,
+/// 2026-11-29: over 15 days of mainnet, 2026-11-14 to 11-29, the fewest rows a
+/// read needed for eight was at most 195, and 256 held eight at every moment;
+/// 64 held them at 51 %). A bound, not a guarantee: in a wave of one kind (the
+/// mint wave of 2024-01-18) eight rows lay thousands of rows back.
+pub const LATEST_ACTIVITIES_MAX: usize = 256;
+
 /// Necessary-but-not-sufficient filter check using only the tag bitmask
 /// stored in `AddrTxValue`. Used to skip CF_TX_ACTIONS reads for entries
 /// that can't possibly match. Sufficient for all filters except `protocol:X`,
@@ -472,12 +481,16 @@ impl CkbadgerStore {
         Ok(rows)
     }
 
-    /// Return up to 64 most recent TxActions. `activities` holds no cellbase
-    /// row (cellbase actions are never materialized), so these are the 64
-    /// newest rows; a cellbase row is an error.
-    pub fn get_latest_activities(&self) -> anyhow::Result<Vec<TxActions>> {
-        const LATEST_ACTIVITY_LIMIT: usize = 64;
-        let results = self.list_tx_actions_recent(LATEST_ACTIVITY_LIMIT, None)?;
+    /// The `limit` most recent TxActions, newest first, `limit` in
+    /// `1..=LATEST_ACTIVITIES_MAX`; any other limit is an error. `activities`
+    /// holds no cellbase row (cellbase actions are never materialized), so
+    /// these are the newest rows; a cellbase row is an error.
+    pub fn get_latest_activities(&self, limit: usize) -> anyhow::Result<Vec<TxActions>> {
+        anyhow::ensure!(
+            (1..=LATEST_ACTIVITIES_MAX).contains(&limit),
+            "latest activities: limit={limit} is outside 1..={LATEST_ACTIVITIES_MAX}"
+        );
+        let results = self.list_tx_actions_recent(limit, None)?;
         ensure_no_cellbase_activity(&results)?;
         Ok(results)
     }
@@ -885,6 +898,45 @@ mod tests {
         }
     }
 
+    /// Polish lane V (V1): the home feed reads the latest activities to fold
+    /// them into its eight rows. The store reads exactly the rows asked for,
+    /// newest first, up to the bound (it read 64 for any limit), and refuses a
+    /// read of none or past the bound by name.
+    #[test]
+    fn latest_activities_read_exactly_the_rows_asked_for_up_to_the_bound() {
+        let dir = TempDir::new().unwrap();
+        let store = CkbadgerStore::open_test_unified(dir.path()).unwrap();
+        let rows = LATEST_ACTIVITIES_MAX + 44;
+        let mut batch = StoreBatch::new(&store);
+        for n in 0..rows {
+            let mut actions = make_tx_actions(1_000 + n as i64, 1, 0);
+            actions.tx_hash[..8].copy_from_slice(&(n as u64).to_be_bytes());
+            seed_activity(&mut batch, &actions);
+        }
+        batch.commit().unwrap();
+        assert_eq!(LATEST_ACTIVITIES_MAX, 256);
+        let newest = 1_000 + rows as i64 - 1;
+        let read = store.get_latest_activities(LATEST_ACTIVITIES_MAX).unwrap();
+        assert_eq!(
+            read.iter().map(|a| a.block_number).collect::<Vec<_>>(),
+            (0..LATEST_ACTIVITIES_MAX as i64)
+                .map(|n| newest - n)
+                .collect::<Vec<_>>()
+        );
+        let short = store.get_latest_activities(8).unwrap();
+        assert_eq!(
+            short.iter().map(|a| a.block_number).collect::<Vec<_>>(),
+            (0..8).map(|n| newest - n).collect::<Vec<_>>()
+        );
+        for limit in [0, LATEST_ACTIVITIES_MAX + 1] {
+            let err = store.get_latest_activities(limit).unwrap_err().to_string();
+            assert!(
+                err.contains(&format!("limit={limit}")) && err.contains("1..=256"),
+                "{err}"
+            );
+        }
+    }
+
     /// Delta review N6: `activities` holds no cellbase row (the writers skip
     /// cellbases); the feeds that read exactly their page refuse one, naming
     /// its position, instead of serving it.
@@ -898,7 +950,7 @@ mod tests {
         cellbase.is_cellbase = true;
         seed_activity(&mut batch, &cellbase);
         batch.commit().unwrap();
-        let err = store.get_latest_activities().unwrap_err().to_string();
+        let err = store.get_latest_activities(8).unwrap_err().to_string();
         assert!(
             err.contains(&format!(
                 "activities holds a cellbase row at block=101, tx_idx=0 (tx 0x{})",

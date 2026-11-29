@@ -360,7 +360,7 @@ const NAMED: Readonly<Record<string, Tolerated>> = {
     lane: 'p-chain',
     sites: { fold: 1 },
     reason:
-      'the flow figure’s “N more parties” end: a node of the figure with its ribbon and the rest’s summed amount, which draws the side’s parties in its place; its control is the node itself, not a list’s way to go',
+      'the flow figure’s “N more parties” end: a node of the figure with its ribbon and the rest’s summed amount, which draws the side’s parties in its place; its control is the node itself (aria-expanded false, aria-controls the side), and its way back is FoldToggle’s “fewer” under the side, the focus handed between them (lane U second fix round, READ-U U9)',
   },
   'app/network/nodes-table.tsx': {
     lane: 'p-topics',
