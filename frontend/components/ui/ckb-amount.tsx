@@ -77,12 +77,27 @@ export function CkbAmount({
    * digits: a number never parts from its unit (U-16).
    */
   wrap?: boolean;
-  /** F2 blocks: false when a column header already names the unit ("Reward, CKB", BA-46). */
-  unit?: boolean;
+  /**
+   * F2 blocks: false when a column header already names the unit ("Reward, CKB", BA-46).
+   * `display`: a display figure's unit, the body step in the dim ink (the colour guide's
+   * "Amounts"), held with the decimals as every unit is, so a figure that breaks before its
+   * decimals keeps its unit with them (lane Y, Y1: an address's exact balance).
+   */
+  unit?: boolean | 'display';
 }) {
   // The module's rule: where no sign is written the amount is never negative (`ckbDigits` fails).
   const d = ckbDigits(shannons, form, signed);
-  const unitEl = unit && <span className="text-text-dim text-meta whitespace-pre"> CKB</span>;
+  const unitEl = unit && (
+    <span
+      className={cn(
+        'text-text-dim whitespace-pre',
+        unit === 'display' ? 'text-body font-normal' : 'text-meta'
+      )}
+    >
+      {' '}
+      CKB
+    </span>
+  );
   if (shannons === BigInt(0))
     return (
       <span data-ckb-amount data-form={form} className="whitespace-nowrap tabular-nums">

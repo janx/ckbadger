@@ -200,7 +200,9 @@ function PartAmount({ shannons }: { shannons: bigint }) {
 
 /**
  * The balance hero (lane P, Address.dc.html): the balance as the page's display figure — 40 px, in
- * its summary form (R5: whole CKB from 1,000 up, the exact value in its title) — and beside it,
+ * the exact form, the page's one exact amount (polish lane Y, Y1; board 5, ask 2, ruled as
+ * recommended: "地址页留余额（在余额区写一次精确值）"; it was the summary form, its exact value in
+ * a title no phone can read), breaking before its decimals where its line cannot hold it — and beside it,
  * exact, where it holds Nervos DAO cells, the compensation they have accrued unclaimed (lane P1);
  * the 18 px partition with each share inside its part (a share its part cannot hold is in the
  * part's title, never cut); and under it the same parts as labelled facts with their unit
@@ -262,11 +264,19 @@ export function AddressBalance({ holdings }: { holdings: AddressHoldings }) {
         <div className="min-w-0">
           <span className="eyebrow text-text-dim text-meta block w-fit">balance</span>
           <div data-role="balance-figure" className="mt-1.5 tabular-nums leading-[1.05]">
-            {/* One step smaller below sm (RESPONSIVE_LAYOUT 5); a zero balance is a dim datum. */}
+            {/* One step smaller below sm (RESPONSIVE_LAYOUT 5); a zero balance is a dim datum.
+                The page's one exact amount (lane Y, Y1): where its line cannot hold it whole, it
+                breaks before its decimals, its unit with them. */}
             <span className="text-text-bright text-entity sm:text-display">
-              <CkbAmount form="summary" shannons={sum} signed={false} tone="inherit" unit={false} />
+              <CkbAmount
+                form="exact"
+                shannons={sum}
+                signed={false}
+                tone="inherit"
+                unit="display"
+                wrap
+              />
             </span>
-            <span className="text-text-dim text-body"> CKB</span>
           </div>
         </div>
         {holdsDao && (

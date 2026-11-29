@@ -19,7 +19,7 @@ import {
 import { addressProducerCells } from '@/__tests__/msw/fixtures/address-producer';
 import { expectBefore, expectOneRowSeal } from '@/__tests__/utils/seals';
 import { ROW_SEAL } from '@/components/ui/row-seal';
-import { ROW_LINE_PX } from '@/lib/type-metrics';
+import { fontPx, PHONE_LINE_PX, ROW_LINE_PX, textPx } from '@/lib/type-metrics';
 import { addressCellSealId } from '@/lib/address-cell-seal';
 import type { Activity, RowItemDelta } from '@/lib/api';
 import { formatUtc8Date } from '@/lib/utils';
@@ -43,11 +43,13 @@ describe('Address v3 components', () => {
         }}
       />
     );
-    // Readability R5 (re-pinned on purpose): the hero is the summary form, its single shannon in
-    // its title (it showed every decimal: "100.00000001").
+    // Re-pinned on purpose (lane Y, Y1; board 5, ask 2, ruled as recommended: the address page
+    // keeps its balance in the exact form, written once): its single shannon is in the figure (it
+    // was the summary form, "100", the shannon in its title)
     const figure = screen.getByLabelText('Balance').querySelector('[data-ckb-amount]')!;
-    expect(figure).toHaveTextContent(/^100$/);
-    expect(figure).toHaveAttribute('title', '100.00000001 CKB');
+    expect(figure).toHaveTextContent(/^100\.00000001 CKB$/);
+    expect(figure).toHaveAttribute('data-form', 'exact');
+    expect(figure).not.toHaveAttribute('title');
     expect(screen.queryByText('CKB held')).not.toBeInTheDocument();
     // Lane P (Address.dc.html): the exact parts are the quiet line under the bar. Re-pinned on
     // purpose (lane P1, third round; the lead's ruling on review p-logic-chain MUST 3): its free
@@ -90,15 +92,21 @@ describe('Address v3 components', () => {
       // material pass v2 (move 3): the hero label is an eyebrow (`.eyebrow`: upper case, .12 em, 500)
       expect(within(hero).getByText('balance')).toHaveClass('text-meta', 'eyebrow');
       const figure = hero.querySelector('[data-role="balance-figure"]')!;
-      // Readability R5 (re-pinned on purpose): the hero figure is the summary form, whole CKB,
-      // one run in one ink, its exact value in its title — was "319,742.66879443", the fraction
-      // 22 px (17 px) dim after a <wbr>. "33,600,000,000 CKB" (14 characters) is 336 px at 40 px
-      // and 252 px at 30 px on a phone, plus " CKB" (31.2 px): no break is needed.
-      expect(figure).toHaveTextContent(/^319,742 CKB$/);
+      // Re-pinned on purpose (lane Y, Y1; board 5, ask 2, ruled as recommended: "地址页留余额（在余额
+      // 区写一次精确值）"): the hero figure is the page's one exact amount, every digit on chain in
+      // one run in one ink, no title (it was the summary form, "319,742", the exact value in its
+      // title, so a phone could not read it). Its unit is the amount's own at the body step, held
+      // with the decimals, so where the line breaks before them the unit goes with them.
+      expect(figure).toHaveTextContent(/^319,742\.66879443 CKB$/);
       const amount = figure.querySelector('[data-ckb-amount]')!;
-      expect(amount).toHaveAttribute('title', '319,742.66879443 CKB');
+      expect(amount).toHaveAttribute('data-form', 'exact');
+      expect(amount).not.toHaveAttribute('title');
       expect(amount.closest('.text-entity')).toHaveClass('sm:text-display', 'text-text-bright');
-      expect(within(figure as HTMLElement).queryByText(/^\.66879443$/)).toBeNull();
+      expect(amount).toHaveClass('inline-flex', 'flex-wrap');
+      const tail = amount.children[1];
+      expect(tail).toHaveClass('whitespace-nowrap');
+      expect(tail).toHaveTextContent(/^\.66879443 CKB$/);
+      expect(tail.lastElementChild).toHaveClass('text-body', 'text-text-dim');
       expect(figure.querySelector('wbr')).toBeNull();
       expect(hero).not.toHaveTextContent(/live cells?/);
       // re-pinned on purpose (lane P1, third round; MUST 3): nothing beside the balance where it
@@ -106,6 +114,49 @@ describe('Address v3 components', () => {
       // a cellbase's maturity may hold back)
       expect(hero.querySelector('[data-role="balance-beside"]')).toBeNull();
       expect(hero).not.toHaveTextContent('spendable');
+    });
+
+    // Lane Y (Y1): the exact balance on a 360 phone. The widest a balance can be written, twelve
+    // digits and eight decimals ("999,999,999,999.99999999 CKB": the richest address on mainnet,
+    // 2026-11-29, holds 10,666,531,697.9975662 CKB, eleven), is 24 glyphs at the phone's step, the
+    // entity's 30 px: 432 px, wider than the 328 px line. It breaks before its decimals, never
+    // inside its integer: the integer, 15 glyphs, and the decimals with their unit, 9 glyphs and
+    // " CKB" at the body step, each hold the line.
+    it('breaks the widest exact balance before its decimals on a 360 phone, each part within the line (Y1)', () => {
+      stubChartWidth(328);
+      render(
+        <AddressBalance
+          holdings={{
+            ...board,
+            balance: '99999999999999999999',
+            otherCellsOccupiedCapacity: '29148600000000',
+            otherCellsFreeCapacity: (
+              BigInt('99999999999999999999') - BigInt('29148600000000')
+            ).toString(),
+          }}
+        />
+      );
+      const amount = screen
+        .getByRole('region', { name: 'Balance' })
+        .querySelector('[data-role="balance-figure"] [data-ckb-amount]')!;
+      const [integer, tail] = Array.from(amount.children);
+      expect(integer).toHaveTextContent(/^999,999,999,999$/);
+      expect(tail).toHaveTextContent(/^\.99999999 CKB$/);
+      // the phone's step is one below the display's (RESPONSIVE_LAYOUT 5): the entity's 30 px
+      expect(typeStepOf(amount.closest('.text-entity') as HTMLElement)).toBe('entity');
+      const line = PHONE_LINE_PX[360];
+      const step = fontPx('entity');
+      expect(
+        textPx('999,999,999,999.99999999'.length, step) + textPx(4, fontPx('body'))
+      ).toBeGreaterThan(line);
+      expect(textPx((integer.textContent ?? '').length, step)).toBeLessThanOrEqual(line);
+      expect(
+        textPx('.99999999'.length, step) + textPx(' CKB'.length, fontPx('body'))
+      ).toBeLessThanOrEqual(line);
+      // the break falls between the two parts and nowhere else: each is one unbreakable run
+      expect(integer).toHaveClass('whitespace-nowrap');
+      expect(tail).toHaveClass('whitespace-nowrap');
+      expect(amount).toHaveClass('inline-flex', 'flex-wrap', 'max-w-full');
     });
 
     it('draws the 18 px partition with each share inside and the exact parts in one line', () => {

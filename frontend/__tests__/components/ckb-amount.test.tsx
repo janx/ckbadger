@@ -222,6 +222,40 @@ describe('the forms of a CKB amount (R5)', () => {
     }
   });
 
+  // Lane Y (polish batch 5, Y1): a display figure in the exact form (an address's balance) is one
+  // run at its size, its unit beside it at the body step in the dim ink (the colour guide's
+  // "Amounts"); where its line cannot hold it, it breaks before its decimals and its unit stays
+  // with them, so the unit is the amount's own, never a span after it (which a break would leave
+  // on the integer's line).
+  it('draws a display figure’s unit at the body step, with its decimals, zero included (lane Y, Y1)', () => {
+    const { container } = render(
+      <>
+        <CkbAmount
+          form="exact"
+          shannons={BigInt('1066653169799756620')}
+          signed={false}
+          tone="inherit"
+          unit="display"
+          wrap
+        />
+        <CkbAmount form="exact" shannons={BigInt(0)} signed={false} tone="inherit" unit="display" />
+      </>
+    );
+    const [figure, zero] = [...container.querySelectorAll('[data-ckb-amount]')];
+    expect(figure).toHaveTextContent(/^10,666,531,697\.9975662 CKB$/);
+    expect(figure).toHaveAttribute('data-form', 'exact');
+    const [integer, tail] = Array.from(figure.children);
+    expect(integer).toHaveTextContent(/^10,666,531,697$/);
+    expect(tail).toHaveClass('whitespace-nowrap');
+    expect(tail).toHaveTextContent(/^\.9975662 CKB$/);
+    const unit = tail.lastElementChild!;
+    expect(unit).toHaveTextContent(/^CKB$/);
+    expect(unit).toHaveClass('text-text-dim', 'text-body');
+    expect(unit).not.toHaveClass('text-meta');
+    expect(zero).toHaveTextContent(/^0 CKB$/);
+    expect(zero.lastElementChild).toHaveClass('text-text-dim', 'text-body');
+  });
+
   it('column: exact, padded to 8 decimals, the padding the only ghost', () => {
     const { container } = render(
       <CkbAmount form="column" shannons={BigInt(75000000000)} signed={false} tone="plain" />

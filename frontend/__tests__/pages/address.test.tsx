@@ -436,9 +436,9 @@ describe('Address v3', () => {
     });
     const { container } = render(<AddressDetailPage />);
     await loaded();
-    // the balance figure in the summary form, exact in its title (readability R5, re-pinned on
-    // purpose: was every decimal)
-    expect(screen.getByLabelText('Balance')).toHaveTextContent('balance9,651,178 CKB');
+    // the balance figure, the page's one exact amount (re-pinned on purpose, lane Y, Y1: it was
+    // the summary form, "9,651,178", its exact value in its title)
+    expect(screen.getByLabelText('Balance')).toHaveTextContent('balance9,651,178.35338057 CKB');
     // re-pinned on purpose (lane P1, third round; the lead's ruling on review p-logic-chain MUST
     // 3): beside the balance its unclaimed compensation alone; its free part is one of the three
     // parts under the bar (it stood beside the balance as "spendable")
@@ -484,6 +484,25 @@ describe('Address v3', () => {
     expect(stated).toHaveLength(3);
     const whole = stated.reduce((s, p) => s + p.shannons, BigInt(0));
     for (const p of stated) expect(p.share).toBe(percentOf(p.shannons, whole));
+  });
+
+  // Lane Y (Y1; board 5, ask 2, ruled as recommended; R5 and the plan's ruling 4): the address
+  // page's one exact amount is its balance, written once in the balance area; every other amount
+  // of its tier 1 (the balance's parts, the compensation, the deposits, the feed) stays summary.
+  it('writes exactly one amount of its tier 1 in the exact form: the balance (lane Y, Y1)', async () => {
+    const { container } = render(<AddressDetailPage />);
+    await loaded();
+    await screen.findAllByText(/^deposited$/);
+    const tier1 = container.querySelector('[data-tier="1"]')!;
+    const exact = Array.from(
+      tier1.querySelectorAll<HTMLElement>('[data-ckb-amount][data-form="exact"]')
+    );
+    expect(exact).toHaveLength(1);
+    expect(exact[0].closest('[data-role="balance-figure"]')).not.toBeNull();
+    expect(exact[0]).toHaveTextContent(/^9,651,178\.35338057 CKB$/);
+    expect(tier1.querySelectorAll('[data-ckb-amount][data-form="summary"]').length).toBeGreaterThan(
+      5
+    );
   });
 
   it('shows all four holdings classes with exact distinct counts', async () => {
@@ -1412,9 +1431,9 @@ describe('Address v3', () => {
     render(<AddressDetailPage />);
     await loaded();
     expect(screen.getByLabelText('Unconfirmed')).toHaveTextContent('2 tx');
-    // the balance figure in the summary form, exact in its title (readability R5, re-pinned on
-    // purpose: was every decimal)
-    expect(screen.getByLabelText('Balance')).toHaveTextContent('balance9,651,178 CKB');
+    // the balance figure, the page's one exact amount (re-pinned on purpose, lane Y, Y1: it was
+    // the summary form, "9,651,178", its exact value in its title)
+    expect(screen.getByLabelText('Balance')).toHaveTextContent('balance9,651,178.35338057 CKB');
     await tab('Live cells');
     expect(screen.getByLabelText('Unconfirmed')).toBeInTheDocument();
   });
@@ -1665,9 +1684,9 @@ describe('Address v3', () => {
         el.textContent?.includes('Showing previously loaded')
       )
     ).toBe(true);
-    // the balance figure in the summary form, exact in its title (readability R5, re-pinned on
-    // purpose: was every decimal)
-    expect(screen.getByLabelText('Balance')).toHaveTextContent('balance9,651,178 CKB');
+    // the balance figure, the page's one exact amount (re-pinned on purpose, lane Y, Y1: it was
+    // the summary form, "9,651,178", its exact value in its title)
+    expect(screen.getByLabelText('Balance')).toHaveTextContent('balance9,651,178.35338057 CKB');
   });
   it('names every identity standard with its canonical label', async () => {
     render(<AddressDetailPage />);
@@ -2225,14 +2244,14 @@ describe('Address · consistency round (C13, C14)', () => {
     expect(
       balance.compareDocumentPosition(holdings) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
-    // the summary form (R5, re-pinned on purpose: was "9,651,178.35338057 CKB")
+    // the exact form, the page's one exact amount (re-pinned on purpose again, lane Y, Y1; board 5,
+    // ask 2: it was the summary form, "9,651,178", the exact value in its title)
     expect(balance.querySelector('[data-role="balance-figure"]')).toHaveTextContent(
-      /^9,651,178 CKB$/
+      /^9,651,178\.35338057 CKB$/
     );
-    expect(balance.querySelector('[data-role="balance-figure"] [data-ckb-amount]')).toHaveAttribute(
-      'title',
-      '9,651,178.35338057 CKB'
-    );
+    expect(
+      balance.querySelector('[data-role="balance-figure"] [data-ckb-amount]')
+    ).not.toHaveAttribute('title');
     expect([...strip.querySelectorAll('dt')].map((d) => d.textContent)).toEqual([
       'lock',
       'live cells',
