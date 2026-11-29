@@ -15,6 +15,7 @@ import {
   formatCompactRatio,
   formatExactDecimal,
   formatScaledInteger,
+  groupDigits,
 } from '@/lib/exact-integer';
 import { MINUS, niceStep, stepDecimals } from '@/lib/chart-ticks';
 import { resourceScale } from '@/components/blocks/block-visual';
@@ -82,7 +83,24 @@ export interface SubChart {
   whole?: string;
   /** A ranked history's last day: the ranks drawn as their own bands, their total, the route's. */
   drawnTotal?: string;
+  /**
+   * Lines drawn across the figure and keyed over it (lane X, fix round): Epoch blocks' consensus
+   * bounds of an epoch's length, two lines of one key (`EPOCH_LENGTH_BOUNDS`).
+   */
+  referenceLines?: { value: number; label: string }[];
 }
+
+/**
+ * The consensus bounds of an epoch's length in blocks (lane X, fix round): ckb-chain-spec's
+ * `MIN_EPOCH_LENGTH` and `MAX_EPOCH_LENGTH`, the default 4 h epoch at the longest block interval
+ * the protocol allows (`MAX_BLOCK_INTERVAL`, 48 s) and at the shortest (`MIN_BLOCK_INTERVAL`, 8 s):
+ * 14,400 / 48 = 300 and 14,400 / 8 = 1,800 (`spec/src/consensus.rs`, the same in 0.119 and 1.1.3).
+ * Difficulty adjustment clamps every next epoch's length to them (`bounding_epoch_length`). They
+ * are constants of the node's code, the same on every network (they are computed from the
+ * default target, not from a chain's configured one), and `get_consensus` does not return them,
+ * so the page carries them, named for what they are; an epoch outside them is refused.
+ */
+export const EPOCH_LENGTH_BOUNDS = { fewest: 300, most: 1800 } as const;
 
 /** A dated sub-chart read at its last day, the head's date (CH-05). */
 function withLastReading(sub: SubChart): SubChart {
@@ -734,6 +752,28 @@ function singleChart(
       // the target in the ms each epoch is compared in, exactly (M1)
       ms: BigInt(seconds) * BigInt(1000),
     };
+  }
+  // Epoch blocks draws the consensus bounds of an epoch's length (lane X, fix round): its band
+  // lies flat on 1,800 in most columns, and a bound unnamed reads as a series cut off by its frame;
+  // an epoch outside them is an upstream bug
+  if (definition.slug === 'epoch-time-length' && secondary) {
+    const { fewest, most } = EPOCH_LENGTH_BOUNDS;
+    for (const point of payload.data) {
+      // the count read exactly from its digits (no float between the API and the bound)
+      const held = exactUnsignedInteger(
+        point.value2 ?? '',
+        `${definition.slug} value2 at ${point.date}`
+      );
+      if (held < BigInt(fewest) || held > BigInt(most))
+        throw new Error(
+          `${definition.slug}: epoch ${point.date} holds ${point.value2} blocks, outside the consensus bounds ${fewest} – ${groupDigits(String(most))}`
+        );
+    }
+    const label = `bounds ${fewest} – ${groupDigits(String(most))}`;
+    secondary.referenceLines = [
+      { value: most, label },
+      { value: fewest, label },
+    ];
   }
   // The weekly share alone on the card; the daily share stays on the detail (CH-12).
   if (definition.slug === 'capacity-turnover-ratio')
@@ -1678,7 +1718,7 @@ export function cutDecimal(value: string, places: number): string {
     throw new Error(`cut decimal: ${JSON.stringify(value)} at ${places} places`);
   const [, sign = '', whole, fraction = ''] = match;
   const cut = fraction.slice(0, places).padEnd(places, '0');
-  const grouped = BigInt(whole).toLocaleString('en-US');
+  const grouped = groupDigits(whole);
   const text = places ? `${grouped}.${cut}` : grouped;
   return sign === '-' && /[1-9]/.test(`${whole}${cut}`) ? `${MINUS}${text}` : text;
 }
@@ -1688,7 +1728,7 @@ export function cutRatio(n: bigint, d: bigint, places: number): string {
   if (n < BigInt(0) || d <= BigInt(0)) throw new Error(`cut ratio: ${n} / ${d}`);
   // the one cut, the lib's (S11); grouped here
   const [whole, fraction] = cutScaledInteger(n, d, places).split('.');
-  const grouped = BigInt(whole).toLocaleString('en-US');
+  const grouped = groupDigits(whole);
   return fraction === undefined ? grouped : `${grouped}.${fraction}`;
 }
 

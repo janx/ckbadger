@@ -28,6 +28,12 @@ export interface ReadoutRowProps {
    * 3.6: a home tile's range stood on its number's line), outside the live region (READ-N N11).
    */
   aside?: ReactNode;
+  /**
+   * The figure's longest reading (lane X: a column of a dense series, "#7,514 – #7,557 · 44
+   * epochs · 3.70 – 4.37 h · median 3.98 h"): the row keeps its room, pinned, as the idle
+   * sentence's ghost does, so a longer reading that wraps never moves the page under the reader.
+   */
+  reserve?: string;
 }
 
 /**
@@ -35,7 +41,15 @@ export interface ReadoutRowProps {
  * the left, introduced as "selected" (or "tapped") when pinned, and the shared hint "tap or hover"
  * on the right — the section's one hint (C10).
  */
-export function ReadoutRow({ label, pinned, idle, hint = true, children, aside }: ReadoutRowProps) {
+export function ReadoutRow({
+  label,
+  pinned,
+  idle,
+  hint = true,
+  children,
+  aside,
+  reserve,
+}: ReadoutRowProps) {
   const pinWord = usePinWord();
   const empty = children === null || children === undefined || children === false;
   if (pinned && empty) throw new Error(`${label}: readout pinned with nothing to read`);
@@ -43,7 +57,14 @@ export function ReadoutRow({ label, pinned, idle, hint = true, children, aside }
   // space), so the first hover changes the words in the line, not the page's height below it.
   const idleWords =
     idle === null || idle === undefined || idle === false || idle === '' ? '\u00a0' : idle;
-  const ghost = typeof idle === 'string' && idle !== '' ? idle : undefined;
+  // the room kept under every reading: the longest reading as a pinned one writes it, else the
+  // idle sentence
+  const ghost =
+    reserve !== undefined
+      ? `${pinWord} ${reserve}`
+      : typeof idle === 'string' && idle !== ''
+        ? idle
+        : undefined;
   /** The reading and the hint: the live region's words. */
   const words = (
     <>

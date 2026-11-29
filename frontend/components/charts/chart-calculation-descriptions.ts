@@ -121,7 +121,24 @@ const CHART_DESCRIPTION_BUILDERS: Record<string, ChartDescriptionBuilder> = {
       'Shows how long each completed epoch took, its blocks, and the consensus target duration.',
     formula:
       'value = timestamp(last block) − timestamp(first block) of the epoch, in whole ms; value2 = its blocks; target = the consensus epoch duration.',
-    legendItems: [],
+    // lane X: what each mark of a figure drawn by pixel column is, exactly
+    legendItems: [
+      {
+        label: 'range',
+        description:
+          'Where a figure holds more epochs than its plot has columns (a column one pixel of the plot), each column holds the epochs that fall in it (epoch i of n stands at i ÷ (n − 1) of the plot’s width; the newest at its right edge). Epoch length: the band runs from its shortest epoch to its longest. Epoch blocks: from its epoch of the fewest blocks to its epoch of the most. Exactly; where a figure holds no more epochs than columns, each epoch is its own point.',
+      },
+      {
+        label: 'median',
+        description:
+          'The line runs through each column’s lower median, of its epochs’ hours in Epoch length and of their blocks in Epoch blocks: the middle value of an odd count, the lesser of the two middle values of an even count, never their mean, so it always stands at a value one of the column’s epochs took. It is the column’s, never one epoch’s value.',
+      },
+      {
+        label: 'bounds',
+        description:
+          'Epoch blocks: the consensus bounds of an epoch’s length, 300 and 1,800 blocks: the 4 h epoch at the longest block interval the protocol allows (48 s) and at the shortest (8 s) (ckb-chain-spec, MIN_EPOCH_LENGTH and MAX_EPOCH_LENGTH). Difficulty adjustment clamps every next epoch to them, so where the band lies flat on 1,800 the epochs hold the most an epoch can. The node’s get_consensus does not return them: the page carries them as the protocol’s constants and refuses an epoch outside them.',
+      },
+    ],
   }),
   'chart-average-block-time': () => ({
     overview: 'Shows the average time between blocks on each complete UTC+8 day.',
