@@ -150,6 +150,24 @@ describe('MnftItemDetailPage', () => {
     expect(screen.queryByText('Issuer A')).toBeNull();
   });
 
+  // Polish lane Z, Z4 (board 9, ask 11): a token of a class with no name was titled "#99", its tab
+  // "#99 · object". It is "m-NFT #99", one noun and its number, by the one writer; the breadcrumb
+  // names the class as before, and the Number property keeps the number alone.
+  it('titles a token of a class with no name "m-NFT #99", its tab too', async () => {
+    vi.mocked(api.getMnftItemDetail).mockResolvedValue({
+      ...detail,
+      class: { ...detail.class, name: null },
+    });
+    render(<MnftItemDetailPage objectId={id} />);
+    expect(await screen.findByRole('heading', { name: 'm-NFT #99' })).toBeInTheDocument();
+    await waitFor(() => expect(document.title).toBe('m-NFT #99 · object · CKBadger'));
+    expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('m-NFT class');
+    // the Number property states the number alone: the class's name stands in the breadcrumb
+    const number = within(screen.getByLabelText('Properties')).getByText('Number')
+      .nextElementSibling as HTMLElement;
+    expect(number).toHaveTextContent(/^#99 of 200/);
+  });
+
   // Lane E4: how long ago the item was issued, the life sentence's hover, reads the page's one
   // clock, so it moves with no data change; it was written once, from the time the page mounted.
   // The clock stops with the page.
