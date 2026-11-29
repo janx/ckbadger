@@ -7,7 +7,10 @@
 // with it, their count after it (".bit · Registered ×18"). An action that reads otherwise (other
 // facts: another amount, another pool) is its own line, named, as before: no fact is lost.
 import { namedLockCodeHash, seededAddress } from '@/__tests__/utils/ckb-address';
+import { afterEach } from 'vitest';
 import { fireEvent, render } from '@/__tests__/utils/test-utils';
+import { atViewportWidth } from '@/__tests__/utils/viewport';
+import { liveDotbitRegistrations, liveUtxoswapPair } from '@/__tests__/msw/fixtures/live-feed-rows';
 import { ActivityRow, type ActivityRowData } from '@/components/activity/activity-row';
 import type { ActivityProtocolAction } from '@/lib/api';
 import {
@@ -108,10 +111,11 @@ describe('a row headed by the activity’s own words says its action once (L4)',
       />
     );
     expect(head(container)).toMatch(/^\.bit · Registered ×18 · \.bit Account$/);
-    // the count stands on the headline's line, joined to it, never after a separator of its own
-    const count = container.querySelector('[data-role="detail"]') as HTMLElement;
-    expect(count.textContent!.trim()).toBe('×18');
-    expect(count.querySelector('[data-dotted-separator]')).toBeNull();
+    // re-pinned on purpose (fix round 3, READ-L3 L3-1): the count is the headline's own, after
+    // its last word by a no-break space, so it never leaves the action it counts (it was a run of
+    // the details, which on a phone opened their line: "×3 · .bit Account")
+    const headline = container.querySelector('[data-role="headline"]') as HTMLElement;
+    expect(headline.textContent).toBe('.bit · Registered\u00a0×18');
   });
 
   it('says two deposits alike once, their count after their amount', () => {
@@ -176,5 +180,49 @@ describe('a row headed by the activity’s own words says its action once (L4)',
       '500 CKB locked ×2',
       ...[501, 502, 503, 504, 505, 506].map((n) => `${n} CKB locked`),
     ]);
+  });
+});
+
+// Fix round 3 (READ-L3 L3-1): on a phone the head is three lines, the headline, the block and the
+// date, then what was called; the count, a run of the details, opened that third line with nothing
+// to count ("×2 · xUDT" read as two xUDT, "×3 · .bit Account" as three calls). At every width the
+// count stands with the action it counts, in one unbreakable run with it, and no line of a row
+// opens with "×N" or a separator. The rows are live (`live-feed-rows.ts`).
+describe('the count stands with the action it counts at every width (L3-1)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const lines = (c: HTMLElement) =>
+    [
+      c.querySelector('[data-role="headline"]'),
+      c.querySelector(':scope [data-role="evidence"]'),
+      c.querySelector('[data-role="head-details"]'),
+    ].map((e) => (e?.textContent ?? '').replace(/\s+/g, ' ').trim());
+
+  for (const width of [390, 360]) {
+    it(`a phone of ${width} px: the UTXOSwap pair (block 13,999,791) counts its action on its headline`, () => {
+      atViewportWidth(width);
+      const { container } = render(<ActivityRow activity={liveUtxoswapPair} />);
+      const [headline, , details] = lines(container);
+      expect(headline).toBe('UTXOSwap · add liquidity submitted ×2');
+      expect(details).toBe('xUDT');
+    });
+
+    it(`a phone of ${width} px: three .bit registrations (block 15,961,413) count theirs, the calls under`, () => {
+      atViewportWidth(width);
+      const { container } = render(<ActivityRow activity={liveDotbitRegistrations} />);
+      const [headline, , details] = lines(container);
+      expect(headline).toBe('.bit · Registered ×3');
+      expect(details).toMatch(/^\.bit Account · /);
+      for (const line of lines(container)) expect(line).not.toMatch(/^(×|·)/);
+    });
+  }
+
+  it('the count and the last word of its action are one unbreakable run, at 1440 as on a phone', () => {
+    for (const width of [1440, 390]) {
+      atViewportWidth(width);
+      const { container, unmount } = render(<ActivityRow activity={liveUtxoswapPair} />);
+      const headline = container.querySelector('[data-role="headline"]') as HTMLElement;
+      expect(headline.textContent).toMatch(/submitted\u00a0×2$/);
+      unmount();
+    }
   });
 });

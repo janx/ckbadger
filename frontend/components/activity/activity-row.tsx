@@ -685,19 +685,28 @@ function inlineParts(g: ProtocolLineGroup): ReactNode[] {
   return g.named ? [g.first.label, ...facts] : facts;
 }
 
-/**
- * A group's line in the head: its parts, "×k" after the last. A line the activity's own headline
- * says with no facts of its own is its count alone, joined to that headline, whose line it is
- * (".bit · Registered ×18"): the headline was built from those actions, so it says how many (an
- * item's headline, built from its item's own action, says no count of the transaction's others:
- * READ-S S10, as the owner ruled it). Null where the line says nothing.
- */
-function inlineRun(g: ProtocolLineGroup, says: HeadlineSays): DottedGroup | null {
+/** A group's line in the head: its parts, "×k" after the last; null where it says nothing. */
+function inlineRun(g: ProtocolLineGroup): DottedGroup | null {
   const parts = inlineParts(g);
-  if (parts.length > 0) return detailRun(withCount(parts, g.count));
-  if (says.of === 'activity' && !g.named && g.count > 1)
-    return dottedGroup([`×${g.count}`], { role: 'detail', className: DETAIL, joined: true });
-  return null;
+  return parts.length > 0 ? detailRun(withCount(parts, g.count)) : null;
+}
+
+/**
+ * The count the activity's own headline carries: the line it says (its primary action and every
+ * action that reads alike) where that line has no facts of its own and stands for more than one
+ * (".bit · Registered ×18"); a line with facts carries its count after them. An item's headline,
+ * built from its item's own action, says no count of the transaction's others (READ-S S10, as the
+ * owner ruled it). Drawn on the headline itself (`ActivityTitle`), so it stands with the action
+ * it counts at every width: as a run of the details it opened a phone's third line with nothing
+ * to count, "×2 · xUDT" (fix round 3, READ-L3 L3-1).
+ */
+function headlineCount(
+  groups: readonly ProtocolLineGroup[],
+  says: HeadlineSays
+): number | undefined {
+  if (says.of !== 'activity') return undefined;
+  const said = groups.find((g) => !g.named && inlineParts(g).length === 0 && g.count > 1);
+  return said?.count;
 }
 
 /**
@@ -1868,13 +1877,13 @@ export function ActivityRow({
   // else the activity's own headline, its primary action's line
   const saying = says ?? ACTIVITY_HEADLINE_SAYS;
   const groups = groupProtocolLines(actions, saying);
-  const inline = groups.flatMap((g) => inlineRun(g, saying) ?? []);
+  const inline = groups.flatMap((g) => inlineRun(g) ?? []);
   const lines = inline.length;
   // a listed run counts, in its head and its opened list, the lines the row draws: under a feed's
   // own headline a line it says with no facts is no line (READ-S2 S2-8: "Registered · 25 actions"
   // over a .bit name's eighteen registrations and seven deposits); under the activity's own
   // headline every action, as before
-  const drawn = groups.filter((g) => inlineRun(g, saying) !== null);
+  const drawn = groups.filter((g) => inlineRun(g) !== null);
   const listedGroups = saying.of === 'activity' ? groups : drawn;
   const listedActions = saying.of === 'activity' ? actions : drawn.flatMap((g) => g.members);
   const articleRef = useRef<HTMLElement>(null);
@@ -1910,7 +1919,14 @@ export function ActivityRow({
     >
       <ActivityRowHead
         layout="line"
-        title={<ActivityTitle activity={activity} headline={headline} mark={markOverride} />}
+        title={
+          <ActivityTitle
+            activity={activity}
+            headline={headline}
+            mark={markOverride}
+            count={headlineCount(groups, saying)}
+          />
+        }
         // A caller's own evidence (block, address pages) carries its own tx link; then the
         // headline stays text, which also keeps a headline with links of its own unnested.
         href={evidence === undefined ? `/tx/${activity.txHash}` : undefined}
@@ -1976,16 +1992,27 @@ export function ActivityTitle({
   activity,
   headline,
   mark,
+  count,
 }: {
   activity: ActivityBody;
   headline?: ReactNode;
   mark?: AssetClass | null;
+  /**
+   * How many actions alike the headline stands for (`headlineCount`): "×k" after its last word by
+   * a no-break space, so the two never part, in the details' voice.
+   */
+  count?: number;
 }) {
   const shownMark = titleMark(activity, mark);
   return (
     <>
       {shownMark && <ClassMark kind={shownMark} className="mr-2" />}
       {headline ?? activityHeadline(activity)}
+      {count !== undefined && (
+        <span data-role="headline-count" className={DETAIL}>
+          {'\u00a0'}×{count}
+        </span>
+      )}
     </>
   );
 }
