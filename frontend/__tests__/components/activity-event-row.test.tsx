@@ -552,3 +552,26 @@ describe('readable', () => {
     expect(container.innerHTML).toBe('<div><span class="a">one</span></div>');
   });
 });
+
+// Polish lane W, part A: a feed row's note for a Nervos DAO withdrawal that earned nothing
+// (mainnet's 0xec4dbbb9…923e60, its action verbatim): its 0 CKB of compensation is said as the fact
+// it is, in the page's word
+describe('protocol action metadata — a withdrawal that earned nothing', () => {
+  it('says +0 CKB compensation beside the amount withdrawn', () => {
+    render(
+      <ProtocolActionNote
+        pa={{
+          protocol: 'dao',
+          protocolName: 'Nervos DAO',
+          action: 'withdraw_complete',
+          metadata: {
+            capacity: '10200000000',
+            compensation: '0',
+            lockHash: 'c697aade9c6d7f44b23579d14e0a5b1700b3724e2f1a0739a8fcbb1623f689d2',
+          },
+        }}
+      />
+    );
+    expect(document.body).toHaveTextContent('102 CKB · +0 CKB compensation');
+  });
+});

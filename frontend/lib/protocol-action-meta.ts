@@ -88,6 +88,12 @@ export function protocolActionMeta(pa: ActivityProtocolAction): ProtocolActionMe
     for (const key of DAO_REQUIRED[pa.action] ?? []) {
       if (meta[key] === null) throw new Error(`${where(pa, key)} is missing`);
     }
+    // a DAO step's amounts are never below zero; a compensation of 0 is a fact (a wholly occupied
+    // deposit earns nothing, polish lane W part A), read as it is
+    for (const key of ['capacity', 'compensation'] as const) {
+      const v = meta[key];
+      if (v !== null && v < BigInt(0)) throw new Error(`${where(pa, key)} ${v} is below zero`);
+    }
   }
   return meta;
 }
