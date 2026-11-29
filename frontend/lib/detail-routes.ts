@@ -37,6 +37,14 @@ export function getObjectDetailHref(assetId: string): string {
   return `/objects/${encodeURIComponent(assetId)}`;
 }
 
+/**
+ * An m-NFT token's page (lane L3 fix round, 2): its 28-byte id is no id of the object route, which
+ * takes a Spore's or a cluster's 32 bytes or a class's 24 and refuses the rest.
+ */
+export function getMnftTokenDetailHref(tokenId: string): string {
+  return `/objects/mnft/${encodeURIComponent(tokenId)}`;
+}
+
 export function getMnftClassDetailHref(classId: string): string {
   return `/classes/${encodeURIComponent(classId)}`;
 }

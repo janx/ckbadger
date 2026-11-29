@@ -5,6 +5,7 @@ import Link from '@/components/ui/link';
 import { ErrorBoundary } from '@/components/error-boundary';
 import {
   getClusterDetailHref,
+  getMnftTokenDetailHref,
   getObjectDetailHref,
   getIdentityItemDetailHref,
   getTokenDetailHref,
@@ -313,12 +314,16 @@ export function ItemDeltaFact({
           {name === undefined && !bare && (collectionName ? `${collectionName} ` : 'object ')}
           {linked ? (
             <Link
-              // a cluster's cell, its cluster's page (READ-S2 S2-6: /objects/<cluster id> drew the
-              // same page under another address)
+              // the page of the object's kind, by the role the route states: a cluster's cell, its
+              // cluster's page (READ-S2 S2-6: /objects/<cluster id> drew the same page under
+              // another address); an m-NFT token, its token's page (lane L3 fix round, 2: its
+              // 28-byte id at /objects/ was the not-an-id page); a Spore, the object's
               href={
                 item.role === 'cluster'
                   ? getClusterDetailHref(item.objectId)
-                  : getObjectDetailHref(item.objectId)
+                  : item.role === 'mnft_token'
+                    ? getMnftTokenDetailHref(item.objectId)
+                    : getObjectDetailHref(item.objectId)
               }
               look="inline"
               onClick={(e) => e.stopPropagation()}
