@@ -113,7 +113,7 @@ describe('the transaction page groups plain CKB cells of one owner (U2)', () => 
     expect(created().querySelector('[data-fee]')).toHaveTextContent(/^fee0\.00082723\sCKB$/);
   });
 
-  it('draws the whole sheet as one group of 18 rows when it is opened', async () => {
+  it('opens the sheet by the fold’s control, as before (the opened sheet is the next test’s)', async () => {
     render(<TransactionDetailPage />);
     await screen.findByTestId('tx-io-input-0');
     fireEvent.click(within(consumed()).getByRole('button', { name: /^all 18\scells ↓$/ }));
