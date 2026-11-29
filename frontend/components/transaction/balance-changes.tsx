@@ -276,12 +276,14 @@ export function BalanceChanges({
         return (
           <div ref={ref} className="min-w-0">
             {form === 'table' ? (
-              // as wide as what it holds, so its rules end with its data (polish lane H2, 4.4:
-              // four columns in the left 590 px, the rules drawn across the measure)
+              // principle 6 (docs/RESPONSIVE_LAYOUT.md): where a party moved an item the table
+              // has an unbounded column, Items (what the transaction did), and uses its row, the
+              // spare going to Items; where none did it is as wide as its columns, so its rules end
+              // with its data (polish lane H2, 4.4; READ-U U8)
               <div
                 role="table"
                 aria-label="Balance changes by participant"
-                className="w-fit max-w-full"
+                className={itemsDrawn ? 'w-full' : 'w-fit max-w-full'}
               >
                 <div
                   role="row"

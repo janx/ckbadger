@@ -428,10 +428,33 @@ describe('BalanceChanges · one fact, once (polish H2)', () => {
     );
   });
 
-  it('draws its rules no wider than its columns: the table is as wide as what it holds', () => {
+  // Re-pinned on purpose (lane U second fix round, READ-U U8): the first fix round made the table
+  // as wide as what it holds in every case, on the brief's premise that it had no unbounded column;
+  // where a party moved an item it has one, Items (what a transaction did), and by principle 6 the
+  // row's spare width goes to it: the table uses its row. Where no party moved an item there is no
+  // Items track: the table is as wide as its columns and its rules end there.
+  it('uses its row where the Items column is drawn, Items taking the spare', () => {
     renderAt(912);
     const table = screen.getByRole('table', { name: 'Balance changes by participant' });
+    expect(table).toHaveClass('w-full');
+    expect(table).not.toHaveClass('w-fit');
+    const header = within(table).getAllByRole('row')[0];
+    expect(
+      within(header)
+        .getAllByRole('columnheader')
+        .map((h) => h.textContent)
+    ).toEqual(['Participant', 'CKB', 'Occupied', 'Items']);
+    expect(header.style.gridTemplateColumns).toMatch(/ minmax\(\d+px, ?1fr\)$/);
+  });
+
+  it('draws its rules no wider than its columns where no party moved an item', () => {
+    stubChartWidth(912);
+    const plain = activity();
+    plain.participants = plain.participants.map((p) => ({ ...p, itemDeltas: [] }));
+    render(<BalanceChanges activity={plain} fee="64119" compensation={null} />);
+    const table = screen.getByRole('table', { name: 'Balance changes by participant' });
     expect(table).toHaveClass('w-fit', 'max-w-full');
+    expect(within(table).queryByRole('columnheader', { name: 'Items' })).toBeNull();
   });
 });
 
