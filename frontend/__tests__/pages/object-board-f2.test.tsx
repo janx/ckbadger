@@ -721,3 +721,30 @@ it('draws each fact’s helper as whole phrases between separators', async () =>
     ].slice(1))
       expect(item.querySelector('[data-nobreak]')).not.toBeNull();
 });
+
+// Polish lane Z, Z6 (board 5, ask 2, ruled as recommended; R5 and the plan's ruling 4): an object's
+// page had no exact amount at all, every exact value in a hover a phone cannot reach. Its one exact
+// amount is "CKB held in its cell", written whole once; its parts, occupied and free, stay summary.
+it('writes CKB held in its cell exact, once, and its occupied and free parts as summaries', async () => {
+  const base = await api.getSporeObject(NERVAPE3X_ID);
+  vi.mocked(api.getSporeObject).mockResolvedValue({
+    ...base,
+    ownedCapacity: '32012345678',
+    ownedKnowledge: '32000000000',
+  });
+  const { container } = await page();
+  const rail = screen.getByRole('region', { name: 'Metrics' });
+  const held = within(rail).getByText('CKB held in its cell').parentElement!;
+  const value = held.querySelector<HTMLElement>('[data-metric-value] [data-ckb-amount]')!;
+  expect(value).toHaveAttribute('data-form', 'exact');
+  expect(value.textContent!.replace(/\s+/g, ' ')).toBe('320.12345678 CKB');
+  // the exact form needs no hover: nothing is left out of sight
+  expect(value).not.toHaveAttribute('title');
+  const parts = [
+    ...held.querySelectorAll<HTMLElement>('[data-role="metric-note"] [data-ckb-amount]'),
+  ];
+  expect(parts.map((p) => p.getAttribute('data-form'))).toEqual(['summary', 'summary']);
+  // the page's one exact amount in tier 1
+  const tier1 = container.querySelector('[data-tier="1"]')!;
+  expect(tier1.querySelectorAll('[data-ckb-amount][data-form="exact"]')).toHaveLength(1);
+});

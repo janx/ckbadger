@@ -168,6 +168,23 @@ describe('MnftItemDetailPage', () => {
     expect(number).toHaveTextContent(/^#99 of 200/);
   });
 
+  // Polish lane Z, Z6 (board 5, ask 2; R5 and ruling 4): the token's page had no exact amount;
+  // its one is "CKB held in its cell", written whole once, its occupied and free parts summaries.
+  it('writes CKB held in its cell exact, once, its parts as summaries', async () => {
+    const { container } = render(<MnftItemDetailPage objectId={id} />);
+    const rail = await screen.findByRole('region', { name: 'Metrics' });
+    const held = (await within(rail).findByText('CKB held in its cell')).parentElement!;
+    const value = held.querySelector<HTMLElement>('[data-metric-value] [data-ckb-amount]')!;
+    expect(value).toHaveAttribute('data-form', 'exact');
+    expect(value.textContent!.replace(/\s+/g, ' ')).toBe('1,000 CKB');
+    const parts = [
+      ...held.querySelectorAll<HTMLElement>('[data-role="metric-note"] [data-ckb-amount]'),
+    ];
+    expect(parts.map((p) => p.getAttribute('data-form'))).toEqual(['summary', 'summary']);
+    const tier1 = container.querySelector('[data-tier="1"]')!;
+    expect(tier1.querySelectorAll('[data-ckb-amount][data-form="exact"]')).toHaveLength(1);
+  });
+
   // Lane E4: how long ago the item was issued, the life sentence's hover, reads the page's one
   // clock, so it moves with no data change; it was written once, from the time the page mounted.
   // The clock stops with the page.

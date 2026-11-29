@@ -511,8 +511,10 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               label: 'CKB held in its cell',
               value: history ? (
                 current ? (
+                  // the page's one exact amount, its subject's (polish lane Z, Z6; board 5, ask 2;
+                  // R5 and ruling 4): it was a summary, exact only in a hover
                   <CkbAmount
-                    form="summary"
+                    form="exact"
                     shannons={BigInt(current.capacity)}
                     signed={false}
                     tone="plain"
