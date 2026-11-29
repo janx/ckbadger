@@ -109,7 +109,8 @@ const OPACITY_ALLOWLIST: Allowlist = {
   'app/tx/[hash]/client-page.tsx': [linked('lit !== null && !on'), linked('lit !== null && !on')],
   'components/address/address-holdings.tsx': [linked('active !== kind')],
   'components/asset/cell-versions.tsx': [linked('active !== key')],
-  'components/asset/object-media.tsx': [hover('hover:opacity-90')],
+  // the plate's one control (polish 2026-11-26, 4.6): it was object-media.tsx's "View image" button
+  'components/asset/off-chain-picture.tsx': [hover('hover:opacity-90')],
   // the deposit-window bars: the first day at 90 %, the others at 50 %
   'components/dao/dao-board.tsx': [noWords('bg-gold w-full'), noWords('bg-gold w-full')],
   'components/home/ckbytes-section.tsx': [linked('active !== part')],
@@ -137,11 +138,9 @@ const FADE_ALLOWLIST: Allowlist = {
   'components/fiber/fiber-network-graph.tsx': [linked('lit ? 1 : DIM')],
   // a day's bars and its date while another day is pointed at or pinned
   'components/forks/fork-days-chart.tsx': [linked('active === i')],
-  // the spark glyphs, the signed bars with their clip label: while another bucket is pointed at
-  'components/home/mini-chart.tsx': [
-    linked('bucketOpacity(i, hovered)'),
-    linked('bucketOpacity(i, hovered)'),
-  ],
+  // the signed bars with their clip label: while another bucket is pointed at (the spark glyphs
+  // left with the sparkline, polish 2026-11-26, 3.6)
+  'components/home/mini-chart.tsx': [linked('bucketOpacity(i, hovered)')],
   // the window's label while a pointed cellbase's reward link runs through its lane
   'components/pipeline/window-label.tsx': [linked('faded ? 0.15')],
   // a lane and its gene name while another gene or a genotype row is pointed at or pinned
@@ -149,9 +148,6 @@ const FADE_ALLOWLIST: Allowlist = {
   // a gene's map, bytes and name while another gene is pointed at
   'components/ui/sequencing-gel.tsx': [linked('lit !== g.name')],
 };
-
-const SPARK_GLYPH =
-  'no word: a spark glyph (an eighth block) is a bar set in the font, the unfinished bucket’s bar faint';
 
 /**
  * Elements that hold words, painted in an ink under text grade (ghost, quiet, muted) by an
@@ -162,7 +158,6 @@ const FAINT_INK_ALLOWLIST: Allowlist = {
   'app/fiber/channels/client-page.tsx': [separator('↔')],
   // the quiet slate's ↔ between the two parties of a channel
   'components/fiber/fiber-channel-board.tsx': [separator('↔')],
-  'components/home/mini-chart.tsx': [{ reason: SPARK_GLYPH, anchor: 'SPARK_INK[b.state]' }],
   // the quiet slate's aria-hidden → between two holders
   'components/scripts/script-family-board.tsx': [separator('aria-hidden="true"')],
   // the quiet slate's → between a gene's raw bytes and its value

@@ -9,6 +9,7 @@ import {
   itemTransactionsProducer,
 } from '@/__tests__/msw/fixtures/item-producer';
 import { pagedRead } from '@/__tests__/utils/paged-read';
+import { FIRST_MADE, madeBy } from '@/__tests__/utils/version-made';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
@@ -54,6 +55,7 @@ it('keeps recycled identity history while showing no live capacity', async () =>
   const cells: ItemCellVersions = {
     data: evidence.versions.map((v) => ({
       ...v.cell,
+      createdBy: FIRST_MADE.bit_cell,
       isLive: false,
       consumedByTx: '0x' + 'ab'.repeat(32),
       consumedAtBlock: 101,

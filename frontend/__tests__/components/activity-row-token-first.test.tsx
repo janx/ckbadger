@@ -102,12 +102,15 @@ describe('on a token’s page the token’s amount leads its line (B4 item 4)', 
   it('draws the page’s token before the CKB; any other token after it, as before', async () => {
     feed(true);
     await screen.findByRole('article');
-    // the lines in the row's order: what was paid, largest first, then what was received
+    // the lines in the row's order: re-pinned on purpose (polish lane S, closing P1-3): on the
+    // token's page the parties whose holding of it changed come first, who gave it, then who got
+    // it; then the CKB rule (what was paid, largest first, then what was received), so the party
+    // that moved no token (the fee's) is last; it stood between the token's giver and its getter
     const lines = [...document.querySelectorAll('[data-role="participant"]')];
     expect(lines.map(parts)).toEqual([
       ['party', 'item:page', 'ckb', 'item:other'],
-      ['party', 'ckb'],
       ['party', 'item:page', 'ckb'],
+      ['party', 'ckb'],
     ]);
   });
 

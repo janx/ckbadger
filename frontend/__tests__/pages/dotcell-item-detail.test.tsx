@@ -6,6 +6,7 @@ import {
   type DotCellItem,
   type ItemProtocol,
   type ItemCellVersion,
+  type ItemCellVersionRow,
   type ItemCellVersions,
 } from '@/lib/api';
 import ownerUnderSaleLockCodeNoSale from '@/__tests__/fixtures/dotcell/owner-under-sale-lock-code-no-sale.json';
@@ -16,6 +17,7 @@ import { fullText } from '@/__tests__/utils/full-text';
 import { JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { itemActivityFeedProducer } from '@/__tests__/msw/fixtures/item-producer';
+import { FIRST_MADE, madeBy } from '@/__tests__/utils/version-made';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
@@ -371,6 +373,7 @@ it('retains recycled name protocol history without a live cell or sale', async (
   const history: ItemCellVersions = {
     data: evidence.versions.map((v) => ({
       ...v.cell,
+      createdBy: FIRST_MADE.dotcell,
       isLive: false,
       consumedByTx: '0x' + 'aa'.repeat(32),
       consumedAtBlock: 101,
@@ -479,10 +482,12 @@ function sameShapeVersions(
   dataHashes: readonly string[],
   types: readonly (ItemCellVersion['type'] | undefined)[] = []
 ): ItemCellVersions {
-  const data = dataHashes.map((dataHash, i): ItemCellVersion => {
+  const data = dataHashes.map((dataHash, i): ItemCellVersionRow => {
     const last = i === dataHashes.length - 1;
     return {
       ...base,
+      // the first registered, each after it a renewal (fix round, READ-M M4)
+      createdBy: i === 0 ? FIRST_MADE.dotcell : madeBy('update', { protocolActions: ['renew'] }),
       txHash: `0x${String(i + 1)
         .padStart(2, '0')
         .repeat(32)}`,

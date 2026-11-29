@@ -432,8 +432,10 @@ describe('Network map, under the picture (hierarchy v3 R12–R14; lane N, N2)', 
     expect(key.tagName.toLowerCase()).toBe('svg');
     // re-pinned on purpose (polish lane H, 2.3): the key names the marks; their counts are the hero's ("3 of
     // 4"), the round's ("Verified before, not now") and the strip's ("115 more peers…")
+    // re-pinned on purpose (polish 2026-11-26, READ-N N1): on the wide map the key names the place
+    // mark too (a country's place, led to its nodes where they stand off it)
     expect(key).toHaveAccessibleName(
-      "Key: reachable now, verified before, not now, this node's 1 session peers, heard of, never verified"
+      "Key: reachable now, verified before, not now, this node's 1 session peers, heard of, never verified, where a country’s nodes are"
     );
     for (const words of [
       'reachable now',
@@ -454,7 +456,8 @@ describe('Network map, under the picture (hierarchy v3 R12–R14; lane N, N2)', 
     const panel = screen.getByRole('complementary', { name: 'Selected peer evidence' });
     const key = within(panel).getByRole('img', { name: /^Key:/ });
     const lines = allTextLines(key);
-    expect(lines).toHaveLength(4);
+    // re-pinned on purpose (READ-N N1): the fifth row is the place mark's, on the wide map
+    expect(lines).toHaveLength(5);
     const frame = { left: 0, top: 0, right: 320, bottom: Number(key.getAttribute('height')) };
     for (const line of lines) expectInside(line, frame, 'the key', 'flush');
     expectApart(lines, 'the key');
@@ -478,8 +481,10 @@ describe('Network map, under the picture (hierarchy v3 R12–R14; lane N, N2)', 
     expect(view.querySelectorAll('[data-hint="tap-or-hover"]')).toHaveLength(1);
     const strip = screen.getByRole('img', { name: '115\u00a0peers only heard of' });
     const caption = view.querySelector('[data-role="caption"]') as HTMLElement;
+    // re-pinned on purpose (READ-N N1): on the wide map the caption says what is drawn, the place
+    // mark and its leader (why no link is drawn stays in tier 2's notes)
     expect(caption.textContent).toBe(
-      'Every node this crawler verified, at its approximate GeoIP place; no links are drawn, because no one can see them from outside.'
+      'Every node this crawler verified, by its GeoIP place: a + marks where a country’s nodes are, a line leads to them where they stand off it; no links are drawn.'
     );
     expect(caption.textContent!.length).toBeLessThanOrEqual(160);
     // re-pinned with readability R4 (lane B7): on the measure, 76 characters (was max-w-[640px])
@@ -608,7 +613,11 @@ describe('Where they run and which software (hierarchy v3 R12, R14, R15; lane N,
   // its words is named on its own line under the bar, after a swatch of its own fill, the words
   // starting at the part's left edge, or ending at its right edge where they would run past the
   // bar's end: a line is the 9 px swatch, 6 px and its words at 13 px, 7.8 px a character.
-  it('names each part at its place under the bar, starting at it or ending at it (P4)', async () => {
+  // Re-pinned on purpose (polish 2026-11-26, finding 3.8): each line started at its part's left
+  // edge or ended at its right edge, one a line, so they stood as a staircase with five starts.
+  // The parts not holding their words are now one legend under the bar, in the bar's order, each
+  // after the one before it, wrapping between parts where the line is full.
+  it('names the parts it cannot hold in one legend line under the bar, in the bar’s order (3.8)', async () => {
     stubChartWidth(1232);
     server.use(
       http.get(`${API_BASE}/network/distributions`, () =>
@@ -642,27 +651,21 @@ describe('Where they run and which software (hierarchy v3 R12, R14, R15; lane N,
       '',
       '',
     ]);
-    const node = (1232 - 5 * 2) / 80;
-    // a part's left edge: the nodes before it and the gaps before it
-    const leftOf = (before: number, gaps: number) => before * node + gaps * 2;
-    const line = (chars: number) => 9 + 6 + chars * 7.8;
-    // the three networks of 5 rank by their names
-    const expected = [
-      // from 765.75 its 202.2 px end at 967.95, inside the bar
-      ['Chinanet 6.25% · 5 nodes', leftOf(50, 1)],
-      ['DigitalOcean, LLC 6.25% · 5 nodes', leftOf(55, 2)],
-      // from 922.5 its 288 px end at 1,210.5
-      ['Hetzner Online GmbH 6.25% · 5 nodes', leftOf(60, 3)],
-      // from 1,000.875 its 311.4 px would end at 1,312.3, past the bar: it ends at its part's
-      // right edge, 1,061.975, and starts at 750.575
-      ['Akamai Connected Cloud 5.00% · 4 nodes', leftOf(69, 4) - line(38)],
-      // from 1,063.975 its 264.6 px would end past the bar: it ends at the bar's end, 967.4
-      ['other networks 13.75% · 11 nodes', 1232 - line(32)],
-    ] as const;
     const lines = [...section.querySelectorAll('[data-provider-line]')] as HTMLElement[];
-    expect(lines.map((l) => l.textContent)).toEqual(expected.map(([words]) => words));
+    // the three networks of 5 rank by their names
+    expect(lines.map((l) => l.textContent)).toEqual([
+      'Chinanet 6.25% · 5 nodes',
+      'DigitalOcean, LLC 6.25% · 5 nodes',
+      'Hetzner Online GmbH 6.25% · 5 nodes',
+      'Akamai Connected Cloud 5.00% · 4 nodes',
+      'other networks 13.75% · 11 nodes',
+    ]);
+    // one legend: a row that wraps between its parts, no part placed at its own offset
+    const legend = section.querySelector('[aria-label="Hosting networks named under the bar"]')!;
+    expect(legend).toHaveClass('flex', 'flex-wrap');
     lines.forEach((l, i) => {
-      expect(parseFloat(l.style.marginLeft), expected[i][0]).toBeCloseTo(expected[i][1], 1);
+      expect(l.parentElement).toBe(legend);
+      expect(l.style.marginLeft).toBe('');
       // the swatch is the part's own fill
       const segment = bar.querySelectorAll('[data-provider]')[i + 1] as HTMLElement;
       const swatch = l.querySelector('[data-role="swatch"]') as HTMLElement;

@@ -579,6 +579,13 @@ pub struct ObjectDeltaContext {
     /// What the object is ([`ObjectDeltaRole::as_str`]); `None` only on a pool
     /// row whose object is not indexed yet.
     pub role: Option<&'static str>,
+    /// An m-NFT token's index in its class, as the indexer read it from the
+    /// token's type args (`ObjectExtra::MnftToken::token_index`): its own page,
+    /// its class's list and its class's feed name it "<class name> #<index>"
+    /// (polish lane S, closing P1-3: the class's feed named it by its id).
+    /// Absent for every other object.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_index: Option<u32>,
 }
 
 /// The object cells the activity writer emits object item deltas for
@@ -644,6 +651,7 @@ pub fn object_delta_context(
                     class: "object",
                     composition: Some(media_profile.tier.as_str()),
                     role: Some(ObjectDeltaRole::Spore.as_str()),
+                    token_index: None,
                 })
             }
             (ObjectStandard::SporeCluster, ObjectExtra::SporeCluster) => {
@@ -663,6 +671,7 @@ pub fn object_delta_context(
                     class: "object",
                     composition: None,
                     role: Some(ObjectDeltaRole::Cluster.as_str()),
+                    token_index: None,
                 })
             }
             (standard, extra) => anyhow::bail!(
@@ -672,12 +681,12 @@ pub fn object_delta_context(
         };
     }
     if let Some(entry) = store.get_mnft(object_id)? {
-        ensure!(
-            entry.standard == ObjectStandard::MnftToken
-                && matches!(entry.extra, ObjectExtra::MnftToken { .. }),
-            "object item delta {id} names a {:?} m-NFT row, not a token",
-            entry.standard
-        );
+        let token_index = match (&entry.standard, &entry.extra) {
+            (ObjectStandard::MnftToken, ObjectExtra::MnftToken { token_index, .. }) => *token_index,
+            (standard, _) => {
+                anyhow::bail!("object item delta {id} names a {standard:?} m-NFT row, not a token")
+            }
+        };
         let class = entry
             .collection_id
             .with_context(|| format!("m-NFT token {id} has no class"))?;
@@ -689,6 +698,7 @@ pub fn object_delta_context(
             class: "object",
             composition: None,
             role: Some(ObjectDeltaRole::MnftToken.as_str()),
+            token_index: Some(token_index),
         });
     }
     ensure!(
@@ -700,6 +710,7 @@ pub fn object_delta_context(
         class: "object",
         composition: None,
         role: None,
+        token_index: None,
     })
 }
 
@@ -1151,7 +1162,10 @@ mod tests {
             })
         );
         // An m-NFT token names its class; the class's mutable current name and
-        // tier are not evidence about this item (the tile's rule).
+        // tier are not evidence about this item (the tile's rule). Its index in
+        // its class is (polish lane S: its class's page names it "<class> #7",
+        // as its own page and the class's list do); a spore and a cluster have
+        // none.
         assert_eq!(
             serde_json::to_value(object_delta_context(&store, &token, true).unwrap()).unwrap(),
             serde_json::json!({
@@ -1159,6 +1173,7 @@ mod tests {
                 "class": "object",
                 "composition": null,
                 "role": "mnft_token",
+                "tokenIndex": 7,
             })
         );
         // An object delta naming no indexed object is an error, not a blank.

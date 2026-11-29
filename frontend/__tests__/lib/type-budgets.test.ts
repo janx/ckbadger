@@ -32,7 +32,6 @@ import { HELD_COLUMN } from '@/components/asset/inventory-table';
 import { SHARE_FIGURE } from '@/app/scripts/page';
 import { ALLELE_GEL } from '@/lib/allele-gel-layout';
 import { textPx } from '@/lib/type-metrics';
-import { FIBER_GRAPH } from '@/lib/fiber-network-model';
 import { NUMBER_TEXT_PX, SMALL_TEXT_PX } from '@/lib/pipeline/layout';
 import { AXIS_CHAR_PX } from '@/lib/chart-ticks';
 import {
@@ -186,9 +185,8 @@ const BUDGETS: [file: string, name: string, ruled: number, drawn: number][] = [
   // the identity's term bar: a label's glyph and a note's, 12 × 0.6 each
   ['components/ui/tenure-bar.tsx', 'CHAR_11', 7.2, TENURE_CHAR_11],
   ['components/ui/tenure-bar.tsx', 'CHAR_10', 7.2, TENURE_CHAR_10],
-  // the Fiber graph's label half: six glyphs at the label role, 43.2, and its 3 px halo, halved
-  // and rounded up
-  ['lib/fiber-network-model.ts', 'FIBER_GRAPH.labelHalf', 24, FIBER_GRAPH.labelHalf],
+  // (the Fiber graph's label half went with its six-glyph label, polish 2026-11-26, 3.8: a party
+  // is written in its short form, its label measured by its own length)
   // the home pipeline's text at the meta step
   ['lib/pipeline/layout.ts', 'SMALL_TEXT_PX', 12, SMALL_TEXT_PX],
   ['lib/pipeline/layout.ts', 'NUMBER_TEXT_PX', 12, NUMBER_TEXT_PX],

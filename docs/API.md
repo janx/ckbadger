@@ -108,7 +108,7 @@ feed and a transaction's own activity.
   drew them all; the token page measured 2,342,234 bytes with them):
   `{ kind, …what the item's deltas name it by, movement, parties[, amount] }`. A token:
   `typeScriptHash`, `symbol`, `decimals`, `amount`; an object: `objectId`, `collection`, `class`,
-  `composition`, `role`; an identity: `identityId`, `standard`, `name`. Each party's change of the item is
+  `composition`, `role` and an m-NFT token's `tokenIndex`; an identity: `identityId`, `standard`, `name`. Each party's change of the item is
   netted first (a party that gave 5 from one cell and took 3 back in another changed by −2);
   `parties` counts the parties whose holdings of it changed; `movement` is `mint` where they
   gained more than they gave, `burn` where they gave more, `transfer` where the two are equal;
@@ -124,11 +124,18 @@ feed and a transaction's own activity.
   feed's amount moved), never from the parties a row draws.
 - `participants` (a `GlobalActivityResponse`; an address's row has none) — the parties DRAWN, in
   full, in the transaction's order, each once, each with its own item deltas. A feed's or a
-  list's row draws every party of a row of at most six; beyond six, the five largest CKB changes
-  (by size, the earlier party first where two are equal) and the fee payer: at most six, five
-  where a fee payer is (it is then the largest). A page reads a count from `participantCount`,
-  the fee from `feePayer` and the items from `items`, never from `participants`. The
-  transaction's own activity draws every party.
+  list's row draws every party of a row of at most six; beyond six, the five first by one rank
+  and the fee payer: at most six, five where a fee payer is (it is then the largest). The rank:
+  the largest CKB changes (by size, the earlier party first where two are equal). On an asset's
+  own feed (`/tokens/{hash}/activity-feed`, a collection's and an item's `…/activity-feed`) the
+  same rank takes the page's entity as its argument (polish lane S, closing P1-3: on dCKB's page
+  a Godwoken row drew five parties who moved no dCKB): first the parties whose holding of it
+  changed, the largest change of it first (each of a party's items netted, the sizes summed: a
+  token's amount, a count of items), then the largest CKB changes. The entity: a token's feed,
+  the token; an item's feed, the item; a collection's feed, the items of it the row touched
+  (its `collectionContext.items`). Every other feed and list ranks by the CKB change alone. A
+  page reads a count from `participantCount`, the fee from `feePayer` and the items from
+  `items`, never from `participants`. The transaction's own activity draws every party.
 - An address's row draws the address alone (its own changes are the row's fields) and sends no
   other party in full: it reads no other party's lock.
 
@@ -231,6 +238,12 @@ Each item a transaction moves is one `ItemDeltaResponse`, tagged by `kind`:
   the store does not hold yet carries it too. `.cell`, `.bit` and short did:ckb ids are all 20
   bytes, so the id alone cannot say which item page it belongs to.
 
+- `tokenIndex` on an object delta of an m-NFT token (`role: "mnft_token"`) is its index in its
+  class, as the indexer read it from the token's type args (the m-NFT row's `token_index`, read
+  with the row the delta's `collection` comes from: no further read). Its own page, its class's
+  item list and its class's feed name it `<class name> #<index>` (polish lane S: the class's feed
+  named it by its id). Absent on every other object delta.
+
 ---
 
 ### assets (crates/api/src/routes/assets.rs)
@@ -256,6 +269,12 @@ The summary's request pins its canonical view. `/assets` remains a warmup snapsh
 Collection detail's `activitiesCount` counts canonical collection transactions, not individual item actions or transferred items. Spore detail and Inventory reuse the existing canonical-history counter (five-minute in-memory TTL); mNFT and identity collections use their owning persisted counters. Separate responses and the independently refreshed Inventory snapshot do not promise the same tip. A known Spore cluster with no indexed members, including the virtual Sole Spores collection, has a valid empty detail/items/holders/history/feed surface even before its first member is minted. A member index with a missing aggregate is an invariant error, not an empty collection; an unknown ID remains 404.
 
 Every item row of a collection's items (`/assets/objects/{collection_id}/items`, `/assets/identities/{collection_id}/items`) and every identity item detail carries `createdBlockTimestamp`, the header timestamp of its `createdAtBlock` in ms as a decimal string (the form a cell version's `timestamp` takes; not a cell's `createdTimestamp`, which is RFC 3339), read in one batched header read for the page in the request's pinned view; a creating block with no header is a 500 naming the item and the block. A cluster (`/spore/clusters/{cluster_id}` and each served row of `/spore/clusters`) carries `createdBlockTimestamp` the same way, `null` exactly when its `createdAtBlock` is.
+
+Every version `…/cell-versions` serves (spore objects, object items, identity items) carries `createdBy`: what the transaction that created it was for the item, as the indexer recorded it, read in the request's pinned view. It is the item feed's `itemContext` for that transaction without its cells (`itemId`, `action`, `protocolActions`, `ringRelink`, `actedOn`, `versionDiff`), from the one join the feed uses (`asset_history::item_tx_context`), and `neighbourActions`: on a `.bit` version a neighbour's transaction made, that transaction's distinct `.bit` actions in order, `[]` on every other version (the names the feed reads from the transaction's activity). A version no recorded lifecycle transaction created is a 500 naming the item and the version.
+
+Where `action` comes from differs by standard (second fix round of the object lane, READ-M2 M2-1). For `.bit`, `.bit Cell` and did:ckb it is the action the indexer recorded on the created out point; for `.cell` the indexer records the name's own `dotcell` actions (`protocolActions`) and the route reads them. For a Spore and an m-NFT the store records no action: the route classifies the transaction from the item's cells in it, a cell created and none consumed `mint`, one consumed and one created `transfer`, one consumed only `burn`; it never says `update` for them. A classified `transfer` therefore says only that the cell was spent and made again: whether anyone received it is `versionDiff.ownerChanged` (the lock compared), and the page calls it a transfer only where that is `true`.
+
+Two reads the versions route now makes (READ-M2 M2-7): each version's recorded action, so an identity out point with no action byte is a 500 naming the item and the transaction; and, for a did:ckb version whose data changed (`versionDiff.handleChanged`), both documents out of the local CKB store reader (the CKB node database the configuration names), so a version whose transactions that store does not hold, or an API running without the reader, is a 500 naming the store, where the route answered before the field was added. A version that no lifecycle transaction created is a 500 too; the versions and the lifecycle are read from the same out-point rows, so it guards the route's own invariant and no store the indexer writes reaches it.
 
 Each row of a cluster's gallery (`/spore/clusters/{cluster_id}/gallery`) carries `createdBlockTimestamp` too: its minting block's own header time in ms as a decimal string, from the header the route already reads for the row's `chainTime` (the running-maximum chain time the cluster's calendar files it under, kept beside it).
 
@@ -379,6 +398,25 @@ Each row of a cluster's gallery (`/spore/clusters/{cluster_id}/gallery`) carries
   through the one collection vocabulary (`AssetAction::collection_change`: `recycle` is burned,
   `renew` updated) they are the changes the same transaction's `collectionContext` counts on
   `…/activity-feed`, and what the collection's daily counts count
+- `collectionContext` (on each row of a collection's `…/activity-feed` and `…/transactions`) —
+  what the row's transaction did to the items of THIS collection: `minted`, `transferred`,
+  `remadeSameLock`, `burned` and `updated` (each a count of items, each item once), `items` (each
+  item and its `change`, one of those five names) and `action`, the one non-zero kind (`mint`,
+  `transfer`, `remake`, `burn`, `update`) or `mixed`. For a Spore cluster and an m-NFT class, whose
+  item actions the store does not record and the route classifies (a cell consumed and created
+  again is a transfer), a transfer some holder gained (an item delta's arrival) is `transferred`,
+  and one no holder gained and no holder lost, a cell remade under its holder's lock (the indexer
+  writes no delta for an id on both sides of one lock), is `remadeSameLock`; for an m-NFT id of
+  several cells the deltas are by presence, so a token remade into several cells under its lock is
+  `remadeSameLock`, one handed on to a holder it was not with, or one a holder lost while another
+  spent and re-created its own cell of it (a departure, no arrival), `transferred`; one split
+  between its holder and another (the holder on both sides, the other arriving, no departure)
+  reads as `minted`, a wrong word: the route reads the holders' deltas alone for it, and the row's
+  stored actions, which hold a transfer, are not read for the meaning; the indexer's record of
+  these standards' actions settles it. An identity collection's
+  `remadeSameLock` is always 0 (its transfer is the recorded action). The collection's daily
+  counts (its head's and its weekly chart's transfers) count the classification, a remade cell
+  included, until the indexer records these standards' actions
 - `CollectionItemResponse` (from assets.rs) — used for item detail and item list
 - `CursorPaginatedResponse<MnftItemActivityResponse>` — per-item activities
 - `DotCellRingResponse` — `namespaceArgs`, `rootOutPoint`, `firstId`, `liveCount`; `404` on a

@@ -9,6 +9,7 @@ import { addressScript } from '@/lib/lock-script';
 import { normalizeScriptRefHashType, type ScriptRefHashType } from '@/lib/script-ref';
 import type { ShortSize } from '@/lib/shorten';
 import { PartReadError, readPart } from '@/components/read-failure';
+import { NoBreak } from '@/components/ui/no-break';
 import type { ReactNode } from 'react';
 import {
   lockPhrase,
@@ -217,7 +218,13 @@ function itemCellLockFacts(cell: ItemCellLock): LockFacts {
  * none is written, so a list leaves the part out; a lock the decision refuses fails this part in
  * its place, said with the refusal (ruling D7; lane B4 third round), never the page.
  */
-export function cellOwnerLockPart(cell: ItemCellLock, className?: string): ReactNode {
+export function cellOwnerLockPart(
+  cell: ItemCellLock,
+  className?: string,
+  /** The lock's words as one phrase that never breaks inside (a head fact's helper: lane M,
+   * sixth round, closing C11, "Nervape Shadow / Lock" in a half column at 360); a refusal wraps. */
+  whole = false
+): ReactNode {
   const read = readPart(() => cellOwnerLock(cell));
   if (read.error !== undefined)
     return (
@@ -227,7 +234,9 @@ export function cellOwnerLockPart(cell: ItemCellLock, className?: string): React
         error={read.error}
       />
     );
-  return read.value && <LockWordsView words={read.value} size="row" className={className} />;
+  if (!read.value) return read.value;
+  const view = <LockWordsView words={read.value} size="row" className={className} />;
+  return whole ? <NoBreak>{view}</NoBreak> : view;
 }
 
 /**
@@ -263,8 +272,8 @@ export function partyLock(party: ParticipantRef): LockWords | null {
 /**
  * A lock's words drawn (Round 3 R-2, U-15; R9): the registry's name, its code hash in the hover; a
  * lock the registry does not name, "lock 0x9b9b…9b9b", its code hash a link to its script page and
- * one unit (`whitespace-nowrap`), a registered name being words (A4 Chrome sweep); "by <hash type>"
- * after either is words a line may break before. The default form
+ * one unit (`NoBreak`, lane M, seventh round), a registered name being words (A4 Chrome sweep);
+ * "by <hash type>" after either is words a line may break before. The default form
  * is plain words in the quiet ink at the size of its line (a lock's kind is a label: R3);
  * `className` replaces it for a lock (a column's tag); a column's default lock and "not indexed"
  * are its plain words without the tag.
@@ -291,11 +300,7 @@ export function LockWordsView({
   const by = words.form === 'lock' && words.byHashType ? ` by ${words.byHashType}` : '';
   const { name, codeHash } = words;
   return (
-    <span
-      className={cn(own, name === null && 'whitespace-nowrap')}
-      title={codeHash ?? undefined}
-      data-lock-kind
-    >
+    <span className={own} title={codeHash ?? undefined} data-lock-kind>
       {name !== null ? (
         <>
           {name}
@@ -304,27 +309,32 @@ export function LockWordsView({
         </>
       ) : (
         <>
-          lock{' '}
-          {/* the code hash is an id, a value: the reading ink at 13 px inside the label's quiet
-              words (lane cd-fixes-controls, the ink and size round), the link's look inline */}
-          <span className="text-text text-small">
-            <Link
-              // the script page of that lock: its hash type where known, as a lock (B4 second fix
-              // round: a bare code hash opened the family of the code hash's `type` script, the
-              // default lock's for a by-data lock on its code hash)
-              href={getScriptDetailHref({
-                codeHash: codeHash!,
-                // the default lock is its code hash by type
-                hashType: words.form === 'lock' ? words.hashType : 'type',
-                scriptKind: 'lock',
-              })}
-              title={codeHash ?? undefined}
-              look="inline"
-              className="transition-colors"
-            >
-              <ShortId value={codeHash!} kind="hash" size={size} />
-            </Link>
-          </span>
+          {/* "lock <code hash>" is one unit, held by the one piece that holds a unit (lane M,
+              seventh round: held by a class of its own, the head facts' phrase measure saw only
+              its id, and a token's Issuer ran 24 px past its column at 360) */}
+          <NoBreak>
+            lock{' '}
+            {/* the code hash is an id, a value: the reading ink at 13 px inside the label's quiet
+                words (lane cd-fixes-controls, the ink and size round), the link's look inline */}
+            <span className="text-text text-small">
+              <Link
+                // the script page of that lock: its hash type where known, as a lock (B4 second fix
+                // round: a bare code hash opened the family of the code hash's `type` script, the
+                // default lock's for a by-data lock on its code hash)
+                href={getScriptDetailHref({
+                  codeHash: codeHash!,
+                  // the default lock is its code hash by type
+                  hashType: words.form === 'lock' ? words.hashType : 'type',
+                  scriptKind: 'lock',
+                })}
+                title={codeHash ?? undefined}
+                look="inline"
+                className="transition-colors"
+              >
+                <ShortId value={codeHash!} kind="hash" size={size} />
+              </Link>
+            </span>
+          </NoBreak>
           {/* "by <hash type>" is words after the unit, a line may break before it (B4 second fix
               round: held with "lock 0x…" it passed the columns' budgets) */}
           {by && <span className="whitespace-normal">{by}</span>}

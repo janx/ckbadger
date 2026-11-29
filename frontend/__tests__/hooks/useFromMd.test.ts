@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
-import { useFromMd, useFromSm } from '@/hooks/useFromMd';
+import resolveConfig from 'tailwindcss/resolveConfig';
+import tailwindConfig from '@/tailwind.config';
+import { useFromLg, useFromMd, useFromSm, useFromXl } from '@/hooks/useFromMd';
 
 function stubViewport(matches: boolean) {
   const listeners = new Set<() => void>();
@@ -61,5 +63,41 @@ describe('useFromSm', () => {
     expect(result.current).toBe(true);
     unmount();
     expect(viewport.listeners.size).toBe(0);
+  });
+});
+
+// Lane M, seventh round (READ-M6 M6-7): an object page's head facts stand three a row from xl,
+// two below; their measure counts the columns by the breakpoint the grid's class uses.
+describe('useFromXl', () => {
+  it('asks for Tailwind’s xl, 1280 px, and follows the viewport across it', () => {
+    const viewport = stubViewport(false);
+    const { result, unmount } = renderHook(() => useFromXl());
+    expect(viewport.matchMedia).toHaveBeenCalledWith('(min-width: 1280px)');
+    expect(result.current).toBe(false);
+    act(() => viewport.cross(true));
+    expect(result.current).toBe(true);
+    unmount();
+    expect(viewport.listeners.size).toBe(0);
+  });
+});
+
+// Eighth round (READ-M7 M7-5): the hooks' breakpoints are Tailwind's own, read from its resolved
+// screens, so a hook decides at the width its classes switch at (the hooks wrote 640, 768, 1024 and
+// 1280 as literals beside the config's screens, and no test tied them).
+describe('the breakpoint hooks and Tailwind’s screens', () => {
+  // `as unknown as`, kept: resolveConfig types the theme as the config's input, where a screen may
+  // be a string, an object or a list; resolved, as it is here, Tailwind's screens are strings
+  const screens = (
+    resolveConfig(tailwindConfig).theme as unknown as { screens: Record<string, string> }
+  ).screens;
+  it.each([
+    ['sm', useFromSm],
+    ['md', useFromMd],
+    ['lg', useFromLg],
+    ['xl', useFromXl],
+  ] as const)('asks for Tailwind’s %s', (name, hook) => {
+    const viewport = stubViewport(true);
+    renderHook(() => hook());
+    expect(viewport.matchMedia).toHaveBeenCalledWith(`(min-width: ${screens[name]})`);
   });
 });

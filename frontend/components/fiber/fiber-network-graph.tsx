@@ -15,13 +15,12 @@ import { formatCount, countNoun } from '@/lib/format-count';
 import { formatDurationMs, formatUtc8Date } from '@/lib/utils';
 import { FIBER_COLORS } from '@/lib/design-tokens';
 import {
-  FIBER_GRAPH,
   fiberGraphData,
   fiberGraphLayout,
   fiberGraphMinimum,
   fiberNodeReach,
   pairKey,
-  partyTail,
+  partyShort,
   type FiberGraphData,
   type FiberGraphEdge,
   type FiberGraphModel,
@@ -33,6 +32,8 @@ import { unitNode } from '@/components/ui/units';
 import { SVG_TEXT, centreShift, lineAscentPx } from '@/lib/chart-type';
 import { descentPx, tightLinePx } from '@/lib/type-metrics';
 import { partyLockWordsText } from '@/lib/lock-words';
+import { useTightBelowSm } from '@/hooks/useTightBelowSm';
+import type { ShortSize } from '@/lib/shorten';
 
 /** A party (node) or a pair (edge) of the graph: what a hover shows and a tap pins. */
 export type FiberGraphTarget = { kind: 'node'; id: string } | { kind: 'edge'; id: string };
@@ -70,13 +71,20 @@ export function fiberPictureBox(model: FiberGraphModel): { shift: number; height
   let top = Infinity;
   let bottom = 0;
   for (const node of model.nodes) {
-    const reach = fiberNodeReach(node.r);
-    if (node.x - reach.x < 0 || node.x + reach.x > model.width)
+    const reach = fiberNodeReach(node.r, node.label);
+    const { box } = node.labelAt;
+    if (
+      node.x - reach.x < 0 ||
+      node.x + reach.x > model.width ||
+      box.x0 < 0 ||
+      box.x1 > model.width
+    )
       throw new Error(
-        `Fiber graph: party …${node.label} reaches past the ${model.width} px canvas (x ${node.x.toFixed(1)}, reach ${reach.x.toFixed(1)})`
+        `Fiber graph: party ${node.label} reaches past the ${model.width} px canvas (x ${node.x.toFixed(1)}, reach ${reach.x.toFixed(1)})`
       );
-    top = Math.min(top, node.y - reach.up);
-    bottom = Math.max(bottom, node.y + reach.down);
+    // its ring, and its label wherever it stands (under the party, or around its ring)
+    top = Math.min(top, node.y - reach.up, box.y0);
+    bottom = Math.max(bottom, node.y + node.r + 4, box.y1);
   }
   // the islands' note: a label line, its descent under its baseline
   if (model.islandsNote) bottom = Math.max(bottom, model.islandsNote.y + descentPx(SVG_TEXT.label));
@@ -97,10 +105,12 @@ export function useFiberGraphPin(): PinnedReadout<FiberGraphTarget> {
  * the panel's key where it heads the panel, a link inside the line where a pair's line names it.
  */
 function PartyLink({ party, look }: { party: FiberParty; look: LinkLook }) {
+  // the size the graph and the table write a party in at this width (READ-N N7)
+  const size = useTightBelowSm();
   const text = party.address ? (
-    <ShortId value={party.address} kind="address" size="row" />
+    <ShortId value={party.address} kind="address" size={size} />
   ) : (
-    <ShortId value={party.lockScriptHash} kind="hash" size="row" />
+    <ShortId value={party.lockScriptHash} kind="hash" size={size} />
   );
   return party.address ? (
     <Link href={`/address/${party.address}`} look={look}>
@@ -186,10 +196,11 @@ function PartyPanel({ node, partners }: { node: FiberGraphNode; partners: number
 
 function PairPanel({ edge, a, b }: { edge: FiberGraphEdge; a: FiberParty; b: FiberParty }) {
   const { pair } = edge;
+  const size = useTightBelowSm();
   return (
     <div>
       <div className="text-text-bright text-body">
-        …{partyTail(a)} ↔ …{partyTail(b)}
+        {partyShort(a, size)} ↔ {partyShort(b, size)}
       </div>
       {/* The pair's parties are values and links: the reading ink at the panel's small step (they
           were a quiet 12 px line). */}
@@ -238,29 +249,30 @@ function PairPanel({ edge, a, b }: { edge: FiberGraphEdge; a: FiberParty; b: Fib
 }
 
 /** The one-line reading under the graph: a party with its partners, or a pair (R6). */
-function readoutLine(data: FiberGraphData, active: FiberGraphTarget): string {
+function readoutLine(data: FiberGraphData, active: FiberGraphTarget, size: ShortSize): string {
   const party = (id: string) => data.byId.get(id)!;
   if (active.kind === 'node') {
     const self = party(active.id);
     const partners = data.pairs
       .filter((p) => p.firstLockScriptHash === active.id || p.secondLockScriptHash === active.id)
       .map((p) => ({
-        label: partyTail(
+        label: partyShort(
           party(
             p.firstLockScriptHash === active.id ? p.secondLockScriptHash : p.firstLockScriptHash
-          )
+          ),
+          size
         ),
         channels: p.channels,
       }))
       .sort((p, q) => q.channels - p.channels || p.label.localeCompare(q.label))
       .map((p) => `${p.label} ${p.channels.toLocaleString('en-US')}`);
-    const head = `${partyTail(self)} · ${formatCount(self.channels, 'channel')}`;
+    const head = `${partyShort(self, size)} · ${formatCount(self.channels, 'channel')}`;
     return partners.length ? `${head} · pairs with ${partners.join(', ')}` : head;
   }
   const pair = data.pairs.find((p) => pairKey(p) === active.id)!;
   const forced = pair.forceClosedSettledChannels + pair.forceClosedWaitingChannels;
   return [
-    `…${partyTail(party(pair.firstLockScriptHash))} ↔ …${partyTail(party(pair.secondLockScriptHash))}`,
+    `${partyShort(party(pair.firstLockScriptHash), size)} ↔ ${partyShort(party(pair.secondLockScriptHash), size)}`,
     formatCount(pair.channels, 'channel'),
     `${pair.openChannels.toLocaleString('en-US')} open now`,
     ...(forced ? [`${forced.toLocaleString('en-US')} force-closed`] : []),
@@ -368,11 +380,18 @@ function GraphKey() {
 export function FiberNetworkPicture({ network, pin }: Props) {
   const data = useMemo(() => fiberGraphData(network), [network]);
   // the graph is laid out from its widest party's footprint up: narrower is no room to draw yet
-  const [box, measured] = useElementWidth<HTMLDivElement>(fiberGraphMinimum(data), 'Fiber graph');
+  // a party is written as the channels table writes it at this width: the row form from sm, the
+  // tight one below (polish 2026-11-26, 3.8)
+  const size = useTightBelowSm();
+  const [box, measured] = useElementWidth<HTMLDivElement>(
+    fiberGraphMinimum(data, size),
+    'Fiber graph'
+  );
   const width = measured === null ? null : Math.floor(measured);
   const model = useMemo(
-    () => (width === null || data.parties.length === 0 ? null : fiberGraphLayout(data, width)),
-    [data, width]
+    () =>
+      width === null || data.parties.length === 0 ? null : fiberGraphLayout(data, width, size),
+    [data, width, size]
   );
   const active = pin.active;
   const nodesById = useMemo(() => new Map((model?.nodes ?? []).map((n) => [n.id, n])), [model]);
@@ -447,7 +466,7 @@ export function FiberNetworkPicture({ network, pin }: Props) {
                         data-edge
                         data-lit={lit}
                         opacity={lit ? 1 : DIM}
-                        aria-label={`Pair …${partyTail(a)} and …${partyTail(b)}, ${formatCount(edge.pair.channels, 'channel')}`}
+                        aria-label={`Pair ${partyShort(a, size)} and ${partyShort(b, size)}, ${formatCount(edge.pair.channels, 'channel')}`}
                         {...handlers({ kind: 'edge', id: edge.id })}
                       >
                         <line
@@ -501,7 +520,7 @@ export function FiberNetworkPicture({ network, pin }: Props) {
                         data-node
                         data-lit={lit}
                         opacity={lit ? 1 : DIM}
-                        aria-label={`Party …${node.label}, ${formatCount(node.channels, 'channel')}${node.openChannels ? `, ${node.openChannels} open` : ''}`}
+                        aria-label={`Party ${node.label}, ${formatCount(node.channels, 'channel')}${node.openChannels ? `, ${node.openChannels} open` : ''}`}
                         {...handlers({ kind: 'node', id: node.id })}
                       >
                         <circle cx={node.x} cy={node.y} r={node.r + 8} fill="transparent" />
@@ -525,9 +544,10 @@ export function FiberNetworkPicture({ network, pin }: Props) {
                           strokeWidth="1.2"
                         />
                         <text
-                          x={node.x}
-                          y={node.y + node.r + FIBER_GRAPH.labelDrop}
-                          textAnchor="middle"
+                          data-party-label
+                          x={node.labelAt.x}
+                          y={node.labelAt.y}
+                          textAnchor={node.labelAt.anchor}
                           fontSize={SVG_TEXT.label}
                           fill={FIBER_COLORS.label}
                           stroke={FIBER_COLORS.halo}
@@ -589,11 +609,12 @@ export function FiberNetworkPicture({ network, pin }: Props) {
  */
 export function FiberNetworkReading({ network, pin }: Props) {
   const data = useMemo(() => fiberGraphData(network), [network]);
+  const size = useTightBelowSm();
   if (data.parties.length === 0) return null;
   return (
     <>
       <ReadoutRow label="Party or pair readout" pinned={pin.showingPin} idle={IDLE}>
-        {pin.active ? readoutLine(data, pin.active) : null}
+        {pin.active ? readoutLine(data, pin.active, size) : null}
       </ReadoutRow>
       <p data-role="caption" className="text-text text-body max-w-measure mt-3.5">
         Each circle is a party, each line a pair; green is the CKB they lock now.

@@ -26,6 +26,7 @@ describe('detectPreview', () => {
         type: 'media-url',
         url: '/api/v1/spore/objects/0x1/media/abc',
         mediaType: 'image/svg+xml',
+        source: 'stored',
       });
     });
 
@@ -39,6 +40,7 @@ describe('detectPreview', () => {
         type: 'media-url',
         url: '/api/v1/spore/objects/0x1/media/high',
         mediaType: 'image/svg+xml',
+        source: 'stored',
       });
     });
 
@@ -51,6 +53,7 @@ describe('detectPreview', () => {
         type: 'media-url',
         url: '/api/v1/spore/objects/0x1/media/abc',
         mediaType: 'image/svg+xml',
+        source: 'stored',
       });
     });
 
@@ -64,6 +67,7 @@ describe('detectPreview', () => {
         type: 'media-url',
         url: '/api/v1/spore/objects/0x1/render',
         mediaType: 'image/svg+xml',
+        source: 'render',
       });
     });
 
@@ -148,14 +152,14 @@ describe('detectPreview', () => {
       const svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>';
       const bytes = textToBytes(svg);
       const result = detectPreview('image/svg+xml', bytes, undefined);
-      expect(result).toEqual({ type: 'svg', markup: svg });
+      expect(result).toEqual({ type: 'svg', markup: svg, within: false });
     });
 
     it('extracts svg from text content with surrounding text', () => {
       const content = 'prefix <svg><rect/></svg> suffix';
       const bytes = textToBytes(content);
       const result = detectPreview('image/svg+xml', bytes, undefined);
-      expect(result).toEqual({ type: 'svg', markup: '<svg><rect/></svg>' });
+      expect(result).toEqual({ type: 'svg', markup: '<svg><rect/></svg>', within: false });
     });
 
     it('returns null for image/svg+xml without valid svg tag', () => {
@@ -170,7 +174,7 @@ describe('detectPreview', () => {
       const content = '<svg viewBox="0 0 100 100"><circle r="50"/></svg>';
       const bytes = textToBytes(content);
       const result = detectPreview('text/plain', bytes, undefined);
-      expect(result).toEqual({ type: 'svg', markup: content });
+      expect(result).toEqual({ type: 'svg', markup: content, within: true });
     });
 
     it('detects SVG in application/json', () => {
@@ -179,7 +183,8 @@ describe('detectPreview', () => {
       const svgContent = 'prefix <svg><rect/></svg> end';
       const bytes = textToBytes(svgContent);
       const result = detectPreview('application/json', bytes, undefined);
-      expect(result).toEqual({ type: 'svg', markup: '<svg><rect/></svg>' });
+      // text holding an SVG, said so where it does not draw (READ-M4 M4-7)
+      expect(result).toEqual({ type: 'svg', markup: '<svg><rect/></svg>', within: true });
     });
 
     it('returns null for text without SVG', () => {

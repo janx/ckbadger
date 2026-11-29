@@ -569,8 +569,11 @@ describe('AlleleGel at the measured width (R3, responsive V2)', () => {
       ['prev.type', 'relief', 'prev.bg'],
       ['Color', 'Serial', 'Note'],
     ]);
-    // every band and every lane rect is inside the canvas and wider than zero
-    for (const rect of Array.from(svg.querySelectorAll('rect'))) {
+    // every band and every lane rect is inside the canvas and wider than zero (re-pinned on
+    // purpose, polish lane M, 4.7: the bands carry the scan, whose pattern and mask rects in the
+    // svg's <defs> paint nothing and are sized in pattern units and percent: they are not read)
+    expect(svg.querySelectorAll('rect[data-allele][mask]').length).toBeGreaterThan(0);
+    for (const rect of Array.from(svg.querySelectorAll('rect')).filter((r) => !r.closest('defs'))) {
       const x = Number(rect.getAttribute('x'));
       const w = Number(rect.getAttribute('width'));
       expect(w).toBeGreaterThan(0);

@@ -81,7 +81,27 @@ describe('LockKind (R-2)', () => {
       expect.stringMatching(new RegExp(`/script/${CODE}\\?hashType=type&kind=lock$`))
     );
     expect(link).toHaveAttribute('title', CODE);
-    expect(kind).toHaveClass('whitespace-nowrap');
+    // re-pinned on purpose (lane M, seventh round): "lock <code hash>" is one unit held by the one
+    // piece that holds a unit (`NoBreak`, its `data-nobreak` what the head facts measure), not by a
+    // class of its own on the words
+    const unit = kind.querySelector(':scope > [data-nobreak]')!;
+    expect(unit).toHaveTextContent(/^lock 0x9b9b9b9b…9b9b9b$/);
+    expect(unit).toHaveClass('whitespace-nowrap');
+  });
+
+  // Lane M, seventh round: "by <hash type>" is words after the unit; a line may break before it
+  // (B4 second fix round), so it stands outside the unit, which is measured as it draws
+  it('keeps "by <hash type>" outside the unit it follows', () => {
+    const words = namedLockWords(
+      { name: null, nameBy: null, codeHash: CODE, hashType: 'data' },
+      'sentence'
+    );
+    const { container } = render(<LockWordsView words={words} size="row" />);
+    const kind = container.querySelector('[data-lock-kind]') as HTMLElement;
+    expect(kind).toHaveTextContent(/^lock 0x9b9b9b9b…9b9b9b by data$/);
+    expect(kind.querySelector(':scope > [data-nobreak]')).toHaveTextContent(
+      /^lock 0x9b9b9b9b…9b9b9b$/
+    );
   });
 
   // The ink and size round (the shared lane): the code hash is an id, its link in the reading ink at

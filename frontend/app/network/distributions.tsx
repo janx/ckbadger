@@ -16,6 +16,7 @@ import { TopicSection } from '@/app/network/topic-section';
 import { percentOf } from '@/lib/format-unit';
 import { unitNode } from '@/components/ui/units';
 import { fontPx, foreignTextPx } from '@/lib/type-metrics';
+import { cn } from '@/lib/utils';
 
 const TOP_N = 8;
 /**
@@ -64,72 +65,208 @@ function grouping<K extends 'hosting' | 'releases'>(
 }
 
 /**
- * The shown rows with one release's builds together (P4 topics: one release's builds stood apart,
- * by count), in the route's releases' order, the largest release first, each release's builds by
- * count (lane exactness, part A, A5 iii: the release of a build is the route's, read from its `releases`). A
- * row's count is the API's; the page totals nothing.
+ * One grid for a bar list's rows (P4 topics: the names stood at the list's left, their bars 340 px
+ * away): the names' column as wide as the widest name (a client version, "0.210.0 (2592ddf
+ * 2026-09-17)", 28 characters at 13 px, 218.4 px), its bar 10 px after it, its count after that.
  */
-function grouped(rows: readonly LabelCount[], releases: Distributions['releases']): LabelCount[] {
-  const shown = new Set(rows.map((row) => row.label));
-  return releases.flatMap((release) => release.builds.filter((build) => shown.has(build.label)));
+const BAR_LIST =
+  'text-small grid w-fit max-w-full grid-cols-[minmax(0,max-content)_90px_max-content] items-center gap-x-2.5 gap-y-1';
+
+/**
+ * A row's three cells: its name (cut where wider than the line, whole in its title), its bar on
+ * the list's one scale in the data hue (the leader strongest, Network board), its count.
+ */
+function BarCells({
+  label,
+  count,
+  max,
+  attr,
+  leader,
+  inset = false,
+}: {
+  label: string;
+  count: number;
+  max: number;
+  attr: string;
+  leader: boolean;
+  /**
+   * A part of the row above it (a release's build): its name set in by two glyphs, and no bar of
+   * its own, so the bars drawn are the head's parts (READ-N N10: a build's bar read as a release's,
+   * and the drawn bars added up to 142 under the 90 verified nodes).
+   */
+  inset?: boolean;
+}) {
+  return (
+    <>
+      <span
+        className={cn('truncate', inset && 'pl-[2ch]', leader ? 'text-text-bright' : 'text-text')}
+        title={label}
+      >
+        {label}
+      </span>
+      {inset ? (
+        <span aria-hidden="true" />
+      ) : (
+        <span aria-hidden="true" className="bg-bar-track flex h-1.5">
+          <span
+            {...{ [attr]: '' }}
+            className="scan-fill"
+            style={{
+              width: `${(100 * count) / max}%`,
+              backgroundColor: DATA_COLOR,
+              opacity: leader ? 0.9 : 0.5,
+            }}
+          />
+        </span>
+      )}
+      <span className="text-text text-right tabular-nums">{count.toLocaleString('en-US')}</span>
+    </>
+  );
 }
 
 /**
- * A top-N bar list in the data hue, the leader strongest (Network board). Labels stay DOM text;
- * `attr` marks the bars for their own section. One grid for every row (P4 topics: the names stood
- * at the list's left, their bars 340 px away): the names' column as wide as the widest name (a
- * client version, "0.210.0 (2592ddf 2026-09-17)", 28 characters at 13 px, 218.4 px), its bar 10 px
- * after it, its count after that; a name wider than the line is cut, whole in its title.
+ * A top-N bar list (the protocols, tier 2): a peer speaks several, so its rows are not parts of
+ * one whole and there is no rest. Labels stay DOM text; `attr` marks the bars for their section.
  */
 function Bars({
   items,
   attr,
   label,
-  group,
 }: {
   items: LabelCount[];
   attr: string;
   /** The list's name, for a screen reader. */
   label: string;
-  /** Rows of one release stand together (a release's builds): the route's releases. */
-  group?: Distributions['releases'];
 }) {
   const top = [...items].sort((a, b) => b.count - a.count).slice(0, TOP_N);
   const max = top.reduce((m, it) => Math.max(m, it.count), 0);
   if (top.length === 0) return <p className="text-text text-small">No data.</p>;
-  const rows = group === undefined ? top : grouped(top, group);
   return (
-    <ul
-      aria-label={label}
-      className="text-small grid w-fit max-w-full grid-cols-[minmax(0,max-content)_90px_max-content] items-center gap-x-2.5 gap-y-1"
-    >
-      {rows.map((it) => {
-        const leader = it === top[0];
-        return (
-          <li key={it.label} className="contents">
-            <span
-              className={`truncate ${leader ? 'text-text-bright' : 'text-text'}`}
-              title={it.label}
-            >
-              {it.label}
-            </span>
-            <span aria-hidden="true" className="bg-bar-track flex h-1.5">
-              <span
-                {...{ [attr]: '' }}
-                className="scan-fill"
-                style={{
-                  width: `${(100 * it.count) / max}%`,
-                  backgroundColor: DATA_COLOR,
-                  opacity: leader ? 0.9 : 0.5,
-                }}
-              />
-            </span>
-            <span className="text-text text-right tabular-nums">
-              {it.count.toLocaleString('en-US')}
-            </span>
-          </li>
+    <ul aria-label={label} className={BAR_LIST}>
+      {top.map((it) => (
+        <li key={it.label} className="contents">
+          <BarCells
+            label={it.label}
+            count={it.count}
+            max={max}
+            attr={attr}
+            leader={it === top[0]}
+          />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The releases the software list names before its rest. */
+export const RELEASES_SHOWN = 5;
+
+/** A row of the software list: a release, one of its builds, or the other releases together. */
+export interface VersionRow {
+  key: string;
+  label: string;
+  count: number;
+  /** A release of several builds: its builds, each written after its release. */
+  builds: { key: string; label: string; count: number }[];
+}
+
+/**
+ * The software list (polish 2026-11-26, finding 3.8: it was the eight largest builds, a release's
+ * together but the releases unnamed, 39 · 6 · 4 · 3 · 15 · 6 · 6 · 4, adding up to 83 under the 90
+ * verified nodes): the route's releases, largest first, each with the route's count; a release of
+ * one build named by its build, a release of several over its builds (each written after its
+ * release, the route's release being a build's first word); the five largest, then the others as
+ * one row ("6 other releases"), the one sum the page makes, where it holds two releases or more.
+ * The releases are every verified node, each once: a route whose releases are not, or whose
+ * release its builds do not make, is refused.
+ */
+export function versionRows(releases: Distributions['releases'], verified: number): VersionRow[] {
+  const held = releases.reduce((sum, release) => sum + release.count, 0);
+  if (held !== verified)
+    throw new Error(
+      `Network distributions: the releases hold ${held} nodes, not the ${verified} verified`
+    );
+  releases.forEach((release, i) => {
+    const previous = releases[i - 1];
+    if (previous && release.count > previous.count)
+      throw new Error(
+        `Network distributions: releases not largest first: ${release.release} (${release.count}) after ${previous.release} (${previous.count})`
+      );
+    const built = release.builds.reduce((sum, build) => sum + build.count, 0);
+    if (built !== release.count)
+      throw new Error(
+        `Network distributions: release ${release.release} holds ${release.count} nodes, its builds ${built}`
+      );
+    for (const build of release.builds)
+      if (build.label !== release.release && !build.label.startsWith(`${release.release} `))
+        throw new Error(
+          `Network distributions: build ${build.label} is not of release ${release.release}`
         );
-      })}
+  });
+  const shown =
+    releases.length - RELEASES_SHOWN >= 2 ? releases.slice(0, RELEASES_SHOWN) : releases;
+  const rest = releases.slice(shown.length);
+  const rows: VersionRow[] = shown.map((release) =>
+    release.builds.length === 1
+      ? { key: release.release, label: release.builds[0].label, count: release.count, builds: [] }
+      : {
+          key: release.release,
+          label: release.release,
+          count: release.count,
+          builds: release.builds.map((build) => ({
+            key: build.label,
+            label:
+              build.label === release.release
+                ? build.label
+                : build.label.slice(release.release.length + 1),
+            count: build.count,
+          })),
+        }
+  );
+  if (rest.length > 0)
+    rows.push({
+      key: 'rest',
+      label: `${rest.length.toLocaleString('en-US')} other releases`,
+      count: rest.reduce((sum, release) => sum + release.count, 0),
+      builds: [],
+    });
+  return rows;
+}
+
+/** The software list: releases over their builds, the rest one row, every bar on one scale. */
+function VersionList({ rows }: { rows: readonly VersionRow[] }) {
+  if (rows.length === 0) return <p className="text-text text-small">No data.</p>;
+  // the largest release is the first row, and no build is larger than its release
+  const max = rows[0].count;
+  return (
+    <ul aria-label="Client versions" className={BAR_LIST}>
+      {rows.map((row, i) => (
+        <li key={row.key} data-version-row={row.key} className="contents">
+          <BarCells
+            label={row.label}
+            count={row.count}
+            max={max}
+            attr="data-version-bar"
+            leader={i === 0}
+          />
+          {row.builds.length > 0 && (
+            <ul aria-label={`${row.label} builds`} className="contents">
+              {row.builds.map((build) => (
+                <li key={build.key} className="contents">
+                  <BarCells
+                    label={build.label}
+                    count={build.count}
+                    max={max}
+                    attr="data-version-bar"
+                    leader={false}
+                    inset
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </li>
+      ))}
     </ul>
   );
 }
@@ -155,12 +292,7 @@ export function NetworkDistributions() {
   // Its scope ("reachable now or verified before") is said in tier 2 (R14: no note beside the h2).
   return (
     <TopicSection title="Which software they run" args={VERIFIED_BASE}>
-      <Bars
-        items={data.versions}
-        attr="data-version-bar"
-        label="Client versions"
-        group={releases}
-      />
+      <VersionList rows={versionRows(releases, data.verifiedRetained)} />
     </TopicSection>
   );
 }
@@ -223,22 +355,6 @@ const VERIFIED_BASE = 'every verified node';
 
 /** The segments of the hosting bar stand this far apart (`gap-0.5`). */
 const SEGMENT_GAP_PX = 2;
-/** A part's swatch under the bar and the room after it (`h-[9px] w-[9px]`, `mr-1.5`). */
-const SWATCH_PX = 9;
-const SWATCH_GAP_PX = 6;
-
-/**
- * Where a part named under the bar stands (readability plan 2026-11-18, P4: "a split bar names
- * every segment in place"): its line starts at the part's left edge where its words fit from there
- * to the bar's end, else it ends at the part's right edge, else (words wider than the bar up to the
- * part's end, a narrow phone) it starts at the bar's start and wraps inside the bar's width. Never
- * before the bar's start, never past its end.
- */
-function underLineLeft(left: number, right: number, words: number, bar: number): number {
-  if (left + words <= bar) return left;
-  if (words <= right) return right - words;
-  return 0;
-}
 
 /** The section once its counts are known, so the bar measures its own width from mount. */
 function HostingSection({
@@ -252,8 +368,8 @@ function HostingSection({
   const { resolved: theme } = useTheme();
   const counts = segments.map(([, count]) => BigInt(count));
   // The segments grow by their parts from no width (`flex-grow`), so the bar's width less its gaps
-  // is shared by the parts exactly as `partitionSpans` shares it: the lines under the bar stand at
-  // the segments' own edges.
+  // is shared by the parts exactly as `partitionSpans` shares it: a segment holds its words where
+  // they fit its own width.
   const weights = partitionSpans(counts, BigInt(total), 0, 100, 'hosting networks');
   const gaps = SEGMENT_GAP_PX * (segments.length - 1);
   const spans =
@@ -276,12 +392,7 @@ function HostingSection({
   const under =
     spans === null
       ? []
-      : segments.flatMap(([org, count], i) => {
-          if (inside(org, count, i)) return [];
-          const line = SWATCH_PX + SWATCH_GAP_PX + wordsPx(org, count);
-          const { left, width: part } = spans[i];
-          return [{ org, count, i, left: underLineLeft(left, left + part, line, width!) }];
-        });
+      : segments.flatMap(([org, count], i) => (inside(org, count, i) ? [] : [{ org, count, i }]));
   return (
     // its base in words: the count of verified nodes is the hero's ("57 of 90"; polish lane H,
     // 2.3: "90 nodes" stood on both splits' headings beside it)
@@ -312,15 +423,19 @@ function HostingSection({
         ))}
       </div>
       {under.length > 0 && (
-        // Each part that does not hold its words is named on a line of its own under the bar, at
-        // the part, after a swatch of its own fill: one line a part, in the bar's order.
-        <ul aria-label="Hosting networks named under the bar" className="text-small mt-1.5">
-          {under.map(({ org, count, i, left }) => (
+        // The parts that do not hold their words, named in one legend under the bar (polish
+        // 2026-11-26, 3.8: a line a part, each at its part, stood as a staircase of five starts):
+        // in the bar's order, each after a swatch of its own fill, the line wrapping between
+        // parts (inside one only where it alone is wider than the bar).
+        <ul
+          aria-label="Hosting networks named under the bar"
+          className="text-small mt-1.5 flex flex-wrap gap-x-4 gap-y-0.5"
+        >
+          {under.map(({ org, count, i }) => (
             <li
               key={org}
               data-provider-line={org}
-              className="text-text w-fit [overflow-wrap:anywhere]"
-              style={{ marginLeft: `${left}px`, maxWidth: `${width! - left}px` }}
+              className="text-text min-w-0 max-w-full [overflow-wrap:anywhere]"
             >
               <span
                 aria-hidden="true"

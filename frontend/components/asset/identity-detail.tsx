@@ -135,12 +135,19 @@ const STANDARD: Record<IdentityKind, IdentityStandard> = {
   dotcell: 'dotcell',
 };
 
-/** How this standard's feed rows are named: `.cell` by bare actions, `.bit` by `dotbit:` ones. */
+/**
+ * How this standard's feed rows are named: `.cell` by bare actions, `.bit` by `dotbit:` ones; and
+ * the standard its rows lead with the identity of (polish lane S).
+ */
 const FEED_SUBJECT: Record<IdentityKind, ItemFeedSubject> = {
-  dotcell: { kind: 'identity', protocolName: '.cell' },
-  dotbit: { kind: 'identity', protocol: 'dotbit' },
-  did: { kind: 'identity', actionWords: IDENTITY_ACTION_WORDS.did_ckb },
-  'bit-cell': { kind: 'identity', actionWords: IDENTITY_ACTION_WORDS.bit_cell },
+  dotcell: { kind: 'identity', standard: 'dotcell', protocolName: '.cell' },
+  dotbit: { kind: 'identity', standard: 'dotbit', protocol: 'dotbit' },
+  did: { kind: 'identity', standard: 'did_ckb', actionWords: IDENTITY_ACTION_WORDS.did_ckb },
+  'bit-cell': {
+    kind: 'identity',
+    standard: 'bit_cell',
+    actionWords: IDENTITY_ACTION_WORDS.bit_cell,
+  },
 };
 
 /** ID-C8 (identity boards): the Transactions action column, named for the standard. */
@@ -520,7 +527,7 @@ export function CanonicalIdentityDetail({
             subject={subject}
             history={versions.data}
             lockAddressLabel={kind === 'dotcell' ? 'Lock' : 'Owner'}
-            protocol={KIND_PROTOCOL[kind]}
+            item={feedSubject}
           />
         </>
       ) : (

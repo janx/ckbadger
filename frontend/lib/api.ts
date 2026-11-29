@@ -1439,6 +1439,12 @@ type ItemDelta =
       composition?: CompositionTier | null;
       /** What the object is; `null` only on a pool row whose object is not indexed yet. */
       role?: 'spore' | 'cluster' | 'mnft_token' | null;
+      /**
+       * An m-NFT token's index in its class, as the indexer read it from its type args; absent
+       * for every other object (polish lane S: its class's feed names it "<class name> #<index>",
+       * as its own page and its class's list do).
+       */
+      tokenIndex?: number;
     }
   | {
       kind: 'identity';
@@ -1481,8 +1487,9 @@ export type ClassifiedItem = (
  * One item of a transaction as a row states it once (lane feed, part 4; docs/API.md, "The parties
  * a row draws"), computed by the route from every party: what names it, its movement, how many
  * parties' holdings of it changed and, for a token, the amount moved (the larger of what holders
- * gained and gave, an exact decimal string of raw units). A row draws no party for moving an item:
- * what a page says of a row's items it reads here.
+ * gained and gave, an exact decimal string of raw units), and an m-NFT token's `tokenIndex`. A row
+ * draws only some parties (on a feed about no asset, none for moving an item; on an asset's own
+ * feed its entity's holders first): what a page says of a row's items it reads here.
  */
 export type RowItem = (
   | (Omit<DeltaOf<'token'>, 'delta'> & { amount: string })
@@ -1720,7 +1727,8 @@ interface GlobalActivity extends ActivityParties {
   recognizedTypes: RecognizedType[];
   /**
    * The parties the row draws, in full, in the transaction's order, each with its own item deltas:
-   * every party of a row of at most six; beyond, the five largest CKB changes and the fee payer.
+   * every party of a row of at most six; beyond, five by the route's rank (on an asset's own feed
+   * the largest changes of its entity first, then the largest CKB changes) and the fee payer.
    * The row's items are `items`, its parties counted and named `participantCount` and `partyIds`.
    */
   participants: ParticipantInfo[];
@@ -1983,8 +1991,20 @@ export interface ItemCellVersion {
   typeNameBy?: string | null;
 }
 export type ItemKind = 'spore' | 'mnft' | 'dotbit' | 'bit-cell' | 'did' | 'dotcell';
+/**
+ * What made a version of an item's cell (fix round, READ-M M4): the action the indexer recorded for
+ * the transaction that created it, the item feed's own statement of that transaction (its
+ * `itemContext` without the cells), and `neighbourActions`: on a `.bit` version a neighbour's
+ * transaction made, that transaction's `.bit` actions in order (`[]` on every other version).
+ */
+export type ItemVersionCreatedBy = Pick<
+  ItemFeedContext,
+  'itemId' | 'action' | 'protocolActions' | 'ringRelink' | 'actedOn' | 'versionDiff'
+> & { neighbourActions: string[] };
+/** A version as `…/cell-versions` serves it: the cell and what made it. */
+export type ItemCellVersionRow = ItemCellVersion & { createdBy: ItemVersionCreatedBy };
 export interface ItemCellVersions {
-  data: ItemCellVersion[];
+  data: ItemCellVersionRow[];
   total: number;
 }
 
@@ -2151,13 +2171,22 @@ export type ItemActivity = GlobalActivity & { itemContext: ItemFeedContext };
 export type ItemTransaction = Transaction & { itemContext: ItemFeedContext };
 /** What one transaction did to one collection's items (contracts §5.2 / R2, OB-C13). */
 export interface CollectionFeedContext {
-  action: 'mint' | 'burn' | 'transfer' | 'update' | 'mixed';
+  action: 'mint' | 'burn' | 'transfer' | 'remake' | 'update' | 'mixed';
   minted: number;
   burned: number;
+  /** A Spore's or an m-NFT's: a transfer some holder gained (the route's item deltas). */
   transferred: number;
+  /**
+   * A Spore's or an m-NFT's cell consumed and created again under the same lock: no holder gained
+   * it (lane M, READ-M4 M4-1; `docs/API.md`). Always 0 for an identity collection.
+   */
+  remadeSameLock: number;
   updated: number;
   /** Only items of this collection. */
-  items: { id: string; change: 'minted' | 'burned' | 'transferred' | 'updated' }[];
+  items: {
+    id: string;
+    change: 'minted' | 'burned' | 'transferred' | 'remadeSameLock' | 'updated';
+  }[];
 }
 export type CollectionFeedActivity = GlobalActivity & { collectionContext: CollectionFeedContext };
 export type CollectionFeedTransaction = Transaction & { collectionContext: CollectionFeedContext };

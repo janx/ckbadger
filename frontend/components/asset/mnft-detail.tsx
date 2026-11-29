@@ -6,11 +6,13 @@ import { useQuery } from '@tanstack/react-query';
 import { api, isNotFoundApiError, type MnftItemDetail } from '@/lib/api';
 import { isBadRequestApiError } from '@/lib/api-errors';
 import { hexBytes } from '@/lib/hex-bytes';
+import { clipLabel } from '@/lib/shorten';
+import { NoBreak } from '@/components/ui/no-break';
 import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
 import { eventHeadword, eventWord } from '@/lib/event-words';
 import { getMnftClassDetailHref } from '@/lib/detail-routes';
 import { NotFoundPage } from '@/components/not-found-page';
-import { ReadFailure } from '@/components/read-failure';
+import { PartReadError, ReadFailure, readPart } from '@/components/read-failure';
 import { AssetDetailShell, AssetMetrics, AssetReadState } from '@/components/asset/detail-shell';
 import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { AssetCount } from '@/components/asset/inventory-table';
@@ -37,11 +39,19 @@ import {
   LockFootnote,
 } from '@/components/asset/object-hero';
 import { formatCount } from '@/lib/format-count';
+import { unitText } from '@/components/ui/units';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import type { ItemCellVersion } from '@/lib/api';
 import { versionFree } from '@/lib/held-point';
+import { pictureAt } from '@/lib/object-picture';
+import { OffChainPicture } from '@/components/asset/off-chain-picture';
+import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
+import { isAwaited } from '@/lib/query-state';
+import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
+import { transfersOf } from '@/lib/version-change';
+import { mnftItemName, mnftTokenName } from '@/lib/mnft-name';
 
 export function MnftTokenIdentity({ id }: { id: string }) {
   const bytes = hexBytes(id, 'm-NFT token ID');
@@ -79,44 +89,77 @@ export function MnftTokenIdentity({ id }: { id: string }) {
 }
 
 /**
- * Where the class's picture lives (Mnft board, OB-M4): a plain frame on purpose — the crystal
- * frames are for fully on-chain objects. The scheme of the renderer reference says where it is.
+ * Where the class's picture is (Mnft board, OB-M4; polish 2026-11-26, 4.6, ruling 5): the class's
+ * renderer is one file for every token, read by the one rule (`pictureAt`), on the plate that says
+ * where it is and loads it on the reader's click (`OffChainPicture`), in the head's media column
+ * as a Spore object's picture is. It was a box in the body, its two lines on two centre axes, the
+ * right 45 % of it empty.
  */
-export function MnftRenderer({ renderer }: { renderer: string | null }) {
-  const scheme = renderer?.match(/^([a-z][a-z0-9+.-]*):\/\//i)?.[1].toLowerCase() ?? null;
-  const where =
-    scheme === 'http' || scheme === 'https'
-      ? 'a file on a web server'
-      : scheme === 'ipfs' || scheme === 'ipns' || scheme === 'ar'
-        ? 'a file on decentralized storage'
-        : scheme === 'btcfs'
-          ? 'a Bitcoin inscription'
-          : null;
+/**
+ * The most characters of a data: renderer's declared type the page writes, its ellipsis counted
+ * (READ-M3 M3-2; cut by `clipLabel`, the one cut of a label).
+ */
+const DATA_TYPE_SHOWN = 64;
+/** The most UTF-16 code units of it, after the cut by graphemes (READ-M4 M4-6). */
+const DATA_TYPE_UNITS = 128;
+
+export function MnftRenderer({ renderer, subject }: { renderer: string | null; subject: string }) {
+  if (renderer === null || renderer.trim() === '')
+    return <p className="text-text text-small">No class renderer recorded.</p>;
+  const picture = pictureAt(renderer);
+  // a data: renderer is said by what the page knows without decoding it: its length in characters
+  // and its declared type, bounded and breakable; one with no comma as what it is (third fix
+  // round, READ-M3 M3-2: its size was computed from its payload, and an unpadded one threw in
+  // render and took the token page down). Read by index, no expression over the text.
+  const value = renderer.trim();
+  if (value.slice(0, 5).toLowerCase() === 'data:') {
+    const length = formatCount(value.length, 'character');
+    const comma = value.indexOf(',');
+    if (comma < 0)
+      return (
+        <p className="text-text text-small max-w-measure">
+          Its class’s renderer is a data: address with no comma, {unitText(length)}, which names no
+          file.
+        </p>
+      );
+    const head = value.slice(5, comma);
+    const semicolon = head.indexOf(';');
+    const type = (semicolon < 0 ? head : head.slice(0, semicolon)) || 'text/plain';
+    // the one cut of a label, by graphemes and in code units, the ellipsis counted (READ-M4
+    // M4-6); a part that fails in its place: the cut needs Intl.Segmenter, which a browser may lack
+    const shown = readPart(() => clipLabel(type, DATA_TYPE_SHOWN, DATA_TYPE_UNITS));
+    if (shown.error !== undefined)
+      return (
+        <PartReadError what="the class’s renderer" where="its data: address" error={shown.error} />
+      );
+    return (
+      <p className="text-text text-small max-w-measure">
+        Its class’s renderer is a data: address of{' '}
+        {/* the type isolated: its own direction marks turn nothing of the sentence around */}
+        <bdi className="[overflow-wrap:anywhere]">{shown.value}</bdi>, {unitText(length)}.
+      </p>
+    );
+  }
+  // a renderer that names no file elsewhere (plain words, a ckbfs: address, an http address that
+  // does not parse) is said as written, with no plate (fix round, READ-M M2: it read "a file
+  // outside CKB, none")
+  if (picture === null)
+    return (
+      <p className="text-text text-small max-w-measure">
+        Its class’s renderer, as written:{' '}
+        <span className="[overflow-wrap:anywhere]">{renderer}</span>
+      </p>
+    );
   return (
-    <figure className="border-base-border min-w-0 space-y-3 border p-5 text-center">
-      {renderer ? (
-        <>
-          <div className="text-text-bright text-body">
-            {where ? `Its image is ${where}` : 'Its class names a renderer'}
-          </div>
-          <p className="text-text text-small max-w-measure break-all">{renderer}</p>
-          {where && (
-            <a href={renderer} rel="noreferrer" target="_blank" className="text-aqua text-small">
-              Open the file ↗
-            </a>
-          )}
-          {/* a caption that is a sentence: the reading ink at 13 px, on the measure (ink roles) */}
-          <figcaption className="text-text text-small max-w-measure">
-            One file for the whole class.
-            {scheme === 'http' || scheme === 'https'
-              ? ' If that server goes away, the picture goes with it; the token itself stays on CKB.'
-              : ' Its availability is separate from ownership of this token, which stays on CKB.'}
-          </figcaption>
-        </>
-      ) : (
-        <figcaption className="text-text text-small">No class renderer recorded.</figcaption>
-      )}
-    </figure>
+    <OffChainPicture
+      picture={picture}
+      subject={subject}
+      note={
+        picture.kind === 'web'
+          ? 'One file for the whole class: if that server goes away, the picture goes with it; the token stays on CKB.'
+          : 'One file for the whole class; where it is is separate from owning this token, which stays on CKB.'
+      }
+    />
   );
 }
 
@@ -163,11 +206,22 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
     queryFn: () => api.getItemProtocol('mnft', objectId),
     enabled: !!detail.data,
   });
+  // the token's versions, each with what made it, as every item page reads them (fix round,
+  // READ-M M4: the protocol view's cells do not say what made them)
+  const versions = useQuery({
+    queryKey: ['item-versions', 'mnft', objectId],
+    queryFn: () => api.getItemCellVersions('mnft', objectId),
+    enabled: !!detail.data,
+  });
   const collection = useQuery({
     queryKey: ['object-collection', detail.data?.class.classId],
     queryFn: () => api.getObjectCollection(detail.data!.class.classId),
     enabled: !!detail.data,
   });
+  // the head is drawn once, with its versions' facts and its evidence, as the Spore page waits for
+  // its reads (fix round, READ-M M4's follow-up: the versions read answers after the detail, and
+  // the life sentence came in under a drawn head, moving the page)
+  const firstDraw = useAnsweredOnce([detail, versions, protocol].some(isAwaited));
   if (!detail.data && isNotFoundApiError(detail.error)) {
     return (
       <NotFoundPage
@@ -192,14 +246,12 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
       </div>
     );
   }
+  if (!firstDraw) return <DetailSkeletonPage />;
   const item = detail.data;
   const evidence = protocol.data;
   if (evidence && evidence.kind !== 'm-nft')
     throw new Error(`${objectId}: expected m-NFT protocol evidence, got ${evidence.kind}`);
-  const history = evidence && {
-    data: evidence.versions.map((version) => version.cell),
-    total: evidence.versions.length,
-  };
+  const history = versions.data;
   const first = history?.data[0];
   const last = history?.data.at(-1);
   // Re-sync round E, round 7, P1 (L3's lookup of the detail's out point withdrawn): every
@@ -225,24 +277,26 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
           !(current && cell.txHash === current.txHash && cell.outputIndex === current.outputIndex)
       )
     : [];
-  const moves = history ? history.data.length - 1 : null;
+  // the head counts what the rows say: a transfer is a version whose lock changed (third fix round,
+  // READ-M3 M3-3: it counted every cell spent and made again, "2 transfers since issue" over rows
+  // with one); "Last moved" the last of them
+  const transfers = history ? transfersOf(history.data) : null;
+  const moves = transfers ? transfers.length : null;
+  const moved = transfers?.at(-1);
   const characteristic = hexBytes(item.characteristicHex, 'm-NFT characteristic');
   const classHref = getMnftClassDetailHref(item.class.classId);
   const className = item.class.name ?? 'm-NFT class';
-  // The m-NFT's index in its class (not a block height), as the h1 writes it.
-  const tokenNumber = item.tokenIndex.toLocaleString('en-US');
-  const evidenceState = (
-    <AssetReadState error={protocol.error} read={protocol} label="item cell evidence" />
+  // The token's name, by the one writer of it (READ-S S7: its class's list and feed wrote "#1400"
+  // where this h1 wrote "#1,400"; a class with no on-chain name: its index alone)
+  const tokenName = mnftTokenName(item.class.name, item.tokenIndex);
+  const historyState = (
+    <AssetReadState error={versions.error} read={versions} label="cell versions" />
   );
   return (
     <AssetDetailShell
       kind="objects"
-      title={
-        <>
-          {className} #<AssetCount value={item.tokenIndex} />
-        </>
-      }
-      documentTitle={[`${className} #${tokenNumber}`, 'object']}
+      title={tokenName}
+      documentTitle={[tokenName, 'object']}
       breadcrumb={[
         { label: 'Inventory', href: '/inventory/objects' },
         { label: 'Objects', href: '/inventory/objects' },
@@ -314,7 +368,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
             <div className={PROPERTY_ROW} style={PROPERTY_COLUMNS}>
               <dt className="text-text-dim">Number</dt>
               <dd className="text-text-bright">
-                #<AssetCount value={item.tokenIndex} />{' '}
+                {mnftTokenName(null, item.tokenIndex)}{' '}
                 <span className="text-text-dim">
                   of <AssetCount value={item.class.issued} /> {eventWord('m-nft', 'create')} ·{' '}
                   <AssetCount value={item.class.total} /> planned
@@ -347,6 +401,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
       // stays in the metric's title.
       metrics={
         <AssetMetrics
+          beside
           items={[
             {
               label: 'Owner',
@@ -368,7 +423,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                   'No live owner'
                 )
               ) : (
-                evidenceState
+                historyState
               ),
               // the owner's lock by the one decision (B4): nothing for the default lock
               // the note's parts, which the metric's separated list draws (a list inside another
@@ -377,13 +432,15 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               // day it is held since, the blocks, read in the reading ink, their labels quiet
               note: current
                 ? [
-                    cellOwnerLockPart(current),
-                    <>
+                    // phrases that stay whole: the lock's name, the day it is held since (sixth
+                    // round, closing C11)
+                    cellOwnerLockPart(current, undefined, true),
+                    <NoBreak key="since">
                       since{' '}
                       <span className="text-text">
                         <Utc8Date timestamp={current.timestamp} />
                       </span>
-                    </>,
+                    </NoBreak>,
                   ]
                 : undefined,
             },
@@ -401,7 +458,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               title: first
                 ? `${eventWord('m-nft', 'create')} ${formatUtc8DateTime(first.timestamp)}`
                 : undefined,
-              value: first ? formatUtc8Date(first.timestamp) : evidenceState,
+              value: first ? formatUtc8Date(first.timestamp) : historyState,
               note: first ? (
                 <span className="text-text">
                   <AppLink look="inline" href={`/blocks/${first.blockNumber}`}>
@@ -416,40 +473,37 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               ? [
                   {
                     label: 'Last moved',
-                    title:
-                      last && moves
-                        ? `last moved ${formatUtc8DateTime(last.timestamp)}`
-                        : undefined,
+                    title: moved ? `last moved ${formatUtc8DateTime(moved.timestamp)}` : undefined,
                     value:
                       last && moves !== null ? (
                         moves === 0 ? (
                           <span className="text-text">never</span>
                         ) : (
-                          <AppLink look="key" href={`/cell/${last.txHash}-${last.outputIndex}`}>
-                            <Utc8Date timestamp={last.timestamp} />
+                          <AppLink look="key" href={`/cell/${moved!.txHash}-${moved!.outputIndex}`}>
+                            <Utc8Date timestamp={moved!.timestamp} />
                           </AppLink>
                         )
                       ) : (
-                        evidenceState
+                        historyState
                       ),
                     note:
-                      last && moves !== null ? (
-                        moves === 0 ? (
-                          'since issue'
-                        ) : (
-                          <>
-                            <span className="text-text">
-                              <AppLink look="inline" href={`/blocks/${last.blockNumber}`}>
-                                {formatBlockNumber(last.blockNumber)}
-                              </AppLink>
-                            </span>{' '}
-                            ·{' '}
-                            <span>
-                              <NoteCount count={moves} singular="transfer" /> since issue
-                            </span>
-                          </>
-                        )
-                      ) : undefined,
+                      last && moves !== null
+                        ? moves === 0
+                          ? 'since issue'
+                          : // the note's parts, each a phrase that stays whole: the line breaks at
+                            // their separator or not at all (sixth round, closing C11: "#13,889,070 ·
+                            // / 2 transfers since / issue")
+                            [
+                              <span key="block" className="text-text">
+                                <AppLink look="inline" href={`/blocks/${moved!.blockNumber}`}>
+                                  {formatBlockNumber(moved!.blockNumber)}
+                                </AppLink>
+                              </span>,
+                              <NoBreak key="count">
+                                <NoteCount count={moves} singular="transfer" /> since issue
+                              </NoBreak>,
+                            ]
+                        : undefined,
                   },
                 ]
               : []),
@@ -469,31 +523,36 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                   'No live cell'
                 )
               ) : (
-                evidenceState
+                historyState
               ),
-              note: current ? (
-                // both figures are values, the reading ink; "occupied" and "free" their labels,
-                // quiet (the free figure stood quiet: BRIEF-roles-rest part A)
-                <>
-                  {/* the summary form, exact in its title (ruling 4; polish lane L, 6.1) */}
-                  <CkbAmount
-                    form="summary"
-                    shannons={BigInt(current.occupiedCapacity)}
-                    signed={false}
-                    tone="plain"
-                    unit={false}
-                  />{' '}
-                  occupied ·{' '}
-                  <CkbAmount
-                    form="summary"
-                    shannons={versionFree(current, `${current.txHash}:${current.outputIndex}`)}
-                    signed={false}
-                    tone="plain"
-                    unit={false}
-                  />{' '}
-                  free
-                </>
-              ) : undefined,
+              note: current
+                ? // both figures are values, the reading ink; "occupied" and "free" their labels,
+                  // quiet (the free figure stood quiet: BRIEF-roles-rest part A); the summary form,
+                  // exact in its title (ruling 4; polish lane L, 6.1); each figure with its word, a
+                  // part of the note (sixth round, closing C12)
+                  [
+                    <NoBreak key="occupied">
+                      <CkbAmount
+                        form="summary"
+                        shannons={BigInt(current.occupiedCapacity)}
+                        signed={false}
+                        tone="plain"
+                        unit={false}
+                      />{' '}
+                      occupied
+                    </NoBreak>,
+                    <NoBreak key="free">
+                      <CkbAmount
+                        form="summary"
+                        shannons={versionFree(current, `${current.txHash}:${current.outputIndex}`)}
+                        signed={false}
+                        tone="plain"
+                        unit={false}
+                      />{' '}
+                      free
+                    </NoBreak>,
+                  ]
+                : undefined,
             },
             { label: 'Standard', size: 'body', value: 'm-NFT' },
           ]}
@@ -504,20 +563,30 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
           key={objectId}
           queryKey={`mnft:${objectId}`}
           scope="Its whole life"
-          item={{ kind: 'object' }}
+          item={OBJECT_FEED_SUBJECT['m-nft']}
           plain
           mark="objects"
           focusItemId={objectId}
+          // its rows name this token as its h1 does, and its class's other tokens so (polish lane
+          // S, READ-S S8, READ-S2 S2-5)
+          itemName={{
+            collectionId: item.class.classId,
+            name: (o, form) => mnftItemName(item.class.name, o, form),
+          }}
           loadActivities={(params) => api.getItemActivityFeed('mnft', objectId, params)}
           loadTransactions={(params) => api.getItemTransactions('mnft', objectId, params)}
           context={{
             label: 'This token',
             render: (transaction) => (
-              <ItemTransactionContext transaction={transaction} item={{ kind: 'object' }} />
+              <ItemTransactionContext
+                transaction={transaction}
+                item={OBJECT_FEED_SUBJECT['m-nft']}
+              />
             ),
           }}
         />
       }
+      media={<MnftRenderer renderer={item.class.renderer} subject={tokenName} />}
       tier2={
         <>
           <MnftTokenIdentity id={item.nftId} />
@@ -550,7 +619,6 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
         </>
       }
     >
-      <MnftRenderer renderer={item.class.renderer} />
       <AssetReadState
         error={protocol.error}
         label="item cell evidence"
@@ -566,7 +634,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
             history={history}
             subject="m-NFT"
             life
-            protocol="m-nft"
+            item={OBJECT_FEED_SUBJECT['m-nft']}
             // P2: not one chain, each version labelled by its own state (no "Now" / "Moved")
             eachByItsState={!oneChain}
             title="History"

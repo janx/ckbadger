@@ -73,14 +73,31 @@ const batch: GlobalActivity = activityRead({
 });
 const page = pagedRead({ data: [batch], total: 1, limit: 50, hasMore: false, nextCursor: null });
 
-function feed(plain: boolean) {
+/** `batch` as an item feed serves it: a row about object `n` (its `itemContext.itemId`). */
+const about = (n: number): GlobalActivity =>
+  ({
+    ...batch,
+    itemContext: {
+      itemId: obj(n, 1).objectId,
+      action: 'transfer',
+      protocolActions: [],
+      ringRelink: null,
+      actedOn: 'self',
+      createdCell: null,
+      consumedCell: null,
+    },
+  }) as GlobalActivity;
+
+/** Object 2's own page: its feed's rows are about it (READ-S S4: the page gave no `item`). */
+function feed(plain: boolean, row: GlobalActivity = about(2)) {
   return render(
     <AssetFeed
-      queryKey={`plain-${plain}`}
+      queryKey={`plain-${plain}-${row === batch ? 'batch' : 'about'}`}
       scope="Its whole life"
       plain={plain}
+      item={{ kind: 'object' }}
       focusItemId={obj(2, 1).objectId}
-      loadActivities={async () => page}
+      loadActivities={async () => ({ ...page, data: [row] })}
       loadTransactions={async () => ({ ...page, data: [] })}
     />
   );
@@ -113,18 +130,66 @@ it('folds a batch of objects behind "+N more objects", leading with this one (OB
   expect(more).toHaveLength(2);
   const first = container.querySelector('[data-role="participants"]')!;
   expect(first.querySelectorAll('a[href*="/objects/"]')).toHaveLength(2);
-  expect(first.innerHTML).toContain(obj(2, 1).objectId.slice(0, 10));
+  // each party's batch leads with this page's object, its link (READ-S S4: it held a substring of
+  // a lock hash, and the batch led with object 1)
+  for (const line of first.querySelectorAll('[data-role="participant"]'))
+    expect(line.querySelector('a[href*="/objects/"]')).toHaveAttribute(
+      'href',
+      expect.stringContaining(obj(2, 1).objectId)
+    );
   fireEvent.click(more[0]);
   expect(screen.getAllByRole('button', { name: /^\+2\smore\sobjects$/ })).toHaveLength(1);
   expect(more[0]).toHaveTextContent(/^fewer$/);
   expect(first.querySelectorAll('a[href*="/objects/"]').length).toBe(4);
 });
 
+// READ-S S4: the item an item feed is about has one source, each row's `itemContext.itemId`, the
+// route's statement; the page's object is checked against it, and a row about another object is
+// an error in the row's place naming both (it led with the page's object in silence).
+it('refuses in its place a row about another object than its page’s', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  feed(true, about(3));
+  expect(await screen.findByTestId('activity-read-error')).toHaveTextContent(
+    `the row is about ${obj(3, 1).objectId}, not this page's object ${obj(2, 1).objectId}`
+  );
+});
+
+// Second fix round (READ-S2 S2-8): a page's object named to a feed about no item is refused, not
+// ignored (no entity, no check: the row read as a feed about no asset).
+it('refuses a page’s object given to a feed about no item', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  render(
+    <AssetFeed
+      queryKey="plain-object-no-item"
+      scope="Its whole life"
+      plain
+      focusItemId={obj(2, 1).objectId}
+      loadActivities={async () => ({ ...page, data: [about(2)] })}
+      loadTransactions={async () => ({ ...page, data: [] })}
+    />
+  );
+  expect(await screen.findByTestId('activity-read-error')).toHaveTextContent(
+    `the feed names the page's object ${obj(2, 1).objectId}, but it is about no item`
+  );
+});
+
 // L6 (responsive plan, B#12): below md a participant is one line — party, lock, a count chip for
 // its objects that opens them in place, the amount and occupied — and every participant is kept.
 describe('phone form of a collection activity entry (L6)', () => {
+  // re-pinned on purpose (polish lane S, READ-S S8): the chip stands on a plain feed whose objects
+  // are not the page's (a token's page, a feed about no object); on an object's or a collection's
+  // own page the line keeps each of its objects' identity below md
+  // (`asset-feed-entity.test.tsx`), so this feed is given no item
   it("counts a participant's objects in one signed chip that opens them in place", async () => {
-    const { container } = feed(true);
+    const { container } = render(
+      <AssetFeed
+        queryKey="plain-phone-chip"
+        scope="Every transaction that moved a token"
+        plain
+        loadActivities={async () => page}
+        loadTransactions={async () => ({ ...page, data: [] })}
+      />
+    );
     const chips = await screen.findAllByRole('button', { name: /^[+−]\d+ objects?$/ });
     expect(chips.map((c) => c.textContent)).toEqual(['−3 objects', '+3 objects']);
     expect(chips[0].closest('[data-role="phone-items"]')).toHaveClass('md:hidden');

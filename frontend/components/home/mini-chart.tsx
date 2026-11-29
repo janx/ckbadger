@@ -16,17 +16,16 @@ import { useElementWidth } from '@/hooks/useElementWidth';
 import { usePinnedReadout } from '@/hooks/usePinnedReadout';
 import { clipToCap, formatTick, niceTicks, signedAxisCap } from '@/lib/chart-ticks';
 import { usePhosphor } from '@/hooks/usePhosphor';
-import { sparkline } from '@/lib/blocks-text';
 import { cn } from '@/lib/utils';
 import type { FigureWindow } from '@/lib/figure-window';
 import { WindowNote } from '@/components/ui/window-note';
 import { CHART_GRID_COLOR } from '@/lib/chart-colors';
-import { MONO_ADVANCE_EM, MONO_DESCENT_EM, descentPx, textPx } from '@/lib/type-metrics';
+import { descentPx, textPx } from '@/lib/type-metrics';
 import { SVG_TEXT, centreShift } from '@/lib/chart-type';
 
 /**
- * The homepage small multiples: one figure frame (caption + headline + chart) and four SVG chart
- * kinds — a line, bars from zero, a sparkline of eighth blocks, and signed bars around zero. They share one geometry, one
+ * The homepage small multiples: one figure frame (caption + headline + chart) and three SVG chart
+ * kinds — a line, bars from zero, and signed bars around zero. They share one geometry, one
  * colour set (one data hue), draw 1:1 so their axis text (the tick role, 12 px) never scales, and share one hover:
  * the pointer (or ←/→ on the focused chart) picks the nearest bucket, a thin guide marks it, the
  * other marks step back, and the caption's headline and sub-label read it out, as does the readout
@@ -55,11 +54,6 @@ function gutterFor(ticks: readonly string[]): Gutter {
   const tickX = Math.ceil(widest) + 4;
   return { tickX, left: tickX + 6 };
 }
-/**
- * The sparkline writes no y tick: its first bucket stands where a chart whose widest tick is four
- * glyphs ("1.5k") begins its plot, 39 px in, where it stood before the gutters were each chart's.
- */
-const SPARK_GUTTER = gutterFor(['1.5k']);
 const X_LABEL_Y = BOTTOM + 7 + SVG_TEXT.tick;
 export const CHART_H = X_LABEL_Y + Math.ceil(descentPx(SVG_TEXT.tick));
 const PLOT_H = BOTTOM - TOP;
@@ -129,7 +123,11 @@ interface ChartFigureProps {
    * same series takes it too.
    */
   unit?: string;
-  /** A control beside the headline, e.g. a range toggle. */
+  /**
+   * A control of the chart (a range), at the right end of its readout line under it, in every
+   * state of the figure, so a range with nothing in it can be left (polish 2026-11-26, 3.6: it
+   * stood on the headline's line, so one tile of four had another head).
+   */
   controls?: ReactNode;
   body: ChartBody;
   className?: string;
@@ -193,7 +191,6 @@ export function ChartFigure({
             </span>
             <WindowNote window={window} words={readout ? readout.label : undefined} />
           </span>
-          {controls}
         </span>
       </figcaption>
       <span data-testid={tid('readout')} aria-live="polite" className="sr-only">
@@ -202,11 +199,12 @@ export function ChartFigure({
       <ReadoutContext.Provider value={setReadout}>
         <FigureBody body={body} />
       </ReadoutContext.Provider>
-      {body.state === 'ready' && (
+      {(body.state === 'ready' || controls !== undefined) && (
         <ReadoutRow
           label={`${title} readout`}
           pinned={readout !== null && readout.pinned}
           hint={hint}
+          aside={controls}
         >
           {readout ? `${readout.label} · ${readout.text}` : null}
         </ReadoutRow>
@@ -700,84 +698,6 @@ export function BarChart({ bars, ariaLabel, formatValue }: BarChartProps) {
                 mid,
                 centre(mid),
                 left,
-                right
-              )}
-            />
-          </>
-        );
-      }}
-    </ChartCanvas>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// A sparkline of eighth blocks
-// ---------------------------------------------------------------------------
-
-/**
- * JetBrains Mono's block elements are a glyph wide (MONO_ADVANCE_EM), stand on the descender, 0.3 em
- * under the baseline (MONO_DESCENT_EM), and are 1.32 em tall.
- */
-const GLYPH_DESCENT = MONO_DESCENT_EM;
-const GLYPH_HEIGHT = 1.32;
-
-/** The ink of a spark glyph: the headline's bucket bright, an unfinished one faint. */
-const SPARK_INK: Record<BarState, string> = {
-  complete: 'var(--c-jade)',
-  highlight: 'var(--c-jade-bright)',
-  inProgress: 'var(--c-text-ghost)',
-};
-
-/**
- * Counts as a sparkline (rubbing × Song print, phase 2): one eighth block per bucket
- * (lib/blocks-text `sparkline`, from zero to the largest), set in the mono at the size that makes
- * each glyph one slot wide, standing on the plot's floor; the newest complete bucket bright, the
- * unfinished ones faint. It sits on the same canvas as the bars it replaces, so the pointer, the
- * keys and a tap read a bucket out the same way.
- */
-export function SparkChart({ bars, ariaLabel, formatValue }: BarChartProps) {
-  if (bars.length === 0) throw new Error('SparkChart needs at least one bar');
-  const glyphs = [...sparkline(bars.map((b) => b.value))];
-  const n = bars.length;
-  return (
-    <ChartCanvas
-      ariaLabel={ariaLabel}
-      xsFor={(w) => {
-        const g = slots(w, n, 1, SPARK_GUTTER.left);
-        return bars.map((_, i) => g.centre(i));
-      }}
-      readoutOf={barReadout(bars, formatValue)}
-      signature={signatureOf(bars)}
-    >
-      {(width, hovered) => {
-        const { right, bw, centre } = slots(width, n, 1, SPARK_GUTTER.left);
-        // one glyph a slot wide, never taller than the plot
-        const size = Math.min(bw / MONO_ADVANCE_EM, PLOT_H / GLYPH_HEIGHT);
-        const mid = Math.floor(n / 2);
-        return (
-          <>
-            <g data-spark="" fontSize={f1(size)} textAnchor="middle">
-              {bars.map((b, i) => (
-                <text
-                  key={i}
-                  data-bucket={i}
-                  data-bar={b.state}
-                  data-hovered={hovered === i || undefined}
-                  x={f1(centre(i))}
-                  y={f1(BOTTOM - GLYPH_DESCENT * size)}
-                  fill={SPARK_INK[b.state]}
-                  opacity={bucketOpacity(i, hovered)}
-                >
-                  {glyphs[i]}
-                </text>
-              ))}
-            </g>
-            <XAxisLabels
-              labels={xLabels(
-                bars.map((b) => b.label),
-                mid,
-                centre(mid),
-                SPARK_GUTTER.left,
                 right
               )}
             />

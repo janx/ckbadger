@@ -147,3 +147,27 @@ describe('ReadoutRow (the line under a figure that a tap pins, R6)', () => {
     ).toThrow(/pinned with nothing to read/);
   });
 });
+
+// READ-N N11: a figure's control at the row's right end (the home page's 24 h / 14 d range) stood
+// inside the row's live region, so every reading was announced with "24 h 14 d" after it. The
+// control is the live region's sibling, on the same rule.
+describe('ReadoutRow aside (N11)', () => {
+  it('keeps the aside out of the live region, beside it on the one rule', () => {
+    render(
+      <ReadoutRow
+        label="Transactions readout"
+        pinned={false}
+        hint={false}
+        aside={<button>24 h</button>}
+      >
+        {'19:00 · 457'}
+      </ReadoutRow>
+    );
+    const status = screen.getByRole('status', { name: 'Transactions readout' });
+    const button = screen.getByRole('button', { name: '24 h' });
+    expect(status).not.toContainElement(button);
+    expect(status).toHaveTextContent('19:00 · 457');
+    expect(status.parentElement).toContainElement(button);
+    expect(status.parentElement).toHaveClass('border-t', 'border-row-rule');
+  });
+});

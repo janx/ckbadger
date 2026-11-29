@@ -2365,6 +2365,10 @@ pub(super) struct NftLifecycleRow {
     /// cell (`neighbour`): a `.cell` ring relink, or a `.bit` transaction
     /// whose `dotbit` actions all name other accounts.
     pub(super) acted_on: ActedOn,
+    /// A `.bit` neighbour's row only: the transaction's own `dotbit` actions
+    /// (none of them this account's), distinct, in protocol order: what the
+    /// feed names such a row by (its activity's actions). Empty otherwise.
+    pub(super) neighbour_actions: Vec<String>,
 }
 
 /// Who a lifecycle transaction's protocol actions were about, seen from one
@@ -2797,6 +2801,16 @@ pub(super) fn collect_nft_item_lifecycle_actions(
             consumed_txs.contains(&tx_hash),
             &protocol_actions,
         )?;
+        let mut neighbour_actions: Vec<String> = Vec::new();
+        if matches!(standard, NftLifecycleStandard::DotBit)
+            && meaning.acted_on == ActedOn::Neighbour
+        {
+            for action in protocol_actions.iter().filter(|a| a.protocol == "dotbit") {
+                if !neighbour_actions.contains(&action.action) {
+                    neighbour_actions.push(action.action.clone());
+                }
+            }
+        }
         rows.push(NftLifecycleRow {
             tx_hash,
             block_number,
@@ -2806,6 +2820,7 @@ pub(super) fn collect_nft_item_lifecycle_actions(
             protocol_actions: meaning.protocol_actions,
             ring_relink: meaning.ring_relink,
             acted_on: meaning.acted_on,
+            neighbour_actions,
         });
     }
 

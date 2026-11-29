@@ -10,9 +10,11 @@ import {
   droppedGenesCaption,
   geneLabel,
   geneUrlKey,
+  undecodedClause,
+  variantCounts,
 } from '@/lib/dob-genes';
 import { BITCOIN_COLORS, GENE_COLORS } from '@/lib/design-tokens';
-import type { CurrentPattern } from '@/lib/api';
+import type { CollectionInsights, CurrentPattern } from '@/lib/api';
 import { nervape3xGenetics, nervape3xInsights } from '@/__tests__/fixtures/objects/nervape3x';
 
 describe('dob-genes (F2 objects, OB-4/5/7/8, OB-C2)', () => {
@@ -182,8 +184,10 @@ describe('the gel lane rule (C9)', () => {
       ['relief', 'single'],
       ['Note', 'single'],
     ]);
+    // re-pinned on purpose (lane M, sixth round, closing C8): what is left out said once, in no
+    // mark's name (a phone's gene list has no lanes)
     expect(droppedGenesCaption(ruled.dropped, 90)).toBe(
-      'Type is image, relief is NERVAPE 3X and Note is empty for every object, so none of them gets a lane.'
+      'Left out: Type is image, relief is NERVAPE 3X and Note is empty for every object.'
     );
   });
   it('drops a raw-rule gene and a gene that is (nearly) unique to each object', () => {
@@ -209,7 +213,7 @@ describe('the gel lane rule (C9)', () => {
         80
       )
       // re-pinned on purpose (polish lane H, 2.3): the objects' count is the page's figure
-    ).toBe('Serial differs for almost every object (73 variants), so it gets no lane.');
+    ).toBe('Left out: Serial differs for almost every object (73 variants).');
     expect(
       droppedGenesCaption(
         [
@@ -218,9 +222,21 @@ describe('the gel lane rule (C9)', () => {
         ],
         1298
       )
-    ).toBe(
-      'Type is image for every object and Entity is a raw number unique to each, so neither gets a lane.'
+    ).toBe('Left out: Type is image for every object; Entity is a raw number unique to each.');
+  });
+  // Lane M, sixth round (closing C8): a decoder output the pattern does not declare as a gene is
+  // left out in the same sentence, once ("Not drawn: IMAGE, …" stood as a second line under it)
+  it('names a decoder output that is no gene in the one left-out sentence', () => {
+    const single = [
+      { gene: 'prev.type', label: 'Type', reason: 'single', variants: 1, value: 'image' },
+    ] as const;
+    expect(droppedGenesCaption(single, 90, ['IMAGE'])).toBe(
+      'Left out: Type is image for every object; IMAGE is a decoder output, not a gene of the pattern.'
     );
+    expect(droppedGenesCaption([], 90, ['IMAGE', 'SVG'])).toBe(
+      'Left out: IMAGE and SVG are decoder outputs, not genes of the pattern.'
+    );
+    expect(droppedGenesCaption([], 90, [])).toBe('');
   });
   it('reads a known DOB/1 name as a word and keeps every other name', () => {
     expect(geneLabel('prev.bg')).toBe('Background');
@@ -229,5 +245,52 @@ describe('the gel lane rule (C9)', () => {
     expect(geneLabel('Color')).toBe('Color');
     expect(geneUrlKey('prev.bg')).toBe('background');
     expect(geneUrlKey('Color')).toBe('Color');
+  });
+});
+
+// Lane M, ninth round (READ-M8 M8-1): one rule, read by the object page and the collection page,
+// for what a collection's counts can draw. The object page's last line was drawn for every complete
+// answer with no traits, which is also a collection with no live DOB object (none decoded to
+// anything); the collection page said "await complete decoding: 0 of 4 decoded" for ever of a
+// collection whose decodes failed, and "8 of 8 decoded" where they decode to no traits.
+describe('variantCounts: what a collection’s counts can draw', () => {
+  const g = (o: Partial<CollectionInsights['genetics']>): CollectionInsights['genetics'] => ({
+    liveItems: 8,
+    eligibleItems: 8,
+    nonDobItems: 0,
+    decodedItems: 8,
+    pendingItems: 0,
+    failedItems: 0,
+    complete: true,
+    traits: [{ name: 'Face', values: [{ value: 'Red', count: 8 }] }],
+    ...o,
+  });
+  it('reads the states in order: no live DOB object, a failed decode, a pending one, no traits', () => {
+    expect(
+      variantCounts(
+        g({ liveItems: 2, eligibleItems: 0, nonDobItems: 2, decodedItems: 0, traits: [] })
+      )
+    ).toEqual({ state: 'noObjects' });
+    expect(
+      variantCounts(
+        g({ decodedItems: 5, pendingItems: 1, failedItems: 2, complete: false, traits: [] })
+      )
+    ).toEqual({ state: 'failed', failed: 2, eligible: 8 });
+    expect(
+      variantCounts(g({ decodedItems: 7, pendingItems: 1, complete: false, traits: [] }))
+    ).toEqual({ state: 'pending', decoded: 7, eligible: 8 });
+    expect(variantCounts(g({ traits: [] }))).toEqual({ state: 'noTraits' });
+    expect(variantCounts(g({}))).toEqual({ state: 'drawn' });
+  });
+  it('refuses counts that do not close, or a completeness the counts deny', () => {
+    expect(() => variantCounts(g({ decodedItems: 6 }))).toThrow(/do not close/);
+    expect(() => variantCounts(g({ decodedItems: 7, pendingItems: 1 }))).toThrow(/complete/);
+  });
+  it('says the objects that did not decode, all of them in their own words', () => {
+    expect(undecodedClause(2, 8)).toBe('2 of its 8 objects did not decode');
+    expect(undecodedClause(4, 4)).toBe('none of its 4 objects decoded');
+    expect(undecodedClause(1, 1)).toBe('its one object did not decode');
+    expect(undecodedClause(1, 2)).toBe('1 of its 2 objects did not decode');
+    expect(undecodedClause(1234, 5040)).toBe('1,234 of its 5,040 objects did not decode');
   });
 });

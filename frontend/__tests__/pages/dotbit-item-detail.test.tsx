@@ -1,7 +1,13 @@
 import { render, screen, fireEvent, waitFor, within } from '@/__tests__/utils/test-utils';
 import { ledeRestatements } from '@/__tests__/utils/lede-rule';
 import Page from '@/app/identities/dotbit/[identityId]/client-page';
-import { api, ApiRequestError, type ItemCellVersion, type ItemCellVersions } from '@/lib/api';
+import {
+  api,
+  ApiRequestError,
+  type ItemCellVersion,
+  type ItemCellVersionRow,
+  type ItemCellVersions,
+} from '@/lib/api';
 import { mockItemReads, identityItem, emptyPage } from '@/__tests__/utils/item-read-fixtures';
 import { loadUnderStillClock, tick } from '@/__tests__/utils/still-clock';
 import {
@@ -10,6 +16,7 @@ import {
   itemTransactionsProducer,
 } from '@/__tests__/msw/fixtures/item-producer';
 import { pagedRead } from '@/__tests__/utils/paged-read';
+import { FIRST_MADE, madeBy } from '@/__tests__/utils/version-made';
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
 // its pager is the board's, a list in time ('older →', '← newer'; were 'Next', 'Previous')
@@ -181,6 +188,7 @@ it('keeps recycled identity history while showing no live capacity', async () =>
   const cells: ItemCellVersions = {
     data: evidence.versions.map((v) => ({
       ...v.cell,
+      createdBy: FIRST_MADE.dotbit,
       isLive: false,
       consumedByTx: '0x' + 'ab'.repeat(32),
       consumedAtBlock: 101,
@@ -475,10 +483,17 @@ it('never folds a type change, a renewal or a record edit of the same length', a
   ];
   const types = [type, type, otherType, otherType, otherType];
   const cells: ItemCellVersions = {
-    data: data.map((dataHash, i): ItemCellVersion => {
+    data: data.map((dataHash, i): ItemCellVersionRow => {
       const last = i === data.length - 1;
       return {
         ...base,
+        // registered, then edits of its records and a renewal (fix round, READ-M M4)
+        createdBy:
+          i === 0
+            ? FIRST_MADE.dotbit
+            : madeBy('update', {
+                protocolActions: [i === 3 ? 'dotbit:renew_account' : 'dotbit:edit_records'],
+              }),
         txHash: `0x${String(i + 1)
           .padStart(2, '0')
           .repeat(32)}`,

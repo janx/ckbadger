@@ -138,6 +138,22 @@ describe('a text label cut to a width takes the same ellipsis', () => {
     expect(clipLabel('abc', 3)).toBe('abc');
   });
 
+  // Lane M, fourth fix round (READ-M4 M4-6): a grapheme has no length (one letter and 60,000
+  // combining marks is one), so a label bounded in graphemes alone was not bounded; a budget of
+  // UTF-16 code units, where given, holds too, the cut never splitting a surrogate pair.
+  it('holds a budget of code units too, where one is given', () => {
+    const heavy = 'a' + '\u0301'.repeat(60_000);
+    expect(clipLabel(heavy, 64)).toBe(heavy);
+    const cut = clipLabel(heavy, 64, 128);
+    expect(cut.length).toBeLessThanOrEqual(128);
+    expect(cut.endsWith('…')).toBe(true);
+    expect(clipLabel('Nervape 3x', 8, 128)).toBe('Nervape…');
+    const emoji = '😀'.repeat(100);
+    const cutEmoji = clipLabel(emoji, 64, 9);
+    expect(cutEmoji).toBe('😀😀😀😀…');
+    expect(() => clipLabel('abc', 8, 1)).toThrow(/budget/);
+  });
+
   it('throws on a budget under two characters', () => {
     expect(() => clipLabel('Nervape', 1)).toThrow(/budget/);
     expect(() => clipLabel('Nervape', 2.5)).toThrow(/budget/);
