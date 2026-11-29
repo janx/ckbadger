@@ -49,9 +49,6 @@ export interface CellTileData {
    */
   plainKey?: string | null;
 }
-/** A lit cell's frame: a tile the page lights, and a group that holds one. */
-const CELL_LIT = 'border-jade io-linked-highlight border-emphasis/70';
-
 export interface CellTileProps {
   cell: CellTileData;
   highlighted?: boolean;
@@ -81,7 +78,9 @@ export function CellTile({ cell, highlighted, dimmed, onHover, onClick }: CellTi
       onBlur={() => onHover?.(null)}
       className={cn(
         'bg-base-surface text-small grid min-w-0 grid-cols-[18px_minmax(0,1fr)] gap-x-2.5 gap-y-2.5 border px-3 pb-2 pt-3 transition-colors',
-        highlighted ? CELL_LIT : 'border-base-border-subtle',
+        highlighted
+          ? 'border-jade io-linked-highlight border-emphasis/70'
+          : 'border-base-border-subtle',
         // set back (R4): every word dim, the stones at full strength in their own state's ink
         dimmed && 'quiet'
       )}
@@ -280,7 +279,10 @@ export function CellGroup({ cells, focus, onHover }: CellGroupProps) {
       data-cell-group={first.id}
       className={cn(
         'bg-base-surface text-small grid min-w-0 grid-cols-[18px_minmax(0,1fr)] gap-x-2.5 gap-y-2.5 border px-3 pb-2 pt-3 transition-colors',
-        focused.some((f) => f.highlighted) ? CELL_LIT : 'border-base-border-subtle',
+        // lit as a lit tile is, where it holds a cell the page lights
+        focused.some((f) => f.highlighted)
+          ? 'border-jade io-linked-highlight border-emphasis/70'
+          : 'border-base-border-subtle',
         // every cell set back: the head too, as a tile's words are
         focused.every((f) => f.dimmed) && 'quiet'
       )}
