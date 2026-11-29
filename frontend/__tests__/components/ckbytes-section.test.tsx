@@ -2,8 +2,10 @@
 // count): the allocation's DAO part is "DAO free", the DAO cells' free CKB, beside "in all DAO
 // cells" (it was "Nervos DAO" and "locked"); the DAO block's figure is "in deposit cells".
 // Re-pinned on purpose again (polish lane V, V2: the owner's ruling on board 8's ask 6): the part
-// is "free in the DAO" (beside "Free", "DAO free" read as "free of the DAO"), its note "… in DAO
-// cells, … of it withdrawing", so the deposit cells' figure below reads as the rest.
+// is "Free in the DAO" (beside "Free", "DAO free" read as "free of the DAO"; capitalised as its
+// siblings "Knowledge" and "Free", lane V's fix round), its note "… in DAO cells, … of it
+// withdrawing", so the deposit cells' figure below reads as the rest. The bar's accessible name
+// and the allocation's error name the three parts by their labels.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { act, fireEvent, render, screen, waitFor, within } from '@/__tests__/utils/test-utils';
@@ -20,6 +22,12 @@ import type { CkbytesAllocation } from '@/lib/api';
 import { PAGE_COLUMNS, PAGE_COLUMNS_XL, SMALL_MULTIPLES_CLASS } from '@/components/home/section';
 
 const API = '/api/:network/v1';
+
+/**
+ * The "Free" legend item's accessible name, not its sibling "Free in the DAO" (re-pinned on purpose,
+ * lane V's fix round: the DAO part's label begins with "Free" too, so /^Free/ matched both).
+ */
+const FREE_ITEM = /^Free(?! in the DAO)/;
 
 function serveAllocation(allocation: CkbytesAllocation) {
   server.use(http.get(`${API}/statistics/ckbytes-allocation`, () => HttpResponse.json(allocation)));
@@ -228,7 +236,7 @@ describe('CkbytesSection', () => {
     expect(body.children).toHaveLength(3);
     expect(allocation).toContainElement(screen.getByTestId('ckbytes-circulating'));
     expect(allocation).toContainElement(screen.getByRole('img', { name: /^Knowledge/ }));
-    expect(allocation).toContainElement(screen.getByRole('button', { name: /^free in the DAO/ }));
+    expect(allocation).toContainElement(screen.getByRole('button', { name: /^Free in the DAO/ }));
     expect(allocation).toHaveClass('lg:col-start-1', 'lg:row-start-1', 'xl:col-span-3');
     expect(note).toBe(screen.getByRole('complementary', { name: 'Note' }));
     expect(note.tagName).toBe('ASIDE');
@@ -260,7 +268,7 @@ describe('CkbytesSection', () => {
     const formula = screen.getByTestId('ckbytes-formula');
     expect(Array.from(note.children)).toEqual([comment]);
     expect(note).not.toContainElement(formula);
-    const legend = document.querySelector('[data-legend="free in the DAO"]')!.parentElement!;
+    const legend = document.querySelector('[data-legend="Free in the DAO"]')!.parentElement!;
     expect(legend.nextElementSibling).toBe(formula);
     expect(formula.nextElementSibling).toBeNull();
     const allocation = screen.getByTestId('ckbytes-body').firstElementChild as HTMLElement;
@@ -289,10 +297,11 @@ describe('CkbytesSection', () => {
     render(<CkbytesSection />);
     const bar = await screen.findByRole('img', {
       // lane exactness, part B2: of 49,868,783,034.50933125 CKB circulating, free 41,499,405,173.07133425 is
-      // 83.2172…%, 83.21% (half up 83.22%), free in the DAO 8,218,243,616.437997 16.4797…%, 16.47%
+      // 83.2172…%, 83.21% (half up 83.22%), Free in the DAO 8,218,243,616.437997 16.4797…%, 16.47%
       // (half up 16.48%); knowledge 151,134,245 is 0.3030…%, 0.30% either way (re-pinned on purpose,
-      // lane V, V2: the DAO part's name, it was "DAO free")
-      name: 'Knowledge 0.30 percent, free 83.21 percent, free in the DAO 16.47 percent',
+      // lane V, V2: the DAO part's name, it was "DAO free"; and its fix round: each part by its
+      // label, it read "free 83.21 percent, free in the DAO …")
+      name: 'Knowledge 0.30 percent, Free 83.21 percent, Free in the DAO 16.47 percent',
     });
     expect(bar.querySelector('[data-segment="knowledge"]')).toHaveClass('bg-jade');
     expect(bar.querySelector('[data-segment="knowledge"]')).not.toHaveClass('min-w-[3px]');
@@ -328,11 +337,11 @@ describe('CkbytesSection', () => {
       'Free41.49B CKB83.21%'
     );
     // The DAO part is the DAO cells' free capacity; their whole capacity is context only.
-    expect(document.querySelector('[data-legend="free in the DAO"]')).toHaveTextContent(
+    expect(document.querySelector('[data-legend="Free in the DAO"]')).toHaveTextContent(
       // compact, cut (R5, re-pinned on purpose: the DAO's free part was 8.22B, rounded up); re-pinned
       // on purpose (lane V, V2): the name and the note's words (it was "DAO free8.21B CKB16.47% ·
       // 8.22B in all DAO cells")
-      'free in the DAO8.21B CKB16.47% · 8.22B in DAO cells, 91.63M of it withdrawing'
+      'Free in the DAO8.21B CKB16.47% · 8.22B in DAO cells, 91.63M of it withdrawing'
     );
   });
 
@@ -343,7 +352,7 @@ describe('CkbytesSection', () => {
   it('keeps each part of a legend item whole: the item wraps between its parts', async () => {
     render(<CkbytesSection />);
     await screen.findByRole('img', { name: /^Knowledge/ });
-    for (const name of ['Knowledge', 'Free', 'free in the DAO']) {
+    for (const name of ['Knowledge', 'Free', 'Free in the DAO']) {
       const item = document.querySelector(`[data-legend="${name}"]`) as HTMLElement;
       const [swatch, parts] = Array.from(item.children) as HTMLElement[];
       expect(swatch).toHaveAttribute('aria-hidden', 'true');
@@ -379,23 +388,23 @@ describe('CkbytesSection', () => {
     expect(Number.parseFloat(knowledge.style.width)).toBeLessThan(0.01);
     expect(Number.parseFloat(free.style.width)).toBeGreaterThan(99.99);
     expect(bar.querySelector('[data-segment="dao"]')).toBeNull();
-    expect(bar).toHaveAccessibleName(/free in the DAO 0\.00 percent/);
+    expect(bar).toHaveAccessibleName(/Free in the DAO 0\.00 percent/);
   });
 
   // Polish lane V (V2, the owner's ruling on board 8's ask 6): the page gave three DAO totals with
   // no word on why they differ (the DAO cells' free part, all DAO cells, the deposit cells), and
-  // "DAO free" beside "Free" read as "free of the DAO". The part is "free in the DAO"; its note
+  // "DAO free" beside "Free" read as "free of the DAO". The part is "Free in the DAO"; its note
   // says the DAO cells' whole capacity and how much of it is withdrawing, both from the allocation's
   // one block, so the DAO block's "in deposit cells" below reads as the rest (here 8.22B − 91.63M is
   // the DAO statistics fixture's 8,128,895,616.43799700 in deposit cells).
-  it('names the DAO part free in the DAO, and says how much of the DAO cells is withdrawing', async () => {
+  it('names the DAO part Free in the DAO, and says how much of the DAO cells is withdrawing', async () => {
     render(<CkbytesSection />);
     await screen.findByRole('img', {
-      name: 'Knowledge 0.30 percent, free 83.21 percent, free in the DAO 16.47 percent',
+      name: 'Knowledge 0.30 percent, Free 83.21 percent, Free in the DAO 16.47 percent',
     });
-    const dao = document.querySelector('[data-legend="free in the DAO"]') as HTMLElement;
+    const dao = document.querySelector('[data-legend="Free in the DAO"]') as HTMLElement;
     const [label, amount, note] = Array.from(dao.children[1].children) as HTMLElement[];
-    expect(label).toHaveTextContent(/^free in the DAO$/);
+    expect(label).toHaveTextContent(/^Free in the DAO$/);
     expect(amount).toHaveTextContent(/^8\.21B CKB$/);
     expect(note).toHaveTextContent(/^16\.47% · 8\.22B in DAO cells, 91\.63M of it withdrawing$/);
     // its two clauses are units of its line: on a phone the note breaks after the comma, never
@@ -416,7 +425,7 @@ describe('CkbytesSection', () => {
     // its accessible name begins with its label, a word apart from the figures
     expect(
       screen.getByRole('button', {
-        name: /^free in the DAO .+ in DAO cells, .+ of it withdrawing$/,
+        name: /^Free in the DAO .+ in DAO cells, .+ of it withdrawing$/,
       })
     ).toBe(dao);
   });
@@ -435,7 +444,7 @@ describe('CkbytesSection', () => {
   it('uses the served free part, never a remainder of its own', async () => {
     // free is served; a frontend remainder would read circulating − knowledge − DAO deposit.
     render(<CkbytesSection />);
-    const free = await screen.findByRole('button', { name: /^Free/ });
+    const free = await screen.findByRole('button', { name: FREE_ITEM });
     act(() => free.focus());
     expect(free).toHaveTextContent('41,499,405,173.07133425 CKB');
   });
@@ -458,7 +467,7 @@ describe('CkbytesSection', () => {
     // it sits with the allocation it describes, after the legend and its formula (re-pinned on
     // purpose, lane V, V3: the formula follows the legend; nothing did): the first thing of the
     // note that follows the allocation (phase 5, H3: the note is the board's aside)
-    const legend = document.querySelector('[data-legend="free in the DAO"]')!.parentElement!;
+    const legend = document.querySelector('[data-legend="Free in the DAO"]')!.parentElement!;
     expect(legend.nextElementSibling).toBe(screen.getByTestId('ckbytes-formula'));
     const note = legend.parentElement!.nextElementSibling as HTMLElement;
     expect(note).toHaveAttribute('aria-label', 'Note');
@@ -480,7 +489,7 @@ describe('CkbytesSection', () => {
     const error = await screen.findByTestId('ckbytes-allocation-error');
     expect(error).toHaveAttribute('role', 'alert');
     expect(error).toHaveTextContent(
-      'The allocation at #20,820,045 does not partition circulation: 4,986,878,303,450,933,125 ≠ knowledge 15,113,424,500,000,000 + free in the DAO 821,824,361,643,799,700 + free 4,149,940,517,307,133,424 shannons.'
+      'The allocation at #20,820,045 does not partition circulation: 4,986,878,303,450,933,125 ≠ Knowledge 15,113,424,500,000,000 + Free in the DAO 821,824,361,643,799,700 + Free 4,149,940,517,307,133,424 shannons.'
     );
     expect(screen.queryByTestId('ckbytes-circulating')).not.toBeInTheDocument();
   });
@@ -578,7 +587,7 @@ describe('CkbytesSection', () => {
     expect(dao).not.toHaveTextContent('2,578,825');
     expect(dao).not.toHaveTextContent(/Avg deposit/i);
     // the readability plan's P3: the figure says what it counts, the deposit cells (requests under
-    // way apart; the allocation's "free in the DAO" and "in DAO cells" are the other two)
+    // way apart; the allocation's "Free in the DAO" and "in DAO cells" are the other two)
     expect(dao).toHaveTextContent(/^Nervos DAOin deposit cells/);
     // re-pinned on purpose (lists lane P3, the link-look gate): a way onward, its arrow the look's
     expect(within(dao).getByRole('link', { name: /^DAO details/ })).toHaveAttribute(
@@ -659,7 +668,7 @@ describe('CkbytesSection allocation highlight', () => {
     const { seg } = await renderBar();
     fireEvent.pointerEnter(seg('free'));
     expectHighlighted(seg, 'free');
-    const free = legend(/^Free/);
+    const free = legend(FREE_ITEM);
     expect(free).toHaveTextContent('Free41,499,405,173.07133425 CKB83.21%');
     expect(within(free).getByText('Free')).toHaveClass('text-text-bright');
 
@@ -673,11 +682,11 @@ describe('CkbytesSection allocation highlight', () => {
   it('highlights the segment of a hovered legend item', async () => {
     const { seg } = await renderBar();
     // re-pinned on purpose (lane V, V2): the DAO part's name and its note's words
-    const dao = legend(/^free in the DAO/);
+    const dao = legend(/^Free in the DAO/);
     fireEvent.pointerEnter(dao);
     expectHighlighted(seg, 'dao');
     expect(dao).toHaveTextContent(
-      'free in the DAO8,218,243,616.43799700 CKB16.47% · 8.22B in DAO cells, 91.63M of it withdrawing'
+      'Free in the DAO8,218,243,616.43799700 CKB16.47% · 8.22B in DAO cells, 91.63M of it withdrawing'
     );
     fireEvent.pointerLeave(dao);
     expectNoHighlight(seg);
@@ -696,7 +705,7 @@ describe('CkbytesSection allocation highlight', () => {
 
   it('toggles the highlight with a tap on touch', async () => {
     const { seg } = await renderBar();
-    const free = legend(/^Free/);
+    const free = legend(FREE_ITEM);
     const tap = (el: HTMLElement) => {
       fireEvent.pointerDown(el, { pointerType: 'touch' });
       fireEvent.pointerEnter(el, { pointerType: 'touch' });
@@ -713,7 +722,7 @@ describe('CkbytesSection allocation highlight', () => {
 
   it('does not pin on a mouse click', async () => {
     const { seg } = await renderBar();
-    const free = legend(/^Free/);
+    const free = legend(FREE_ITEM);
     fireEvent.pointerDown(free, { pointerType: 'mouse' });
     fireEvent.pointerEnter(free, { pointerType: 'mouse' });
     fireEvent.click(free);

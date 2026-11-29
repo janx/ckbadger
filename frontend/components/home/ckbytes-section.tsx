@@ -168,7 +168,7 @@ function ChangeFigures() {
 }
 
 // ---------------------------------------------------------------------------
-// Allocation: circulating = knowledge + free in the DAO + free, as the API serves it
+// Allocation: circulating = Knowledge + Free in the DAO + Free, as the API serves it
 // ---------------------------------------------------------------------------
 
 interface AllocationView {
@@ -208,7 +208,7 @@ export function allocationOf(a: CkbytesAllocation): AllocationView {
   if (v.circulating === BigInt(0)) throw new Error(`${at} has no circulation.`);
   if (v.knowledge + v.daoFree + v.free !== v.circulating) {
     throw new Error(
-      `${at} does not partition circulation: ${g(v.circulating)} ≠ knowledge ${g(v.knowledge)} + free in the DAO ${g(v.daoFree)} + free ${g(v.free)} shannons.`
+      `${at} does not partition circulation: ${g(v.circulating)} ≠ Knowledge ${g(v.knowledge)} + Free in the DAO ${g(v.daoFree)} + Free ${g(v.free)} shannons.`
     );
   }
   if (v.daoWithdrawing > v.daoCapacity) {
@@ -388,7 +388,8 @@ function AllocationReady({ view }: { view: AllocationView }) {
       </div>
       <div
         role="img"
-        aria-label={`Knowledge ${pct(knowledge)} percent, free ${pct(free)} percent, free in the DAO ${pct(daoFree)} percent`}
+        // each part by its legend label
+        aria-label={`Knowledge ${pct(knowledge)} percent, Free ${pct(free)} percent, Free in the DAO ${pct(daoFree)} percent`}
         className="bg-base-surface flex h-2.5 overflow-hidden"
       >
         {knowledge > BigInt(0) && (
@@ -430,12 +431,13 @@ function AllocationReady({ view }: { view: AllocationView }) {
         />
         {/* What each DAO figure counts (P3): this one is the DAO cells' free CKB, the part of
             circulation; beside it the DAO cells' whole capacity and how much of it is withdrawing,
-            so the DAO block below, the CKB in its deposit cells, reads as the rest. Named "free in
+            so the DAO block below, the CKB in its deposit cells, reads as the rest. Named "Free in
             the DAO" and its note "… in DAO cells, … of it withdrawing" (the owner's ruling on board
-            8's ask 6, polish lane V): "DAO free" beside "Free" read as "free of the DAO" */}
+            8's ask 6, polish lane V; capitalised as its siblings): "DAO free" beside "Free" read
+            as "free of the DAO" */}
         <LegendItem
           swatch="bg-gold"
-          name="free in the DAO"
+          name="Free in the DAO"
           value={daoFree}
           note={
             // two clauses, each a unit of the note's line (wrapping inside only where wider than
