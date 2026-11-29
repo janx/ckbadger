@@ -9,8 +9,9 @@
  * - `least`: every line of every part on one line, the least the sheet can be at any width it
  *   stands side by side at. The sheet beside is measured so: a part whose words this does not know
  *   (an item's name, a typed cell's content) can only be taller than this, never shorter.
- * - `most`: each part's lines broken as the narrowest side-by-side column breaks them (1,024 px,
- *   the frame 976, a tile's text column 383): the most the sheet can be. The sheet that grows is
+ * - `most`: each part's lines broken as the narrowest side-by-side column breaks them (1,024 px
+ *   with a classic root scrollbar of 17 px, the frame 959, a tile's text column 374.5): the most
+ *   the sheet can be. The sheet that grows is
  *   measured so, and only where it knows every word of every cell it draws (plain CKB cells, whose
  *   tiles and group rows say only figures, its owner's address and its lock's words): else `null`,
  *   and it does not grow.
@@ -51,6 +52,12 @@ export type SheetPart =
 
 /** The narrowest viewport the two sheets stand side by side at: Tailwind's `lg`. */
 const LG_VIEWPORT_PX = 1024;
+/**
+ * The widest classic root scrollbar (Windows Chrome 17 px; Linux Chrome's is 15; an overlay one,
+ * a phone's or macOS's, 0): it takes its width from the viewport the `lg` query reads, so from
+ * 1,024 to 1,040 px the container is narrower than its 1,024 px cap (READ-U U7).
+ */
+const ROOT_SCROLLBAR_MOST_PX = 17;
 /** The container's gutter from `lg` (tailwind.config.ts `container.padding.lg`). */
 const LG_GUTTER_PX = 24;
 /** The seam between the sheets, and each sheet's lane on its seam side with its border (SHEETS). */
@@ -62,9 +69,11 @@ const SHEET_OUTER_PX = 1 + 12;
 const TILE_SIDES_PX = 2 + 24;
 /** A tile's mark column and its gap (`grid-cols-[18px_…]`, `gap-x-2.5`). */
 const MARK_COLUMN_PX = 18 + 10;
-/** The narrowest sheet's content box, and a tile's text column in it: 437 and 383 px. */
+/** The narrowest sheet's content box, and a tile's text column in it: 428.5 and 374.5 px. */
 const SHEET_CONTENT_MOST_PX =
-  (LG_VIEWPORT_PX - 2 * LG_GUTTER_PX - SEAM_PX) / 2 - SHEET_OUTER_PX - LANE_PX;
+  (LG_VIEWPORT_PX - ROOT_SCROLLBAR_MOST_PX - 2 * LG_GUTTER_PX - SEAM_PX) / 2 -
+  SHEET_OUTER_PX -
+  LANE_PX;
 const TEXT_COLUMN_MOST_PX = SHEET_CONTENT_MOST_PX - TILE_SIDES_PX - MARK_COLUMN_PX;
 
 /** A line at the small step, every sheet's text (`text-small`). */

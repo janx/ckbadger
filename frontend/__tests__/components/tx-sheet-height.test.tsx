@@ -76,8 +76,24 @@ describe('the sheets’ height model (lane U fix round, F2)', () => {
     expect(sheetHeightPx([{ t: 'group', cells: cells(2) }], 'most')).toBe(26 + 82 + 86.5 + 52);
   });
 
-  it('breaks a line where the narrowest side-by-side column (383 px) does, at the most', () => {
-    // a lock's words and the owner wider than 383 px with the 8 px gap: two lines, 41 px
+  // Lane U second fix round, READ-U U7: the narrowest column assumed a 976 px frame at 1,024, but a
+  // classic root scrollbar (Linux Chrome 15 px, Windows 17) takes its width from the viewport the
+  // `lg` query reads: from 1,024 to 1,040 the frame is narrower, 959 px at 1,024 with 17 px. The
+  // bound holds for a scrollbar up to 17 px: a tile's text column of 374.5 px (re-pinned on purpose:
+  // it was 383).
+  it('breaks a line a 17 px root scrollbar breaks at 1,024 (a 374.5 px column), at the most', () => {
+    // the owner (13 glyphs, 101.4 px), 8 px and 35 glyphs of lock words (273 px): 382.4 px, one
+    // line in a 383 px column, two in 374.5
+    const words = 'Godwoken ETH Account Lock · change.';
+    expect(words).toHaveLength(35);
+    const edge = plain('in:0', { lockKind: words });
+    const least = sheetHeightPx([{ t: 'tile', cell: edge }], 'least')!;
+    const most = sheetHeightPx([{ t: 'tile', cell: edge }], 'most')!;
+    expect(most - least).toBe(19.5 + 2 + 19.5 - 20);
+  });
+
+  it('breaks a line where the narrowest side-by-side column (374.5 px) does, at the most', () => {
+    // a lock's words and the owner wider than 374.5 px with the 8 px gap: two lines, 41 px
     const long = plain('in:0', { lockKind: 'lock 0x9bd7e06f…a3cce8 by data1 · change' });
     const least = sheetHeightPx([{ t: 'tile', cell: long }], 'least')!;
     const most = sheetHeightPx([{ t: 'tile', cell: long }], 'most')!;
