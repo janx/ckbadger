@@ -12,7 +12,7 @@ import { LANE_ORDER, VmLaneTimeline, dayStartMs } from '@/components/hardforks/v
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatExactDecimal } from '@/lib/exact-integer';
 import { cn, formatUtc8Date } from '@/lib/utils';
-import type { HardforkHashTypeLaneF2 } from '@/lib/api';
+import type { HardforkHashTypeLaneF2, HardforkLiveUse } from '@/lib/api';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { formatCount } from '@/lib/format-count';
 import { isAwaited } from '@/lib/query-state';
@@ -243,6 +243,43 @@ function Lede() {
   );
 }
 
+/**
+ * Polish lane H3 (board 6, ask 1, (c)): today's use of the known versions, one sentence in the
+ * present tense beside the lanes, never a dot on them (lane O drew it on the lanes as history and
+ * stood a 2019 genesis binary on data1, two and a half years before data1 existed). It names the
+ * tip it was read at. The forms whose live code cells hold several binaries run no one version: a
+ * clause says how many, only where there are any, so the counts never read as the whole.
+ */
+function TodaysUse({
+  liveUse,
+  tipBlock,
+}: {
+  liveUse: readonly HardforkLiveUse[];
+  tipBlock: number;
+}) {
+  const [type, data1, data2, data] = liveUse;
+  const count = (use: HardforkLiveUse) =>
+    use.knownVersions === 0 ? 'none' : use.knownVersions.toLocaleString('en-US');
+  const several = liveUse.filter((use) => use.severalReferences > 0);
+  return (
+    <p className="text-text text-body max-w-measure mt-3.5">
+      Today, at{' '}
+      <Link href={`/blocks/${tipBlock}`} look="inline">
+        block {formatBlockNumber(tipBlock)}
+      </Link>
+      , live cells run {unitNode(formatCount(type.knownVersions, 'known script version'))} by type
+      hash, {count(data1)} by data1, {count(data2)} by data2 and {count(data)} by data.
+      {several.map((use) => (
+        <span key={use.hashType}>
+          {' '}
+          {unitNode(formatCount(use.severalReferences, 'reference'))} by {use.hashType} run one of
+          several binaries, so no one version.
+        </span>
+      ))}
+    </p>
+  );
+}
+
 /** The caption's link down to the explanation (and the tier-2 anchor it lands on). */
 const HOW_ID = 'how-hash-type-picks-a-vm';
 
@@ -336,6 +373,10 @@ export default function HardforksPage() {
   const lanes = data?.hashTypeLanes;
   const lanesValid =
     lanes !== undefined && lanes.map((lane) => lane.hashType).join() === LANE_ORDER.join();
+  // Polish lane H3 (c): today's use, one entry a hash type in lane order.
+  const liveUse = data?.liveUse;
+  const liveUseValid =
+    liveUse !== undefined && liveUse.map((use) => use.hashType).join() === LANE_ORDER.join();
   // R2b-b: every deployment says which hash types it is registered under, and (polish lane H3)
   // which Type IDs it was bound to.
   const unlaned = data?.scriptDeployments.find(
@@ -351,8 +392,8 @@ export default function HardforksPage() {
   const genesisFeatures = consensusRows.filter((feature) => feature.activationEpoch === 0);
   // Everything the timeline, the cards and tier 2 read, once the response is whole.
   const ready =
-    data && span && mirana && meepo && lanesValid && !unlaned
-      ? { data, span, mirana, meepo, lanes: lanes! }
+    data && span && mirana && meepo && lanesValid && liveUseValid && !unlaned
+      ? { data, span, mirana, meepo, lanes: lanes!, liveUse: liveUse! }
       : null;
   return (
     <div className="min-h-screen">
@@ -390,6 +431,12 @@ export default function HardforksPage() {
                   data); the live references per hash type cannot be shown.
                 </p>
               )}
+              {data && !liveUseValid && (
+                <p role="alert" className="text-negative max-w-measure mt-8">
+                  The hardfork timeline does not say today&apos;s use per hash type in VM order
+                  (type, data1, data2, data).
+                </p>
+              )}
               {data && unlaned && (
                 <p role="alert" className="text-negative max-w-measure mt-8">
                   Script deployment {unlaned.versionHash} does not state its registered hash types
@@ -419,6 +466,13 @@ export default function HardforksPage() {
                   )}
                 </div>
               )}
+              {/* Polish lane H3 (c): today's use, beside the figure, where the figure draws */}
+              {ready &&
+                ready.span.genesisMs !== null &&
+                ready.span.tipMs !== null &&
+                ready.span.tipMs > dayStartMs(ready.meepo.activationDate) && (
+                  <TodaysUse liveUse={ready.liveUse} tipBlock={ready.data.tipBlock} />
+                )}
             </section>
             {ready && (
               // Footnote budget under the timeline: its readout row and this one caption (R4, R14).

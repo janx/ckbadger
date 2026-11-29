@@ -630,6 +630,24 @@ interface HardforkTimelineResponse {
    * so older consumers' fixtures still compile; the Hardforks page rejects a response without it.
    */
   hashTypeLanes?: HardforkHashTypeLaneF2[];
+  /**
+   * Polish lane H3 (board 6, ask 1, (c)): today's use of the known versions, at `tipBlock`, one
+   * entry a hash type in lane order. A present-tense fact beside the lanes, never drawn on them.
+   * Typed optional as `hashTypeLanes` is; the Hardforks page rejects a response without it.
+   */
+  liveUse?: HardforkLiveUse[];
+}
+
+/** What live cells run of the known versions with one hash type, today (polish lane H3, (c)). */
+export interface HardforkLiveUse {
+  hashType: 'type' | 'data1' | 'data2' | 'data';
+  /** Known versions some live cell runs with this hash type at `tipBlock`. */
+  knownVersions: number;
+  /**
+   * References of this hash type with a live cell whose live code cells hold several binaries, a
+   * known one among them: they run no one version, and no version is counted for them.
+   */
+  severalReferences: number;
 }
 
 // --- F2 charts group (R11 contract) ---

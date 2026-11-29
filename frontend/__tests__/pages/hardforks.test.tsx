@@ -42,6 +42,14 @@ const features = [
   { rfc: '0049', activationEpoch: 12293 },
 ];
 // R-10: the timeline's ends ride on /hardforks (the captured producer payloads predate them).
+// Polish lane H3 (c): today's use of the known versions, which the API now always sends; the
+// captured producer payloads predate it.
+const liveUse = [
+  { hashType: 'type', knownVersions: 56, severalReferences: 0 },
+  { hashType: 'data1', knownVersions: 16, severalReferences: 0 },
+  { hashType: 'data2', knownVersions: 0, severalReferences: 0 },
+  { hashType: 'data', knownVersions: 2, severalReferences: 0 },
+];
 const ends = {
   genesisTimestampMs: Date.parse('2019-11-15T21:49:50.812Z'),
   tipTimestampMs: Date.parse('2026-10-30T00:00:00.000Z'),
@@ -50,6 +58,7 @@ const mockTimeline = {
   ...ends,
   network: 'mainnet',
   hashTypeLanes: lanes,
+  liveUse,
   consensusFeatures: features,
   scriptDeployments: [],
   tipEpoch: 13000,
@@ -92,13 +101,21 @@ describe('HardforksPage', () => {
 
   it('renders the mainnet consensus producer payload at its unsynced tip', async () => {
     const { default: HardforksPage } = await import('@/app/hardforks/page');
-    getHardforksMock.mockResolvedValue({ ...producerMainnet, ...ends, hashTypeLanes: lanes });
+    getHardforksMock.mockResolvedValue({
+      ...producerMainnet,
+      ...ends,
+      hashTypeLanes: lanes,
+      liveUse,
+    });
     render(<HardforksPage />);
     expect(await screen.findByText('CKB Edition Mirana')).toBeInTheDocument();
     expect(screen.getAllByText('RFC 0049').length).toBeGreaterThan(0);
     expect(screen.getByText(/mainnet · tip epoch 0/)).toBeInTheDocument();
-    // No activation block indexed yet: no block link is invented.
-    expect(screen.queryByRole('link', { name: /^block #/ })).not.toBeInTheDocument();
+    // No activation block indexed yet: no block link is invented. Re-pinned (polish lane H3, (c)):
+    // asked of the edition cards, whose block links these are; today's use beside the lanes links
+    // the tip it was read at (block #0 in this captured unsynced payload).
+    for (const card of screen.getAllByRole('article'))
+      expect(within(card).queryByRole('link', { name: /^block #/ })).not.toBeInTheDocument();
   });
 
   it('draws the VM timeline from the response’s genesis and tip times, reading no block (R-10)', async () => {
@@ -165,6 +182,7 @@ describe('HardforksPage', () => {
       ...producerDeployments,
       ...ends,
       hashTypeLanes: lanes,
+      liveUse,
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
         hashTypes: [],
@@ -304,6 +322,7 @@ describe('HardforksPage', () => {
       ...producerDeployments,
       ...ends,
       hashTypeLanes: lanes,
+      liveUse,
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
         hashTypes: [],
@@ -324,6 +343,67 @@ describe('HardforksPage', () => {
       expect.stringMatching(/^Known Lock v2 · Known Lock · version 0x[0-9a-f]{8}…[0-9a-f]{6},/),
       expect.stringMatching(/^Known Lock v3 · Known Lock · version 0x[0-9a-f]{8}…[0-9a-f]{6},/),
     ]);
+  });
+
+  // Polish lane H3 (board 6, ask 1, (c)): today's use is one sentence in the present tense beside
+  // the figure, never a dot on a lane of history (lane O drew it there and stood a 2019 genesis
+  // binary on data1). It says "today" and the tip it was read at, so it cannot read as history,
+  // and nothing on the lanes is drawn from it: with no deployment, no lane has a dot, whatever
+  // live cells run today.
+  it('says today’s use in one present-tense sentence beside the lanes, at its tip, drawing nothing (H3 c)', async () => {
+    const { default: HardforksPage } = await import('@/app/hardforks/page');
+    getHardforksMock.mockResolvedValue(mockTimeline);
+    const { container } = render(<HardforksPage />);
+    const timeline = await screen.findByRole('img', { name: /which VM each hash type runs/i });
+    const today = screen.getByText(
+      (_, el) =>
+        el?.tagName === 'P' &&
+        el.textContent!.replace(/\u00a0/g, ' ') ===
+          'Today, at block #19,000,000, live cells run 56 known script versions by type hash, 16 by data1, none by data2 and 2 by data.'
+    );
+    expect(today).toHaveClass('text-text', 'text-body');
+    expect(within(today).getByRole('link', { name: 'block #19,000,000' })).toHaveAttribute(
+      'href',
+      '/mainnet/blocks/19000000'
+    );
+    // beside the figure: after the lanes, in the hero, not inside the svg
+    expect(timeline.compareDocumentPosition(today) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Hardforks' })).toContainElement(today);
+    // no dot comes from it
+    expect(timeline.querySelectorAll('[data-lane-dot]')).toHaveLength(0);
+    expectTier1Budget(container, { maxProseBlocks: 3, maxChars: 160 });
+  });
+
+  it('says how many references run one of several binaries, only where there are any (H3 c)', async () => {
+    const { default: HardforksPage } = await import('@/app/hardforks/page');
+    getHardforksMock.mockResolvedValue({
+      ...mockTimeline,
+      liveUse: [
+        { hashType: 'type', knownVersions: 1, severalReferences: 2 },
+        { hashType: 'data1', knownVersions: 0, severalReferences: 0 },
+        { hashType: 'data2', knownVersions: 0, severalReferences: 0 },
+        { hashType: 'data', knownVersions: 0, severalReferences: 0 },
+      ],
+    });
+    render(<HardforksPage />);
+    await screen.findByRole('img', { name: /which VM each hash type runs/i });
+    expect(
+      screen.getByText(
+        (_, el) =>
+          el?.tagName === 'P' &&
+          el.textContent!.replace(/\u00a0/g, ' ') ===
+            'Today, at block #19,000,000, live cells run 1 known script version by type hash, none by data1, none by data2 and none by data. 2 references by type run one of several binaries, so no one version.'
+      )
+    ).toBeInTheDocument();
+  });
+
+  it('refuses a timeline without today’s use instead of guessing it (H3 c)', async () => {
+    const { default: HardforksPage } = await import('@/app/hardforks/page');
+    const { liveUse: _omitted, ...withoutLiveUse } = mockTimeline;
+    getHardforksMock.mockResolvedValue(withoutLiveUse);
+    render(<HardforksPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/today's use per hash type/);
+    expect(screen.queryByText(/^Today, at/)).toBeNull();
   });
 
   it('refuses a timeline without the hash-type lanes instead of drawing empty ones', async () => {
@@ -503,7 +583,12 @@ describe('HardforksPage', () => {
   // both (it said "has no registered hash types").
   it('refuses deployments without their registered hash types', async () => {
     const { default: HardforksPage } = await import('@/app/hardforks/page');
-    getHardforksMock.mockResolvedValue({ ...producerDeployments, ...ends, hashTypeLanes: lanes });
+    getHardforksMock.mockResolvedValue({
+      ...producerDeployments,
+      ...ends,
+      hashTypeLanes: lanes,
+      liveUse,
+    });
     render(<HardforksPage />);
     expect(await screen.findByRole('alert')).toHaveTextContent(
       /does not state its registered hash types and its Type ID bindings/
@@ -518,6 +603,7 @@ describe('HardforksPage', () => {
       ...producerDeployments,
       ...ends,
       hashTypeLanes: lanes,
+      liveUse,
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
         hashTypes: ['type'],
@@ -743,6 +829,7 @@ describe('HardforksPage', () => {
       ...producerDeployments,
       ...ends,
       hashTypeLanes: lanes,
+      liveUse,
       consensusFeatures: features,
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
@@ -835,6 +922,7 @@ describe('HardforksPage', () => {
       ...producerDeployments,
       ...ends,
       hashTypeLanes: lanes,
+      liveUse,
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
         hashTypes: [],

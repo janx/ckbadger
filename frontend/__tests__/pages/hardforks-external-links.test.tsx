@@ -29,6 +29,14 @@ const lanes = [
   { hashType: 'data2', knownVersions: 0, liveReferences: '0' },
   { hashType: 'data', knownVersions: 1, liveReferences: '472' },
 ];
+// Polish lane H3 (c): today's use of the known versions, which the API now always sends; the
+// captured producer payloads predate it.
+const liveUse = [
+  { hashType: 'type', knownVersions: 56, severalReferences: 0 },
+  { hashType: 'data1', knownVersions: 16, severalReferences: 0 },
+  { hashType: 'data2', knownVersions: 0, severalReferences: 0 },
+  { hashType: 'data', knownVersions: 2, severalReferences: 0 },
+];
 const ends = {
   genesisTimestampMs: Date.parse('2019-11-15T21:49:50.812Z'),
   tipTimestampMs: Date.parse('2026-10-30T00:00:00.000Z'),
@@ -42,7 +50,12 @@ describe('the hardforks page’s links off the site (U-20)', () => {
 
   it('marks every link that leaves the site with " ↗", a new tab and no referrer', async () => {
     const { default: HardforksPage } = await import('@/app/hardforks/page');
-    getHardforksMock.mockResolvedValue({ ...producerMainnet, ...ends, hashTypeLanes: lanes });
+    getHardforksMock.mockResolvedValue({
+      ...producerMainnet,
+      ...ends,
+      hashTypeLanes: lanes,
+      liveUse,
+    });
     render(<HardforksPage />);
     await screen.findByText('CKB Edition Mirana');
 
