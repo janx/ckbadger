@@ -37,6 +37,13 @@ const liveUse = [
   { hashType: 'data2', knownVersions: 0, severalReferences: 0 },
   { hashType: 'data', knownVersions: 2, severalReferences: 0 },
 ];
+// Fix round (READ-H3 H2): what cells have ever done per data hash type, which the API now always
+// sends (Meepo's card stands on it).
+const referencedEver = [
+  { hashType: 'data1', knownVersions: 17 },
+  { hashType: 'data2', knownVersions: 0 },
+  { hashType: 'data', knownVersions: 2 },
+];
 const ends = {
   genesisTimestampMs: Date.parse('2019-11-15T21:49:50.812Z'),
   tipTimestampMs: Date.parse('2026-10-30T00:00:00.000Z'),
@@ -55,6 +62,7 @@ describe('the hardforks page’s links off the site (U-20)', () => {
       ...ends,
       hashTypeLanes: lanes,
       liveUse,
+      referencedEver,
     });
     render(<HardforksPage />);
     await screen.findByText('CKB Edition Mirana');

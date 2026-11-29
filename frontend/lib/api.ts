@@ -636,6 +636,18 @@ interface HardforkTimelineResponse {
    * Typed optional as `hashTypeLanes` is; the Hardforks page rejects a response without it.
    */
   liveUse?: HardforkLiveUse[];
+  /**
+   * Polish lane H3, fix round (READ-H3 H2): per data hash type in lane order (data1, data2, data),
+   * the known versions some cell, live or spent, has ever referenced with it: history, the fact a
+   * card's "yet" stands on. Typed optional as `liveUse` is; the page rejects a response without it.
+   */
+  referencedEver?: HardforkReferencedEver[];
+}
+
+/** The known versions some cell has ever referenced with one data hash type (READ-H3 H2). */
+export interface HardforkReferencedEver {
+  hashType: 'data1' | 'data2' | 'data';
+  knownVersions: number;
 }
 
 /** What live cells run of the known versions with one hash type, today (polish lane H3, (c)). */
@@ -659,7 +671,11 @@ export interface HardforkHashTypeLaneF2 {
    * hash type: the known versions with at least one registered reference form of it.
    */
   knownVersions: number;
-  /** Exact decimal: live cells whose lock or type references the registry's forms of it. */
+  /**
+   * Exact decimal: live cells whose lock or type references those versions' forms: on `type` the
+   * Type IDs they were bound to (whatever code each holds at the tip), on a data hash type the
+   * registry's forms (READ-H3 H4: both numbers count the set the lane draws).
+   */
   liveReferences: string;
 }
 

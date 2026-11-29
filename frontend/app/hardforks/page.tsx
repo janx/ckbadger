@@ -8,7 +8,12 @@ import { ExternalLink } from '@/components/ui/external-link';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { api } from '@/lib/api';
 import { useActiveNetwork } from '@/hooks/useActiveNetwork';
-import { LANE_ORDER, VmLaneTimeline, dayStartMs } from '@/components/hardforks/vm-lane-timeline';
+import {
+  DATA_LANES,
+  LANE_ORDER,
+  VmLaneTimeline,
+  dayStartMs,
+} from '@/components/hardforks/vm-lane-timeline';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatExactDecimal } from '@/lib/exact-integer';
 import { cn } from '@/lib/utils';
@@ -87,12 +92,14 @@ const NOT_REACHED = 'The index has not reached this edition yet.';
  * "the first known script pinned with data1" (no store records when a reference form was first
  * used; on mainnet a live cell has pinned the genesis Default Lock binary with data1 since seven
  * days after Mirana, while the card named xUDT, "608 days later", the first data1 version the
- * registry declares). Meepo's says whether a known script uses data2 from today's use (`liveUse`,
- * the fact the sentence beside the lanes says), not from the registry's declarations.
+ * registry declares). Fix round (READ-H3 H2): Meepo's "yet, N days on" is a claim about history,
+ * so it stands on what cells have ever done (`referencedEver`: the known versions some cell, live
+ * or spent, has referenced with data2, the forms' cumulative cell counters), and says what it
+ * counts; it read today's live cells (`liveUse`), one block's state.
  */
 function editionStory(event: Edition, timeline: Timeline, tipMs: number | null): string {
-  const data2 = timeline.liveUse!.find((use) => use.hashType === 'data2');
-  if (!data2) throw new Error('hardfork timeline has no data2 use today');
+  const data2 = timeline.referencedEver!.find((ever) => ever.hashType === 'data2');
+  if (!data2) throw new Error('hardfork timeline does not say what cells did with data2');
   const since = dayStartMs(event.activationDate);
   const reached = event.status === 'activated';
   const notReached = reached ? '' : ` ${NOT_REACHED}`;
@@ -100,10 +107,10 @@ function editionStory(event: Edition, timeline: Timeline, tipMs: number | null):
     return `Added CKB-VM version 1 and the hash type data1 to pin it.${notReached}`;
   if (event.id === 'meepo-2024') {
     if (data2.knownVersions > 0)
-      return `Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. ${data2.knownVersions.toLocaleString('en-US')} known script ${data2.knownVersions === 1 ? 'version uses' : 'versions use'} data2.${notReached}`;
+      return `Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. Cells have referenced ${data2.knownVersions.toLocaleString('en-US')} known script ${data2.knownVersions === 1 ? 'version' : 'versions'} with data2.${notReached}`;
     // reached: the tip is at or past the activation epoch, so the days on are the tip's
     const daysOn = reached && tipMs !== null ? wholeDaysAfter(since, tipMs) : null;
-    return `Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. No script CKBadger knows uses data2 yet${
+    return `Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. No cell has referenced a known script version with data2 yet${
       daysOn === null ? '' : `, ${formatCount(daysOn, 'day')} on`
     }.${notReached}`;
   }
@@ -366,6 +373,11 @@ export default function HardforksPage() {
   const liveUse = data?.liveUse;
   const liveUseValid =
     liveUse !== undefined && liveUse.map((use) => use.hashType).join() === LANE_ORDER.join();
+  // Fix round (READ-H3 H2): what cells have ever done, one entry a data hash type in lane order.
+  const referencedEver = data?.referencedEver;
+  const referencedEverValid =
+    referencedEver !== undefined &&
+    referencedEver.map((ever) => ever.hashType).join() === DATA_LANES.join();
   // R2b-b: every deployment says which hash types it is registered under, and (polish lane H3)
   // which Type IDs it was bound to.
   const unlaned = data?.scriptDeployments.find(
@@ -381,7 +393,7 @@ export default function HardforksPage() {
   const genesisFeatures = consensusRows.filter((feature) => feature.activationEpoch === 0);
   // Everything the timeline, the cards and tier 2 read, once the response is whole.
   const ready =
-    data && span && mirana && meepo && lanesValid && liveUseValid && !unlaned
+    data && span && mirana && meepo && lanesValid && liveUseValid && referencedEverValid && !unlaned
       ? { data, span, mirana, meepo, lanes: lanes!, liveUse: liveUse! }
       : null;
   return (
@@ -424,6 +436,12 @@ export default function HardforksPage() {
                 <p role="alert" className="text-negative max-w-measure mt-8">
                   The hardfork timeline does not say today&apos;s use per hash type in VM order
                   (type, data1, data2, data).
+                </p>
+              )}
+              {data && !referencedEverValid && (
+                <p role="alert" className="text-negative max-w-measure mt-8">
+                  The hardfork timeline does not say what cells have referenced with each data hash
+                  type (data1, data2, data).
                 </p>
               )}
               {data && unlaned && (

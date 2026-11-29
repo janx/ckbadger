@@ -50,6 +50,13 @@ const liveUse = [
   { hashType: 'data2', knownVersions: 0, severalReferences: 0 },
   { hashType: 'data', knownVersions: 2, severalReferences: 0 },
 ];
+// Fix round (READ-H3 H2): what cells have ever done per data hash type, which the API now always
+// sends (Meepo's card stands on it).
+const referencedEver = [
+  { hashType: 'data1', knownVersions: 17 },
+  { hashType: 'data2', knownVersions: 0 },
+  { hashType: 'data', knownVersions: 2 },
+];
 const ends = {
   genesisTimestampMs: Date.parse('2019-11-15T21:49:50.812Z'),
   tipTimestampMs: Date.parse('2026-10-30T00:00:00.000Z'),
@@ -59,6 +66,7 @@ const mockTimeline = {
   network: 'mainnet',
   hashTypeLanes: lanes,
   liveUse,
+  referencedEver,
   consensusFeatures: features,
   scriptDeployments: [],
   tipEpoch: 13000,
@@ -106,6 +114,7 @@ describe('HardforksPage', () => {
       ...ends,
       hashTypeLanes: lanes,
       liveUse,
+      referencedEver,
     });
     render(<HardforksPage />);
     expect(await screen.findByText('CKB Edition Mirana')).toBeInTheDocument();
@@ -183,6 +192,7 @@ describe('HardforksPage', () => {
       ...ends,
       hashTypeLanes: lanes,
       liveUse,
+      referencedEver,
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
         hashTypes: [],
@@ -308,7 +318,9 @@ describe('HardforksPage', () => {
     const meepo = screen.getByRole('article', { name: 'CKB Edition Meepo activated' });
     expect(meepo).toHaveTextContent(/with the Spawn syscalls/);
     // R-10: the tip time arrives with the timeline, so the story counts the days since Meepo (CH-42).
-    expect(meepo).toHaveTextContent('No script CKBadger knows uses data2 yet, 486 days on.');
+    expect(meepo).toHaveTextContent(
+      'No cell has referenced a known script version with data2 yet, 486 days on.'
+    );
     expect(meepo).toHaveTextContent('RFC 0049CKB-VM version 2');
     // re-pinned on purpose (polish lane H2, one fact, once): an edition's RFCs stand on its card; the consensus lists the ones no edition switches on
     expect(
@@ -323,6 +335,7 @@ describe('HardforksPage', () => {
       ...ends,
       hashTypeLanes: lanes,
       liveUse,
+      referencedEver,
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
         hashTypes: [],
@@ -470,38 +483,56 @@ describe('HardforksPage', () => {
     const meepo = screen.getByRole('article', { name: 'CKB Edition Meepo activated' });
     // The days count waits for the tip block's header time.
     await waitFor(() =>
-      expect(meepo).toHaveTextContent('No script CKBadger knows uses data2 yet, 486 days on.')
+      expect(meepo).toHaveTextContent(
+        'No cell has referenced a known script version with data2 yet, 486 days on.'
+      )
     );
   });
 
-  // Polish lane H3, (c): Meepo's card says, in the present tense, whether a known script uses data2
-  // ("No script CKBadger knows uses data2 yet" / "N known script versions use data2"): a fact of
-  // today, so it reads today's use, the fact the sentence beside the lanes says, not the registry's
-  // declarations (which said "no script uses data2" while live cells could run a known binary with
-  // it, and "N use data2" while none did). One fact, one source: the card and the sentence agree.
-  it('tells Meepo whether a known script uses data2 from today’s use, not the registry (H3 c)', async () => {
+  // Polish lane H3, fix round (READ-H3 H2), re-pinned: Meepo's card says whether a known script has
+  // been referenced with data2, and "yet, N days on" is a claim about history, so it stands on what
+  // cells have ever done (`referencedEver`, the forms' cumulative cell counters), and says what it
+  // counts. The first round read today's live cells ("uses data2 yet"), one block's state; neither
+  // today's use nor the registry's declarations moves it.
+  it('tells Meepo whether a cell has ever referenced a known script with data2 (H3 H2)', async () => {
     const { default: HardforksPage } = await import('@/app/hardforks/page');
-    const declared = lanes.map((lane) =>
-      lane.hashType === 'data2' ? { ...lane, knownVersions: 2 } : lane
+    const referencedOnce = referencedEver.map((ever) =>
+      ever.hashType === 'data2' ? { ...ever, knownVersions: 3 } : ever
     );
-    const usedToday = liveUse.map((use) =>
-      use.hashType === 'data2' ? { ...use, knownVersions: 3 } : use
-    );
-    getHardforksMock.mockResolvedValue({ ...mockTimeline, liveUse: usedToday });
+    getHardforksMock.mockResolvedValue({ ...mockTimeline, referencedEver: referencedOnce });
     const { unmount } = render(<HardforksPage />);
     const meepo = await screen.findByRole('article', { name: 'CKB Edition Meepo activated' });
     expect(within(meepo).getByText(/^Added CKB-VM/).textContent).toBe(
-      'Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. 3 known script versions use data2.'
+      'Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. Cells have referenced 3 known script versions with data2.'
     );
     unmount();
-    // the registry declares two data2 versions; live cells run none of them today
-    getHardforksMock.mockResolvedValue({ ...mockTimeline, hashTypeLanes: declared });
+    // live cells run three known versions with data2 today and the registry declares two: no cell
+    // ever counted here, so the card says none, whatever today's use and the registry say
+    getHardforksMock.mockResolvedValue({
+      ...mockTimeline,
+      hashTypeLanes: lanes.map((lane) =>
+        lane.hashType === 'data2' ? { ...lane, knownVersions: 2 } : lane
+      ),
+      liveUse: liveUse.map((use) =>
+        use.hashType === 'data2' ? { ...use, knownVersions: 3 } : use
+      ),
+    });
     render(<HardforksPage />);
     const again = await screen.findByRole('article', { name: 'CKB Edition Meepo activated' });
     await waitFor(() =>
       expect(within(again).getByText(/^Added CKB-VM/).textContent).toMatch(
-        /^Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2\. No script CKBadger knows uses data2 yet, [\d,]+\sdays on\.$/
+        /^Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2\. No cell has referenced a known script version with data2 yet, [\d,]+\sdays on\.$/
       )
+    );
+  });
+
+  it('refuses a timeline that does not say what cells have referenced (H3 H2)', async () => {
+    const { default: HardforksPage } = await import('@/app/hardforks/page');
+    const { referencedEver: _omitted, ...without } = mockTimeline;
+    getHardforksMock.mockResolvedValue(without);
+    render(<HardforksPage />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /does not say what cells have referenced with each data hash type/
     );
   });
 
@@ -548,7 +579,7 @@ describe('HardforksPage', () => {
         render(<HardforksPage />);
         const meepo = await screen.findByRole('article', { name: 'CKB Edition Meepo upcoming' });
         expect(story(meepo)).toBe(
-          'Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. No script CKBadger knows uses data2 yet. The index has not reached this edition yet.'
+          'Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. No cell has referenced a known script version with data2 yet. The index has not reached this edition yet.'
         );
         noDayClaim(meepo);
         expect(
@@ -600,7 +631,7 @@ describe('HardforksPage', () => {
       render(<HardforksPage />);
       const meepo = await screen.findByRole('article', { name: 'CKB Edition Meepo activated' });
       expect(story(meepo)).toBe(
-        'Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. No script CKBadger knows uses data2 yet.'
+        'Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. No cell has referenced a known script version with data2 yet.'
       );
       noDayClaim(meepo);
       const mirana = screen.getByRole('article', { name: 'CKB Edition Mirana activated' });
@@ -642,6 +673,7 @@ describe('HardforksPage', () => {
       ...ends,
       hashTypeLanes: lanes,
       liveUse,
+      referencedEver,
     });
     render(<HardforksPage />);
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -658,6 +690,7 @@ describe('HardforksPage', () => {
       ...ends,
       hashTypeLanes: lanes,
       liveUse,
+      referencedEver,
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
         hashTypes: ['type'],
@@ -791,7 +824,7 @@ describe('HardforksPage', () => {
       /^Added CKB-VM version 1 and the hash type data1 to pin it\.$/
     );
     expect(story(meepo, /^Added CKB-VM version 2/)).toHaveTextContent(
-      /^Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2\. No script CKBadger knows uses data2 yet, 486 days on\.$/
+      /^Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2\. No cell has referenced a known script version with data2 yet, 486 days on\.$/
     );
     for (const card of [mirana, meepo]) {
       // Phase 5 (B13): the edition as a command line, an h3 that draws its own square, the status
@@ -884,6 +917,7 @@ describe('HardforksPage', () => {
       ...ends,
       hashTypeLanes: lanes,
       liveUse,
+      referencedEver,
       consensusFeatures: features,
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
@@ -979,6 +1013,7 @@ describe('HardforksPage', () => {
       ...ends,
       hashTypeLanes: lanes,
       liveUse,
+      referencedEver,
       scriptDeployments: producerDeployments.scriptDeployments.map((d) => ({
         ...d,
         hashTypes: [],
