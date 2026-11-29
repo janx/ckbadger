@@ -545,15 +545,19 @@ describe('shared chart detail', () => {
       // each separator keeps to the word before it (fix round, X4)
       expect(dense!.span('2000', '2012', 13)).toBe('#2,000\u00a0– #2,012\u00a0· 13\u00a0epochs');
     }
-    // the help says what a pointer reads where a pixel holds several epochs
+    // the help says what a column holds and what a reading of it says, in the chain's words: two
+    // sentences, no device word (fix round, X7)
     fireEvent.click(screen.getByRole('button', { name: 'How to read and zoom this chart' }));
+    const help = screen.getByText(/A column of each figure holds several epochs/).textContent!;
+    expect(help).toMatch(
+      /^A column of each figure holds several epochs: its band runs from the shortest of them to the longest \(in epoch blocks, from the fewest blocks to the most\), its line through their median\. The line under a figure reads the column under the pointer, how many epochs and from which to which; select it to keep it there, select it again to let it go\./
+    );
+    expect(help).not.toMatch(/pixel/);
+    // the evidence says what each mark is, each figure in its own unit, and which median it is
+    expect(screen.getByText(/from its shortest epoch to its longest/)).toBeInTheDocument();
     expect(
-      screen.getByText(
-        /where a pixel of the plot holds several epochs, it reads that pixel’s column: how many, from which to which, their range and their median/
-      )
+      screen.getByText(/from its epoch of the fewest blocks to its epoch of the most/)
     ).toBeInTheDocument();
-    // the evidence says what each mark is, exactly, and which median it is
-    expect(screen.getByText(/the shortest of them to the longest/)).toBeInTheDocument();
     expect(
       screen.getByText(/the lesser of the two middle values of an even count, never their mean/)
     ).toBeInTheDocument();

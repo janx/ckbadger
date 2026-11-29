@@ -116,9 +116,11 @@ export interface ChartDefinition {
    * Lane X (the closing review's P1-5; the owner's ruling (b) on board 3, ask 6, for this page
    * alone): the chart page draws its figures by pixel column where they hold more points than the
    * plot has columns (`Chart`'s `dense`): each column's exact range a band, a line through the
-   * columns' lower medians. The index tile and the related charts' tiles never do.
+   * columns' lower medians. The index tile and the related charts' tiles never do. `band` says what
+   * a column's band runs between, in the page's words for each of its figures (the help reads it:
+   * fix round, X7).
    */
-  denseColumns?: true;
+  denseColumns?: { band: string };
 }
 
 // The user's order (F2 charts, CH-05): what every reader follows first, protocol charts later.
@@ -705,7 +707,9 @@ export const CHARTS: readonly ChartDefinition[] = [
       note: 'Blocks in each completed epoch.',
     },
     // 15,381 epochs over 1,222 px: twelve or thirteen a pixel (lane X)
-    denseColumns: true,
+    denseColumns: {
+      band: 'from the shortest of them to the longest (in epoch blocks, from the fewest blocks to the most)',
+    },
     related: ['epoch-time-distribution', 'average-block-time', 'difficulty', 'hash-rate'],
   },
   {

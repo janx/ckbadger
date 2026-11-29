@@ -432,11 +432,11 @@ const DetailBody = memo(function DetailBody({
   const help = (
     <HelpPopover label="How to read and zoom this chart" align="end">
       {/* C10: the readout row under the chart already says "tap or hover". */}
-      The line under the chart reads one {style === 'date' ? 'day' : 'point'}
-      {dense &&
-        `; where a pixel of the plot holds several ${columnNoun}s, it reads that pixel’s column: how many, from which to which, their range and their median`}
-      : select it to keep it there, select it again to let it go. Or focus the chart and use ← and →
-      to step through; Esc returns to the latest reading.
+      {/* a page drawn by column says what a column holds, in the chain's words (fix round, X7) */}
+      {definition.denseColumns && columnNoun !== null
+        ? `A column of each figure holds several ${columnNoun}s: its band runs ${definition.denseColumns.band}, its line through their median. The line under a figure reads the column under the pointer, how many ${columnNoun}s and from which to which; select it to keep it there, select it again to let it go.`
+        : `The line under the chart reads one ${style === 'date' ? 'day' : 'point'}: select it to keep it there, select it again to let it go.`}{' '}
+      Or focus the chart and use ← and → to step through; Esc returns to the latest reading.
       {hasDatedHistory && ' 30 d, 90 d and 1 y zoom to the most recent days.'}
       {supportsLog && ' Log spreads a series that grew by orders of magnitude.'}
       {shareStack && ' % draws each band as its share of the whole; the unit draws the amounts.'}
