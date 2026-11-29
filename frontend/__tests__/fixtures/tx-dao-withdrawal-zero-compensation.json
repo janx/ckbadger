@@ -1,0 +1,210 @@
+{
+  "hash": "0xec4dbbb9d7a6f4c7989b53610b82ed1518d941c3d446b50d98bb196bdd923e60",
+  "status": "committed",
+  "blockNumber": 4965569,
+  "blockHash": "0x4d90fbd73648203b0e9185d539bd2ef4bd309520afe3b0b0322919ebcbd74ca1",
+  "index": 1,
+  "inputsCount": 1,
+  "outputsCount": 1,
+  "fee": "505",
+  "feeRate": "1000",
+  "txSize": 505,
+  "cycles": null,
+  "cyclesStatus": "pending",
+  "confirmations": 16172090,
+  "isCellbase": false,
+  "timestamp": "2021-07-31T08:11:02.098+00:00",
+  "inputsCapacity": "10200000000",
+  "outputsCapacity": "10199999495",
+  "inputsCommonKnowledgeSize": "102",
+  "outputsCommonKnowledgeSize": "61",
+  "inputs": [
+    {
+      "previousOutput": {
+        "txHash": "0x1a595b9fb2f62ef2e8834edc52bb17b4ac39ffd4d17e27657118d717cdb0dd9d",
+        "index": 0
+      },
+      "since": "0x20058901cd000e84",
+      "capacity": "10200000000",
+      "commonKnowledgeSize": "102",
+      "lock": {
+        "codeHash": "0xbf43c3602455798c1a61a596e0d95278864c552fafe231c063b3fabf97a8febc",
+        "hashType": "type",
+        "args": "0x2bd4374ec88fc7cdc6cea5e2bd1353f96abe0e8d"
+      },
+      "type": {
+        "codeHash": "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e",
+        "hashType": "type",
+        "args": "0x"
+      },
+      "address": "ckb1qzl58smqy32hnrq6vxjedcxe2fugvnz497h7yvwqvwel40uh4rltcqft6sm5ajy0clxudn49u273x5led2lqarg0pq825",
+      "cellType": "nervos-dao",
+      "display": null,
+      "lockArgsDecoded": null,
+      "lockArgsDecodeError": null
+    }
+  ],
+  "outputs": [
+    {
+      "display": null,
+      "capacity": "10199999495",
+      "commonKnowledgeSize": "61",
+      "cellType": "plain",
+      "lock": {
+        "codeHash": "0xbf43c3602455798c1a61a596e0d95278864c552fafe231c063b3fabf97a8febc",
+        "hashType": "type",
+        "args": "0x2bd4374ec88fc7cdc6cea5e2bd1353f96abe0e8d"
+      },
+      "type": null,
+      "address": "ckb1qzl58smqy32hnrq6vxjedcxe2fugvnz497h7yvwqvwel40uh4rltcqft6sm5ajy0clxudn49u273x5led2lqarg0pq825",
+      "status": "consumed",
+      "consumedByTx": "0xaf7cfdfede2da7431c85785d1120e14117a97ee482a24a4d71618c2dbf5e67d8",
+      "isChange": true,
+      "lockArgsDecoded": null,
+      "lockArgsDecodeError": null
+    }
+  ],
+  "scriptGroups": [
+    {
+      "scriptHash": "0xc697aade9c6d7f44b23579d14e0a5b1700b3724e2f1a0739a8fcbb1623f689d2",
+      "kind": "lock",
+      "ran": true,
+      "inputIndices": [0],
+      "outputIndices": [],
+      "witnessIndex": 0,
+      "script": {
+        "codeHash": "0xbf43c3602455798c1a61a596e0d95278864c552fafe231c063b3fabf97a8febc",
+        "hashType": "type",
+        "args": "0x2bd4374ec88fc7cdc6cea5e2bd1353f96abe0e8d"
+      },
+      "cycles": null
+    },
+    {
+      "scriptHash": "0xcc77c4deac05d68ab5b26828f0bf4565a8d73113d7bb7e92b8362b8a74e58e58",
+      "kind": "type",
+      "ran": true,
+      "inputIndices": [0],
+      "outputIndices": [],
+      "witnessIndex": 0,
+      "script": {
+        "codeHash": "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e",
+        "hashType": "type",
+        "args": "0x"
+      },
+      "cycles": null
+    },
+    {
+      "scriptHash": "0xc697aade9c6d7f44b23579d14e0a5b1700b3724e2f1a0739a8fcbb1623f689d2",
+      "kind": "lock",
+      "ran": false,
+      "inputIndices": [],
+      "outputIndices": [0],
+      "witnessIndex": null,
+      "script": {
+        "codeHash": "0xbf43c3602455798c1a61a596e0d95278864c552fafe231c063b3fabf97a8febc",
+        "hashType": "type",
+        "args": "0x2bd4374ec88fc7cdc6cea5e2bd1353f96abe0e8d"
+      },
+      "cycles": null
+    }
+  ],
+  "witnessDetails": [
+    {
+      "index": 0,
+      "size": 97,
+      "kind": "witness_args",
+      "fields": [
+        {
+          "name": "table header",
+          "start": 0,
+          "end": 16,
+          "hex": "0x61000000100000005500000061000000"
+        },
+        {
+          "name": "lock",
+          "start": 16,
+          "end": 85,
+          "hex": "0x4100000072955c460ac3007b7cfd76b2a0780014247b1fb5eb1a9a2f46e3b382f0439d4955193f8590b5d87658559629f1f1fb0385a7988ef43db57c62c2eee0d46117fa00"
+        },
+        {
+          "name": "inputType",
+          "start": 85,
+          "end": 97,
+          "hex": "0x080000000000000000000000"
+        }
+      ]
+    }
+  ],
+  "witnesses": [
+    "0x610000001000000055000000610000004100000072955c460ac3007b7cfd76b2a0780014247b1fb5eb1a9a2f46e3b382f0439d4955193f8590b5d87658559629f1f1fb0385a7988ef43db57c62c2eee0d46117fa00080000000000000000000000"
+  ],
+  "witnessesAvailable": true,
+  "headerDeps": [
+    {
+      "blockHash": "0x4eff7c449f01801721c23db473441b6dd53d8e0667165c3a88e69b86197c155d",
+      "blockNumber": 4682972
+    },
+    {
+      "blockHash": "0xafe3683c36329f01cae4dc881c027cfd314fccd6cf455142b846544d9904bf71",
+      "blockNumber": 4958588
+    }
+  ],
+  "cellbaseWitness": null,
+  "pays": null,
+  "feePaidBy": [
+    {
+      "lockHash": "0xc697aade9c6d7f44b23579d14e0a5b1700b3724e2f1a0739a8fcbb1623f689d2",
+      "address": "ckb1qzl58smqy32hnrq6vxjedcxe2fugvnz497h7yvwqvwel40uh4rltcqft6sm5ajy0clxudn49u273x5led2lqarg0pq825",
+      "outflow": "505"
+    }
+  ],
+  "activity": {
+    "txHash": "0xec4dbbb9d7a6f4c7989b53610b82ed1518d941c3d446b50d98bb196bdd923e60",
+    "blockNumber": 4965569,
+    "txIndex": 1,
+    "timestamp": "1627719062098",
+    "isCellbase": false,
+    "value": "0",
+    "protocolActions": [
+      {
+        "protocol": "dao",
+        "protocolName": "Nervos DAO",
+        "action": "withdraw_complete",
+        "metadata": {
+          "capacity": "10200000000",
+          "compensation": "0",
+          "lockHash": "c697aade9c6d7f44b23579d14e0a5b1700b3724e2f1a0739a8fcbb1623f689d2"
+        }
+      }
+    ],
+    "typeCalls": [],
+    "lockCalls": [],
+    "recognizedTypes": [
+      {
+        "typeCodeHash": "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e",
+        "typeHashType": "type",
+        "scriptName": "Nervos DAO",
+        "scriptNameBy": null
+      }
+    ],
+    "participants": [
+      {
+        "address": "ckb1qzl58smqy32hnrq6vxjedcxe2fugvnz497h7yvwqvwel40uh4rltcqft6sm5ajy0clxudn49u273x5led2lqarg0pq825",
+        "lockHash": "0xc697aade9c6d7f44b23579d14e0a5b1700b3724e2f1a0739a8fcbb1623f689d2",
+        "lockHashPrefix": null,
+        "lockKind": "PW Lock",
+        "lockKindBy": null,
+        "roles": [],
+        "ckbDelta": "-505",
+        "usedDelta": "-4100000000",
+        "itemDeltas": [],
+        "tags": 280,
+        "sent": true
+      }
+    ],
+    "participantCount": 1,
+    "partyIds": [["0xc697aade9c6d7f44b23579d14e0a5b1700b3724e", 280]],
+    "feePayer": null,
+    "items": []
+  }
+}

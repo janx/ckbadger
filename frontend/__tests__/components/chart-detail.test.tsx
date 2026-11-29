@@ -15,6 +15,7 @@ vi.mock('@/lib/api', () => ({
     getCellSizeDistributionChart: vi.fn(),
     getEpochTimeLengthChart: vi.fn(),
     getNetworkStats: vi.fn(),
+    getHardforkEvents: vi.fn(),
     getHardforks: vi.fn(),
     getBlocksByDay: vi.fn(),
   },
@@ -60,8 +61,8 @@ describe('shared chart detail', () => {
     vi.mocked(api.getNetworkStats).mockResolvedValue({
       syncStatus: { chartDataMayBeIncomplete: false },
     } as Awaited<ReturnType<typeof api.getNetworkStats>>);
-    vi.mocked(api.getHardforks).mockResolvedValue({ events: [] } as unknown as Awaited<
-      ReturnType<typeof api.getHardforks>
+    vi.mocked(api.getHardforkEvents).mockResolvedValue({ events: [] } as unknown as Awaited<
+      ReturnType<typeof api.getHardforkEvents>
     >);
     vi.mocked(api.getBlocksByDay).mockImplementation(async (date: string) => ({
       date,
@@ -328,9 +329,9 @@ describe('shared chart detail', () => {
 
   it('draws year ticks, dots and named hardforks, linked from the evidence (CH-22, CH-23, CH-24)', async () => {
     vi.mocked(api.getHashRateChart).mockResolvedValue(hashRate);
-    vi.mocked(api.getHardforks).mockResolvedValue({ events: [mirana, meepo] } as unknown as Awaited<
-      ReturnType<typeof api.getHardforks>
-    >);
+    vi.mocked(api.getHardforkEvents).mockResolvedValue({
+      events: [mirana, meepo],
+    } as unknown as Awaited<ReturnType<typeof api.getHardforkEvents>>);
     render(<ChartDetail slug="hash-rate" />);
     // Re-pinned for lane D1 (the link-look gate): the way onward's arrow is the link's own, unread.
     await screen.findByRole('link', {
@@ -351,6 +352,33 @@ describe('shared chart detail', () => {
     expect(
       screen.getByRole('link', { name: 'Hardforks: Mirana, epoch 5,414 · Meepo, epoch 12,293' })
     ).toHaveAttribute('href', '/mainnet/hardforks');
+  });
+
+  it('marks the editions from the events read alone, whatever befalls the hardforks lanes (H3 R3)', async () => {
+    // polish lane H3, fix round 2 (READ-H3-2 R3): the chart reads `/hardforks/events`, never the
+    // hardforks page's whole answer, so its edition marks stand while that answer fails
+    vi.mocked(api.getHashRateChart).mockResolvedValue(hashRate);
+    vi.mocked(api.getHardforks).mockRejectedValue(new Error('the lanes failed'));
+    vi.mocked(api.getHardforkEvents).mockResolvedValue({
+      network: 'mainnet',
+      tipEpoch: 15383,
+      tipBlock: 21137440,
+      events: [mirana, meepo],
+      consensusFeatures: [
+        { rfc: '0032', activationEpoch: 5414 },
+        { rfc: '0049', activationEpoch: 12293 },
+      ],
+    });
+    render(<ChartDetail slug="hash-rate" />);
+    await screen.findByRole('link', {
+      name: 'Hardforks: Mirana, epoch 5,414 · Meepo, epoch 12,293',
+    });
+    expect(lastChart('Hash rate').markers).toEqual([
+      { index: 1, label: 'Mirana', plotLabel: 'Mirana', href: '/hardforks' },
+      { index: 3, label: 'Meepo', plotLabel: 'Meepo', href: '/hardforks' },
+    ]);
+    expect(api.getHardforkEvents).toHaveBeenCalledWith({ network: 'mainnet' });
+    expect(api.getHardforks).not.toHaveBeenCalled();
   });
 
   it('says how hash rate is computed, per complete UTC+8 day (CH-27)', async () => {

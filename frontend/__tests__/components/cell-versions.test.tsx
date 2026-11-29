@@ -495,3 +495,65 @@ it('words an object version remade under the same lock plainly, with no event wo
   expect(rows[1].querySelector('[data-version-detail]')).toHaveTextContent('Cell unchanged');
   expect(screen.getByLabelText('Token #2 cell versions')).not.toHaveTextContent('Transferred');
 });
+
+// Lane Y (Y2; the closing review's P2-10, "a column that says nothing": on a .cell name's page all
+// three versions said "240 CKB · 36 CKB free", the head's split again on every row): rows of a
+// list are not restatements of each other, so every row keeps its figures; where its caller asks
+// (an identity's page), the versions' CKB held and free take the list's one rule of the quiet
+// (lib/column-rule.ts): a pair more than half the rows say steps back into the dim ink, so a
+// version whose CKB changed stands out.
+describe('the versions’ CKB under the list’s rule of the quiet (lane Y, Y2)', () => {
+  const base = dotbitV4ProtocolProducer.versions[0].cell;
+  // the fixture cell's bytes (its occupied), and the free CKB a version holds beyond them
+  const version = (i: number, free: string, live: boolean): ItemCellVersion => ({
+    ...base,
+    txHash: `0x${String(i + 1).repeat(64)}`,
+    outputIndex: 0,
+    blockNumber: base.blockNumber + i,
+    txIndex: 1,
+    dataHash: `0x${String(i + 4).repeat(64)}`,
+    capacity: (BigInt(base.occupiedCapacity) + BigInt(free)).toString(),
+    freeCapacity: free,
+    isLive: live,
+    consumedByTx: live ? null : `0x${String(i + 7).repeat(64)}`,
+    consumedAtBlock: live ? null : base.blockNumber + i + 1,
+  });
+  const amountsOf = () =>
+    within(screen.getByLabelText('a.cell cell versions'))
+      .getAllByRole('article')
+      .map((row) => row.querySelector('[data-version-amounts]') as HTMLElement);
+  const item = { kind: 'identity', standard: 'dotcell', protocolName: '.cell' } as const;
+  const made = [madeBy('mint', { protocolActions: ['register'] }), 'update', 'update'];
+
+  it('sets back a CKB held and free that every row says, all its figures kept', () => {
+    const cells = [0, 1, 2].map((i) => version(i, '3600000000', i === 2));
+    render(
+      <CellVersions item={item} history={versionsOf(cells, made)} subject="a.cell" commonQuiet />
+    );
+    const amounts = amountsOf();
+    expect(amounts).toHaveLength(3);
+    for (const a of amounts) {
+      expect(a).toHaveClass('quiet');
+      expect(a).toHaveTextContent(/^[\d,.]+ CKB36 CKB free$/);
+      expect(a.textContent).toBe(amounts[0].textContent);
+    }
+  });
+
+  it('keeps a version whose CKB changed in the column’s ink, the common pair set back', () => {
+    const cells = [
+      version(0, '3600000000', false),
+      version(1, '3600000000', false),
+      version(2, '4600000000', true),
+    ];
+    render(
+      <CellVersions item={item} history={versionsOf(cells, made)} subject="a.cell" commonQuiet />
+    );
+    expect(amountsOf().map((a) => a.classList.contains('quiet'))).toEqual([true, true, false]);
+  });
+
+  it('draws every row as it renders where its caller does not ask (an object’s page)', () => {
+    const cells = [0, 1, 2].map((i) => version(i, '3600000000', i === 2));
+    render(<CellVersions item={item} history={versionsOf(cells, made)} subject="a.cell" />);
+    for (const a of amountsOf()) expect(a).not.toHaveClass('quiet');
+  });
+});

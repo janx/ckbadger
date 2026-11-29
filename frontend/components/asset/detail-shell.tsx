@@ -1,7 +1,8 @@
 import { useId, useLayoutEffect, useState, type ReactNode } from 'react';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { useFromXl } from '@/hooks/useFromMd';
-import { fontPx, foreignTextPx } from '@/lib/type-metrics';
+import { runsPx, type TextRun } from '@/lib/type-metrics';
+import { TYPE_STEPS, type TypeStep } from '@/lib/type-scale';
 import { STICKY_RAIL, STICKY_RAIL_MD } from '@/components/layout/sticky-header';
 import { ClassMark } from '@/components/ui/class-mark';
 import { AppLink } from '@/components/ui/app-link';
@@ -259,6 +260,11 @@ export interface AssetMetric {
   /** What the row leaves out of sight (a full date, an exact amount), on hover. */
   title?: string;
   /**
+   * The value drawn under it and its note (an identity's CKB held in its cell, its split to scale:
+   * polish lane Y, Y2, the section that drew it merged into the fact).
+   */
+  figure?: ReactNode;
+  /**
    * A fact whose note is a sentence (a collection's Transactions: "5,040 mints · … ; a transaction
    * may count in more than one") takes the whole row below lg, where the facts stand two by two:
    * in a half column it ran six lines (polish lane H, 7.2). From lg it is one column of the row.
@@ -267,6 +273,33 @@ export interface AssetMetric {
 }
 /** The head grid's gap between its two columns below lg (`gap-x-8`). */
 const METRICS_GAP_PX = 32;
+
+/** A step of the type scale by the class that sets it (`text-meta` … `text-display`). */
+const STEP_OF_CLASS = new Map<string, TypeStep>(TYPE_STEPS.map((step) => [`text-${step}`, step]));
+
+/**
+ * The runs of text under `root` as they are drawn (polish lane Z's fix round, READ-Z Z-3): each
+ * text node at the step its nearest element up to `root` sets by its class, else at `step`, the
+ * step `root` stands in (a CSS size is inherited the same way). An amount's unit is a `text-meta`
+ * span inside a figure at the section step: two runs, two sizes.
+ */
+function drawnRuns(root: HTMLElement, step: TypeStep): TextRun[] {
+  const runs: TextRun[] = [];
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+    let drawn = step;
+    for (let el = node.parentElement; el !== null; el = el.parentElement) {
+      const named = [...el.classList].find((c) => STEP_OF_CLASS.has(c));
+      if (named !== undefined) {
+        drawn = STEP_OF_CLASS.get(named)!;
+        break;
+      }
+      if (el === root) break;
+    }
+    runs.push({ text: node.textContent ?? '', step: drawn });
+  }
+  return runs;
+}
 
 /**
  * Consistency round C7: the facts rail as one row under the hero (R13: a meta label over a
@@ -307,22 +340,34 @@ export function AssetMetrics({
     if (!dl || width === null) return;
     const room = (width - METRICS_GAP_PX * (columns - 1)) / columns;
     const next = new Set<string>();
+    // From xl beside a picture, a fact is too wide for its third only by what cannot wrap (polish
+    // lane Z, Z3; board 9, ask 7, the owner's ruling as recommended): a figure (a value at the
+    // section step: a number, a date, an amount) and a phrase that stays whole (a `NoBreak` unit, in
+    // a value or a note); a name or an address (a value at the body step) wraps in its third, its
+    // units measured as units. A third is 278.7 px there: a name of 34 Latin glyphs took two tracks
+    // and added a row, and a fact that took two could leave a third of a row empty (READ-M8 M8-4).
+    // Below xl the whole value is measured, as before.
+    const unitsOnly = beside && columns === 3;
     // a value is counted as text that is not ours (a collection's name, a chain's text): its
     // graphemes, those outside the served Latin subset at their fallback's advance, which is
     // exactly the 0.6 em count for ours (lane M, seventh round, READ-M6 M6-8: its UTF-16 units at
-    // 0.6 em counted a 12-glyph CJK name 100.8 px, drawn about 170 to 210)
+    // 0.6 em counted a 12-glyph CJK name 100.8 px, drawn about 170 to 210); each run at the step it
+    // is drawn at (polish lane Z's fix round, READ-Z Z-3)
     for (const value of dl.querySelectorAll<HTMLElement>('[data-metric-value]')) {
       const step = value.dataset.step === 'body' ? 'body' : 'section';
-      if (foreignTextPx(value.textContent ?? '', fontPx(step)) > room)
-        next.add(value.dataset.metricValue!);
+      if (unitsOnly && step === 'body') continue;
+      if (runsPx(drawnRuns(value, step)) > room) next.add(value.dataset.metricValue!);
     }
-    // a note's phrase that stays whole (a `NoBreak` part: "1 transfer since minting") is measured
-    // as the figure is: wider than its column, the fact takes the row rather than overflow it
-    // (lane M, sixth round, closing C11); every caller's facts, beside a picture or not (the token,
-    // collection and identity pages' too)
+    // a phrase that stays whole (a `NoBreak` part: "1 transfer since minting") is measured as the
+    // figure is: wider than its column, the fact takes the row rather than overflow it (lane M,
+    // sixth round, closing C11); every caller's facts, beside a picture or not (the token,
+    // collection and identity pages' too); a unit in a value at the value's step, in a note at the
+    // note's
     for (const unit of dl.querySelectorAll<HTMLElement>('[data-metric] [data-nobreak]')) {
       const label = unit.closest<HTMLElement>('[data-metric]')!.dataset.metric!;
-      if (foreignTextPx(unit.textContent ?? '', fontPx('small')) > room) next.add(label);
+      const value = unit.closest<HTMLElement>('[data-metric-value]');
+      const step = value === null ? 'small' : value.dataset.step === 'body' ? 'body' : 'section';
+      if (runsPx(drawnRuns(unit, step)) > room) next.add(label);
     }
     // beside a picture, a half-row fact before one that takes the row would stand beside nothing
     // (the m-NFT's Owner ran three lines at 390 beside an empty half, its Class taking the next
@@ -359,8 +404,9 @@ export function AssetMetrics({
             className={cn(
               'min-w-0',
               // beside a picture, a fact the measure gives the row takes two of the three tracks
-              // from xl, where the measure is taken in thirds (lane M, eighth round, READ-M7 M7-5:
-              // it kept its third, and the measure decided nothing there); a sentence's fact is one
+              // from xl, where the measure is taken in thirds and counts only what cannot wrap
+              // (lane M, eighth round, READ-M7 M7-5: it kept its third, and the measure decided
+              // nothing there; polish lane Z, Z3); a sentence's fact is one
               beside && tooWide.has(m.label)
                 ? 'col-span-2'
                 : (m.wide || tooWide.has(m.label)) &&
@@ -396,6 +442,7 @@ export function AssetMetrics({
                     }),
                 ]}
               />
+              {m.figure}
             </dd>
           </div>
         ))}

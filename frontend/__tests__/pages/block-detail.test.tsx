@@ -35,7 +35,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
     getTransactions: vi.fn(),
     getBlockFeeStats: vi.fn(),
     getBlockProposals: vi.fn(),
-    getHardforks: vi.fn(),
+    getHardforkEvents: vi.fn(),
     getGlobalActivities: vi.fn(),
   },
   isNotFoundApiError: (error: unknown) =>
@@ -156,14 +156,11 @@ describe('BlockDetailPage', () => {
       transactionCount: 1,
     });
     vi.mocked(api.getBlockProposals).mockResolvedValue(proposalsAnswer(mockBlock.number, []));
-    vi.mocked(api.getHardforks).mockResolvedValue({
+    vi.mocked(api.getHardforkEvents).mockResolvedValue({
       network: 'mainnet',
       consensusFeatures: [],
-      scriptDeployments: [],
       tipEpoch: 13000,
       tipBlock: 19000000,
-      genesisTimestampMs: null,
-      tipTimestampMs: null,
       events: [],
     });
   });
@@ -530,14 +527,11 @@ describe('BlockDetailPage', () => {
         activationDate: '2025-07-01',
       },
     });
-    vi.mocked(api.getHardforks).mockResolvedValue({
+    vi.mocked(api.getHardforkEvents).mockResolvedValue({
       network: 'mainnet',
       consensusFeatures: [],
-      scriptDeployments: [],
       tipEpoch: 13000,
       tipBlock: 19000000,
-      genesisTimestampMs: null,
-      tipTimestampMs: null,
       events: [
         {
           id: 'meepo-2024',

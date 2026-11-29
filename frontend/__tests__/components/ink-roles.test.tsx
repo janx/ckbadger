@@ -20,7 +20,6 @@ import { SealedHead } from '@/components/ui/page-seal';
 import { DetailLayout } from '@/components/ui/detail-layout';
 import { SEAL_IDS } from '@/__tests__/utils/seals';
 import { ListTable } from '@/components/ui/list-table';
-import { CapacityPartition } from '@/components/ui/capacity-partition';
 import { CellBar } from '@/components/ui/cell-bar';
 import { ParticipantRefView } from '@/components/participant-ref';
 import { ItemDeltaFact } from '@/components/activity-event-row';
@@ -356,20 +355,9 @@ describe('ListTable: an empty list says so in a sentence', () => {
   });
 });
 
-describe('CapacityPartition and CellBar: their numbers read, their labels and units are quiet', () => {
-  it('reads a part’s share, a percentage, in the reading ink; its name is a label', () => {
-    render(
-      <CapacityPartition
-        subject="cell"
-        total="20000000000"
-        occupied="6100000000"
-        free="13900000000"
-      />
-    );
-    expect(inkOf(screen.getByText('30.50%'))).toBe(READING);
-    expect(inkOf(screen.getByText('occupied'))).toBe(QUIET);
-  });
-
+// CapacityPartition went with its last caller (polish lane Y, Y2: the identity's "ckb held"
+// section, merged into the head's fact; the fact draws `FigureTrack`, figure-bar.test's)
+describe('CellBar: its numbers read, its labels and units are quiet', () => {
   it('reads a part’s bytes in the reading ink; the unit after them is quiet', () => {
     const { container } = render(
       <CellBar subject="cell" anatomy={{ lock: '53', type: '0', data: '12' }} />

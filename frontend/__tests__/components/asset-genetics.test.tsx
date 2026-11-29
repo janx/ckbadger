@@ -942,8 +942,10 @@ describe('the lanes’ legend', () => {
     // by day: the gel's overlay ink)
     // and again (sixth round, closing C8): one name a mark, the gel's: a gene's lane and its
     // variants' bands, as the collection's gel names them (it said bar, lane and band of two marks)
+    // and again (polish lane Z, Z2): its variants' bands, never "a band one of its variants": where
+    // a lane is narrow, a thin band of its rarest holds several, and no word counts them as one each
     expect(legendOf(container)).toHaveTextContent(
-      /^A lane is one gene, a band one of its variants, as wide as its share; this object’s band is lit, from its tick\.$/
+      /^A lane is one gene, its variants’ bands as wide as their shares; this object’s band is lit, from its tick\.$/
     );
     expect(container.textContent).not.toMatch(/\bbars?\b/);
     const run = { label: '_a – _c', genes: ['_a', '_b', '_c'], lanes: lanes.rows[0].lanes };
@@ -963,20 +965,17 @@ describe('the lanes’ legend', () => {
     expect(legend.textContent!.length).toBeLessThanOrEqual(170);
   });
 
-  // Seventh round (READ-M6 M6-8): a gene past 24 variants draws its rarest as one quieter band
-  // (`LANE_BANDS`), a mark the key line had no word for; live, 拯救民主's ID (132 variants among
-  // 369) and thirteen of Nervape's genes (255 each) draw it. One clause, where such a lane is.
-  it('names the band of the rarest variants only where a lane folds them', () => {
+  // Seventh round (READ-M6 M6-8) named the one band a gene past 24 variants drew its rarest as
+  // ("past 24 variants, the rarest are one band"). Polish lane Z, Z2 (board 9, ask 5, ruled as
+  // recommended): the rarest are drawn as what they are, many thin bands, and the clause goes; the
+  // key says nothing a narrow lane's merged bands would make untrue (live: 拯救民主's ID, 132
+  // variants among 369; thirteen of Nervape's genes, 255 each).
+  it('draws a gene past 24 variants with its rarest as thin bands, and says no clause for them', () => {
     const insights = structuredClone(collectionInsightsProducer);
     const many = (n: number) => ({
       name: 'Face',
       values: Array.from({ length: n }, (_, i) => ({ value: `v${i}`, count: i === 0 ? 50 : 1 })),
     });
-    insights.genetics.traits = [many(LANE_BANDS)];
-    insights.genetics.eligibleItems =
-      insights.genetics.decodedItems =
-      insights.genetics.liveItems =
-        50 + LANE_BANDS - 1;
     const evidence = structuredClone(objectGeneticsProducer);
     evidence.cachedVmTraits.traits = [{ name: 'Face', value: 'v0' }];
     const view = (n: number) => {
@@ -996,20 +995,20 @@ describe('the lanes’ legend', () => {
       );
     };
     const { container, rerender } = render(view(LANE_BANDS));
-    // 24 variants: every one its band, no word for a fold
+    // 24 variants: every one its band, no stretch of the rarest
     expect(container.querySelector('[data-band-folded]')).toBeNull();
-    expect(legendOf(container)).not.toHaveTextContent('rarest');
+    const one = legendOf(container);
     rerender(view(LANE_BANDS + 6));
-    expect(container.querySelector('[data-band-folded]')).not.toBeNull();
+    // the stretch of the rarest: thin bands, as many as its variants where the bar is not measured
+    const stretch = container.querySelector('[data-band-folded]')!;
+    expect(stretch.querySelectorAll('[data-fold-slice]')).toHaveLength(7);
     const legend = legendOf(container);
+    expect(legend.textContent).toBe(one.textContent);
     expect(legend).toHaveTextContent(
-      /^A lane is one gene, a band one of its variants, as wide as its share; past 24 variants, the rarest are one band; this object’s band is lit, from its tick\.$/
+      /^A lane is one gene, its variants’ bands as wide as their shares; this object’s band is lit, from its tick\.$/
     );
-    expect(legend.textContent!.length).toBeLessThanOrEqual(170);
-    // eighth round (READ-M7 M7-8): with a run's lane too, both clauses, in the marks' order (the
-    // band, the run's lane, the folded band, the lit band): 207 characters, past the one-clause
-    // budget of 170; no collection on the live store has both (the four whose lanes fold have no run
-    // of numbered genes)
+    expect(legend).not.toHaveTextContent(/rarest|past 24/);
+    // with a run's lane too: the run's clause alone
     const lanes = objectLanes(insights, 'Genes')!;
     const run = { label: '_a – _c', genes: ['_a', '_b', '_c'], lanes: lanes.rows[0].lanes };
     rerender(
@@ -1024,9 +1023,9 @@ describe('the lanes’ legend', () => {
     );
     const both = legendOf(container);
     expect(both).toHaveTextContent(
-      /^A lane is one gene, a band one of its variants, as wide as its share; a run’s lane, the objects that carry all its values; past 24 variants, the rarest are one band; this object’s band is lit, from its tick\.$/
+      /^A lane is one gene, its variants’ bands as wide as their shares; a run’s lane, the objects that carry all its values; this object’s band is lit, from its tick\.$/
     );
-    expect(both.textContent!.length).toBe(207);
+    expect(both.textContent!.length).toBeLessThanOrEqual(170);
   });
 });
 

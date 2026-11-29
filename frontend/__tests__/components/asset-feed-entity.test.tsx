@@ -315,9 +315,13 @@ describe('an m-NFT class’s page: a row names this class’s object, as its lis
     }
   });
 
-  it('names a class’s token by its index alone where the class has no name', () => {
+  // re-pinned on purpose (polish lane Z, Z4): a class with no name names its token "m-NFT #7",
+  // one noun and its number; a phone's line keeps the number alone (the page's title names it)
+  it('names a class’s token "m-NFT #7" where the class has no name, its number alone on a phone', () => {
     const o = classObject(CLASS, 7, 1) as Extract<ItemDelta, { kind: 'object' }>;
-    expect(mnftItemName(null, o)).toBe('#7');
+    expect(mnftItemName(null, o)).toBe('m-NFT #7');
+    expect(mnftItemName(null, o, 'number')).toBe('#7');
+    expect(mnftItemName('Non-Fungible Santa Claus', o, 'number')).toBe('#7');
     expect(() => mnftItemName('X', { ...o, tokenIndex: undefined })).toThrow(
       'states no tokenIndex'
     );

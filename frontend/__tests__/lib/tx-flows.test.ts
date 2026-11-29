@@ -20,6 +20,7 @@ import {
 import type { GlobalActivity, ItemDelta, ParticipantInfo } from '@/lib/api';
 import { withRouteMovements, type WrittenParty } from '@/__tests__/utils/activity-read';
 import live from '@/__tests__/fixtures/activities-live-mainnet.json';
+import zeroCompensation from '@/__tests__/fixtures/tx-dao-withdrawal-zero-compensation.json';
 
 const HASH = `0x${'91'.repeat(32)}`;
 const ICKB = `0x${'1c'.repeat(32)}`;
@@ -750,6 +751,49 @@ describe('daoStepsOf', () => {
   it('refuses a DAO step it has no words for', () => {
     expect(() => daoStepsOf(tx(step('merge', A)), { lockHash: A })).toThrow(
       '0xdao: a Nervos DAO step "merge"'
+    );
+  });
+});
+
+// Polish lane W, part A (READ-W, outside note): a completed Nervos DAO withdrawal whose compensation
+// is exactly 0 is a real transaction. A deposit whose capacity is wholly occupied has no free
+// capacity and earns nothing (docs/DAO_CALCULATIONS.md: compensation is on the free capacity):
+// mainnet's 0xec4dbbb9…923e60, block 4,965,569, a 102 CKB request cell (occupied 102 B) withdrawn
+// with `compensation: "0"`. The model refused it ("DAO compensation 0 is not positive"), and What
+// moved and the lede could not be read (31 of 11,000 DAO rows). Zero is a fact; a negative
+// compensation is the violation.
+describe('a Nervos DAO withdrawal that earned nothing (part A)', () => {
+  const tx = zeroCompensation as unknown as {
+    hash: string;
+    fee: string;
+    activity: Pick<GlobalActivity, 'participants' | 'protocolActions'>;
+  };
+
+  it('lets nothing enter the CKB flow: its owner paid the fee, no compensation end (0xec4dbbb9…3e60)', () => {
+    const flows = txFlows({
+      hash: tx.hash,
+      activity: tx.activity,
+      fee: tx.fee,
+      compensation: BigInt(0),
+    });
+    expect(flows.map((f) => f.key)).toEqual(['ckb']);
+    expect(amounts(flows[0].from)).toEqual([
+      ['party', tx.activity.participants[0].address!.slice(-6), '505'],
+    ]);
+    expect(amounts(flows[0].to)).toEqual([['miner', 'miner', '505']]);
+    expect(flows[0].from.some((e) => e.t === 'compensation')).toBe(false);
+  });
+
+  it('refuses a negative compensation, naming the transaction and its terms', () => {
+    expect(() =>
+      txFlows({
+        hash: HASH,
+        activity: activity([party('aaaaaa', '-600')]),
+        fee: '505',
+        compensation: BigInt(-95),
+      })
+    ).toThrow(
+      `${HASH}: the Nervos DAO withdrawals' compensation is -95 shannons, below zero (fee 505)`
     );
   });
 });

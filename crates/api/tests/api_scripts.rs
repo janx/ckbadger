@@ -6925,6 +6925,293 @@ async fn a_live_type_id_cell_that_is_not_code_is_retired_custody_and_resolves_no
     }
 }
 
+/// One code cell of the same-block Type ID fixtures: the version it holds,
+/// its block and creating transaction's index, the byte its lock args repeat
+/// (the holder), and the transaction that consumed it (block, index), if any.
+struct SameBlockCell {
+    version: [u8; 32],
+    block: i64,
+    tx_index: i32,
+    holder: u8,
+    consumed_by: Option<(i64, i32)>,
+}
+
+/// A family whose versions' code cells all stand under one Type ID, each
+/// version with one `type_id_deployments` entry a block it created a cell in
+/// (as the indexer writes them: one a version, Type ID and block). A cell
+/// with no consumer is live and holds the Type ID's code; with none live the
+/// reference is retired. Answers the family's detail.
+async fn same_block_type_id_family(
+    name: &str,
+    versions: &[[u8; 32]],
+    cells: &[SameBlockCell],
+) -> serde_json::Value {
+    let store = test_store();
+    let mut blocks: Vec<i64> = cells
+        .iter()
+        .flat_map(|cell| std::iter::once(cell.block).chain(cell.consumed_by.map(|(b, _)| b)))
+        .collect();
+    blocks.sort_unstable();
+    blocks.dedup();
+    seed_block_headers_at(
+        &store,
+        &blocks
+            .iter()
+            .map(|block| (*block, 1_700_000_000_000 + block * 1_000))
+            .collect::<Vec<_>>(),
+    );
+    for block in &blocks {
+        set_script_fixture_block_tx_count(&store, *block, 5);
+    }
+    let secp: [u8; 32] = default_lock_code_hash().try_into().unwrap();
+    let args = [0x6a; 32];
+    let reference = compute_script_hash(&ckbadger_store::keys::TYPE_ID_CODE_HASH, 1, &args);
+    let id = name.to_lowercase().replace(' ', "-");
+    let tx_of = |block: i64, index: i32| {
+        let mut hash = [block as u8; 32];
+        hash[0] = 0xb0 + index as u8;
+        hash
+    };
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_script_family(
+        &id,
+        &ScriptFamilyInfo {
+            family_id: id.clone(),
+            name: name.to_string(),
+            versions_count: versions.len() as i64,
+            ..Default::default()
+        },
+    );
+    batch.put_script_family_by_name(name, &id);
+    for version in versions {
+        let mut entries: Vec<(Vec<u8>, i64)> = cells
+            .iter()
+            .filter(|cell| &cell.version == version)
+            .map(|cell| (reference.clone(), cell.block))
+            .collect();
+        entries.dedup();
+        batch.put_script_version_by_family(&id, version);
+        batch.put_script_version(
+            version,
+            &ScriptVersionInfo {
+                version_hash: version.to_vec(),
+                family_id: Some(id.clone()),
+                name: Some(name.to_string()),
+                registered_references: vec![(reference.clone(), 1)],
+                type_id_deployments: entries,
+                canonical_reference_hash: Some(reference.clone()),
+                canonical_hash_type: Some(1),
+                ..Default::default()
+            },
+        );
+    }
+    batch.put_script_reference_info(
+        1,
+        &reference,
+        &ScriptReferenceInfo {
+            reference_hash: reference.clone(),
+            hash_type: 1,
+            ..Default::default()
+        },
+    );
+    for cell in cells {
+        let tx = tx_of(cell.block, cell.tx_index);
+        let payload = LiveCellInfo {
+            capacity: 100_00000000,
+            lock_code_hash: secp,
+            lock_hash_type: 1,
+            lock_args: vec![cell.holder; 20],
+            type_code_hash: Some(ckbadger_store::keys::TYPE_ID_CODE_HASH),
+            type_hash_type: Some(1),
+            type_args: Some(args.to_vec()),
+            data_size: 32,
+            udt_amount: None,
+            data_hash: Some(cell.version),
+        };
+        match cell.consumed_by {
+            Some((block, index)) => {
+                batch.put_consumed_cell(&tx, 0, &payload, cell.block, block, index);
+                if !cells
+                    .iter()
+                    .any(|other| (other.block, other.tx_index) == (block, index))
+                {
+                    // a consumer that leaves no code cell under the Type ID
+                    put_canonical_script_tx(&mut batch, &tx_of(block, index), block, index, 1);
+                }
+            }
+            None => {
+                batch.put_cell(&tx, 0, &payload, cell.block);
+                batch.put_cell_by_type(&reference, cell.block, &tx, 0);
+                batch.put_live_code_cell(
+                    &reference,
+                    &tx,
+                    0,
+                    &code_cell_row(&cell.version, true, &secp, 1, &[cell.holder; 20]),
+                );
+                batch.put_script_reference_to_version(1, &reference, &cell.version);
+            }
+        }
+        batch.put_cell_by_data_hash(
+            &cell.version,
+            cell.block,
+            &tx,
+            0,
+            code_cell_place(
+                u32::try_from(cell.tx_index).unwrap(),
+                1_700_000_000_000 + cell.block * 1_000,
+            ),
+        );
+        put_canonical_script_tx(&mut batch, &tx, cell.block, cell.tx_index, 1);
+    }
+    batch.commit().unwrap();
+    let app = create_router(test_config(store)).await;
+    let (status, detail) = get_json(&app, &format!("/scripts/{}", name.replace(' ', "%20"))).await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    detail
+}
+
+/// A history's events as (event, block, transaction index, the code cell's
+/// creating block and index, its holder's lock args byte), in the answer's
+/// order.
+fn same_block_events(detail: &serde_json::Value) -> Vec<(String, i64, i64, String, String)> {
+    detail["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| {
+            (
+                event["event"].as_str().unwrap().to_string(),
+                event["blockNumber"].as_i64().unwrap(),
+                event["txIndex"].as_i64().unwrap(),
+                event["codeCellTxHash"].as_str().unwrap()[2..6].to_string(),
+                event["custody"]["lockArgs"].as_str().unwrap()[2..4].to_string(),
+            )
+        })
+        .collect()
+}
+
+/// Polish lane H3, fix round 2 (READ-H3-2 R1): a script's history marks EVERY
+/// code cell of its version under a Type ID "deployed" by `type`, with its
+/// consumption, also a second cell of the same block (one entry stands for
+/// both). Block 10: transaction 1 creates the code cell under holder 0x01,
+/// transaction 2 spends it and re-creates the same code under holder 0x02 (a
+/// new lock); block 12 spends that cell and leaves none (the reference is
+/// retired). Holders 0x01 then 0x02, retired at block 12. Since the shared
+/// pairing (`8e1d4b6b`) the history marked only the first cell: holder 0x01
+/// alone, "retired" at block 10.
+#[tokio::test]
+async fn a_scripts_history_marks_a_same_block_re_creation_and_its_consumption() {
+    let version = [0x6b; 32];
+    let detail = same_block_type_id_family(
+        "Entry Recreated",
+        &[version],
+        &[
+            SameBlockCell {
+                version,
+                block: 10,
+                tx_index: 1,
+                holder: 0x01,
+                consumed_by: Some((10, 2)),
+            },
+            SameBlockCell {
+                version,
+                block: 10,
+                tx_index: 2,
+                holder: 0x02,
+                consumed_by: Some((12, 0)),
+            },
+        ],
+    )
+    .await;
+    let event = |e: &str, block: i64, index: i64, cell: &str, holder: &str| {
+        (
+            e.to_string(),
+            block,
+            index,
+            cell.to_string(),
+            holder.to_string(),
+        )
+    };
+    assert_eq!(
+        same_block_events(&detail),
+        vec![
+            event("deployed", 10, 1, "b10a", "01"),
+            event("consumed", 10, 2, "b10a", "01"),
+            event("deployed", 10, 2, "b20a", "02"),
+            event("consumed", 12, 0, "b20a", "02"),
+        ],
+        "{detail}"
+    );
+    assert_eq!(
+        detail["references"][0]["custody"]["class"], "retired",
+        "{detail}"
+    );
+}
+
+/// Polish lane H3, fix round 2 (READ-H3-2 R1): a return to a version in the
+/// same block. Block 20: v1 under holder 0x01 (transaction 1), v2 under 0x02
+/// (transaction 2, spending it), v1 again under 0x03 (transaction 3, spending
+/// that), live. Every cell is "deployed" by `type` and the two spent ones are
+/// "consumed": holders 0x01, 0x02, 0x03, the last holding the code. Since the
+/// shared pairing the history dropped the return (v1's entry stood for its
+/// first cell only): 0x02 read as the holder.
+#[tokio::test]
+async fn a_scripts_history_marks_a_same_block_return_and_its_holder() {
+    let (v1, v2) = ([0x7b; 32], [0x7c; 32]);
+    let detail = same_block_type_id_family(
+        "Entry Returned",
+        &[v1, v2],
+        &[
+            SameBlockCell {
+                version: v1,
+                block: 20,
+                tx_index: 1,
+                holder: 0x01,
+                consumed_by: Some((20, 2)),
+            },
+            SameBlockCell {
+                version: v2,
+                block: 20,
+                tx_index: 2,
+                holder: 0x02,
+                consumed_by: Some((20, 3)),
+            },
+            SameBlockCell {
+                version: v1,
+                block: 20,
+                tx_index: 3,
+                holder: 0x03,
+                consumed_by: None,
+            },
+        ],
+    )
+    .await;
+    let event = |e: &str, block: i64, index: i64, cell: &str, holder: &str| {
+        (
+            e.to_string(),
+            block,
+            index,
+            cell.to_string(),
+            holder.to_string(),
+        )
+    };
+    assert_eq!(
+        same_block_events(&detail),
+        vec![
+            event("deployed", 20, 1, "b114", "01"),
+            event("consumed", 20, 2, "b114", "01"),
+            event("deployed", 20, 2, "b214", "02"),
+            event("consumed", 20, 3, "b214", "02"),
+            event("deployed", 20, 3, "b314", "03"),
+        ],
+        "{detail}"
+    );
+    assert_ne!(
+        detail["references"][0]["custody"]["class"], "retired",
+        "{detail}"
+    );
+}
+
 /// Lane "scripts list", round 2, item 6: a code cell's creation place and
 /// time have one source in the API, its code index row. A family whose code
 /// cell has its index row and NO header at its creating block answers its

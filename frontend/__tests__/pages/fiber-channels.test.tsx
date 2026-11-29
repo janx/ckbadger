@@ -396,7 +396,12 @@ describe('Fiber channel phone row (board L8)', () => {
   // lock hashes at the row size and the arrow between them, so the pair never wraps; and the
   // flexible column is the last, the lifetime, read from its left, so the room the container gives
   // beyond the sum stands at the row's end, not between the parties and their capacity (it was
-  // the parties', one party at its minimum).
+  // the parties', one party at its minimum). Re-pinned on purpose (lane Y, Y3; board 10, ask 1,
+  // ruled as recommended, B: "表还是这么宽，但底色和分隔线到列结束的地方就停"): the table is as
+  // wide as its columns' sum, each column its budget, so its head band and its rules end where the
+  // lifetime ends and the room stands after the table, still never between the parties and their
+  // capacity (the lifetime was the flexible column, `auto`, and the band and 33 rules ran 400 px
+  // past it into nothing).
   it('budgets every column from what it holds and changes form at their sum (F3-e)', async () => {
     const at = (text: string, px: number) => (text.length * px * 3) / 5; // 0.6 em, as textPx
     const ceil = (px: number) => Math.ceil(Math.round(px * 100) / 100);
@@ -421,7 +426,9 @@ describe('Fiber channel phone row (board L8)', () => {
     const table = await screen.findByRole('table', { name: 'Open channels' });
     const cols = Array.from(table.querySelectorAll('col')).map((c) => (c as HTMLElement).style);
     expect(cols.map((c) => Number.parseFloat(c.minWidth))).toEqual(budgets);
-    expect(cols.map((c) => c.width)).toEqual(['204px', '325px', '138px', '100px', 'auto']);
+    expect(cols.map((c) => c.width)).toEqual(['204px', '325px', '138px', '100px', '76px']);
+    expect(table).not.toHaveClass('w-full');
+    expect(Number.parseFloat(table.style.width)).toBe(sum);
     // the lifetime reads from its left (not a numeric column), so the room stands after it
     const lifetime = within(table).getByText('3m 20s').closest('td')!;
     expect(lifetime).not.toHaveClass('text-right');

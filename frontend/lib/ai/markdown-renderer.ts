@@ -14,7 +14,7 @@ import {
   type GlobalActivityFilter,
   type RowItem,
   type GraphResponse,
-  type HardforkTimelineResponse,
+  type HardforkEventsResponse,
   type MinerDistributionResponse,
   type MostUtilizedAssetsChartResponse,
   type MostUtilizedScriptsChartResponse,
@@ -40,6 +40,7 @@ import { formatBlockNumber } from '@/lib/format-block';
 import { analyzeWitness, buildScriptGroupLens, inferWitnessInsights } from '@/lib/witness-analysis';
 import { identityWords } from '@/lib/identity-words';
 import { committedOnText } from '@/lib/proposal-words';
+import { mnftTokenName } from '@/lib/mnft-name';
 import { assetsListParams, listSort, viewOf } from '@/lib/inventory-view';
 
 const DEFAULT_LIMIT = 20;
@@ -625,7 +626,7 @@ function renderGraphSummary(graph: GraphResponse) {
   );
 }
 
-function renderHardforkTimeline(data: HardforkTimelineResponse) {
+function renderHardforkTimeline(data: HardforkEventsResponse) {
   return [
     '## Network',
     '',
@@ -768,7 +769,8 @@ export async function renderMarkdownPage(
       return { status: 200, body };
     }
     case 'hardforks': {
-      const hardforks = await api.getHardforks({ network: resolveActiveNetwork() });
+      // the events alone: this document renders the network and the events, not the lanes
+      const hardforks = await api.getHardforkEvents({ network: resolveActiveNetwork() });
       const body = buildMarkdownDocument(buildMeta(page.pathname, page.kind, origin), [
         '# Hardforks',
         '',
@@ -1395,7 +1397,9 @@ export async function renderMarkdownPage(
         api.getMnftItemActivities(page.objectId, { limit, cursor, action }),
       ]);
       const body = buildMarkdownDocument(buildMeta(page.pathname, page.kind, origin), [
-        `# mNFT ${hashShort(item.nftId, 14, 12)}`,
+        // the token by the one writer of its name, as its page's h1 (polish lane Z's fix round,
+        // READ-Z Z-5: "# mNFT 0x…" was a second writer); its id is the Token table's first row
+        `# ${mnftTokenName(item.class.name, item.tokenIndex)}`,
         '',
         '## Token',
         '',

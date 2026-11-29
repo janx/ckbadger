@@ -21,7 +21,7 @@ vi.mock('@/lib/api', () => ({
     getMostUtilizedScriptsChart: vi.fn(),
     getHashRateChart: vi.fn(),
     getNetworkStats: vi.fn(),
-    getHardforks: vi.fn(),
+    getHardforkEvents: vi.fn(),
     getBlocksByDay: vi.fn(),
   },
 }));
@@ -36,8 +36,8 @@ describe('chart wording and marks (CH-19, CH-21)', () => {
     vi.mocked(api.getNetworkStats).mockResolvedValue({
       syncStatus: { chartDataMayBeIncomplete: false },
     } as Awaited<ReturnType<typeof api.getNetworkStats>>);
-    vi.mocked(api.getHardforks).mockResolvedValue({ events: [] } as unknown as Awaited<
-      ReturnType<typeof api.getHardforks>
+    vi.mocked(api.getHardforkEvents).mockResolvedValue({ events: [] } as unknown as Awaited<
+      ReturnType<typeof api.getHardforkEvents>
     >);
     stubChartWidth(1232);
   });

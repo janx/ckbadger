@@ -25,7 +25,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
     getBlockProposalFees: vi.fn(),
     getTransactions: vi.fn(),
     getBlockProposals: vi.fn(),
-    getHardforks: vi.fn(),
+    getHardforkEvents: vi.fn(),
     getGlobalActivities: vi.fn(),
   },
   isNotFoundApiError: () => false,
@@ -51,7 +51,7 @@ beforeEach(() => {
   vi.mocked(api.getBlockProposals).mockResolvedValue(proposalsAnswer(0, []));
   vi.mocked(api.getBlockProposalFees).mockResolvedValue(genesisProposalFees);
   vi.mocked(api.getBlockUncle).mockRejectedValue(new Error('genesis has no uncles'));
-  vi.mocked(api.getHardforks).mockRejectedValue(new Error('genesis activates no hardfork'));
+  vi.mocked(api.getHardforkEvents).mockRejectedValue(new Error('genesis activates no hardfork'));
 });
 
 describe('the genesis block page', () => {

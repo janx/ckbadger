@@ -20,7 +20,7 @@ vi.mock('@/lib/api', async () => {
     api: {
       ...methods,
       getNetworkStats: vi.fn(async () => ({ syncStatus: { chartDataMayBeIncomplete: false } })),
-      getHardforks: vi.fn(async () => ({ events: [] })),
+      getHardforkEvents: vi.fn(async () => ({ events: [] })),
     },
   };
 });

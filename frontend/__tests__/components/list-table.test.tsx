@@ -128,6 +128,42 @@ describe('ListTable measures its container (R1, R7)', () => {
     expect(screen.queryByTestId('phone-row')).toBeNull();
   });
 
+  // Lane Y (Y3; board 10, ask 1, ruled as recommended: "表还是这么宽，但底色和分隔线到列结束的地方就
+  // 停，不往空处画线"): a table drawn as wide as its columns. Its head band (each head's ground) and
+  // its row rules (each row's border) are its own, so they end where its last column ends, in the
+  // full table and in the narrower one; a column's `width` is its budget there, never `auto`. The
+  // default is the frame's width, unchanged.
+  it('draws a table as wide as its columns, its head band and rules ending with them (Y3)', () => {
+    stubChartWidth(1232);
+    const { unmount } = render(table({ width: 'columns' }));
+    const t = screen.getByRole('table', { name: 'Holdings' });
+    expect(t).not.toHaveClass('w-full');
+    expect(t).toHaveClass('table-fixed');
+    expect(t).toHaveStyle({ width: '420px', minWidth: '420px' });
+    expect(
+      Array.from(t.querySelectorAll('col')).map((c) => (c as HTMLElement).style.width)
+    ).toEqual(['180px', '240px']);
+    // the band and the rules are the table's heads and rows, nothing outside it
+    expect(t.querySelectorAll('th')).toHaveLength(2);
+    for (const tr of Array.from(t.querySelectorAll('tbody tr'))) expect(tr).toHaveClass('border-b');
+    unmount();
+    stubChartWidth(300);
+    const { unmount: drop } = render(table({ width: 'columns', narrowColumns: NARROW }));
+    expect(screen.getByRole('table', { name: 'Holdings' })).toHaveStyle({ width: '280px' });
+    drop();
+    stubChartWidth(1232);
+    render(table());
+    expect(screen.getByRole('table', { name: 'Holdings' })).toHaveClass('w-full');
+    expect(() =>
+      render(
+        table({
+          width: 'columns',
+          columns: [{ ...COLUMNS[0], width: 'auto' }, COLUMNS[1]],
+        })
+      )
+    ).toThrow(/as wide as its columns.*name.*auto/);
+  });
+
   it('never wraps the table in a sideways scroller nor hides a form behind a breakpoint', () => {
     stubChartWidth(608);
     const { container } = render(table());

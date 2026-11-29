@@ -8,12 +8,7 @@ import type {
   SporeDobDecoded,
 } from '@/lib/api';
 import { apiBaseFor, resolveActiveNetwork } from '@/lib/active-network';
-import {
-  LANE_BANDS,
-  ObjectGeneLanes,
-  laneFolds,
-  type RunCount,
-} from '@/components/asset/object-gene-lanes';
+import { ObjectGeneLanes, type RunCount } from '@/components/asset/object-gene-lanes';
 import { SectionDisclosure } from '@/components/ui/section-disclosure';
 import { SequencingGel } from '@/components/ui/sequencing-gel';
 import { TerminalPanel, TerminalPanelContent } from '@/components/ui/terminal-panel';
@@ -363,18 +358,15 @@ export function ObjectGeneticsView({
                       lane and band of two marks); the tick at the start of this object's band named,
                       by no colour: the gel's overlay ink is pale by night, dark by day (third fix
                       round, the lead's item h); a run's lane is its own combination alone (how the
-                      others split is not read) */}
-                {/* and the band of a lane's rarest variants past LANE_BANDS, where one is drawn
-                    (seventh round, READ-M6 M6-8: the folded band had no word) */}
+                      others split is not read). Polish lane Z, Z2: a lane's rarest variants are drawn
+                      as the thin bands they are, so the clause that named their one band is gone
+                      (the owner's ruling); and the bands are its variants', never "a band one of its
+                      variants": where a lane is narrow a band of its rarest holds several, and no
+                      word counts the bands drawn as variants */}
                 <p className="text-text text-small max-w-measure">
-                  A lane is one gene, a band one of its variants, as wide as its share
+                  A lane is one gene, its variants’ bands as wide as their shares
                   {lanes.rows.some((row) => row.genes.length > 1) &&
                     '; a run’s lane, the objects that carry all its values'}
-                  {lanes.rows.some(laneFolds) && (
-                    <>
-                      ; past {unitText(formatCount(LANE_BANDS, 'variant'))}, the rarest are one band
-                    </>
-                  )}
                   ; this object’s band is lit, from its tick.
                 </p>
               </>

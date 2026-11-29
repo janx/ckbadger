@@ -3,7 +3,7 @@
 // figure with its bar": the bar's numerator IS the figure, its whole the figure's own denominator.
 import { describe, expect, it } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
-import { FigureBar } from '@/components/ui/figure-bar';
+import { FigureBar, FigureTrack } from '@/components/ui/figure-bar';
 
 const fill = (track: Element) =>
   Array.from(track.querySelectorAll<HTMLElement>('[data-part]')).map((p) =>
@@ -140,5 +140,49 @@ describe('FigureBar', () => {
       />
     );
     expect(screen.queryByRole('img')).toBeNull();
+  });
+});
+
+// Lane Y (Y2): the bar alone, for a fact that draws its value's split under its figures (an
+// identity's CKB held in its cell, its "ckb held" section merged into the head's fact): the same
+// track FigureBar draws, the same shares as its accessible name, the same refusals.
+describe('FigureTrack', () => {
+  const parts = (occupied: bigint, free: bigint) => [
+    { key: 'occupied', label: 'occupied', value: occupied, color: 'red' },
+    { key: 'free', label: 'free', value: free, color: 'blue' },
+  ];
+  it('draws each part to scale of its whole, the pair’s shares its name (a pair reads as 100)', () => {
+    render(
+      <FigureTrack
+        label="CKB held in its cell"
+        value={BigInt(22899997627)}
+        of={BigInt(22899997627)}
+        parts={parts(BigInt(22800000000), BigInt(99997627))}
+        className="mt-2"
+      />
+    );
+    const track = screen.getByRole('img');
+    expect(track).toHaveAccessibleName('CKB held in its cell: occupied 99.56%, free 0.44%');
+    expect(track).toHaveAttribute('data-figure-track');
+    expect(track).toHaveClass('mt-2', 'h-2', 'w-full');
+    const widths = fill(track);
+    expect(widths[0] + widths[1]).toBeCloseTo(100, 9);
+    expect(widths[0]).toBeCloseTo(99.5633, 3);
+  });
+  it('refuses parts that are not its figure, and draws nothing of a whole of nothing', () => {
+    expect(() =>
+      render(
+        <FigureTrack
+          label="CKB held in its cell"
+          value={BigInt(100)}
+          of={BigInt(100)}
+          parts={parts(BigInt(61), BigInt(40))}
+        />
+      )
+    ).toThrow(/parts add up to 101, the figure is 100/);
+    const { container } = render(
+      <FigureTrack label="x" value={BigInt(0)} of={BigInt(0)} parts={parts(BigInt(0), BigInt(0))} />
+    );
+    expect(container.querySelector('[data-figure-track]')).toBeNull();
   });
 });

@@ -5,6 +5,9 @@ import {
   IdentityPositioning,
   IdentityStatusBadge,
   identityNameParts,
+  ledeStates,
+  type IdentityStandard,
+  type IdentityState,
 } from '@/components/identity/identity-header';
 
 describe('identity header (ID-C5 / ID-C10 / ID-BC1)', () => {
@@ -158,5 +161,48 @@ describe('IdentityPositioning for a whole collection (ID-COL-5)', () => {
     expect(
       screen.getByText('Each .bit name and everything about it live in one CKB cell.')
     ).toBeInTheDocument();
+  });
+});
+
+// Lane Y (Y2; the closing review's P1-6, D's patterns): what an identity's lede says beside what it
+// is, so its head's facts do not say it again. Read from the sentence each state draws: a sentence
+// that says no cell holds it now, that it has no expiry, that a .bit Cell's account is gone, and
+// one that does not.
+describe('ledeStates: what the lede says that a fact would say again (lane Y, Y2)', () => {
+  const sentence = (standard: IdentityStandard, state: IdentityState, accountGone = false) => {
+    const { unmount } = render(
+      <IdentityPositioning standard={standard} state={state} accountGone={accountGone} />
+    );
+    const text = screen.getByTestId('identity-state-sentence').textContent ?? '';
+    unmount();
+    return text;
+  };
+  const cases: [IdentityStandard, IdentityState, boolean][] = [
+    ['dotbit', 'live', false],
+    ['dotbit', 'expired', false],
+    ['dotbit', 'ended', false],
+    ['bit_cell', 'live', false],
+    ['bit_cell', 'expired', false],
+    ['bit_cell', 'expired', true],
+    ['bit_cell', 'ended', false],
+    ['did_ckb', 'live', false],
+    ['did_ckb', 'ended', false],
+    ['dotcell', 'active', false],
+    ['dotcell', 'grace', false],
+    ['dotcell', 'free', false],
+    ['dotcell', 'ended', false],
+  ];
+  it.each(cases)(
+    '%s %s (account gone: %s): its flags are what its sentence says',
+    (standard, state, gone) => {
+      const says = ledeStates(standard, state, gone);
+      const text = sentence(standard, state, gone);
+      expect(/no (CKB )?cell holds/.test(text)).toBe(says.noLiveCell);
+      expect(/no expiry/.test(text)).toBe(says.noExpiry);
+      expect(/account is no longer live/.test(text)).toBe(says.accountGone);
+    }
+  );
+  it('refuses an account gone where the lede has no such sentence', () => {
+    expect(() => ledeStates('dotbit', 'expired', true)).toThrow(/account gone/);
   });
 });

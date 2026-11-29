@@ -135,3 +135,29 @@ describe('protocolActionMeta — the owner of a DAO step', () => {
     ).toThrow('dao:withdraw_complete metadata.lockHash "24" is not a lock hash');
   });
 });
+
+// Polish lane W, part A: a Nervos DAO withdrawal of a wholly occupied deposit earns 0 (mainnet's
+// 0xec4dbbb9…923e60: `compensation: "0"`), a fact read as it is; an amount below zero is no
+// amount the indexer writes for a DAO step, refused with the step named.
+describe('protocolActionMeta — a DAO amount is never below zero', () => {
+  it('reads a compensation of 0 as the fact it is', () => {
+    expect(
+      protocolActionMeta(
+        pa({
+          capacity: '10200000000',
+          compensation: '0',
+          lockHash: 'c697aade9c6d7f44b23579d14e0a5b1700b3724e2f1a0739a8fcbb1623f689d2',
+        })
+      ).compensation
+    ).toBe(BigInt(0));
+  });
+
+  it('refuses a negative compensation or capacity of a DAO step', () => {
+    expect(() => protocolActionMeta(pa({ capacity: '10200000000', compensation: '-1' }))).toThrow(
+      'dao:withdraw_complete metadata.compensation -1 is below zero'
+    );
+    expect(() => protocolActionMeta(pa({ capacity: '-10200000000', compensation: '0' }))).toThrow(
+      'dao:withdraw_complete metadata.capacity -10200000000 is below zero'
+    );
+  });
+});

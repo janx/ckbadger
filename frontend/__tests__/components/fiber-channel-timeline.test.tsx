@@ -40,9 +40,13 @@ describe('FiberChannelTimeline ("On chain, in three steps", FF-C4)', () => {
       expect(screen.getByText(label)).toBeInTheDocument();
     expect(screen.getByText('#15,564,812 · 2025-03-06')).toBeInTheDocument();
     expect(screen.getByText('#15,643,185 · 2025-03-15')).toBeInTheDocument();
-    // re-pinned on purpose (polish lane H, 2.3): the segment says its length; that payments are
-    // off chain is said once in tier 1, by the lede or the splits' caption
-    expect(screen.getByText('open 8d 3h')).toBeInTheDocument();
+    // re-pinned on purpose (polish lane H, 2.3): that payments are off chain is said once in tier
+    // 1, by the lede or the splits' caption. Re-pinned on purpose again (lane Y, Y2; B7: "12d 3h"
+    // four times): the segment is drawn between its two dated points and says no length; how
+    // long it was open is the page's lede's ("Force-closed 8d 3h after it opened; …"), and the
+    // svg's accessible name keeps it (it read "open 8d 3h")
+    expect(svg).not.toHaveTextContent(/8d 3h/);
+    expect(svg.querySelector('[data-segment="open"] + text')).toBeNull();
     expect(screen.queryByText('6 epochs')).toBeNull();
     const xs = Array.from(svg.querySelectorAll('[data-point]')).map((p) =>
       Number(p.getAttribute('cx'))
@@ -60,7 +64,9 @@ describe('FiberChannelTimeline ("On chain, in three steps", FF-C4)', () => {
     const { container } = render(
       <FiberChannelTimeline channel={openChannel as FiberChannelDetail} />
     );
-    expect(screen.getByText('open 3m 20s so far')).toBeInTheDocument();
+    // re-pinned on purpose (lane Y, Y2): no length on the segment, the lede's "Open for 3m 20s"
+    // says it (it read "open 3m 20s so far")
+    expect(container.querySelector('svg')).not.toHaveTextContent(/3m 20s|so far/);
     expect(screen.getByText('tip')).toBeInTheDocument();
     expect(container.querySelector('svg')).toHaveAttribute(
       'aria-label',
