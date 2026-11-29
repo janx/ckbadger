@@ -108,15 +108,20 @@ function balanceTracks(itemsDrawn: boolean) {
   };
 }
 
+/**
+ * What the Net row's CKB sum is, by its note (`balanceNet`). In the table each stands on one line
+ * set right under the sum (closing P2-20), with the CKB track's 180 px and, to its left, the gap and
+ * the Participant track less the row's name "Net" and a gap: 344.8 px at the body step its cells
+ * inherit. The longest, 37 glyphs, is 310.8 px.
+ */
+const NET_NOTES: Readonly<Record<ReturnType<typeof balanceNet>['note'], string>> = {
+  fee: 'paid to the miner',
+  'no-fee': 'no fee: nothing paid to the miner',
+  compensation: 'Nervos DAO compensation, less the fee',
+};
+
 function netNote(note: ReturnType<typeof balanceNet>['note']): string {
-  switch (note) {
-    case 'fee':
-      return 'paid to the miner';
-    case 'no-fee':
-      return 'no fee: nothing paid to the miner';
-    case 'compensation':
-      return 'Nervos DAO compensation, less the fee';
-  }
+  return NET_NOTES[note];
 }
 
 /**
@@ -136,7 +141,12 @@ function NetCkb({ net, form }: { net: ReturnType<typeof balanceNet>; form: 'colu
       ) : (
         <CkbAmount form={form} shannons={net.ckb} tone="plain" />
       )}
-      <span data-net-note="" className="text-text block">
+      {/* in the table one line set right under the sum, reaching left over the Net row's empty
+          participant room (NET_NOTES); in a card the sum's second line */}
+      <span
+        data-net-note=""
+        className={cn('text-text block', form === 'column' && 'whitespace-nowrap')}
+      >
         {netNote(net.note)}
       </span>
     </>
@@ -276,7 +286,9 @@ export function BalanceChanges({
                       <span role="cell" className="text-text-dim">
                         Net
                       </span>
-                      <span role="cell" className="text-right">
+                      {/* its items set at the cell's end: a note wider than the track reaches
+                          left, never into the bytes */}
+                      <span role="cell" className="flex flex-col items-end text-right">
                         <NetCkb net={n} form="column" />
                       </span>
                       <span role="cell" className="whitespace-nowrap text-right tabular-nums">

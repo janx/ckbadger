@@ -484,6 +484,56 @@ describe('BalanceChanges · each cell of the Net row says what its column holds 
       expect(row.style.gridTemplateColumns.split(/ (?![^(]*\))/)).toHaveLength(3);
   });
 
+  // The note under a sum in the table's 180 px CKB track wrapped: "Nervos DAO / compensation, less
+  // / the fee" took three lines (the lane's own look at 0xdebfaaac…). It stands on one line, set
+  // right under the sum, reaching left over the Net row's empty participant room: the CKB track,
+  // the gap and the Participant track, less "Net" and a gap.
+  it('sets every note on one line under the sum, in the room the Net row leaves it', () => {
+    stubChartWidth(912);
+    const a = activity();
+    const cases: [string, bigint | null, string][] = [
+      ['64119', null, '0'],
+      ['0', null, '64119'],
+      // the parties' changes sum to minus the fee; with these shifts, to 0 and to compensation
+      // less the fee
+      ['64119', BigInt(100000000000), '100000000000'],
+    ];
+    const notes: string[] = [];
+    for (const [fee, compensation, shift] of cases) {
+      const parties = a.participants.map((p, i) =>
+        i === 0 ? { ...p, ckbDelta: String(BigInt(p.ckbDelta) + BigInt(shift)) } : p
+      );
+      const { unmount } = render(
+        <BalanceChanges
+          activity={activityRead({ ...a, participants: parties })}
+          fee={fee}
+          compensation={compensation}
+        />
+      );
+      const net = screen.getByTestId('tx-balance-net');
+      const [party, ckb] = net.style.gridTemplateColumns.split(' ').map((t) => parseFloat(t));
+      const room = ckb + 16 + party - textPx('Net'.length, fontPx('body')) - 16;
+      const cell = within(net).getAllByRole('cell')[1];
+      expect(cell).toHaveClass('flex', 'flex-col', 'items-end');
+      const note = cell.querySelector<HTMLElement>('[data-net-note]')!;
+      expect(note).toHaveClass('whitespace-nowrap');
+      expect(textPx(note.textContent!.length, fontPx('body'))).toBeLessThanOrEqual(room);
+      notes.push(note.textContent!);
+      unmount();
+    }
+    expect(notes).toEqual([
+      'paid to the miner',
+      'no fee: nothing paid to the miner',
+      'Nervos DAO compensation, less the fee',
+    ]);
+    // a card's note wraps as its line does
+    vi.unstubAllGlobals();
+    renderAt(358);
+    expect(screen.getByTestId('tx-balance-net').querySelector('[data-net-note]')).not.toHaveClass(
+      'whitespace-nowrap'
+    );
+  });
+
   it.each([358, 608])(
     'writes the sum with its note in the card, the bytes apart, at %i px',
     (w) => {
