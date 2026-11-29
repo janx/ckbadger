@@ -277,6 +277,8 @@ const DECIDED: Reads = {
   // tile's words read into its plain key (lane U, U2: cells of one lock whose words differ, a change
   // output beside another, are no group)
   'components/transaction/transaction-cell-tiles.tsx': { 'api name': 3 },
+  // the sheets' height model counts the glyphs of a tile's decided words (lane U fix round, F2)
+  'components/transaction/tx-sheet-height.ts': { 'api name': 1 },
 };
 /**
  * Known writers outside the decision. The second round's six: 1 cell versions, 2 item evidence,
@@ -508,11 +510,13 @@ describe('a lock’s words have one writer (lane B4)', () => {
   // the decision reads a called lock's name itself, so the activity row and the AI view, which
   // fed it one read each, read none: 18 reads in 13 files
   // Re-pinned on purpose (lane U, U2; renamed, it was "18 reads in 13 files"): a tile's decided
-  // words read into its plain key, the third read of transaction-cell-tiles.tsx
-  it('pins the totals: 19 reads in 13 files, and no known writer', () => {
+  // words read into its plain key, the third read of transaction-cell-tiles.tsx. Re-pinned on
+  // purpose (lane U fix round, F2; renamed, it was "19 reads in 13 files"): the height model counts
+  // a tile's decided words
+  it('pins the totals: 20 reads in 14 files, and no known writer', () => {
     const all = merged(FEEDS, DECIDED, KNOWN);
-    expect(Object.keys(all)).toHaveLength(13);
-    expect(total(all)).toBe(19);
+    expect(Object.keys(all)).toHaveLength(14);
+    expect(total(all)).toBe(20);
     expect(Object.keys(KNOWN)).toHaveLength(0);
     expect(total(KNOWN)).toBe(0);
   });

@@ -127,7 +127,8 @@ function labelPx(cell: CellTileData): number {
 /** The owner's row: the address at the row size and the lock's words. */
 function ownerRowPx(cell: CellTileData, bound: HeightBound): number {
   const owner = small(shortChars(SHORT_FORMS.row.address));
-  const lock = cell.lockKind === null ? null : small(cell.lockKind.length);
+  const words = cell.lockKind;
+  const lock = words === null ? null : small(words.length);
   return Math.max(STONE_MARK_PX, textRowPx(owner, lock, bound));
 }
 
