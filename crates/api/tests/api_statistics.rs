@@ -915,6 +915,347 @@ async fn hardforks_exposes_earliest_indexed_code_cell_per_named_script_version()
     );
 }
 
+/// The Type ID type script of the fixtures' binding tests: `type`, TYPE_ID's
+/// code hash, `args`; its hash is the reference a script names by `type`.
+fn type_id_script(args: &[u8]) -> ([u8; 32], Vec<u8>) {
+    let code_hash: [u8; 32] =
+        hex::decode("00000000000000000000000000000000000000000000000000545950455f4944")
+            .unwrap()
+            .try_into()
+            .unwrap();
+    (code_hash, args.to_vec())
+}
+
+/// One indexed block of the binding fixtures: its header (`timestamp`, `epoch`).
+fn put_binding_fixture_header(batch: &mut StoreBatch, block: i64, timestamp: i64, epoch: i64) {
+    batch.put_block_header(
+        block,
+        &CachedBlockHeader {
+            hash: vec![block as u8; 32],
+            timestamp,
+            epoch_number: epoch,
+            epoch_index: 0,
+            epoch_length: 1800,
+            dao: vec![0; 32],
+            transactions_count: 4,
+            uncles_count: 0,
+            proposals_count: 0,
+            compact_target: 0,
+            miner_lock_hash: None,
+            cycles: None,
+            chain_time_ms: timestamp,
+        },
+    );
+}
+
+/// One code cell of the binding fixtures: `binary` at `tx:output`, created by
+/// the transaction at `tx_index` of `block`, under `type_script` or none.
+#[allow(clippy::too_many_arguments)]
+fn put_binding_fixture_code_cell(
+    batch: &mut StoreBatch,
+    binary: &[u8],
+    block: i64,
+    tx: &[u8],
+    tx_index: u32,
+    output: i16,
+    timestamp: i64,
+    type_script: Option<&([u8; 32], Vec<u8>)>,
+) {
+    batch.put_cell(
+        tx,
+        output,
+        &LiveCellInfo {
+            capacity: 10_000_000_000,
+            lock_code_hash: [0x20; 32],
+            lock_hash_type: 1,
+            lock_args: vec![],
+            type_code_hash: type_script.map(|(code_hash, _)| *code_hash),
+            type_hash_type: type_script.map(|_| 1),
+            type_args: type_script.map(|(_, args)| args.clone()),
+            data_size: 32,
+            udt_amount: None,
+            data_hash: Some(binary.try_into().unwrap()),
+        },
+        block,
+    );
+    batch.put_cell_by_data_hash(
+        binary,
+        block,
+        tx,
+        output,
+        code_cell_place(tx_index, timestamp),
+    );
+}
+
+/// Polish lane H3 (board 6, ask 1, (a)): the `type` lane is the chain's. A
+/// known version stands on it at each block where it was bound to a Type ID,
+/// read from the store's own record (`ScriptVersionInfo.type_id_deployments`,
+/// written inline by the indexer and undone with its block), each binding with
+/// the code cell that made it: its transaction, its block's time and epoch. A
+/// version bound twice has two bindings; a version the registry declares under
+/// no hash type has a lane once it is bound; a version the registry declares
+/// under `type` by a reference that is no Type ID (a generic type script) has
+/// no binding. The `type` lane counts the versions with a binding (it counted
+/// the registry's `type` declarations: here three, the bound ones are two).
+#[tokio::test]
+async fn hardforks_places_a_known_version_at_each_block_it_was_bound_to_a_type_id() {
+    let store = test_store();
+    let family_id = "bound-lock";
+    let type_id = type_id_script(&[0x01; 32]);
+    let type_id_hash = ckbadger_common::script_hash(&type_id.0, 1, &type_id.1).to_vec();
+    // a generic type script (not TYPE_ID): a `type` reference with no binding
+    let generic = ([0x6e; 32], vec![0x02; 8]);
+    let generic_hash = ckbadger_common::script_hash(&generic.0, 1, &generic.1).to_vec();
+    let other_generic_hash = vec![0x6f; 32];
+    let (v1, v2, v3, v4) = (
+        vec![0x31; 32],
+        vec![0x32; 32],
+        vec![0x33; 32],
+        vec![0x34; 32],
+    );
+    let (tx_a, tx_b, tx_c, tx_copy, tx_g, tx_h) = (
+        vec![0xa1; 32],
+        vec![0xb1; 32],
+        vec![0xc1; 32],
+        vec![0xd1; 32],
+        vec![0xe1; 32],
+        vec![0xf1; 32],
+    );
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_script_family(
+        family_id,
+        &ScriptFamilyInfo {
+            family_id: family_id.into(),
+            name: "Bound Lock".into(),
+            versions_count: 4,
+            ..Default::default()
+        },
+    );
+    for (version, name, registered, bindings) in [
+        // registered by its Type ID; bound at 10, then again at 30 after v2
+        (
+            &v1,
+            "Bound Lock v1",
+            vec![(type_id_hash.clone(), 1u8)],
+            vec![(type_id_hash.clone(), 10i64), (type_id_hash.clone(), 30)],
+        ),
+        // registered under no hash type, bound at 20
+        (
+            &v2,
+            "Bound Lock v2",
+            vec![],
+            vec![(type_id_hash.clone(), 20)],
+        ),
+        // registered by `type` through generic type scripts: never bound
+        (
+            &v3,
+            "Bound Lock v3",
+            vec![(generic_hash.clone(), 1)],
+            vec![],
+        ),
+        (
+            &v4,
+            "Bound Lock v4",
+            vec![(other_generic_hash.clone(), 1)],
+            vec![],
+        ),
+    ] {
+        batch.put_script_version(
+            version,
+            &ScriptVersionInfo {
+                version_hash: version.clone(),
+                family_id: Some(family_id.into()),
+                name: Some(name.into()),
+                registered_references: registered,
+                type_id_deployments: bindings,
+                ..Default::default()
+            },
+        );
+    }
+    for (block, timestamp, epoch) in [
+        (0, 1_573_852_190_812i64, 0i64),
+        (10, 1_600_000_000_000, 7),
+        (12, 1_600_000_100_000, 7),
+        (15, 1_600_000_200_000, 8),
+        (20, 1_650_000_000_000, 9),
+        (30, 1_700_000_000_000, 11),
+    ] {
+        put_binding_fixture_header(&mut batch, block, timestamp, epoch);
+    }
+    // v1 under the Type ID at 10 (the block's second transaction), a plain
+    // copy of it at 12 (no type script: no binding), under the Type ID again
+    // at 30 (output 2 of the block's first transaction)
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &v1,
+        10,
+        &tx_a,
+        1,
+        0,
+        1_600_000_000_000,
+        Some(&type_id),
+    );
+    put_binding_fixture_code_cell(&mut batch, &v1, 12, &tx_copy, 0, 0, 1_600_000_100_000, None);
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &v1,
+        30,
+        &tx_c,
+        0,
+        2,
+        1_700_000_000_000,
+        Some(&type_id),
+    );
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &v2,
+        20,
+        &tx_b,
+        3,
+        1,
+        1_650_000_000_000,
+        Some(&type_id),
+    );
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &v3,
+        15,
+        &tx_g,
+        0,
+        0,
+        1_600_000_200_000,
+        Some(&generic),
+    );
+    put_binding_fixture_code_cell(&mut batch, &v4, 15, &tx_h, 1, 0, 1_600_000_200_000, None);
+    batch.commit().unwrap();
+
+    let mut config = test_config(store);
+    let rpc = MockServer::start().await;
+    mount_consensus_rpc(&rpc, mainnet_get_consensus_result()).await;
+    config.ckb_rpc_url = rpc.uri();
+    let app = create_router(config).await;
+    let (status, body) = get_json(&app, "/hardforks").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let hex32 = |bytes: &[u8]| format!("0x{}", hex::encode(bytes));
+    let binding =
+        |block: i64, timestamp: i64, epoch: i64, tx: &[u8], tx_index: i64, output: i64| {
+            serde_json::json!({
+                "typeIdHash": hex32(&type_id_hash),
+                "blockNumber": block,
+                "timestampMs": timestamp,
+                "epochNumber": epoch,
+                "txHash": hex32(tx),
+                "txIndex": tx_index,
+                "outputIndex": output,
+            })
+        };
+    let marks = body["scriptDeployments"].as_array().unwrap();
+    let of = |version: &[u8]| {
+        marks
+            .iter()
+            .find(|mark| mark["versionHash"] == hex32(version))
+            .unwrap_or_else(|| panic!("no mark for {}: {body}", hex32(version)))
+    };
+    assert_eq!(
+        of(&v1)["typeIdBindings"],
+        serde_json::json!([
+            binding(10, 1_600_000_000_000, 7, &tx_a, 1, 0),
+            binding(30, 1_700_000_000_000, 11, &tx_c, 0, 2),
+        ]),
+        "a version bound twice has two bindings, in chain order: {body}"
+    );
+    assert_eq!(
+        of(&v2)["typeIdBindings"],
+        serde_json::json!([binding(20, 1_650_000_000_000, 9, &tx_b, 3, 1)]),
+        "{body}"
+    );
+    assert_eq!(of(&v2)["hashTypes"], serde_json::json!([]), "{body}");
+    for unbound in [&v3, &v4] {
+        assert_eq!(
+            of(unbound)["typeIdBindings"],
+            serde_json::json!([]),
+            "{body}"
+        );
+        assert_eq!(
+            of(unbound)["hashTypes"],
+            serde_json::json!(["type"]),
+            "{body}"
+        );
+    }
+    assert_eq!(body["hashTypeLanes"][0]["hashType"], "type", "{body}");
+    assert_eq!(
+        body["hashTypeLanes"][0]["knownVersions"], 2,
+        "the type lane counts the versions bound to a Type ID: {body}"
+    );
+}
+
+/// Polish lane H3: a binding the store records is a code cell the indexer saw
+/// under that Type ID at that block. A binding with no such code cell is no
+/// state a sync leaves: the route refuses, naming the version, the Type ID and
+/// the block.
+#[tokio::test]
+async fn hardforks_refuses_a_type_id_binding_without_its_code_cell() {
+    let store = test_store();
+    let type_id = type_id_script(&[0x01; 32]);
+    let type_id_hash = ckbadger_common::script_hash(&type_id.0, 1, &type_id.1).to_vec();
+    let version = vec![0x41; 32];
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_script_family(
+        "lost",
+        &ScriptFamilyInfo {
+            family_id: "lost".into(),
+            name: "Lost Lock".into(),
+            versions_count: 1,
+            ..Default::default()
+        },
+    );
+    batch.put_script_version(
+        &version,
+        &ScriptVersionInfo {
+            version_hash: version.clone(),
+            family_id: Some("lost".into()),
+            name: Some("Lost Lock".into()),
+            type_id_deployments: vec![(type_id_hash.clone(), 25)],
+            ..Default::default()
+        },
+    );
+    for (block, timestamp) in [
+        (0, 1_573_852_190_812i64),
+        (10, 1_600_000_000_000),
+        (25, 1_650_000_000_000),
+    ] {
+        put_binding_fixture_header(&mut batch, block, timestamp, 3);
+    }
+    // its first code cell, a plain one at 10; nothing under the Type ID at 25
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &version,
+        10,
+        &[0xa2; 32],
+        0,
+        0,
+        1_600_000_000_000,
+        None,
+    );
+    batch.commit().unwrap();
+
+    let mut config = test_config(store);
+    let rpc = MockServer::start().await;
+    mount_consensus_rpc(&rpc, mainnet_get_consensus_result()).await;
+    config.ckb_rpc_url = rpc.uri();
+    let app = create_router(config).await;
+    let (status, body) = get_json(&app, "/hardforks").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    let message = body["message"].as_str().unwrap();
+    for part in [
+        format!("0x{}", hex::encode(&version)),
+        format!("0x{}", hex::encode(&type_id_hash)),
+        "block=25".to_string(),
+    ] {
+        assert!(message.contains(&part), "{part} not in {message}");
+    }
+}
+
 #[tokio::test]
 async fn test_hardforks_endpoint_marks_activated_and_fills_activation_block() {
     let core_store = test_store();
@@ -5531,10 +5872,15 @@ async fn hardforks_counts_live_references_and_known_versions_per_hash_type() {
     let app = create_router(config).await;
     let (status, body) = get_json(&app, "/hardforks").await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    // Re-pinned (polish lane H3, (a)): the `type` lane's versions are the
+    // ones bound to a Type ID (the chain's record); these two are declared
+    // under `type` by the registry and never bound, so the lane counts none
+    // of them (it counted 2). Its live references are still the registry's
+    // `type` forms'.
     assert_eq!(
         body["hashTypeLanes"],
         serde_json::json!([
-            {"hashType": "type", "knownVersions": 2, "liveReferences": "7"},
+            {"hashType": "type", "knownVersions": 0, "liveReferences": "7"},
             {"hashType": "data1", "knownVersions": 1, "liveReferences": "3"},
             {"hashType": "data2", "knownVersions": 0, "liveReferences": "0"},
             {"hashType": "data", "knownVersions": 0, "liveReferences": "0"},

@@ -10,7 +10,7 @@ use std::sync::Arc;
 use crate::consensus::{load_hardfork_features, HardforkFeature};
 use crate::response::{ok, ApiError, ApiResult};
 use crate::routes::scripts::first_code_cell_deployment;
-use crate::utils::hash_type_to_string;
+use crate::utils::{hash_type_to_string, list_version_code_cells};
 use crate::AppState;
 
 #[derive(Debug, Deserialize)]
@@ -61,13 +61,15 @@ pub struct HardforkTimelineResponse {
     pub hash_type_lanes: Vec<HashTypeLaneResponse>,
 }
 
-/// How the registry's script versions are referenced with one `hash_type`.
+/// The known script versions of one `hash_type` lane.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HashTypeLaneResponse {
     pub hash_type: &'static str,
-    /// Registered versions with at least one registered reference form of
-    /// this `hash_type`.
+    /// `type`: the known versions ever bound to a Type ID (each with a
+    /// non-empty `typeIdBindings`, a chain fact). A data hash type: the
+    /// known versions with at least one registered reference form of it (the
+    /// registry's declaration).
     pub known_versions: i64,
     /// Live cells whose lock or type references one of those forms (a cell
     /// using a form as both lock and type counts twice), exact decimal.
@@ -78,10 +80,12 @@ pub struct HashTypeLaneResponse {
 /// data-hash forms by the CKB-VM version they run on.
 const HASH_TYPE_LANES: [u8; 4] = [1, 2, 4, 0];
 
-/// Count, per `hash_type`, the registry's versions referenced that way and
-/// the live references of those registered forms, from each form's
+/// Count, per `hash_type`, the known versions of its lane and the live
+/// references of the registry's forms of that hash type, from each form's
 /// persisted per-form counter. A registered form with no counter row was
-/// never used on chain: it contributes no live reference.
+/// never used on chain: it contributes no live reference. The `type` lane's
+/// versions are those bound to a Type ID (`type_id_deployments`, the chain's
+/// record; polish lane H3); a data lane's are the registry's declarations.
 fn hash_type_lanes(
     store: &ckbadger_store::CkbadgerStore,
     versions: &[(Vec<u8>, ckbadger_store::ScriptVersionInfo)],
@@ -94,14 +98,19 @@ fn hash_type_lanes(
             if info.family_id.is_none() {
                 continue;
             }
-            let mut referenced = false;
             for (reference, form_type) in &info.registered_references {
                 if *form_type == hash_type {
-                    referenced = true;
                     forms.insert(reference.clone());
                 }
             }
-            if referenced {
+            let on_lane = if hash_type == 1 {
+                !info.type_id_deployments.is_empty()
+            } else {
+                info.registered_references
+                    .iter()
+                    .any(|(_, form_type)| *form_type == hash_type)
+            };
+            if on_lane {
                 known_versions = known_versions.checked_add(1).ok_or_else(|| {
                     anyhow::anyhow!(
                         "known version count overflow at 0x{}",
@@ -150,9 +159,102 @@ pub struct ScriptDeploymentMarkerResponse {
     pub timestamp_ms: i64,
     pub epoch_number: i64,
     /// The hash types the version is registered under (its registered
-    /// reference forms), in lane order `type`, `data1`, `data2`, `data` — the
-    /// lanes of `hashTypeLanes` this deployment belongs to.
+    /// reference forms), in lane order `type`, `data1`, `data2`, `data`. The
+    /// data lanes of `hashTypeLanes` it belongs to; the `type` lane reads
+    /// `typeIdBindings` instead.
     pub hash_types: Vec<&'static str>,
+    /// Every binding of the version to a Type ID, in chain order: each block
+    /// where a code cell holding it was created under a Type ID (the store's
+    /// `type_id_deployments`, written by the indexer and undone with its
+    /// block). A version bound twice has two; one never bound has none.
+    pub type_id_bindings: Vec<TypeIdBindingResponse>,
+}
+
+/// One binding of a known version to a Type ID: the code cell holding the
+/// version that a transaction created under the Type ID.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TypeIdBindingResponse {
+    /// The Type ID's reference: the hash of the code cell's type script, the
+    /// code hash a script names with hash type `type`.
+    pub type_id_hash: String,
+    pub block_number: i64,
+    /// The block's header time (ms), the clock of `timestampMs` above.
+    pub timestamp_ms: i64,
+    pub epoch_number: i64,
+    /// The transaction that created the code cell, its index in the block,
+    /// and the code cell's output index. Where one block created more than
+    /// one such cell, the first (by transaction, then output).
+    pub tx_hash: String,
+    pub tx_index: i32,
+    pub output_index: i16,
+}
+
+/// Each of `info`'s Type ID bindings with the code cell that made it: among
+/// the version's code cells (the code index's one listing, as a script's page
+/// reads them), the first created at the binding's block under a type script
+/// whose hash is the binding's Type ID reference — the pairing a script's
+/// history makes for its "type" deployments. A binding with no such cell is no
+/// state a sync leaves: an error naming the version, the Type ID and the block.
+fn type_id_bindings(
+    state: &AppState,
+    version_hash: &[u8],
+    info: &ckbadger_store::ScriptVersionInfo,
+) -> anyhow::Result<Vec<TypeIdBindingResponse>> {
+    if info.type_id_deployments.is_empty() {
+        return Ok(Vec::new());
+    }
+    let code_cells = list_version_code_cells(&state.store, &state.append_only_store, version_hash)?;
+    let mut bindings = Vec::with_capacity(info.type_id_deployments.len());
+    for (type_id, block) in &info.type_id_deployments {
+        let (tx_hash, output_index, _, _, place) = code_cells
+            .iter()
+            .filter(|(_, _, cell, _, _)| {
+                cell.created_at_block == *block
+                    && cell
+                        .type_script_hash()
+                        .is_some_and(|hash| hash.as_slice() == type_id.as_slice())
+            })
+            .min_by_key(|(_, output_index, _, _, place)| (place.tx_index, *output_index))
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Type ID binding has no code cell: version=0x{} type_id=0x{} block={}",
+                    hex::encode(version_hash),
+                    hex::encode(type_id),
+                    block
+                )
+            })?;
+        let header = state.store.get_block_header(*block)?.ok_or_else(|| {
+            anyhow::anyhow!(
+                "Type ID binding header missing: version=0x{} type_id=0x{} block={}",
+                hex::encode(version_hash),
+                hex::encode(type_id),
+                block
+            )
+        })?;
+        bindings.push(TypeIdBindingResponse {
+            type_id_hash: format!("0x{}", hex::encode(type_id)),
+            block_number: *block,
+            timestamp_ms: header.timestamp,
+            epoch_number: header.epoch_number,
+            tx_hash: format!("0x{}", hex::encode(tx_hash)),
+            tx_index: i32::try_from(place.tx_index).map_err(|_| {
+                anyhow::anyhow!(
+                    "Type ID binding transaction index {} exceeds i32: version=0x{} block={}",
+                    place.tx_index,
+                    hex::encode(version_hash),
+                    block
+                )
+            })?,
+            output_index: *output_index,
+        });
+    }
+    bindings.sort_by(|left, right| {
+        (left.block_number, left.tx_index, left.output_index)
+            .cmp(&(right.block_number, right.tx_index, right.output_index))
+            .then_with(|| left.type_id_hash.cmp(&right.type_id_hash))
+    });
+    Ok(bindings)
 }
 
 /// A version's registered reference hash types, in [`HASH_TYPE_LANES`] order.
@@ -295,6 +397,13 @@ async fn list_hardforks(
                 );
             }
             let Some(first) = first_code_cell_deployment(&evidence_state, &version_hash)? else {
+                // a version never deployed on chain; a bound one was (its
+                // binding is a code cell)
+                anyhow::ensure!(
+                    info.type_id_deployments.is_empty(),
+                    "known script version 0x{} has Type ID bindings but no code cell in the code index",
+                    hex::encode(&version_hash)
+                );
                 continue;
             };
             // The marker's epoch, beyond what the code index holds: its
@@ -312,6 +421,7 @@ async fn list_hardforks(
                 })?
                 .epoch_number;
             let hash_types = registered_hash_types(&info)?;
+            let type_id_bindings = type_id_bindings(&evidence_state, &version_hash, &info)?;
             script_deployments.push(ScriptDeploymentMarkerResponse {
                 family_name: family.name.clone(),
                 version_name: info.name.unwrap_or(family.name),
@@ -323,6 +433,7 @@ async fn list_hardforks(
                 timestamp_ms: first.timestamp_ms,
                 epoch_number,
                 hash_types,
+                type_id_bindings,
             });
         }
         script_deployments.sort_by(|left, right| {
