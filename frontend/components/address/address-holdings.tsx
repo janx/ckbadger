@@ -145,7 +145,6 @@ const composition = [
   ['unknown', 'unknown'],
   ['decodePending', 'decode_pending'],
 ] as const;
-/** "free part of 5 deposits": what the DAO free figure is made of (BA-37). */
 /** The Nervos DAO cells a DAO part holds, by kind: "in 5 deposits", "in 1 deposit and 1 withdrawal request". */
 function daoCellsNote(holdings: AddressHoldings): string {
   const { depositCellsCount: deposits, withdrawalRequestCellsCount: requests } = holdings;
