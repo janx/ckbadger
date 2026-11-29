@@ -51,7 +51,7 @@ import type {
   PoolStatus,
   PoolInterpretation,
 } from '@/lib/api';
-import { protocolActionMeta } from '@/lib/protocol-action-meta';
+import { nodeKey } from '@/lib/node-key';
 import { PoolStatusBadge, TimeInPool, PoolInterpretationNotice } from '@/components/ui/pool-status';
 import { CompositionBadge } from '@/components/ui/composition-mark';
 import type { ActivityBody } from '@/lib/activity-classify';
@@ -371,24 +371,16 @@ export function ActivityRowHead({
 }
 
 /**
- * What a protocol-action line draws, as a key: the label, every metadata field the line reads
- * (`protocolActionNoteFacts` reads `protocolActionMeta`, the protocol and the action) and a Fiber
- * action's resolved channel or cell (`fiberChannel`). Two actions with one key read the same,
- * whatever else their metadata carries.
+ * A protocol-action line as a key: the line itself, its label and the facts it draws, read from
+ * the elements that draw them (`nodeKey`: their words, their links, their hovers). Two actions are
+ * one line with a count exactly where their lines read alike, whatever else their metadata
+ * carries (two owners' equal deposits: the line names no owner, the parties' lines do); a value a
+ * line draws keeps them apart, a value added to a line later too (fix round 3, READ-L3 L3-2: a
+ * list kept beside the line missed a `.cell` ring relink's name, and two relinks read "for a.cell
+ * ×2").
  */
-function protocolLineKey(pa: ActivityProtocolAction): string {
-  return JSON.stringify(
-    [
-      protocolActionLabel(pa),
-      pa.protocol,
-      pa.action,
-      protocolActionMeta(pa),
-      // a Fiber action's line names its channel or its cell (re-sync round B): two actions alike
-      // but for those are two lines, never one "×2" naming the first
-      pa.fiberChannel ?? null,
-    ],
-    (_, v: unknown) => (typeof v === 'bigint' ? v.toString() : v)
-  );
+function lineKey(label: string, facts: readonly ProtocolNoteFact[]): string {
+  return nodeKey([label, ...facts.map((f) => f.node)]);
 }
 
 /** A run of a head's script names: type scripts (a run's item types, the type calls) or locks. */
@@ -590,7 +582,7 @@ function withCount(parts: readonly ReactNode[], count: number): ReactNode[] {
 
 /** One protocol action as a row reads it: its name, whether the headline names it, its facts. */
 interface ProtocolActionView {
-  /** What reads alike (`protocolLineKey`): identical lines are said once with "×k". */
+  /** What reads alike (`lineKey`): identical lines are said once with "×k". */
   readKey: string;
   /** `protocol:action`, what "the same action" compares. */
   action: string;
@@ -930,7 +922,7 @@ function activityDetails(
     }
     const { facts } = read;
     actions.push({
-      readKey: protocolLineKey(e.action),
+      readKey: lineKey(protocolActionLabel(e.action), facts),
       action: `${e.action.protocol}:${e.action.action}`,
       label: protocolActionLabel(e.action),
       isPrimary: e.action === primary,
