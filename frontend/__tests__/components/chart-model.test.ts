@@ -172,10 +172,16 @@ function payloadFor(definition: ChartDefinition): ChartPayload {
       keyed(['transfer', 'dao', 'token', 'object', 'identity', 'scriptCall', 'protocol']),
       'activityCount'
     );
+  // an epoch holds 300 to 1,800 blocks, the consensus's bounds, which the page refuses an epoch
+  // outside (lane X, fix round): the blocks here are two such epochs', not the simple fixture's 2, 4
   if (definition.slug === 'epoch-time-length')
     return {
       ...simple,
-      data: simple.data.map((point, i) => ({ ...point, date: String(15201 + i) })),
+      data: simple.data.map((point, i) => ({
+        ...point,
+        date: String(15201 + i),
+        value2: String(1800 - i),
+      })),
     };
   if (definition.slug === 'most-utilized-scripts' || definition.slug === 'most-utilized-assets')
     return utilized;

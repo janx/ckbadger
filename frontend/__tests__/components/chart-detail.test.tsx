@@ -494,11 +494,13 @@ describe('shared chart detail', () => {
       yAxisLabel: 'Milliseconds',
       y2AxisLabel: 'Blocks',
       data: [
+        // (an epoch holds 300 to 1,800 blocks: the page refuses one outside them, lane X's fix
+        // round; this fixture's 1,801 was one)
         { date: '14004', value: '14760000', value2: '1800' },
-        { date: '14005', value: '15120000', value2: '1801' },
+        { date: '14005', value: '15120000', value2: '1799' },
       ],
       peak: { date: '14005', value: '15120000' },
-      peak2: { date: '14005', value: '1801' },
+      peak2: { date: '14004', value: '1800' },
       target: { seconds: 14400, hours: '4.00' },
     });
     render(<ChartDetail slug="epoch-time-length" />);
@@ -524,13 +526,18 @@ describe('shared chart detail', () => {
       y2AxisLabel: 'Blocks',
       data: [
         { date: '14004', value: '14760000', value2: '1800' },
-        { date: '14005', value: '15120000', value2: '1801' },
+        { date: '14005', value: '15120000', value2: '1799' },
       ],
       target: { seconds: 14400, hours: '4.00' },
     });
     render(<ChartDetail slug="epoch-time-length" />);
     await screen.findByTestId('figure-value');
     type Dense = { dense?: { span: (first: string, last: string, count: number) => string } };
+    // the blocks figure draws the consensus bounds of an epoch's length, one key for both
+    expect(lastChart('Epoch blocks').referenceLines).toEqual([
+      { value: 1800, label: 'bounds 300 – 1,800' },
+      { value: 300, label: 'bounds 300 – 1,800' },
+    ]);
     for (const title of ['Epoch length', 'Epoch blocks']) {
       const { dense } = lastChart(title) as Dense;
       expect(dense, title).toBeDefined();

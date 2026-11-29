@@ -83,7 +83,24 @@ export interface SubChart {
   whole?: string;
   /** A ranked history's last day: the ranks drawn as their own bands, their total, the route's. */
   drawnTotal?: string;
+  /**
+   * Lines drawn across the figure and keyed over it (lane X, fix round): Epoch blocks' consensus
+   * bounds of an epoch's length, two lines of one key (`EPOCH_LENGTH_BOUNDS`).
+   */
+  referenceLines?: { value: number; label: string }[];
 }
+
+/**
+ * The consensus bounds of an epoch's length in blocks (lane X, fix round): ckb-chain-spec's
+ * `MIN_EPOCH_LENGTH` and `MAX_EPOCH_LENGTH`, the default 4 h epoch at the longest block interval
+ * the protocol allows (`MAX_BLOCK_INTERVAL`, 48 s) and at the shortest (`MIN_BLOCK_INTERVAL`, 8 s):
+ * 14,400 / 48 = 300 and 14,400 / 8 = 1,800 (`spec/src/consensus.rs`, the same in 0.119 and 1.1.3).
+ * Difficulty adjustment clamps every next epoch's length to them (`bounding_epoch_length`). They
+ * are constants of the node's code, the same on every network (they are computed from the
+ * default target, not from a chain's configured one), and `get_consensus` does not return them,
+ * so the page carries them, named for what they are; an epoch outside them is refused.
+ */
+export const EPOCH_LENGTH_BOUNDS = { fewest: 300, most: 1800 } as const;
 
 /** A dated sub-chart read at its last day, the head's date (CH-05). */
 function withLastReading(sub: SubChart): SubChart {
@@ -735,6 +752,24 @@ function singleChart(
       // the target in the ms each epoch is compared in, exactly (M1)
       ms: BigInt(seconds) * BigInt(1000),
     };
+  }
+  // Epoch blocks draws the consensus bounds of an epoch's length (lane X, fix round): its band
+  // lies flat on 1,800 in most columns, and a bound unnamed reads as a series cut off by its frame;
+  // an epoch outside them is an upstream bug
+  if (definition.slug === 'epoch-time-length' && secondary) {
+    const { fewest, most } = EPOCH_LENGTH_BOUNDS;
+    for (const point of payload.data) {
+      const blocks = Number(point.value2);
+      if (!Number.isSafeInteger(blocks) || blocks < fewest || blocks > most)
+        throw new Error(
+          `${definition.slug}: epoch ${point.date} holds ${point.value2} blocks, outside the consensus bounds ${fewest} – ${groupDigits(String(most))}`
+        );
+    }
+    const label = `bounds ${fewest} – ${groupDigits(String(most))}`;
+    secondary.referenceLines = [
+      { value: most, label },
+      { value: fewest, label },
+    ];
   }
   // The weekly share alone on the card; the daily share stays on the detail (CH-12).
   if (definition.slug === 'capacity-turnover-ratio')

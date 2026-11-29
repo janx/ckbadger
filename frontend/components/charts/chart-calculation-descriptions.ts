@@ -133,6 +133,11 @@ const CHART_DESCRIPTION_BUILDERS: Record<string, ChartDescriptionBuilder> = {
         description:
           'The line runs through each column’s lower median: the middle value of an odd count, the lesser of the two middle values of an even count, never their mean, so it always stands at a value one of the column’s epochs took. It is the column’s, never one epoch’s value.',
       },
+      {
+        label: 'bounds',
+        description:
+          'Epoch blocks: the consensus bounds of an epoch’s length, 300 and 1,800 blocks: the 4 h epoch at the longest block interval the protocol allows (48 s) and at the shortest (8 s) (ckb-chain-spec, MIN_EPOCH_LENGTH and MAX_EPOCH_LENGTH). Difficulty adjustment clamps every next epoch to them, so where the band lies flat on 1,800 the epochs hold the most an epoch can. The node’s get_consensus does not return them: the page carries them as the protocol’s constants and refuses an epoch outside them.',
+      },
     ],
   }),
   'chart-average-block-time': () => ({

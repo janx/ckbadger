@@ -632,6 +632,8 @@ const DetailBody = memo(function DetailBody({
             // Rule 5: a ranked history's five and the rest, named at their right ends.
             bandEnds={kind === 'stacked' ? history.bandEnds : undefined}
             solidBands={kind === 'stacked'}
+            // a figure's own lines: Epoch blocks' consensus bounds (lane X, fix round)
+            referenceLines={history.referenceLines}
             dense={extra.dense}
           />
         ) : (

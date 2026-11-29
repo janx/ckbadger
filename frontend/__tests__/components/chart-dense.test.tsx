@@ -222,6 +222,26 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
     expect(median.getAttribute('stroke-width')).toBe('1.5');
   });
 
+  // Fix round (the lead's look): Epoch blocks' two consensus bounds are two lines of one key
+  it('keys two lines of one name once, and draws both', () => {
+    const bounds = 'bounds 3 – 5';
+    const { container } = render(
+      <Chart
+        {...base(301)}
+        referenceLines={[
+          { value: 5, label: bounds },
+          { value: 3, label: bounds },
+        ]}
+      />
+    );
+    expect(container.querySelectorAll(`[data-reference-line="${bounds}"]`)).toHaveLength(2);
+    expect(
+      [...container.querySelectorAll('[data-reference-key], [data-dense-key]')].map(
+        (k) => k.querySelector('text')!.textContent
+      )
+    ).toEqual([bounds, 'median', 'range']);
+  });
+
   it('keys its marks in a band of their own where there is no target line', () => {
     const { container } = render(<Chart {...base(301)} />);
     expect([...container.querySelectorAll('[data-dense-key]')].map((k) => k.textContent)).toEqual([

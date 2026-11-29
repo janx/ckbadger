@@ -12,7 +12,7 @@ const KEPT = ['hash-rate', 'difficulty', 'uncle-rate', 'inflation-rate', 'ckb-vo
  * Lane X: a page whose figures are drawn by pixel column says in its evidence what each of the two
  * marks is, exactly, by the names its key and its readout use (the closing review's P1-5).
  */
-const MARKS: Record<string, string[]> = { 'epoch-time-length': ['range', 'median'] };
+const MARKS: Record<string, string[]> = { 'epoch-time-length': ['range', 'median', 'bounds'] };
 
 describe('the chart pages’ evidence tier (rule 10)', () => {
   const described = CHARTS.map((chart) => ({

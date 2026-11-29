@@ -1333,12 +1333,16 @@ export function Chart({
           });
         })()
       : null;
-  // the keys over the plot, right to left: each target line's, then a dense series' line and band
+  // the keys over the plot, right to left: each target line's (lines of one name, one key: lane X,
+  // fix round, Epoch blocks' two bounds), then a dense series' line and band
+  const lineKeys = referenceLines.filter(
+    (line, i) => referenceLines.findIndex((other) => other.label === line.label) === i
+  );
   const keys =
     right === null
       ? []
       : referenceKeys(
-          [...referenceLines, ...(columns !== null ? DENSE_MARKS.map((label) => ({ label })) : [])],
+          [...lineKeys, ...(columns !== null ? DENSE_MARKS.map((label) => ({ label })) : [])],
           right
         );
   /** The point nearest a pointer at `clientX` over the plot (`el`, the chart's svg). */
@@ -1937,7 +1941,7 @@ export function Chart({
                 </text>
               )}
               {referenceLines.map((line) => (
-                <g key={line.label} data-reference-line={line.label}>
+                <g key={`${line.label}:${line.value}`} data-reference-line={line.label}>
                   <ReferenceStroke x1={left} x2={right} y={y(line.value)} />
                 </g>
               ))}
@@ -1979,7 +1983,7 @@ export function Chart({
               )}
               {/* a target line's key at the plot's right end, a dense series' two (lane X) left of
                   it, laid in one row */}
-              {keys.slice(0, referenceLines.length).map(({ label, swatch, textEnd }) => (
+              {keys.slice(0, lineKeys.length).map(({ label, swatch, textEnd }) => (
                 <g key={label} data-reference-key={label}>
                   <ReferenceStroke
                     x1={swatch}
@@ -1999,7 +2003,7 @@ export function Chart({
               ))}
               {columns !== null &&
                 keys
-                  .slice(referenceLines.length)
+                  .slice(lineKeys.length)
                   .map(({ label, swatch, textEnd }) => (
                     <DenseKey
                       key={label}
