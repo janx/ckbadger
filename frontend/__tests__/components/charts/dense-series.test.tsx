@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DENSE_BAND_STRENGTH,
+  readingText,
   bandPath,
   columnAtX,
   columnReading,
@@ -69,17 +70,17 @@ describe('columnReading: a column in words', () => {
   it('names its points, their range and their median', () => {
     expect(read(3)).toEqual({
       head: '#1006 – #1008 · 3 epochs',
-      figures: ['3.9 – 4.1 h', 'median 3.95 h'],
+      figures: ['3.9\u00a0– 4.1\u00a0h', 'median 3.95\u00a0h'],
     });
     // an even count: the lower median, 3.5, a value one of its epochs took
     expect(read(0)).toEqual({
       head: '#1000 – #1001 · 2 epochs',
-      figures: ['3.5 – 4 h', 'median 3.5 h'],
+      figures: ['3.5\u00a0– 4\u00a0h', 'median 3.5\u00a0h'],
     });
   });
 
   it('says one value once where every point of the column took it', () => {
-    expect(read(2)).toEqual({ head: '#1004 – #1005 · 2 epochs', figures: ['each 3.9 h'] });
+    expect(read(2)).toEqual({ head: '#1004 – #1005 · 2 epochs', figures: ['each 3.9\u00a0h'] });
   });
 
   it('reads a column of one point as that point', () => {
@@ -90,7 +91,7 @@ describe('columnReading: a column in words', () => {
         label: (label) => `#${label}`,
         span: () => 'never',
       })
-    ).toEqual({ head: '#1000', figures: ['4 blocks'] });
+    ).toEqual({ head: '#1000', figures: ['4\u00a0blocks'] });
   });
 
   it('refuses a value that is not text', () => {
@@ -100,6 +101,36 @@ describe('columnReading: a column in words', () => {
         span: () => 'x',
       })
     ).toThrow(/a column's reading needs a text value/);
+  });
+});
+
+// Fix round, X4: on a phone the reading wraps, and a line opened with the separator
+// ("· 45 epochs · 3.79 – 4.36 h"); the separators keep to the word before them (a no-break
+// space before each), as the DAO history's line keeps its dot (`dao-history.tsx`)
+describe('readingText: a column’s reading as one line of words', () => {
+  it('joins its parts with a separator that keeps to the word before it', () => {
+    expect(
+      readingText({
+        head: '#7,690\u00a0– #7,734\u00a0· 45 epochs',
+        figures: ['3.79\u00a0– 4.36 h', 'median 3.97 h'],
+      })
+    ).toBe('#7,690\u00a0– #7,734\u00a0· 45 epochs\u00a0· 3.79\u00a0– 4.36 h\u00a0· median 3.97 h');
+  });
+  it('leaves no separator a line may open with: none after an ordinary space', () => {
+    const text = readingText(
+      columnReading(
+        COLUMNS[3],
+        VALUES.map((value, i) => ({ label: String(1000 + i), values: { v: value } })),
+        'v',
+        'h',
+        (value) => value,
+        {
+          label: (label) => label,
+          span: (first, last, count) => `#${first}\u00a0– #${last}\u00a0· ${count} epochs`,
+        }
+      )
+    );
+    expect(text).not.toMatch(/ [·–]/);
   });
 });
 

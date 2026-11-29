@@ -7,6 +7,7 @@ import {
   bandPath,
   columnReading,
   medianPath,
+  readingText,
 } from '@/components/charts/dense-series';
 import { denseColumns } from '@/lib/dense-columns';
 
@@ -31,8 +32,9 @@ const at = (c: number) => LEFT + c;
 const VALUE = (i: number) => String(3 + (i % 3)); // 3, 4, 5, 3, 4, 5, …
 const points = (n: number): ChartPoint[] =>
   Array.from({ length: n }, (_, i) => ({ label: String(i), values: { h: VALUE(i) } }));
+// a column's span as the page writes it: each separator keeps to the word before it (fix round, X4)
 const span = (first: string, last: string, count: number) =>
-  `#${first} – #${last} · ${count} epochs`;
+  `#${first}\u00a0– #${last}\u00a0· ${count} epochs`;
 const base = (n: number, dense = true): ChartProps => ({
   title: 'Epoch length',
   subtitle: 'test',
@@ -127,10 +129,16 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
     // the reading over the plot says the same, line by line
     const box = document.querySelector('[data-hover-reading]')!;
     expect([...box.querySelectorAll('text')].map((t) => t.textContent)).toEqual([
-      '#0 – #1 · 2 epochs',
-      '3 – 4 h',
-      'median 3 h',
+      '#0\u00a0– #1\u00a0· 2 epochs',
+      '3\u00a0– 4\u00a0h',
+      'median 3\u00a0h',
     ]);
+    // no separator a wrapped line could open with (fix round, X4): a no-break space before each
+    fireEvent.pointerMove(plot(), { clientX: at(149.5) });
+    expect(readout().textContent).toContain(
+      'epochs\u00a0· 3\u00a0– 5\u00a0h\u00a0· median 4\u00a0h'
+    );
+    expect(readout().textContent).not.toMatch(/ [·–]/);
     fireEvent.pointerLeave(plot());
     expect(readout()).toHaveTextContent(/^epoch #300 · 3 h/);
   });
@@ -163,13 +171,14 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
       150,
       'test'
     );
-    const texts = columns.map((column) => {
-      const { head, figures } = columnReading(column, points(301), 'h', 'h', (v) => v, {
-        label: (label) => `epoch #${label}`,
-        span,
-      });
-      return [head, ...figures].join(' · ');
-    });
+    const texts = columns.map((column) =>
+      readingText(
+        columnReading(column, points(301), 'h', 'h', (v) => v, {
+          label: (label) => `epoch #${label}`,
+          span,
+        })
+      )
+    );
     const longest = texts.reduce((a, b) => (b.length > a.length ? b : a));
     const reading = readout().firstElementChild as HTMLElement;
     expect(reading.getAttribute('data-idle')!.endsWith(longest)).toBe(true);

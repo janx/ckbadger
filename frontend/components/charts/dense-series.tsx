@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react';
 import type { ChartPoint } from '@/components/ui/chart';
 import type { DenseColumn } from '@/lib/dense-columns';
-import { withUnit } from '@/lib/format-unit';
+import { unitAfter } from '@/lib/format-unit';
 import { SVG_TEXT } from '@/lib/chart-type';
 
 /**
@@ -126,20 +126,43 @@ export function columnReading(
       throw new Error(`${data[i].label}: a column's reading needs a text value`);
     return String(shown);
   };
+  // a value and its unit one piece (a line never breaks between them: fix round, X4)
+  const withUnit = (text: string) => `${text}${unitAfter(unit, NBSP)}`;
   if (column.count === 1)
     return {
       head: words.label(data[column.first].label),
-      figures: [withUnit(value(column.first), unit)],
+      figures: [withUnit(value(column.first))],
     };
   const head = words.span(data[column.first].label, data[column.last].label, column.count);
-  if (column.flat) return { head, figures: [`each ${withUnit(value(column.min), unit)}`] };
+  if (column.flat) return { head, figures: [`each ${withUnit(value(column.min))}`] };
   return {
     head,
     figures: [
-      `${value(column.min)} – ${withUnit(value(column.max), unit)}`,
-      `median ${withUnit(value(column.median), unit)}`,
+      `${value(column.min)}${NBSP}– ${withUnit(value(column.max))}`,
+      `median ${withUnit(value(column.median))}`,
     ],
   };
+}
+
+/**
+ * The no-break space a separator ("·", "–") keeps to the word before it with, and a value its unit
+ * (fix round, X4: on a phone the reading wraps, and a line opened with "· 45 epochs"; the DAO
+ * history's line keeps its dot so, `dao-history.tsx`): a line breaks after a separator, never
+ * before it, and never between a value and its unit. The reading is drawn as it is written
+ * (`Chart` does not pass it through `unitText`, whose counts would read "3 –" as a number and its
+ * noun and break between them).
+ */
+export const NBSP = '\u00a0';
+
+/** A column's reading as one line of words (the readout row, and the room it keeps). */
+export function readingText({
+  head,
+  figures,
+}: {
+  head: string;
+  figures: readonly string[];
+}): string {
+  return [head, ...figures].join(`${NBSP}· `);
 }
 
 /**

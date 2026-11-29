@@ -46,6 +46,7 @@ import {
   type StackView,
 } from '@/components/charts/chart-axis';
 import { getChartDescription } from '@/components/charts/chart-calculation-descriptions';
+import { NBSP } from '@/components/charts/dense-series';
 import { chartAxisFormat, unitAfter, withUnit } from '@/lib/format-unit';
 import { formatCount, groupCount } from '@/lib/format-count';
 import { exactUnsignedInteger } from '@/lib/exact-integer';
@@ -392,7 +393,8 @@ const DetailBody = memo(function DetailBody({
     definition.denseColumns && columnNoun !== null
       ? {
           span: (first: string, last: string, count: number) =>
-            `${pointLabel(first)} – ${pointLabel(last)} · ${formatCount(count, columnNoun)}`,
+            // each separator keeps to the word before it (fix round, X4)
+            `${pointLabel(first)}${NBSP}– ${pointLabel(last)}${NBSP}· ${formatCount(count, columnNoun)}`,
         }
       : undefined;
   // Rule 8: one controls row of the controls library. The range and the scale stand at the title

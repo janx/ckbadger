@@ -542,7 +542,8 @@ describe('shared chart detail', () => {
       const { dense } = lastChart(title) as Dense;
       expect(dense, title).toBeDefined();
       // a column names its epochs, grouped, and how many: the count and its noun one unit
-      expect(dense!.span('2000', '2012', 13)).toBe('#2,000 – #2,012 · 13 epochs');
+      // each separator keeps to the word before it (fix round, X4)
+      expect(dense!.span('2000', '2012', 13)).toBe('#2,000\u00a0– #2,012\u00a0· 13\u00a0epochs');
     }
     // the help says what a pointer reads where a pixel holds several epochs
     fireEvent.click(screen.getByRole('button', { name: 'How to read and zoom this chart' }));

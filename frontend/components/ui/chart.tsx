@@ -12,6 +12,7 @@ import {
   columnReading,
   columnSpan,
   medianPath,
+  readingText,
   type DenseMark,
 } from '@/components/charts/dense-series';
 import { denseColumns, plotColumns, type DenseColumn } from '@/lib/dense-columns';
@@ -939,11 +940,12 @@ export function Chart({
     if (columns === null || !denseWords) return undefined;
     let longest = '';
     for (const column of columns) {
-      const { head, figures } = columnReading(column, data, denseKey, unit, formatValue, {
-        label: formatLabel,
-        span: denseWords.span,
-      });
-      const text = [head, ...figures].join(' · ');
+      const text = readingText(
+        columnReading(column, data, denseKey, unit, formatValue, {
+          label: formatLabel,
+          span: denseWords.span,
+        })
+      );
       if (text.length > longest.length) longest = text;
     }
     return longest;
@@ -2212,7 +2214,8 @@ export function Chart({
             {/* a dense series' column, read as a column: its span, its range, its median (lane
                 X); the keyboard's steps and the screen reader read this same line */}
             {activeReading !== null ? (
-              [activeReading.head, ...activeReading.figures].join(' · ')
+              // as written: its separators and units are held by no-break spaces (fix round, X4)
+              <span data-column-reading>{readingText(activeReading)}</span>
             ) : (activeIndex !== null || pinnedReadout.idle === undefined) && selected ? (
               <>
                 {/* Lane X, fix round X5: a series drawn by column keeps the newest point's dot
