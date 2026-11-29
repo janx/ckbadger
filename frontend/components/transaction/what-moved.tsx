@@ -162,8 +162,8 @@ function assetName(asset: FlowAsset, size: ShortSize): string {
  * (fix round 3, READ-L3 L3-3: every object went to /objects/<id>, an m-NFT token's id to the
  * not-an-id page); none for an object the API cannot name yet (`role: null`), drawn as text.
  */
-function assetHref(asset: FlowAsset): string | null {
-  return asset.kind === 'ckb' ? null : itemDeltaHref(asset.item);
+function assetHref(asset: FlowAsset, at: string): string | null {
+  return asset.kind === 'ckb' ? null : itemDeltaHref(asset.item, at);
 }
 
 /**
@@ -449,13 +449,16 @@ function Plate({
   flow,
   size,
   plateRef,
+  at,
 }: {
   asset: FlowAsset;
   flow: TxFlow;
   size: ShortSize;
   plateRef?: Ref<HTMLDivElement>;
+  /** Where the flow was read (`transaction 0x…`), named where its item cannot be linked. */
+  at: string;
 }) {
-  const href = assetHref(asset);
+  const href = assetHref(asset, at);
   const name = assetName(asset, size);
   // The flow's total, where no one end states it (polish lane H2, finding 2.3): a side of one end
   // is the whole (a lone giver's amount, what was minted to the receivers), and the plate said it
@@ -565,7 +568,9 @@ function RibbonStrip({
   flow,
   daoStep,
   onHover,
+  at,
 }: {
+  at: string;
   flow: TxFlow;
   daoStep: (party: ParticipantInfo) => DaoStep[] | null;
   onHover?: (hover: WhatMovedHover | null) => void;
@@ -706,7 +711,7 @@ function RibbonStrip({
           onMouseEnter={() => onHover?.({ t: 'asset', asset: flow.asset })}
           onMouseLeave={() => onHover?.(null)}
         >
-          <Plate asset={flow.asset} flow={flow} size="row" plateRef={plateRef} />
+          <Plate asset={flow.asset} flow={flow} size="row" plateRef={plateRef} at={at} />
         </div>
       </div>
       {column(right, 'to')}
@@ -719,7 +724,9 @@ function ListStrip({
   flow,
   daoStep,
   onHover,
+  at,
 }: {
+  at: string;
   flow: TxFlow;
   daoStep: (party: ParticipantInfo) => DaoStep[] | null;
   onHover?: (hover: WhatMovedHover | null) => void;
@@ -785,7 +792,7 @@ function ListStrip({
           onMouseEnter={() => onHover?.({ t: 'asset', asset: flow.asset })}
           onMouseLeave={() => onHover?.(null)}
         >
-          <Plate asset={flow.asset} flow={flow} size={size} />
+          <Plate asset={flow.asset} flow={flow} size={size} at={at} />
         </div>
       </div>
       <span className="eyebrow text-text-dim text-meta">to</span>
@@ -856,7 +863,12 @@ export function WhatMoved({
       <div ref={ref} className="divide-row-rule flex min-w-0 flex-col divide-y px-3">
         {flows.map((flow) => (
           <div key={flow.key} className="py-4">
-            <Strip flow={flow} daoStep={(party) => daoStepsOf(activity, party)} onHover={onHover} />
+            <Strip
+              flow={flow}
+              daoStep={(party) => daoStepsOf(activity, party)}
+              onHover={onHover}
+              at={`transaction ${hash}`}
+            />
           </div>
         ))}
         {/* The Nervos DAO steps of owners whose CKB did not change (lane exactness, part B6, the

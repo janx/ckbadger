@@ -966,7 +966,9 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
                         <div className="flex flex-wrap justify-between gap-2">
                           <Link
                             look="key"
-                            href={itemPageHref(cellDisplayPage(d)!)}
+                            href={itemPageHref(
+                              cellDisplayPage(d, `cell ${c.txHash}:${c.outputIndex}`)!
+                            )}
                             className="text-body"
                           >
                             {d.name ?? <Hash hash={d.id} size="row" />}
@@ -1206,7 +1208,7 @@ function AddressCollectionObjects({
                     <ClassMark kind="objects" size={12} />
                     <Link
                       look="key"
-                      href={itemPageHref(cellDisplayPage(d)!)}
+                      href={itemPageHref(cellDisplayPage(d, `cell ${c.txHash}:${c.outputIndex}`)!)}
                       aria-label={d.name ?? `Object ${d.id}`}
                       title={d.id}
                       className="text-body min-w-0 truncate"

@@ -79,9 +79,12 @@ export function itemPageHref(page: ItemPage): string {
  * states. Null where that is not enough to name one: an object whose role the API cannot state
  * yet (`role: null`, a pool row's object not indexed yet), which is drawn as text, never sent to a
  * page that may not exist (the transaction page and a pool row sent such a token to the not-an-id
- * page). The route states `role` on every object change; one with none is refused.
+ * page). The route states `role` on every object change; one with none is refused. `at` says
+ * where the change was read (`transaction 0x…`), named in every refusal, as is a kind of change
+ * this site does not know (fix round 4, READ-L3-2 M7: it was `undefined`, and the caller died on a
+ * bare TypeError naming nothing).
  */
-export function itemDeltaPage(item: ItemDelta): ItemPage | null {
+export function itemDeltaPage(item: ItemDelta, at: string): ItemPage | null {
   switch (item.kind) {
     case 'token':
       return { kind: 'token', id: item.typeScriptHash };
@@ -99,9 +102,13 @@ export function itemDeltaPage(item: ItemDelta): ItemPage | null {
           return null;
         default:
           throw new Error(
-            `object ${item.objectId}: the change states no role (${JSON.stringify(item.role)}), which the route always states`
+            `${at}: object ${item.objectId}: the change states no role (${JSON.stringify(item.role)}), which the route always states`
           );
       }
+    default:
+      throw new Error(
+        `${at}: an item change of kind "${(item as { kind: unknown }).kind}" (${JSON.stringify(item)}) names no page this site knows`
+      );
   }
 }
 
@@ -109,12 +116,13 @@ export function itemDeltaPage(item: ItemDelta): ItemPage | null {
  * A cell's item page, by the API's statement of what the cell is (its `display`): a token cell,
  * its token's; an object cell, a Spore's or an m-NFT token's by its standard; a collection cell, a
  * cluster's or an m-NFT class's; an identity cell, its identity's by its canonical id. A CKBFS
- * file is no item: null. A standard with no page of its kind is refused.
+ * file is no item: null. A standard with no page of its kind is refused, as is a kind of display
+ * this site does not know, each naming where the cell was read (`at`: `cell 0x…:i`).
  */
-export function cellDisplayPage(display: TransactionCellDisplay): ItemPage | null {
+export function cellDisplayPage(display: TransactionCellDisplay, at: string): ItemPage | null {
   const refuse = () => {
     throw new Error(
-      `${display.kind} display of standard ${display.standard} (${display.id}) names no item page`
+      `${at}: ${display.kind} display of standard ${display.standard} (${display.id}) names no item page`
     );
   };
   switch (display.kind) {
@@ -132,12 +140,16 @@ export function cellDisplayPage(display: TransactionCellDisplay): ItemPage | nul
       return refuse();
     case 'identity':
       return { kind: 'identity', standard: display.standard, id: display.id };
+    default:
+      throw new Error(
+        `${at}: a ${(display as { kind: unknown }).kind} display of standard ${display.standard} (${display.id}) names no page this site knows`
+      );
   }
 }
 
 /** An item change's page as an address (`itemDeltaPage`, `itemPageHref`); null where it has none. */
-export function itemDeltaHref(item: ItemDelta): string | null {
-  const page = itemDeltaPage(item);
+export function itemDeltaHref(item: ItemDelta, at: string): string | null {
+  const page = itemDeltaPage(item, at);
   return page === null ? null : itemPageHref(page);
 }
 

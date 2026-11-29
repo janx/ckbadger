@@ -8,9 +8,10 @@ import type { IdentityItemKind } from '@/lib/identity-title';
  * An item cell's page, the one builder's from the cell's display (`cellDisplayPage`; lane L3 fix
  * round 3, READ-L3 L3-3); the caller has read the display as an item, so it names a page.
  */
-function cellPageHref(display: TransactionCellDisplay): string {
-  const page = cellDisplayPage(display);
-  if (page === null) throw new Error(`${display.kind} display ${display.id} names no item page`);
+function cellPageHref(display: TransactionCellDisplay, at: string): string {
+  const page = cellDisplayPage(display, at);
+  if (page === null)
+    throw new Error(`${at}: ${display.kind} display ${display.id} names no item page`);
   return itemPageHref(page);
 }
 
@@ -56,7 +57,7 @@ function tokenItem(
   const of = `${at}: ${display.standard} cell`;
   const typeHash = display.id;
   if (!BYTES32.test(typeHash)) throw new Error(`${of} without a type script hash`);
-  const href = cellPageHref(display);
+  const href = cellPageHref(display, at);
   if (display.amount === null) {
     if (!display.noAmountReason)
       throw new Error(`${of} with no token amount and no reason for none`);
@@ -106,22 +107,22 @@ function itemOfDisplay(
         const clusterId = display.collectionId;
         if (clusterId !== null && !BYTES32.test(clusterId))
           throw new Error(`${of}: its collection is not a 32-byte id: ${clusterId}`);
-        return { kind: 'spore', id: sporeId, clusterId, href: cellPageHref(display) };
+        return { kind: 'spore', id: sporeId, clusterId, href: cellPageHref(display, at) };
       }
       if (display.standard === 'm-nft') {
         // issuer id 20 B ‖ class index 4 B ‖ token index 4 B
         const tokenId = id(/^0x[0-9a-f]{56}$/, 'a 28-byte m-NFT token id');
-        return { kind: 'm-nft', id: tokenId, href: cellPageHref(display) };
+        return { kind: 'm-nft', id: tokenId, href: cellPageHref(display, at) };
       }
       break;
     case 'collection':
       if (display.standard === 'spore') {
         const clusterId = id(BYTES32, 'a 32-byte id');
-        return { kind: 'spore-cluster', id: clusterId, href: cellPageHref(display) };
+        return { kind: 'spore-cluster', id: clusterId, href: cellPageHref(display, at) };
       }
       if (display.standard === 'm-nft') {
         const classId = id(/^0x[0-9a-f]{48}$/, 'a 24-byte m-NFT class id');
-        return { kind: 'm-nft-class', id: classId, href: cellPageHref(display) };
+        return { kind: 'm-nft-class', id: classId, href: cellPageHref(display, at) };
       }
       break;
     case 'identity':
@@ -133,7 +134,7 @@ function itemOfDisplay(
             standard: 'dotbit',
             id: accountId,
             name: display.name,
-            href: cellPageHref(display),
+            href: cellPageHref(display, at),
           };
         }
         case 'bit_cell': {
@@ -145,7 +146,7 @@ function itemOfDisplay(
             standard: 'bit-cell',
             id: identityId,
             name: display.name,
-            href: cellPageHref(display),
+            href: cellPageHref(display, at),
           };
         }
         case 'did_ckb': {
@@ -155,7 +156,7 @@ function itemOfDisplay(
             standard: 'did',
             id: identityId,
             name: null,
-            href: cellPageHref(display),
+            href: cellPageHref(display, at),
           };
         }
         case 'dotcell': {
@@ -167,7 +168,7 @@ function itemOfDisplay(
             standard: 'dotcell',
             id: nameId,
             name: display.name,
-            href: cellPageHref(display),
+            href: cellPageHref(display, at),
           };
         }
       }

@@ -1005,8 +1005,11 @@ function ItemOnLine({
   bare = false,
   quiet = false,
   linked = true,
+  at,
 }: {
   item: ItemDelta;
+  /** Where the change was read (`transaction 0x…`; `ItemDeltaFact`). */
+  at: string;
   tone: 'plain' | 'sign';
   /** False when the line says its objects' one shared tier once (`lineCompositionTier`). */
   showComposition: boolean;
@@ -1024,6 +1027,7 @@ function ItemOnLine({
     <span data-role="item" className={cn('min-w-0 max-w-full', className)}>
       <ItemDeltaFact
         item={item}
+        at={at}
         size={bare ? 'tight' : 'row'}
         tone={tone}
         showComposition={showComposition && !quiet}
@@ -1143,6 +1147,7 @@ function ItemsOnLine({
         <ItemOnLine
           key={i}
           item={item}
+          at={`transaction ${txHash}`}
           tone={itemTone}
           showComposition={showComposition}
           quiet={quiet(item)}
@@ -1331,7 +1336,13 @@ function ParticipantLine({
   );
   const leadItems = lead.map((item, i) => (
     // the page's own token, before the CKB that holds it (B4)
-    <ItemOnLine key={`lead${i}`} item={item} tone={itemTone} showComposition={showComposition} />
+    <ItemOnLine
+      key={`lead${i}`}
+      item={item}
+      at={`transaction ${txHash}`}
+      tone={itemTone}
+      showComposition={showComposition}
+    />
   ));
   const items = (
     <>
@@ -1341,7 +1352,13 @@ function ParticipantLine({
           className="inline-flex flex-wrap items-center gap-x-2.5 md:hidden"
         >
           {otherItems.map((item, i) => (
-            <ItemOnLine key={i} item={item} tone={itemTone} showComposition={showComposition} />
+            <ItemOnLine
+              key={i}
+              item={item}
+              at={`transaction ${txHash}`}
+              tone={itemTone}
+              showComposition={showComposition}
+            />
           ))}
           {/* the objects as one signed count, the figure that stands for them folded: FoldToggle's
               inline form in its words (the lead's final round, item 3) */}
@@ -1388,7 +1405,13 @@ function ParticipantLine({
       {p.itemDeltas
         .filter((i) => i.kind === 'object')
         .map((item, i) => (
-          <ItemOnLine key={i} item={item} tone={itemTone} showComposition={showComposition} />
+          <ItemOnLine
+            key={i}
+            item={item}
+            at={`transaction ${txHash}`}
+            tone={itemTone}
+            showComposition={showComposition}
+          />
         ))}
     </div>
   );
