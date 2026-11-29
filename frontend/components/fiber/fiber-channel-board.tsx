@@ -303,19 +303,24 @@ function ledeSentence(channel: FiberChannelDetail): string {
   }
 }
 
-/** The channel's capacity as the page's display figure (R4), in its summary form (R5). */
+/**
+ * The channel's capacity as the page's display figure (R4), the page's one exact amount (polish
+ * lane Y, Y1; board 5, ask 2, ruled as recommended: "Fiber channel 留通道容量"; R5 and the plan's
+ * ruling 4; it was the summary form). Its unit is the amount's own at the body step (the space
+ * takes the unit's size), held with the decimals, so a figure too wide for a phone's line breaks
+ * before its decimals and keeps its unit with them.
+ */
 function CapacityFigure({ channel }: { channel: FiberChannelDetail }) {
   return (
     <div data-role="capacity" className="text-text-bright text-index sm:text-display">
       <CkbAmount
-        form="summary"
+        form="exact"
         shannons={parseShannons(channel.capacity, `${channel.channelId} capacity`)}
         signed={false}
         tone="inherit"
-        unit={false}
+        unit="display"
+        wrap
       />
-      {/* The space takes the unit's size, so " CKB" ends inside a 358 px column at 390. */}
-      <span className="text-body text-text-dim font-normal"> CKB</span>
     </div>
   );
 }

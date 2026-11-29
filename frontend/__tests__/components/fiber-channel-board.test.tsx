@@ -153,13 +153,15 @@ describe('FiberChannelBoard', () => {
     // where the measure holds MEASURE_CHARS, 76, at the body step (it said 560 px, 8.3 px a
     // character at 13 px)
     expect(lede.textContent!.length).toBeLessThanOrEqual(67);
-    // the display figure: the channel's capacity, bright (R4, R11), in the summary form, one run
-    // (readability R5, re-pinned on purpose: was "1,062.00000000", its decimals a hero-sized dim
-    // run)
+    // the display figure: the channel's capacity, bright (R4, R11), one run; the page's one exact
+    // amount (re-pinned on purpose, lane Y, Y1; board 5, ask 2, ruled as recommended: "Fiber
+    // channel 留通道容量"; it was the summary form, readability R5, and before it the padded
+    // "1,062.00000000"): this one is whole CKB, so exact writes no point
     const capacity = within(hero).getByText(
       (_, el) => el?.getAttribute('data-role') === 'capacity'
     );
     expect(capacity).toHaveTextContent(/^1,062 CKB$/);
+    expect(capacity.querySelector('[data-ckb-amount]')).toHaveAttribute('data-form', 'exact');
     expect(capacity).toHaveClass('text-index', 'sm:text-display', 'text-text-bright');
     expect(capacity.querySelector('.text-hero')).toBeNull();
     // the pair on the figure's baseline row, each party at the row size (R9, re-pinned: 4…8)
@@ -171,6 +173,25 @@ describe('FiberChannelBoard', () => {
     // no raw four-cell developer strip in tier 1 and no "0 d" durations
     expect(screen.queryByText('Funding cell capacity')).toBeNull();
     expect(screen.queryByText(/\b0 d\b/)).toBeNull();
+  });
+
+  // Lane Y (Y1; board 5, ask 2, ruled as recommended; R5 and the plan's ruling 4): the channel's
+  // capacity is the page's one exact amount in tier 1, every digit on chain where a phone can read
+  // it; the parties' figures (the split, the opening flows) stay summary, each exact in its title.
+  it('writes the capacity exact, the one exact amount of tier 1, every other figure summary (lane Y, Y1)', () => {
+    const odd = { ...channel, capacity: '106200000569' };
+    const { container } = render(<FiberChannelBoard channel={odd} evidence={evidence} />);
+    const tier1 = container.querySelector('[data-tier="1"]') as HTMLElement;
+    const exact = Array.from(tier1.querySelectorAll('[data-ckb-amount][data-form="exact"]'));
+    expect(exact).toHaveLength(1);
+    expect(exact[0].closest('[data-role="capacity"]')).not.toBeNull();
+    expect(exact[0]).toHaveTextContent(/^1,062\.00000569 CKB$/);
+    expect(exact[0]).not.toHaveAttribute('title');
+    const others = Array.from(tier1.querySelectorAll('[data-ckb-amount]')).filter(
+      (el) => !exact.includes(el)
+    );
+    expect(others.length).toBeGreaterThan(2);
+    for (const el of others) expect(el).toHaveAttribute('data-form', 'summary');
   });
 
   it('moves the full story and the fee caveat to tier 2, every sentence kept (F2)', () => {
