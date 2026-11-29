@@ -394,10 +394,9 @@ export function ScriptNewestCells({
         // The section's one caption, under its evidence (as the custody timeline's is).
         <p data-role="caption" className="text-text text-small max-w-measure mt-2">
           {/* The words' own box (R16 measures a text node's parent: a bare <p> is full width). */}
-          <span>
-            The newest live cells this script {verb}, newest block first · it is not a list of
-            transactions
-          </span>
+          {/* what the list is; that it is no list of transactions says how the page builds it,
+              and stands in the evidence tier's "How to read this page" (polish lane P3, P2-3) */}
+          <span>The newest live cells this script {verb}, newest block first</span>
         </p>
       )}
       {/* Ways onward (the controls gate's one work-list entry, "All N cells ↓"): a place further

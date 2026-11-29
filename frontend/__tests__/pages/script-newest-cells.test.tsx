@@ -159,10 +159,19 @@ describe('Script page · Newest cells (lane S, S1/S2)', () => {
     serve('Default Lock');
     const section = await renderPage();
     const caption = section.querySelector('[data-role="caption"]') as HTMLElement;
-    expect(caption.textContent).toBe(
-      'The newest live cells this script locks, newest block first · it is not a list of transactions'
-    );
+    // re-pinned on purpose (polish lane P3, the closing review's P2-3): the caption says what the
+    // list is; that it is not a list of transactions says how the page builds it, and stands in
+    // the evidence tier's "How to read this page", once
+    expect(caption.textContent).toBe('The newest live cells this script locks, newest block first');
     expect(caption.textContent!.length).toBeLessThanOrEqual(160);
+    const howToRead = screen
+      .getByRole('heading', { name: 'How to read this page' })
+      .closest('section') as HTMLElement;
+    expect(howToRead.closest('[data-tier="2"]')).not.toBeNull();
+    expect(howToRead).toHaveTextContent(
+      'The list of its newest live cells is not a list of transactions.'
+    );
+    expect(document.body.textContent!.match(/not a list of transactions/g)).toHaveLength(1);
     // re-pinned on purpose (lane P2's follow-up, item 4): the caption states what the list is, a
     // statement in the reading ink (it was the quiet ink)
     expect(caption).toHaveClass('text-small', 'text-text');
@@ -331,8 +340,9 @@ describe('Script page · Newest cells (lane S, S1/S2)', () => {
   it('names DAO cells as deposits and requests, says "types", and links the DAO feed', async () => {
     serve('Nervos DAO');
     const section = await renderPage();
+    // re-pinned on purpose (polish lane P3, P2-3): the list's scope; the rest is "How to read"'s
     expect(section.querySelector('[data-role="caption"]')!.textContent).toBe(
-      'The newest live cells this script types, newest block first · it is not a list of transactions'
+      'The newest live cells this script types, newest block first'
     );
     expect(api.getCellsByScriptRef).toHaveBeenCalledWith(
       expect.objectContaining({ scriptKind: 'type', order: 'desc', limit: 5 })
