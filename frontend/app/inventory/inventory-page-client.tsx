@@ -100,6 +100,104 @@ const standardOf = (query: Pick<URLSearchParams, 'get'>) =>
 const tierOf = (query: Pick<URLSearchParams, 'get'>) => query.get('compositionTier') || undefined;
 /** How the list opens: the most capacity first. */
 const OPENING_SORT = { sortKey: 'capacity', sortDirection: 'desc' } as const;
+/** The two directions of a sort, the opening one first. */
+const DIRECTIONS = ['desc', 'asc'] as const;
+type SortDirection = (typeof DIRECTIONS)[number];
+
+/**
+ * The words of the list's view in the URL (lane L3, L1; board 3, ask 10, as the owner ruled it):
+ * its class's filter (`standard`, `compositionTier`), then its sort, the sort's direction and its
+ * search. A word at its opening value is not written.
+ */
+const VIEW_PARAMS = ['standard', 'compositionTier', 'sort', 'direction', 'search'] as const;
+
+/**
+ * What the list shows besides its class, as its URL names it: each word as written, the opening
+ * one where the URL writes none. A sort or a direction the select does not have is kept as written
+ * and refused in the list's place (`listSort`).
+ */
+interface InventoryView {
+  standard: string | undefined;
+  compositionTier: string | undefined;
+  sort: string;
+  direction: string;
+  search: string | undefined;
+}
+
+/** The view a URL's query names. */
+function viewOf(query: Pick<URLSearchParams, 'get'>): InventoryView {
+  return {
+    standard: standardOf(query),
+    compositionTier: tierOf(query),
+    sort: query.get('sort') || OPENING_SORT.sortKey,
+    direction: query.get('direction') || OPENING_SORT.sortDirection,
+    search: query.get('search')?.trim() || undefined,
+  };
+}
+
+/** A view's words as its URL writes them (`VIEW_PARAMS`), each at its opening value none. */
+function viewWords(view: InventoryView): Record<(typeof VIEW_PARAMS)[number], string | undefined> {
+  return {
+    standard: view.standard,
+    compositionTier: view.compositionTier,
+    sort: view.sort === OPENING_SORT.sortKey ? undefined : view.sort,
+    direction: view.direction === OPENING_SORT.sortDirection ? undefined : view.direction,
+    search: view.search,
+  };
+}
+
+/**
+ * A query with a view's words written in it: each word set in its place, or taken out where the
+ * view has none; whatever else the query holds stays.
+ */
+function withView(query: URLSearchParams, view: InventoryView): URLSearchParams {
+  const next = new URLSearchParams(query);
+  const words = viewWords(view);
+  for (const param of VIEW_PARAMS) {
+    const word = words[param];
+    if (word === undefined) next.delete(param);
+    else next.set(param, word);
+  }
+  return next;
+}
+
+/** A path with its query, none where the query is empty. */
+const withQuery = (path: string, query: URLSearchParams) =>
+  query.size ? `${path}?${query}` : path;
+
+/**
+ * A class tab's link (L1): the class's address with the view's sort, its direction and its search;
+ * the class's own filter (a standard, a tier) is carried by its own tab only, the page as shown, as
+ * another class's words name none of its own. Every class sorts by every key of `SORTS` (one list:
+ * the route sorts each class by each key, and every row carries each field), so the sort is carried
+ * as it is; a sort word none of `SORTS` is carried as written, and refused there as here.
+ */
+function classHref(label: string, view: InventoryView, own: boolean): string {
+  const carried = own ? view : { ...view, standard: undefined, compositionTier: undefined };
+  return withQuery(`/inventory/${label}`, withView(new URLSearchParams(), carried));
+}
+
+/** The sort the list is asked by. */
+interface ListSort {
+  sortKey: AssetSortKey;
+  sortDirection: SortDirection;
+}
+
+/**
+ * The sort a view asks the list by, or why the list cannot be asked by it: a sort or a direction
+ * none of the select's is refused by name in the list's place, never replaced by another (the
+ * page's rule for a word of its URL the list cannot be asked by: an unknown tier is refused there,
+ * by the read; an unknown standard is named as chosen).
+ */
+function listSort(view: InventoryView): ListSort | { refused: string } {
+  const sortKey = SORTS.find((s) => s.value === view.sort)?.value;
+  if (sortKey === undefined)
+    return { refused: `sort=${view.sort} is none of ${SORTS.map((s) => s.value).join(', ')}` };
+  const sortDirection = DIRECTIONS.find((d) => d === view.direction);
+  if (sortDirection === undefined)
+    return { refused: `direction=${view.direction} is none of ${DIRECTIONS.join(', ')}` };
+  return { sortKey, sortDirection };
+}
 
 /** The totals of every class: the objects' composition and the classes' counts. */
 const summaryQuery = queryOptions({
@@ -109,74 +207,78 @@ const summaryQuery = queryOptions({
   refetchInterval: 60_000,
 });
 
-/** What the list shows: its class, page size, search, standard, tier and sort. */
+/** What the list shows: its class, page size and view. */
 interface AssetsList {
   assetType: AssetType;
   pageSize: number;
-  search: string | undefined;
-  standard: string | undefined;
-  compositionTier: string | undefined;
-  sortKey: AssetSortKey;
-  sortDirection: 'asc' | 'desc';
+  view: InventoryView;
 }
 
-/** A page of a class's assets at the walk's stand, as the list shows them. */
+/** The values that name the list a walk pages, besides its page size (`useCursorPagination`). */
+const walkedList = ({ assetType, view }: AssetsList) => [
+  assetType,
+  view.search,
+  view.standard,
+  view.compositionTier,
+  view.sort,
+  view.direction,
+];
+
+/**
+ * A page of a class's assets at the walk's stand, as the list shows them; a view whose sort is
+ * refused (`listSort`) asks nothing.
+ */
 const assetsQuery = (walk: Pick<CursorWalk, 'cursor' | 'ask'>, list: AssetsList) => {
-  const { assetType, pageSize, search, standard, compositionTier, sortKey, sortDirection } = list;
+  const { assetType, pageSize, view } = list;
+  const sort = listSort(view);
   return queryOptions({
     queryKey: [
       'assets',
       assetType,
       walk.cursor,
       pageSize,
-      search,
-      standard,
-      compositionTier,
-      sortKey,
-      sortDirection,
+      view.search,
+      view.standard,
+      view.compositionTier,
+      view.sort,
+      view.direction,
     ] as const,
-    queryFn: walk.ask((cursor) =>
-      api.getAssets({
+    queryFn: walk.ask((cursor) => {
+      if ('refused' in sort) throw new Error(sort.refused);
+      return api.getAssets({
         type: assetType,
         limit: pageSize,
         cursor,
-        search,
-        standard,
+        search: view.search,
+        standard: view.standard,
         compositionTier:
-          assetType === 'object' ? (compositionTier as CompositionTier | undefined) : undefined,
-        sortKey,
-        sortDirection,
-      })
-    ),
+          assetType === 'object'
+            ? (view.compositionTier as CompositionTier | undefined)
+            : undefined,
+        ...sort,
+      });
+    }),
+    enabled: !('refused' in sort),
   });
 };
 
 /**
  * The reads a class's inventory page's first draw waits for (lane A3: warmed by its route before
- * the navigation commits): the totals and the list's first page as it opens, with the standard and
- * the tier its URL names.
+ * the navigation commits): the totals and the list's first page as its URL names it (its standard,
+ * tier, sort and search); a refused sort asks no list.
  */
 export function inventoryFirstReads(assetType: AssetType): FirstReads {
   return async (_params, { ask }, query) => {
     const list: AssetsList = {
       assetType,
       pageSize: pageSizeNow(DEFAULT_PAGE_SIZE),
-      search: undefined,
-      standard: standardOf(query),
-      compositionTier: tierOf(query),
-      ...OPENING_SORT,
+      view: viewOf(query),
     };
-    const walk = firstPageWalk(list.pageSize, {
-      list: [
-        assetType,
-        list.search,
-        list.standard,
-        list.compositionTier,
-        list.sortKey,
-        list.sortDirection,
-      ],
-    });
-    await Promise.all([ask(summaryQuery), ask(assetsQuery(walk, list))]);
+    const walk = firstPageWalk(list.pageSize, { list: walkedList(list) });
+    await Promise.all([
+      ask(summaryQuery),
+      'refused' in listSort(list.view) ? undefined : ask(assetsQuery(walk, list)),
+    ]);
   };
 }
 
@@ -198,41 +300,47 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
     pathname = usePathname(),
     params = useSearchParams();
   const pageSize = usePageSize(DEFAULT_PAGE_SIZE);
-  const [searchInput, setSearchInput] = useState('');
-  const [search, setSearch] = useState<string>();
-  // F2 objects (IV-07): the board's search box filters as you type (debounced), no button.
+  // The list's view is its URL's (lane L3, L1): its filter, sort, direction and search, read from
+  // the URL when the page opens and followed when a link or a history step changes the URL under
+  // the page (a class tab of the class on screen, the back button between two of its views); the
+  // page writes each choice into it (`show`). The search field keeps what is typed until the
+  // debounce takes it; it follows the URL only where the URL's search is not the page's own.
+  const urlView = viewOf(params);
+  const urlKey = JSON.stringify(viewWords(urlView));
+  const [view, setView] = useState<InventoryView>(urlView);
+  const [searchInput, setSearchInput] = useState(urlView.search ?? '');
+  const [followed, setFollowed] = useState(urlKey);
+  if (followed !== urlKey) {
+    setFollowed(urlKey);
+    if (urlView.search !== view.search) setSearchInput(urlView.search ?? '');
+    setView(urlView);
+  }
+  /** Shows a view and writes it into the URL (replace: a view of the page, not a step of history). */
+  const show = (next: InventoryView) => {
+    setView(next);
+    router.replace(withQuery(pathname, withView(params, next)));
+  };
+  // F2 objects (IV-07): the board's search box filters as you type (debounced), no button; the URL
+  // takes the search when the list asks for it, never a keystroke before
   useEffect(() => {
     const next = searchInput.trim() || undefined;
-    if (next === search) return;
-    const timer = setTimeout(() => {
-      setSearch(next);
-    }, 250);
+    if (next === view.search) return;
+    const timer = setTimeout(() => show({ ...view, search: next }), 250);
     return () => clearTimeout(timer);
-  }, [searchInput, search]);
-  const [standard, setStandard] = useState<string | undefined>(standardOf(params));
-  const [compositionTier, setCompositionTier] = useState<string | undefined>(tierOf(params));
-  const [sortKey, setSortKey] = useState<AssetSortKey>(OPENING_SORT.sortKey);
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>(OPENING_SORT.sortDirection);
+    // `show` is this render's: the view it extends is in the list, and so the URL it writes
+  }, [searchInput, view]);
+  const sort = listSort(view);
+  const list: AssetsList = { assetType, pageSize, view };
   // a change of page size at md starts the walk again (lane c2-finish, 1d), and so does a change of the list it pages (lane cd-fixes-controls): its class,
   // search, standard, tier and sort
-  const pagination = useCursorPagination(pageSize, {
-    list: [assetType, search, standard, compositionTier, sortKey, sortDirection],
-  });
+  const pagination = useCursorPagination(pageSize, { list: walkedList(list) });
   const summary = useQuery(summaryQuery);
   // whether the class tab row draws its counts (the owner's phone rule drops them where the row
   // does not hold its line): the class's whole has its home there, its All chip says it elsewise
   const [tabCounts, setTabCounts] = useState(true);
-  const assets = useQuery(
-    assetsQuery(pagination, {
-      assetType,
-      pageSize,
-      search,
-      standard,
-      compositionTier,
-      sortKey,
-      sortDirection,
-    })
-  );
+  const assets = useQuery(assetsQuery(pagination, list));
+  // a sort the list cannot be asked by, said in the list's place (`listSort`)
+  const refusal = 'refused' in sort ? new Error(sort.refused) : null;
   // The page draws what stands under its class tabs once the totals and the list's first page have
   // both answered (polish 2026-11-26, M1 step 4; finding 1.2): drawn as each came, the objects'
   // composition (the totals') stood above the list and pushed it down, and the list's rows pushed
@@ -244,15 +352,16 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
   // the shown page's figures (lib/pagination.ts); nothing for one page, an empty page past the
   // end its place and a way back (lane c2-finish, 1b)
   const assetsAt = assets.data ? rankedPageAt(classLabel, assets.data, pagination) : null;
-  const filter = (key: 'standard' | 'compositionTier', value: string) => {
-    const next = value || undefined;
-    if (key === 'standard') setStandard(next);
-    else setCompositionTier(next);
-    const query = new URLSearchParams(params.toString());
-    if (next) query.set(key, next);
-    else query.delete(key);
-    router.replace(query.size ? `${pathname}?${query}` : pathname);
-  };
+  const filter = (key: 'standard' | 'compositionTier', value: string) =>
+    show({ ...view, [key]: value || undefined });
+  // the select's choices, and the URL's sort where the select has none: it says what the list was
+  // asked by, as the standard filter names a standard it does not list (the list refuses it)
+  const sortOptions: readonly { value: string; label: string }[] = SORTS.some(
+    (s) => s.value === view.sort
+  )
+    ? SORTS
+    : [...SORTS, { value: view.sort, label: view.sort }];
+  const direction = DIRECTIONS.find((d) => d === view.direction);
   return (
     <div className="min-h-screen">
       <main className="container mx-auto min-w-0 py-8">
@@ -269,18 +378,28 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
               data-testid="inventory-controls"
               className="text-text-dim text-meta sm:text-small flex flex-wrap items-center gap-x-1.5 gap-y-2 sm:gap-x-2"
             >
-              <Select label="sorted by" value={sortKey} options={SORTS} onChange={setSortKey} />
+              <Select
+                label="sorted by"
+                value={view.sort}
+                options={sortOptions}
+                onChange={(sort) => show({ ...view, sort })}
+              />
               <button
                 type="button"
                 aria-label="Reverse sort direction"
                 className="text-text hover:text-text-bright whitespace-nowrap"
-                onClick={() => setSortDirection(sortDirection === 'desc' ? 'asc' : 'desc')}
+                onClick={() => show({ ...view, direction: direction === 'desc' ? 'asc' : 'desc' })}
               >
-                {sortDirection === 'desc' ? '↓' : '↑'}
+                {/* a direction the URL names that is neither is written as named (`listSort`) */}
+                {direction === 'desc' ? '↓' : direction === 'asc' ? '↑' : view.direction}
                 {/* the direction's words in one box as wide as the widest, " smallest first", so the
                     select before them does not move when they change (I2, READ-E E12) */}
                 <span className="hidden whitespace-pre text-left sm:inline-block sm:w-[15ch]">
-                  {sortDirection === 'desc' ? ' largest first' : ' smallest first'}
+                  {direction === 'desc'
+                    ? ' largest first'
+                    : direction === 'asc'
+                      ? ' smallest first'
+                      : ''}
                 </span>
               </button>
               {assetType !== 'identity' && <HMulHelpPopover />}
@@ -309,7 +428,8 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
                 key,
                 label,
                 count: summary.data?.counts[key],
-                href: `/inventory/${label}`,
+                // the class's address with the list's sort and search (L1, `classHref`)
+                href: classHref(label, view, key === assetType),
               }))}
               current={assetType}
               onCounts={setTabCounts}
@@ -324,7 +444,7 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
                 {assetType === 'object' && summary.data && (
                   <ObjectComposition
                     summary={summary.data}
-                    selected={compositionTier}
+                    selected={view.compositionTier}
                     onSelect={(tier) => filter('compositionTier', tier)}
                     tabCounts={tabCounts}
                   />
@@ -332,8 +452,8 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
                 {assetType === 'token' && summary.data && (
                   <FilterChips
                     label="standard"
-                    values={standardValues(summary.data, standard, tabCounts)}
-                    value={standard ?? ALL_STANDARDS}
+                    values={standardValues(summary.data, view.standard, tabCounts)}
+                    value={view.standard ?? ALL_STANDARDS}
                     onChange={(next) => filter('standard', next)}
                     counted
                   />
@@ -357,7 +477,11 @@ export function InventoryPageClient({ assetType }: InventoryPageClientProps) {
                     </div>
                   </div>
                 ) : (
-                  <AddressLoadState error={assets.error} read={assets} label="inventory" />
+                  <AddressLoadState
+                    error={refusal ?? assets.error}
+                    read={assets}
+                    label="inventory"
+                  />
                 )}
               </div>
             )}
