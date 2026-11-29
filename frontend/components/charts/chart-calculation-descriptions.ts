@@ -121,7 +121,19 @@ const CHART_DESCRIPTION_BUILDERS: Record<string, ChartDescriptionBuilder> = {
       'Shows how long each completed epoch took, its blocks, and the consensus target duration.',
     formula:
       'value = timestamp(last block) − timestamp(first block) of the epoch, in whole ms; value2 = its blocks; target = the consensus epoch duration.',
-    legendItems: [],
+    // lane X: what each mark of a figure drawn by pixel column is, exactly
+    legendItems: [
+      {
+        label: 'range',
+        description:
+          'Where a figure holds more epochs than its plot has pixel columns, each column holds the epochs that fall in it (epoch i of n stands at i ÷ (n − 1) of the plot’s width; the newest at its right edge), and the band runs from the shortest of them to the longest, exactly. Where it holds no more, each epoch is its own point.',
+      },
+      {
+        label: 'median',
+        description:
+          'The line runs through each column’s lower median: the middle value of an odd count, the lesser of the two middle values of an even count, never their mean, so it always stands at a value one of the column’s epochs took. It is the column’s, never one epoch’s value.',
+      },
+    ],
   }),
   'chart-average-block-time': () => ({
     overview: 'Shows the average time between blocks on each complete UTC+8 day.',

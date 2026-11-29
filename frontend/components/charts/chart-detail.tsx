@@ -47,7 +47,7 @@ import {
 } from '@/components/charts/chart-axis';
 import { getChartDescription } from '@/components/charts/chart-calculation-descriptions';
 import { chartAxisFormat, unitAfter, withUnit } from '@/lib/format-unit';
-import { groupCount } from '@/lib/format-count';
+import { formatCount, groupCount } from '@/lib/format-count';
 import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { api } from '@/lib/api';
 import { useActiveNetwork } from '@/hooks/useActiveNetwork';
@@ -382,6 +382,19 @@ const DetailBody = memo(function DetailBody({
       : style === 'bucket'
         ? bucketName(label, xUnit)
         : label;
+  // Lane X (the closing review's P1-5; the owner's ruling (b) on board 3, ask 6): a page that opts
+  // in draws its figures by pixel column where they hold more points than the plot has columns;
+  // a column names its points in the page's words, "#2,000 – #2,012 · 13 epochs"
+  const columnNoun = style === 'epoch' ? 'epoch' : style === 'date' ? 'day' : null;
+  if (definition.denseColumns && columnNoun === null)
+    throw new Error(`${definition.slug}: a column of points is a run of epochs or of days`);
+  const dense =
+    definition.denseColumns && columnNoun !== null
+      ? {
+          span: (first: string, last: string, count: number) =>
+            `${pointLabel(first)} – ${pointLabel(last)} · ${formatCount(count, columnNoun)}`,
+        }
+      : undefined;
   // Rule 8: one controls row of the controls library. The range and the scale stand at the title
   // row's right end from 640 and with the chart below it; a ranking's range belongs to its
   // histories. The help mark keeps the title row at every width.
@@ -417,9 +430,11 @@ const DetailBody = memo(function DetailBody({
   const help = (
     <HelpPopover label="How to read and zoom this chart" align="end">
       {/* C10: the readout row under the chart already says "tap or hover". */}
-      The line under the chart reads one {style === 'date' ? 'day' : 'point'}: select it to keep it
-      there, select it again to let it go. Or focus the chart and use ← and → to step through; Esc
-      returns to the latest reading.
+      The line under the chart reads one {style === 'date' ? 'day' : 'point'}
+      {dense &&
+        `; where a pixel of the plot holds several ${columnNoun}s, it reads that pixel’s column: how many, from which to which, their range and their median`}
+      : select it to keep it there, select it again to let it go. Or focus the chart and use ← and →
+      to step through; Esc returns to the latest reading.
       {hasDatedHistory && ' 30 d, 90 d and 1 y zoom to the most recent days.'}
       {supportsLog && ' Log spreads a series that grew by orders of magnitude.'}
       {shareStack && ' % draws each band as its share of the whole; the unit draws the amounts.'}
@@ -561,7 +576,12 @@ const DetailBody = memo(function DetailBody({
     shownStyle: AxisStyle,
     kind: 'line' | 'bars' | 'stacked',
     height: number,
-    extra: { actions?: ReactNode; question: 'share' | 'level' | 'flow' }
+    extra: {
+      actions?: ReactNode;
+      question: 'share' | 'level' | 'flow';
+      /** Lane X: the page's figures drawn by pixel column, where it opts in. */
+      dense?: { span: (first: string, last: string, count: number) => string };
+    }
   ) => {
     const subAxis = subDrawing(history, shown, shownStyle, kind, extra.question);
     const subPoints = subAxis?.points ?? [...shown];
@@ -612,6 +632,7 @@ const DetailBody = memo(function DetailBody({
             // Rule 5: a ranked history's five and the rest, named at their right ends.
             bandEnds={kind === 'stacked' ? history.bandEnds : undefined}
             solidBands={kind === 'stacked'}
+            dense={extra.dense}
           />
         ) : (
           <p className="text-text text-small max-w-measure py-8">
@@ -721,6 +742,7 @@ const DetailBody = memo(function DetailBody({
                 bandEnds={model.kind === 'stacked' ? model.bandEnds : undefined}
                 solidBands={model.kind === 'stacked'}
                 seriesLegend={model.kind !== 'stacked' && model.series.length > 1}
+                dense={dense}
               />
             )}
           </div>
@@ -749,7 +771,7 @@ const DetailBody = memo(function DetailBody({
             style,
             definition.visual === 'bars' ? 'bars' : 'line',
             220,
-            { question: 'level' }
+            { question: 'level', dense }
           )}
         {model.dailyFlow &&
           model.dailyFlow.points.length > 0 &&

@@ -112,6 +112,13 @@ export interface ChartDefinition {
   seriesNames?: { primary: string; companion: string };
   /** Four related charts, as on the ChartDetail board (CH-28). */
   related: readonly string[];
+  /**
+   * Lane X (the closing review's P1-5; the owner's ruling (b) on board 3, ask 6, for this page
+   * alone): the chart page draws its figures by pixel column where they hold more points than the
+   * plot has columns (`Chart`'s `dense`): each column's exact range a band, a line through the
+   * columns' lower medians. The index tile and the related charts' tiles never do.
+   */
+  denseColumns?: true;
 }
 
 // The user's order (F2 charts, CH-05): what every reader follows first, protocol charts later.
@@ -697,6 +704,8 @@ export const CHARTS: readonly ChartDefinition[] = [
       caption: 'Blocks, per epoch',
       note: 'Blocks in each completed epoch.',
     },
+    // 15,381 epochs over 1,222 px: twelve or thirteen a pixel (lane X)
+    denseColumns: true,
     related: ['epoch-time-distribution', 'average-block-time', 'difficulty', 'hash-rate'],
   },
   {

@@ -514,6 +514,52 @@ describe('shared chart detail', () => {
     ).toBeInTheDocument();
   });
 
+  // Lane X (the closing review's P1-5; the owner's ruling (b) on board 3, ask 6): the Epoch length
+  // page's two figures opt into the drawing by pixel column, named in the page's words; no other
+  // chart does.
+  it('draws the Epoch length page’s two figures by pixel column, and says how they are read', async () => {
+    vi.mocked(api.getEpochTimeLengthChart).mockResolvedValue({
+      title: 'Epoch length',
+      yAxisLabel: 'Milliseconds',
+      y2AxisLabel: 'Blocks',
+      data: [
+        { date: '14004', value: '14760000', value2: '1800' },
+        { date: '14005', value: '15120000', value2: '1801' },
+      ],
+      target: { seconds: 14400, hours: '4.00' },
+    });
+    render(<ChartDetail slug="epoch-time-length" />);
+    await screen.findByTestId('figure-value');
+    type Dense = { dense?: { span: (first: string, last: string, count: number) => string } };
+    for (const title of ['Epoch length', 'Epoch blocks']) {
+      const { dense } = lastChart(title) as Dense;
+      expect(dense, title).toBeDefined();
+      // a column names its epochs, grouped, and how many: the count and its noun one unit
+      expect(dense!.span('2000', '2012', 13)).toBe('#2,000 – #2,012 · 13 epochs');
+    }
+    // the help says what a pointer reads where a pixel holds several epochs
+    fireEvent.click(screen.getByRole('button', { name: 'How to read and zoom this chart' }));
+    expect(
+      screen.getByText(
+        /where a pixel of the plot holds several epochs, it reads that pixel’s column: how many, from which to which, their range and their median/
+      )
+    ).toBeInTheDocument();
+    // the evidence says what each mark is, exactly, and which median it is
+    expect(screen.getByText(/the shortest of them to the longest/)).toBeInTheDocument();
+    expect(
+      screen.getByText(/the lesser of the two middle values of an even count, never their mean/)
+    ).toBeInTheDocument();
+  });
+
+  it('draws every other chart point by point (lane X: the drawing by column is opted into)', async () => {
+    vi.mocked(api.getHashRateChart).mockResolvedValue(response);
+    render(<ChartDetail slug="hash-rate" />);
+    await screen.findByRole('img', { name: 'Hash rate: 2 points, linear' });
+    expect(lastChart('Hash rate').dense).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: 'How to read and zoom this chart' }));
+    expect(screen.queryByText(/pixel/)).toBeNull();
+  });
+
   // A1 review fix, round 2: a read paused offline, or in a hidden tab between retries, is still
   // awaited: the chart keeps its loading form, never a blank page, and draws once back online.
   it('keeps its loading form while its read is paused, then draws once back online', async () => {

@@ -1,8 +1,20 @@
 'use client';
-import { Fragment, useId, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useId, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import Link from '@/components/ui/link';
 import { ReadoutRow } from '@/components/ui/readout-row';
 import { useScanFill } from '@/components/ui/scan-fill';
+import {
+  DENSE_BAND_STRENGTH,
+  DENSE_MARKS,
+  DenseKey,
+  bandPath,
+  columnAtX,
+  columnReading,
+  columnSpan,
+  medianPath,
+  type DenseMark,
+} from '@/components/charts/dense-series';
+import { denseColumns, plotColumns, type DenseColumn } from '@/lib/dense-columns';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { usePinnedReadout, type PinnedReadout } from '@/hooks/usePinnedReadout';
 import { niceTicks, formatTick, placeXTicks, tickGutter, type Ticks } from '@/lib/chart-ticks';
@@ -233,6 +245,18 @@ export interface ChartProps {
    * nothing where the tile's title is the count's noun). Never with `bareTicks`.
    */
   axisUnit?: string;
+  /**
+   * Lane X (the closing review's P1-5; the owner's ruling (b) on board 3, ask 6), opted into: where
+   * the plot holds more points than whole pixel columns, each column draws the exact least to
+   * greatest of its points as one quiet band and one line runs through the columns' lower medians
+   * (`lib/dense-columns.ts`, `components/charts/dense-series.tsx`); a pointer, a tap and the arrow
+   * keys read a column (how many points, from which to which, their range and median), and every
+   * round value of the axis is written, on the page's ground where the band lies under it. `span`
+   * names a column's points in the page's words. Where the points are no more than the columns,
+   * the series is drawn and read point by point. One line series on a linear axis, read in its
+   * readout row, named in its plot.
+   */
+  dense?: { span: (first: string, last: string, count: number) => string };
 }
 /**
  * Midnight, continued (move 5): the attributes that give a chart's primary data line its halo —
@@ -393,6 +417,58 @@ function hoverBoxPlace(
   if (px + HOVER_GAP <= last) return { x: px + HOVER_GAP, y };
   if (px - HOVER_GAP - box.width >= first) return { x: px - HOVER_GAP - box.width, y };
   return { x: px < svg.width / 2 ? first : last, y };
+}
+/**
+ * The hover reading's box (F2 charts group, CH-22), drawn whole where `hoverBoxPlace` placed it:
+ * its head at the label size in the quiet ink, a figure a line under it at the reading size in the
+ * bright ink. A point's reading, or a dense series' column's (lane X).
+ */
+function HoverBox({
+  x,
+  y,
+  width,
+  height,
+  head,
+  rows,
+}: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  head: string;
+  rows: readonly string[];
+}) {
+  return (
+    <g data-hover-reading pointerEvents="none">
+      <rect
+        x={x}
+        y={y}
+        width={width}
+        height={height}
+        fill="var(--c-base-surface)"
+        stroke="var(--c-base-border)"
+      />
+      <text
+        x={x + HOVER_PAD}
+        y={y + HOVER_HEAD_Y}
+        fill="var(--c-text-dim)"
+        fontSize={SVG_TEXT.label}
+      >
+        {head}
+      </text>
+      {rows.map((row, i) => (
+        <text
+          key={row}
+          x={x + HOVER_PAD}
+          y={y + HOVER_HEAD_Y + 1 + (i + 1) * HOVER_LINE}
+          fill="var(--c-text-bright)"
+          fontSize={SVG_TEXT.reading}
+        >
+          {row}
+        </text>
+      ))}
+    </g>
+  );
 }
 /**
  * A target line, drawn alike in the plot and as its key's sample (CH-21): a dash in the bright ink
@@ -634,9 +710,12 @@ export function Chart({
   capNoteOutside = false,
   tile = false,
   axisUnit,
+  dense: denseWords,
 }: ChartProps) {
   const [ref, width] = useElementWidth<HTMLDivElement>(CHART_MIN_WIDTH, title);
   const own = usePinnedReadout<number>();
+  // a dense series' pin names a column of these columns: another width lets it go (lane X)
+  const [pinnedColumns, setPinnedColumns] = useState<number | null>(null);
   // Visual finish V13: an area's fill gradient, one per chart instance and series.
   const areaFillId = `chart-area-${useId().replace(/:/g, '')}`;
   const clipId = `${areaFillId}-cap`;
@@ -701,6 +780,24 @@ export function Chart({
     throw new Error(
       `${title}: ranked composition requires one series and at most five categories plus others`
     );
+  if (
+    denseWords &&
+    (kind !== 'line' ||
+      series.length !== 1 ||
+      yScale !== 'linear' ||
+      xDomain !== undefined ||
+      gaps.length > 0 ||
+      slotBars ||
+      categoricalX ||
+      projectedAfter !== undefined ||
+      pin !== undefined ||
+      controlledActive !== undefined ||
+      pinnedReadout === undefined ||
+      (plotSentence === undefined && plotUnit === undefined))
+  )
+    throw new Error(
+      `${title}: a dense series is one line on a linear axis, read in its readout row and named in its plot`
+    );
   const { values, ticks, tickLabel, labels } = chartValueAxis({
     title,
     data,
@@ -746,13 +843,6 @@ export function Chart({
   // in its own colour; bars and areas (and a model's dashed projection) have none, nor a quiet
   // chart under the main one (lane D1, rule 7).
   const halo = (i: number) => (quiet ? { className: '' } : lineHalo(kind, i, color(i)));
-  const activeIndex = active !== null && active < data.length ? active : null;
-  const selected =
-    activeIndex !== null
-      ? data[activeIndex]
-      : reading !== undefined
-        ? reading
-        : data[data.length - 1];
   for (const tick of xTicks ?? [])
     if (!Number.isSafeInteger(tick.index) || tick.index < 0 || tick.index >= data.length)
       throw new Error(`${title}: x tick ${tick.label} has invalid index ${tick.index}`);
@@ -784,6 +874,48 @@ export function Chart({
         })()
       : null;
   const right = width === null ? null : bandColumn !== null ? width - bandColumn : width - 10;
+  // Lane X: an opted-in series with more points than the plot's whole pixel columns is read by
+  // column, once per series and width (never per pointer move); else point by point
+  const columnCount =
+    denseWords && right !== null && right - left >= 1 ? plotColumns(right - left) : null;
+  const denseKey = series[0].key;
+  const columns: DenseColumn[] | null = useMemo(
+    () =>
+      columnCount !== null && data.length > columnCount
+        ? denseColumns(
+            data.map((point) => point.values[denseKey]),
+            columnCount,
+            title
+          )
+        : null,
+    [columnCount, data, denseKey, title]
+  );
+  // a pin names a column of these columns (or a point, where there are none): another width or
+  // other points let it go
+  const columnsKey = columns?.length ?? 0;
+  if (denseWords && pinnedColumns !== columnsKey) {
+    setPinnedColumns(columnsKey);
+    own.clear();
+  }
+  const activeColumn =
+    columns !== null && active !== null && active < columns.length ? active : null;
+  const activeIndex = columns === null && active !== null && active < data.length ? active : null;
+  const selected =
+    activeIndex !== null
+      ? data[activeIndex]
+      : reading !== undefined
+        ? reading
+        : data[data.length - 1];
+  // a column's centre and its reading in words (the readout row and the reading over the plot)
+  const columnCentre = (c: number) =>
+    columnSpan(c, (columns as DenseColumn[]).length, left, right as number).centre;
+  const activeReading =
+    activeColumn !== null && denseWords
+      ? columnReading(columns![activeColumn], data, denseKey, unit, formatValue, {
+          label: formatLabel,
+          span: denseWords.span,
+        })
+      : null;
   // hierarchy v3: an in-plot name keeps its own band above the data, a line more for each line
   // its words take where the plot cannot hold them on one (from left + 8 to the plot's right).
   const nameLines =
@@ -795,7 +927,9 @@ export function Chart({
   // Rule 6: the cap's note, after its gold mark, broken between words where the plot is narrow;
   // its first line stands a line under the name's last.
   const capY =
-    nameY + nameLines.length * nameLine + (referenceLines.length ? REFERENCE_KEY_BAND : 0);
+    nameY +
+    nameLines.length * nameLine +
+    (referenceLines.length || columns ? REFERENCE_KEY_BAND : 0);
   const capLines =
     axisCap === undefined || tile || capNoteOutside
       ? []
@@ -803,7 +937,8 @@ export function Chart({
         ? [axisCap.note]
         : wrapWords(axisCap.note, SVG_TEXT.sentence, right - left - 8 - CAP_MARK);
   // A target line is keyed in its own band above the plot, never on the plot (C#16).
-  const keyBand = referenceLines.length ? REFERENCE_KEY_BAND : 0,
+  // (and a dense series' two marks, keyed in the same band: lane X)
+  const keyBand = referenceLines.length || columns ? REFERENCE_KEY_BAND : 0,
     top =
       (plotName === undefined
         ? PLOT_TOP
@@ -898,6 +1033,22 @@ export function Chart({
    * where no mark crosses.
    */
   const markSpan = (x0: number, x1: number): [number, number] | null => {
+    // a dense series' marks are its band (its line runs inside it): the columns under the span,
+    // from the greatest's y to the least's (lane X)
+    if (columns !== null) {
+      const at = (x: number) => columnAtX(x, columns.length, left, right as number);
+      if (x1 < left || x0 > (right as number)) return null;
+      let high = bottom;
+      let low = top;
+      for (let c = at(x0); c <= at(x1); c++) {
+        const [max, min] = [columns[c].max, columns[c].min].map((i) =>
+          Math.min(bottom, Math.max(top, y(values[i][0])))
+        );
+        high = Math.min(high, max);
+        low = Math.max(low, min);
+      }
+      return [high, low];
+    }
     const ys: number[] = [];
     const filled = kind === 'stacked' || kind === 'bars';
     const shown = kind === 'stacked' ? [series.length - 1] : series.map((_, si) => si);
@@ -1081,6 +1232,15 @@ export function Chart({
       if (high !== undefined && low !== undefined)
         for (const v of lines) if (v < high && v > low && !insidePlaces.has(v)) stand(v);
     }
+    // a dense series (lane X): its band lies across the plot's middle, where no number finds a
+    // place clear of the marks, and a reader reads the band's ends against the scale (the
+    // closing review's E1: "only one tick, 500"): every labelled line that has no number yet takes
+    // one, from the top down, on the page's ground where the band lies under it (the target of a
+    // centred axis stays keyed, its line without a value)
+    if (columns !== null)
+      for (const v of centred ? [...ticks.values].reverse() : lines)
+        if (!insidePlaces.has(v) && v !== centred?.centre && yTick(v) >= top + INSIDE_TICK_ROOM)
+          stand(v, true);
   }
   /**
    * An in-plot value (hierarchy v3): a figure, the dim ink (R4), bare, at its place if it has one;
@@ -1166,9 +1326,19 @@ export function Chart({
           });
         })()
       : null;
+  // the keys over the plot, right to left: each target line's, then a dense series' line and band
+  const keys =
+    right === null
+      ? []
+      : referenceKeys(
+          [...referenceLines, ...(columns !== null ? DENSE_MARKS.map((label) => ({ label })) : [])],
+          right
+        );
   /** The point nearest a pointer at `clientX` over the plot (`el`, the chart's svg). */
   const pointAt = (clientX: number, el: Element): number => {
     const px = clientX - el.getBoundingClientRect().left;
+    // a dense series is read by column (lane X)
+    if (columns !== null) return columnAtX(px, columns.length, left, right as number);
     const index = xDomain
       ? data.reduce(
           (closest, _, i) => (Math.abs(x(i) - px) < Math.abs(x(closest) - px) ? i : closest),
@@ -1264,9 +1434,11 @@ export function Chart({
               onKeyDown={(e) => {
                 if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
                   e.preventDefault();
+                  // a step is a point, or a column of a dense series (lane X)
+                  const count = columns?.length ?? data.length;
                   const next =
-                    (active === null ? data.length - 1 : active) + (e.key === 'ArrowLeft' ? -1 : 1);
-                  setActive(next < 0 ? 0 : next >= data.length ? data.length - 1 : next);
+                    (active === null ? count - 1 : active) + (e.key === 'ArrowLeft' ? -1 : 1);
+                  setActive(next < 0 ? 0 : next >= count ? count - 1 : next);
                 }
                 if (e.key === 'Escape') {
                   tap.clear();
@@ -1279,7 +1451,7 @@ export function Chart({
                 tappable ? (e) => tap.toggle(pointAt(e.clientX, e.currentTarget)) : undefined
               }
             >
-              {drawsFill && scan?.defs}
+              {(drawsFill || columns !== null) && scan?.defs}
               {axisCap && (
                 <defs>
                   <clipPath id={clipId}>
@@ -1394,6 +1566,53 @@ export function Chart({
               <g clipPath={axisCap ? `url(#${clipId})` : undefined}>
                 {series.map((s, si) => {
                   const upper = bandTops(si);
+                  // Lane X: a dense series, by column: its band and the line through its medians;
+                  // the newest point keeps its dot, where the latest stands; a column read keeps
+                  // its median's ring on the line
+                  if (columns !== null)
+                    return (
+                      <g key={s.key} data-dense-columns={columns.length}>
+                        {/* the band: each column a step from its least value's y to its
+                            greatest's, the series' ink at the ramp's fourth strength, a fill
+                            (the scan by night); the line over it, through the lower medians */}
+                        <path
+                          data-role="column-band"
+                          d={bandPath(columns, (i) => y(upper[i]), left, right)}
+                          fill={color(si)}
+                          fillOpacity={DENSE_BAND_STRENGTH}
+                          mask={scan?.mask}
+                        />
+                        <path
+                          data-role="column-median"
+                          d={medianPath(columns, (i) => y(upper[i]), left, right)}
+                          fill="none"
+                          stroke={color(si)}
+                          strokeWidth="1.5"
+                          strokeLinejoin="round"
+                          {...halo(si)}
+                        />
+                        {pointDots && (
+                          <circle
+                            data-end-dot={s.key}
+                            cx={x(data.length - 1)}
+                            cy={y(upper[data.length - 1])}
+                            r="3.4"
+                            fill={color(si)}
+                          />
+                        )}
+                        {pointDots && activeColumn !== null && (
+                          <circle
+                            data-hover-dot={s.key}
+                            cx={columnCentre(activeColumn)}
+                            cy={y(upper[columns[activeColumn].median])}
+                            r="4"
+                            fill="var(--c-base-bg)"
+                            stroke={color(si)}
+                            strokeWidth="2"
+                          />
+                        )}
+                      </g>
+                    );
                   const lower = stackTops
                     ? stackTops.map((row) => (si ? row[si - 1] : 0))
                     : values.map(() => 0);
@@ -1742,7 +1961,9 @@ export function Chart({
                   <ReferenceStroke x1={left} x2={right} y={y(line.value)} />
                 </g>
               ))}
-              {referenceKeys(referenceLines, right).map(({ label, swatch, textEnd }) => (
+              {/* a target line's key at the plot's right end, a dense series' two (lane X) left of
+                  it, laid in one row */}
+              {keys.slice(0, referenceLines.length).map(({ label, swatch, textEnd }) => (
                 <g key={label} data-reference-key={label}>
                   <ReferenceStroke
                     x1={swatch}
@@ -1760,6 +1981,21 @@ export function Chart({
                   </text>
                 </g>
               ))}
+              {columns !== null &&
+                keys
+                  .slice(referenceLines.length)
+                  .map(({ label, swatch, textEnd }) => (
+                    <DenseKey
+                      key={label}
+                      mark={label as DenseMark}
+                      swatch={swatch}
+                      width={REFERENCE_SWATCH}
+                      textEnd={textEnd}
+                      baseline={REFERENCE_KEY_Y}
+                      middle={REFERENCE_KEY_Y - centreShift(SVG_TEXT.head)}
+                      color={color(0)}
+                    />
+                  ))}
               {markers.map((m) => (
                 <g key={`${m.index}:${m.label}`}>
                   <title>{m.label}</title>
@@ -1799,6 +2035,48 @@ export function Chart({
                   stroke="var(--c-text)"
                 />
               )}
+              {/* Lane X: a column read, its crosshair at the column's centre and its reading in
+                  the hover reading's box: its span, then its range and its median */}
+              {activeColumn !== null && (
+                <line
+                  data-column-cursor={activeColumn}
+                  x1={columnCentre(activeColumn)}
+                  x2={columnCentre(activeColumn)}
+                  y1={top}
+                  y2={bottom}
+                  stroke="var(--c-text)"
+                />
+              )}
+              {pointDots &&
+                activeReading !== null &&
+                activeColumn !== null &&
+                (() => {
+                  const { head, figures } = activeReading;
+                  const boxWidth =
+                    Math.max(
+                      textPx(head.length, SVG_TEXT.label),
+                      ...figures.map((r) => textPx(r.length, SVG_TEXT.reading))
+                    ) +
+                    2 * HOVER_PAD;
+                  const boxHeight = HOVER_HEAD_Y + HOVER_FOOT + figures.length * HOVER_LINE;
+                  const place = hoverBoxPlace(
+                    columnCentre(activeColumn),
+                    top,
+                    { width: boxWidth, height: boxHeight },
+                    { width, height: svgHeight }
+                  );
+                  if (place === null) return null;
+                  return (
+                    <HoverBox
+                      x={place.x}
+                      y={place.y}
+                      width={boxWidth}
+                      height={boxHeight}
+                      head={head}
+                      rows={figures}
+                    />
+                  );
+                })()}
               {pointDots &&
                 activeIndex !== null &&
                 (() => {
@@ -1832,37 +2110,15 @@ export function Chart({
                     { width, height: svgHeight }
                   );
                   if (place === null) return null;
-                  const { x: bx, y: by } = place;
                   return (
-                    <g data-hover-reading pointerEvents="none">
-                      <rect
-                        x={bx}
-                        y={by}
-                        width={boxWidth}
-                        height={boxHeight}
-                        fill="var(--c-base-surface)"
-                        stroke="var(--c-base-border)"
-                      />
-                      <text
-                        x={bx + HOVER_PAD}
-                        y={by + HOVER_HEAD_Y}
-                        fill="var(--c-text-dim)"
-                        fontSize={SVG_TEXT.label}
-                      >
-                        {head}
-                      </text>
-                      {rows.map((row, i) => (
-                        <text
-                          key={row}
-                          x={bx + HOVER_PAD}
-                          y={by + HOVER_HEAD_Y + 1 + (i + 1) * HOVER_LINE}
-                          fill="var(--c-text-bright)"
-                          fontSize={SVG_TEXT.reading}
-                        >
-                          {row}
-                        </text>
-                      ))}
-                    </g>
+                    <HoverBox
+                      x={place.x}
+                      y={place.y}
+                      width={boxWidth}
+                      height={boxHeight}
+                      head={head}
+                      rows={rows}
+                    />
                   );
                 })()}
               {xLabels?.ticks.map((tick) => (
@@ -1928,7 +2184,11 @@ export function Chart({
           <ReadoutRow label={pinnedReadout.label} pinned={tap.showingPin} idle={pinnedReadout.idle}>
             {/* Idle, the line reads the point the chart reads (its `reading`, else its last: the
                 last complete day), as a hover reads one (2.4: it said how to use the line) */}
-            {(activeIndex !== null || pinnedReadout.idle === undefined) && selected ? (
+            {/* a dense series' column, read as a column: its span, its range, its median (lane
+                X); the keyboard's steps and the screen reader read this same line */}
+            {activeReading !== null ? (
+              [activeReading.head, ...activeReading.figures].join(' · ')
+            ) : (activeIndex !== null || pinnedReadout.idle === undefined) && selected ? (
               <>
                 {formatLabel(selected.label)}
                 {/* a keyed chart's line reads the day alone, its values the key's under it (fix
