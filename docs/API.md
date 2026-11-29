@@ -59,7 +59,7 @@ activity and transaction lists, and the address detail's `pendingSummary`).
 | ------ | ------------------------------------- | ------------------------ | ---------------------------------------------------------------------------------------- |
 | GET    | `/api/v1/addresses/{addr}/activities` | `get_address_activities` | List a single address's transaction activities (cursor-paginated, optional `filter`)     |
 | GET    | `/api/v1/activities`                  | `get_global_activities`  | List global recent activities across all addresses (cursor-paginated, optional `filter`) |
-| GET    | `/api/v1/activities/latest`           | `get_latest_activities`  | Return the latest N activities (no cursor; capped 1-64)                                  |
+| GET    | `/api/v1/activities/latest`           | `get_latest_activities`  | Return the latest N activities (no cursor; N in 1-256, any other N refused with 400)     |
 
 **Params**
 

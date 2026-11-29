@@ -74,7 +74,9 @@ pub fn bytes_to_hex(bytes: &[u8]) -> String {
     out
 }
 
-pub use activity_ops::{ensure_no_cellbase_activity, ResolvedTx, TxActionsPage};
+pub use activity_ops::{
+    ensure_no_cellbase_activity, ResolvedTx, TxActionsPage, LATEST_ACTIVITIES_MAX,
+};
 pub use batch::{merge_write_batches, BlockScope, StoreBatch};
 pub use block_overlay::{
     commit_journaled, commit_journaled_block, decode_journal_value, encode_journal_value,

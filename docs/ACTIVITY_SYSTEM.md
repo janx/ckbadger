@@ -747,11 +747,13 @@ Query parameters:
 
 Response: `CursorPaginatedResponse<GlobalActivityResponse>`.
 
-**`GET /activities/latest`** — Small global latest-activities feed (homepage).
+**`GET /activities/latest`** — Global latest-activities feed (homepage).
 
 Query parameters:
 
-- `limit` (default: 8, max: 64)
+- `limit` (default: 8, 1 to 256; any other limit is refused with 400, never clamped). The home
+  feed reads 256 and folds them into at most eight rows (`LATEST_ACTIVITIES_MAX` in
+  `crates/ckbadger-store/src/activity_ops.rs` states the measure behind the bound).
 
 Response: `Vec<GlobalActivityResponse>` with per-participant data.
 
