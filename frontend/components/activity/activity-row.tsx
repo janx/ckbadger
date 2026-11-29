@@ -2029,7 +2029,9 @@ export function ActivityTitle({
       {shownMark && <ClassMark kind={shownMark} className="mr-2" />}
       {headline ?? activityHeadline(activity)}
       {count !== undefined && (
-        <span data-role="headline-count" className={DETAIL}>
+        // a part of the headline's link in the details' ink at rest, the link's ink under the
+        // pointer and the keyboard's focus (`link-part`, app/globals.css; READ-L3-2 M4)
+        <span data-role="headline-count" className={cn(DETAIL, 'link-part')}>
           {'\u00a0'}×{count}
         </span>
       )}
