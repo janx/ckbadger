@@ -88,11 +88,10 @@ export function DotcellRoles({
   ];
   return (
     <section aria-label="Owner and manager" className="min-w-0 space-y-3">
-      <PromptHeading
-        command="Roles"
-        args="owner · manager"
-        note="stored as 20-byte lock-hash prefixes in the name's cell"
-      />
+      {/* How the name's cell stores a role (the first 20 bytes of a lock's hash) is the evidence
+          tier's: the name cell data's owner and manager fields say it (polish lane P3, the
+          closing review's P2-3: "stored as 20-byte lock-hash prefixes" stood here, in tier 1) */}
+      <PromptHeading command="Roles" args="owner · manager" />
       <div className={cn('grid min-w-0 sm:grid-cols-2', CARD_GUTTER)}>
         {cards.map((c) => (
           <div
