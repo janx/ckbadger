@@ -37,7 +37,6 @@ import {
 import { parseShannons } from '@/lib/ckb-decimal';
 import { formatCount, countNoun } from '@/lib/format-count';
 import { u64Hex } from '@/lib/hex-bytes';
-import { formatUtc8Date } from '@/lib/utils';
 import { BOARD_INKS, inkStyle } from '@/lib/design-tokens';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { ShortId } from '@/components/ui/short-id';
@@ -358,10 +357,19 @@ function WhatMoved({
   channel,
   opened,
   paid,
+  openDrawn,
 }: {
   channel: FiberChannelDetail;
   opened: Split;
   paid: Split | null;
+  /**
+   * The split at the open is drawn under the sentence (both parties put CKB in): its figures are
+   * the bar's labels, so a sentence of the open alone does not write them again (polish lane Y,
+   * Y2; the closing review's B7: the 250 / 500 split four times in tier 1). Once the channel has
+   * paid out, the sentence reads each party's in against its back, which the two bars, a stage
+   * each, leave the reader to pair: there the figures are the sentence's operands.
+   */
+  openDrawn: boolean;
 }) {
   const unpaid = channel.state === 'open' || channel.state === 'forceClosed';
   const amount = (value: bigint) => (value > BigInt(0) ? summary(value) : 'nothing');
@@ -374,6 +382,11 @@ function WhatMoved({
             <PartyLink party={party} /> put in {amount(putIn)} and got back {amount(paid[i].amount)}
           </span>
         ))
+      ) : openDrawn ? (
+        <>
+          Both put CKB in
+          {unpaid && '; nothing has been paid out yet'}
+        </>
       ) : (
         <>
           <PartyLink party={opened[0].party} /> put in {amount(opened[0].amount)} and{' '}
@@ -870,7 +883,12 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
               {live && tracked && <LiveCommitment channel={channel} commitment={tracked} />}
               {opened && (
                 <div className={live ? 'mt-3.5' : undefined}>
-                  <WhatMoved channel={channel} opened={opened} paid={paid} />
+                  <WhatMoved
+                    channel={channel}
+                    opened={opened}
+                    paid={paid}
+                    openDrawn={atOpen !== null}
+                  />
                 </div>
               )}
               {atOpen && (
@@ -879,7 +897,9 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                     <FiberSplitBar
                       left={{ name: partyId(atOpen[0].party), shannons: atOpen[0].amount }}
                       right={{ name: partyId(atOpen[1].party), shannons: atOpen[1].amount }}
-                      note={`at open, ${formatUtc8Date(channel.openTimestamp)} · net input to the opening transaction, its fee included`}
+                      // its stage and what its figures are (polish lane Y, Y2): the day is the
+                      // timeline's, the fee in the net input the opening transaction's caption's
+                      note="at open · net input to the opening transaction"
                     />
                     {atClose && closing && (
                       <FiberSplitBar
@@ -888,7 +908,8 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                           name: partyId(atClose[1].party),
                           shannons: atClose[1].amount,
                         }}
-                        note={`at the close, ${formatUtc8Date(closing.timestamp)} · net received in the ${
+                        // the close's day is the timeline's (polish lane Y, Y2)
+                        note={`at the close · net received in the ${
                           closing.stage === STAGE_KEYS.settle ? 'settlement' : 'closing'
                         } transaction, payout and change alike`}
                       />
