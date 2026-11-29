@@ -3,6 +3,7 @@ import { OWN_BAND_MIN_PX, ObjectGeneLanes } from '@/components/asset/object-gene
 import type { AlleleLane } from '@/lib/dob-genes';
 import type { LaneRow } from '@/lib/dob-pattern';
 import { fullText } from '@/__tests__/utils/full-text';
+import { stubChartWidth } from '@/__tests__/utils/chart-width';
 
 // Polish lane M (4.7, 7.3): a gene lane says something about THIS object: its variant and how
 // common it is, in words, on every lane; flat bands; a run of numbered genes one lane.
@@ -202,7 +203,13 @@ describe('the object page’s gene lanes', () => {
 
 // Fix round (READ-M M8): a gene with many variants does not push the page sideways. A lane's bands
 // stand with no gap between them (a rule inside each band), its track clips, and past 24 bands the
-// small variants are one band named for what it is; the bar's name does not list hundreds.
+// small variants are named together; the bar's name does not list hundreds.
+// Polish lane Z, Z2 (board 9, ask 5, ruled as recommended): those small variants were ONE band,
+// drawn as a single variant's (41 % of 拯救民主's ID lane read as one common variant). They are the
+// thin bands they are: where the bar is wide enough, one a variant at its exact share; where it is
+// not, the rarer ones merged in order to the finest band the lane draws, 2 px (1 px of fill beside
+// its 1 px rule). The count of the variants is said in the bar's name, as it was; nothing counts
+// the bands drawn.
 describe('a gene with many variants', () => {
   const many = lane(
     'Serial',
@@ -211,40 +218,120 @@ describe('a gene with many variants', () => {
       (_, i) => [`v${String(i).padStart(3, '0')}`, i < 10 ? 50 : 1] as [string, number]
     )
   );
-  const total = many.bands.reduce((n, b) => n + b.count, 0);
-
-  it('draws at most 24 bands, the rest one band of the other variants, this object’s kept', () => {
-    const { container } = render(
-      <div style={{ width: 316 }}>
-        <ObjectGeneLanes
-          rows={[row(many)]}
-          own={new Map([['Serial', 'v399']])}
-          total={total}
-          runCounts={new Map()}
-          ink="other"
-          subject="X"
-        />
-      </div>
+  const total = many.bands.reduce((n, b) => n + b.count, 0); // 10 × 50 + 390 = 890
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  const draw = (own = 'v399') =>
+    render(
+      <ObjectGeneLanes
+        rows={[row(many)]}
+        own={new Map([['Serial', own]])}
+        total={total}
+        runCounts={new Map()}
+        ink="other"
+        subject="X"
+      />
     );
+  const stretchOf = () =>
+    screen.getByRole('img', { name: /^Serial/ }).querySelector<HTMLElement>('[data-band-folded]')!;
+  const slicesOf = () => [
+    ...stretchOf().querySelectorAll<HTMLElement>(':scope > [data-fold-slice]'),
+  ];
+
+  it('names 24 bands at most, this object’s kept, and draws the rarer variants as thin bands', () => {
+    const { container } = draw();
     const bar = screen.getByRole('img', { name: /^Serial/ });
-    // re-pinned on purpose (second fix round, READ-M2 M2-11): the folded band is flagged
-    // (`data-band-folded`), never named by a value a variant can have
-    const bands = [...bar.querySelectorAll('[data-band], [data-band-folded]')] as HTMLElement[];
-    expect(bands.length).toBeLessThanOrEqual(24);
-    const others = bands.find((b) => b.hasAttribute('data-band-folded'))!;
-    expect(others).toBeDefined();
-    expect(bands.find((b) => b.dataset.own === 'true')!.dataset.band).toBe('v399');
+    const named = [...bar.querySelectorAll<HTMLElement>('[data-band]')];
+    expect(named.length).toBeLessThanOrEqual(24);
+    expect(named.find((b) => b.dataset.own === 'true')!.dataset.band).toBe('v399');
+    // the rarer variants: one stretch as wide as their share, its bands filling it by their counts
+    const stretch = stretchOf();
+    const rest = Number(stretch.dataset.count);
+    expect(stretch.style.width).toBe(`${Math.floor((rest / total) * 10000) / 100}%`);
+    const slices = slicesOf();
+    // unmeasured (jsdom), one band a variant
+    expect(slices).toHaveLength(400 - named.length);
+    expect(slices.reduce((n, s) => n + Number(s.dataset.count), 0)).toBe(rest);
+    for (const s of slices) {
+      expect(Number(s.style.flexGrow)).toBe(Number(s.dataset.count));
+      expect(s).toHaveClass('scan-fill');
+      // drawn as the lane's other variants are: their opacity, a 1 px rule inside its box
+      expect(s.style.opacity).toBe('0.35');
+      expect(s.style.boxShadow).toMatch(/inset -1px 0(px)? 0(px)? /);
+    }
     // the bands' counts are every object, once
-    const counted = bands.reduce((n, b) => n + Number(b.dataset.count), 0);
-    expect(counted).toBe(total);
+    expect(named.reduce((n, b) => n + Number(b.dataset.count), 0) + rest).toBe(total);
     // no gap a band cannot shrink, and a track that clips
     expect(container.querySelector('.gap-px')).toBeNull();
     expect(bar).toHaveClass('overflow-hidden');
-    // a bounded name: the commonest listed, the rest counted
+    // a bounded name: the commonest listed, the rest counted in words; no count of bands drawn
     const name = bar.getAttribute('aria-label')!;
     expect(name.length).toBeLessThan(600);
-    // the counts through the one plural rule (formatCount), its no-break spaces
     expect(name).toMatch(/and \d+\sother\svariants of \d+\sobjects$/);
+    expect(stretch).not.toHaveAttribute('title');
+    for (const s of slices) expect(s).not.toHaveAttribute('title');
+  });
+
+  it('draws one band a variant where each is at least 2 px of the stretch', () => {
+    // the stretch measured 1,560 px: 4 px an object, every rarer variant its own band
+    stubChartWidth(1560);
+    draw();
+    const slices = slicesOf();
+    const rest = Number(stretchOf().dataset.count);
+    expect(slices).toHaveLength(rest);
+    for (const s of slices) expect(Number(s.dataset.count)).toBe(1);
+  });
+
+  it('merges the rarer variants in order to 2 px where the stretch is narrow', () => {
+    // the stretch measured 260 px for its 377 objects: 0.69 px an object, so 3 objects a band
+    stubChartWidth(260);
+    draw();
+    const rest = Number(stretchOf().dataset.count);
+    const perObject = 260 / rest;
+    const counts = slicesOf().map((s) => Number(s.dataset.count));
+    // every band at least the finest the lane draws, and every object once
+    for (const c of counts) expect(c * perObject).toBeGreaterThanOrEqual(2);
+    expect(counts.reduce((n, c) => n + c, 0)).toBe(rest);
+    expect(counts.length).toBeLessThan(rest);
+    // in order, each band the least run that reaches 2 px; the last, short, joined to the one before
+    expect(counts.slice(0, -1).every((c) => c === 3)).toBe(true);
+    expect(counts.at(-1)).toBe(3 + (rest % 3));
+    // this object's own variant is never merged: it stands among the named bands, lit
+    expect(
+      screen.getByRole('img', { name: /^Serial/ }).querySelector('[data-band="v399"]')
+    ).toHaveAttribute('data-own', 'true');
+  });
+
+  it('draws a band of one colour variant in its colour, and a merged band in the plate’s ink', () => {
+    const colours = lane('Bg', [
+      ...Array.from({ length: 23 }, (_, i) => [`w${i}`, 40] as [string, number]),
+      ['#ff0000', 2],
+      ['#00ff00', 1],
+      ['#0000ff', 1],
+    ]);
+    // 23 × 40 + 4 = 924 objects; the stretch of 4 objects measured 4 px: 1 px an object
+    stubChartWidth(4);
+    render(
+      <ObjectGeneLanes
+        rows={[row(colours)]}
+        own={new Map([['Bg', 'w0']])}
+        total={924}
+        runCounts={new Map()}
+        ink="other"
+        subject="X"
+      />
+    );
+    const slices = [
+      ...screen
+        .getByRole('img', { name: /^Bg/ })
+        .querySelectorAll<HTMLElement>('[data-band-folded] > [data-fold-slice]'),
+    ];
+    expect(slices.map((s) => Number(s.dataset.count))).toEqual([2, 2]);
+    // the red variant alone in its band: its colour; green and blue merged: no one colour is theirs
+    expect(slices[0].style.background).toBe('rgb(255, 0, 0)');
+    expect(slices[1].style.background).not.toMatch(/rgb\(0, 255, 0\)|rgb\(0, 0, 255\)/);
   });
 });
 
