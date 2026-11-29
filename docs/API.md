@@ -1302,11 +1302,13 @@ network store too), no re-sync:
 - `hashTypeLanes[]` — `{ hashType, knownVersions, liveReferences }`, one a hash type in lane
   order `type`, `data1`, `data2`, `data`: `knownVersions` on `type` the known versions with a Type
   ID binding, on a data hash type the known versions registered under it; `liveReferences` the
-  live cells that reference those versions' forms (a cell using one as both lock and type counts
-  twice), an exact decimal: on `type` the Type IDs the versions were bound to, whatever code each
-  holds at the tip, if any (a Type ID whose code cell was spent with no successor holds none, and
-  the live cells naming it still count); on a data hash type the registry's forms of it. Both numbers count the one set
-  the lane draws.
+  live references to those versions' forms, an exact decimal: the locks and types of live cells
+  that name one of the forms, each counted (a cell whose lock and type both name forms of the set
+  counts twice, one form or two: a count of references, not of cells). On `type` the forms are the
+  Type IDs the versions were bound to, whatever code each holds at the tip, if any (a Type ID whose
+  code cell was spent with no successor holds none, and the live references naming it still
+  count); on a data hash type the registry's forms of it. Both numbers count the one set the lane
+  draws.
 - `liveUse[]` — `{ hashType, knownVersions, severalReferences }`, one a hash type in lane order,
   today's use at `tipBlock`: `knownVersions` the known versions some live cell runs with that hash
   type (every observed reference form with a live cell resolved by the one resolver the scripts

@@ -254,10 +254,12 @@ pub struct HashTypeLaneResponse {
     /// known versions with at least one registered reference form of it (the
     /// registry's declaration).
     pub known_versions: i64,
-    /// Live cells whose lock or type references one of those versions' forms
-    /// (a cell using a form as both lock and type counts twice), exact
-    /// decimal: on `type` the Type IDs the versions were bound to (whatever
-    /// code each holds at the tip), on a data hash type the registry's forms.
+    /// Live references, exact decimal: the locks and types of live cells that
+    /// name one of the lane's forms, each counted (a cell whose lock and type
+    /// both name forms of the set counts twice, one form or two; polish lane
+    /// H3, fix round 2, READ-H3-2 R2): on `type` the Type IDs the versions
+    /// were bound to (whatever code each holds at the tip, if any), on a data
+    /// hash type the registry's forms.
     pub live_references: String,
 }
 
@@ -268,12 +270,13 @@ const HASH_TYPE_LANES: [u8; 4] = [1, 2, 4, 0];
 /// Count, per `hash_type`, the known versions of its lane and the live
 /// references of their forms, both of the one set the lane draws (polish lane
 /// H3, fix round, READ-H3 H4): on `type` the known versions bound to a Type
-/// ID (`type_id_deployments`, the chain's record) and the live cells naming
-/// the Type IDs they were bound to, whatever code each holds at the tip; on a
-/// data lane the known versions the registry pins with that hash type and the
-/// live cells of those forms. Each form's live cells are its persisted
-/// per-form counter; a form with no counter row was never used on chain and
-/// contributes none.
+/// ID (`type_id_deployments`, the chain's record) and the live references
+/// naming the Type IDs they were bound to, whatever code each holds at the
+/// tip; on a data lane the known versions the registry pins with that hash
+/// type and the live references of those forms. A form's live references are
+/// its persisted per-form counters, lock and type added (a cell naming forms
+/// of the set as both lock and type counts twice); a form with no counter row
+/// was never used on chain and contributes none.
 fn hash_type_lanes(
     store: &ckbadger_store::CkbadgerStore,
     versions: &[(Vec<u8>, ckbadger_store::ScriptVersionInfo)],

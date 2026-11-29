@@ -318,11 +318,12 @@ function HowHashTypePicksAVm({
           A script named by its type hash follows every upgrade: the same code runs on VM0, then
           VM1, then VM2. A script named by its data hash stays on the VM its hash type pins, so a
           hardfork never changes how an existing data-pinned script runs. On the type lane a version
-          is counted once it was bound to a Type ID, and its live references are the live cells that
-          name those Type IDs today, whatever code each holds now, if any:{' '}
-          {formatExactDecimal(lanes[0].liveReferences, 'type live references')}. On a data lane a
-          version is counted where the registry pins it with that hash type, and its live references
-          are the live cells that pin it so:{' '}
+          is counted once it was bound to a Type ID; on a data lane, where the registry pins it with
+          that hash type. A lane&apos;s live references are the locks and types of today&apos;s live
+          cells that name what the lane counts (a cell whose lock and type both do counts twice): on
+          the type lane the Type IDs those versions were bound to, whatever code each holds now, if
+          any: {formatExactDecimal(lanes[0].liveReferences, 'type live references')}; on a data lane
+          the versions pinned with it:{' '}
           {formatExactDecimal(lanes[1].liveReferences, 'data1 live references')} by data1,{' '}
           {formatExactDecimal(lanes[2].liveReferences, 'data2 live references')} by data2 and{' '}
           {formatExactDecimal(lanes[3].liveReferences, 'data live references')} by data.

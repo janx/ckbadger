@@ -59,6 +59,18 @@ const LANE_TEXT: Record<Lane, string> = {
   data: 'pinned to VM0',
 };
 /**
+ * What a lane's live references are, the title over its count (polish lane H3, fix round 2,
+ * READ-H3-2 R2): references, not cells. A live cell's lock and its type each count where it names
+ * what the lane counts, so a cell whose lock and type both do counts twice.
+ */
+export function laneLiveTitle(hashType: Lane, live: string): string {
+  const what =
+    hashType === 'type'
+      ? 'name a Type ID these versions were bound to'
+      : `pin a version the registry pins with ${hashType}`;
+  return `${live} live references: the locks and types of today’s live cells that ${what} (a cell whose lock and type both do counts twice)`;
+}
+/**
  * The VMs are one hue, deeper for newer: the board's encoding, in even steps of 0.14. A VM's name
  * is written on its bar, so every step keeps the jade where one of the two fill inks reads at
  * 4.5 : 1 in both themes (readability page lane P4, the notes' F1 follow-up: VM2 at 0.55 sat in
@@ -537,22 +549,25 @@ export function VmLaneTimeline({
                     >
                       {`hash_type ${hashType}`}
                     </text>
-                    <text
-                      x={width}
-                      y={y + HEADER2_Y}
-                      textAnchor="end"
-                      fontSize={SVG_TEXT.note}
-                      fill="var(--c-text)"
-                      stroke="var(--c-base-bg)"
-                      strokeWidth="3"
-                      paintOrder="stroke"
-                    >
-                      {`${live} · ${
-                        lane.knownVersions === 0
-                          ? 'no known script yet'
-                          : formatCount(lane.knownVersions, 'version')
-                      }`}
-                    </text>
+                    <g data-lane-count={hashType}>
+                      <title>{laneLiveTitle(hashType, live)}</title>
+                      <text
+                        x={width}
+                        y={y + HEADER2_Y}
+                        textAnchor="end"
+                        fontSize={SVG_TEXT.note}
+                        fill="var(--c-text)"
+                        stroke="var(--c-base-bg)"
+                        strokeWidth="3"
+                        paintOrder="stroke"
+                      >
+                        {`${live} · ${
+                          lane.knownVersions === 0
+                            ? 'no known script yet'
+                            : formatCount(lane.knownVersions, 'version')
+                        }`}
+                      </text>
+                    </g>
                   </>
                 ) : (
                   <>
@@ -562,24 +577,27 @@ export function VmLaneTimeline({
                     <text x="0" y={y + NOTE_Y} fontSize={SVG_TEXT.note} fill="var(--c-text-dim)">
                       {`hash_type ${hashType}`}
                     </text>
-                    <text
-                      x={width}
-                      y={y + HEAD_Y}
-                      textAnchor="end"
-                      fontSize={SVG_TEXT.head}
-                      fill="var(--c-text-bright)"
-                    >
-                      {live}
-                    </text>
-                    <text
-                      x={width}
-                      y={y + NOTE_Y}
-                      textAnchor="end"
-                      fontSize={SVG_TEXT.note}
-                      fill="var(--c-text-dim)"
-                    >
-                      {versions}
-                    </text>
+                    <g data-lane-count={hashType}>
+                      <title>{laneLiveTitle(hashType, live)}</title>
+                      <text
+                        x={width}
+                        y={y + HEAD_Y}
+                        textAnchor="end"
+                        fontSize={SVG_TEXT.head}
+                        fill="var(--c-text-bright)"
+                      >
+                        {live}
+                      </text>
+                      <text
+                        x={width}
+                        y={y + NOTE_Y}
+                        textAnchor="end"
+                        fontSize={SVG_TEXT.note}
+                        fill="var(--c-text-dim)"
+                      >
+                        {versions}
+                      </text>
+                    </g>
                   </>
                 )}
                 {pinnedFrom !== null && (

@@ -94,6 +94,36 @@ const texts = () =>
 describe('VmLaneTimeline', () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it('says what each lane’s count is: live references, not cells (H3 R2)', () => {
+    // polish lane H3, fix round 2 (READ-H3-2 R2): a lane's number adds each live cell's lock and
+    // its type where they name what the lane counts, so a cell naming it twice counts twice: the
+    // count's title calls it what the column's head calls it, on the desktop and on a phone
+    for (const width of [1232, 358]) {
+      stubChartWidth(width);
+      const { unmount } = render(
+        <VmLaneTimeline
+          editions={editions}
+          lanes={lanes}
+          deployments={laned}
+          genesisMs={genesisMs}
+          tipMs={tipMs}
+          tipEpoch={15203}
+        />
+      );
+      const title = (lane: string) =>
+        screen.getByRole('img').querySelector(`[data-lane-count="${lane}"] > title`)?.textContent;
+      expect(title('type')).toBe(
+        '1,830,780 live references: the locks and types of today’s live cells that name a Type ID these versions were bound to (a cell whose lock and type both do counts twice)'
+      );
+      expect(title('data1')).toBe(
+        '98,551 live references: the locks and types of today’s live cells that pin a version the registry pins with data1 (a cell whose lock and type both do counts twice)'
+      );
+      for (const lane of ['type', 'data1', 'data2', 'data'])
+        expect(title(lane)).not.toMatch(/live cells? (that )?name those|cells name/);
+      unmount();
+    }
+  });
+
   it('keeps every lane, edition and live count readable at phone width', () => {
     stubChartWidth(358);
     render(
@@ -783,9 +813,14 @@ describe('VmLaneTimeline: each lane named in plain words, its hash type second (
     );
     return screen.getByRole('img');
   };
-  /** A word the lane writes itself (a child of its group), not one of its bars or dots. */
+  /**
+   * A word the lane writes itself (a child of its group, or of its count's group, which carries the
+   * count's title: polish lane H3, fix round 2, READ-H3-2 R2), not one of its bars or dots.
+   */
   const own = (lane: Element, text: string) =>
-    [...lane.children].find((t) => t.tagName.toLowerCase() === 'text' && t.textContent === text);
+    [...lane.children, ...(lane.querySelector('[data-lane-count]')?.children ?? [])].find(
+      (t) => t.tagName.toLowerCase() === 'text' && t.textContent === text
+    );
 
   it('on the desktop: the words as the lane head, its hash type the quiet note under them', () => {
     const svg = draw(1232);

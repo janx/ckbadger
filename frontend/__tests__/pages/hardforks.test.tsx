@@ -299,10 +299,12 @@ describe('HardforksPage', () => {
     // Hierarchy v3 (H2): the sentence with every lane's count is tier 2's. Re-pinned (polish lane
     // H3, fix round, H4): one sentence a lane kind says what its two numbers count; "if any": on
     // mainnet one Type ID a known version was bound to holds no code at the tip (its code cell
-    // spent with no successor) while 65 live cells still name it, and they are counted.
+    // spent with no successor) while 65 live cells still name it, and they are counted. Re-pinned
+    // (fix round 2, READ-H3-2 R2): the number counts references, not cells (a cell whose lock and
+    // type both name the lane's set counts twice), so it is called what the column's head calls it.
     expect(
       within(document.querySelector('[data-tier="2"]') as HTMLElement).getByText(
-        /On the type lane a version is counted once it was bound to a Type ID, and its live references are the live cells that name those Type IDs today, whatever code each holds now, if any: 1,830,780\. On a data lane a version is counted where the registry pins it with that hash type, and its live references are the live cells that pin it so: 98,551 by data1, 0 by data2 and 472 by data\./
+        /On the type lane a version is counted once it was bound to a Type ID; on a data lane, where the registry pins it with that hash type\. A lane's live references are the locks and types of today's live cells that name what the lane counts \(a cell whose lock and type both do counts twice\): on the type lane the Type IDs those versions were bound to, whatever code each holds now, if any: 1,830,780; on a data lane the versions pinned with it: 98,551 by data1, 0 by data2 and 472 by data\./
       )
     ).toBeInTheDocument();
   });
@@ -806,7 +808,7 @@ describe('HardforksPage', () => {
     expect(tier1).not.toHaveTextContent(/data-pinned script runs/);
     expect(tier1).not.toHaveTextContent(/On the type lane a version is counted/);
     expect(target).toHaveTextContent(
-      'A script named by its type hash follows every upgrade: the same code runs on VM0, then VM1, then VM2. A script named by its data hash stays on the VM its hash type pins, so a hardfork never changes how an existing data-pinned script runs. On the type lane a version is counted once it was bound to a Type ID, and its live references are the live cells that name those Type IDs today, whatever code each holds now, if any: 1,830,780. On a data lane a version is counted where the registry pins it with that hash type, and its live references are the live cells that pin it so: 98,551 by data1, 0 by data2 and 472 by data.'
+      "A script named by its type hash follows every upgrade: the same code runs on VM0, then VM1, then VM2. A script named by its data hash stays on the VM its hash type pins, so a hardfork never changes how an existing data-pinned script runs. On the type lane a version is counted once it was bound to a Type ID; on a data lane, where the registry pins it with that hash type. A lane's live references are the locks and types of today's live cells that name what the lane counts (a cell whose lock and type both do counts twice): on the type lane the Type IDs those versions were bound to, whatever code each holds now, if any: 1,830,780; on a data lane the versions pinned with it: 98,551 by data1, 0 by data2 and 472 by data."
     );
   });
 
