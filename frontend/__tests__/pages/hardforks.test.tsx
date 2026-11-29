@@ -373,7 +373,9 @@ describe('HardforksPage', () => {
       (_, el) =>
         el?.tagName === 'P' &&
         el.textContent!.replace(/\u00a0/g, ' ') ===
-          'Today, at block #19,000,000, live cells run 56 known script versions by type hash, 16 by data1, none by data2 and 2 by data.'
+          // re-pinned (fix round, the lead's look): the four hash types are named alike, as the lanes
+          // name them (it read "56 known script versions by type hash, 16 by data1, …")
+          'Today, at block #19,000,000, live cells run known script versions by hash type: 56 by type, 16 by data1, none by data2 and 2 by data.'
     );
     expect(today).toHaveClass('text-text', 'text-body');
     expect(within(today).getByRole('link', { name: 'block #19,000,000' })).toHaveAttribute(
@@ -406,7 +408,7 @@ describe('HardforksPage', () => {
         (_, el) =>
           el?.tagName === 'P' &&
           el.textContent!.replace(/\u00a0/g, ' ') ===
-            'Today, at block #19,000,000, live cells run 1 known script version by type hash, none by data1, none by data2 and none by data. 2 references by type run one of several binaries, so no one version.'
+            'Today, at block #19,000,000, live cells run known script versions by hash type: 1 by type, none by data1, none by data2 and none by data. 2 references by type run one of several binaries, so no one version.'
       )
     ).toBeInTheDocument();
   });

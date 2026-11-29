@@ -263,8 +263,8 @@ function TodaysUse({
       <Link href={`/blocks/${tipBlock}`} look="inline">
         block {formatBlockNumber(tipBlock)}
       </Link>
-      , live cells run {unitNode(formatCount(type.knownVersions, 'known script version'))} by type
-      hash, {count(data1)} by data1, {count(data2)} by data2 and {count(data)} by data.
+      , live cells run known script versions by hash type: {count(type)} by type, {count(data1)} by
+      data1, {count(data2)} by data2 and {count(data)} by data.
       {several.map((use) => (
         <span key={use.hashType}>
           {' '}
