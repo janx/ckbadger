@@ -1744,12 +1744,14 @@ export default function TransactionDetailPage() {
                 continuity={continuity}
                 seamSeal={seal}
                 // the fold (lane D3): six cells a sheet, the URL's cell kept, the open sheets the
-                // URL's `cells`
+                // URL's `cells`; side by side, a sheet's further cells beside a taller one (lane U
+                // fix round, F2)
                 fold={{
                   head: FOLD_HEAD,
                   keep: kept.map((t) => t.id),
                   open: openSheets,
                   onToggle: toggleSheet,
+                  fill: true,
                 }}
                 // U2 (board 10, ask 4): a run of plain CKB cells of one owner is one group
                 groupPlainCells

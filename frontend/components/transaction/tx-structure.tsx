@@ -12,6 +12,8 @@ import { CELL_COLORS, CLASS_COLORS, type AssetClass } from '@/lib/design-tokens'
 import { formatCount } from '@/lib/format-count';
 import { unitNode } from '@/components/ui/units';
 import { FoldToggle } from '@/components/ui/fold-toggle';
+import { useFromLg } from '@/hooks/useFromMd';
+import { sheetHeightPx, type SheetPart } from '@/components/transaction/tx-sheet-height';
 
 /** A transaction's stone (the seals by kind): its hash and the cells it consumed and created. */
 export type TxSealId = Extract<SealId, { kind: 'tx' }>;
@@ -42,6 +44,13 @@ export interface TxFold {
    * rest is its one link to the transaction.
    */
   onToggle?: (side: Side, open: boolean) => void;
+  /**
+   * Lane U fix round, F2 (the transaction page): where the two sheets stand side by side (from
+   * `lg`), a closed sheet with cells behind its fold draws further cells, in the transaction's
+   * order, while it stays no taller than the sheet beside it as its own fold draws it
+   * (`fillBeside`). Stacked, a sheet folds at `head` as ever.
+   */
+  fill?: boolean;
 }
 
 /**
@@ -192,7 +201,12 @@ export function TxStructure({
   // each sheet's rows, the element its fold control opens and folds (aria-controls)
   const rowsIds = { consumed: useId(), created: useId() };
   const [centers, setCenters] = useState<Record<string, number>>({});
-  const sheets = foldSheets(txHash, inputs, outputs, continuity, fold);
+  // side by side from lg (the frame's `lg:grid-cols-…`), read as the page's components read a
+  // breakpoint, before the first paint
+  const sideBySide = useFromLg();
+  const layout: SheetLayout | null =
+    fold?.fill && sideBySide ? { group: groupPlainCells, inflow: inflow !== undefined } : null;
+  const sheets = foldSheets(txHash, inputs, outputs, continuity, fold, layout);
   // the tiles drawn: a fold that opens or closes moves them, so the links are measured again
   const drawnKey = [...sheets.consumed.shown, ...sheets.created.shown].map((c) => c.id).join(',');
   useLayoutEffect(() => {
@@ -273,6 +287,11 @@ export function TxStructure({
       <TerminalPanel
         data-sheet={side}
         data-sheet-bare={bare ? '' : undefined}
+        // the height model's two bounds for what this closed sheet draws, side by side (lane U fix
+        // round, F2), for a probe to hold against the drawn sheet
+        {...(layout &&
+          !sheets[side].opened &&
+          modelData(sheetParts(side, cells, sheets.drawn, layout)))}
         className={cn('min-w-0', bare && 'lg:self-start')}
       >
         {/* the sheet's lane on its seam side (SHEETS.lane: 35 px and the 1 px border); 12 px on
@@ -462,7 +481,9 @@ function foldSheets(
   inputs: readonly CellTileData[],
   outputs: readonly CellTileData[],
   continuity: readonly TxContinuity[],
-  fold: TxFold | undefined
+  fold: TxFold | undefined,
+  /** Where the sheets stand side by side and the page asks it (`TxFold.fill`): how they draw. */
+  fill: SheetLayout | null
 ): Record<Side, FoldedSheet> & { drawn: ReadonlySet<string> } {
   const all = { consumed: inputs, created: outputs };
   if (!fold) {
@@ -491,15 +512,111 @@ function foldSheets(
     }
     return set;
   };
-  const drawn = own(false);
-  // what a closed sheet would draw: an open sheet with more than that has a way back
+  // what a closed sheet would draw: an open sheet with more than that has a way back; side by
+  // side, a closed sheet's further cells beside a taller one (`fillBeside`)
   const closed = own(true);
+  const further = fill ? fillBeside(all, continuity, fold, closed, fill) : new Set<string>();
+  further.forEach((id) => closed.add(id));
+  const drawn = own(false);
+  further.forEach((id) => drawn.add(id));
   const sheet = (side: Side): FoldedSheet => ({
     shown: all[side].filter((c) => drawn.has(c.id)),
     folded: all[side].filter((c) => !drawn.has(c.id)),
     opened: fold.open[side] && all[side].some((c) => !closed.has(c.id)),
   });
   return { consumed: sheet('consumed'), created: sheet('created'), drawn };
+}
+
+/** What the sheets draw beside their cells, for the height model (`tx-sheet-height.ts`). */
+interface SheetLayout {
+  /** Runs of plain CKB cells of one owner drawn as groups (`groupPlainCells`). */
+  group: boolean;
+  /** The consumed sheet's first row is an inflow (DAO compensation, a block reward). */
+  inflow: boolean;
+}
+
+/** The height model's bounds of a sheet's parts as data attributes (`data-height-least`, `-most`). */
+function modelData(parts: readonly SheetPart[]) {
+  const most = sheetHeightPx(parts, 'most');
+  return {
+    'data-height-least': sheetHeightPx(parts, 'least'),
+    ...(most !== null && { 'data-height-most': most }),
+  };
+}
+
+/** A sheet's parts as `TxStructure` draws them with `drawn` its drawn cells, its fold closed. */
+function sheetParts(
+  side: Side,
+  cells: readonly CellTileData[],
+  drawn: ReadonlySet<string>,
+  layout: SheetLayout
+): SheetPart[] {
+  const parts: SheetPart[] = [];
+  if (side === 'consumed' && layout.inflow) parts.push({ t: 'ledger' });
+  const items: SheetItem[] = layout.group
+    ? sheetItems(cells, drawn)
+    : cells.filter((c) => drawn.has(c.id)).map((cell) => ({ t: 'tile', cell }));
+  for (const item of items) parts.push(item);
+  const folded = cells.filter((c) => !drawn.has(c.id));
+  if (folded.length > 0)
+    parts.push({
+      t: 'fold',
+      folded: folded.length,
+      total: cells.length,
+      sharedOwner:
+        folded.length > 1 && folded.every((c) => c.seal.id.lock === folded[0].seal.id.lock),
+      side,
+    });
+  if (side === 'created') parts.push({ t: 'ledger' });
+  return parts;
+}
+
+/**
+ * Lane U fix round, F2 (the lead's look at tx-many-cells: 33 inputs of one owner, a group of six
+ * rows and its fold, about 650 px, beside a created sheet of about 1,790 px, an empty panel main
+ * did not have): where the sheets stand side by side, a closed sheet with cells behind its fold
+ * draws its next cells, in the transaction's order, while it stays no taller than the sheet beside
+ * it as that sheet's own fold draws it. Its height is the model's `most` (the narrowest side-by-side
+ * column's line breaks; known only where every cell it draws is plain CKB, else it does not grow),
+ * the other's its `least` (every line one line), so the page is never taller than the fold alone
+ * makes it and a grown sheet never stands below the other. A cell continued across the seam, or the
+ * first that does not fit, stops it: a sheet never skips a cell. Returns the further cells, by id.
+ */
+function fillBeside(
+  all: Record<Side, readonly CellTileData[]>,
+  continuity: readonly TxContinuity[],
+  fold: TxFold,
+  closed: ReadonlySet<string>,
+  layout: SheetLayout
+): Set<string> {
+  const further = new Set<string>();
+  const beside = { consumed: 'created', created: 'consumed' } as const;
+  const linked = new Set(continuity.flatMap((l) => [l.from, l.to]));
+  for (const side of ['consumed', 'created'] as const) {
+    if (fold.open[side]) continue;
+    const other = beside[side];
+    const budget = sheetHeightPx(sheetParts(other, all[other], closed, layout), 'least')!;
+    // every cell, its fold row gone: the one step the height falls at, so it is asked first
+    const rest = all[side].filter((c) => !closed.has(c.id));
+    if (rest.length > 0 && rest.every((c) => !linked.has(c.id))) {
+      const whole = new Set([...closed, ...rest.map((c) => c.id)]);
+      const height = sheetHeightPx(sheetParts(side, all[side], whole, layout), 'most');
+      if (height !== null && height <= budget) {
+        rest.forEach((c) => further.add(c.id));
+        continue;
+      }
+    }
+    const drawn = new Set(closed);
+    for (const cell of all[side]) {
+      if (drawn.has(cell.id)) continue;
+      if (linked.has(cell.id)) break;
+      drawn.add(cell.id);
+      const height = sheetHeightPx(sheetParts(side, all[side], drawn, layout), 'most');
+      if (height === null || height > budget) break;
+      further.add(cell.id);
+    }
+  }
+  return further;
 }
 
 /** A sheet's rows as drawn (U2): a cell's tile, or a group of plain CKB cells of one owner. */

@@ -5,7 +5,7 @@
 // once, then a row a cell (its stone, its label, its out point linked to its cell page, its CKB in
 // the column form). Any cell that differs in what its tile would say keeps its tile; one alone
 // keeps its tile; the transaction's order is never changed.
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { TransactionDetail } from '@/lib/api';
 import { cellTiles, plainCkbKey } from '@/components/transaction/transaction-cell-tiles';
@@ -394,5 +394,95 @@ describe('TxStructure draws a group of plain CKB cells of one owner (U2)', () =>
       />
     );
     expect(container.querySelector('[data-cell-group]')).toHaveClass('quiet');
+  });
+});
+
+// Lane U fix round, F2 (the lead's look at tx-many-cells: 33 inputs of one owner became a group of
+// six rows and its fold, about 650 px, beside a created sheet of about 1,790 px, an empty panel
+// main did not have): where the sheets stand side by side, a closed sheet with cells behind its fold
+// draws its next cells while it stays no taller than the sheet beside it as that sheet's fold draws
+// it; stacked, six as before. The heights are the model's (tx-sheet-height.ts), before paint.
+describe('a folded sheet draws further cells beside a taller one (lane U fix round, F2)', () => {
+  const owners = (n: number) =>
+    Array.from({ length: n }, (_, i) => {
+      const cell = plain(`out:${i}`, `owner ${i}`);
+      return { ...cell, seal: { ...cell.seal, id: { ...cell.seal.id, lock: sealHash(`o${i}`) } } };
+    });
+  const fill = (inputs: CellTileData[], outputs: CellTileData[]) =>
+    sheets({
+      inputs,
+      outputs,
+      fold: { head: FOLD_HEAD, keep: [], open: closed, onToggle: () => {}, fill: true },
+    });
+  const drawnIds = (container: HTMLElement, side: 'consumed' | 'created') =>
+    Array.from(sheet(container, side).querySelectorAll<HTMLElement>('[data-cell-id]')).map(
+      (c) => c.dataset.cellId
+    );
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('draws all 33 plain cells of one owner beside thirteen outputs of thirteen owners', () => {
+    const inputs = Array.from({ length: 33 }, (_, i) => plain(`in:${i}`));
+    const { container } = fill(inputs, owners(13));
+    expect(drawnIds(container, 'consumed')).toEqual(inputs.map((c) => c.id));
+    expect(sheet(container, 'consumed').querySelector('[data-fold]')).toBeNull();
+    // the created sheet folds at six, as before
+    expect(drawnIds(container, 'created')).toHaveLength(6);
+  });
+
+  it('draws only the rows that stay no taller than the sheet beside, its fold counting the rest', () => {
+    // beside two tiles and the fee (451 px at the least), six rows and the fold are 404.5 px: one
+    // row more (26 px) fits, a second does not
+    const inputs = Array.from({ length: 40 }, (_, i) => plain(`in:${i}`));
+    const { container } = fill(inputs, [owners(1)[0], plain('out:1', 'owner B')]);
+    expect(drawnIds(container, 'consumed')).toHaveLength(7);
+    expect(sheet(container, 'consumed').querySelector('[data-fold-words]')).toHaveTextContent(
+      /^33 more cells from/
+    );
+  });
+
+  it('leaves the sheet as built beside a shorter one: the 18-in, 1-out deposit', () => {
+    const { container } = fill(eighteen(), [daoTile('out:0')]);
+    expect(drawnIds(container, 'consumed')).toHaveLength(6);
+  });
+
+  it('does not change two sheets of six tiles, nor a sheet with nothing behind its fold', () => {
+    // plain cells of nine owners a side: tiles whose every word the model knows
+    const tiles = (side: 'in' | 'out', n: number) =>
+      Array.from({ length: n }, (_, i) => {
+        const cell = plain(`${side}:${i}`, `${side} owner ${i}`);
+        return {
+          ...cell,
+          seal: { ...cell.seal, id: { ...cell.seal.id, lock: sealHash(`${side}${i}`) } },
+        };
+      });
+    const a = fill(tiles('in', 9), tiles('out', 9));
+    expect(drawnIds(a.container, 'consumed')).toHaveLength(6);
+    expect(drawnIds(a.container, 'created')).toHaveLength(6);
+    a.unmount();
+    const b = fill(
+      Array.from({ length: 4 }, (_, i) => plain(`in:${i}`)),
+      owners(13)
+    );
+    expect(drawnIds(b.container, 'consumed')).toHaveLength(4);
+  });
+
+  it('stops at a cell whose words it does not know, and never skips it', () => {
+    const inputs = [
+      ...Array.from({ length: 6 }, (_, i) => plain(`in:${i}`)),
+      daoTile('in:6'),
+      ...Array.from({ length: 6 }, (_, i) => plain(`in:${i + 7}`)),
+    ];
+    const { container } = fill(inputs, owners(13));
+    expect(drawnIds(container, 'consumed')).toHaveLength(6);
+  });
+
+  it('folds at six where the sheets are stacked (below lg)', () => {
+    vi.stubGlobal('innerWidth', 1000);
+    const inputs = Array.from({ length: 33 }, (_, i) => plain(`in:${i}`));
+    const { container } = fill(inputs, owners(13));
+    expect(drawnIds(container, 'consumed')).toHaveLength(6);
+    expect(sheet(container, 'consumed').querySelector('[data-fold-words]')).toHaveTextContent(
+      /^27 more cells from/
+    );
   });
 });
