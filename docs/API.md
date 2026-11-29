@@ -1302,6 +1302,12 @@ network store too), no re-sync:
   binaries, a known one among them (they run no one version, and none is counted for them). The
   page says it as one sentence beside the lanes, never as dots on them (polish lane H3; lane O's
   `liveHashTypes`, per version, put it on the lanes and was reverted).
+- `referencedEver[]` — `{ hashType, knownVersions }`, one a data hash type in lane order
+  (`data1`, `data2`, `data`): the known versions some cell, live or spent, has ever referenced
+  with it. A data form names its own binary, so it is the form's cumulative cell counter
+  (`script_reference_info`, cells ever created with it as lock or type; consumption leaves it, a
+  rolled-back block takes its cells back). History, exact; no block of first use (the store keeps
+  none).
 
 ---
 

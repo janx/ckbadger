@@ -6257,6 +6257,8 @@ async fn hardforks_states_todays_use_of_the_known_versions_by_hash_type() {
         (2u8, &v2, 3, 0),
         (2u8, &v3, 1, 0),
         (0u8, &v3, 4, 0),
+        // v1 by data2 once, in a cell spent since: no live use today, a use ever
+        (4u8, &v1, 0, 0),
         (1u8, &ref_g, 2, 0),
         // no live cell: runs nothing today
         (1u8, &ref_c, 0, 0),
@@ -6297,6 +6299,20 @@ async fn hardforks_states_todays_use_of_the_known_versions_by_hash_type() {
             {"hashType": "data1", "knownVersions": 2, "severalReferences": 0},
             {"hashType": "data2", "knownVersions": 0, "severalReferences": 0},
             {"hashType": "data", "knownVersions": 1, "severalReferences": 0},
+        ]),
+        "{body}"
+    );
+    // Polish lane H3, fix round (READ-H3 H2): what cells have ever done, for
+    // a card's "yet": per data hash type, the known versions some cell, live
+    // or spent, has referenced with it (a data form names its own binary, and
+    // its cumulative cell counter never falls but with a rolled-back block):
+    // data2's v1 counts here and not today
+    assert_eq!(
+        body["referencedEver"],
+        serde_json::json!([
+            {"hashType": "data1", "knownVersions": 2},
+            {"hashType": "data2", "knownVersions": 1},
+            {"hashType": "data", "knownVersions": 1},
         ]),
         "{body}"
     );

@@ -69,6 +69,64 @@ pub struct HardforkTimelineResponse {
     /// in lane order ([`live_use`]): a present-tense fact the page says beside
     /// the lanes, never drawn on them (polish lane H3, (c)).
     pub live_use: Vec<LiveUseResponse>,
+    /// What cells have ever done, per data hash type in lane order (`data1`,
+    /// `data2`, `data`): the known versions some cell, live or spent, has
+    /// referenced with it ([`referenced_ever`]). The fact a card's "yet" may
+    /// stand on (polish lane H3, fix round, READ-H3 H2).
+    pub referenced_ever: Vec<ReferencedEverResponse>,
+}
+
+/// The known versions some cell has ever referenced with one data hash type.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReferencedEverResponse {
+    pub hash_type: &'static str,
+    pub known_versions: i64,
+}
+
+/// Per data hash type, the known versions some cell, live or spent, has
+/// referenced with it: a data form names its own binary, so the form
+/// (version, hash type) is the version referenced that way, and its persisted
+/// per-form counter (`script_reference_info`) counts every cell ever created
+/// with it as lock or type (consumption leaves it; a rolled-back block takes
+/// its cells back, the CF is journaled). Exact, history, one point read a
+/// known version and hash type.
+fn referenced_ever(
+    store: &ckbadger_store::CkbadgerStore,
+    versions: &[(Vec<u8>, ckbadger_store::ScriptVersionInfo)],
+) -> anyhow::Result<Vec<ReferencedEverResponse>> {
+    HASH_TYPE_LANES
+        .iter()
+        .filter(|hash_type| **hash_type != 1)
+        .map(|hash_type| {
+            let mut known_versions = 0i64;
+            for (version, info) in versions {
+                if info.family_id.is_none() {
+                    continue;
+                }
+                let Some(counter) = store.get_script_reference_info(*hash_type, version)? else {
+                    continue; // no cell ever referenced it so
+                };
+                anyhow::ensure!(
+                    counter.lock_cells_count >= 0 && counter.type_cells_count >= 0,
+                    "negative cell counter: hash_type={hash_type} reference=0x{} lock={} type={}",
+                    hex::encode(version),
+                    counter.lock_cells_count,
+                    counter.type_cells_count
+                );
+                if counter.lock_cells_count > 0 || counter.type_cells_count > 0 {
+                    known_versions = known_versions
+                        .checked_add(1)
+                        .ok_or_else(|| anyhow::anyhow!("referenced version count overflow"))?;
+                }
+            }
+            Ok(ReferencedEverResponse {
+                hash_type: hash_type_to_string(*hash_type)
+                    .ok_or_else(|| anyhow::anyhow!("hash type lane {hash_type} has no label"))?,
+                known_versions,
+            })
+        })
+        .collect()
 }
 
 /// What live cells run of the known script versions with one `hash_type`.
@@ -803,6 +861,7 @@ async fn list_hardforks(
         let versions = store.list_script_versions()?;
         let hash_type_lanes = hash_type_lanes(&store, &versions)?;
         let live_use = live_use(&store, &versions)?;
+        let referenced_ever = referenced_ever(&store, &versions)?;
         let mut bindings = type_id_bindings(&evidence_state, &versions)?;
         let mut script_deployments = Vec::new();
         for (version_hash, info) in versions {
@@ -891,6 +950,7 @@ async fn list_hardforks(
             script_deployments,
             hash_type_lanes,
             live_use,
+            referenced_ever,
         })
     })
     .await
