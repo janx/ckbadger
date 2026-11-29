@@ -101,17 +101,31 @@ function HeldSplit({ held, parts }: { held: bigint; parts: FigureBarPart[] }) {
 // direction, ruled: the "ckb held" section, the split restated as a bar and two shares, merged into
 // this fact): occupied and free in the colours the collection's head draws them in, their shares
 // the drawing's accessible name. A cell no one holds draws nothing.
-function heldFact(
+function heldFacts(
   protocol: IdentityProtocol,
   isLive: boolean,
   lede: LedeStates | null
-): AssetMetric {
+): AssetMetric[] {
+  // no cell holds it: the lede says so, and the head has no CKB held fact (lane Y's fix round,
+  // READ-Y 2: "CKB held in its cell · 0 CKB" said the lede's fact again, of a cell that cannot be:
+  // every cell holds at least what its bytes occupy); where no lede says it, the fact says what is
+  // true, no live cell
+  if (!isLive)
+    return lede?.noLiveCell
+      ? []
+      : [
+          {
+            label: 'CKB held in its cell',
+            size: 'body',
+            value: <span className="text-text">no live cell</span>,
+          },
+        ];
   const cell = currentCell(protocol);
-  const held = isLive ? BigInt(cell.capacity) : BigInt(0);
-  const occupied = isLive ? BigInt(cell.occupiedCapacity) : BigInt(0);
+  const held = BigInt(cell.capacity);
+  const occupied = BigInt(cell.occupiedCapacity);
   if (occupied > held) throw new Error(`${protocol.itemId}: occupied exceeds the cell's capacity`);
   // the free part, the route's (lane exactness, part B5), the one the note and the split both read
-  const free = isLive ? versionFree(cell, `${protocol.itemId} current cell`) : BigInt(0);
+  const free = versionFree(cell, `${protocol.itemId} current cell`);
   if (occupied + free !== held)
     throw new Error(
       `${protocol.itemId}: occupied ${occupied} + free ${free} ≠ the cell's capacity ${held} shannons`
@@ -120,16 +134,17 @@ function heldFact(
     { key: 'occupied', label: 'occupied', value: occupied, color: DATA_COLOR },
     { key: 'free', label: 'free', value: free, color: CLASS_COLORS.ckb },
   ];
-  return {
-    label: 'CKB held in its cell',
-    value: <CkbAmount form="summary" shannons={held} signed={false} tone="plain" />,
-    figure: isLive && <HeldSplit held={held} parts={parts} />,
-    // that no cell holds it is the lede's where the lede says it (polish lane Y, Y2)
-    // the rule its occupied CKB is by, "1 CKB per byte", the merged section's note (lane Y's fix
-    // round, READ-Y 1: it was dropped with the section; the Spore and m-NFT pages say it beside
-    // their CKB held); the parts' CKB are the split's lines, under it (READ-Y 4)
-    note: isLive ? '1 CKB per byte' : lede?.noLiveCell ? undefined : <V>no live cell</V>,
-  };
+  return [
+    {
+      label: 'CKB held in its cell',
+      value: <CkbAmount form="summary" shannons={held} signed={false} tone="plain" />,
+      figure: <HeldSplit held={held} parts={parts} />,
+      // the rule its occupied CKB is by, "1 CKB per byte", the merged section's note (lane Y's fix
+      // round, READ-Y 1: it was dropped with the section; the Spore and m-NFT pages say it beside
+      // their CKB held); the parts' CKB are the split's lines, under it (READ-Y 4)
+      note: '1 CKB per byte',
+    },
+  ];
 }
 
 /**
@@ -443,7 +458,7 @@ export function identityFacts({
         ...subAccountsFact(protocol),
         // null: the indexer has not derived the .bit Cell index yet — say nothing (L3 ruling).
         ...(bitCells ? [bitCellsFact(bitCells)] : []),
-        heldFact(protocol, isLive, lede),
+        ...heldFacts(protocol, isLive, lede),
       ];
     }
     case 'bit_cell': {
@@ -472,7 +487,7 @@ export function identityFacts({
               <V>{d.linkedAccount.isLive ? 'live' : 'not live'}</V>
             ) : undefined,
         },
-        heldFact(protocol, isLive, lede),
+        ...heldFacts(protocol, isLive, lede),
       ];
     }
     case 'did_ckb': {
@@ -494,7 +509,7 @@ export function identityFacts({
                 value: <span className="text-text">none</span>,
               },
             ]),
-        heldFact(protocol, isLive, lede),
+        ...heldFacts(protocol, isLive, lede),
       ];
     }
     case 'dotcell': {
@@ -563,7 +578,7 @@ export function identityFacts({
               },
             ]
           : []),
-        heldFact(protocol, isLive, lede),
+        ...heldFacts(protocol, isLive, lede),
       ];
     }
   }

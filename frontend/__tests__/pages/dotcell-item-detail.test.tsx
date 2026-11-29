@@ -390,11 +390,13 @@ it('retains recycled name protocol history without a live cell or sale', async (
   expect(await screen.findByTestId('identity-state-sentence')).toHaveTextContent(
     /no CKB cell holds it now/
   );
+  // re-pinned on purpose again (lane Y's fix round, READ-Y 2): where the lede says no cell holds
+  // it, the head has no CKB held fact ("0 CKB" said it twice, and of a cell that cannot exist)
   expect(
-    within(screen.getByRole('region', { name: 'Metrics' })).getByText('CKB held in its cell', {
+    within(screen.getByRole('region', { name: 'Metrics' })).queryByText('CKB held in its cell', {
       selector: 'dt',
-    }).parentElement!
-  ).toHaveTextContent(/^CKB held in its cell0 CKB$/);
+    })
+  ).toBeNull();
   expect(screen.queryByText('no live cell')).toBeNull();
   expect(screen.queryByRole('heading', { name: 'For sale' })).not.toBeInTheDocument();
   expect(await screen.findByLabelText('Raw item evidence')).toBeInTheDocument();

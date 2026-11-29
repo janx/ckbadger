@@ -746,7 +746,9 @@ describe('the facts say nothing the lede says (lane Y, Y2)', () => {
         lede={ledeStates('did_ckb', 'ended', false)}
       />
     );
-    expect(fact('CKB held in its cell')).toHaveTextContent(/^CKB held in its cell0 CKB$/);
+    // lane Y's fix round (READ-Y 2): where the lede says no cell holds it, no CKB held fact ("0
+    // CKB" said the lede's fact again, of a cell that cannot exist)
+    expect(fact('CKB held in its cell')).toBeNull();
     cleanup();
     render(
       <Facts
@@ -757,7 +759,8 @@ describe('the facts say nothing the lede says (lane Y, Y2)', () => {
         createdAtBlock={100}
       />
     );
-    expect(fact('CKB held in its cell')).toHaveTextContent('0 CKB · no live cell');
+    // where no lede says it, the fact says what is true: no live cell (not "0 CKB")
+    expect(fact('CKB held in its cell')).toHaveTextContent(/^CKB held in its cellno live cell$/);
   });
 
   it('gives a live did:ckb no Expiry fact, its lede saying it has none', () => {

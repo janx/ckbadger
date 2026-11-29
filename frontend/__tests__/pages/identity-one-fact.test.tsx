@@ -65,7 +65,7 @@ describe('an identity’s CKB: the head’s fact states the figures and draws th
     expect(document.body.textContent!.match(/1 CKB per byte/g)).toHaveLength(1);
   });
 
-  it('draws no split for a cell that is not live: the fact says its 0', async () => {
+  it('draws no CKB held fact for a cell no one holds: the lede says it', async () => {
     // a cell no one holds: the item and its versions say so (the fact reads the item's liveness)
     vi.mocked(api.getBitCellItemDetail).mockResolvedValue({
       ...identityItem('bit-cell'),
@@ -83,8 +83,9 @@ describe('an identity’s CKB: the head’s fact states the figures and draws th
     });
     render(<BitCellPage identityId={bitCellProtocolProducer.itemId} />);
     const facts = await metrics();
-    expect(fact(facts, 'CKB held in its cell')).toHaveTextContent(/^CKB held in its cell0 CKB$/);
-    expect(within(fact(facts, 'CKB held in its cell')!).queryByRole('img')).toBeNull();
+    // lane Y's fix round (READ-Y 2): no CKB held fact; the lede says no cell holds it
+    expect(fact(facts, 'CKB held in its cell')).toBeNull();
+    expect(screen.getByTestId('identity-state-sentence')).toHaveTextContent(/no cell holds/);
     expect(screen.getByRole('heading', { name: /^Cell versions/ })).toBeInTheDocument();
   });
 });
