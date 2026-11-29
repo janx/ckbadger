@@ -150,3 +150,24 @@ describe('the Nervos DAO node answers as a plate does (W7)', () => {
     );
   });
 });
+
+// Lane W fix round, found testing W7 in Chrome: the CKB plate lit no cell on a live page. "CKB, the
+// ground, lights the cells that carry nothing else" read a cell with no type script as `type ===
+// undefined`, and the API sends a cell's absent type as `null` (the live answer below: every input
+// `"type": null`); the tiles' own rule (`cell.type ? … : 'ckb'`) reads both. Hovering the plate now
+// lights the plain cells, never the deposit's.
+describe('the CKB plate lights the cells that carry nothing else', () => {
+  it('lights the plain inputs drawn, not the Nervos DAO cell (0x740b6cf3…14b1)', async () => {
+    serve(selfDeposit);
+    render(<TransactionDetailPage />);
+    const moved = await screen.findByTestId('tx-what-moved');
+    const plate = moved.querySelector('[data-flow="ckb"] [data-flow-plate]')!.parentElement!;
+    await screen.findByTestId('tx-io-input-0');
+    fireEvent.mouseEnter(plate);
+    // the plain inputs are one group of rows on the consumed sheet (lane U): each row says it is lit
+    await waitFor(() =>
+      expect(screen.getByTestId('tx-io-input-0')).toHaveAttribute('data-highlighted', 'true')
+    );
+    expect(screen.getByTestId('tx-io-output-0')).toHaveAttribute('data-highlighted', 'false');
+  });
+});

@@ -1256,7 +1256,8 @@ export default function TransactionDetailPage() {
     return cells
       .filter(({ c }) =>
         id === null
-          ? c.display === null && c.type === undefined
+          ? // no type script: the API sends its absence as null (the tiles' own rule, `cell.type ?`)
+            c.display === null && !c.type
           : c.display?.kind === a.kind && c.display.id === id
       )
       .map((x) => x.id);
