@@ -1305,6 +1305,134 @@ async fn hardforks_draws_a_binding_only_where_the_type_id_starts_running_the_ver
     assert_eq!(body["hashTypeLanes"][0]["knownVersions"], 2, "{body}");
 }
 
+/// Polish lane H3, fix round (H1, found by the lane after the first fix): the
+/// indexer writes ONE entry a version, Type ID and block, however many code
+/// cells of the version the block created under the Type ID; what the Type ID
+/// held just before an entry is the LAST code cell under it, not the first of
+/// the entry before's block. Under one Type ID, in chain order (block,
+/// transaction index): v1 at 10 tx 0 (its first code: a binding) and tx 1 (the
+/// same code re-created in the block); v1 at 20 consuming 10's tx 1 cell (a
+/// re-creation, no binding); v2 at 30 tx 0 (a change) and v1 at 30 tx 1 (a
+/// return); v1 at 40 (a re-creation); v2 at 50 tx 0, v1 at 50 tx 1, v2 at 50
+/// tx 2 (a change, a return, a return: three bindings in one block; the entry
+/// of v2 at 50 stands for tx 0 and tx 2); v2 at 60 consuming 50's tx 2 cell (a
+/// re-creation). The entry-by-entry reading drew v1 at 20 and v2 at 60 and
+/// missed v2's return at 50 tx 2.
+#[tokio::test]
+async fn hardforks_reads_every_code_cell_a_block_created_under_the_type_id() {
+    let store = test_store();
+    let type_id = type_id_script(&[0x0c; 32]);
+    let type_id_hash = ckbadger_common::script_hash(&type_id.0, 1, &type_id.1).to_vec();
+    let (v1, v2) = (vec![0x71; 32], vec![0x72; 32]);
+    let tx = |block: i64, index: u32| {
+        let mut hash = vec![block as u8; 32];
+        hash[0] = 0xa0 + index as u8;
+        hash
+    };
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_script_family(
+        "recreated",
+        &ScriptFamilyInfo {
+            family_id: "recreated".into(),
+            name: "Recreated Lock".into(),
+            versions_count: 2,
+            ..Default::default()
+        },
+    );
+    for (version, entries) in [(&v1, vec![10i64, 20, 30, 40, 50]), (&v2, vec![30, 50, 60])] {
+        batch.put_script_version(
+            version,
+            &ScriptVersionInfo {
+                version_hash: version.clone(),
+                family_id: Some("recreated".into()),
+                name: Some("Recreated Lock".into()),
+                type_id_deployments: entries
+                    .into_iter()
+                    .map(|block| (type_id_hash.clone(), block))
+                    .collect(),
+                ..Default::default()
+            },
+        );
+    }
+    put_binding_fixture_header(&mut batch, 0, 1_573_852_190_812, 0);
+    let cells = [
+        (10i64, 0u32, &v1),
+        (10, 1, &v1),
+        (20, 0, &v1),
+        (30, 0, &v2),
+        (30, 1, &v1),
+        (40, 0, &v1),
+        (50, 0, &v2),
+        (50, 1, &v1),
+        (50, 2, &v2),
+        (60, 0, &v2),
+    ];
+    for (block, tx_index, version) in cells {
+        let timestamp = 1_600_000_000_000 + block * 1_000;
+        put_binding_fixture_header(&mut batch, block, timestamp, block);
+        put_binding_fixture_code_cell(
+            &mut batch,
+            version,
+            block,
+            &tx(block, tx_index),
+            tx_index,
+            0,
+            timestamp,
+            Some(&type_id),
+        );
+    }
+    // each Type ID cell consumed by the transaction that creates the next one
+    for (cell, next) in cells.iter().zip(cells.iter().skip(1)) {
+        batch.put_consumed_cell_meta(&tx(cell.0, cell.1), 0, cell.0, next.0, next.1 as i32);
+    }
+    batch.commit().unwrap();
+
+    let mut config = test_config(store);
+    let rpc = MockServer::start().await;
+    mount_consensus_rpc(&rpc, mainnet_get_consensus_result()).await;
+    config.ckb_rpc_url = rpc.uri();
+    let app = create_router(config).await;
+    let (status, body) = get_json(&app, "/hardforks").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let bindings_of = |version: &[u8]| -> Vec<(i64, i64, String)> {
+        body["scriptDeployments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|mark| mark["versionHash"] == format!("0x{}", hex::encode(version)))
+            .unwrap_or_else(|| panic!("no mark for 0x{}: {body}", hex::encode(version)))
+            ["typeIdBindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|binding| {
+                (
+                    binding["blockNumber"].as_i64().unwrap(),
+                    binding["txIndex"].as_i64().unwrap(),
+                    binding["txHash"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+    let at = |block: i64, index: u32| {
+        (
+            block,
+            i64::from(index),
+            format!("0x{}", hex::encode(tx(block, index))),
+        )
+    };
+    assert_eq!(
+        bindings_of(&v1),
+        vec![at(10, 0), at(30, 1), at(50, 1)],
+        "{body}"
+    );
+    assert_eq!(
+        bindings_of(&v2),
+        vec![at(30, 0), at(50, 0), at(50, 2)],
+        "{body}"
+    );
+}
+
 /// Polish lane H3: a binding the store records is a code cell the indexer saw
 /// under that Type ID at that block. A binding with no such code cell is no
 /// state a sync leaves: the route refuses, naming the version, the Type ID and

@@ -1274,14 +1274,15 @@ network store too), no re-sync:
   made it (`typeIdHash`, `blockNumber`, `timestampMs`, `epochNumber`, `txHash`, `txIndex`,
   `outputIndex`) and `registeredForFamily` (whether the registry names that Type ID for the
   version's family: anyone may bind a copy of a known binary to a Type ID of their own), in chain
-  order. Read from the store's `type_id_deployments` (an entry every
-  time a code cell holding a version is created under a Type ID, written by the indexer and
-  undone with its block): per Type ID, all its entries of every version row in chain order
-  (block, transaction index, output); an entry is a binding where it is the Type ID's first,
-  where the entry before it holds another version (a change, or a return to an earlier one), or
-  where the earlier cell of the same version was consumed by another transaction than this
-  entry's (the Type ID held no code in between). The same code re-created by the transaction that
-  consumed it (to change the cell's lock or capacity) is no binding. The pairing
+  order. Read from the store's `type_id_deployments` (an entry a version, Type ID and block
+  whenever the block created a code cell holding the version under the Type ID, written by the
+  indexer and undone with its block): per Type ID, all its entries of every version row, and
+  every code cell each entry stands for (a block can create the same code under the Type ID more
+  than once), in chain order (block, transaction index, output); a cell is a binding where it is
+  the Type ID's first, where the cell before it holds another version (a change, or a return to
+  an earlier one), or where the cell before it, of the same version, was consumed by another
+  transaction than this cell's (the Type ID held no code in between). The same code re-created by
+  the transaction that consumed it (to change the cell's lock or capacity) is no binding. The pairing
   of an entry with its cell is the one a script's history uses (`utils::type_id_entries`): among
   the version's code cells of that block (the code index), each read for its type script, the
   first by transaction index and output whose type script hashes to the Type ID. An entry with no

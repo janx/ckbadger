@@ -492,17 +492,21 @@ fn entry_candidates(
     Ok(candidates)
 }
 
-/// One entry of a version's `type_id_deployments`, paired with its code cell.
+/// One entry of a version's `type_id_deployments`, paired with its code cell,
+/// and every code cell of the version its block created under the Type ID, in
+/// chain order (the paired one first): a block can re-create the same code
+/// under its Type ID, and the indexer writes one entry for the block.
 struct PairedEntry {
     version: Vec<u8>,
     reference: Vec<u8>,
     block: i64,
-    cell: EntryCandidate,
+    cells: Vec<EntryCandidate>,
 }
 
 /// Each entry `(version, Type ID reference, block)` paired with the code cell
 /// that made it by THE pairing (`utils::type_id_entries`, which a script's
-/// history uses too), each candidate checked against its cell's type script.
+/// history uses too), each candidate checked against its cell's type script,
+/// with the version's later code cells under the Type ID in the same block.
 /// An entry with no such cell is no state a sync leaves: an error naming the
 /// version, the Type ID and the block.
 fn pair_entries(
@@ -517,9 +521,11 @@ fn pair_entries(
     entries
         .iter()
         .map(|(version, reference, block)| {
-            let cell = candidates
+            let (in_block, paired) = candidates
                 .get(&(version.clone(), *block))
-                .and_then(|cells| type_id_entry_cell(cells, reference, *block))
+                .and_then(|cells| {
+                    type_id_entry_cell(cells, reference, *block).map(|paired| (cells, paired))
+                })
                 .ok_or_else(|| {
                     anyhow::anyhow!(
                         "Type ID binding has no code cell: version=0x{} type_id=0x{} block={}",
@@ -528,11 +534,25 @@ fn pair_entries(
                         block
                     )
                 })?;
+            // the version's later code cells under the Type ID in the block:
+            // re-creations the entry stands for
+            let mut cells: Vec<EntryCandidate> = in_block
+                .iter()
+                .filter(|cell| {
+                    *cell != paired
+                        && cell
+                            .type_script_hash
+                            .is_some_and(|hash| hash.as_slice() == reference.as_slice())
+                })
+                .cloned()
+                .collect();
+            cells.sort_by_key(|cell| (cell.tx_index, cell.output_index));
+            cells.insert(0, paired.clone());
             Ok(PairedEntry {
                 version: version.clone(),
                 reference: reference.clone(),
                 block: *block,
-                cell: cell.clone(),
+                cells,
             })
         })
         .collect()
@@ -576,22 +596,32 @@ fn consumers_of(state: &AppState, cells: &[&EntryCandidate]) -> anyhow::Result<C
     Ok(consumers)
 }
 
+/// One code cell under a Type ID, as the binding rule reads the Type ID's
+/// history: the version it holds, the Type ID, its block and its cell.
+struct HeldCell<'a> {
+    version: &'a [u8],
+    reference: &'a [u8],
+    block: i64,
+    cell: &'a EntryCandidate,
+}
+
 /// Every known version's bindings to a Type ID, by version, in chain order:
-/// the entries where a Type ID STARTS running the version (fix round, READ-H3
-/// H1). `type_id_deployments` holds an entry every time a code cell holding
-/// the version is created under a Type ID, also when the same code is
-/// re-created to change the cell's lock or capacity. So, per Type ID a known
-/// version was bound to, every entry under it (of every version row, a
-/// version of no family included: what the Type ID ran between two known
-/// ones) is paired with its code cell and put in chain order (block,
-/// transaction index, output); an entry is a binding where it is the Type ID's
-/// first, or where the entry before it holds another version, or where the
-/// cell of the entry before it (the same version) was consumed by another
-/// transaction than this entry's (the Type ID held no code in between). An
-/// entry whose own transaction consumed the same version's cell is a
-/// re-creation, no binding. Each binding carries its block's header time and
-/// epoch; a missing header is an error naming the version, the Type ID and the
-/// block.
+/// where a Type ID STARTS running the version (fix round, READ-H3 H1).
+/// `type_id_deployments` holds an entry a version, Type ID and block whenever
+/// the block created a code cell holding the version under the Type ID, also
+/// where the same code is re-created to change the cell's lock or capacity.
+/// So, per Type ID a known version was bound to, every entry under it (of
+/// every version row, a version of no family included: what the Type ID ran
+/// between two known ones) is paired with its code cell, and every code cell
+/// those entries stand for (a block can create the same code under the Type
+/// ID more than once) is put in chain order (block, transaction index,
+/// output). A cell is a binding where it is the Type ID's first, or where the
+/// cell before it holds another version, or where the cell before it (the
+/// same version) was consumed by another transaction than this cell's (the
+/// Type ID held no code in between). A cell whose own transaction consumed
+/// the same version's cell is a re-creation, no binding. Each binding carries
+/// its block's header time and epoch; a missing header is an error naming the
+/// version, the Type ID and the block.
 fn type_id_bindings(
     state: &AppState,
     versions: &[(Vec<u8>, ckbadger_store::ScriptVersionInfo)],
@@ -615,21 +645,24 @@ fn type_id_bindings(
                 .map(move |(reference, block)| (version.clone(), reference.clone(), *block))
         })
         .collect();
-    let mut by_reference: BTreeMap<Vec<u8>, Vec<PairedEntry>> = BTreeMap::new();
-    for entry in pair_entries(state, &entries)? {
-        by_reference
-            .entry(entry.reference.clone())
-            .or_default()
-            .push(entry);
+    let paired = pair_entries(state, &entries)?;
+    // each Type ID's code cells, in chain order
+    let mut by_reference: BTreeMap<&[u8], Vec<HeldCell>> = BTreeMap::new();
+    for entry in &paired {
+        for cell in &entry.cells {
+            by_reference
+                .entry(entry.reference.as_slice())
+                .or_default()
+                .push(HeldCell {
+                    version: &entry.version,
+                    reference: &entry.reference,
+                    block: entry.block,
+                    cell,
+                });
+        }
     }
     for list in by_reference.values_mut() {
-        list.sort_by(|left, right| {
-            (left.block, left.cell.tx_index, left.cell.output_index).cmp(&(
-                right.block,
-                right.cell.tx_index,
-                right.cell.output_index,
-            ))
-        });
+        list.sort_by_key(|held| (held.block, held.cell.tx_index, held.cell.output_index));
     }
     // where one version follows itself, what consumed the earlier cell
     let earlier: Vec<&EntryCandidate> = by_reference
@@ -637,16 +670,16 @@ fn type_id_bindings(
         .flat_map(|list| {
             list.windows(2)
                 .filter(|pair| pair[0].version == pair[1].version)
-                .map(|pair| &pair[0].cell)
+                .map(|pair| pair[0].cell)
         })
         .collect();
     let consumers = consumers_of(state, &earlier)?;
-    let mut starts: Vec<&PairedEntry> = Vec::new();
+    let mut starts: Vec<&HeldCell> = Vec::new();
     for list in by_reference.values() {
-        for (k, entry) in list.iter().enumerate() {
+        for (k, held) in list.iter().enumerate() {
             let binding = match k.checked_sub(1).map(|before| &list[before]) {
                 None => true,
-                Some(before) if before.version != entry.version => true,
+                Some(before) if before.version != held.version => true,
                 Some(before) => {
                     let consumer = consumers
                         .get(&(before.cell.tx_hash.clone(), before.cell.output_index))
@@ -657,11 +690,11 @@ fn type_id_bindings(
                                 before.cell.output_index
                             )
                         })?;
-                    *consumer != (entry.block, i32::try_from(entry.cell.tx_index)?)
+                    *consumer != (held.block, i32::try_from(held.cell.tx_index)?)
                 }
             };
             if binding {
-                starts.push(entry);
+                starts.push(held);
             }
         }
     }
@@ -691,44 +724,44 @@ fn type_id_bindings(
         .filter(|(_, info)| info.family_id.is_some())
         .map(|(version, _)| (version.clone(), Vec::new()))
         .collect();
-    for entry in starts {
-        if !bindings.contains_key(&entry.version) {
+    for held in starts {
+        if !bindings.contains_key(held.version) {
             continue; // a version of no family: what the Type ID ran, not drawn
         }
-        let header = state.store.get_block_header(entry.block)?.ok_or_else(|| {
+        let header = state.store.get_block_header(held.block)?.ok_or_else(|| {
             anyhow::anyhow!(
                 "Type ID binding header missing: version=0x{} type_id=0x{} block={}",
-                hex::encode(&entry.version),
-                hex::encode(&entry.reference),
-                entry.block
+                hex::encode(held.version),
+                hex::encode(held.reference),
+                held.block
             )
         })?;
         bindings
-            .get_mut(&entry.version)
+            .get_mut(held.version)
             .ok_or_else(|| {
                 anyhow::anyhow!(
                     "Type ID entry of a version that is not known: 0x{}",
-                    hex::encode(&entry.version)
+                    hex::encode(held.version)
                 )
             })?
             .push(TypeIdBindingResponse {
-                type_id_hash: format!("0x{}", hex::encode(&entry.reference)),
-                block_number: entry.block,
+                type_id_hash: format!("0x{}", hex::encode(held.reference)),
+                block_number: held.block,
                 timestamp_ms: header.timestamp,
                 epoch_number: header.epoch_number,
-                tx_hash: format!("0x{}", hex::encode(&entry.cell.tx_hash)),
-                tx_index: i32::try_from(entry.cell.tx_index).map_err(|_| {
+                tx_hash: format!("0x{}", hex::encode(&held.cell.tx_hash)),
+                tx_index: i32::try_from(held.cell.tx_index).map_err(|_| {
                     anyhow::anyhow!(
                         "Type ID binding transaction index {} exceeds i32: version=0x{} block={}",
-                        entry.cell.tx_index,
-                        hex::encode(&entry.version),
-                        entry.block
+                        held.cell.tx_index,
+                        hex::encode(held.version),
+                        held.block
                     )
                 })?,
-                output_index: entry.cell.output_index,
+                output_index: held.cell.output_index,
                 registered_for_family: registered
-                    .get(entry.reference.as_slice())
-                    .is_some_and(|family| family_of.get(entry.version.as_slice()) == Some(family)),
+                    .get(held.reference)
+                    .is_some_and(|family| family_of.get(held.version) == Some(family)),
             });
     }
     for list in bindings.values_mut() {
