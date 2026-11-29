@@ -157,6 +157,10 @@ describe('Address v3 components', () => {
       expect(integer).toHaveClass('whitespace-nowrap');
       expect(tail).toHaveClass('whitespace-nowrap');
       expect(amount).toHaveClass('inline-flex', 'flex-wrap', 'max-w-full');
+      // both lines stand at the start of the balance's column, the figure's own edge (measured on
+      // the live page at 360: the richest address's integer at x 16, its decimals under it at 16;
+      // set right, as a table cell's amount is, both stood at the right edge)
+      expect(amount).toHaveClass('justify-start');
     });
 
     it('draws the 18 px partition with each share inside and the exact parts in one line', () => {

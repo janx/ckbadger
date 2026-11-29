@@ -113,8 +113,13 @@ export function CkbAmount({
       data-form={form}
       title={d.shortened ? ckbAmountTitle(shannons, signed) : undefined}
       className={cn(
+        // where it may break: a cell's amount, set right, breaks to the right; a display figure
+        // stands at its line's start, its decimals' line too (lane Y, Y1)
         wrap
-          ? 'inline-flex max-w-full flex-wrap justify-end tabular-nums'
+          ? cn(
+              'inline-flex max-w-full flex-wrap tabular-nums',
+              unit === 'display' ? 'justify-start' : 'justify-end'
+            )
           : 'whitespace-nowrap tabular-nums',
         inkOf(tone, d.sign)
       )}

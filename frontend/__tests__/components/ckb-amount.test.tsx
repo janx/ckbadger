@@ -244,6 +244,10 @@ describe('the forms of a CKB amount (R5)', () => {
     const [figure, zero] = [...container.querySelectorAll('[data-ckb-amount]')];
     expect(figure).toHaveTextContent(/^10,666,531,697\.9975662 CKB$/);
     expect(figure).toHaveAttribute('data-form', 'exact');
+    // a display figure stands at its line's start, its decimals' line too (a cell's amount, set
+    // right, breaks to the right: `justify-end`, the first test above)
+    expect(figure).toHaveClass('inline-flex', 'flex-wrap', 'justify-start');
+    expect(figure).not.toHaveClass('justify-end');
     const [integer, tail] = Array.from(figure.children);
     expect(integer).toHaveTextContent(/^10,666,531,697$/);
     expect(tail).toHaveClass('whitespace-nowrap');
