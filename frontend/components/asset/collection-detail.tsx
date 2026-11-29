@@ -603,6 +603,11 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
     </div>
   );
   const objectsKind = kind !== 'identity';
+  // The collection's own id, as the API's answer names it (lane L3, L3): the page asks with its
+  // address's id as written, which the API reads with or without its `0x` and in either case, and
+  // writes the id its answer gives, as the transaction page writes its answer's hash (an address
+  // without `0x` threw at the head's id: "HeadId: b09a7b… is not a hex id")
+  const collectionId = data.collectionId;
   // the items' protocol, whose words the page says for their events (lib/event-words.ts)
   const itemsProtocol: ThingProtocol =
     kind === 'spore' ? 'spore' : kind === 'object' ? 'm-nft' : standardProtocol(data.standard);
@@ -638,7 +643,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
       identity={
         kind === 'identity' ? undefined : (
           <HeadId
-            value={id}
+            value={collectionId}
             kind="hash"
             copy={kind === 'spore' ? 'copy cluster id' : 'copy class id'}
           />
@@ -731,7 +736,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
               itemName={
                 kind === 'object'
                   ? {
-                      collectionId: data.collectionId,
+                      collectionId,
                       name: (o, form) => mnftItemName(data.name, o, form),
                     }
                   : undefined
@@ -740,7 +745,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
               sharedTier={sharedTier(counts, data.liveCount)}
               // READ-S S5: its own objects stay on a line; other collections' are counted, by the
               // API's own id of the collection, not the address's (READ-S2 S2-6)
-              collectionId={data.collectionId}
+              collectionId={collectionId}
               // OB-C9 (CollectionTxs board): the collection's own column, named by it, after Cells.
               context={{
                 label: title,
@@ -802,7 +807,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
                     read={protocol}
                   />
                   {protocol.data?.current ? (
-                    <ClusterCellEvidence clusterId={id} current={protocol.data.current} />
+                    <ClusterCellEvidence clusterId={collectionId} current={protocol.data.current} />
                   ) : (
                     protocol.data && (
                       <p className="text-text text-small">
@@ -814,7 +819,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
                 </section>
                 {insights.data && (
                   <ClusterPatternReading
-                    clusterId={id}
+                    clusterId={collectionId}
                     insights={insights.data}
                     description={cluster.data?.description}
                   />
