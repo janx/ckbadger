@@ -27,10 +27,14 @@ export function IdentityName({ name, suffix }: { name: string; suffix: string })
  * standard keeps a name, which contradicted a name no cell holds ("The name and everything about it
  * live in one CKB cell." beside "0 CKB · no live cell"). It states no figure: the dates and the CKB
  * are the metrics row's (the lede rule, C7). A state the standard does not have has no sentence.
+ * Nor does it say where the standard keeps the name (polish lane P3, the closing review's P2-3 and
+ * D10: "it lives in a CKB cell, its records in the witness beside it" spent the head's sentence on
+ * storage): that is the evidence tier's, whose sections show the cell's data, the records as
+ * stored and a did:ckb's document as stored.
  */
 const STATE_SENTENCES: Record<IdentityStandard, Partial<Record<IdentityState, string>>> = {
   dotbit: {
-    live: 'A live .bit name: it and everything about it live in one CKB cell.',
+    live: 'A live .bit name.',
     expired: 'A .bit name whose term has ended; its CKB cell still holds it.',
     ended: 'A .bit name that is no longer a live account: no CKB cell holds it now.',
   },
@@ -40,11 +44,11 @@ const STATE_SENTENCES: Record<IdentityStandard, Partial<Record<IdentityState, st
     ended: 'A .bit Cell that is no longer live: no cell holds the name now.',
   },
   did_ckb: {
-    live: 'A live Web5 identity: its DID document lives in this CKB cell, with no expiry.',
+    live: 'A live Web5 identity, with no expiry.',
     ended: 'A Web5 identity that is no longer live: no CKB cell holds its DID document now.',
   },
   dotcell: {
-    active: 'A live .cell name: it lives in a CKB cell, its records in the witness beside it.',
+    active: 'A live .cell name.',
     grace: 'A .cell name whose term has ended, in its grace period; its cell is still live.',
     free: 'A .cell name past its term and its grace period, free to register; its cell is still live.',
     ended: 'A .cell name that is no longer live: no CKB cell holds it now.',
