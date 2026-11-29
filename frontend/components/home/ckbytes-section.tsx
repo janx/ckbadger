@@ -438,26 +438,33 @@ function AllocationReady({ view }: { view: AllocationView }) {
           name="free in the DAO"
           value={daoFree}
           note={
+            // two clauses, each a unit of the note's line (wrapping inside only where wider than
+            // a line): on a phone the note breaks after the comma, not between "of it" and
+            // "withdrawing"
             <>
-              {pct(daoFree)}%
-              <Separated>
+              <span className={NOTE_CLAUSE}>
+                {pct(daoFree)}%
+                <Separated>
+                  <CkbAmount
+                    form="compact"
+                    shannons={daoCapacity}
+                    signed={false}
+                    tone="inherit"
+                    unit={false}
+                  />
+                </Separated>{' '}
+                in DAO cells,
+              </span>{' '}
+              <span className={NOTE_CLAUSE}>
                 <CkbAmount
                   form="compact"
-                  shannons={daoCapacity}
+                  shannons={daoWithdrawing}
                   signed={false}
                   tone="inherit"
                   unit={false}
-                />
-              </Separated>{' '}
-              in DAO cells,{' '}
-              <CkbAmount
-                form="compact"
-                shannons={daoWithdrawing}
-                signed={false}
-                tone="inherit"
-                unit={false}
-              />{' '}
-              of it withdrawing
+                />{' '}
+                of it withdrawing
+              </span>
             </>
           }
           {...legend('dao')}
@@ -478,6 +485,9 @@ function AllocationReady({ view }: { view: AllocationView }) {
 }
 
 const SEGMENT = 'transition-opacity duration-150';
+
+/** A clause of a legend note: one unit of its line, wrapping inside only where wider than it. */
+const NOTE_CLAUSE = 'inline-block max-w-full';
 
 interface LegendItemProps {
   /** The swatch's theme class (`bg-jade`), or … */

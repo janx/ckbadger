@@ -398,6 +398,14 @@ describe('CkbytesSection', () => {
     expect(label).toHaveTextContent(/^free in the DAO$/);
     expect(amount).toHaveTextContent(/^8\.21B CKB$/);
     expect(note).toHaveTextContent(/^16\.47% · 8\.22B in DAO cells, 91\.63M of it withdrawing$/);
+    // its two clauses are units of its line: on a phone the note breaks after the comma, never
+    // between "of it" and "withdrawing" (the first build left `withdrawing` alone on a line at 390)
+    const clauses = Array.from(note.children) as HTMLElement[];
+    expect(clauses.map((c) => c.textContent)).toEqual([
+      '16.47% · 8.22B in DAO cells,',
+      '91.63M of it withdrawing',
+    ]);
+    for (const clause of clauses) expect(clause).toHaveClass('inline-block', 'max-w-full');
     // the two compact figures are the served DAO cells and withdrawing part, cut (R5), each with
     // its exact amount in its title
     const [cells, withdrawing] = Array.from(note.querySelectorAll('[data-ckb-amount]'));
