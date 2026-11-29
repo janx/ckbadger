@@ -493,6 +493,7 @@ export default function FiberChannelsPage() {
                 <>
                   <ListTable
                     label={`${chosen.label} channels`}
+                    width="columns"
                     rows={channels.data.data}
                     rowKey={(channel) => channel.channelId}
                     empty={`No ${chosen.label.toLowerCase()} channels observed.`}
@@ -607,11 +608,14 @@ export default function FiberChannelsPage() {
                         className: ROW,
                         label: lastColumn,
                         // "9999d 23h" (9 characters, 75.6), wider than the head ("Lifetime" at 12
-                        // px); the last column, no gap. It was 110. The flexible column (lane P4):
-                        // read from its left, so the room the container gives beyond the columns'
-                        // sum (843 px) stands at the row's end, after the last figure.
+                        // px); the last column, no gap. It was 110. Read from its left. The table
+                        // is as wide as its columns (lane Y, Y3; board 10, ask 1, ruled as
+                        // recommended, B): its head band and its rules end here, and the room the
+                        // container gives beyond the columns' sum (843 px) stands after the table,
+                        // never between the parties and their capacity, the list's sort key (lane
+                        // P4). It was the flexible column, and the band and every rule ran on into
+                        // that room, about 400 px of nothing at 1440.
                         minWidth: columnPx(body(WIDEST_FIBER_LIFETIME.length)),
-                        width: 'auto',
                         render: (channel) => <span>{lifetime(channel)}</span>,
                       },
                     ])}
