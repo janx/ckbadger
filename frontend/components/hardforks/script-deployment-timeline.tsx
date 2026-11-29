@@ -209,18 +209,15 @@ export function ScriptDeploymentTimeline({
  * One deployment's evidence under the timeline: its readout line (name and day, "tapped" when
  * pinned, R6), then what the mark means, header time, epoch, version and links. A `type` dot reads
  * its binding to a Type ID (polish lane H3): the code cell that transaction created under the Type
- * ID, its block, its time and the Type ID; any other dot the version's first code cell. `since`: a
- * data dot standing at its hash type's edition says from when it runs that way.
+ * ID, its block, its time and the Type ID; any other dot the version's first code cell.
  */
 export function DeploymentEvidence({
   selected,
   binding = null,
-  since,
   pinned,
 }: {
   selected: HardforkScriptDeployment | null;
   binding?: HardforkTypeIdBinding | null;
-  since?: string;
   pinned: boolean;
 }) {
   // the event the dot stands for: its binding's code cell, or the version's first one
@@ -254,7 +251,7 @@ export function DeploymentEvidence({
       >
         {unitNode(
           selected && event
-            ? `${markName(selected, 'row')} · ${event.verb} ${formatUtc8Date(event.timestampMs)}${since ? ` · ${since}` : ''}`
+            ? `${markName(selected, 'row')} · ${event.verb} ${formatUtc8Date(event.timestampMs)}`
             : null
         )}
       </ReadoutRow>

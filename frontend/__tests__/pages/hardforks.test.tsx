@@ -939,7 +939,9 @@ describe('HardforksPage', () => {
       // a dot on a data lane the registry's declaration; one row each, so neither reads as the
       // other (the one row said "a known script version, when its code was first deployed")
       'on type: a known script version, at each block it was bound to a Type ID',
-      'on a data lane: a known script version the registry pins with that hash type, once its code could run that way',
+      // fix round (READ-H3 H3): no dot is moved to its edition's day, so the row says its time is
+      // the deployment's (it said "once its code could run that way")
+      'on a data lane: a known script version the registry pins with that hash type, at its code’s first deployment',
       'not valid yet: before the edition that brought the hash type',
     ]);
     // each row's glyph is the figure's own mark, drawn as the lanes draw it

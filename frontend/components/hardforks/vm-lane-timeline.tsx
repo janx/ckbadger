@@ -157,11 +157,10 @@ function laneDotRows(xs: readonly number[]): number[] {
 
 /**
  * One dot on a lane (polish lane H3, board 6 ask 1). On `type`: a binding of a known version to a
- * Type ID, at its block (the chain's record, `typeIdBindings`; a version bound twice has two). On a
- * data lane: a known version the registry pins with that hash type, from when its code could first
- * run that way: its first deployment, or the edition that brought the hash type where the code is
- * older. So no dot stands where its lane's hash type was not valid yet (lane O drew today's use as
- * history and put a 2019 genesis binary on data1, two and a half years before data1 existed).
+ * Type ID, at its block (the chain's record, `typeIdBindings`: the blocks where the Type ID starts
+ * running the version). On a data lane: a known version the registry pins with that hash type, at
+ * its code's first deployment. A dot stands at its own event's time, never moved (fix round,
+ * READ-H3 H3: a dot moved to its edition's day stood where nothing happened on chain).
  */
 export interface LaneMark {
   /** The readout's key, one a dot: the lane, the version and, on `type`, the binding. */
@@ -170,20 +169,27 @@ export interface LaneMark {
   deployment: HardforkScriptDeployment;
   /** The binding a `type` dot stands for; null on a data lane. */
   binding: HardforkTypeIdBinding | null;
-  /** Where the dot stands on the time axis (ms). */
+  /** Where the dot stands on the time axis (ms): its binding's or its deployment's time. */
   atMs: number;
 }
 
+/** The data hash types, the lanes whose dots are the registry's declarations. */
+export const DATA_LANES = ['data1', 'data2', 'data'] as const;
+export type DataLane = (typeof DATA_LANES)[number];
+
 /**
- * The lanes' dots, each lane's in time order: THE reading of the deployments onto the lanes.
- * `validFrom` is each lane's first instant: genesis for `type` and `data`, each data hash type's
- * edition day for the others.
+ * The lanes' dots, each lane's in time order: THE reading of the deployments onto the lanes; and,
+ * per data lane, the versions the registry pins with its hash type whose code was deployed before
+ * that hash type was valid (`validFrom`, the edition's day): no dot stands for them, since a dot at
+ * the deployment would put the hash type before its edition (lane O's 2019 genesis binary on data1)
+ * and a dot anywhere else would mark a time where nothing happened. The page says them in words.
  */
 export function laneMarks(
   deployments: readonly HardforkScriptDeployment[],
   validFrom: Readonly<Record<Lane, number>>
-): Record<Lane, LaneMark[]> {
+): { marks: Record<Lane, LaneMark[]>; early: Record<DataLane, HardforkScriptDeployment[]> } {
   const marks: Record<Lane, LaneMark[]> = { type: [], data1: [], data2: [], data: [] };
+  const early: Record<DataLane, HardforkScriptDeployment[]> = { data1: [], data2: [], data: [] };
   for (const deployment of deployments) {
     if (!deployment.hashTypes || !deployment.typeIdBindings)
       throw new Error(`script deployment ${deployment.versionHash} has no lanes stated`);
@@ -195,23 +201,28 @@ export function laneMarks(
         binding,
         atMs: binding.timestampMs,
       });
-    for (const lane of ['data1', 'data2', 'data'] as const) {
+    for (const lane of DATA_LANES) {
       if (!deployment.hashTypes.includes(lane)) continue;
-      // the first instant its code could run with this hash type
-      const firstRunnableMs =
-        deployment.timestampMs < validFrom[lane] ? validFrom[lane] : deployment.timestampMs;
+      if (deployment.timestampMs < validFrom[lane]) {
+        early[lane].push(deployment);
+        continue;
+      }
       marks[lane].push({
         key: `${lane} ${deployment.versionHash}`,
         lane,
         deployment,
         binding: null,
-        atMs: firstRunnableMs,
+        atMs: deployment.timestampMs,
       });
     }
   }
   for (const lane of LANE_ORDER)
     marks[lane].sort((a, b) => a.atMs - b.atMs || a.key.localeCompare(b.key));
-  return marks;
+  for (const lane of DATA_LANES)
+    early[lane].sort(
+      (a, b) => a.timestampMs - b.timestampMs || a.versionHash.localeCompare(b.versionHash)
+    );
+  return { marks, early };
 }
 
 /** A version on no lane: never bound to a Type ID, and registered under no data hash type. */
@@ -254,7 +265,12 @@ export function VmLaneTimeline({
   const t2 = dayStartMs(vm2.activationDate);
   if (!(genesisMs < t1 && t1 < t2 && t2 <= tipMs))
     throw new Error('hardfork activations must lie in order between genesis and the tip');
-  const marks = laneMarks(deployments, { type: genesisMs, data1: t1, data2: t2, data: genesisMs });
+  const { marks, early } = laneMarks(deployments, {
+    type: genesisMs,
+    data1: t1,
+    data2: t2,
+    data: genesisMs,
+  });
   for (const lane of LANE_ORDER)
     for (const mark of marks[lane])
       if (mark.atMs < genesisMs || mark.atMs > tipMs)
@@ -376,14 +392,10 @@ export function VmLaneTimeline({
   const unplaced = byTime.filter(onNoLane);
   // A reading names a lane's dot (its key) or a strip's (its version hash): one the deployments no
   // longer hold lets go.
-  const readable = new Map<string, Pick<LaneMark, 'deployment' | 'binding'> & { since?: string }>();
+  const readable = new Map<string, Pick<LaneMark, 'deployment' | 'binding'>>();
   for (const lane of LANE_ORDER)
     for (const mark of marks[lane])
-      readable.set(mark.key, {
-        deployment: mark.deployment,
-        binding: mark.binding,
-        since: runsFrom(mark, editions),
-      });
+      readable.set(mark.key, { deployment: mark.deployment, binding: mark.binding });
   for (const deployment of unplaced)
     readable.set(deployment.versionHash, { deployment, binding: null });
   const selected = readout.active === null ? null : (readable.get(readout.active) ?? null);
@@ -633,10 +645,10 @@ export function VmLaneTimeline({
                       key={mark.key}
                       {...readout.bind(mark.key)}
                       data-lane-dot={hashType}
-                      aria-label={laneMarkLabel(mark, editions)}
+                      aria-label={laneMarkLabel(mark)}
                       className="cursor-pointer"
                     >
-                      <title>{laneMarkTitle(mark, editions)}</title>
+                      <title>{laneMarkTitle(mark)}</title>
                       <circle
                         cx={x(mark.atMs)}
                         cy={y + bar.dots[rows[k]]}
@@ -705,44 +717,40 @@ export function VmLaneTimeline({
           readout={readout}
         />
       )}
+      {DATA_LANES.map(
+        (lane) =>
+          early[lane].length > 0 && (
+            <BeforeItsHashType
+              key={lane}
+              lane={lane}
+              edition={lane === 'data1' ? vm1.shortName : vm2.shortName}
+              deployments={early[lane]}
+            />
+          )
+      )}
       <DeploymentEvidence
         selected={selected?.deployment ?? null}
         binding={selected?.binding ?? null}
-        since={selected?.since}
         pinned={selected !== null && readout.active !== null && readout.isPinned(readout.active)}
       />
     </div>
   );
 }
 
-/**
- * A data dot standing at its hash type's edition, its code older (see {@link LaneMark}): the words
- * that say from when it runs that way; nothing for any other dot.
- */
-function runsFrom(
-  mark: LaneMark,
-  [vm1, vm2]: readonly [EditionMark, EditionMark]
-): string | undefined {
-  if (mark.binding !== null || mark.atMs === mark.deployment.timestampMs) return undefined;
-  return `runs with ${mark.lane} from ${mark.lane === 'data1' ? vm1.shortName : vm2.shortName}`;
-}
-
 /** A lane dot's accessible name, at the row size (R9): what it is, on which lane, and when. */
-function laneMarkLabel(mark: LaneMark, editions: readonly [EditionMark, EditionMark]): string {
+function laneMarkLabel(mark: LaneMark): string {
   const { deployment, binding } = mark;
   if (binding !== null)
     return `${markName(deployment, 'row')}, type, bound to Type ID ${shortenHash(binding.typeIdHash, 'row')} at block ${formatBlockNumber(binding.blockNumber)}, ${formatUtc8Date(binding.timestampMs)}`;
-  const since = runsFrom(mark, editions);
-  return `${markName(deployment, 'row')}, ${mark.lane}, ${since ? `${since}, ` : ''}deployed ${formatUtc8Date(deployment.timestampMs)}`;
+  return `${markName(deployment, 'row')}, ${mark.lane}, deployed ${formatUtc8Date(deployment.timestampMs)}`;
 }
 
 /** A lane dot's title: the name and its event, as the readout writes them. */
-function laneMarkTitle(mark: LaneMark, editions: readonly [EditionMark, EditionMark]): string {
+function laneMarkTitle(mark: LaneMark): string {
   const { deployment, binding } = mark;
   if (binding !== null)
     return `${deployment.versionName} · bound to a Type ID ${formatUtc8Date(binding.timestampMs)}`;
-  const since = runsFrom(mark, editions);
-  return `${deployment.versionName} · deployed ${formatUtc8Date(deployment.timestampMs)}${since ? ` · ${since}` : ''}`;
+  return `${deployment.versionName} · deployed ${formatUtc8Date(deployment.timestampMs)}`;
 }
 
 /**
@@ -752,7 +760,7 @@ function laneMarkTitle(mark: LaneMark, editions: readonly [EditionMark, EditionM
  */
 export const KEY_WORDS = {
   type: 'on type: a known script version, at each block it was bound to a Type ID',
-  data: 'on a data lane: a known script version the registry pins with that hash type, once its code could run that way',
+  data: 'on a data lane: a known script version the registry pins with that hash type, at its code’s first deployment',
 } as const;
 
 /**
@@ -840,6 +848,33 @@ function Unplaced({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * The known versions the registry pins with a data hash type whose code was deployed before that
+ * hash type was valid (fix round, READ-H3 H3): no dot stands for them on that lane (a dot at the
+ * deployment would put the hash type before its edition, one anywhere else would mark a time where
+ * nothing happened), so the page says them, one sentence a lane, with their names. No mainnet
+ * version is one today.
+ */
+function BeforeItsHashType({
+  lane,
+  edition,
+  deployments,
+}: {
+  lane: DataLane;
+  edition: string;
+  deployments: readonly HardforkScriptDeployment[];
+}) {
+  const n = deployments.length;
+  return (
+    <p className="text-text text-body max-w-measure mt-2">
+      {unitNode(formatCount(n, 'known script version'))} the registry pins with {lane}{' '}
+      {countNoun(n, 'was', 'were')} deployed before {edition} brought {lane} (
+      {deployments.map((deployment) => deployment.versionName).join(', ')}): no dot stands for{' '}
+      {countNoun(n, 'it', 'them')} on the {lane} lane.
+    </p>
   );
 }
 

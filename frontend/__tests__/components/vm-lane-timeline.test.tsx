@@ -375,12 +375,16 @@ describe('VmLaneTimeline', () => {
     expect(drawn.indexOf(c)).toBeLessThan(drawn.indexOf(top));
   });
 
-  // Polish lane H3, (iii): no dot may stand on a lane before that lane's hash type was valid. Lane
-  // O drew today's use as history and put a 2019 genesis binary on the data1 lane, two and a half
-  // years before data1 existed (READ-O O1). Whatever the deployments say, every data1 dot stands at
-  // or after Mirana's day and every data2 dot at or after Meepo's; a version whose code is older
-  // than its hash type stands at the edition, and says so.
-  it('stands no dot on a lane before the edition that brought its hash type (H3 iii)', () => {
+  // Polish lane H3, (iii), re-pinned in the fix round (READ-H3 H3): no dot may stand on a lane
+  // before that lane's hash type was valid, and no dot is moved in time. Lane O drew today's use as
+  // history and put a 2019 genesis binary on the data1 lane, two and a half years before data1
+  // existed (READ-O O1); the first fix moved such a dot to the edition's day, a time where nothing
+  // happened, and lane O's mechanism would have passed this test then. Now: every dot stands at
+  // exactly its own event's x (its binding's or its deployment's, read off the figure's own edition
+  // rules), and a version whose code predates its lane's hash type is no dot on that lane but a
+  // sentence under the lanes with its name. Both old mechanisms fail it: the early dot (main) and
+  // the moved dot. No mainnet version is such a case today; this builds it.
+  it('stands every dot at its own time and none before its hash type (H3 iii)', () => {
     stubChartWidth(1200);
     const genesisBinary = dep(
       'Genesis Binary',
@@ -389,42 +393,65 @@ describe('VmLaneTimeline', () => {
       ['type', 'data1', 'data2', 'data'],
       [binding('2019-11-16T00:00:00Z', 0)]
     );
+    const all = [...laned, genesisBinary];
     render(
       <VmLaneTimeline
         editions={editions}
         lanes={lanes}
-        deployments={[...laned, genesisBinary]}
+        deployments={all}
         genesisMs={genesisMs}
         tipMs={tipMs}
         tipEpoch={15203}
       />
     );
     const svg = screen.getByRole('img');
-    const rule = (edition: string) =>
+    // the axis, read off the figure: Mirana's and Meepo's rules at their days' starts (UTC+8)
+    const ruleX = (edition: string) =>
       Number(svg.querySelector(`line[data-edition="${edition}"]`)!.getAttribute('x1'));
-    const validFrom = { type: 0, data1: rule('Mirana'), data2: rule('Meepo'), data: 0 };
-    const early: string[] = [];
-    for (const [lane, from] of Object.entries(validFrom))
-      for (const dot of svg.querySelectorAll(`[data-lane-dot="${lane}"]`)) {
-        const cx = Number(dot.querySelector('circle')!.getAttribute('cx'));
-        if (cx < from) early.push(`${dot.getAttribute('aria-label')} at ${cx} < ${from}`);
-      }
-    expect(early).toEqual([]);
-    // the genesis binary's data1 and data2 dots stand on their editions' lines, and say why
-    const own = (lane: string) =>
-      [...svg.querySelectorAll(`[data-lane-dot="${lane}"]`)].find((n) =>
+    const [tm, tp] = [
+      Date.parse('2022-05-10T00:00:00+08:00'),
+      Date.parse('2025-07-01T00:00:00+08:00'),
+    ];
+    const xOf = (ms: number) =>
+      ruleX('Mirana') + ((ms - tm) / (tp - tm)) * (ruleX('Meepo') - ruleX('Mirana'));
+    // each dot's own event time, by its accessible name
+    const eventMs = (label: string, lane: string) => {
+      const deployment = all.find((d) => label.startsWith(`${d.versionName} · `))!;
+      if (lane !== 'type') return deployment.timestampMs;
+      const block = /at block #([\d,]+),/.exec(label)![1].replace(/,/g, '');
+      return deployment.typeIdBindings.find((b) => String(b.blockNumber) === block)!.timestampMs;
+    };
+    // the genesis binary: on type (a binding at block 0) and data (valid from genesis), not on
+    // data1 or data2
+    const named = (lane: string) =>
+      [...svg.querySelectorAll(`[data-lane-dot="${lane}"]`)].filter((n) =>
         n.getAttribute('aria-label')!.startsWith('Genesis Binary')
-      )!;
-    expect(Number(own('data1').querySelector('circle')!.getAttribute('cx'))).toBe(rule('Mirana'));
-    expect(Number(own('data2').querySelector('circle')!.getAttribute('cx'))).toBe(rule('Meepo'));
-    expect(own('data1')).toHaveAccessibleName(
-      /, data1, runs with data1 from Mirana, deployed 2019-11-16$/
-    );
-    // the type lane and the data lane were valid from genesis: there it stands at its deployment
-    expect(own('type')).toHaveAccessibleName(
-      /, type, bound to Type ID .* at block #0, 2019-11-16$/
-    );
-    expect(own('data')).toHaveAccessibleName(/, data, deployed 2019-11-16$/);
+      );
+    expect(named('data1')).toHaveLength(0);
+    expect(named('data2')).toHaveLength(0);
+    expect(named('type')).toHaveLength(1);
+    expect(named('data')).toHaveLength(1);
+    const moved: string[] = [];
+    for (const lane of ['type', 'data1', 'data2', 'data'])
+      for (const dot of svg.querySelectorAll(`[data-lane-dot="${lane}"]`)) {
+        const label = dot.getAttribute('aria-label')!;
+        const cx = Number(dot.querySelector('circle')!.getAttribute('cx'));
+        if (Math.abs(cx - xOf(eventMs(label, lane))) > 0.01) moved.push(`${label} at ${cx}`);
+      }
+    expect(moved).toEqual([]);
+    // said under the lanes, one sentence a lane, with its name
+    for (const [lane, edition] of [
+      ['data1', 'Mirana'],
+      ['data2', 'Meepo'],
+    ])
+      expect(
+        screen.getByText(
+          (_, el) =>
+            el?.tagName === 'P' &&
+            el.textContent!.replace(/\u00a0/g, ' ') ===
+              `1 known script version the registry pins with ${lane} was deployed before ${edition} brought ${lane} (Genesis Binary): no dot stands for it on the ${lane} lane.`
+        )
+      ).toBeInTheDocument();
   });
 
   it('a tap pins a dot’s script version in the line under the timeline; a second tap clears it (R6)', () => {
