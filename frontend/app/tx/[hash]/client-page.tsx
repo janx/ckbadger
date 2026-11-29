@@ -739,7 +739,7 @@ function WitnessInspector({ tx, witness }: { tx: TransactionDetail; witness: Tra
               records payload of{' '}
               <Link
                 look="inline"
-                href={itemPageHref({ kind: 'identity', standard: 'dotcell', id: name.label })}
+                href={itemPageHref({ kind: 'identity', standard: 'dotcell', id: name.identityId })}
               >
                 {name.name}
               </Link>{' '}
