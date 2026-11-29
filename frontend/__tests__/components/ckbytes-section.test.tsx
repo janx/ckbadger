@@ -430,6 +430,39 @@ describe('CkbytesSection', () => {
     ).toBe(dao);
   });
 
+  // Polish lane V's fix round (READ-V V1): what the page prints on most days. The fixture above
+  // straddles a step of the cut (8.21B / 8.22B); on mainnet the DAO cells' free part and their
+  // whole capacity differ by the cells' occupied capacity (2.28M CKB, 0.025 %), so the two cut
+  // figures read alike whenever both sit in one 10M step: this is the live allocation of
+  // #21,135,641 (2026-11-29). Both read 9.11B; each is exact in its title; the share is said once.
+  // The words are the owner's ruling (board 8, ask 6); the alike figures are put to him.
+  it('prints the live picture: the DAO cells and their free part cut alike, each exact in its title', async () => {
+    serveAllocation({
+      blockNumber: 21_135_641,
+      circulating: '5009036118278243319',
+      knowledge: '15074649600000000',
+      daoFree: '911719241480750160',
+      free: '4082242227197493159',
+      daoCapacity: '911947142280750160',
+      daoWithdrawing: '86033163220356106',
+    });
+    render(<CkbytesSection />);
+    await screen.findByRole('img', {
+      name: 'Knowledge 0.30 percent, Free 81.49 percent, Free in the DAO 18.20 percent',
+    });
+    const dao = document.querySelector('[data-legend="Free in the DAO"]') as HTMLElement;
+    expect(dao).toHaveTextContent(
+      /^Free in the DAO9\.11B CKB18\.20% · 9\.11B in DAO cells, 860\.33M of it withdrawing$/
+    );
+    expect(dao.textContent!.match(/18\.20%/g)).toHaveLength(1);
+    const [free, cells, withdrawing] = Array.from(dao.querySelectorAll('[data-ckb-amount]'));
+    expect(free).toHaveTextContent(/^9\.11B$/);
+    expect(cells).toHaveTextContent(/^9\.11B$/);
+    expect(free).toHaveAttribute('title', '9,117,192,414.8075016 CKB');
+    expect(cells).toHaveAttribute('title', '9,119,471,422.8075016 CKB');
+    expect(withdrawing).toHaveAttribute('title', '860,331,632.20356106 CKB');
+  });
+
   it('fails fast when the withdrawing part is more than the DAO cells hold', async () => {
     serveAllocation({
       ...ckbytesAllocation,
