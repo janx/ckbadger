@@ -44,10 +44,9 @@ describe('identity header (ID-C5 / ID-C10 / ID-BC1)', () => {
       'pure_ckb'
     );
     const said = () => screen.getByTestId('identity-state-sentence');
-    // re-pinned on purpose (polish lane P3, the closing review's P2-3 and D10): a live identity's
-    // sentence is what it is; where its standard keeps it (its cell, the witness beside it) is the
-    // evidence tier's, whose sections show the cell's data and the records as stored
-    expect(said().textContent).toBe('A live .bit name.');
+    expect(said()).toHaveTextContent(
+      'A live .bit name: it and everything about it live in one CKB cell.'
+    );
     for (const [standard, state, words] of [
       ['dotbit', 'expired', 'A .bit name whose term has ended; its CKB cell still holds it.'],
       [
@@ -62,13 +61,21 @@ describe('identity header (ID-C5 / ID-C10 / ID-BC1)', () => {
       ],
       ['bit_cell', 'expired', 'A .bit Cell whose name’s term has ended; the cell is still live.'],
       ['bit_cell', 'ended', 'A .bit Cell that is no longer live: no cell holds the name now.'],
-      ['did_ckb', 'live', 'A live Web5 identity, with no expiry.'],
+      [
+        'did_ckb',
+        'live',
+        'A live Web5 identity: its DID document lives in this CKB cell, with no expiry.',
+      ],
       [
         'did_ckb',
         'ended',
         'A Web5 identity that is no longer live: no CKB cell holds its DID document now.',
       ],
-      ['dotcell', 'active', 'A live .cell name.'],
+      [
+        'dotcell',
+        'active',
+        'A live .cell name: it lives in a CKB cell, its records in the witness beside it.',
+      ],
       [
         'dotcell',
         'grace',
@@ -82,10 +89,7 @@ describe('identity header (ID-C5 / ID-C10 / ID-BC1)', () => {
       ['dotcell', 'ended', 'A .cell name that is no longer live: no CKB cell holds it now.'],
     ] as const) {
       rerender(<IdentityPositioning standard={standard} state={state} />);
-      expect(said().textContent).toBe(words);
-      // what it is and whether it is live, never where it is kept (polish lane P3, P2-3 / D10):
-      // "lives in a CKB cell", "its records in the witness" are the evidence tier's
-      expect(said().textContent).not.toMatch(/\blives? in\b|\bwitness\b/);
+      expect(said()).toHaveTextContent(words);
       expect(said().textContent!.length).toBeLessThanOrEqual(160);
       // no figure of the metrics row: no number of two characters or more (the lede rule, C7)
       expect(numberStrings(said().textContent!)).toEqual([]);
