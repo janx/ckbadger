@@ -1581,15 +1581,15 @@ export function Chart({
               <g clipPath={axisCap ? `url(#${clipId})` : undefined}>
                 {series.map((s, si) => {
                   const upper = bandTops(si);
-                  // Lane X: a dense series, by column: its band and the line through its medians;
-                  // the newest point keeps its dot, where the latest stands; a column read keeps
-                  // its median's ring on the line
+                  // Lane X: a dense series, by column: here its band; its line, through the
+                  // columns' medians, with the newest point's dot and a read column's ring, is
+                  // drawn after the target lines (`denseLine` below: fix round, X1)
                   if (columns !== null)
                     return (
                       <g key={s.key} data-dense-columns={columns.length}>
                         {/* the band: each column a step from its least value's y to its
                             greatest's, the series' ink at the ramp's fourth strength, a fill
-                            (the scan by night); the line over it, through the lower medians */}
+                            (the scan by night) */}
                         <path
                           data-role="column-band"
                           d={bandPath(columns, (i) => y(upper[i]), left, right)}
@@ -1597,35 +1597,6 @@ export function Chart({
                           fillOpacity={DENSE_BAND_STRENGTH}
                           mask={scan?.mask}
                         />
-                        <path
-                          data-role="column-median"
-                          d={medianPath(columns, (i) => y(upper[i]), left, right)}
-                          fill="none"
-                          stroke={color(si)}
-                          strokeWidth="1.5"
-                          strokeLinejoin="round"
-                          {...halo(si)}
-                        />
-                        {pointDots && (
-                          <circle
-                            data-end-dot={s.key}
-                            cx={x(data.length - 1)}
-                            cy={y(upper[data.length - 1])}
-                            r="3.4"
-                            fill={color(si)}
-                          />
-                        )}
-                        {pointDots && activeColumn !== null && (
-                          <circle
-                            data-hover-dot={s.key}
-                            cx={columnCentre(activeColumn)}
-                            cy={y(upper[columns[activeColumn].median])}
-                            r="4"
-                            fill="var(--c-base-bg)"
-                            stroke={color(si)}
-                            strokeWidth="2"
-                          />
-                        )}
                       </g>
                     );
                   const lower = stackTops
@@ -1976,6 +1947,42 @@ export function Chart({
                   <ReferenceStroke x1={left} x2={right} y={y(line.value)} />
                 </g>
               ))}
+              {/* Lane X, fix round X1: a dense series' line over the target lines (the band, the
+                  target, the median: the medians sit on the target, and its knock-out erased
+                  them), cut at an axis cap as the band is */}
+              {columns !== null && (
+                <g data-role="dense-line" clipPath={axisCap ? `url(#${clipId})` : undefined}>
+                  <path
+                    data-role="column-median"
+                    d={medianPath(columns, (i) => y(values[i][0]), left, right)}
+                    fill="none"
+                    stroke={color(0)}
+                    strokeWidth="1.5"
+                    strokeLinejoin="round"
+                    {...halo(0)}
+                  />
+                  {pointDots && (
+                    <circle
+                      data-end-dot={series[0].key}
+                      cx={x(data.length - 1)}
+                      cy={y(values[data.length - 1][0])}
+                      r="3.4"
+                      fill={color(0)}
+                    />
+                  )}
+                  {pointDots && activeColumn !== null && (
+                    <circle
+                      data-hover-dot={series[0].key}
+                      cx={columnCentre(activeColumn)}
+                      cy={y(values[columns[activeColumn].median][0])}
+                      r="4"
+                      fill="var(--c-base-bg)"
+                      stroke={color(0)}
+                      strokeWidth="2"
+                    />
+                  )}
+                </g>
+              )}
               {/* a target line's key at the plot's right end, a dense series' two (lane X) left of
                   it, laid in one row */}
               {keys.slice(0, referenceLines.length).map(({ label, swatch, textEnd }) => (

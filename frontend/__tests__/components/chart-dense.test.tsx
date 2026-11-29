@@ -158,6 +158,25 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
     expect(readout()).toHaveTextContent('#298 – #300 · 3 epochs · 3 – 5 h · median 4 h');
   });
 
+  // Fix round, X1: the target's 3 px knock-out in the page's ground was drawn over the median
+  // line, and the medians sit on the target almost everywhere (72 % of the line's points at 390
+  // lay under it): the band, then the target, then the median, so the target stands on the band
+  // and the median on both.
+  it('draws the band, then a target line, then the median line over both', () => {
+    const { container } = render(
+      <Chart {...base(301)} referenceLines={[{ value: 4, label: 'target 4.00 h' }]} />
+    );
+    const band = container.querySelector('[data-role="column-band"]')!;
+    const target = container.querySelector('[data-reference-line="target 4.00 h"]')!;
+    const median = container.querySelector('[data-role="column-median"]')!;
+    const after = (a: Element, b: Element) =>
+      (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(after(band, target)).toBe(true);
+    expect(after(target, median)).toBe(true);
+    // the newest point's dot stands with the line, over the target too
+    expect(after(target, container.querySelector('[data-end-dot="h"]')!)).toBe(true);
+  });
+
   it('keys its two marks over the plot, left of a target line’s key, each by its own sample', () => {
     const { container } = render(
       <Chart {...base(301)} referenceLines={[{ value: 4, label: 'target 4.00 h' }]} />
