@@ -261,8 +261,8 @@ function TodaysUse({
       {several.map((use) => (
         <span key={use.hashType}>
           {' '}
-          {unitNode(formatCount(use.severalReferences, 'reference'))} by {use.hashType} run one of
-          several binaries, so no one version.
+          {unitNode(formatCount(use.severalReferences, 'reference'))} by {use.hashType}{' '}
+          {use.severalReferences === 1 ? 'runs' : 'run'} one of several binaries, so no one version.
         </span>
       ))}
     </p>

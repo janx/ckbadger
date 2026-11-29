@@ -397,6 +397,23 @@ describe('HardforksPage', () => {
     ).toBeInTheDocument();
   });
 
+  it('says one several-binary reference in the singular (H3 c)', async () => {
+    const { default: HardforksPage } = await import('@/app/hardforks/page');
+    getHardforksMock.mockResolvedValue({
+      ...mockTimeline,
+      liveUse: liveUse.map((use) =>
+        use.hashType === 'type' ? { ...use, severalReferences: 1 } : use
+      ),
+    });
+    render(<HardforksPage />);
+    await screen.findByRole('img', { name: /which VM each hash type runs/i });
+    expect(
+      screen
+        .getByText((_, el) => el?.tagName === 'P' && /^Today, at/.test(el.textContent!))
+        .textContent!.replace(/\u00a0/g, ' ')
+    ).toMatch(/ 1 reference by type runs one of several binaries, so no one version\.$/);
+  });
+
   it('refuses a timeline without today’s use instead of guessing it (H3 c)', async () => {
     const { default: HardforksPage } = await import('@/app/hardforks/page');
     const { liveUse: _omitted, ...withoutLiveUse } = mockTimeline;
