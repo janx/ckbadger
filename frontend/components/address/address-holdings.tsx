@@ -28,7 +28,7 @@ import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { getIdentityItemDetailHref, getScriptDetailHref } from '@/lib/detail-routes';
 import { cn, formatCkbAmount, formatUtc8Date } from '@/lib/utils';
 import { formatBlockNumber } from '@/lib/format-block';
-import { formatCount } from '@/lib/format-count';
+import { countNoun, formatCount } from '@/lib/format-count';
 import { occupiedCapacityText } from '@/lib/occupied';
 import { CompositionBadge } from '@/components/ui/composition-mark';
 import { CompositionSet, compositionCountsFromAddress } from '@/components/ui/composition-set';
@@ -635,6 +635,17 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
   // heading, the classes it does not hold one dim line at its right — never an empty section.
   const lines = HOLDING_LINE.map((c) => ({ ...c, count: holdings.holdings[c.key] }));
   const held = lines.filter((c) => c.count > 0);
+  // what it holds none of, by the holdings' own counts (lane Y's fix round, READ-Y 6b: lane Y had
+  // left it to the space bar's line, which keys occupied space: a token class whose cells hold no
+  // balance takes space and no count, and "no tokens" stood nowhere), said once: here, beside the
+  // classes it holds; where it holds none of the four the strip's "none" says it
+  const missing = held.length > 0 ? lines.filter((c) => c.count === 0) : [];
+  // the classes the holdings do not count that take no space: the space bar's line
+  const counted: readonly AddressCellClass[] = HOLDING_LINE.map((c) => c.key);
+  const unheldSpace = spaceOrder(holdings).filter(
+    (c) =>
+      !counted.includes(c.key) && BigInt(holdings.classes[c.key].occupiedCapacity) === BigInt(0)
+  );
   // The Nervos DAO, token and identity sections stand two by two from lg; one that stands alone
   // takes the row, and its list flows in two columns, each a row as long as in a pair (polish
   // lane H2, 4.4: the DAO panel alone took the left half, the right half empty). A lone section
@@ -674,14 +685,22 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
                   onFocus={() => setActive(c.key)}
                   onBlur={() => setActive(null)}
                 >
-                  {/* the class, which the strip has counted (polish lane Y, Y2) */}
-                  {c.many ?? `${c.one}s`}
+                  {/* the class, which the strip has counted (polish lane Y, Y2), its noun as the
+                      strip writes it: "identity" for its one (lane Y's fix round, READ-Y 6a) */}
+                  {countNoun(c.count, c.one, c.many)}
                 </Link>
               )),
               { role: 'holdings-nav', className: 'text-text-dim', nav: { label: 'Holdings' } }
             ),
           ]}
         />
+        {/* The right-prompt note, drawn as PromptHeading draws one: the count nav stands between
+            the heading and it, and PromptHeading's own row has no place for that. */}
+        {missing.length > 0 && (
+          <span data-prompt-note="" className="text-text-dim text-meta ml-auto">
+            {missing.map((c) => c.none).join(' · ')}
+          </span>
+        )}
       </div>
       {holdings.holdings.object > 0 && (
         // C8: what the objects are made of leads the section (Address.dc.html).
@@ -752,23 +771,16 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
               </button>
             ))}
           {/* Lane A follow-up (C14): the classes it does not hold are one line, their zero figures
-              in its title (a sentence, the reading ink: lane P1, the ink and size roles) */}
-          {spaceOrder(holdings).some(
-            (c) => BigInt(holdings.classes[c.key].occupiedCapacity) === BigInt(0)
-          ) && (
+              in its title (a sentence, the reading ink: lane P1, the ink and size roles); only
+              the classes the holdings do not count, other scripts and plain CKB (lane Y's fix
+              round, READ-Y 6b: the four the holdings count are the heading's note's, or the
+              strip's "none") */}
+          {unheldSpace.length > 0 && (
             <span
               className="text-text sm:col-span-2"
-              title={spaceOrder(holdings)
-                .filter((c) => BigInt(holdings.classes[c.key].occupiedCapacity) === BigInt(0))
-                .map((c) => `${c.label} 0 B`)
-                .join(' · ')}
+              title={unheldSpace.map((c) => `${c.label} 0 B`).join(' · ')}
             >
-              nothing in{' '}
-              {andList(
-                spaceOrder(holdings)
-                  .filter((c) => BigInt(holdings.classes[c.key].occupiedCapacity) === BigInt(0))
-                  .map((c) => SPACE_WORDS[c.key])
-              )}
+              nothing in {andList(unheldSpace.map((c) => SPACE_WORDS[c.key]))}
             </span>
           )}
         </div>
