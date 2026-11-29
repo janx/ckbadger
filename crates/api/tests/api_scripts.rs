@@ -6925,6 +6925,131 @@ async fn a_live_type_id_cell_that_is_not_code_is_retired_custody_and_resolves_no
     }
 }
 
+/// Polish lane H3, fix round (READ-H3 H6): a script's history marks a code
+/// cell "deployed" by `type` only where it is the cell that made one of its
+/// version's Type ID entries, by the one pairing `/hardforks` uses
+/// (`utils::type_id_entries`). In block 10 transaction 1 creates the version's
+/// code cell under the Type ID (the entry) and transaction 2 spends it and
+/// re-creates the same code under the same Type ID (no entry of its own: the
+/// indexer writes one a Type ID and block). One "deployed" by type, the first
+/// cell's; the history marked both (any cell of the entry's block and Type ID).
+#[tokio::test]
+async fn a_scripts_type_deployed_marker_is_the_cell_that_made_its_type_id_entry() {
+    let store = test_store();
+    seed_block_headers_at(&store, &[(10, 1_700_000_010_000)]);
+    set_script_fixture_block_tx_count(&store, 10, 3);
+    let secp: [u8; 32] = default_lock_code_hash().try_into().unwrap();
+    let args = [0x6a; 32];
+    let reference = compute_script_hash(&ckbadger_store::keys::TYPE_ID_CODE_HASH, 1, &args);
+    let binary = [0x6b; 32];
+    let (first, second) = ([0x6c; 32], [0x6d; 32]);
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_script_family(
+        "entry-pairing",
+        &ScriptFamilyInfo {
+            family_id: "entry-pairing".to_string(),
+            name: "Entry Pairing".to_string(),
+            versions_count: 1,
+            ..Default::default()
+        },
+    );
+    batch.put_script_family_by_name("Entry Pairing", "entry-pairing");
+    batch.put_script_version_by_family("entry-pairing", &binary);
+    batch.put_script_version(
+        &binary,
+        &ScriptVersionInfo {
+            version_hash: binary.to_vec(),
+            family_id: Some("entry-pairing".to_string()),
+            name: Some("Entry Pairing".to_string()),
+            registered_references: vec![(reference.clone(), 1)],
+            type_id_deployments: vec![(reference.clone(), 10)],
+            canonical_reference_hash: Some(reference.clone()),
+            canonical_hash_type: Some(1),
+            ..Default::default()
+        },
+    );
+    batch.put_script_reference_info(
+        1,
+        &reference,
+        &ScriptReferenceInfo {
+            reference_hash: reference.clone(),
+            hash_type: 1,
+            ..Default::default()
+        },
+    );
+    batch.put_script_reference_to_version(1, &reference, &binary);
+    let cell = LiveCellInfo {
+        capacity: 100_00000000,
+        lock_code_hash: secp,
+        lock_hash_type: 1,
+        lock_args: vec![0x01; 20],
+        type_code_hash: Some(ckbadger_store::keys::TYPE_ID_CODE_HASH),
+        type_hash_type: Some(1),
+        type_args: Some(args.to_vec()),
+        data_size: 32,
+        udt_amount: None,
+        data_hash: Some(binary),
+    };
+    // the first: created by transaction 1, spent by transaction 2 of block 10
+    batch.put_consumed_cell(&first, 0, &cell, 10, 10, 2);
+    batch.put_cell_by_data_hash(
+        &binary,
+        10,
+        &first,
+        0,
+        code_cell_place(1, 1_700_000_010_000),
+    );
+    put_canonical_script_tx(&mut batch, &first, 10, 1, 1);
+    // the second: the same code re-created under the same Type ID, live
+    batch.put_cell(&second, 0, &cell, 10);
+    batch.put_cell_by_type(&reference, 10, &second, 0);
+    batch.put_cell_by_data_hash(
+        &binary,
+        10,
+        &second,
+        0,
+        code_cell_place(2, 1_700_000_010_000),
+    );
+    batch.put_live_code_cell(
+        &reference,
+        &second,
+        0,
+        &code_cell_row(&binary, true, &secp, 1, &[0x01; 20]),
+    );
+    put_canonical_script_tx(&mut batch, &second, 10, 2, 1);
+    batch.commit().unwrap();
+    let app = create_router(test_config(store)).await;
+
+    let (status, detail) = get_json(&app, "/scripts/Entry%20Pairing").await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(
+        detail["versions"][0]["deployments"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2,
+        "{detail}"
+    );
+    let deployed: Vec<(i64, String, String)> = detail["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["event"] == "deployed")
+        .map(|event| {
+            (
+                event["txIndex"].as_i64().unwrap(),
+                event["hashType"].as_str().unwrap().to_string(),
+                event["codeCellTxHash"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        deployed,
+        [(1, "type".to_string(), format!("0x{}", hex::encode(first)))],
+        "{detail}"
+    );
+}
+
 /// Lane "scripts list", round 2, item 6: a code cell's creation place and
 /// time have one source in the API, its code index row. A family whose code
 /// cell has its index row and NO header at its creating block answers its
