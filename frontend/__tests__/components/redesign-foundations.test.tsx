@@ -142,24 +142,27 @@ describe('detail and list foundations', () => {
 });
 
 describe('exact capacity and cell anatomy', () => {
-  it('draws the supplied partition with jade occupied, neutral free and DAO gold', () => {
+  // Re-pinned on purpose and renamed (polish lane V's fix round, READ-V V3: the partition's DAO
+  // part, "DAO free" in gold, was passed by no caller and is gone; it was "… neutral free and DAO
+  // gold", free 29 % beside a DAO part of 10 %)
+  it('draws the supplied partition with jade occupied and neutral free', () => {
     const { container } = render(
       <CapacityPartition
         subject="Alice"
         total="10000000000"
         occupied="6100000000"
-        free="2900000000"
-        daoFree="1000000000"
+        free="3900000000"
       />
     );
     expect(container.querySelector('[data-part="occupied"]')).toHaveStyle({
       width: '61%',
       backgroundColor: 'var(--c-jade)',
     });
-    expect(container.querySelector('[data-part="DAO free"]')).toHaveStyle({
-      width: '10%',
-      backgroundColor: 'var(--c-gold)',
+    expect(container.querySelector('[data-part="free"]')).toHaveStyle({
+      width: '39%',
+      backgroundColor: 'var(--c-slate-ckb)',
     });
+    expect(container.querySelector('[data-part="DAO free"]')).toBeNull();
     expect(screen.getByText('61.00%')).toBeInTheDocument();
     // re-pinned on purpose (polish lane L, 6.1; R5: the column form is a table column's, and this is
     // a legend of figures): the summary form, exact in the title (it was "61.00000000 CKB")
@@ -167,11 +170,10 @@ describe('exact capacity and cell anatomy', () => {
     expect(container.textContent).not.toContain('61.00000000');
   });
   // Polish lane L (6.1, the owner: percentages in a pair add up to 100; its fix round, §1):
-  // occupied and free are a pair, occupied the cut and free what is left; with DAO free, three
-  // parts, each the cut, claiming no sum
-  it('writes occupied and free as a pair that reads as 100, three parts each by its cut (lane L, 6.1)', () => {
-    render(<CapacityPartition subject="Bob" total="3" occupied="1" free="1" daoFree="1" />);
-    expect(screen.getAllByText('33.33%')).toHaveLength(3);
+  // occupied and free are a pair, occupied the cut and free what is left. Re-pinned on purpose and
+  // renamed (polish lane V's fix round, READ-V V3): the three-part case (a DAO part, each part the
+  // cut) is gone with the DAO part no caller passed; it was "…, three parts each by its cut"
+  it('writes occupied and free as a pair that reads as 100 (lane L, 6.1)', () => {
     render(<CapacityPartition subject="Carol" total="1000000" occupied="571666" free="428334" />);
     expect(screen.getByText('57.16%')).toBeInTheDocument();
     expect(screen.getByText('42.84%')).toBeInTheDocument();

@@ -144,18 +144,23 @@ describe('ActivityFeed', () => {
     await waitFor(() => expect(drawn()).toHaveLength(FIXTURE_PARTS));
   });
 
-  // Rubbing × Song print, phase 5 (H4, the Main board's convention): the feed is a command on its
-  // row count, `■ feed --last 8`, with "view all →" — following the tab — as its note; the two
-  // tabs are a smaller row under it, keeping the rule and the jade underline of the active one.
-  it('heads the feed as a command: feed --last 8, view all as the note, the tabs under it', async () => {
+  // Rubbing × Song print, phase 5 (H4, the Main board's convention): the feed is a command, with
+  // "view all →" — following the tab — as its note; the two tabs are a smaller row under it,
+  // keeping the rule and the jade underline of the active one. Re-pinned on purpose and renamed
+  // (polish lane V, V1: the owner's ruling on board 8's ask 5, "(a), else (b)"): the command says
+  // no row count (it was `■ feed --last 8`, "heads the feed as a command: feed --last 8, …"). The
+  // feed reads enough rows for eight to stand on every moment of fifteen days of mainnet (its
+  // describe below), but on the chain's busiest days (2024-01-18, a mint wave: the eight rows'
+  // worth lay 2,000 to 4,000 activities back) no read of a sane size holds eight, so "--last 8"
+  // would not always be true of what stands under it.
+  it('heads the feed as a command with no argument, view all as the note, the tabs under it', async () => {
     const user = userEvent.setup();
     render(<ActivityFeed />);
-    const heading = screen.getByRole('heading', { level: 2, name: `feed --last ${FEED_ROWS}` });
+    const heading = screen.getByRole('heading', { level: 2, name: 'feed' });
     expect(heading).toHaveClass('text-section');
-    const [command, args] = Array.from(heading.children) as HTMLElement[];
-    expect(command).toHaveTextContent(/^feed$/);
-    expect(args).toHaveTextContent(/^--last 8$/);
-    expect(args).toHaveClass('text-text-dim', 'font-normal', 'normal-case');
+    expect(Array.from(heading.children)).toHaveLength(1);
+    expect(heading.children[0]).toHaveTextContent(/^feed$/);
+    expect(heading).not.toHaveTextContent(/--last|\d/);
     // the note: the view-all link, at the row's right end, outside the heading's name
     const link = screen.getByRole('link', { name: /^view all/ });
     const note = link.closest('[data-prompt-note]') as HTMLElement;
@@ -701,16 +706,18 @@ describe('the feed folds runs of the same activity (ruling 2)', () => {
   // routine kind once, and every other row keeps its place; it was "… draws 8 rows after folding,
   // the first 20 rows one of them", the oracle calls after the run of twenty drawn in turn with the
   // transfers): the oracle calls are one row, the plain transfers each a row in its place.
-  it('reads 64 rows at once and draws 8 rows: the oracle calls once, each transfer in its place', async () => {
+  // Re-pinned on purpose and renamed again (polish lane V, V1: the read is 256 rows, it was "reads
+  // 64 rows at once …").
+  it('reads 256 rows at once and draws 8 rows: the oracle calls once, each transfer in its place', async () => {
     const asked: string[] = [];
     serve(read, asked);
     render(<ActivityFeed />);
     await waitFor(() => expect(drawn()).toHaveLength(FEED_ROWS));
-    expect(FEED_READ).toBe(64);
+    expect(FEED_READ).toBe(256);
     expect(asked).toEqual([String(FEED_READ)]);
     const parts = [...drawn()];
     // the oracle calls, rows 0 to 19 and every odd row after, folded, their count a way onward to
-    // the whole stream; whole, for the route answered 40 rows of the 64 asked
+    // the whole stream; whole, for the route answered 40 rows of the 256 asked
     expect(parts[0]).toHaveAttribute('data-role', 'activity-run');
     expect(parts[0]).toHaveAttribute('data-run-count', '30');
     const onward = within(parts[0] as HTMLElement).getByRole('link', {
@@ -727,11 +734,12 @@ describe('the feed folds runs of the same activity (ruling 2)', () => {
   });
 
   it('shows what there is when the read holds fewer runs, the last counted so far', async () => {
-    // 64 oracle calls: one run, and older rows stand behind the read
+    // a whole read of oracle calls: one run, and older rows stand behind the read (re-pinned on
+    // purpose, polish lane V: the read is 256 rows, it was 64)
     serve(Array.from({ length: FEED_READ }, (_, n) => at(oracleCall, n)));
     render(<ActivityFeed />);
     await waitFor(() => expect(drawn()).toHaveLength(1));
-    expect(screen.getByRole('link', { name: /^64\stransactions so far$/ })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: /^256\stransactions so far$/ })).toHaveAttribute(
       'href',
       '/mainnet/activities'
     );
@@ -808,8 +816,16 @@ describe('the home feed says a routine kind once (ruling on ask 3)', () => {
     ]);
 
   // On the alternating read no two transfers stand together: each is drawn whole, in its place.
-  it('draws each routine kind once and each transfer whole, in its place, from a read of 64 whose kinds alternate', async () => {
-    const read = alternatingKinds(Date.now());
+  // Re-pinned on purpose (polish lane V: the feed reads 256 rows, it read 64): the alternating 64
+  // are followed by 192 older transfers (one run with the alternating read's last transfer, after
+  // the eight drawn), so the read is whole and older rows stand behind it, as the 64 were for the
+  // read of 64; no drawn row counts one of them.
+  it('draws each routine kind once and each transfer whole, in its place, from a read whose first 64 rows alternate', async () => {
+    const read = [
+      ...alternatingKinds(Date.now()),
+      ...kindsRead(Date.now(), 'O'.repeat(64) + 'T'.repeat(FEED_READ - 64)).slice(64),
+    ];
+    expect(read).toHaveLength(FEED_READ);
     server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
     render(<ActivityFeed />);
     await waitFor(() => expect(drawn()).toHaveLength(FEED_ROWS));
@@ -851,10 +867,13 @@ describe('the home feed says a routine kind once (ruling on ask 3)', () => {
     expect(screen.getByTestId('feed-rows').querySelector('[aria-expanded]')).toBeNull();
   });
 
+  // Re-pinned on purpose (polish lane V: the feed reads 256 rows, it read 64): the oracle calls
+  // after the first sixteen rows fill the whole read, 240 of them (they were 48), so the oracles'
+  // one row counts 247 (it counted 55), so far.
   it('folds transfers that stand together, as /activities does, each run of them in its place', async () => {
     // three transfers, two oracle calls, script 1, a transfer, two oracle calls, two transfers, an
-    // oracle call, script 2, two oracle calls, a transfer; then 48 oracle calls
-    const read = kindsRead(Date.now(), `TTTOOCTOOTTOCOOT${'O'.repeat(48)}`);
+    // oracle call, script 2, two oracle calls, a transfer; then oracle calls to the read's end
+    const read = kindsRead(Date.now(), `TTTOOCTOOTTOCOOT${'O'.repeat(FEED_READ - 16)}`);
     server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
     render(<ActivityFeed />);
     await waitFor(() => expect(drawn()).toHaveLength(7));
@@ -863,8 +882,8 @@ describe('the home feed says a routine kind once (ruling on ask 3)', () => {
       // three transfers one after another: one run with its count, where it stands; whole, for
       // the oracle call after it ended it
       'run of 3: 3 transactions → · 3 senders',
-      // the oracle calls, all 55 of them, once
-      'run of 55: 55 transactions so far → · 3 senders so far',
+      // the oracle calls, all 247 of them, once
+      'run of 247: 247 transactions so far → · 3 senders so far',
       `row ${read[5].txHash}`,
       // a lone transfer, whole
       `row ${read[6].txHash}`,
@@ -887,6 +906,96 @@ describe('the home feed says a routine kind once (ruling on ask 3)', () => {
     expect(parts[4].querySelector('[data-role="evidence"]')).toHaveTextContent(
       `newest ${formatTimeAgo(read[9].timestamp, Date.now())}`
     );
+  });
+});
+
+// Polish lane V (V1, the owner's ruling on board 8's ask 5: "(a), else (b)"). With the .bit time
+// oracles' calls said once (ruling on ask 3), a read of 64 held eight rows at 51 % of the moments
+// of fifteen days of mainnet (2026-11-14 to 11-29, 100,000 activities), and the feed drew five to
+// seven rows under "feed --last 8" the rest of the time. Ruling 2 says the feed asks for more rows
+// than it shows "so 8 rows stand after folding": it reads 256, the route's bound, which held eight
+// at every moment and every 10 s poll of those days (the most any moment needed was 195). One read
+// a poll, folded by the one rule; never a second read when the first is short.
+describe('the feed reads enough rows for eight to stand after folding (lane V)', () => {
+  beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }));
+  afterEach(() => vi.useRealTimers());
+
+  /** The route: the newest `limit` rows of `rows()`, each limit it was asked for kept. */
+  const serve = (rows: () => GlobalActivity[], asked: string[]) =>
+    server.use(
+      http.get(`${API}/activities/latest`, ({ request }) => {
+        const limit = new URL(request.url).searchParams.get('limit')!;
+        asked.push(limit);
+        return HttpResponse.json(rows().slice(0, Number(limit)));
+      })
+    );
+  /**
+   * `count` oracle calls newer than every row of a `kindsRead` (its row 0 is block 21,000,000, 8 s
+   * old): blocks above it, 50 ms apart from 50 ms ago.
+   */
+  const burst = (count: number) =>
+    kindsRead(Date.now(), 'O'.repeat(count)).map((a, n) => ({
+      ...a,
+      txHash: `0x${(0xb0000 + n).toString(16).padStart(64, '0')}`,
+      blockNumber: 21_000_000 + count - n,
+      timestamp: String(Date.now() - (n + 1) * 50),
+    }));
+
+  it('draws eight rows where the newest 64 rows are one routine kind: it reads 256', async () => {
+    // 100 oracle calls, then transfers and other scripts' calls among the oracles' to the read's end
+    const read = kindsRead(Date.now(), `${'O'.repeat(100)}${'TOCOO'.repeat(31)}${'O'.repeat(1)}`);
+    expect(read).toHaveLength(256);
+    const asked: string[] = [];
+    serve(() => read, asked);
+    render(<ActivityFeed />);
+    await waitFor(() => expect(drawn()).toHaveLength(FEED_ROWS));
+    expect(asked).toEqual(['256']);
+    const said = (part: Element) =>
+      part.getAttribute('data-role') === 'activity-run'
+        ? `run of ${part.getAttribute('data-run-count')}`
+        : `row ${part.getAttribute('data-feed-row')}`;
+    // the oracles' 194 calls once, where their newest stands; then the transfers in their places
+    // (rows 100, 105, 110, 115) and scripts 1 to 3 where their newest stand (rows 102, 107, 112),
+    // each said once: five calls of each among the read's 31 (the k-th call is script k % 7 + 1)
+    expect([...drawn()].map(said)).toEqual([
+      'run of 194',
+      `row ${read[100].txHash}`,
+      'run of 5',
+      `row ${read[105].txHash}`,
+      'run of 5',
+      `row ${read[110].txHash}`,
+      'run of 5',
+      `row ${read[115].txHash}`,
+    ]);
+  });
+
+  it('keeps eight rows when a burst of one routine kind comes in at the top', async () => {
+    // eight parts in the newest fourteen rows, then 100 oracle calls and transfers to the read's
+    // end: the oracles' one row counts 107
+    const before = kindsRead(Date.now(), `OTOCOTOCOTOCOT${'O'.repeat(100)}${'T'.repeat(142)}`);
+    expect(before).toHaveLength(256);
+    let rows = before;
+    const asked: string[] = [];
+    serve(() => rows, asked);
+    const client = createTestQueryClient();
+    render(
+      <QueryClientProvider client={client}>
+        <ActivityFeed />
+      </QueryClientProvider>
+    );
+    await waitFor(() => expect(drawn()).toHaveLength(FEED_ROWS));
+    expect(drawn()[0]).toHaveAttribute('data-run-count', '107');
+    const drawnBefore = [...drawn()].slice(1).map((p) => p.getAttribute('data-feed-row'));
+    // 120 oracle calls arrive in the next blocks: the poll reads the newest 256 again
+    rows = [...burst(120), ...before];
+    await act(() => client.refetchQueries({ queryKey: ['latest-activities'] }));
+    // the burst joined the oracles' one row: the read is the burst and the newest 136 rows of
+    // before, whose oracle calls are its 107
+    await waitFor(() => expect(drawn()[0]).toHaveAttribute('data-run-count', '227'));
+    // the seven other parts still stand, in their places
+    expect(drawn()).toHaveLength(FEED_ROWS);
+    expect([...drawn()].slice(1).map((p) => p.getAttribute('data-feed-row'))).toEqual(drawnBefore);
+    expect(asked).toEqual(['256', '256']);
   });
 });
 

@@ -568,8 +568,10 @@ export const feedSamples = {
 };
 
 /**
- * `/statistics/ckbytes-allocation` at one block: knowledge + DAO free + free is exactly the
- * circulation; the DAO capacity (deposits and withdraw requests) is context, not a part.
+ * `/statistics/ckbytes-allocation` at one block: knowledge + the DAO cells' free part + free is
+ * exactly the circulation; the DAO capacity (deposits and withdraw requests) is context, not a
+ * part, and the withdraw requests' capacity a part of it (here the DAO capacity less
+ * `daoStatistics`' deposits, 8,128,895,616.437997 CKB).
  */
 export const ckbytesAllocation: CkbytesAllocation = {
   blockNumber: 20_820_045,
@@ -578,4 +580,5 @@ export const ckbytesAllocation: CkbytesAllocation = {
   daoFree: '821824361643799700',
   free: '4149940517307133425',
   daoCapacity: '822052561643799700',
+  daoWithdrawing: '9163000000000000',
 };

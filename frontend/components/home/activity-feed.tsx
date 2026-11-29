@@ -29,18 +29,20 @@ export const FEED_ROWS = 8;
 
 /**
  * How many of the latest activities the activity tab reads, to fold into at most FEED_ROWS rows:
- * the route's whole read (`/activities/latest` answers at most 64, the rows its store reads for
- * any limit). One read, no second: a read that holds fewer rows to draw shows what there is.
+ * the route's bound (`/activities/latest` answers 1 to 256 rows, `LATEST_ACTIVITIES_MAX`). Ruling 2
+ * says the feed reads more rows than it shows "so 8 rows stand after folding"; one read a poll, no
+ * second: a read that holds fewer rows to draw shows what there is.
  *
- * Measured on 2026-11-27 over 4,000 mainnet activities (#21,115,035 to #21,120,398, 15 hours; 76 %
- * of them the .bit time oracles' call, 18 % plain CKB transfers, 18 kinds in all), folding from
- * every row as the feed would at that moment: a read of 64 spans 14 minutes at the median and
- * gives 8 rows at 57 % of the moments (7: 15 %, 6: 13 %, 5: 8 %, fewer: 6 %), at least one lone
- * transfer drawn whole at 97 %; the last row drawn is 11.2 minutes old at the median, and the
- * routine rows count the whole read. Folded consecutively (batch 1), 8 rows at 94 % of the
- * moments, the eighth 6.5 minutes old.
+ * Measured on 2026-11-29 over 100,000 mainnet activities (#21,004,044 to #21,135,509, 15.4 days),
+ * folding from every row as the feed would at that moment (polish lane V, lane F2's measure): a read
+ * of 256 gives 8 rows at every moment and at every 10 s poll; the most rows any moment needed for
+ * 8 was 195 (p50 64, p99 154). A read of 64 gave 8 rows at 51 % of the moments (7: 17 %, 6: 14 %,
+ * 5: 10 %, fewer: 8 %), 128 at 96 %, 192 at 99.99 %. A bound, not a guarantee: on the chain's
+ * busiest days (the mint wave of 2024-01-18, 1.1 million activities in a day, 99.5 % of them one
+ * kind) the eight rows' worth lay 2,000 to 4,000 activities back, and no read of a sane size holds
+ * them, so the feed's heading names no row count.
  */
-export const FEED_READ = 64;
+export const FEED_READ = 256;
 
 /**
  * Where a run's count goes on to: the whole stream, where the same transactions stand in their
@@ -94,12 +96,13 @@ export function ActivityFeed() {
 
   return (
     <div data-testid="home-feed" className="flex min-w-0 flex-col">
-      {/* Rubbing × Song print, phase 5 (H4): the feed is a command on its row count, the way to
-          the whole list (following the tab) its note; the tabs are a smaller row under it. */}
+      {/* Rubbing × Song print, phase 5 (H4): the feed is a command, the way to the whole list
+          (following the tab) its note; the tabs are a smaller row under it. No row count (polish
+          lane V, the owner's ruling on board 8's ask 5): it draws at most FEED_ROWS, and in a wave
+          of one kind fewer, which "--last 8" would not be true of (FEED_READ). */}
       <div className={ACTIVITY_HEAD_CLASS}>
         <SectionHeading
           command="feed"
-          args={`--last ${FEED_ROWS}`}
           note={
             <Link href={active.viewAll} look="onward" className="text-small">
               view all
