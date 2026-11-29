@@ -17,12 +17,13 @@ import {
   type WhatMovedHover,
 } from '@/components/transaction/what-moved';
 import { ROW_LINE_PX } from '@/lib/type-metrics';
-import { ribbonWeight } from '@/lib/tx-flows';
-import { FLOW_COLORS } from '@/lib/design-tokens';
+import { FEE_WEIGHT, ribbonWeight } from '@/lib/tx-flows';
+import { CLASS_COLORS, FLOW_COLORS } from '@/lib/design-tokens';
 import { seededAddress } from '@/__tests__/utils/ckb-address';
 import type { GlobalActivity, ItemDelta } from '@/lib/api';
 import { activityRead, ITEM_TYPE, type WrittenParty } from '@/__tests__/utils/activity-read';
 import { typeStepOf } from '@/__tests__/utils/type-step-of';
+import twoWithdrawals from '@/__tests__/fixtures/tx-ickb-two-withdrawals-redeposit.json';
 
 const HASH = `0x${'54'.repeat(32)}`;
 /** JoyID's code hash, the lock these parties' addresses spell (`ckb1qrgqep…`). */
@@ -422,6 +423,9 @@ describe('WhatMoved, a Nervos DAO step', () => {
       ],
     });
 
+  // Re-pinned on purpose (lane W, board 8 asks 1 and 2): the deposit is drawn as what it is, a
+  // flow of its own from its one giver to the holder's deposit end, which says where the CKB is;
+  // the gold line under the holder's CKB end, "Nervos DAO deposit 122,000 CKB", is gone with it
   it('says the end of the party that holds the deposit is a Nervos DAO deposit', () => {
     for (const width of [1000, 358]) {
       stubChartWidth(width);
@@ -429,19 +433,19 @@ describe('WhatMoved, a Nervos DAO step', () => {
         <WhatMoved hash={HASH} activity={deposit()} fee="88888" compensation={null} />
       );
       const frame = screen.getByTestId('tx-what-moved');
-      const to = frame.querySelector('[data-flow-side="to"]') as HTMLElement;
-      const from = frame.querySelector('[data-flow-side="from"]') as HTMLElement;
-      const holder = [...to.querySelectorAll<HTMLElement>('[data-flow-end="party"]')].find((e) =>
-        // its address's last six characters, in the row and the tight size alike
-        e.textContent!.includes(seededAddress('vwd5rt', JOYID).slice(-6))
-      )!;
-      expect(holder).toHaveTextContent('Nervos DAO deposit');
-      // re-pinned (lane P1, the lead's look after the third round): the step on its own line with
-      // its own amount, which here is also what reached the holder
-      expect(holder.querySelector('[data-dao-step]')).toHaveTextContent(
-        /^Nervos DAO deposit 122,000 CKB$/
+      const flow = frame.querySelector('[data-flow="dao-deposit"]')!;
+      const to = flow.querySelector('[data-flow-side="to"]') as HTMLElement;
+      const from = flow.querySelector('[data-flow-side="from"]') as HTMLElement;
+      const holder = to.querySelector('[data-flow-end="deposit"]') as HTMLElement;
+      // its address's last six characters, in the row and the tight size alike
+      expect(holder).toHaveTextContent(seededAddress('vwd5rt', JOYID).slice(-6));
+      expect(holder).toHaveTextContent('122,000 CKB');
+      expect(holder.querySelector('[data-deposit-words]')).toHaveTextContent(
+        /^in a Nervos DAO cell it holds$/
       );
+      expect(from).toHaveTextContent(seededAddress('ylvfrs', JOYID).slice(-6));
       expect(from).not.toHaveTextContent('Nervos DAO');
+      expect(frame.querySelector('[data-dao-step]')).toBeNull();
       unmount();
       vi.unstubAllGlobals();
     }
@@ -449,14 +453,27 @@ describe('WhatMoved, a Nervos DAO step', () => {
 
   // Polish lane G (4.2): a slot was two lines tall, so the holder's third, gold line fell under
   // its bar, 15 px from the NEXT party and farther from its own. A slot is as tall as its lines.
+  // Re-pinned on purpose (lane W): the holder's third line is now its deposit end's "in a Nervos
+  // DAO cell it holds", the end before the miner's where two parties gave for the deposit (the
+  // deposit stands in the one CKB flow), the same geometry
   it('gives the holder a slot as tall as its three lines, its gold line its own', () => {
     stubEndLines(1000);
-    render(<WhatMoved hash={HASH} activity={deposit()} fee="88888" compensation={null} />);
+    const twoGave: GlobalActivity = activityRead({
+      ...activity([
+        party('ylvfrs', '-6100000044444'),
+        party('xqzfrs', '-6100000044444'),
+        { ...party('vwd5rt', '12200000000000'), tags: TAG_DAO_BIT },
+      ]),
+      recognizedTypes: [ITEM_TYPE.dao],
+      protocolActions: deposit().protocolActions,
+    });
+    render(<WhatMoved hash={HASH} activity={twoGave} fee="88888" compensation={null} />);
     const frame = screen.getByTestId('tx-what-moved');
     const ckb = frame.querySelector('[data-flow="ckb"]')!;
     const to = ckb.querySelector('[data-flow-side="to"]') as HTMLElement;
     const [holder, miner] = Array.from(to.querySelectorAll<HTMLElement>('[data-flow-end]'));
-    expect(holder.querySelector('[data-dao-step]')).toHaveTextContent('Nervos DAO deposit');
+    expect(holder).toHaveAttribute('data-flow-end', 'deposit');
+    expect(holder.querySelector('[data-deposit-words]')).toHaveTextContent('in a Nervos DAO cell');
     expect(miner).toHaveAttribute('data-flow-end', 'miner');
     const px = (v: string) => parseFloat(v);
     // the layout the strip computed: the holder three lines and its 4 px, the miner two
@@ -488,6 +505,8 @@ describe('WhatMoved, a Nervos DAO step', () => {
   // owner's own address leaves its one party −fee, so its end read "0.00001124 CKB · Nervos DAO
   // deposit", a deposit of the fee's amount; the deposit is 50,000 CKB and never left its owner.
   // The step stands on a line of its own with its own amount, apart from what flowed to the miner.
+  // Re-pinned on purpose (lane W): the step's own amount is the deposit end's, in its own flow;
+  // what flowed, the fee, the depositor's end in the CKB flow below it
   it('says a self-deposit’s own amount apart from the fee that flowed', () => {
     stubChartWidth(1000);
     const selfDeposit: GlobalActivity = activityRead({
@@ -507,15 +526,21 @@ describe('WhatMoved, a Nervos DAO step', () => {
     });
     render(<WhatMoved hash={HASH} activity={selfDeposit} fee="1124" compensation={null} />);
     const frame = screen.getByTestId('tx-what-moved');
-    const owner = frame.querySelector('[data-flow-side="from"] [data-flow-end="party"]')!;
-    const step = owner.querySelector('[data-dao-step]')!;
-    expect(step).toHaveTextContent(/^Nervos DAO deposit 50,000 CKB$/);
-    // what flowed, the fee, on its own line, never beside the step. Polish lane H2's fix round
-    // (READ-H H2): it stays, the strip's figure or not: without it the step's 86,002 CKB was the
-    // only figure on a full ribbon that ends at the miner, read as paid to the miner
+    const cell = frame.querySelector('[data-flow="dao-deposit"] [data-flow-end="deposit"]')!;
+    expect(cell.querySelector('[data-ckb-amount]')!.closest('div')).toHaveTextContent(
+      /^50,000 CKB$/
+    );
+    expect(cell.querySelector('[data-deposit-words]')).toHaveTextContent(
+      /^in a Nervos DAO cell it still holds$/
+    );
+    // what flowed, the fee, at the depositor's end in the CKB flow, apart from the deposit. Polish
+    // lane H2's fix round (READ-H H2): it stays, the strip's figure or not
+    const owner = frame.querySelector(
+      '[data-flow="ckb"] [data-flow-side="from"] [data-flow-end="party"]'
+    )!;
     const flowed = owner.querySelector('[data-ckb-amount]')!.closest('div')!;
     expect(flowed).toHaveTextContent(/^0\.00001124 CKB$/);
-    expect(flowed).not.toContainElement(step as HTMLElement);
+    expect(frame.querySelector('[data-dao-step]')).toBeNull();
     // re-pinned on purpose (polish lane H2): the fee's figure is the strip's alone
     expect(frame.querySelector('[data-flow-end="miner"]')).toHaveTextContent(/^the miner fee$/);
   });
@@ -668,9 +693,13 @@ describe('What moved · a ribbon’s weight never stands for a fee (closing P1-1
       const { unmount } = render(
         <WhatMoved hash={HASH} activity={selfDeposit()} fee="82723" compensation={null} />
       );
-      expect(screen.getByRole('group')).toHaveAccessibleName(
-        'CKB from 1\u00a0party to the miner (fee)'
+      // re-pinned on purpose (lane W): the deposit is a flow of its own, named before the fee's
+      const [deposit, fee] = screen.getAllByRole('group');
+      expect(deposit).toHaveAccessibleName(
+        // re-pinned on purpose (lane W fix round, READ-W W6): the CKB stays with its owner
+        'CKB from 1\u00a0party to a Nervos DAO cell it still holds'
       );
+      expect(fee).toHaveAccessibleName('CKB from 1\u00a0party to the miner (fee)');
       unmount();
       vi.unstubAllGlobals();
     }
@@ -1055,6 +1084,503 @@ describe('What moved’s folds of parties: one grammar, the focus kept (READ-U U
     expect(within(ckb).queryByRole('button', { name: 'fewer' })).toBeNull();
     expect(document.activeElement).toBe(
       within(from).getByRole('button', { name: /4\smore\sparties/ })
+    );
+  });
+});
+
+// Lane W (board 8, asks 1 and 2, ruled as recommended; lane P's proposal pictures
+// dao-deposit-shape-{1440,390}-proposal.png): a Nervos DAO deposit has its own shape. A gold ribbon
+// from the depositor through a node named "Nervos DAO" back to the same party, "in a Nervos DAO
+// cell it still holds", the amount once, at the cell; the fee its own thin dashed line below. On a
+// phone a row of its own shape. "Nervos DAO" is no party: no address, no link; the words on the far
+// side say whose the cell is. Each fixture is a live mainnet transaction's numbers (the lead's API
+// :8191, 2026-11-29).
+describe('What moved · a Nervos DAO deposit has its own shape (lane W)', () => {
+  const TAG_DAO_BIT = 8;
+  const GOLD = CLASS_COLORS.dao;
+  const WHOLE = ribbonWeight(BigInt(1), BigInt(1));
+  const depositAction = (owner: string, capacity: string) => ({
+    protocol: 'dao',
+    protocolName: 'Nervos DAO',
+    action: 'deposit',
+    metadata: { capacity, lockHash: party(owner, '0').lockHash!.slice(2) },
+  });
+  const deposits = (participants: WrittenParty[], ...actions: [string, string][]) =>
+    activityRead({
+      ...activity(participants),
+      recognizedTypes: [ITEM_TYPE.dao],
+      protocolActions: actions.map(([owner, capacity]) => depositAction(owner, capacity)),
+    });
+  /** 0x740b6cf3…14b1: 86,002.55327660 CKB into the depositor's own cell, fee 0.00082723 CKB. */
+  const selfDeposit = () =>
+    deposits([{ ...party('qkjpah', '-82723'), tags: TAG_DAO_BIT }], ['qkjpah', '8600255327660']);
+  const draw = (a: GlobalActivity, fee: string, width = 1000) => {
+    stubChartWidth(width);
+    return render(<WhatMoved hash={HASH} activity={a} fee={fee} compensation={null} />);
+  };
+  const ribbonsOf = (flow: Element) =>
+    Array.from(flow.querySelectorAll('svg [data-ribbon]')).map((r) => {
+      const path = r.querySelector('path[fill="none"]')!;
+      return {
+        end: r.getAttribute('data-ribbon'),
+        stroke: path.getAttribute('stroke'),
+        width: Number(path.getAttribute('stroke-width')),
+        dash: path.getAttribute('stroke-dasharray'),
+      };
+    });
+
+  it('draws a self-deposit as a gold ribbon from the depositor through Nervos DAO back to it, the fee apart', () => {
+    draw(selfDeposit(), '82723');
+    const frame = screen.getByTestId('tx-what-moved');
+    // the deposit first, the fee's flow under it
+    expect(
+      [...frame.querySelectorAll('[data-flow]')].map((f) => f.getAttribute('data-flow'))
+    ).toEqual(['dao-deposit', 'ckb']);
+    const deposit = frame.querySelector('[data-flow="dao-deposit"]')!;
+    const tail = seededAddress('qkjpah', JOYID).slice(-6);
+    const from = deposit.querySelector('[data-flow-side="from"]') as HTMLElement;
+    const to = deposit.querySelector('[data-flow-side="to"]') as HTMLElement;
+    // from the depositor, back to the same party, the cell its own
+    expect(from.querySelectorAll('[data-flow-end="party"]')).toHaveLength(1);
+    expect(from).toHaveTextContent(tail);
+    const cell = to.querySelector('[data-flow-end="deposit"]') as HTMLElement;
+    expect(cell).toHaveTextContent(tail);
+    expect(cell).toHaveTextContent('86,002 CKB');
+    const words = cell.querySelector('[data-deposit-words]') as HTMLElement;
+    expect(words).toHaveTextContent(/^in a Nervos DAO cell it still holds$/);
+    expect(words).toHaveClass('text-gold');
+    // the amount once, at the cell: the giver's end names the party alone
+    expect(from).not.toHaveTextContent('86,002');
+    // a gold ribbon each way, solid, the whole of the giving but the fee
+    expect(ribbonsOf(deposit)).toEqual([
+      { end: 'party', stroke: GOLD, width: WHOLE, dash: null },
+      { end: 'deposit', stroke: GOLD, width: WHOLE, dash: null },
+    ]);
+    // the node is "Nervos DAO", the DAO's mark and gold, and no party: no link, no address
+    const plate = deposit.querySelector('[data-flow-plate]') as HTMLElement;
+    expect(plate).toHaveTextContent(/^Nervos DAO$/);
+    expect(plate.querySelector('a')).toBeNull();
+    expect(plate.style.borderColor).toBe(GOLD);
+    // the fee its own thin dashed line below, its figure at the payer's end (the owner's ruling)
+    const ckb = frame.querySelector('[data-flow="ckb"]')!;
+    expect(ckb.querySelector('[data-flow-side="from"]')).toHaveTextContent('0.00082723 CKB');
+    for (const r of ribbonsOf(ckb)) {
+      expect(r.dash).toBe('5 4');
+      expect(r.stroke).toBe(FLOW_COLORS.fee);
+    }
+    // the heaviest mark of the figure is the deposit's
+    const widths = ribbonsOf(frame).map((r) => r.width);
+    expect(Math.max(...ribbonsOf(deposit).map((r) => r.width))).toBe(Math.max(...widths));
+    expect(Math.max(...ribbonsOf(ckb).map((r) => r.width))).toBeLessThan(WHOLE);
+    // the deposit is said by its shape and nowhere a second time beside it: no gold line
+    expect(frame.querySelector('[data-dao-step]')).toBeNull();
+  });
+
+  it('draws the deposit on a phone as a row of its own shape: from, a gold step through Nervos DAO, to the cell', () => {
+    atViewportWidth(390);
+    draw(selfDeposit(), '82723', 358);
+    const frame = screen.getByTestId('tx-what-moved');
+    expect(frame).toHaveAttribute('data-form', 'list');
+    const deposit = frame.querySelector('[data-flow="dao-deposit"]')!;
+    expect(deposit).toHaveAttribute('data-form', 'list');
+    const step = (flow: Element) => ({
+      stroke: flow.querySelector('svg path[d="M6 0v15"]')!.getAttribute('stroke'),
+      dash: flow.querySelector('svg path[d="M6 0v15"]')!.getAttribute('stroke-dasharray'),
+    });
+    // the deposit's step: the DAO's gold, solid; the fee's: its grey, dashed
+    expect(step(deposit)).toEqual({ stroke: GOLD, dash: null });
+    expect(step(frame.querySelector('[data-flow="ckb"]')!)).toEqual({
+      stroke: FLOW_COLORS.fee,
+      dash: '5 4',
+    });
+    expect(deposit.querySelector('[data-flow-plate]')).toHaveTextContent(/^Nervos DAO$/);
+    const cell = deposit.querySelector('[data-flow-side="to"] [data-flow-end="deposit"]')!;
+    expect(cell).toHaveTextContent('86,002 CKB');
+    expect(cell.querySelector('[data-deposit-words]')).toHaveTextContent(
+      /^in a Nervos DAO cell it still holds$/
+    );
+    // its bar is a party's, solid, in the DAO's gold
+    expect((cell as HTMLElement).style.borderColor).toBe(GOLD);
+    expect(cell).not.toHaveClass('border-dashed');
+    expect(deposit.querySelector('[data-flow-side="from"]')).not.toHaveTextContent('86,002');
+    expect(frame.querySelector('[data-dao-step]')).toBeNull();
+  });
+
+  it('ends a deposit whose cell another lock holds at that holder: "it holds", never "still" (0xa6973e28…cfad)', () => {
+    draw(
+      deposits(
+        [
+          party('wqwqc7', '-12488774914080'),
+          { ...party('8m4qkp', '12488774911815'), tags: TAG_DAO_BIT },
+        ],
+        ['8m4qkp', '12488774911815']
+      ),
+      '2265'
+    );
+    const deposit = screen.getByTestId('tx-what-moved').querySelector('[data-flow="dao-deposit"]')!;
+    expect(deposit.querySelector('[data-flow-side="from"]')).toHaveTextContent(
+      seededAddress('wqwqc7', JOYID).slice(-6)
+    );
+    const cell = deposit.querySelector('[data-flow-end="deposit"]')!;
+    expect(cell).toHaveTextContent(seededAddress('8m4qkp', JOYID).slice(-6));
+    expect(cell).toHaveTextContent('124,887 CKB');
+    expect(cell.querySelector('[data-deposit-words]')).toHaveTextContent(
+      /^in a Nervos DAO cell it holds$/
+    );
+  });
+
+  it('counts a holder’s cells where it holds several (0x30f8ed8a…50b9)', () => {
+    draw(
+      deposits(
+        [
+          party('55qs0q', '6879829156292'),
+          { ...party('axqs90', '23890070843708'), tags: TAG_DAO_BIT },
+          party('pm7csk', '-30769900004000'),
+        ],
+        ['axqs90', '11945035421854'],
+        ['axqs90', '11945035421854']
+      ),
+      '4000'
+    );
+    const cell = screen
+      .getByTestId('tx-what-moved')
+      .querySelector('[data-flow="dao-deposit"] [data-flow-end="deposit"]')!;
+    expect(cell).toHaveTextContent('238,900 CKB');
+    expect(cell.querySelector('[data-deposit-words]')).toHaveTextContent(
+      /^in 2 Nervos DAO cells it holds$/
+    );
+  });
+
+  it('weighs the deposit and a transfer beside it against what left their one giver (0xf916742e…3162)', () => {
+    draw(
+      deposits(
+        [
+          { ...party('cw7sg7', '48337917153'), tags: TAG_DAO_BIT },
+          party('j2ks4y', '-94537935824'),
+          party('p0ng0q', '46199999999'),
+        ],
+        ['cw7sg7', '48337917153']
+      ),
+      '18672'
+    );
+    const frame = screen.getByTestId('tx-what-moved');
+    const share = (amount: string) => ribbonWeight(BigInt(amount), BigInt('94537935824'));
+    const deposit = ribbonsOf(frame.querySelector('[data-flow="dao-deposit"]')!);
+    const ckb = ribbonsOf(frame.querySelector('[data-flow="ckb"]')!);
+    expect(deposit.map((r) => r.width)).toEqual([share('48337917153'), share('48337917153')]);
+    expect(ckb.map((r) => [r.end, r.width])).toEqual([
+      ['party', share('46200018671')],
+      ['party', share('46199999999')],
+      ['miner', FEE_WEIGHT],
+    ]);
+    // 483 CKB and 462 CKB: about as heavy as each other, neither the whole of its own flow
+    expect(deposit[0].width).toBeLessThan(WHOLE);
+  });
+
+  it('keeps a deposit several parties gave for in the CKB flow, at its holder’s gold end (0x18574337…5c68)', () => {
+    draw(
+      deposits(
+        [
+          { ...party('0yfgq8', '1805359413179'), tags: TAG_DAO_BIT },
+          party('fw5gfk', '-32779080856'),
+          party('vhlse0', '-793280253535'),
+          party('wpys60', '-423753628438'),
+          party('9kzgyh', '-520980805323'),
+          party('8jlgcn', '-34565700741'),
+        ],
+        ['0yfgq8', '1805359413179']
+      ),
+      '55714'
+    );
+    const frame = screen.getByTestId('tx-what-moved');
+    // whose CKB went into the cell the chain does not say: no flow of its own, no pairing
+    expect(frame.querySelector('[data-flow="dao-deposit"]')).toBeNull();
+    const ckb = frame.querySelector('[data-flow="ckb"]')!;
+    const to = ckb.querySelector('[data-flow-side="to"]')!;
+    expect(
+      [...to.querySelectorAll('[data-flow-end]')].map((e) => e.getAttribute('data-flow-end'))
+    ).toEqual(['deposit', 'miner']);
+    const cell = to.querySelector('[data-flow-end="deposit"]')!;
+    expect(cell.querySelector('[data-deposit-words]')).toHaveTextContent(
+      /^in a Nervos DAO cell it holds$/
+    );
+    expect(ribbonsOf(ckb).find((r) => r.end === 'deposit')).toMatchObject({
+      stroke: GOLD,
+      dash: null,
+    });
+    expect(frame.querySelector('[data-dao-step]')).toBeNull();
+  });
+
+  // Re-pinned on purpose (lane W fix round): the row's name says whose cell it is (READ-W W6: "to 1
+  // party (Nervos DAO deposit)" was a transfer to a screen reader), and the node answers as a plate
+  // does (READ-W W7: it told the page nothing under "tap or hover a party or an asset")
+  it('names each flow by whose cell the deposit is, and tells the page the holder, and the node what it names', () => {
+    const onHover = vi.fn();
+    stubChartWidth(1000);
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={selfDeposit()}
+        fee="82723"
+        compensation={null}
+        onHover={onHover}
+      />
+    );
+    expect(screen.getAllByRole('group').map((g) => g.getAttribute('aria-label'))).toEqual([
+      'CKB from 1 party to a Nervos DAO cell it still holds',
+      'CKB from 1 party to the miner (fee)',
+    ]);
+    const deposit = screen.getByTestId('tx-what-moved').querySelector('[data-flow="dao-deposit"]')!;
+    fireEvent.mouseEnter(deposit.querySelector('[data-flow-end="deposit"]')!);
+    expect(onHover).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        t: 'party',
+        party: expect.objectContaining({ lockHash: party('qkjpah', '0').lockHash }),
+      })
+    );
+    onHover.mockClear();
+    fireEvent.mouseEnter(deposit.querySelector('[data-flow-plate]')!.parentElement!);
+    expect(onHover).toHaveBeenLastCalledWith({ t: 'asset', asset: { kind: 'dao-deposit' } });
+  });
+});
+
+// Lane W, fix round (READ-W W2, W3, W6, W8), each on a live mainnet transaction's numbers (the
+// lead's API :8191, 2026-11-29) where one exists.
+describe('What moved · a Nervos DAO deposit, the fix round (lane W)', () => {
+  const TAG_DAO_BIT = 8;
+  const depositAction = (owner: string, capacity: string) => ({
+    protocol: 'dao',
+    protocolName: 'Nervos DAO',
+    action: 'deposit',
+    metadata: { capacity, lockHash: party(owner, '0').lockHash!.slice(2) },
+  });
+  const row = (
+    participants: WrittenParty[],
+    actions: ReturnType<typeof depositAction>[],
+    recognizedTypes = [ITEM_TYPE.dao]
+  ) => activityRead({ ...activity(participants), recognizedTypes, protocolActions: actions });
+  const draw = (a: GlobalActivity, fee: string, compensation: bigint | null = null) => {
+    stubChartWidth(1000);
+    return render(<WhatMoved hash={HASH} activity={a} fee={fee} compensation={compensation} />);
+  };
+  const names = () => screen.getAllByRole('group').map((g) => g.getAttribute('aria-label'));
+  const N = ' ';
+
+  // W6: the screen reader hears whose cell it is, as the gold words say it
+  it('names a deposit’s end by whose cell it is: another party’s, one of the givers’ (W6)', () => {
+    // 0xa6973e28…cfad: one giver, the cell another lock's
+    const other = draw(
+      row(
+        [
+          party('wqwqc7', '-12488774914080'),
+          { ...party('8m4qkp', '12488774911815'), tags: TAG_DAO_BIT },
+        ],
+        [depositAction('8m4qkp', '12488774911815')]
+      ),
+      '2265'
+    );
+    expect(names()[0]).toBe(`CKB from 1${N}party to a Nervos DAO cell another party holds`);
+    other.unmount();
+    // 0xf642c4d8…1bbb: the holder among two givers, in the one CKB flow
+    draw(
+      row(
+        [
+          party('197277', '-30290680185626'),
+          { ...party('c99e57', '30290680157918'), tags: TAG_DAO_BIT },
+        ],
+        [depositAction('c99e57', '155113028099453')]
+      ),
+      '27708'
+    );
+    expect(names()).toEqual([
+      `CKB from 2${N}parties to a Nervos DAO cell one of them holds and the miner (fee)`,
+    ]);
+  });
+
+  // W8: the owner's ruling, as worded: "一笔交易只付手续费时（例如自己存入 DAO），付款方那一端仍写金额"
+  it('keeps the fee’s figure at its payer only where the fee is the only thing that changed hands (W8)', () => {
+    const payerOf = () =>
+      screen
+        .getByTestId('tx-what-moved')
+        .querySelector('[data-flow="ckb"] [data-flow-side="from"] [data-flow-end="party"]')!;
+    // 0x740b6cf3…14b1, a self-deposit: only the fee changed hands; its payer keeps the figure
+    const self = draw(
+      row(
+        [{ ...party('qkjpah', '-82723'), tags: TAG_DAO_BIT }],
+        [depositAction('qkjpah', '8600255327660')]
+      ),
+      '82723'
+    );
+    expect(payerOf()).toHaveTextContent('0.00082723 CKB');
+    self.unmount();
+    // 0xa6973e28…cfad: 124,887 CKB changed hands into another lock's cell; the fee's figure is the
+    // strip's alone
+    const other = draw(
+      row(
+        [
+          party('wqwqc7', '-12488774914080'),
+          { ...party('8m4qkp', '12488774911815'), tags: TAG_DAO_BIT },
+        ],
+        [depositAction('8m4qkp', '12488774911815')]
+      ),
+      '2265'
+    );
+    expect(payerOf()).toHaveTextContent(seededAddress('wqwqc7', JOYID).slice(-6));
+    expect(payerOf()).not.toHaveTextContent('0.00002265');
+    expect(payerOf().querySelector('[data-ckb-amount]')).toBeNull();
+    other.unmount();
+    // 0x71f2e638…2e4f: a token sent into an anyone-can-pay cell, the CKB the fee alone: the token
+    // changed hands, so no fee figure at the sender either
+    const dragon = (delta: string): ItemDelta => ({
+      kind: 'token',
+      typeScriptHash: `0x${'d7'.repeat(32)}`,
+      delta,
+      symbol: 'DRAGON',
+      decimals: 8,
+    });
+    const acp = render(
+      <WhatMoved
+        hash={HASH}
+        activity={activity(
+          [
+            party('acpcel', '0', [dragon('116300081279663')], 'Anyone-Can-Pay Lock'),
+            party('sender', '-47093', [dragon('-116300081279663')]),
+          ],
+          { recognizedTypes: [ITEM_TYPE.xudt] }
+        )}
+        fee="47093"
+        compensation={null}
+      />
+    );
+    expect(payerOf()).not.toHaveTextContent('0.00047093');
+    acp.unmount();
+    // 0x5386bf5a…4a6b: a Spore minted to its minter changed no hands; the fee keeps its figure
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={activity([party('minter', '-70630', [suit(1)])], {
+          recognizedTypes: [ITEM_TYPE.spore],
+        })}
+        fee="70630"
+        compensation={null}
+      />
+    );
+    expect(payerOf()).toHaveTextContent('0.0007063 CKB');
+  });
+
+  // W3: the plate's total adds no repeat beside a deposit's end
+  it('states the plate’s total where main’s rule does, a deposit’s end not counted (W3)', () => {
+    const total = () => screen.getByTestId('tx-what-moved').querySelector('[data-flow-total]');
+    // 0xf642c4d8…1bbb: two givers, the holder's deposit and the miner: no total
+    const among = draw(
+      row(
+        [
+          party('197277', '-30290680185626'),
+          { ...party('c99e57', '30290680157918'), tags: TAG_DAO_BIT },
+        ],
+        [depositAction('c99e57', '155113028099453')]
+      ),
+      '27708'
+    );
+    expect(total()).toBeNull();
+    among.unmount();
+    // 0x08623e9a…052c: two givers, the holder's deposit, a third party and the miner: the total,
+    // which no end states
+    draw(
+      row(
+        [
+          { ...party('48hc6t', '512999999998602'), tags: TAG_DAO_BIT },
+          party('c2xsfs', '-6200000000'),
+          party('ch6se3', '6200000000'),
+          party('f6rglm', '-513000000000000'),
+        ],
+        [depositAction('48hc6t', '512999999998602')]
+      ),
+      '1398'
+    );
+    expect(total()).toHaveTextContent('5,130,062 CKB in all');
+  });
+});
+
+// Lane W, fix round (READ-W W2): a party's Nervos DAO withdrawal steps stand under ONE end of it,
+// where a party has two ends or stands in two rows (`stepsAt`). No live transaction found has a
+// step owner with two ends (0 of the deposits in the dao feed's first 15,000 rows take a request
+// beside a deposit; the iCKB re-deposits withdraw by one lock and deposit by another): the two
+// rows below are the live answers they are built on with one withdrawal request added to the
+// holder, a state the chain allows (a request consumes the owner's deposit cell and creates a
+// request cell of the same capacity under the same lock: its CKB change does not move).
+describe('What moved · a party’s withdrawal steps under one of its ends (W2)', () => {
+  const TAG_DAO_BIT = 8;
+  const dao = (action: string, owner: string, metadata: Record<string, string>) => ({
+    protocol: 'dao',
+    protocolName: 'Nervos DAO',
+    action,
+    metadata: { ...metadata, lockHash: party(owner, '0').lockHash!.slice(2) },
+  });
+  const request = (owner: string) =>
+    dao('withdraw_request', owner, { capacity: '2605000000000', depositBlock: '19695550' });
+  const draw = (a: GlobalActivity, fee: string, compensation: bigint | null = null) => {
+    stubChartWidth(1000);
+    return render(<WhatMoved hash={HASH} activity={a} fee={fee} compensation={compensation} />);
+  };
+  const steps = () => [...screen.getByTestId('tx-what-moved').querySelectorAll('[data-dao-step]')];
+
+  it('one giver in both rows: the step once, under its end in the CKB flow (0x740b6cf3…14b1 + a request)', () => {
+    draw(
+      activityRead({
+        ...activity([{ ...party('qkjpah', '-82723'), tags: TAG_DAO_BIT }]),
+        recognizedTypes: [ITEM_TYPE.dao],
+        protocolActions: [
+          dao('deposit', 'qkjpah', { capacity: '8600255327660' }),
+          request('qkjpah'),
+        ],
+      }),
+      '82723'
+    );
+    // the party stands three times: the deposit row's giver, its deposit end, the fee's payer
+    expect(
+      screen
+        .getByTestId('tx-what-moved')
+        .querySelectorAll('[data-flow-end="party"], [data-flow-end="deposit"]')
+    ).toHaveLength(3);
+    expect(steps().map((s) => s.textContent)).toEqual(['Nervos DAO withdrawal request 26,050 CKB']);
+    expect(steps()[0].closest('[data-flow]')).toHaveAttribute('data-flow', 'ckb');
+  });
+
+  it('the holder among the givers, two ends in one flow: the step once, under its giving end (0xf642c4d8…1bbb + a request)', () => {
+    draw(
+      activityRead({
+        ...activity([
+          party('197277', '-30290680185626'),
+          { ...party('c99e57', '30290680157918'), tags: TAG_DAO_BIT },
+        ]),
+        recognizedTypes: [ITEM_TYPE.dao],
+        protocolActions: [
+          dao('deposit', 'c99e57', { capacity: '155113028099453' }),
+          request('c99e57'),
+        ],
+      }),
+      '27708'
+    );
+    expect(steps()).toHaveLength(1);
+    expect(steps()[0].closest('[data-flow-end]')).toHaveAttribute('data-flow-end', 'party');
+    expect(steps()[0].closest('[data-flow-side]')).toHaveAttribute('data-flow-side', 'from');
+  });
+
+  it('a live re-deposit beside two completed withdrawals: their step once, under the withdrawer (0x86d442e2…38e8)', () => {
+    const tx = twoWithdrawals as unknown as { hash: string; fee: string; activity: GlobalActivity };
+    stubChartWidth(1000);
+    render(
+      <WhatMoved
+        hash={tx.hash}
+        activity={tx.activity}
+        fee={tx.fee}
+        compensation={BigInt('290209648449') + BigInt('99893916956')}
+      />
+    );
+    expect(steps().map((s) => s.textContent)).toEqual(['2 Nervos DAO withdrawals']);
+    expect(steps()[0].closest('[data-flow-end]')).toHaveTextContent(
+      tx.activity.participants[1].address!.slice(-8)
     );
   });
 });

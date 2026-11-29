@@ -34,6 +34,7 @@ import { identityWords } from '@/lib/identity-words';
 import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import {
   daoStepOwners,
+  nervosDaoDeposits,
   flowKey,
   onlyFeeMoved,
   txFlows,
@@ -325,13 +326,16 @@ function listWords(words: readonly string[]): string {
  * (lane exactness, part B6: each DAO action names its owner, `daoStepOwners`; where several
  * parties took steps of more than one kind it said each step without its party and named the
  * parties after them): for each
- * owner, each kind of step once, with its amount where the owner takes one such step and its count
- * where it takes several (the API states no total, and the page sums none). Compensation is the
- * DAO's word, never interest.
+ * owner, each kind of step once: a deposit with what the owner's new cells hold, counted where
+ * they are several (the page's one rule on adding DAO amounts, `nervosDaoDeposits`: a holder's
+ * deposits are added, as What moved's deposit end adds them; READ-W W5), a withdrawal step with its
+ * amount where the owner takes one and its count where it takes several. Compensation is the DAO's
+ * word, never interest.
  */
 function DaoSentences({ activity }: { activity: GlobalActivity }) {
   const steps = daoStepOwners(activity);
   if (steps.length === 0) return null;
+  const deposits = nervosDaoDeposits(activity.txHash, activity);
   const amount = (shannons: bigint) => (
     <CkbAmount form="summary" shannons={shannons} signed={false} tone="plain" />
   );
@@ -351,16 +355,20 @@ function DaoSentences({ activity }: { activity: GlobalActivity }) {
         const count = of.length.toLocaleString('en-US');
         const key = `${i}:${kind}`;
         switch (kind) {
-          case 'deposit':
+          case 'deposit': {
+            // what the holder's new cells hold, the model's one sum (`nervosDaoDeposits`), as
+            // What moved's deposit end states it (READ-W W5)
+            const held = deposits.get(owner)!.amount;
             return one ? (
               <Fragment key={key}>
-                {amount(one.capacity!)} went into a Nervos DAO deposit held by {who}.{' '}
+                {amount(held)} went into a Nervos DAO deposit held by {who}.{' '}
               </Fragment>
             ) : (
               <Fragment key={key}>
-                {count} Nervos DAO deposits were made, held by {who}.{' '}
+                {amount(held)} went into {count} Nervos DAO deposits held by {who}.{' '}
               </Fragment>
             );
+          }
           case 'withdraw_request':
             return one ? (
               <Fragment key={key}>
@@ -1238,7 +1246,8 @@ export default function TransactionDetailPage() {
   }));
   const feePaidBy = required(tx.feePaidBy, hash, 'feePaidBy');
   // What moved (review 2026-11-03 v2): a hovered party lights its cells, a hovered asset the cells
-  // that carry it; CKB, the ground, lights the cells that carry nothing else.
+  // that carry it; CKB, the ground, lights the cells that carry nothing else; the Nervos DAO node of
+  // a deposit's flow (lane W fix round, READ-W W7) the Nervos DAO cells the transaction created.
   const flowCells = (h: WhatMovedHover): string[] => {
     const cells = [
       ...(tx.inputs ?? []).map((c, i) => ({ c, id: `in:${i}` })),
@@ -1249,6 +1258,10 @@ export default function TransactionDetailPage() {
         ? []
         : cells.filter(({ c }) => c.address === h.party.address).map((x) => x.id);
     const a = h.asset;
+    if (a.kind === 'dao-deposit')
+      return (tx.outputs ?? []).flatMap((c, i) =>
+        c.cellType === 'nervos-dao' ? [`out:${i}`] : []
+      );
     const id =
       a.kind === 'token'
         ? a.item.typeScriptHash

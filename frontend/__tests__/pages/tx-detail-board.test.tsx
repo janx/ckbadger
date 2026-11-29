@@ -1087,12 +1087,18 @@ describe('Transaction variants (D4)', () => {
       `122,000 CKB went into a Nervos DAO deposit held by ${row('r4p74p')}.`
     );
     const moved = await screen.findByTestId('tx-what-moved');
-    expect(moved.querySelector('[data-flow-side="to"]')).toHaveTextContent('Nervos DAO deposit');
-    // the one rule (lane P1, the lead's look): the step's own line and amount, which here is also
-    // what reached the holder
-    expect(moved.querySelector('[data-flow-side="to"] [data-dao-step]')).toHaveTextContent(
-      /^Nervos DAO deposit 122,000 CKB$/
+    // re-pinned on purpose (lane W, board 8 asks 1 and 2): the deposit is drawn as what it is, a
+    // flow of its own from the payer to the holder's deposit end, which says whose cell it is; the
+    // gold line "Nervos DAO deposit 122,000 CKB" under the holder is gone with it
+    const holder = moved.querySelector(
+      '[data-flow="dao-deposit"] [data-flow-side="to"] [data-flow-end="deposit"]'
+    )!;
+    expect(holder).toHaveTextContent(row('r4p74p'));
+    expect(holder).toHaveTextContent('122,000 CKB');
+    expect(holder.querySelector('[data-deposit-words]')).toHaveTextContent(
+      /^in a Nervos DAO cell it holds$/
     );
+    expect(moved.querySelector('[data-dao-step]')).toBeNull();
   });
 
   // Lane P1, third round (review p-logic-chain MUST 2): the common shape of a DAO step, from the
@@ -1148,12 +1154,27 @@ describe('Transaction variants (D4)', () => {
       expect(moved).toHaveTextContent(row('r4p74p'));
     };
 
+    // re-pinned on purpose (lane W): the deposit is no step line; it is drawn as what it is, from
+    // the owner through the Nervos DAO to the owner's own cell, its amount at the cell
     it('a deposit', async () => {
       self('deposit', { capacity: '12200000000000' }, (fee) => `-${fee}`);
-      await expectStep(
-        `122,000 CKB went into a Nervos DAO deposit held by ${row('r4p74p')}.`,
-        'Nervos DAO deposit 122,000 CKB'
+      render(<TransactionDetailPage />);
+      const summary = await screen.findByTestId('tx-summary');
+      expect(summary).toHaveTextContent(
+        `122,000 CKB went into a Nervos DAO deposit held by ${row('r4p74p')}.`
       );
+      expect(summary).not.toHaveTextContent('Only the fee moved');
+      const moved = await screen.findByTestId('tx-what-moved');
+      const flow = moved.querySelector('[data-flow="dao-deposit"]')!;
+      expect(flow.querySelector('[data-flow-side="from"]')).toHaveTextContent(row('r4p74p'));
+      const cell = flow.querySelector('[data-flow-end="deposit"]')!;
+      expect(cell).toHaveTextContent(row('r4p74p'));
+      expect(cell).toHaveTextContent('122,000 CKB');
+      expect(cell.querySelector('[data-deposit-words]')).toHaveTextContent(
+        /^in a Nervos DAO cell it still holds$/
+      );
+      expect(moved.querySelector('[data-dao-step]')).toBeNull();
+      expect(screen.queryByRole('heading', { name: 'Balance changes' })).toBeNull();
     });
 
     it('a withdrawal request', async () => {
@@ -1289,11 +1310,18 @@ describe('Transaction variants (D4)', () => {
     );
     const moved = await screen.findByTestId('tx-what-moved');
     expect(moved).not.toHaveTextContent('a Nervos DAO step');
+    // re-pinned on purpose (lane W): the withdrawal keeps its step line; the deposit is drawn as
+    // what it is, its holder's end in the one CKB flow (compensation entered beside the withdrawer:
+    // two gave, and whose CKB went into the cell the chain does not say)
     const steps = [...moved.querySelectorAll('[data-dao-step]')].map((s) => s.textContent);
-    expect(steps.sort()).toEqual([
-      'Nervos DAO deposit 122,000 CKB',
-      'Nervos DAO withdrawal 26,050 CKB',
-    ]);
+    expect(steps).toEqual(['Nervos DAO withdrawal 26,050 CKB']);
+    expect(moved.querySelector('[data-flow="dao-deposit"]')).toBeNull();
+    const cell = moved.querySelector('[data-flow="ckb"] [data-flow-end="deposit"]')!;
+    expect(cell).toHaveTextContent(row('hxw6h7'));
+    expect(cell).toHaveTextContent('122,000 CKB');
+    expect(cell.querySelector('[data-deposit-words]')).toHaveTextContent(
+      /^in a Nervos DAO cell it holds$/
+    );
   });
 
   // Lane P1, third round (review p-logic-chain SHOULD 4): a cellbase that pays no block's reward
