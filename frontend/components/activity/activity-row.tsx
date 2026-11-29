@@ -562,12 +562,18 @@ function detailRun(parts: readonly ReactNode[]): DottedGroup {
   return dottedGroup(parts, { role: 'detail', className: DETAIL });
 }
 
-/** A part with "×k" after it, when a line stands for k alike. */
+/**
+ * A part with "×k" after it, when a line stands for k alike: joined to the part by a no-break
+ * space, as the headline's count is, so a fact wider than its line never leaves "×k" to open the
+ * next (fix round 4, READ-L3-2 M5).
+ */
 function times(part: ReactNode, count: number): ReactNode {
   return count > 1 ? (
     <>
       {part}
-      <span> ×{count}</span>
+      <span>
+        {'\u00a0'}×{count}
+      </span>
     </>
   ) : (
     part
