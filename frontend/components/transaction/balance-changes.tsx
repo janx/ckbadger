@@ -9,7 +9,7 @@ import { DetailSection } from '@/components/ui/detail-layout';
 import { Prose } from '@/components/ui/prose';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import type { GlobalActivity, ParticipantInfo } from '@/lib/api';
-import { balanceNet } from '@/lib/tx-detail-model';
+import { balanceNet, partyIdentity } from '@/lib/tx-detail-model';
 import { cn } from '@/lib/utils';
 import { ckbDigits, shownSign } from '@/lib/amount-form';
 import { columnVoice } from '@/lib/column-rule';
@@ -218,10 +218,6 @@ function balanceOrder(participants: ParticipantInfo[]): ParticipantInfo[] {
   ];
 }
 
-function partyKey(p: ParticipantInfo, i: number): string {
-  return `${p.lockHash ?? p.lockHashPrefix ?? p.address}:${i}`;
-}
-
 /**
  * Balance changes (TX-12, TX-19): every participant, then the Net row that explains the sum.
  * The measured width decides the form (docs/RESPONSIVE_LAYOUT.md rule 4): the table where its
@@ -249,6 +245,8 @@ export function BalanceChanges({
   // the largest first, as the feed and What moved order them; the Net row, with the fee, last. Read
   // in the section's boundary, so a value it cannot read fails the section in place.
   const parties = () => balanceOrder(activity.participants);
+  // a party's identity, the page's one definition (READ-U U5)
+  const idOf = (p: ParticipantInfo) => partyIdentity(p, `transaction ${activity.txHash}`);
   // the lists' one rule of the empty (polish 2.6, lib/column-rule.ts): a party says its items,
   // none where it moved none; a transaction where no party moved one draws no Items column
   const itemsDrawn = !columnVoice(
@@ -302,9 +300,9 @@ export function BalanceChanges({
                   </span>
                   {itemsDrawn && <span role="columnheader">Items</span>}
                 </div>
-                {parties().map((p, i) => (
+                {parties().map((p) => (
                   <div
-                    key={partyKey(p, i)}
+                    key={idOf(p)}
                     role="row"
                     style={tracks.style}
                     className={cn(BALANCE_GRID, 'border-row-rule items-baseline border-b py-2')}
@@ -322,7 +320,7 @@ export function BalanceChanges({
                     <span role="cell" className="whitespace-nowrap text-right tabular-nums">
                       {formatOccupiedDelta(
                         p.usedDelta,
-                        `transaction ${activity.txHash}, party ${partyKey(p, i)}`
+                        `transaction ${activity.txHash}, party ${idOf(p)}`
                       )}
                     </span>
                     {itemsDrawn && (
@@ -360,7 +358,7 @@ export function BalanceChanges({
               </div>
             ) : (
               <ul aria-label="Balance changes by participant" data-form={form}>
-                {parties().map((p, i) => {
+                {parties().map((p) => {
                   // the three-line card is a phone's (under 480 px of container): tight; the
                   // two-line card is drawn at 1024 too (the 640 px column), beside the summary,
                   // the tiles and What moved, which write the same party at the row size (R9)
@@ -377,7 +375,7 @@ export function BalanceChanges({
                       <span className="tabular-nums">
                         {formatOccupiedDelta(
                           p.usedDelta,
-                          `transaction ${activity.txHash}, party ${partyKey(p, i)}`
+                          `transaction ${activity.txHash}, party ${idOf(p)}`
                         )}
                       </span>
                     </>
@@ -385,7 +383,7 @@ export function BalanceChanges({
                   return form === 'three-line' ? (
                     // Phone: who and their lock / how much CKB and occupied / what item moved.
                     <li
-                      key={partyKey(p, i)}
+                      key={idOf(p)}
                       data-balance-card
                       className="border-row-rule flex flex-col gap-1 border-t py-2.5"
                     >
@@ -416,7 +414,7 @@ export function BalanceChanges({
                     // 480–699 px: party and lock | CKB on the first line, items | occupied on the
                     // second.
                     <li
-                      key={partyKey(p, i)}
+                      key={idOf(p)}
                       data-balance-card
                       className="border-row-rule grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 gap-y-1 border-t py-2.5"
                     >

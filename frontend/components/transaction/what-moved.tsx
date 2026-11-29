@@ -36,6 +36,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { shortenHash, type ShortSize } from '@/lib/shorten';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
 import { ROW_LINE_PX } from '@/lib/type-metrics';
+import { partyIdentity } from '@/lib/tx-detail-model';
 
 /** What the page lights in the cells diagram when a flow's party or asset is hovered. */
 export type WhatMovedHover =
@@ -130,10 +131,10 @@ function ribbonLook(
   };
 }
 
-/** An end's identity in its side: a party by its lock, a terminal by its kind. */
-function endKey(end: FlowEnd): string {
+/** An end's identity in its side: a party by its identity (`partyIdentity`), a terminal by its kind. */
+function endKey(end: FlowEnd, flow: TxFlow): string {
   return end.t === 'party'
-    ? `party:${end.party.lockHash ?? end.party.lockHashPrefix ?? end.party.address}`
+    ? `party:${partyIdentity(end.party, `What moved, the ${flow.key} flow`)}`
     : end.t;
 }
 
@@ -501,7 +502,7 @@ function RibbonStrip({
   const [plateRef, plateWidth] = useElementWidth<HTMLDivElement>(1);
   const from = foldEnds(flow.from, expanded.from);
   const to = foldEnds(flow.to, expanded.to);
-  const keyOf = (ends: FlowEnd[]) => ends.map((e) => endKey(e)).join(',');
+  const keyOf = (ends: FlowEnd[]) => ends.map((e) => endKey(e, flow)).join(',');
   const [fromRef, fromHeights] = useEndHeights(from.length, keyOf(from));
   const [toRef, toHeights] = useEndHeights(to.length, keyOf(to));
   const fromSlots = endSlots(from.map((_, i) => fromHeights[i] ?? 0));
@@ -531,7 +532,7 @@ function RibbonStrip({
       const yB = towardsPlate ? yPlate : yNode;
       const cx = (x1 + x2) / 2;
       return (
-        <g key={`${endKey(end)}:${i}`} data-ribbon={end.t}>
+        <g key={`${endKey(end, flow)}:${i}`} data-ribbon={end.t}>
           <path
             d={`M ${x1} ${yA} C ${cx} ${yA} ${cx} ${yB} ${x2} ${yB}`}
             fill="none"
@@ -558,7 +559,7 @@ function RibbonStrip({
         const terminal = end.t !== 'party';
         return (
           <div
-            key={`${endKey(end)}:${i}`}
+            key={`${endKey(end, flow)}:${i}`}
             data-flow-end={end.t}
             data-weight={s.weights[i]}
             className={cn(
@@ -646,9 +647,9 @@ function ListStrip({
   const size = useTightBelowSm();
   const list = (ends: FlowEnd[], which: 'from' | 'to') => (
     <ul data-flow-side={which} className="flex flex-col gap-1.5">
-      {ends.map((end, i) => (
+      {ends.map((end) => (
         <li
-          key={end.t === 'party' ? (end.party.address ?? end.party.lockHashPrefix ?? i) : end.t}
+          key={endKey(end, flow)}
           data-flow-end={end.t}
           className={cn('border-l-[3px] pl-2.5', end.t !== 'party' && 'border-dashed')}
           style={{ borderColor: endColor(flow.asset, end) }}
@@ -772,7 +773,10 @@ export function WhatMoved({
         {unmoved.length > 0 && (
           <div data-dao-steps-unmoved="" className="py-4">
             {unmoved.map(({ party, steps }) => (
-              <div key={partyKeyOf(party)} className="leading-row min-w-0">
+              <div
+                key={partyIdentity(party, `transaction ${hash}`)}
+                className="leading-row min-w-0"
+              >
                 <span className="text-text text-small">no CKB moved for </span>
                 <ParticipantRefView participant={party} size={size} compact quiet look="inline" />
                 {steps.map((step, i) => (
@@ -801,13 +805,6 @@ export function WhatMoved({
   );
 }
 
-/** A party's identity in a transaction: its lock hash, else the prefix a protocol names, else its address. */
-function partyKeyOf(party: ParticipantInfo): string {
-  const key = party.lockHash ?? party.lockHashPrefix ?? party.address;
-  if (key === null) throw new Error('a party with no lock hash, lock-hash prefix or address');
-  return key;
-}
-
 /**
  * The parties no flow draws (lane U fix round, F1): a party is an end of a flow where its CKB or an
  * item of it changed, so the rest changed neither. A party stating a change no flow drew (an item
@@ -819,22 +816,23 @@ function partiesInNoFlow(
   activity: GlobalActivity,
   flows: readonly TxFlow[]
 ): ParticipantInfo[] {
+  const where = `transaction ${hash}`;
   const ends = new Set(
     flows.flatMap((flow) =>
       [...flow.from, ...flow.to].flatMap((end) =>
         end.t === 'party'
-          ? [partyKeyOf(end.party)]
+          ? [partyIdentity(end.party, where)]
           : end.t === 'more'
-            ? end.ends.flatMap((e) => (e.t === 'party' ? [partyKeyOf(e.party)] : []))
+            ? end.ends.flatMap((e) => (e.t === 'party' ? [partyIdentity(e.party, where)] : []))
             : []
       )
     )
   );
   return activity.participants.filter((party) => {
-    if (ends.has(partyKeyOf(party))) return false;
+    if (ends.has(partyIdentity(party, where))) return false;
     if (BigInt(party.ckbDelta) !== BigInt(0) || party.itemDeltas.length > 0)
       throw new Error(
-        `${hash}: party ${partyKeyOf(party)} states a change (${party.ckbDelta} shannons, ${party.itemDeltas.length} items) no flow draws`
+        `${hash}: party ${partyIdentity(party, where)} states a change (${party.ckbDelta} shannons, ${party.itemDeltas.length} items) no flow draws`
       );
     return true;
   });
@@ -875,7 +873,10 @@ function NoChange({ parties, size }: { parties: readonly ParticipantInfo[]; size
           if (end.t !== 'party') throw new Error('a party with no change is a party');
           const lock = partyLock(end.party);
           return (
-            <li key={partyKeyOf(end.party)} className="min-w-0">
+            <li
+              key={partyIdentity(end.party, 'What moved, a party with no change')}
+              className="min-w-0"
+            >
               <ParticipantRefView participant={end.party} size={size} compact quiet look="inline" />
               {lock && (
                 <>
