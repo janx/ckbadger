@@ -878,7 +878,10 @@ describe('What moved names every party nothing moved for (lane U fix round, F1)'
     }
   });
 
-  it('folds more than six behind the ends’ own "more parties", which opens them all', () => {
+  // re-pinned on purpose (lane U second fix round, READ-U U9): the list of names folds by the page's
+  // inline fold, "+3 more parties" (it was the ends' "3 more parties expand", which never said it
+  // was folded and unmounted on its press), and its way back is "fewer", the same button
+  it('folds more than six behind the inline fold, which opens them all and folds them back', () => {
     stubChartWidth(1000);
     const many = Array.from({ length: 8 }, (_, i) => still(`nc${String(i).padStart(4, '0')}`));
     render(<WhatMoved hash={HASH} activity={settlement(many)} fee="8888" compensation={null} />);
@@ -889,10 +892,10 @@ describe('What moved names every party nothing moved for (lane U fix round, F1)'
       /^8\sparticipants with no change$/
     );
     expect(within(block).getAllByRole('link')).toHaveLength(5);
-    const more = within(block).getByRole('button', { name: /^3\smore\sparties\sexpand$/ });
+    const more = within(block).getByRole('button', { name: /^\+3\smore\sparties$/ });
     fireEvent.click(more);
     expect(within(block).getAllByRole('link')).toHaveLength(8);
-    expect(within(block).queryByRole('button')).toBeNull();
+    expect(within(block).getByRole('button')).toHaveTextContent(/^fewer$/);
   });
 
   it('keeps B6’s words for a DAO step’s owner, never "with no change"', () => {
@@ -973,5 +976,81 @@ describe('What moved names every party nothing moved for (lane U fix round, F1)'
     const bytes = frame.querySelector<HTMLElement>('[data-bytes-only]')!;
     expect(bytes.textContent).toContain(seededAddress('bytes1', JOYID).slice(-8));
     expect(dao.contains(bytes)).toBe(false);
+  });
+});
+
+// Lane U second fix round, READ-U U9: "N more parties", in a flow's side and in the list of parties
+// with no change, said `aria-expanded` false always, unmounted on its press (the focus fell to the
+// page) and had no way back; its box in the list was one 20 px line where docs/RESPONSIVE_LAYOUT.md
+// asks 24 for a row's inline toggle. One grammar with the page's other folds (FoldToggle): a fold
+// says which way it goes and is pointed at what it opens; opened, its way back is "fewer"
+// (`aria-expanded` true); the focus stays on the fold's control both ways; its hit area is at least
+// 24 px from 640 and 32 below, laid over the line.
+describe('What moved’s folds of parties: one grammar, the focus kept (READ-U U9)', () => {
+  const HIT = ['before:h-8', 'before:min-w-8', 'sm:before:h-6', 'sm:before:min-w-6'];
+
+  it('folds the parties with no change by the inline fold: "+3 more parties", then "fewer"', () => {
+    stubChartWidth(1000);
+    const still = (tail: string) => party(tail, '0');
+    const many = Array.from({ length: 8 }, (_, i) => still(`nc${String(i).padStart(4, '0')}`));
+    const a = activity([
+      party('ct4hxv', '107000000000'),
+      party('ay02wn', '-107000008888'),
+      ...many,
+    ]);
+    render(<WhatMoved hash={HASH} activity={a} fee="8888" compensation={null} />);
+    const block = screen
+      .getByTestId('tx-what-moved')
+      .querySelector<HTMLElement>('[data-no-change]')!;
+    const more = within(block).getByRole('button', { name: /^\+3\smore\sparties$/ });
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    const list = document.getElementById(more.getAttribute('aria-controls')!)!;
+    expect(block.contains(list)).toBe(true);
+    for (const c of HIT) expect(more).toHaveClass(c);
+    more.focus();
+    fireEvent.click(more);
+    expect(within(list).getAllByRole('link')).toHaveLength(8);
+    const fewer = within(block).getByRole('button', { name: 'fewer' });
+    expect(fewer).toBe(more);
+    expect(fewer).toHaveAttribute('aria-expanded', 'true');
+    expect(document.activeElement).toBe(fewer);
+    fireEvent.click(fewer);
+    expect(within(list).getAllByRole('link')).toHaveLength(5);
+    expect(document.activeElement).toBe(
+      within(block).getByRole('button', { name: /^\+3\smore\sparties$/ })
+    );
+  });
+
+  it.each([
+    ['ribbons', 876],
+    ['list', 358],
+  ])('opens a flow’s side and folds it back by "fewer", the focus on its control (%s)', (_, w) => {
+    const givers = Array.from({ length: 9 }, (_, i) =>
+      party(`g${String(i).padStart(5, '0')}`, String(-(100000 - i * 10)))
+    );
+    const taker = party(
+      'taker1',
+      String(givers.reduce((s, p) => s - Number(p.ckbDelta), 0) - 8888)
+    );
+    renderAt(w, activity([...givers, taker]));
+    const [ckb] = screen.getAllByRole('group');
+    const from = ckb.querySelector<HTMLElement>('[data-flow-side="from"]')!;
+    const more = within(from).getByRole('button', { name: /4\smore\sparties/ });
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+    expect(more.getAttribute('aria-controls')).toBe(from.id);
+    for (const c of HIT) expect(more).toHaveClass(c);
+    more.focus();
+    fireEvent.click(more);
+    expect(from.querySelectorAll('[data-flow-end="party"]')).toHaveLength(9);
+    const fewer = within(ckb).getByRole('button', { name: 'fewer' });
+    expect(fewer).toHaveAttribute('aria-expanded', 'true');
+    expect(fewer.getAttribute('aria-controls')).toBe(from.id);
+    expect(document.activeElement).toBe(fewer);
+    fireEvent.click(fewer);
+    expect(from.querySelectorAll('[data-flow-end="party"]')).toHaveLength(5);
+    expect(within(ckb).queryByRole('button', { name: 'fewer' })).toBeNull();
+    expect(document.activeElement).toBe(
+      within(from).getByRole('button', { name: /4\smore\sparties/ })
+    );
   });
 });
