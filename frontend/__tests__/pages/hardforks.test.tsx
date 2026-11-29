@@ -440,13 +440,51 @@ describe('HardforksPage', () => {
     });
     render(<HardforksPage />);
     const mirana = await screen.findByRole('article', { name: 'CKB Edition Mirana activated' });
-    expect(mirana).toHaveTextContent(
-      'The first known script pinned with data1 came 608 days later: xUDT.'
+    // Re-pinned on purpose (polish lane H3, (c), the cards say only what the page can know): the
+    // card no longer names "the first known script pinned with data1". The page cannot know first
+    // use (no store records when a reference form was first used), and on mainnet the plain reading
+    // was false: a live cell has pinned the genesis Default Lock binary with data1 since block
+    // 7,151,178 (2022-05-17, seven days after Mirana) while the card said "came 608 days later:
+    // xUDT", the first data1 version the registry declares.
+    expect(within(mirana).getByText(/^Added CKB-VM/).textContent).toBe(
+      'Added CKB-VM version 1 and the hash type data1 to pin it.'
     );
+    expect(mirana).not.toHaveTextContent(/first known script/);
     const meepo = screen.getByRole('article', { name: 'CKB Edition Meepo activated' });
     // The days count waits for the tip block's header time.
     await waitFor(() =>
       expect(meepo).toHaveTextContent('No script CKBadger knows uses data2 yet, 486 days on.')
+    );
+  });
+
+  // Polish lane H3, (c): Meepo's card says, in the present tense, whether a known script uses data2
+  // ("No script CKBadger knows uses data2 yet" / "N known script versions use data2"): a fact of
+  // today, so it reads today's use, the fact the sentence beside the lanes says, not the registry's
+  // declarations (which said "no script uses data2" while live cells could run a known binary with
+  // it, and "N use data2" while none did). One fact, one source: the card and the sentence agree.
+  it('tells Meepo whether a known script uses data2 from today’s use, not the registry (H3 c)', async () => {
+    const { default: HardforksPage } = await import('@/app/hardforks/page');
+    const declared = lanes.map((lane) =>
+      lane.hashType === 'data2' ? { ...lane, knownVersions: 2 } : lane
+    );
+    const usedToday = liveUse.map((use) =>
+      use.hashType === 'data2' ? { ...use, knownVersions: 3 } : use
+    );
+    getHardforksMock.mockResolvedValue({ ...mockTimeline, liveUse: usedToday });
+    const { unmount } = render(<HardforksPage />);
+    const meepo = await screen.findByRole('article', { name: 'CKB Edition Meepo activated' });
+    expect(within(meepo).getByText(/^Added CKB-VM/).textContent).toBe(
+      'Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. 3 known script versions use data2.'
+    );
+    unmount();
+    // the registry declares two data2 versions; live cells run none of them today
+    getHardforksMock.mockResolvedValue({ ...mockTimeline, hashTypeLanes: declared });
+    render(<HardforksPage />);
+    const again = await screen.findByRole('article', { name: 'CKB Edition Meepo activated' });
+    await waitFor(() =>
+      expect(within(again).getByText(/^Added CKB-VM/).textContent).toMatch(
+        /^Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2\. No script CKBadger knows uses data2 yet, [\d,]+\sdays on\.$/
+      )
     );
   });
 
@@ -514,8 +552,9 @@ describe('HardforksPage', () => {
       });
       render(<HardforksPage />);
       const mirana = await screen.findByRole('article', { name: 'CKB Edition Mirana upcoming' });
+      // re-pinned (polish lane H3): no "first known script pinned with data1" (see above)
       expect(story(mirana)).toBe(
-        'Added CKB-VM version 1 and the hash type data1 to pin it. The first known script pinned with data1, AlwaysSuccess, was deployed before it, on 2020-01-01. The index has not reached this edition yet.'
+        'Added CKB-VM version 1 and the hash type data1 to pin it. The index has not reached this edition yet.'
       );
       noDayClaim(mirana);
       noDayClaim(screen.getByRole('article', { name: 'CKB Edition Meepo upcoming' }));
@@ -529,9 +568,8 @@ describe('HardforksPage', () => {
       });
       render(<HardforksPage />);
       const mirana = await screen.findByRole('article', { name: 'CKB Edition Mirana activated' });
-      expect(story(mirana)).toBe(
-        'Added CKB-VM version 1 and the hash type data1 to pin it. The first known script pinned with data1, AlwaysSuccess, was deployed before it, on 2020-01-01.'
-      );
+      // re-pinned (polish lane H3): no "first known script pinned with data1" (see above)
+      expect(story(mirana)).toBe('Added CKB-VM version 1 and the hash type data1 to pin it.');
       noDayClaim(mirana);
     });
 
@@ -549,9 +587,8 @@ describe('HardforksPage', () => {
       );
       noDayClaim(meepo);
       const mirana = screen.getByRole('article', { name: 'CKB Edition Mirana activated' });
-      expect(story(mirana)).toBe(
-        'Added CKB-VM version 1 and the hash type data1 to pin it. The first known script pinned with data1 came the same day: AlwaysSuccess.'
-      );
+      // re-pinned (polish lane H3): no "first known script pinned with data1" (see above)
+      expect(story(mirana)).toBe('Added CKB-VM version 1 and the hash type data1 to pin it.');
       noDayClaim(mirana);
     });
   });

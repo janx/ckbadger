@@ -11,7 +11,7 @@ import { useActiveNetwork } from '@/hooks/useActiveNetwork';
 import { LANE_ORDER, VmLaneTimeline, dayStartMs } from '@/components/hardforks/vm-lane-timeline';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatExactDecimal } from '@/lib/exact-integer';
-import { cn, formatUtc8Date } from '@/lib/utils';
+import { cn } from '@/lib/utils';
 import type { HardforkHashTypeLaneF2, HardforkLiveUse } from '@/lib/api';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { formatCount } from '@/lib/format-count';
@@ -78,30 +78,29 @@ function wholeDaysAfter(since: number, ms: number): number | null {
 const NOT_REACHED = 'The index has not reached this edition yet.';
 
 /**
- * What each edition changed for scripts, in plain words (CH-42), with the registry's facts: the
- * first script registered under data1 and how long data2 has waited (R2b-b `hashTypes`, R11).
- * Hierarchy v3 (H3): at most two sentences; that type-hash scripts moved to the new VM, and what
- * the Spawn syscalls do, are tier 2's (`HowHashTypePicksAVm`). An edition the index has not reached
- * (its `status`, the tip's epoch against the activation epoch) counts no days to the tip and says
- * so; a data1 script deployed before Mirana is dated, not counted back.
+ * What each edition changed for scripts, in plain words (CH-42). Hierarchy v3 (H3): at most two
+ * sentences; that type-hash scripts moved to the new VM, and what the Spawn syscalls do, are tier
+ * 2's (`HowHashTypePicksAVm`). An edition the index has not reached (its `status`, the tip's epoch
+ * against the activation epoch) counts no days to the tip and says so.
+ *
+ * Polish lane H3 (c), the cards say only what the page can know: Mirana's card no longer names
+ * "the first known script pinned with data1" (no store records when a reference form was first
+ * used; on mainnet a live cell has pinned the genesis Default Lock binary with data1 since seven
+ * days after Mirana, while the card named xUDT, "608 days later", the first data1 version the
+ * registry declares). Meepo's says whether a known script uses data2 from today's use (`liveUse`,
+ * the fact the sentence beside the lanes says), not from the registry's declarations.
  */
 function editionStory(event: Edition, timeline: Timeline, tipMs: number | null): string {
-  const data2 = timeline.hashTypeLanes!.find((lane) => lane.hashType === 'data2');
-  if (!data2) throw new Error('hardfork timeline has no data2 lane');
+  const data2 = timeline.liveUse!.find((use) => use.hashType === 'data2');
+  if (!data2) throw new Error('hardfork timeline has no data2 use today');
   const since = dayStartMs(event.activationDate);
   const reached = event.status === 'activated';
   const notReached = reached ? '' : ` ${NOT_REACHED}`;
-  if (event.id === 'mirana-2021') {
-    const first = timeline.scriptDeployments
-      .filter((deployment) => deployment.hashTypes!.includes('data1'))
-      .sort((a, b) => a.timestampMs - b.timestampMs)[0];
-    return `Added CKB-VM version 1 and the hash type data1 to pin it.${
-      first ? ` ${firstData1(first, since)}` : ''
-    }${notReached}`;
-  }
+  if (event.id === 'mirana-2021')
+    return `Added CKB-VM version 1 and the hash type data1 to pin it.${notReached}`;
   if (event.id === 'meepo-2024') {
     if (data2.knownVersions > 0)
-      return `Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. ${data2.knownVersions.toLocaleString('en-US')} known script version${data2.knownVersions === 1 ? '' : 's'} use data2.${notReached}`;
+      return `Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. ${data2.knownVersions.toLocaleString('en-US')} known script ${data2.knownVersions === 1 ? 'version uses' : 'versions use'} data2.${notReached}`;
     // reached: the tip is at or past the activation epoch, so the days on are the tip's
     const daysOn = reached && tipMs !== null ? wholeDaysAfter(since, tipMs) : null;
     return `Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. No script CKBadger knows uses data2 yet${
@@ -109,16 +108,6 @@ function editionStory(event: Edition, timeline: Timeline, tipMs: number | null):
     }.${notReached}`;
   }
   return event.summary;
-}
-
-/** The first script registered under data1: how long after Mirana's day it came, or its date. */
-function firstData1(first: Timeline['scriptDeployments'][number], since: number): string {
-  if (first.timestampMs < since)
-    return `The first known script pinned with data1, ${first.versionName}, was deployed before it, on ${formatUtc8Date(first.timestampMs)}.`;
-  const days = wholeDaysAfter(since, first.timestampMs);
-  return `The first known script pinned with data1 came ${
-    days === null ? 'the same day' : `${formatCount(days, 'day')} later`
-  }: ${first.versionName}.`;
 }
 
 function EditionCard({
