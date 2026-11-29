@@ -126,6 +126,21 @@ export function formatCompactRatio(numerator: bigint, denominator: bigint): stri
 }
 
 /**
+ * A whole number's digits grouped in thousands, en-US ("1,234,567"): exactly what
+ * `BigInt(digits).toLocaleString('en-US')` writes, as string work (lane X: the Epoch length page
+ * words each of its 1,222 pixel columns once per width, and the locale call, about 15 µs a
+ * BigInt, took 150 ms of its load).
+ */
+export function groupDigits(digits: string): string {
+  if (!/^(0|[1-9]\d*)$/.test(digits))
+    throw new Error(`${JSON.stringify(digits)} is no whole number's digits`);
+  const head = digits.length % 3 || 3;
+  let out = digits.slice(0, head);
+  for (let i = head; i < digits.length; i += 3) out += `,${digits.slice(i, i + 3)}`;
+  return out;
+}
+
+/**
  * An exact (optionally signed) decimal string with its whole part grouped in thousands. Every
  * fractional digit is kept: this never rounds, so it is the path for values shown exactly.
  */
@@ -133,5 +148,5 @@ export function formatExactDecimal(value: string, context: string): string {
   const match = /^([+-])?(0|[1-9]\d*)(?:\.(\d+))?$/.exec(value);
   if (!match) throw new Error(`${context}: invalid decimal ${JSON.stringify(value)}`);
   const [, sign = '', whole, fraction] = match;
-  return `${sign}${BigInt(whole).toLocaleString('en-US')}${fraction ? `.${fraction}` : ''}`;
+  return `${sign}${groupDigits(whole)}${fraction ? `.${fraction}` : ''}`;
 }

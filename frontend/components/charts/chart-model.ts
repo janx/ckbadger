@@ -15,6 +15,7 @@ import {
   formatCompactRatio,
   formatExactDecimal,
   formatScaledInteger,
+  groupDigits,
 } from '@/lib/exact-integer';
 import { MINUS, niceStep, stepDecimals } from '@/lib/chart-ticks';
 import { resourceScale } from '@/components/blocks/block-visual';
@@ -1678,7 +1679,7 @@ export function cutDecimal(value: string, places: number): string {
     throw new Error(`cut decimal: ${JSON.stringify(value)} at ${places} places`);
   const [, sign = '', whole, fraction = ''] = match;
   const cut = fraction.slice(0, places).padEnd(places, '0');
-  const grouped = BigInt(whole).toLocaleString('en-US');
+  const grouped = groupDigits(whole);
   const text = places ? `${grouped}.${cut}` : grouped;
   return sign === '-' && /[1-9]/.test(`${whole}${cut}`) ? `${MINUS}${text}` : text;
 }
@@ -1688,7 +1689,7 @@ export function cutRatio(n: bigint, d: bigint, places: number): string {
   if (n < BigInt(0) || d <= BigInt(0)) throw new Error(`cut ratio: ${n} / ${d}`);
   // the one cut, the lib's (S11); grouped here
   const [whole, fraction] = cutScaledInteger(n, d, places).split('.');
-  const grouped = BigInt(whole).toLocaleString('en-US');
+  const grouped = groupDigits(whole);
   return fraction === undefined ? grouped : `${grouped}.${fraction}`;
 }
 
