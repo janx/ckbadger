@@ -5,6 +5,7 @@ import { render, screen } from '@/__tests__/utils/test-utils';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { AssetMetrics } from '@/components/asset/detail-shell';
 import { NoBreak } from '@/components/ui/no-break';
+import { CkbAmount } from '@/components/ui/ckb-amount';
 import { LockWordsView, namedLockWords } from '@/components/ui/lock-kind';
 
 describe('AssetMetrics on a phone (7.2)', () => {
@@ -404,5 +405,78 @@ describe('AssetMetrics beside a picture from xl: only what cannot wrap is too wi
       />
     );
     expect(fact('Collection')).toHaveClass('col-span-2');
+  });
+});
+
+// Fix round (READ-Z Z-3, lane Z's question 4): the measure counted a value's whole text at the
+// value's step, an amount's unit too, which the amount draws at the meta step: "221.99997729 CKB"
+// was counted 163.2 px against a 163 px half at 390 (16 glyphs at 17 px) and its fact took the row,
+// though it draws 12 glyphs at 17 px and " CKB" at 12, 151.2 px. Each run is counted at the step it
+// is drawn at, the step its nearest element names, else the value's.
+describe('AssetMetrics counts each run of a value at the step it is drawn at (Z-3)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+  const fact = (label: string) =>
+    screen.getByText(label, { selector: 'dt' }).parentElement as HTMLElement;
+  const held = (shannons: bigint) => (
+    <CkbAmount form="exact" shannons={shannons} signed={false} tone="plain" />
+  );
+
+  it('keeps an exact amount in its half where its digits and its unit, each at its step, fit', () => {
+    stubChartWidth(358); // the head at 390: halves of (358 − 32) / 2 = 163 px
+    render(
+      <AssetMetrics
+        beside
+        items={[
+          { label: 'Last moved', value: 'never' },
+          // 12 glyphs at 17 px (122.4) and " CKB" at 12 px (28.8): 151.2 px, inside 163
+          { label: 'CKB held in its cell', value: held(BigInt('22199997729')) },
+          { label: 'Content', value: 'dob/1', size: 'body' },
+          { label: 'Standard', value: 'Spore', size: 'body' },
+        ]}
+      />
+    );
+    expect(fact('CKB held in its cell')).not.toHaveClass('col-span-2');
+    expect(fact('Content')).not.toHaveClass('col-span-2');
+  });
+
+  it('still gives the row to an amount whose runs, each at its step, are wider than the half', () => {
+    stubChartWidth(358);
+    render(
+      <AssetMetrics
+        beside
+        items={[
+          { label: 'Last moved', value: 'never' },
+          // 22 glyphs at 17 px (224.4) and " CKB" at 12 px (28.8): 253.2 px
+          { label: 'CKB held in its cell', value: held(BigInt('123456789012345678')) },
+        ]}
+      />
+    );
+    expect(fact('CKB held in its cell')).toHaveClass('col-span-2');
+  });
+
+  it('counts a run in a phrase that stays whole at the step its element names', () => {
+    stubChartWidth(358);
+    render(
+      <AssetMetrics
+        items={[
+          { label: 'Held', value: '3' },
+          {
+            label: 'Moved',
+            value: '#2',
+            // 16 glyphs: at the note's 13 px 124.8 px (inside 163); drawn at 22 px, 211.2
+            note: [
+              <NoBreak key="p">
+                <span className="text-hero">1,234,567 blocks</span>
+              </NoBreak>,
+            ],
+          },
+        ]}
+      />
+    );
+    expect(fact('Moved')).toHaveClass('col-span-2');
+    expect(fact('Held')).not.toHaveClass('col-span-2');
   });
 });

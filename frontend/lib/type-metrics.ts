@@ -211,6 +211,21 @@ export function foreignTextPx(text: string, px: number): number {
   );
 }
 
+/** A run of text and the step of the type scale it is drawn at. */
+export interface TextRun {
+  text: string;
+  step: TypeStep;
+}
+
+/**
+ * What runs of text are counted to draw, each at the size of its own step, by the bound above
+ * (`foreignTextPx`): a figure and its unit drawn at two steps are counted at two sizes (polish lane
+ * Z's fix round, READ-Z Z-3: an amount's " CKB" was counted at its figure's 17 px and is drawn at 12).
+ */
+export function runsPx(runs: readonly TextRun[]): number {
+  return runs.reduce((sum, run) => sum + foreignTextPx(run.text, fontPx(run.step)), 0);
+}
+
 /**
  * A sum of widths to the hundredth of a pixel the budgets are written in: in binary floating point
  * 56.5 + 132.6 + 16 can land a hair over 205.1.
