@@ -191,14 +191,11 @@ describe('BalanceChanges form by measured width', () => {
     expect(
       cards[1].querySelector(':scope > [data-line="party"] [data-role="lock"] [data-lock-kind]')
     ).toHaveClass('whitespace-nowrap');
-    // Second line: the CKB change and the occupied change. The list forms are phone rows: the
-    // summary form (readability R5, re-pinned on purpose: was "−528.00064119 CKB"), exact in its
-    // title.
-    expect(lines[1]).toHaveTextContent('−528 CKB');
-    expect(lines[1].querySelector('[data-ckb-amount]')).toHaveAttribute(
-      'title',
-      '−528.00064119 CKB'
-    );
+    // Second line: the CKB change and the occupied change. Exact (re-pinned on purpose, lane U
+    // second fix round, READ-U U1: readability R5 had the phone rows write the summary form,
+    // "−528 CKB", under the evidence tier's "its CKB to the shannon"; the tier's amounts are exact).
+    expect(lines[1]).toHaveTextContent('−528.00064119 CKB');
+    expect(lines[1].querySelector('[data-ckb-amount]')).toHaveAttribute('data-form', 'exact');
     expect(lines[1]).toHaveTextContent('occupied −502');
     // Third line: the items sentence, in the feed's words.
     expect(lines[2]).toHaveTextContent('Nervape 3x 0x51c7…96f2 departed');
@@ -622,5 +619,38 @@ describe('BalanceChanges · the CKB column fits its widest figure (lane U fix ro
     const need = textPx(note.length, fontPx('small')) - (party - textPx(3, fontPx('small')));
     expect(ckb).toBeGreaterThanOrEqual(need - 0.01);
     expect(ckb).toBeLessThan(need + 1);
+  });
+});
+
+// Lane U second fix round, READ-U U1: the evidence tier's line says "its CKB to the shannon", and the
+// table wrote it so, but the cards (every phone's, and the two-line card of a narrow tier) wrote the
+// summary form, cut: "−19,301 CKB" under that line. In the evidence tier an amount is exact, and the
+// section's whole reason is "written whole": the cards write each party's CKB and the Net exactly.
+describe('BalanceChanges · the cards write every amount exactly (READ-U U1)', () => {
+  const withdrawal = () => {
+    const a = activity();
+    const parties = a.participants.map((p, i) => ({
+      ...p,
+      ckbDelta: ['-308992939135050', '309473894992880', '0'][i],
+    }));
+    return activityRead({ ...a, participants: parties });
+  };
+  const compensation = BigInt('309473894992880') - BigInt('308992939135050') + BigInt(64119);
+
+  it.each([358, 608])('writes each party’s CKB and the Net to the shannon at %i px', (width) => {
+    stubChartWidth(width);
+    render(<BalanceChanges activity={withdrawal()} fee="64119" compensation={compensation} />);
+    const list = screen.getByRole('list', { name: 'Balance changes by participant' });
+    const figures = Array.from(list.querySelectorAll('[data-ckb-amount]')).map((f) =>
+      f.textContent!.replace(/\s+/g, ' ')
+    );
+    expect(figures).toEqual([
+      '−3,089,929.3913505 CKB',
+      '+3,094,738.9499288 CKB',
+      '0 CKB',
+      '+4,809.5585783 CKB',
+    ]);
+    for (const f of list.querySelectorAll('[data-ckb-amount]'))
+      expect(f).toHaveAttribute('data-form', 'exact');
   });
 });

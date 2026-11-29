@@ -179,7 +179,7 @@ function netNote(note: ReturnType<typeof balanceNet>['note']): string {
  * stands with it (closing P2-20, reviewer B6: written in the last column, after the bytes, "−1,220
  * B · paid to the miner" read as 1,220 bytes paid to the miner).
  */
-function NetCkb({ net, form }: { net: ReturnType<typeof balanceNet>; form: 'column' | 'summary' }) {
+function NetCkb({ net, form }: { net: ReturnType<typeof balanceNet>; form: 'column' | 'exact' }) {
   return (
     <>
       {net.note === 'fee' ? (
@@ -368,7 +368,9 @@ export function BalanceChanges({
                   const party = (
                     <ParticipantRefView participant={p} size={size} compact quiet look="key" />
                   );
-                  const ckb = <CkbAmount form="summary" shannons={BigInt(p.ckbDelta)} />;
+                  // exact, as the table's column form is (READ-U U1: the section says each party's
+                  // CKB "to the shannon", and the cards cut it)
+                  const ckb = <CkbAmount form="exact" shannons={BigInt(p.ckbDelta)} />;
                   const occupied = (
                     <>
                       occupied{' '}
@@ -450,7 +452,7 @@ export function BalanceChanges({
                   {/* as a party's card: the CKB on the left, with what the sum is under it,
                           the occupied bytes on the right, last (closing P2-20) */}
                   <span data-role="ckb">
-                    <span className="text-text-dim">Net</span> <NetCkb net={n} form="summary" />
+                    <span className="text-text-dim">Net</span> <NetCkb net={n} form="exact" />
                   </span>
                   <span data-role="occupied" className="ml-auto whitespace-nowrap text-right">
                     <span className="text-text-dim">occupied</span>{' '}
