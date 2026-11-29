@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen } from '@/__tests__/utils/test-utils';
+import { act, fireEvent, render, screen } from '@/__tests__/utils/test-utils';
 import { stubChartWidth, stubPointerEvents } from '@/__tests__/utils/chart-width';
 import { Chart, type ChartPoint, type ChartProps } from '@/components/ui/chart';
 import {
@@ -222,6 +222,28 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
     const { container } = render(<Chart {...base(301, false)} />);
     expect(container.querySelector('[data-role="column-band"]')).toBeNull();
     fireEvent.pointerMove(plot(), { clientX: 150 });
+    expect(readout()).toHaveTextContent(/^epoch #300 · 3 h/);
+  });
+
+  it('lets a pinned column go when the plot takes another width (its columns are others)', () => {
+    // a ResizeObserver whose callback the test calls: the box turns from 160 to 200 px wide
+    let resize: ((width: number) => void) | null = null;
+    class Observer {
+      constructor(private readonly cb: ResizeObserverCallback) {
+        resize = (width) =>
+          this.cb([{ contentRect: { width } } as ResizeObserverEntry], this as never);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal('ResizeObserver', Observer);
+    render(<Chart {...base(301)} />);
+    fireEvent.click(plot(), { clientX: 15.2 });
+    expect(readout()).toHaveTextContent(/^selected #30 – #31 · 2 epochs/);
+    // 190 columns now: column 15 would be other points, so the pin lets go
+    act(() => resize!(200));
+    expect(plot().getAttribute('width')).toBe('200');
     expect(readout()).toHaveTextContent(/^epoch #300 · 3 h/);
   });
 
