@@ -114,15 +114,17 @@ describe('BalanceChanges form by measured width', () => {
       const cls = [...row.classList].find((c) => c.startsWith('grid-cols-['));
       return cls!.slice('grid-cols-['.length, -1).split('_');
     };
-    const widest = textPx(WIDEST_OCCUPIED_CHANGE.length, fontPx('body'));
-    expect(widest).toBeCloseTo(134.4, 10);
+    // re-pinned on purpose (lane U fix round, F1): the table stands in the evidence tier, whose
+    // step is the small one (7.8 px a glyph): 124.8 px
+    const widest = textPx(WIDEST_OCCUPIED_CHANGE.length, fontPx('small'));
+    expect(widest).toBeCloseTo(124.8, 10);
     const rows = within(table).getAllByRole('row');
     expect(rows).toHaveLength(5);
     for (const row of rows) {
       const occupied = tracks(row)[2];
       expect(occupied).toMatch(/^\d+px$/);
       expect(parseFloat(occupied)).toBeGreaterThanOrEqual(widest);
-      // the cells inherit the page's body step: no step of their own
+      // the cells inherit the evidence tier's step: no step of their own
       const cell = row.children[2] as HTMLElement;
       expect(cell.className).not.toMatch(/\btext-(meta|small|body|lede)\b/);
     }
@@ -512,12 +514,13 @@ describe('BalanceChanges · each cell of the Net row says what its column holds 
       );
       const net = screen.getByTestId('tx-balance-net');
       const [party, ckb] = net.style.gridTemplateColumns.split(' ').map((t) => parseFloat(t));
-      const room = ckb + 16 + party - textPx('Net'.length, fontPx('body')) - 16;
+      // re-pinned on purpose (lane U fix round, F1): at the evidence tier's small step
+      const room = ckb + 16 + party - textPx('Net'.length, fontPx('small')) - 16;
       const cell = within(net).getAllByRole('cell')[1];
       expect(cell).toHaveClass('flex', 'flex-col', 'items-end');
       const note = cell.querySelector<HTMLElement>('[data-net-note]')!;
       expect(note).toHaveClass('whitespace-nowrap');
-      expect(textPx(note.textContent!.length, fontPx('body'))).toBeLessThanOrEqual(room);
+      expect(textPx(note.textContent!.length, fontPx('small'))).toBeLessThanOrEqual(room);
       notes.push(note.textContent!);
       unmount();
     }
@@ -551,4 +554,73 @@ describe('BalanceChanges · each cell of the Net row says what its column holds 
       expect(bytes).toHaveClass('ml-auto', 'text-right', 'whitespace-nowrap');
     }
   );
+});
+
+// Lane U fix round, F1 (the lead's look at out/net-dao-withdrawal-1440--after.png): a party's
+// column-form change wider than the 180 px CKB track ran 13 px past it ("−3,089,929.39135050 CKB",
+// 193 px at the body step), so the parties' figures ended 16 px right of the Net figure and of the
+// column's head. The CKB track is as wide as the widest thing it holds, so every figure of the
+// column and its head end on one edge.
+describe('BalanceChanges · the CKB column fits its widest figure (lane U fix round, F1)', () => {
+  /** What a column-form figure draws: its glyphs at the small step, its unit at the meta step. */
+  const figurePx = (el: Element) => {
+    const text = el.textContent!.replace(/\s+CKB$/, '');
+    return textPx(text.length, fontPx('small')) + textPx(' CKB'.length, fontPx('meta'));
+  };
+
+  it('sets the track to the widest figure, the head and every figure set right on its edge', () => {
+    stubChartWidth(1232);
+    const a = activity();
+    // a DAO withdrawal's sizes: two parties of millions, the sum compensation less the fee
+    const parties = a.participants.map((p, i) => ({
+      ...p,
+      ckbDelta: ['-308992939135050', '309473894992880', '0'][i],
+    }));
+    const compensation = BigInt('309473894992880') - BigInt('308992939135050') + BigInt(64119);
+    render(
+      <BalanceChanges
+        activity={activityRead({ ...a, participants: parties })}
+        fee="64119"
+        compensation={compensation}
+      />
+    );
+    const table = screen.getByRole('table', { name: 'Balance changes by participant' });
+    const rows = within(table).getAllByRole('row');
+    const track = parseFloat(rows[0].style.gridTemplateColumns.split(' ')[1]);
+    const figures = Array.from(table.querySelectorAll('[role="cell"] [data-ckb-amount]'));
+    expect(figures).toHaveLength(4);
+    const widest = Math.max(...figures.map(figurePx));
+    // "−3,089,929.39135050 CKB": 19 glyphs and the unit, 177 px
+    expect(widest).toBeCloseTo(177, 5);
+    expect(track).toBe(Math.ceil(widest));
+    for (const row of rows) {
+      expect(row.style.gridTemplateColumns.split(' ')[1]).toBe(`${track}px`);
+      const ckb = row.children[1] as HTMLElement;
+      expect(ckb.className).toMatch(/\btext-right\b|\bitems-end\b/);
+    }
+  });
+
+  it('keeps the track wide enough for the Net row’s note to stand clear of "Net"', () => {
+    stubChartWidth(1232);
+    const a = activity();
+    // small changes: the compensation note, 37 glyphs, needs more than the figures
+    const parties = a.participants.map((p, i) => ({ ...p, ckbDelta: ['-100', '200', '0'][i] }));
+    render(
+      <BalanceChanges
+        activity={activityRead({ ...a, participants: parties })}
+        fee="64119"
+        compensation={BigInt(100 + 64119)}
+      />
+    );
+    const net = screen.getByTestId('tx-balance-net');
+    const [party, ckb] = net.style.gridTemplateColumns.split(' ').map((t) => parseFloat(t));
+    const note = net.querySelector('[data-net-note]')!.textContent!;
+    expect(note).toBe('Nervos DAO compensation, less the fee');
+    const room = ckb + 16 + party - textPx('Net'.length, fontPx('small')) - 16;
+    expect(textPx(note.length, fontPx('small'))).toBeLessThanOrEqual(room);
+    // and no wider than the note needs (the figures here need less): 122 px
+    const need = textPx(note.length, fontPx('small')) - (party - textPx(3, fontPx('small')));
+    expect(ckb).toBeGreaterThanOrEqual(need - 0.01);
+    expect(ckb).toBeLessThan(need + 1);
+  });
 });

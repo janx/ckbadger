@@ -1670,15 +1670,6 @@ export default function TransactionDetailPage() {
             </DetailSection>
           </div>
         )}
-        {/* the balance table splits a transaction's changes by party: with one party there is
-            nothing to split, and its one row restated the page (polish lane H2, one fact, once;
-            lane P1 drew none where only the fee moved): its CKB is What moved's one end, or the
-            lede's where only the fee moved, its bytes the comment's common-knowledge change */}
-        {activity && activity.participants.length > 1 && (
-          <div className="min-w-0">
-            <BalanceChanges activity={activity} fee={tx.fee} compensation={compensation ?? null} />
-          </div>
-        )}
         {tilesRead?.error !== undefined && (
           <div className="min-w-0">
             <DetailSection title="Cells">
@@ -1778,6 +1769,16 @@ export default function TransactionDetailPage() {
 
       {/* Tier 2, set quieter: the evidence behind tier 1, linked to it by hover. */}
       <DetailTier2 className="text-small">
+        {/* The balance table (lane U fix round, F1; board 4, ask 1, ruled "(b)"): tier 1 keeps
+            What moved, which names every party; the table writes each party's change whole, its
+            bytes and items beside its CKB to the shannon, first of the evidence. It splits a
+            transaction's changes by party: with one party there is nothing to split, and its one
+            row restated the page (polish lane H2, one fact, once): its CKB is What moved's one
+            end, or the lede's where only the fee moved, its bytes the comment's common-knowledge
+            change */}
+        {activity && activity.participants.length > 1 && (
+          <BalanceChanges activity={activity} fee={tx.fee} compensation={compensation ?? null} />
+        )}
         <section className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,560px),1fr))] gap-x-12 gap-y-7">
           <div className="min-w-0">
             {/* the witnesses counted, each row its own size: the API states no total of their

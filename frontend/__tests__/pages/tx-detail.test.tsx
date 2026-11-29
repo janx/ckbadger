@@ -962,10 +962,12 @@ describe('TransactionDetailPage', () => {
         `${TX_HASH}: participant ckbDelta "abc"`
       );
       expect(within(moved).queryByTestId('tx-what-moved')).toBeNull();
-      // Balance changes keeps its heading; its body is one error, the table is gone
+      // Balance changes keeps its heading; its body is one error, the table is gone. Re-pinned on
+      // purpose (lane U fix round, F1): the table's tracks read the Net row's sum first, so the
+      // error is the model's own, naming the field (it was the bare BigInt's)
       expect(within(balance).getAllByTestId('activity-read-error')).toHaveLength(1);
       expect(within(balance).getByTestId('activity-read-error')).toHaveTextContent(
-        `Cannot read tx ${TX_HASH}: SyntaxError: Cannot convert abc to a BigInt`
+        `Cannot read tx ${TX_HASH}: ${TX_HASH}: participant ckbDelta "abc"`
       );
       expect(within(balance).queryByRole('table')).toBeNull();
       // The sections that do not read the activity render as always (re-pinned on purpose, lane
