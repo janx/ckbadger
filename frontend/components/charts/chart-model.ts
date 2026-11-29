@@ -759,8 +759,12 @@ function singleChart(
   if (definition.slug === 'epoch-time-length' && secondary) {
     const { fewest, most } = EPOCH_LENGTH_BOUNDS;
     for (const point of payload.data) {
-      const blocks = Number(point.value2);
-      if (!Number.isSafeInteger(blocks) || blocks < fewest || blocks > most)
+      // the count read exactly from its digits (no float between the API and the bound)
+      const held = exactUnsignedInteger(
+        point.value2 ?? '',
+        `${definition.slug} blocks of ${point.date}`
+      );
+      if (held < BigInt(fewest) || held > BigInt(most))
         throw new Error(
           `${definition.slug}: epoch ${point.date} holds ${point.value2} blocks, outside the consensus bounds ${fewest} – ${groupDigits(String(most))}`
         );
