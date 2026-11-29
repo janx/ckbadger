@@ -7,7 +7,7 @@ const chartMock = vi.fn(({ title }: { title: string }) => <div role="img" aria-l
 vi.mock('@/lib/api', () => ({
   api: {
     getEpochTimeLengthChart: vi.fn(),
-    getHardforks: vi.fn(),
+    getHardforkEvents: vi.fn(),
     getNetworkStats: vi.fn().mockResolvedValue({ syncStatus: { chartDataMayBeIncomplete: false } }),
   },
 }));
@@ -31,18 +31,15 @@ describe('EpochTimeLengthPage', () => {
         { date: '12293', value: '14040000' },
       ],
     });
-    vi.mocked(api.getHardforks).mockResolvedValue({
+    vi.mocked(api.getHardforkEvents).mockResolvedValue({
       network: 'mainnet',
       consensusFeatures: [
         { rfc: '0029', activationEpoch: 0 },
         { rfc: '0032', activationEpoch: 5414 },
         { rfc: '0049', activationEpoch: 12293 },
       ],
-      scriptDeployments: [],
       tipEpoch: 13000,
       tipBlock: 19000000,
-      genesisTimestampMs: null,
-      tipTimestampMs: null,
       events: [
         {
           id: 'mirana-2021',

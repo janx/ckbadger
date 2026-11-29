@@ -915,6 +915,735 @@ async fn hardforks_exposes_earliest_indexed_code_cell_per_named_script_version()
     );
 }
 
+/// The Type ID type script of the fixtures' binding tests: `type`, TYPE_ID's
+/// code hash, `args`; its hash is the reference a script names by `type`.
+fn type_id_script(args: &[u8]) -> ([u8; 32], Vec<u8>) {
+    let code_hash: [u8; 32] =
+        hex::decode("00000000000000000000000000000000000000000000000000545950455f4944")
+            .unwrap()
+            .try_into()
+            .unwrap();
+    (code_hash, args.to_vec())
+}
+
+/// One indexed block of the binding fixtures: its header (`timestamp`, `epoch`).
+fn put_binding_fixture_header(batch: &mut StoreBatch, block: i64, timestamp: i64, epoch: i64) {
+    batch.put_block_header(
+        block,
+        &CachedBlockHeader {
+            hash: vec![block as u8; 32],
+            timestamp,
+            epoch_number: epoch,
+            epoch_index: 0,
+            epoch_length: 1800,
+            dao: vec![0; 32],
+            transactions_count: 4,
+            uncles_count: 0,
+            proposals_count: 0,
+            compact_target: 0,
+            miner_lock_hash: None,
+            cycles: None,
+            chain_time_ms: timestamp,
+        },
+    );
+}
+
+/// One code cell of the binding fixtures: `binary` at `tx:output`, created by
+/// the transaction at `tx_index` of `block`, under `type_script` or none.
+#[allow(clippy::too_many_arguments)]
+fn put_binding_fixture_code_cell(
+    batch: &mut StoreBatch,
+    binary: &[u8],
+    block: i64,
+    tx: &[u8],
+    tx_index: u32,
+    output: i16,
+    timestamp: i64,
+    type_script: Option<&([u8; 32], Vec<u8>)>,
+) {
+    batch.put_cell(
+        tx,
+        output,
+        &LiveCellInfo {
+            capacity: 10_000_000_000,
+            lock_code_hash: [0x20; 32],
+            lock_hash_type: 1,
+            lock_args: vec![],
+            type_code_hash: type_script.map(|(code_hash, _)| *code_hash),
+            type_hash_type: type_script.map(|_| 1),
+            type_args: type_script.map(|(_, args)| args.clone()),
+            data_size: 32,
+            udt_amount: None,
+            data_hash: Some(binary.try_into().unwrap()),
+        },
+        block,
+    );
+    batch.put_cell_by_data_hash(
+        binary,
+        block,
+        tx,
+        output,
+        code_cell_place(tx_index, timestamp),
+    );
+}
+
+/// Polish lane H3 (board 6, ask 1, (a)): the `type` lane is the chain's. A
+/// known version stands on it at each block where it was bound to a Type ID,
+/// read from the store's own record (`ScriptVersionInfo.type_id_deployments`,
+/// written inline by the indexer and undone with its block), each binding with
+/// the code cell that made it: its transaction, its block's time and epoch. A
+/// version bound twice has two bindings; a version the registry declares under
+/// no hash type has a lane once it is bound; a version the registry declares
+/// under `type` by a reference that is no Type ID (a generic type script) has
+/// no binding. The `type` lane counts the versions with a binding (it counted
+/// the registry's `type` declarations: here three, the bound ones are two).
+#[tokio::test]
+async fn hardforks_places_a_known_version_at_each_block_it_was_bound_to_a_type_id() {
+    let store = test_store();
+    let family_id = "bound-lock";
+    let type_id = type_id_script(&[0x01; 32]);
+    let type_id_hash = ckbadger_common::script_hash(&type_id.0, 1, &type_id.1).to_vec();
+    // a generic type script (not TYPE_ID): a `type` reference with no binding
+    let generic = ([0x6e; 32], vec![0x02; 8]);
+    let generic_hash = ckbadger_common::script_hash(&generic.0, 1, &generic.1).to_vec();
+    let other_generic_hash = vec![0x6f; 32];
+    let (v1, v2, v3, v4) = (
+        vec![0x31; 32],
+        vec![0x32; 32],
+        vec![0x33; 32],
+        vec![0x34; 32],
+    );
+    let (tx_a, tx_b, tx_c, tx_copy, tx_g, tx_h) = (
+        vec![0xa1; 32],
+        vec![0xb1; 32],
+        vec![0xc1; 32],
+        vec![0xd1; 32],
+        vec![0xe1; 32],
+        vec![0xf1; 32],
+    );
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_script_family(
+        family_id,
+        &ScriptFamilyInfo {
+            family_id: family_id.into(),
+            name: "Bound Lock".into(),
+            versions_count: 4,
+            ..Default::default()
+        },
+    );
+    for (version, name, registered, bindings) in [
+        // registered by its Type ID; bound at 10, then again at 30 after v2
+        (
+            &v1,
+            "Bound Lock v1",
+            vec![(type_id_hash.clone(), 1u8)],
+            vec![(type_id_hash.clone(), 10i64), (type_id_hash.clone(), 30)],
+        ),
+        // registered under no hash type, bound at 20
+        (
+            &v2,
+            "Bound Lock v2",
+            vec![],
+            vec![(type_id_hash.clone(), 20)],
+        ),
+        // registered by `type` through generic type scripts: never bound
+        (
+            &v3,
+            "Bound Lock v3",
+            vec![(generic_hash.clone(), 1)],
+            vec![],
+        ),
+        (
+            &v4,
+            "Bound Lock v4",
+            vec![(other_generic_hash.clone(), 1)],
+            vec![],
+        ),
+    ] {
+        batch.put_script_version(
+            version,
+            &ScriptVersionInfo {
+                version_hash: version.clone(),
+                family_id: Some(family_id.into()),
+                name: Some(name.into()),
+                registered_references: registered,
+                type_id_deployments: bindings,
+                ..Default::default()
+            },
+        );
+    }
+    for (block, timestamp, epoch) in [
+        (0, 1_573_852_190_812i64, 0i64),
+        (10, 1_600_000_000_000, 7),
+        (12, 1_600_000_100_000, 7),
+        (15, 1_600_000_200_000, 8),
+        (20, 1_650_000_000_000, 9),
+        (30, 1_700_000_000_000, 11),
+    ] {
+        put_binding_fixture_header(&mut batch, block, timestamp, epoch);
+    }
+    // v1 under the Type ID at 10 (the block's second transaction), a plain
+    // copy of it earlier in the same block (its first transaction, no type
+    // script: no binding, so the pairing must read which of the two is under
+    // the Type ID), under the Type ID again at 30 (output 2 of the block's
+    // first transaction)
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &v1,
+        10,
+        &tx_a,
+        1,
+        0,
+        1_600_000_000_000,
+        Some(&type_id),
+    );
+    put_binding_fixture_code_cell(&mut batch, &v1, 10, &tx_copy, 0, 0, 1_600_000_000_000, None);
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &v1,
+        30,
+        &tx_c,
+        0,
+        2,
+        1_700_000_000_000,
+        Some(&type_id),
+    );
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &v2,
+        20,
+        &tx_b,
+        3,
+        1,
+        1_650_000_000_000,
+        Some(&type_id),
+    );
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &v3,
+        15,
+        &tx_g,
+        0,
+        0,
+        1_600_000_200_000,
+        Some(&generic),
+    );
+    put_binding_fixture_code_cell(&mut batch, &v4, 15, &tx_h, 1, 0, 1_600_000_200_000, None);
+    batch.commit().unwrap();
+
+    let mut config = test_config(store);
+    let rpc = MockServer::start().await;
+    mount_consensus_rpc(&rpc, mainnet_get_consensus_result()).await;
+    config.ckb_rpc_url = rpc.uri();
+    let app = create_router(config).await;
+    let (status, body) = get_json(&app, "/hardforks").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // fix round 2 (READ-H3-2 R3): `/hardforks/events` answers the head of
+    // `/hardforks`, field for field, from the one computation
+    let (status, events) = get_json(&app, "/hardforks/events").await;
+    assert_eq!(status, StatusCode::OK, "{events}");
+    let head_keys = [
+        "network",
+        "tipEpoch",
+        "tipBlock",
+        "events",
+        "consensusFeatures",
+    ];
+    let mut keys: Vec<&str> = events
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    let mut expected = head_keys.to_vec();
+    expected.sort_unstable();
+    assert_eq!(keys, expected, "{events}");
+    for key in head_keys {
+        assert_eq!(events[key], body[key], "{key}: {events} vs {body}");
+    }
+    let hex32 = |bytes: &[u8]| format!("0x{}", hex::encode(bytes));
+    let binding =
+        |block: i64, timestamp: i64, epoch: i64, tx: &[u8], tx_index: i64, output: i64| {
+            serde_json::json!({
+                "typeIdHash": hex32(&type_id_hash),
+                "blockNumber": block,
+                "timestampMs": timestamp,
+                "epochNumber": epoch,
+                "txHash": hex32(tx),
+                "txIndex": tx_index,
+                "outputIndex": output,
+                // fix round (READ-H3 H7): the registry names T1 for the
+                // family (v1's registered form), so each binding says so
+                "registeredForFamily": true,
+            })
+        };
+    let marks = body["scriptDeployments"].as_array().unwrap();
+    let of = |version: &[u8]| {
+        marks
+            .iter()
+            .find(|mark| mark["versionHash"] == hex32(version))
+            .unwrap_or_else(|| panic!("no mark for {}: {body}", hex32(version)))
+    };
+    assert_eq!(
+        of(&v1)["typeIdBindings"],
+        serde_json::json!([
+            binding(10, 1_600_000_000_000, 7, &tx_a, 1, 0),
+            binding(30, 1_700_000_000_000, 11, &tx_c, 0, 2),
+        ]),
+        "a version bound twice has two bindings, in chain order: {body}"
+    );
+    assert_eq!(
+        of(&v2)["typeIdBindings"],
+        serde_json::json!([binding(20, 1_650_000_000_000, 9, &tx_b, 3, 1)]),
+        "{body}"
+    );
+    assert_eq!(of(&v2)["hashTypes"], serde_json::json!([]), "{body}");
+    for unbound in [&v3, &v4] {
+        assert_eq!(
+            of(unbound)["typeIdBindings"],
+            serde_json::json!([]),
+            "{body}"
+        );
+        assert_eq!(
+            of(unbound)["hashTypes"],
+            serde_json::json!(["type"]),
+            "{body}"
+        );
+    }
+    assert_eq!(body["hashTypeLanes"][0]["hashType"], "type", "{body}");
+    assert_eq!(
+        body["hashTypeLanes"][0]["knownVersions"], 2,
+        "the type lane counts the versions bound to a Type ID: {body}"
+    );
+}
+
+/// Polish lane H3, fix round (READ-H3 H1, the blocker): a dot is a binding
+/// only where the Type ID STARTS running the version. The store's
+/// `type_id_deployments` gets an entry every time a Type ID's code cell is
+/// created, also when the same code is re-created to change the cell's lock
+/// or capacity; the first round sent each entry as a binding. Under one Type
+/// ID, in chain order (block, transaction index): v1 at 10 (its first code: a
+/// binding), v1 at 12 re-created by the transaction that consumed the cell of
+/// 10 (no binding), v2 at 15 (a change: a binding), a version of no family at
+/// 17, v1 at 20 (a return to an earlier version: a binding), v1 at 30 after
+/// the Type ID cell of 20 was consumed at 25 by a transaction that left no
+/// code cell (the Type ID ran no code in between: a binding), v1 at 32
+/// re-created by the transaction that consumed the cell of 30 (no binding).
+#[tokio::test]
+async fn hardforks_draws_a_binding_only_where_the_type_id_starts_running_the_version() {
+    let store = test_store();
+    let type_id = type_id_script(&[0x0b; 32]);
+    let type_id_hash = ckbadger_common::script_hash(&type_id.0, 1, &type_id.1).to_vec();
+    let (v1, v2, unknown) = (vec![0x61; 32], vec![0x62; 32], vec![0x63; 32]);
+    let tx = |block: u8| vec![block; 32];
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_script_family(
+        "upgraded",
+        &ScriptFamilyInfo {
+            family_id: "upgraded".into(),
+            name: "Upgraded Lock".into(),
+            versions_count: 2,
+            ..Default::default()
+        },
+    );
+    for (version, family, entries) in [
+        (&v1, Some("upgraded"), vec![10i64, 12, 20, 30, 32]),
+        (&v2, Some("upgraded"), vec![15]),
+        (&unknown, None, vec![17]),
+    ] {
+        batch.put_script_version(
+            version,
+            &ScriptVersionInfo {
+                version_hash: version.clone(),
+                family_id: family.map(str::to_string),
+                name: family.map(|_| "Upgraded Lock".to_string()),
+                type_id_deployments: entries
+                    .into_iter()
+                    .map(|block| (type_id_hash.clone(), block))
+                    .collect(),
+                ..Default::default()
+            },
+        );
+    }
+    put_binding_fixture_header(&mut batch, 0, 1_573_852_190_812, 0);
+    for (block, version, tx_index) in [
+        (10i64, &v1, 0u32),
+        (12, &v1, 1),
+        (15, &v2, 0),
+        (17, &unknown, 0),
+        (20, &v1, 0),
+        (30, &v1, 0),
+        (32, &v1, 2),
+    ] {
+        let timestamp = 1_600_000_000_000 + block * 1_000;
+        put_binding_fixture_header(&mut batch, block, timestamp, block);
+        put_binding_fixture_code_cell(
+            &mut batch,
+            version,
+            block,
+            &tx(block as u8),
+            tx_index,
+            0,
+            timestamp,
+            Some(&type_id),
+        );
+    }
+    // the consumptions that decide a same-version successor: 10's cell by 12's
+    // transaction, 20's by a transaction at 25, 30's by 32's transaction
+    for (created, consumed_at, consumer_index) in [(10i64, 12i64, 1i32), (20, 25, 0), (30, 32, 2)] {
+        batch.put_consumed_cell_meta(&tx(created as u8), 0, created, consumed_at, consumer_index);
+    }
+    batch.commit().unwrap();
+
+    let mut config = test_config(store);
+    let rpc = MockServer::start().await;
+    mount_consensus_rpc(&rpc, mainnet_get_consensus_result()).await;
+    config.ckb_rpc_url = rpc.uri();
+    let app = create_router(config).await;
+    let (status, body) = get_json(&app, "/hardforks").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let blocks_of = |version: &[u8]| -> Vec<i64> {
+        body["scriptDeployments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|mark| mark["versionHash"] == format!("0x{}", hex::encode(version)))
+            .unwrap_or_else(|| panic!("no mark for 0x{}: {body}", hex::encode(version)))
+            ["typeIdBindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|binding| binding["blockNumber"].as_i64().unwrap())
+            .collect()
+    };
+    assert_eq!(blocks_of(&v1), vec![10, 20, 30], "{body}");
+    assert_eq!(blocks_of(&v2), vec![15], "{body}");
+    // (READ-H3 H7) the family registers no Type ID: no binding is to one the
+    // registry names for it
+    for mark in body["scriptDeployments"].as_array().unwrap() {
+        for binding in mark["typeIdBindings"].as_array().unwrap() {
+            assert_eq!(binding["registeredForFamily"], false, "{body}");
+        }
+    }
+    assert_eq!(body["hashTypeLanes"][0]["knownVersions"], 2, "{body}");
+}
+
+/// Polish lane H3, fix round (H1, found by the lane after the first fix): the
+/// indexer writes ONE entry a version, Type ID and block, however many code
+/// cells of the version the block created under the Type ID; what the Type ID
+/// held just before an entry is the LAST code cell under it, not the first of
+/// the entry before's block. Under one Type ID, in chain order (block,
+/// transaction index): v1 at 10 tx 0 (its first code: a binding) and tx 1 (the
+/// same code re-created in the block); v1 at 20 consuming 10's tx 1 cell (a
+/// re-creation, no binding); v2 at 30 tx 0 (a change) and v1 at 30 tx 1 (a
+/// return); v1 at 40 (a re-creation); v2 at 50 tx 0, v1 at 50 tx 1, v2 at 50
+/// tx 2 (a change, a return, a return: three bindings in one block; the entry
+/// of v2 at 50 stands for tx 0 and tx 2); v2 at 60 consuming 50's tx 2 cell (a
+/// re-creation). The entry-by-entry reading drew v1 at 20 and v2 at 60 and
+/// missed v2's return at 50 tx 2.
+#[tokio::test]
+async fn hardforks_reads_every_code_cell_a_block_created_under_the_type_id() {
+    let store = test_store();
+    let type_id = type_id_script(&[0x0c; 32]);
+    let type_id_hash = ckbadger_common::script_hash(&type_id.0, 1, &type_id.1).to_vec();
+    let (v1, v2) = (vec![0x71; 32], vec![0x72; 32]);
+    let tx = |block: i64, index: u32| {
+        let mut hash = vec![block as u8; 32];
+        hash[0] = 0xa0 + index as u8;
+        hash
+    };
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_script_family(
+        "recreated",
+        &ScriptFamilyInfo {
+            family_id: "recreated".into(),
+            name: "Recreated Lock".into(),
+            versions_count: 2,
+            ..Default::default()
+        },
+    );
+    for (version, entries) in [(&v1, vec![10i64, 20, 30, 40, 50]), (&v2, vec![30, 50, 60])] {
+        batch.put_script_version(
+            version,
+            &ScriptVersionInfo {
+                version_hash: version.clone(),
+                family_id: Some("recreated".into()),
+                name: Some("Recreated Lock".into()),
+                type_id_deployments: entries
+                    .into_iter()
+                    .map(|block| (type_id_hash.clone(), block))
+                    .collect(),
+                ..Default::default()
+            },
+        );
+    }
+    put_binding_fixture_header(&mut batch, 0, 1_573_852_190_812, 0);
+    let cells = [
+        (10i64, 0u32, &v1),
+        (10, 1, &v1),
+        (20, 0, &v1),
+        (30, 0, &v2),
+        (30, 1, &v1),
+        (40, 0, &v1),
+        (50, 0, &v2),
+        (50, 1, &v1),
+        (50, 2, &v2),
+        (60, 0, &v2),
+    ];
+    for (block, tx_index, version) in cells {
+        let timestamp = 1_600_000_000_000 + block * 1_000;
+        put_binding_fixture_header(&mut batch, block, timestamp, block);
+        put_binding_fixture_code_cell(
+            &mut batch,
+            version,
+            block,
+            &tx(block, tx_index),
+            tx_index,
+            0,
+            timestamp,
+            Some(&type_id),
+        );
+    }
+    // each Type ID cell consumed by the transaction that creates the next one
+    for (cell, next) in cells.iter().zip(cells.iter().skip(1)) {
+        batch.put_consumed_cell_meta(&tx(cell.0, cell.1), 0, cell.0, next.0, next.1 as i32);
+    }
+    batch.commit().unwrap();
+
+    let mut config = test_config(store);
+    let rpc = MockServer::start().await;
+    mount_consensus_rpc(&rpc, mainnet_get_consensus_result()).await;
+    config.ckb_rpc_url = rpc.uri();
+    let app = create_router(config).await;
+    let (status, body) = get_json(&app, "/hardforks").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let bindings_of = |version: &[u8]| -> Vec<(i64, i64, String)> {
+        body["scriptDeployments"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|mark| mark["versionHash"] == format!("0x{}", hex::encode(version)))
+            .unwrap_or_else(|| panic!("no mark for 0x{}: {body}", hex::encode(version)))
+            ["typeIdBindings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|binding| {
+                (
+                    binding["blockNumber"].as_i64().unwrap(),
+                    binding["txIndex"].as_i64().unwrap(),
+                    binding["txHash"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    };
+    let at = |block: i64, index: u32| {
+        (
+            block,
+            i64::from(index),
+            format!("0x{}", hex::encode(tx(block, index))),
+        )
+    };
+    assert_eq!(
+        bindings_of(&v1),
+        vec![at(10, 0), at(30, 1), at(50, 1)],
+        "{body}"
+    );
+    assert_eq!(
+        bindings_of(&v2),
+        vec![at(30, 0), at(50, 0), at(50, 2)],
+        "{body}"
+    );
+}
+
+/// Polish lane H3: a binding the store records is a code cell the indexer saw
+/// under that Type ID at that block. A binding with no such code cell is no
+/// state a sync leaves: the route refuses, naming the version, the Type ID and
+/// the block. Fix round 2 (READ-H3-2 R3): the refusal is the lanes' alone;
+/// `/hardforks/events`, what chart pages and an activation block's page read,
+/// still answers the events.
+#[tokio::test]
+async fn hardforks_refuses_a_type_id_binding_without_its_code_cell() {
+    let store = test_store();
+    let type_id = type_id_script(&[0x01; 32]);
+    let type_id_hash = ckbadger_common::script_hash(&type_id.0, 1, &type_id.1).to_vec();
+    let version = vec![0x41; 32];
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_script_family(
+        "lost",
+        &ScriptFamilyInfo {
+            family_id: "lost".into(),
+            name: "Lost Lock".into(),
+            versions_count: 1,
+            ..Default::default()
+        },
+    );
+    batch.put_script_version(
+        &version,
+        &ScriptVersionInfo {
+            version_hash: version.clone(),
+            family_id: Some("lost".into()),
+            name: Some("Lost Lock".into()),
+            type_id_deployments: vec![(type_id_hash.clone(), 25)],
+            ..Default::default()
+        },
+    );
+    for (block, timestamp) in [
+        (0, 1_573_852_190_812i64),
+        (10, 1_600_000_000_000),
+        (25, 1_650_000_000_000),
+    ] {
+        put_binding_fixture_header(&mut batch, block, timestamp, 3);
+    }
+    // its first code cell, a plain one at 10; nothing under the Type ID at 25
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &version,
+        10,
+        &[0xa2; 32],
+        0,
+        0,
+        1_600_000_000_000,
+        None,
+    );
+    batch.commit().unwrap();
+
+    let mut config = test_config(store);
+    let rpc = MockServer::start().await;
+    mount_consensus_rpc(&rpc, mainnet_get_consensus_result()).await;
+    config.ckb_rpc_url = rpc.uri();
+    let app = create_router(config).await;
+    let (status, body) = get_json(&app, "/hardforks").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    let message = body["message"].as_str().unwrap();
+    for part in [
+        format!("0x{}", hex::encode(&version)),
+        format!("0x{}", hex::encode(&type_id_hash)),
+        "block=25".to_string(),
+    ] {
+        assert!(message.contains(&part), "{part} not in {message}");
+    }
+    let (status, events) = get_json(&app, "/hardforks/events").await;
+    assert_eq!(status, StatusCode::OK, "{events}");
+    assert_eq!(events["tipBlock"], 25, "{events}");
+    let ids: Vec<&str> = events["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 2, "{events}");
+    for lanes in [
+        "scriptDeployments",
+        "hashTypeLanes",
+        "liveUse",
+        "referencedEver",
+    ] {
+        assert!(events.get(lanes).is_none(), "{lanes} in {events}");
+    }
+}
+
+/// Polish lane H3, fix round (READ-H3 H6): a binding is paired with its code
+/// cell by the one pairing a script's history uses too, and the pairing is
+/// checked: the code index's cell in the binding's block must stand under the
+/// Type ID (its payload's type script). A lone row whose cell is a plain copy
+/// pairs with nothing, and a row whose cell the append-only store does not
+/// hold is refused: each an error naming the version, the Type ID and the
+/// block or out point (the first pairing took a lone row unchecked, and a test
+/// pinned it with a row that had no cell).
+#[tokio::test]
+async fn hardforks_checks_each_binding_against_its_code_cell() {
+    let type_id = type_id_script(&[0x05; 32]);
+    let type_id_hash = ckbadger_common::script_hash(&type_id.0, 1, &type_id.1).to_vec();
+    let version = vec![0x51; 32];
+    let first_tx = vec![0x52; 32];
+    let bound_tx = vec![0x53; 32];
+    // (the binding block's one code cell: under no type script, or no cell at all)
+    for written in [Some(None), None] {
+        let store = test_store();
+        let mut batch = StoreBatch::new(store.as_ref());
+        batch.put_script_family(
+            "indexed",
+            &ScriptFamilyInfo {
+                family_id: "indexed".into(),
+                name: "Indexed Lock".into(),
+                versions_count: 1,
+                ..Default::default()
+            },
+        );
+        batch.put_script_version(
+            &version,
+            &ScriptVersionInfo {
+                version_hash: version.clone(),
+                family_id: Some("indexed".into()),
+                name: Some("Indexed Lock".into()),
+                type_id_deployments: vec![(type_id_hash.clone(), 20)],
+                ..Default::default()
+            },
+        );
+        for (block, timestamp) in [
+            (0, 1_573_852_190_812i64),
+            (10, 1_600_000_000_000),
+            (20, 1_650_000_000_000),
+        ] {
+            put_binding_fixture_header(&mut batch, block, timestamp, 4);
+        }
+        put_binding_fixture_code_cell(
+            &mut batch,
+            &version,
+            10,
+            &first_tx,
+            0,
+            0,
+            1_600_000_000_000,
+            None,
+        );
+        match written {
+            Some(type_script) => put_binding_fixture_code_cell(
+                &mut batch,
+                &version,
+                20,
+                &bound_tx,
+                2,
+                3,
+                1_650_000_000_000,
+                type_script,
+            ),
+            None => batch.put_cell_by_data_hash(
+                &version,
+                20,
+                &bound_tx,
+                3,
+                code_cell_place(2, 1_650_000_000_000),
+            ),
+        }
+        batch.commit().unwrap();
+
+        let mut config = test_config(store);
+        let rpc = MockServer::start().await;
+        mount_consensus_rpc(&rpc, mainnet_get_consensus_result()).await;
+        config.ckb_rpc_url = rpc.uri();
+        let app = create_router(config).await;
+        let (status, body) = get_json(&app, "/hardforks").await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+        let message = body["message"].as_str().unwrap();
+        let expected = match written {
+            Some(_) => format!(
+                "Type ID binding has no code cell: version=0x{} type_id=0x{} block=20",
+                hex::encode(&version),
+                hex::encode(&type_id_hash)
+            ),
+            None => format!(
+                "code index row names a cell the append-only store does not hold: version=0x{} block=20 outpoint=0x{}:3",
+                hex::encode(&version),
+                hex::encode(&bound_tx)
+            ),
+        };
+        assert!(message.contains(&expected), "{expected} not in {message}");
+    }
+}
+
 #[tokio::test]
 async fn test_hardforks_endpoint_marks_activated_and_fills_activation_block() {
     let core_store = test_store();
@@ -5562,9 +6291,13 @@ async fn redesign_fork_detail_reads_retained_orphan_blocks_and_transactions() {
 }
 
 /// CH-41: the Hardforks page's VM lanes say, per reference hash_type
-/// (type / data1 / data2 / data), how many registered script versions are
-/// referenced that way and how many live cells reference them — from the
-/// registry's reference forms and their persisted per-form live counters.
+/// (type / data1 / data2 / data), how many known script versions the lane
+/// holds and how many live cells reference them, both counts of the one set
+/// the lane draws (polish lane H3, fix round, READ-H3 H4): on a data lane the
+/// versions the registry pins with that hash type and the live cells of
+/// those forms; on `type` the versions bound to a Type ID and the live cells
+/// naming those Type IDs (it counted the registry's `type` forms, so a lane
+/// with no version beside 7 live references read "7 · no known script yet").
 #[tokio::test]
 async fn hardforks_counts_live_references_and_known_versions_per_hash_type() {
     use ckbadger_store::ScriptReferenceInfo;
@@ -5598,8 +6331,37 @@ async fn hardforks_counts_live_references_and_known_versions_per_hash_type() {
             },
         );
     }
+    // a third version, registered under no hash type, bound to a Type ID at 30
+    let type_id = type_id_script(&[0x0d; 32]);
+    let bound_type_id = ckbadger_common::script_hash(&type_id.0, 1, &type_id.1).to_vec();
+    let bound = vec![0x03; 32];
+    batch.put_script_version(
+        &bound,
+        &ScriptVersionInfo {
+            version_hash: bound.clone(),
+            family_id: Some("lanes".into()),
+            type_id_deployments: vec![(bound_type_id.clone(), 30)],
+            ..Default::default()
+        },
+    );
+    put_binding_fixture_header(&mut batch, 0, 1_573_852_190_812, 0);
+    put_binding_fixture_header(&mut batch, 30, 1_650_000_000_000, 9);
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &bound,
+        30,
+        &[0x30; 32],
+        0,
+        0,
+        1_650_000_000_000,
+        Some(&type_id),
+    );
     batch.commit().unwrap();
-    for (hash_type, reference, lock_live, type_live) in [(1u8, &ref_a, 5, 2), (2u8, &ref_b, 3, 0)] {
+    for (hash_type, reference, lock_live, type_live) in [
+        (1u8, &ref_a, 5, 2),
+        (2u8, &ref_b, 3, 0),
+        (1u8, &bound_type_id, 8, 3),
+    ] {
         store
             .put_script_reference_info_direct(
                 hash_type,
@@ -5623,16 +6385,215 @@ async fn hardforks_counts_live_references_and_known_versions_per_hash_type() {
     let app = create_router(config).await;
     let (status, body) = get_json(&app, "/hardforks").await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    // Re-pinned (polish lane H3, (a)): the `type` lane's versions are the
+    // ones bound to a Type ID (the chain's record); the two declared under
+    // `type` by the registry were never bound, so the lane counts the third
+    // only (it counted 2). Re-pinned (fix round, H4): its live references are
+    // the live cells naming the Type ID it was bound to, 11 (they were the
+    // registry's `type` forms', 7, beside no version).
     assert_eq!(
         body["hashTypeLanes"],
         serde_json::json!([
-            {"hashType": "type", "knownVersions": 2, "liveReferences": "7"},
+            {"hashType": "type", "knownVersions": 1, "liveReferences": "11"},
             {"hashType": "data1", "knownVersions": 1, "liveReferences": "3"},
             {"hashType": "data2", "knownVersions": 0, "liveReferences": "0"},
             {"hashType": "data", "knownVersions": 0, "liveReferences": "0"},
         ]),
         "{body}"
     );
+}
+
+/// Polish lane H3 (board 6, ask 1, (c)): today's use is a present-tense
+/// sentence beside the lanes, never a dot on them. `liveUse` says, per hash
+/// type, how many known versions live cells run with it at the response's tip
+/// (every observed reference form with a live cell resolved to what it runs by
+/// the one resolver, as lane O's reverted `liveHashTypes` did), and how many
+/// such forms run one of several binaries, a known one among them, so no one
+/// version (counted apart, never as a version). A version deployed at genesis
+/// that live cells run by data1 counts under data1 today (lane O's case); no
+/// deployment marker carries today's use, so nothing on the lanes can draw it.
+#[tokio::test]
+async fn hardforks_states_todays_use_of_the_known_versions_by_hash_type() {
+    use ckbadger_store::ScriptReferenceInfo;
+
+    let store = test_store();
+    let type_id = type_id_script(&[0x07; 32]);
+    let ref_a = ckbadger_common::script_hash(&type_id.0, 1, &type_id.1).to_vec();
+    let (v1, v2, v3, v4, unknown, unknown_two) = (
+        vec![0x01; 32],
+        vec![0x02; 32],
+        vec![0x03; 32],
+        vec![0x04; 32],
+        vec![0x05; 32],
+        vec![0x06; 32],
+    );
+    let (ref_c, ref_g) = (vec![0xc1; 32], vec![0x9a; 32]);
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_script_family(
+        "today",
+        &ScriptFamilyInfo {
+            family_id: "today".into(),
+            name: "Today".into(),
+            versions_count: 4,
+            ..Default::default()
+        },
+    );
+    for (version, registered, bindings) in [
+        // bound to a Type ID at 5; live cells name the Type ID
+        (&v1, vec![(ref_a.clone(), 1u8)], vec![(ref_a.clone(), 5i64)]),
+        // registered by data1; live cells use it so
+        (&v2, vec![(v2.clone(), 2u8)], vec![]),
+        // deployed at genesis, registered under no hash type; live cells use
+        // it by data1 and by data
+        (&v3, vec![], vec![]),
+        // run through a generic type reference whose live code cells hold it
+        // and a binary of no family
+        (&v4, vec![], vec![]),
+    ] {
+        batch.put_script_version(
+            version,
+            &ScriptVersionInfo {
+                version_hash: version.clone(),
+                family_id: Some("today".into()),
+                registered_references: registered,
+                type_id_deployments: bindings,
+                ..Default::default()
+            },
+        );
+    }
+    batch.put_script_version(
+        &unknown,
+        &ScriptVersionInfo {
+            version_hash: unknown.clone(),
+            ..Default::default()
+        },
+    );
+    put_binding_fixture_header(&mut batch, 0, 1_573_852_190_812, 0);
+    put_binding_fixture_header(&mut batch, 5, 1_700_000_000_000, 9);
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &v3,
+        0,
+        &[0x30; 32],
+        0,
+        0,
+        1_573_852_190_812,
+        None,
+    );
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &v1,
+        5,
+        &[0x10; 32],
+        0,
+        0,
+        1_700_000_000_000,
+        Some(&type_id),
+    );
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &v2,
+        5,
+        &[0x20; 32],
+        1,
+        0,
+        1_700_000_000_000,
+        None,
+    );
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &v4,
+        5,
+        &[0x40; 32],
+        2,
+        0,
+        1_700_000_000_000,
+        None,
+    );
+    batch.put_live_code_cell(&ref_g, &[0x40; 32], 0, &generic_code_cell_row(&v4));
+    batch.put_live_code_cell(&ref_g, &[0x60; 32], 0, &generic_code_cell_row(&unknown_two));
+    batch.commit().unwrap();
+    store
+        .put_script_reference_to_version_direct(1, &ref_a, &v1)
+        .unwrap();
+    for (hash_type, reference, lock_live, type_live) in [
+        (1u8, &ref_a, 5, 2),
+        (2u8, &v2, 3, 0),
+        (2u8, &v3, 1, 0),
+        (0u8, &v3, 4, 0),
+        // v1 by data2 once, in a cell spent since: no live use today, a use ever
+        (4u8, &v1, 0, 0),
+        (1u8, &ref_g, 2, 0),
+        // no live cell: runs nothing today
+        (1u8, &ref_c, 0, 0),
+        // a binary of no family: no known version
+        (2u8, &unknown, 9, 0),
+    ] {
+        store
+            .put_script_reference_info_direct(
+                hash_type,
+                reference,
+                &ScriptReferenceInfo {
+                    reference_hash: reference.clone(),
+                    hash_type,
+                    lock_cells_count: lock_live + 1,
+                    lock_live_cells_count: lock_live,
+                    type_cells_count: type_live,
+                    type_live_cells_count: type_live,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+    let mut config = test_config(store);
+    let rpc = MockServer::start().await;
+    mount_consensus_rpc(&rpc, mainnet_get_consensus_result()).await;
+    config.ckb_rpc_url = rpc.uri();
+    let app = create_router(config).await;
+    let (status, body) = get_json(&app, "/hardforks").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["tipBlock"], 5,
+        "today is the tip it was read at: {body}"
+    );
+    assert_eq!(
+        body["liveUse"],
+        serde_json::json!([
+            {"hashType": "type", "knownVersions": 1, "severalReferences": 1},
+            {"hashType": "data1", "knownVersions": 2, "severalReferences": 0},
+            {"hashType": "data2", "knownVersions": 0, "severalReferences": 0},
+            {"hashType": "data", "knownVersions": 1, "severalReferences": 0},
+        ]),
+        "{body}"
+    );
+    // Polish lane H3, fix round (READ-H3 H2): what cells have ever done, for
+    // a card's "yet": per data hash type, the known versions some cell, live
+    // or spent, has referenced with it (a data form names its own binary, and
+    // its cumulative cell counter never falls but with a rolled-back block):
+    // data2's v1 counts here and not today
+    assert_eq!(
+        body["referencedEver"],
+        serde_json::json!([
+            {"hashType": "data1", "knownVersions": 2},
+            {"hashType": "data2", "knownVersions": 1},
+            {"hashType": "data", "knownVersions": 1},
+        ]),
+        "{body}"
+    );
+    // nothing on the lanes reads today's use: the genesis version stays off
+    // the data1 lane (it is registered under no hash type and never bound)
+    for mark in body["scriptDeployments"].as_array().unwrap() {
+        assert!(mark.get("liveHashTypes").is_none(), "{mark}");
+    }
+    let v3_mark = body["scriptDeployments"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|mark| mark["versionHash"] == format!("0x{}", hex::encode(&v3)))
+        .unwrap();
+    assert_eq!(v3_mark["hashTypes"], serde_json::json!([]), "{body}");
+    assert_eq!(v3_mark["typeIdBindings"], serde_json::json!([]), "{body}");
+    assert_eq!(body["hashTypeLanes"][1]["knownVersions"], 1, "{body}");
 }
 
 /// Lane rd/api-lock-names: a day's script counts count each script by its

@@ -612,12 +612,20 @@ interface HardforkEvent {
   resources: HardforkResource[];
 }
 
-interface HardforkTimelineResponse {
+/**
+ * `/hardforks/events`: the hardfork events at the indexed tip, what a page that marks the editions
+ * needs (a chart, an activation block). One computation, also the head of `/hardforks`; the lanes'
+ * reads and refusals stay there (polish lane H3, fix round 2, READ-H3-2 R3).
+ */
+interface HardforkEventsResponse {
   network: string;
   tipEpoch: number;
   tipBlock: number;
   events: HardforkEvent[];
   consensusFeatures: Array<{ rfc: string; activationEpoch: number | null }>;
+}
+
+interface HardforkTimelineResponse extends HardforkEventsResponse {
   scriptDeployments: HardforkScriptDeployment[];
   /**
    * Round 3 (contracts R-B · R-10): header timestamps (ms) of block 0 and of `tipBlock` (raw, not
@@ -630,16 +638,80 @@ interface HardforkTimelineResponse {
    * so older consumers' fixtures still compile; the Hardforks page rejects a response without it.
    */
   hashTypeLanes?: HardforkHashTypeLaneF2[];
+  /**
+   * Polish lane H3 (board 6, ask 1, (c)): today's use of the known versions, at `tipBlock`, one
+   * entry a hash type in lane order. A present-tense fact beside the lanes, never drawn on them.
+   * Typed optional as `hashTypeLanes` is; the Hardforks page rejects a response without it.
+   */
+  liveUse?: HardforkLiveUse[];
+  /**
+   * Polish lane H3, fix round (READ-H3 H2): per data hash type in lane order (data1, data2, data),
+   * the known versions some cell, live or spent, has ever referenced with it: history, the fact a
+   * card's "yet" stands on. Typed optional as `liveUse` is; the page rejects a response without it.
+   */
+  referencedEver?: HardforkReferencedEver[];
+}
+
+/** The known versions some cell has ever referenced with one data hash type (READ-H3 H2). */
+export interface HardforkReferencedEver {
+  hashType: 'data1' | 'data2' | 'data';
+  knownVersions: number;
+}
+
+/** What live cells run of the known versions with one hash type, today (polish lane H3, (c)). */
+export interface HardforkLiveUse {
+  hashType: 'type' | 'data1' | 'data2' | 'data';
+  /** Known versions some live cell runs with this hash type at `tipBlock`. */
+  knownVersions: number;
+  /**
+   * References of this hash type with a live cell whose live code cells hold several binaries, a
+   * known one among them: they run no one version, and no version is counted for them.
+   */
+  severalReferences: number;
 }
 
 // --- F2 charts group (R11 contract) ---
-/** How the script registry's versions are referenced with one hash_type (CH-41). */
+/** The known script versions of one hash_type lane (CH-41). */
 export interface HardforkHashTypeLaneF2 {
   hashType: 'type' | 'data1' | 'data2' | 'data';
-  /** Registered versions with at least one registered reference form of this hash_type. */
+  /**
+   * `type`: the known versions ever bound to a Type ID (polish lane H3, the chain's record). A data
+   * hash type: the known versions with at least one registered reference form of it, deployed or
+   * not (one never deployed, or deployed before the hash type's edition, has no dot; READ-H3-2 R7).
+   */
   knownVersions: number;
-  /** Exact decimal: live cells whose lock or type references one of those forms. */
+  /**
+   * Exact decimal: live references, the locks and types of live cells that name one of the lane's
+   * forms, each counted (a cell whose lock and type both do counts twice; READ-H3-2 R2): on `type`
+   * the Type IDs the versions were bound to (whatever code each holds at the tip, if any), on a
+   * data hash type the registry's forms of it.
+   */
   liveReferences: string;
+}
+
+/**
+ * One binding of a known version to a Type ID (polish lane H3, (a)): a code cell where the Type ID
+ * starts running the version (its first code, a change, or a return to it; a same-code re-creation
+ * is none).
+ */
+export interface HardforkTypeIdBinding {
+  /** The Type ID's reference: the hash a script names with hash type `type`. */
+  typeIdHash: string;
+  blockNumber: number;
+  timestampMs: number;
+  epochNumber: number;
+  /**
+   * The transaction that created the binding's code cell (with its index and the cell's output):
+   * one block can hold two bindings of one version under one Type ID, each its own cell.
+   */
+  txHash: string;
+  txIndex: number;
+  outputIndex: number;
+  /**
+   * Whether the registry names this Type ID for the version's family (READ-H3 H7): anyone may bind
+   * a copy of a known binary to a Type ID of their own.
+   */
+  registeredForFamily: boolean;
 }
 
 export interface HardforkScriptDeployment {
@@ -652,8 +724,17 @@ export interface HardforkScriptDeployment {
   blockNumber: number;
   timestampMs: number;
   epochNumber: number;
-  /** F2 charts group (R2b-b contract, CH-40/42): the hash types the version is registered under. */
+  /**
+   * F2 charts group (R2b-b contract, CH-40/42): the hash types the version is registered under. The
+   * data lanes read their own; the type lane reads `typeIdBindings` (polish lane H3).
+   */
   hashTypes?: Array<'type' | 'data1' | 'data2' | 'data'>;
+  /**
+   * Polish lane H3 (a): every binding of the version to a Type ID, in chain order, where a Type ID
+   * starts running it (none when never bound). Typed optional as `hashTypes` is; the lanes refuse a
+   * deployment without it.
+   */
+  typeIdBindings?: HardforkTypeIdBinding[];
 }
 
 interface CursorQueryParams {
@@ -4604,6 +4685,7 @@ export type {
   RecentReorgResponse,
   HardforkResource,
   HardforkEvent,
+  HardforkEventsResponse,
   HardforkTimelineResponse,
   HardforkActivation,
   Activity,
@@ -5030,6 +5112,14 @@ export const api = {
     if (params.network) query.set('network', params.network);
     const queryString = query.toString();
     return fetchApi(`/hardforks${queryString ? `?${queryString}` : ''}`);
+  },
+
+  /** The hardfork events alone (`/hardforks/events`): for pages that only mark the editions. */
+  getHardforkEvents: (params: { network?: string } = {}): Promise<HardforkEventsResponse> => {
+    const query = new URLSearchParams();
+    if (params.network) query.set('network', params.network);
+    const queryString = query.toString();
+    return fetchApi(`/hardforks/events${queryString ? `?${queryString}` : ''}`);
   },
 
   getBlocks: (params: CursorQueryParams = {}): Promise<CursorPaginatedResponse<Block>> => {

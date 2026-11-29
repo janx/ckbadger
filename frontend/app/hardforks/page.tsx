@@ -8,11 +8,16 @@ import { ExternalLink } from '@/components/ui/external-link';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { api } from '@/lib/api';
 import { useActiveNetwork } from '@/hooks/useActiveNetwork';
-import { LANE_ORDER, VmLaneTimeline, dayStartMs } from '@/components/hardforks/vm-lane-timeline';
+import {
+  DATA_LANES,
+  LANE_ORDER,
+  VmLaneTimeline,
+  dayStartMs,
+} from '@/components/hardforks/vm-lane-timeline';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatExactDecimal } from '@/lib/exact-integer';
-import { cn, formatUtc8Date } from '@/lib/utils';
-import type { HardforkHashTypeLaneF2 } from '@/lib/api';
+import { cn } from '@/lib/utils';
+import type { HardforkHashTypeLaneF2, HardforkLiveUse } from '@/lib/api';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { formatCount } from '@/lib/format-count';
 import { isAwaited } from '@/lib/query-state';
@@ -78,47 +83,38 @@ function wholeDaysAfter(since: number, ms: number): number | null {
 const NOT_REACHED = 'The index has not reached this edition yet.';
 
 /**
- * What each edition changed for scripts, in plain words (CH-42), with the registry's facts: the
- * first script registered under data1 and how long data2 has waited (R2b-b `hashTypes`, R11).
- * Hierarchy v3 (H3): at most two sentences; that type-hash scripts moved to the new VM, and what
- * the Spawn syscalls do, are tier 2's (`HowHashTypePicksAVm`). An edition the index has not reached
- * (its `status`, the tip's epoch against the activation epoch) counts no days to the tip and says
- * so; a data1 script deployed before Mirana is dated, not counted back.
+ * What each edition changed for scripts, in plain words (CH-42). Hierarchy v3 (H3): at most two
+ * sentences; that type-hash scripts moved to the new VM, and what the Spawn syscalls do, are tier
+ * 2's (`HowHashTypePicksAVm`). An edition the index has not reached (its `status`, the tip's epoch
+ * against the activation epoch) counts no days to the tip and says so.
+ *
+ * Polish lane H3 (c), the cards say only what the page can know: Mirana's card no longer names
+ * "the first known script pinned with data1" (no store records when a reference form was first
+ * used; on mainnet a live cell has pinned the genesis Default Lock binary with data1 since seven
+ * days after Mirana, while the card named xUDT, "608 days later", the first data1 version the
+ * registry declares). Fix round (READ-H3 H2): Meepo's "yet, N days on" is a claim about history,
+ * so it stands on what cells have ever done (`referencedEver`: the known versions some cell, live
+ * or spent, has referenced with data2, the forms' cumulative cell counters), and says what it
+ * counts; it read today's live cells (`liveUse`), one block's state.
  */
 function editionStory(event: Edition, timeline: Timeline, tipMs: number | null): string {
-  const data2 = timeline.hashTypeLanes!.find((lane) => lane.hashType === 'data2');
-  if (!data2) throw new Error('hardfork timeline has no data2 lane');
+  const data2 = timeline.referencedEver!.find((ever) => ever.hashType === 'data2');
+  if (!data2) throw new Error('hardfork timeline does not say what cells did with data2');
   const since = dayStartMs(event.activationDate);
   const reached = event.status === 'activated';
   const notReached = reached ? '' : ` ${NOT_REACHED}`;
-  if (event.id === 'mirana-2021') {
-    const first = timeline.scriptDeployments
-      .filter((deployment) => deployment.hashTypes!.includes('data1'))
-      .sort((a, b) => a.timestampMs - b.timestampMs)[0];
-    return `Added CKB-VM version 1 and the hash type data1 to pin it.${
-      first ? ` ${firstData1(first, since)}` : ''
-    }${notReached}`;
-  }
+  if (event.id === 'mirana-2021')
+    return `Added CKB-VM version 1 and the hash type data1 to pin it.${notReached}`;
   if (event.id === 'meepo-2024') {
     if (data2.knownVersions > 0)
-      return `Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. ${data2.knownVersions.toLocaleString('en-US')} known script version${data2.knownVersions === 1 ? '' : 's'} use data2.${notReached}`;
+      return `Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. Cells have referenced ${data2.knownVersions.toLocaleString('en-US')} known script ${data2.knownVersions === 1 ? 'version' : 'versions'} with data2.${notReached}`;
     // reached: the tip is at or past the activation epoch, so the days on are the tip's
     const daysOn = reached && tipMs !== null ? wholeDaysAfter(since, tipMs) : null;
-    return `Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. No script CKBadger knows uses data2 yet${
+    return `Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. No cell has referenced a known script version with data2 yet${
       daysOn === null ? '' : `, ${formatCount(daysOn, 'day')} on`
     }.${notReached}`;
   }
   return event.summary;
-}
-
-/** The first script registered under data1: how long after Mirana's day it came, or its date. */
-function firstData1(first: Timeline['scriptDeployments'][number], since: number): string {
-  if (first.timestampMs < since)
-    return `The first known script pinned with data1, ${first.versionName}, was deployed before it, on ${formatUtc8Date(first.timestampMs)}.`;
-  const days = wholeDaysAfter(since, first.timestampMs);
-  return `The first known script pinned with data1 came ${
-    days === null ? 'the same day' : `${formatCount(days, 'day')} later`
-  }: ${first.versionName}.`;
 }
 
 function EditionCard({
@@ -243,6 +239,43 @@ function Lede() {
   );
 }
 
+/**
+ * Polish lane H3 (board 6, ask 1, (c)): today's use of the known versions, one sentence in the
+ * present tense beside the lanes, never a dot on them (lane O drew it on the lanes as history and
+ * stood a 2019 genesis binary on data1, two and a half years before data1 existed). It names the
+ * tip it was read at. The forms whose live code cells hold several binaries run no one version: a
+ * clause says how many, only where there are any, so the counts never read as the whole.
+ */
+function TodaysUse({
+  liveUse,
+  tipBlock,
+}: {
+  liveUse: readonly HardforkLiveUse[];
+  tipBlock: number;
+}) {
+  const [type, data1, data2, data] = liveUse;
+  const count = (use: HardforkLiveUse) =>
+    use.knownVersions === 0 ? 'none' : use.knownVersions.toLocaleString('en-US');
+  const several = liveUse.filter((use) => use.severalReferences > 0);
+  return (
+    <p className="text-text text-body max-w-measure mt-3.5">
+      Today, at{' '}
+      <Link href={`/blocks/${tipBlock}`} look="inline">
+        block {formatBlockNumber(tipBlock)}
+      </Link>
+      , live cells run known script versions by hash type: {count(type)} by type, {count(data1)} by
+      data1, {count(data2)} by data2 and {count(data)} by data.
+      {several.map((use) => (
+        <span key={use.hashType}>
+          {' '}
+          {unitNode(formatCount(use.severalReferences, 'reference'))} by {use.hashType}{' '}
+          {use.severalReferences === 1 ? 'runs' : 'run'} one of several binaries, so no one version.
+        </span>
+      ))}
+    </p>
+  );
+}
+
 /** The caption's link down to the explanation (and the tier-2 anchor it lands on). */
 const HOW_ID = 'how-hash-type-picks-a-vm';
 
@@ -250,7 +283,10 @@ const HOW_ID = 'how-hash-type-picks-a-vm';
  * Tier 2 (hierarchy v3): the explanation tier 1 states as a timeline and one caption — the opening
  * paragraph the page used to lead with (CH-43) and the paragraph that stood under the timeline,
  * with every lane's live references (CH-41). Two columns from lg, prose on the measure (76
- * characters, readability R4).
+ * characters, readability R4). Fix rounds (READ-H3 H4, READ-H3-2 R2, R7): it says what a lane's
+ * two numbers count, both of one set: the versions (bound on `type`; the registry's pins on a data
+ * lane, deployed or not, so more than the lane's dots where one has none) and their live
+ * references (the locks and types of live cells, a cell naming the set twice counting twice).
  */
 function HowHashTypePicksAVm({
   lanes,
@@ -281,11 +317,18 @@ function HowHashTypePicksAVm({
         <p className="text-text text-body max-w-measure">
           A script named by its type hash follows every upgrade: the same code runs on VM0, then
           VM1, then VM2. A script named by its data hash stays on the VM its hash type pins, so a
-          hardfork never changes how an existing data-pinned script runs. Live cells reference
-          registered scripts {formatExactDecimal(lanes[0].liveReferences, 'type live references')}{' '}
-          times by type hash, {formatExactDecimal(lanes[1].liveReferences, 'data1 live references')}{' '}
-          by data1, {formatExactDecimal(lanes[2].liveReferences, 'data2 live references')} by data2
-          and {formatExactDecimal(lanes[3].liveReferences, 'data live references')} by data.
+          hardfork never changes how an existing data-pinned script runs. On the type lane a version
+          is counted once it was bound to a Type ID, and a dot stands at each binding; on a data
+          lane a version is counted where the registry pins it with that hash type, deployed or not,
+          and a dot stands only where its code was first deployed after the hash type&apos;s
+          edition. A lane&apos;s live references are the locks and types of today&apos;s live cells
+          that name what the lane counts (a cell whose lock and type both do counts twice): on the
+          type lane the Type IDs those versions were bound to, whatever code each holds now, if any:{' '}
+          {formatExactDecimal(lanes[0].liveReferences, 'type live references')}; on a data lane the
+          versions the registry pins with it:{' '}
+          {formatExactDecimal(lanes[1].liveReferences, 'data1 live references')} by data1,{' '}
+          {formatExactDecimal(lanes[2].liveReferences, 'data2 live references')} by data2 and{' '}
+          {formatExactDecimal(lanes[3].liveReferences, 'data live references')} by data.
         </p>
       </div>
     </DetailSection>
@@ -336,8 +379,20 @@ export default function HardforksPage() {
   const lanes = data?.hashTypeLanes;
   const lanesValid =
     lanes !== undefined && lanes.map((lane) => lane.hashType).join() === LANE_ORDER.join();
-  // R2b-b: every deployment says which hash types it is registered under.
-  const unlaned = data?.scriptDeployments.find((deployment) => !deployment.hashTypes);
+  // Polish lane H3 (c): today's use, one entry a hash type in lane order.
+  const liveUse = data?.liveUse;
+  const liveUseValid =
+    liveUse !== undefined && liveUse.map((use) => use.hashType).join() === LANE_ORDER.join();
+  // Fix round (READ-H3 H2): what cells have ever done, one entry a data hash type in lane order.
+  const referencedEver = data?.referencedEver;
+  const referencedEverValid =
+    referencedEver !== undefined &&
+    referencedEver.map((ever) => ever.hashType).join() === DATA_LANES.join();
+  // R2b-b: every deployment says which hash types it is registered under, and (polish lane H3)
+  // which Type IDs it was bound to.
+  const unlaned = data?.scriptDeployments.find(
+    (deployment) => !deployment.hashTypes || !deployment.typeIdBindings
+  );
   // The consensus rows: the RFCs no edition switches on. An edition's own RFCs stand on its card,
   // their one home in tier 1 (polish lane H2, 2.3: every RFC stood again here with its epoch, an
   // edition's epoch three times).
@@ -348,8 +403,8 @@ export default function HardforksPage() {
   const genesisFeatures = consensusRows.filter((feature) => feature.activationEpoch === 0);
   // Everything the timeline, the cards and tier 2 read, once the response is whole.
   const ready =
-    data && span && mirana && meepo && lanesValid && !unlaned
-      ? { data, span, mirana, meepo, lanes: lanes! }
+    data && span && mirana && meepo && lanesValid && liveUseValid && referencedEverValid && !unlaned
+      ? { data, span, mirana, meepo, lanes: lanes!, liveUse: liveUse! }
       : null;
   return (
     <div className="min-h-screen">
@@ -387,10 +442,22 @@ export default function HardforksPage() {
                   data); the live references per hash type cannot be shown.
                 </p>
               )}
+              {data && !liveUseValid && (
+                <p role="alert" className="text-negative max-w-measure mt-8">
+                  The hardfork timeline does not say today&apos;s use per hash type in VM order
+                  (type, data1, data2, data).
+                </p>
+              )}
+              {data && !referencedEverValid && (
+                <p role="alert" className="text-negative max-w-measure mt-8">
+                  The hardfork timeline does not say what cells have referenced with each data hash
+                  type (data1, data2, data).
+                </p>
+              )}
               {data && unlaned && (
                 <p role="alert" className="text-negative max-w-measure mt-8">
-                  Script deployment {unlaned.versionHash} has no registered hash types; the versions
-                  cannot be placed on their lanes.
+                  Script deployment {unlaned.versionHash} does not state its registered hash types
+                  and its Type ID bindings; the versions cannot be placed on their lanes.
                 </p>
               )}
               {ready && (
@@ -416,6 +483,13 @@ export default function HardforksPage() {
                   )}
                 </div>
               )}
+              {/* Polish lane H3 (c): today's use, beside the figure, where the figure draws */}
+              {ready &&
+                ready.span.genesisMs !== null &&
+                ready.span.tipMs !== null &&
+                ready.span.tipMs > dayStartMs(ready.meepo.activationDate) && (
+                  <TodaysUse liveUse={ready.liveUse} tipBlock={ready.data.tipBlock} />
+                )}
             </section>
             {ready && (
               // Footnote budget under the timeline: its readout row and this one caption (R4, R14).

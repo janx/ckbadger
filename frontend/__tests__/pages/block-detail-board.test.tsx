@@ -33,7 +33,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
     getBlockProposalFees: vi.fn(),
     getTransactions: vi.fn(),
     getBlockProposals: vi.fn(),
-    getHardforks: vi.fn(),
+    getHardforkEvents: vi.fn(),
     getGlobalActivities: vi.fn(),
   },
   isNotFoundApiError: () => false,

@@ -150,11 +150,14 @@ const uncleQuery = (blockNumber: number | undefined, index: number) =>
     queryFn: () => api.getBlockUncle(blockNumber!, index),
   });
 
-/** The hardfork timeline, for a block that activates one whose resources its read does not carry. */
+/**
+ * The hardfork events, for a block that activates one whose resources its read does not carry: the
+ * events alone, never the hardforks page's lanes (polish lane H3, fix round 2, READ-H3-2 R3).
+ */
 const hardforksQuery = (activationId: string | undefined) =>
   queryOptions({
-    queryKey: ['hardforks-for-block', activationId] as const,
-    queryFn: () => api.getHardforks(),
+    queryKey: ['hardfork-events-for-block', activationId] as const,
+    queryFn: () => api.getHardforkEvents(),
   });
 const asksHardforks = (block: Block) =>
   !!block.hardforkActivation && !block.hardforkActivation.resources?.length;

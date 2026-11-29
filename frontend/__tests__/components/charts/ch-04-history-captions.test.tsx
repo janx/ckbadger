@@ -13,7 +13,7 @@ vi.mock('@/lib/api', () => ({
     getMostUtilizedScriptsChart: vi.fn(),
     getMostUtilizedAssetsChart: vi.fn(),
     getNetworkStats: vi.fn(),
-    getHardforks: vi.fn(),
+    getHardforkEvents: vi.fn(),
   },
 }));
 vi.mock('@/components/layout/header', () => ({ Header: () => <div>Header</div> }));
@@ -61,8 +61,8 @@ describe('history chart captions (CH-04)', () => {
     vi.mocked(api.getNetworkStats).mockResolvedValue({
       syncStatus: { chartDataMayBeIncomplete: false },
     } as Awaited<ReturnType<typeof api.getNetworkStats>>);
-    vi.mocked(api.getHardforks).mockResolvedValue({ events: [] } as unknown as Awaited<
-      ReturnType<typeof api.getHardforks>
+    vi.mocked(api.getHardforkEvents).mockResolvedValue({ events: [] } as unknown as Awaited<
+      ReturnType<typeof api.getHardforkEvents>
     >);
     vi.mocked(api.getMostUtilizedScriptsChart).mockResolvedValue({
       title: 'Scripts',
