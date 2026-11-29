@@ -1,5 +1,5 @@
 'use client';
-import { useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import Link from '@/components/ui/link';
 import { ClassMark } from '@/components/ui/class-mark';
 import { CompositionBadge } from '@/components/ui/composition-mark';
@@ -304,16 +304,34 @@ function EndText({
   );
   if (end.t === 'more')
     return (
-      <button
-        type="button"
-        onClick={onExpand}
-        aria-expanded={false}
+      <MoreParties
+        onExpand={onExpand}
         className={cn('hover:text-jade leading-row block min-w-0', alignClass)}
       >
         {body}
-      </button>
+      </MoreParties>
     );
   return <div className={cn('leading-row min-w-0', alignClass)}>{body}</div>;
+}
+
+/**
+ * "N more parties expand": the one control that opens a fold of parties in What moved, a flow's
+ * side's and the list of the parties with no change alike (lane U fix round, F1).
+ */
+function MoreParties({
+  onExpand,
+  className,
+  children,
+}: {
+  onExpand?: () => void;
+  className: string;
+  children: ReactNode;
+}) {
+  return (
+    <button type="button" onClick={onExpand} aria-expanded={false} className={className}>
+      {children}
+    </button>
+  );
 }
 
 /**
@@ -847,15 +865,10 @@ function NoChange({ parties, size }: { parties: readonly ParticipantInfo[]; size
             const { who, role } = terminalWords(end);
             return (
               <li key="more">
-                <button
-                  type="button"
-                  onClick={() => setExpanded(true)}
-                  aria-expanded={false}
-                  className="hover:text-jade"
-                >
+                <MoreParties onExpand={() => setExpanded(true)} className="hover:text-jade">
                   <span className="text-text">{who}</span>{' '}
                   <span className="text-text-dim small-caps lowercase">{role}</span>
-                </button>
+                </MoreParties>
               </li>
             );
           }
