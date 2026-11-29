@@ -40,6 +40,7 @@ import { formatBlockNumber } from '@/lib/format-block';
 import { analyzeWitness, buildScriptGroupLens, inferWitnessInsights } from '@/lib/witness-analysis';
 import { identityWords } from '@/lib/identity-words';
 import { committedOnText } from '@/lib/proposal-words';
+import { mnftTokenName } from '@/lib/mnft-name';
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 200;
@@ -1372,7 +1373,9 @@ export async function renderMarkdownPage(
         api.getMnftItemActivities(page.objectId, { limit, cursor, action }),
       ]);
       const body = buildMarkdownDocument(buildMeta(page.pathname, page.kind, origin), [
-        `# mNFT ${hashShort(item.nftId, 14, 12)}`,
+        // the token by the one writer of its name, as its page's h1 (polish lane Z's fix round,
+        // READ-Z Z-5: "# mNFT 0x…" was a second writer); its id is the Token table's first row
+        `# ${mnftTokenName(item.class.name, item.tokenIndex)}`,
         '',
         '## Token',
         '',

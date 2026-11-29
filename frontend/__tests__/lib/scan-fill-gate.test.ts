@@ -75,7 +75,8 @@ const SCAN_SITES: Readonly<Record<string, { fills: number; masks: number }>> = {
   'components/asset/token-holders.tsx': { fills: 1, masks: 0 },
   // the object page's gene lanes: a variant's band (polish lane M, 4.7)
   // this object's band holds its own fill under its tick (lane M's fix round, READ-M M10)
-  'components/asset/object-gene-lanes.tsx': { fills: 2, masks: 0 },
+  // the bands of a lane's rarer variants, each a fill as a variant's band is (polish lane Z, Z2)
+  'components/asset/object-gene-lanes.tsx': { fills: 3, masks: 0 },
   // a collection's fully on-chain share
   'components/asset/spore-detail.tsx': { fills: 1, masks: 0 },
   // the stacked resource bar of a narrow column: overhead, user transactions; the block page's
