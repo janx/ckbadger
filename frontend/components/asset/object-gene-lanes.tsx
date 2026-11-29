@@ -1,5 +1,5 @@
 'use client';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import type { AlleleLane } from '@/lib/dob-genes';
 import { traitDisplay } from '@/lib/dob-genes';
 import { runReading, type LaneRow } from '@/lib/dob-pattern';
@@ -48,10 +48,10 @@ interface Band {
 }
 
 /**
- * The most bands a lane names (fix round, READ-M M8): past it, the variants after the commonest,
- * this object's kept, are the lane's rarer variants, drawn together in one stretch (a bar is about
+ * The most bands a lane names (fix round, READ-M M8): past it, the variants after the commonest
+ * `LANE_BANDS - 1` are the lane's rarer variants, drawn together in one stretch (a bar is about
  * 316 px on a phone; a gene of hundreds of variants drew hundreds of bands whose gaps alone outgrew
- * it), and the bar's name counts them in words.
+ * it), this object's among them at its rank, and the bar's name counts them in words.
  */
 export const LANE_BANDS = 24;
 
@@ -61,18 +61,31 @@ export const LANE_BANDS = 24;
  */
 const FOLD_BAND_MIN_PX = 2;
 
-/** A lane's bands as drawn: at most `LANE_BANDS` named, and the rarer variants after them. */
+/**
+ * The least width of this object's band, in px (READ-M M10): a tick and a sliver of its fill, so a
+ * variant whose share is under a pixel is still found; among the named bands and in the stretch.
+ */
+export const OWN_BAND_MIN_PX = 4;
+
+/**
+ * A lane's bands as drawn: the commonest `LANE_BANDS - 1` named, the rest its rarer variants, in
+ * the lane's order, this object's among them where it ranks (polish lane Z's fix round, READ-Z Z-2:
+ * it was taken out of the stretch and named before it, out of rank, which the stretch's bands, drawn
+ * in rank since Z2, contradicted).
+ */
 function drawnBands(bands: readonly Band[]): { named: Band[]; rarer: Band[] | null } {
   if (bands.length <= LANE_BANDS) return { named: [...bands], rarer: null };
-  const ownAt = bands.findIndex((b) => b.own);
-  const keep = ownAt >= LANE_BANDS - 1 ? LANE_BANDS - 2 : LANE_BANDS - 1;
-  const named = bands.slice(0, keep);
-  if (ownAt >= keep) named.push(bands[ownAt]);
-  return { named, rarer: bands.filter((b) => !named.includes(b)) };
+  return { named: bands.slice(0, LANE_BANDS - 1), rarer: bands.slice(LANE_BANDS - 1) };
 }
 
-/** A band of the stretch: the objects of one rarer variant, or of several merged. */
-interface FoldBand {
+/**
+ * A band of the stretch: the objects of one rarer variant or of several merged, or this object's
+ * variant, always its own band.
+ */
+type FoldBand = MergedBand | { own: true; band: Band };
+/** A band of the stretch that is not this object's: one rarer variant, or several merged. */
+interface MergedBand {
+  own: false;
   count: number;
   /** The variant's colour where the band is one colour variant; several have no one colour. */
   colour: string | null;
@@ -83,9 +96,11 @@ interface FoldBand {
  * recommended: the stretch was one band, drawn as a single variant's, and read as one common
  * variant): in the lane's order, each variant a band at its exact share where that is at least
  * `FOLD_BAND_MIN_PX` of the stretch as measured; one thinner is merged with the ones after it until
- * the band reaches it, and a last one thinner than that joins the band before it. Not yet measured
- * (`null`), each variant is its band. How many bands are drawn is no count of variants: the bar's
- * name counts them in words.
+ * the band reaches it, and a last one thinner than that joins the band before it. This object's
+ * variant is its own band at its rank, never merged (fix round, READ-Z Z-2), drawn at its share and
+ * at least `OWN_BAND_MIN_PX`; the others share what it leaves, so they are merged against that room,
+ * on each side of it apart. Not yet measured (`null`), each variant is its band. How many bands are
+ * drawn is no count of variants: the bar's name counts them in words.
  */
 function foldBands(rarer: readonly Band[], stretchPx: number | null): FoldBand[] {
   const count = rarer.reduce((n, b) => {
@@ -93,35 +108,93 @@ function foldBands(rarer: readonly Band[], stretchPx: number | null): FoldBand[]
       throw new Error(`rarer variant ${b.key} counts ${b.count} objects`);
     return n + b.count;
   }, 0);
-  if (stretchPx === null) return rarer.map((b) => ({ count: b.count, colour: b.colour }));
+  const of = (b: Band): FoldBand =>
+    b.own ? { own: true, band: b } : { own: false, count: b.count, colour: b.colour };
+  if (stretchPx === null) return rarer.map(of);
   if (!(stretchPx > 0)) throw new Error(`a stretch of rarer variants ${stretchPx} px wide`);
-  const perObject = stretchPx / count;
-  const bands: FoldBand[] = [];
-  let run: Band[] = [];
-  const merged = (of: readonly Band[]): FoldBand => ({
-    count: of.reduce((n, b) => n + b.count, 0),
-    colour: of.length === 1 ? of[0].colour : null,
-  });
-  for (const b of rarer) {
-    run.push(b);
-    if (merged(run).count * perObject >= FOLD_BAND_MIN_PX) {
-      bands.push(merged(run));
-      run = [];
+  const ownAt = rarer.findIndex((b) => b.own);
+  const own = ownAt < 0 ? null : rarer[ownAt];
+  const ownPx = own === null ? 0 : Math.max((own.count * stretchPx) / count, OWN_BAND_MIN_PX);
+  // what each of the other objects is drawn at, in the room this object's band leaves (the other
+  // objects are none only where the stretch is its variant alone: then no segment is merged)
+  const others = own === null ? count : count - own.count;
+  const perObject = (stretchPx - ownPx) / others;
+  const merge = (segment: readonly Band[]): MergedBand[] => {
+    const bands: MergedBand[] = [];
+    let run: Band[] = [];
+    const merged = (part: readonly Band[]): MergedBand => ({
+      own: false,
+      count: part.reduce((n, b) => n + b.count, 0),
+      colour: part.length === 1 ? part[0].colour : null,
+    });
+    for (const b of segment) {
+      run.push(b);
+      if (merged(run).count * perObject >= FOLD_BAND_MIN_PX) {
+        bands.push(merged(run));
+        run = [];
+      }
     }
-  }
-  if (run.length > 0) {
-    const last = bands.pop();
-    bands.push(
-      last === undefined ? merged(run) : { count: last.count + merged(run).count, colour: null }
-    );
-  }
-  return bands;
+    if (run.length > 0) {
+      const last = bands.pop();
+      bands.push(
+        last === undefined
+          ? merged(run)
+          : { own: false, count: last.count + merged(run).count, colour: null }
+      );
+    }
+    return bands;
+  };
+  if (own === null) return merge(rarer);
+  return [...merge(rarer.slice(0, ownAt)), of(own), ...merge(rarer.slice(ownAt + 1))];
+}
+
+/**
+ * This object's band, lit (READ-M M10: found by its shape, never by brightness alone): a least
+ * width, and a tick at its place inside its box, over the fill and not masked by the scan. `box`
+ * says how it takes its width: its share of the bar among the named bands, its count among the
+ * stretch's.
+ */
+function OwnBand({
+  band,
+  fill,
+  rule,
+  name,
+  box,
+  slice = false,
+}: {
+  band: Band;
+  fill: string;
+  rule: string;
+  name: string;
+  box: CSSProperties;
+  slice?: boolean;
+}) {
+  return (
+    <span
+      data-band={band.key}
+      data-count={band.count}
+      data-lane-of={name}
+      data-own="true"
+      data-fold-slice={slice ? '' : undefined}
+      className="relative block h-full"
+      style={{ ...box, minWidth: OWN_BAND_MIN_PX, flexShrink: 0, boxShadow: rule }}
+    >
+      <span className="scan-fill absolute inset-0" style={{ background: band.colour ?? fill }} />
+      <span
+        data-own-tick=""
+        aria-hidden
+        className="absolute inset-y-0 left-0 w-0.5"
+        style={{ background: GEL_COLORS.overlay }}
+      />
+    </span>
+  );
 }
 
 /**
  * The stretch of a lane's rarer variants: as wide as their share of the bar, its bands filling it
- * by their counts, each drawn as the lane's other variants are (their fill, opacity and 1 px rule).
- * It measures itself, so its bands are the finest the width it is given can draw.
+ * by their counts, each drawn as the lane's other variants are (their fill, opacity and 1 px rule),
+ * this object's lit at its rank. It measures itself, so its bands are the finest the width it is
+ * given can draw.
  */
 function RarerStretch({
   rarer,
@@ -147,28 +220,39 @@ function RarerStretch({
       className="flex h-full min-w-0 shrink"
       style={{ width: `${formatPercent(BigInt(count), BigInt(total))}%` }}
     >
-      {foldBands(rarer, width).map((b, i) => (
-        <span
-          key={i}
-          data-fold-slice=""
-          data-count={b.count}
-          className="scan-fill block h-full min-w-0"
-          style={{
-            flexGrow: b.count,
-            flexShrink: 1,
-            flexBasis: 0,
-            background: b.colour ?? fill,
-            opacity: 0.35,
-            boxShadow: rule,
-          }}
-        />
-      ))}
+      {foldBands(rarer, width).map((b, i) =>
+        b.own ? (
+          <OwnBand
+            key="own"
+            band={b.band}
+            fill={fill}
+            rule={rule}
+            name={name}
+            slice
+            // its count's share of what the stretch gives by count, at least its least width:
+            // the others share what it leaves
+            box={{ flexGrow: b.band.count, flexBasis: 0 }}
+          />
+        ) : (
+          <span
+            key={i}
+            data-fold-slice=""
+            data-count={b.count}
+            className="scan-fill block h-full min-w-0"
+            style={{
+              flexGrow: b.count,
+              flexShrink: 1,
+              flexBasis: 0,
+              background: b.colour ?? fill,
+              opacity: 0.35,
+              boxShadow: rule,
+            }}
+          />
+        )
+      )}
     </span>
   );
 }
-
-/** The least width of this object's band, in px (READ-M M10): a tick and a sliver of its fill. */
-export const OWN_BAND_MIN_PX = 4;
 
 /**
  * The bar of one lane: its bands side by side, each as wide as its share of `total`, then the
@@ -215,26 +299,16 @@ function LaneBar({
               style={{ width, background, opacity: 0.35, boxShadow: rule }}
             />
           );
-        // this object's band is found by its shape, never by brightness alone (fix round, READ-M
-        // M10: a rare variant drew a band a fraction of a pixel wide, and the clipping track hid its
-        // outline): a least width, and a tick at its place inside its box, over the fill and not
-        // masked by the scan
+        // this object's band, lit (`OwnBand`): its share of the bar, at least its least width
         return (
-          <span
+          <OwnBand
             key={`v:${b.key}`}
-            {...data}
-            data-own="true"
-            className="relative block h-full"
-            style={{ width, minWidth: OWN_BAND_MIN_PX, flexShrink: 0, boxShadow: rule }}
-          >
-            <span className="scan-fill absolute inset-0" style={{ background }} />
-            <span
-              data-own-tick=""
-              aria-hidden
-              className="absolute inset-y-0 left-0 w-0.5"
-              style={{ background: GEL_COLORS.overlay }}
-            />
-          </span>
+            band={b}
+            fill={fill}
+            rule={rule}
+            name={name}
+            box={{ width }}
+          />
         );
       })}
       {rarer && <RarerStretch rarer={rarer} total={total} fill={fill} rule={rule} name={name} />}

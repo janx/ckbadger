@@ -241,21 +241,27 @@ describe('a gene with many variants', () => {
     ...stretchOf().querySelectorAll<HTMLElement>(':scope > [data-fold-slice]'),
   ];
 
-  it('names 24 bands at most, this object’s kept, and draws the rarer variants as thin bands', () => {
+  // re-pinned on purpose (polish lane Z's fix round, READ-Z Z-2): this object's variant, when it is
+  // one of the rarer, is drawn in the stretch at its rank, no longer before it among the named
+  it('names 23 bands and draws the rarer variants as thin bands, this object’s at its rank', () => {
     const { container } = draw();
     const bar = screen.getByRole('img', { name: /^Serial/ });
-    const named = [...bar.querySelectorAll<HTMLElement>('[data-band]')];
-    expect(named.length).toBeLessThanOrEqual(24);
-    expect(named.find((b) => b.dataset.own === 'true')!.dataset.band).toBe('v399');
+    const named = [...bar.querySelectorAll<HTMLElement>(':scope > [data-band]')];
+    expect(named).toHaveLength(23);
+    expect(named.some((b) => b.dataset.own === 'true')).toBe(false);
     // the rarer variants: one stretch as wide as their share, its bands filling it by their counts
     const stretch = stretchOf();
     const rest = Number(stretch.dataset.count);
     expect(stretch.style.width).toBe(`${Math.floor((rest / total) * 10000) / 100}%`);
     const slices = slicesOf();
-    // unmeasured (jsdom), one band a variant
+    // unmeasured (jsdom), one band a variant, this object's (v399, the rarest) the last
     expect(slices).toHaveLength(400 - named.length);
     expect(slices.reduce((n, s) => n + Number(s.dataset.count), 0)).toBe(rest);
-    for (const s of slices) {
+    const lit = slices.at(-1)!;
+    expect(lit.dataset.own).toBe('true');
+    expect(lit.dataset.band).toBe('v399');
+    expect(lit.querySelector('[data-own-tick]')).not.toBeNull();
+    for (const s of slices.slice(0, -1)) {
       expect(Number(s.style.flexGrow)).toBe(Number(s.dataset.count));
       expect(s).toHaveClass('scan-fill');
       // drawn as the lane's other variants are: their opacity, a 1 px rule inside its box
@@ -286,23 +292,110 @@ describe('a gene with many variants', () => {
   });
 
   it('merges the rarer variants in order to 2 px where the stretch is narrow', () => {
-    // the stretch measured 260 px for its 377 objects: 0.69 px an object, so 3 objects a band
+    // the stretch measured 260 px for its 377 objects; this object's variant (1 object, 0.69 px at
+    // its share) takes its least width, 4 px, and the other 376 objects the 256 px left: 0.68 px an
+    // object, so 3 objects a band
     stubChartWidth(260);
     draw();
     const rest = Number(stretchOf().dataset.count);
-    const perObject = 260 / rest;
-    const counts = slicesOf().map((s) => Number(s.dataset.count));
-    // every band at least the finest the lane draws, and every object once
+    const slices = slicesOf();
+    const lit = slices.at(-1)!;
+    // re-pinned on purpose (fix round, READ-Z Z-2): this object's variant is its own band at its
+    // rank (the rarest: the last), never merged, at the least width, lit from its tick
+    expect(lit.dataset.own).toBe('true');
+    expect(Number(lit.dataset.count)).toBe(1);
+    expect(lit.style.minWidth).toBe(`${OWN_BAND_MIN_PX}px`);
+    const counts = slices.slice(0, -1).map((s) => Number(s.dataset.count));
+    const perObject = (260 - OWN_BAND_MIN_PX) / (rest - 1);
+    // every other band at least the finest the lane draws, and every object once
     for (const c of counts) expect(c * perObject).toBeGreaterThanOrEqual(2);
-    expect(counts.reduce((n, c) => n + c, 0)).toBe(rest);
-    expect(counts.length).toBeLessThan(rest);
+    expect(counts.reduce((n, c) => n + c, 0) + 1).toBe(rest);
+    expect(counts.length).toBeLessThan(rest - 1);
     // in order, each band the least run that reaches 2 px; the last, short, joined to the one before
     expect(counts.slice(0, -1).every((c) => c === 3)).toBe(true);
-    expect(counts.at(-1)).toBe(3 + (rest % 3));
-    // this object's own variant is never merged: it stands among the named bands, lit
-    expect(
-      screen.getByRole('img', { name: /^Serial/ }).querySelector('[data-band="v399"]')
-    ).toHaveAttribute('data-own', 'true');
+    expect(counts.at(-1)).toBe(3 + ((rest - 1) % 3));
+  });
+
+  // Polish lane Z's fix round (READ-Z Z-2): this object's variant, when it is one of the rarer, was
+  // drawn before the stretch, out of rank (at 1440 before variants of up to 17 objects) and at 390
+  // at its 4 px least width beside bands of twice as many objects drawn 2.3 px. It is lit in place:
+  // at its rank among the stretch's bands, its own band, at its share where that is wider than its
+  // least width (OWN_BAND_MIN_PX, the width lane M gave a sub-pixel variant to be found by), and
+  // the other bands take what is left, in order.
+  describe('this object’s variant among the rarer', () => {
+    const tail = lane('Mask', [
+      ...Array.from(
+        { length: 23 },
+        (_, i) => [`n${String(i).padStart(2, '0')}`, 100] as [string, number]
+      ),
+      ['r0', 9],
+      ['r1', 8],
+      ['r2', 7],
+      ['r3', 6],
+      ['r4', 5],
+      ['r5', 4],
+      ['r6', 3],
+      ['r7', 2],
+      ['r8', 2],
+      ['r9', 1],
+      ['ra', 1],
+      ['rb', 1],
+      ['rc', 1],
+      ['rd', 1],
+    ]);
+    const mask = () =>
+      render(
+        <ObjectGeneLanes
+          rows={[row(tail)]}
+          own={new Map([['Mask', 'r4']])}
+          total={2351}
+          runCounts={new Map()}
+          ink="other"
+          subject="X"
+        />
+      );
+    const bands = () => [
+      ...screen
+        .getByRole('img', { name: /^Mask/ })
+        .querySelectorAll<HTMLElement>('[data-band-folded] > [data-fold-slice]'),
+    ];
+    it('stands at its rank, its own band, never before a more common variant', () => {
+      // the stretch measured 5,100 px for its 51 objects: 100 px an object, a band a variant
+      stubChartWidth(5100);
+      mask();
+      const all = bands();
+      const at = all.findIndex((b) => b.dataset.own === 'true');
+      expect(all[at].dataset.band).toBe('r4');
+      expect(Number(all[at].dataset.count)).toBe(5);
+      // the variants more common than it (9, 8, 7, 6: 30 objects) all before it, the rarer after
+      expect(all.slice(0, at).map((b) => Number(b.dataset.count))).toEqual([9, 8, 7, 6]);
+      expect(all.slice(at + 1).reduce((n, b) => n + Number(b.dataset.count), 0)).toBe(16);
+      // lit from its tick, at its share where that is wider than its least width (flex by count)
+      expect(all[at].querySelector('[data-own-tick]')).not.toBeNull();
+      expect(Number(all[at].style.flexGrow)).toBe(5);
+      expect(all[at].style.minWidth).toBe(`${OWN_BAND_MIN_PX}px`);
+      // nothing of it is named before the stretch
+      expect(
+        screen.getByRole('img', { name: /^Mask/ }).querySelectorAll(':scope > [data-own]')
+      ).toHaveLength(0);
+    });
+    it('keeps its own band where the others merge, the others taking what is left', () => {
+      // the stretch measured 20 px: its share 1.96 px, so its least width, 4 px; the other 46
+      // objects take the 16 px left, 0.35 px an object: 6 objects reach 2 px
+      stubChartWidth(20);
+      mask();
+      const all = bands();
+      const at = all.findIndex((b) => b.dataset.own === 'true');
+      expect(all.map((b) => Number(b.dataset.count))).toEqual([9, 8, 7, 6, 5, 7, 9]);
+      expect(at).toBe(4);
+      // every band but its own grows by its count from nothing: they share the room its own leaves
+      for (const b of all)
+        if (b !== all[at]) {
+          expect(Number(b.style.flexGrow)).toBe(Number(b.dataset.count));
+          expect(b.style.flexBasis).toBe('0px');
+        }
+      expect(all[at].style.minWidth).toBe(`${OWN_BAND_MIN_PX}px`);
+    });
   });
 
   it('draws a band of one colour variant in its colour, and a merged band in the plate’s ink', () => {
