@@ -42,7 +42,6 @@ import { lockArgsLine } from '@/lib/lock-args';
 import type {
   RecognizedType,
   ActivityLockCall,
-  ActivityProtocolAction,
   ActivityTypeCall,
   ClassifiedItem,
   GlobalActivity,
