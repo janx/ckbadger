@@ -52,6 +52,8 @@ vi.mock('@/lib/api', async (importOriginal) => ({
     getDaoDepositors: vi.fn(),
     getDaoStatistics: vi.fn(),
     getDaoDeposits: vi.fn(),
+    getHardforks: vi.fn(),
+    getHardforkEvents: vi.fn(),
   },
 }));
 
@@ -1186,6 +1188,57 @@ describe('renderMarkdownPage', () => {
     const references = result.body.slice(result.body.indexOf('## Observed References'));
     expect(references).toContain('| retired | 0xe305abb0...5714fec2 | type | 65 | 138 |');
     expect(references).not.toContain('_No rows_');
+  });
+
+  it('writes the hardforks document from the events read alone (H3 R3)', async () => {
+    // polish lane H3, fix round 2 (READ-H3-2 R3): the document holds the network and the events,
+    // so it reads `/hardforks/events` and never pays for, or fails with, the lanes
+    const mirana = {
+      id: 'mirana-2021',
+      name: 'CKB Edition Mirana',
+      shortName: 'Mirana',
+      editionYear: 2021,
+      activationEpoch: 5414,
+      activationDate: '2022-05-10',
+      activationBlock: 7087867,
+      status: 'activated' as const,
+      summary: '',
+      resources: [],
+    };
+    const eventsAnswer = {
+      network: 'mainnet',
+      tipEpoch: 15383,
+      tipBlock: 21137440,
+      events: [
+        mirana,
+        {
+          ...mirana,
+          id: 'meepo-2024',
+          name: 'CKB Edition Meepo',
+          shortName: 'Meepo',
+          activationEpoch: 12293,
+          activationDate: '2025-07-01',
+          activationBlock: 16595590,
+        },
+      ],
+      consensusFeatures: [],
+    };
+    vi.mocked(api.getHardforks).mockRejectedValue(new Error('the lanes failed'));
+    vi.mocked(api.getHardforkEvents).mockResolvedValue(eventsAnswer);
+    const result = await renderMarkdownPage({
+      page: parseMarkdownSourcePath('/hardforks'),
+      searchParams: new URLSearchParams(),
+      origin: 'https://explorer.example',
+    });
+    expect(result.status).toBe(200);
+    expect(result.body).toContain('## Hardfork Events');
+    expect(result.body).toContain(
+      '| mirana-2021 | CKB Edition Mirana | activated | 5414 | 7087867 | 2022-05-10 |'
+    );
+    expect(result.body).toContain(
+      '| meepo-2024 | CKB Edition Meepo | activated | 12293 | 16595590 | 2025-07-01 |'
+    );
+    expect(api.getHardforks).not.toHaveBeenCalled();
   });
 
   it('returns 404 for unknown chart slug', async () => {

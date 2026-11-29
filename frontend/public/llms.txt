@@ -83,8 +83,8 @@ Machine-friendly endpoints:
 - DAO and chain topics: `/api/{network}/v1/dao/evidence` separates phase-0 deposits from phase-1
   withdrawal requests; `/forks/{fork_point_height}/{orphan_hash_prefix8}` (the fork point and the first 8 hex digits
   of the first block the switch dropped) distinguishes the branch adopted at a recorded switch from
-  today's canonical branch. The API's `/hardforks` endpoint and network-scoped `/charts/{slug}`
-  pages expose upgrade and chart evidence.
+  today's canonical branch. The API's `/hardforks` endpoint (`/hardforks/events` for the events
+  alone) and network-scoped `/charts/{slug}` pages expose upgrade and chart evidence.
 - Identifier search: `/api/{network}/v1/search?q=block:0x…` (also `tx:` and `cell:`) returns typed
   result URLs and match kinds. A 404 plus an empty scoped search is limited to those local checks;
   a failed search is not evidence that an identifier never existed.

@@ -14,7 +14,7 @@ import {
   type GlobalActivityFilter,
   type RowItem,
   type GraphResponse,
-  type HardforkTimelineResponse,
+  type HardforkEventsResponse,
   type MinerDistributionResponse,
   type MostUtilizedAssetsChartResponse,
   type MostUtilizedScriptsChartResponse,
@@ -624,7 +624,7 @@ function renderGraphSummary(graph: GraphResponse) {
   );
 }
 
-function renderHardforkTimeline(data: HardforkTimelineResponse) {
+function renderHardforkTimeline(data: HardforkEventsResponse) {
   return [
     '## Network',
     '',
@@ -767,7 +767,8 @@ export async function renderMarkdownPage(
       return { status: 200, body };
     }
     case 'hardforks': {
-      const hardforks = await api.getHardforks({ network: resolveActiveNetwork() });
+      // the events alone: this document renders the network and the events, not the lanes
+      const hardforks = await api.getHardforkEvents({ network: resolveActiveNetwork() });
       const body = buildMarkdownDocument(buildMeta(page.pathname, page.kind, origin), [
         '# Hardforks',
         '',

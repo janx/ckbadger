@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 use crate::consensus::{load_hardfork_features, HardforkFeature};
-use crate::response::{ok, ApiError, ApiResult};
+use crate::response::{ok, ApiError, ApiResult, ApiRouteError};
 use crate::routes::scripts::first_code_cell_deployment;
 use crate::utils::hash_type_to_string;
 use crate::utils::script_resolution::{
@@ -46,12 +46,27 @@ pub struct HardforkEventResponse {
     pub resources: Vec<HardforkResourceResponse>,
 }
 
+/// The hardfork events at the indexed tip (`/hardforks/events`, and the head
+/// of `/hardforks`): what a page that marks the editions needs, read by
+/// [`hardfork_events`] alone, so a page that needs the events pays for them
+/// and fails with them only (polish lane H3, fix round 2, READ-H3-2 R3).
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct HardforkTimelineResponse {
+pub struct HardforkEventsResponse {
     pub network: String,
     pub tip_epoch: i64,
     pub tip_block: i64,
+    pub events: Vec<HardforkEventResponse>,
+    pub consensus_features: Vec<HardforkFeature>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HardforkTimelineResponse {
+    /// `network`, `tipEpoch`, `tipBlock`, `events`, `consensusFeatures`: the
+    /// events' answer, the same computation (`/hardforks/events`).
+    #[serde(flatten)]
+    pub head: HardforkEventsResponse,
     /// Header timestamp (ms) of the genesis block — the clock
     /// `scriptDeployments[].timestampMs` uses; `null` while the store has no
     /// indexed header (R-10, the timeline's left end).
@@ -59,8 +74,6 @@ pub struct HardforkTimelineResponse {
     /// Header timestamp (ms) of the indexed tip block `tipBlock`; `null`
     /// while the store has no indexed header (R-10, the timeline's right end).
     pub tip_timestamp_ms: Option<i64>,
-    pub events: Vec<HardforkEventResponse>,
-    pub consensus_features: Vec<HardforkFeature>,
     pub script_deployments: Vec<ScriptDeploymentMarkerResponse>,
     /// One lane per reference `hash_type`, in VM order: `type`, `data1`,
     /// `data2`, `data` (CH-41).
@@ -784,14 +797,28 @@ fn registered_hash_types(
 }
 
 pub fn routes() -> Router<Arc<AppState>> {
-    Router::new().route("/hardforks", get(list_hardforks))
+    Router::new()
+        .route("/hardforks", get(list_hardforks))
+        .route("/hardforks/events", get(list_hardfork_events))
 }
 
-async fn list_hardforks(
-    State(state): State<Arc<AppState>>,
-    Query(query): Query<HardforksQuery>,
-) -> ApiResult<HardforkTimelineResponse> {
-    let network_raw = query.network.as_deref().unwrap_or(&state.ckb_network);
+/// The hardfork events and the indexed tip they were read at.
+struct HardforkEvents {
+    response: HardforkEventsResponse,
+    tip: Option<(i64, ckbadger_store::CachedBlockHeader)>,
+}
+
+/// THE computation of the hardfork events (READ-H3-2 R3: one function, the
+/// events' answer and the head of `/hardforks`): the network asked against
+/// this node's, each edition's activation epoch against the node's
+/// `get_consensus`, then the indexed tip and each edition's activation block
+/// and status. Nothing of the lanes: their reads and their refusals stay in
+/// `/hardforks`.
+async fn hardfork_events(
+    state: &Arc<AppState>,
+    network_raw: Option<&str>,
+) -> Result<HardforkEvents, ApiRouteError> {
+    let network_raw = network_raw.unwrap_or(&state.ckb_network);
     let network = normalize_network(network_raw).ok_or_else(|| {
         ApiError::bad_request(format!(
             "unsupported network '{}' (expected mainnet/testnet)",
@@ -831,24 +858,13 @@ async fn list_hardforks(
         }
     }
     let store = state.store.clone();
-    let evidence_state = state.clone();
     let network_owned = network.to_string();
     let hardforks_owned: Vec<_> = hardforks.to_vec();
-    let result = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+    tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
         let tip = store.get_sync_tip_block()?;
         let (tip_block, tip_epoch) = tip
             .as_ref()
             .map_or((0i64, 0i64), |(num, header)| (*num, header.epoch_number));
-        let (genesis_timestamp_ms, tip_timestamp_ms) = match &tip {
-            None => (None, None),
-            Some((number, header)) => {
-                let genesis = store.get_block_header(0)?.ok_or_else(|| {
-                    anyhow::anyhow!("store has indexed tip block {number} but no genesis header")
-                })?;
-                (Some(genesis.timestamp), Some(header.timestamp))
-            }
-        };
-
         let mut events = Vec::with_capacity(hardforks_owned.len());
         for spec in &hardforks_owned {
             let activation_block = store
@@ -881,6 +897,52 @@ async fn list_hardforks(
                     .collect(),
             });
         }
+        Ok(HardforkEvents {
+            response: HardforkEventsResponse {
+                network: network_owned,
+                tip_epoch,
+                tip_block,
+                events,
+                consensus_features,
+            },
+            tip,
+        })
+    })
+    .await
+    .map_err(|e| ApiError::internal(e.to_string()))?
+    .map_err(|e| ApiError::internal(e.to_string()))
+}
+
+/// `/hardforks/events`: the events alone (chart pages, an activation block's
+/// page), without the lanes' reads or refusals.
+async fn list_hardfork_events(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<HardforksQuery>,
+) -> ApiResult<HardforkEventsResponse> {
+    let events = hardfork_events(&state, query.network.as_deref()).await?;
+    ok(events.response)
+}
+
+async fn list_hardforks(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<HardforksQuery>,
+) -> ApiResult<HardforkTimelineResponse> {
+    let HardforkEvents {
+        response: head,
+        tip,
+    } = hardfork_events(&state, query.network.as_deref()).await?;
+    let store = state.store.clone();
+    let evidence_state = state.clone();
+    let result = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
+        let (genesis_timestamp_ms, tip_timestamp_ms) = match &tip {
+            None => (None, None),
+            Some((number, header)) => {
+                let genesis = store.get_block_header(0)?.ok_or_else(|| {
+                    anyhow::anyhow!("store has indexed tip block {number} but no genesis header")
+                })?;
+                (Some(genesis.timestamp), Some(header.timestamp))
+            }
+        };
 
         let versions = store.list_script_versions()?;
         let hash_type_lanes = hash_type_lanes(&store, &versions)?;
@@ -964,13 +1026,9 @@ async fn list_hardforks(
         });
 
         Ok(HardforkTimelineResponse {
-            network: network_owned,
-            tip_epoch,
-            tip_block,
+            head,
             genesis_timestamp_ms,
             tip_timestamp_ms,
-            events,
-            consensus_features,
             script_deployments,
             hash_type_lanes,
             live_use,

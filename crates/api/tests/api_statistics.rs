@@ -1138,6 +1138,30 @@ async fn hardforks_places_a_known_version_at_each_block_it_was_bound_to_a_type_i
     let app = create_router(config).await;
     let (status, body) = get_json(&app, "/hardforks").await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    // fix round 2 (READ-H3-2 R3): `/hardforks/events` answers the head of
+    // `/hardforks`, field for field, from the one computation
+    let (status, events) = get_json(&app, "/hardforks/events").await;
+    assert_eq!(status, StatusCode::OK, "{events}");
+    let head_keys = [
+        "network",
+        "tipEpoch",
+        "tipBlock",
+        "events",
+        "consensusFeatures",
+    ];
+    let mut keys: Vec<&str> = events
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    let mut expected = head_keys.to_vec();
+    expected.sort_unstable();
+    assert_eq!(keys, expected, "{events}");
+    for key in head_keys {
+        assert_eq!(events[key], body[key], "{key}: {events} vs {body}");
+    }
     let hex32 = |bytes: &[u8]| format!("0x{}", hex::encode(bytes));
     let binding =
         |block: i64, timestamp: i64, epoch: i64, tx: &[u8], tx_index: i64, output: i64| {
@@ -1436,7 +1460,9 @@ async fn hardforks_reads_every_code_cell_a_block_created_under_the_type_id() {
 /// Polish lane H3: a binding the store records is a code cell the indexer saw
 /// under that Type ID at that block. A binding with no such code cell is no
 /// state a sync leaves: the route refuses, naming the version, the Type ID and
-/// the block.
+/// the block. Fix round 2 (READ-H3-2 R3): the refusal is the lanes' alone;
+/// `/hardforks/events`, what chart pages and an activation block's page read,
+/// still answers the events.
 #[tokio::test]
 async fn hardforks_refuses_a_type_id_binding_without_its_code_cell() {
     let store = test_store();
@@ -1497,6 +1523,24 @@ async fn hardforks_refuses_a_type_id_binding_without_its_code_cell() {
         "block=25".to_string(),
     ] {
         assert!(message.contains(&part), "{part} not in {message}");
+    }
+    let (status, events) = get_json(&app, "/hardforks/events").await;
+    assert_eq!(status, StatusCode::OK, "{events}");
+    assert_eq!(events["tipBlock"], 25, "{events}");
+    let ids: Vec<&str> = events["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| event["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids.len(), 2, "{events}");
+    for lanes in [
+        "scriptDeployments",
+        "hashTypeLanes",
+        "liveUse",
+        "referencedEver",
+    ] {
+        assert!(events.get(lanes).is_none(), "{lanes} in {events}");
     }
 }
 

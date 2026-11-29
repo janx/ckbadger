@@ -612,12 +612,20 @@ interface HardforkEvent {
   resources: HardforkResource[];
 }
 
-interface HardforkTimelineResponse {
+/**
+ * `/hardforks/events`: the hardfork events at the indexed tip, what a page that marks the editions
+ * needs (a chart, an activation block). One computation, also the head of `/hardforks`; the lanes'
+ * reads and refusals stay there (polish lane H3, fix round 2, READ-H3-2 R3).
+ */
+interface HardforkEventsResponse {
   network: string;
   tipEpoch: number;
   tipBlock: number;
   events: HardforkEvent[];
   consensusFeatures: Array<{ rfc: string; activationEpoch: number | null }>;
+}
+
+interface HardforkTimelineResponse extends HardforkEventsResponse {
   scriptDeployments: HardforkScriptDeployment[];
   /**
    * Round 3 (contracts R-B · R-10): header timestamps (ms) of block 0 and of `tipBlock` (raw, not
@@ -4662,6 +4670,7 @@ export type {
   RecentReorgResponse,
   HardforkResource,
   HardforkEvent,
+  HardforkEventsResponse,
   HardforkTimelineResponse,
   HardforkActivation,
   Activity,
@@ -5088,6 +5097,14 @@ export const api = {
     if (params.network) query.set('network', params.network);
     const queryString = query.toString();
     return fetchApi(`/hardforks${queryString ? `?${queryString}` : ''}`);
+  },
+
+  /** The hardfork events alone (`/hardforks/events`): for pages that only mark the editions. */
+  getHardforkEvents: (params: { network?: string } = {}): Promise<HardforkEventsResponse> => {
+    const query = new URLSearchParams();
+    if (params.network) query.set('network', params.network);
+    const queryString = query.toString();
+    return fetchApi(`/hardforks/events${queryString ? `?${queryString}` : ''}`);
   },
 
   getBlocks: (params: CursorQueryParams = {}): Promise<CursorPaginatedResponse<Block>> => {

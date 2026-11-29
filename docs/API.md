@@ -1255,17 +1255,27 @@ network store too), no re-sync:
 
 ### hardforks (crates/api/src/routes/hardforks.rs)
 
-| Method | Path                | Handler          | Purpose                                                 |
-| ------ | ------------------- | ---------------- | ------------------------------------------------------- |
-| GET    | `/api/v1/hardforks` | `list_hardforks` | List CKB hardforks for a network with activation status |
+| Method | Path                       | Handler                | Purpose                                                                          |
+| ------ | -------------------------- | ---------------------- | -------------------------------------------------------------------------------- |
+| GET    | `/api/v1/hardforks`        | `list_hardforks`       | List CKB hardforks for a network with activation status, and the hash-type lanes |
+| GET    | `/api/v1/hardforks/events` | `list_hardfork_events` | The hardfork events alone (chart pages, an activation block's page)              |
 
 **Params**
 
-- `HardforksQuery` — `network` (defaults to `state.ckb_network`)
+- `HardforksQuery` — `network` (defaults to `state.ckb_network`), both routes
 
 **Responses**
 
-- `HardforkTimelineResponse` — `network`, `tip_epoch`, `tip_block`, `events: Vec<HardforkEventResponse>` (with `resources: Vec<HardforkResourceResponse>`), `scriptDeployments`, `hashTypeLanes`, `liveUse`
+- `HardforkEventsResponse` (`/hardforks/events`) — `network`, `tipEpoch`, `tipBlock`,
+  `events: Vec<HardforkEventResponse>` (with `resources: Vec<HardforkResourceResponse>`),
+  `consensusFeatures` (the node's `get_consensus` activation of RFC 0032 and 0049, checked against
+  each edition's epoch). One computation (`hardfork_events`), also the head of `/hardforks`; none of
+  the lanes' reads or refusals, so a page that only marks the editions neither pays for them nor
+  fails with them (polish lane H3, fix round 2).
+- `HardforkTimelineResponse` (`/hardforks`) — the events' answer's fields, then
+  `genesisTimestampMs` and `tipTimestampMs` (the header times of block 0 and of `tipBlock`, the
+  timeline's ends; null while no header is indexed), `scriptDeployments`, `hashTypeLanes`,
+  `liveUse`, `referencedEver`
 - `scriptDeployments[]` — one per known script version (the registry's, with a family) with a
   code cell: its first code cell (`codeCellTxHash`, `codeCellOutputIndex`, `txIndex`,
   `blockNumber`, `timestampMs`, `epochNumber`); `hashTypes`, the hash types the registry declares
