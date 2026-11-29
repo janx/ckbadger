@@ -283,7 +283,10 @@ const HOW_ID = 'how-hash-type-picks-a-vm';
  * Tier 2 (hierarchy v3): the explanation tier 1 states as a timeline and one caption — the opening
  * paragraph the page used to lead with (CH-43) and the paragraph that stood under the timeline,
  * with every lane's live references (CH-41). Two columns from lg, prose on the measure (76
- * characters, readability R4).
+ * characters, readability R4). Fix round (READ-H3 H4): it defines, in one sentence each, what a
+ * lane's two numbers count, both of the set the lane draws (it said "Live cells reference
+ * registered scripts N times by type hash", the registry's forms, beside versions bound to any
+ * Type ID).
  */
 function HowHashTypePicksAVm({
   lanes,
@@ -314,11 +317,15 @@ function HowHashTypePicksAVm({
         <p className="text-text text-body max-w-measure">
           A script named by its type hash follows every upgrade: the same code runs on VM0, then
           VM1, then VM2. A script named by its data hash stays on the VM its hash type pins, so a
-          hardfork never changes how an existing data-pinned script runs. Live cells reference
-          registered scripts {formatExactDecimal(lanes[0].liveReferences, 'type live references')}{' '}
-          times by type hash, {formatExactDecimal(lanes[1].liveReferences, 'data1 live references')}{' '}
-          by data1, {formatExactDecimal(lanes[2].liveReferences, 'data2 live references')} by data2
-          and {formatExactDecimal(lanes[3].liveReferences, 'data live references')} by data.
+          hardfork never changes how an existing data-pinned script runs. On the type lane a version
+          is counted once it was bound to a Type ID, and its live references are the live cells that
+          name those Type IDs today, whatever code each holds now:{' '}
+          {formatExactDecimal(lanes[0].liveReferences, 'type live references')}. On a data lane a
+          version is counted where the registry pins it with that hash type, and its live references
+          are the live cells that pin it so:{' '}
+          {formatExactDecimal(lanes[1].liveReferences, 'data1 live references')} by data1,{' '}
+          {formatExactDecimal(lanes[2].liveReferences, 'data2 live references')} by data2 and{' '}
+          {formatExactDecimal(lanes[3].liveReferences, 'data live references')} by data.
         </p>
       </div>
     </DetailSection>

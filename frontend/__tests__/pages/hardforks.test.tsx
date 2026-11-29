@@ -296,10 +296,11 @@ describe('HardforksPage', () => {
       '1 known version',
     ])
       expect(text).toContain(label);
-    // Hierarchy v3 (H2): the sentence with every lane's count is tier 2's.
+    // Hierarchy v3 (H2): the sentence with every lane's count is tier 2's. Re-pinned (polish lane
+    // H3, fix round, H4): one sentence a lane kind says what its two numbers count.
     expect(
       within(document.querySelector('[data-tier="2"]') as HTMLElement).getByText(
-        /Live cells reference registered scripts 1,830,780 times by type hash, 98,551 by data1, 0 by data2 and 472 by data\./
+        /On the type lane a version is counted once it was bound to a Type ID, and its live references are the live cells that name those Type IDs today, whatever code each holds now: 1,830,780\. On a data lane a version is counted where the registry pins it with that hash type, and its live references are the live cells that pin it so: 98,551 by data1, 0 by data2 and 472 by data\./
       )
     ).toBeInTheDocument();
   });
@@ -799,9 +800,9 @@ describe('HardforksPage', () => {
     expect(target).toContainElement(container.querySelector('[data-tier="2"]') as HTMLElement);
     // The 4-line paragraph left tier 1 whole and reads in full in tier 2.
     expect(tier1).not.toHaveTextContent(/data-pinned script runs/);
-    expect(tier1).not.toHaveTextContent(/Live cells reference registered scripts/);
+    expect(tier1).not.toHaveTextContent(/On the type lane a version is counted/);
     expect(target).toHaveTextContent(
-      'A script named by its type hash follows every upgrade: the same code runs on VM0, then VM1, then VM2. A script named by its data hash stays on the VM its hash type pins, so a hardfork never changes how an existing data-pinned script runs. Live cells reference registered scripts 1,830,780 times by type hash, 98,551 by data1, 0 by data2 and 472 by data.'
+      'A script named by its type hash follows every upgrade: the same code runs on VM0, then VM1, then VM2. A script named by its data hash stays on the VM its hash type pins, so a hardfork never changes how an existing data-pinned script runs. On the type lane a version is counted once it was bound to a Type ID, and its live references are the live cells that name those Type IDs today, whatever code each holds now: 1,830,780. On a data lane a version is counted where the registry pins it with that hash type, and its live references are the live cells that pin it so: 98,551 by data1, 0 by data2 and 472 by data.'
     );
   });
 
