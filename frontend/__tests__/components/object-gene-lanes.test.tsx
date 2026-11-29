@@ -4,6 +4,7 @@ import type { AlleleLane } from '@/lib/dob-genes';
 import type { LaneRow } from '@/lib/dob-pattern';
 import { fullText } from '@/__tests__/utils/full-text';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
+import { GEL_INK } from '@/lib/design-tokens';
 
 // Polish lane M (4.7, 7.3): a gene lane says something about THIS object: its variant and how
 // common it is, in words, on every lane; flat bands; a run of numbered genes one lane.
@@ -329,9 +330,14 @@ describe('a gene with many variants', () => {
         .querySelectorAll<HTMLElement>('[data-band-folded] > [data-fold-slice]'),
     ];
     expect(slices.map((s) => Number(s.dataset.count))).toEqual([2, 2]);
-    // the red variant alone in its band: its colour; green and blue merged: no one colour is theirs
+    // the red variant alone in its band: its colour; green and blue merged: no one colour is theirs,
+    // so the plate's ink, exactly (fix round, READ-Z Z-7: "not green or blue" passed for any
+    // background, an empty one too)
     expect(slices[0].style.background).toBe('rgb(255, 0, 0)');
-    expect(slices[1].style.background).not.toMatch(/rgb\(0, 255, 0\)|rgb\(0, 0, 255\)/);
+    const plate = document.createElement('span');
+    plate.style.background = GEL_INK.other[1];
+    expect(plate.style.background).not.toBe('');
+    expect(slices[1].style.background).toBe(plate.style.background);
   });
 });
 
