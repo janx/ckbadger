@@ -1015,6 +1015,7 @@ const NOT_SWEPT: &[(&str, &str)] = &[
     ("/forks/{fork_point}/{orphan}", FORK),
     ("/graph/proposals/{block_number}", BLOCK_FIGURES),
     ("/hardforks", FORK),
+    ("/hardforks/events", FORK),
     ("/mempool/blocks", POOL),
     ("/mempool/info", POOL),
     ("/mempool/pending-proposals", POOL),
