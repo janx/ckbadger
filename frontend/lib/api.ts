@@ -1518,8 +1518,12 @@ type ItemDelta =
       collection?: { id: string; name: string | null } | null;
       class?: 'object';
       composition?: CompositionTier | null;
-      /** What the object is; `null` only on a pool row whose object is not indexed yet. */
-      role?: 'spore' | 'cluster' | 'mnft_token' | null;
+      /**
+       * What the object is, stated on every object change (lane L3 fix round 3: its page is read
+       * from it, `itemDeltaPage`); `null` only on a pool row whose object is not indexed yet, which
+       * has no page to link.
+       */
+      role: 'spore' | 'cluster' | 'mnft_token' | null;
       /**
        * An m-NFT token's index in its class, as the indexer read it from its type args; absent
        * for every other object (polish lane S: its class's feed names it "<class name> #<index>",

@@ -317,9 +317,12 @@ it('draws the page once the top holders have answered, its board in the first dr
 // transaction, stayed on its feed's line as a spore of the cluster reads ("Genes 0x7777…7777
 // departed", linked to /objects/<cluster id>, the same page under another address): it is the
 // cluster's cell, by its role, linked to the cluster's page. (The feed compares objects with the
-// API's own id of the collection, not the address's; an address without "0x" is refused by the
-// page's head before its feed is drawn, so that case is no page's.)
-it('keeps its own cell on a feed line by its role, linked to the cluster’s page', async () => {
+// API's own id of the collection, not the address's: an address without "0x" draws the page since
+// lane L3, its head and its feed by the API's id, collection-unprefixed-id.test.tsx.)
+// Re-pinned on purpose (lane L3, L2; lane S's question 8 as the owner ruled it): on the cluster's
+// own page that link was to the page it stands on, and the page's own thing on a row is text, never
+// a link to that same page (consistency C3, as the address page writes its own party).
+it('keeps its own cell on a feed line by its role, as text on its own page', async () => {
   const spore = '0x' + 'b8'.repeat(32);
   const cell = (delta: 1 | -1): ItemDelta => ({
     kind: 'object',
@@ -389,7 +392,7 @@ it('keeps its own cell on a feed line by its role, linked to the cluster’s pag
   const giver = recent
     .querySelector(`[data-party^="0x${'25'.repeat(32)}"]`)!
     .closest('[data-role="participant"]') as HTMLElement;
-  const link = within(giver).getByRole('link', { name: 'the cluster’s cell' });
-  expect(link).toHaveAttribute('href', expect.stringMatching(new RegExp(`/clusters/${id}$`)));
+  expect(within(giver).queryByRole('link', { name: 'the cluster’s cell' })).toBeNull();
+  expect(giver.querySelector(`a[href$="/clusters/${id}"]`)).toBeNull();
   expect(giver).toHaveTextContent(/the cluster’s cell departed/);
 });

@@ -17,6 +17,7 @@ import { usePathname, useRouter, useSearchParams } from '@/src/navigation';
 import { AssetReadState } from '@/components/asset/detail-shell';
 import { AlleleGel } from '@/components/ui/allele-gel';
 import { AppLink } from '@/components/ui/app-link';
+import { itemPageHref } from '@/lib/detail-routes';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { Address } from '@/components/ui/address';
 import { ClassMark } from '@/components/ui/class-mark';
@@ -210,7 +211,7 @@ function ClusterObjectPhoneRow({
             <>
               {/* its 12 px written as a class too, so the first line's measure reads it */}
               <ClassMark kind="objects" size={12} className="mr-2 h-3 w-3" />
-              <AppLink href={`/objects/${item.sporeId}`} look="key">
+              <AppLink href={itemPageHref({ kind: 'spore', id: item.sporeId })} look="key">
                 {objectName(item.number, item.sporeId, 'row')}
               </AppLink>
             </>
@@ -664,7 +665,7 @@ function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObject
                               <ClassMark kind="objects" size={12} />
                               <AppLink
                                 look="key"
-                                href={`/objects/${item.sporeId}`}
+                                href={itemPageHref({ kind: 'spore', id: item.sporeId })}
                                 className="text-body leading-row min-w-0 truncate"
                               >
                                 {name}

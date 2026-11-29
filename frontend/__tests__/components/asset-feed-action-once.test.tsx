@@ -3,7 +3,8 @@
 // action, and the transaction's seventeen other registrations repeated it, word and all. A row
 // headed by its feed's own words says its action once; what the transaction did to other names is
 // the transaction page's (its parties' lines name them, and "N more participants" goes there).
-// A feed headed by the activity's own words (the global feed, a token's) is unchanged.
+// A feed headed by the activity's own words (the global feed, a token's) was unchanged by lane S;
+// lane L3 (L4) brought it under the same rule: ".bit · Registered ×18".
 import { describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@/__tests__/utils/test-utils';
 import { AssetFeed } from '@/components/asset/asset-feed';
@@ -111,7 +112,10 @@ describe('a row headed by its feed’s own words says its action once (item 4)',
     expect(head).toMatch(/^Registered/);
   });
 
-  it('leaves a feed headed by the activity’s own words as it was', async () => {
+  // re-pinned on purpose (lane L3, L4): the global feed's row said ".bit · Registered · .bit ·
+  // Registered ×17"; its headline says its primary action's line, the eighteen alike, and their
+  // count after it
+  it('says the action once on a feed headed by the activity’s own words, with its count', async () => {
     render(
       <AssetFeed
         queryKey="action-once-global"
@@ -129,7 +133,8 @@ describe('a row headed by its feed’s own words says its action once (item 4)',
       />
     );
     await screen.findByRole('article');
-    expect(headText()).toMatch(/×17/);
+    expect(headText()).toMatch(/^\.bit · Registered ×18 · /);
+    expect(headText().match(/Registered/g)).toHaveLength(1);
   });
 });
 

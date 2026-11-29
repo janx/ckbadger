@@ -11,7 +11,7 @@ import { SectionDisclosure } from '@/components/ui/section-disclosure';
 import { TintedJson } from '@/components/ui/tinted-json';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { withFieldMeanings } from '@/lib/protocol-field-meanings';
-import { getScriptDetailHref } from '@/lib/detail-routes';
+import { getScriptDetailHref, itemPageHref } from '@/lib/detail-routes';
 import { formatBlockNumber } from '@/lib/format-block';
 
 import { retryTransientOnly } from '@/lib/query-client';
@@ -176,7 +176,7 @@ export function ClusterPatternReading({
           first
             ? {
                 id: first.sporeId,
-                href: `/objects/${first.sporeId}`,
+                href: itemPageHref({ kind: 'spore', id: first.sporeId }),
                 dnaHex: first.dnaHex,
                 traits: first.traits,
                 decodeStatus: first.decodeStatus,

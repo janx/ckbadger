@@ -31,7 +31,7 @@ const DAO = {
 /** The indexer's TAG_TYPE_CALL, bit 6. */
 const TYPE_CALL = 64;
 const token = (id: string) => ({ kind: 'token', typeScriptHash: id, delta: '1' });
-const object = (id: string) => ({ kind: 'object', objectId: id, delta: 1 });
+const object = (id: string) => ({ kind: 'object', role: 'spore', objectId: id, delta: 1 });
 // a party as the checker states a row's parties from it (lane feed): its lock hash, tags and CKB;
 // its tags the route's (a token's bit where it moves an item) unless the test writes them (a
 // script call's, C7)

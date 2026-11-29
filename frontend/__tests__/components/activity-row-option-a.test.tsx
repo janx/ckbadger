@@ -628,8 +628,9 @@ describe('option A: a run of protocol actions becomes a list, one action per lin
     fireEvent.click(toggle(container)!);
     const rows = listRows(container).map((r) => r.textContent);
     expect(rows).toHaveLength(7);
-    // re-pinned on purpose (polish lane L, 6.1): a run's lines are the summary form
-    expect(rows[6]).toBe('700 CKB · deposited at #6,000,006 ×2');
+    // re-pinned on purpose (polish lane L, 6.1): a run's lines are the summary form; and (lane L3
+    // fix round 4, READ-L3-2 M5) the count is joined to its facts by a no-break space
+    expect(rows[6]).toBe('700 CKB · deposited at #6,000,006\u00a0×2');
   });
 
   it('keeps one action inline, as before', () => {

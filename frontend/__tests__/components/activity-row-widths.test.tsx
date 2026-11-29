@@ -28,6 +28,7 @@ function party(over: Partial<WrittenParty> = {}): WrittenParty {
 
 const objectArrived: ItemDelta = {
   kind: 'object',
+  role: 'spore',
   objectId: '0x8e3821' + '00'.repeat(26) + '7e6f',
   delta: 1,
   collection: { name: '.cell deeds' },
@@ -235,7 +236,11 @@ describe('activity detail lines (A12c: repeats collapse, long call runs fold)', 
     // PA-25 (re-pinned): a run carries the separator before it, hidden when the run starts a line
     // re-pinned on purpose (polish lane L's fix round, READ-L L2): the vocabulary's word for a
     // .bit confirm_proposal (it printed the raw action, "confirm proposal")
-    expect(lines.filter((t) => t?.includes('Registered'))).toEqual([' · .bit · Registered ×18']);
+    // re-pinned on purpose (lane L3 fix round 4, READ-L3-2 M5): the count is joined to what it
+    // counts by a no-break space, so it never opens a line
+    expect(lines.filter((t) => t?.includes('Registered'))).toEqual([
+      ' · .bit · Registered\u00a0×18',
+    ]);
   });
 
   it('says 29 calls of one lock once, ×29, every call with its args in the hover', () => {

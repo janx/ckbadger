@@ -25,7 +25,12 @@ import {
 } from '@/lib/pagination';
 import { CLASS_COLORS, DATA_COLOR, type AssetClass } from '@/lib/design-tokens';
 import { exactUnsignedInteger } from '@/lib/exact-integer';
-import { getIdentityItemDetailHref, getScriptDetailHref } from '@/lib/detail-routes';
+import {
+  cellDisplayPage,
+  collectionPageByStandard,
+  getScriptDetailHref,
+  itemPageHref,
+} from '@/lib/detail-routes';
 import { cn, formatCkbAmount, formatUtc8Date } from '@/lib/utils';
 import { formatBlockNumber } from '@/lib/format-block';
 import { countNoun, formatCount } from '@/lib/format-count';
@@ -966,7 +971,9 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
                         <div className="flex flex-wrap justify-between gap-2">
                           <Link
                             look="key"
-                            href={getIdentityItemDetailHref(d.standard, d.id)}
+                            href={itemPageHref(
+                              cellDisplayPage(d, `cell ${c.txHash}:${c.outputIndex}`)!
+                            )}
                             className="text-body"
                           >
                             {d.name ?? <Hash hash={d.id} size="row" />}
@@ -1070,8 +1077,18 @@ function AddressCollections({ holdings }: { holdings: AddressHoldings }) {
           (g.id === null ? `Uncollected ${formatStandard(g.standard)}` : shortenHash(g.id, 'row'));
         const label =
           g.id === null || g.name ? labelText : <ShortId value={g.id} kind="hash" size="row" />;
+        // the collection's page by the one builder (fix round 4, READ-L3-2 M2: it chose an m-NFT
+        // class's or a cluster's page here, any other standard a cluster's)
         const href =
-          g.id === null ? null : g.standard === 'm-nft' ? `/classes/${g.id}` : `/clusters/${g.id}`;
+          g.id === null
+            ? null
+            : itemPageHref(
+                collectionPageByStandard(
+                  g.standard,
+                  g.id,
+                  `the collections of lock ${holdings.lockScriptHash}`
+                )
+              );
         return (
           <div key={key}>
             <div
@@ -1206,7 +1223,7 @@ function AddressCollectionObjects({
                     <ClassMark kind="objects" size={12} />
                     <Link
                       look="key"
-                      href={d.standard === 'm-nft' ? `/objects/mnft/${d.id}` : `/objects/${d.id}`}
+                      href={itemPageHref(cellDisplayPage(d, `cell ${c.txHash}:${c.outputIndex}`)!)}
                       aria-label={d.name ?? `Object ${d.id}`}
                       title={d.id}
                       className="text-body min-w-0 truncate"

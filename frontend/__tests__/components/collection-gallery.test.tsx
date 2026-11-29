@@ -3,6 +3,7 @@
 // burned, an m-NFT issued and burned (it said "Created", "minted at" and "inactive" for all).
 import { render, screen, fireEvent, waitFor, within } from '@/__tests__/utils/test-utils';
 import { CollectionItems } from '@/components/asset/collection-gallery';
+import { ErrorBoundary } from '@/components/error-boundary';
 import { api } from '@/lib/api';
 import { mockItemReads, emptyPage, identityItem } from '@/__tests__/utils/item-read-fixtures';
 import { collectionGalleryFilteredProducer } from '@/__tests__/msw/fixtures/item-producer';
@@ -21,6 +22,27 @@ beforeEach(mockItemReads);
 // Re-pinned (lane c2-finish, 1a): the gallery's pager is the library's, its next 'next →' (was
 // 'Next'); the page counts 75 items (was 1, a count the library's pager refuses beside "more":
 // page 2 of 1).
+
+/**
+ * An m-NFT class's token as its items route states it (the Santa class's token #0). Lane L3 fix
+ * round 4 (READ-L3-2 M2): three tests gave an object collection a `.bit` account's item, a row the
+ * route cannot send, which the list linked to a Spore's page; the builder refuses that standard
+ * there now, so they list the class's own token.
+ */
+function classToken() {
+  return {
+    nftId: `0x8f67${'00'.repeat(24)}00000000`,
+    name: 'Santa Claus',
+    standard: 'm-nft',
+    ownerLockHash: `0x${'12'.repeat(32)}`,
+    ownerAddress: 'ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsq4s93hhsj',
+    tokenIndex: 0,
+    isLive: true,
+    createdAtBlock: 7_000_000,
+    createdBlockTimestamp: '1700000000000',
+  };
+}
+
 it('resets server pagination when search or status changes and preserves item-specific links', async () => {
   vi.mocked(api.getIdentityCollectionItems).mockResolvedValue(
     pagedRead({
@@ -196,7 +218,7 @@ it('lists its items under column heads, without the sub-line every row repeated'
 
 it('heads a class’s objects with their composition, the owner’s rule on every row', async () => {
   atContainerWidth(1248);
-  vi.mocked(api.getObjectCollectionItems).mockResolvedValue(emptyPage([identityItem('dotbit')]));
+  vi.mocked(api.getObjectCollectionItems).mockResolvedValue(emptyPage([classToken()]));
   render(<CollectionItems id="0xabc" kind="object" protocol="m-nft" tier="centralized_mixture" />);
   const table = await screen.findByRole('table', { name: 'Objects' });
   expect(
@@ -209,7 +231,7 @@ it('heads a class’s objects with their composition, the owner’s rule on ever
 
 it('names an object collection by its objects', async () => {
   vi.mocked(api.getObjectCollectionItems).mockResolvedValue({
-    ...emptyPage([identityItem('dotbit')]),
+    ...emptyPage([classToken()]),
     total: 8,
   });
   render(<CollectionItems id="0xabc" kind="object" protocol="m-nft" />);
@@ -449,7 +471,7 @@ describe('a collection’s items list ends with its data and says its order (lan
   });
 
   it('gives an object list its composition column in the box too', async () => {
-    vi.mocked(api.getObjectCollectionItems).mockResolvedValue(emptyPage([identityItem('dotbit')]));
+    vi.mocked(api.getObjectCollectionItems).mockResolvedValue(emptyPage([classToken()]));
     render(
       <CollectionItems id="0xabc" kind="object" protocol="m-nft" tier="centralized_mixture" />
     );
@@ -458,4 +480,31 @@ describe('a collection’s items list ends with its data and says its order (lan
     // and the composition chip, "Decentralized mix" at 12 px with its mark (12 + 6 + 122.4 + 16)
     expect(box.style.maxWidth).toBe(`${352 + 153 + 157 + 188}px`);
   });
+});
+
+// Lane L3 fix round 4 (READ-L3-2 M2): an item of a standard with no page of its kind was linked to
+// a Spore's page; the builder refuses it, naming the standard and the collection.
+it('refuses an object item of a standard with no page of its kind', async () => {
+  const item = {
+    nftId: `0x${'4e'.repeat(32)}`,
+    name: 'Unknown',
+    standard: 'nrc-721',
+    ownerLockHash: `0x${'12'.repeat(32)}`,
+    ownerAddress: 'ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsq4s93hhsj',
+    isLive: true,
+    createdAtBlock: 7_000_000,
+    createdBlockTimestamp: '1700000000000',
+  };
+  vi.mocked(api.getObjectCollectionItems).mockResolvedValue(emptyPage([item]));
+  // the refusal reaches the page's boundary, which says it (the test's boundary writes it whole)
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  render(
+    <ErrorBoundary fallbackRender={(e) => <p role="alert">{e.message}</p>}>
+      <CollectionItems id="0xcollection" kind="object" protocol="spore" />
+    </ErrorBoundary>
+  );
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    `the collection 0xcollection's items: an object of standard nrc-721 (0x${'4e'.repeat(32)}) names no item page`
+  );
+  expect(screen.queryByRole('link', { name: 'Unknown' })).toBeNull();
 });

@@ -4,6 +4,7 @@ import {
   parseOutpoint,
   parseSearchIntent,
 } from '@/lib/search-intent';
+import { itemPageHref } from '@/lib/detail-routes';
 
 export function resolveSearchRoute(input: string): string | null {
   const intent = parseSearchIntent(input);
@@ -52,17 +53,17 @@ export function resolveSearchRoute(input: string): string | null {
 
   if (intent.prefix === 'token') {
     const hash = normalizeHash32(body);
-    return hash ? `/tokens/${hash}` : null;
+    return hash ? itemPageHref({ kind: 'token', id: hash }) : null;
   }
 
   if (intent.prefix === 'spore') {
     const hash = normalizeHash32(body);
-    return hash ? `/objects/${hash}` : null;
+    return hash ? itemPageHref({ kind: 'spore', id: hash }) : null;
   }
 
   if (intent.prefix === 'cluster') {
     const hash = normalizeHash32(body);
-    return hash ? `/clusters/${hash}` : null;
+    return hash ? itemPageHref({ kind: 'cluster', id: hash }) : null;
   }
 
   if (/^[0-9]+$/.test(body)) {

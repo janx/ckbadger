@@ -90,11 +90,7 @@ import { isBadRequestApiError } from '@/lib/api-errors';
 import { distinctScriptPairs } from '@/lib/script-pair';
 import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { txComment } from '@/lib/tx-comment';
-import {
-  getIdentityItemDetailHref,
-  getObjectDetailHref,
-  getTokenDetailHref,
-} from '@/lib/detail-routes';
+import { itemDeltaHref, itemPageHref } from '@/lib/detail-routes';
 import { cn } from '@/lib/utils';
 import { shortenHash } from '@/lib/shorten';
 import { protocolActionMeta } from '@/lib/protocol-action-meta';
@@ -223,18 +219,31 @@ function Parties({ parties }: { parties: readonly ParticipantInfo[] }) {
  * its exact value in its title and in the balance table) and a link, the line's own words
  * (`Nervape 3x 0x51c7a1b2…6f96f2`, `36,583 Seal`); an object and an identity move whole.
  */
-function ItemName({ item, amount }: { item: ItemDelta; amount: bigint }) {
+function ItemName({ item, amount, at }: { item: ItemDelta; amount: bigint; at: string }) {
   switch (item.kind) {
-    case 'object':
+    case 'object': {
+      // the page of the object's kind, the one builder's from the role the API states (fix round
+      // 3, READ-L3 L3-3); text for an object the API cannot name yet (`role: null`)
+      const href = itemDeltaHref(item, at);
+      const words = (
+        <>
+          {item.collection?.name ? `${item.collection.name} ` : 'Object '}
+          <ShortId value={item.objectId} kind="hash" size="row" />
+        </>
+      );
       return (
         <>
           <ClassMark kind="objects" size={12} className="mr-1.5" />
-          <Link look="inline" href={getObjectDetailHref(item.objectId)}>
-            {item.collection?.name ? `${item.collection.name} ` : 'Object '}
-            <ShortId value={item.objectId} kind="hash" size="row" />
-          </Link>
+          {href === null ? (
+            words
+          ) : (
+            <Link look="inline" href={href}>
+              {words}
+            </Link>
+          )}
         </>
       );
+    }
     case 'token':
       return (
         <>
@@ -245,7 +254,7 @@ function ItemName({ item, amount }: { item: ItemDelta; amount: bigint }) {
             decimals={item.decimals ?? null}
             tone="plain"
           />{' '}
-          <Link look="inline" href={getTokenDetailHref(item.typeScriptHash)}>
+          <Link look="inline" href={itemDeltaHref(item, at)!}>
             {item.symbol?.trim() || <ShortId value={item.typeScriptHash} kind="hash" size="row" />}
           </Link>
         </>
@@ -256,7 +265,7 @@ function ItemName({ item, amount }: { item: ItemDelta; amount: bigint }) {
       return (
         <>
           <ClassMark kind="identities" size={12} className="mr-1.5" />
-          <Link look="inline" href={getIdentityItemDetailHref(item.standard, item.identityId)}>
+          <Link look="inline" href={itemDeltaHref(item, at)!}>
             {standard !== null && `${standard} `}
             {name ?? <ShortId value={item.identityId} kind="hash" size="row" />}
           </Link>
@@ -389,12 +398,12 @@ function DaoSentences({ activity }: { activity: GlobalActivity }) {
  * "100 Seal moved from A to B." / "100 Seal reached B: 50 from A, and 50 minted here." / "100 Seal
  * left A: 60 to B, and 40 burnt." / "100 Seal was minted to B." / "100 Seal left A and was burnt."
  */
-function MovementSentence({ m, flow }: { m: TxMovement; flow: TxFlow }) {
+function MovementSentence({ m, flow, at }: { m: TxMovement; flow: TxFlow; at: string }) {
   const minted = flow.from.find((e) => e.t === 'minted')?.amount;
   const burnt = flow.to.find((e) => e.t === 'burnt')?.amount;
   const named = (amount: bigint) =>
     m.item ? (
-      <ItemName item={m.item} amount={amount} />
+      <ItemName item={m.item} amount={amount} at={at} />
     ) : (
       <CkbAmount form="summary" shannons={amount} signed={false} tone="plain" />
     );
@@ -518,7 +527,12 @@ function TxSummary({
       {moves.length === 0 && mark && <ClassMark kind={mark} size={12} className="mr-1.5" />}
       {ran.length > 0 && `It ran ${listWords(ran)}. `}
       {moves.map((m, i) => (
-        <MovementSentence key={i} m={m} flow={flowOf(m.item)} />
+        <MovementSentence
+          key={i}
+          m={m}
+          flow={flowOf(m.item)}
+          at={`transaction ${activity.txHash}`}
+        />
       ))}
       {feeOnly && (
         <>
@@ -723,7 +737,10 @@ function WitnessInspector({ tx, witness }: { tx: TransactionDetail; witness: Tra
             {/* which name's records these are: a statement, the reading ink (R3; P1 follow-up) */}
             <p className="text-text text-small max-w-measure mb-3">
               records payload of{' '}
-              <Link look="inline" href={getIdentityItemDetailHref('dotcell', name.label)}>
+              <Link
+                look="inline"
+                href={itemPageHref({ kind: 'identity', standard: 'dotcell', id: name.identityId })}
+              >
                 {name.name}
               </Link>{' '}
               (
@@ -1243,7 +1260,8 @@ export default function TransactionDetailPage() {
     return cells
       .filter(({ c }) =>
         id === null
-          ? c.display === null && c.type === undefined
+          ? // no type script: the API sends its absence as null (the tiles' own rule, `cell.type ?`)
+            c.display === null && !c.type
           : c.display?.kind === a.kind && c.display.id === id
       )
       .map((x) => x.id);

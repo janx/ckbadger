@@ -491,6 +491,13 @@ svg a:hover {
   color: inherit;
   text-shadow: none;
 }
+/* A part of a link written in an ink of its own at rest (a headline's count, "×2", in the details'
+   voice; lane L3 fix round 4, READ-L3-2 M4) takes the link's ink with its words under the pointer
+   and the keyboard's focus, so it reads as the link it stands in. */
+a:focus-visible .link-part,
+a:hover .link-part {
+  color: inherit;
+}
 
 /* Move 2 — the hairlines, set flat (rubbing × Song print, phase 2): the jade tubes lit from the
    left are a plain 1 px line in the line ink, as a rule is on the boards. `.hairline-tube` is a

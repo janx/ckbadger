@@ -17,7 +17,7 @@ import { Address } from '@/components/ui/address';
 import { AppLink } from '@/components/ui/app-link';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { AssetReadState } from '@/components/asset/detail-shell';
-import { getIdentityItemDetailHref } from '@/lib/detail-routes';
+import { itemPageHref, objectPageByStandard } from '@/lib/detail-routes';
 import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
 import { CompositionBadge } from '@/components/ui/composition-mark';
 import { mnftTokenName } from '@/lib/mnft-name';
@@ -304,12 +304,15 @@ export function CollectionItems({
   const itemsAt = query.data
     ? rankedPageAt(kind === 'identity' ? 'identities' : 'objects', query.data, pages)
     : null;
+  // each item's page by the one builder of an item's page (lane L3 fix rounds 2 and 3: a feed
+  // row's m-NFT token links where this list does); an object of a standard with no page of its
+  // kind is refused, never a Spore's page (fix round 4, READ-L3-2 M2)
   const href = (item: CollectionItem) =>
-    kind === 'identity'
-      ? getIdentityItemDetailHref(item.standard, item.nftId)
-      : item.standard === 'm-nft'
-        ? `/objects/mnft/${item.nftId}`
-        : `/objects/${item.nftId}`;
+    itemPageHref(
+      kind === 'identity'
+        ? { kind: 'identity', standard: item.standard, id: item.nftId }
+        : objectPageByStandard(item.standard, item.nftId, `the collection ${id}'s items`)
+    );
   // Each column budgeted from what it holds at its step (readability F3-e), the 16 px gap after
   // every column but the last.
   const columns: ListColumn<CollectionItem>[] = wordHeads([
