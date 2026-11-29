@@ -232,24 +232,31 @@ describe('CkbytesSection', () => {
       PAGE_COLUMNS.split(' ')
     );
     for (const c of PAGE_COLUMNS.split(' ')) expect(SMALL_MULTIPLES_CLASS.split(' ')).toContain(c);
-    const [allocation, note, changes] = Array.from(body.children) as HTMLElement[];
-    expect(body.children).toHaveLength(3);
+    // re-pinned on purpose (lane V's fix round, READ-V V5): the formula is a child of the body,
+    // after the note, so one column reads the comment before it; from lg it is placed under the
+    // allocation (it was the allocation's last line, under the legend at every width)
+    const [allocation, note, formula, changes] = Array.from(body.children) as HTMLElement[];
+    expect(body.children).toHaveLength(4);
+    expect(formula).toBe(screen.getByTestId('ckbytes-formula'));
     expect(allocation).toContainElement(screen.getByTestId('ckbytes-circulating'));
     expect(allocation).toContainElement(screen.getByRole('img', { name: /^Knowledge/ }));
     expect(allocation).toContainElement(screen.getByRole('button', { name: /^Free in the DAO/ }));
     expect(allocation).toHaveClass('lg:col-start-1', 'lg:row-start-1', 'xl:col-span-3');
     expect(note).toBe(screen.getByRole('complementary', { name: 'Note' }));
     expect(note.tagName).toBe('ASIDE');
-    expect(note).toHaveClass('lg:col-start-2', 'lg:row-start-1', 'xl:col-start-4');
-    expect(note).not.toHaveClass('lg:row-span-2');
+    // re-pinned on purpose (lane V's fix round): beside the allocation and the formula under it,
+    // two rows, so the first row is the allocation's height (it spanned one row, the change row
+    // beneath it; READ-N N4's concern, the note falling under the bar, is not this)
+    expect(note).toHaveClass('lg:col-start-2', 'lg:row-start-1', 'lg:row-span-2', 'xl:col-start-4');
     expect(changes).toContainElement(screen.getByTestId('home-knowledge-change'));
     expect(changes).toContainElement(screen.getByTestId('home-dao-change'));
     expect(changes).toContainElement(screen.getByTestId('home-dao'));
-    // the change row keeps the full width under the allocation and its note
+    // the change row keeps the full width under the allocation, its formula and its note
+    // (re-pinned on purpose, lane V's fix round: the third row, the formula's the second)
     expect(changes).toHaveClass(
       'lg:col-span-2',
       'lg:col-start-1',
-      'lg:row-start-2',
+      'lg:row-start-3',
       'xl:col-span-full'
     );
   });
@@ -260,7 +267,12 @@ describe('CkbytesSection', () => {
   // than the allocation, so an empty band lay under the legend and the knowledge / DAO row stood
   // about 80 px under it, read as a section of its own. The formula is the allocation's last line,
   // under the legend, flush with it; the note is the comment alone.
-  it('writes the formula under the legend: C − burnt − S from the DAO header of the block', async () => {
+  // Re-pinned on purpose and renamed again (lane V's fix round, READ-V V5: in one column it put the
+  // developer's formula above the plain words that say what the parts are, against the owner's
+  // all-readers-first order; it was "writes the formula under the legend: …"): from lg the formula
+  // stands under the legend as built; in one column (768, 390, 360) main's order, the legend, the
+  // comment, the formula set in under the comment's words 12 px below it, then the row.
+  it('writes the formula under the legend from lg, after the comment in one column: C − burnt − S from the DAO header of the block', async () => {
     render(<CkbytesSection />);
     await screen.findByTestId('ckbytes-circulating');
     const note = screen.getByRole('complementary', { name: 'Note' });
@@ -268,15 +280,19 @@ describe('CkbytesSection', () => {
     const formula = screen.getByTestId('ckbytes-formula');
     expect(Array.from(note.children)).toEqual([comment]);
     expect(note).not.toContainElement(formula);
-    const legend = document.querySelector('[data-legend="Free in the DAO"]')!.parentElement!;
-    expect(legend.nextElementSibling).toBe(formula);
-    expect(formula.nextElementSibling).toBeNull();
+    // one column reads the children in their order: the allocation (its legend last), the
+    // comment's note, then the formula
     const allocation = screen.getByTestId('ckbytes-body').firstElementChild as HTMLElement;
-    expect(formula.parentElement).toBe(allocation);
-    // flush with the legend (it was set in 18 px under the comment's words), 4 px under it beyond
-    // the allocation's gap, as the proposal drew it
-    expect(formula.className).not.toMatch(/(^|\s)p[lx]?-/);
-    expect(formula).toHaveClass('mt-1');
+    const legend = document.querySelector('[data-legend="Free in the DAO"]')!.parentElement!;
+    expect(legend.nextElementSibling).toBeNull();
+    expect(allocation.nextElementSibling).toBe(note);
+    expect(note.nextElementSibling).toBe(formula);
+    // in one column set in under the comment's words, 12 px under it (the column's gap is 14):
+    // main's look; from lg flush with the legend in the allocation's tracks, 4 px under it beyond
+    // the gap, as the proposal drew it
+    expect(formula).toHaveClass('max-lg:pl-[18px]', 'max-lg:-mt-0.5');
+    expect(formula).toHaveClass('lg:col-start-1', 'lg:row-start-2', 'lg:mt-1', 'xl:col-span-3');
+    expect(formula.className).not.toMatch(/(^|\s)(p[lx]?|mt)-/);
     // re-pinned with readability R4 (lane B7): the comment's paragraph stands on the measure, which
     // the Comment sets itself (the note gave it max-w-[60ch])
     expect(comment.className).not.toMatch(/max-w-/);
@@ -497,11 +513,11 @@ describe('CkbytesSection', () => {
       'together they are every ckbyte in circulation.',
     ]);
     expect(comment).not.toHaveTextContent('#20,820,045');
-    // it sits with the allocation it describes, after the legend and its formula (re-pinned on
-    // purpose, lane V, V3: the formula follows the legend; nothing did): the first thing of the
-    // note that follows the allocation (phase 5, H3: the note is the board's aside)
+    // it sits with the allocation it describes, after the legend: the first thing of the note
+    // that follows the allocation (phase 5, H3: the note is the board's aside; lane V's fix round
+    // put the formula back after the comment in the reading order)
     const legend = document.querySelector('[data-legend="Free in the DAO"]')!.parentElement!;
-    expect(legend.nextElementSibling).toBe(screen.getByTestId('ckbytes-formula'));
+    expect(legend.nextElementSibling).toBeNull();
     const note = legend.parentElement!.nextElementSibling as HTMLElement;
     expect(note).toHaveAttribute('aria-label', 'Note');
     expect(note.firstElementChild).toBe(comment);

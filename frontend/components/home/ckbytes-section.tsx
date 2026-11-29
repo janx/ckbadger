@@ -59,11 +59,12 @@ const CHANGE_DAYS = 30;
  * block the allocation was read at as its note; from `lg` the body stands on the page's column
  * tracks (polish 2026-11-26, 3.6; it was the board's 7 / 3 grid of its own) — the
  * figure, the bar, the legend with the formula under it and the change figures at the left, the
- * comment as an aside at the right; below `lg` the aside follows the formula, as the comment did.
- * The formula is the allocation's last line (polish lane V, the owner's ruling on board 8's ask 7,
- * proposal (a)): under the comment it made the aside taller than the allocation, an empty band lay
- * under the legend, and the knowledge / DAO row, about 80 px below it, read as a section of its
- * own rather than supply's last row.
+ * comment as an aside at the right. From `lg` the formula stands under the legend (polish lane V,
+ * the owner's ruling on board 8's ask 7, proposal (a)): under the comment it made the aside taller
+ * than the allocation, an empty band lay under the legend, and the knowledge / DAO row, about 80 px
+ * below it, read as a section of its own rather than supply's last row. Below `lg`, one column,
+ * the order is main's: the legend, the comment (the plain words, all readers' first), then the
+ * formula (where the figure comes from), then the row (lane V's fix round, READ-V V5).
  */
 export function CkbytesSection() {
   // The number, the bar, the comment and the heading's block come from one response, so they
@@ -118,7 +119,9 @@ export function CkbytesSection() {
         // from xl the page's column tracks: the allocation across three, the note in the fourth,
         // so the bar ends and the note begins on the lines every other row stands on (3.6); from
         // lg to xl, where there are three tracks, the board's 7 / 3 split, the note beside the
-        // bar (READ-N N4: in the tracks it fell under the bar)
+        // bar (READ-N N4: in the tracks it fell under the bar). In one column the children's
+        // order is the reading order: the allocation, the comment, the formula, the row; from lg
+        // the formula is placed under the allocation, the note beside both
         className={cn(
           'grid grid-cols-1 gap-y-3.5 lg:grid-cols-[minmax(0,7fr)_minmax(0,3fr)] lg:gap-x-12',
           PAGE_COLUMNS_XL
@@ -126,6 +129,7 @@ export function CkbytesSection() {
       >
         <Allocation d={d} />
         {view !== null && <SupplyNote view={view} />}
+        {view !== null && <SupplyFormula view={view} />}
         <ChangeFigures />
       </div>
     </section>
@@ -143,7 +147,7 @@ function ChangeFigures() {
     // the row's items stand on their first baselines: the DAO block's title on the tiles' titles,
     // which their captions set down to their headlines' line (lane R, closing A7: it stood 3.6 px
     // above them)
-    <div className="mt-[18px] grid grid-cols-[repeat(auto-fit,minmax(min(100%,520px),1fr))] items-baseline gap-x-10 gap-y-8 lg:col-span-2 lg:col-start-1 lg:row-start-2 xl:col-span-full">
+    <div className="mt-[18px] grid grid-cols-[repeat(auto-fit,minmax(min(100%,520px),1fr))] items-baseline gap-x-10 gap-y-8 lg:col-span-2 lg:col-start-1 lg:row-start-3 xl:col-span-full">
       <div className={SMALL_MULTIPLES_CLASS}>
         <ChangeFigure
           testId="home-knowledge-change"
@@ -245,16 +249,37 @@ export function supplyFormula(view: AllocationView): string {
 
 /**
  * The supply's note (the Main board's aside): the comment. Rendered only for a ready allocation.
+ * From `lg` it stands beside the allocation and the formula under it (two rows), so the first row
+ * is the allocation's height and the formula stands under the legend, not under the note.
  */
 function SupplyNote({ view }: { view: AllocationView }) {
   return (
     <aside
       aria-label="Note"
       data-testid="ckbytes-note"
-      className="lg:col-start-2 lg:row-start-1 lg:self-start lg:pt-1 xl:col-start-4"
+      className="lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:self-start lg:pt-1 xl:col-start-4"
     >
       <Comment lines={supplyComment(view)} />
     </aside>
+  );
+}
+
+/**
+ * The figure's caption, where it comes from and the block it is read at: the reading ink at 13 px
+ * (BRIEF-ink-size-roles item 3: it was quiet at 12). Rendered only for a ready allocation. From
+ * `lg` it is the allocation column's last line, flush with the legend and 4 px further under it
+ * than the column's gap (polish lane V, ask 7's proposal (a)). Below `lg`, one column, it follows
+ * the comment as on main: 12 px under it and set in under the comment's words (the column's gap
+ * is 14 px, hence the 2 px back).
+ */
+function SupplyFormula({ view }: { view: AllocationView }) {
+  return (
+    <p
+      data-testid="ckbytes-formula"
+      className="text-small max-w-measure m-0 font-mono max-lg:-mt-0.5 max-lg:pl-[18px] lg:col-start-1 lg:row-start-2 lg:mt-1 xl:col-span-3"
+    >
+      {supplyFormula(view)}
+    </p>
   );
 }
 
@@ -472,16 +497,6 @@ function AllocationReady({ view }: { view: AllocationView }) {
           {...legend('dao')}
         />
       </div>
-      <p
-        data-testid="ckbytes-formula"
-        // the figure's caption, where it comes from and the block it is read at: the reading ink at
-        // 13 px (BRIEF-ink-size-roles item 3: it was quiet at 12); the allocation's last line,
-        // flush with the legend and 4 px further under it than the column's gap (polish lane V,
-        // ask 7's proposal (a): it was the aside's second line, set in under the comment's words)
-        className="text-small max-w-measure m-0 mt-1 font-mono"
-      >
-        {supplyFormula(view)}
-      </p>
     </div>
   );
 }
