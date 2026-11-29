@@ -1149,6 +1149,9 @@ async fn hardforks_places_a_known_version_at_each_block_it_was_bound_to_a_type_i
                 "txHash": hex32(tx),
                 "txIndex": tx_index,
                 "outputIndex": output,
+                // fix round (READ-H3 H7): the registry names T1 for the
+                // family (v1's registered form), so each binding says so
+                "registeredForFamily": true,
             })
         };
     let marks = body["scriptDeployments"].as_array().unwrap();
@@ -1292,6 +1295,13 @@ async fn hardforks_draws_a_binding_only_where_the_type_id_starts_running_the_ver
     };
     assert_eq!(blocks_of(&v1), vec![10, 20, 30], "{body}");
     assert_eq!(blocks_of(&v2), vec![15], "{body}");
+    // (READ-H3 H7) the family registers no Type ID: no binding is to one the
+    // registry names for it
+    for mark in body["scriptDeployments"].as_array().unwrap() {
+        for binding in mark["typeIdBindings"].as_array().unwrap() {
+            assert_eq!(binding["registeredForFamily"], false, "{body}");
+        }
+    }
     assert_eq!(body["hashTypeLanes"][0]["knownVersions"], 2, "{body}");
 }
 

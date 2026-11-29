@@ -314,6 +314,12 @@ pub struct TypeIdBindingResponse {
     pub tx_hash: String,
     pub tx_index: i32,
     pub output_index: i16,
+    /// Whether the registry names this Type ID for the version's family (a
+    /// registered `type` form of one of the family's versions). Anyone may
+    /// bind a copy of a known binary to a Type ID of their own: such a
+    /// binding is the chain's fact too, and this says it is not the script's
+    /// own deployment (fix round, READ-H3 H7).
+    pub registered_for_family: bool,
 }
 
 /// One code cell of a version in the code index: its out point and its place
@@ -601,6 +607,26 @@ fn type_id_bindings(
             }
         }
     }
+    // the family the registry names each `type` form for
+    let mut registered: HashMap<&[u8], &str> = HashMap::new();
+    for (_, info) in versions {
+        let Some(family) = info.family_id.as_deref() else {
+            continue;
+        };
+        for (reference, form) in &info.registered_references {
+            if *form == 1 {
+                registered.insert(reference.as_slice(), family);
+            }
+        }
+    }
+    let family_of: HashMap<&[u8], &str> = versions
+        .iter()
+        .filter_map(|(version, info)| {
+            info.family_id
+                .as_deref()
+                .map(|family| (version.as_slice(), family))
+        })
+        .collect();
     // every known version, one bound to no Type ID with none
     let mut bindings: HashMap<Vec<u8>, Vec<TypeIdBindingResponse>> = versions
         .iter()
@@ -642,6 +668,9 @@ fn type_id_bindings(
                     )
                 })?,
                 output_index: entry.cell.output_index,
+                registered_for_family: registered
+                    .get(entry.reference.as_slice())
+                    .is_some_and(|family| family_of.get(entry.version.as_slice()) == Some(family)),
             });
     }
     for list in bindings.values_mut() {

@@ -1272,7 +1272,9 @@ network store too), no re-sync:
   its reference forms under, lane order; and `typeIdBindings`, every block where a Type ID STARTS
   running the version, each with its Type ID, block, header time, epoch and the code cell that
   made it (`typeIdHash`, `blockNumber`, `timestampMs`, `epochNumber`, `txHash`, `txIndex`,
-  `outputIndex`), in chain order. Read from the store's `type_id_deployments` (an entry every
+  `outputIndex`) and `registeredForFamily` (whether the registry names that Type ID for the
+  version's family: anyone may bind a copy of a known binary to a Type ID of their own), in chain
+  order. Read from the store's `type_id_deployments` (an entry every
   time a code cell holding a version is created under a Type ID, written by the indexer and
   undone with its block): per Type ID, all its entries of every version row in chain order
   (block, transaction index, output); an entry is a binding where it is the Type ID's first,
