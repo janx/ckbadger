@@ -139,6 +139,7 @@ describe('ItemDeltaFact', () => {
   it('states a token change in its summary form with its sign and symbol, exact in its title', () => {
     render(
       <ItemDeltaFact
+        at="a test’s transaction"
         size="row"
         item={{
           kind: 'token',
@@ -162,6 +163,7 @@ describe('ItemDeltaFact', () => {
   it('lets a raw token change break after its separators', () => {
     render(
       <ItemDeltaFact
+        at="a test’s transaction"
         size="row"
         item={{
           kind: 'token',
@@ -181,6 +183,7 @@ describe('ItemDeltaFact', () => {
   it('states its link inline: the amount keeps its sign ink, the symbol the line’s', () => {
     render(
       <ItemDeltaFact
+        at="a test’s transaction"
         size="row"
         tone="sign"
         item={{
@@ -204,6 +207,7 @@ describe('ItemDeltaFact', () => {
     render(
       <>
         <ItemDeltaFact
+          at="a test’s transaction"
           size="row"
           item={{
             kind: 'object',
@@ -213,6 +217,7 @@ describe('ItemDeltaFact', () => {
           }}
         />
         <ItemDeltaFact
+          at="a test’s transaction"
           size="row"
           item={{
             kind: 'identity',
@@ -242,6 +247,7 @@ describe('ItemDeltaFact marks (IV-24, TX-12, TX-29)', () => {
     const { container } = render(
       <>
         <ItemDeltaFact
+          at="a test’s transaction"
           size="row"
           item={{
             kind: 'token',
@@ -252,6 +258,7 @@ describe('ItemDeltaFact marks (IV-24, TX-12, TX-29)', () => {
           }}
         />
         <ItemDeltaFact
+          at="a test’s transaction"
           size="row"
           item={{
             kind: 'object',
@@ -261,6 +268,7 @@ describe('ItemDeltaFact marks (IV-24, TX-12, TX-29)', () => {
           }}
         />
         <ItemDeltaFact
+          at="a test’s transaction"
           size="row"
           item={{
             kind: 'identity',
@@ -284,6 +292,7 @@ describe('ItemDeltaFact marks (IV-24, TX-12, TX-29)', () => {
   it('names the collection and shows the composition badge only when the API sends them (R12)', () => {
     const { rerender, container } = render(
       <ItemDeltaFact
+        at="a test’s transaction"
         size="row"
         item={{
           kind: 'object',
@@ -299,6 +308,7 @@ describe('ItemDeltaFact marks (IV-24, TX-12, TX-29)', () => {
     expect(container.querySelector('[data-composition="btc_ckb"]')).not.toBeNull();
     rerender(
       <ItemDeltaFact
+        at="a test’s transaction"
         size="row"
         item={{ kind: 'object', role: 'spore', objectId: '0x51c75a0000000000000096f2', delta: -1 }}
       />
@@ -314,6 +324,7 @@ describe('ItemDeltaFact marks (IV-24, TX-12, TX-29)', () => {
   it('keeps the object’s id whole, never its collection’s name with it (A4 Chrome sweep)', () => {
     const { container } = render(
       <ItemDeltaFact
+        at="a test’s transaction"
         size="row"
         item={{
           kind: 'object',
@@ -437,6 +448,7 @@ describe('row parts (F2-tx)', () => {
   it('draws arrived / departed in the reading ink, the item itself bright (AssetClasses, Main boards)', () => {
     render(
       <ItemDeltaFact
+        at="a test’s transaction"
         size="row"
         item={{ kind: 'object', role: 'spore', objectId: `0x51c7${'00'.repeat(28)}96f2`, delta: 1 }}
       />
@@ -447,6 +459,7 @@ describe('row parts (F2-tx)', () => {
   it('colours a token amount by its sign when a page asks for it (Address board)', () => {
     const { rerender } = render(
       <ItemDeltaFact
+        at="a test’s transaction"
         size="row"
         item={{
           kind: 'token',
@@ -463,6 +476,7 @@ describe('row parts (F2-tx)', () => {
     expect(amount()).toHaveClass('text-text');
     rerender(
       <ItemDeltaFact
+        at="a test’s transaction"
         size="row"
         tone="sign"
         item={{
@@ -477,6 +491,7 @@ describe('row parts (F2-tx)', () => {
     expect(amount()).toHaveClass('text-positive');
     rerender(
       <ItemDeltaFact
+        at="a test’s transaction"
         size="row"
         tone="sign"
         item={{ kind: 'token', typeScriptHash: '0xickb', delta: '-1', symbol: 'iCKB', decimals: 8 }}
@@ -496,7 +511,7 @@ describe('row parts (F2-tx)', () => {
       symbol: 'iCKB',
       decimals: 8,
     };
-    render(<ItemDeltaFact size="row" tone="sign" item={item} />);
+    render(<ItemDeltaFact at="a test’s transaction" size="row" tone="sign" item={item} />);
     expect(screen.getByText(/iCKB$/)).toBe(screen.getByRole('link'));
     // the summary form (R5, re-pinned on purpose: was every digit)
     const link = screen.getByRole('link', { name: `${MINUS}84,651 iCKB` });

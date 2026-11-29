@@ -246,8 +246,14 @@ export function ItemDeltaFact({
   name,
   bare = false,
   linked = true,
+  at,
 }: {
   item: ItemDelta;
+  /**
+   * Where the change was read (`transaction 0x…`), named in a refusal of a change this site
+   * cannot link (fix round 4, READ-L3-2 M7).
+   */
+  at: string;
   size: ShortSize;
   tone?: 'plain' | 'sign';
   showComposition?: boolean;
@@ -277,7 +283,7 @@ export function ItemDeltaFact({
         <span className="inline-flex items-baseline gap-1.5">
           <ClassMark kind="tokens" size={12} className="self-center" />
           <Link
-            href={itemDeltaHref(item)!}
+            href={itemDeltaHref(item, at)!}
             look="inline"
             className="tabular-nums"
             onClick={(e) => e.stopPropagation()}
@@ -305,7 +311,7 @@ export function ItemDeltaFact({
       // cell, its cluster's page (READ-S2 S2-6); an m-NFT token, its token's page (lane L3 fix
       // round, 2); a Spore, the object's; none for an object the API cannot name yet (a pool
       // row's, `role: null`), drawn as text (fix round 3, READ-L3 L3-4)
-      const href = linked ? itemDeltaHref(item) : null;
+      const href = linked ? itemDeltaHref(item, at) : null;
       return (
         <span className="text-text-bright">
           <ClassMark kind="objects" size={12} className="mr-1.5" />
@@ -339,7 +345,7 @@ export function ItemDeltaFact({
               said before it (fix round, READ-F F7) */}
           {standard !== null && `${standard} `}
           <Link
-            href={itemDeltaHref(item)!}
+            href={itemDeltaHref(item, at)!}
             look="inline"
             // a name anyone mints, of any length and no break point, breaks inside its item rather
             // than push the row sideways (fix round, READ-F F6)

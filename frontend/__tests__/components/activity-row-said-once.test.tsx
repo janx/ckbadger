@@ -255,3 +255,37 @@ describe('the count stands with the action it counts at every width (L3-1)', () 
     }
   });
 });
+
+// Lane L3 fix round 4 (READ-L3-2 M5): a count after a line's facts ("500 CKB locked ×2") followed
+// an ordinary space, so where a fact is wider than the phone's line its "×k" could open the next
+// line, the shape L3-1 removed from the headline. The count is held to what it counts by a
+// no-break space, as on the headline. The widest fact a line draws today: a Fiber cell in no
+// channel, "Fiber commitment-lock cell 0x…:0, not part of any channel · 499 CKB", drawn at
+// 360, its count after its last fact.
+describe('a count after a line’s facts stays with them (fix round 4, M5)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const cell = { txHash: `0x${'61'.repeat(32)}`, index: 0 };
+  const settlement: ActivityProtocolAction = {
+    protocol: 'fiber',
+    protocolName: 'Fiber',
+    action: 'settlement',
+    metadata: { commitmentOutpoint: `0x${'61'.repeat(32)}00000000`, capacity: '49900000000' },
+    fiberChannel: { channelId: null, noChannel: true, cell },
+  };
+
+  it('joins "×2" to the end of a fact wider than the phone’s line, by a no-break space', () => {
+    atViewportWidth(360);
+    const { container } = render(<ActivityRow activity={row([settlement, settlement])} />);
+    const details = (container.querySelector('[data-role="head-details"]') as HTMLElement)
+      .textContent!;
+    expect(details).toContain('not part of any channel · 499 CKB\u00a0×2');
+    expect(details).not.toMatch(/[ \t\n]×2/);
+  });
+
+  it('does so on the desktop’s one line too', () => {
+    const { container } = render(<ActivityRow activity={row([settlement, settlement])} />);
+    const words = (container.querySelector('[data-role="head-main"]') as HTMLElement).textContent!;
+    expect(words).toContain('· 499 CKB\u00a0×2');
+    expect(words).not.toMatch(/[ \t\n]×2/);
+  });
+});

@@ -424,10 +424,12 @@ describe('ItemDeltaFact: an object or an identity arrived or departed, a value',
     render(
       <>
         <ItemDeltaFact
+          at="a test’s transaction"
           size="row"
           item={{ kind: 'object', role: 'spore', objectId: `0x${'cd'.repeat(32)}`, delta: 1 }}
         />
         <ItemDeltaFact
+          at="a test’s transaction"
           size="row"
           item={{
             kind: 'identity',

@@ -219,12 +219,12 @@ function Parties({ parties }: { parties: readonly ParticipantInfo[] }) {
  * its exact value in its title and in the balance table) and a link, the line's own words
  * (`Nervape 3x 0x51c7a1b2…6f96f2`, `36,583 Seal`); an object and an identity move whole.
  */
-function ItemName({ item, amount }: { item: ItemDelta; amount: bigint }) {
+function ItemName({ item, amount, at }: { item: ItemDelta; amount: bigint; at: string }) {
   switch (item.kind) {
     case 'object': {
       // the page of the object's kind, the one builder's from the role the API states (fix round
       // 3, READ-L3 L3-3); text for an object the API cannot name yet (`role: null`)
-      const href = itemDeltaHref(item);
+      const href = itemDeltaHref(item, at);
       const words = (
         <>
           {item.collection?.name ? `${item.collection.name} ` : 'Object '}
@@ -254,7 +254,7 @@ function ItemName({ item, amount }: { item: ItemDelta; amount: bigint }) {
             decimals={item.decimals ?? null}
             tone="plain"
           />{' '}
-          <Link look="inline" href={itemDeltaHref(item)!}>
+          <Link look="inline" href={itemDeltaHref(item, at)!}>
             {item.symbol?.trim() || <ShortId value={item.typeScriptHash} kind="hash" size="row" />}
           </Link>
         </>
@@ -265,7 +265,7 @@ function ItemName({ item, amount }: { item: ItemDelta; amount: bigint }) {
       return (
         <>
           <ClassMark kind="identities" size={12} className="mr-1.5" />
-          <Link look="inline" href={itemDeltaHref(item)!}>
+          <Link look="inline" href={itemDeltaHref(item, at)!}>
             {standard !== null && `${standard} `}
             {name ?? <ShortId value={item.identityId} kind="hash" size="row" />}
           </Link>
@@ -398,12 +398,12 @@ function DaoSentences({ activity }: { activity: GlobalActivity }) {
  * "100 Seal moved from A to B." / "100 Seal reached B: 50 from A, and 50 minted here." / "100 Seal
  * left A: 60 to B, and 40 burnt." / "100 Seal was minted to B." / "100 Seal left A and was burnt."
  */
-function MovementSentence({ m, flow }: { m: TxMovement; flow: TxFlow }) {
+function MovementSentence({ m, flow, at }: { m: TxMovement; flow: TxFlow; at: string }) {
   const minted = flow.from.find((e) => e.t === 'minted')?.amount;
   const burnt = flow.to.find((e) => e.t === 'burnt')?.amount;
   const named = (amount: bigint) =>
     m.item ? (
-      <ItemName item={m.item} amount={amount} />
+      <ItemName item={m.item} amount={amount} at={at} />
     ) : (
       <CkbAmount form="summary" shannons={amount} signed={false} tone="plain" />
     );
@@ -527,7 +527,12 @@ function TxSummary({
       {moves.length === 0 && mark && <ClassMark kind={mark} size={12} className="mr-1.5" />}
       {ran.length > 0 && `It ran ${listWords(ran)}. `}
       {moves.map((m, i) => (
-        <MovementSentence key={i} m={m} flow={flowOf(m.item)} />
+        <MovementSentence
+          key={i}
+          m={m}
+          flow={flowOf(m.item)}
+          at={`transaction ${activity.txHash}`}
+        />
       ))}
       {feeOnly && (
         <>
@@ -734,7 +739,7 @@ function WitnessInspector({ tx, witness }: { tx: TransactionDetail; witness: Tra
               records payload of{' '}
               <Link
                 look="inline"
-                href={itemPageHref({ kind: 'identity', standard: 'dotcell', id: name.label })}
+                href={itemPageHref({ kind: 'identity', standard: 'dotcell', id: name.identityId })}
               >
                 {name.name}
               </Link>{' '}

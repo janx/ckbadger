@@ -79,9 +79,12 @@ export function itemPageHref(page: ItemPage): string {
  * states. Null where that is not enough to name one: an object whose role the API cannot state
  * yet (`role: null`, a pool row's object not indexed yet), which is drawn as text, never sent to a
  * page that may not exist (the transaction page and a pool row sent such a token to the not-an-id
- * page). The route states `role` on every object change; one with none is refused.
+ * page). The route states `role` on every object change; one with none is refused. `at` says
+ * where the change was read (`transaction 0x…`), named in every refusal, as is a kind of change
+ * this site does not know (fix round 4, READ-L3-2 M7: it was `undefined`, and the caller died on a
+ * bare TypeError naming nothing).
  */
-export function itemDeltaPage(item: ItemDelta): ItemPage | null {
+export function itemDeltaPage(item: ItemDelta, at: string): ItemPage | null {
   switch (item.kind) {
     case 'token':
       return { kind: 'token', id: item.typeScriptHash };
@@ -99,9 +102,13 @@ export function itemDeltaPage(item: ItemDelta): ItemPage | null {
           return null;
         default:
           throw new Error(
-            `object ${item.objectId}: the change states no role (${JSON.stringify(item.role)}), which the route always states`
+            `${at}: object ${item.objectId}: the change states no role (${JSON.stringify(item.role)}), which the route always states`
           );
       }
+    default:
+      throw new Error(
+        `${at}: an item change of kind "${(item as { kind: unknown }).kind}" (${JSON.stringify(item)}) names no page this site knows`
+      );
   }
 }
 
@@ -109,35 +116,52 @@ export function itemDeltaPage(item: ItemDelta): ItemPage | null {
  * A cell's item page, by the API's statement of what the cell is (its `display`): a token cell,
  * its token's; an object cell, a Spore's or an m-NFT token's by its standard; a collection cell, a
  * cluster's or an m-NFT class's; an identity cell, its identity's by its canonical id. A CKBFS
- * file is no item: null. A standard with no page of its kind is refused.
+ * file is no item: null. A standard with no page of its kind is refused, as is a kind of display
+ * this site does not know, each naming where the cell was read (`at`: `cell 0x…:i`).
  */
-export function cellDisplayPage(display: TransactionCellDisplay): ItemPage | null {
-  const refuse = () => {
-    throw new Error(
-      `${display.kind} display of standard ${display.standard} (${display.id}) names no item page`
-    );
-  };
+export function cellDisplayPage(display: TransactionCellDisplay, at: string): ItemPage | null {
   switch (display.kind) {
     case 'token':
       return { kind: 'token', id: display.id };
     case 'file':
       return null;
     case 'object':
-      if (display.standard === 'spore') return { kind: 'spore', id: display.id };
-      if (display.standard === 'm-nft') return { kind: 'mnft-token', id: display.id };
-      return refuse();
+      return objectPageByStandard(display.standard, display.id, at);
     case 'collection':
-      if (display.standard === 'spore') return { kind: 'cluster', id: display.id };
-      if (display.standard === 'm-nft') return { kind: 'mnft-class', id: display.id };
-      return refuse();
+      return collectionPageByStandard(display.standard, display.id, at);
     case 'identity':
       return { kind: 'identity', standard: display.standard, id: display.id };
+    default:
+      throw new Error(
+        `${at}: a ${(display as { kind: unknown }).kind} display of standard ${display.standard} (${display.id}) names no page this site knows`
+      );
   }
 }
 
+/**
+ * An object's page by its standard (fix round 4, READ-L3-2 M2): a Spore's, an m-NFT token's; a
+ * standard with no page of its kind is refused, naming where it was read (`at`). The one decision
+ * for every place that knows an object by its standard (a cell's display, a collection's items).
+ */
+export function objectPageByStandard(standard: string, id: string, at: string): ItemPage {
+  if (standard === 'spore') return { kind: 'spore', id };
+  if (standard === 'm-nft') return { kind: 'mnft-token', id };
+  throw new Error(`${at}: an object of standard ${standard} (${id}) names no item page`);
+}
+
+/**
+ * A collection's page by its standard (fix round 4, READ-L3-2 M2): a Spore cluster's, an m-NFT
+ * class's; another standard is refused (a cell's display, an address's collections).
+ */
+export function collectionPageByStandard(standard: string, id: string, at: string): ItemPage {
+  if (standard === 'spore') return { kind: 'cluster', id };
+  if (standard === 'm-nft') return { kind: 'mnft-class', id };
+  throw new Error(`${at}: a collection of standard ${standard} (${id}) names no item page`);
+}
+
 /** An item change's page as an address (`itemDeltaPage`, `itemPageHref`); null where it has none. */
-export function itemDeltaHref(item: ItemDelta): string | null {
-  const page = itemDeltaPage(item);
+export function itemDeltaHref(item: ItemDelta, at: string): string | null {
+  const page = itemDeltaPage(item, at);
   return page === null ? null : itemPageHref(page);
 }
 

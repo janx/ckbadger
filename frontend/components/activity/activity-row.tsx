@@ -562,12 +562,18 @@ function detailRun(parts: readonly ReactNode[]): DottedGroup {
   return dottedGroup(parts, { role: 'detail', className: DETAIL });
 }
 
-/** A part with "×k" after it, when a line stands for k alike. */
+/**
+ * A part with "×k" after it, when a line stands for k alike: joined to the part by a no-break
+ * space, as the headline's count is, so a fact wider than its line never leaves "×k" to open the
+ * next (fix round 4, READ-L3-2 M5).
+ */
 function times(part: ReactNode, count: number): ReactNode {
   return count > 1 ? (
     <>
       {part}
-      <span> ×{count}</span>
+      <span>
+        {'\u00a0'}×{count}
+      </span>
     </>
   ) : (
     part
@@ -1005,8 +1011,11 @@ function ItemOnLine({
   bare = false,
   quiet = false,
   linked = true,
+  at,
 }: {
   item: ItemDelta;
+  /** Where the change was read (`transaction 0x…`; `ItemDeltaFact`). */
+  at: string;
   tone: 'plain' | 'sign';
   /** False when the line says its objects' one shared tier once (`lineCompositionTier`). */
   showComposition: boolean;
@@ -1024,6 +1033,7 @@ function ItemOnLine({
     <span data-role="item" className={cn('min-w-0 max-w-full', className)}>
       <ItemDeltaFact
         item={item}
+        at={at}
         size={bare ? 'tight' : 'row'}
         tone={tone}
         showComposition={showComposition && !quiet}
@@ -1143,6 +1153,7 @@ function ItemsOnLine({
         <ItemOnLine
           key={i}
           item={item}
+          at={`transaction ${txHash}`}
           tone={itemTone}
           showComposition={showComposition}
           quiet={quiet(item)}
@@ -1331,7 +1342,13 @@ function ParticipantLine({
   );
   const leadItems = lead.map((item, i) => (
     // the page's own token, before the CKB that holds it (B4)
-    <ItemOnLine key={`lead${i}`} item={item} tone={itemTone} showComposition={showComposition} />
+    <ItemOnLine
+      key={`lead${i}`}
+      item={item}
+      at={`transaction ${txHash}`}
+      tone={itemTone}
+      showComposition={showComposition}
+    />
   ));
   const items = (
     <>
@@ -1341,7 +1358,13 @@ function ParticipantLine({
           className="inline-flex flex-wrap items-center gap-x-2.5 md:hidden"
         >
           {otherItems.map((item, i) => (
-            <ItemOnLine key={i} item={item} tone={itemTone} showComposition={showComposition} />
+            <ItemOnLine
+              key={i}
+              item={item}
+              at={`transaction ${txHash}`}
+              tone={itemTone}
+              showComposition={showComposition}
+            />
           ))}
           {/* the objects as one signed count, the figure that stands for them folded: FoldToggle's
               inline form in its words (the lead's final round, item 3) */}
@@ -1388,7 +1411,13 @@ function ParticipantLine({
       {p.itemDeltas
         .filter((i) => i.kind === 'object')
         .map((item, i) => (
-          <ItemOnLine key={i} item={item} tone={itemTone} showComposition={showComposition} />
+          <ItemOnLine
+            key={i}
+            item={item}
+            at={`transaction ${txHash}`}
+            tone={itemTone}
+            showComposition={showComposition}
+          />
         ))}
     </div>
   );
@@ -2000,7 +2029,9 @@ export function ActivityTitle({
       {shownMark && <ClassMark kind={shownMark} className="mr-2" />}
       {headline ?? activityHeadline(activity)}
       {count !== undefined && (
-        <span data-role="headline-count" className={DETAIL}>
+        // a part of the headline's link in the details' ink at rest, the link's ink under the
+        // pointer and the keyboard's focus (`link-part`, app/globals.css; READ-L3-2 M4)
+        <span data-role="headline-count" className={cn(DETAIL, 'link-part')}>
           {'\u00a0'}×{count}
         </span>
       )}

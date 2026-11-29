@@ -2156,3 +2156,88 @@ describe('Balance changes stands in the evidence tier (lane U fix round, F1)', (
     expect(sections[0]).toBe(section);
   });
 });
+
+// Lane L3 fix round 4 (READ-L3-2 M1): the lede names each moved item through `ItemName`, whose
+// link is the one builder's from the role the API states (fix round 3, L3-3): an m-NFT token's page
+// is its own (/objects/mnft/<28 bytes>, where /objects/<id> is the not-an-id page), a cluster's
+// cell is its cluster's, and an object the API cannot name yet (a pool row's, `role: null`) is
+// words, no link. The deltas are live answers: the token 0x34d5b504…9c moved by
+// 0x81e66dcc…cc30f721 (block 20,183,370), the .cell deeds cluster minted by 0x3e1a9341…3e8d17
+// (block 20,583,826); the role-null one is that token as a pool row states it.
+describe('the lede links each object to the page of its kind (fix round 4, M1)', () => {
+  const TOKEN = '0x34d5b504e5b30b88843462146da44a92be0ed083000000020000009c';
+  const CLUSTER = '0xb6353355cbd7ba969c7f4324277794d1d88623b59b6e2f59daabb87b41e568cc';
+  const MNFT_TYPE = {
+    typeCodeHash: '0x2b24f0d644ccbdd77bbf86b27c8cca02efa0ad051e447c212636d9ee7acaaec9',
+    typeHashType: 'type' as const,
+    scriptName: 'M-NFT',
+    scriptNameBy: null,
+  };
+  const CLUSTER_TYPE = {
+    typeCodeHash: '0x7366a61534fa7c7e6225ecc0d828ea3b5366adec2b58206f2ee84995fe030075',
+    typeHashType: 'data1' as const,
+    scriptName: 'Spore Cluster',
+    scriptNameBy: null,
+  };
+  const token = (delta: 1 | -1, role: 'mnft_token' | null) => ({
+    kind: 'object' as const,
+    objectId: TOKEN,
+    delta,
+    collection: { id: TOKEN.slice(0, 50), name: null },
+    class: 'object' as const,
+    composition: null,
+    role,
+    tokenIndex: 156,
+  });
+  const cluster = {
+    kind: 'object' as const,
+    objectId: CLUSTER,
+    delta: 1,
+    collection: { id: CLUSTER, name: '.cell deeds' },
+    class: 'object' as const,
+    composition: null,
+    role: 'cluster' as const,
+  };
+  const moved = (
+    recognizedTypes: (typeof MNFT_TYPE | typeof CLUSTER_TYPE)[],
+    fromItems: ReturnType<typeof token>[],
+    toItems: (ReturnType<typeof token> | typeof cluster)[]
+  ) => {
+    const [from, to, third] = feedSamples.objectTransfer.participants;
+    return activityRead({
+      ...feedSamples.objectTransfer,
+      txHash: TX_HASH,
+      recognizedTypes,
+      participants: [{ ...from, itemDeltas: fromItems }, { ...to, itemDeltas: toItems }, third],
+    });
+  };
+  const summaryLinks = (summary: HTMLElement) =>
+    within(summary)
+      .queryAllByRole('link')
+      .map((a) => a.getAttribute('href'))
+      .filter((h) => /\/(objects|clusters)\//.test(h ?? ''));
+
+  it('links an m-NFT token to its token’s page', async () => {
+    readActivity = moved([MNFT_TYPE], [token(-1, 'mnft_token')], [token(1, 'mnft_token')]);
+    render(<TransactionDetailPage />);
+    const summary = await screen.findByTestId('tx-summary');
+    expect(summary).toHaveTextContent(/^Object 0x34d5b504…00009c moved from /);
+    expect(summaryLinks(summary)).toEqual([`/mainnet/objects/mnft/${TOKEN}`]);
+  });
+
+  it('links a cluster’s cell to its cluster’s page', async () => {
+    readActivity = moved([CLUSTER_TYPE], [], [cluster]);
+    render(<TransactionDetailPage />);
+    const summary = await screen.findByTestId('tx-summary');
+    expect(summary).toHaveTextContent(/^\.cell deeds 0xb6353355…e568cc /);
+    expect(summaryLinks(summary)).toEqual([`/mainnet/clusters/${CLUSTER}`]);
+  });
+
+  it('writes an object the API cannot name yet as words, no link', async () => {
+    readActivity = moved([MNFT_TYPE], [token(-1, null)], [token(1, null)]);
+    render(<TransactionDetailPage />);
+    const summary = await screen.findByTestId('tx-summary');
+    expect(summary).toHaveTextContent(/^Object 0x34d5b504…00009c moved from /);
+    expect(summaryLinks(summary)).toEqual([]);
+  });
+});

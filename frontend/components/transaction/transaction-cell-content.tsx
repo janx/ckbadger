@@ -59,7 +59,7 @@ export function TransactionCellContent({ display, cellHref, size }: TransactionC
           : formatStandard(display.standard);
   // the item's page, the one builder's from the display (lane L3 fix round 3, READ-L3 L3-3); a
   // CKBFS file is no item and names its cell
-  const page = cellDisplayPage(display);
+  const page = cellDisplayPage(display, `the cell ${cellHref}`);
   const href = page === null ? cellHref : itemPageHref(page);
   const tier = display.compositionTier;
   const tierLabel = tier === null ? null : formatCompositionTier(tier);
