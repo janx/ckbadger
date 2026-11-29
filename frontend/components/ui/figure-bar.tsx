@@ -130,7 +130,7 @@ function refuseFigure(label: string, value: bigint, of: bigint, parts: readonly 
  * three or more each the cut; a figure below its whole states each part's share of that whole.
  * None for a whole of nothing.
  */
-function figureShares(
+export function figureShares(
   label: string,
   value: bigint,
   of: bigint,

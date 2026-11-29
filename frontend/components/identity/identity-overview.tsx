@@ -24,7 +24,7 @@ import { formatCount } from '@/lib/format-count';
 import { NoBreak } from '@/components/ui/no-break';
 import { NoteCount, unitNode } from '@/components/ui/units';
 import type { LedeStates } from '@/components/identity/identity-header';
-import { FigureTrack } from '@/components/ui/figure-bar';
+import { FigureTrack, figureShares, type FigureBarPart } from '@/components/ui/figure-bar';
 import { versionFree } from '@/lib/held-point';
 import { CLASS_COLORS, DATA_COLOR } from '@/lib/design-tokens';
 
@@ -59,6 +59,42 @@ function currentCell(protocol: IdentityProtocol) {
   return last.cell;
 }
 
+/**
+ * A cell's CKB held as its split (lane Y's fix round, READ-Y 4): the collection head's bar
+ * (`FigureTrack`), and under it a line a part, its name, its CKB and its share, as that head's bar
+ * keys them, so a reader who sees reads what each colour is and holds (the shares were only the
+ * bar's accessible name; on 888899.bit the free part is under a pixel). The shares are the bar's
+ * own (`figureShares`, one path). Each line is one unit; a fact column too narrow for it gives the
+ * fact the row (a phone's half column: "free 0.99997627 CKB 0.44%" is 195 px at 13 px).
+ */
+function HeldSplit({ held, parts }: { held: bigint; parts: FigureBarPart[] }) {
+  const shares = figureShares('CKB held in its cell', held, held, parts);
+  return (
+    <>
+      <FigureTrack
+        label="CKB held in its cell"
+        value={held}
+        of={held}
+        parts={parts}
+        className="mt-2"
+      />
+      <div data-role="held-legend" className="text-small mt-1.5">
+        {/* each line one unit (`NoBreak`): wider than the fact's half column on a phone, the
+            fact takes the row (AssetMetrics measures a fact's NoBreak parts) */}
+        {parts.map((p, i) => (
+          <div key={p.key}>
+            <NoBreak>
+              <span className="text-text-dim">{p.label}</span>{' '}
+              <CkbAmount form="summary" shannons={p.value} signed={false} tone="plain" />{' '}
+              <span className="text-text">{shares[i]}</span>
+            </NoBreak>
+          </div>
+        ))}
+      </div>
+    </>
+  );
+}
+
 // Consistency round C7: every fact is one metric of the row under the hero — its value, and what
 // used to be the rail's second line as the inline note (R13). The CKB held in its cell draws its
 // split to scale under its figures (polish lane Y, Y2; the closing review's P1-6, D8, and the lead's
@@ -80,38 +116,19 @@ function heldFact(
     throw new Error(
       `${protocol.itemId}: occupied ${occupied} + free ${free} ≠ the cell's capacity ${held} shannons`
     );
+  const parts = [
+    { key: 'occupied', label: 'occupied', value: occupied, color: DATA_COLOR },
+    { key: 'free', label: 'free', value: free, color: CLASS_COLORS.ckb },
+  ];
   return {
     label: 'CKB held in its cell',
     value: <CkbAmount form="summary" shannons={held} signed={false} tone="plain" />,
-    figure: isLive && (
-      <FigureTrack
-        label="CKB held in its cell"
-        value={held}
-        of={held}
-        parts={[
-          { key: 'occupied', label: 'occupied', value: occupied, color: DATA_COLOR },
-          { key: 'free', label: 'free', value: free, color: CLASS_COLORS.ckb },
-        ]}
-        className="mt-2"
-      />
-    ),
+    figure: isLive && <HeldSplit held={held} parts={parts} />,
     // that no cell holds it is the lede's where the lede says it (polish lane Y, Y2)
-    // and the rule its occupied CKB is by, "1 CKB per byte", the merged section's note (lane Y's
-    // fix round, READ-Y 1: it was dropped with the section; the Spore and m-NFT pages say it
-    // beside their CKB held)
-    note: isLive ? (
-      [
-        <>
-          <span className="text-text">
-            <CkbAmount form="summary" shannons={occupied} signed={false} tone="plain" />
-          </span>{' '}
-          occupied · <CkbAmount form="summary" shannons={free} signed={false} tone="plain" /> free
-        </>,
-        '1 CKB per byte',
-      ]
-    ) : lede?.noLiveCell ? undefined : (
-      <V>no live cell</V>
-    ),
+    // the rule its occupied CKB is by, "1 CKB per byte", the merged section's note (lane Y's fix
+    // round, READ-Y 1: it was dropped with the section; the Spore and m-NFT pages say it beside
+    // their CKB held); the parts' CKB are the split's lines, under it (READ-Y 4)
+    note: isLive ? '1 CKB per byte' : lede?.noLiveCell ? undefined : <V>no live cell</V>,
   };
 }
 

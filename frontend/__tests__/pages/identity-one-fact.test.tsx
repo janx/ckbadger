@@ -34,11 +34,25 @@ describe('an identity’s CKB: the head’s fact states the figures and draws th
     render(<BitCellPage identityId={bitCellProtocolProducer.itemId} />);
     const facts = await metrics();
     const held = fact(facts, 'CKB held in its cell')!;
-    expect(held).toHaveTextContent(/CKB · .* occupied · .* free/);
     const split = within(held).getByRole('img', { name: /^CKB held in its cell: occupied / });
     expect(split).toHaveAccessibleName(
       /^CKB held in its cell: occupied \d+\.\d\d%, free \d+\.\d\d%$/
     );
+    // lane Y's fix round (READ-Y 4): the drawing's figures for a reader who sees, in the fact's own
+    // lines under it, as the collection head's bar keys them: each part's name, its CKB and its
+    // share (the shares were only the drawing's accessible name); the amounts are said here once
+    // (the note above says the held CKB and its rule, no part)
+    const legend = held.querySelector('[data-role="held-legend"]')!;
+    const lines = Array.from(legend.children).map((l) => l.textContent);
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toMatch(/^occupied [\d,.]+ CKB \d+\.\d\d%$/);
+    expect(lines[1]).toMatch(/^free [\d,.]+ CKB \d+\.\d\d%$/);
+    const shares = (split.getAttribute('aria-label') ?? '').match(/\d+\.\d\d%/g);
+    expect(lines.map((l) => l!.match(/\d+\.\d\d%$/)![0])).toEqual(shares);
+    for (const line of Array.from(legend.children))
+      expect(line.querySelector('[data-nobreak]')).toHaveTextContent(line.textContent!);
+    expect(legend.compareDocumentPosition(split) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(held.textContent!.match(/occupied/g)).toHaveLength(1);
     expect(
       Array.from(split.querySelectorAll('[data-part]')).map((p) => p.getAttribute('data-part'))
     ).toEqual(['occupied', 'free']);
