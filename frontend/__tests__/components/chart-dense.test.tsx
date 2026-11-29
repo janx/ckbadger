@@ -17,10 +17,16 @@ import { denseColumns } from '@/lib/dense-columns';
  * pointer, a tap and the arrow keys read a column as a column. Where it holds no more points than
  * columns it is drawn and read point by point, as before.
  *
- * Geometry: every element is 160 px wide here (a chart's least width), the plot runs from 0 (its
- * ticks inside) to 150, so it holds 150 columns; 301 points stand at i / 300 of it, so column c
- * holds points 2c and 2c + 1 and the last column 298, 299 and 300.
+ * Geometry: every element is 208 px wide here. Drawn by column, the plot runs from 48 (the
+ * gutter its axis's numbers stand in: fix round, X2) to 198, so it holds 150 columns; 301 points
+ * stand at i / 300 of it, so column c (x 48 + c) holds points 2c and 2c + 1 and the last column
+ * 298, 299 and 300. Drawn point by point, the numbers stand in the plot and it runs from 0.
  */
+const WIDTH = 208;
+const LEFT = 48;
+const RIGHT = 198;
+/** The x of a place `c` px into the plot drawn by column. */
+const at = (c: number) => LEFT + c;
 
 const VALUE = (i: number) => String(3 + (i % 3)); // 3, 4, 5, 3, 4, 5, …
 const points = (n: number): ChartPoint[] =>
@@ -47,7 +53,7 @@ const base = (n: number, dense = true): ChartProps => ({
 
 describe('Chart, a dense series by pixel column (lane X)', () => {
   beforeEach(() => {
-    stubChartWidth(160);
+    stubChartWidth(WIDTH);
     stubPointerEvents();
   });
   afterEach(() => {
@@ -56,6 +62,17 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
   });
 
   const plot = () => screen.getByRole('img', { name: 'Epoch length, h' });
+  /** The texts left of the plot between its top and its foot: the gutter's numbers. */
+  const gutterNumbers = (container: HTMLElement) => {
+    const svg = container.querySelector('svg[role="img"]')!;
+    const top = Number(svg.getAttribute('data-plot-top'));
+    const bottom = Number(svg.getAttribute('data-plot-bottom'));
+    return [...svg.querySelectorAll('text')].filter((t) => {
+      const x = Number(t.getAttribute('x'));
+      const y = Number(t.getAttribute('y'));
+      return x < LEFT && y >= top - 12 && y <= bottom + 12;
+    });
+  };
   const readout = () => screen.getByRole('status', { name: 'Epoch length readout' });
   /** The plot's y of a value on its 0–6 axis, from the plot's own top and foot. */
   const yOfValue = (svg: Element) => {
@@ -76,8 +93,8 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
     const yOf = (i: number) => y(Number(VALUE(i)));
     const band = container.querySelector('[data-role="column-band"]')!;
     const median = container.querySelector('[data-role="column-median"]')!;
-    expect(band.getAttribute('d')).toBe(bandPath(columns, yOf, 0, 150));
-    expect(median.getAttribute('d')).toBe(medianPath(columns, yOf, 0, 150));
+    expect(band.getAttribute('d')).toBe(bandPath(columns, yOf, LEFT, RIGHT));
+    expect(median.getAttribute('d')).toBe(medianPath(columns, yOf, LEFT, RIGHT));
     // the band in the series' ink at the ramp's fourth strength, a fill with the scan (by night);
     // the line over it in the same ink at full strength, with the primary line's halo
     expect(band.getAttribute('fill')).toBe('var(--c-jade)');
@@ -95,16 +112,16 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
     expect(paths.some((d) => (d.match(/L/g) ?? []).length >= 300)).toBe(false);
     // the newest point keeps its dot: where the latest stands
     const end = container.querySelector('[data-end-dot="h"]')!;
-    expect(Number(end.getAttribute('cx'))).toBe(150);
+    expect(Number(end.getAttribute('cx'))).toBe(RIGHT);
     expect(Number(end.getAttribute('cy'))).toBeCloseTo(y(3), 6);
   });
 
   it('reads the latest point at rest, and a column as a column under a pointer', () => {
     render(<Chart {...base(301)} />);
     expect(readout()).toHaveTextContent(/^epoch #300 · 3 h/);
-    fireEvent.pointerMove(plot(), { clientX: 149.5 });
+    fireEvent.pointerMove(plot(), { clientX: at(149.5) });
     expect(readout()).toHaveTextContent(/^#298 – #300 · 3 epochs · 3 – 5 h · median 4 h/);
-    fireEvent.pointerMove(plot(), { clientX: 0.5 });
+    fireEvent.pointerMove(plot(), { clientX: at(0.5) });
     // 3 and 4: the lower median of two is 3, a value one of them took, never 3.5
     expect(readout()).toHaveTextContent(/^#0 – #1 · 2 epochs · 3 – 4 h · median 3 h/);
     // the reading over the plot says the same, line by line
@@ -142,10 +159,10 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
   it('pins a column on a tap, and steps column by column with the arrow keys', () => {
     render(<Chart {...base(301)} />);
     fireEvent.pointerLeave(plot(), { pointerType: 'touch' });
-    fireEvent.click(plot(), { clientX: 15.2 });
+    fireEvent.click(plot(), { clientX: at(15.2) });
     // column 15: points 30 and 31 (3, 4)
     expect(readout()).toHaveTextContent(/^selected #30 – #31 · 2 epochs · 3 – 4 h · median 3 h/);
-    fireEvent.click(plot(), { clientX: 15.9 });
+    fireEvent.click(plot(), { clientX: at(15.9) });
     expect(readout()).toHaveTextContent(/^epoch #300 · 3 h/);
     // from the reading at rest (the newest, in the last column) the left arrow reads the column
     // before the last, the right arrow the last
@@ -183,16 +200,16 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
     );
     const keys = [...container.querySelectorAll('[data-reference-key], [data-dense-key]')];
     // drawn right to left: the target's (where it stood before), the line's, the band's
-    const at = (el: Element) => Number(el.querySelector('text')!.getAttribute('x'));
+    const xOf = (el: Element) => Number(el.querySelector('text')!.getAttribute('x'));
     expect(keys.map((k) => k.querySelector('text')!.textContent)).toEqual([
       'target 4.00 h',
       'median',
       'range',
     ]);
-    expect(at(keys[2])).toBeLessThan(at(keys[1]));
-    expect(at(keys[1])).toBeLessThan(at(keys[0]));
+    expect(xOf(keys[2])).toBeLessThan(xOf(keys[1]));
+    expect(xOf(keys[1])).toBeLessThan(xOf(keys[0]));
     // the target's key stands at the plot's right end, as on every chart with a target
-    expect(at(keys[0])).toBe(150);
+    expect(xOf(keys[0])).toBe(RIGHT);
     // each sample is its mark: the band's a step of the band, the line's a stroke of the line
     const range = container.querySelector('[data-dense-key="range"]')!;
     const sample = range.querySelector('rect')!;
@@ -216,15 +233,52 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
     expect(points.querySelector('[data-dense-key]')).toBeNull();
   });
 
-  it('writes every round value of its axis, on the page’s ground where the band lies under it', () => {
+  // Fix round, X2 and X3: a dense series fills its plot from edge to edge, so a number inside
+  // it stood on a plate of the page's ground over the band and the line ("1.5k" hid the median
+  // for 21 columns), and the numbers split over the plot's two ends. Drawn by column, the axis's
+  // numbers stand in a gutter left of the plot, as the site's other histories carry theirs.
+  it('carries every number of its axis in a gutter on its left, none over the band or the line', () => {
     const { container } = render(<Chart {...base(301)} />);
-    const ticks = [...container.querySelectorAll('[data-role="y-tick"]')].map((t) => [
-      t.textContent,
-      t.getAttribute('data-grounded'),
-    ]);
-    // 0–6 by 2: the band (3 to 5) lies across 4, which stands on the ground
-    expect(ticks).toContainEqual(['4', 'true']);
-    expect(ticks.map(([label]) => label)).toEqual(expect.arrayContaining(['2', '4']));
+    // no number inside the plot, none on a plate of the ground
+    expect(container.querySelector('[data-role="y-tick"]')).toBeNull();
+    expect(container.querySelector('[data-role="tick-ground"]')).toBeNull();
+    // the plot starts after the gutter
+    const band = container.querySelector('[data-role="column-band"]')!;
+    expect(band.getAttribute('d')).toMatch(new RegExp(`^M${LEFT},`));
+    // every round value of the 0–6 axis, each at one x, right-aligned, left of the plot
+    const gutter = gutterNumbers(container);
+    expect(gutter.map((t) => t.textContent)).toEqual(['0', '2', '4', '6']);
+    expect(new Set(gutter.map((t) => t.getAttribute('x')))).toEqual(new Set([String(LEFT - 8)]));
+    expect(gutter.every((t) => t.getAttribute('text-anchor') === 'end')).toBe(true);
+  });
+
+  it('keeps a centred axis’s target without a number or a grid line in its gutter', () => {
+    const { container } = render(
+      <Chart
+        {...base(301)}
+        yDomain={undefined}
+        centred={{ ticks: { values: [2, 3, 4, 5, 6], step: 1 }, centre: 4 }}
+        referenceLines={[{ value: 4, label: 'target 4' }]}
+      />
+    );
+    const gutter = gutterNumbers(container);
+    expect(gutter.map((t) => t.textContent)).toEqual(['2', '3', '5', '6']);
+    const svg = plot();
+    const y4 = (() => {
+      const top = Number(svg.getAttribute('data-plot-top'));
+      const bottom = Number(svg.getAttribute('data-plot-bottom'));
+      return bottom - ((4 - 2) / 4) * (bottom - top);
+    })();
+    // the grid's lines: none at the target, where its dashed line is
+    const grid = [...container.querySelectorAll('line')].filter(
+      (l) => l.getAttribute('x1') === String(LEFT) && l.getAttribute('x2') === String(RIGHT)
+    );
+    expect(
+      grid.some(
+        (l) =>
+          Math.abs(Number(l.getAttribute('y1')) - y4) < 0.01 && !l.closest('[data-reference-line]')
+      )
+    ).toBe(false);
   });
 
   it('draws and reads point by point where the points are no more than the columns', () => {
@@ -233,19 +287,20 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
     // the line through the 150 points, as every chart draws it
     const paths = [...container.querySelectorAll('path')].map((p) => p.getAttribute('d') ?? '');
     expect(paths.some((d) => (d.match(/L/g) ?? []).length === 149)).toBe(true);
-    fireEvent.pointerMove(plot(), { clientX: 150 });
+    // no more points than columns: its numbers in the plot, the plot from 0
+    fireEvent.pointerMove(plot(), { clientX: RIGHT });
     expect(readout()).toHaveTextContent(/^epoch #149 · 5 h/);
   });
 
   it('is opted into: the same chart without it draws its points one by one', () => {
     const { container } = render(<Chart {...base(301, false)} />);
     expect(container.querySelector('[data-role="column-band"]')).toBeNull();
-    fireEvent.pointerMove(plot(), { clientX: 150 });
+    fireEvent.pointerMove(plot(), { clientX: RIGHT });
     expect(readout()).toHaveTextContent(/^epoch #300 · 3 h/);
   });
 
   it('lets a pinned column go when the plot takes another width (its columns are others)', () => {
-    // a ResizeObserver whose callback the test calls: the box turns from 160 to 200 px wide
+    // a ResizeObserver whose callback the test calls: the box turns from 208 to 248 px wide
     let resize: ((width: number) => void) | null = null;
     class Observer {
       constructor(private readonly cb: ResizeObserverCallback) {
@@ -258,11 +313,11 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
     }
     vi.stubGlobal('ResizeObserver', Observer);
     render(<Chart {...base(301)} />);
-    fireEvent.click(plot(), { clientX: 15.2 });
+    fireEvent.click(plot(), { clientX: at(15.2) });
     expect(readout()).toHaveTextContent(/^selected #30 – #31 · 2 epochs/);
     // 190 columns now: column 15 would be other points, so the pin lets go
-    act(() => resize!(200));
-    expect(plot().getAttribute('width')).toBe('200');
+    act(() => resize!(248));
+    expect(plot().getAttribute('width')).toBe('248');
     expect(readout()).toHaveTextContent(/^epoch #300 · 3 h/);
   });
 
@@ -285,5 +340,7 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
     expect(() => render(<Chart {...base(301)} pinnedReadout={undefined} />)).toThrow(
       /a dense series is one line/
     );
+    // its gutter is its own: a plot's left set by the caller is refused
+    expect(() => render(<Chart {...base(301)} plotLeft={60} />)).toThrow(/a dense series/);
   });
 });

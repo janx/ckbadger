@@ -792,6 +792,7 @@ export function Chart({
       projectedAfter !== undefined ||
       pin !== undefined ||
       controlledActive !== undefined ||
+      plotLeft !== undefined ||
       pinnedReadout === undefined ||
       (plotSentence === undefined && plotUnit === undefined))
   )
@@ -854,7 +855,21 @@ export function Chart({
       xTicks.some((tick, i) => tick.index !== i))
   )
     throw new Error(`${title}: a categorical axis names every slot bar, in order`);
-  const gutter = insideYTicks ? 0 : tickGutter(labels);
+  // Lane X, fix round (X2, X3): a series drawn by column fills its plot from edge to edge, so a
+  // number inside the plot stood on its band and its line (on a plate of the page's ground: "1.5k"
+  // hid the median for 21 columns of Epoch blocks), and the numbers the marks left no place for
+  // went to the plot's other end. Where the series is denser than the plot it would have with a
+  // gutter, its axis's numbers stand in that gutter, left of the plot, the form the site's other
+  // histories carry theirs in (an asset's history, the network's trends): one side, none on a mark.
+  const tickGutterWidth = tickGutter(labels);
+  const denseGutter =
+    !!denseWords &&
+    insideYTicks !== false &&
+    width !== null &&
+    width - 10 - tickGutterWidth >= 1 &&
+    data.length > plotColumns(width - 10 - tickGutterWidth);
+  const ticksInside: boolean | 'over' = denseGutter ? false : insideYTicks;
+  const gutter = ticksInside ? 0 : tickGutterWidth;
   if (plotLeft !== undefined && plotLeft < gutter)
     throw new Error(
       `${title}: plotLeft ${plotLeft} cannot hold its longest tick: "${labels.reduce((a, b) => (b.length > a.length ? b : a), '')}" needs ${gutter}`
@@ -890,6 +905,8 @@ export function Chart({
         : null,
     [columnCount, data, denseKey, title]
   );
+  if (denseGutter && columns === null)
+    throw new Error(`${title}: a gutter was taken for a series no denser than its plot`);
   // a pin names a column of these columns (or a point, where there are none): another width or
   // other points let it go
   const columnsKey = columns?.length ?? 0;
@@ -1048,22 +1065,6 @@ export function Chart({
    * where no mark crosses.
    */
   const markSpan = (x0: number, x1: number): [number, number] | null => {
-    // a dense series' marks are its band (its line runs inside it): the columns under the span,
-    // from the greatest's y to the least's (lane X)
-    if (columns !== null) {
-      const at = (x: number) => columnAtX(x, columns.length, left, right as number);
-      if (x1 < left || x0 > (right as number)) return null;
-      let high = bottom;
-      let low = top;
-      for (let c = at(x0); c <= at(x1); c++) {
-        const [max, min] = [columns[c].max, columns[c].min].map((i) =>
-          Math.min(bottom, Math.max(top, y(values[i][0])))
-        );
-        high = Math.min(high, max);
-        low = Math.max(low, min);
-      }
-      return [high, low];
-    }
     const ys: number[] = [];
     const filled = kind === 'stacked' || kind === 'bars';
     const shown = kind === 'stacked' ? [series.length - 1] : series.map((_, si) => si);
@@ -1124,7 +1125,7 @@ export function Chart({
   const tickBoxes: { x0: number; x1: number; y0: number; y1: number }[] = [];
   const insideLabel = (v: number, step: number) =>
     v === loggedTick ? `${tickLabel(v, step)} log` : tickLabel(v, step);
-  if (insideYTicks && ticks && right !== null) {
+  if (ticksInside && ticks && right !== null) {
     // A log tile names the decade its newest value is in, by both its ends (3.3: its one number
     // stood on the line's end, "100" under a line at 6,000): the round values at and above it.
     const newest = yScale === 'log' && tile && values.length ? values[values.length - 1][0] : null;
@@ -1247,15 +1248,6 @@ export function Chart({
       if (high !== undefined && low !== undefined)
         for (const v of lines) if (v < high && v > low && !insidePlaces.has(v)) stand(v);
     }
-    // a dense series (lane X): its band lies across the plot's middle, where no number finds a
-    // place clear of the marks, and a reader reads the band's ends against the scale (the
-    // closing review's E1: "only one tick, 500"): every labelled line that has no number yet takes
-    // one, from the top down, on the page's ground where the band lies under it (the target of a
-    // centred axis stays keyed, its line without a value)
-    if (columns !== null)
-      for (const v of centred ? [...ticks.values].reverse() : lines)
-        if (!insidePlaces.has(v) && v !== centred?.centre && yTick(v) >= top + INSIDE_TICK_ROOM)
-          stand(v, true);
   }
   /**
    * An in-plot value (hierarchy v3): a figure, the dim ink (R4), bare, at its place if it has one;
@@ -1475,7 +1467,7 @@ export function Chart({
                 </defs>
               )}
               {ticks.values.map((v, i) =>
-                insideYTicks ? (
+                ticksInside ? (
                   // hierarchy v3: the baseline and a value in the name's band are not written; a
                   // centred axis writes both its ends (fix round, G1)
                   (centred ? true : i > 0 && yTick(v) >= top + INSIDE_TICK_ROOM) && (
@@ -1491,12 +1483,14 @@ export function Chart({
                           stroke={CHART_GRID_COLOR}
                         />
                       )}
-                      {insideYTicks !== 'over' &&
+                      {ticksInside !== 'over' &&
                         !insidePlaces.get(v)?.grounded &&
                         insideTickLabel(v)}
                     </g>
                   )
-                ) : (
+                ) : centred && v === centred.centre ? null : (
+                  // a gutter's tick (a centred axis's centre is its target's dashed line, keyed:
+                  // no grid and no number, as inside the plot; lane X)
                   <g key={v}>
                     <line
                       x1={left}
@@ -1518,7 +1512,7 @@ export function Chart({
                 )
               )}
               {/* the baseline's number, where the axis keeps it to tell its scale */}
-              {insideYTicks !== 'over' &&
+              {ticksInside !== 'over' &&
                 !insidePlaces.get(ticks.values[0])?.grounded &&
                 insideTickLabel(ticks.values[0])}
               {plotName !== undefined && (
@@ -1778,7 +1772,7 @@ export function Chart({
                 })}
               {/* over the marks: every value of an 'over' axis, and a value kept on the marks */}
               {ticks.values.map((v) =>
-                insideYTicks === 'over' || insidePlaces.get(v)?.grounded ? insideTickLabel(v) : null
+                ticksInside === 'over' || insidePlaces.get(v)?.grounded ? insideTickLabel(v) : null
               )}
               {axisCap &&
                 (() => {
