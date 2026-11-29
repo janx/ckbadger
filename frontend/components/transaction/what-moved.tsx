@@ -735,14 +735,17 @@ export function WhatMoved({
   // the parties no flow draws (lane U fix round, F1: every party of the transaction is said in What
   // moved): what is true of each, in the site's words for it
   const unflowed = partiesInNoFlow(hash, activity, flows);
+  // the owners of a Nervos DAO step whose CKB did not change (lane exactness, part B6), each
+  // step under its owner
   const unmoved = unflowed.flatMap((party) => {
-    // the owners of a Nervos DAO step whose CKB did not change (lane exactness, part B6), and a
-    // party whose cells' occupied bytes changed with nothing else: "no CKB moved for" is true of
-    // each; a step stands under its owner
     const steps = daoStepsOf(activity, party);
-    if (steps) return [{ party, steps }];
-    return BigInt(party.usedDelta) !== BigInt(0) ? [{ party, steps: [] as DaoStep[] }] : [];
+    return steps ? [{ party, steps }] : [];
   });
+  // a party whose cells' occupied bytes changed with nothing else, and took no DAO step: "no CKB
+  // moved for" is true of it, on its own line (READ-U U4: it stood in the DAO steps' block)
+  const bytesOnly = unflowed.filter(
+    (party) => !daoStepsOf(activity, party) && BigInt(party.usedDelta) !== BigInt(0)
+  );
   // the parties nothing of which changed: the feed's words for them, "with no change"
   const unchanged = unflowed.filter(
     (party) => !daoStepsOf(activity, party) && BigInt(party.usedDelta) === BigInt(0)
@@ -767,9 +770,7 @@ export function WhatMoved({
         ))}
         {/* The Nervos DAO steps of owners whose CKB did not change (lane exactness, part B6, the
             pages reader's NOTE 3): such an owner is no end of the CKB flow (a withdrawal request whose fee another
-            party paid), so its step is drawn here, its owner named, in the DAO's gold. A party
-            whose cells' occupied bytes changed and nothing else (lane U fix round, F1) is said in
-            the same true words, with nothing under them: its bytes are the balance table's */}
+            party paid), so its step is drawn here, its owner named, in the DAO's gold */}
         {unmoved.length > 0 && (
           <div data-dao-steps-unmoved="" className="py-4">
             {unmoved.map(({ party, steps }) => (
@@ -795,6 +796,22 @@ export function WhatMoved({
                     )}
                   </div>
                 ))}
+              </div>
+            ))}
+          </div>
+        )}
+        {/* a party whose cells' occupied bytes changed and nothing else (lane U fix round, F1):
+            the words true of it, on its own line, nothing under them (its bytes are the balance
+            table's); never in the DAO steps' block, which is the step owners' (READ-U U4) */}
+        {bytesOnly.length > 0 && (
+          <div data-bytes-only="" className="py-4">
+            {bytesOnly.map((party) => (
+              <div
+                key={partyIdentity(party, `transaction ${hash}`)}
+                className="leading-row min-w-0"
+              >
+                <span className="text-text text-small">no CKB moved for </span>
+                <ParticipantRefView participant={party} size={size} compact quiet look="inline" />
               </div>
             ))}
           </div>

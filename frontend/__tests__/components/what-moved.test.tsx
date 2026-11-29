@@ -921,19 +921,57 @@ describe('What moved names every party nothing moved for (lane U fix round, F1)'
 
   // The state the words "with no change" are true of: nothing of the party changed. A party whose
   // CKB did not change and that moved no item but whose cells' occupied bytes did (none among 1,516
-  // such parties of 6,302 transactions read, `impl/lane-u/zero_kinds.json`) changed something: it is
-  // said in the words that are true of it, "no CKB moved for", with nothing under them (its bytes are
-  // the balance table's).
-  it('says "no CKB moved for" a party whose bytes changed and nothing else, never "with no change"', () => {
+  // such parties of 6,302 transactions read, `impl/lane-u/zero_kinds.json`: this transaction is
+  // constructed) changed something: it is said in the words that are true of it, "no CKB moved
+  // for", with nothing under them (its bytes are the balance table's). Re-pinned on purpose (lane U
+  // second fix round, READ-U U4): its line stood in the block marked for Nervos DAO steps with no
+  // step under it; it has its own line, and B6's block stays the DAO step owners'.
+  it('says "no CKB moved for" a party whose bytes changed and nothing else, on its own line', () => {
     stubChartWidth(1000);
     const grew = { ...still('bytes1'), usedDelta: '400000000' };
     render(<WhatMoved hash={HASH} activity={settlement([grew])} fee="8888" compensation={null} />);
     const frame = screen.getByTestId('tx-what-moved');
     expect(frame.querySelector('[data-no-change]')).toBeNull();
-    const line = frame.querySelector<HTMLElement>('[data-dao-steps-unmoved]')!;
+    expect(frame.querySelector('[data-dao-steps-unmoved]')).toBeNull();
+    const line = frame.querySelector<HTMLElement>('[data-bytes-only]')!;
     expect(line).toHaveTextContent(
-      new RegExp(`^no CKB moved for ckb1…${seededAddress('bytes1', JOYID).slice(-8)}`)
+      new RegExp(`^no CKB moved for ckb1…${seededAddress('bytes1', JOYID).slice(-8)}$`)
     );
     expect(line.querySelector('[data-dao-step]')).toBeNull();
+    expect(line).not.toHaveClass('text-gold');
+  });
+
+  it('keeps a DAO step’s owner in B6’s block and a party whose bytes alone changed on its own', () => {
+    stubChartWidth(1000);
+    const request: GlobalActivity = activityRead({
+      ...activity([
+        party('ylvfrs', '-1124'),
+        { ...party('vwd5rt', '0'), tags: 8 },
+        { ...still('bytes1'), usedDelta: '400000000' },
+      ]),
+      recognizedTypes: [ITEM_TYPE.dao],
+      protocolActions: [
+        {
+          protocol: 'dao',
+          protocolName: 'Nervos DAO',
+          action: 'withdraw_request',
+          metadata: {
+            capacity: '2605000000000',
+            depositBlock: '19695550',
+            lockHash: party('vwd5rt', '0').lockHash!.slice(2),
+          },
+        },
+      ],
+    });
+    render(<WhatMoved hash={HASH} activity={request} fee="1124" compensation={null} />);
+    const frame = screen.getByTestId('tx-what-moved');
+    const dao = frame.querySelector<HTMLElement>('[data-dao-steps-unmoved]')!;
+    expect(within(dao).getAllByRole('link')).toHaveLength(1);
+    expect(dao.textContent).toContain(seededAddress('vwd5rt', JOYID).slice(-8));
+    expect(dao.textContent).not.toContain(seededAddress('bytes1', JOYID).slice(-8));
+    expect(dao.querySelectorAll('[data-dao-step]')).toHaveLength(1);
+    const bytes = frame.querySelector<HTMLElement>('[data-bytes-only]')!;
+    expect(bytes.textContent).toContain(seededAddress('bytes1', JOYID).slice(-8));
+    expect(dao.contains(bytes)).toBe(false);
   });
 });
