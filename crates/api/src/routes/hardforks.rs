@@ -14,9 +14,10 @@ use crate::utils::hash_type_to_string;
 use crate::utils::script_resolution::{
     observed_type_id_references_from_versions, reference_form_member_version_with_lineage,
 };
+use crate::utils::type_id_entries::{type_id_entry_cell, EntryCandidate};
 use crate::AppState;
 use ckbadger_store::ReferenceCode;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Deserialize)]
 pub struct HardforksQuery {
@@ -310,11 +311,8 @@ struct CodeCellInBlock {
 }
 
 /// The code cells of `version_hash` created in `block`, from the code index
-/// alone (`cell_by_data_hash`, keyed binary(32) + block(8 BE) + out point(34),
-/// its value the place): one seek to the block's rows, no marker and no cell
-/// payload read (each of those is a point read in a large CF; reading them for
-/// every code cell of every bound version, as a script's page does, took 3.3 s
-/// a request on mainnet under an 8 GB store budget). A row of another width is
+/// (`cell_by_data_hash`, keyed binary(32) + block(8 BE) + out point(34), its
+/// value the place): one seek to the block's rows. A row of another width is
 /// refused, naming it.
 fn code_cells_in_block(
     store: &ckbadger_store::CkbadgerStore,
@@ -353,106 +351,179 @@ fn code_cells_in_block(
     Ok(rows)
 }
 
-/// Each of `info`'s Type ID bindings with the code cell that made it: the code
-/// cell holding the version created at the binding's block under a type script
-/// whose hash is the binding's Type ID reference (the pairing a script's
-/// history makes for its "type" deployments). Read from the code index: where
-/// the block holds one code cell of the version it is the binding's (the
-/// indexer writes a code cell's index row and its Type ID binding for the same
-/// output); where it holds several, each one's cell is read and the first
-/// under the Type ID taken. A binding with no such cell is no state a sync
-/// leaves: an error naming the version, the Type ID and the block. (Reading
-/// every code cell of every bound version, as a script's page does, took 3.3 s
-/// a request on mainnet under an 8 GB store budget.)
-fn type_id_bindings(
+/// The code cells of each (version, block) asked, by that pair.
+type CandidatesByBlock = HashMap<(Vec<u8>, i64), Vec<EntryCandidate>>;
+
+/// Every code cell of each (version, block) asked, as the Type ID entry
+/// pairing reads it: the code index's rows at that block (one seek each) and
+/// each row's cell payload, for its type script (one batched read in the
+/// append-only store for all of them). A row whose cell the append-only store
+/// does not hold is refused, naming it.
+fn entry_candidates(
     state: &AppState,
-    version_hash: &[u8],
-    info: &ckbadger_store::ScriptVersionInfo,
-) -> anyhow::Result<Vec<TypeIdBindingResponse>> {
-    let mut bindings = Vec::with_capacity(info.type_id_deployments.len());
-    for (type_id, block) in &info.type_id_deployments {
-        let missing = || {
-            anyhow::anyhow!(
-                "Type ID binding has no code cell: version=0x{} type_id=0x{} block={}",
-                hex::encode(version_hash),
-                hex::encode(type_id),
-                block
+    wanted: &BTreeSet<(Vec<u8>, i64)>,
+) -> anyhow::Result<CandidatesByBlock> {
+    let mut rows = Vec::new();
+    for (version, block) in wanted {
+        for row in code_cells_in_block(&state.store, version, *block)? {
+            rows.push(((version.clone(), *block), row));
+        }
+    }
+    let keys: Vec<[u8; ckbadger_store::keys::OUTPOINT_KEY_SIZE]> = rows
+        .iter()
+        .map(|(_, row)| ckbadger_store::keys::encode_outpoint(&row.tx_hash, row.output_index))
+        .collect();
+    let cells = &state.append_only_store;
+    let values = cells.multi_get_cf_sorted(
+        keys.iter()
+            .map(|key| (cells.cf_cells(), key.as_slice()))
+            .collect(),
+    );
+    let mut candidates = CandidatesByBlock::new();
+    for ((at, row), value) in rows.into_iter().zip(values) {
+        let outpoint = || {
+            format!(
+                "version=0x{} block={} outpoint=0x{}:{}",
+                hex::encode(&at.0),
+                at.1,
+                hex::encode(&row.tx_hash),
+                row.output_index
             )
         };
-        let rows = code_cells_in_block(&state.store, version_hash, *block)?;
-        let row = match rows.as_slice() {
-            [] => return Err(missing()),
-            [one] => one,
-            several => {
-                let mut under = Vec::new();
-                for row in several {
-                    let cell = match state.store.get_cell(
-                        &row.tx_hash,
-                        row.output_index,
-                        &state.append_only_store,
-                    )? {
-                        Some(cell) => cell,
-                        None => state
-                            .store
-                            .get_consumed_cell(
-                                &row.tx_hash,
-                                row.output_index,
-                                &state.append_only_store,
-                            )?
-                            .ok_or_else(|| {
-                                anyhow::anyhow!(
-                                    "code index row names no cell: version=0x{} block={} outpoint=0x{}:{}",
-                                    hex::encode(version_hash),
-                                    block,
-                                    hex::encode(&row.tx_hash),
-                                    row.output_index
-                                )
-                            })?,
-                    };
-                    if cell
-                        .type_script_hash()
-                        .is_some_and(|hash| hash.as_slice() == type_id.as_slice())
-                    {
-                        under.push(row);
-                    }
-                }
-                under
-                    .into_iter()
-                    .min_by_key(|row| (row.place.tx_index, row.output_index))
-                    .ok_or_else(missing)?
-            }
-        };
-        let (tx_hash, output_index, place) = (&row.tx_hash, row.output_index, row.place);
-        let header = state.store.get_block_header(*block)?.ok_or_else(|| {
-            anyhow::anyhow!(
-                "Type ID binding header missing: version=0x{} type_id=0x{} block={}",
-                hex::encode(version_hash),
-                hex::encode(type_id),
-                block
-            )
-        })?;
-        bindings.push(TypeIdBindingResponse {
-            type_id_hash: format!("0x{}", hex::encode(type_id)),
-            block_number: *block,
-            timestamp_ms: header.timestamp,
-            epoch_number: header.epoch_number,
-            tx_hash: format!("0x{}", hex::encode(tx_hash)),
-            tx_index: i32::try_from(place.tx_index).map_err(|_| {
+        let value = value
+            .map_err(|e| {
+                anyhow::anyhow!("failed to read a code cell's payload: {}: {e}", outpoint())
+            })?
+            .ok_or_else(|| {
                 anyhow::anyhow!(
-                    "Type ID binding transaction index {} exceeds i32: version=0x{} block={}",
-                    place.tx_index,
-                    hex::encode(version_hash),
-                    block
+                    "code index row names a cell the append-only store does not hold: {}",
+                    outpoint()
                 )
-            })?,
-            output_index,
+            })?;
+        let cell = ckbadger_store::LiveCellInfo::decode(&value)
+            .map_err(|e| anyhow::anyhow!("code cell payload: {}: {e}", outpoint()))?;
+        let block = at.1;
+        candidates.entry(at).or_default().push(EntryCandidate {
+            tx_hash: row.tx_hash,
+            output_index: row.output_index,
+            block,
+            tx_index: row.place.tx_index,
+            type_script_hash: cell.type_script_hash(),
         });
     }
-    bindings.sort_by(|left, right| {
-        (left.block_number, left.tx_index, left.output_index)
-            .cmp(&(right.block_number, right.tx_index, right.output_index))
-            .then_with(|| left.type_id_hash.cmp(&right.type_id_hash))
-    });
+    Ok(candidates)
+}
+
+/// One entry of a version's `type_id_deployments`, paired with its code cell.
+struct PairedEntry {
+    version: Vec<u8>,
+    reference: Vec<u8>,
+    block: i64,
+    cell: EntryCandidate,
+}
+
+/// Each entry `(version, Type ID reference, block)` paired with the code cell
+/// that made it by THE pairing (`utils::type_id_entries`, which a script's
+/// history uses too), each candidate checked against its cell's type script.
+/// An entry with no such cell is no state a sync leaves: an error naming the
+/// version, the Type ID and the block.
+fn pair_entries(
+    state: &AppState,
+    entries: &[(Vec<u8>, Vec<u8>, i64)],
+) -> anyhow::Result<Vec<PairedEntry>> {
+    let wanted: BTreeSet<(Vec<u8>, i64)> = entries
+        .iter()
+        .map(|(version, _, block)| (version.clone(), *block))
+        .collect();
+    let candidates = entry_candidates(state, &wanted)?;
+    entries
+        .iter()
+        .map(|(version, reference, block)| {
+            let cell = candidates
+                .get(&(version.clone(), *block))
+                .and_then(|cells| type_id_entry_cell(cells, reference, *block))
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "Type ID binding has no code cell: version=0x{} type_id=0x{} block={}",
+                        hex::encode(version),
+                        hex::encode(reference),
+                        block
+                    )
+                })?;
+            Ok(PairedEntry {
+                version: version.clone(),
+                reference: reference.clone(),
+                block: *block,
+                cell: cell.clone(),
+            })
+        })
+        .collect()
+}
+
+/// Every known version's bindings to a Type ID, by version, in chain order:
+/// each of its `type_id_deployments` entries paired with its code cell, with
+/// its block's header time and epoch. A missing header is an error naming the
+/// version, the Type ID and the block.
+fn type_id_bindings(
+    state: &AppState,
+    versions: &[(Vec<u8>, ckbadger_store::ScriptVersionInfo)],
+) -> anyhow::Result<HashMap<Vec<u8>, Vec<TypeIdBindingResponse>>> {
+    let entries: Vec<(Vec<u8>, Vec<u8>, i64)> = versions
+        .iter()
+        .filter(|(_, info)| info.family_id.is_some())
+        .flat_map(|(version, info)| {
+            info.type_id_deployments
+                .iter()
+                .map(move |(reference, block)| (version.clone(), reference.clone(), *block))
+        })
+        .collect();
+    // every known version, one bound to no Type ID with none
+    let mut bindings: HashMap<Vec<u8>, Vec<TypeIdBindingResponse>> = versions
+        .iter()
+        .filter(|(_, info)| info.family_id.is_some())
+        .map(|(version, _)| (version.clone(), Vec::new()))
+        .collect();
+    for entry in pair_entries(state, &entries)? {
+        let header = state.store.get_block_header(entry.block)?.ok_or_else(|| {
+            anyhow::anyhow!(
+                "Type ID binding header missing: version=0x{} type_id=0x{} block={}",
+                hex::encode(&entry.version),
+                hex::encode(&entry.reference),
+                entry.block
+            )
+        })?;
+        bindings
+            .get_mut(&entry.version)
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Type ID entry of a version that is not known: 0x{}",
+                    hex::encode(&entry.version)
+                )
+            })?
+            .push(TypeIdBindingResponse {
+                type_id_hash: format!("0x{}", hex::encode(&entry.reference)),
+                block_number: entry.block,
+                timestamp_ms: header.timestamp,
+                epoch_number: header.epoch_number,
+                tx_hash: format!("0x{}", hex::encode(&entry.cell.tx_hash)),
+                tx_index: i32::try_from(entry.cell.tx_index).map_err(|_| {
+                    anyhow::anyhow!(
+                        "Type ID binding transaction index {} exceeds i32: version=0x{} block={}",
+                        entry.cell.tx_index,
+                        hex::encode(&entry.version),
+                        entry.block
+                    )
+                })?,
+                output_index: entry.cell.output_index,
+            });
+    }
+    for list in bindings.values_mut() {
+        list.sort_by(|left, right| {
+            (left.block_number, left.tx_index, left.output_index)
+                .cmp(&(right.block_number, right.tx_index, right.output_index))
+                .then_with(|| left.type_id_hash.cmp(&right.type_id_hash))
+        });
+    }
     Ok(bindings)
 }
 
@@ -576,6 +647,7 @@ async fn list_hardforks(
         let versions = store.list_script_versions()?;
         let hash_type_lanes = hash_type_lanes(&store, &versions)?;
         let live_use = live_use(&store, &versions)?;
+        let mut bindings = type_id_bindings(&evidence_state, &versions)?;
         let mut script_deployments = Vec::new();
         for (version_hash, info) in versions {
             let Some(family_id) = info.family_id.as_deref() else {
@@ -621,7 +693,12 @@ async fn list_hardforks(
                 })?
                 .epoch_number;
             let hash_types = registered_hash_types(&info)?;
-            let type_id_bindings = type_id_bindings(&evidence_state, &version_hash, &info)?;
+            let type_id_bindings = bindings.remove(&version_hash).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "known script version 0x{} has no binding list",
+                    hex::encode(&version_hash)
+                )
+            })?;
             script_deployments.push(ScriptDeploymentMarkerResponse {
                 family_name: family.name.clone(),
                 version_name: info.name.unwrap_or(family.name),

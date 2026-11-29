@@ -1272,10 +1272,12 @@ network store too), no re-sync:
   its reference forms under, lane order; and `typeIdBindings`, every block where a code cell
   holding it was created under a Type ID (the store's `type_id_deployments`, written by the
   indexer and undone with its block), each `{ typeIdHash, blockNumber, timestampMs, epochNumber,
-txHash, txIndex, outputIndex }` with the code cell that made it (the first of its block among
-  the version's code cells whose type script hashes to the Type ID), in chain order. A version
-  bound twice has two; a binding with no such code cell is an error naming the version, the Type
-  ID and the block (polish lane H3).
+txHash, txIndex, outputIndex }` with the code cell that made it, in chain order. The pairing
+  of an entry with its cell is the one a script's history uses (`utils::type_id_entries`): among
+  the version's code cells of that block (the code index), each read for its type script, the
+  first by transaction index and output whose type script hashes to the Type ID. An entry with no
+  such cell, or a code index row whose cell the append-only store does not hold, is an error
+  naming the version, the Type ID or out point, and the block (polish lane H3).
 - `hashTypeLanes[]` — `{ hashType, knownVersions, liveReferences }`, one a hash type in lane
   order `type`, `data1`, `data2`, `data`: `knownVersions` on `type` the known versions with a Type
   ID binding, on a data hash type the known versions registered under it; `liveReferences` the

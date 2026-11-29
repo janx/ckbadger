@@ -1258,88 +1258,104 @@ async fn hardforks_refuses_a_type_id_binding_without_its_code_cell() {
     }
 }
 
-/// Polish lane H3: a binding is paired with its code cell from the code index
-/// alone where its block holds one code cell of the version (the indexer writes
-/// that row and the binding for the same output): no live or consumed marker
-/// and no cell payload is read, so a row whose cell the fixture never wrote
-/// still pairs. Reading every code cell of every bound version (each a point
-/// read in a large CF) made the route take 3.3 s a request on mainnet under an
-/// 8 GB store budget; this reads one index seek a binding (about 30 ms).
+/// Polish lane H3, fix round (READ-H3 H6): a binding is paired with its code
+/// cell by the one pairing a script's history uses too, and the pairing is
+/// checked: the code index's cell in the binding's block must stand under the
+/// Type ID (its payload's type script). A lone row whose cell is a plain copy
+/// pairs with nothing, and a row whose cell the append-only store does not
+/// hold is refused: each an error naming the version, the Type ID and the
+/// block or out point (the first pairing took a lone row unchecked, and a test
+/// pinned it with a row that had no cell).
 #[tokio::test]
-async fn hardforks_pairs_a_binding_from_the_code_index_alone() {
-    let store = test_store();
+async fn hardforks_checks_each_binding_against_its_code_cell() {
     let type_id = type_id_script(&[0x05; 32]);
     let type_id_hash = ckbadger_common::script_hash(&type_id.0, 1, &type_id.1).to_vec();
     let version = vec![0x51; 32];
     let first_tx = vec![0x52; 32];
     let bound_tx = vec![0x53; 32];
-    let mut batch = StoreBatch::new(store.as_ref());
-    batch.put_script_family(
-        "indexed",
-        &ScriptFamilyInfo {
-            family_id: "indexed".into(),
-            name: "Indexed Lock".into(),
-            versions_count: 1,
-            ..Default::default()
-        },
-    );
-    batch.put_script_version(
-        &version,
-        &ScriptVersionInfo {
-            version_hash: version.clone(),
-            family_id: Some("indexed".into()),
-            name: Some("Indexed Lock".into()),
-            type_id_deployments: vec![(type_id_hash.clone(), 20)],
-            ..Default::default()
-        },
-    );
-    for (block, timestamp) in [
-        (0, 1_573_852_190_812i64),
-        (10, 1_600_000_000_000),
-        (20, 1_650_000_000_000),
-    ] {
-        put_binding_fixture_header(&mut batch, block, timestamp, 4);
-    }
-    put_binding_fixture_code_cell(
-        &mut batch,
-        &version,
-        10,
-        &first_tx,
-        0,
-        0,
-        1_600_000_000_000,
-        None,
-    );
-    // the binding's code cell: its code index row only
-    batch.put_cell_by_data_hash(
-        &version,
-        20,
-        &bound_tx,
-        3,
-        code_cell_place(2, 1_650_000_000_000),
-    );
-    batch.commit().unwrap();
+    // (the binding block's one code cell: under no type script, or no cell at all)
+    for written in [Some(None), None] {
+        let store = test_store();
+        let mut batch = StoreBatch::new(store.as_ref());
+        batch.put_script_family(
+            "indexed",
+            &ScriptFamilyInfo {
+                family_id: "indexed".into(),
+                name: "Indexed Lock".into(),
+                versions_count: 1,
+                ..Default::default()
+            },
+        );
+        batch.put_script_version(
+            &version,
+            &ScriptVersionInfo {
+                version_hash: version.clone(),
+                family_id: Some("indexed".into()),
+                name: Some("Indexed Lock".into()),
+                type_id_deployments: vec![(type_id_hash.clone(), 20)],
+                ..Default::default()
+            },
+        );
+        for (block, timestamp) in [
+            (0, 1_573_852_190_812i64),
+            (10, 1_600_000_000_000),
+            (20, 1_650_000_000_000),
+        ] {
+            put_binding_fixture_header(&mut batch, block, timestamp, 4);
+        }
+        put_binding_fixture_code_cell(
+            &mut batch,
+            &version,
+            10,
+            &first_tx,
+            0,
+            0,
+            1_600_000_000_000,
+            None,
+        );
+        match written {
+            Some(type_script) => put_binding_fixture_code_cell(
+                &mut batch,
+                &version,
+                20,
+                &bound_tx,
+                2,
+                3,
+                1_650_000_000_000,
+                type_script,
+            ),
+            None => batch.put_cell_by_data_hash(
+                &version,
+                20,
+                &bound_tx,
+                3,
+                code_cell_place(2, 1_650_000_000_000),
+            ),
+        }
+        batch.commit().unwrap();
 
-    let mut config = test_config(store);
-    let rpc = MockServer::start().await;
-    mount_consensus_rpc(&rpc, mainnet_get_consensus_result()).await;
-    config.ckb_rpc_url = rpc.uri();
-    let app = create_router(config).await;
-    let (status, body) = get_json(&app, "/hardforks").await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(
-        body["scriptDeployments"][0]["typeIdBindings"],
-        serde_json::json!([{
-            "typeIdHash": format!("0x{}", hex::encode(&type_id_hash)),
-            "blockNumber": 20,
-            "timestampMs": 1_650_000_000_000i64,
-            "epochNumber": 4,
-            "txHash": format!("0x{}", hex::encode(&bound_tx)),
-            "txIndex": 2,
-            "outputIndex": 3,
-        }]),
-        "{body}"
-    );
+        let mut config = test_config(store);
+        let rpc = MockServer::start().await;
+        mount_consensus_rpc(&rpc, mainnet_get_consensus_result()).await;
+        config.ckb_rpc_url = rpc.uri();
+        let app = create_router(config).await;
+        let (status, body) = get_json(&app, "/hardforks").await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+        let message = body["message"].as_str().unwrap();
+        let expected = match written {
+            Some(_) => format!(
+                "Type ID binding has no code cell: version=0x{} type_id=0x{} block=20",
+                hex::encode(&version),
+                hex::encode(&type_id_hash)
+            ),
+            None => format!(
+                "code index row names a cell the append-only store does not hold: version=0x{} block=20 outpoint=0x{}:3",
+                hex::encode(&version),
+                hex::encode(&bound_tx)
+            ),
+        };
+        assert!(message.contains(&expected), "{expected} not in {message}");
+    }
 }
 
 #[tokio::test]
