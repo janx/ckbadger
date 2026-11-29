@@ -254,13 +254,6 @@ export function BalanceChanges({
   const itemsDrawn = !columnVoice(
     activity.participants.map((p) => (p.itemDeltas.length > 0 ? String(p.itemDeltas.length) : null))
   ).empty;
-  const net = () =>
-    balanceNet({
-      hash: activity.txHash,
-      participants: activity.participants,
-      fee,
-      compensation,
-    });
   return (
     <DetailSection title="Balance changes">
       {/* what the table adds to What moved, in the evidence tier's voice (lane U fix round, F1) */}
@@ -271,7 +264,16 @@ export function BalanceChanges({
         </p>
       </Prose>
       {readable(activity.txHash, () => {
-        const tracks = balanceTracks(ckbTrackPx(activity.participants, net()), itemsDrawn);
+        // the Net row's sum, formed once and read by the widths and the row (READ-U U3); where it
+        // cannot be formed the section says so here, with the transaction and the terms, and draws
+        // no table: a table whose sum is wrong is not drawn as if it were right
+        const n = balanceNet({
+          hash: activity.txHash,
+          participants: activity.participants,
+          fee,
+          compensation,
+        });
+        const tracks = balanceTracks(ckbTrackPx(activity.participants, n), itemsDrawn);
         const form = balanceForm(width, tracks.minWidth);
         return (
           <div ref={ref} className="min-w-0">
@@ -336,31 +338,24 @@ export function BalanceChanges({
                   style={tracks.style}
                   className={cn(BALANCE_GRID, 'text-text items-baseline py-2')}
                 >
-                  {readable(activity.txHash, () => {
-                    const n = net();
-                    return (
-                      <>
-                        {/* the net row's figures and its note in the reading ink, its name quiet
-                          (lane P1, the ink and size roles: the whole row was quiet) */}
-                        <span role="cell" className="text-text-dim">
-                          Net
-                        </span>
-                        {/* its items set at the cell's end: a note wider than the track reaches
+                  {/* the net row's figures and its note in the reading ink, its name quiet
+                      (lane P1, the ink and size roles: the whole row was quiet) */}
+                  <span role="cell" className="text-text-dim">
+                    Net
+                  </span>
+                  {/* its items set at the cell's end: a note wider than the track reaches
                           left, never into the bytes */}
-                        <span role="cell" className="flex flex-col items-end text-right">
-                          <NetCkb net={n} form="column" />
-                        </span>
-                        <span role="cell" className="whitespace-nowrap text-right tabular-nums">
-                          {formatOccupiedDelta(
-                            n.occupied.toString(),
-                            `transaction ${activity.txHash}, net`
-                          )}
-                        </span>
-                        {/* the items moved add up to no one figure: the Net row says nothing here */}
-                        {itemsDrawn && <span role="cell" />}
-                      </>
-                    );
-                  })}
+                  <span role="cell" className="flex flex-col items-end text-right">
+                    <NetCkb net={n} form="column" />
+                  </span>
+                  <span role="cell" className="whitespace-nowrap text-right tabular-nums">
+                    {formatOccupiedDelta(
+                      n.occupied.toString(),
+                      `transaction ${activity.txHash}, net`
+                    )}
+                  </span>
+                  {/* the items moved add up to no one figure: the Net row says nothing here */}
+                  {itemsDrawn && <span role="cell" />}
                 </div>
               </div>
             ) : (
@@ -452,28 +447,20 @@ export function BalanceChanges({
                   data-testid="tx-balance-net"
                   className="border-row-rule text-text text-small flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 border-t pt-2.5"
                 >
-                  {readable(activity.txHash, () => {
-                    const n = net();
-                    return (
-                      <>
-                        {/* as a party's card: the CKB on the left, with what the sum is under it,
+                  {/* as a party's card: the CKB on the left, with what the sum is under it,
                           the occupied bytes on the right, last (closing P2-20) */}
-                        <span data-role="ckb">
-                          <span className="text-text-dim">Net</span>{' '}
-                          <NetCkb net={n} form="summary" />
-                        </span>
-                        <span data-role="occupied" className="ml-auto whitespace-nowrap text-right">
-                          <span className="text-text-dim">occupied</span>{' '}
-                          <span className="text-text tabular-nums">
-                            {formatOccupiedDelta(
-                              n.occupied.toString(),
-                              `transaction ${activity.txHash}, net`
-                            )}
-                          </span>
-                        </span>
-                      </>
-                    );
-                  })}
+                  <span data-role="ckb">
+                    <span className="text-text-dim">Net</span> <NetCkb net={n} form="summary" />
+                  </span>
+                  <span data-role="occupied" className="ml-auto whitespace-nowrap text-right">
+                    <span className="text-text-dim">occupied</span>{' '}
+                    <span className="text-text tabular-nums">
+                      {formatOccupiedDelta(
+                        n.occupied.toString(),
+                        `transaction ${activity.txHash}, net`
+                      )}
+                    </span>
+                  </span>
                 </li>
               </ul>
             )}

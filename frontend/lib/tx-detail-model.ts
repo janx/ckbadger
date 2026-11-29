@@ -116,7 +116,9 @@ export function balanceNet({
   const feeShannons = exact(fee, 'fee', hash);
   const expected = (compensation ?? BigInt(0)) - feeShannons;
   if (ckb !== expected)
-    throw new Error(`${hash}: participant CKB changes sum to ${ckb}, expected ${expected}`);
+    throw new Error(
+      `${hash}: participant CKB changes sum to ${ckb}, expected ${expected} (compensation ${compensation ?? 0} less the fee ${feeShannons})`
+    );
   return {
     ckb,
     occupied,
