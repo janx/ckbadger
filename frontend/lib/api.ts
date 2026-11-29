@@ -689,14 +689,21 @@ export interface HardforkHashTypeLaneF2 {
   liveReferences: string;
 }
 
-/** One binding of a known version to a Type ID (polish lane H3, (a)). */
+/**
+ * One binding of a known version to a Type ID (polish lane H3, (a)): a code cell where the Type ID
+ * starts running the version (its first code, a change, or a return to it; a same-code re-creation
+ * is none).
+ */
 export interface HardforkTypeIdBinding {
   /** The Type ID's reference: the hash a script names with hash type `type`. */
   typeIdHash: string;
   blockNumber: number;
   timestampMs: number;
   epochNumber: number;
-  /** The transaction that created the code cell holding the version under the Type ID. */
+  /**
+   * The transaction that created the binding's code cell (with its index and the cell's output):
+   * one block can hold two bindings of one version under one Type ID, each its own cell.
+   */
   txHash: string;
   txIndex: number;
   outputIndex: number;
@@ -723,8 +730,9 @@ export interface HardforkScriptDeployment {
    */
   hashTypes?: Array<'type' | 'data1' | 'data2' | 'data'>;
   /**
-   * Polish lane H3 (a): every binding of the version to a Type ID, in chain order (none when never
-   * bound). Typed optional as `hashTypes` is; the lanes refuse a deployment without it.
+   * Polish lane H3 (a): every binding of the version to a Type ID, in chain order, where a Type ID
+   * starts running it (none when never bound). Typed optional as `hashTypes` is; the lanes refuse a
+   * deployment without it.
    */
   typeIdBindings?: HardforkTypeIdBinding[];
 }

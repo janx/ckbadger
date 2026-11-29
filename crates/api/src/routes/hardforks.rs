@@ -365,15 +365,18 @@ pub struct ScriptDeploymentMarkerResponse {
     /// data lanes of `hashTypeLanes` it belongs to; the `type` lane reads
     /// `typeIdBindings` instead.
     pub hash_types: Vec<&'static str>,
-    /// Every binding of the version to a Type ID, in chain order: each block
-    /// where a code cell holding it was created under a Type ID (the store's
-    /// `type_id_deployments`, written by the indexer and undone with its
-    /// block). A version bound twice has two; one never bound has none.
+    /// Every binding of the version to a Type ID, in chain order: each code
+    /// cell where a Type ID STARTS running the version (its first code, a
+    /// change, or a return to it), read from the store's `type_id_deployments`
+    /// (written by the indexer and undone with its block) by the rule of
+    /// [`type_id_bindings`]; a same-code re-creation is none. A version bound
+    /// twice has two, also in one block (a change and a return there); one
+    /// never bound has none.
     pub type_id_bindings: Vec<TypeIdBindingResponse>,
 }
 
 /// One binding of a known version to a Type ID: the code cell holding the
-/// version that a transaction created under the Type ID.
+/// version, created under the Type ID, where the Type ID starts running it.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TypeIdBindingResponse {
@@ -384,9 +387,10 @@ pub struct TypeIdBindingResponse {
     /// The block's header time (ms), the clock of `timestampMs` above.
     pub timestamp_ms: i64,
     pub epoch_number: i64,
-    /// The transaction that created the code cell, its index in the block,
-    /// and the code cell's output index. Where one block created more than
-    /// one such cell, the first (by transaction, then output).
+    /// The transaction that created the binding's code cell, its index in
+    /// the block, and the cell's output index: the very cell where the Type
+    /// ID starts running the version (a block can hold two bindings of one
+    /// version under one Type ID, each its own cell).
     pub tx_hash: String,
     pub tx_index: i32,
     pub output_index: i16,
@@ -749,7 +753,7 @@ fn type_id_bindings(
             .get_mut(held.version)
             .ok_or_else(|| {
                 anyhow::anyhow!(
-                    "Type ID entry of a version that is not known: 0x{}",
+                    "Type ID binding of a version that is not known: 0x{}",
                     hex::encode(held.version)
                 )
             })?
