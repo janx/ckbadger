@@ -146,17 +146,6 @@ const composition = [
   ['decodePending', 'decode_pending'],
 ] as const;
 /** "free part of 5 deposits": what the DAO free figure is made of (BA-37). */
-/** The Nervos DAO cells a DAO part holds, by kind: "in 5 deposits", "in 1 deposit and 1 withdrawal request". */
-function daoCellsNote(holdings: AddressHoldings): string {
-  const { depositCellsCount: deposits, withdrawalRequestCellsCount: requests } = holdings;
-  if (deposits + requests === 0)
-    throw new Error(`Address ${holdings.lockScriptHash}: CKB in Nervos DAO cells and no DAO cell`);
-  const parts = [
-    ...(deposits ? [formatCount(deposits, 'deposit')] : []),
-    ...(requests ? [formatCount(requests, 'withdrawal request')] : []),
-  ];
-  return `in ${parts.join(' and ')}`;
-}
 
 /**
  * Display order (BA-34): the four asset classes by the space they take, largest first; other
@@ -232,6 +221,11 @@ export function AddressBalance({ holdings }: { holdings: AddressHoldings }) {
     throw new Error(
       `Address ${holdings.lockScriptHash}: Nervos DAO cells ${daoCells} + occupied ${occupied} + free ${free} ≠ balance ${sum} shannons`
     );
+  if (
+    daoCells > BigInt(0) &&
+    holdings.depositCellsCount + holdings.withdrawalRequestCellsCount === 0
+  )
+    throw new Error(`Address ${holdings.lockScriptHash}: CKB in Nervos DAO cells and no DAO cell`);
   const parts = (
     [
       { key: 'in Nervos DAO cells', value: daoCells, color: CLASS_COLORS.dao, ink: 'text-base-bg' },
@@ -343,18 +337,11 @@ export function AddressBalance({ holdings }: { holdings: AddressHoldings }) {
           <div data-testid="balance-parts" className="text-small mt-2 tabular-nums">
             <DetailFacts
               facts={[
+                // the CKB its DAO cells hold; how many they are, by kind, is the DAO panel's
+                // heading's (polish lane Y, Y2: "in 14 deposits" said a fourth time what the
+                // strip and that heading say)
                 ...(daoCells > BigInt(0)
-                  ? [
-                      {
-                        label: 'in Nervos DAO cells',
-                        value: (
-                          <>
-                            <PartAmount shannons={daoCells} />{' '}
-                            <span className="text-text">{daoCellsNote(holdings)}</span>
-                          </>
-                        ),
-                      },
-                    ]
+                  ? [{ label: 'in Nervos DAO cells', value: <PartAmount shannons={daoCells} /> }]
                   : []),
                 ...(occupied > BigInt(0)
                   ? [
@@ -479,28 +466,23 @@ export function addressStripFacts(
     const held = HOLDING_LINE.map((c) => ({ ...c, count: holdings.holdings[c.key] })).filter(
       (c) => c.count > 0
     );
+    // each class's count as the API states it, the first the value and the rest its notes: DAO
+    // cells, token kinds, objects and identities are unlike things, never added into one
+    // "holdings" figure in the page (review of phases C and D, NOTE 12). The head's counts are
+    // these alone: the cells a class takes, its collections and the CKB it holds are its section's
+    // (polish lane Y, Y2: one held class wrote "827 objects · in 14 collections", the objects'
+    // heading "827 in 14 collections")
     facts.push(
       held.length === 0
         ? { label: 'holdings', value: 'none' }
-        : held.length === 1
-          ? {
-              label: 'holdings',
-              value: unitNode(formatCount(held[0].count, held[0].one, held[0].many)),
-              note:
-                held[0].key === 'object'
-                  ? unitNode(`in ${formatCount(holdings.objectCollections.length, 'collection')}`)
-                  : held[0].key === 'token'
-                    ? unitNode(`in ${formatCount(holdings.classes.token.cellCount, 'cell')}`)
-                    : undefined,
-            }
-          : // each class's count as the API states it, the first the value and the rest its
-            // notes: DAO cells, token kinds, objects and identities are unlike things, never
-            // added into one "holdings" figure in the page (review of phases C and D, NOTE 12)
-            {
-              label: 'holdings',
-              value: unitNode(formatCount(held[0].count, held[0].one, held[0].many)),
-              note: held.slice(1).map((c) => unitNode(formatCount(c.count, c.one, c.many))),
-            }
+        : {
+            label: 'holdings',
+            value: unitNode(formatCount(held[0].count, held[0].one, held[0].many)),
+            note:
+              held.length === 1
+                ? undefined
+                : held.slice(1).map((c) => unitNode(formatCount(c.count, c.one, c.many))),
+          }
     );
   }
   return facts;
@@ -630,25 +612,15 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
           `Address ${holdings.lockScriptHash} occupied capacity by class`
         ).map((share, i) => [drawnSpace[i].key, share])
   );
-  // The Address board's class headers: "5 cells · X CKB held", "9 kinds in 15 cells · X CKB held",
-  // "14 in 7 collections · X CKB held" (the cells; an object is its own cell but for an m-NFT
-  // token id with two cells, one object in two: the counts of objects count it once, the cells
-  // twice; re-sync round E, round 6, L1).
+  // A class section's head note says what is the section's own (polish lane Y, Y2): the CKB its
+  // cells hold, and the cells or the collections where they are another count than the class's
+  // own, which the head's status strip states ("9 tokens", "14 objects", "1 identity"). The
+  // Address board's notes counted them again: "9 kinds in 15 cells · X CKB held", "14 in 7
+  // collections · X CKB held", "1 cell · X CKB held" (an identity is its cell). An object is its
+  // own cell but for an m-NFT token id with two cells, one object in two (re-sync round E, round
+  // 6, L1), so the objects' note counts their collections, not their cells.
   const held_ = (kind: AddressCellClass) => (
     <>
-      <CkbAmount
-        form="summary"
-        shannons={BigInt(holdings.classes[kind].capacity)}
-        signed={false}
-        tone="plain"
-        wrap
-      />{' '}
-      held
-    </>
-  );
-  const summary = (kind: AddressCellClass) => (
-    <>
-      {unitNode(formatCount(holdings.classes[kind].cellCount, 'cell'))} ·{' '}
       <CkbAmount
         form="summary"
         shannons={BigInt(holdings.classes[kind].capacity)}
@@ -678,7 +650,6 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
   const alone = inGrid.length === 1;
   const fitted = (kind: 'dao' | 'token' | 'identity') => alone && rowsOf[kind] === 1;
   const listFlow = alone && rowsOf[inGrid[0]] > 1 ? 'lg:columns-2 lg:gap-x-12' : undefined;
-  const missing = lines.filter((c) => c.count === 0);
   return (
     <section aria-labelledby="holdings-heading" className="space-y-7">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
@@ -689,12 +660,8 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
         <Dotted
           className="text-small gap-y-1"
           parts={[
-            <PromptHeading
-              key="heading"
-              id="holdings-heading"
-              command="Holdings"
-              args={formatCount(holdings.liveCellsCount, 'cell')}
-            />,
+            // the live cells' count is the head's status strip's (polish lane Y, Y2)
+            <PromptHeading key="heading" id="holdings-heading" command="Holdings" />,
             dottedGroup(
               held.map((c) => (
                 <Link
@@ -707,20 +674,14 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
                   onFocus={() => setActive(c.key)}
                   onBlur={() => setActive(null)}
                 >
-                  {unitNode(formatCount(c.count, c.one, c.many))}
+                  {/* the class, which the strip has counted (polish lane Y, Y2) */}
+                  {c.many ?? `${c.one}s`}
                 </Link>
               )),
               { role: 'holdings-nav', className: 'text-text-dim', nav: { label: 'Holdings' } }
             ),
           ]}
         />
-        {/* The right-prompt note, drawn as PromptHeading draws one: the count nav stands between
-            the heading and it, and PromptHeading's own row has no place for that. */}
-        {missing.length > 0 && (
-          <span data-prompt-note="" className="text-text-dim text-meta ml-auto">
-            {missing.map((c) => c.none).join(' · ')}
-          </span>
-        )}
       </div>
       {holdings.holdings.object > 0 && (
         // C8: what the objects are made of leads the section (Address.dc.html).
@@ -734,9 +695,9 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
           {/* the bar's unit, bytes (lane P1, the plan: the two bars say their unit; review
               chain-b address-miner: its "102 / 122" beside the CKB bar above read as CKB) */}
           <span className="text-text-dim">On-chain space they take, in bytes</span>
+          {/* in how many cells is the strip's live cells (polish lane Y, Y2) */}
           <span>
-            {occupiedCapacityText(occupied, `Address ${holdings.lockScriptHash}`)} occupied in{' '}
-            {unitNode(formatCount(holdings.liveCellsCount, 'cell'))}
+            {occupiedCapacityText(occupied, `Address ${holdings.lockScriptHash}`)} occupied
           </span>
         </div>
         <div
@@ -817,7 +778,6 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
           kind="object"
           summary={
             <>
-              {holdings.holdings.object.toLocaleString('en-US')} in{' '}
               {unitNode(formatCount(holdings.objectCollections.length, 'collection'))} ·{' '}
               {held_('object')}
             </>
@@ -925,7 +885,6 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
             fitted={fitted('token')}
             summary={
               <>
-                {holdings.holdings.token.toLocaleString('en-US')} kinds in{' '}
                 {unitNode(formatCount(holdings.classes.token.cellCount, 'cell'))} · {held_('token')}
               </>
             }
@@ -974,7 +933,7 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
           <HoldingSection
             kind="identity"
             fitted={fitted('identity')}
-            summary={summary('identity')}
+            summary={held_('identity')}
             active={active}
             onActive={setActive}
           >

@@ -233,16 +233,16 @@ describe('Address v3 components', () => {
       // whole, as "Deposited" says them in its holdings (it read "in the DAO 9,589,480 CKB, free
       // part of 5 deposits", the free part alone, while its 520 CKB of occupied stood under
       // "occupied")
+      // re-pinned on purpose (lane Y, Y2; B12: the deposits' count stood four times in one
+      // screen): the CKB they hold alone, their count by kind being the DAO panel's heading's
       expect(factsOf(screen.getByTestId('balance-parts'))).toEqual([
-        ['in Nervos DAO cells', '9,590,000 CKB in 5 deposits'],
+        ['in Nervos DAO cells', '9,590,000 CKB'],
         // beside a DAO part its other cells (lane P1): the occupied and free of the cells that
         // are not Nervos DAO cells
         ['occupied', '6,607 CKB pays for the bytes of its other cells'],
         ['free', '54,571 CKB'],
       ]);
-      // lane P1, the ink and size roles: "in 5 deposits" finishes the DAO part's sentence, the
-      // reading ink (it was quiet)
-      expect(inkOf(screen.getByText('in 5 deposits'))).toBe(READING);
+      expect(screen.getByRole('region', { name: 'Balance' })).not.toHaveTextContent(/deposit/);
       // re-pinned on purpose (the third read's Lb NOTE 2): a lock is not all that holds free CKB;
       // a since and a cellbase reward's maturity hold it too (it read "their locks decide")
       expect(screen.getByTestId('free-note')).toHaveTextContent(
@@ -279,8 +279,9 @@ describe('Address v3 components', () => {
           }}
         />
       );
+      // re-pinned on purpose (lane Y, Y2): "1 deposit" is the DAO panel's heading's
       expect(factsOf(screen.getByTestId('balance-parts'))).toEqual([
-        ['in Nervos DAO cells', '102 CKB in 1 deposit'],
+        ['in Nervos DAO cells', '102 CKB'],
       ]);
       expect(document.body).not.toHaveTextContent(/no CKB in the Nervos DAO/);
     });
@@ -338,7 +339,10 @@ describe('Address v3 components', () => {
       );
     });
 
-    it('reads one held class as the board does: "827 objects · in 14 collections"', () => {
+    // Re-pinned on purpose (lane Y, Y2): the head counts the class; its collections are the
+    // objects' section's, whose rows they are (it read "827 objects · in 14 collections", and the
+    // section's heading "827 in 14 collections").
+    it('reads one held class by its count alone: "827 objects"', () => {
       const objectsOnly = {
         ...holdingsFixture,
         holdings: { dao: 0, token: 0, object: 827, identity: 0 },
@@ -354,7 +358,7 @@ describe('Address v3 components', () => {
         />
       );
       const holdings = factsOf(screen.getByRole('group', { name: 'Address status' }))[3];
-      expect(holdings).toEqual(['holdings', '827 objects · in 14 collections']);
+      expect(holdings).toEqual(['holdings', '827 objects']);
     });
 
     // Lane D2: a fact the page does not know is not passed: before the holdings read answers, the
