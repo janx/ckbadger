@@ -90,6 +90,7 @@ describe('orderParticipants with the page’s entity', () => {
   const object = (id: string, delta: 1 | -1) =>
     ({
       kind: 'object',
+      role: 'spore',
       objectId: id,
       delta,
       collection: null,

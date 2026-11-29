@@ -41,6 +41,7 @@ import { analyzeWitness, buildScriptGroupLens, inferWitnessInsights } from '@/li
 import { identityWords } from '@/lib/identity-words';
 import { committedOnText } from '@/lib/proposal-words';
 import { mnftTokenName } from '@/lib/mnft-name';
+import { assetsListParams, listSort, viewOf } from '@/lib/inventory-view';
 
 const DEFAULT_LIMIT = 20;
 const MAX_LIMIT = 200;
@@ -1269,13 +1270,35 @@ export async function renderMarkdownPage(
         inventory_identities: 'Identities',
       };
       const assetType = typeMap[page.kind];
-      const assets = await api.getAssets({ limit, cursor, type: assetType });
+      // the URL's words by the page's own parser (lane L3 fix round 3, READ-L3 L3-6): one URL, one
+      // list; a sort the page refuses is refused here by the same words
+      const view = viewOf(searchParams);
+      const sort = listSort(view);
+      if ('refused' in sort) throw new MarkdownRenderError(400, `Invalid query: ${sort.refused}`);
+      const assets = await api.getAssets({
+        limit,
+        cursor,
+        ...assetsListParams(assetType, view, sort),
+      });
       const body = buildMarkdownDocument(buildMeta(page.pathname, page.kind, origin), [
         `# ${titleMap[page.kind]}`,
         '',
         '## Query',
         '',
-        renderCursorMeta(searchParams),
+        markdownTable(
+          ['param', 'value'],
+          [
+            ['limit', limit],
+            ['cursor', cursor ?? '-'],
+            ['sort', sort.sortKey],
+            ['direction', sort.sortDirection],
+            ['search', view.search ?? '-'],
+            ['standard', view.standard ?? '-'],
+            ...(assetType === 'object'
+              ? [['compositionTier', view.compositionTier ?? '-'] as [string, string]]
+              : []),
+          ]
+        ),
         '',
         '## Results',
         '',

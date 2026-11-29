@@ -339,12 +339,17 @@ enum AssetFilterType {
     Identity,
 }
 
+/// The words of `sort_key` (docs/API.md): each variant's snake case, written with an underscore at
+/// every word as its fields are. serde's `snake_case` does not break before a digit, so the
+/// 24 h activity sort is named here: it was `transfers24h`, and the Inventory's request,
+/// `transfers_24h`, was a 400 (lane L3, fix round 2). One word each, no second spelling.
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum AssetSortKey {
     Name,
     Type,
     Supply,
+    #[serde(rename = "transfers_24h")]
     Transfers24h,
     Holders,
     Transfers,

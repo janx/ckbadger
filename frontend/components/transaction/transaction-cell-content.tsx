@@ -7,11 +7,7 @@ import { formatStandard } from '@/lib/standard-words';
 import type { TransactionCellDisplay } from '@/lib/api';
 import { formatCompositionTier } from '@/lib/asset-utils';
 import { CompositionBadge } from '@/components/ui/composition-mark';
-import {
-  getIdentityItemDetailHref,
-  getObjectDetailHref,
-  getTokenDetailHref,
-} from '@/lib/detail-routes';
+import { cellDisplayPage, itemPageHref } from '@/lib/detail-routes';
 import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { formatTokenBalanceWithRawMarker } from '@/lib/format-asset';
 import type { ShortSize } from '@/lib/shorten';
@@ -61,16 +57,10 @@ export function TransactionCellContent({ display, cellHref, size }: TransactionC
         : display.kind === 'file'
           ? 'CKBFS file'
           : formatStandard(display.standard);
-  const href =
-    display.kind === 'token'
-      ? getTokenDetailHref(display.id)
-      : display.kind === 'identity'
-        ? getIdentityItemDetailHref(display.standard, display.id)
-        : display.kind === 'object'
-          ? display.standard === 'm-nft'
-            ? `/objects/mnft/${encodeURIComponent(display.id)}`
-            : getObjectDetailHref(display.id)
-          : cellHref;
+  // the item's page, the one builder's from the display (lane L3 fix round 3, READ-L3 L3-3); a
+  // CKBFS file is no item and names its cell
+  const page = cellDisplayPage(display);
+  const href = page === null ? cellHref : itemPageHref(page);
   const tier = display.compositionTier;
   const tierLabel = tier === null ? null : formatCompositionTier(tier);
   const name = display.name ?? display.collectionName;

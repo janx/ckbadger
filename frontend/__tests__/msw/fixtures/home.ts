@@ -510,10 +510,10 @@ export const feedSamples = {
     ],
     participants: [
       party('cjk9lz', '-52800064119', `-${CKB('502')}`, [
-        { kind: 'object', objectId: `0x51c75a${'00'.repeat(26)}96f2`, delta: -1 },
+        { kind: 'object', role: 'spore', objectId: `0x51c75a${'00'.repeat(26)}96f2`, delta: -1 },
       ]),
       party('shp3hr', CKB('320'), CKB('320'), [
-        { kind: 'object', objectId: `0x51c75a${'00'.repeat(26)}96f2`, delta: 1 },
+        { kind: 'object', role: 'spore', objectId: `0x51c75a${'00'.repeat(26)}96f2`, delta: 1 },
       ]),
       party('204m4g', CKB('208'), CKB('208')),
     ],

@@ -13,11 +13,7 @@ import { ParticipantRefView } from '@/components/participant-ref';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import type { GlobalActivity, ParticipantInfo } from '@/lib/api';
 import { FLOW_COLORS, type AssetClass } from '@/lib/design-tokens';
-import {
-  getIdentityItemDetailHref,
-  getObjectDetailHref,
-  getTokenDetailHref,
-} from '@/lib/detail-routes';
+import { itemDeltaHref } from '@/lib/detail-routes';
 import { formatCount } from '@/lib/format-count';
 import { unitNode } from '@/components/ui/units';
 import {
@@ -161,17 +157,13 @@ function assetName(asset: FlowAsset, size: ShortSize): string {
   }
 }
 
+/**
+ * An asset's page: CKB has none; an item's is the one builder's, from what the API says of it
+ * (fix round 3, READ-L3 L3-3: every object went to /objects/<id>, an m-NFT token's id to the
+ * not-an-id page); none for an object the API cannot name yet (`role: null`), drawn as text.
+ */
 function assetHref(asset: FlowAsset): string | null {
-  switch (asset.kind) {
-    case 'ckb':
-      return null;
-    case 'token':
-      return getTokenDetailHref(asset.item.typeScriptHash);
-    case 'object':
-      return getObjectDetailHref(asset.item.objectId);
-    case 'identity':
-      return getIdentityItemDetailHref(asset.item.standard, asset.item.identityId);
-  }
+  return asset.kind === 'ckb' ? null : itemDeltaHref(asset.item);
 }
 
 /**
@@ -492,12 +484,16 @@ function Plate({
           <CompositionBadge tier={asset.item.composition} size="sm" />
         )}
       </span>
-      {asset.kind === 'object' && (
-        // the object's id is a link, at the plate's 13 px (lane P1, the ink and size roles: 12)
-        <Link look="inline" href={getObjectDetailHref(asset.item.objectId)}>
+      {asset.kind === 'object' &&
+        // the object's id is a link to the plate's own page, at the plate's 13 px (lane P1, the
+        // ink and size roles: 12); text where the object has none
+        (href ? (
+          <Link look="inline" href={href}>
+            <ShortId value={asset.item.objectId} kind="hash" size={size} />
+          </Link>
+        ) : (
           <ShortId value={asset.item.objectId} kind="hash" size={size} />
-        </Link>
-      )}
+        ))}
       {showTotal && (
         <span data-flow-total>
           <Amount asset={asset} amount={flow.total} size={size} />{' '}

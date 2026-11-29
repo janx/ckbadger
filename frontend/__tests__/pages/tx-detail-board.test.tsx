@@ -210,6 +210,7 @@ function committed(): TransactionDetail {
 function objectActivity(): GlobalActivity {
   const withContext = (delta: number) => ({
     kind: 'object' as const,
+    role: 'spore' as const,
     objectId: `0x51c75a${'00'.repeat(26)}96f2`,
     delta,
     collection: { id: `0x${'cc'.repeat(32)}`, name: 'Nervape 3x' },

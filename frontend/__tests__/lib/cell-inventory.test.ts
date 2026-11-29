@@ -253,7 +253,10 @@ describe('cellInventoryItem: what inventory item a cell is, from its display alo
       standard: 'dotcell',
       id: '0x69891a9109bd92da60ba5d884e82ff89ec3fe1c7',
       name: 'readable.cell',
-      href: '/identities/dotcell/readable.cell',
+      // re-pinned on purpose (lane L3 fix round 3, READ-L3 L3-3): an item's page is the one
+      // builder's from the display, every identity by its canonical id, as a feed row and a
+      // transaction's cell sheet link the same name (the page reads a name or its id alike)
+      href: '/identities/dotcell/0x69891a9109bd92da60ba5d884e82ff89ec3fe1c7',
     });
     // a .bit Cell is named by the account its own data names, as the display carries it
     expect(cellInventoryItem(cell(bitCell), 'row')).toEqual({

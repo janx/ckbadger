@@ -90,11 +90,7 @@ import { isBadRequestApiError } from '@/lib/api-errors';
 import { distinctScriptPairs } from '@/lib/script-pair';
 import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { txComment } from '@/lib/tx-comment';
-import {
-  getIdentityItemDetailHref,
-  getObjectDetailHref,
-  getTokenDetailHref,
-} from '@/lib/detail-routes';
+import { itemDeltaHref, itemPageHref } from '@/lib/detail-routes';
 import { cn } from '@/lib/utils';
 import { shortenHash } from '@/lib/shorten';
 import { protocolActionMeta } from '@/lib/protocol-action-meta';
@@ -225,16 +221,29 @@ function Parties({ parties }: { parties: readonly ParticipantInfo[] }) {
  */
 function ItemName({ item, amount }: { item: ItemDelta; amount: bigint }) {
   switch (item.kind) {
-    case 'object':
+    case 'object': {
+      // the page of the object's kind, the one builder's from the role the API states (fix round
+      // 3, READ-L3 L3-3); text for an object the API cannot name yet (`role: null`)
+      const href = itemDeltaHref(item);
+      const words = (
+        <>
+          {item.collection?.name ? `${item.collection.name} ` : 'Object '}
+          <ShortId value={item.objectId} kind="hash" size="row" />
+        </>
+      );
       return (
         <>
           <ClassMark kind="objects" size={12} className="mr-1.5" />
-          <Link look="inline" href={getObjectDetailHref(item.objectId)}>
-            {item.collection?.name ? `${item.collection.name} ` : 'Object '}
-            <ShortId value={item.objectId} kind="hash" size="row" />
-          </Link>
+          {href === null ? (
+            words
+          ) : (
+            <Link look="inline" href={href}>
+              {words}
+            </Link>
+          )}
         </>
       );
+    }
     case 'token':
       return (
         <>
@@ -245,7 +254,7 @@ function ItemName({ item, amount }: { item: ItemDelta; amount: bigint }) {
             decimals={item.decimals ?? null}
             tone="plain"
           />{' '}
-          <Link look="inline" href={getTokenDetailHref(item.typeScriptHash)}>
+          <Link look="inline" href={itemDeltaHref(item)!}>
             {item.symbol?.trim() || <ShortId value={item.typeScriptHash} kind="hash" size="row" />}
           </Link>
         </>
@@ -256,7 +265,7 @@ function ItemName({ item, amount }: { item: ItemDelta; amount: bigint }) {
       return (
         <>
           <ClassMark kind="identities" size={12} className="mr-1.5" />
-          <Link look="inline" href={getIdentityItemDetailHref(item.standard, item.identityId)}>
+          <Link look="inline" href={itemDeltaHref(item)!}>
             {standard !== null && `${standard} `}
             {name ?? <ShortId value={item.identityId} kind="hash" size="row" />}
           </Link>
@@ -723,7 +732,10 @@ function WitnessInspector({ tx, witness }: { tx: TransactionDetail; witness: Tra
             {/* which name's records these are: a statement, the reading ink (R3; P1 follow-up) */}
             <p className="text-text text-small max-w-measure mb-3">
               records payload of{' '}
-              <Link look="inline" href={getIdentityItemDetailHref('dotcell', name.label)}>
+              <Link
+                look="inline"
+                href={itemPageHref({ kind: 'identity', standard: 'dotcell', id: name.label })}
+              >
                 {name.name}
               </Link>{' '}
               (

@@ -129,7 +129,7 @@ describe('classifyActivity', () => {
             roles: [],
             ckbDelta: '0',
             usedDelta: '0',
-            itemDeltas: [{ kind: 'object', objectId: '0xspore', delta: 1 }],
+            itemDeltas: [{ kind: 'object', role: 'spore', objectId: '0xspore', delta: 1 }],
             tags: 2,
           },
         ],

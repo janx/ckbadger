@@ -958,18 +958,18 @@ describe('a collection’s page counts only other collections’ objects as thei
       l.querySelector('[data-role="objects-elsewhere"]')?.textContent?.replace(/\s+/g, ' ');
     // the party that gave the cluster's cell and the other cluster's spore: the cell on its line
     // by its name, the spore counted
+    // re-pinned on purpose (lane L3, L2): on the cluster's own page its cell is text, never a link
+    // to the page it stands on
     const giver = line('25');
-    expect(giver.querySelector(`a[href$="/clusters/${CLUSTER_ID}"]`)).toHaveTextContent(
-      'the cluster’s cell'
-    );
+    expect(giver.querySelector(`a[href$="/clusters/${CLUSTER_ID}"]`)).toBeNull();
+    expect(giver).toHaveTextContent(/the cluster’s cell departed/);
     expect(elsewhere(giver)).toBe('1 object of other collections →');
     // the party that got the minted spore, the cell and the other spore: the cell is the batch's
     // second object of this collection, opened in place, never counted as another collection's
     const getter = line('26');
     expect(elsewhere(getter)).toBe('1 object of other collections →');
     fireEvent.click(within(getter).getByRole('button', { name: /^\+1\smore\sobject$/ }));
-    expect(getter.querySelector(`a[href$="/clusters/${CLUSTER_ID}"]`)).toHaveTextContent(
-      'the cluster’s cell'
-    );
+    expect(getter.querySelector(`a[href$="/clusters/${CLUSTER_ID}"]`)).toBeNull();
+    expect(getter).toHaveTextContent(/the cluster’s cell arrived/);
   });
 });

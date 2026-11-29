@@ -25,7 +25,7 @@ import {
 } from '@/lib/pagination';
 import { CLASS_COLORS, DATA_COLOR, type AssetClass } from '@/lib/design-tokens';
 import { exactUnsignedInteger } from '@/lib/exact-integer';
-import { getIdentityItemDetailHref, getScriptDetailHref } from '@/lib/detail-routes';
+import { cellDisplayPage, getScriptDetailHref, itemPageHref } from '@/lib/detail-routes';
 import { cn, formatCkbAmount, formatUtc8Date } from '@/lib/utils';
 import { formatBlockNumber } from '@/lib/format-block';
 import { countNoun, formatCount } from '@/lib/format-count';
@@ -966,7 +966,7 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
                         <div className="flex flex-wrap justify-between gap-2">
                           <Link
                             look="key"
-                            href={getIdentityItemDetailHref(d.standard, d.id)}
+                            href={itemPageHref(cellDisplayPage(d)!)}
                             className="text-body"
                           >
                             {d.name ?? <Hash hash={d.id} size="row" />}
@@ -1206,7 +1206,7 @@ function AddressCollectionObjects({
                     <ClassMark kind="objects" size={12} />
                     <Link
                       look="key"
-                      href={d.standard === 'm-nft' ? `/objects/mnft/${d.id}` : `/objects/${d.id}`}
+                      href={itemPageHref(cellDisplayPage(d)!)}
                       aria-label={d.name ?? `Object ${d.id}`}
                       title={d.id}
                       className="text-body min-w-0 truncate"
