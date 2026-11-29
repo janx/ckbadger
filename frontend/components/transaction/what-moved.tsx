@@ -375,22 +375,32 @@ function foldedCount(ends: readonly FlowEnd[]): number {
   return more ? more.count : 0;
 }
 
-/** A side's way back where its fold is open (READ-U U9): FoldToggle's "fewer", under the side. */
+/**
+ * A side's way back where its fold is open (READ-U U9): FoldToggle's "fewer", under the side's
+ * words (`inset`: past the ends' bars, a ribbon end's 4 px bar and 12 px gap, a list end's 3 px rule
+ * and 10 px).
+ */
 function SideFewer({
   ends,
   fold,
   align,
+  inset,
 }: {
   ends: readonly FlowEnd[];
   fold: PartiesFold;
   align: 'left' | 'right';
+  inset: 'pl-4' | 'pr-4' | 'pl-[13px]';
 }) {
   const count = foldedCount(ends);
   if (!fold.open || count === 0) return null;
   return (
     <div
       data-side-fewer=""
-      className={cn('leading-row text-small pt-1', align === 'right' ? 'text-right' : 'text-left')}
+      className={cn(
+        'leading-row text-small pt-1',
+        align === 'right' ? 'text-right' : 'text-left',
+        inset
+      )}
     >
       <FoldToggle
         form="inline"
@@ -673,6 +683,7 @@ function RibbonStrip({
         ends={which === 'from' ? flow.from : flow.to}
         fold={folds[which]}
         align={which === 'from' ? 'right' : 'left'}
+        inset={which === 'from' ? 'pr-4' : 'pl-4'}
       />
     </div>
   );
@@ -744,7 +755,12 @@ function ListStrip({
           </li>
         ))}
       </ul>
-      <SideFewer ends={which === 'from' ? flow.from : flow.to} fold={folds[which]} align="left" />
+      <SideFewer
+        ends={which === 'from' ? flow.from : flow.to}
+        fold={folds[which]}
+        align="left"
+        inset="pl-[13px]"
+      />
     </div>
   );
   const from = foldEnds(flow.from, folds.from.open);

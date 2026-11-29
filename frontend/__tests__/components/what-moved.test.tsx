@@ -1046,6 +1046,9 @@ describe('What moved’s folds of parties: one grammar, the focus kept (READ-U U
     expect(fewer).toHaveAttribute('aria-expanded', 'true');
     expect(fewer.getAttribute('aria-controls')).toBe(from.id);
     expect(document.activeElement).toBe(fewer);
+    // it stands under its side's words, not under the ends' bars (a ribbon end's 4 px bar and its
+    // 12 px gap; a list end's 3 px rule and its 10 px)
+    expect(fewer.closest('[data-side-fewer]')).toHaveClass(w === 876 ? 'pr-4' : 'pl-[13px]');
     fireEvent.click(fewer);
     expect(from.querySelectorAll('[data-flow-end="party"]')).toHaveLength(5);
     expect(within(ckb).queryByRole('button', { name: 'fewer' })).toBeNull();
