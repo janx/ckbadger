@@ -14,6 +14,11 @@ import { PARTICIPANT_LIMIT } from '@/lib/participant-order';
 
 export type FlowAsset =
   | { kind: 'ckb' }
+  /**
+   * CKB into Nervos DAO deposit cells (lane W, board 8 asks 1 and 2): the flow of a deposit that
+   * one party paid for, from it through the Nervos DAO to the cells' holders (`txFlows`).
+   */
+  | { kind: 'dao-deposit' }
   | { kind: 'token'; item: Extract<ItemDelta, { kind: 'token' }> }
   | { kind: 'object'; item: Extract<ItemDelta, { kind: 'object' }> }
   | { kind: 'identity'; item: Extract<ItemDelta, { kind: 'identity' }> };
@@ -21,10 +26,14 @@ export type FlowAsset =
 /**
  * One end of a flow: a party with its exact amount, or a terminal — the miner (the fee, a
  * receiver), Nervos DAO compensation (a giver), an item minted here (no giver on chain) or burnt
- * here (no holder after). `more` is a fold of party ends (see `foldEnds`).
+ * here (no holder after). `more` is a fold of party ends (see `foldEnds`). A `deposit` is a party's
+ * own end too (lane W): the CKB its Nervos DAO deposit cells created here hold, `cells` of them,
+ * its own CKB `still` where that party alone gave what the transaction moved (it held the CKB
+ * before and holds it now, in a Nervos DAO cell); never folded.
  */
 export type FlowEnd =
   | { t: 'party'; party: ParticipantInfo; amount: bigint }
+  | { t: 'deposit'; party: ParticipantInfo; amount: bigint; cells: number; still: boolean }
   | { t: 'miner'; amount: bigint }
   | { t: 'compensation'; amount: bigint }
   | { t: 'minted'; amount: bigint }
@@ -48,9 +57,18 @@ export interface TxFlow {
   sent: bigint;
   /**
    * What reached the receiving parties: `to`'s party ends, without a receiving terminal (the
-   * miner's fee, burnt). The figure of a sentence that says what moved to them (lane P1).
+   * miner's fee, burnt). The figure of a sentence that says what moved to them (lane P1). A
+   * deposit's end is not in it (lane W): it is no party's free CKB, and the lede says the deposit
+   * in its own sentence.
    */
   received: bigint;
+  /**
+   * What its ribbons are shares of (`sideWeights`): its own total, and for the two flows a deposit
+   * paid for by one party splits that party's giving into (lane W: the deposit, and the CKB flow of
+   * what else it paid), what left that party, so the deposit and what else it paid are weighed
+   * alike and the heaviest ribbon is the larger of the two.
+   */
+  whole: bigint;
 }
 
 const ZERO = BigInt(0);
@@ -109,6 +127,10 @@ export function daoStepOwners<P extends Pick<ParticipantInfo, 'lockHash'>>(activ
  * the fee), else their count; null where the party owns none. Every party is given its own steps,
  * in a transaction where one deposits and another withdraws too (it said "a Nervos DAO step" there,
  * reading the actions as naming no party).
+ *
+ * A deposit is not among them (lane W): it is drawn as what it is, its holder's deposit end
+ * (`txFlows`), so a line under the party would say it a second time beside it. Its action is read
+ * all the same, its owner checked with every other step's.
  */
 export function daoStepsOf(
   activity: {
@@ -120,7 +142,8 @@ export function daoStepsOf(
 ): DaoStep[] | null {
   const owned = daoStepOwners(activity)
     .filter(({ owner }) => party.lockHash !== null && owner.lockHash === party.lockHash)
-    .map(({ action }) => action);
+    .map(({ action }) => action)
+    .filter((action) => action.action !== 'deposit');
   if (owned.length === 0) return null;
   const kinds = [...new Set(owned.map((a) => a.action))];
   return kinds.map((kind) => {
@@ -180,11 +203,54 @@ function parties(ends: readonly FlowEnd[]): FlowEnd[] {
 }
 
 /**
+ * The Nervos DAO deposits a transaction made, by holder (lane W): each deposit action names the
+ * owner of the cell it created and the cell's capacity (`daoStepOwners`, which refuses an action
+ * that names no participant); a holder's end carries what its cells hold and how many there are.
+ * Largest first; equal amounts keep the participants' order.
+ */
+function depositsByHolder(
+  hash: string,
+  activity: Pick<GlobalActivity, 'participants' | 'protocolActions'>
+): Map<ParticipantInfo, { amount: bigint; cells: number; index: number }> {
+  const held = new Map<ParticipantInfo, { amount: bigint; cells: number; index: number }>();
+  const { participants, protocolActions } = activity;
+  for (const { action, owner } of daoStepOwners({ txHash: hash, participants, protocolActions })) {
+    if (action.action !== 'deposit') continue;
+    const capacity = protocolActionMeta(action).capacity!;
+    const holder = held.get(owner);
+    if (holder) {
+      holder.amount += capacity;
+      holder.cells += 1;
+    } else
+      held.set(owner, {
+        amount: capacity,
+        cells: 1,
+        index: participants.indexOf(owner),
+      });
+  }
+  return new Map(
+    [...held].sort(([, a], [, b]) =>
+      a.amount === b.amount ? a.index - b.index : a.amount > b.amount ? -1 : 1
+    )
+  );
+}
+
+/**
  * The flows of a transaction: items first, in order of first appearance (tokens, objects and
  * identities as the participants list them), CKB last — CKB is also the container the items ride
  * in. An item whose receivers got more than its givers gave was minted here (a `minted` giver
  * carries the difference); less, burnt here (a `burnt` receiver). The CKB flow carries the fee
  * as the miner's receipt and DAO compensation as a giver, and must then conserve exactly.
+ *
+ * A Nervos DAO deposit is drawn as what it is (lane W, board 8 asks 1 and 2): the CKB its cells
+ * hold is taken out of each holder's change and stands as the holder's `deposit` end, so a deposit
+ * from the depositor's own address is no longer lost in a change of −fee. Where one party gave all
+ * the CKB the transaction moved (the one party whose CKB, its new deposits aside, went down, and no
+ * compensation entering), the chain says whose CKB went into the cells: the deposit is a flow of
+ * its own (`dao-deposit`, before the CKB flow), from that party to the holders, and the CKB flow
+ * carries what else it paid, the fee to the miner among it; both are weighed against what left it
+ * (`whole`). Where several gave, the chain does not say whose CKB went into which cell, and no
+ * pairing is invented: the deposit ends lead the one CKB flow's receivers.
  */
 export function txFlows({
   hash,
@@ -193,7 +259,7 @@ export function txFlows({
   compensation,
 }: {
   hash: string;
-  activity: Pick<GlobalActivity, 'participants'>;
+  activity: Pick<GlobalActivity, 'participants' | 'protocolActions'>;
   fee: string;
   compensation: bigint | null;
 }): TxFlow[] {
@@ -201,6 +267,7 @@ export function txFlows({
   const order: string[] = [];
   const ckbFrom: Entry[] = [];
   const ckbTo: Entry[] = [];
+  const deposits = depositsByHolder(hash, activity);
   activity.participants.forEach((party, index) => {
     for (const item of party.itemDeltas) {
       const key = flowKey(item);
@@ -214,7 +281,9 @@ export function txFlows({
       if (delta < ZERO) flow.from.push({ party, amount: -delta, index });
       else if (delta > ZERO) flow.to.push({ party, amount: delta, index });
     }
-    const ckb = exact(party.ckbDelta, 'participant ckbDelta', hash);
+    // its CKB change, the CKB its new Nervos DAO deposit cells hold taken out (its deposit end)
+    const held = deposits.get(party);
+    const ckb = exact(party.ckbDelta, 'participant ckbDelta', hash) - (held ? held.amount : ZERO);
     if (ckb < ZERO) ckbFrom.push({ party, amount: -ckb, index });
     else if (ckb > ZERO) ckbTo.push({ party, amount: ckb, index });
   });
@@ -226,18 +295,20 @@ export function txFlows({
     const diff = sum(to) - sum(from);
     if (diff > ZERO) from.unshift({ t: 'minted', amount: diff });
     else if (diff < ZERO) to.push({ t: 'burnt', amount: -diff });
+    const total = sum(from);
     return {
       key,
       asset: flow.asset,
       from,
       to,
-      total: sum(from),
+      total,
       sent: sum(parties(from)),
       received: sum(parties(to)),
+      whole: total,
     };
   });
 
-  const from = partyEnds(ckbFrom);
+  let from = partyEnds(ckbFrom);
   const to = partyEnds(ckbTo);
   const feeShannons = exact(fee, 'fee', hash);
   if (feeShannons < ZERO) throw new Error(`${hash}: negative fee ${fee}`);
@@ -247,6 +318,36 @@ export function txFlows({
       throw new Error(`${hash}: DAO compensation ${compensation} is not positive`);
     from.unshift({ t: 'compensation', amount: compensation });
   }
+  const holders = [...deposits].map(([party, { amount, cells }]) => ({ party, amount, cells }));
+  // the one giver of all the CKB the transaction moved, where there is one (a party: compensation
+  // entering is a giver too)
+  const source = from.length === 1 && from[0].t === 'party' ? from[0] : null;
+  // what the CKB flow's ribbons are shares of: what left the one giver where its deposit is split
+  // off, else the flow's own total (set below)
+  let splitFrom: bigint | null = null;
+  if (holders.length > 0 && source !== null) {
+    // the deposit, a flow of its own from the one giver to the holders (its own CKB "still" where
+    // it holds the cells), and the CKB flow of what else it paid; both weighed against what left it
+    const deposited = holders.reduce((acc, h) => acc + h.amount, ZERO);
+    if (source.amount < deposited)
+      throw new Error(
+        `${hash}: its one giver gave ${source.amount} shannons, less than the ${deposited} its Nervos DAO deposits hold`
+      );
+    splitFrom = source.amount;
+    flows.push({
+      key: 'dao-deposit',
+      asset: { kind: 'dao-deposit' },
+      from: [{ t: 'party', party: source.party, amount: deposited }],
+      to: holders.map((h) => ({ t: 'deposit', ...h, still: h.party === source.party })),
+      total: deposited,
+      sent: deposited,
+      received: ZERO,
+      whole: source.amount,
+    });
+    from = source.amount > deposited ? [{ ...source, amount: source.amount - deposited }] : [];
+  } else
+    // several gave: the deposits are their holders' ends in the one CKB flow, first
+    to.unshift(...holders.map((h) => ({ t: 'deposit' as const, ...h, still: false })));
   if (from.length > 0 || to.length > 0) {
     const given = sum(from);
     const received = sum(to);
@@ -262,6 +363,7 @@ export function txFlows({
       total: given,
       sent: sum(parties(from)),
       received: sum(parties(to)),
+      whole: splitFrom === null ? given : splitFrom,
     });
   }
   return flows;
@@ -318,12 +420,15 @@ const SHOWN_WHEN_FOLDED = PARTICIPANT_LIMIT - 1;
 /**
  * One side of a flow as drawn: every end up to PARTICIPANT_LIMIT parties (or when expanded);
  * otherwise the five largest parties and one `more` end carrying the rest, their count and their
- * sum. Terminals are never folded: a giving terminal stays first, a receiving one last.
+ * sum. Terminals are never folded: a giving terminal stays first, a receiving one last; nor is a
+ * deposit's end (lane W), which leads its side.
  */
 export function foldEnds(ends: readonly FlowEnd[], expanded: boolean): FlowEnd[] {
   const parties = ends.filter((e) => e.t === 'party');
   if (expanded || parties.length <= PARTICIPANT_LIMIT) return [...ends];
-  const leading = ends.filter((e) => e.t === 'compensation' || e.t === 'minted');
+  const leading = ends.filter(
+    (e) => e.t === 'compensation' || e.t === 'minted' || e.t === 'deposit'
+  );
   const trailing = ends.filter((e) => e.t === 'miner' || e.t === 'burnt');
   const rest = parties.slice(SHOWN_WHEN_FOLDED);
   return [
@@ -354,8 +459,12 @@ export const FEE_WEIGHT = ribbonWeight(ZERO, BigInt(1));
  * keeps 2 px plus its share of its WHOLE side, the fee in the whole, so a ribbon stays in
  * proportion to what left the givers (READ-P P3: a receiver drawn by its share of its side besides
  * the fee was the whole 22 px for 200 of 1,000 shannons, and one shannon was as heavy as a sale).
+ * The whole is the flow's (`whole`): its side's total, and for the two flows of one giver's
+ * deposit what left that giver (lane W), so a deposit is as heavy as its share of the giving.
  */
-export function sideWeights(flow: Pick<TxFlow, 'to'>, ends: readonly FlowEnd[]): number[] {
-  const whole = sum(ends);
-  return ends.map((e) => (isFeeEnd(flow, e) ? FEE_WEIGHT : ribbonWeight(e.amount, whole)));
+export function sideWeights(
+  flow: Pick<TxFlow, 'to' | 'whole'>,
+  ends: readonly FlowEnd[]
+): number[] {
+  return ends.map((e) => (isFeeEnd(flow, e) ? FEE_WEIGHT : ribbonWeight(e.amount, flow.whole)));
 }

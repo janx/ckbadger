@@ -12,7 +12,7 @@ import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import { ParticipantRefView } from '@/components/participant-ref';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import type { GlobalActivity, ParticipantInfo } from '@/lib/api';
-import { FLOW_COLORS, type AssetClass } from '@/lib/design-tokens';
+import { CLASS_COLORS, FLOW_COLORS, type AssetClass } from '@/lib/design-tokens';
 import {
   getIdentityItemDetailHref,
   getObjectDetailHref,
@@ -39,10 +39,15 @@ import { useTightBelowSm } from '@/hooks/useTightBelowSm';
 import { ROW_LINE_PX } from '@/lib/type-metrics';
 import { partyIdentity } from '@/lib/tx-detail-model';
 
-/** What the page lights in the cells diagram when a flow's party or asset is hovered. */
+/**
+ * What the page lights in the cells diagram when a flow's party or asset is hovered. The Nervos DAO
+ * node of a deposit's flow (lane W) is no asset and tells nothing: its holder's end lights the
+ * holder's cells.
+ */
 export type WhatMovedHover =
   | { t: 'party'; party: ParticipantInfo }
-  | { t: 'asset'; asset: FlowAsset };
+  | { t: 'asset'; asset: HoverAsset };
+type HoverAsset = Exclude<FlowAsset, { kind: 'dao-deposit' }>;
 
 /** The ribbon form needs this much width; narrower, each flow is a list (RESPONSIVE_LAYOUT rule 4). */
 export const RIBBON_FORM_MIN_W = 700;
@@ -86,13 +91,18 @@ function markOf(asset: FlowAsset): AssetClass {
       ? 'objects'
       : asset.kind === 'identity'
         ? 'identities'
-        : 'ckb';
+        : asset.kind === 'dao-deposit'
+          ? 'dao'
+          : 'ckb';
 }
 
 function colorOf(asset: FlowAsset): string {
   switch (asset.kind) {
     case 'ckb':
       return FLOW_COLORS.ckb;
+    // a deposit's flow (lane W): the DAO's gold, the ink of its mark and of compensation
+    case 'dao-deposit':
+      return CLASS_COLORS.dao;
     case 'token':
       return FLOW_COLORS.tokens;
     case 'object':
@@ -102,13 +112,29 @@ function colorOf(asset: FlowAsset): string {
   }
 }
 
-/** An end's bar: the asset's ink, the miner's in the fee's grey, compensation's in gold. */
+/**
+ * An end's bar: the asset's ink, the miner's in the fee's grey, compensation's in gold, and a
+ * deposit's in gold (lane W), in whichever flow it stands.
+ */
 function endColor(asset: FlowAsset, end: FlowEnd): string {
   return end.t === 'miner'
     ? FLOW_COLORS.fee
     : end.t === 'compensation'
       ? FLOW_COLORS.compensation
-      : colorOf(asset);
+      : end.t === 'deposit'
+        ? CLASS_COLORS.dao
+        : colorOf(asset);
+}
+
+/** Whether an end is a terminal, which stands for no party: its bar is dashed. */
+function isTerminal(end: FlowEnd): boolean {
+  return end.t !== 'party' && end.t !== 'deposit';
+}
+
+/** The party an end stands for: a party's, or its deposit's (lane W); a terminal stands for none. */
+function partyOf(end: FlowEnd): ParticipantInfo {
+  if (end.t === 'party' || end.t === 'deposit') return end.party;
+  throw new Error(`a ${end.t} end stands for no party`);
 }
 
 /** The fee's dash, on its ribbons and on the list form's step through a flow of the fee alone. */
@@ -132,10 +158,13 @@ function ribbonLook(
   };
 }
 
-/** An end's identity in its side: a party by its identity (`partyIdentity`), a terminal by its kind. */
+/**
+ * An end's identity in its side: a party by its identity (`partyIdentity`), its deposit by the same
+ * (lane W: a holder may stand on a side twice, its CKB and its deposit), a terminal by its kind.
+ */
 function endKey(end: FlowEnd, flow: TxFlow): string {
-  return end.t === 'party'
-    ? `party:${partyIdentity(end.party, `What moved, the ${flow.key} flow`)}`
+  return end.t === 'party' || end.t === 'deposit'
+    ? `${end.t}:${partyIdentity(end.party, `What moved, the ${flow.key} flow`)}`
     : end.t;
 }
 
@@ -147,6 +176,9 @@ function assetName(asset: FlowAsset, size: ShortSize): string {
   switch (asset.kind) {
     case 'ckb':
       return 'CKB';
+    // the node a deposit passes through (lane W): the script its cells' type runs, no party
+    case 'dao-deposit':
+      return 'Nervos DAO';
     case 'token':
       return asset.item.symbol?.trim() || shortenHash(asset.item.typeScriptHash, size);
     case 'object':
@@ -165,6 +197,11 @@ function assetHref(asset: FlowAsset): string | null {
   switch (asset.kind) {
     case 'ckb':
       return null;
+    // lane W: the Nervos DAO node links nowhere. It names the script the deposit cells' type runs,
+    // not an asset with a page; a link would draw it as the parties' addresses are drawn, and it is
+    // no party (the cells and their script are on the sheets below)
+    case 'dao-deposit':
+      return null;
     case 'token':
       return getTokenDetailHref(asset.item.typeScriptHash);
     case 'object':
@@ -180,7 +217,7 @@ function assetHref(asset: FlowAsset): string | null {
  * were the column form, a token's the exact form); an object or identity moves whole, so none.
  */
 function Amount({ asset, amount, size }: { asset: FlowAsset; amount: bigint; size: ShortSize }) {
-  if (asset.kind === 'ckb')
+  if (asset.kind === 'ckb' || asset.kind === 'dao-deposit')
     return <CkbAmount form="summary" shannons={amount} signed={false} tone="plain" />;
   if (asset.kind !== 'token') return null;
   const decimals = asset.item.decimals ?? null;
@@ -213,33 +250,51 @@ function terminalWords(end: FlowEnd): { who: string; role: string } {
     case 'more':
       return { who: `${formatCount(end.count, 'more party', 'more parties')}`, role: 'expand' };
     case 'party':
-      throw new Error('a party is not a terminal');
+    case 'deposit':
+      throw new Error(`a ${end.t} end is a party's, not a terminal`);
   }
 }
 
 /**
- * One end of a flow as text: a party (its address and lock kind, then its amount), or a terminal.
- * The `more` end is the control that opens its side (`fold`).
+ * Where a deposit's CKB is (lane W, board 8 ask 1: "in a Nervos DAO cell it still holds"): in its
+ * holder's Nervos DAO cells, counted, which the holder "still" holds where the CKB was its own
+ * before (`FlowEnd` `still`: it alone gave what the transaction moved), and "holds" otherwise.
+ */
+function depositWords(end: Extract<FlowEnd, { t: 'deposit' }>): string {
+  const cells = end.cells === 1 ? 'a Nervos DAO cell' : `${end.cells} Nervos DAO cells`;
+  return `in ${cells} it ${end.still ? 'still holds' : 'holds'}`;
+}
+
+/**
+ * One end of a flow as text: a party (its address and lock kind, then its amount), its deposit
+ * (lane W: the same, and where the CKB is, in the DAO's gold), or a terminal. The `more` end is the
+ * control that opens its side (`fold`).
  */
 function EndText({
   asset,
   end,
   align,
   size,
-  daoStep,
+  steps,
+  stated,
   fold,
 }: {
   asset: FlowAsset;
   end: FlowEnd;
   align: 'left' | 'right';
   size: ShortSize;
-  /** A party's Nervos DAO steps here (`daoStepsOf`), each on its own line under its CKB amount. */
-  daoStep: (party: ParticipantInfo) => DaoStep[] | null;
+  /**
+   * The party's Nervos DAO steps under this end (`daoStepsOf`, placed by `stepsAt`: one end of the
+   * party carries them), each on its own line under its amount; null where none.
+   */
+  steps: DaoStep[] | null;
+  /** Whether the end writes its amount (`statesAmount`: a deposit's giver leaves it to the cell). */
+  stated: boolean;
   /** The side's fold, which a `more` end opens. */
   fold: PartiesFold;
 }) {
   const alignClass = align === 'right' ? 'text-right' : 'text-left';
-  if (end.t === 'party') {
+  if (end.t === 'party' || end.t === 'deposit') {
     const lock = partyLock(end.party);
     return (
       <div className={cn('leading-row min-w-0', alignClass)}>
@@ -266,15 +321,25 @@ function EndText({
             </span>
           )}
         </div>
-        <div className="text-small">
-          <Amount asset={asset} amount={end.amount} size={size} />
-        </div>
+        {stated && (
+          <div className="text-small">
+            <Amount asset={asset} amount={end.amount} size={size} />
+          </div>
+        )}
+        {/* where a deposit's CKB is, whose cell it is (lane W): the far side's words, so the
+            Nervos DAO node reads as no party that received it */}
+        {end.t === 'deposit' && (
+          <div data-deposit-words="" className="text-gold text-small">
+            {depositWords(end)}
+          </div>
+        )}
         {/* its Nervos DAO steps, so a ribbon to it is not read as a payment (lane P1 follow-up), in
             the DAO's gold, as its compensation is; each on a line of its own with the step's own
             amount, apart from what flowed (the lead's look: a self-deposit read "0.00001124 CKB ·
-            Nervos DAO deposit", the fee beside the step) */}
-        {asset.kind === 'ckb' &&
-          daoStep(end.party)?.map((step, i) => (
+            Nervos DAO deposit", the fee beside the step). A deposit is no step here: its own end
+            draws it (lane W) */}
+        {steps !== null &&
+          steps.map((step, i) => (
             <div key={i} data-dao-step="" className="text-gold text-small">
               {step.words}
               {step.capacity !== null && (
@@ -419,7 +484,9 @@ function SideFewer({
  * A flow's accessible name (READ-P P2): its asset, from whom, to whom, each side in the order the
  * strip draws it: its parties counted once (a fold's parties too, never the fold as one party) and
  * each end that is no party in the figure's own words, "CKB from 1 party to the miner (fee)". It
- * counted every end as a party: a deposit whose one receiver is the miner read "to 1 party".
+ * counted every end as a party: a deposit whose one receiver is the miner read "to 1 party". A
+ * deposit's flow moves CKB (lane W), its holders counted once by their role: "CKB from 1 party to
+ * 1 party (Nervos DAO deposit)".
  */
 function flowName(
   asset: FlowAsset,
@@ -432,13 +499,19 @@ function flowName(
       (n, e) => n + (e.t === 'party' ? 1 : e.t === 'more' ? e.count : 0),
       0
     );
+    const holders = ends.filter((e) => e.t === 'deposit').length;
     const parts: string[] = [];
     let counted = false;
+    let held = false;
     for (const end of ends) {
       if (end.t === 'party' || end.t === 'more') {
         // the parties once, where the first of them is drawn
         if (!counted) parts.push(formatCount(parties, 'party', 'parties'));
         counted = true;
+      } else if (end.t === 'deposit') {
+        // the deposits' holders once, by their role, where the first of them is drawn
+        if (!held) parts.push(`${formatCount(holders, 'party', 'parties')} (Nervos DAO deposit)`);
+        held = true;
       } else {
         const { who, role } = terminalWords(end);
         parts.push(`${who} (${role})`);
@@ -448,7 +521,23 @@ function flowName(
       throw new Error(`a ${assetName(asset, size)} flow with no end on its ${side} side`);
     return parts.join(' and ');
   };
-  return `${assetName(asset, size)} from ${words(from, 'giving')} to ${words(to, 'receiving')}`;
+  const subject = asset.kind === 'dao-deposit' ? 'CKB' : assetName(asset, size);
+  return `${subject} from ${words(from, 'giving')} to ${words(to, 'receiving')}`;
+}
+
+/**
+ * Whether a side's ends write their amounts (lane W): every end does, but the giver of a deposit's
+ * flow where one holder's end states the same amount: the deposit is said once, at its cell, and
+ * the giver's end names the party (the board 8 proposal drew "86,002 CKB" at both ends; with the
+ * lede's that made the number three places on tx-dao-deposit, whose one kept number is the fee's).
+ */
+function statesAmount(flow: TxFlow, side: 'from' | 'to'): boolean {
+  return !(flow.asset.kind === 'dao-deposit' && side === 'from' && flow.to.length === 1);
+}
+
+/** The asset a plate tells the page it is hovered over; none for the Nervos DAO node (lane W). */
+function hoverAsset(asset: FlowAsset): HoverAsset | null {
+  return asset.kind === 'dao-deposit' ? null : asset;
 }
 
 /** The asset's name plate: its mark and name (a link to its page), an object's composition and id. */
@@ -567,14 +656,16 @@ function useEndHeights(
 /** The flow in its ribbon form: givers, the field with the ribbons and the plate, receivers. */
 function RibbonStrip({
   flow,
-  daoStep,
+  stepsOf,
   onHover,
 }: {
   flow: TxFlow;
-  daoStep: (party: ParticipantInfo) => DaoStep[] | null;
+  /** The Nervos DAO steps an end of this flow carries (`stepsAt`). */
+  stepsOf: (flow: TxFlow, end: FlowEnd) => DaoStep[] | null;
   onHover?: (hover: WhatMovedHover | null) => void;
 }) {
   const folds = { from: usePartiesFold(), to: usePartiesFold() };
+  const plateHover = hoverAsset(flow.asset);
   const [fieldRef, fieldWidth] = useElementWidth<HTMLDivElement>(1);
   const [plateRef, plateWidth] = useElementWidth<HTMLDivElement>(1);
   const from = foldEnds(flow.from, folds.from.open);
@@ -639,7 +730,7 @@ function RibbonStrip({
       >
         {s.ends.map((end, i) => {
           const color = endColor(flow.asset, end);
-          const terminal = end.t !== 'party';
+          const terminal = isTerminal(end);
           return (
             <div
               key={`${endKey(end, flow)}:${i}`}
@@ -650,10 +741,10 @@ function RibbonStrip({
                 which === 'from' ? 'flex-row-reverse' : 'flex-row'
               )}
               style={{ top: s.tops[i], height: s.heights[i] }}
-              onMouseEnter={() => end.t === 'party' && onHover?.({ t: 'party', party: end.party })}
-              onMouseLeave={() => end.t === 'party' && onHover?.(null)}
-              onFocus={() => end.t === 'party' && onHover?.({ t: 'party', party: end.party })}
-              onBlur={() => end.t === 'party' && onHover?.(null)}
+              onMouseEnter={() => !terminal && onHover?.({ t: 'party', party: partyOf(end) })}
+              onMouseLeave={() => !terminal && onHover?.(null)}
+              onFocus={() => !terminal && onHover?.({ t: 'party', party: partyOf(end) })}
+              onBlur={() => !terminal && onHover?.(null)}
             >
               <span
                 aria-hidden="true"
@@ -671,7 +762,8 @@ function RibbonStrip({
                   end={end}
                   align={which === 'from' ? 'right' : 'left'}
                   size="row"
-                  daoStep={daoStep}
+                  steps={stepsOf(flow, end)}
+                  stated={statesAmount(flow, which)}
                   fold={folds[which]}
                 />
               </div>
@@ -707,8 +799,8 @@ function RibbonStrip({
         </svg>
         <div
           className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2"
-          onMouseEnter={() => onHover?.({ t: 'asset', asset: flow.asset })}
-          onMouseLeave={() => onHover?.(null)}
+          onMouseEnter={() => plateHover !== null && onHover?.({ t: 'asset', asset: plateHover })}
+          onMouseLeave={() => plateHover !== null && onHover?.(null)}
         >
           <Plate asset={flow.asset} flow={flow} size="row" plateRef={plateRef} />
         </div>
@@ -721,14 +813,16 @@ function RibbonStrip({
 /** The flow in its list form (under 700 px): the givers, a step down through the plate, the receivers. */
 function ListStrip({
   flow,
-  daoStep,
+  stepsOf,
   onHover,
 }: {
   flow: TxFlow;
-  daoStep: (party: ParticipantInfo) => DaoStep[] | null;
+  /** The Nervos DAO steps an end of this flow carries (`stepsAt`). */
+  stepsOf: (flow: TxFlow, end: FlowEnd) => DaoStep[] | null;
   onHover?: (hover: WhatMovedHover | null) => void;
 }) {
   const folds = { from: usePartiesFold(), to: usePartiesFold() };
+  const plateHover = hoverAsset(flow.asset);
   // the list is drawn at 1024 too (the transaction's 640 px column), beside the summary, the
   // balances and the tiles, which write the same parties at the row size: tight only below sm (R9)
   const size = useTightBelowSm();
@@ -739,17 +833,18 @@ function ListStrip({
           <li
             key={endKey(end, flow)}
             data-flow-end={end.t}
-            className={cn('border-l-[3px] pl-2.5', end.t !== 'party' && 'border-dashed')}
+            className={cn('border-l-[3px] pl-2.5', isTerminal(end) && 'border-dashed')}
             style={{ borderColor: endColor(flow.asset, end) }}
-            onMouseEnter={() => end.t === 'party' && onHover?.({ t: 'party', party: end.party })}
-            onMouseLeave={() => end.t === 'party' && onHover?.(null)}
+            onMouseEnter={() => !isTerminal(end) && onHover?.({ t: 'party', party: partyOf(end) })}
+            onMouseLeave={() => !isTerminal(end) && onHover?.(null)}
           >
             <EndText
               asset={flow.asset}
               end={end}
               align="left"
               size={size}
-              daoStep={daoStep}
+              steps={stepsOf(flow, end)}
+              stated={statesAmount(flow, which)}
               fold={folds[which]}
             />
           </li>
@@ -786,8 +881,8 @@ function ListStrip({
           <path d="M0 14l6 8 6-8z" fill={step.color} />
         </svg>
         <div
-          onMouseEnter={() => onHover?.({ t: 'asset', asset: flow.asset })}
-          onMouseLeave={() => onHover?.(null)}
+          onMouseEnter={() => plateHover !== null && onHover?.({ t: 'asset', asset: plateHover })}
+          onMouseLeave={() => plateHover !== null && onHover?.(null)}
         >
           <Plate asset={flow.asset} flow={flow} size={size} />
         </div>
@@ -806,9 +901,13 @@ function ListStrip({
  * sides. Ribbon weight is the end's share of its side; the fee leaves to the miner, Nervos DAO
  * compensation enters in gold. A ribbon's weight never stands for a fee (closing P1-1): the fee's
  * ribbons, and every ribbon of a flow that reached no party, are drawn in the fee's look, thin,
- * dashed and grey (`sideWeights`, `ribbonLook`). Under 700 px of measured width each flow is a
- * list: from, a step down through the plate, to. Hovering a party or a plate tells the page, which
- * lights the cells.
+ * dashed and grey (`sideWeights`, `ribbonLook`). A Nervos DAO deposit is drawn as what it is (lane
+ * W, board 8 asks 1 and 2): its holder's end in gold, "in a Nervos DAO cell it (still) holds", in
+ * a flow of its own through a "Nervos DAO" node where one party paid for it (above the CKB flow of
+ * what else it paid, the fee's thin dashed line among it), else in the one CKB flow (`txFlows`).
+ * Under 700 px of measured width each flow is a list: from, a step down through the plate, to.
+ * Hovering a party or a plate tells the page, which lights the cells; the Nervos DAO node tells
+ * nothing (it is no asset).
  */
 export function WhatMoved({
   hash,
@@ -827,6 +926,8 @@ export function WhatMoved({
   // the parties' ids at the row size, tight only below sm, as the strips write them
   const size = useTightBelowSm();
   const flows = txFlows({ hash, activity, fee, compensation });
+  // the one end of each party that carries its Nervos DAO steps (lane W)
+  const stepsOf = stepsAt(hash, activity, flows);
   // the parties no flow draws (lane U fix round, F1: every party of the transaction is said in What
   // moved): what is true of each, in the site's words for it
   const unflowed = partiesInNoFlow(hash, activity, flows);
@@ -860,7 +961,7 @@ export function WhatMoved({
       <div ref={ref} className="divide-row-rule flex min-w-0 flex-col divide-y px-3">
         {flows.map((flow) => (
           <div key={flow.key} className="py-4">
-            <Strip flow={flow} daoStep={(party) => daoStepsOf(activity, party)} onHover={onHover} />
+            <Strip flow={flow} stepsOf={stepsOf} onHover={onHover} />
           </div>
         ))}
         {/* The Nervos DAO steps of owners whose CKB did not change (lane exactness, part B6, the
@@ -918,10 +1019,47 @@ export function WhatMoved({
 }
 
 /**
+ * Which one end of a party carries its Nervos DAO steps (`daoStepsOf`: a withdrawal request, a
+ * withdrawal), so each is said once (lane W: a party may stand both in a deposit's flow and in the
+ * CKB flow): its end in the CKB flow; else its deposit's end; else its end as the giver of a
+ * deposit's flow. An item's flow carries none. A party with no such end is in no flow
+ * (`partiesInNoFlow`), and its steps stand in B6's block.
+ */
+function stepsAt(
+  hash: string,
+  activity: GlobalActivity,
+  flows: readonly TxFlow[]
+): (flow: TxFlow, end: FlowEnd) => DaoStep[] | null {
+  const where = `transaction ${hash}`;
+  const rank = (flow: TxFlow, end: FlowEnd): number | null =>
+    end.t === 'party' && flow.key === 'ckb'
+      ? 0
+      : end.t === 'deposit'
+        ? 1
+        : end.t === 'party' && flow.key === 'dao-deposit'
+          ? 2
+          : null;
+  const home = new Map<string, number>();
+  for (const flow of flows)
+    for (const end of [...flow.from, ...flow.to]) {
+      const r = rank(flow, end);
+      if (r === null || (end.t !== 'party' && end.t !== 'deposit')) continue;
+      const id = partyIdentity(end.party, where);
+      const best = home.get(id);
+      if (best === undefined || r < best) home.set(id, r);
+    }
+  return (flow, end) => {
+    const r = rank(flow, end);
+    if (r === null || (end.t !== 'party' && end.t !== 'deposit')) return null;
+    return home.get(partyIdentity(end.party, where)) === r ? daoStepsOf(activity, end.party) : null;
+  };
+}
+
+/**
  * The parties no flow draws (lane U fix round, F1): a party is an end of a flow where its CKB or an
- * item of it changed, so the rest changed neither. A party stating a change no flow drew (an item
- * delta of zero, which Layer 2 never records) is an upstream fault, refused with the transaction
- * named.
+ * item of it changed, or where its deposit is (lane W), so the rest changed neither. A party
+ * stating a change no flow drew (an item delta of zero, which Layer 2 never records) is an upstream
+ * fault, refused with the transaction named.
  */
 function partiesInNoFlow(
   hash: string,
@@ -932,7 +1070,7 @@ function partiesInNoFlow(
   const ends = new Set(
     flows.flatMap((flow) =>
       [...flow.from, ...flow.to].flatMap((end) =>
-        end.t === 'party'
+        end.t === 'party' || end.t === 'deposit'
           ? [partyIdentity(end.party, where)]
           : end.t === 'more'
             ? end.ends.flatMap((e) => (e.t === 'party' ? [partyIdentity(e.party, where)] : []))
