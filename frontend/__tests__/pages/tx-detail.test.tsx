@@ -899,8 +899,9 @@ describe('TransactionDetailPage', () => {
     expect(moved.querySelector('[data-flow-end="miner"]')).toBeNull();
     expect(moved).not.toHaveTextContent(/genesis|issued/);
     const net = screen.getByTestId('tx-balance-net');
-    // B4 item 2 (re-pinned on purpose): the occupied change carries its unit
-    expect(net).toHaveTextContent(/^Net0 CKB\+173 Bno fee: nothing paid to the miner$/);
+    // B4 item 2 (re-pinned on purpose): the occupied change carries its unit; re-pinned on purpose
+    // (closing P2-20): the note is the sum's, under it, before the bytes
+    expect(net).toHaveTextContent(/^Net0 CKBno fee: nothing paid to the miner\+173 B$/);
     expect(net).toHaveTextContent('no fee: nothing paid to the miner');
     expect(net).not.toHaveTextContent(/fee, paid|genesis|issued/);
     expect(screen.queryByText(/issued in the genesis block/)).toBeNull();

@@ -228,9 +228,9 @@ describe('BalanceChanges form by measured width', () => {
     const list = screen.getByRole('list', { name: 'Balance changes by participant' });
     const net = screen.getByTestId('tx-balance-net');
     expect(list.lastElementChild).toBe(net);
-    // re-pinned on purpose (polish lane H2): the sum in words, the fee's figure the strip's
-    expect(net).toHaveTextContent('Net minus the fee · occupied +26');
-    expect(net).toHaveTextContent('paid to the miner');
+    // re-pinned on purpose (polish lane H2): the sum in words, the fee's figure the strip's;
+    // re-pinned on purpose (closing P2-20): the note under the sum, the bytes after it
+    expect(net).toHaveTextContent('Net minus the feepaid to the mineroccupied +26');
   });
 
   // lane P1, the ink and size roles: the net row's figures and its note are values and a
@@ -398,13 +398,15 @@ describe('BalanceChanges · one fact, once (polish H2)', () => {
     renderAt(912);
     const net = screen.getByTestId('tx-balance-net');
     expect(net).not.toHaveTextContent('0.00064119');
-    expect(net).toHaveTextContent(/^Netminus the fee\+26 Bpaid to the miner$/);
+    // re-pinned on purpose (closing P2-20): the note is the sum's, under it, before the bytes
+    expect(net).toHaveTextContent(/^Netminus the feepaid to the miner\+26 B$/);
     cleanup();
     renderAt(358);
     const card = screen.getByTestId('tx-balance-net');
     expect(card).not.toHaveTextContent('0.00064119');
-    expect(card).toHaveTextContent('Net minus the fee · occupied +26 B');
-    expect(card).toHaveTextContent('paid to the miner');
+    // re-pinned on purpose (closing P2-20): the sum and its note, then the bytes apart
+    expect(card).toHaveTextContent('Net minus the feepaid to the miner');
+    expect(card).toHaveTextContent('occupied +26 B');
   });
 
   it('keeps the Net figure where it is what the strip does not state: compensation less the fee', () => {
@@ -422,7 +424,8 @@ describe('BalanceChanges · one fact, once (polish H2)', () => {
       />
     );
     expect(screen.getByTestId('tx-balance-net')).toHaveTextContent(
-      'Net+999.99935881 CKB+26 BNervos DAO compensation, less the fee'
+      // re-pinned on purpose (closing P2-20): the note under the figure, before the bytes
+      'Net+999.99935881 CKBNervos DAO compensation, less the fee+26 B'
     );
   });
 
@@ -431,4 +434,67 @@ describe('BalanceChanges · one fact, once (polish H2)', () => {
     const table = screen.getByRole('table', { name: 'Balance changes by participant' });
     expect(table).toHaveClass('w-fit', 'max-w-full');
   });
+});
+
+// Closing review P2-20 (reviewer B6): the Net row read "Net | minus the fee | −1,220 B | paid to the
+// miner" (tx-many-cells; the phone card "Net minus the fee · occupied −1,220 B … paid to the
+// miner"): the CKB sum's note stood after the bytes, in the Items column, and read "1,220 bytes paid
+// to the miner". Each cell of the row says only what its column holds: the note is the CKB sum's,
+// under it in the CKB cell; the Occupied cell holds the bytes alone, the Items cell nothing; the
+// card writes the sum with its note, and the bytes apart, last, under their word.
+describe('BalanceChanges · each cell of the Net row says what its column holds (closing P2-20)', () => {
+  const netCells = () =>
+    within(screen.getByTestId('tx-balance-net'))
+      .getAllByRole('cell')
+      .map((c) => c.textContent);
+
+  it('writes the fee’s note with the CKB sum, the bytes alone in their column', () => {
+    renderAt(912);
+    expect(netCells()).toEqual(['Net', 'minus the feepaid to the miner', '+26\u00a0B', '']);
+  });
+
+  it('writes compensation less the fee with its figure, the bytes alone', () => {
+    stubChartWidth(912);
+    const a = activity();
+    const parties = a.participants.map((p, i) =>
+      i === 0 ? { ...p, ckbDelta: String(BigInt(p.ckbDelta) + BigInt(100000000000)) } : p
+    );
+    render(
+      <BalanceChanges
+        activity={activityRead({ ...a, participants: parties })}
+        fee="64119"
+        compensation={BigInt(100000000000)}
+      />
+    );
+    expect(netCells()).toEqual([
+      'Net',
+      '+999.99935881 CKBNervos DAO compensation, less the fee',
+      '+26\u00a0B',
+      '',
+    ]);
+  });
+
+  it('keeps no empty Items track for the note where no party moved an item', () => {
+    stubChartWidth(912);
+    const plain = activity();
+    plain.participants = plain.participants.map((p) => ({ ...p, itemDeltas: [] }));
+    render(<BalanceChanges activity={plain} fee="64119" compensation={null} />);
+    expect(netCells()).toEqual(['Net', 'minus the feepaid to the miner', '+26\u00a0B']);
+    for (const row of within(screen.getByRole('table')).getAllByRole('row'))
+      expect(row.style.gridTemplateColumns.split(/ (?![^(]*\))/)).toHaveLength(3);
+  });
+
+  it.each([358, 608])(
+    'writes the sum with its note in the card, the bytes apart, at %i px',
+    (w) => {
+      renderAt(w);
+      const net = screen.getByTestId('tx-balance-net');
+      const sum = net.querySelector<HTMLElement>('[data-role="ckb"]')!;
+      const bytes = net.querySelector<HTMLElement>('[data-role="occupied"]')!;
+      expect(sum).toHaveTextContent(/^Net minus the fee\s?paid to the miner$/);
+      expect(bytes).toHaveTextContent(/^occupied \+26\sB$/);
+      // nothing after the bytes: no note reads as theirs
+      expect(net.lastElementChild).toBe(bytes);
+    }
+  );
 });

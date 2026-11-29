@@ -97,10 +97,16 @@ function Items({ participant, size }: { participant: ParticipantInfo; size: Shor
 }
 
 const BALANCE_GRID = 'grid gap-4';
-/** Each row is its own grid on these tracks (the Items track takes the rest, from its floor). */
-const BALANCE_TRACKS = {
-  gridTemplateColumns: `${PARTY_PX}px ${CKB_PX}px ${OCCUPIED_PX}px minmax(${ITEMS_MIN_PX}px,1fr)`,
-};
+/**
+ * Each row is its own grid on these tracks (the Items track takes the rest, from its floor); a
+ * transaction where no party moved an item draws no Items track (closing P2-20: the track had stayed
+ * for the Net row's note, which is the CKB sum's and stands under it).
+ */
+function balanceTracks(itemsDrawn: boolean) {
+  return {
+    gridTemplateColumns: `${PARTY_PX}px ${CKB_PX}px ${OCCUPIED_PX}px${itemsDrawn ? ` minmax(${ITEMS_MIN_PX}px,1fr)` : ''}`,
+  };
+}
 
 function netNote(note: ReturnType<typeof balanceNet>['note']): string {
   switch (note) {
@@ -118,11 +124,23 @@ function netNote(note: ReturnType<typeof balanceNet>['note']): string {
  * to minus the fee, it says so in words, the fee's figure being the status strip's (its one home
  * in tier 1; the cells' fee row is its ledger's operand); where they sum to anything else (no fee,
  * compensation less the fee) the sum is a figure the page does not state elsewhere, written as it
- * was.
+ * was. Under it, on a line of its own, what the sum is (`netNote`): the note is the CKB sum's, so it
+ * stands with it (closing P2-20, reviewer B6: written in the last column, after the bytes, "−1,220
+ * B · paid to the miner" read as 1,220 bytes paid to the miner).
  */
 function NetCkb({ net, form }: { net: ReturnType<typeof balanceNet>; form: 'column' | 'summary' }) {
-  if (net.note === 'fee') return <span className="text-text">minus the fee</span>;
-  return <CkbAmount form={form} shannons={net.ckb} tone="plain" />;
+  return (
+    <>
+      {net.note === 'fee' ? (
+        <span className="text-text">minus the fee</span>
+      ) : (
+        <CkbAmount form={form} shannons={net.ckb} tone="plain" />
+      )}
+      <span data-net-note="" className="text-text block">
+        {netNote(net.note)}
+      </span>
+    </>
+  );
 }
 
 /**
@@ -176,6 +194,7 @@ export function BalanceChanges({
   const itemsDrawn = !columnVoice(
     activity.participants.map((p) => (p.itemDeltas.length > 0 ? String(p.itemDeltas.length) : null))
   ).empty;
+  const tracks = balanceTracks(itemsDrawn);
   const net = () =>
     balanceNet({
       hash: activity.txHash,
@@ -197,7 +216,7 @@ export function BalanceChanges({
             >
               <div
                 role="row"
-                style={BALANCE_TRACKS}
+                style={tracks}
                 className={cn(
                   BALANCE_GRID,
                   'border-row-rule text-text-dim text-meta border-b pb-1.5'
@@ -216,7 +235,7 @@ export function BalanceChanges({
                 <div
                   key={partyKey(p, i)}
                   role="row"
-                  style={BALANCE_TRACKS}
+                  style={tracks}
                   className={cn(BALANCE_GRID, 'border-row-rule items-baseline border-b py-2')}
                 >
                   <span role="cell" className="min-w-0">
@@ -245,7 +264,7 @@ export function BalanceChanges({
               <div
                 role="row"
                 data-testid="tx-balance-net"
-                style={BALANCE_TRACKS}
+                style={tracks}
                 className={cn(BALANCE_GRID, 'text-text items-baseline py-2')}
               >
                 {readable(activity.txHash, () => {
@@ -266,7 +285,8 @@ export function BalanceChanges({
                           `transaction ${activity.txHash}, net`
                         )}
                       </span>
-                      <span role="cell">{netNote(n.note)}</span>
+                      {/* the items moved add up to no one figure: the Net row says nothing here */}
+                      {itemsDrawn && <span role="cell" />}
                     </>
                   );
                 })}
@@ -365,17 +385,20 @@ export function BalanceChanges({
                   const n = net();
                   return (
                     <>
-                      <span>
-                        <span className="text-text-dim">Net</span> <NetCkb net={n} form="summary" />{' '}
-                        <span className="text-text-dim">· occupied</span>{' '}
-                        <span className="text-text whitespace-nowrap tabular-nums">
+                      {/* as a party's card: the CKB on the left, with what the sum is under it,
+                          the occupied bytes on the right, last (closing P2-20) */}
+                      <span data-role="ckb">
+                        <span className="text-text-dim">Net</span> <NetCkb net={n} form="summary" />
+                      </span>
+                      <span data-role="occupied" className="whitespace-nowrap">
+                        <span className="text-text-dim">occupied</span>{' '}
+                        <span className="text-text tabular-nums">
                           {formatOccupiedDelta(
                             n.occupied.toString(),
                             `transaction ${activity.txHash}, net`
                           )}
                         </span>
                       </span>
-                      <span>{netNote(n.note)}</span>
                     </>
                   );
                 })}

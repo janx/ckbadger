@@ -702,9 +702,10 @@ describe('Transaction board, tier 1', () => {
     expect(table).toHaveTextContent('−502 B');
     expect(table).not.toHaveTextContent('502.00000000');
     // re-pinned on purpose (polish lane H2, one fact, once): the Net row keeps its place and says
-    // its sum in words, the fee's figure being the status strip's
+    // its sum in words, the fee's figure being the status strip's; re-pinned on purpose (closing
+    // P2-20): what the sum is stands under it, before the bytes, never after them
     expect(screen.getByTestId('tx-balance-net')).toHaveTextContent(
-      'Netminus the fee+26 Bpaid to the miner'
+      'Netminus the feepaid to the miner+26 B'
     );
   });
 });
