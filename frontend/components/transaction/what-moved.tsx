@@ -18,6 +18,7 @@ import {
   getTokenDetailHref,
 } from '@/lib/detail-routes';
 import { formatCount } from '@/lib/format-count';
+import { unitNode } from '@/components/ui/units';
 import {
   daoStepsOf,
   type DaoStep,
@@ -712,24 +713,21 @@ export function WhatMoved({
   // the parties' ids at the row size, tight only below sm, as the strips write them
   const size = useTightBelowSm();
   const flows = txFlows({ hash, activity, fee, compensation });
-  // the owners of a Nervos DAO step who are no end of any flow: their CKB did not change (lane
-  // exactness, part B6)
-  const ends = new Set(
-    flows.flatMap((flow) =>
-      [...flow.from, ...flow.to].flatMap((end) =>
-        end.t === 'party'
-          ? [end.party.lockHash]
-          : end.t === 'more'
-            ? end.ends.flatMap((e) => (e.t === 'party' ? [e.party.lockHash] : []))
-            : []
-      )
-    )
-  );
-  const unmoved = activity.participants.flatMap((party) => {
-    if (party.lockHash === null || ends.has(party.lockHash)) return [];
+  // the parties no flow draws (lane U fix round, F1: every party of the transaction is said in What
+  // moved): what is true of each, in the site's words for it
+  const unflowed = partiesInNoFlow(hash, activity, flows);
+  const unmoved = unflowed.flatMap((party) => {
+    // the owners of a Nervos DAO step whose CKB did not change (lane exactness, part B6), and a
+    // party whose cells' occupied bytes changed with nothing else: "no CKB moved for" is true of
+    // each; a step stands under its owner
     const steps = daoStepsOf(activity, party);
-    return steps ? [{ party, steps }] : [];
+    if (steps) return [{ party, steps }];
+    return BigInt(party.usedDelta) !== BigInt(0) ? [{ party, steps: [] as DaoStep[] }] : [];
   });
+  // the parties nothing of which changed: the feed's words for them, "with no change"
+  const unchanged = unflowed.filter(
+    (party) => !daoStepsOf(activity, party) && BigInt(party.usedDelta) === BigInt(0)
+  );
   const form: 'ribbons' | 'list' =
     width === null || width >= RIBBON_FORM_MIN_W ? 'ribbons' : 'list';
   const Strip = form === 'ribbons' ? RibbonStrip : ListStrip;
@@ -750,11 +748,13 @@ export function WhatMoved({
         ))}
         {/* The Nervos DAO steps of owners whose CKB did not change (lane exactness, part B6, the
             pages reader's NOTE 3): such an owner is no end of the CKB flow (a withdrawal request whose fee another
-            party paid), so its step is drawn here, its owner named, in the DAO's gold */}
+            party paid), so its step is drawn here, its owner named, in the DAO's gold. A party
+            whose cells' occupied bytes changed and nothing else (lane U fix round, F1) is said in
+            the same true words, with nothing under them: its bytes are the balance table's */}
         {unmoved.length > 0 && (
           <div data-dao-steps-unmoved="" className="py-4">
             {unmoved.map(({ party, steps }) => (
-              <div key={party.lockHash!} className="leading-row min-w-0">
+              <div key={partyKeyOf(party)} className="leading-row min-w-0">
                 <span className="text-text text-small">no CKB moved for </span>
                 <ParticipantRefView participant={party} size={size} compact quiet look="inline" />
                 {steps.map((step, i) => (
@@ -777,7 +777,103 @@ export function WhatMoved({
             ))}
           </div>
         )}
+        {unchanged.length > 0 && <NoChange parties={unchanged} size={size} />}
       </div>
     </TerminalPanel>
+  );
+}
+
+/** A party's identity in a transaction: its lock hash, else the prefix a protocol names, else its address. */
+function partyKeyOf(party: ParticipantInfo): string {
+  const key = party.lockHash ?? party.lockHashPrefix ?? party.address;
+  if (key === null) throw new Error('a party with no lock hash, lock-hash prefix or address');
+  return key;
+}
+
+/**
+ * The parties no flow draws (lane U fix round, F1): a party is an end of a flow where its CKB or an
+ * item of it changed, so the rest changed neither. A party stating a change no flow drew (an item
+ * delta of zero, which Layer 2 never records) is an upstream fault, refused with the transaction
+ * named.
+ */
+function partiesInNoFlow(
+  hash: string,
+  activity: GlobalActivity,
+  flows: readonly TxFlow[]
+): ParticipantInfo[] {
+  const ends = new Set(
+    flows.flatMap((flow) =>
+      [...flow.from, ...flow.to].flatMap((end) =>
+        end.t === 'party'
+          ? [partyKeyOf(end.party)]
+          : end.t === 'more'
+            ? end.ends.flatMap((e) => (e.t === 'party' ? [partyKeyOf(e.party)] : []))
+            : []
+      )
+    )
+  );
+  return activity.participants.filter((party) => {
+    if (ends.has(partyKeyOf(party))) return false;
+    if (BigInt(party.ckbDelta) !== BigInt(0) || party.itemDeltas.length > 0)
+      throw new Error(
+        `${hash}: party ${partyKeyOf(party)} states a change (${party.ckbDelta} shannons, ${party.itemDeltas.length} items) no flow draws`
+      );
+    return true;
+  });
+}
+
+/**
+ * The parties nothing of which changed (lane U fix round, F1): no CKB, no occupied byte, no item,
+ * no Nervos DAO step. The feed's words for them, "with no change" (polish lane O, the feed's fold of
+ * the parties that changed nothing), counted, then each party by its address and lock as the ends
+ * name theirs; more than six fold behind the ends' own "N more parties" (`foldEnds`), which opens
+ * them in place. B6's "no CKB moved for" is another state (something happened to the party) and
+ * keeps its words.
+ */
+function NoChange({ parties, size }: { parties: readonly ParticipantInfo[]; size: ShortSize }) {
+  const [expanded, setExpanded] = useState(false);
+  const ends = foldEnds(
+    parties.map((party) => ({ t: 'party' as const, party, amount: BigInt(0) })),
+    expanded
+  );
+  return (
+    <div data-no-change="" className="leading-row text-small min-w-0 py-4">
+      <span data-no-change-words="" className="text-text">
+        {unitNode(formatCount(parties.length, 'participant'))} with no change
+      </span>
+      <ul className="flex flex-wrap gap-x-4 gap-y-0.5">
+        {ends.map((end) => {
+          if (end.t === 'more') {
+            const { who, role } = terminalWords(end);
+            return (
+              <li key="more">
+                <button
+                  type="button"
+                  onClick={() => setExpanded(true)}
+                  aria-expanded={false}
+                  className="hover:text-jade"
+                >
+                  <span className="text-text">{who}</span>{' '}
+                  <span className="text-text-dim small-caps lowercase">{role}</span>
+                </button>
+              </li>
+            );
+          }
+          if (end.t !== 'party') throw new Error('a party with no change is a party');
+          const lock = partyLock(end.party);
+          return (
+            <li key={partyKeyOf(end.party)} className="min-w-0">
+              <ParticipantRefView participant={end.party} size={size} compact quiet look="inline" />
+              {lock && (
+                <>
+                  {' '}
+                  <LockWordsView words={lock} size={size} />
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }

@@ -837,3 +837,103 @@ describe('an identity in What moved', () => {
     expect(container).toHaveTextContent(/\.bit 0xe8f5119c…354b09/);
   });
 });
+
+// Lane U fix round, F1 (the lead's decision on lane U's question 1): What moved drew a party only as
+// the end of a flow (or, lane exactness B6, as a Nervos DAO step's owner), so a party whose CKB did
+// not change, that moved no item and took no step stood in no flow: a UTXOSwap settlement's pool
+// cell's owner (0x79806236…, "0 CKB · 0 B" in the balance table) was named nowhere in What moved.
+// Every such party is named, in the feed's own words for the state ("with no change", the feed's
+// fold of the parties that changed nothing), by its address as the ends are; over six, five and the
+// ends' own "N more parties" fold. B6's "no CKB moved for" stays the DAO step owner's.
+describe('What moved names every party nothing moved for (lane U fix round, F1)', () => {
+  const still = (tail: string) => party(tail, '0');
+  const settlement = (extra: WrittenParty[]) =>
+    activity([party('ct4hxv', '107000000000'), party('ay02wn', '-107000008888'), ...extra]);
+
+  it('names a party whose CKB, bytes and items did not change, at 1000 and 358 px', () => {
+    for (const width of [1000, 358]) {
+      stubChartWidth(width);
+      const { unmount } = render(
+        <WhatMoved
+          hash={HASH}
+          activity={settlement([still('qgw8xx')])}
+          fee="8888"
+          compensation={null}
+        />
+      );
+      const frame = screen.getByTestId('tx-what-moved');
+      const block = frame.querySelector<HTMLElement>('[data-no-change]')!;
+      expect(block).not.toBeNull();
+      expect(block.querySelector('[data-no-change-words]')).toHaveTextContent(
+        /^1\sparticipant with no change$/
+      );
+      const link = within(block).getByRole('link');
+      expect(link.getAttribute('href')).toMatch(
+        new RegExp(`/address/${seededAddress('qgw8xx', JOYID)}$`)
+      );
+      // it is no end of any flow, and B6's line is not its
+      expect(frame.querySelector('[data-dao-steps-unmoved]')).toBeNull();
+      unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('folds more than six behind the ends’ own "more parties", which opens them all', () => {
+    stubChartWidth(1000);
+    const many = Array.from({ length: 8 }, (_, i) => still(`nc${String(i).padStart(4, '0')}`));
+    render(<WhatMoved hash={HASH} activity={settlement(many)} fee="8888" compensation={null} />);
+    const block = screen
+      .getByTestId('tx-what-moved')
+      .querySelector<HTMLElement>('[data-no-change]')!;
+    expect(block.querySelector('[data-no-change-words]')).toHaveTextContent(
+      /^8\sparticipants with no change$/
+    );
+    expect(within(block).getAllByRole('link')).toHaveLength(5);
+    const more = within(block).getByRole('button', { name: /^3\smore\sparties\sexpand$/ });
+    fireEvent.click(more);
+    expect(within(block).getAllByRole('link')).toHaveLength(8);
+    expect(within(block).queryByRole('button')).toBeNull();
+  });
+
+  it('keeps B6’s words for a DAO step’s owner, never "with no change"', () => {
+    stubChartWidth(1000);
+    const request: GlobalActivity = activityRead({
+      ...activity([party('ylvfrs', '-1124'), { ...party('vwd5rt', '0'), tags: 8 }]),
+      recognizedTypes: [ITEM_TYPE.dao],
+      protocolActions: [
+        {
+          protocol: 'dao',
+          protocolName: 'Nervos DAO',
+          action: 'withdraw_request',
+          metadata: {
+            capacity: '2605000000000',
+            depositBlock: '19695550',
+            lockHash: party('vwd5rt', '0').lockHash!.slice(2),
+          },
+        },
+      ],
+    });
+    render(<WhatMoved hash={HASH} activity={request} fee="1124" compensation={null} />);
+    const frame = screen.getByTestId('tx-what-moved');
+    expect(frame.querySelector('[data-dao-steps-unmoved]')).toHaveTextContent('no CKB moved for');
+    expect(frame.querySelector('[data-no-change]')).toBeNull();
+  });
+
+  // The state the words "with no change" are true of: nothing of the party changed. A party whose
+  // CKB did not change and that moved no item but whose cells' occupied bytes did (none among 1,516
+  // such parties of 6,302 transactions read, `impl/lane-u/zero_kinds.json`) changed something: it is
+  // said in the words that are true of it, "no CKB moved for", with nothing under them (its bytes are
+  // the balance table's).
+  it('says "no CKB moved for" a party whose bytes changed and nothing else, never "with no change"', () => {
+    stubChartWidth(1000);
+    const grew = { ...still('bytes1'), usedDelta: '400000000' };
+    render(<WhatMoved hash={HASH} activity={settlement([grew])} fee="8888" compensation={null} />);
+    const frame = screen.getByTestId('tx-what-moved');
+    expect(frame.querySelector('[data-no-change]')).toBeNull();
+    const line = frame.querySelector<HTMLElement>('[data-dao-steps-unmoved]')!;
+    expect(line).toHaveTextContent(
+      new RegExp(`^no CKB moved for ckb1…${seededAddress('bytes1', JOYID).slice(-8)}`)
+    );
+    expect(line.querySelector('[data-dao-step]')).toBeNull();
+  });
+});
