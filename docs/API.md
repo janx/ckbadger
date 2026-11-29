@@ -1282,12 +1282,13 @@ network store too), no re-sync:
   the Type ID's first, where the cell before it holds another version (a change, or a return to
   an earlier one), or where the cell before it, of the same version, was consumed by another
   transaction than this cell's (the Type ID held no code in between). The same code re-created by
-  the transaction that consumed it (to change the cell's lock or capacity) is no binding. The pairing
-  of an entry with its cell is the one a script's history uses (`utils::type_id_entries`): among
-  the version's code cells of that block (the code index), each read for its type script, the
-  first by transaction index and output whose type script hashes to the Type ID. An entry with no
-  such cell, or a code index row whose cell the append-only store does not hold, is an error
-  naming the version, the Type ID or out point, and the block (polish lane H3).
+  the transaction that consumed it (to change the cell's lock or capacity) is no binding. The
+  reading of an entry's cells is the one a script's history uses (`utils::type_id_entries`, where
+  every such cell is a deployment with its own consumption): among the version's code cells of
+  that block (the code index), each read for its type script, every one whose type script hashes
+  to the Type ID, in chain order. An entry with no such cell, or a code index row whose cell the
+  append-only store does not hold, is an error naming the version, the Type ID or out point, and
+  the block (polish lane H3).
 - `hashTypeLanes[]` — `{ hashType, knownVersions, liveReferences }`, one a hash type in lane
   order `type`, `data1`, `data2`, `data`: `knownVersions` on `type` the known versions with a Type
   ID binding, on a data hash type the known versions registered under it; `liveReferences` the

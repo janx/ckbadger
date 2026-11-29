@@ -2090,9 +2090,9 @@ fn script_history(
                 hex::encode(version_hash)
             )));
         }
-        // The version's code cells as the Type ID entry pairing reads them
-        // (polish lane H3, fix round, H6: one pairing for this route and
-        // `/hardforks`, `utils::type_id_entries`).
+        // The version's code cells as the Type ID entry reading reads them
+        // (polish lane H3, fix rounds: one reading for this route and
+        // `/hardforks`, `utils::type_id_entries`; each asks its own question).
         let candidates = response
             .deployments
             .iter()
@@ -2137,14 +2137,17 @@ fn script_history(
         for (deployment, candidate) in response.deployments.iter().zip(&candidates) {
             let mut references: Vec<(String, String)> = Vec::new();
             if let Some(type_hash) = &deployment.type_reference_hash {
-                // a "deployed by type" marker: the cell that made one of the
-                // version's Type ID entries
+                // a "deployed by type" marker: every code cell one of the
+                // version's Type ID entries stands for (a block can create
+                // several under its Type ID; each is a deployment, with its
+                // own consumption)
                 if info.type_id_deployments.iter().any(|(reference, block)| {
-                    crate::utils::type_id_entries::type_id_entry_cell(
+                    crate::utils::type_id_entries::type_id_entry_cells(
                         &candidates,
                         reference,
                         *block,
-                    ) == Some(candidate)
+                    )
+                    .contains(&candidate)
                 }) {
                     references.push((type_hash.clone(), "type".to_string()));
                 }

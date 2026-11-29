@@ -14,7 +14,7 @@ use crate::utils::hash_type_to_string;
 use crate::utils::script_resolution::{
     observed_type_id_references_from_versions, reference_form_member_version_with_lineage,
 };
-use crate::utils::type_id_entries::{type_id_entry_cell, EntryCandidate};
+use crate::utils::type_id_entries::{type_id_entry_cells, EntryCandidate};
 use crate::AppState;
 use ckbadger_store::ReferenceCode;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -433,7 +433,7 @@ fn code_cells_in_block(
 type CandidatesByBlock = HashMap<(Vec<u8>, i64), Vec<EntryCandidate>>;
 
 /// Every code cell of each (version, block) asked, as the Type ID entry
-/// pairing reads it: the code index's rows at that block (one seek each) and
+/// reading reads it: the code index's rows at that block (one seek each) and
 /// each row's cell payload, for its type script (one batched read in the
 /// append-only store for all of them). A row whose cell the append-only store
 /// does not hold is refused, naming it.
@@ -492,10 +492,10 @@ fn entry_candidates(
     Ok(candidates)
 }
 
-/// One entry of a version's `type_id_deployments`, paired with its code cell,
-/// and every code cell of the version its block created under the Type ID, in
-/// chain order (the paired one first): a block can re-create the same code
-/// under its Type ID, and the indexer writes one entry for the block.
+/// One entry of a version's `type_id_deployments` with every code cell it
+/// stands for: the version's code cells its block created under the Type ID,
+/// in chain order (the indexer writes one entry a version, Type ID and block,
+/// however many such cells the block created).
 struct PairedEntry {
     version: Vec<u8>,
     reference: Vec<u8>,
@@ -503,10 +503,9 @@ struct PairedEntry {
     cells: Vec<EntryCandidate>,
 }
 
-/// Each entry `(version, Type ID reference, block)` paired with the code cell
-/// that made it by THE pairing (`utils::type_id_entries`, which a script's
-/// history uses too), each candidate checked against its cell's type script,
-/// with the version's later code cells under the Type ID in the same block.
+/// Each entry `(version, Type ID reference, block)` with the code cells it
+/// stands for, by THE reading (`utils::type_id_entries`, which a script's
+/// history uses too), each candidate checked against its cell's type script.
 /// An entry with no such cell is no state a sync leaves: an error naming the
 /// version, the Type ID and the block.
 fn pair_entries(
@@ -521,33 +520,25 @@ fn pair_entries(
     entries
         .iter()
         .map(|(version, reference, block)| {
-            let (in_block, paired) = candidates
-                .get(&(version.clone(), *block))
-                .and_then(|cells| {
-                    type_id_entry_cell(cells, reference, *block).map(|paired| (cells, paired))
-                })
-                .ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "Type ID binding has no code cell: version=0x{} type_id=0x{} block={}",
-                        hex::encode(version),
-                        hex::encode(reference),
-                        block
-                    )
-                })?;
-            // the version's later code cells under the Type ID in the block:
-            // re-creations the entry stands for
-            let mut cells: Vec<EntryCandidate> = in_block
-                .iter()
-                .filter(|cell| {
-                    *cell != paired
-                        && cell
-                            .type_script_hash
-                            .is_some_and(|hash| hash.as_slice() == reference.as_slice())
-                })
+            let in_block = candidates.get(&(version.clone(), *block)).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "Type ID binding has no code cell: version=0x{} type_id=0x{} block={} (no code index row of the version in the block)",
+                    hex::encode(version),
+                    hex::encode(reference),
+                    block
+                )
+            })?;
+            let cells: Vec<EntryCandidate> = type_id_entry_cells(in_block, reference, *block)
+                .into_iter()
                 .cloned()
                 .collect();
-            cells.sort_by_key(|cell| (cell.tx_index, cell.output_index));
-            cells.insert(0, paired.clone());
+            anyhow::ensure!(
+                !cells.is_empty(),
+                "Type ID binding has no code cell: version=0x{} type_id=0x{} block={}",
+                hex::encode(version),
+                hex::encode(reference),
+                block
+            );
             Ok(PairedEntry {
                 version: version.clone(),
                 reference: reference.clone(),

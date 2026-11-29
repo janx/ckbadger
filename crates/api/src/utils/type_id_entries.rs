@@ -1,16 +1,20 @@
-//! THE pairing of a Type ID entry with the code cell that made it (polish
-//! lane H3, fix round, READ-H3 H6): one function both routes that read
-//! `ScriptVersionInfo.type_id_deployments` use, `/hardforks` (each binding's
-//! code cell) and a script's history (its "deployed by type" markers).
+//! THE reading of a Type ID entry's code cells (polish lane H3, fix rounds:
+//! READ-H3 H6, READ-H3-2 R1): one function both routes that read
+//! `ScriptVersionInfo.type_id_deployments` use, `/hardforks` (where a Type ID
+//! starts running a version) and a script's history (every code cell a
+//! deployment, with its consumption). Each route asks its own question of the
+//! same checked list.
 //!
 //! An entry `(reference, block)` of a version's `type_id_deployments` says
-//! that in `block` a code cell holding the version was created under a Type ID
-//! type script whose hash is `reference` (the indexer writes one entry a
-//! Type ID and block, both sync paths, undone with its block). The cell that
-//! made it is the first such cell of that block by transaction index and
-//! output; a later one in the same block is the same code re-created.
+//! that `block` created at least one code cell holding the version under a
+//! Type ID type script whose hash is `reference`: the indexer writes one entry
+//! a version, Type ID and block (both sync paths, undone with its block),
+//! however many such cells the block created. A block can create several: the
+//! same code re-created by a later transaction of the block (a new lock or
+//! capacity), or the version returned to after another one in between. The
+//! entry stands for all of them.
 
-/// One code cell of a version, as the pairing reads it.
+/// One code cell of a version, as the entry reading reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntryCandidate {
     pub tx_hash: Vec<u8>,
@@ -23,19 +27,19 @@ pub struct EntryCandidate {
     pub type_script_hash: Option<[u8; 32]>,
 }
 
-/// The code cell that made the entry (`reference`, `block`): among
-/// `candidates` (code cells of the entry's version), the first by
-/// (transaction index, output) created at `block` under a type script whose
-/// hash is `reference`. `None` when no candidate is; a caller that holds every
-/// code cell of the version in that block refuses the entry then (no sync
-/// leaves an entry without its cell), naming the version, the Type ID and the
-/// block.
-pub fn type_id_entry_cell<'a>(
+/// Every code cell the entry (`reference`, `block`) stands for, in chain order
+/// (transaction index, then output): among `candidates` (code cells of the
+/// entry's version), those created at `block` under a type script whose hash
+/// is `reference`. Empty when none is: a caller that holds every code cell of
+/// the version in that block and needs the entry's cells refuses the entry
+/// then (no sync leaves an entry without its cell), naming the version, the
+/// Type ID and the block.
+pub fn type_id_entry_cells<'a>(
     candidates: &'a [EntryCandidate],
     reference: &[u8],
     block: i64,
-) -> Option<&'a EntryCandidate> {
-    candidates
+) -> Vec<&'a EntryCandidate> {
+    let mut cells: Vec<&EntryCandidate> = candidates
         .iter()
         .filter(|cell| {
             cell.block == block
@@ -43,7 +47,9 @@ pub fn type_id_entry_cell<'a>(
                     .type_script_hash
                     .is_some_and(|hash| hash.as_slice() == reference)
         })
-        .min_by_key(|cell| (cell.tx_index, cell.output_index))
+        .collect();
+    cells.sort_by_key(|cell| (cell.tx_index, cell.output_index));
+    cells
 }
 
 #[cfg(test)]
@@ -66,11 +72,11 @@ mod tests {
         }
     }
 
-    /// The entry's cell is under the Type ID, in the entry's block: a plain
+    /// The entry's cells are under the Type ID, in the entry's block: a plain
     /// copy earlier in the same block, a cell under another type script, and a
-    /// cell under the Type ID in another block are not it.
+    /// cell under the Type ID in another block are not among them.
     #[test]
-    fn an_entry_pairs_with_the_cell_under_its_type_id_in_its_block() {
+    fn an_entry_stands_for_the_cells_under_its_type_id_in_its_block() {
         let candidates = [
             cell(0x01, 0, 10, 0, None),
             cell(0x02, 0, 10, 1, Some(0x99)),
@@ -78,36 +84,37 @@ mod tests {
             cell(0x04, 0, 12, 0, Some(0x77)),
         ];
         assert_eq!(
-            type_id_entry_cell(&candidates, &[0x77; 32], 10),
-            Some(&candidates[2])
+            type_id_entry_cells(&candidates, &[0x77; 32], 10),
+            vec![&candidates[2]]
         );
         assert_eq!(
-            type_id_entry_cell(&candidates, &[0x77; 32], 12),
-            Some(&candidates[3])
+            type_id_entry_cells(&candidates, &[0x77; 32], 12),
+            vec![&candidates[3]]
         );
     }
 
-    /// Two cells of the version under the Type ID in one block: the first by
-    /// transaction index, then output, made the entry; the other re-created it.
+    /// Several cells of the version under the Type ID in one block (a
+    /// re-creation, a return after another version): the entry stands for
+    /// every one, in chain order by transaction index, then output.
     #[test]
-    fn the_first_cell_of_its_block_made_the_entry() {
+    fn an_entry_stands_for_every_cell_of_its_block_in_chain_order() {
         let candidates = [
             cell(0x05, 0, 20, 3, Some(0x77)),
             cell(0x06, 2, 20, 1, Some(0x77)),
             cell(0x06, 1, 20, 1, Some(0x77)),
         ];
         assert_eq!(
-            type_id_entry_cell(&candidates, &[0x77; 32], 20),
-            Some(&candidates[2])
+            type_id_entry_cells(&candidates, &[0x77; 32], 20),
+            vec![&candidates[2], &candidates[1], &candidates[0]]
         );
     }
 
     /// A block whose code cells of the version stand under no type script, or
     /// under another one, holds no cell for the entry.
     #[test]
-    fn no_cell_under_the_type_id_pairs_with_none() {
+    fn no_cell_under_the_type_id_is_an_empty_list() {
         let candidates = [cell(0x07, 0, 30, 0, None), cell(0x08, 0, 30, 1, Some(0x99))];
-        assert_eq!(type_id_entry_cell(&candidates, &[0x77; 32], 30), None);
-        assert_eq!(type_id_entry_cell(&[], &[0x77; 32], 30), None);
+        assert!(type_id_entry_cells(&candidates, &[0x77; 32], 30).is_empty());
+        assert!(type_id_entry_cells(&[], &[0x77; 32], 30).is_empty());
     }
 }
