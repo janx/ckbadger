@@ -32,7 +32,6 @@ import {
 import { type CursorWalk, DEFAULT_PAGE_SIZE, rankedPageAt } from '@/lib/pagination';
 import { pageSizeNow, usePageSize } from '@/hooks/usePageSize';
 
-export type { AssetType } from '@/lib/inventory-view';
 // F2 objects (IV-03, IV-12): the board offers standard chips on Tokens only; Objects filter by
 // composition, Identities list their four systems plainly. Round 3 (contracts R-A · R-3): the
 // chips are the summary's `tokenStandards` (each count equals that filter's total), in the
