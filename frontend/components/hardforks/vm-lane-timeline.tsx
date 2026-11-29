@@ -648,6 +648,27 @@ export function VmLaneTimeline({
                     </g>
                   );
                 })}
+                {/* The read version's dots once more, over their neighbours (polish lane H3): on a
+                    crowded lane (every binding on the type lane) a dot drawn later covers an
+                    earlier one in its row, so a lit dot could stand unseen. Drawn, not focusable:
+                    the dots above keep their order for the keyboard. */}
+                {selected !== null && (
+                  <g aria-hidden="true" pointerEvents="none" data-read-dots={hashType}>
+                    {dots.map((mark, k) =>
+                      mark.deployment.versionHash === selected.deployment.versionHash ? (
+                        <circle
+                          key={mark.key}
+                          cx={x(mark.atMs)}
+                          cy={y + bar.dots[rows[k]]}
+                          r={DOT.r}
+                          fill={DATA_COLOR}
+                          stroke={DATA_COLOR}
+                          strokeWidth="1"
+                        />
+                      ) : null
+                    )}
+                  </g>
+                )}
                 {dots.length > 0 && (
                   <DotHitArea
                     lane={hashType}

@@ -325,6 +325,56 @@ describe('VmLaneTimeline', () => {
     expect(within(evidence).getByRole('link', { name: 'Block #13,000,000' })).toBeInTheDocument();
   });
 
+  // Polish lane H3: with every binding on it the type lane is dense (325 dots on mainnet, where
+  // there were 73), and a dot drawn later covers an earlier one in its row: a tapped version's dots
+  // lit in jade stood under their neighbours' and nothing showed (the 1440 shot of a .bit Lock
+  // binding). The read version's dots are drawn once more over their neighbours, a drawn copy
+  // (not focusable): the focusable dots keep their order, so the keyboard's order does not move.
+  it('draws the read version’s dots over their neighbours on a crowded lane (H3)', () => {
+    stubChartWidth(1200);
+    const at = '2024-06-01T00:00:00Z';
+    const crowd = ['A', 'B', 'C'].map((name, i) =>
+      dep(`Crowded ${name}`, `0x${String(i + 1).repeat(64)}`, at, [], [binding(at, 13_000_000 + i)])
+    );
+    render(
+      <VmLaneTimeline
+        editions={editions}
+        lanes={lanes}
+        deployments={crowd}
+        genesisMs={genesisMs}
+        tipMs={tipMs}
+        tipEpoch={15203}
+      />
+    );
+    const svg = screen.getByRole('img');
+    const names = () =>
+      [...svg.querySelectorAll('[data-lane-dot="type"]')].map(
+        (n) => n.getAttribute('aria-label')!.split(' · ')[0]
+      );
+    // A and C share a row at one x: C, drawn after A, covers it
+    expect(names()).toEqual(['Crowded A', 'Crowded B', 'Crowded C']);
+    expect(svg.querySelector('[data-read-dots]')).toBeNull();
+    const a = svg.querySelector('[data-lane-dot="type"]')!;
+    const aDot = a.querySelector('circle')!;
+    fireEvent.click(a);
+    // the focusable dots keep their order
+    expect(names()).toEqual(['Crowded A', 'Crowded B', 'Crowded C']);
+    // A's dot is drawn again after every dot of the lane, lit, at A's place
+    const lane = svg.querySelector('[data-lane="type"]')!;
+    const drawn = [...lane.querySelectorAll('circle')];
+    const top = drawn.at(-1)!;
+    expect(top.closest('[data-read-dots="type"]')).toHaveAttribute('aria-hidden', 'true');
+    expect(top.getAttribute('fill')).toBe('var(--c-jade)');
+    expect([top.getAttribute('cx'), top.getAttribute('cy')]).toEqual([
+      aDot.getAttribute('cx'),
+      aDot.getAttribute('cy'),
+    ]);
+    // and C, which covers A in its row, comes before it
+    const c = [...svg.querySelectorAll('[data-lane-dot="type"]')].at(-1)!.querySelector('circle')!;
+    expect(c.getAttribute('cy')).toBe(aDot.getAttribute('cy'));
+    expect(drawn.indexOf(c)).toBeLessThan(drawn.indexOf(top));
+  });
+
   // Polish lane H3, (iii): no dot may stand on a lane before that lane's hash type was valid. Lane
   // O drew today's use as history and put a 2019 genesis binary on the data1 lane, two and a half
   // years before data1 existed (READ-O O1). Whatever the deployments say, every data1 dot stands at
