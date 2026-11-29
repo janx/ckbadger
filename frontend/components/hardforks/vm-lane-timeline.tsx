@@ -200,7 +200,11 @@ function laneDotRows(xs: readonly number[]): number[] {
  * READ-H3 H3: a dot moved to its edition's day stood where nothing happened on chain).
  */
 export interface LaneMark {
-  /** The readout's key, one a dot: the lane, the version and, on `type`, the binding. */
+  /**
+   * The readout's key, one a dot: the lane, the version and, on `type`, the binding (its block,
+   * Type ID, transaction and output: one block can hold two bindings of one version under one Type
+   * ID, READ-H3-2 R4).
+   */
   key: string;
   lane: Lane;
   deployment: HardforkScriptDeployment;
@@ -232,7 +236,7 @@ export function laneMarks(
       throw new Error(`script deployment ${deployment.versionHash} has no lanes stated`);
     for (const binding of deployment.typeIdBindings)
       marks.type.push({
-        key: `type ${deployment.versionHash} ${binding.blockNumber} ${binding.typeIdHash}`,
+        key: `type ${deployment.versionHash} ${binding.blockNumber} ${binding.typeIdHash} ${binding.txIndex}:${binding.outputIndex}`,
         lane: 'type',
         deployment,
         binding,

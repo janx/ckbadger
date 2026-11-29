@@ -376,6 +376,54 @@ describe('VmLaneTimeline', () => {
     expect(within(evidence).getByRole('link', { name: 'Block #13,000,000' })).toBeInTheDocument();
   });
 
+  // Polish lane H3, fix round 2 (READ-H3-2 R4): a version bound twice under one Type ID in one
+  // block (a change and a return there: the API's own case) is two dots, each its own React key and
+  // its own reading; the readout of each names its own transaction.
+  it('keeps two bindings of one version, one Type ID and one block apart (H3 R4)', () => {
+    stubChartWidth(1200);
+    const at = '2024-06-01T00:00:00Z';
+    const twice = dep(
+      'Twice Lock',
+      `0x${'6'.repeat(64)}`,
+      at,
+      [],
+      [
+        { ...binding(at, 13_000_000), txHash: `0x${'a1'.repeat(32)}`, txIndex: 0 },
+        { ...binding(at, 13_000_000), txHash: `0x${'a3'.repeat(32)}`, txIndex: 2 },
+      ]
+    );
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    render(
+      <VmLaneTimeline
+        editions={editions}
+        lanes={lanes}
+        deployments={[twice]}
+        genesisMs={genesisMs}
+        tipMs={tipMs}
+        tipEpoch={15203}
+      />
+    );
+    expect(
+      errors.mock.calls.filter((call) => String(call[0]).includes('same key')),
+      'a repeated React key'
+    ).toEqual([]);
+    const dots = [...screen.getByRole('img').querySelectorAll('[data-lane-dot="type"]')];
+    expect(dots).toHaveLength(2);
+    for (const [k, tx] of [
+      [0, 'a1'],
+      [1, 'a3'],
+    ] as const) {
+      fireEvent.click(dots[k]);
+      const evidence = screen.getByRole('complementary', {
+        name: 'Selected script deployment evidence',
+      });
+      expect(within(evidence).getByRole('link', { name: /^Code cell/ })).toHaveAttribute(
+        'href',
+        expect.stringContaining(`/cell/0x${tx.repeat(32)}-0`)
+      );
+    }
+  });
+
   // Polish lane H3: with every binding on it the type lane is dense (325 dots on mainnet, where
   // there were 73), and a dot drawn later covers an earlier one in its row: a tapped version's dots
   // lit in jade stood under their neighbours' and nothing showed (the 1440 shot of a .bit Lock
