@@ -58,8 +58,12 @@ const CHANGE_DAYS = 30;
  * move. Rubbing × Song print, phase 5 (H3, the Main board): the heading is `■ supply` with the
  * block the allocation was read at as its note; from `lg` the body stands on the page's column
  * tracks (polish 2026-11-26, 3.6; it was the board's 7 / 3 grid of its own) — the
- * figure, the bar, the legend and the change figures at the left, the comment and the formula as
- * an aside at the right; below `lg` the aside follows the legend, as the comment did.
+ * figure, the bar, the legend with the formula under it and the change figures at the left, the
+ * comment as an aside at the right; below `lg` the aside follows the formula, as the comment did.
+ * The formula is the allocation's last line (polish lane V, the owner's ruling on board 8's ask 7,
+ * proposal (a)): under the comment it made the aside taller than the allocation, an empty band lay
+ * under the legend, and the knowledge / DAO row, about 80 px below it, read as a section of its
+ * own rather than supply's last row.
  */
 export function CkbytesSection() {
   // The number, the bar, the comment and the heading's block come from one response, so they
@@ -240,8 +244,7 @@ export function supplyFormula(view: AllocationView): string {
 }
 
 /**
- * The supply's note (the Main board's aside): the comment, then the formula line in the dim ink,
- * set in under the comment's words. Rendered only for a ready allocation.
+ * The supply's note (the Main board's aside): the comment. Rendered only for a ready allocation.
  */
 function SupplyNote({ view }: { view: AllocationView }) {
   return (
@@ -251,14 +254,6 @@ function SupplyNote({ view }: { view: AllocationView }) {
       className="lg:col-start-2 lg:row-start-1 lg:self-start lg:pt-1 xl:col-start-4"
     >
       <Comment lines={supplyComment(view)} />
-      <p
-        data-testid="ckbytes-formula"
-        // the figure's caption, where it comes from and the block it is read at: the reading ink at
-        // 13 px (BRIEF-ink-size-roles item 3: it was quiet at 12)
-        className="text-small max-w-measure m-0 mt-3 pl-[18px] font-mono"
-      >
-        {supplyFormula(view)}
-      </p>
     </aside>
   );
 }
@@ -468,6 +463,16 @@ function AllocationReady({ view }: { view: AllocationView }) {
           {...legend('dao')}
         />
       </div>
+      <p
+        data-testid="ckbytes-formula"
+        // the figure's caption, where it comes from and the block it is read at: the reading ink at
+        // 13 px (BRIEF-ink-size-roles item 3: it was quiet at 12); the allocation's last line,
+        // flush with the legend and 4 px further under it than the column's gap (polish lane V,
+        // ask 7's proposal (a): it was the aside's second line, set in under the comment's words)
+        className="text-small max-w-measure m-0 mt-1 font-mono"
+      >
+        {supplyFormula(view)}
+      </p>
     </div>
   );
 }

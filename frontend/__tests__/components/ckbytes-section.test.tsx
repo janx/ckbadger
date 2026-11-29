@@ -200,8 +200,9 @@ describe('CkbytesSection', () => {
   });
 
   // The Main board's composition: the figure, the bar, the legend and the change figures at the
-  // left, the note (the comment, then the formula) at the right; below lg one column in the order
-  // it always had: the note after the legend. Re-pinned on purpose twice (polish 2026-11-26, 3.6;
+  // left, the note (the comment) at the right; below lg one column in the order it always had: the
+  // note after the legend (re-pinned on purpose, lane V, V3: the formula is the allocation's last
+  // line, under the legend; it was the note's, under the comment). Re-pinned on purpose twice (polish 2026-11-26, 3.6;
   // READ-N N4): from xl, where the page's container (1,232 px) holds four of the small multiples'
   // 220 px tracks, the body takes those tracks, the allocation across three and the note in the
   // fourth (its own 7 / 3 grid ended the bar at x 933 and began the note at 984, off the lines
@@ -245,14 +246,29 @@ describe('CkbytesSection', () => {
     );
   });
 
-  it('writes the formula under the comment: C − burnt − S from the DAO header of the block', async () => {
+  // Re-pinned on purpose and renamed (polish lane V, V3: the owner's ruling on board 8's ask 7,
+  // proposal (a); it was "writes the formula under the comment: …", the note's second line, set in
+  // 18 px under the comment's words). The note column, the comment and the formula, stood taller
+  // than the allocation, so an empty band lay under the legend and the knowledge / DAO row stood
+  // about 80 px under it, read as a section of its own. The formula is the allocation's last line,
+  // under the legend, flush with it; the note is the comment alone.
+  it('writes the formula under the legend: C − burnt − S from the DAO header of the block', async () => {
     render(<CkbytesSection />);
     await screen.findByTestId('ckbytes-circulating');
     const note = screen.getByRole('complementary', { name: 'Note' });
     const comment = note.querySelector('.comment') as HTMLElement;
     const formula = screen.getByTestId('ckbytes-formula');
-    expect(note.firstElementChild).toBe(comment);
-    expect(comment.nextElementSibling).toBe(formula);
+    expect(Array.from(note.children)).toEqual([comment]);
+    expect(note).not.toContainElement(formula);
+    const legend = document.querySelector('[data-legend="free in the DAO"]')!.parentElement!;
+    expect(legend.nextElementSibling).toBe(formula);
+    expect(formula.nextElementSibling).toBeNull();
+    const allocation = screen.getByTestId('ckbytes-body').firstElementChild as HTMLElement;
+    expect(formula.parentElement).toBe(allocation);
+    // flush with the legend (it was set in 18 px under the comment's words), 4 px under it beyond
+    // the allocation's gap, as the proposal drew it
+    expect(formula.className).not.toMatch(/(^|\s)p[lx]?-/);
+    expect(formula).toHaveClass('mt-1');
     // re-pinned with readability R4 (lane B7): the comment's paragraph stands on the measure, which
     // the Comment sets itself (the note gave it max-w-[60ch])
     expect(comment.className).not.toMatch(/max-w-/);
@@ -431,10 +447,11 @@ describe('CkbytesSection', () => {
       'together they are every ckbyte in circulation.',
     ]);
     expect(comment).not.toHaveTextContent('#20,820,045');
-    // it sits with the allocation it describes, after the legend: the first thing of the note
-    // that follows the allocation (phase 5, H3: the note is the board's aside)
+    // it sits with the allocation it describes, after the legend and its formula (re-pinned on
+    // purpose, lane V, V3: the formula follows the legend; nothing did): the first thing of the
+    // note that follows the allocation (phase 5, H3: the note is the board's aside)
     const legend = document.querySelector('[data-legend="free in the DAO"]')!.parentElement!;
-    expect(legend.nextElementSibling).toBeNull();
+    expect(legend.nextElementSibling).toBe(screen.getByTestId('ckbytes-formula'));
     const note = legend.parentElement!.nextElementSibling as HTMLElement;
     expect(note).toHaveAttribute('aria-label', 'Note');
     expect(note.firstElementChild).toBe(comment);
