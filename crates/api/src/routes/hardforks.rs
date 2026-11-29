@@ -183,8 +183,10 @@ pub struct HashTypeLaneResponse {
     /// known versions with at least one registered reference form of it (the
     /// registry's declaration).
     pub known_versions: i64,
-    /// Live cells whose lock or type references one of those forms (a cell
-    /// using a form as both lock and type counts twice), exact decimal.
+    /// Live cells whose lock or type references one of those versions' forms
+    /// (a cell using a form as both lock and type counts twice), exact
+    /// decimal: on `type` the Type IDs the versions were bound to (whatever
+    /// code each holds at the tip), on a data hash type the registry's forms.
     pub live_references: String,
 }
 
@@ -193,11 +195,14 @@ pub struct HashTypeLaneResponse {
 const HASH_TYPE_LANES: [u8; 4] = [1, 2, 4, 0];
 
 /// Count, per `hash_type`, the known versions of its lane and the live
-/// references of the registry's forms of that hash type, from each form's
-/// persisted per-form counter. A registered form with no counter row was
-/// never used on chain: it contributes no live reference. The `type` lane's
-/// versions are those bound to a Type ID (`type_id_deployments`, the chain's
-/// record; polish lane H3); a data lane's are the registry's declarations.
+/// references of their forms, both of the one set the lane draws (polish lane
+/// H3, fix round, READ-H3 H4): on `type` the known versions bound to a Type
+/// ID (`type_id_deployments`, the chain's record) and the live cells naming
+/// the Type IDs they were bound to, whatever code each holds at the tip; on a
+/// data lane the known versions the registry pins with that hash type and the
+/// live cells of those forms. Each form's live cells are its persisted
+/// per-form counter; a form with no counter row was never used on chain and
+/// contributes none.
 fn hash_type_lanes(
     store: &ckbadger_store::CkbadgerStore,
     versions: &[(Vec<u8>, ckbadger_store::ScriptVersionInfo)],
@@ -210,9 +215,18 @@ fn hash_type_lanes(
             if info.family_id.is_none() {
                 continue;
             }
-            for (reference, form_type) in &info.registered_references {
-                if *form_type == hash_type {
+            // the forms of the set the lane draws (polish lane H3, fix round,
+            // H4): on `type` the Type IDs the version was bound to, on a data
+            // lane the registry's forms of that hash type
+            if hash_type == 1 {
+                for (reference, _) in &info.type_id_deployments {
                     forms.insert(reference.clone());
+                }
+            } else {
+                for (reference, form_type) in &info.registered_references {
+                    if *form_type == hash_type {
+                        forms.insert(reference.clone());
+                    }
                 }
             }
             let on_lane = if hash_type == 1 {

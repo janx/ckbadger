@@ -6017,9 +6017,13 @@ async fn redesign_fork_detail_reads_retained_orphan_blocks_and_transactions() {
 }
 
 /// CH-41: the Hardforks page's VM lanes say, per reference hash_type
-/// (type / data1 / data2 / data), how many registered script versions are
-/// referenced that way and how many live cells reference them — from the
-/// registry's reference forms and their persisted per-form live counters.
+/// (type / data1 / data2 / data), how many known script versions the lane
+/// holds and how many live cells reference them, both counts of the one set
+/// the lane draws (polish lane H3, fix round, READ-H3 H4): on a data lane the
+/// versions the registry pins with that hash type and the live cells of
+/// those forms; on `type` the versions bound to a Type ID and the live cells
+/// naming those Type IDs (it counted the registry's `type` forms, so a lane
+/// with no version beside 7 live references read "7 · no known script yet").
 #[tokio::test]
 async fn hardforks_counts_live_references_and_known_versions_per_hash_type() {
     use ckbadger_store::ScriptReferenceInfo;
@@ -6053,8 +6057,37 @@ async fn hardforks_counts_live_references_and_known_versions_per_hash_type() {
             },
         );
     }
+    // a third version, registered under no hash type, bound to a Type ID at 30
+    let type_id = type_id_script(&[0x0d; 32]);
+    let bound_type_id = ckbadger_common::script_hash(&type_id.0, 1, &type_id.1).to_vec();
+    let bound = vec![0x03; 32];
+    batch.put_script_version(
+        &bound,
+        &ScriptVersionInfo {
+            version_hash: bound.clone(),
+            family_id: Some("lanes".into()),
+            type_id_deployments: vec![(bound_type_id.clone(), 30)],
+            ..Default::default()
+        },
+    );
+    put_binding_fixture_header(&mut batch, 0, 1_573_852_190_812, 0);
+    put_binding_fixture_header(&mut batch, 30, 1_650_000_000_000, 9);
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &bound,
+        30,
+        &[0x30; 32],
+        0,
+        0,
+        1_650_000_000_000,
+        Some(&type_id),
+    );
     batch.commit().unwrap();
-    for (hash_type, reference, lock_live, type_live) in [(1u8, &ref_a, 5, 2), (2u8, &ref_b, 3, 0)] {
+    for (hash_type, reference, lock_live, type_live) in [
+        (1u8, &ref_a, 5, 2),
+        (2u8, &ref_b, 3, 0),
+        (1u8, &bound_type_id, 8, 3),
+    ] {
         store
             .put_script_reference_info_direct(
                 hash_type,
@@ -6079,14 +6112,15 @@ async fn hardforks_counts_live_references_and_known_versions_per_hash_type() {
     let (status, body) = get_json(&app, "/hardforks").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     // Re-pinned (polish lane H3, (a)): the `type` lane's versions are the
-    // ones bound to a Type ID (the chain's record); these two are declared
-    // under `type` by the registry and never bound, so the lane counts none
-    // of them (it counted 2). Its live references are still the registry's
-    // `type` forms'.
+    // ones bound to a Type ID (the chain's record); the two declared under
+    // `type` by the registry were never bound, so the lane counts the third
+    // only (it counted 2). Re-pinned (fix round, H4): its live references are
+    // the live cells naming the Type ID it was bound to, 11 (they were the
+    // registry's `type` forms', 7, beside no version).
     assert_eq!(
         body["hashTypeLanes"],
         serde_json::json!([
-            {"hashType": "type", "knownVersions": 0, "liveReferences": "7"},
+            {"hashType": "type", "knownVersions": 1, "liveReferences": "11"},
             {"hashType": "data1", "knownVersions": 1, "liveReferences": "3"},
             {"hashType": "data2", "knownVersions": 0, "liveReferences": "0"},
             {"hashType": "data", "knownVersions": 0, "liveReferences": "0"},
