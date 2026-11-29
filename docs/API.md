@@ -1269,10 +1269,17 @@ network store too), no re-sync:
 - `scriptDeployments[]` — one per known script version (the registry's, with a family) with a
   code cell: its first code cell (`codeCellTxHash`, `codeCellOutputIndex`, `txIndex`,
   `blockNumber`, `timestampMs`, `epochNumber`); `hashTypes`, the hash types the registry declares
-  its reference forms under, lane order; and `typeIdBindings`, every block where a code cell
-  holding it was created under a Type ID (the store's `type_id_deployments`, written by the
-  indexer and undone with its block), each `{ typeIdHash, blockNumber, timestampMs, epochNumber,
-txHash, txIndex, outputIndex }` with the code cell that made it, in chain order. The pairing
+  its reference forms under, lane order; and `typeIdBindings`, every block where a Type ID STARTS
+  running the version, each with its Type ID, block, header time, epoch and the code cell that
+  made it (`typeIdHash`, `blockNumber`, `timestampMs`, `epochNumber`, `txHash`, `txIndex`,
+  `outputIndex`), in chain order. Read from the store's `type_id_deployments` (an entry every
+  time a code cell holding a version is created under a Type ID, written by the indexer and
+  undone with its block): per Type ID, all its entries of every version row in chain order
+  (block, transaction index, output); an entry is a binding where it is the Type ID's first,
+  where the entry before it holds another version (a change, or a return to an earlier one), or
+  where the earlier cell of the same version was consumed by another transaction than this
+  entry's (the Type ID held no code in between). The same code re-created by the transaction that
+  consumed it (to change the cell's lock or capacity) is no binding. The pairing
   of an entry with its cell is the one a script's history uses (`utils::type_id_entries`): among
   the version's code cells of that block (the code index), each read for its type script, the
   first by transaction index and output whose type script hashes to the Type ID. An entry with no

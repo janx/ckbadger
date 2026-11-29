@@ -17,7 +17,7 @@ use crate::utils::script_resolution::{
 use crate::utils::type_id_entries::{type_id_entry_cell, EntryCandidate};
 use crate::AppState;
 use ckbadger_store::ReferenceCode;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[derive(Debug, Deserialize)]
 pub struct HardforksQuery {
@@ -460,30 +460,143 @@ fn pair_entries(
         .collect()
 }
 
+/// Each cell's consuming transaction position, by the cell's out point.
+type Consumers = HashMap<(Vec<u8>, i16), (i64, i32)>;
+
+/// The consuming transaction's position of each cell asked, from its
+/// consumed marker (one batched read of `consumed_cells`). A cell with no
+/// marker is refused: it is asked only where a later code cell of its Type ID
+/// exists, so it cannot be live.
+fn consumers_of(state: &AppState, cells: &[&EntryCandidate]) -> anyhow::Result<Consumers> {
+    let keys: Vec<[u8; ckbadger_store::keys::OUTPOINT_KEY_SIZE]> = cells
+        .iter()
+        .map(|cell| ckbadger_store::keys::encode_outpoint(&cell.tx_hash, cell.output_index))
+        .collect();
+    let values = state.store.multi_get_cf_sorted(
+        keys.iter()
+            .map(|key| (state.store.cf_consumed_cells(), key.as_slice()))
+            .collect(),
+    );
+    let mut consumers = Consumers::with_capacity(cells.len());
+    for (cell, value) in cells.iter().zip(values) {
+        let outpoint = || format!("0x{}:{}", hex::encode(&cell.tx_hash), cell.output_index);
+        let value = value
+            .map_err(|e| anyhow::anyhow!("failed to read consumed_cells at {}: {e}", outpoint()))?
+            .ok_or_else(|| {
+                anyhow::anyhow!(
+                    "a Type ID's code cell is not consumed though a later code cell of the Type ID exists: outpoint={}",
+                    outpoint()
+                )
+            })?;
+        let meta = ckbadger_store::decode_consumed_cell_meta(&value)
+            .map_err(|e| anyhow::anyhow!("consumed_cells at {}: {e}", outpoint()))?;
+        consumers.insert(
+            (cell.tx_hash.clone(), cell.output_index),
+            meta.consumer_position(),
+        );
+    }
+    Ok(consumers)
+}
+
 /// Every known version's bindings to a Type ID, by version, in chain order:
-/// each of its `type_id_deployments` entries paired with its code cell, with
-/// its block's header time and epoch. A missing header is an error naming the
-/// version, the Type ID and the block.
+/// the entries where a Type ID STARTS running the version (fix round, READ-H3
+/// H1). `type_id_deployments` holds an entry every time a code cell holding
+/// the version is created under a Type ID, also when the same code is
+/// re-created to change the cell's lock or capacity. So, per Type ID a known
+/// version was bound to, every entry under it (of every version row, a
+/// version of no family included: what the Type ID ran between two known
+/// ones) is paired with its code cell and put in chain order (block,
+/// transaction index, output); an entry is a binding where it is the Type ID's
+/// first, or where the entry before it holds another version, or where the
+/// cell of the entry before it (the same version) was consumed by another
+/// transaction than this entry's (the Type ID held no code in between). An
+/// entry whose own transaction consumed the same version's cell is a
+/// re-creation, no binding. Each binding carries its block's header time and
+/// epoch; a missing header is an error naming the version, the Type ID and the
+/// block.
 fn type_id_bindings(
     state: &AppState,
     versions: &[(Vec<u8>, ckbadger_store::ScriptVersionInfo)],
 ) -> anyhow::Result<HashMap<Vec<u8>, Vec<TypeIdBindingResponse>>> {
-    let entries: Vec<(Vec<u8>, Vec<u8>, i64)> = versions
+    // the Type IDs known versions were bound to, and every entry under them
+    let references: BTreeSet<&[u8]> = versions
         .iter()
         .filter(|(_, info)| info.family_id.is_some())
+        .flat_map(|(_, info)| {
+            info.type_id_deployments
+                .iter()
+                .map(|(reference, _)| reference.as_slice())
+        })
+        .collect();
+    let entries: Vec<(Vec<u8>, Vec<u8>, i64)> = versions
+        .iter()
         .flat_map(|(version, info)| {
             info.type_id_deployments
                 .iter()
+                .filter(|(reference, _)| references.contains(reference.as_slice()))
                 .map(move |(reference, block)| (version.clone(), reference.clone(), *block))
         })
         .collect();
+    let mut by_reference: BTreeMap<Vec<u8>, Vec<PairedEntry>> = BTreeMap::new();
+    for entry in pair_entries(state, &entries)? {
+        by_reference
+            .entry(entry.reference.clone())
+            .or_default()
+            .push(entry);
+    }
+    for list in by_reference.values_mut() {
+        list.sort_by(|left, right| {
+            (left.block, left.cell.tx_index, left.cell.output_index).cmp(&(
+                right.block,
+                right.cell.tx_index,
+                right.cell.output_index,
+            ))
+        });
+    }
+    // where one version follows itself, what consumed the earlier cell
+    let earlier: Vec<&EntryCandidate> = by_reference
+        .values()
+        .flat_map(|list| {
+            list.windows(2)
+                .filter(|pair| pair[0].version == pair[1].version)
+                .map(|pair| &pair[0].cell)
+        })
+        .collect();
+    let consumers = consumers_of(state, &earlier)?;
+    let mut starts: Vec<&PairedEntry> = Vec::new();
+    for list in by_reference.values() {
+        for (k, entry) in list.iter().enumerate() {
+            let binding = match k.checked_sub(1).map(|before| &list[before]) {
+                None => true,
+                Some(before) if before.version != entry.version => true,
+                Some(before) => {
+                    let consumer = consumers
+                        .get(&(before.cell.tx_hash.clone(), before.cell.output_index))
+                        .ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "no consumer read for 0x{}:{}",
+                                hex::encode(&before.cell.tx_hash),
+                                before.cell.output_index
+                            )
+                        })?;
+                    *consumer != (entry.block, i32::try_from(entry.cell.tx_index)?)
+                }
+            };
+            if binding {
+                starts.push(entry);
+            }
+        }
+    }
     // every known version, one bound to no Type ID with none
     let mut bindings: HashMap<Vec<u8>, Vec<TypeIdBindingResponse>> = versions
         .iter()
         .filter(|(_, info)| info.family_id.is_some())
         .map(|(version, _)| (version.clone(), Vec::new()))
         .collect();
-    for entry in pair_entries(state, &entries)? {
+    for entry in starts {
+        if !bindings.contains_key(&entry.version) {
+            continue; // a version of no family: what the Type ID ran, not drawn
+        }
         let header = state.store.get_block_header(entry.block)?.ok_or_else(|| {
             anyhow::anyhow!(
                 "Type ID binding header missing: version=0x{} type_id=0x{} block={}",
