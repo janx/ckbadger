@@ -1,6 +1,6 @@
 'use client';
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { CellTile, type CellTileData } from '@/components/ui/cell-tile';
+import { CellGroup, CellTile, type CellTileData } from '@/components/ui/cell-tile';
 import { TerminalPanel } from '@/components/ui/terminal-panel';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { PAGE_SEAL_HEIGHTS, PAGE_SEAL_TILT } from '@/components/ui/page-seal';
@@ -150,6 +150,13 @@ export interface TxStructureProps {
   seamSeal?: { id: TxSealId; state?: SealState };
   /** The fold (`TxFold`); absent, every cell is drawn (the Fiber channel's steps). */
   fold?: TxFold;
+  /**
+   * Lane U, U2 (board 10, ask 4, the owner's ruling for the transaction page): each sheet draws a
+   * run of plain CKB cells of one owner as one group (`sheetItems`, `CellGroup`). The transaction
+   * page asks for it; every other page that draws the sheets (a cell's transactions, a Fiber
+   * channel's steps) draws a tile a cell, as before.
+   */
+  groupPlainCells?: boolean;
 }
 /** F2-tx (D4): a source that is not a consumed cell. */
 export interface TxInflow {
@@ -178,6 +185,7 @@ export function TxStructure({
   afterOnward,
   seamSeal,
   fold,
+  groupPlainCells = false,
 }: TxStructureProps) {
   const [hover, setHover] = useState<{ kind: 'cell'; id: string } | null>(null);
   const canvas = useRef<HTMLDivElement>(null);
@@ -233,23 +241,28 @@ export function TxStructure({
         : focusedCellIds
   );
   const ys = Object.values(centers);
+  // the page's focus on one cell, a tile's or a group row's
+  const focusOf = (cell: CellTileData) => ({
+    highlighted: linked.has(cell.id) || cell.id === meOut,
+    dimmed:
+      ((linking === 'continuity' && Boolean(hover)) || focusedCellIds.length > 0) &&
+      !linked.has(cell.id) &&
+      cell.id !== meOut,
+    onClick: focusedCellIds.includes(cell.id) ? onClearFocus : undefined,
+  });
+  const onTileHover = (id: string | null) => {
+    if (linking === 'continuity') setHover(id ? { kind: 'cell', id } : null);
+    onCellHover?.(id);
+  };
   const tile = (cell: CellTileData) => (
-    <CellTile
-      key={cell.id}
-      cell={cell}
-      highlighted={linked.has(cell.id) || cell.id === meOut}
-      dimmed={
-        ((linking === 'continuity' && Boolean(hover)) || focusedCellIds.length > 0) &&
-        !linked.has(cell.id) &&
-        cell.id !== meOut
-      }
-      onClick={focusedCellIds.includes(cell.id) ? onClearFocus : undefined}
-      onHover={(id) => {
-        if (linking === 'continuity') setHover(id ? { kind: 'cell', id } : null);
-        onCellHover?.(id);
-      }}
-    />
+    <CellTile key={cell.id} cell={cell} {...focusOf(cell)} onHover={onTileHover} />
   );
+  const item = (it: SheetItem) =>
+    it.t === 'tile' ? (
+      tile(it.cell)
+    ) : (
+      <CellGroup key={it.cells[0].id} cells={it.cells} focus={focusOf} onHover={onTileHover} />
+    );
   const sheet = (side: Side, cells: readonly CellTileData[], total: string | undefined) => {
     const { shown, folded } = sheets[side];
     // A sheet that draws no cell (the cell page's embed: its rows only the fold's count, and the
@@ -292,7 +305,7 @@ export function TxStructure({
               rows keep their exact form. */}
           <div id={rowsIds[side]} data-sheet-rows="" data-amount-column="" className="space-y-3">
             {side === 'consumed' && inflow && <InflowSource txHash={txHash} inflow={inflow} />}
-            {shown.map(tile)}
+            {groupPlainCells ? sheetItems(cells, sheets.drawn).map(item) : shown.map(tile)}
             {fold && (folded.length > 0 || sheets[side].opened) && (
               <FoldRow
                 side={side}
@@ -487,6 +500,46 @@ function foldSheets(
     opened: fold.open[side] && all[side].some((c) => !closed.has(c.id)),
   });
   return { consumed: sheet('consumed'), created: sheet('created'), drawn };
+}
+
+/** A sheet's rows as drawn (U2): a cell's tile, or a group of plain CKB cells of one owner. */
+export type SheetItem =
+  | { t: 'tile'; cell: CellTileData }
+  | { t: 'group'; cells: readonly CellTileData[] };
+
+/**
+ * Lane U, U2: a sheet's drawn cells as its rows, in the transaction's order, never reordered. A
+ * run of two or more cells that stand next to each other in the transaction (consecutive positions
+ * of the sheet, both drawn) and share a plain key (`plainCkbKey`, the rule) is one group; every
+ * other cell is its tile, one alone too. A cell of another kind between two plain cells of one
+ * owner ends the run, so a group's rows are always consecutive inputs or outputs and a reader who
+ * takes them for a run of consecutive indices is right; the cells on either side are drawn where
+ * the transaction has them, each run its own group. A folded cell ends a run as well: a group
+ * never spans what the fold hides.
+ */
+export function sheetItems(
+  cells: readonly CellTileData[],
+  drawn: ReadonlySet<string>
+): SheetItem[] {
+  const items: SheetItem[] = [];
+  let run: CellTileData[] = [];
+  const close = () => {
+    if (run.length > 1) items.push({ t: 'group', cells: run });
+    else run.forEach((cell) => items.push({ t: 'tile', cell }));
+    run = [];
+  };
+  for (const cell of cells) {
+    if (!drawn.has(cell.id)) {
+      close();
+      continue;
+    }
+    const key = cell.plainKey ?? null;
+    if (key === null || run.length === 0 || run[0].plainKey !== key) close();
+    if (key === null) items.push({ t: 'tile', cell });
+    else run.push(cell);
+  }
+  close();
+  return items;
 }
 
 /**

@@ -1760,6 +1760,8 @@ export default function TransactionDetailPage() {
                   open: openSheets,
                   onToggle: toggleSheet,
                 }}
+                // U2 (board 10, ask 4): a run of plain CKB cells of one owner is one group
+                groupPlainCells
                 // A lit tile clears the selection on click only while there is one: a tile lit
                 // by hover alone has no clearing click (review 2026-11-03 — the clearing replace
                 // used to cancel the out point link's navigation to the cell page).

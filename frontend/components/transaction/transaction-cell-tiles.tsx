@@ -85,6 +85,53 @@ export function registeredNameBy(
 /** An output's state once a later transaction spent it (lane P1): the widest state a tile writes. */
 export const OUTPUT_SPENT = 'spent later';
 
+/** A cell's fixed bytes beside its lock's args: its capacity field (8), its lock's code hash (32) and hash type (1). */
+const CAPACITY_AND_LOCK_BYTES = BigInt(8 + 32 + 1);
+
+/**
+ * Lane U, U2 (board 10, ask 4; the owner's ruling of 2026-11-29): the one rule of which cells a
+ * sheet draws as one group, here as the key of everything a plain CKB cell's tile says beside its
+ * own stone, label, out point and capacity: its owner (the lock, by its hash), the lock's words
+ * ("change" too, where the API marks one), its occupied bytes and its state. Cells of one sheet
+ * with one key, side by side in the transaction's order, are one group (`sheetItems`); a cell
+ * with no key keeps its tile. Null for every cell that is not plain CKB: one with a type script
+ * (a Nervos DAO cell, a token, an object, any typed cell), with a display or a code binary, or
+ * with data. An input's `since` is no part of it: it is how the input is spent, not what the cell
+ * is, and a tile says none (the API's `since` is drawn on no tile), so a group hides none; a key
+ * that left such a cell out would break its run with nothing on the page to say why.
+ *
+ * The data, and why "what a cell occupies" may be said once: the API states no data length for a
+ * transaction's cell, but its occupied bytes, and a cell with no type script occupies its capacity
+ * field (8 bytes), its lock (a 32-byte code hash, a 1-byte hash type and its args) and its data.
+ * Its data is empty exactly where its occupied bytes are 41 and its args' bytes, so cells of one
+ * lock with no type and no data occupy the same bytes, the figure the group says once (and checks
+ * of each of its cells before it says it, `CellGroup`). Fewer bytes than that is no cell the chain
+ * holds: refused, with the cell named.
+ */
+export function plainCkbKey(
+  cell: {
+    lock: { codeHash: string; hashType: string; args: string };
+    type?: unknown;
+    display: TransactionCellDisplay | null;
+    codeCell?: unknown;
+  },
+  tile: Pick<CellTileData, 'seal' | 'lockKind' | 'occupiedBytes' | 'state'>,
+  where: string
+): string | null {
+  if (cell.type || cell.display || cell.codeCell) return null;
+  const args = cell.lock.args;
+  if (!/^0x([0-9a-f]{2})*$/i.test(args))
+    throw new Error(`${where}: lock args ${JSON.stringify(args)} are not whole bytes of hex`);
+  const lockOnly = CAPACITY_AND_LOCK_BYTES + BigInt((args.length - 2) / 2);
+  const occupied = exactUnsignedInteger(tile.occupiedBytes, `${where}: occupied bytes`);
+  if (occupied < lockOnly)
+    throw new Error(
+      `${where}: occupies ${occupied} bytes, fewer than its capacity field and its lock, ${lockOnly}`
+    );
+  if (occupied > lockOnly) return null;
+  return [tile.seal.id.lock, tile.lockKind ?? '', occupied.toString(), tile.state].join('\u0000');
+}
+
 export function cellTiles(
   tx: TransactionDetail,
   lookup: ScriptLookupResponse | undefined
@@ -138,6 +185,7 @@ export function cellTiles(
         </Link>
       ),
       lockKind: words && lockWordsText(words, 'row'),
+      lock,
     };
   };
   const content = (cell: {
@@ -160,6 +208,16 @@ export function cellTiles(
                 ? 'Nervos DAO'
                 : 'Type script';
   };
+  // each tile with its plain key (U2): the rule's verdict on the cell and what its tile says
+  const keyed = (
+    tile: Omit<CellTileData, 'plainKey'>,
+    cell: Parameters<typeof plainCkbKey>[0],
+    side: 'input' | 'output',
+    i: number
+  ): CellTileData => ({
+    ...tile,
+    plainKey: plainCkbKey(cell, tile, `Transaction ${tx.hash} ${side} ${i}`),
+  });
   return {
     inputs: tx.isCellbase
       ? []
@@ -167,8 +225,8 @@ export function cellTiles(
           const out = required(cell.previousOutput, tx.hash, `input ${i} outpoint`);
           const kind = kindOf(cell);
           const capacity = required(cell.capacity, tx.hash, `input ${i} capacity`);
-          const { owner, lockKind } = ownerOf(cell, 'input', i);
-          return {
+          const { owner, lockKind, lock } = ownerOf(cell, 'input', i);
+          const tile = {
             id: `in:${i}`,
             testId: `tx-io-input-${i}`,
             href: `/cell/${out.txHash}-${out.index}`,
@@ -201,13 +259,14 @@ export function cellTiles(
             ).toString(),
             state: 'consumed',
           };
+          return keyed(tile, { ...cell, lock }, 'input', i);
         }),
     outputs: outputs.map((cell, i) => {
       const outPoint = { txHash: tx.hash, index: i };
       const kind = kindOf(cell);
       const status = required(cell.status, tx.hash, `output ${i} status`);
-      const { owner, lockKind } = ownerOf(cell, 'output', i);
-      return {
+      const { owner, lockKind, lock } = ownerOf(cell, 'output', i);
+      const tile = {
         id: `out:${i}`,
         testId: `tx-io-output-${i}`,
         href: `/cell/${tx.hash}-${i}`,
@@ -245,6 +304,7 @@ export function cellTiles(
         // transaction, "spent later"; "consumed" is its input neighbours' word, consumed here
         state: status === 'consumed' ? OUTPUT_SPENT : status,
       };
+      return keyed(tile, { ...cell, lock }, 'output', i);
     }),
   };
 }

@@ -13,6 +13,7 @@ import type { AssetClass } from '@/lib/design-tokens';
 import { cn } from '@/lib/utils';
 import { ShortId } from '@/components/ui/short-id';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
+import { Separated } from '@/components/ui/units';
 
 export interface CellTileData {
   id: string;
@@ -40,7 +41,17 @@ export interface CellTileData {
    * without it the label is the link, as before.
    */
   outPoint?: { txHash: string; index: number };
+  /**
+   * Lane U, U2: the key of what this cell's tile says beside its own stone, label, out point and
+   * capacity, where the cell is plain CKB (`plainCkbKey`, the one rule); null or absent for every
+   * other cell, which keeps its tile. A sheet that groups draws a run of two or more cells with one
+   * key as one `CellGroup`.
+   */
+  plainKey?: string | null;
 }
+/** A lit cell's frame: a tile the page lights, and a group that holds one. */
+const CELL_LIT = 'border-jade io-linked-highlight border-emphasis/70';
+
 export interface CellTileProps {
   cell: CellTileData;
   highlighted?: boolean;
@@ -62,17 +73,7 @@ export function CellTile({ cell, highlighted, dimmed, onHover, onClick }: CellTi
     <article
       data-cell-id={cell.id}
       data-testid={cell.testId}
-      onClick={
-        onClick &&
-        ((event) => {
-          // A click inside a link (the out point, the owner, the content) is the link's: the
-          // tile's own click never follows it, so it cannot cancel the navigation (review
-          // 2026-11-03: a lit tile's clear-focus click replaced the URL right after the out point
-          // link had pushed the cell page).
-          if ((event.target as Element).closest('a')) return;
-          onClick();
-        })
-      }
+      onClick={cellClick(onClick)}
       data-highlighted={Boolean(highlighted)}
       onMouseEnter={() => onHover?.(cell.id)}
       onMouseLeave={() => onHover?.(null)}
@@ -80,9 +81,7 @@ export function CellTile({ cell, highlighted, dimmed, onHover, onClick }: CellTi
       onBlur={() => onHover?.(null)}
       className={cn(
         'bg-base-surface text-small grid min-w-0 grid-cols-[18px_minmax(0,1fr)] gap-x-2.5 gap-y-2.5 border px-3 pb-2 pt-3 transition-colors',
-        highlighted
-          ? 'border-jade io-linked-highlight border-emphasis/70'
-          : 'border-base-border-subtle',
+        highlighted ? CELL_LIT : 'border-base-border-subtle',
         // set back (R4): every word dim, the stones at full strength in their own state's ink
         dimmed && 'quiet'
       )}
@@ -106,46 +105,10 @@ export function CellTile({ cell, highlighted, dimmed, onHover, onClick }: CellTi
           <RowSeal id={cell.seal.id} state={cell.seal.state} gap={false} />
         </span>
         <TileText>
-          <span className="min-w-0">
-            {/* R3: the label ("input 0") is quiet; the out point, the tile's link, reads: a link
-                inside the line (components/ui/link.tsx), the line's ink the reading ink */}
-            {cell.outPoint ? (
-              <>
-                <span className="text-text-dim">{cell.label}</span>{' '}
-                {/* an out point with its index is one unit, never broken; tight: a tile's text
-                    column is under 200 px (U-09) */}
-                <span className="text-text">
-                  <Link
-                    href={cell.href}
-                    look="inline"
-                    title={`${cell.outPoint.txHash}:${cell.outPoint.index}`}
-                    className="whitespace-nowrap"
-                  >
-                    <ShortId value={cell.outPoint.txHash} kind="hash" size="tight" />
-                    <OutpointIndex index={cell.outPoint.index} />
-                  </Link>
-                </span>
-              </>
-            ) : (
-              <span className="text-text">
-                <Link href={cell.href} look="inline">
-                  {cell.label}
-                </Link>
-              </span>
-            )}
-          </span>
+          <CellLabel cell={cell} />
         </TileText>
       </div>
-      <div data-tile-row="owner" data-tile-owner className="contents">
-        <span data-tile-mark className="flex items-start justify-center">
-          <OwnerSeal lockHash={cell.seal.id.lock} gap={false} className="h-row items-center" />
-        </span>
-        {/* the lock's kind, a label beside the owner: quiet (R3) */}
-        <TileText end={cell.lockKind && <span className="text-text-dim">{cell.lockKind}</span>}>
-          {/* the owner is one unit, never broken */}
-          <span className="whitespace-nowrap">{cell.owner}</span>
-        </TileText>
-      </div>
+      <OwnerRow cell={cell} />
       <div data-tile-row="content" className="contents">
         <span data-tile-mark className="flex items-start justify-center pt-px">
           <ClassMark kind={cell.kind} size={16} />
@@ -182,6 +145,207 @@ export function CellTile({ cell, highlighted, dimmed, onHover, onClick }: CellTi
             occupied <span className="text-text">{occupiedBytesText(occupied, cell.id)}</span>
           </span>
         </TileText>
+      </div>
+    </article>
+  );
+}
+
+/**
+ * A cell's label and out point, the first line of its tile and a group's row for it: the label
+ * ("input 0") and the out point, the cell's link to its page.
+ */
+function CellLabel({ cell }: { cell: CellTileData }) {
+  return (
+    <span className="min-w-0">
+      {/* R3: the label ("input 0") is quiet; the out point, the tile's link, reads: a link
+          inside the line (components/ui/link.tsx), the line's ink the reading ink */}
+      {cell.outPoint ? (
+        <>
+          <span className="text-text-dim">{cell.label}</span>{' '}
+          {/* an out point with its index is one unit, never broken; tight: a tile's text
+              column is under 200 px (U-09) */}
+          <span className="text-text">
+            <Link
+              href={cell.href}
+              look="inline"
+              title={`${cell.outPoint.txHash}:${cell.outPoint.index}`}
+              className="whitespace-nowrap"
+            >
+              <ShortId value={cell.outPoint.txHash} kind="hash" size="tight" />
+              <OutpointIndex index={cell.outPoint.index} />
+            </Link>
+          </span>
+        </>
+      ) : (
+        <span className="text-text">
+          <Link href={cell.href} look="inline">
+            {cell.label}
+          </Link>
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * A cell's owner row, a tile's second and a group's first (its cells' one owner): the owner's stone
+ * in the mark column, the owner, and the lock's words at the row's right end.
+ */
+function OwnerRow({ cell }: { cell: CellTileData }) {
+  return (
+    <div data-tile-row="owner" data-tile-owner className="contents">
+      <span data-tile-mark className="flex items-start justify-center">
+        <OwnerSeal lockHash={cell.seal.id.lock} gap={false} className="h-row items-center" />
+      </span>
+      {/* the lock's kind, a label beside the owner: quiet (R3) */}
+      <TileText end={cell.lockKind && <span className="text-text-dim">{cell.lockKind}</span>}>
+        {/* the owner is one unit, never broken */}
+        <span className="whitespace-nowrap">{cell.owner}</span>
+      </TileText>
+    </div>
+  );
+}
+
+/** How the page's focus stands on one cell: lit, set back, and the click that clears a focus. */
+export interface CellFocus {
+  highlighted: boolean;
+  dimmed: boolean;
+  onClick?: () => void;
+}
+
+/**
+ * A click on a cell that is not a click on a link inside it: a click inside a link (the out point,
+ * the owner, the content) is the link's, so the cell's own click never follows it and cannot cancel
+ * the navigation (review 2026-11-03: a lit tile's clear-focus click replaced the URL right after the
+ * out point link had pushed the cell page).
+ */
+function cellClick(onClick: (() => void) | undefined) {
+  return (
+    onClick &&
+    ((event: { target: EventTarget }) => {
+      if ((event.target as Element).closest('a')) return;
+      onClick();
+    })
+  );
+}
+
+export interface CellGroupProps {
+  /** Two or more cells side by side in their sheet, with one plain key (`plainCkbKey`). */
+  cells: readonly CellTileData[];
+  /** The page's focus on each cell of the group. */
+  focus: (cell: CellTileData) => CellFocus;
+  onHover?: (id: string | null) => void;
+}
+
+/**
+ * Lane U, U2 (board 10, ask 4; lane T's picture `tx-sheets-proposal.png`): plain CKB cells of one
+ * owner side by side in a sheet, drawn as one tile: what they share said once, at the head — the
+ * owner's stone, the owner and the lock's words; the class mark, "CKB", what each occupies and
+ * their state — then a row a cell under the row rule, in the transaction's order: the cell's own
+ * stone, its label and out point (the link to its cell page) and its capacity in R5's column form,
+ * set right on the text edge as every tile's capacity is. The tile's grammar, frame, marks and inks;
+ * nothing new is drawn. Each row is the cell for the page's focus (its id, its hover, its click):
+ * a row the page does not follow is set back as a tile is, and the frame is lit where it holds a
+ * cell the page lights. A group whose cells do not say the same (another key, another occupied
+ * figure, a cell that is not plain CKB) is refused with the cells named: the rule decides, this
+ * only draws.
+ */
+export function CellGroup({ cells, focus, onHover }: CellGroupProps) {
+  const [first] = cells;
+  if (cells.length < 2 || !first.plainKey)
+    throw new Error(
+      `a group of plain CKB cells needs two cells with a key, given ${cells.map((c) => c.id).join(', ')}`
+    );
+  const occupied = exactUnsignedInteger(first.occupiedBytes, `${first.id}: occupied bytes`);
+  for (const cell of cells) {
+    const capacity = exactUnsignedInteger(cell.capacity, `${cell.id}: capacity`);
+    if (
+      cell.plainKey !== first.plainKey ||
+      cell.kind !== 'ckb' ||
+      cell.seal.id.lock !== first.seal.id.lock ||
+      exactUnsignedInteger(cell.occupiedBytes, `${cell.id}: occupied bytes`) !== occupied
+    )
+      throw new Error(
+        `${cell.id} is drawn in the group of ${first.id} but does not say what it says (key, class, lock or ${cell.occupiedBytes} occupied bytes against ${first.occupiedBytes})`
+      );
+    if (occupied * SHANNONS_PER_CKB > capacity)
+      throw new Error(
+        `${cell.id}: occupied ${occupied} bytes exceed its capacity ${capacity} shannons`
+      );
+    assertSealOfTile(cell, capacity);
+  }
+  const focused = cells.map(focus);
+  return (
+    <article
+      data-cell-group={first.id}
+      className={cn(
+        'bg-base-surface text-small grid min-w-0 grid-cols-[18px_minmax(0,1fr)] gap-x-2.5 gap-y-2.5 border px-3 pb-2 pt-3 transition-colors',
+        focused.some((f) => f.highlighted) ? CELL_LIT : 'border-base-border-subtle',
+        // every cell set back: the head too, as a tile's words are
+        focused.every((f) => f.dimmed) && 'quiet'
+      )}
+    >
+      <OwnerRow cell={first} />
+      <div data-tile-row="content" className="contents">
+        <span data-tile-mark className="flex items-start justify-center pt-px">
+          <ClassMark kind={first.kind} size={16} />
+        </span>
+        {/* what each cell is and occupies, and their state, once (the tile's third and fourth
+            rows): one byte of state occupies one CKB, and every cell here occupies the same
+            bytes (the rule's reason, checked above) */}
+        <TileText end={<span className="text-text text-meta">{first.state}</span>}>
+          <span className="min-w-0">
+            <span className="text-text-bright">{first.content}</span>
+            <Separated>
+              <span className="text-text-dim text-meta">
+                occupied <span className="text-text">{occupiedBytesText(occupied, first.id)}</span>{' '}
+                each
+              </span>
+            </Separated>
+          </span>
+        </TileText>
+      </div>
+      <div
+        data-group-cells=""
+        className="border-row-rule col-span-2 flex min-w-0 flex-col gap-1.5 border-t pt-2.5"
+      >
+        {cells.map((cell, i) => {
+          const { highlighted, dimmed, onClick } = focused[i];
+          return (
+            <div
+              key={cell.id}
+              data-cell-id={cell.id}
+              data-testid={cell.testId}
+              data-tile-row="cell"
+              data-highlighted={highlighted}
+              onClick={cellClick(onClick)}
+              onMouseEnter={() => onHover?.(cell.id)}
+              onMouseLeave={() => onHover?.(null)}
+              onFocus={() => onHover?.(cell.id)}
+              onBlur={() => onHover?.(null)}
+              className={cn(
+                'grid min-w-0 grid-cols-[18px_minmax(0,1fr)] gap-x-2.5',
+                dimmed && 'quiet'
+              )}
+            >
+              <span data-tile-mark className="flex items-start justify-center">
+                <RowSeal id={cell.seal.id} state={cell.seal.state} gap={false} />
+              </span>
+              <TileText
+                end={
+                  <CkbAmount
+                    form="column"
+                    shannons={exactUnsignedInteger(cell.capacity, `${cell.id}: capacity`)}
+                    signed={false}
+                    tone="plain"
+                  />
+                }
+              >
+                <CellLabel cell={cell} />
+              </TileText>
+            </div>
+          );
+        })}
       </div>
     </article>
   );
