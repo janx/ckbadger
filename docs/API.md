@@ -280,7 +280,10 @@ Each row of a cluster's gallery (`/spore/clusters/{cluster_id}/gallery`) carries
 
 **Params**
 
-- `ListParams` — `limit`, `type` (token|object|identity), `standard`, `cursor`, `search`, `sort_key`, `sort_direction`, `composition_tier`
+- `ListParams` — `limit`, `type` (token|object|identity), `standard`, `cursor`, `search`, `sort_key`, `sort_direction`, `composition_tier`.
+  `sort_key` is one of `name`, `type`, `supply`, `transfers_24h`, `holders`, `transfers`, `used`,
+  `capacity` (the default), `onchain_ratio`, `h_multiplier`; `sort_direction` is `asc` or `desc`
+  (the default). Any other word is a 400.
 - `ObjectItemsParams` — `limit`, `cursor`, `search`, `status`
 - `MnftItemActivitiesParams` — `limit`, `cursor`, `action`
 - `CollectionHoldersParams` — `limit`, `cursor`

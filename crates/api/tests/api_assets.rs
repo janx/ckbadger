@@ -538,6 +538,89 @@ async fn test_assets_list_defaults_to_capacity_sort_and_supports_cursor_paginati
     assert_eq!(json["data"][0]["id"], format!("0x{}", hex::encode(token_a)));
 }
 
+/// Lane L3, fix round 2: the 24 h activity sort's query word is `transfers_24h`, as its sibling
+/// words (`onchain_ratio`, `h_multiplier`) and its own field are written. serde's snake case gave
+/// the variant `Transfers24h` the word `transfers24h` (no break before a digit), so the request the
+/// Inventory page sends, `sort_key=transfers_24h`, was refused with 400. The old spelling is
+/// refused now as any unknown sort is.
+#[tokio::test]
+async fn test_assets_sort_by_24h_transfers_takes_transfers_24h() {
+    let store = test_store();
+    let token_busy = [0x61u8; 32];
+    let token_quiet = [0x62u8; 32];
+    for (hash, name, symbol) in [
+        (token_busy, "Busy Token", "BUSY"),
+        (token_quiet, "Quiet Token", "QUIET"),
+    ] {
+        put_token_as_indexed(
+            &store,
+            &hash,
+            &TokenInfo {
+                type_code_hash: vec![0xAA; 32],
+                hash_type: 1,
+                type_args: vec![0x01; 20],
+                standard: "xudt".to_string(),
+                name: Some(name.to_string()),
+                symbol: Some(symbol.to_string()),
+                decimals: Some(8),
+                max_supply: None,
+                first_seen_block: 1,
+                icon_url: None,
+                description: None,
+                transfers_count: 0,
+                metadata_source: Some(ckbadger_store::types::TokenMetadataSource::Label),
+                chain_metadata: None,
+            },
+        )
+        .unwrap();
+    }
+    // the busy token moved 7 times in the current hour, the quiet one twice: the asset cache reads
+    // the hourly buckets of the last 24 hours by the wall clock
+    let hour = chrono::Utc::now().timestamp_millis() / 3_600_000;
+    let mut batch = StoreBatch::new(&store);
+    batch.put_token_hourly_transfer(&token_busy, hour, 7);
+    batch.put_token_hourly_transfer(&token_quiet, hour, 2);
+    batch.put_token_holder(&token_busy, &[0x01; 32], 1_000u128);
+    batch.put_token_holder(&token_quiet, &[0x02; 32], 1_000u128);
+    batch.commit().unwrap();
+
+    let config = test_config(store);
+    let app = create_router(config).await;
+    let ask = |query: &str| {
+        Request::builder()
+            .uri(format!("/api/v1/assets?type=token&{query}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+
+    for (direction, first, second, counts) in [
+        ("desc", token_busy, token_quiet, [7, 2]),
+        ("asc", token_quiet, token_busy, [2, 7]),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(ask(&format!(
+                "sort_key=transfers_24h&sort_direction={direction}"
+            )))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{direction}");
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["data"][0]["id"], format!("0x{}", hex::encode(first)));
+        assert_eq!(json["data"][1]["id"], format!("0x{}", hex::encode(second)));
+        assert_eq!(json["data"][0]["transfers24h"], counts[0], "{direction}");
+        assert_eq!(json["data"][1]["transfers24h"], counts[1], "{direction}");
+    }
+
+    // the serde spelling is no second word for it
+    let response = app
+        .oneshot(ask("sort_key=transfers24h&sort_direction=desc"))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
 #[tokio::test]
 async fn test_assets_supply_sort_orders_aggregate_beyond_u128() {
     // Sorting uses the exact aggregate domain, including values beyond u128.
