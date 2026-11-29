@@ -1083,8 +1083,10 @@ async fn hardforks_places_a_known_version_at_each_block_it_was_bound_to_a_type_i
         put_binding_fixture_header(&mut batch, block, timestamp, epoch);
     }
     // v1 under the Type ID at 10 (the block's second transaction), a plain
-    // copy of it at 12 (no type script: no binding), under the Type ID again
-    // at 30 (output 2 of the block's first transaction)
+    // copy of it earlier in the same block (its first transaction, no type
+    // script: no binding, so the pairing must read which of the two is under
+    // the Type ID), under the Type ID again at 30 (output 2 of the block's
+    // first transaction)
     put_binding_fixture_code_cell(
         &mut batch,
         &v1,
@@ -1095,7 +1097,7 @@ async fn hardforks_places_a_known_version_at_each_block_it_was_bound_to_a_type_i
         1_600_000_000_000,
         Some(&type_id),
     );
-    put_binding_fixture_code_cell(&mut batch, &v1, 12, &tx_copy, 0, 0, 1_600_000_100_000, None);
+    put_binding_fixture_code_cell(&mut batch, &v1, 10, &tx_copy, 0, 0, 1_600_000_000_000, None);
     put_binding_fixture_code_cell(
         &mut batch,
         &v1,
@@ -1254,6 +1256,90 @@ async fn hardforks_refuses_a_type_id_binding_without_its_code_cell() {
     ] {
         assert!(message.contains(&part), "{part} not in {message}");
     }
+}
+
+/// Polish lane H3: a binding is paired with its code cell from the code index
+/// alone where its block holds one code cell of the version (the indexer writes
+/// that row and the binding for the same output): no live or consumed marker
+/// and no cell payload is read, so a row whose cell the fixture never wrote
+/// still pairs. Reading every code cell of every bound version (each a point
+/// read in a large CF) made the route take 3.3 s a request on mainnet under an
+/// 8 GB store budget; this reads one index seek a binding (about 30 ms).
+#[tokio::test]
+async fn hardforks_pairs_a_binding_from_the_code_index_alone() {
+    let store = test_store();
+    let type_id = type_id_script(&[0x05; 32]);
+    let type_id_hash = ckbadger_common::script_hash(&type_id.0, 1, &type_id.1).to_vec();
+    let version = vec![0x51; 32];
+    let first_tx = vec![0x52; 32];
+    let bound_tx = vec![0x53; 32];
+    let mut batch = StoreBatch::new(store.as_ref());
+    batch.put_script_family(
+        "indexed",
+        &ScriptFamilyInfo {
+            family_id: "indexed".into(),
+            name: "Indexed Lock".into(),
+            versions_count: 1,
+            ..Default::default()
+        },
+    );
+    batch.put_script_version(
+        &version,
+        &ScriptVersionInfo {
+            version_hash: version.clone(),
+            family_id: Some("indexed".into()),
+            name: Some("Indexed Lock".into()),
+            type_id_deployments: vec![(type_id_hash.clone(), 20)],
+            ..Default::default()
+        },
+    );
+    for (block, timestamp) in [
+        (0, 1_573_852_190_812i64),
+        (10, 1_600_000_000_000),
+        (20, 1_650_000_000_000),
+    ] {
+        put_binding_fixture_header(&mut batch, block, timestamp, 4);
+    }
+    put_binding_fixture_code_cell(
+        &mut batch,
+        &version,
+        10,
+        &first_tx,
+        0,
+        0,
+        1_600_000_000_000,
+        None,
+    );
+    // the binding's code cell: its code index row only
+    batch.put_cell_by_data_hash(
+        &version,
+        20,
+        &bound_tx,
+        3,
+        code_cell_place(2, 1_650_000_000_000),
+    );
+    batch.commit().unwrap();
+
+    let mut config = test_config(store);
+    let rpc = MockServer::start().await;
+    mount_consensus_rpc(&rpc, mainnet_get_consensus_result()).await;
+    config.ckb_rpc_url = rpc.uri();
+    let app = create_router(config).await;
+    let (status, body) = get_json(&app, "/hardforks").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["scriptDeployments"][0]["typeIdBindings"],
+        serde_json::json!([{
+            "typeIdHash": format!("0x{}", hex::encode(&type_id_hash)),
+            "blockNumber": 20,
+            "timestampMs": 1_650_000_000_000i64,
+            "epochNumber": 4,
+            "txHash": format!("0x{}", hex::encode(&bound_tx)),
+            "txIndex": 2,
+            "outputIndex": 3,
+        }]),
+        "{body}"
+    );
 }
 
 #[tokio::test]

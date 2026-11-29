@@ -10,10 +10,10 @@ use std::sync::Arc;
 use crate::consensus::{load_hardfork_features, HardforkFeature};
 use crate::response::{ok, ApiError, ApiResult};
 use crate::routes::scripts::first_code_cell_deployment;
+use crate::utils::hash_type_to_string;
 use crate::utils::script_resolution::{
     observed_type_id_references_from_versions, reference_form_member_version_with_lineage,
 };
-use crate::utils::{hash_type_to_string, list_version_code_cells};
 use crate::AppState;
 use ckbadger_store::ReferenceCode;
 use std::collections::{HashMap, HashSet};
@@ -301,40 +301,128 @@ pub struct TypeIdBindingResponse {
     pub output_index: i16,
 }
 
-/// Each of `info`'s Type ID bindings with the code cell that made it: among
-/// the version's code cells (the code index's one listing, as a script's page
-/// reads them), the first created at the binding's block under a type script
-/// whose hash is the binding's Type ID reference — the pairing a script's
-/// history makes for its "type" deployments. A binding with no such cell is no
-/// state a sync leaves: an error naming the version, the Type ID and the block.
+/// One code cell of a version in the code index: its out point and its place
+/// (the creating transaction's index in its block).
+struct CodeCellInBlock {
+    tx_hash: Vec<u8>,
+    output_index: i16,
+    place: ckbadger_store::CodeCellPlace,
+}
+
+/// The code cells of `version_hash` created in `block`, from the code index
+/// alone (`cell_by_data_hash`, keyed binary(32) + block(8 BE) + out point(34),
+/// its value the place): one seek to the block's rows, no marker and no cell
+/// payload read (each of those is a point read in a large CF; reading them for
+/// every code cell of every bound version, as a script's page does, took 3.3 s
+/// a request on mainnet under an 8 GB store budget). A row of another width is
+/// refused, naming it.
+fn code_cells_in_block(
+    store: &ckbadger_store::CkbadgerStore,
+    version_hash: &[u8],
+    block: i64,
+) -> anyhow::Result<Vec<CodeCellInBlock>> {
+    let mut prefix = version_hash.to_vec();
+    prefix.extend_from_slice(&block.to_be_bytes());
+    let mut rows = Vec::new();
+    for item in store.iterator_cf(
+        store.cf_cell_by_data_hash(),
+        rocksdb::IteratorMode::From(&prefix, rocksdb::Direction::Forward),
+    ) {
+        let (key, value) = item.map_err(|e| {
+            anyhow::anyhow!(
+                "failed to read cell_by_data_hash at version 0x{} block {block}: {e}",
+                hex::encode(version_hash)
+            )
+        })?;
+        if !key.starts_with(&prefix) {
+            break;
+        }
+        anyhow::ensure!(
+            key.len() == 74,
+            "cell_by_data_hash key 0x{} is {} bytes, expected 74",
+            hex::encode(&key),
+            key.len()
+        );
+        let (tx_hash, output_index) = ckbadger_store::keys::decode_outpoint(&key[40..74]);
+        rows.push(CodeCellInBlock {
+            tx_hash,
+            output_index,
+            place: ckbadger_store::CodeCellPlace::decode(&key, &value)?,
+        });
+    }
+    Ok(rows)
+}
+
+/// Each of `info`'s Type ID bindings with the code cell that made it: the code
+/// cell holding the version created at the binding's block under a type script
+/// whose hash is the binding's Type ID reference (the pairing a script's
+/// history makes for its "type" deployments). Read from the code index: where
+/// the block holds one code cell of the version it is the binding's (the
+/// indexer writes a code cell's index row and its Type ID binding for the same
+/// output); where it holds several, each one's cell is read and the first
+/// under the Type ID taken. A binding with no such cell is no state a sync
+/// leaves: an error naming the version, the Type ID and the block. (Reading
+/// every code cell of every bound version, as a script's page does, took 3.3 s
+/// a request on mainnet under an 8 GB store budget.)
 fn type_id_bindings(
     state: &AppState,
     version_hash: &[u8],
     info: &ckbadger_store::ScriptVersionInfo,
 ) -> anyhow::Result<Vec<TypeIdBindingResponse>> {
-    if info.type_id_deployments.is_empty() {
-        return Ok(Vec::new());
-    }
-    let code_cells = list_version_code_cells(&state.store, &state.append_only_store, version_hash)?;
     let mut bindings = Vec::with_capacity(info.type_id_deployments.len());
     for (type_id, block) in &info.type_id_deployments {
-        let (tx_hash, output_index, _, _, place) = code_cells
-            .iter()
-            .filter(|(_, _, cell, _, _)| {
-                cell.created_at_block == *block
-                    && cell
+        let missing = || {
+            anyhow::anyhow!(
+                "Type ID binding has no code cell: version=0x{} type_id=0x{} block={}",
+                hex::encode(version_hash),
+                hex::encode(type_id),
+                block
+            )
+        };
+        let rows = code_cells_in_block(&state.store, version_hash, *block)?;
+        let row = match rows.as_slice() {
+            [] => return Err(missing()),
+            [one] => one,
+            several => {
+                let mut under = Vec::new();
+                for row in several {
+                    let cell = match state.store.get_cell(
+                        &row.tx_hash,
+                        row.output_index,
+                        &state.append_only_store,
+                    )? {
+                        Some(cell) => cell,
+                        None => state
+                            .store
+                            .get_consumed_cell(
+                                &row.tx_hash,
+                                row.output_index,
+                                &state.append_only_store,
+                            )?
+                            .ok_or_else(|| {
+                                anyhow::anyhow!(
+                                    "code index row names no cell: version=0x{} block={} outpoint=0x{}:{}",
+                                    hex::encode(version_hash),
+                                    block,
+                                    hex::encode(&row.tx_hash),
+                                    row.output_index
+                                )
+                            })?,
+                    };
+                    if cell
                         .type_script_hash()
                         .is_some_and(|hash| hash.as_slice() == type_id.as_slice())
-            })
-            .min_by_key(|(_, output_index, _, _, place)| (place.tx_index, *output_index))
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "Type ID binding has no code cell: version=0x{} type_id=0x{} block={}",
-                    hex::encode(version_hash),
-                    hex::encode(type_id),
-                    block
-                )
-            })?;
+                    {
+                        under.push(row);
+                    }
+                }
+                under
+                    .into_iter()
+                    .min_by_key(|row| (row.place.tx_index, row.output_index))
+                    .ok_or_else(missing)?
+            }
+        };
+        let (tx_hash, output_index, place) = (&row.tx_hash, row.output_index, row.place);
         let header = state.store.get_block_header(*block)?.ok_or_else(|| {
             anyhow::anyhow!(
                 "Type ID binding header missing: version=0x{} type_id=0x{} block={}",
@@ -357,7 +445,7 @@ fn type_id_bindings(
                     block
                 )
             })?,
-            output_index: *output_index,
+            output_index,
         });
     }
     bindings.sort_by(|left, right| {
