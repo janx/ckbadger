@@ -1,0 +1,798 @@
+{
+  "hash": "0xdc92e6a30c09e2c537742490cc687528d026e83064b1b654f037598d2ba619c5",
+  "status": "committed",
+  "blockNumber": 19011124,
+  "blockHash": "0x5c8929591a097145ac2aee509d32077d8969ad995e4b6e5948c4799b45bcc66b",
+  "index": 4,
+  "inputsCount": 5,
+  "outputsCount": 10,
+  "fee": "70000",
+  "feeRate": "26861",
+  "txSize": 2606,
+  "cycles": 7291949,
+  "cyclesStatus": "complete",
+  "confirmations": 2126607,
+  "isCellbase": false,
+  "timestamp": "2026-04-05T10:16:32.749+00:00",
+  "inputsCapacity": "65904023509368",
+  "outputsCapacity": "65904023439368",
+  "inputsCommonKnowledgeSize": "614",
+  "outputsCommonKnowledgeSize": "1024",
+  "inputs": [
+    {
+      "previousOutput": {
+        "txHash": "0xb866945c810a90eea0a000beb18cb64b5a3b3e29dec5f40550786872e2576b07",
+        "index": 0
+      },
+      "since": "0x0",
+      "capacity": "19900000000",
+      "commonKnowledgeSize": "199",
+      "lock": {
+        "codeHash": "0x49dfb6afee5cc8ac4225aeea8cb8928b150caf3cd92fea33750683c74b13254a",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "type": {
+        "codeHash": "0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95",
+        "hashType": "data1",
+        "args": "0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e800000080"
+      },
+      "address": "ckb1qpyald40aewv3tzzykhw4r9cj2932r908nvjl63nw5rg836tzvj55qs0q3akl",
+      "cellType": "xudt",
+      "display": {
+        "kind": "token",
+        "standard": "xudt",
+        "id": "0xd485c2271949c232e3f5d46128336c716f90bcbf3cb278696083689fbbcd407a",
+        "name": "iCKB",
+        "collectionId": null,
+        "collectionName": null,
+        "symbol": "iCKB",
+        "decimals": 8,
+        "amount": "54055316986",
+        "noAmountReason": null,
+        "compositionTier": null
+      },
+      "lockArgsDecoded": null,
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x4472915f75bb991221c620ddde53bdcd9f5529600ec2a001ca4b709989d3af8f",
+        "index": 2
+      },
+      "since": "0x0",
+      "capacity": "9600000000",
+      "commonKnowledgeSize": "96",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x0001bbca00a0b94f59cf41d35121dc15eeec8a883bf6"
+      },
+      "type": {
+        "codeHash": "0x49dfb6afee5cc8ac4225aeea8cb8928b150caf3cd92fea33750683c74b13254a",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxau5q9qh984nn6p6dgjrhq4amkg4zpm7cskl5zx",
+      "cellType": "typed",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0xbbca00a0b94f59cf41d35121dc15eeec8a883bf6",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x4472915f75bb991221c620ddde53bdcd9f5529600ec2a001ca4b709989d3af8f",
+        "index": 5
+      },
+      "since": "0x0",
+      "capacity": "65848923509368",
+      "commonKnowledgeSize": "63",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x0001bbca00a0b94f59cf41d35121dc15eeec8a883bf6"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxau5q9qh984nn6p6dgjrhq4amkg4zpm7cskl5zx",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0xbbca00a0b94f59cf41d35121dc15eeec8a883bf6",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x4472915f75bb991221c620ddde53bdcd9f5529600ec2a001ca4b709989d3af8f",
+        "index": 4
+      },
+      "since": "0x0",
+      "capacity": "14800000000",
+      "commonKnowledgeSize": "148",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x0001bbca00a0b94f59cf41d35121dc15eeec8a883bf6"
+      },
+      "type": {
+        "codeHash": "0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95",
+        "hashType": "data1",
+        "args": "0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e800000080"
+      },
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxau5q9qh984nn6p6dgjrhq4amkg4zpm7cskl5zx",
+      "cellType": "xudt",
+      "display": {
+        "kind": "token",
+        "standard": "xudt",
+        "id": "0xd485c2271949c232e3f5d46128336c716f90bcbf3cb278696083689fbbcd407a",
+        "name": "iCKB",
+        "collectionId": null,
+        "collectionName": null,
+        "symbol": "iCKB",
+        "decimals": 8,
+        "amount": "9999999508907",
+        "noAmountReason": null,
+        "compositionTier": null
+      },
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0xbbca00a0b94f59cf41d35121dc15eeec8a883bf6",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x4472915f75bb991221c620ddde53bdcd9f5529600ec2a001ca4b709989d3af8f",
+        "index": 1
+      },
+      "since": "0x0",
+      "capacity": "10800000000",
+      "commonKnowledgeSize": "108",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x0001bbca00a0b94f59cf41d35121dc15eeec8a883bf6"
+      },
+      "type": {
+        "codeHash": "0x2a8100ab5990fa055ab1b50891702e1e895c7bd1df6322cd725c1a6115873bd3",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxau5q9qh984nn6p6dgjrhq4amkg4zpm7cskl5zx",
+      "cellType": "typed",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0xbbca00a0b94f59cf41d35121dc15eeec8a883bf6",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    }
+  ],
+  "outputs": [
+    {
+      "display": null,
+      "capacity": "11935419970575",
+      "commonKnowledgeSize": "82",
+      "cellType": "nervos-dao",
+      "lock": {
+        "codeHash": "0x2a8100ab5990fa055ab1b50891702e1e895c7bd1df6322cd725c1a6115873bd3",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "type": {
+        "codeHash": "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e",
+        "hashType": "type",
+        "args": "0x"
+      },
+      "address": "ckb1qq4gzq9ttxg05p26kx6s3yts9c0gjhrm680kxgkdwfwp5cg4suaaxqs90vtph",
+      "status": "live",
+      "consumedByTx": null,
+      "isChange": false,
+      "lockArgsDecoded": null,
+      "lockArgsDecodeError": null
+    },
+    {
+      "display": null,
+      "capacity": "11935419970575",
+      "commonKnowledgeSize": "82",
+      "cellType": "nervos-dao",
+      "lock": {
+        "codeHash": "0x2a8100ab5990fa055ab1b50891702e1e895c7bd1df6322cd725c1a6115873bd3",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "type": {
+        "codeHash": "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e",
+        "hashType": "type",
+        "args": "0x"
+      },
+      "address": "ckb1qq4gzq9ttxg05p26kx6s3yts9c0gjhrm680kxgkdwfwp5cg4suaaxqs90vtph",
+      "status": "live",
+      "consumedByTx": null,
+      "isChange": false,
+      "lockArgsDecoded": null,
+      "lockArgsDecodeError": null
+    },
+    {
+      "display": null,
+      "capacity": "11935419970575",
+      "commonKnowledgeSize": "82",
+      "cellType": "nervos-dao",
+      "lock": {
+        "codeHash": "0x2a8100ab5990fa055ab1b50891702e1e895c7bd1df6322cd725c1a6115873bd3",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "type": {
+        "codeHash": "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e",
+        "hashType": "type",
+        "args": "0x"
+      },
+      "address": "ckb1qq4gzq9ttxg05p26kx6s3yts9c0gjhrm680kxgkdwfwp5cg4suaaxqs90vtph",
+      "status": "live",
+      "consumedByTx": null,
+      "isChange": false,
+      "lockArgsDecoded": null,
+      "lockArgsDecodeError": null
+    },
+    {
+      "display": null,
+      "capacity": "11935419970575",
+      "commonKnowledgeSize": "82",
+      "cellType": "nervos-dao",
+      "lock": {
+        "codeHash": "0x2a8100ab5990fa055ab1b50891702e1e895c7bd1df6322cd725c1a6115873bd3",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "type": {
+        "codeHash": "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e",
+        "hashType": "type",
+        "args": "0x"
+      },
+      "address": "ckb1qq4gzq9ttxg05p26kx6s3yts9c0gjhrm680kxgkdwfwp5cg4suaaxqs90vtph",
+      "status": "live",
+      "consumedByTx": null,
+      "isChange": false,
+      "lockArgsDecoded": null,
+      "lockArgsDecodeError": null
+    },
+    {
+      "display": null,
+      "capacity": "11935419970575",
+      "commonKnowledgeSize": "82",
+      "cellType": "nervos-dao",
+      "lock": {
+        "codeHash": "0x2a8100ab5990fa055ab1b50891702e1e895c7bd1df6322cd725c1a6115873bd3",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "type": {
+        "codeHash": "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e",
+        "hashType": "type",
+        "args": "0x"
+      },
+      "address": "ckb1qq4gzq9ttxg05p26kx6s3yts9c0gjhrm680kxgkdwfwp5cg4suaaxqs90vtph",
+      "status": "live",
+      "consumedByTx": null,
+      "isChange": false,
+      "lockArgsDecoded": null,
+      "lockArgsDecodeError": null
+    },
+    {
+      "display": null,
+      "capacity": "10800000000",
+      "commonKnowledgeSize": "108",
+      "cellType": "typed",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x0001bbca00a0b94f59cf41d35121dc15eeec8a883bf6"
+      },
+      "type": {
+        "codeHash": "0x2a8100ab5990fa055ab1b50891702e1e895c7bd1df6322cd725c1a6115873bd3",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxau5q9qh984nn6p6dgjrhq4amkg4zpm7cskl5zx",
+      "status": "consumed",
+      "consumedByTx": "0xffc7efb7da964cf35d8e1223ba7946d4f300db1f82aa87fd4cce0881b8085bad",
+      "isChange": false,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0xbbca00a0b94f59cf41d35121dc15eeec8a883bf6",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "display": null,
+      "capacity": "9600000000",
+      "commonKnowledgeSize": "96",
+      "cellType": "typed",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x0001bbca00a0b94f59cf41d35121dc15eeec8a883bf6"
+      },
+      "type": {
+        "codeHash": "0x49dfb6afee5cc8ac4225aeea8cb8928b150caf3cd92fea33750683c74b13254a",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxau5q9qh984nn6p6dgjrhq4amkg4zpm7cskl5zx",
+      "status": "consumed",
+      "consumedByTx": "0xffc7efb7da964cf35d8e1223ba7946d4f300db1f82aa87fd4cce0881b8085bad",
+      "isChange": false,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0xbbca00a0b94f59cf41d35121dc15eeec8a883bf6",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "display": {
+        "kind": "token",
+        "standard": "xudt",
+        "id": "0xd485c2271949c232e3f5d46128336c716f90bcbf3cb278696083689fbbcd407a",
+        "name": "iCKB",
+        "collectionId": null,
+        "collectionName": null,
+        "symbol": "iCKB",
+        "decimals": 8,
+        "amount": "0",
+        "noAmountReason": null,
+        "compositionTier": null
+      },
+      "capacity": "5060002347125",
+      "commonKnowledgeSize": "199",
+      "cellType": "xudt",
+      "lock": {
+        "codeHash": "0x49dfb6afee5cc8ac4225aeea8cb8928b150caf3cd92fea33750683c74b13254a",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "type": {
+        "codeHash": "0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95",
+        "hashType": "data1",
+        "args": "0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e800000080"
+      },
+      "address": "ckb1qpyald40aewv3tzzykhw4r9cj2932r908nvjl63nw5rg836tzvj55qs0q3akl",
+      "status": "consumed",
+      "consumedByTx": "0x6ba251657917129fd5b34e9153a322fcbc82b00579e68b6ac22a501c4616021d",
+      "isChange": false,
+      "lockArgsDecoded": null,
+      "lockArgsDecodeError": null
+    },
+    {
+      "display": {
+        "kind": "token",
+        "standard": "xudt",
+        "id": "0xd485c2271949c232e3f5d46128336c716f90bcbf3cb278696083689fbbcd407a",
+        "name": "iCKB",
+        "collectionId": null,
+        "collectionName": null,
+        "symbol": "iCKB",
+        "decimals": 8,
+        "amount": "20054054483570",
+        "noAmountReason": null,
+        "compositionTier": null
+      },
+      "capacity": "14800000000",
+      "commonKnowledgeSize": "148",
+      "cellType": "xudt",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x0001bbca00a0b94f59cf41d35121dc15eeec8a883bf6"
+      },
+      "type": {
+        "codeHash": "0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95",
+        "hashType": "data1",
+        "args": "0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e800000080"
+      },
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxau5q9qh984nn6p6dgjrhq4amkg4zpm7cskl5zx",
+      "status": "consumed",
+      "consumedByTx": "0xffc7efb7da964cf35d8e1223ba7946d4f300db1f82aa87fd4cce0881b8085bad",
+      "isChange": false,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0xbbca00a0b94f59cf41d35121dc15eeec8a883bf6",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "display": null,
+      "capacity": "1131721239368",
+      "commonKnowledgeSize": "63",
+      "cellType": "plain",
+      "lock": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x0001bbca00a0b94f59cf41d35121dc15eeec8a883bf6"
+      },
+      "type": null,
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxau5q9qh984nn6p6dgjrhq4amkg4zpm7cskl5zx",
+      "status": "consumed",
+      "consumedByTx": "0xffc7efb7da964cf35d8e1223ba7946d4f300db1f82aa87fd4cce0881b8085bad",
+      "isChange": true,
+      "lockArgsDecoded": {
+        "lock": "joyid",
+        "pubkeyHash": "0xbbca00a0b94f59cf41d35121dc15eeec8a883bf6",
+        "subType": "0x0001"
+      },
+      "lockArgsDecodeError": null
+    }
+  ],
+  "scriptGroups": [
+    {
+      "scriptHash": "0x9bfa0dc1d09f7fb197fdc1ef18083765237b4f5ee0ce5dbb20436fe71b30e246",
+      "kind": "lock",
+      "ran": true,
+      "inputIndices": [0],
+      "outputIndices": [],
+      "witnessIndex": 0,
+      "script": {
+        "codeHash": "0x49dfb6afee5cc8ac4225aeea8cb8928b150caf3cd92fea33750683c74b13254a",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "cycles": null
+    },
+    {
+      "scriptHash": "0xdb59f5c2cde7b079ee27e009f83ae87d9cde18fe9b4fdf02e6b3f487bc25b95c",
+      "kind": "lock",
+      "ran": true,
+      "inputIndices": [1, 2, 3, 4],
+      "outputIndices": [],
+      "witnessIndex": 1,
+      "script": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x0001bbca00a0b94f59cf41d35121dc15eeec8a883bf6"
+      },
+      "cycles": null
+    },
+    {
+      "scriptHash": "0xd485c2271949c232e3f5d46128336c716f90bcbf3cb278696083689fbbcd407a",
+      "kind": "type",
+      "ran": true,
+      "inputIndices": [0, 3],
+      "outputIndices": [7, 8],
+      "witnessIndex": 0,
+      "script": {
+        "codeHash": "0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95",
+        "hashType": "data1",
+        "args": "0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e800000080"
+      },
+      "cycles": null
+    },
+    {
+      "scriptHash": "0x9bfa0dc1d09f7fb197fdc1ef18083765237b4f5ee0ce5dbb20436fe71b30e246",
+      "kind": "type",
+      "ran": true,
+      "inputIndices": [1],
+      "outputIndices": [6],
+      "witnessIndex": 1,
+      "script": {
+        "codeHash": "0x49dfb6afee5cc8ac4225aeea8cb8928b150caf3cd92fea33750683c74b13254a",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "cycles": null
+    },
+    {
+      "scriptHash": "0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e8",
+      "kind": "type",
+      "ran": true,
+      "inputIndices": [4],
+      "outputIndices": [5],
+      "witnessIndex": null,
+      "script": {
+        "codeHash": "0x2a8100ab5990fa055ab1b50891702e1e895c7bd1df6322cd725c1a6115873bd3",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "cycles": null
+    },
+    {
+      "scriptHash": "0xcc77c4deac05d68ab5b26828f0bf4565a8d73113d7bb7e92b8362b8a74e58e58",
+      "kind": "type",
+      "ran": true,
+      "inputIndices": [],
+      "outputIndices": [0, 1, 2, 3, 4],
+      "witnessIndex": 0,
+      "script": {
+        "codeHash": "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e",
+        "hashType": "type",
+        "args": "0x"
+      },
+      "cycles": null
+    },
+    {
+      "scriptHash": "0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e8",
+      "kind": "lock",
+      "ran": false,
+      "inputIndices": [],
+      "outputIndices": [0, 1, 2, 3, 4],
+      "witnessIndex": null,
+      "script": {
+        "codeHash": "0x2a8100ab5990fa055ab1b50891702e1e895c7bd1df6322cd725c1a6115873bd3",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "cycles": null
+    },
+    {
+      "scriptHash": "0xdb59f5c2cde7b079ee27e009f83ae87d9cde18fe9b4fdf02e6b3f487bc25b95c",
+      "kind": "lock",
+      "ran": false,
+      "inputIndices": [],
+      "outputIndices": [5, 6, 8, 9],
+      "witnessIndex": null,
+      "script": {
+        "codeHash": "0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323",
+        "hashType": "type",
+        "args": "0x0001bbca00a0b94f59cf41d35121dc15eeec8a883bf6"
+      },
+      "cycles": null
+    },
+    {
+      "scriptHash": "0x9bfa0dc1d09f7fb197fdc1ef18083765237b4f5ee0ce5dbb20436fe71b30e246",
+      "kind": "lock",
+      "ran": false,
+      "inputIndices": [],
+      "outputIndices": [7],
+      "witnessIndex": null,
+      "script": {
+        "codeHash": "0x49dfb6afee5cc8ac4225aeea8cb8928b150caf3cd92fea33750683c74b13254a",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "cycles": null
+    }
+  ],
+  "witnessDetails": [
+    {
+      "index": 0,
+      "size": 0,
+      "kind": "empty",
+      "fields": []
+    },
+    {
+      "index": 1,
+      "size": 360,
+      "kind": "witness_args",
+      "fields": [
+        {
+          "name": "table header",
+          "start": 0,
+          "end": 16,
+          "hex": "0x68010000100000006801000068010000"
+        },
+        {
+          "name": "lock",
+          "start": 16,
+          "end": 360,
+          "hex": "0x5401000001052037a120717a11deb5fb4eee333658f77ec0f9e9767f4828d39c03cd1aa37c25e65da30c9072c185b4ad684e26fd7205f9c83976b4ef801914c71cf07535d4bad1daedb113de93a0df0cb4f080605024834d8c8729174db3a43a57c60e97f381c18bd0648a4a2fe1c516fcc31806bc24855114be6482e5e8659c29c0d98c63d280d9320d7862ad09b32103900596a08ba01a51863a8aac3f5ac1969360ae301d000000007b2274797065223a22776562617574686e2e676574222c226368616c6c656e6765223a2259545a6a4f5752684e7a4d324e474978597a466a4d324d33595449315a6d59784d6a6b30593246684e6a6b784d6a4933595749324f475a6a5a4445344d6a63774f4464694e446b334d546c6b4d4463784d4756694d51222c226f726967696e223a2268747470733a2f2f6170702e6a6f792e6964222c2263726f73734f726967696e223a66616c73657d"
+        }
+      ]
+    }
+  ],
+  "witnesses": [
+    "0x",
+    "0x680100001000000068010000680100005401000001052037a120717a11deb5fb4eee333658f77ec0f9e9767f4828d39c03cd1aa37c25e65da30c9072c185b4ad684e26fd7205f9c83976b4ef801914c71cf07535d4bad1daedb113de93a0df0cb4f080605024834d8c8729174db3a43a57c60e97f381c18bd0648a4a2fe1c516fcc31806bc24855114be6482e5e8659c29c0d98c63d280d9320d7862ad09b32103900596a08ba01a51863a8aac3f5ac1969360ae301d000000007b2274797065223a22776562617574686e2e676574222c226368616c6c656e6765223a2259545a6a4f5752684e7a4d324e474978597a466a4d324d33595449315a6d59784d6a6b30593246684e6a6b784d6a4933595749324f475a6a5a4445344d6a63774f4464694e446b334d546c6b4d4463784d4756694d51222c226f726967696e223a2268747470733a2f2f6170702e6a6f792e6964222c2263726f73734f726967696e223a66616c73657d"
+  ],
+  "witnessesAvailable": true,
+  "headerDeps": [
+    {
+      "blockHash": "0x35874ddd3600da683d935ac14c74602e3d9a09f392c11587c7328ff7476ec9c1",
+      "blockNumber": 19011095
+    }
+  ],
+  "cellbaseWitness": null,
+  "pays": null,
+  "feePaidBy": [
+    {
+      "lockHash": "0xdb59f5c2cde7b079ee27e009f83ae87d9cde18fe9b4fdf02e6b3f487bc25b95c",
+      "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxau5q9qh984nn6p6dgjrhq4amkg4zpm7cskl5zx",
+      "outflow": "64717202270000"
+    }
+  ],
+  "activity": {
+    "txHash": "0xdc92e6a30c09e2c537742490cc687528d026e83064b1b654f037598d2ba619c5",
+    "blockNumber": 19011124,
+    "txIndex": 4,
+    "timestamp": "1775384192749",
+    "isCellbase": false,
+    "value": "64717202200000",
+    "protocolActions": [
+      {
+        "protocol": "dao",
+        "protocolName": "Nervos DAO",
+        "action": "deposit",
+        "metadata": {
+          "capacity": "11935419970575",
+          "lockHash": "b73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e8"
+        }
+      },
+      {
+        "protocol": "dao",
+        "protocolName": "Nervos DAO",
+        "action": "deposit",
+        "metadata": {
+          "capacity": "11935419970575",
+          "lockHash": "b73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e8"
+        }
+      },
+      {
+        "protocol": "dao",
+        "protocolName": "Nervos DAO",
+        "action": "deposit",
+        "metadata": {
+          "capacity": "11935419970575",
+          "lockHash": "b73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e8"
+        }
+      },
+      {
+        "protocol": "dao",
+        "protocolName": "Nervos DAO",
+        "action": "deposit",
+        "metadata": {
+          "capacity": "11935419970575",
+          "lockHash": "b73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e8"
+        }
+      },
+      {
+        "protocol": "dao",
+        "protocolName": "Nervos DAO",
+        "action": "deposit",
+        "metadata": {
+          "capacity": "11935419970575",
+          "lockHash": "b73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e8"
+        }
+      }
+    ],
+    "typeCalls": [
+      {
+        "typeCodeHash": "0x2a8100ab5990fa055ab1b50891702e1e895c7bd1df6322cd725c1a6115873bd3",
+        "typeHashType": "data1",
+        "typeArgs": "0x",
+        "scriptHash": "0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e8",
+        "scriptName": "iCKB Logic",
+        "scriptNameBy": null
+      },
+      {
+        "typeCodeHash": "0x49dfb6afee5cc8ac4225aeea8cb8928b150caf3cd92fea33750683c74b13254a",
+        "typeHashType": "data1",
+        "typeArgs": "0x",
+        "scriptHash": "0x9bfa0dc1d09f7fb197fdc1ef18083765237b4f5ee0ce5dbb20436fe71b30e246",
+        "scriptName": "UDT Limit Order",
+        "scriptNameBy": null
+      }
+    ],
+    "lockCalls": [
+      {
+        "lockCodeHash": "0x2a8100ab5990fa055ab1b50891702e1e895c7bd1df6322cd725c1a6115873bd3",
+        "lockHashType": "data1",
+        "lockArgs": "0x",
+        "scriptHash": "0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e8",
+        "lockScriptName": "iCKB Logic",
+        "lockScriptNameBy": null,
+        "decoded": null,
+        "decodeError": null
+      },
+      {
+        "lockCodeHash": "0x49dfb6afee5cc8ac4225aeea8cb8928b150caf3cd92fea33750683c74b13254a",
+        "lockHashType": "data1",
+        "lockArgs": "0x",
+        "scriptHash": "0x9bfa0dc1d09f7fb197fdc1ef18083765237b4f5ee0ce5dbb20436fe71b30e246",
+        "lockScriptName": "UDT Limit Order",
+        "lockScriptNameBy": null,
+        "decoded": null,
+        "decodeError": null
+      }
+    ],
+    "recognizedTypes": [
+      {
+        "typeCodeHash": "0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95",
+        "typeHashType": "data1",
+        "scriptName": "xUDT",
+        "scriptNameBy": null
+      },
+      {
+        "typeCodeHash": "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e",
+        "typeHashType": "type",
+        "scriptName": "Nervos DAO",
+        "scriptNameBy": null
+      }
+    ],
+    "participants": [
+      {
+        "address": "ckb1qpyald40aewv3tzzykhw4r9cj2932r908nvjl63nw5rg836tzvj55qs0q3akl",
+        "lockHash": "0x9bfa0dc1d09f7fb197fdc1ef18083765237b4f5ee0ce5dbb20436fe71b30e246",
+        "lockHashPrefix": null,
+        "lockKind": "UDT Limit Order",
+        "lockKindBy": null,
+        "roles": [],
+        "ckbDelta": "5040102347125",
+        "usedDelta": "0",
+        "itemDeltas": [
+          {
+            "kind": "token",
+            "typeScriptHash": "0xd485c2271949c232e3f5d46128336c716f90bcbf3cb278696083689fbbcd407a",
+            "delta": "-54055316986",
+            "symbol": "iCKB",
+            "decimals": 8,
+            "movement": "mint"
+          }
+        ],
+        "tags": 401,
+        "sent": true
+      },
+      {
+        "address": "ckb1qq4gzq9ttxg05p26kx6s3yts9c0gjhrm680kxgkdwfwp5cg4suaaxqs90vtph",
+        "lockHash": "0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e8",
+        "lockHashPrefix": null,
+        "lockKind": "iCKB Logic",
+        "lockKindBy": null,
+        "roles": [],
+        "ckbDelta": "59677099852875",
+        "usedDelta": "41000000000",
+        "itemDeltas": [],
+        "tags": 24,
+        "sent": false
+      },
+      {
+        "address": "ckb1qrgqep8saj8agswr30pls73hra28ry8jlnlc3ejzh3dl2ju7xxpjxqgqqxau5q9qh984nn6p6dgjrhq4amkg4zpm7cskl5zx",
+        "lockHash": "0xdb59f5c2cde7b079ee27e009f83ae87d9cde18fe9b4fdf02e6b3f487bc25b95c",
+        "lockHashPrefix": null,
+        "lockKind": "JoyID",
+        "lockKindBy": null,
+        "roles": [],
+        "ckbDelta": "-64717202270000",
+        "usedDelta": "0",
+        "itemDeltas": [
+          {
+            "kind": "token",
+            "typeScriptHash": "0xd485c2271949c232e3f5d46128336c716f90bcbf3cb278696083689fbbcd407a",
+            "delta": "10054054974663",
+            "symbol": "iCKB",
+            "decimals": 8,
+            "movement": "mint"
+          }
+        ],
+        "tags": 465,
+        "sent": true
+      }
+    ],
+    "participantCount": 3,
+    "partyIds": [
+      ["0x9bfa0dc1d09f7fb197fdc1ef18083765237b4f5e", 401],
+      ["0xb73b6ab39d79390c6de90a09c96b290c331baf17", 24],
+      ["0xdb59f5c2cde7b079ee27e009f83ae87d9cde18fe", 465]
+    ],
+    "feePayer": null,
+    "items": [
+      {
+        "kind": "token",
+        "typeScriptHash": "0xd485c2271949c232e3f5d46128336c716f90bcbf3cb278696083689fbbcd407a",
+        "symbol": "iCKB",
+        "decimals": 8,
+        "movement": "mint",
+        "amount": "10054054974663",
+        "parties": 2
+      }
+    ]
+  }
+}
