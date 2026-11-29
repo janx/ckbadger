@@ -1,6 +1,11 @@
 // Re-pinned on purpose (lists lane P3: the three DAO figures of the home page each say what they
 // count): the allocation's DAO part is "DAO free", the DAO cells' free CKB, beside "in all DAO
 // cells" (it was "Nervos DAO" and "locked"); the DAO block's figure is "in deposit cells".
+// Re-pinned on purpose again (polish lane V, V2: the owner's ruling on board 8's ask 6): the part
+// is "Free in the DAO" (beside "Free", "DAO free" read as "free of the DAO"; capitalised as its
+// siblings "Knowledge" and "Free", lane V's fix round), its note "… in DAO cells, … of it
+// withdrawing", so the deposit cells' figure below reads as the rest. The bar's accessible name
+// and the allocation's error name the three parts by their labels.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { act, fireEvent, render, screen, waitFor, within } from '@/__tests__/utils/test-utils';
@@ -17,6 +22,12 @@ import type { CkbytesAllocation } from '@/lib/api';
 import { PAGE_COLUMNS, PAGE_COLUMNS_XL, SMALL_MULTIPLES_CLASS } from '@/components/home/section';
 
 const API = '/api/:network/v1';
+
+/**
+ * The "Free" legend item's accessible name, not its sibling "Free in the DAO" (re-pinned on purpose,
+ * lane V's fix round: the DAO part's label begins with "Free" too, so /^Free/ matched both).
+ */
+const FREE_ITEM = /^Free(?! in the DAO)/;
 
 function serveAllocation(allocation: CkbytesAllocation) {
   server.use(http.get(`${API}/statistics/ckbytes-allocation`, () => HttpResponse.json(allocation)));
@@ -197,8 +208,9 @@ describe('CkbytesSection', () => {
   });
 
   // The Main board's composition: the figure, the bar, the legend and the change figures at the
-  // left, the note (the comment, then the formula) at the right; below lg one column in the order
-  // it always had: the note after the legend. Re-pinned on purpose twice (polish 2026-11-26, 3.6;
+  // left, the note (the comment) at the right; below lg one column in the order it always had: the
+  // note after the legend (re-pinned on purpose, lane V, V3: the formula is the allocation's last
+  // line, under the legend; it was the note's, under the comment). Re-pinned on purpose twice (polish 2026-11-26, 3.6;
   // READ-N N4): from xl, where the page's container (1,232 px) holds four of the small multiples'
   // 220 px tracks, the body takes those tracks, the allocation across three and the note in the
   // fourth (its own 7 / 3 grid ended the bar at x 933 and began the note at 984, off the lines
@@ -220,36 +232,67 @@ describe('CkbytesSection', () => {
       PAGE_COLUMNS.split(' ')
     );
     for (const c of PAGE_COLUMNS.split(' ')) expect(SMALL_MULTIPLES_CLASS.split(' ')).toContain(c);
-    const [allocation, note, changes] = Array.from(body.children) as HTMLElement[];
-    expect(body.children).toHaveLength(3);
+    // re-pinned on purpose (lane V's fix round, READ-V V5): the formula is a child of the body,
+    // after the note, so one column reads the comment before it; from lg it is placed under the
+    // allocation (it was the allocation's last line, under the legend at every width)
+    const [allocation, note, formula, changes] = Array.from(body.children) as HTMLElement[];
+    expect(body.children).toHaveLength(4);
+    expect(formula).toBe(screen.getByTestId('ckbytes-formula'));
     expect(allocation).toContainElement(screen.getByTestId('ckbytes-circulating'));
     expect(allocation).toContainElement(screen.getByRole('img', { name: /^Knowledge/ }));
-    expect(allocation).toContainElement(screen.getByRole('button', { name: /^DAO free/ }));
+    expect(allocation).toContainElement(screen.getByRole('button', { name: /^Free in the DAO/ }));
     expect(allocation).toHaveClass('lg:col-start-1', 'lg:row-start-1', 'xl:col-span-3');
     expect(note).toBe(screen.getByRole('complementary', { name: 'Note' }));
     expect(note.tagName).toBe('ASIDE');
-    expect(note).toHaveClass('lg:col-start-2', 'lg:row-start-1', 'xl:col-start-4');
-    expect(note).not.toHaveClass('lg:row-span-2');
+    // re-pinned on purpose (lane V's fix round): beside the allocation and the formula under it,
+    // two rows, so the first row is the allocation's height (it spanned one row, the change row
+    // beneath it; READ-N N4's concern, the note falling under the bar, is not this)
+    expect(note).toHaveClass('lg:col-start-2', 'lg:row-start-1', 'lg:row-span-2', 'xl:col-start-4');
     expect(changes).toContainElement(screen.getByTestId('home-knowledge-change'));
     expect(changes).toContainElement(screen.getByTestId('home-dao-change'));
     expect(changes).toContainElement(screen.getByTestId('home-dao'));
-    // the change row keeps the full width under the allocation and its note
+    // the change row keeps the full width under the allocation, its formula and its note
+    // (re-pinned on purpose, lane V's fix round: the third row, the formula's the second)
     expect(changes).toHaveClass(
       'lg:col-span-2',
       'lg:col-start-1',
-      'lg:row-start-2',
+      'lg:row-start-3',
       'xl:col-span-full'
     );
   });
 
-  it('writes the formula under the comment: C − burnt − S from the DAO header of the block', async () => {
+  // Re-pinned on purpose and renamed (polish lane V, V3: the owner's ruling on board 8's ask 7,
+  // proposal (a); it was "writes the formula under the comment: …", the note's second line, set in
+  // 18 px under the comment's words). The note column, the comment and the formula, stood taller
+  // than the allocation, so an empty band lay under the legend and the knowledge / DAO row stood
+  // about 80 px under it, read as a section of its own. The formula is the allocation's last line,
+  // under the legend, flush with it; the note is the comment alone.
+  // Re-pinned on purpose and renamed again (lane V's fix round, READ-V V5: in one column it put the
+  // developer's formula above the plain words that say what the parts are, against the owner's
+  // all-readers-first order; it was "writes the formula under the legend: …"): from lg the formula
+  // stands under the legend as built; in one column (768, 390, 360) main's order, the legend, the
+  // comment, the formula set in under the comment's words 12 px below it, then the row.
+  it('writes the formula under the legend from lg, after the comment in one column: C − burnt − S from the DAO header of the block', async () => {
     render(<CkbytesSection />);
     await screen.findByTestId('ckbytes-circulating');
     const note = screen.getByRole('complementary', { name: 'Note' });
     const comment = note.querySelector('.comment') as HTMLElement;
     const formula = screen.getByTestId('ckbytes-formula');
-    expect(note.firstElementChild).toBe(comment);
-    expect(comment.nextElementSibling).toBe(formula);
+    expect(Array.from(note.children)).toEqual([comment]);
+    expect(note).not.toContainElement(formula);
+    // one column reads the children in their order: the allocation (its legend last), the
+    // comment's note, then the formula
+    const allocation = screen.getByTestId('ckbytes-body').firstElementChild as HTMLElement;
+    const legend = document.querySelector('[data-legend="Free in the DAO"]')!.parentElement!;
+    expect(legend.nextElementSibling).toBeNull();
+    expect(allocation.nextElementSibling).toBe(note);
+    expect(note.nextElementSibling).toBe(formula);
+    // in one column set in under the comment's words, 12 px under it (the column's gap is 14):
+    // main's look; from lg flush with the legend in the allocation's tracks, 4 px under it beyond
+    // the gap, as the proposal drew it
+    expect(formula).toHaveClass('max-lg:pl-[18px]', 'max-lg:-mt-0.5');
+    expect(formula).toHaveClass('lg:col-start-1', 'lg:row-start-2', 'lg:mt-1', 'xl:col-span-3');
+    expect(formula.className).not.toMatch(/(^|\s)(p[lx]?|mt)-/);
     // re-pinned with readability R4 (lane B7): the comment's paragraph stands on the measure, which
     // the Comment sets itself (the note gave it max-w-[60ch])
     expect(comment.className).not.toMatch(/max-w-/);
@@ -270,9 +313,11 @@ describe('CkbytesSection', () => {
     render(<CkbytesSection />);
     const bar = await screen.findByRole('img', {
       // lane exactness, part B2: of 49,868,783,034.50933125 CKB circulating, free 41,499,405,173.07133425 is
-      // 83.2172…%, 83.21% (half up 83.22%), DAO free 8,218,243,616.437997 16.4797…%, 16.47% (half up
-      // 16.48%); knowledge 151,134,245 is 0.3030…%, 0.30% either way
-      name: 'Knowledge 0.30 percent, free 83.21 percent, DAO free 16.47 percent',
+      // 83.2172…%, 83.21% (half up 83.22%), Free in the DAO 8,218,243,616.437997 16.4797…%, 16.47%
+      // (half up 16.48%); knowledge 151,134,245 is 0.3030…%, 0.30% either way (re-pinned on purpose,
+      // lane V, V2: the DAO part's name, it was "DAO free"; and its fix round: each part by its
+      // label, it read "free 83.21 percent, free in the DAO …")
+      name: 'Knowledge 0.30 percent, Free 83.21 percent, Free in the DAO 16.47 percent',
     });
     expect(bar.querySelector('[data-segment="knowledge"]')).toHaveClass('bg-jade');
     expect(bar.querySelector('[data-segment="knowledge"]')).not.toHaveClass('min-w-[3px]');
@@ -308,9 +353,11 @@ describe('CkbytesSection', () => {
       'Free41.49B CKB83.21%'
     );
     // The DAO part is the DAO cells' free capacity; their whole capacity is context only.
-    expect(document.querySelector('[data-legend="DAO free"]')).toHaveTextContent(
-      // compact, cut (R5, re-pinned on purpose: the DAO's free part was 8.22B, rounded up)
-      'DAO free8.21B CKB16.47% · 8.22B in all DAO cells'
+    expect(document.querySelector('[data-legend="Free in the DAO"]')).toHaveTextContent(
+      // compact, cut (R5, re-pinned on purpose: the DAO's free part was 8.22B, rounded up); re-pinned
+      // on purpose (lane V, V2): the name and the note's words (it was "DAO free8.21B CKB16.47% ·
+      // 8.22B in all DAO cells")
+      'Free in the DAO8.21B CKB16.47% · 8.22B in DAO cells, 91.63M of it withdrawing'
     );
   });
 
@@ -321,7 +368,7 @@ describe('CkbytesSection', () => {
   it('keeps each part of a legend item whole: the item wraps between its parts', async () => {
     render(<CkbytesSection />);
     await screen.findByRole('img', { name: /^Knowledge/ });
-    for (const name of ['Knowledge', 'Free', 'DAO free']) {
+    for (const name of ['Knowledge', 'Free', 'Free in the DAO']) {
       const item = document.querySelector(`[data-legend="${name}"]`) as HTMLElement;
       const [swatch, parts] = Array.from(item.children) as HTMLElement[];
       expect(swatch).toHaveAttribute('aria-hidden', 'true');
@@ -357,13 +404,96 @@ describe('CkbytesSection', () => {
     expect(Number.parseFloat(knowledge.style.width)).toBeLessThan(0.01);
     expect(Number.parseFloat(free.style.width)).toBeGreaterThan(99.99);
     expect(bar.querySelector('[data-segment="dao"]')).toBeNull();
-    expect(bar).toHaveAccessibleName(/DAO free 0\.00 percent/);
+    expect(bar).toHaveAccessibleName(/Free in the DAO 0\.00 percent/);
+  });
+
+  // Polish lane V (V2, the owner's ruling on board 8's ask 6): the page gave three DAO totals with
+  // no word on why they differ (the DAO cells' free part, all DAO cells, the deposit cells), and
+  // "DAO free" beside "Free" read as "free of the DAO". The part is "Free in the DAO"; its note
+  // says the DAO cells' whole capacity and how much of it is withdrawing, both from the allocation's
+  // one block, so the DAO block's "in deposit cells" below reads as the rest (here 8.22B − 91.63M is
+  // the DAO statistics fixture's 8,128,895,616.43799700 in deposit cells).
+  it('names the DAO part Free in the DAO, and says how much of the DAO cells is withdrawing', async () => {
+    render(<CkbytesSection />);
+    await screen.findByRole('img', {
+      name: 'Knowledge 0.30 percent, Free 83.21 percent, Free in the DAO 16.47 percent',
+    });
+    const dao = document.querySelector('[data-legend="Free in the DAO"]') as HTMLElement;
+    const [label, amount, note] = Array.from(dao.children[1].children) as HTMLElement[];
+    expect(label).toHaveTextContent(/^Free in the DAO$/);
+    expect(amount).toHaveTextContent(/^8\.21B CKB$/);
+    expect(note).toHaveTextContent(/^16\.47% · 8\.22B in DAO cells, 91\.63M of it withdrawing$/);
+    // its two clauses are units of its line: on a phone the note breaks after the comma, never
+    // between "of it" and "withdrawing" (the first build left `withdrawing` alone on a line at 390)
+    const clauses = Array.from(note.children) as HTMLElement[];
+    expect(clauses.map((c) => c.textContent)).toEqual([
+      '16.47% · 8.22B in DAO cells,',
+      '91.63M of it withdrawing',
+    ]);
+    for (const clause of clauses) expect(clause).toHaveClass('inline-block', 'max-w-full');
+    // the two compact figures are the served DAO cells and withdrawing part, cut (R5), each with
+    // its exact amount in its title
+    const [cells, withdrawing] = Array.from(note.querySelectorAll('[data-ckb-amount]'));
+    expect(cells).toHaveAttribute('title', '8,220,525,616.437997 CKB');
+    expect(withdrawing).toHaveAttribute('title', '91,630,000 CKB');
+    // one word for one thing: the page no longer says "DAO free" or "all DAO cells"
+    expect(document.body).not.toHaveTextContent(/DAO free|all DAO cells/);
+    // its accessible name begins with its label, a word apart from the figures
+    expect(
+      screen.getByRole('button', {
+        name: /^Free in the DAO .+ in DAO cells, .+ of it withdrawing$/,
+      })
+    ).toBe(dao);
+  });
+
+  // Polish lane V's fix round (READ-V V1): what the page prints on most days. The fixture above
+  // straddles a step of the cut (8.21B / 8.22B); on mainnet the DAO cells' free part and their
+  // whole capacity differ by the cells' occupied capacity (2.28M CKB, 0.025 %), so the two cut
+  // figures read alike whenever both sit in one 10M step: this is the live allocation of
+  // #21,135,641 (2026-11-29). Both read 9.11B; each is exact in its title; the share is said once.
+  // The words are the owner's ruling (board 8, ask 6); the alike figures are put to him.
+  it('prints the live picture: the DAO cells and their free part cut alike, each exact in its title', async () => {
+    serveAllocation({
+      blockNumber: 21_135_641,
+      circulating: '5009036118278243319',
+      knowledge: '15074649600000000',
+      daoFree: '911719241480750160',
+      free: '4082242227197493159',
+      daoCapacity: '911947142280750160',
+      daoWithdrawing: '86033163220356106',
+    });
+    render(<CkbytesSection />);
+    await screen.findByRole('img', {
+      name: 'Knowledge 0.30 percent, Free 81.49 percent, Free in the DAO 18.20 percent',
+    });
+    const dao = document.querySelector('[data-legend="Free in the DAO"]') as HTMLElement;
+    expect(dao).toHaveTextContent(
+      /^Free in the DAO9\.11B CKB18\.20% · 9\.11B in DAO cells, 860\.33M of it withdrawing$/
+    );
+    expect(dao.textContent!.match(/18\.20%/g)).toHaveLength(1);
+    const [free, cells, withdrawing] = Array.from(dao.querySelectorAll('[data-ckb-amount]'));
+    expect(free).toHaveTextContent(/^9\.11B$/);
+    expect(cells).toHaveTextContent(/^9\.11B$/);
+    expect(free).toHaveAttribute('title', '9,117,192,414.8075016 CKB');
+    expect(cells).toHaveAttribute('title', '9,119,471,422.8075016 CKB');
+    expect(withdrawing).toHaveAttribute('title', '860,331,632.20356106 CKB');
+  });
+
+  it('fails fast when the withdrawing part is more than the DAO cells hold', async () => {
+    serveAllocation({
+      ...ckbytesAllocation,
+      daoWithdrawing: String(BigInt(ckbytesAllocation.daoCapacity) + BigInt(1)),
+    });
+    render(<CkbytesSection />);
+    expect(await screen.findByTestId('ckbytes-allocation-error')).toHaveTextContent(
+      'The allocation at #20,820,045 has more withdrawing than its DAO cells hold: 822,052,561,643,799,701 > 822,052,561,643,799,700 shannons.'
+    );
   });
 
   it('uses the served free part, never a remainder of its own', async () => {
     // free is served; a frontend remainder would read circulating − knowledge − DAO deposit.
     render(<CkbytesSection />);
-    const free = await screen.findByRole('button', { name: /^Free/ });
+    const free = await screen.findByRole('button', { name: FREE_ITEM });
     act(() => free.focus());
     expect(free).toHaveTextContent('41,499,405,173.07133425 CKB');
   });
@@ -384,8 +514,9 @@ describe('CkbytesSection', () => {
     ]);
     expect(comment).not.toHaveTextContent('#20,820,045');
     // it sits with the allocation it describes, after the legend: the first thing of the note
-    // that follows the allocation (phase 5, H3: the note is the board's aside)
-    const legend = document.querySelector('[data-legend="DAO free"]')!.parentElement!;
+    // that follows the allocation (phase 5, H3: the note is the board's aside; lane V's fix round
+    // put the formula back after the comment in the reading order)
+    const legend = document.querySelector('[data-legend="Free in the DAO"]')!.parentElement!;
     expect(legend.nextElementSibling).toBeNull();
     const note = legend.parentElement!.nextElementSibling as HTMLElement;
     expect(note).toHaveAttribute('aria-label', 'Note');
@@ -407,7 +538,7 @@ describe('CkbytesSection', () => {
     const error = await screen.findByTestId('ckbytes-allocation-error');
     expect(error).toHaveAttribute('role', 'alert');
     expect(error).toHaveTextContent(
-      'The allocation at #20,820,045 does not partition circulation: 4,986,878,303,450,933,125 ≠ knowledge 15,113,424,500,000,000 + DAO free 821,824,361,643,799,700 + free 4,149,940,517,307,133,424 shannons.'
+      'The allocation at #20,820,045 does not partition circulation: 4,986,878,303,450,933,125 ≠ Knowledge 15,113,424,500,000,000 + Free in the DAO 821,824,361,643,799,700 + Free 4,149,940,517,307,133,424 shannons.'
     );
     expect(screen.queryByTestId('ckbytes-circulating')).not.toBeInTheDocument();
   });
@@ -505,7 +636,7 @@ describe('CkbytesSection', () => {
     expect(dao).not.toHaveTextContent('2,578,825');
     expect(dao).not.toHaveTextContent(/Avg deposit/i);
     // the readability plan's P3: the figure says what it counts, the deposit cells (requests under
-    // way apart; the allocation's "DAO free" and "in all DAO cells" are the other two)
+    // way apart; the allocation's "Free in the DAO" and "in DAO cells" are the other two)
     expect(dao).toHaveTextContent(/^Nervos DAOin deposit cells/);
     // re-pinned on purpose (lists lane P3, the link-look gate): a way onward, its arrow the look's
     expect(within(dao).getByRole('link', { name: /^DAO details/ })).toHaveAttribute(
@@ -586,7 +717,7 @@ describe('CkbytesSection allocation highlight', () => {
     const { seg } = await renderBar();
     fireEvent.pointerEnter(seg('free'));
     expectHighlighted(seg, 'free');
-    const free = legend(/^Free/);
+    const free = legend(FREE_ITEM);
     expect(free).toHaveTextContent('Free41,499,405,173.07133425 CKB83.21%');
     expect(within(free).getByText('Free')).toHaveClass('text-text-bright');
 
@@ -599,11 +730,12 @@ describe('CkbytesSection allocation highlight', () => {
 
   it('highlights the segment of a hovered legend item', async () => {
     const { seg } = await renderBar();
-    const dao = legend(/^DAO free/);
+    // re-pinned on purpose (lane V, V2): the DAO part's name and its note's words
+    const dao = legend(/^Free in the DAO/);
     fireEvent.pointerEnter(dao);
     expectHighlighted(seg, 'dao');
     expect(dao).toHaveTextContent(
-      'DAO free8,218,243,616.43799700 CKB16.47% · 8.22B in all DAO cells'
+      'Free in the DAO8,218,243,616.43799700 CKB16.47% · 8.22B in DAO cells, 91.63M of it withdrawing'
     );
     fireEvent.pointerLeave(dao);
     expectNoHighlight(seg);
@@ -622,7 +754,7 @@ describe('CkbytesSection allocation highlight', () => {
 
   it('toggles the highlight with a tap on touch', async () => {
     const { seg } = await renderBar();
-    const free = legend(/^Free/);
+    const free = legend(FREE_ITEM);
     const tap = (el: HTMLElement) => {
       fireEvent.pointerDown(el, { pointerType: 'touch' });
       fireEvent.pointerEnter(el, { pointerType: 'touch' });
@@ -639,7 +771,7 @@ describe('CkbytesSection allocation highlight', () => {
 
   it('does not pin on a mouse click', async () => {
     const { seg } = await renderBar();
-    const free = legend(/^Free/);
+    const free = legend(FREE_ITEM);
     fireEvent.pointerDown(free, { pointerType: 'mouse' });
     fireEvent.pointerEnter(free, { pointerType: 'mouse' });
     fireEvent.click(free);

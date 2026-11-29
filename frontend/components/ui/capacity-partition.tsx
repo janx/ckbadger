@@ -1,5 +1,5 @@
 'use client';
-import { useState, type ReactNode } from 'react';
+import { useState } from 'react';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { DATA_COLOR, CLASS_COLORS } from '@/lib/design-tokens';
@@ -11,7 +11,6 @@ export interface CapacityPartitionProps {
   total: string;
   occupied: string;
   free: string;
-  daoFree?: string;
   className?: string;
   showTotal?: boolean;
   /**
@@ -19,8 +18,6 @@ export interface CapacityPartitionProps {
    * apart, on a 10 px rounded bar; a zero part is left out of the bar (its figure stays).
    */
   minSegmentWidth?: number;
-  /** F2 blocks (BA-37): what the DAO free part is, e.g. "free part of 5 deposits". */
-  daoFreeNote?: ReactNode;
   /**
    * False where a figure above already states the amounts (an identity's "CKB held in its cell"
    * fact; polish lane H, 2.3): the partition is the split to scale alone — the bar, each part's
@@ -33,11 +30,9 @@ export function CapacityPartition({
   total,
   occupied,
   free,
-  daoFree,
   className,
   showTotal = true,
   minSegmentWidth,
-  daoFreeNote,
   figures = true,
 }: CapacityPartitionProps) {
   const [active, setActive] = useState<string | null>(null);
@@ -53,21 +48,11 @@ export function CapacityPartition({
       value: exactUnsignedInteger(free, `${subject}: free`),
       color: CLASS_COLORS.ckb,
     },
-    ...(daoFree === undefined
-      ? []
-      : [
-          {
-            label: 'DAO free',
-            value: exactUnsignedInteger(daoFree, `${subject}: DAO free`),
-            color: CLASS_COLORS.dao,
-          },
-        ]),
   ];
   if (parts.reduce((s, p) => s + p.value, BigInt(0)) !== sum)
     throw new Error(`${subject}: capacity partition does not equal total ${total}`);
   // a legend of figures, not a table column: the summary form, exact in its title (R5); occupied
-  // and free are a pair and read as 100, occupied first; with DAO free, three parts, each the cut
-  // (polish lane L, 6.1; `partitionShares`)
+  // and free are a pair and read as 100, occupied first (polish lane L, 6.1; `partitionShares`)
   const shares =
     sum > BigInt(0)
       ? partitionShares(
@@ -144,9 +129,6 @@ export function CapacityPartition({
                 <span className={figures ? 'text-text ml-2' : 'text-text'}>
                   {shares[parts.indexOf(p)]}
                 </span>
-              )}
-              {p.label === 'DAO free' && daoFreeNote && (
-                <span className="text-text-dim"> · {daoFreeNote}</span>
               )}
             </dd>
           </div>

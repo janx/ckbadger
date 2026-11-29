@@ -2521,22 +2521,31 @@ async fn get_global_activities(
     ))
 }
 
+/// `GET /activities/latest?limit=N`: the N newest activities, newest first, N in
+/// `1..=LATEST_ACTIVITIES_MAX` (256; the home feed reads that many to fold into
+/// its eight rows). Any other limit is refused by name, never clamped: a caller
+/// that asked for more than the bound would read less in silence.
 async fn get_latest_activities(
     State(state): State<Arc<AppState>>,
     Query(params): Query<LatestActivityParams>,
 ) -> ApiResult<Vec<GlobalActivityResponse>> {
-    let limit = params.limit.clamp(1, 64);
+    let limit = params.limit;
+    if !(1..=ckbadger_store::LATEST_ACTIVITIES_MAX).contains(&limit) {
+        return Err(ApiError::bad_request(format!(
+            "latest activities: limit={limit} is outside 1..={}",
+            ckbadger_store::LATEST_ACTIVITIES_MAX
+        )));
+    }
     let store = state.store.clone();
     let network = state.ckb_network.clone();
     let activities = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-        let items = store.get_latest_activities()?;
+        let items = store.get_latest_activities(limit)?;
 
         // Every row is canonical: completed from `tx_index` at its position.
         let mut script_info_cache = crate::utils::ScriptNamer::new(&store);
         let mut address_cache = HashMap::new();
         let activities: Vec<GlobalActivityResponse> = items
             .iter()
-            .take(limit)
             .map(|actions| {
                 build_global_activity_response(
                     store.as_ref(),

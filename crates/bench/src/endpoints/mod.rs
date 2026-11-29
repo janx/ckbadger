@@ -117,6 +117,19 @@ mod tests {
         }
     }
 
+    /// Polish lane V's fix round (READ-V V7): the bench measures the latest
+    /// activities as the home feed asks for them, 256 rows (its `FEED_READ`,
+    /// the route's bound). At the route's default, 8, a before / after run
+    /// showed the endpoint faster (it read 64 rows for any limit, now exactly
+    /// the rows asked for) while the page's own request grew fourfold.
+    #[test]
+    fn latest_activities_are_benched_as_the_home_feed_reads_them() {
+        assert_eq!(
+            resolve("/activities/latest", &DiscoveredParams::default()).as_deref(),
+            Some(format!("{BASE}/activities/latest?limit=256").as_str())
+        );
+    }
+
     #[test]
     fn pipeline_snapshot_resolves_without_discovered_params() {
         assert_eq!(

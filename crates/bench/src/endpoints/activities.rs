@@ -16,8 +16,11 @@ pub fn entries() -> Vec<EndpointEntry> {
             module: "activities",
             method: Method::Get,
             path_template: "/activities/latest",
-            description: "Get latest activity",
-            resolve: Box::new(|base, _p| Some(get(&format!("{base}/activities/latest")))),
+            // the home feed's request: it reads 256 rows, the route's bound, and
+            // folds them into its eight (its only HTTP caller; the socket's push
+            // of the eight newest is no request)
+            description: "Latest activities, the home feed's read of 256",
+            resolve: Box::new(|base, _p| Some(get(&format!("{base}/activities/latest?limit=256")))),
             expect_status: 200,
             risk_tier: RiskTier::High,
             read_pattern: ReadPattern::RangeScan,

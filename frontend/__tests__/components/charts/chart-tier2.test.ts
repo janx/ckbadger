@@ -8,6 +8,11 @@ import { getChartDescription } from '@/components/charts/chart-calculation-descr
  * word swapped — and the five pages whose tier 2 was written by hand and good keep their items.
  */
 const KEPT = ['hash-rate', 'difficulty', 'uncle-rate', 'inflation-rate', 'ckb-volume'];
+/**
+ * Lane X: a page whose figures are drawn by pixel column says in its evidence what each of the two
+ * marks is, exactly, by the names its key and its readout use (the closing review's P1-5).
+ */
+const MARKS: Record<string, string[]> = { 'epoch-time-length': ['range', 'median', 'bounds'] };
 
 describe('the chart pages’ evidence tier (rule 10)', () => {
   const described = CHARTS.map((chart) => ({
@@ -33,6 +38,11 @@ describe('the chart pages’ evidence tier (rule 10)', () => {
     for (const { chart, description } of described) {
       if (KEPT.includes(chart.slug))
         expect(description.legendItems.length, chart.slug).toBeGreaterThan(0);
+      else if (MARKS[chart.slug])
+        expect(
+          description.legendItems.map((item) => item.label),
+          chart.slug
+        ).toEqual(MARKS[chart.slug]);
       else expect(description.legendItems, chart.slug).toEqual([]);
       // a line that explained a series by its own name ("… "A" component …") is gone
       expect(JSON.stringify(description), chart.slug).not.toMatch(/"A"|"B"/);

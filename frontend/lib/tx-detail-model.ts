@@ -7,6 +7,22 @@
  */
 import type { ItemDelta, ParticipantInfo } from '@/lib/api';
 
+/**
+ * A party's identity in a transaction (READ-U U5: the page's one definition, read by What moved
+ * and Balance changes): its lock hash, else the prefix of it a protocol recorded (a party it named
+ * unresolved), else its address. A party with none of the three is an upstream fault, refused with
+ * `where` it was read.
+ */
+export function partyIdentity(
+  party: Pick<ParticipantInfo, 'lockHash' | 'lockHashPrefix' | 'address'>,
+  where: string
+): string {
+  const key = party.lockHash ?? party.lockHashPrefix ?? party.address;
+  if (key === null)
+    throw new Error(`${where}: a party with no lock hash, lock-hash prefix or address`);
+  return key;
+}
+
 export interface TxLinkGroup {
   id: string;
   cellIds: readonly string[];
@@ -116,7 +132,9 @@ export function balanceNet({
   const feeShannons = exact(fee, 'fee', hash);
   const expected = (compensation ?? BigInt(0)) - feeShannons;
   if (ckb !== expected)
-    throw new Error(`${hash}: participant CKB changes sum to ${ckb}, expected ${expected}`);
+    throw new Error(
+      `${hash}: participant CKB changes sum to ${ckb}, expected ${expected} (compensation ${compensation ?? 0} less the fee ${feeShannons})`
+    );
   return {
     ckb,
     occupied,

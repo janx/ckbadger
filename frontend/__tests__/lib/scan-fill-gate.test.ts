@@ -97,8 +97,10 @@ const SCAN_SITES: Readonly<Record<string, { fills: number; masks: number }>> = {
   'components/ui/capacity-partition.tsx': { fills: 2, masks: 0 },
   // a display figure's bar, its parts (polish lane C: the identity collection's head)
   'components/ui/figure-bar.tsx': { fills: 1, masks: 0 },
-  // the shared chart: a ranked composition's bars (HTML); the areas and the bars (SVG)
-  'components/ui/chart.tsx': { fills: 1, masks: 2 },
+  // the shared chart: a ranked composition's bars (HTML); the areas and the bars (SVG); a dense
+  // series' band of each column's range (lane X: a fill like an area; its median line, a line,
+  // and its key's sample, a swatch, take no scan)
+  'components/ui/chart.tsx': { fills: 1, masks: 3 },
   // a holder phone row's share
   'components/ui/share-bar.tsx': { fills: 1, masks: 0 },
 };

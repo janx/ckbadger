@@ -1,3 +1,5 @@
+import { groupDigits } from '@/lib/exact-integer';
+
 /**
  * The one plural rule (U-15): the noun that agrees with a count, `block` for 1 and `blocks` for
  * any other (0 included). For a count and its noun set apart on screen (the number in a brighter
@@ -23,7 +25,8 @@ export function groupCount(count: number | bigint): string {
   const valid =
     typeof count === 'bigint' ? count >= BigInt(0) : Number.isSafeInteger(count) && count >= 0;
   if (!valid) throw new Error(`Invalid count ${count}`);
-  return count.toLocaleString('en-US');
+  // the digits grouped as string work, as the locale wrote them (lane X: `groupDigits`)
+  return groupDigits(count.toString());
 }
 
 /** The no-break space that joins a count and its noun into one unit. */
