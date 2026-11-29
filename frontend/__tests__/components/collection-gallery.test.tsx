@@ -447,22 +447,14 @@ describe('a collection’s items list ends with its data and says its order (lan
     expect(document.querySelectorAll('[data-list-box]')).toHaveLength(1);
   });
 
-  // Re-pinned on purpose (lane L3, L5; closing P2-2, C6, principle 6): an m-NFT class's list
-  // stopped at 954 px in a row whose every other section ran to 1336; it has a column of unbounded
-  // content (a name), so it uses its row and its name column takes the room. The identity
-  // collections' lists keep their box (the owner kept them as they are).
-  it('lets an object list use its row, its name column taking the room', async () => {
+  it('gives an object list its composition column in the box too', async () => {
     vi.mocked(api.getObjectCollectionItems).mockResolvedValue(emptyPage([identityItem('dotbit')]));
     render(
       <CollectionItems id="0xabc" kind="object" protocol="m-nft" tier="centralized_mixture" />
     );
-    const table = await screen.findByRole('table', { name: 'Objects' });
+    await screen.findByRole('table', { name: 'Objects' });
     const box = document.querySelector<HTMLElement>('[data-list-box]')!;
-    expect(box.style.maxWidth).toBe('');
-    expect(box).toContainElement(table);
-    // the name is the table's one flexible column (a name of any length), the rest at their budgets
-    const cols = [...table.querySelectorAll('col')].map((c) => c.style.width);
-    expect(cols[0]).toBe('auto');
-    expect(cols.slice(1).every((w) => w.endsWith('px'))).toBe(true);
+    // and the composition chip, "Decentralized mix" at 12 px with its mark (12 + 6 + 122.4 + 16)
+    expect(box.style.maxWidth).toBe(`${352 + 153 + 157 + 188}px`);
   });
 });

@@ -376,14 +376,11 @@ export function CollectionItems({
       ),
     },
   ]);
-  // Lane K (4.4): an identity collection's table ends with its data. Its name column takes what a
-  // name needs, up to 40 characters at the key's 14 px (336 and the gap; a longer one wraps between
-  // its words), not the section's slack: the name stood at x = 104 and its holder at x = 1,097,
-  // nothing between (the owner kept these lists as they are). An m-NFT class's uses the row it
-  // stands in (lane L3, L5; closing P2-2, C6, principle 6: it stopped at 954 px where every other
-  // section of its page ran to 1336), its name column, the one of unbounded content, taking the
-  // room. The pager stands under the table, in its box, and the heading row with the search and
-  // the status chips over it (READ-K K6: a control stands with what it controls; it spanned the
+  // Lane K (4.4): the table ends with its data. Its name column takes what a name needs, up to 40
+  // characters at the key's 14 px (336 and the gap; a longer one wraps between its words), not
+  // the section's slack: the name stood at x = 104 and its holder at x = 1,097, nothing between.
+  // The pager stands under the table, in its box, and the heading row with the search and the
+  // status chips over it (READ-K K6: a control stands with what it controls; it spanned the
   // section, the controls 240 px beyond the list's end at 1440): the section is the box.
   const nameColumn = columns[0];
   const listMaxPx =
@@ -395,7 +392,7 @@ export function CollectionItems({
       aria-label="Collection items"
       data-list-box
       className="min-w-0 space-y-4"
-      style={kind === 'identity' ? { maxWidth: listMaxPx } : undefined}
+      style={{ maxWidth: listMaxPx }}
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         {/* Rubbing × Song print, phase 5 (A12): the items, run on the chosen status. How many it
