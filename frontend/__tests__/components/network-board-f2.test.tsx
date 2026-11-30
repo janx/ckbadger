@@ -353,7 +353,7 @@ describe('Network board (F2 charts)', () => {
   // under the 90 verified nodes, with no rest. Now a release is a row, largest first, with the
   // route's count; a release of several builds stands over its builds; the five largest releases,
   // then the others as one row: the releases and the rest are every verified node.
-  it('lists the releases largest first, a release over its builds, the rest one row: they add up to the head (3.8)', async () => {
+  it('lists the releases largest first, a release over its builds, the rest one row: the releases and the rest add up to the head (3.8)', async () => {
     const versions = [
       { label: '0.210.0 (2592ddf 2026-09-17)', count: 39 },
       { label: '0.5.3', count: 15 },
@@ -415,28 +415,44 @@ describe('Network board (F2 charts)', () => {
       parseFloat((li.querySelector(':scope > * [data-version-bar]') as HTMLElement).style.width);
     expect(fill(top[0])).toBe(100);
     expect(fill(top[5])).toBeCloseTo((100 * 7) / 52, 6);
-    // READ-N N10: a release's builds draw no bar of their own (one of 39 had the list's second
-    // longest bar, and the drawn bars added up to 142 under the 90): what is drawn is the head.
-    // Re-pinned on purpose (lane H6; board 13, ask 1, ruled as recommended): a build now draws
-    // its segment of its release's bar (N10's other way, "or segments of the release's bar"; the
-    // next test), never a bar of its own, so the bars drawn still add up to the head
+    // READ-N N10: a release's builds drew bars of their own (one of 39 had the list's second
+    // longest bar, and the drawn bars added up to 142 under the 90). Re-pinned on purpose (lane
+    // H6; board 13, ask 1, ruled as recommended: N10's other way, "segments of the release's
+    // bar"). What this proves, and no more: the release bars and the rest's (`data-version-bar`)
+    // add up to the head; a build draws no release bar, its fill is a segment of its release's
+    // bar, inside it (it starts at or after the release's start, ends at or before its end), the
+    // segments tiling it from its start to its end. The first segment begins where the release's
+    // bar begins, so to the eye it is a bar from zero (READ-H6 H1): the marks drawn are not said
+    // here to add up to the head.
+    const releaseEnd = fill(top[0]);
+    let end = 0;
     for (const build of builds.children) {
       expect(build.querySelector('[data-version-bar]')).toBeNull();
-      expect(build.querySelector('[data-build-segment]')).not.toBeNull();
+      const segment = build.querySelector('[data-build-segment]') as HTMLElement;
+      expect(segment).not.toBeNull();
+      const start = parseFloat(segment.style.marginLeft);
+      expect(start).toBeGreaterThanOrEqual(0);
+      // it starts where the one before it ended (the first where the release's bar starts)
+      expect(start).toBeCloseTo(end, 9);
+      end = start + parseFloat(segment.style.width);
+      expect(end).toBeLessThanOrEqual(releaseEnd + 1e-9);
     }
-    const drawn = [...list.querySelectorAll('[data-version-bar]')].map((bar) =>
+    // the last ends where the release's bar ends
+    expect(end).toBeCloseTo(releaseEnd, 9);
+    const releaseBars = [...list.querySelectorAll('[data-version-bar]')].map((bar) =>
       Number(bar.closest('li')!.children[2].textContent)
     );
-    expect(drawn.reduce((sum, n) => sum + n, 0)).toBe(90);
+    expect(releaseBars.reduce((sum, n) => sum + n, 0)).toBe(90);
   });
 
   // Lane H6 (polish batch 6; board 13, ask 1, the owner: "每个子构建在它所属主版本的条里占自己的一段
   // （39 + 6 + 3 + 3 正好拼成 51）"). A build's count is led by a bar: its own segment of its
   // release's bar, on the release's track and the list's one scale, at its place in the release's
   // bar (the builds before it, in the route's order), so the segments tile the release's bar and
-  // the last ends where it ends. It reads "this much of the release above", never a bar measured
-  // from zero against the other releases: it is not one of the bars drawn (they add up to the
-  // head), only the first starts at the track's start, and its name says whose part it is.
+  // the last ends where it ends. The first begins where the release's bar begins, so to the eye it
+  // is a bar from zero (READ-H6 H1, the owner's to judge); each other begins where the one before
+  // it ended; a segment is not one of the release bars (`data-version-bar`), and its name says
+  // whose part it is.
   it('draws each build as its segment of its release’s bar, the segments tiling it (H6)', async () => {
     server.use(
       http.get(`${API_BASE}/network/distributions`, () =>

@@ -106,12 +106,13 @@ function BarCells({
   leader: boolean;
   /**
    * A part of the row above it (a release's build): its name set in by two glyphs, and its bar
-   * its segment of the release's bar (lane H6; board 13, ask 1, ruled as recommended): on the
-   * release's track and the list's one scale, after the builds before it, so the builds' segments
-   * tile the release's bar and the last ends where it ends. It is never a bar of its own (READ-N
-   * N10: a build's bar read as a release's, and the drawn bars added up to 142 under the 90
-   * verified nodes): it is not one of the list's bars (`data-build-segment`), and its name says
-   * whose part it is.
+   * a segment of the release's bar (lane H6; board 13, ask 1, ruled as recommended: READ-N N10's
+   * other way), at its place in it: on the release's track and the list's one scale, after the
+   * builds before it, so the builds' segments tile the release's bar and the last ends where it
+   * ends. The first begins where the release's bar begins, so to the eye it is a bar from zero
+   * (READ-H6 H1); each other begins where the one before it ended. It is marked
+   * `data-build-segment`, not as one of the release bars (`data-version-bar`, which add up to the
+   * verified nodes), and its name says whose part it is.
    */
   part?: BarPart;
 }) {
