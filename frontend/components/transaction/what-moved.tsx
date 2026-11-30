@@ -395,8 +395,9 @@ function EndText({
       </div>
       {/* The fee's figure is the status strip's, its one home in the page's tier 1 (polish lane
           H2, finding 2.3): the miner's end names it, and its ribbon is the fee's look, thin and
-          dashed, never its share (closing P1-1) */}
-      {end.t !== 'miner' && (
+          dashed, never its share (closing P1-1). A fold states its sum where the rows it folds
+          state theirs (`statesAmount`; READ-J6 J3) */}
+      {end.t !== 'miner' && (end.t !== 'more' || stated) && (
         <div className="text-small">
           <Amount asset={asset} amount={end.amount} size={size} />
         </div>
@@ -589,7 +590,7 @@ function flowName(
 }
 
 /**
- * Whether an end writes its amount. Every end does, but:
+ * Whether an end writes its amount (a fold of ends as the ends it folds). Every end does, but:
  * - the giver of a deposit's flow where one holder's end states the same amount (lane W): the
  *   deposit is said once, at its cell (the board 8 proposal drew "86,002 CKB" at both ends; with
  *   the lede's that made the number three places on tx-dao-deposit);
@@ -610,12 +611,16 @@ function statesAmount(
 ): boolean {
   if (side === 'to') return true;
   if (flow.asset.kind === 'dao-deposit' && flow.to.length === 1) return false;
-  if (flow.asset.kind === 'dao-request')
-    return !(
-      (flow.from.length === 1 && flow.to.length === 1) ||
-      (end.t === 'party' &&
-        flow.to.some((e) => e.t === 'request' && e.party === end.party && e.amount === end.amount))
-    );
+  if (flow.asset.kind === 'dao-request') {
+    if (flow.from.length === 1 && flow.to.length === 1) return false;
+    // a giver whose request cell states its amount, and a fold of such givers (READ-J6 J3: the
+    // 62-holder request said "57 more parties · 32,039 CKB" on both sides)
+    const atItsCell = (e: FlowEnd): boolean =>
+      e.t === 'party'
+        ? flow.to.some((r) => r.t === 'request' && r.party === e.party && r.amount === e.amount)
+        : e.t === 'more' && e.ends.every(atItsCell);
+    return !atItsCell(end);
+  }
   return !feeOnlyFlow(flow) || onlyTheFee;
 }
 

@@ -2191,4 +2191,61 @@ describe('What moved · a Nervos DAO withdrawal request has the deposit’s shap
     ).toEqual(['request', 'request', 'request', 'request', 'request', 'more']);
     expect(to.querySelector('[data-flow-end="more"]')).toHaveTextContent(/3\smore\sparties/);
   });
+
+  // READ-J6 J3: the 62-holder request hid each shown giver's amount (said once, at the cell), yet
+  // its fold printed "57 more parties · 32,039 CKB" on both sides. A fold follows the rule of the
+  // rows it folds: its sum stands on the side where the rows state theirs
+  it('says the folded holders’ amount once, on the side where the rows say theirs (READ-J6 J3)', () => {
+    const tails = Array.from({ length: 8 }, (_, i) => `hold0${i}`);
+    draw(
+      requests(
+        [party('feepay', '-31288'), ...tails.map((t) => party(t, '0'))],
+        ...tails.map((t, i): [string, string] => [t, String(10200000000 + i)])
+      ),
+      '31288',
+      tails.map((t, i) => daoCell(t, String(10200000000 + i)))
+    );
+    const request = screen.getByTestId('tx-what-moved').querySelector('[data-flow="dao-request"]')!;
+    const fold = (side: string) =>
+      request.querySelector(`[data-flow-side="${side}"] [data-flow-end="more"]`)!;
+    expect(fold('from')).toHaveTextContent(/^3\smore\sparties\sexpand$/);
+    expect(fold('from').querySelector('[data-ckb-amount]')).toBeNull();
+    expect(fold('to').querySelector('[data-ckb-amount]')).not.toBeNull();
+    expect(fold('to')).toHaveTextContent('306 CKB');
+  });
+
+  // the same rule wherever a side's rows leave their amount unsaid: eight payers of a fee beside a
+  // token that changed hands state no figure (READ-W W8), nor does their fold
+  it('folds a fee’s payers without a figure where the payers state none', () => {
+    const dragon = (delta: string): ItemDelta => ({
+      kind: 'token',
+      typeScriptHash: `0x${'d7'.repeat(32)}`,
+      delta,
+      symbol: 'DRAGON',
+      decimals: 8,
+    });
+    const payers = Array.from({ length: 8 }, (_, i) => party(`pay00${i}`, String(-(1000 + i))));
+    stubChartWidth(1000);
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={activity(
+          [
+            party('acpcel', '0', [dragon('5000')], 'Anyone-Can-Pay Lock'),
+            party('sender', '0', [dragon('-5000')]),
+            ...payers,
+          ],
+          { recognizedTypes: [ITEM_TYPE.xudt] }
+        )}
+        fee={String(payers.reduce((s, p) => s - Number(p.ckbDelta), 0))}
+        compensation={null}
+        inputs={NO_REQUEST_INPUTS}
+      />
+    );
+    const from = screen
+      .getByTestId('tx-what-moved')
+      .querySelector('[data-flow="ckb"] [data-flow-side="from"]')!;
+    expect(from.querySelectorAll('[data-flow-end="party"] [data-ckb-amount]')).toHaveLength(0);
+    expect(from.querySelector('[data-flow-end="more"] [data-ckb-amount]')).toBeNull();
+  });
 });
