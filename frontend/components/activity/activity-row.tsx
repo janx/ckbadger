@@ -63,7 +63,7 @@ import { useClockText, Utc8Age, Utc8Date } from '@/components/ui/utc8-date';
 import { FoldToggle } from '@/components/ui/fold-toggle';
 import { unitNode } from '@/components/ui/units';
 import { NoBreak } from '@/components/ui/no-break';
-import { windowWords, type ReadWindow } from '@/lib/activity-runs';
+import { countWindowWords, type CountWindow } from '@/lib/figure-window';
 import { ShortId } from '@/components/ui/short-id';
 import { ROW_LINE_PX, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { WIDEST_AGE, WIDEST_BLOCK_NUMBER, WIDEST_TX_VALUE_SUMMARY } from '@/lib/list-bounds';
@@ -2123,11 +2123,11 @@ export function FoldedActivityRow({
    * The window its counts are of (`readWindow`): given for a kind said once whose rows go on past
    * the read, where the rows counted are whole blocks (the home feed, lane A6, the owner's ruling on
    * board 11's ask 1 as recommended), which counts every row of its key counted, from the oldest
-   * row to the newest. Its counts say it, in the window's words (`windowWords`: "247 transactions in
+   * row to the newest. Its counts say it, in the window's words (`countWindowWords`: "247 transactions in
    * 56m 7s", "10 transactions in 1 block"), in place of "so far": with the window said they are
    * whole, of it. Only on a run that is not final, on a feed that goes onward.
    */
-  span?: ReadWindow;
+  span?: CountWindow;
 } & (
   | {
       open: boolean;
@@ -2193,13 +2193,13 @@ export function FoldedActivityRow({
   const toggle =
     'onward' in way ? (
       // the count, a way onward to the list where the run opens: "17 transactions →"; with its
-      // window, "247 transactions in 56m 7s →", the window one unit in its words (`windowWords`)
+      // window, "247 transactions in 56m 7s →", the window one unit in its words (`countWindowWords`)
       <Link href={way.onward} look="onward" data-role="run-onward">
         {unitNode(transactions)}
         {span !== undefined && (
           <>
             {' '}
-            <NoBreak data-role="run-window">{windowWords(span)}</NoBreak>
+            <NoBreak data-role="run-window">{countWindowWords(span)}</NoBreak>
           </>
         )}
       </Link>

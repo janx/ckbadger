@@ -14,7 +14,6 @@ import {
   runSenders,
   runTokens,
   wholeBlockRows,
-  windowWords,
   type RunSubject,
 } from '@/lib/activity-runs';
 import { partyIds } from '@/lib/activity-parties';
@@ -618,7 +617,7 @@ describe('the rule on the live feeds', () => {
 // row's block time to the newest's; never an estimate. Re-pinned on purpose (lane A6's fix round):
 // it takes the rows counted and refuses a row timed outside the window. Re-pinned on purpose again
 // (lane A6's second fix round): it is the rows' span AND the blocks they lie in (`readWindow`, it
-// was `readWindowMs`, the span alone), so a window of no length is said in blocks (`windowWords`).
+// was `readWindowMs`, the span alone), so a window of no length is said in blocks (`countWindowWords`, lib/figure-window.ts).
 describe('readWindow: the window of the rows counted', () => {
   const row = (txHash: string, blockNumber: number | null, timestamp: string | null) => ({
     txHash,
@@ -688,28 +687,9 @@ describe('readWindow: the window of the rows counted', () => {
   });
 });
 
-// Lane A6's second fix round: the window's words, in one place. A window of some length is said in
-// the site's one duration form, cut ("in 56m 7s"); a window of no length (one block, or blocks of
-// one time) is said in blocks, the one exact unit there is ("in 1 block"): its rows did not fall in
-// no time, they fell in one block's interval. The duration form prints "0ms" for no length (its
-// under-a-second form), which the row printed before this round.
-describe('windowWords: what a window is said as', () => {
-  it('says a window of some length in the duration form, and one of no length in blocks', () => {
-    expect(windowWords({ ms: 3_367_400, blocks: 9 })).toBe('in 56m 7s');
-    expect(windowWords({ ms: 8000, blocks: 2 })).toBe('in 8s');
-    expect(windowWords({ ms: 0, blocks: 1 })).toBe('in 1 block');
-    expect(windowWords({ ms: 0, blocks: 2 })).toBe('in 2 blocks');
-  });
-
-  it('refuses a window of no length in no block, or of some length in one block', () => {
-    expect(() => windowWords({ ms: 0, blocks: 0 })).toThrow(
-      'a window of 0 ms in 0 blocks is no window'
-    );
-    expect(() => windowWords({ ms: 5, blocks: 1 })).toThrow(
-      'a window of 5 ms in 1 block is no window'
-    );
-  });
-});
+// Lane A6's second fix round wrote a count's window words here (`windowWords`); the fourth (READ-A6
+// A5) moved them beside the site's figure-window words, in lib/figure-window.ts, under a name of
+// their own (`countWindowWords`): their tests are in __tests__/lib/figure-window.test.tsx.
 
 // Lane A6's fix round (the lead's reading: "193 transactions in 1h 17m" was 1 to 5 short in 42 % of
 // reads): the route answers the newest rows in chain order and stops at the count asked, so a full

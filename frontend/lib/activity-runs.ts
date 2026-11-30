@@ -73,8 +73,7 @@
 
 import { TAG_INPUT, type PartyId } from '@/lib/api';
 import { formatBlockNumber } from '@/lib/format-block';
-import { countNoun, groupCount } from '@/lib/format-count';
-import { formatDurationMs } from '@/lib/utils';
+import type { CountWindow } from '@/lib/figure-window';
 
 /** What a feed knows of a row, to compare it with its neighbours. */
 export interface RunSubject {
@@ -170,22 +169,10 @@ export function runSenders(subjects: readonly RunSubject[]): number {
 }
 
 /**
- * The window of the rows a feed counts (lane A6, the owner's ruling on board 11's ask 1, as
- * recommended): the span of their blocks' times, from the earliest to the latest in milliseconds,
- * exact, and the blocks the rows lie in. On the home feed the rows are whole blocks
- * (`wholeBlockRows`), and a kind said once with members among them counts those (`kindCount`): every
- * row of its kind in the counted blocks, so every one timed in this window but for a block outside
- * them timed inside it (see `wholeBlockRows`). Its row says the window (`windowWords`: "247
- * transactions in 56m 7s").
- */
-export interface ReadWindow {
-  ms: number;
-  blocks: number;
-}
-
-/**
- * The window of the rows counted (`ReadWindow`), read from the rows' own blocks and times, never
- * estimated: the span from the earliest block time to the latest (lane A6's fourth fix round,
+ * The window of the rows a feed counts (`CountWindow`, lib/figure-window.ts, whose
+ * `countWindowWords` says it: "247 transactions in 56m 7s"; lane A6, the owner's ruling on board
+ * 11's ask 1, as recommended), read from the rows' own blocks and times, never estimated: the span
+ * from the earliest block time to the latest (lane A6's fourth fix round,
  * READ-A6 A2: CKB accepts a block timed below its parent's, above the median of the last 37; such a
  * block is chain data, so no time order is checked and none refused; whenever times run forward the
  * span is the oldest row's time to the newest's). Refused, naming the row: a row with no block time
@@ -193,7 +180,7 @@ export interface ReadWindow {
  */
 export function readWindow(
   rows: readonly { txHash: string; blockNumber: number | null; timestamp: string | null }[]
-): ReadWindow {
+): CountWindow {
   if (rows.length === 0) throw new Error('a read of no rows has no window');
   const blocks = new Set<number>();
   let earliest = Infinity;
@@ -214,23 +201,6 @@ export function readWindow(
     latest = Math.max(latest, at);
   }
   return { ms: latest - earliest, blocks: blocks.size };
-}
-
-/**
- * What a window is said as, the one place its words are written (lane A6's second fix round): a
- * window of some length in the site's one duration form, cut ("in 56m 7s"); a window of no length
- * (one block, or blocks of one time) in blocks, the one exact unit there is ("in 1 block", "in 2
- * blocks"): its rows fell in one block's interval, not in no time, and the duration form's "0ms"
- * was a false precision. A window of no block, or of some length within one block, is no window:
- * refused.
- */
-export function windowWords(window: ReadWindow): string {
-  const { ms, blocks } = window;
-  if (blocks < 1 || (ms > 0 && blocks < 2))
-    throw new Error(`a window of ${ms} ms in ${blocks} ${countNoun(blocks, 'block')} is no window`);
-  return ms > 0
-    ? `in ${formatDurationMs(ms)}`
-    : `in ${groupCount(blocks)} ${countNoun(blocks, 'block')}`;
 }
 
 /** A row of the latest read, where it stands on chain: its block and its place in it. */
@@ -285,7 +255,7 @@ export function wholeBlockRows(read: readonly ChainRow[], full: boolean): number
  * What a kind said once counts, and in which words: the one rule a kind (lane A6's third fix round,
  * the lead's decision). Its members are its rows read, newest first; `inWhole` says whether a row
  * lies in whole blocks (`wholeBlockRows`). A kind with members in whole blocks counts THOSE (its
- * senders and tokens over them too) and says their window (`windowWords`): its members in the cut
+ * senders and tokens over them too) and says their window (`countWindowWords`): its members in the cut
  * block are outside the window, uncounted, members of its row as every unread older one is. A kind
  * whose every member read lies in the cut block has no window to name: it counts the members read
  * "so far", main's words, an open count. Whole blocks are the newest rows of a read, so the members
