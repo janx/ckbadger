@@ -885,39 +885,115 @@ pub enum DaoPhaseResponse {
     },
 }
 
-/// The one reading of a Nervos DAO cell's phase on the transaction detail:
-/// the indexer's rule (`DaoParser::parse_dao_state`, which the bulk build, the
-/// live DAO writer and the cell page's data decode read). `None` for a cell
-/// whose type is not the Nervos DAO (its class is `cell_type`'s, the one class
-/// vocabulary); for a Nervos DAO cell any data but 8 bytes is no phase the DAO
-/// knows: refused with the cell's out point.
+/// What a Nervos DAO cell's phase is read from on the transaction detail.
+pub(crate) enum DaoPhaseSource<'a> {
+    /// The cell's own data, where the route holds it already: a committed
+    /// transaction's outputs (its `outputs_data`) and every cell of a pending one
+    /// (the pool resolver's).
+    Data(&'a [u8]),
+    /// A committed transaction's consumed cell: the indexer's record of it in the
+    /// domain store, a deposit by its out point (`dao_deposits`) and a withdrawal
+    /// request by its own (`dao_by_withdraw_tx`, then its deposit's record for the
+    /// block). The indexer decided both with `DaoParser` from the same data when
+    /// the cell was created, and checks a request's data against its deposit's
+    /// block (`apply_withdraw_request`). The stored cell payload keeps the data's
+    /// size and hash only, and reading the cell's creating transaction from the
+    /// node store cost about 150 ms a cell (lane J6, fourth round: the 62-holder
+    /// request took 13 s); these are point reads of ckbadger's own store.
+    Recorded(&'a ckbadger_store::CkbadgerStore),
+}
+
+/// The one reading of a Nervos DAO cell's phase on the transaction detail,
+/// its inputs, outputs and pending cells alike. `None` for a cell whose type is
+/// not the Nervos DAO (its class is `cell_type`'s, the one class vocabulary).
+/// From data: the indexer's rule (`DaoParser::parse_dao_state`, which the bulk
+/// build, the live DAO writer and the cell page's data decode read), any data
+/// but 8 bytes refused. From the records: a Nervos DAO cell the store records
+/// neither as a deposit nor as a request, or as both, is a broken invariant (the
+/// indexer refuses the same, `DAO-typed input resolves to no lifecycle entry`),
+/// refused with the cell's out point, never answered "no phase".
 pub(crate) fn dao_phase(
     cell_type: Option<&str>,
-    data: &[u8],
-    out_point: &str,
+    source: DaoPhaseSource<'_>,
+    tx_hash: &[u8],
+    index: u32,
 ) -> Result<Option<DaoPhaseResponse>, ApiRouteError> {
     use ckbadger_indexer::parser::dao::{DaoParser, DaoState};
     use ckbadger_indexer::parser::registry::ProtocolScript;
     if cell_type != Some(ProtocolScript::Dao.slug()) {
         return Ok(None);
     }
-    match DaoParser::parse_dao_state(data) {
-        Some(DaoState::Deposit) => Ok(Some(DaoPhaseResponse::Deposit)),
-        Some(DaoState::WithdrawRequest) => {
-            let block = DaoParser::parse_deposit_block_number(data).ok_or_else(|| {
+    let out_point = format!("0x{}:{index}", hex::encode(tx_hash));
+    let withdrawing = |block: u64| DaoPhaseResponse::Withdrawing {
+        deposit_block: block.to_string(),
+    };
+    match source {
+        DaoPhaseSource::Data(data) => match DaoParser::parse_dao_state(data) {
+            Some(DaoState::Deposit) => Ok(Some(DaoPhaseResponse::Deposit)),
+            Some(DaoState::WithdrawRequest) => {
+                let block = DaoParser::parse_deposit_block_number(data).ok_or_else(|| {
+                    ApiError::internal(format!(
+                        "Nervos DAO cell {out_point}: 8 bytes of data read no deposit block"
+                    ))
+                })?;
+                Ok(Some(withdrawing(block)))
+            }
+            None => Err(ApiError::internal(format!(
+                "Nervos DAO cell {out_point} holds {} bytes of data: a deposit holds 8 zero \
+                 bytes, a withdrawing cell 8 bytes naming its deposit's block",
+                data.len()
+            ))),
+        },
+        DaoPhaseSource::Recorded(store) => {
+            let index = i16::try_from(index).map_err(|_| {
                 ApiError::internal(format!(
-                    "Nervos DAO cell {out_point}: 8 bytes of data read no deposit block"
+                    "Nervos DAO cell {out_point}: its index exceeds a stored out point's"
                 ))
             })?;
-            Ok(Some(DaoPhaseResponse::Withdrawing {
-                deposit_block: block.to_string(),
-            }))
+            let read = |e: anyhow::Error| {
+                ApiError::internal(format!(
+                    "Nervos DAO cell {out_point}: its record could not be read: {e:#}"
+                ))
+            };
+            let key = ckbadger_store::keys::encode_outpoint(tx_hash, index);
+            let as_deposit = store.get_dao_deposit(&key).map_err(read)?;
+            let as_request = store
+                .get_dao_deposit_by_withdraw_tx(tx_hash, index)
+                .map_err(read)?;
+            match (as_deposit, as_request) {
+                (Some(_), None) => Ok(Some(DaoPhaseResponse::Deposit)),
+                (None, Some(deposit_key)) => {
+                    let (deposit_tx, deposit_index) =
+                        ckbadger_store::keys::decode_outpoint(&deposit_key);
+                    let deposit = format!("0x{}:{deposit_index}", hex::encode(deposit_tx));
+                    let entry = store
+                        .get_dao_deposit(&deposit_key)
+                        .map_err(read)?
+                        .ok_or_else(|| {
+                            ApiError::internal(format!(
+                                "Nervos DAO cell {out_point} is recorded as the withdrawal \
+                                 request of deposit {deposit}, which has no record"
+                            ))
+                        })?;
+                    let block = u64::try_from(entry.deposit_block_number).map_err(|_| {
+                        ApiError::internal(format!(
+                            "Nervos DAO cell {out_point}: its deposit {deposit} is recorded at \
+                             block {}",
+                            entry.deposit_block_number
+                        ))
+                    })?;
+                    Ok(Some(withdrawing(block)))
+                }
+                (None, None) => Err(ApiError::internal(format!(
+                    "Nervos DAO cell {out_point} is consumed here, and the store records it \
+                     neither as a deposit nor as a withdrawal request"
+                ))),
+                (Some(_), Some(_)) => Err(ApiError::internal(format!(
+                    "Nervos DAO cell {out_point} is recorded both as a deposit and as a \
+                     withdrawal request"
+                ))),
+            }
         }
-        None => Err(ApiError::internal(format!(
-            "Nervos DAO cell {out_point} holds {} bytes of data: a deposit holds 8 zero bytes, \
-             a withdrawing cell 8 bytes naming its deposit's block",
-            data.len()
-        ))),
     }
 }
 
@@ -2265,12 +2341,9 @@ fn build_inputs_outputs_from_pool_tx(
                 super::transaction_structure::cell_type(read_network, type_script.as_ref())?;
             let dao_phase = dao_phase(
                 Some(&cell_type),
-                &cell.data,
-                &format!(
-                    "0x{}:{}",
-                    hex::encode(input.previous_tx_hash),
-                    input.previous_output_index
-                ),
+                DaoPhaseSource::Data(&cell.data),
+                &input.previous_tx_hash,
+                input.previous_output_index,
             )?;
             Ok(TransactionInputResponse {
                 lock_args_decoded: None,
@@ -2371,8 +2444,14 @@ fn build_inputs_outputs_from_pool_tx(
 
                 let dao_phase = dao_phase(
                     cell_type.as_deref(),
-                    &cell.data,
-                    &format!("0x{}:{output_index}", hex::encode(resolved.tx_hash)),
+                    DaoPhaseSource::Data(&cell.data),
+                    &resolved.tx_hash,
+                    u32::try_from(output_index).map_err(|_| {
+                        ApiError::internal(format!(
+                            "pending transaction 0x{} has an output index {output_index} past u32",
+                            hex::encode(resolved.tx_hash)
+                        ))
+                    })?,
                 )?;
                 Ok(TransactionOutputResponse {
                     display: None,
@@ -2627,67 +2706,58 @@ fn build_inputs_outputs_from_ckb(
             } else {
                 None
             };
-            let has_display =
-                super::transaction_cells::has_display(read_network, type_script.as_ref())
-                    .map_err(|e| ApiError::internal(format!("{input_context}: {e}")))?;
-            let is_dao = cell_type.as_deref()
-                == Some(ckbadger_indexer::parser::registry::ProtocolScript::Dao.slug());
-            // The consumed cell's data and its own witness: the stored payload keeps the data's
-            // size and hash only, so they are the creating transaction's in the node store, read
-            // once where a reading needs them (an item's display; a Nervos DAO cell's phase, lane
-            // J6 second fix round), and not for another cell
-            let creating = if has_display || is_dao {
-                let hash: [u8; 32] = prev_tx_hash_bytes
-                    .as_slice()
-                    .try_into()
-                    .expect("validated input hash");
-                let previous = reader
-                    .get_transaction(&hash)
-                    .map_err(ApiError::node_store)?
-                    .ok_or_else(|| {
-                        ApiError::internal(format!(
-                            "missing CKB RocksDB input transaction while {input_context}"
-                        ))
-                    })?;
-                let data = previous
-                    .outputs_data()
-                    .get(prev_index as usize)
-                    .ok_or_else(|| {
-                        ApiError::internal(format!(
-                            "missing CKB RocksDB input data while {input_context}"
-                        ))
-                    })?
-                    .raw_data();
-                // The witness at the consumed cell's own index in the transaction that created
-                // it: the one read's (a `.cell` name's records).
-                let own_witness = previous
-                    .witnesses()
-                    .get(prev_index as usize)
-                    .map(|witness| witness.raw_data());
-                Some((data, own_witness))
-            } else {
-                None
-            };
-            let display = match &creating {
-                Some((data, own_witness)) if has_display => super::transaction_cells::from_parts(
-                    core_store,
-                    read_network,
-                    type_script.as_ref(),
-                    data,
-                    super::transaction_cells::ProtocolRead::OwnWitness(own_witness.as_deref()),
-                    true,
-                )
-                .map_err(|e| ApiError::internal(format!("{input_context} display: {e:#}")))?,
-                _ => None,
-            };
-            let dao_phase = match &creating {
-                Some((data, _)) => dao_phase(
-                    cell_type.as_deref(),
-                    data,
-                    &format!("{prev_tx_hash_hex}:{prev_index}"),
-                )?,
-                None => None,
-            };
+            let display =
+                if super::transaction_cells::has_display(read_network, type_script.as_ref())
+                    .map_err(|e| ApiError::internal(format!("{input_context}: {e}")))?
+                {
+                    let hash: [u8; 32] = prev_tx_hash_bytes
+                        .as_slice()
+                        .try_into()
+                        .expect("validated input hash");
+                    let previous = reader
+                        .get_transaction(&hash)
+                        .map_err(ApiError::node_store)?
+                        .ok_or_else(|| {
+                            ApiError::internal(format!(
+                                "missing CKB RocksDB input transaction while {input_context}"
+                            ))
+                        })?;
+                    let data = previous
+                        .outputs_data()
+                        .get(prev_index as usize)
+                        .ok_or_else(|| {
+                            ApiError::internal(format!(
+                                "missing CKB RocksDB input data while {input_context}"
+                            ))
+                        })?
+                        .raw_data();
+                    // The witness at the consumed cell's own index in the
+                    // transaction that created it: the one read's (a `.cell`
+                    // name's records).
+                    let own_witness = previous
+                        .witnesses()
+                        .get(prev_index as usize)
+                        .map(|witness| witness.raw_data());
+                    super::transaction_cells::from_parts(
+                        core_store,
+                        read_network,
+                        type_script.as_ref(),
+                        &data,
+                        super::transaction_cells::ProtocolRead::OwnWitness(own_witness.as_deref()),
+                        true,
+                    )
+                    .map_err(|e| ApiError::internal(format!("{input_context} display: {e:#}")))?
+                } else {
+                    None
+                };
+            // a consumed Nervos DAO cell's phase is the indexer's record of it (no read of
+            // its creating transaction: lane J6, fourth round)
+            let dao_phase = dao_phase(
+                cell_type.as_deref(),
+                DaoPhaseSource::Recorded(core_store),
+                &prev_tx_hash_bytes,
+                prev_index,
+            )?;
 
             Ok(TransactionInputResponse {
                 lock_args_decoded: None,
@@ -2836,8 +2906,11 @@ fn build_inputs_outputs_from_ckb(
                 .map_err(|e| ApiError::internal(format!("{output_context} display: {e:#}")))?;
                 let dao_phase = dao_phase(
                     cell_type.as_deref(),
-                    &data,
-                    &format!("0x{}:{output_idx}", hex::encode(&tx_hash)),
+                    DaoPhaseSource::Data(&data),
+                    &tx_hash,
+                    u32::try_from(output_idx).map_err(|_| {
+                        ApiError::internal(format!("{output_context}: output index past u32"))
+                    })?,
                 )?;
 
                 Ok(TransactionOutputResponse {
