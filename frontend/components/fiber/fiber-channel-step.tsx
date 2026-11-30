@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import { isAwaited } from '@/lib/query-state';
 import Link from '@/components/ui/link';
 import { TxStructure, type TxContinuity } from '@/components/transaction/tx-structure';
+import type { CellTileData } from '@/components/ui/cell-tile';
 import { Connector } from '@/components/ui/connector';
 import { cellTiles, sheetTotals } from '@/components/transaction/transaction-cell-tiles';
 import { api, type ScriptPair, type TransactionDetail } from '@/lib/api';
@@ -148,11 +149,21 @@ export function FiberChannelStep({
         </p>
       );
     } else {
+      // The channel cell is named by its role where a plain cell says "CKB", so its tile no longer
+      // says what its plain key says (`plainCkbKey`: everything a plain CKB cell's tile says): it
+      // keeps its own tile and is never a row of a group (polish lane F6, F6-2). A Fiber lock's
+      // cell is plain CKB by the rule (no type, no data); on mainnet none stands beside a cell of
+      // its own lock, whose args are the channel's own.
+      const named = (tile: CellTileData, role: string): CellTileData => ({
+        ...tile,
+        content: role,
+        plainKey: null,
+      });
       const inputs = tiles.inputs.map((tile, index) =>
-        index === spentIndex ? { ...tile, content: consumes!.role } : tile
+        index === spentIndex ? named(tile, consumes!.role) : tile
       );
       const outputs = tiles.outputs.map((tile, index) =>
-        carries && index === carries.index ? { ...tile, content: carries.role } : tile
+        carries && index === carries.index ? named(tile, carries.role) : tile
       );
       const continuity: TxContinuity[] =
         consumes && carries
@@ -180,6 +191,11 @@ export function FiberChannelStep({
             continuity={continuity}
             meOut={carries ? `out:${carries.index}` : undefined}
             onward="the channel, onward"
+            // Polish lane F6, F6-2 (lane U's question 3, ruled as recommended): a run of plain CKB
+            // cells of one owner is one group, by the transaction page's one rule and component
+            // (an opening transaction consumes each party's own plain cells side by side). The
+            // step draws every cell (no fold), so no fold and no fill come with it.
+            groupPlainCells
           />
           <div
             data-step-box=""

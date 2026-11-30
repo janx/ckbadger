@@ -162,8 +162,9 @@ export interface TxStructureProps {
   /**
    * Lane U, U2 (board 10, ask 4, the owner's ruling for the transaction page): each sheet draws a
    * run of plain CKB cells of one owner as one group (`sheetItems`, `CellGroup`). The transaction
-   * page asks for it; every other page that draws the sheets (a cell's transactions, a Fiber
-   * channel's steps) draws a tile a cell, as before.
+   * page asks for it, and a Fiber channel's steps (polish lane F6, F6-2: an opening transaction
+   * consumes each party's own plain cells side by side); a cell's transactions draw a tile a
+   * cell, as before.
    */
   groupPlainCells?: boolean;
 }

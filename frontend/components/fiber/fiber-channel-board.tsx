@@ -341,7 +341,7 @@ function receivedLines(channel: FiberChannelDetail, stage: Stage | undefined): R
 type Split = { party: Party; amount: bigint }[];
 
 /**
- * What moved inside the channel, in one sentence (the readability plan's P4: "the Fiber channel
+ * In and out of the channel, in one sentence (the readability plan's P4: "the Fiber channel
  * page states what moved in a sentence"), from the stages' own party flows (the API's figures,
  * the ones the split bars draw): what each party put in at the open and, once the channel paid
  * out, what each got back at the close or the settlement, each party's figures as the chain shows
@@ -878,8 +878,12 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
         </section>
 
         <div className="mt-16 flex flex-col gap-[72px]">
+          {/* Named for what it shows (polish lane F6, F6-1; board 12, ask 6 (5); the closing
+              review's B7): the CKB each party put into the channel and got back out of it. It
+              was "What moved inside the channel", under a lede that says the payments inside
+              never touch the chain. */}
           {(opened || live) && (
-            <DetailSection title="What moved inside the channel">
+            <DetailSection title="In and out of the channel">
               {live && tracked && <LiveCommitment channel={channel} commitment={tracked} />}
               {opened && (
                 <div className={live ? 'mt-3.5' : undefined}>

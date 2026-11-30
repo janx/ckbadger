@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { render, screen } from '../utils/test-utils';
 import { FiberSplitBar } from '@/components/fiber/fiber-split-bar';
 
-describe('FiberSplitBar (What moved inside the channel, FF-C3)', () => {
+describe('FiberSplitBar (In and out of the channel, FF-C3)', () => {
   it('splits one bar by the two exact amounts, first party grey, second jade', () => {
     const { container } = render(
       <FiberSplitBar
