@@ -176,6 +176,26 @@ it('titles an object whose content states an id "collection #number", the id in 
   expect(header.contains(h1)).toBe(true);
   // the page's sentences name it by the same name
   expect(await screen.findByLabelText('Nervape 3x #2,730 cell versions')).toBeInTheDocument();
+  // lane D6's fix round (READ-D6 D3): the DNA heading writes the number in the title's one form
+  expect(
+    await screen.findByRole('heading', { name: /^DNA \d+\sbytes? · \d+\sgenes? · #2,730$/ })
+  ).toBeInTheDocument();
+});
+
+// lane D6's fix round (READ-D6 D3): an `id` the content states as text is no number: the title
+// keeps the collection's name (no "#"), and the DNA heading still states the id, quoted (a
+// fixture: no live object's id is text)
+it('keeps the collection’s name for a text id and states the id in the DNA heading', async () => {
+  vi.spyOn(api, 'getObjectGenetics').mockResolvedValue({
+    ...nervape3xGenetics,
+    number: null,
+    idText: 'A1',
+  });
+  render(<SporeDetailPage sporeId={NERVAPE3X_ID} />);
+  await screen.findByRole('heading', { level: 1, name: 'Nervape 3x' });
+  expect(
+    await screen.findByRole('heading', { name: /^DNA \d+\sbytes? · \d+\sgenes? · id “A1”$/ })
+  ).toBeInTheDocument();
 });
 
 // Re-pinned on purpose (readability R8, lane p-assets; renamed, it was "opens with one hero

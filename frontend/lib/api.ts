@@ -2155,7 +2155,13 @@ export type CurrentPattern =
     };
 export interface ObjectGenetics {
   dnaHex: string | null;
+  /** The content's `id` where it is a JSON integer of 64 bits, an exact decimal: the object's number. */
   number: string | null;
+  /**
+   * The content's `id` where it is a JSON string, as it stands (lane D6's fix round, READ-D6 D3):
+   * no number, stated quoted in the DNA heading; null for every other shape.
+   */
+  idText: string | null;
   cachedVmTraits: {
     status: 'decoded' | 'failed' | 'pending' | 'notDob';
     decodedAt: string | null;

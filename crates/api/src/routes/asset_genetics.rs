@@ -319,32 +319,52 @@ pub(crate) fn spore_content(
     ensure!(parsed.spore_id == id, "Spore payload ID differs from index");
     Ok(parsed)
 }
-/// A DOB object's DNA and its number. The number is the `id` the minter wrote beside the DNA in a
-/// JSON content (the DOB protocols define no number; polish lane D6, D6-1, board 12, ask 1, ruled
-/// (a): the content's `id` is the object's number), where that `id` is a JSON integer in 64 bits,
-/// as an exact decimal string. Any other `id` is no number: a string (it was sent as it stood, in
-/// the same field and form as an integer, so `"2730"` and `2730` read alike and no reader could
-/// write a number without reading a string as one), a float, an integer past 64 bits (which
-/// `serde_json` reads as a float), or anything else.
-fn item_dna_number(content_type: &str, content: &[u8]) -> (Option<String>, Option<String>) {
+/// What a DOB object's content states: its DNA, and the `id` the minter wrote beside it (the DOB
+/// protocols define no number; polish lane D6, D6-1, board 12, ask 1, ruled (a): the content's `id`
+/// is the object's number). The one reading of a content's `id` for every route that states it
+/// (the object's genetics, its collection's gallery, search).
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct DnaId {
+    /// The DNA as `0x` hex, where the content yields one.
+    pub dna: Option<String>,
+    /// The `id` where it is a JSON integer of 64 bits (`u64` or `i64`), as an exact decimal string:
+    /// the object's number.
+    pub number: Option<String>,
+    /// The `id` where it is a JSON string, as it stands (lane D6's fix round, READ-D6 D3): no
+    /// number (it was sent in `number`, so `"2730"` and `2730` read alike and no reader could write
+    /// a number without reading a string as one), stated in a field of its own so the page still
+    /// says what the content says.
+    pub id_text: Option<String>,
+}
+
+/// [`DnaId`] of a content: nothing but for a DOB content type (`dob/0`, `dob/1`); its `id` read
+/// from the content parsed as JSON, an integer as `number`, a string as `id_text`, and every other
+/// shape (a float, an integer past 64 bits, which `serde_json` reads as a float, `null`, a bool,
+/// an array, an object, no `id`, a content that is no JSON object) neither.
+pub(crate) fn item_dna_id(content_type: &str, content: &[u8]) -> DnaId {
     if !matches!(
         ckbadger_indexer::sync::dob_decode_worker::parse_dob_version_from_content_type(
             content_type
         ),
         Some(0 | 1)
     ) {
-        return (None, None);
+        return DnaId::default();
     }
     let dna = ckbadger_indexer::parser::media_source::parse_dna_hex_from_content(content)
         .map(|s| format!("0x{s}"));
-    let number = serde_json::from_slice::<Value>(content)
+    let id = serde_json::from_slice::<Value>(content)
         .ok()
-        .and_then(|v| v.get("id").cloned())
-        .and_then(|v| match v {
-            Value::Number(n) if n.is_u64() || n.is_i64() => Some(n.to_string()),
-            _ => None,
-        });
-    (dna, number)
+        .and_then(|v| v.get("id").cloned());
+    let (number, id_text) = match id {
+        Some(Value::Number(n)) if n.is_u64() || n.is_i64() => (Some(n.to_string()), None),
+        Some(Value::String(text)) => (None, Some(text)),
+        _ => (None, None),
+    };
+    DnaId {
+        dna,
+        number,
+        id_text,
+    }
 }
 async fn object(State(state): State<Arc<AppState>>, Path(raw): Path<String>) -> ApiResult<Value> {
     tokio::task::spawn_blocking(move || object_read(state, raw))
@@ -369,10 +389,14 @@ fn object_read(state: Arc<AppState>, raw: String) -> ApiResult<Value> {
             Some(0 | 1)
         ) {
             return Ok(
-                json!({"dnaHex":null,"number":null,"cachedVmTraits":{"status":"notDob","decodedAt":null,"traits":[],"source":"cachedVm","originalDecoderHashRecorded":false},"currentPattern":{"status":"notDob","steps":[]}}),
+                json!({"dnaHex":null,"number":null,"idText":null,"cachedVmTraits":{"status":"notDob","decodedAt":null,"traits":[],"source":"cachedVm","originalDecoderHashRecorded":false},"currentPattern":{"status":"notDob","steps":[]}}),
             );
         }
-        let (dna, number) = item_dna_number(&parsed.content_type, &parsed.content);
+        let DnaId {
+            dna,
+            number,
+            id_text,
+        } = item_dna_id(&parsed.content_type, &parsed.content);
         let bytes = dna
             .as_ref()
             .map(|d| hex::decode(d.trim_start_matches("0x")))
@@ -384,7 +408,7 @@ fn object_read(state: Arc<AppState>, raw: String) -> ApiResult<Value> {
             .transpose()?
             .flatten();
         Ok(
-            json!({"dnaHex":dna,"number":number,"cachedVmTraits":cached_traits(&state,&id)?,"currentPattern":current_pattern(&state,cluster.as_ref(),bytes.as_deref())?}),
+            json!({"dnaHex":dna,"number":number,"idText":id_text,"cachedVmTraits":cached_traits(&state,&id)?,"currentPattern":current_pattern(&state,cluster.as_ref(),bytes.as_deref())?}),
         )
     })();
     ok(result.map_err(|e| ApiError::internal(format!("spore=0x{}: {e:#}", hex::encode(id))))?)
@@ -577,7 +601,9 @@ fn gallery_read(
         })?;
         let parsed = spore_content(network, &state, &item_id)
             .map_err(|e| ApiError::internal(format!("{e:#}")))?;
-        let (dna, number) = item_dna_number(&parsed.content_type, &parsed.content);
+        // the gallery's rows name an object by its number (else its short id): a text id is the
+        // object page's to state
+        let DnaId { dna, number, .. } = item_dna_id(&parsed.content_type, &parsed.content);
         let versions =
             asset_history::checked_versions(&state, &item_id, NftLifecycleStandard::Spore)?;
         let current = versions
@@ -687,12 +713,16 @@ mod tests {
     #[test]
     fn dna_number_extraction_requires_dob_content_type() {
         assert_eq!(
-            super::item_dna_number("image/svg+xml", b"00aabb"),
-            (None, None)
+            super::item_dna_id("image/svg+xml", b"00aabb"),
+            super::DnaId::default()
         );
         assert_eq!(
-            super::item_dna_number("dob/0", br#"{"id":18446744073709551615,"dna":"00aabb"}"#),
-            (Some("0x00aabb".into()), Some("18446744073709551615".into()))
+            super::item_dna_id("dob/0", br#"{"id":18446744073709551615,"dna":"00aabb"}"#),
+            super::DnaId {
+                dna: Some("0x00aabb".into()),
+                number: Some("18446744073709551615".into()),
+                id_text: None,
+            }
         );
     }
 
@@ -701,22 +731,43 @@ mod tests {
     /// `id` is no number. A string was sent as it stood, in the same field and form as an integer
     /// (`"2730"` for both `2730` and `"2730"`), so no reader could write a number without reading a
     /// string as one; a float or an integer past 64 bits (which `serde_json` reads as a float) was
-    /// already none.
+    /// already none. Lane D6's fix round (READ-D6 D3): a string `id` is stated in a field of its
+    /// own (`id_text`), as it stands; every other shape is neither.
     #[test]
     fn dna_number_is_the_content_id_only_where_it_is_a_json_integer() {
-        let number = |content: &str| super::item_dna_number("dob/1", content.as_bytes()).1;
-        assert_eq!(number(r#"{"id":2730,"dna":"aa"}"#).as_deref(), Some("2730"));
-        assert_eq!(number(r#"{"id":0,"dna":"aa"}"#).as_deref(), Some("0"));
-        assert_eq!(number(r#"{"id":-5,"dna":"aa"}"#).as_deref(), Some("-5"));
+        let id = |content: &str| super::item_dna_id("dob/1", content.as_bytes());
+        let number = |n: &str| super::DnaId {
+            dna: Some("0xaa".into()),
+            number: Some(n.into()),
+            id_text: None,
+        };
+        assert_eq!(id(r#"{"id":2730,"dna":"aa"}"#), number("2730"));
+        assert_eq!(id(r#"{"id":0,"dna":"aa"}"#), number("0"));
+        assert_eq!(id(r#"{"id":-5,"dna":"aa"}"#), number("-5"));
         assert_eq!(
-            number(r#"{"id":-9223372036854775808,"dna":"aa"}"#).as_deref(),
-            Some("-9223372036854775808")
+            id(r#"{"id":-9223372036854775808,"dna":"aa"}"#),
+            number("-9223372036854775808")
         );
-        for not_a_number in [
-            r#"{"id":"2730","dna":"aa"}"#,
-            r#"{"id":"0012","dna":"aa"}"#,
-            r#"{"id":"A1","dna":"aa"}"#,
-            r#"{"id":"","dna":"aa"}"#,
+        // a JSON string: no number, its text as it stands (an empty one too: the content states it)
+        for (content, text) in [
+            (r#"{"id":"2730","dna":"aa"}"#, "2730"),
+            (r#"{"id":"0012","dna":"aa"}"#, "0012"),
+            (r#"{"id":"A1","dna":"aa"}"#, "A1"),
+            (r#"{"id":"","dna":"aa"}"#, ""),
+            (r#"{"id":" 7 \u201c","dna":"aa"}"#, " 7 \u{201c}"),
+        ] {
+            assert_eq!(
+                id(content),
+                super::DnaId {
+                    dna: Some("0xaa".into()),
+                    number: None,
+                    id_text: Some(text.into()),
+                },
+                "{content}"
+            );
+        }
+        // every other shape is neither
+        for neither in [
             r#"{"id":2.5,"dna":"aa"}"#,
             r#"{"id":2730.0,"dna":"aa"}"#,
             r#"{"id":1e3,"dna":"aa"}"#,
@@ -731,12 +782,17 @@ mod tests {
             r#""aa""#,
             "aa",
         ] {
-            assert_eq!(number(not_a_number), None, "{not_a_number}");
+            let got = id(neither);
+            assert_eq!((got.number, got.id_text), (None, None), "{neither}");
         }
-        // raw-binary DNA (a 0 byte first) is no JSON: no number
+        // raw-binary DNA (a 0 byte first) is no JSON: no id of either shape
         assert_eq!(
-            super::item_dna_number("dob/0", &[0x00, 0xaa]),
-            (Some("0xaa".into()), None)
+            super::item_dna_id("dob/0", &[0x00, 0xaa]),
+            super::DnaId {
+                dna: Some("0xaa".into()),
+                number: None,
+                id_text: None,
+            }
         );
     }
 }

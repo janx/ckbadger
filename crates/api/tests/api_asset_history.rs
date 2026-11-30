@@ -964,6 +964,15 @@ async fn collection_insights_count_full_scope_and_gallery_filters_before_cursor(
     .await;
     assert_eq!(status, StatusCode::OK, "{genetics}");
     capture_producer("object-genetics", &genetics);
+    // lane D6's fix round (READ-D6 D3): the content's id, an integer here, is its `number`; a
+    // string id would be `idText` (null here, and always sent)
+    assert_eq!(genetics["number"], (u64::MAX - 1).to_string(), "{genetics}");
+    assert!(
+        genetics
+            .get("idText")
+            .is_some_and(serde_json::Value::is_null),
+        "{genetics}"
+    );
     assert_eq!(
         genetics["currentPattern"]["steps"][0]["bytes"][0]["rawHex"],
         "01"
