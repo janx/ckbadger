@@ -21,11 +21,19 @@ export function TraitText({ text }: { text: string }) {
   // line could break before the dot); each item's words drawn as above, every character kept
   const parts = text.split(' · ');
   if (parts.length === 1) return <>{draw(text)}</>;
+  // an empty part between two dots keeps its dot with the part before it (lane C6's second fix
+  // round, T10, as a string's empty fact, T4): no box opens with the mark
+  const items: { words: string; mark: string }[] = [];
+  parts.forEach((words, i) => {
+    if (i > 0 && i < parts.length - 1 && words.trim() === '' && items.length > 0)
+      items[items.length - 1].mark += ` ${words} ·`;
+    else items.push({ words, mark: '·' });
+  });
   return (
     <Facts>
-      {parts.map((words, i) => (
+      {items.map(({ words }, i) => (
         <Fragment key={i}>
-          {i > 0 && <Separator />}
+          {i > 0 && <Separator mark={items[i - 1].mark} />}
           <span>{draw(words)}</span>
         </Fragment>
       ))}

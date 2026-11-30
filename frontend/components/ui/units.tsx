@@ -127,8 +127,22 @@ function leadingMark(text: string): string {
 const LAST_CHARACTER =
   /(?:\p{RI}\p{RI}|[^\s\u00a0][\p{M}\p{Emoji_Modifier}]*(?:\u200d[^\s\u00a0][\p{M}\p{Emoji_Modifier}]*)*)$/u;
 function lastCharacter(text: string): string {
-  const last = LAST_CHARACTER.exec(text.slice(-32));
+  // the last 32 code points (lane C6's second fix round, T10: 32 code units could open inside a
+  // surrogate pair of a long joined emoji): 64 units read, a pair cut at their start dropped
+  const last = LAST_CHARACTER.exec(Array.from(text.slice(-64)).slice(-32).join(''));
   return last === null ? '' : last[0];
+}
+
+/**
+ * What a mark after a text is held to: its last character, or the last six of an id (a run of 16
+ * or more letters and digits, which breaks anywhere): an id broken one character before its end
+ * read "…dd259" / "1 · the same as the owner", the "1" as a value (lane C6's second fix round,
+ * T10).
+ */
+const ID_TAIL = /[0-9A-Za-z]{16,}$/;
+function heldTail(text: string): string {
+  const id = ID_TAIL.exec(text.slice(-64));
+  return id === null ? lastCharacter(text) : id[0].slice(-6);
 }
 
 /** A composed string's parts: its plain text, its units that never break, its counts. */
@@ -245,14 +259,14 @@ function drawParts(parts: readonly Part[], close?: ReactNode, emit = TEXT): Reac
     for (const match of text.matchAll(MARK)) {
       const start = match.index ?? 0;
       // the text's start with nothing before it in the string: an element stands before the mark
-      const held = lastCharacter(text.slice(at, start));
+      const held = heldTail(text.slice(at, start));
       if (start - held.length > at)
         out.push(emit(text.slice(at, start - held.length), `t-${i}-${at}`));
       out.push(heldMark(held, match[0].slice(1), `mark-${i}-${start}`, false, emit));
       at = start + match[0].length;
     }
     if (next === undefined && close !== undefined) {
-      const held = lastCharacter(text.slice(at));
+      const held = heldTail(text.slice(at));
       if (text.length - held.length > at)
         out.push(emit(text.slice(at, text.length - held.length), `t-${i}-${at}`));
       out.push(heldMark(held, close, `close-${i}`, true, emit));

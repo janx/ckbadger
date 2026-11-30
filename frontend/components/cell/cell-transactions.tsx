@@ -327,7 +327,6 @@ function NotSpentYet({
                 </Link>
                 <Separator mark={<span className="text-text">·</span>} />
                 <span className="text-text">
-                  {' '}
                   {requirement.resolution === 'builtin'
                     ? 'Built-in Type ID; no code-cell dep'
                     : requirement.resolution === 'not_found'

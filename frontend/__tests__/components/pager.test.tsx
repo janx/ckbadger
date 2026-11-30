@@ -113,12 +113,23 @@ describe('Pager: pages', () => {
     // re-pinned (lane C6's fix round): the rows a page and the dot that closes the range before
     // them, each from 640 and neither below: a phone's line never ends on a stray "·"
     const perPage = screen.getByText('20 a page');
-    expect(inFlowAt(perPage, 640)).toBe(true);
-    expect(inFlowAt(perPage, 390)).toBe(false);
-    const dot = perPage.closest('nav')!.querySelector('[data-separator] > span')!;
-    expect(dot.textContent).toBe('·');
-    expect(inFlowAt(dot, 640)).toBe(true);
-    expect(inFlowAt(dot, 390)).toBe(false);
+    // re-pinned (lane C6's second fix round, T10): the dot, its space and the words are one part,
+    // hidden below sm whole: no space and no empty box are left on a phone's line (the line never
+    // wraps: a no-wrap unit, the dot held by a no-break space)
+    const part = perPage.parentElement!;
+    expect(part).toHaveClass('hidden', 'sm:inline');
+    expect(part.textContent!.replace(/\u00a0/g, ' ')).toBe(' · 20 a page');
+    expect(inFlowAt(part, 640)).toBe(true);
+    expect(inFlowAt(part, 390)).toBe(false);
+    const range = part.parentElement!;
+    expect(range).toHaveClass('whitespace-nowrap');
+    expect(range.querySelector('[data-fact]')).toBeNull();
+    expect(
+      [...range.childNodes]
+        .filter((n) => n !== part)
+        .map((n) => n.textContent)
+        .join('')
+    ).toBe('41–60 of 727');
   });
 
   it('gives a way to go a 28 px target from 640 and 32 below', () => {

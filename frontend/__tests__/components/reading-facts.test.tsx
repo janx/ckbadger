@@ -562,6 +562,34 @@ describe('unitText: chain text, every character kept', () => {
       );
   });
 
+  // T10: the last character is cut on code points: a joined emoji whose last 32 code units start
+  // inside a surrogate pair is never held from half a pair
+  it('holds a dot to a whole code point after a long joined character', () => {
+    // a character with 31 marks after it: its last 32 code units open inside its surrogate pair
+    const long = `👩${'\ufe0f'.repeat(31)}`;
+    const tail = long.slice(-32).charCodeAt(0);
+    expect(tail >= 0xdc00 && tail <= 0xdfff, 'its last 32 units open mid-pair').toBe(true);
+    const { container } = render(<p>{unitText(`x ${long} · A`)}</p>);
+    const held = container.querySelector('[data-separator]')!.textContent!;
+    const first = held.charCodeAt(0);
+    expect(first >= 0xdc00 && first <= 0xdfff, 'held from half a pair').toBe(false);
+    expect(held).toBe(`${long} ·`);
+    expect(container.textContent).toBe(`x ${long} · A`);
+  });
+
+  // T10 (the first fix round's "Named, not fixed 4"): a dot after an id that breaks anywhere is
+  // held to its last six characters, so a line never opens with one of them and the dot ("…dd259"
+  // / "1 · the same as the owner" read as a value 1)
+  it('holds a dot to the last six characters of an id', () => {
+    const id = '0x3ac41c0fc10731707429f3d5f3a19334fdd25911';
+    const { container } = render(<p>{unitText(`${id} · the same as the owner`)}</p>);
+    expect(container.querySelector('[data-separator]')!.textContent).toBe('d25911 ·');
+    expect(container.textContent).toBe(`${id} · the same as the owner`);
+    // a word is held by its last character, as before
+    const words = render(<p>{unitText('the same · as before')}</p>).container;
+    expect(words.querySelector('[data-separator]')!.textContent).toBe('e ·');
+  });
+
   it('keeps a string’s last dot and the space after it, with no empty box after it', () => {
     // an element follows such a string on the page: the dot closes the words before it, and the
     // space after the dot is the page's, kept (the first draft of this round dropped it, a word

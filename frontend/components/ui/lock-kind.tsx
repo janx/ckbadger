@@ -298,7 +298,8 @@ export function LockWordsView({
   // the default lock in a column is the column's quiet words; in a sentence, words of its line
   const own =
     words.form === 'default' && words.place === 'column' ? COLUMN_WORDS : (className ?? LOCK_WORDS);
-  const by = words.form === 'lock' && words.byHashType ? ` by ${words.byHashType}` : '';
+  // the phrase after the dot, its space the run's (lane C6's second fix round, T10)
+  const by = words.form === 'lock' && words.byHashType ? `by ${words.byHashType}` : '';
   const { name, codeHash } = words;
   return (
     <span className={own} title={codeHash ?? undefined} data-lock-kind>
@@ -344,7 +345,12 @@ export function LockWordsView({
             </NoBreak>
             {/* "by <hash type>" is words after the unit, a line may break before it (B4 second fix
               round: held with "lock 0x…" it passed the columns' budgets) */}
-            {by && <span className="whitespace-normal">{by}</span>}
+            {by && (
+              <>
+                {' '}
+                <span className="whitespace-normal">{by}</span>
+              </>
+            )}
           </>
         )}
       </Facts>

@@ -405,6 +405,10 @@ describe('the decision’s sentence form', () => {
     };
     const words = namedLockWords(facts, 'sentence');
     expect(lockWordsText(words, 'row')).toBe('xUDT · by data2');
+    // drawn, its text the same, one space between the dot and "by" (lane C6's second fix round,
+    // T10: the phrase carried a space of its own after the run's, "xUDT ·  by data2")
+    const drawn = render(<LockWordsView words={words} size="row" />).container;
+    expect(drawn.textContent!.replace(/\u00a0/g, ' ')).toBe('xUDT · by data2');
     expect(lockPhrase({ ...words, name: 'JoyID' } as typeof words, 'row')).toBe(
       'a JoyID lock · by data2'
     );

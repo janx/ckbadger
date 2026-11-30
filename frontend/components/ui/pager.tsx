@@ -3,7 +3,7 @@
 import { formatCount, groupCount } from '@/lib/format-count';
 import type { RankedPage } from '@/lib/pagination';
 import { cn } from '@/lib/utils';
-import { Facts, Separator } from '@/components/ui/units';
+import { HeldMark } from '@/components/ui/units';
 
 /**
  * A ranked list in pages, as lib/pagination.ts's `rankedPageAt` gives it: the page whose rows are
@@ -160,14 +160,14 @@ export function Pager(props: PagerProps) {
           says so, once, in the quiet ink */}
       {rows ? (
         <span className="mr-auto whitespace-nowrap">
-          <Facts>
-            {groupCount(rows.from)}–{groupCount(rows.to)}
-            {count && ` of ${groupCount(count.total)}`}
-            {/* the dot shows where what it closes the range against does: from sm (a phone's
-                line ended "of 727 ·", a stray mark: lane C6's fix round) */}
-            <Separator mark={<span className="hidden sm:inline">·</span>} />
-            <span className="hidden sm:inline">{groupCount(pageSize)} a page</span>
-          </Facts>
+          {groupCount(rows.from)}–{groupCount(rows.to)}
+          {count && ` of ${groupCount(count.total)}`}
+          {/* the dot and the rows a page are one part, shown from sm and hidden whole below (a
+              phone's line ended "of 727 ·", then a space and an empty box: lane C6's fix rounds);
+              the line never wraps, so no run is drawn: the dot held by a no-break space */}
+          <span className="hidden sm:inline">
+            <HeldMark mark="·" /> <span>{groupCount(pageSize)} a page</span>
+          </span>
         </span>
       ) : (
         <span className="mr-auto">{LIST_MOVED}</span>

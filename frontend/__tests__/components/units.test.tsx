@@ -195,8 +195,10 @@ describe('unitText: the units a composed string carries', () => {
       <p className="[overflow-wrap:anywhere]">{unitText(`${hex} · A`)}</p>
     );
     const unit = container.querySelector('[data-nobreak]')!;
-    expect(unit.textContent).toBe('b ·');
-    expect(unit.previousSibling!.textContent).toBe(hex.slice(0, -1));
+    // re-pinned on purpose (lane C6's second fix round, T10): an id's last six characters, so a
+    // line broken inside it never opens with one character and the dot ("1 · the same as …")
+    expect(unit.textContent).toBe('ababab ·');
+    expect(unit.previousSibling!.textContent).toBe(hex.slice(0, -6));
     // one grapheme, not one code unit: an emoji with its joiner and a letter with its mark
     expect(units('dev 👩‍💻 · A').whole).toEqual(['👩‍💻 ·']);
     expect(units('Café · A').whole).toEqual(['é ·']);
