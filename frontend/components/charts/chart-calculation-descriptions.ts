@@ -1,3 +1,5 @@
+import { COLUMN_LEAST_POINTS } from '@/lib/dense-columns';
+
 export interface LegendDescriptionItem {
   label: string;
   description: string;
@@ -126,7 +128,8 @@ const CHART_DESCRIPTION_BUILDERS: Record<string, ChartDescriptionBuilder> = {
       {
         label: 'range',
         description:
-          'Where a figure holds more epochs than its plot has columns (a column one pixel of the plot), each column holds the epochs that fall in it (epoch i of n stands at i ÷ (n − 1) of the plot’s width; the newest at its right edge). Epoch length: the band runs from its shortest epoch to its longest. Epoch blocks: from its epoch of the fewest blocks to its epoch of the most. Exactly; where a figure holds no more epochs than columns, each epoch is its own point.',
+          // lane B6: the threshold of the drawing, stated (every column at least four points)
+          `Where every column of a figure’s plot holds at least ${COLUMN_LEAST_POINTS} epochs (a column one pixel of the plot), each column holds the epochs that fall in it (epoch i of n stands at i ÷ (n − 1) of the plot’s width; the newest at its right edge). Epoch length: the band runs from its shortest epoch to its longest. Epoch blocks: from its epoch of the fewest blocks to its epoch of the most. Exactly; where a column would hold fewer, each epoch is its own point.`,
       },
       {
         label: 'median',
