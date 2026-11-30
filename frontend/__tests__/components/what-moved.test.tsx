@@ -1260,6 +1260,39 @@ describe('What moved’s folds of parties: one grammar, the focus kept (READ-U U
       within(from).getByRole('button', { name: /4\smore\sparties/ })
     );
   });
+
+  // READ-J6 J3 (main's fault, made visible on a 62-holder request): the giving side's fold stood at
+  // its column's far edge, about 330 px from its bar at 1440, while every giver stands against its
+  // bar. A button keeps its content's width even as a block, so `text-right` inside it moved
+  // nothing: the control itself stands against the bar, as the ends do
+  it('stands the giving side’s fold against its bar, as every giver stands', () => {
+    const givers = Array.from({ length: 9 }, (_, i) =>
+      party(`g${String(i).padStart(5, '0')}`, String(-(100000 - i * 10)))
+    );
+    const takers = Array.from({ length: 8 }, (_, i) =>
+      party(`t${String(i).padStart(5, '0')}`, String(100000 - i * 10))
+    );
+    const fee = givers.reduce((s, p) => s - Number(p.ckbDelta), 0) - 8 * 100000 + 280;
+    stubChartWidth(876);
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={activity([...givers, ...takers])}
+        fee={String(fee)}
+        compensation={null}
+        inputs={NO_REQUEST_INPUTS}
+      />
+    );
+    const [ckb] = screen.getAllByRole('group');
+    const fold = (side: string) =>
+      within(ckb.querySelector<HTMLElement>(`[data-flow-side="${side}"]`)!).getByRole('button', {
+        name: /more\sparties/,
+      });
+    // the giving side's ends align right, against their bars at the column's right edge
+    expect(fold('from')).toHaveClass('ml-auto');
+    // the receiving side's align left, where the control already stands
+    expect(fold('to')).not.toHaveClass('ml-auto');
+  });
 });
 
 // Lane W (board 8, asks 1 and 2, ruled as recommended; lane P's proposal pictures

@@ -412,7 +412,15 @@ function EndText({
         aria-expanded={false}
         aria-controls={fold.id}
         onClick={() => fold.onToggle(true)}
-        className={cn('hover:text-jade leading-row relative block min-w-0', HIT_AREA, alignClass)}
+        // a button keeps its content's width even as a block, so the side's alignment is the
+        // control's own place in its line: against the bar on the giving side (READ-J6 J3: it
+        // stood at the column's far edge, about 330 px from its bar at 1440)
+        className={cn(
+          'hover:text-jade leading-row relative block min-w-0',
+          HIT_AREA,
+          alignClass,
+          align === 'right' && 'ml-auto'
+        )}
       >
         {body}
       </button>
