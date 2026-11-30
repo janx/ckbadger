@@ -172,6 +172,25 @@ describe('ScriptCodeClassSummary · visual pass (R2b-b familyCount, D6, 390 px)'
     );
   });
 
+  // Wave A's board, ask 5 (one rule for the site: the dot keeps with the word before it): the two
+  // dots of an item stood as flex items of their own in a wrapping row, so a wrapped row could open
+  // with one. Each closes the item before it now, held inside it.
+  it('keeps each dot inside the item before it, never a flex item of its own', () => {
+    render(<ScriptCodeClassSummary classes={classes} lockScriptCount={36} />);
+    for (const item of within(screen.getByRole('list', { name: 'Code classes' })).getAllByRole(
+      'listitem'
+    )) {
+      const loose = [...item.childNodes].filter(
+        (n) => n.nodeType === Node.TEXT_NODE && n.textContent!.includes('·')
+      );
+      expect(loose).toEqual([]);
+      const dots = [...item.querySelectorAll('[data-separator]')];
+      expect(dots.map((d) => d.textContent)).toEqual(['\u00a0·', '\u00a0·']);
+      for (const d of dots) expect(d.parentElement!.parentElement).toBe(item);
+      expect(item.textContent).toMatch(/^.+\s· .+ CKB\s· \d+ scripts?$/);
+    }
+  });
+
   it('lets legend items wrap so a long exact amount never widens a phone screen', () => {
     render(<ScriptCodeClassSummary classes={classes} lockScriptCount={36} />);
     for (const item of within(screen.getByRole('list', { name: 'Code classes' })).getAllByRole(

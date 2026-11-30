@@ -340,7 +340,8 @@ it('keeps break-all to the raw URI lines; the readings and the notice break betw
   const notice = screen.getByText('Not a recognisable btcfs inscription reference.');
   expect(breaksAll(notice)).toBe(false);
   // the words of each dependency's head line neither
-  for (const head of screen.getAllByText(/^btcfs · /)) expect(breaksAll(head)).toBe(false);
+  for (const head of screen.getAllByText(fullText(/^btcfs · /)))
+    expect(breaksAll(head)).toBe(false);
   // the reading's units: "Bitcoin tx" with its id, and "inscription i0", each one NoBreak
   const units = Array.from(reading.querySelectorAll(':scope > [data-nobreak]')).map(
     (u) => u.textContent

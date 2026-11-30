@@ -360,7 +360,7 @@ describe('DaoBoard', () => {
     expect(headings.map((h) => h.textContent)).toEqual([
       'How the Nervos DAO works',
       'The DAO script',
-      'The DAO field in every block header · #5',
+      'The DAO field in every block header\u00a0· #5',
     ]);
     for (const h of headings) expect(h).toHaveClass('text-body', 'text-text');
     // Lane L: the header's block is a link.
@@ -839,6 +839,13 @@ describe('DaoBoard secondary issuance (DAO-7; hierarchy v3 R12)', () => {
     expect(line).toHaveTextContent(
       'to miners 1 · for depositors 3 (claimed 1 · unclaimed 2 in 22,379 live cells) · burnt 3 CKB'
     );
+    // wave A's ask 5 (one rule: the dot keeps with the word before it): the line wraps between its
+    // three facts, each a flex item, so each dot closes the fact before it, inside it: a wrapped row
+    // never opens with "·" (it opened "· for depositors" and "· burnt" at 390 and 768)
+    const facts = [...line.children].map((f) => f.textContent!.trim());
+    expect(facts).toHaveLength(3);
+    for (const f of facts) expect(f).not.toMatch(/^·/);
+    expect(facts.slice(0, 2).every((f) => f.endsWith('·'))).toBe(true);
     expect(line).toHaveClass('text-small', 'text-text');
     const svg = within(issuance()).getByRole('img', { name: /split three ways/ });
     expect(svg.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -1386,9 +1393,11 @@ describe('DaoBoard when deposits can leave (DAO-14; hierarchy v3 V4)', () => {
     expect(under).toHaveClass('text-small');
     expect(inkOf(under)).toBe(READING);
     const [claimable, waiting] = Array.from(under.children);
-    expect(inkOf(within(claimable as HTMLElement).getByText('· 1 cell'))).toBe(READING);
+    // re-pinned (wave A's ask 5): the dot is held to the amount before it in a span of its own, so
+    // the count is found by its own words
+    expect(inkOf(within(claimable as HTMLElement).getByText(/^1 cell$/))).toBe(READING);
     expect(inkOf(within(claimable as HTMLElement).getByText('400'))).toBe(BRIGHT);
-    expect(inkOf(within(waiting as HTMLElement).getByText(/· 1 cell/))).toBe(READING);
+    expect(inkOf(within(waiting as HTMLElement).getByText(/1 cell/))).toBe(READING);
   });
 
   it('ends with one one-line caption and keeps the cycle notes, the epoch and the caveats in tier 2', () => {

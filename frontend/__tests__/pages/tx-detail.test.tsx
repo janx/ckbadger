@@ -730,8 +730,8 @@ describe('TransactionDetailPage', () => {
     // lane P1, the ink and size roles: the position, the distance and the window are values, the
     // reading ink (they were quiet), as are the fee rate and the change of common knowledge
     expect(inkOf(line)).toBe(READING);
-    expect(inkOf(screen.getByText(/^fee rate /))).toBe(READING);
-    expect(inkOf(screen.getByText(/· common knowledge /))).toBe(READING);
+    expect(inkOf(screen.getByText(fullText(/^fee rate /)))).toBe(READING);
+    expect(inkOf(screen.getByText(fullText(/· common knowledge /)))).toBe(READING);
   });
 
   // lane P1, the ink and size roles: a sentence in the evidence tier reads in the reading ink (the
@@ -829,7 +829,7 @@ describe('TransactionDetailPage', () => {
         const { unmount } = render(<TransactionDetailPage />);
         const fact = () => screen.queryByText(label, { selector: 'dt' })?.parentElement;
         await loadUnderStillClock(() => fact() != null);
-        const age = () => within(fact()!).getByText(/ ago$/).textContent;
+        const age = () => within(fact()!).getByText(fullText(/ ago$/)).textContent;
         expect(age()).toBe('20s ago');
         tick(1000);
         expect(age()).toBe('21s ago');
@@ -1334,7 +1334,7 @@ describe('TransactionDetailPage', () => {
     const raw = screen.getByText('Raw data').closest('details')!;
     expect(raw).toHaveClass('border-t');
     const summaries = [...raw.querySelectorAll('summary')];
-    expect(summaries.map((s) => s.textContent!.replace(/ · .*$/, ''))).toEqual([
+    expect(summaries.map((s) => s.textContent!.replace(/\s· .*$/, ''))).toEqual([
       'Raw data',
       'Cells',
       'Scripts',
@@ -1441,7 +1441,7 @@ describe('TransactionDetailPage', () => {
       witnessesAvailable: false,
     });
     render(<TransactionDetailPage />);
-    expect(await screen.findByText('Witnesses · unavailable')).toBeInTheDocument();
+    expect(await screen.findByText(fullText('Witnesses · unavailable'))).toBeInTheDocument();
     expect(screen.getByTestId('tx-witness-tab')).toHaveTextContent('Witness bytes are unavailable');
     // lane P1, the ink and size roles: a sentence, the reading ink (it was quiet)
     expect(inkOf(screen.getByText('Witness bytes are unavailable'))).toBe(READING);

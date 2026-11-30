@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 // Re-pinned on purpose (lists lane P3, the link-look gate): "view all" is a way onward, its arrow
 // the look's (it typed " →" in a span of its own), so the link is found by its words.
 import { seededAddress } from '@/__tests__/utils/ckb-address';
@@ -242,7 +243,8 @@ describe('ActivityFeed', () => {
     // is the name's hover.
     const type = first.querySelector('[data-role="row-head"] [data-role="detail"]') as HTMLElement;
     // PA-25 (re-pinned): a run carries the separator before it, hidden when the run starts a line
-    expect(type).toHaveTextContent(/^· \.bit Time Index State · \.bit Time Info$/);
+    // re-pinned (wave A's ask 5): each dot closes the item before it, so a run ends with its dot
+    expect(type).toHaveTextContent(/^\.bit Time Index State · \.bit Time Info$/);
     expect(first).not.toHaveTextContent(/type calls/);
     // A line breaks between calls, never inside one.
     const call = within(type).getByRole('link', { name: '.bit Time Info' });
@@ -391,7 +393,7 @@ describe('ActivityFeed', () => {
     render(<ActivityFeed />);
     await waitFor(() => expect(rows()).toHaveLength(1));
     const row = rows()[0] as HTMLElement;
-    expect(within(row).getByText('Fiber · Channel Close')).toBeInTheDocument();
+    expect(within(row).getByText(fullText('Fiber · Channel Close'))).toBeInTheDocument();
     // re-pinned on purpose (the P3 follow-up's 2c): a fact in a line is the summary form, cut, its
     // exact value in its title (it was the padded column form in the line)
     // re-pinned on purpose (re-sync round B, rule 5): a Fiber action names the channel the API
@@ -424,7 +426,8 @@ describe('ActivityFeed', () => {
     // re-pinned on purpose (C7, at the merge into resync/type-codes): a row names the recognised
     // code that ran first, where it names its scripts (the row's `recognizedTypes`, now stated
     // in the fixture as the route sends it), then its calls
-    expect(details).toEqual([' · Spore', ' · CKBFS', ' · Nervape Shadow Lock']);
+    // re-pinned (wave A's ask 5): each dot closes the item before it, so a run ends with its dot
+    expect(details).toEqual(['Spore · ', 'CKBFS · ', 'Nervape Shadow Lock']);
     expect(within(row).getByRole('link', { name: 'CKBFS' })).toHaveAttribute(
       'title',
       `CKBFS(0xcd6ecb${'00'.repeat(14)}2500)`
@@ -450,7 +453,8 @@ describe('ActivityFeed', () => {
     // code that ran first, where it names its scripts (the row's `recognizedTypes`, now stated
     // in the fixture as the route sends it), then its calls ("· xUDT · lock 0xab0e…")
     const details = [...row.querySelectorAll('[data-role="detail"]')].map((e) => e.textContent);
-    expect(details).toEqual([' · xUDT', ' · lock 0xab0ede00…00e09f']);
+    // re-pinned (wave A's ask 5): each dot closes the item before it, so a run ends with its dot
+    expect(details).toEqual(['xUDT · ', 'lock 0xab0ede00…00e09f']);
     expect(within(row).getByRole('link', { name: 'lock 0xab0ede00…00e09f' })).toHaveAttribute(
       'title',
       `lock 0xab0ede00…00e09f(0x4b0000${'00'.repeat(14)}838e)`

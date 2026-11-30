@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { render, screen } from '@testing-library/react';
@@ -109,7 +110,7 @@ describe('Pager: pages', () => {
 
   it('keeps “· 20 a page” from 640 and leaves it below, the phone’s line', () => {
     render(<Pager mode="pages" label="tokens" {...page3} {...go} />);
-    const perPage = screen.getByText(/· 20 a page/);
+    const perPage = screen.getByText(fullText(/· 20 a page/));
     expect(inFlowAt(perPage, 640)).toBe(true);
     expect(inFlowAt(perPage, 390)).toBe(false);
   });

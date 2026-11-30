@@ -71,7 +71,7 @@ describe('DAO depositors page (DAO-12)', () => {
     // Re-pinned on purpose (controls lane C2): at the last page "next →" is quiet words and no
     // control (it was a disabled button).
     const pager = screen.getByRole('navigation', { name: 'depositors' });
-    expect(pager.textContent).toBe('3–3 of 3 · 2 a page← prevpage 2 of 2next →');
+    expect(pager.textContent).toBe('3–3 of 3\u00a0· 2 a page← prevpage 2 of 2next →');
     expect(within(pager).queryByRole('button', { name: 'next →' })).toBeNull();
     // Back to the page already ranked at the same tip (kept, not re-ranked).
     fireEvent.click(within(pager).getByRole('button', { name: '← prev' }));
@@ -165,7 +165,7 @@ describe('DAO depositors page (DAO-12)', () => {
     const { unmount } = render(<DaoDepositorsPage />);
     await screen.findByRole('table', { name: 'DAO depositors' });
     const pager = screen.getByRole('navigation', { name: 'depositors' });
-    expect(pager.textContent).toBe('1–2 of 3 · 2 a page← prevpage 1 of 2next →');
+    expect(pager.textContent).toBe('1–2 of 3\u00a0· 2 a page← prevpage 1 of 2next →');
     expect(within(pager).queryByRole('button', { name: '← prev' })).toBeNull();
     expect(within(pager).getByRole('button', { name: 'next →' })).toBeInTheDocument();
     unmount();
@@ -363,7 +363,7 @@ describe('DAO depositors page (DAO-12)', () => {
     vi.mocked(api.getDaoDepositors).mockResolvedValueOnce(page(twenty, '20', undefined, 20, 45));
     render(<DaoDepositorsPage />);
     const pager = await screen.findByRole('navigation', { name: 'depositors' });
-    expect(pager.textContent).toBe('1–20 of 45 · 20 a page← prevpage 1 of 3next →');
+    expect(pager.textContent).toBe('1–20 of 45\u00a0· 20 a page← prevpage 1 of 3next →');
     expect(api.getDaoDepositors).toHaveBeenCalledWith({ limit: 20, cursor: undefined });
   });
 

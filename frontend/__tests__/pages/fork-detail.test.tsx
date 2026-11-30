@@ -105,11 +105,19 @@ describe('ForkDetailPage (D7 route /forks/<height>/<orphan8>)', () => {
       '/mainnet/blocks/12'
     );
     expect(within(switches).queryByRole('link', { name: /#11/ })).toBeNull();
-    // BRIEF-roles-rest part G: the depth is a value in the line's reading ink, "· depth" its label
-    const depth = within(switches).getByText('· depth');
+    // BRIEF-roles-rest part G: the depth is a value in the line's reading ink, "depth" its label.
+    // Re-pinned (wave A's ask 5, one rule: the dot keeps with the word before it): the dot before
+    // the label is held to the dropped block's name, in the label's quiet ink (PA-25 held it to
+    // "depth", so a wrapped line began "· depth 1")
+    const depth = within(switches).getByText('depth');
     expect(depth).toHaveClass('text-text-dim');
-    expect(depth.parentElement).toHaveTextContent(/^· depth \d+$/);
+    expect(depth.parentElement).toHaveTextContent(/^depth \d+$/);
     expect(depth.parentElement).not.toHaveClass('text-text-dim');
+    const dots = switches.querySelectorAll('[data-separator]');
+    const dot = dots[dots.length - 1];
+    expect(dot.textContent).toBe('\u00a0·');
+    expect(dot.parentElement).toHaveClass('text-text-dim');
+    expect(switches).toHaveTextContent(/drops #11′ · depth \d+$/);
     // the legend's times fit their column: the date is in the header (visual pass)
     expect(screen.getByText(fullText('before 06:13:20 UTC+8'))).toBeInTheDocument();
     // drawn to the width at every size: no sideways scroller and no "scroll sideways" caption (V4)

@@ -11,7 +11,7 @@ import { ClassMark } from '@/components/ui/class-mark';
 import { formatCount } from '@/lib/format-count';
 import { SectionDisclosure } from '@/components/ui/section-disclosure';
 import { ExternalLink } from '@/components/ui/external-link';
-import { unitNode } from '@/components/ui/units';
+import { Separator, unitNode } from '@/components/ui/units';
 import {
   InscriptionReading,
   OffChainPicture,
@@ -186,7 +186,10 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
         <SectionDisclosure
           form="inner"
           summary={
-            <>Media dependencies · {unitNode(formatCount(profile.sources.length, 'source'))}</>
+            <>
+              Media dependencies
+              <Separator /> {unitNode(formatCount(profile.sources.length, 'source'))}
+            </>
           }
         >
           <div className="text-text text-small">
@@ -194,7 +197,9 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
               {profile.sources.map((s, i) => (
                 <li key={`${s.uri}:${i}`}>
                   <span className="text-text-dim text-meta">
-                    {s.scheme} · {s.sourceLocation} · {s.dependencyTier}
+                    {s.scheme}
+                    <Separator /> {s.sourceLocation}
+                    <Separator /> {s.dependencyTier}
                   </span>
                   {/* only the raw URI breaks anywhere; the words around it break between them */}
                   <div className="break-all">{s.uri}</div>

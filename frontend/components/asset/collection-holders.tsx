@@ -54,6 +54,7 @@ import {
   shortChars,
 } from '@/lib/list-bounds';
 import { PartReadBoundary, readPart } from '@/components/read-failure';
+import { Separator } from '@/components/ui/units';
 
 /** A run of characters at the cells' 13 px (readability F3-e: every column budgets what it holds). */
 const cell = (chars: number) => textPx(chars, fontPx('small'));
@@ -623,8 +624,7 @@ function ScopedCollectionHolders({
                         <>
                           holds {bucket.range}
                           <span className="text-text-dim">
-                            {' · '}
-                            <AssetCount value={bucket.items} />{' '}
+                            <Separator /> <AssetCount value={bucket.items} />{' '}
                             {countNoun(bucket.items, words.one, words.many)}
                           </span>
                         </>

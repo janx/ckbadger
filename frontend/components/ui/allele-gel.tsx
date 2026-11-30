@@ -16,7 +16,7 @@ import { color, inkOnColours, overGround, type PaletteKey, type ThemeName } from
 import { useScanFill } from '@/components/ui/scan-fill';
 import { useTheme } from '@/hooks/useTheme';
 import { formatCount, countNoun } from '@/lib/format-count';
-import { unitText } from '@/components/ui/units';
+import { Separator, unitText } from '@/components/ui/units';
 import {
   ALLELE_GEL,
   alleleGelLayout,
@@ -471,7 +471,8 @@ function Gel({
       <p className="text-text-dim text-meta max-w-measure mt-1">
         {/* the share of all objects where their count is the page's figure (polish lane H,
             2.3), else of the base it counts, named (fix round, READ-F F4) */}
-        variants per gene ↑ · one lane per gene, in DNA order · band thickness = share of{' '}
+        variants per gene ↑<Separator /> one lane per gene, in DNA order
+        <Separator /> band thickness = share of{' '}
         {figure === total ? 'all objects' : unitText(`the ${formatCount(total, 'DOB object')}`)},
         common at the top, rare below
       </p>
@@ -569,7 +570,8 @@ function GeneList({
                 </button>
                 {marks.map((m) => (
                   <span key={m.key} className="text-text-dim text-meta block">
-                    ▸ {m.label}: {m.band.label} · {of(m.band.count)}
+                    ▸ {m.label}: {m.band.label}
+                    <Separator /> {of(m.band.count)}
                   </span>
                 ))}
                 {expanded && (
@@ -586,7 +588,8 @@ function GeneList({
                               selected[lane.gene] === b.value ? 'text-text-bright' : 'text-aqua'
                             )}
                           >
-                            <TraitText text={b.label} /> · {of(b.count)}
+                            <TraitText text={b.label} />
+                            <Separator /> {of(b.count)}
                           </button>
                         ) : (
                           <TraitText text={`${b.label} · ${of(b.count)}`} />
@@ -622,9 +625,10 @@ function GeneList({
         </button>
       )}
       <p className="text-text-dim text-meta max-w-measure mt-1">
-        genes ranked by how many variants they have · most common = how many of all{' '}
-        {unitText(formatCount(total, 'object'))} carry the commonest variant · open a gene for every
-        variant
+        genes ranked by how many variants they have
+        <Separator /> most common = how many of all {unitText(formatCount(total, 'object'))} carry
+        the commonest variant
+        <Separator /> open a gene for every variant
       </p>
     </div>
   );

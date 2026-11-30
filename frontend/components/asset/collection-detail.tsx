@@ -66,7 +66,7 @@ import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { Dotted } from '@/components/ui/phone-row';
 import { NoBreak } from '@/components/ui/no-break';
-import { NoteCount, unitNode } from '@/components/ui/units';
+import { NoteCount, Separator, unitNode } from '@/components/ui/units';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { mnftItemName } from '@/lib/mnft-name';
 
@@ -110,8 +110,7 @@ function CollectionLede({
             {kind === 'spore' ? 'Spore cluster' : 'm-NFT class'}
             {kind === 'spore' && dobVersion !== null && (
               <>
-                {' · '}
-                <RowTag>DOB/{dobVersion}</RowTag>
+                <Separator /> <RowTag>DOB/{dobVersion}</RowTag>
               </>
             )}
           </span>,
@@ -505,10 +504,10 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
             note:
               mints === undefined || transfers === undefined || burns === undefined ? undefined : (
                 <>
-                  <NoteCount count={mints} singular="mint" /> ·{' '}
-                  <NoteCount count={transfers} singular="transfer" /> ·{' '}
-                  <NoteCount count={burns} singular="burn" />; a transaction may count in more than
-                  one
+                  <NoteCount count={mints} singular="mint" />
+                  <Separator /> <NoteCount count={transfers} singular="transfer" />
+                  <Separator /> <NoteCount count={burns} singular="burn" />; a transaction may count
+                  in more than one
                 </>
               ),
             title: weeklyRule,

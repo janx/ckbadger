@@ -577,7 +577,7 @@ it('reads the name, status, composition and summary before the media, in DOM ord
     within(header).getByText('Live'),
     within(header).getByText('BTC+CKB'),
     // re-pinned on purpose (polish lane Z, Z5): the BTC+CKB sentence begins with its record
-    within(header).getByText(/^Its record lives in a CKB cell, /),
+    within(header).getByText(fullText(/^Its record lives in a CKB cell, /)),
   ])
     expect(before(first, media), first.textContent ?? '').toBe(true);
   // From md up the media still takes the left column beside the title.
@@ -764,7 +764,8 @@ it('draws each fact’s helper as whole phrases between separators', async () =>
       ...within(rail)
         .getByText(label)
         .parentElement!.querySelectorAll('[data-role="metric-note"] > [data-dotted-item]'),
-    ].map((item) => item.textContent!.replace(/\s+/g, ' ').replace(/^ · /, '').trim());
+      // re-pinned (wave A's ask 5): the dot closes the item before the next, not opens it
+    ].map((item) => item.textContent!.replace(/\s+/g, ' ').trim().replace(/ ·$/, ''));
   await within(rail).findByText(fullText('1 transfer since minting'));
   expect(note('Last moved')).toEqual(['#20,801,533', '1 transfer since minting']);
   expect(note('CKB held in its cell')).toEqual(['320 occupied', '0 free']);

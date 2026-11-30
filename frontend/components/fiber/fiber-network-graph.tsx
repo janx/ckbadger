@@ -28,7 +28,7 @@ import {
 } from '@/lib/fiber-network-model';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { ShortId } from '@/components/ui/short-id';
-import { unitNode } from '@/components/ui/units';
+import { Separator, unitNode } from '@/components/ui/units';
 import { SVG_TEXT, centreShift, lineAscentPx } from '@/lib/chart-type';
 import { descentPx, tightLinePx } from '@/lib/type-metrics';
 import { partyLockWordsText } from '@/lib/lock-words';
@@ -142,7 +142,8 @@ function OpenNow({ count, capacity }: { count: number; capacity: string }) {
   if (count === 0) return <>none</>;
   return (
     <>
-      {count.toLocaleString('en-US')} ·{' '}
+      {count.toLocaleString('en-US')}
+      <Separator />{' '}
       <CkbAmount form="summary" shannons={BigInt(capacity)} signed={false} tone="plain" />
     </>
   );
@@ -159,8 +160,8 @@ function PartyPanel({ node, partners }: { node: FiberGraphNode; partners: number
         {/* the party's lock by the one decision (the lead's final round, item 7): the lock its
             address encodes with the registry's name the route sends for it; the route reads both
             from one stored lock script, so a party with no address has no name: not indexed */}
-        {partyLockWordsText(party, 'row')} · lock hash{' '}
-        <ShortId value={party.lockScriptHash} kind="hash" size="row" />
+        {partyLockWordsText(party, 'row')}
+        <Separator /> lock hash <ShortId value={party.lockScriptHash} kind="hash" size="row" />
       </div>
       <Rows
         rows={[
@@ -182,7 +183,8 @@ function PartyPanel({ node, partners }: { node: FiberGraphNode; partners: number
           [
             'first channel',
             <span key="first">
-              <Utc8Date timestamp={party.firstOpenTimestamp} /> ·{' '}
+              <Utc8Date timestamp={party.firstOpenTimestamp} />
+              <Separator />{' '}
               <Link href={`/blocks/${party.firstOpenBlock}`} look="inline">
                 {formatBlockNumber(party.firstOpenBlock)}
               </Link>
@@ -340,7 +342,8 @@ function GraphKey() {
             9
           </text>
         </svg>
-        party · size and number: its channels
+        party
+        <Separator /> size and number: its channels
       </li>
       <li className={item}>
         <svg width="14" height="14" aria-hidden="true">
@@ -357,7 +360,8 @@ function GraphKey() {
       </li>
       <li className={item}>
         <LegendLine stroke={FIBER_COLORS.history} width={3} opacity={HISTORY_OPACITY} />
-        pair · grey width: channels over time
+        pair
+        <Separator /> grey width: channels over time
       </li>
       <li className={item}>
         <LegendLine stroke={FIBER_COLORS.open} width={3} opacity={0.85} />

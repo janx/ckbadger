@@ -250,7 +250,10 @@ describe('Mnft board (F2 objects)', () => {
     const issuerName = screen.getByText(fullText('Name · Issuer A'));
     expect(issuerName.closest('[data-tier="2"]')).not.toBeNull();
     expect(issuerName).toHaveClass('text-text', 'text-small');
-    expect(within(issuerName).getByText('Name ·')).toHaveClass('text-text-dim', 'text-meta');
+    expect(within(issuerName).getByText(fullText('Name ·'))).toHaveClass(
+      'text-text-dim',
+      'text-meta'
+    );
     expect(screen.getByText('Live')).toHaveClass('text-jade', 'border-jade/40');
   });
 

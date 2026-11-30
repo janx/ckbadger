@@ -92,8 +92,9 @@ describe('the shared components that draw a first sentence carry the rule', () =
     );
     const lede = container.querySelector('[data-detail-lede]')!;
     expect(prettyHere(lede)).toBe(true);
+    // re-pinned (wave A's ask 5): the separator keeps with the character before it
     expect([...lede.querySelectorAll('[data-nobreak]')].map((u) => u.textContent)).toEqual([
-      '· a',
+      '2 ·',
       '597,000-byte',
     ]);
     expect(lede.textContent).toBe('deposit block #21,112,892 · at 597,000-byte');

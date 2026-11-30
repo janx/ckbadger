@@ -1,5 +1,6 @@
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { formatAccumulatedRate, type DaoHeader } from '@/lib/dao-header';
+import { Separator } from '@/components/ui/units';
 
 /**
  * The four DAO header fields, decoded without economic reinterpretation beyond naming them.
@@ -25,32 +26,43 @@ export function DaoHeaderFields({
     // table column, so no padding ("5,191,101,386 CKB", it was "5,191,101,386.00000000 CKB")
     <div className="mt-2 space-y-2" aria-label="Decoded DAO header">
       <p className="max-w-measure">
-        <span className="text-text-dim">C · total issued </span>
+        <span className="text-text-dim">
+          C<Separator /> total issued{' '}
+        </span>
         <CkbAmount form="exact" shannons={dao.C} signed={false} tone="plain" />
       </p>
       <p className="max-w-measure">
         {arIsRate ? (
           <>
-            <span className="text-text-dim">AR · accumulated rate </span>
+            <span className="text-text-dim">
+              AR
+              <Separator /> accumulated rate{' '}
+            </span>
             {formatAccumulatedRate(dao.AR)}
           </>
         ) : (
           <>
-            <span className="text-text-dim">AR · </span>
+            <span className="text-text-dim">
+              AR
+              <Separator />{' '}
+            </span>
             {dao.AR.toString()}
             <span className="text-text-dim">
-              {' '}
-              · no accumulated rate: consensus does not check an uncle’s DAO field
+              <Separator /> no accumulated rate: consensus does not check an uncle’s DAO field
             </span>
           </>
         )}
       </p>
       <p className="max-w-measure">
-        <span className="text-text-dim">S · compensation still owed + the burnt share </span>
+        <span className="text-text-dim">
+          S<Separator /> compensation still owed + the burnt share{' '}
+        </span>
         <CkbAmount form="exact" shannons={dao.S} signed={false} tone="plain" />
       </p>
       <p className="max-w-measure">
-        <span className="text-text-dim">U · protocol occupied </span>
+        <span className="text-text-dim">
+          U<Separator /> protocol occupied{' '}
+        </span>
         <CkbAmount form="exact" shannons={dao.U} signed={false} tone="plain" />
       </p>
       <p className="text-text text-body max-w-measure">

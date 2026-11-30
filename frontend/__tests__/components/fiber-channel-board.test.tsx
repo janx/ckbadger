@@ -128,7 +128,7 @@ describe('FiberChannelBoard', () => {
     expect(within(hero).getByRole('heading', { level: 1, name: 'Fiber channel' })).toHaveClass(
       'text-entity'
     );
-    expect(within(hero).getByText('force-closed · settled')).toBeInTheDocument();
+    expect(within(hero).getByText(fullText('force-closed · settled'))).toBeInTheDocument();
     // Re-pinned on purpose (lane P4, review fiber-channel: "the full channel id at 11 px dim under
     // the title"): an id is a value, so the id line reads in the reading ink at the small step, set
     // in the head's designed lines (HeadId: one line where it fits, else the two halves, 0x and 32
@@ -370,7 +370,7 @@ describe('FiberChannelBoard', () => {
     render(
       <FiberChannelBoard channel={forceClosed as FiberChannelDetail} evidence={waitingEvidence} />
     );
-    expect(screen.getByText('Delay · 8 bytes, LE').nextElementSibling).toHaveTextContent(
+    expect(screen.getByText(fullText('Delay · 8 bytes, LE')).nextElementSibling).toHaveTextContent(
       // polish lane L's fix round (READ-L L10): a delay is a length of time, written as it was;
       // the header's position form ("770 / 1,313") is for a position in an epoch
       '0x01000000000100a0 = 0xa000010000000001 · relative · 1 + 0/1 epoch'
@@ -424,9 +424,9 @@ describe('FiberChannelBoard', () => {
     expect(screen.getByText(fullText(/Fiber Commitment Lock · args, 58 bytes/))).toHaveTextContent(
       'full58'
     );
-    expect(screen.getByText('Settlement hash / flag').nextElementSibling).toHaveTextContent(
-      `0x${'66'.repeat(20)} · 1`
-    );
+    expect(
+      screen.getByText(fullText('Settlement hash / flag')).nextElementSibling
+    ).toHaveTextContent(`0x${'66'.repeat(20)} · 1`);
   });
 
   it('names a legacy layout by its own length (56-byte daric args)', () => {
@@ -442,7 +442,7 @@ describe('FiberChannelBoard', () => {
       },
     };
     render(<FiberChannelBoard channel={forceClosed as FiberChannelDetail} evidence={daric} />);
-    expect(screen.queryByText('Settlement hash / flag')).toBeNull();
+    expect(screen.queryByText(fullText('Settlement hash / flag'))).toBeNull();
     expect(
       screen.getByText('Legacy 56-byte form: the deployed delay rule is not asserted here.')
     ).toBeInTheDocument();

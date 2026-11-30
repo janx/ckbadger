@@ -38,6 +38,7 @@ import {
   WIDEST_TX_OUTPUT,
   WIDEST_TX_VALUE,
 } from '@/lib/list-bounds';
+import { Separator } from '@/components/ui/units';
 
 /**
  * Where a headline's separated parts meet: `protocolActionLabel` joins a protocol's name and its
@@ -213,8 +214,7 @@ function TransactionPhoneRow({ tx, wide }: { tx: Transaction; wide: boolean }) {
               {formatBlockNumber(tx.blockNumber)}
             </Link>
           </NoBreak>
-          {' · '}
-          <Utc8Age timestamp={tx.timestamp} />
+          <Separator /> <Utc8Age timestamp={tx.timestamp} />
         </>
       }
       figureVoice="line"

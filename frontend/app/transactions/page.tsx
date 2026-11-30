@@ -62,6 +62,7 @@ import {
   WIDEST_TX_FEE,
   shortChars,
 } from '@/lib/list-bounds';
+import { Separator } from '@/components/ui/units';
 
 type TransactionKind =
   | 'all'
@@ -835,10 +836,13 @@ export default function TransactionsPage() {
                         aria-label="Pool summary"
                       >
                         <div>
-                          <dt className="text-text-dim">Pending · proposed</dt>
+                          <dt className="text-text-dim">
+                            Pending
+                            <Separator /> proposed
+                          </dt>
                           <dd className="text-text-bright text-body mt-0.5">
-                            {pool.data.totals.pending.toLocaleString('en-US')} ·{' '}
-                            {pool.data.totals.proposed.toLocaleString('en-US')}
+                            {pool.data.totals.pending.toLocaleString('en-US')}
+                            <Separator /> {pool.data.totals.proposed.toLocaleString('en-US')}
                           </dd>
                         </div>
                         <div>

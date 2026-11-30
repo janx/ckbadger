@@ -6,7 +6,7 @@ import { api, ApiRequestError } from '@/lib/api';
 import { formatBlockNumber } from '@/lib/format-block';
 import { readErrorText } from '@/lib/read-error';
 import { countNoun } from '@/lib/format-count';
-import { unitText } from '@/components/ui/units';
+import { Separator, unitText } from '@/components/ui/units';
 
 /**
  * Round 3 (contracts R-B · R-10, CH-27): a block chart's evidence for one UTC+8 day — the first
@@ -45,8 +45,8 @@ export function BlocksOfDay({ date }: { date: string }) {
       {/* the count and what it is, a value and a statement: the reading ink (the ink and size
           roles, finished) */}
       <span>
-        {' '}
-        · {blocksCount.toLocaleString('en-US')} {countNoun(blocksCount, 'block', 'blocks')}
+        <Separator /> {blocksCount.toLocaleString('en-US')}{' '}
+        {countNoun(blocksCount, 'block', 'blocks')}
         {complete ? '' : ', so far: the day is not over'}
       </span>
     </span>

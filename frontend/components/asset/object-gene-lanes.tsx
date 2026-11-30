@@ -10,7 +10,7 @@ import { percentOf } from '@/lib/format-unit';
 import { formatPercent } from '@/lib/ckb-decimal';
 import { TraitText } from '@/components/asset/trait-text';
 import { PartReadError } from '@/components/read-failure';
-import { unitText } from '@/components/ui/units';
+import { Separator, unitText } from '@/components/ui/units';
 import { cn } from '@/lib/utils';
 import { useElementWidth } from '@/hooks/useElementWidth';
 
@@ -367,8 +367,8 @@ export function ObjectGeneLanes({
                 this object:{' '}
                 <span className="text-text-bright [overflow-wrap:anywhere]">
                   <TraitText text={reading} />
-                </span>{' '}
-                ·{' '}
+                </span>
+                <Separator />{' '}
                 {read.state === 'answered'
                   ? percentOf(BigInt(read.count), BigInt(total))
                   : 'reading…'}
@@ -391,16 +391,16 @@ export function ObjectGeneLanes({
                 this object:{' '}
                 <span className="text-text-bright [overflow-wrap:anywhere]">
                   <TraitText text={band.label} />
-                </span>{' '}
-                · {percentOf(BigInt(band.count), BigInt(total))}
+                </span>
+                <Separator /> {percentOf(BigInt(band.count), BigInt(total))}
               </>
             ) : (
               <>
                 this object:{' '}
                 <span className="text-text-bright [overflow-wrap:anywhere]">
                   <TraitText text={traitDisplay(value)} />
-                </span>{' '}
-                · not among the counted variants
+                </span>
+                <Separator /> not among the counted variants
               </>
             );
           const drawn = drawnBands(
@@ -445,8 +445,7 @@ export function ObjectGeneLanes({
                 {row.label}
                 {run && (
                   <span className="text-text-dim">
-                    {' '}
-                    · {unitText(formatCount(row.genes.length, 'gene'))}
+                    <Separator /> {unitText(formatCount(row.genes.length, 'gene'))}
                   </span>
                 )}
               </span>

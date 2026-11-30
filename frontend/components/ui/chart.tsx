@@ -2,7 +2,7 @@
 import { Fragment, useId, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import Link from '@/components/ui/link';
 import { ReadoutRow } from '@/components/ui/readout-row';
-import { unitText } from '@/components/ui/units';
+import { Separator, unitText } from '@/components/ui/units';
 import { useScanFill } from '@/components/ui/scan-fill';
 import {
   DENSE_BAND_STRENGTH,
@@ -2261,8 +2261,7 @@ export function Chart({
                   ? null
                   : series.map((s) => (
                       <Fragment key={s.key}>
-                        {' · '}
-                        {series.length > 1 && `${s.label} `}
+                        <Separator /> {series.length > 1 && `${s.label} `}
                         {formatValue(selected.values[s.key], s.key, selected)}
                         {unitAfter(unit)}
                       </Fragment>
@@ -2322,7 +2321,8 @@ export function Chart({
         <div className="text-small mt-2 flex flex-wrap gap-4">
           {markers.map((m) => (
             <Link key={`${m.index}:${m.label}`} href={m.href} look="inline">
-              {m.label} · {data[m.index].label}
+              {m.label}
+              <Separator /> {data[m.index].label}
             </Link>
           ))}
         </div>

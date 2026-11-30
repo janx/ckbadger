@@ -54,7 +54,7 @@ it('keeps object capacity primary, one versions heading and exact occupied value
 it('sets the raw evidence’s out point as a link at 13 px, its label at 12', async () => {
   render(<SporeDetailView object={sporeDetailProducer} error={null} />);
   const evidence = await screen.findByRole('region', { name: 'Raw item evidence' });
-  const label = within(evidence).getByText(/^Outpoint · output \d+ of$/);
+  const label = within(evidence).getByText(fullText(/^Outpoint · output \d+ of$/));
   expect(label).toHaveClass('text-meta', 'text-text-dim');
   const line = label.parentElement!;
   expect(line).toHaveClass('text-small');

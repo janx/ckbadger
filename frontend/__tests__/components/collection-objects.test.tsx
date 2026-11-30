@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 // F2 group `objects` (round 2): the Collection board's Objects section (allele gel + Newest).
 // The two tests of the retired 24-card gallery are kept here against the new list.
 import { JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
@@ -170,7 +171,7 @@ it('writes decode coverage with thousands separators (OB-C11)', () => {
     />
   );
   expect(
-    screen.getByText(/2,777 of 2,777 DOB objects decoded · 0 pending · 0 failed/)
+    screen.getByText(fullText(/2,777 of 2,777 DOB objects decoded · 0 pending · 0 failed/))
   ).toBeInTheDocument();
 });
 
@@ -377,7 +378,7 @@ it('says in its place that it cannot read the newest objects when an owner’s l
   // third round (re-pinned on purpose, the coordinator's item 4): said where (the collection and
   // its page), the section's pager outside the failed part
   const alert = await screen.findByText(
-    /^Could not draw the newest objects \(collection collection, page 1\): /
+    fullText(/^Could not draw the newest objects \(collection collection, page 1\): /)
   );
   expect(alert).toHaveTextContent(`address ${joy} spells the lock code hash ${JOYID_CODE_HASH}`);
   expect(screen.getByRole('heading', { name: 'The collection page' })).toBeInTheDocument();
@@ -930,7 +931,7 @@ describe('a cluster’s newest objects on a phone (lane D4, PB-10)', () => {
     expect(held.querySelector('[data-line="holder"] [data-row-tag]')).toBeNull();
     expect(dottedItems(held.querySelector('[data-line="minted"]')!)).toEqual([
       'Face Blue',
-      'minted 2023-11-15 · #100',
+      'minted 2023-11-15\u00a0· #100',
     ]);
     const labels = Array.from(held.querySelectorAll('[data-role="figure-label"]'));
     expect(labels.map((l) => l.textContent)).toEqual(['held by', 'Face', 'minted']);

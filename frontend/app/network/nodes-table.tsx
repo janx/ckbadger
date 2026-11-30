@@ -25,7 +25,7 @@ import { cn, formatTimeAgo } from '@/lib/utils';
 import { countNoun, formatCount } from '@/lib/format-count';
 import { ShortId } from '@/components/ui/short-id';
 import { ClockText } from '@/components/ui/utc8-date';
-import { unitNode } from '@/components/ui/units';
+import { closedBy, Separator } from '@/components/ui/units';
 
 interface PeerFilters {
   state?: NetworkPeerDisplayState;
@@ -182,9 +182,9 @@ function ObservationList({ observations }: { observations: NetworkAddressProbeEv
         <li key={`${observation.address}-${observation.observedAt}-${index}`} className="text-text">
           <span className="break-all">{observation.address}</span>
           <span className="text-text-dim">
-            {' '}
-            · <span>{observationLabel(observation.result)}</span> · {observation.elapsedMs} ms ·
-            observed {ago(observation.observedAt)}
+            <Separator /> <span>{observationLabel(observation.result)}</span>
+            <Separator /> {observation.elapsedMs} ms
+            <Separator /> observed {ago(observation.observedAt)}
           </span>
         </li>
       ))}
@@ -219,10 +219,11 @@ function EvidenceDetail({ detail }: { detail: NetworkPeerDetail }) {
             {detail.aliases.map((alias) => (
               <li key={alias.address} className="text-text">
                 {/* the address alone breaks anywhere; the words after it break between them */}
-                <span className="break-all">{alias.address}</span>{' '}
+                <span className="break-all">{alias.address}</span>
                 <span className="text-text-dim">
-                  · first advertised {ago(alias.firstAdvertisedAt)} · last advertised{' '}
-                  {ago(alias.lastAdvertisedAt)} · last verified {optionalAge(alias.lastVerifiedAt)}
+                  <Separator /> first advertised {ago(alias.firstAdvertisedAt)}
+                  <Separator /> last advertised {ago(alias.lastAdvertisedAt)}
+                  <Separator /> last verified {optionalAge(alias.lastVerifiedAt)}
                 </span>
               </li>
             ))}
@@ -238,15 +239,17 @@ function EvidenceDetail({ detail }: { detail: NetworkPeerDetail }) {
           <ul className="space-y-1">
             {detail.directSessions.map((session) => (
               <li key={`${session.observerPeerId}-${session.initiator}`} className="text-text-dim">
-                <span className="text-text">{sessionInitiatorLabel(session.initiator)}</span> ·
-                observer{' '}
+                <span className="text-text">{sessionInitiatorLabel(session.initiator)}</span>
+                <Separator /> observer{' '}
                 <span className="text-aqua" title={session.observerPeerId}>
                   <ShortId value={session.observerPeerId} kind="hash" size="row" />
-                </span>{' '}
-                · {session.clientVersion || 'unknown client'} · observed{' '}
-                {session.observationCount.toLocaleString('en-US')} completed{' '}
-                {countNoun(session.observationCount, 'round')} · latest{' '}
-                {ago(session.lastObservedAt)} · session address metadata:{' '}
+                </span>
+                <Separator /> {session.clientVersion || 'unknown client'}
+                <Separator /> observed {session.observationCount.toLocaleString(
+                  'en-US'
+                )} completed {countNoun(session.observationCount, 'round')}
+                <Separator /> latest {ago(session.lastObservedAt)}
+                <Separator /> session address metadata:{' '}
                 {session.sessionAddresses.length === 0
                   ? 'none reported'
                   : session.sessionAddresses.join(', ')}
@@ -269,8 +272,7 @@ function EvidenceDetail({ detail }: { detail: NetworkPeerDetail }) {
             <span>{outcomeLabel(detail.lastCompleted.outcome)}</span>
             {detail.lastCompleted.outcome === 'exhausted' && (
               <>
-                {' '}
-                ·{' '}
+                <Separator />{' '}
                 <span>
                   {detail.lastCompleted.consecutiveExhaustedRounds} consecutive exhausted rounds
                 </span>
@@ -297,9 +299,9 @@ function EvidenceDetail({ detail }: { detail: NetworkPeerDetail }) {
         <div>
           <h4 className="text-text-bright mb-1 font-bold">Retained verification</h4>
           <p className="text-text max-w-measure">
-            {detail.verified.clientVersion} · last same-network Identify{' '}
-            {ago(detail.verified.lastReachableAt)} · protocols{' '}
-            {detail.verified.protocols.join(', ') || '—'}
+            {detail.verified.clientVersion}
+            <Separator /> last same-network Identify {ago(detail.verified.lastReachableAt)}
+            <Separator /> protocols {detail.verified.protocols.join(', ') || '—'}
           </p>
           <h5 className="text-text-bright mb-1 mt-2 font-bold">Discovery</h5>
           <ul className="text-text-dim grid gap-x-6 gap-y-1 sm:grid-cols-2">
@@ -331,11 +333,13 @@ function EvidenceDetail({ detail }: { detail: NetworkPeerDetail }) {
               >
                 <span className="text-aqua" title={advertiser.advertiserPeerId}>
                   <ShortId value={advertiser.advertiserPeerId} kind="hash" size="row" />
-                </span>{' '}
-                · <span className="break-all">{advertiser.alias}</span> · observed{' '}
-                {unitNode(formatCount(advertiser.observationCount, 'completed round'))} · first
-                round #{advertiser.firstObservedRound} · latest round #
-                {advertiser.lastObservedRound} · {ago(advertiser.lastObservedAt)}
+                </span>
+                <Separator /> <span className="break-all">{advertiser.alias}</span>
+                <Separator /> observed{' '}
+                {closedBy(formatCount(advertiser.observationCount, 'completed round'), '·')} first
+                round #{advertiser.firstObservedRound}
+                <Separator /> latest round #{advertiser.lastObservedRound}
+                <Separator /> {ago(advertiser.lastObservedAt)}
               </li>
             ))}
           </ul>

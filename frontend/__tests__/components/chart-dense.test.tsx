@@ -1,3 +1,5 @@
+import { looseMarks } from '@/__tests__/utils/held-marks';
+import { markText } from '@/components/ui/units';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@/__tests__/utils/test-utils';
 import { stubChartWidth, stubPointerEvents } from '@/__tests__/utils/chart-width';
@@ -35,9 +37,10 @@ const at = (c: number) => LEFT + c;
 const VALUE = (i: number) => String(1 + (i % 5)); // 1, 2, 3, 4, 5, 1, 2, …
 const points = (n: number): ChartPoint[] =>
   Array.from({ length: n }, (_, i) => ({ label: String(i), values: { h: VALUE(i) } }));
-// a column's span as the page writes it: each separator keeps to the word before it (fix round, X4)
+// a column's span as the page writes it (re-pinned, wave A's ask 5: plain spaces, every mark held
+// where the reading is drawn by the one helper, unitText)
 const span = (first: string, last: string, count: number) =>
-  `#${first}\u00a0– #${last}\u00a0· ${count} epochs`;
+  `#${first} – #${last} · ${count} epochs`;
 const base = (n: number, dense = true): ChartProps => ({
   title: 'Epoch length',
   subtitle: 'test',
@@ -132,16 +135,18 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
     // the reading over the plot says the same, line by line
     const box = document.querySelector('[data-hover-reading]')!;
     expect([...box.querySelectorAll('text')].map((t) => t.textContent)).toEqual([
-      '#0\u00a0– #3\u00a0· 4 epochs',
-      '1\u00a0– 4\u00a0h',
+      '#0 – #3 · 4 epochs',
+      '1 – 4\u00a0h',
       'median 2\u00a0h',
     ]);
-    // no separator a wrapped line could open with (fix round, X4): a no-break space before each
+    // no separator a wrapped line could open with (fix round, X4; re-pinned, wave A's ask 5: each
+    // mark held to the word before it by the one helper, no no-break space written for it)
     fireEvent.pointerMove(plot(), { clientX: at(149.5) });
-    expect(readout().textContent).toContain(
-      'epochs\u00a0· 1\u00a0– 5\u00a0h\u00a0· median 3\u00a0h'
-    );
-    expect(readout().textContent).not.toMatch(/ [·–]/);
+    const reading = readout().querySelector('[data-column-reading]')!;
+    // a whole value and its unit are a count to unitText, drawn with a plain space
+    expect(reading.textContent).toContain('epochs · 1 – 5 h · median 3 h');
+    expect(looseMarks(reading)).toEqual([]);
+    expect(reading.querySelectorAll('[data-separator]').length).toBeGreaterThan(0);
     fireEvent.pointerLeave(plot());
     expect(readout()).toHaveTextContent(/^epoch #600 · 1 h/);
   });
@@ -184,7 +189,8 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
     );
     const longest = texts.reduce((a, b) => (b.length > a.length ? b : a));
     const reading = readout().firstElementChild as HTMLElement;
-    expect(reading.getAttribute('data-idle')!.endsWith(longest)).toBe(true);
+    // its marks held as plain text, as the drawn reading holds them (`markText`, wave A's ask 5)
+    expect(reading.getAttribute('data-idle')!.endsWith(markText(longest))).toBe(true);
     // the row's own words at rest stay the latest point's
     expect(reading).toHaveTextContent(/^epoch #600 · 1 h$/);
   });

@@ -102,8 +102,9 @@ function runsOf(container: HTMLElement, viewport: number) {
   return {
     texts,
     past: runs.filter((r) => r.px > line + 1e-9).map((r) => `${r.text} ${r.px.toFixed(1)}`),
-    // a "·" standing alone, or ending a run, could open or end a line
-    loose: texts.filter((t) => t === '·' || t.endsWith('·')),
+    // re-pinned (wave A's ask 5, one rule: the dot keeps with the word before it): a "·" standing
+    // alone, or opening a run, could open a line; a run ends with its dot by the rule
+    loose: texts.filter((t) => t === '·' || t.startsWith('·')),
     dots,
     owned,
   };
@@ -120,7 +121,7 @@ describe.each([390, 360, 320])(
       expect(past).toEqual([]);
       expect(loose).toEqual([]);
       expect([dots, owned]).toEqual([1, 1]);
-      expect(texts).toEqual(['#21,047,791', `· ${SENTENCE[0]}`, ...SENTENCE.slice(1)]);
+      expect(texts).toEqual(['#21,047,791 ·', ...SENTENCE]);
     });
 
     it('the pool row: the status one unit, the sentence words', () => {
@@ -131,7 +132,7 @@ describe.each([390, 360, 320])(
       expect(past).toEqual([]);
       expect(loose).toEqual([]);
       expect([dots, owned]).toEqual([1, 1]);
-      expect(texts).toEqual(['Confirming', `· ${SENTENCE[0]}`, ...SENTENCE.slice(1)]);
+      expect(texts).toEqual(['Confirming ·', ...SENTENCE]);
     });
 
     it('the folded row: "newest" and the sentence, words', () => {

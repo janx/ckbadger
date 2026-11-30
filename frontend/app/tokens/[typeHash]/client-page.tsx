@@ -41,7 +41,7 @@ import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { HMultiplierReading } from '@/components/ui/h-multiplier';
 import { ScriptByteMap } from '@/components/ui/script-byte-map';
 import { percentOf } from '@/lib/format-unit';
-import { unitNode } from '@/components/ui/units';
+import { Separator, unitNode } from '@/components/ui/units';
 /** The supply-event route always reports its total; a page without one is a contract break. */
 function supplyEventsTotal(page: { total?: number }): number {
   if (page.total === undefined) throw new Error('supply events page has no total');
@@ -228,11 +228,16 @@ export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
       identity={
         <>
           <span className="text-body block">
-            {formatStandard(t.standard)} ·{' '}
+            {formatStandard(t.standard)}
+            <Separator />{' '}
             {unitNode(
               t.decimals === null ? 'Decimals unknown' : formatCount(t.decimals, 'decimal')
             )}
-            {t.name && t.name !== t.symbol && <> · {t.name}</>}
+            {t.name && t.name !== t.symbol && (
+              <>
+                <Separator /> {t.name}
+              </>
+            )}
           </span>
           {/* C7: the type hash the rail listed names the token under its title, as an id does;
               the head's full id on a line of its own (A4 Chrome F3): one line from 435.6 px
@@ -249,8 +254,7 @@ export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
               {t.description}
               {t.operatorWebsite && (
                 <>
-                  {' '}
-                  ·{' '}
+                  <Separator />{' '}
                   <ExternalLink href={t.operatorWebsite} look="inline" className="break-all">
                     {t.operatorWebsite}
                   </ExternalLink>
@@ -459,10 +463,15 @@ export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
             }
           />
           <dl className="text-small mt-4 grid grid-cols-[88px_minmax(0,1fr)] gap-x-4 gap-y-1.5 sm:grid-cols-[168px_minmax(0,1fr)]">
-            <dt className="text-text-dim">Name · symbol · decimals</dt>
+            <dt className="text-text-dim">
+              Name
+              <Separator /> symbol
+              <Separator /> decimals
+            </dt>
             <dd className="text-text m-0 min-w-0">
-              {t.name ?? 'Name unavailable'} · {t.symbol ?? 'Symbol unavailable'} ·{' '}
-              {t.decimals ?? 'Decimals unknown'}
+              {t.name ?? 'Name unavailable'}
+              <Separator /> {t.symbol ?? 'Symbol unavailable'}
+              <Separator /> {t.decimals ?? 'Decimals unknown'}
               {/* where the name comes from, a sentence: the reading ink at the list's 13 px */}
               <span className="text-text block">{provenanceText(t.metadata)}</span>
             </dd>

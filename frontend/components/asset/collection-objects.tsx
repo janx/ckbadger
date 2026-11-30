@@ -48,7 +48,7 @@ import { DroppedGenesCaption } from '@/components/asset/dropped-genes-caption';
 import { TraitText } from '@/components/asset/trait-text';
 import { LockWordsView, lockWordsText, rowLock, type LockWords } from '@/components/ui/lock-kind';
 import { formatCount, groupCount } from '@/lib/format-count';
-import { unitText } from '@/components/ui/units';
+import { Separator, unitText } from '@/components/ui/units';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { PartReadBoundary } from '@/components/read-failure';
 import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
@@ -509,7 +509,7 @@ function ScopedCollectionObjects({
               Newest first
               {filtered && shown !== undefined && (
                 <>
-                  {' · '}
+                  <Separator />{' '}
                   <span className="text-text tabular-nums">
                     {unitText(formatCount(shown, 'object'))}
                   </span>
@@ -820,9 +820,11 @@ export function DecodeCoverage({ genetics }: { genetics: CollectionInsights['gen
   const n = (v: number) => v.toLocaleString('en-US');
   return (
     <p className="text-text text-small max-w-measure">
-      {n(genetics.decodedItems)} of {n(genetics.eligibleItems)} DOB objects decoded ·{' '}
-      {n(genetics.pendingItems)} pending · {n(genetics.failedItems)} failed ·{' '}
-      {n(genetics.nonDobItems)} non-DOB objects · {n(genetics.liveItems)} live
+      {n(genetics.decodedItems)} of {n(genetics.eligibleItems)} DOB objects decoded
+      <Separator /> {n(genetics.pendingItems)} pending
+      <Separator /> {n(genetics.failedItems)} failed
+      <Separator /> {n(genetics.nonDobItems)} non-DOB objects
+      <Separator /> {n(genetics.liveItems)} live
     </p>
   );
 }

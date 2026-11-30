@@ -35,7 +35,7 @@ import {
 } from '@/lib/cell-byte-layout';
 import { STICKY_RAIL } from '@/components/layout/sticky-header';
 import { formatCount } from '@/lib/format-count';
-import { unitNode } from '@/components/ui/units';
+import { Separator, unitNode } from '@/components/ui/units';
 
 /** Excerpt ranges align to 24 bytes, which every dump row length (24, 16, 8) divides or fits. */
 const ROW = 24;
@@ -747,9 +747,12 @@ export function CellMicroscope({ cell, lockLabel, typeName }: CellMicroscopeProp
                 {molecule && (
                   <div aria-label="CellOutput byte map">
                     <div className="text-text-dim text-meta flex flex-wrap justify-between gap-x-3 pb-1.5">
-                      <span>outputs[{cell.outputIndex}] · CellOutput · molecule</span>
                       <span>
-                        {fmt(outBytes.length)} B · {fmt(outOccupied)} occupied
+                        outputs[{cell.outputIndex}]<Separator /> CellOutput
+                        <Separator /> molecule
+                      </span>
+                      <span>
+                        {fmt(outBytes.length)} B<Separator /> {fmt(outOccupied)} occupied
                       </span>
                     </div>
                     <HexRows
@@ -780,7 +783,7 @@ export function CellMicroscope({ cell, lockLabel, typeName }: CellMicroscopeProp
                             : ''}
                     </span>
                     <span>
-                      {fmt(dataBytes.length)} B · all occupied
+                      {fmt(dataBytes.length)} B<Separator /> all occupied
                       {ranges.length > 1 || (ranges[0] && ranges[0][1] < dataBytes.length)
                         ? ' · excerpts shown'
                         : ''}

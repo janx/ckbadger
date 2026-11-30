@@ -47,7 +47,7 @@ import { Utc8Date } from '@/components/ui/utc8-date';
 import { Dotted, dottedGroup } from '@/components/ui/phone-row';
 import { partitionShares } from '@/lib/format-unit';
 import { isAwaited, type ReadState } from '@/lib/query-state';
-import { unitNode } from '@/components/ui/units';
+import { closedBy, Separator, unitNode } from '@/components/ui/units';
 
 export const ADDRESS_CLASSES: { key: AddressCellClass; label: string; mark: AssetClass }[] = [
   { key: 'dao', label: 'Nervos DAO', mark: 'dao' },
@@ -676,7 +676,13 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
           className="text-small gap-y-1"
           parts={[
             // the live cells' count is the head's status strip's (polish lane Y, Y2)
-            <PromptHeading key="heading" id="holdings-heading" command="Holdings" />,
+            // inline in its item (not a block), so the dot that closes it follows it on its line
+            <PromptHeading
+              key="heading"
+              id="holdings-heading"
+              command="Holdings"
+              className="inline-flex"
+            />,
             dottedGroup(
               held.map((c) => (
                 <Link
@@ -794,7 +800,7 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
           kind="object"
           summary={
             <>
-              {unitNode(formatCount(holdings.objectCollections.length, 'collection'))} ·{' '}
+              {closedBy(formatCount(holdings.objectCollections.length, 'collection'), '·')}{' '}
               {held_('object')}
             </>
           }
@@ -813,7 +819,7 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
             // its one home in tier 1 (polish lane H2, 2.3: the head said it, then "Deposited")
             summary={
               <>
-                {unitNode(formatCount(holdings.depositCellsCount, 'deposit'))} ·{' '}
+                {closedBy(formatCount(holdings.depositCellsCount, 'deposit'), '·')}{' '}
                 {unitNode(formatCount(holdings.withdrawalRequestCellsCount, 'withdrawal request'))}
               </>
             }
@@ -871,8 +877,8 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
                             at{' '}
                             <Link look="inline" href={`/blocks/${eventBlock}`}>
                               {formatBlockNumber(eventBlock)}
-                            </Link>{' '}
-                            · <Utc8Date timestamp={eventTimestamp} />
+                            </Link>
+                            <Separator /> <Utc8Date timestamp={eventTimestamp} />
                           </span>
                           {/* a list of rows, not a table column (R5; polish lane L, 6.1): the
                               summary form, exact in its title */}
@@ -901,7 +907,8 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
             fitted={fitted('token')}
             summary={
               <>
-                {unitNode(formatCount(holdings.classes.token.cellCount, 'cell'))} · {held_('token')}
+                {closedBy(formatCount(holdings.classes.token.cellCount, 'cell'), '·')}{' '}
+                {held_('token')}
               </>
             }
             active={active}
@@ -984,12 +991,13 @@ export function AddressHoldingsSection({ holdings }: { holdings: AddressHoldings
                         </div>
                         <div className="text-text text-small flex flex-wrap justify-between gap-2">
                           <span>
-                            {unitNode(
+                            {closedBy(
                               c.expiresAt === null
                                 ? 'Expiry unavailable'
-                                : `expires ${formatUtc8Date(c.expiresAt * 1000)}`
+                                : `expires ${formatUtc8Date(c.expiresAt * 1000)}`,
+                              '·'
                             )}{' '}
-                            · held since{' '}
+                            held since{' '}
                             <Link look="inline" href={`/blocks/${c.heldSinceBlock!}`}>
                               {formatBlockNumber(c.heldSinceBlock!)}
                             </Link>

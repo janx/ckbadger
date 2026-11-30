@@ -21,7 +21,7 @@ import type { HardforkHashTypeLaneF2, HardforkLiveUse } from '@/lib/api';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { formatCount } from '@/lib/format-count';
 import { isAwaited } from '@/lib/query-state';
-import { unitNode } from '@/components/ui/units';
+import { Separator, unitNode } from '@/components/ui/units';
 import { fontPx, textPx } from '@/lib/type-metrics';
 
 type Timeline = Awaited<ReturnType<typeof api.getHardforks>>;
@@ -160,13 +160,14 @@ function EditionCard({
       {/* The edition's epoch, block and day are values: the reading ink at the small step
           (readability R3, R4; they were the quiet ink at 12 px), the block a link inside the line. */}
       <p className="text-text text-small max-w-measure self-start">
-        epoch {event.activationEpoch.toLocaleString('en-US')} ·{' '}
+        epoch {event.activationEpoch.toLocaleString('en-US')}
+        <Separator />{' '}
         {event.activationBlock !== null && (
           <>
             <Link href={`/blocks/${event.activationBlock}`} look="inline">
               block {formatBlockNumber(event.activationBlock)}
-            </Link>{' '}
-            ·{' '}
+            </Link>
+            <Separator />{' '}
           </>
         )}
         {unitNode(event.activationDate)}
@@ -433,7 +434,8 @@ export default function HardforksPage() {
                 status={
                   data && (
                     <span className="text-text-dim text-small">
-                      {data.network} · tip epoch {data.tipEpoch.toLocaleString('en-US')}
+                      {data.network}
+                      <Separator /> tip epoch {data.tipEpoch.toLocaleString('en-US')}
                     </span>
                   )
                 }

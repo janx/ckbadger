@@ -238,8 +238,9 @@ describe('activity detail lines (A12c: repeats collapse, long call runs fold)', 
     // .bit confirm_proposal (it printed the raw action, "confirm proposal")
     // re-pinned on purpose (lane L3 fix round 4, READ-L3-2 M5): the count is joined to what it
     // counts by a no-break space, so it never opens a line
+    // re-pinned (wave A's ask 5): each dot closes the item before it, so a run ends with its dot
     expect(lines.filter((t) => t?.includes('Registered'))).toEqual([
-      ' · .bit · Registered\u00a0×18',
+      '.bit · Registered\u00a0×18 · ',
     ]);
   });
 
@@ -253,7 +254,8 @@ describe('activity detail lines (A12c: repeats collapse, long call runs fold)', 
     const lockLine = [...container.querySelectorAll('[data-role="detail"]')].find((l) =>
       l.textContent?.includes('.bit Lock')
     ) as HTMLElement;
-    expect(lockLine).toHaveTextContent(/^· \.bit Lock ×29$/);
+    // re-pinned (wave A's ask 5): each dot closes the item before it, so a run ends with its dot
+    expect(lockLine).toHaveTextContent(/^\.bit Lock ×29$/);
     const link = within(lockLine).getByRole('link', { name: '.bit Lock' });
     const calls = link.getAttribute('title')!.split('\n');
     expect(calls).toHaveLength(29);

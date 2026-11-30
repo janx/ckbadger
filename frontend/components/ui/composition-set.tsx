@@ -7,6 +7,7 @@ import { color, type PaletteKey } from '@/lib/palette';
 import { CompositionMark } from '@/components/ui/composition-mark';
 import { countShown, ZERO_WORDS } from '@/lib/control-row-fit';
 import { cn } from '@/lib/utils';
+import { Separator } from '@/components/ui/units';
 
 // Consistency round C8 (Main.dc.html, Address.dc.html): what a set of objects is made of, on the
 // permanence scale, is first-class information — "N of M fully on-chain", one 8 px set bar and the
@@ -257,7 +258,11 @@ export function CompositionSet({
             <span className="text-text">
               {noun === 'objects' ? '' : `${noun} are `}fully on-chain
             </span>
-            {said && <span className="text-text-dim"> · {said}</span>}
+            {said && (
+              <span className="text-text-dim">
+                <Separator /> {said}
+              </span>
+            )}
           </span>
           {aside && <span className="text-text-dim text-meta">{aside}</span>}
         </div>

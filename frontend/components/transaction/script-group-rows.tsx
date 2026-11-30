@@ -23,6 +23,7 @@ import { getScriptDetailHref } from '@/lib/detail-routes';
 import { lockArgsLine } from '@/lib/lock-args';
 import { shortenHash, type ShortSize } from '@/lib/shorten';
 import { TYPE_ID_CODE_HASH } from '@/lib/tx-continuity';
+import { Separator } from '@/components/ui/units';
 
 /**
  * A transaction's script groups as rows (Main.dc.html Script groups; lane D3: one wording on the
@@ -264,8 +265,8 @@ export function scriptGroupRows(
                     code
                   </Link>{' '}
                   {depCell(d, size)}
-                </span>{' '}
-                · not run here
+                </span>
+                <Separator /> not run here
               </span>
             ))
           ) : null

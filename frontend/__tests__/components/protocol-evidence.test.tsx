@@ -28,7 +28,7 @@ describe('protocol byte evidence', () => {
     ).toEqual(['field-0', 'gap:1-2', 'field-1']);
     expect(container.querySelectorAll('[data-byte-offset]')).toHaveLength(0);
     expect(
-      screen.getByText('4 bytes · 2 described fields · 1 byte no field describes')
+      screen.getByText(fullText('4 bytes · 2 described fields · 1 byte no field describes'))
     ).toBeInTheDocument();
     expect(screen.queryByText(/unexplained/)).not.toBeInTheDocument();
   });
@@ -38,12 +38,12 @@ describe('protocol byte evidence', () => {
     const detail = screen.getByRole('complementary', { name: 'DID cell data field detail' });
     // nothing hovered: the first field
     expect(within(detail).getByText('Version')).toBeInTheDocument();
-    expect(within(detail).getByText('[0..1) · 1 B')).toBeInTheDocument();
+    expect(within(detail).getByText(fullText('[0..1) · 1 B'))).toBeInTheDocument();
     const document = screen.getByRole('button', { name: /^Document · \[2\.\.4\)/ });
     fireEvent.mouseEnter(document);
     expect(detail).toHaveAttribute('data-detail', 'field-1');
     expect(within(detail).getByText('Document')).toBeInTheDocument();
-    expect(within(detail).getByText('[2..4) · 2 B')).toBeInTheDocument();
+    expect(within(detail).getByText(fullText('[2..4) · 2 B'))).toBeInTheDocument();
     expect(within(detail).getByText('bbcc')).toBeInTheDocument();
     fireEvent.mouseLeave(screen.getByRole('group', { name: 'DID cell data byte map' }));
     expect(detail).toHaveAttribute('data-detail', 'field-0');
@@ -146,7 +146,7 @@ describe('protocol byte evidence', () => {
       />
     );
     expect(
-      screen.getByText('3 bytes · 2 described fields · 0 bytes no field describes')
+      screen.getByText(fullText('3 bytes · 2 described fields · 0 bytes no field describes'))
     ).toBeInTheDocument();
     expect(screen.getByTitle('Full, Tail · [1..3) · 2 B')).toBeInTheDocument();
   });
@@ -162,7 +162,7 @@ describe('protocol byte evidence', () => {
     expect(screen.getByText('Empty cell data (0 bytes).')).toBeInTheDocument();
     const detail = screen.getByRole('complementary', { name: 'Empty data field detail' });
     expect(within(detail).getByText('Optional local ID')).toBeInTheDocument();
-    expect(within(detail).getByText('[0..0) · 0 B')).toBeInTheDocument();
+    expect(within(detail).getByText(fullText('[0..0) · 0 B'))).toBeInTheDocument();
     expect(within(detail).getByText('Empty: no bytes.')).toBeInTheDocument();
     expect(container.querySelectorAll('[data-segment]')).toHaveLength(0);
   });

@@ -41,7 +41,7 @@ import { Prose } from '@/components/ui/prose';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { ClockText } from '@/components/ui/utc8-date';
 import { NoBreak } from '@/components/ui/no-break';
-import { NoteCount } from '@/components/ui/units';
+import { NoteCount, Separator } from '@/components/ui/units';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import Link from '@/components/ui/link';
 
@@ -180,7 +180,11 @@ function Metric({
       <dt className="text-text-dim text-meta">{label}</dt>
       <dd className="text-text-bright text-section mt-0.5 tabular-nums">
         {children}
-        {note && <span className="text-text-dim text-small"> · {note}</span>}
+        {note && (
+          <span className="text-text-dim text-small">
+            <Separator /> {note}
+          </span>
+        )}
       </dd>
     </div>
   );
@@ -227,12 +231,12 @@ function RoundFigures({ lastRound }: { lastRound: NetworkLastRound }) {
           <>
             <span className="text-text">
               <NoBreak>{`${formatUtc8DateTime(lastRound.finishedAt * 1000).slice(5, 16)} UTC+8`}</NoBreak>
-            </span>{' '}
-            ·{' '}
+            </span>
+            <Separator />{' '}
             <span className="text-text">
               <NoBreak>{formatSpan(seconds)}</NoBreak>
-            </span>{' '}
-            · <NoteCount count={lastRound.addressAttempts} singular="dial" />
+            </span>
+            <Separator /> <NoteCount count={lastRound.addressAttempts} singular="dial" />
           </>
         }
       >
@@ -403,11 +407,13 @@ function PeersDashboard({
               {/* the round's counts are values, in the reading ink */}
               <p className="text-text text-small max-w-measure leading-relaxed">
                 Round #{lastRound.roundId}: {lastRound.addressAttempts.toLocaleString('en-US')}{' '}
-                address attempts · {lastRound.nonSuccessfulAddressAttempts.toLocaleString('en-US')}{' '}
-                non-successful observations ·{' '}
-                {lastRound.exhaustedCandidates.toLocaleString('en-US')} exhausted candidates ·{' '}
-                {lastRound.foreignPeers.toLocaleString('en-US')} foreign peers ·{' '}
-                {lastRound.newVerifiedPeers.toLocaleString('en-US')} newly verified
+                address attempts
+                <Separator /> {lastRound.nonSuccessfulAddressAttempts.toLocaleString('en-US')}{' '}
+                non-successful observations
+                <Separator /> {lastRound.exhaustedCandidates.toLocaleString('en-US')} exhausted
+                candidates
+                <Separator /> {lastRound.foreignPeers.toLocaleString('en-US')} foreign peers
+                <Separator /> {lastRound.newVerifiedPeers.toLocaleString('en-US')} newly verified
               </p>
               <ReachabilityCaveat className="mt-3" />
             </DetailSection>

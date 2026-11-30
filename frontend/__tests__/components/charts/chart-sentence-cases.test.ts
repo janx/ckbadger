@@ -7,7 +7,8 @@ import { chartHead } from '@/components/charts/chart-head';
  * Lane D1, third round (the reviewers' S5–S9, N1, N3, N6 and T's NOTE 7): every sentence form of
  * the chart heads, on the edge series the reviewers raised — one point, an empty range, a tie, a
  * fall to zero, an equal day — pinned word for word on points this file states. A count is glued
- * to its noun by a no-break space (formatCount), written here as \u00a0.
+ * to its noun by a no-break space (formatCount), written here as \u00a0; so is a figure to its
+ * unit in a sentence (lane C6: the sentence is drawn by unitText, which holds them as one unit).
  */
 
 const def = (slug: string) => {
@@ -56,15 +57,15 @@ describe('a flow against its peak and the day before (polish 6.5)', () => {
   });
   it('says how far under its peak and the change on the day before', () => {
     expect(s(['9', '4', '5'])).toBe(
-      '44.44% under its peak of 9 transactions on 2026-11-16, and 1 transaction up on the day before.'
+      '44.44% under its peak of 9\u00a0transactions on 2026-11-16, and 1\u00a0transaction up on the day before.'
     );
     expect(s(['5', '9', '0'])).toBe(
-      '100.00% under its peak of 9 transactions on 2026-11-17, and 9 transactions down on the day before.'
+      '100.00% under its peak of 9\u00a0transactions on 2026-11-17, and 9\u00a0transactions down on the day before.'
     );
   });
   it('says a day equal to the day before is unchanged', () => {
     expect(s(['9', '4', '4'])).toBe(
-      '55.55% under its peak of 9 transactions on 2026-11-16, and unchanged from the day before.'
+      '55.55% under its peak of 9\u00a0transactions on 2026-11-16, and unchanged from the day before.'
     );
     expect(s(['4', '9', '9'])).toBe('At its peak, unchanged from the day before.');
   });
@@ -124,12 +125,12 @@ describe('a level against its peak (peakSentence)', () => {
   });
   it('says an equal day is unchanged', () => {
     expect(deposit(['200', '150', '150'])).toBe(
-      '25.00% under its peak of 200 CKB on 2026-11-16, and unchanged from the day before.'
+      '25.00% under its peak of 200\u00a0CKB on 2026-11-16, and unchanged from the day before.'
     );
   });
   it('says a fall to zero in full', () => {
     expect(deposit(['200', '0'])).toBe(
-      '100.00% under its peak of 200 CKB on 2026-11-17, and 200 CKB down on the day before.'
+      '100.00% under its peak of 200\u00a0CKB on 2026-11-17, and 200\u00a0CKB down on the day before.'
     );
   });
   it('refuses a peak under the newest point, the route’s fault (N1)', () => {

@@ -18,7 +18,7 @@ import { usePinnedReadout } from '@/hooks/usePinnedReadout';
 import { useDetailTier } from '@/components/ui/detail-layout';
 import { cn } from '@/lib/utils';
 import { formatCount, countNoun } from '@/lib/format-count';
-import { unitNode } from '@/components/ui/units';
+import { Separator, unitNode } from '@/components/ui/units';
 
 export interface ProtocolEvidenceField {
   name: string;
@@ -201,9 +201,9 @@ function ProtocolEvidenceView({
           {title}
         </h2>
         <span className="text-text-dim text-meta">
-          {plural(bytes.length, 'byte', 'bytes')} ·{' '}
-          {plural(fields.length, 'described field', 'described fields')} ·{' '}
-          {plural(undescribed, 'byte', 'bytes')} no field describes
+          {plural(bytes.length, 'byte', 'bytes')}
+          <Separator /> {plural(fields.length, 'described field', 'described fields')}
+          <Separator /> {plural(undescribed, 'byte', 'bytes')} no field describes
         </span>
       </div>
       {bytes.length === 0 ? (
@@ -288,12 +288,17 @@ function FieldDetail({
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
         <span className="text-text-bright text-body min-w-0 [overflow-wrap:anywhere]">
-          {pinned && <span className="text-text-dim">selected · </span>}
+          {pinned && (
+            <span className="text-text-dim">
+              selected
+              <Separator />{' '}
+            </span>
+          )}
           <span>{reading.name}</span>
         </span>
         {/* the field's place in the bytes, a value: the reading ink at 13 px (ink and size roles) */}
         <span className="text-text text-small whitespace-nowrap tabular-nums">
-          [{fmt(reading.start)}..{fmt(reading.end)}) · {fmt(n)} B
+          [{fmt(reading.start)}..{fmt(reading.end)})<Separator /> {fmt(n)} B
         </span>
       </div>
       <p className="text-text text-small max-w-measure mt-1 [overflow-wrap:anywhere]">

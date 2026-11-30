@@ -44,7 +44,7 @@ import { SHORT_FORMS, shortenHash } from '@/lib/shorten';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { NoBreak } from '@/components/ui/no-break';
-import { NoteCount, unitText } from '@/components/ui/units';
+import { NoteCount, Separator, unitText } from '@/components/ui/units';
 
 type StateFilter = 'all' | FiberChannelState;
 
@@ -162,7 +162,7 @@ function quietFigures(summary: FiberNetwork['summary']): TopicFigure[] {
           )}
           {summary.channelsByToken.map((token, i) => (
             <Fragment key={i}>
-              {' · '}
+              <Separator />{' '}
               <span className="text-text">{token.channels.toLocaleString('en-US')}</span> in{' '}
               {unitText(token.symbol ?? shortenHash(token.udtTypeHash, 'row'))}
             </Fragment>

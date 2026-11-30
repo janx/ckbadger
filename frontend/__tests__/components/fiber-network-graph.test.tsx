@@ -86,9 +86,9 @@ describe('FiberNetworkGraph', () => {
       // what each line's width is; it named the lines' colours and the ring only, the rest was
       // tier 2's prose ("How to read the graph")
     ).toEqual([
-      'party · size and number: its channels',
+      'party\u00a0· size and number: its channels',
       'has an open channel',
-      'pair · grey width: channels over time',
+      'pair\u00a0· grey width: channels over time',
       'green width: CKB locked now',
       'force-closed',
     ]);
@@ -170,7 +170,7 @@ describe('FiberNetworkGraph', () => {
     expect(within(panel()).getByRole('link', { name: /ppedrr$/ })).toBeInTheDocument();
     expect(within(panel()).getByText(/with 1 party/)).toBeInTheDocument();
     // R2b-b: the party's own state counts, first channel and lock name (FF-F3)
-    expect(within(panel()).getByText(/^Default Lock · lock hash/)).toBeInTheDocument();
+    expect(within(panel()).getByText(fullText(/^Default Lock · lock hash/))).toBeInTheDocument();
     for (const label of ['closed together', 'force-closed', 'first channel'])
       expect(within(card()).getByText(label)).toBeInTheDocument();
     // the legend stays while a party is shown
@@ -200,7 +200,7 @@ describe('FiberNetworkGraph', () => {
     render(<Graph network={net} />);
     fireEvent.mouseEnter(node(byData.slice(-6)));
     expect(
-      within(panel()).getByText(/^lock 0x9bd7e06f…a3cce8 by data · lock hash/)
+      within(panel()).getByText(fullText(/^lock 0x9bd7e06f…a3cce8 by data · lock hash/))
     ).toBeInTheDocument();
     expect(panel()).not.toHaveTextContent(/Default Lock/);
   });
@@ -212,7 +212,7 @@ describe('FiberNetworkGraph', () => {
     party.lockScriptName = null;
     render(<Graph network={net} />);
     fireEvent.mouseEnter(node(party.lockScriptHash.slice(-6)));
-    expect(within(panel()).getByText(/^not indexed · lock hash/)).toBeInTheDocument();
+    expect(within(panel()).getByText(fullText(/^not indexed · lock hash/))).toBeInTheDocument();
   });
 
   it('a pair shows open CKB with its unit, lifetime, and block range with separators (FF-F3, FF-F7)', () => {
@@ -228,11 +228,11 @@ describe('FiberNetworkGraph', () => {
       Array.from(p.querySelectorAll('[data-ckb-amount]')).map((el) => el.textContent)
       // a stat in the summary form (readability R5, re-pinned on purpose: was "3,000.00000000 CKB")
     ).toContain('3,000 CKB');
-    expect(within(p).getByText('0 settled · 0 not yet')).toBeInTheDocument();
+    expect(within(p).getByText(fullText('0 settled · 0 not yet'))).toBeInTheDocument();
     expect(within(p).getByText('1m 40s')).toBeInTheDocument();
     expect(within(p).getAllByRole('link', { name: '#10' })).toHaveLength(2);
     // R2b-b: first · last opening dates beside the blocks (FF-F3)
-    expect(within(p).getByText('2023-11-15 · 2023-11-15')).toBeInTheDocument();
+    expect(within(p).getByText(fullText('2023-11-15 · 2023-11-15'))).toBeInTheDocument();
     // the selected pair stays jade/grey as drawn, never repainted grey at 4 px (FF-F7)
     const selected = container.querySelector('[data-edge][data-lit="true"]')!;
     expect(selected.querySelector('[stroke-width="4"]')).toBeNull();

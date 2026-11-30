@@ -74,9 +74,9 @@ describe('StatusStrip', () => {
     const list = dd.querySelector('[data-dotted]') as HTMLElement;
     expect(list).not.toBeNull();
     // the parts are the value and its note, in order; the separator is the list's (hidden from a
-    // screen reader, never drawn at a line's start)
+    // screen reader), re-pinned (wave A's ask 5): it closes the value, never opens a line
     const items = Array.from(list.querySelectorAll('[data-dotted-item]'));
-    expect(items.map((i) => i.textContent)).toEqual(['2026-11-14 12:54:57 UTC+8', ' · 4m ago']);
+    expect(items.map((i) => i.textContent)).toEqual(['2026-11-14 12:54:57 UTC+8 · ', '4m ago']);
     expect(list.querySelectorAll('[data-dotted-separator]')).toHaveLength(1);
     // below sm it wraps between its parts; from sm it does not wrap at all
     expect(list).toHaveClass('flex-wrap', 'sm:flex-nowrap');

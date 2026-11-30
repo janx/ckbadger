@@ -8,6 +8,7 @@ import { shortenAddress, shortenHash } from '@/lib/shorten';
 import { cn } from '@/lib/utils';
 import { countNoun } from '@/lib/format-count';
 import { Utc8Date } from '@/components/ui/utc8-date';
+import { Separator } from '@/components/ui/units';
 
 type DotcellProtocol = Extract<ItemProtocol, { kind: 'dotcell' }>;
 
@@ -110,8 +111,8 @@ export function DotcellRoles({
               since{' '}
               <span className="text-text">
                 <Utc8Date timestamp={c.since} />
-              </span>{' '}
-              · <span className="text-text">{c.note}</span>
+              </span>
+              <Separator /> <span className="text-text">{c.note}</span>
             </span>
           </div>
         ))}
@@ -133,7 +134,11 @@ export function DotcellRoles({
             >
               <span className="text-text text-small">
                 <Utc8Date timestamp={run.since.cell.timestamp} />
-                {step && <span className="text-text-dim text-meta"> · {step}</span>}
+                {step && (
+                  <span className="text-text-dim text-meta">
+                    <Separator /> {step}
+                  </span>
+                )}
               </span>
               <span
                 className={cn(

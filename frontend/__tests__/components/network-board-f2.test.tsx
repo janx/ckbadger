@@ -865,7 +865,7 @@ describe('Network board (F2 charts)', () => {
     // The tier's own eyebrow (R6) is its one line of tracked capitals (`.eyebrow` since material
     // pass v2, move 3); the table title has none.
     expect([...tier2.querySelectorAll('.uppercase, .eyebrow')].map((el) => el.textContent)).toEqual(
-      ['Evidence · for developers']
+      ['Evidence\u00a0· for developers']
     );
   });
 

@@ -661,6 +661,15 @@ function scanFile(code: string, path?: string) {
         } else if (ts.isJsxFragment(c)) add(c.children);
         else if (ts.isJsxElement(c) || ts.isJsxSelfClosingElement(c)) {
           const o = opening(c);
+          // lane C6 (wave A's ask 5): a `<Separator />` draws a written mark, " ·" by default; a
+          // `<Dotted>` is a row of items (a flex row, inline-flex where `inline`), never a line of
+          // running text, as a `flex` class written here is not
+          const named = ts.isIdentifier(o.tagName) ? o.tagName.text : null;
+          if (named === 'Separator') {
+            text += ' ·';
+            continue;
+          }
+          if (named === 'Dotted') continue;
           // a component's or an unread tag's children are counted as this element's text, and it
           // builds more; but where a component the file declares returns one element that is a
           // line or a row (its class read where it is written, NOT_RUNNING in every branch), its
@@ -903,6 +912,9 @@ describe('the measure scan finds what it must, and only that', () => {
         "const columns = [{ key: 'a', minWidth: 80, render: (r) => <p>{r.a}</p> }];",
         '<p className="truncate">{x}</p>;',
         '<p className="flex flex-wrap gap-2">{x}</p>;',
+        // lane C6: a held separator is a written mark, a separated list a row of items
+        '<p className="eyebrow">Evidence<Separator /> for developers</p>;',
+        '<p><Dotted parts={[a, b]} /></p>;',
         `<h2>${long}</h2>;`,
         `<pre>${long}</pre>;`,
         `<span className="text-small">${long}</span>;`,

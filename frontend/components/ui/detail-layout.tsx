@@ -10,7 +10,7 @@ import {
   useDocumentTitle,
   type DocumentTitleProps,
 } from '@/lib/use-document-title';
-import { unitNode, Units } from '@/components/ui/units';
+import { Separator, unitNode, Units } from '@/components/ui/units';
 
 // The tier a section sits in lives in components/ui/detail-tier.ts (lane cd-fixes-controls, the
 // disclosure sweep: SectionDisclosure reads it, and this layout draws one); its hook is read here
@@ -32,7 +32,10 @@ export function DetailTier2({ children, className }: { children: ReactNode; clas
         data-tier="2"
         className="border-base-border hairline-tube-border tier2-ground mt-24 min-w-0 border-t pb-10 pt-7"
       >
-        <p className="eyebrow text-meta text-text-dim">Evidence · for developers</p>
+        <p className="eyebrow text-meta text-text-dim">
+          Evidence
+          <Separator /> for developers
+        </p>
         <div className={cn('mt-7 min-w-0 space-y-8', className)}>{children}</div>
       </div>
     </DetailTierContext.Provider>

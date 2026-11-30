@@ -14,7 +14,7 @@ import { partitionSpans } from '@/lib/partition-geometry';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { TopicSection } from '@/app/network/topic-section';
 import { percentOf } from '@/lib/format-unit';
-import { unitNode } from '@/components/ui/units';
+import { Separator, unitNode } from '@/components/ui/units';
 import { fontPx, foreignTextPx } from '@/lib/type-metrics';
 import { cn } from '@/lib/utils';
 
@@ -508,7 +508,9 @@ function HostingSection({
                 style={{ backgroundColor: dataHue(PROVIDER_OPACITY[i]) }}
               />
               {org} <span className="tabular-nums">{share(count)}</span>
-              <span className="text-text-dim"> · </span>
+              <span className="text-text-dim">
+                <Separator />{' '}
+              </span>
               <span className="tabular-nums">{unitNode(formatCount(count, 'node'))}</span>
             </li>
           ))}

@@ -1,5 +1,5 @@
 'use client';
-import { unitText } from '@/components/ui/units';
+import { Separator, unitText } from '@/components/ui/units';
 import { itemVersionHeadline, type ItemFeedSubject } from '@/lib/feed-headlines';
 import { WHEN_BLOCK_PX, WhenBlock } from '@/components/ui/when-block';
 import { formatCount } from '@/lib/format-count';
@@ -321,7 +321,8 @@ export function CellVersions({
       actions={
         actions ?? (
           <span className="text-text-dim text-meta">
-            Every canonical cell version · oldest first
+            Every canonical cell version
+            <Separator /> oldest first
           </span>
         )
       }

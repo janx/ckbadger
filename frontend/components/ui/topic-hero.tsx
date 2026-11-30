@@ -5,7 +5,7 @@ import {
   useDocumentTitle,
   type DocumentTitleProps,
 } from '@/lib/use-document-title';
-import { unitNode, Units } from '@/components/ui/units';
+import { Separator, unitNode, Units } from '@/components/ui/units';
 
 // F2 group `fiber`: the hero of the Fiber and Forks boards (V65, V67) — title and a one-sentence
 // lede on the left, a 2 × 2 grid of figures on the right (hierarchy plan R1: index title, body
@@ -176,7 +176,9 @@ function FigureHero({
               <dd className="text-text-bright text-section mt-0.5 w-fit tabular-nums">
                 {unitNode(item.value)}
                 {item.sub && (
-                  <span className="text-text-dim text-small"> · {unitNode(item.sub)}</span>
+                  <span className="text-text-dim text-small">
+                    <Separator /> {unitNode(item.sub)}
+                  </span>
                 )}
               </dd>
             </div>

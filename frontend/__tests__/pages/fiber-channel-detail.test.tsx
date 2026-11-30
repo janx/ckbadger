@@ -60,6 +60,13 @@ describe('Fiber channel page (FiberChannel board V66)', () => {
       'href',
       '/mainnet/fiber/channels'
     );
+    // wave A's ask 5 (one rule: a separator keeps with the word before it): the slash and the space
+    // before it are one held unit after the crumb before, so a wrapped line never opens with "/"
+    expect([...nav.querySelectorAll('[data-separator]')].map((u) => u.textContent)).toEqual([
+      '\u00a0/',
+    ]);
+    expect(nav.querySelector('[data-separator] .text-text-ghost')).toHaveTextContent('/');
+    expect(nav).toHaveTextContent(/^Fiber \/ channels$/);
     expect(screen.getByRole('heading', { level: 1, name: 'Fiber channel' })).toHaveClass(
       'text-entity'
     );

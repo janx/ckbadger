@@ -323,7 +323,7 @@ it('appends every sub-name page and only reports the full child count after comp
     limit: 20,
     cursor: 'second',
   });
-  expect(screen.getByText('Sub-names · 3')).toBeInTheDocument();
+  expect(screen.getByText(fullText('Sub-names · 3'))).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'next 20 ↓' })).not.toBeInTheDocument();
 });
 // Pinned before the controls lane (C2) replaced the boxed button: a load of sub-names in flight
@@ -347,7 +347,7 @@ it('asks for the next sub-names once while they load', async () => {
 // C16: a name with no sub-names says so in a line, not under a heading of its own.
 it('states "Sub-names · none" as a line, not a heading', async () => {
   render(<Page identityId="alice" />);
-  const line = await screen.findByText('Sub-names · none');
+  const line = await screen.findByText(fullText('Sub-names · none'));
   expect(line.tagName).toBe('P');
   expect(screen.queryByRole('heading', { name: /^Sub-names/ })).toBeNull();
 });

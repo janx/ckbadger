@@ -32,6 +32,7 @@ export {
   namedLockWords,
   partyLockSentence,
 } from '@/lib/lock-words';
+import { Separator } from '@/components/ui/units';
 export type { LockWords } from '@/lib/lock-words';
 
 /** A lock's name in its default form: plain words in the quiet ink, at the size of its line. */
@@ -305,7 +306,12 @@ export function LockWordsView({
         <>
           {name}
           {/* a name by another reference than the registry's: "xUDT · by data2" */}
-          {by && <span className="whitespace-normal"> ·{by}</span>}
+          {by && (
+            <span className="whitespace-normal">
+              <Separator />
+              {by}
+            </span>
+          )}
         </>
       ) : (
         <>

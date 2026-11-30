@@ -62,6 +62,7 @@ import {
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { NoBreak } from '@/components/ui/no-break';
 import { Utc8Date } from '@/components/ui/utc8-date';
+import { Separator } from '@/components/ui/units';
 
 interface AddressActivityProps {
   activity: Activity;
@@ -137,7 +138,9 @@ function objectHeadline(
         node: (
           <>
             {movement}
-            <span className="text-text font-normal"> · {collection}</span>
+            <span className="text-text font-normal">
+              <Separator /> {collection}
+            </span>
           </>
         ),
         text: `${movement} · ${collection}`,
@@ -458,8 +461,7 @@ function AddressTxPhoneRow({ tx, wide }: { tx: AddressTransaction; wide: boolean
         {tx.poolStatus ? poolStatusLabel(tx.poolStatus) : 'Unconfirmed'}
         {tx.timeAddedToPool && (
           <>
-            {' · '}
-            <TimeInPool since={tx.timeAddedToPool} />
+            <Separator /> <TimeInPool since={tx.timeAddedToPool} />
           </>
         )}
       </>
@@ -472,8 +474,7 @@ function AddressTxPhoneRow({ tx, wide }: { tx: AddressTransaction; wide: boolean
         </NoBreak>
         {tx.timestamp !== null && (
           <>
-            {' · '}
-            <Utc8Date timestamp={tx.timestamp} />
+            <Separator /> <Utc8Date timestamp={tx.timestamp} />
           </>
         )}
       </>

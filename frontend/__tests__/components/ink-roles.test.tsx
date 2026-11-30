@@ -272,7 +272,8 @@ describe('PhoneRow: the quiet line’s figures are values; its separators are qu
     const quiet = row.querySelector('[data-line="figures"]')!;
     // re-pinned on purpose (lane cd-fixes-controls, the ink and size round): its values at 13 px
     expect(quiet).toHaveClass('text-small');
-    expect(inkOf(within(row).getByText('3,344 B'))).toBe(READING);
+    // the value and the dot that closes it one held run (wave A's ask 5): found by its whole text
+    expect(inkOf(within(row).getByText(fullText('3,344 B ·')))).toBe(READING);
     expect(inkOf(within(row).getByText('0 cycles'))).toBe(READING);
     expect(inkOf(within(row).getByText('2026-11-17'))).toBe(READING);
     for (const dot of Array.from(row.querySelectorAll('[data-dotted-separator]')))

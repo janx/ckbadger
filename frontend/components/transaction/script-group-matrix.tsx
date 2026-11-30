@@ -8,7 +8,7 @@ import type { ShortSize } from '@/lib/shorten';
 import { formatCount } from '@/lib/format-count';
 import type { TxHover, TxLinkSets } from '@/lib/tx-detail-model';
 import { cn } from '@/lib/utils';
-import { unitNode } from '@/components/ui/units';
+import { Separator, unitNode } from '@/components/ui/units';
 import { cutNames } from '@/lib/name-cut';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { fontPx } from '@/lib/type-metrics';
@@ -369,8 +369,7 @@ export function ScriptGroupMatrix({
                     #{g.witness.index}
                     {g.witness.detail && (
                       <span className="text-text-dim">
-                        {' '}
-                        · {g.witness.detail.kind},{' '}
+                        <Separator /> {g.witness.detail.kind},{' '}
                         {unitNode(formatCount(g.witness.detail.size, 'B', 'B'))}
                       </span>
                     )}
@@ -498,8 +497,7 @@ function GroupList({
                   </span>
                 )}
                 <span className="text-text-dim whitespace-nowrap">
-                  {' '}
-                  · {g.kind}
+                  <Separator /> {g.kind}
                   {g.ran ? '' : ' of the outputs'}
                 </span>
               </span>
@@ -532,7 +530,7 @@ function GroupList({
                 </span>
                 {g.ran ? '' : ' for the next spend'}
               </Pressable>
-              {' · '}
+              <Separator />{' '}
               {g.witness === null ? (
                 'no witness'
               ) : (

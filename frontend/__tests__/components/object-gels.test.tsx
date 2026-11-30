@@ -689,7 +689,7 @@ describe('AlleleGel at the measured width (R3, responsive V2)', () => {
       within(variants)
         .getAllByRole('listitem')
         .map((li) => li.textContent)
-    ).toEqual(['a · 4 of 6', 'b · 2 of 6']);
+    ).toEqual(['a\u00a0· 4 of 6', 'b\u00a0· 2 of 6']);
     const b = within(variants).getByRole('button', { name: 'b · 2 of 6' });
     expect(b).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(within(variants).getByRole('button', { name: 'a · 4 of 6' }));

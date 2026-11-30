@@ -18,6 +18,7 @@ import { shortenHash } from '@/lib/shorten';
 import { ShortId } from '@/components/ui/short-id';
 import { SVG_TEXT, centreShift, lineAscentPx, wrapPhrases } from '@/lib/chart-type';
 import { descentPx, textPx, tightLinePx } from '@/lib/type-metrics';
+import { Separator } from '@/components/ui/units';
 
 type Point = NetworkMap['points'][number];
 
@@ -1038,13 +1039,14 @@ export function NetworkMapNotes() {
   // Set in the page's tier-2 Prose (HowTheCrawlerSees): the paragraph carries no classes of its own.
   return (
     <p>
-      {locatedWords(data, 2)} · ringed: the {counts.ringed} this node had a session with in the
-      latest round. {data.located.toLocaleString('en-US')} of{' '}
-      {data.verifiedRetained.toLocaleString('en-US')} retained verified peers have approximate GeoIP
-      coordinates; {data.locationUnavailable.toLocaleString('en-US')} locations are unavailable.
-      Dots with close coordinates are displaced to keep them selectable. There is no centre: every
-      node keeps a handful of connections of its own, and that mesh cannot be observed from outside,
-      so no links are drawn, not even this node&apos;s, which would make it look like a centre.
+      {locatedWords(data, 2)}
+      <Separator /> ringed: the {counts.ringed} this node had a session with in the latest round.{' '}
+      {data.located.toLocaleString('en-US')} of {data.verifiedRetained.toLocaleString('en-US')}{' '}
+      retained verified peers have approximate GeoIP coordinates;{' '}
+      {data.locationUnavailable.toLocaleString('en-US')} locations are unavailable. Dots with close
+      coordinates are displaced to keep them selectable. There is no centre: every node keeps a
+      handful of connections of its own, and that mesh cannot be observed from outside, so no links
+      are drawn, not even this node&apos;s, which would make it look like a centre.
     </p>
   );
 }

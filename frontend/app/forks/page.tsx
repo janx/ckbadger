@@ -47,7 +47,7 @@ import {
 } from '@/lib/fork-format';
 import { formatExactDecimal } from '@/lib/exact-integer';
 import { formatTimeAgo, formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
-import { NoteCount, unitNode, unitText } from '@/components/ui/units';
+import { NoteCount, Separator, unitNode, unitText } from '@/components/ui/units';
 import { NoBreak } from '@/components/ui/no-break';
 
 type Overview = Awaited<ReturnType<typeof api.getForkOverview>>;
@@ -689,7 +689,8 @@ export default function ForksPage() {
                         </div>
                         <Shape event={event} />
                         <div>
-                          <Miners event={event} size="tight" /> · <FoundApart event={event} />
+                          <Miners event={event} size="tight" />
+                          <Separator /> <FoundApart event={event} />
                         </div>
                         <Fate event={event} />
                       </div>

@@ -23,7 +23,7 @@ import { retryTransientOnly } from '@/lib/query-client';
 import { formatCount, countNoun } from '@/lib/format-count';
 import { ShortId } from '@/components/ui/short-id';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
-import { unitNode } from '@/components/ui/units';
+import { Separator, unitNode } from '@/components/ui/units';
 
 type Of<K extends ItemProtocol['kind']> = Extract<ItemProtocol, { kind: K }>;
 
@@ -75,7 +75,9 @@ function Tier2Section({
           // the section's empty state, a value of the heading's line: the reading ink, its
           // separator quiet (BRIEF-roles-rest part G)
           <span className="text-small font-normal">
-            <span className="text-text-dim"> · </span>
+            <span className="text-text-dim">
+              <Separator />{' '}
+            </span>
             <span className="text-text">{empty}</span>
           </span>
         )}
@@ -118,7 +120,11 @@ function Items({ items }: { items: ReactNode[] }) {
     <>
       {items.map((item, i) => (
         <span key={i}>
-          {i > 0 && <Dim> · </Dim>}
+          {i > 0 && (
+            <Dim>
+              <Separator />{' '}
+            </Dim>
+          )}
           {item}
         </span>
       ))}
@@ -168,7 +174,8 @@ export function DotbitAccountData({ protocol }: { protocol: Of<'dotbit'> }) {
   // with the API's reason, in the row it would fill.
   const notRead = (reason: string | null) => (
     <span className="[overflow-wrap:anywhere]">
-      <Dim>not read</Dim> · {reason}
+      <Dim>not read</Dim>
+      <Separator /> {reason}
     </span>
   );
   const keyRows: { key: string; label: string; value: ReactNode }[] =
@@ -185,7 +192,9 @@ export function DotbitAccountData({ protocol }: { protocol: Of<'dotbit'> }) {
                   d.owner.algorithm === d.manager.algorithm &&
                   d.owner.argsHex === d.manager.argsHex && (
                     <>
-                      <Dim> · </Dim>
+                      <Dim>
+                        <Separator />{' '}
+                      </Dim>
                       <span className="text-text">the same as the owner</span>
                     </>
                   )
@@ -398,7 +407,9 @@ export function BitCellAccountNow({ protocol }: { protocol: Of<'bit_cell'> }) {
                     <AppLink look="inline" href={`/identities/dotbit/${a.id}`}>
                       {a.name ?? <ShortId value={a.id} kind="hash" size="row" />}
                     </AppLink>
-                    <Dim> · {a.isLive ? 'live' : 'not live'}</Dim>
+                    <Dim>
+                      <Separator /> {a.isLive ? 'live' : 'not live'}
+                    </Dim>
                   </>,
                 ],
                 [
@@ -516,7 +527,10 @@ export function DotcellStored({ protocol, item }: { protocol: Of<'dotcell'>; ite
             [
               `Type · ${v.cell.typeName ? withNameBy(v.cell.typeName, v.cell.typeNameBy) : 'not named'}`,
               <>
-                {item.namespaceArgs} <Dim>· the namespace, the same for every name</Dim>
+                {item.namespaceArgs}
+                <Dim>
+                  <Separator /> the namespace, the same for every name
+                </Dim>
               </>,
             ],
             [
@@ -536,9 +550,10 @@ export function DotcellStored({ protocol, item }: { protocol: Of<'dotcell'>; ite
                     size="row"
                     className="text-small"
                   />
-                </AppLink>{' '}
+                </AppLink>
                 <Dim>
-                  · names are held under this lock; ownership is the owner field in the data
+                  <Separator /> names are held under this lock; ownership is the owner field in the
+                  data
                 </Dim>
               </>,
             ],

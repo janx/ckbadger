@@ -46,7 +46,7 @@ import {
   HistoryCutNote,
 } from '@/components/asset/asset-history';
 import { axisTicks, formatChartHover } from '@/components/charts/chart-model';
-import { NoteCount, unitNode, unitText } from '@/components/ui/units';
+import { closedBy, NoteCount, Separator, unitNode, unitText } from '@/components/ui/units';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
 import { charPx } from '@/lib/type-metrics';
 import { assertHeldSeries, heldPoint } from '@/lib/held-point';
@@ -91,7 +91,7 @@ export function ScriptHeading({ family }: { family: ScriptFamilyDetail }) {
       {roleNoun(family.scriptKind)}
       {code === 'immutable' ? (
         <>
-          {' · '}
+          <Separator />{' '}
           <RowTag
             variant="accent"
             title={[
@@ -704,22 +704,23 @@ export function ScriptHistoryReading({
         <>
           <div data-role="readout-day" className="text-text">
             <span className="text-text-bright">{unitNode(point.date)}</span>
-            {active === null && <span className="text-text-dim"> · last full day</span>}
-            {' · '}
-            <span className="text-text-dim">held</span>{' '}
+            {active === null && (
+              <span className="text-text-dim">
+                <Separator /> last full day
+              </span>
+            )}
+            <Separator /> <span className="text-text-dim">held</span>{' '}
             <CkbAmount form="summary" shannons={held} signed={false} tone="plain" />
             {pair && (
               <>
                 {/* fix round, G8: each part's amount beside its share, written as "held" is */}
-                {' · '}
-                {swatch(DATA_COLOR)}
+                <Separator /> {swatch(DATA_COLOR)}
                 <span className="text-text-dim">occupied</span>{' '}
                 <span data-role="held-part">
                   <CkbAmount form="summary" shannons={used} signed={false} tone="plain" />
                 </span>
                 , {pair[0]}
-                {' · '}
-                {swatch(HELD_CAPACITY_COLOR)}
+                <Separator /> {swatch(HELD_CAPACITY_COLOR)}
                 <span className="text-text-dim">free</span>{' '}
                 <span data-role="held-part">
                   <CkbAmount form="summary" shannons={unused} signed={false} tone="plain" />
@@ -797,8 +798,7 @@ export function ScriptHistoryNotes({
           {unitNode(peak.date)}
           {capacity > BigInt(0) && (
             <>
-              {' '}
-              · occupied is now{' '}
+              <Separator /> occupied is now{' '}
               <CkbAmount form="summary" shannons={occupiedNow} signed={false} tone="plain" />,{' '}
               {percentOf(occupiedNow, capacity)} of what the cells hold
             </>
@@ -865,7 +865,8 @@ export function ScriptCustodyFigure({
         {(family.references ?? []).map((reference) => (
           <div key={`${reference.hashType}:${reference.referenceHash}`}>
             <div className="text-text-dim mb-1 break-all">
-              {reference.hashType} · {reference.referenceHash}
+              {reference.hashType}
+              <Separator /> {reference.referenceHash}
             </div>
             {reference.custody ? (
               <ScriptCustodyEvidence custody={reference.custody} />
@@ -971,7 +972,7 @@ export function ScriptCustodyFigure({
       {handovers.map((handover) => (
         <p key={handover.day} className="text-text text-small max-w-measure mt-2.5">
           ● kept across the handover on {unitNode(handover.day)}: {handover.common} of{' '}
-          {unitNode(formatCount(handover.total, 'key'))} · ○ replaced:{' '}
+          {closedBy(formatCount(handover.total, 'key'), '·')} ○ replaced:{' '}
           {handover.total - handover.common} of {handover.total}
         </p>
       ))}
@@ -1066,7 +1067,8 @@ export function ScriptCellsSummary({ family }: { family: ScriptFamilyDetail }) {
     // words between them quiet (BRIEF-roles-rest part G: the count and the name stood quiet)
     <span data-testid="script-cells-summary" className="text-text-dim text-small">
       <NoteCount count={family.liveCellsCount} singular="live cell" /> use{' '}
-      <span className="text-text">{family.name}</span> {role} ·{' '}
+      <span className="text-text">{family.name}</span> {role}
+      <Separator />{' '}
       <CkbAmount
         form="summary"
         shannons={BigInt(family.ownedCapacitySum)}

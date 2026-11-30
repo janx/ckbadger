@@ -84,7 +84,7 @@ import { useDocumentTitle } from '@/lib/use-document-title';
 import { ShortId } from '@/components/ui/short-id';
 import { SHORT_FORMS, shortenHash, type ShortSize } from '@/lib/shorten';
 import { Utc8Date } from '@/components/ui/utc8-date';
-import { unitNode } from '@/components/ui/units';
+import { Separator, unitNode } from '@/components/ui/units';
 
 /** One code cell of a version, as its own `/cells` request resolved (or failed). */
 export interface CodeCellState {
@@ -284,8 +284,9 @@ function ReferenceFacts({
       <dd className={value}>{reference.referenceHash}</dd>
       <dt className={term}>hash type</dt>
       <dd className={value}>
-        {reference.hashType} · {referenceFollows(reference)} ·{' '}
-        {unitNode(formatCount(reference.liveCellsCount, 'live cell'))}
+        {reference.hashType}
+        <Separator /> {referenceFollows(reference)}
+        <Separator /> {unitNode(formatCount(reference.liveCellsCount, 'live cell'))}
       </dd>
       <dt className={term}>current code</dt>
       <dd className={value}>{reference.currentVersionHash ?? 'Retired · no current code cell'}</dd>
@@ -314,8 +315,8 @@ function ReferenceFacts({
                 <OutpointIndex index={deployment.codeCellOutputIndex} />
               </Link>
               <span className="text-text-dim">
-                {' '}
-                · dep type code · the live code cell of the current version
+                <Separator /> dep type code
+                <Separator /> the live code cell of the current version
               </span>
             </span>
           ))
@@ -501,7 +502,8 @@ function ScriptFacts({ family }: { family: ScriptFamilyDetail }) {
                     tone: 'head',
                     left: (
                       <>
-                        {r.hashType} · <ShortId value={r.referenceHash} kind="hash" size="tight" />
+                        {r.hashType}
+                        <Separator /> <ShortId value={r.referenceHash} kind="hash" size="tight" />
                       </>
                     ),
                     right: formatCount(r.liveCellsCount, 'live cell'),
@@ -908,7 +910,10 @@ export function ScriptFamilyPage({
       className: `${ROW} truncate`,
       render: (row) =>
         row.current ? (
-          <RowTag variant="accent">live · current</RowTag>
+          <RowTag variant="accent">
+            live
+            <Separator /> current
+          </RowTag>
         ) : (
           <span className="text-text">
             {/* Lane L: the replacing block is a link. */}
@@ -981,7 +986,8 @@ export function ScriptFamilyPage({
               {outpointLink(d, 'row')}
               {/* values of the cell, the reading ink at its 13 px (BRIEF-ink-size-roles items 1 and 2) */}
               <span className="text-small block">
-                {binarySize(d)} · {signedText(d, 'row')}
+                {binarySize(d)}
+                <Separator /> {signedText(d, 'row')}
               </span>
             </span>
           ))}
@@ -1059,8 +1065,8 @@ export function ScriptFamilyPage({
                   <>
                     <span className="text-text">
                       <Utc8Date timestamp={first.deployedAt} />
-                    </span>{' '}
-                    · {outpointLink(first, 'tight')}
+                    </span>
+                    <Separator /> {outpointLink(first, 'tight')}
                   </>
                 ) : (
                   <span className="text-text">no deployment observed</span>
@@ -1118,8 +1124,8 @@ export function ScriptFamilyPage({
               </Link>
               {roleCrumb && (
                 <>
-                  {' '}
-                  <span className="text-text-ghost">/</span> {roleCrumb}
+                  {/* the slash keeps with the crumb before it (wave A's ask 5) */}
+                  <Separator mark={<span className="text-text-ghost">/</span>} /> {roleCrumb}
                 </>
               )}
             </nav>

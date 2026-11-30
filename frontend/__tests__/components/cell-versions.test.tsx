@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { render, screen } from '@/__tests__/utils/test-utils';
 import { CellVersions } from '@/components/asset/cell-versions';
 import { WHEN_BLOCK_PX } from '@/components/ui/when-block';
@@ -120,7 +121,7 @@ it('runs "cell versions" on the count of versions, and a named section on nothin
     String(cells.length)
   );
   // the note stays the row's right end, outside the heading
-  expect(screen.getByText('Every canonical cell version · oldest first')).not.toBe(
+  expect(screen.getByText(fullText('Every canonical cell version · oldest first'))).not.toBe(
     screen.getByRole('heading')
   );
   expect(screen.getByRole('heading')).not.toHaveTextContent('oldest first');

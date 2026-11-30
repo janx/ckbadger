@@ -8,7 +8,7 @@ import {
   type IdentityRecordValue,
 } from '@/lib/identity-records';
 import { formatCount } from '@/lib/format-count';
-import { unitNode, unitText } from '@/components/ui/units';
+import { Separator, unitNode, unitText } from '@/components/ui/units';
 
 function RecordValue({ value, label }: { value: IdentityRecordValue; label?: string }) {
   switch (value.kind) {
@@ -22,7 +22,8 @@ function RecordValue({ value, label }: { value: IdentityRecordValue; label?: str
             className="border-base-border h-12 w-12 shrink-0 border object-cover"
           />
           <span className="text-text">
-            {value.format} · {unitNode(formatCount(value.bytes, 'byte'))}
+            {value.format}
+            <Separator /> {unitNode(formatCount(value.bytes, 'byte'))}
           </span>
         </span>
       );
@@ -119,7 +120,8 @@ export function IdentityRecords({
                 <dt className="text-text-dim">
                   <span>{a.coin}</span>
                   <span className="text-text-dim text-meta block">
-                    {a.key} · coin type {a.coinType}
+                    {a.key}
+                    <Separator /> coin type {a.coinType}
                   </span>
                 </dt>
                 <dd className="min-w-0">

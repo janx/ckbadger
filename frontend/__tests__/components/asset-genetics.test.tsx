@@ -375,7 +375,9 @@ describe('How an object is read (C5)', () => {
     const card = screen.getByRole('group', { name: 'One object, read this way' });
     expect(within(card).getByRole('link')).toHaveAttribute('href', `/mainnet${sample.href}`);
     expect(within(card).getByText('relief').nextElementSibling).toHaveTextContent('NERVAPE 3X');
-    expect(screen.getByText('90 of 90 DOB objects decoded · 0 pending')).toBeInTheDocument();
+    expect(
+      screen.getByText(fullText('90 of 90 DOB objects decoded · 0 pending'))
+    ).toBeInTheDocument();
   });
 
   it('replaces "Mapping unavailable" with the ruled sentence, the reason kept in the title', () => {
@@ -508,7 +510,7 @@ describe('Per-version raw protocol and item context', () => {
     expect(screen.getByText(/18446744073709551615/)).toBeInTheDocument();
     // Lane E (C6): each folded script is its occupied bytes, one row per part (was a code hash /
     // args definition list).
-    const lock = screen.getByText(/^lock script ·/).closest('details')!;
+    const lock = screen.getByText(fullText(/^lock script ·/)).closest('details')!;
     // the library's inner disclosure (lane cd-fixes-controls, the disclosure sweep): its words at
     // the control step, 13 px (they were 12, in the page's bright ink), in the tier's ink
     expect(lock.querySelector('summary')).toHaveClass('text-small');
@@ -533,7 +535,9 @@ describe('Per-version raw protocol and item context', () => {
       ownerAddress: ckbAddress({ codeHash: DEFAULT_LOCK_CODE_HASH, hashType: 'data', args }),
     });
     const { unmount } = render(<ItemEvidence protocol={protocol} />);
-    expect(screen.getByText(/^lock script ·/)).toHaveTextContent('lock script · Unregistered');
+    expect(screen.getByText(fullText(/^lock script ·/))).toHaveTextContent(
+      'lock script · Unregistered'
+    );
     unmount();
     Object.assign(cell, {
       lock: { ...cell.lock, hashType: 'type' },
@@ -541,7 +545,9 @@ describe('Per-version raw protocol and item context', () => {
       ownerAddress: ckbAddress({ codeHash: DEFAULT_LOCK_CODE_HASH, args }),
     });
     render(<ItemEvidence protocol={protocol} />);
-    expect(screen.getByText(/^lock script ·/)).toHaveTextContent('lock script · Default Lock');
+    expect(screen.getByText(fullText(/^lock script ·/))).toHaveTextContent(
+      'lock script · Default Lock'
+    );
   });
   it('uses the exact resulting cell and represents burn without a resulting cell', () => {
     const tx = itemTransactionsProducer.data[0];

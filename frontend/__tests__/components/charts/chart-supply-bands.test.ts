@@ -102,7 +102,7 @@ describe('the Supply chart’s five bands (lane exactness, part B1)', () => {
     // compensation, 3,500 burnt
     const sentence = chartHead(definition, supply()).sentence;
     expect(sentence).toBe(
-      'Of the 12,000 CKB issued, 40.83% is outside the Nervos DAO, 25.00% deposited in it, 0.83% withdrawing from it and 4.16% unclaimed compensation; 29.16% is burnt.'
+      'Of the 12,000\u00a0CKB issued, 40.83% is outside the Nervos DAO, 25.00% deposited in it, 0.83% withdrawing from it and 4.16% unclaimed compensation; 29.16% is burnt.'
     );
     // the band ends say the same shares, on the same base
     const ends = supply().bandEnds!;

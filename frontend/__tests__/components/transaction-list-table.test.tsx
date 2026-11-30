@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -461,12 +462,17 @@ describe('TransactionListTable (Transactions board, TX-25 / TX-26 / D5)', () => 
     expect(headline(first)).toHaveTextContent('.bit · lock account for cross chain');
     expect(
       Array.from(headline(first).querySelectorAll('[data-dotted-item]')).map((p) => p.textContent)
-    ).toEqual(['.bit', ' · lock account for cross chain']);
+      // re-pinned (wave A's ask 5): each dot closes the item before it
+    ).toEqual(['.bit · ', 'lock account for cross chain']);
     expect(headline(second)).toHaveTextContent('CKB Transfer');
     for (const row of [first, second]) {
       expect(headline(row)).not.toHaveClass('whitespace-nowrap');
+      // re-pinned (wave A's ask 5): a separator is held with the character before it, one no-wrap
+      // run of a character and its dot (`[data-separator]`); nothing else is held
       expect(
-        headline(row).querySelector('.whitespace-nowrap:not([data-dotted-separator])')
+        headline(row).querySelector(
+          '.whitespace-nowrap:not([data-dotted-separator]):not([data-separator])'
+        )
       ).toBeNull();
     }
     expect(faultLines(cellFaults(table))).toEqual([]);
@@ -656,7 +662,8 @@ describe('TransactionListTable fit (visual pass, 2026-10-30)', () => {
     const age = row.querySelector('td:nth-child(2) time') as HTMLElement;
     for (let el: Element | null = age; el && el.tagName !== 'TD'; el = el.parentElement)
       expect(el.className).not.toMatch(/text-text-dim/);
-    const name = within(row).getAllByText(/\.bit Time Index State/)[0];
+    // the name and its closing dot one held run (wave A's ask 5): found by its whole text
+    const name = within(row).getAllByText(fullText(/\.bit Time Index State/))[0];
     for (let el: Element | null = name; el && el.tagName !== 'TD'; el = el.parentElement)
       expect(el.className).not.toMatch(/text-text-dim/);
   });

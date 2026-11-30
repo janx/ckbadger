@@ -309,6 +309,11 @@ describe('CommandPalette', () => {
         'title',
         'ckbadger 0.8.2@f8947b8d3915'
       );
+      // wave A's ask 5 (one rule: the dot keeps with the word before it): held to the release
+      expect(about.querySelector('[data-separator]')).toHaveTextContent('·');
+      expect(about.querySelector('[data-separator]')!.previousElementSibling).toHaveTextContent(
+        'ckbadger 0.8.2'
+      );
     } finally {
       delete window.__CKBADGER_RUNTIME_CONFIG__;
     }

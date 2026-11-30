@@ -57,7 +57,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { Utc8Age, Utc8DateTime } from '@/components/ui/utc8-date';
 import { HeadId } from '@/components/ui/head-id';
 import { RowSeal } from '@/components/ui/row-seal';
-import { unitNode } from '@/components/ui/units';
+import { Separator, unitNode } from '@/components/ui/units';
 
 /**
  * The block itself, asked again every 3 s while its cycles are being calculated, and every
@@ -573,7 +573,8 @@ export default function BlockDetailPage() {
           status={
             activation && (
               <Link look="inline" href="/hardforks" className="text-small">
-                HARDFORK ACTIVATION · {activation.shortName.toUpperCase()}
+                HARDFORK ACTIVATION
+                <Separator /> {activation.shortName.toUpperCase()}
               </Link>
             )
           }
@@ -748,7 +749,8 @@ export default function BlockDetailPage() {
                     // the site's word, the forks chart's (lane P1 follow-up; it read "the NC-Max
                     // orphan rate", the protocol's term): one word for one thing
                     <span className="text-text text-small">
-                      {block.unclesCount.toLocaleString('en-US')} · counted toward the uncle rate
+                      {block.unclesCount.toLocaleString('en-US')}
+                      <Separator /> counted toward the uncle rate
                     </span>
                   }
                 >
@@ -869,7 +871,11 @@ export default function BlockDetailPage() {
           rawData={
             <dl className="text-small grid min-w-0 gap-3">
               <div className="flex flex-wrap items-baseline justify-between gap-3">
-                <span className="text-text-dim">Header · version {block.version} · 208 bytes</span>
+                <span className="text-text-dim">
+                  Header
+                  <Separator /> version {block.version}
+                  <Separator /> 208 bytes
+                </span>
                 <span>
                   <Link
                     look="inline"
@@ -879,7 +885,7 @@ export default function BlockDetailPage() {
                   >
                     JSON
                   </Link>
-                  {' · '}
+                  <Separator />{' '}
                   <Link
                     look="inline"
                     href={`/blocks/${block.number}.md`}
@@ -993,7 +999,8 @@ export default function BlockDetailPage() {
                             }
                             evidence={
                               <>
-                                #{activity.txIndex} ·{' '}
+                                #{activity.txIndex}
+                                <Separator />{' '}
                                 <Link
                                   look="key"
                                   href={`/tx/${activity.txHash}`}
@@ -1279,8 +1286,8 @@ function UncleRow({
             unitNode(formatUtc8Time(uncle.timestamp))
           )}
           {detail?.msAfterSibling != null &&
-            `, ${detail.msAfterSibling >= 0 ? `${detail.msAfterSibling.toLocaleString('en-US')} ms after` : `${(-detail.msAfterSibling).toLocaleString('en-US')} ms before`} its sibling`}{' '}
-          · {unitNode(formatCount(uncle.proposalIds.length, 'proposal'))}
+            `, ${detail.msAfterSibling >= 0 ? `${detail.msAfterSibling.toLocaleString('en-US')} ms after` : `${(-detail.msAfterSibling).toLocaleString('en-US')} ms before`} its sibling`}
+          <Separator /> {unitNode(formatCount(uncle.proposalIds.length, 'proposal'))}
         </span>
       </div>
     </article>

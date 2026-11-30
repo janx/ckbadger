@@ -47,7 +47,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { HeadId } from '@/components/ui/head-id';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
 import { decimalPercentFigure, pairPercents, percentOf } from '@/lib/format-unit';
-import { NoteCount, unitNode } from '@/components/ui/units';
+import { NoteCount, Separator, unitNode } from '@/components/ui/units';
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
 import { LockWordsView, rowLock } from '@/components/ui/lock-kind';
 import { PartReadError, readPart } from '@/components/read-failure';
@@ -132,7 +132,11 @@ function Metric({
       <dt className="text-text-dim text-meta">{label}</dt>
       <dd className="text-text-bright text-section mt-0.5 tabular-nums">
         {children}
-        {note && <span className="text-text-dim text-small"> · {note}</span>}
+        {note && (
+          <span className="text-text-dim text-small">
+            <Separator /> {note}
+          </span>
+        )}
       </dd>
     </div>
   );
@@ -539,23 +543,30 @@ function Issuance({ statistics }: Pick<Props, 'statistics'>) {
         // wraps between them), in the summary form, whole CKB, each titled with its exact value
         // (R5, lane P4: they were every decimal, padded): the labels quiet, the amounts read.
         <p data-role="amounts" className="text-small text-text mt-3 flex flex-wrap gap-x-[0.6em]">
+          {/* each dot closes the fact before it, inside it, so a wrapped row never opens with
+              one (wave A's ask 5); the space after it is the item's last, not drawn at its end */}
           <span>
             <span className="text-text-dim">to miners</span>{' '}
             <Amount form="summary" value={mining.toString()} />
+            <span className="text-text-dim">
+              <Separator />{' '}
+            </span>
           </span>
           <span>
-            {' '}
-            <span className="text-text-dim">· for depositors</span>{' '}
+            <span className="text-text-dim">for depositors</span>{' '}
             <Amount form="summary" value={compensation.toString()} />{' '}
             <span className="text-text-dim">(claimed</span>{' '}
-            <Amount form="summary" value={claimed.toString()} />{' '}
-            <span className="text-text-dim">· unclaimed</span>{' '}
+            <Amount form="summary" value={claimed.toString()} />
+            <span className="text-text-dim">
+              <Separator /> unclaimed
+            </span>{' '}
             <Amount form="summary" value={unclaimed.toString()} />{' '}
-            <span className="text-text-dim">in {liveCells})</span>
+            <span className="text-text-dim">
+              in {liveCells})<Separator />{' '}
+            </span>
           </span>
           <span>
-            {' '}
-            <span className="text-text-dim">· burnt</span>{' '}
+            <span className="text-text-dim">burnt</span>{' '}
             <Amount form="summary" value={burnt.toString()} />{' '}
             <span className="text-text-dim">CKB</span>
           </span>
@@ -704,8 +715,8 @@ function CapacityUse({ statistics }: { statistics: DaoStatistics }) {
           <Amount form="summary" value={issued.toString()} />
         </span>{' '}
         CKB issued so far is used at block{' '}
-        <BlockLink number={statistics.tipBlockNumber} look="inline" /> · every block splits its
-        issuance in these proportions
+        <BlockLink number={statistics.tipBlockNumber} look="inline" />
+        <Separator /> every block splits its issuance in these proportions
       </div>
       <div
         className="text-meta mt-1.5 flex h-[18px] w-full gap-[3px] overflow-hidden"
@@ -811,8 +822,10 @@ function Windows({ evidence }: { evidence: DaoEvidence }) {
       claimable now{' '}
       <span className={onFill ? undefined : 'text-text-bright'}>
         <Amount form="summary" value={ready.capacity} /> CKB
-      </span>{' '}
-      <span>· {plural(ready.count, 'cell')}</span>
+      </span>
+      <span>
+        <Separator /> {plural(ready.count, 'cell')}
+      </span>
     </>
   );
   // R12: the claimable words sit inside their segment where they fit (text-small, 12 px padding),
@@ -899,8 +912,9 @@ function Windows({ evidence }: { evidence: DaoEvidence }) {
                 const row = evidence.windows[selectedDay - 1];
                 return (
                   <span className="text-text-bright">
-                    Nominal day {selectedDay} · epochs +{row.fromEpochOffset} through +
-                    {row.throughEpochOffset} · <Amount form="summary" value={row.capacity} /> CKB in{' '}
+                    Nominal day {selectedDay}
+                    <Separator /> epochs +{row.fromEpochOffset} through +{row.throughEpochOffset}
+                    <Separator /> <Amount form="summary" value={row.capacity} /> CKB in{' '}
                     {unitNode(formatCount(row.count, 'deposit'))}
                   </span>
                 );
@@ -909,7 +923,8 @@ function Windows({ evidence }: { evidence: DaoEvidence }) {
       </div>
       <div className="mt-5 flex flex-col">
         <div className="text-text-dim text-meta">
-          withdrawals already requested · {plural(evidence.phase1.count, 'cell')}
+          withdrawals already requested
+          <Separator /> {plural(evidence.phase1.count, 'cell')}
         </div>
         {requested > BigInt(0) && (
           <div ref={barRef} className="mt-1.5 min-w-0">
@@ -942,8 +957,8 @@ function Windows({ evidence }: { evidence: DaoEvidence }) {
                 waiting for its window{' '}
                 <span className="text-text">
                   <Amount form="summary" value={waiting.capacity} /> CKB
-                </span>{' '}
-                · {plural(waiting.count, 'cell')}
+                </span>
+                <Separator /> {plural(waiting.count, 'cell')}
               </span>
             </div>
           </div>
@@ -1180,7 +1195,9 @@ function Owners({ evidence }: { evidence: DaoEvidence }) {
               {ownerLock(o, 'inline', 'tight')}
               <span className="text-text-bright">
                 <Amount form="summary" value={o.capacity} /> CKB
-                <span className="text-text-dim"> · </span>
+                <span className="text-text-dim">
+                  <Separator />{' '}
+                </span>
                 <NoteCount count={o.depositCount} singular="deposit" />
               </span>
             </div>
@@ -1268,8 +1285,8 @@ function RawEvidence({
     <DetailSection
       title={
         <>
-          The DAO field in every block header ·{' '}
-          <BlockLink number={header.blockNumber} look="inline" />
+          The DAO field in every block header
+          <Separator /> <BlockLink number={header.blockNumber} look="inline" />
         </>
       }
     >
@@ -1328,13 +1345,15 @@ function RawEvidence({
         // cd-fixes-controls, the ink and size round: it was quiet at 12 px)
         <div className="text-text text-small max-w-measure mt-2 font-mono">
           365-day anchor: block{' '}
-          <BlockLink number={evidence.ar.year365.anchorBlockNumber} look="inline" /> · chain time{' '}
-          <Utc8DateTime timestamp={evidence.ar.year365.anchorChainTimeMs} /> · AR{' '}
-          {formatAr(evidence.ar.year365.anchorAr)} · observed span{' '}
+          <BlockLink number={evidence.ar.year365.anchorBlockNumber} look="inline" />
+          <Separator /> chain time{' '}
+          <Utc8DateTime timestamp={evidence.ar.year365.anchorChainTimeMs} />
+          <Separator /> AR {formatAr(evidence.ar.year365.anchorAr)}
+          <Separator /> observed span{' '}
           {formatDurationMs(
             exactSafeMs(evidence.ar.year365.elapsedChainTimeMs, 'DAO 365-day observed span')
-          )}{' '}
-          · the last canonical block at or before the 365-day chain-time cutoff, behind
+          )}
+          <Separator /> the last canonical block at or before the 365-day chain-time cutoff, behind
           &ldquo;Compensation, last 365 days&rdquo;
         </div>
       )}
@@ -1357,7 +1376,10 @@ function RawEvidence({
           <DetailSection title="The DAO script">
             <dl className="text-small flex flex-col gap-2.5">
               <div>
-                <dt className="text-text-dim">Type script · type</dt>
+                <dt className="text-text-dim">
+                  Type script
+                  <Separator /> type
+                </dt>
                 <dd className="mt-0.5">
                   {/* the whole code hash in designed lines, never broken where the browser
                       pleases (lane P4) */}
@@ -1378,16 +1400,17 @@ function RawEvidence({
               <div>
                 <dt className="text-text-dim">Cell data, 8 bytes</dt>
                 <dd className="max-w-measure mt-0.5">
-                  0 for a deposit · the deposit&apos;s block number (u64 LE) for a withdrawal
-                  request
+                  0 for a deposit
+                  <Separator /> the deposit&apos;s block number (u64 LE) for a withdrawal request
                 </dd>
               </div>
               <div>
                 <dt className="text-text-dim">Withdrawing</dt>
                 <dd className="max-w-measure mt-0.5 leading-relaxed">
-                  header deps: the deposit block and the request block · input since: the epoch
-                  where the cycle ends · paid out: (capacity − occupied) × AR(request) ÷ AR(deposit)
-                  + occupied
+                  header deps: the deposit block and the request block
+                  <Separator /> input since: the epoch where the cycle ends
+                  <Separator /> paid out: (capacity − occupied) × AR(request) ÷ AR(deposit) +
+                  occupied
                 </dd>
               </div>
               <div>

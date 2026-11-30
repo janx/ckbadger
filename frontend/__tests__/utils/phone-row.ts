@@ -57,14 +57,24 @@ export function dottedItems(el: Element): string[] {
   });
 }
 
+/**
+ * A held mark's no-break space (`Separator` after an element, components/ui/units.tsx) read as the
+ * space it draws: the line's words, not its typesetting. Only before a mark ("·", "–", "/", "×"),
+ * so a numbered name's no-break space ("Nervape\u00a0#2,730") still reads as written.
+ */
+const asDrawn = (text: string) => text.replace(/\u00a0(?=[·–/×])/g, ' ');
+
 /** A phone row's lines as text: key, voice, and the left and right parts (see PhoneRow). */
 export function phoneLines(row: Element): PhoneLineText[] {
-  return Array.from(row.querySelectorAll(':scope > [data-line]')).map((line) => ({
-    key: line.getAttribute('data-line'),
-    tone: line.getAttribute('data-tone'),
-    left: line.querySelector(':scope > [data-part="left"]')?.textContent ?? '',
-    right: line.querySelector(':scope > [data-part="right"]')?.textContent ?? null,
-  }));
+  return Array.from(row.querySelectorAll(':scope > [data-line]')).map((line) => {
+    const right = line.querySelector(':scope > [data-part="right"]')?.textContent;
+    return {
+      key: line.getAttribute('data-line'),
+      tone: line.getAttribute('data-tone'),
+      left: asDrawn(line.querySelector(':scope > [data-part="left"]')?.textContent ?? ''),
+      right: right === undefined || right === null ? null : asDrawn(right),
+    };
+  });
 }
 
 /**

@@ -6,6 +6,7 @@ import { CELL_COLORS } from '@/lib/design-tokens';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { SectionDisclosure } from '@/components/ui/section-disclosure';
+import { Separator } from '@/components/ui/units';
 
 const DATA_HASH_TYPES = new Set(['data', 'data1', 'data2']);
 /** A cell or script link in the lock blue; the global `a:hover` jade still wins over it. */
@@ -59,7 +60,10 @@ export function CodeCellBoard({ cell }: { cell: Cell }) {
           className="flex min-w-0 flex-col gap-1 border-t-2 pt-2.5"
           style={{ borderTopColor: CELL_COLORS.type }}
         >
-          <span className="text-text-dim">by type hash · hash_type type</span>
+          <span className="text-text-dim">
+            by type hash
+            <Separator /> hash_type type
+          </span>
           {typeHash ? (
             <>
               <span className="text-text-bright [overflow-wrap:anywhere]">{typeHash}</span>
@@ -80,7 +84,10 @@ export function CodeCellBoard({ cell }: { cell: Cell }) {
           className="flex min-w-0 flex-col gap-1 border-t-2 pt-2.5"
           style={{ borderTopColor: CELL_COLORS.data }}
         >
-          <span className="text-text-dim">by data hash · hash_type data1 / data2</span>
+          <span className="text-text-dim">
+            by data hash
+            <Separator /> hash_type data1 / data2
+          </span>
           <span className="text-text-bright [overflow-wrap:anywhere]">{codeCell.versionHash}</span>
           <span>
             <span className="text-text-bright">{dataUsers.toLocaleString('en-US')}</span> live cells
@@ -117,9 +124,10 @@ export function CodeCellBoard({ cell }: { cell: Cell }) {
                 href={`/script/${reference.referenceHash}?hashType=${reference.hashType}`}
                 look="inline"
               >
-                {reference.hashType} · {reference.referenceHash}
-              </Link>{' '}
-              · {liveUsers(reference).toLocaleString('en-US')} live cells
+                {reference.hashType}
+                <Separator /> {reference.referenceHash}
+              </Link>
+              <Separator /> {liveUsers(reference).toLocaleString('en-US')} live cells
             </li>
           ))}
         </ul>
@@ -145,8 +153,9 @@ export function CodeCellBoard({ cell }: { cell: Cell }) {
                 >
                   {item.codeCellTxHash}
                   <OutpointIndex index={item.codeCellOutputIndex} />
-                </Link>{' '}
-                · observed block <BlockLink look="inline" number={item.observedAtBlock} />
+                </Link>
+                <Separator /> observed block{' '}
+                <BlockLink look="inline" number={item.observedAtBlock} />
               </p>
             ))
           ) : (
@@ -164,8 +173,8 @@ export function CodeCellBoard({ cell }: { cell: Cell }) {
               →{' '}
               <Link href={`/cell/${item.currentTxHash}-${item.currentOutputIndex}`} look="inline">
                 output #{item.currentOutputIndex}
-              </Link>{' '}
-              ·{' '}
+              </Link>
+              <Separator />{' '}
               {item.binaryChanged === null
                 ? 'previous binary hash unavailable'
                 : item.binaryChanged
@@ -202,7 +211,7 @@ function BuiltWith({ elf }: { elf: CellElfAnalysis }) {
             <span data-testid="code-target-unread" title={attributes.reason}>
               target unknown: .riscv.attributes does not parse
             </span>
-            {' · '}
+            <Separator />{' '}
           </>
         )}
         entry 0x{BigInt(elf.header.entry).toString(16)}

@@ -13,6 +13,7 @@ import { ReadFailure } from '@/components/read-failure';
 import { NotFoundPage } from '@/components/not-found-page';
 import { useParams } from '@/src/navigation';
 import { DocumentTitle, titleHash } from '@/lib/use-document-title';
+import { Separator } from '@/components/ui/units';
 
 /** The channel: its parties, its funding and its state. */
 const channelQuery = (channelId: string) =>
@@ -87,8 +88,10 @@ export default function FiberChannelDetailPage() {
         <nav aria-label="Breadcrumb" className="text-small">
           <Link href="/fiber/channels" look="inline">
             Fiber
-          </Link>{' '}
-          <span className="text-text-ghost">/</span> <span className="text-text-dim">channels</span>
+          </Link>
+          {/* the slash keeps with the crumb before it (wave A's ask 5) */}
+          <Separator mark={<span className="text-text-ghost">/</span>} />{' '}
+          <span className="text-text-dim">channels</span>
         </nav>
         {/* Hierarchy v3: once loaded, the board's hero section holds the title, state and id. */}
         {(!channel.data || waiting) && (

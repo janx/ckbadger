@@ -57,7 +57,7 @@ import { pageSizeNow, usePageSize } from '@/hooks/usePageSize';
 import { ENTITY_PAGE_SIZE } from '@/lib/pagination';
 import { titleAddress, titleHash } from '@/lib/use-document-title';
 import { ScriptByteMap, ScriptNames } from '@/components/ui/script-byte-map';
-import { unitNode } from '@/components/ui/units';
+import { Separator, unitNode } from '@/components/ui/units';
 import { formatCount } from '@/lib/format-count';
 
 /** How many of an address's Fiber channels the page reads (one read, no pager). */
@@ -376,7 +376,7 @@ function AddressDetailPageContent({ addr }: { addr: string }) {
                       >
                         JSON
                       </ExternalLink>
-                      {' · '}
+                      <Separator />{' '}
                       <Link
                         look="inline"
                         href={`/address/${addr}.md`}

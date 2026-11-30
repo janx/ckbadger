@@ -223,7 +223,11 @@ describe('PeersTable', () => {
     );
     // the last round's observations: each address, then its result in the evidence's words
     const round = (await screen.findByText('Last completed round #5')).parentElement!;
-    const observed = Array.from(round.querySelectorAll('li > span > span'), (s) => s.textContent);
+    // the observation's words, not the dots held between them (wave A's ask 5: `Separator`)
+    const observed = Array.from(
+      round.querySelectorAll('li > span > span:not([data-separator])'),
+      (s) => s.textContent
+    );
     expect(observed.length).toBeGreaterThan(0);
     for (const words of observed) expect(choices('address observation')).toContain(words);
   });

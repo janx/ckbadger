@@ -42,8 +42,11 @@ const UNIT_ELEMENTS = new Set([
   'tspan',
   'title',
 ]);
-/** Calls that render a string's units (components/ui/units.tsx). */
-const UNIT_RENDERERS = new Set(['unitText', 'unitNode']);
+/**
+ * Calls that render a string's units (components/ui/units.tsx); `closedBy` draws its string by
+ * `unitText`'s parts, the mark that closes it held to its last one (lane C6).
+ */
+const UNIT_RENDERERS = new Set(['unitText', 'unitNode', 'closedBy']);
 /**
  * A class that keeps its text on one line, in a className's source text (quotes, template or cn()
  * call around it): whitespace-nowrap, or Tailwind's truncate, which is white-space: nowrap with

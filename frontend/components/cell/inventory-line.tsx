@@ -15,7 +15,7 @@ import { AppLink } from '@/components/ui/app-link';
 import Link from '@/components/ui/link';
 import { kindOf } from '@/components/transaction/transaction-cell-tiles';
 import { formatCount } from '@/lib/format-count';
-import { unitNode, unitText } from '@/components/ui/units';
+import { Separator, unitNode, unitText } from '@/components/ui/units';
 import { ShortId } from '@/components/ui/short-id';
 import { mnftTokenName } from '@/lib/mnft-name';
 import { isDobContentType, sporeObjectName } from '@/lib/object-name';
@@ -72,8 +72,7 @@ function Line({
       )}
       {error && (
         <span role="alert" className="text-rouge text-small">
-          {' '}
-          · could not read {what}: {readErrorText(error)}
+          <Separator /> could not read {what}: {readErrorText(error)}
         </span>
       )}
     </p>
@@ -494,8 +493,7 @@ export function CellInventoryLine({
           name={<NamePart>{item.unit}</NamePart>}
           tail={
             <span data-testid="cell-inventory-no-amount" className="text-text-dim text-small">
-              {' '}
-              · {item.reason}
+              <Separator /> {item.reason}
             </span>
           }
         />

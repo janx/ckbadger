@@ -170,10 +170,12 @@ describe('MnftClassEvidence', () => {
     expect(
       screen.getByRole('button', { name: /^Class index · big-endian = 20 · / })
     ).toBeInTheDocument();
-    expect(screen.getByText('1,200 · planned 0')).toBeInTheDocument();
+    expect(screen.getByText(fullText('1,200 · planned 0'))).toBeInTheDocument();
     // each count is one unit (B3 round 4, task 3): the line is read across their spans
     expect(screen.getByText(fullText('Nervina · 24 classes · 0 sets'))).toBeInTheDocument();
-    const info2 = screen.getByText('Issuer info, as stored · pretty JSON').closest('details')!;
+    const info2 = screen
+      .getByText(fullText('Issuer info, as stored · pretty JSON'))
+      .closest('details')!;
     expect(JSON.parse(info2.querySelector('pre')!.textContent!)).toEqual({
       name: 'Nervina',
       avatar: 'x',

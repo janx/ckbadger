@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '../utils/test-utils';
 import { http, HttpResponse } from 'msw';
@@ -81,7 +82,7 @@ describe('FiberChannelStep (one txviz per on-chain step, FF-C4)', () => {
     expect(container.querySelector('[data-onward-legend="out:0"]')).toHaveTextContent(
       'the channel, onward'
     );
-    expect(screen.getByText(/in:0 → out:0 · the channel continues/)).toBeInTheDocument();
+    expect(screen.getByText(fullText(/in:0 → out:0 · the channel continues/))).toBeInTheDocument();
     // C11 round 3: across the seam, only that link (the funding cell continuing as the
     // commitment). Re-pinned on purpose (polish lane G, 4.1): the line that carries the channel on
     // is the step's connector, from the commitment cell's tile to the step's box (it was a bridge

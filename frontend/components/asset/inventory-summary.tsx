@@ -5,7 +5,7 @@ import { COMPOSITION_TIER_LABELS, type CompositionTier } from '@/lib/asset-utils
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
 import Link from '@/components/ui/link';
-import { unitNode } from '@/components/ui/units';
+import { Separator, unitNode } from '@/components/ui/units';
 
 // ── F2 objects (round 2, IV-09): the Objects view leads with composition. Consistency round C8:
 // drawn by the shared CompositionSet ("N of M fully on-chain", the set bar, the five tiers with
@@ -155,8 +155,8 @@ function ObjectFigures({ summary }: { summary: InventorySummary }) {
       )}
       {spore && mnft && (
         <>
-          ; <AssetCount value={spore.collectionsCount} /> Spore clusters ·{' '}
-          <AssetCount value={mnft.collectionsCount} /> m-NFT classes
+          ; <AssetCount value={spore.collectionsCount} /> Spore clusters
+          <Separator /> <AssetCount value={mnft.collectionsCount} /> m-NFT classes
         </>
       )}
       .{' '}

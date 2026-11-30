@@ -39,6 +39,7 @@ import { TitleId } from '@/components/ui/title-id';
 import { Utc8Age, Utc8DateTime } from '@/components/ui/utc8-date';
 import type { StripFact } from '@/components/ui/status-strip';
 import { cellLockFacts, lockWords, type LockWords } from '@/components/ui/lock-kind';
+import { Separator } from '@/components/ui/units';
 
 /** What `outpointParts` accepts, as the not-an-id page states it. */
 const OUTPOINT_RULE =
@@ -273,9 +274,10 @@ function CellFacts({
       {/* The capacity, the time and the block it was created in are the status strip's (lane D2):
           these are the cell's other facts, none deleted. */}
       <Fact label="Occupied">
-        <span>{breakdown.totalBytes.toLocaleString('en-US')} B</span>{' '}
+        <span>{breakdown.totalBytes.toLocaleString('en-US')} B</span>
         <span className="text-text text-small">
-          · {/* no free CKB with its unit too (lane P1, third round; NOTE 5: it read "0 free") */}
+          <Separator />{' '}
+          {/* no free CKB with its unit too (lane P1, third round; NOTE 5: it read "0 free") */}
           {/* the summary form: the cell's one exact amount is its capacity (ruling 4; polish
               lane L, 6.1) */}
           <CkbAmount form="summary" shannons={capacity - occupied} signed={false} tone="plain" />{' '}
@@ -323,15 +325,18 @@ function CellFacts({
               )}
               {cell.consumingInputIndex != null && (
                 <>
-                  {' '}
-                  <SubLabel>· input</SubLabel> #{cell.consumingInputIndex}
+                  <SubLabel>
+                    <Separator /> input
+                  </SubLabel>{' '}
+                  #{cell.consumingInputIndex}
                 </>
               )}
               {cell.lifetimeMs != null && (
                 <>
-                  {' '}
-                  <SubLabel>·</SubLabel> {formatDurationMs(cell.lifetimeMs)}{' '}
-                  <SubLabel>on chain</SubLabel>
+                  <SubLabel>
+                    <Separator />
+                  </SubLabel>{' '}
+                  {formatDurationMs(cell.lifetimeMs)} <SubLabel>on chain</SubLabel>
                 </>
               )}
             </>
@@ -534,8 +539,9 @@ function CellBody({ cell, refreshError }: { cell: Cell; refreshError: Error | nu
                 and block; an answer without them is a broken read and fails here, by name. */}
             {/* its deposit block and compensation: values, the reading ink (R3; P1 follow-up) */}
             <p className="text-text text-small max-w-measure">
-              deposit block <BlockLink look="inline" number={cell.daoInfo.depositBlockNumber} /> ·{' '}
-              {cell.daoInfo.compensationState === 'accruing' && 'unclaimed '}compensation{' '}
+              deposit block <BlockLink look="inline" number={cell.daoInfo.depositBlockNumber} />
+              <Separator /> {cell.daoInfo.compensationState === 'accruing' && 'unclaimed '}
+              compensation{' '}
               {/* the summary form, exact in its title: the cell's one exact amount is its
                   capacity (ruling 4; polish lane L, 6.1) */}
               <CkbAmount

@@ -253,8 +253,13 @@ The 640–767 band has one content width to design for. Below 640 the container 
   object's number after its name (`Nervape #2,730`, `numberedObjectName`'s no-break space) is one
   unit with the name's last character: the line breaks before that character at the latest, never
   before the `#` or inside the number, however long the name's last word. A
-  separator dot never ends a line: the break falls before it, the dot held to what follows it
-  (`unitText` in a string, `Separated` before an element, `Dotted` in a list). A way onward is one
+  separator keeps with the word before it (the owner's ruling of 2026-11-30, wave A's ask 5): no
+  line begins with "·", a range's "–", a breadcrumb's "/" or a count of alike ("×3"); a line ends
+  with one only where what follows did not fit. The mark and the space before it are held to the
+  last character before them (`unitText` in a string, inside a unit or after a count's noun;
+  `closedBy` and `Dotted` in a separated list, each dot closing its item); after an element, where
+  no character can be held, by a no-break space (`Separator`), and in generated content by the same
+  (`markText`). Not in SVG text, which does not wrap. A way onward is one
   unit of its line where the line holds it, wrapping between its words only where it is wider. A
   full id in a page's head (a name plate, an asset's id under its title) stands on one line where
   the measured line holds it, else in equal lines, each one unit (a hash as `0x` and 32 digits,

@@ -3,6 +3,7 @@ import { niceTicks } from '@/lib/chart-ticks';
 import { CLASS_COLORS, DATA_COLOR } from '@/lib/design-tokens';
 import { formatCount } from '@/lib/format-count';
 import { percentOf } from '@/lib/format-unit';
+import { closedBy, Separator, unitText } from '@/components/ui/units';
 
 const PROPOSAL_COLOR = CLASS_COLORS.dao;
 const GLYPH_WIDTH = 112;
@@ -428,17 +429,22 @@ export function BlocksLimitsNote({ blocks }: { blocks: readonly LimitRow[] }) {
   return (
     // a reading of the figure, its figures values: the reading ink (R3; lane P1 follow-up)
     <p className="text-text text-small max-w-measure">
-      Size and cycles · Fullest of these {blocks.length.toLocaleString('en-US')}:{' '}
+      Size and cycles
+      <Separator /> Fullest of these {blocks.length.toLocaleString('en-US')}:{' '}
       <span className="text-text-bright">{counted.toLocaleString('en-US')}</span> bytes
       {counted !== fullest.size && ' as the limit counts them'},{' '}
-      {percentOf(BigInt(counted), bytesLimit)} of the {maxBlockBytes.toLocaleString('en-US')}
-      -byte limit ·{' '}
+      {/* "597,000-byte" one unit, by the one helper (P2-15: "597,000- / byte limit") */}
+      {closedBy(
+        `${percentOf(BigInt(counted), bytesLimit)} of the ${maxBlockBytes.toLocaleString('en-US')}-byte limit`,
+        '·'
+      )}{' '}
       {most ? (
         <>
           most work:{' '}
           <span className="text-text-bright">{BigInt(most.cycles!).toLocaleString('en-US')}</span>{' '}
-          cycles, {percentOf(BigInt(most.cycles!), cyclesLimit)} of the{' '}
-          {cyclesLimit.toLocaleString('en-US')}-cycle limit
+          {unitText(
+            `cycles, ${percentOf(BigInt(most.cycles!), cyclesLimit)} of the ${cyclesLimit.toLocaleString('en-US')}-cycle limit`
+          )}
         </>
       ) : (
         `cycles not run yet for these blocks; the limit is ${cyclesLimit.toLocaleString('en-US')}`

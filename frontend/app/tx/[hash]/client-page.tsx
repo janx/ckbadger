@@ -115,7 +115,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { Utc8Age, Utc8DateTime } from '@/components/ui/utc8-date';
 import type { StripFact } from '@/components/ui/status-strip';
-import { unitNode, unitText } from '@/components/ui/units';
+import { Separator, unitNode, unitText } from '@/components/ui/units';
 import { cellLockFacts, lockWords, lockWordsText } from '@/components/ui/lock-kind';
 
 const DeferredCellGraph = dynamic(() => import('@/components/cell-graph'), {
@@ -686,7 +686,8 @@ function WitnessRow({
     >
       <span className="flex w-full flex-wrap justify-between gap-3">
         <span className={selected ? 'text-jade' : 'text-text-bright'}>
-          #{w.index} · {witnessKindLabel(w.kind)}
+          #{w.index}
+          <Separator /> {witnessKindLabel(w.kind)}
           {tx.dotcellNames?.some((name) => name.outputIndex === w.index) && (
             <span className="text-text-dim ml-2">.cell records</span>
           )}
@@ -1599,7 +1600,12 @@ export default function TransactionDetailPage() {
       </SectionDisclosure>
       <SectionDisclosure
         form="inner"
-        summary={<>Witness bytes · {tx.witnessesAvailable ? tx.witnesses.length : 'unavailable'}</>}
+        summary={
+          <>
+            Witness bytes
+            <Separator /> {tx.witnessesAvailable ? tx.witnesses.length : 'unavailable'}
+          </>
+        }
       >
         <div className="space-y-2">
           {tx.witnesses.map((w, i) => (
@@ -1610,7 +1616,15 @@ export default function TransactionDetailPage() {
           ))}
         </div>
       </SectionDisclosure>
-      <SectionDisclosure form="inner" summary={<>Header deps · {headerDeps.length}</>}>
+      <SectionDisclosure
+        form="inner"
+        summary={
+          <>
+            Header deps
+            <Separator /> {headerDeps.length}
+          </>
+        }
+      >
         <div className="space-y-2">
           {headerDeps.map((h) => (
             <p key={h.blockHash} className="break-all">
@@ -2039,17 +2053,15 @@ export default function TransactionDetailPage() {
                     )}
                     {tx.index !== undefined && lifecycle?.commitmentWindow && (
                       <span className="text-text">
-                        {' '}
-                        · position {tx.index.toLocaleString('en-US')}
+                        <Separator /> position {tx.index.toLocaleString('en-US')}
                         {lifecycle.commitmentDistance !== null &&
                           lifecycle.commitmentDistance !== undefined && (
                             <>
-                              {' '}
-                              · committed{' '}
+                              <Separator /> committed{' '}
                               {unitNode(formatCount(lifecycle.commitmentDistance, 'block'))} later
                             </>
-                          )}{' '}
-                        · window{' '}
+                          )}
+                        <Separator /> window{' '}
                         <NoBreak>
                           {lifecycle.commitmentWindow.close}–{lifecycle.commitmentWindow.far}
                         </NoBreak>
@@ -2061,9 +2073,13 @@ export default function TransactionDetailPage() {
             </dd>
           </div>
           <div className="flex flex-col gap-0.5">
-            <dt className="text-text-dim">Size · cycles</dt>
+            <dt className="text-text-dim">
+              Size
+              <Separator /> cycles
+            </dt>
             <dd>
-              {tx.txSize === null ? <PendingValue /> : <>{tx.txSize.toLocaleString('en-US')} B</>} ·{' '}
+              {tx.txSize === null ? <PendingValue /> : <>{tx.txSize.toLocaleString('en-US')} B</>}
+              <Separator />{' '}
               {hasCycles && cycles !== null ? (
                 cycles.toLocaleString('en-US')
               ) : isPaused ? null : isCalculating ? (
@@ -2161,9 +2177,9 @@ export default function TransactionDetailPage() {
             {knowledgeDelta !== null && (
               <dd>
                 {/* "occupied" always carries its unit, the pair's once after it (B4) */}
-                occupied {occupiedPairText(occupiedIn!, occupiedOut!, `transaction ${hash}`)}{' '}
+                occupied {occupiedPairText(occupiedIn!, occupiedOut!, `transaction ${hash}`)}
                 <span className="text-text">
-                  · common knowledge {occupiedBytesDelta(knowledgeDelta)}
+                  <Separator /> common knowledge {occupiedBytesDelta(knowledgeDelta)}
                 </span>
               </dd>
             )}

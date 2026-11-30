@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { CHARTS } from '@/components/charts/chart-catalogue';
 import { renderPaused } from '@/__tests__/utils/paused-read';
 import { blockEvidence } from '@/__tests__/msw/fixtures/block-evidence';
@@ -193,7 +194,7 @@ describe('BlocksPage', () => {
       expect(api.getBlocks).toHaveBeenCalledWith({ cursor: undefined, limit: 50 });
     });
     await waitFor(() => {
-      expect(screen.getAllByText('HF · MIRANA').length).toBeGreaterThan(0);
+      expect(screen.getAllByText(fullText('HF · MIRANA')).length).toBeGreaterThan(0);
     });
 
     expect(screen.getByRole('table', { name: 'Latest blocks' })).toHaveTextContent('0.00012345');
@@ -203,7 +204,7 @@ describe('BlocksPage', () => {
     expect(screen.queryByText('Browse all blocks on the CKB network')).not.toBeInTheDocument();
     expect(screen.getByText('Blocks')).toBeInTheDocument();
     expect(screen.getAllByText('#8,775,638').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('HF · MIRANA')[0]).toBeInTheDocument();
+    expect(screen.getAllByText(fullText('HF · MIRANA'))[0]).toBeInTheDocument();
   });
 });
 
@@ -234,7 +235,7 @@ describe('BlocksPage · the genesis row', () => {
     expect(within(genesis).getAllByText('Genesis')).toHaveLength(2); // the miner and the reward
     expect(within(genesis).getByRole('img', { name: /^Size, bytes: 1,236,271/ })).toBeVisible();
     // consensus never checks genesis against the block limit: its share is stated exactly
-    expect(screen.getByText(/^Size and cycles · Fullest of these 3/)).toHaveTextContent(
+    expect(screen.getByText(fullText(/^Size and cycles · Fullest of these 3/))).toHaveTextContent(
       /^Size and cycles · Fullest of these 3: 1,236,271 bytes, 207\.08% of the 597,000-byte limit/
     );
   });
@@ -470,11 +471,19 @@ describe('BlocksPage · Blocks v3 board', () => {
 
   it('states the fullest block and the most work against the consensus limits (BA-02)', async () => {
     render(<BlocksPage />);
-    expect(await screen.findByText(/^Size and cycles · Fullest of these 2/)).toHaveTextContent(
+    expect(
+      await screen.findByText(fullText(/^Size and cycles · Fullest of these 2/))
+    ).toHaveTextContent(
       // lane exactness, part B2: 3,917 of 597,000 bytes is 0.6561…%, 0.65% (half up 0.66%); 6,831,940 of
       // 3,500,000,000 cycles 0.1951…%, 0.19% (half up 0.20%)
       /^Size and cycles · Fullest of these 2: 3,917 bytes, 0\.65% of the 597,000-byte limit · most work: 6,831,940 cycles, 0\.19% of the 3,500,000,000-cycle limit$/
     );
+    // P2-15 ("597,000- / byte limit", "3,500,000,000- / cycle limit"): a number joined to its noun
+    // by a hyphen is one unit (the one helper reads it, unitText)
+    const note = screen.getByText(fullText(/^Size and cycles/));
+    const held = [...note.querySelectorAll('[data-nobreak]')].map((u) => u.textContent);
+    expect(held).toContain('597,000-byte');
+    expect(held).toContain('3,500,000,000-cycle');
   });
 
   it('draws one gold dot per proposal (BA-03)', async () => {
@@ -761,7 +770,7 @@ describe('BlocksPage · Blocks v3 board', () => {
   // above the table, and the pager stays under it.
   it('states the block limits above the table, the pager under it (B5)', async () => {
     render(<BlocksPage />);
-    const note = await screen.findByText(/^Size and cycles · Fullest of these 2/);
+    const note = await screen.findByText(fullText(/^Size and cycles · Fullest of these 2/));
     const table = screen.getByRole('table', { name: 'Latest blocks' });
     expect(note.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // the controls board's pager (controls lane C2; it was the old pager's controls row)
@@ -771,7 +780,7 @@ describe('BlocksPage · Blocks v3 board', () => {
 
   it('reads the footnote figures in bright ink', async () => {
     render(<BlocksPage />);
-    const note = await screen.findByText(/^Size and cycles · Fullest of these 2/);
+    const note = await screen.findByText(fullText(/^Size and cycles · Fullest of these 2/));
     expect(within(note).getByText('3,917')).toHaveClass('text-text-bright');
     expect(within(note).getByText('6,831,940')).toHaveClass('text-text-bright');
   });

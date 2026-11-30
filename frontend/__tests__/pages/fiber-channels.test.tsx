@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderPaused } from '@/__tests__/utils/paused-read';
 import { inkOf, READING } from '@/__tests__/utils/ink-role';
@@ -113,7 +114,7 @@ describe('FiberChannelsPage', () => {
     expect(how).toHaveClass('text-jade');
     expect(how.textContent).toBe('How it works\u00a0↓');
     // no jade uppercase eyebrow in tier 1 (FF-F6)
-    expect(screen.queryByText(/Payment channels · on-chain view/)).toBeNull();
+    expect(screen.queryByText(fullText(/Payment channels · on-chain view/))).toBeNull();
     // the display figure: open now, in Fiber's jade, its unit quieter, its locked CKB beside it
     const figure = await within(hero).findByText('1');
     expect(figure).toHaveClass('sm:text-display', 'text-jade');
@@ -139,10 +140,10 @@ describe('FiberChannelsPage', () => {
         .getAllByRole('definition')
         .map((dd) => dd.textContent)
     ).toEqual([
-      '3 · since 2023-11-15 · 1 in USDI',
+      '3\u00a0· since 2023-11-15\u00a0· 1 in USDI',
       // re-pinned (A4 round 2): the count a unit, number and noun joined by a plain space
-      '2 · in 1 pair',
-      '1m 40s · 2 of 2 closed within an hour',
+      '2\u00a0· in 1 pair',
+      '1m 40s\u00a0· 2 of 2 closed within an hour',
     ]);
     // BRIEF-roles-rest part G: a figure's note is quiet (R13), its values read in the reading ink:
     // the day, the counts; "since", "in USDI", "in … pair" and "closed within an hour" stay quiet

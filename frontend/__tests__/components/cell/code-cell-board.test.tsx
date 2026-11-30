@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { CodeCellBoard } from '@/components/cell/code-cell-board';
@@ -130,8 +131,8 @@ describe('CodeCellBoard', () => {
   });
   it('identifies this binary by canonical Type ID version ordinal and keeps reactivation at its original ordinal', () => {
     render(<CodeCellBoard cell={cell} />);
-    expect(screen.getByText(/Version 2 · these bytes/)).toBeInTheDocument();
-    expect(screen.getByText(/Version 1 · reactivated/)).toBeInTheDocument();
+    expect(screen.getByText(fullText(/Version 2 · these bytes/))).toBeInTheDocument();
+    expect(screen.getByText(fullText(/Version 1 · reactivated/))).toBeInTheDocument();
     expect(screen.getByRole('link', { name: `${txB}:1` })).toHaveAttribute(
       'href',
       `/mainnet/cell/${txB}-1`
@@ -143,7 +144,9 @@ describe('CodeCellBoard', () => {
     const lineage = screen.getByText('Type ID lineage of these bytes');
     expect(lineage).toHaveClass('text-small', 'text-text');
     expect(lineage.closest('details')).not.toHaveAttribute('open');
-    expect(screen.getByText(/Version 2 · these bytes/).closest('div')).toHaveClass('text-small');
+    expect(screen.getByText(fullText(/Version 2 · these bytes/)).closest('div')).toHaveClass(
+      'text-small'
+    );
   });
   it('reads wide ELF addresses exactly and names kinds instead of raw decimals', () => {
     // 64 header + 56 program header + 8 unassigned + 16 loaded: the bytes the layout covers.
@@ -197,7 +200,7 @@ describe('CodeCellBoard', () => {
       'href',
       `/mainnet/script/${reference}?hashType=type`
     );
-    expect(screen.getByText(/· 11 live cells/)).toBeInTheDocument();
+    expect(screen.getByText(fullText(/· 11 live cells/))).toBeInTheDocument();
     // lane P1, the ink and size roles: the reference's link and its count at 13 px (they were 12)
     expect(typeStepOf(screen.getByRole('link', { name: `type · ${reference}` }))).toBe('small');
   });

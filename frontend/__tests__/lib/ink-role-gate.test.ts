@@ -559,9 +559,14 @@ function scanInkRoles(
    * branch's words), never the words of an element inside it, which is read on its own.
    */
   const loadingOrEmpty = (el: ts.JsxElement): boolean => {
+    // a `<Separator />` (components/ui/units.tsx) draws its mark among the words, " ·" by
+    // default: a note that follows a value opens with its dot, as it did when the dot was text
+    // (lane C6, wave A's ask 5)
+    const separator = (c: ts.JsxChild) =>
+      ts.isJsxSelfClosingElement(c) && c.tagName.getText() === 'Separator';
     const own = el.children
-      .filter(ts.isJsxText)
-      .map((t) => t.text)
+      .filter((c) => ts.isJsxText(c) || separator(c))
+      .map((t) => (ts.isJsxText(t) ? t.text : '·'))
       .join(' ')
       .replace(/\s+/g, ' ')
       .trim();

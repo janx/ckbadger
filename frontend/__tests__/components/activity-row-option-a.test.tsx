@@ -209,7 +209,8 @@ describe('option A: the headline line', () => {
     // re-pinned on purpose (C7, at the merge into resync/type-codes): a row names the recognised
     // code that ran first, where it names its scripts (the row's `recognizedTypes`, now stated
     // in the fixture as the route sends it), then its calls
-    expect(details).toEqual([' · Spore', ' · CKBFS', ' · Nervape Shadow Lock']);
+    // re-pinned (wave A's ask 5): each dot closes the item before it, so a run ends with its dot
+    expect(details).toEqual(['Spore · ', 'CKBFS · ', 'Nervape Shadow Lock']);
     expect(
       within(head(container)).getByRole('link', { name: 'Nervape Shadow Lock' })
     ).toHaveAttribute('title', `Nervape Shadow Lock(0x0131da${'00'.repeat(28)}5d74)`);
@@ -237,7 +238,8 @@ describe('option A: the headline line', () => {
     const detail = head(container).querySelector('[data-role="detail"]') as HTMLElement;
     // PA-25 (re-pinned): a run carries the separator before it, hidden when the run starts a line
     // re-pinned on purpose: the lock decision's words, no "lock " label (it read "lock .bit Lock")
-    expect(detail).toHaveTextContent(/^· \.bit Lock ×2$/);
+    // re-pinned (wave A's ask 5): each dot closes the item before it, so a run ends with its dot
+    expect(detail).toHaveTextContent(/^\.bit Lock ×2$/);
     expect(within(detail).getAllByRole('link')).toHaveLength(1);
     expect(within(detail).getByRole('link', { name: '.bit Lock' })).toHaveAttribute(
       'title',

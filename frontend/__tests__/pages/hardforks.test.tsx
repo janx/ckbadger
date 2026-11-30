@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { onlineManager } from '@tanstack/react-query';
@@ -119,7 +120,7 @@ describe('HardforksPage', () => {
     render(<HardforksPage />);
     expect(await screen.findByText('CKB Edition Mirana')).toBeInTheDocument();
     expect(screen.getAllByText('RFC 0049').length).toBeGreaterThan(0);
-    expect(screen.getByText(/mainnet · tip epoch 0/)).toBeInTheDocument();
+    expect(screen.getByText(fullText(/mainnet · tip epoch 0/))).toBeInTheDocument();
     // No activation block indexed yet: no block link is invented. Re-pinned (polish lane H3, (c)):
     // asked of the edition cards, whose block links these are; today's use beside the lanes links
     // the tip it was read at (block #0 in this captured unsynced payload).
@@ -166,7 +167,7 @@ describe('HardforksPage', () => {
       expect(screen.getByText('CKB Edition Meepo')).toBeInTheDocument();
     });
 
-    expect(screen.getByText(/mainnet · tip epoch 13,000/)).toBeInTheDocument();
+    expect(screen.getByText(fullText(/mainnet · tip epoch 13,000/))).toBeInTheDocument();
     expect(screen.getAllByText('RFC 0032').length).toBeGreaterThan(0);
     expect(screen.getByText('CKB Edition Mirana')).toBeInTheDocument();
     expect(screen.getAllByText('activated').length).toBeGreaterThanOrEqual(2);
@@ -826,7 +827,9 @@ describe('HardforksPage', () => {
     const h1 = within(hero).getByRole('heading', { level: 1, name: 'Hardforks' });
     expect(h1).toHaveClass('text-index', 'text-text-bright');
     // "mainnet · tip epoch N" sits on the h1's row.
-    expect(h1.parentElement).toContainElement(within(hero).getByText('mainnet · tip epoch 13,000'));
+    expect(h1.parentElement).toContainElement(
+      within(hero).getByText(fullText('mainnet · tip epoch 13,000'))
+    );
     const lede = within(hero).getByText(
       /^Editions change CKB's rules; a script's hash type picks its VM\.$/
     );
@@ -949,7 +952,7 @@ describe('HardforksPage', () => {
       // The status beside the title is plain ink, not jade (R11). Re-pinned (readability R3, R4,
       // page lane P4): the date line's epoch, block and day are values, the reading ink at the
       // small step (it was the quiet ink at the meta step), the block a link inside the line.
-      const dated = within(card).getByText(/^epoch [\d,]+ ·/);
+      const dated = within(card).getByText(fullText(/^epoch [\d,]+ ·/));
       expect(dated).toHaveClass('text-small', 'text-text', 'self-start');
       expect(within(dated).getByRole('link')).toHaveClass('underline');
       expect(within(card).getByText('activated')).toHaveClass('text-text-dim');
@@ -990,7 +993,7 @@ describe('HardforksPage', () => {
     expect(h2).toHaveClass('prompt', 'text-section', 'text-text-bright');
     expect(h2.lastElementChild).toHaveTextContent(/^mainnet · epoch 13,000$/);
     expect(h2.lastElementChild).toHaveClass('text-text-dim');
-    expect(screen.getByText('mainnet · tip epoch 13,000')).toBeInTheDocument();
+    expect(screen.getByText(fullText('mainnet · tip epoch 13,000'))).toBeInTheDocument();
     expect(h2.parentElement).toHaveClass('flex', 'mb-[18px]');
     expect(h2.parentElement!.parentElement).toBe(consensus);
     // The RPC's name is not tier 1's (it is said in tier 2).

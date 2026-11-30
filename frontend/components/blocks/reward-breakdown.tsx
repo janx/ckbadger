@@ -13,7 +13,7 @@ import { formatCount } from '@/lib/format-count';
 import { percentFigure } from '@/lib/format-unit';
 import { rewardPayment } from '@/lib/block-reward';
 import { inBlocksWords, PaidByCellbase, paidByWords } from '@/components/blocks/reward-payment';
-import { unitText } from '@/components/ui/units';
+import { Separator, unitText } from '@/components/ui/units';
 
 type RewardBlock = Pick<
   Block,
@@ -221,7 +221,7 @@ export function RewardPaidBy({ block }: { block: RewardBlock }) {
       <PaidByCellbase payment={payment} />
       {block.miningRewardTxHash && (
         <>
-          {' · '}
+          <Separator />{' '}
           <Link look="inline" href={`/tx/${block.miningRewardTxHash}`}>
             <Hash hash={block.miningRewardTxHash} size="row" className="text-small" />
           </Link>

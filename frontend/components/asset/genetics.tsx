@@ -54,7 +54,7 @@ import { DroppedGenesCaption } from '@/components/asset/dropped-genes-caption';
 import { TraitText } from '@/components/asset/trait-text';
 import { formatCount, countNoun, groupCount } from '@/lib/format-count';
 import { ShortId } from '@/components/ui/short-id';
-import { unitText } from '@/components/ui/units';
+import { closedBy, Separator, unitText } from '@/components/ui/units';
 import { sporeObjectNumber } from '@/lib/object-name';
 
 /**
@@ -305,8 +305,7 @@ export function ObjectGeneticsView({
       `${counts} · ${sporeObjectNumber(evidence.number, subject)}`
     ) : evidence.idText !== null ? (
       <>
-        {unitText(counts)}
-        {' · id '}
+        {closedBy(counts, '·')} id{' '}
         <span className="[overflow-wrap:anywhere]">“{evidence.idText}”</span>
       </>
     ) : (
@@ -319,7 +318,8 @@ export function ObjectGeneticsView({
       <PromptHeading id="h-dna" command="DNA" args={args} />
       {cached.status === 'pending' && (
         <p role="status" className="text-text">
-          Decode pending · awaiting DOB execution.
+          Decode pending
+          <Separator /> awaiting DOB execution.
         </p>
       )}
       {cached.status === 'failed' && (
@@ -347,7 +347,8 @@ export function ObjectGeneticsView({
           <GelPlate tier={tier} className="space-y-3 px-4 py-4 sm:px-5">
             <div className="flex flex-wrap items-baseline justify-between gap-4">
               <span className="text-text text-body">
-                Among {among} · its variant in each gene, and how common it is
+                Among {among}
+                <Separator /> its variant in each gene, and how common it is
                 {figure !== collection.genetics.eligibleItems &&
                   ` among the ${collection.genetics.eligibleItems.toLocaleString('en-US')}`}
               </span>
@@ -563,7 +564,8 @@ export function ObjectGeneticsEvidence({
             // words break between them; a media type anyone can mint breaks anywhere if it must
             <li key={m.step} className="[overflow-wrap:anywhere]">
               <span className="text-text">
-                {m.mediaType} · {unitText(formatCount(m.size, 'byte'))} · step {m.step + 1}
+                {m.mediaType}
+                <Separator /> {closedBy(formatCount(m.size, 'byte'), '·')} step {m.step + 1}
               </span>{' '}
               <span>
                 <span className="text-text-dim text-meta">sha256</span>{' '}
@@ -583,7 +585,8 @@ export function ObjectGeneticsEvidence({
           {decoded.render !== null && (
             <li className="[overflow-wrap:anywhere]">
               <span className="text-text">
-                {decoded.render.mediaType} · drawn from the traits on request, not a stored file
+                {decoded.render.mediaType}
+                <Separator /> drawn from the traits on request, not a stored file
               </span>{' '}
               <a
                 href={`${apiBaseFor(resolveActiveNetwork())}${decoded.render.url}`}
@@ -1087,7 +1090,8 @@ function PatternReading({
                       </span>
                     ) : (
                       <span className="block">
-                        reads the genes ·{' '}
+                        reads the genes
+                        <Separator />{' '}
                         {FORMAT_WORDS[step.description.format] ?? step.description.format}
                         {step.description.rangePolicy === 'clipToDna'
                           ? ' · clipped to the DNA'
@@ -1202,7 +1206,10 @@ function PatternReading({
               (ink and size roles: the link stood in the label's quiet ink, at 12 px) */}
           <div className="flex flex-wrap items-baseline justify-between gap-x-3">
             <span>
-              <span className="text-meta text-text-dim">one object, read this way ·</span>{' '}
+              <span className="text-meta text-text-dim">
+                one object, read this way
+                <Separator />
+              </span>{' '}
               <AppLink look="inline" href={sample.href} title={sample.id} className="text-small">
                 <ShortId value={sample.id} kind="hash" size="row" />
               </AppLink>

@@ -49,7 +49,7 @@ import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { formatCount } from '@/lib/format-count';
 import { percentOf } from '@/lib/format-unit';
-import { NoteCount, unitNode } from '@/components/ui/units';
+import { NoteCount, Separator, unitNode } from '@/components/ui/units';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { PartReadError } from '@/components/read-failure';
 import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
@@ -647,8 +647,7 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
                   )}
                   {cluster.data.createdAtBlock !== null && (
                     <>
-                      {' '}
-                      · {eventWord('cluster', 'create')} at{' '}
+                      <Separator /> {eventWord('cluster', 'create')} at{' '}
                       <BlockLink look="inline" number={cluster.data.createdAtBlock} />
                     </>
                   )}

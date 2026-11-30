@@ -22,7 +22,7 @@ import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
 import { ShortId } from '@/components/ui/short-id';
 import { formatCount } from '@/lib/format-count';
 import { NoBreak } from '@/components/ui/no-break';
-import { NoteCount, unitNode } from '@/components/ui/units';
+import { NoteCount, Separator, unitNode } from '@/components/ui/units';
 import type { LedeStates } from '@/components/identity/identity-header';
 import { FigureTrack, figureShares, type FigureBarPart } from '@/components/ui/figure-bar';
 import { versionFree } from '@/lib/held-point';
@@ -387,7 +387,9 @@ function bitCellsFact(bitCells: DotbitBitCellRef[]): AssetMetric {
               </AppLink>
               {/* the label quiet, the date a value in the reading ink (ink roles) */}
               <span className="font-normal">
-                <span className="text-text-dim"> · expires</span>{' '}
+                <span className="text-text-dim">
+                  <Separator /> expires
+                </span>{' '}
                 <NoBreak>{formatUtc8Date(c.expiredAt * 1000)}</NoBreak>
               </span>
             </span>
@@ -548,8 +550,8 @@ export function identityFacts({
                     count={records.addresses.length}
                     singular="address"
                     plural="addresses"
-                  />{' '}
-                  · <NoteCount count={records.profile.length} singular="profile key" />
+                  />
+                  <Separator /> <NoteCount count={records.profile.length} singular="profile key" />
                 </>
               ),
             },

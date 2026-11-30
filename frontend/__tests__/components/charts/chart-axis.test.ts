@@ -187,7 +187,8 @@ describe('a deviation’s axis is centred on its target', () => {
   it('names what it cuts at either end, the genesis epoch above it', () => {
     const { drawing } = drawnFor('epoch-time-length');
     const ticks = drawing.centred!.ticks.values;
-    expect(drawing.axisCap?.note).toMatch(/#0 · 50\.4\d h/);
+    // a figure and its unit joined by a no-break space (lane C6)
+    expect(drawing.axisCap?.note).toMatch(/#0 · 50\.4\d\u00a0h/);
     expect(drawing.axisCap?.floor).toBe(ticks[0]);
     expect(drawing.axisCap?.value).toBe(ticks.at(-1));
   });
@@ -233,7 +234,7 @@ describe('a share is drawn as shares of its whole, first', () => {
   it('draws the amounts as the reader’s second view, its spike cut', () => {
     const { drawing } = drawnFor('activity-type-breakdown', { view: 'amount' });
     expect(drawing.unit).toBe('activities');
-    expect(drawing.axisCap?.note).toMatch(/1,000,698 activities, above this scale/);
+    expect(drawing.axisCap?.note).toMatch(/1,000,698\u00a0activities, above this scale/);
   });
 
   it('keeps a stack already in shares (HODL wave) on 0–100 %, with no second view', () => {

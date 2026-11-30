@@ -20,7 +20,7 @@ import { ReadoutRow } from '@/components/ui/readout-row';
 import { cn } from '@/lib/utils';
 import { tapOrHover } from '@/components/ui/tap-or-hover-hint';
 import { formatCount } from '@/lib/format-count';
-import { unitText } from '@/components/ui/units';
+import { Separator, unitText } from '@/components/ui/units';
 import { SVG_TEXT, centreShift, lineAscentPx } from '@/lib/chart-type';
 import {
   columnPx,
@@ -224,13 +224,12 @@ export function SequencingGel({ layout, subject, active, onActive, idle }: Seque
         />
       )}
       <p className="text-text-dim text-meta max-w-measure">
-        read top to bottom: each band is one hex digit in the lane of its value · {n} digits ={' '}
-        {unitText(formatCount(bytes.length, 'byte'))}
+        read top to bottom: each band is one hex digit in the lane of its value
+        <Separator /> {n} digits = {unitText(formatCount(bytes.length, 'byte'))}
         {form === 'narrow' ? ' · dashed rules mark the gene boundaries' : ''}
         {lanes !== null && lanes.perRow < 16 && (
           <>
-            {' '}
-            · the {unitText(formatCount(16, 'lane'))} in{' '}
+            <Separator /> the {unitText(formatCount(16, 'lane'))} in{' '}
             {unitText(formatCount(16 / lanes.perRow, 'row'))} of {lanes.perRow}
           </>
         )}
@@ -704,7 +703,8 @@ function NarrowGel({
                   </span>
                 ) : (
                   <span className="text-text-dim text-meta text-right">
-                    {bytesOf(g)} · {g.rule}
+                    {bytesOf(g)}
+                    <Separator /> {g.rule}
                   </span>
                 )}
                 {reading}

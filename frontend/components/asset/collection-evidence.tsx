@@ -17,7 +17,7 @@ import { formatBlockNumber } from '@/lib/format-block';
 import { retryTransientOnly } from '@/lib/query-client';
 import { hexBytes } from '@/lib/hex-bytes';
 import { formatCount } from '@/lib/format-count';
-import { unitText } from '@/components/ui/units';
+import { closedBy, Separator, unitText } from '@/components/ui/units';
 import { ShortId } from '@/components/ui/short-id';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
@@ -57,12 +57,12 @@ export function ClusterCellEvidence({
           >
             <ShortId value={cell.txHash} kind="hash" size="row" />
             <OutpointIndex index={cell.outputIndex} />
-          </AppLink>{' '}
-          · created in{' '}
+          </AppLink>
+          <Separator /> created in{' '}
           <AppLink look="inline" href={`/blocks/${cell.blockNumber}`}>
             {formatBlockNumber(cell.blockNumber)}
-          </AppLink>{' '}
-          · <Utc8Date timestamp={cell.timestamp} />
+          </AppLink>
+          <Separator /> <Utc8Date timestamp={cell.timestamp} />
         </dd>
         <dt className="text-text-dim">held by</dt>
         <dd className="text-text m-0 min-w-0 [overflow-wrap:anywhere]">
@@ -72,8 +72,7 @@ export function ClusterCellEvidence({
           {/* the holder's lock by the one decision (B4): nothing for the default lock */}
           {holderLock && (
             <>
-              {' · '}
-              {holderLock}
+              <Separator /> {holderLock}
             </>
           )}
         </dd>
@@ -248,8 +247,8 @@ export function MnftClassEvidence({
       >
         <dt className="text-text-dim">{eventWord('m-nft', 'create')}</dt>
         <dd className="text-text m-0">
-          {classDetail.issued.toLocaleString('en-US')} · planned{' '}
-          {classDetail.total.toLocaleString('en-US')}
+          {classDetail.issued.toLocaleString('en-US')}
+          <Separator /> planned {classDetail.total.toLocaleString('en-US')}
         </dd>
         <dt className="text-text-dim">renderer</dt>
         <dd className="text-text m-0 min-w-0 [overflow-wrap:anywhere]">
@@ -259,15 +258,24 @@ export function MnftClassEvidence({
           <>
             <dt className="text-text-dim">issuer</dt>
             <dd className="text-text m-0 min-w-0 [overflow-wrap:anywhere]">
-              {issuerDetail.name ?? 'Unnamed issuer'} ·{' '}
-              {unitText(formatCount(issuerDetail.classCount, 'class', 'classes'))} ·{' '}
+              {issuerDetail.name ?? 'Unnamed issuer'}
+              <Separator />{' '}
+              {closedBy(formatCount(issuerDetail.classCount, 'class', 'classes'), '·')}{' '}
               {unitText(formatCount(issuerDetail.setCount, 'set'))}
             </dd>
           </>
         )}
       </dl>
       {issuerDetail?.infoHex && info && (
-        <SectionDisclosure form="inner" summary={<>Issuer info, as stored · {info.kind}</>}>
+        <SectionDisclosure
+          form="inner"
+          summary={
+            <>
+              Issuer info, as stored
+              <Separator /> {info.kind}
+            </>
+          }
+        >
           {info.kind === 'pretty JSON' ? (
             <TintedJson text={info.text} />
           ) : (

@@ -1,7 +1,7 @@
 'use client';
 
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
-import { NoteCount } from '@/components/ui/units';
+import { closedBy, NoteCount, Separator, unitText } from '@/components/ui/units';
 import { useQuery } from '@tanstack/react-query';
 import { api, isNotFoundApiError, type MnftItemDetail } from '@/lib/api';
 import { isBadRequestApiError } from '@/lib/api-errors';
@@ -39,7 +39,6 @@ import {
   LockFootnote,
 } from '@/components/asset/object-hero';
 import { formatCount } from '@/lib/format-count';
-import { unitText } from '@/components/ui/units';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
@@ -172,7 +171,11 @@ function MnftIssuerRecord({ issuer }: { issuer: NonNullable<MnftItemDetail['issu
   return (
     <>
       <p className="text-text text-small max-w-measure">
-        <span className="text-text-dim text-meta">Name ·</span> {issuer.name ?? 'not recorded'}
+        <span className="text-text-dim text-meta">
+          Name
+          <Separator />
+        </span>{' '}
+        {issuer.name ?? 'not recorded'}
       </p>
       {/* Lane P2's follow-up (item 8): the issuer id as a head's id, its copy after it (it
           was a box that scrolled): 42 characters at 11 px, 277.2 px, one line at every
@@ -182,8 +185,8 @@ function MnftIssuerRecord({ issuer }: { issuer: NonNullable<MnftItemDetail['issu
         <HeadId value={issuer.issuerId} kind="hash" copy="copy issuer id" />
       </div>
       <p className="text-text text-small max-w-measure mt-2">
-        <AssetCount value={issuer.classCount} /> classes · <AssetCount value={issuer.setCount} />{' '}
-        sets
+        <AssetCount value={issuer.classCount} /> classes
+        <Separator /> <AssetCount value={issuer.setCount} /> sets
       </p>
       {issuer.infoHex !== null && (
         // the library's inner disclosure (lane cd-fixes-controls, the disclosure sweep); its
@@ -367,24 +370,34 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                 once, in the evidence tier's permissions */}
             <div className={PROPERTY_ROW} style={PROPERTY_COLUMNS}>
               <dt className="text-text-dim">Number</dt>
-              <dd className="text-text-bright">
+              {/* "created ·" held is wider than md's 58 px column: as Transfer's, below */}
+              <dd className="text-text-bright min-w-0 [overflow-wrap:anywhere]">
                 {mnftTokenNumber(item.tokenIndex)}{' '}
                 <span className="text-text-dim">
-                  of <AssetCount value={item.class.issued} /> {eventWord('m-nft', 'create')} ·{' '}
+                  of <AssetCount value={item.class.issued} />{' '}
+                  {/* the dot held to the word's last character: a break that must cut a word in
+                      this column never parts the dot from it */}
+                  {closedBy(eventWord('m-nft', 'create'), '·')}{' '}
                   <AssetCount value={item.class.total} /> planned
                 </span>
               </dd>
             </div>
             <div className={PROPERTY_ROW} style={PROPERTY_COLUMNS}>
               <dt className="text-text-dim">Transfer</dt>
-              <dd className="text-text-bright">{transferWords(item)}</dd>
+              {/* its two facts' dot held to the word before it, by the one helper (wave A's ask 5);
+                  in the 58 px column of md's two columns "allowed ·" is wider than the line, so
+                  the value breaks inside a word where nothing else fits, as Characteristic's */}
+              <dd className="text-text-bright min-w-0 [overflow-wrap:anywhere]">
+                {unitText(transferWords(item))}
+              </dd>
             </div>
             <div className={PROPERTY_ROW} style={PROPERTY_COLUMNS}>
               <dt className="text-text-dim">Characteristic</dt>
               <dd className="text-text-bright min-w-0 [overflow-wrap:anywhere]">
                 {characteristic.every((b) => b === '00') ? (
                   <>
-                    none, all zero ·{' '}
+                    none, all zero
+                    <Separator />{' '}
                     <span className="whitespace-nowrap">
                       {formatCount(characteristic.length, 'byte')}
                     </span>

@@ -435,7 +435,7 @@ describe('TokenDetailPage', () => {
   it('renders unknown decimals as raw amounts, never as zero decimals', async () => {
     vi.mocked(api.getToken).mockResolvedValue({ ...mockToken, decimals: null });
     render(<TokenDetailPage typeHash={hash} />);
-    expect(await screen.findByText(/xUDT · Decimals unknown/)).toBeInTheDocument();
+    expect(await screen.findByText(fullText(/xUDT · Decimals unknown/))).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Metrics' })).toHaveTextContent(
       '1,000,000,000,000 (raw)'
     );

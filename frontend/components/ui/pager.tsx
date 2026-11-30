@@ -3,6 +3,7 @@
 import { formatCount, groupCount } from '@/lib/format-count';
 import type { RankedPage } from '@/lib/pagination';
 import { cn } from '@/lib/utils';
+import { Separator } from '@/components/ui/units';
 
 /**
  * A ranked list in pages, as lib/pagination.ts's `rankedPageAt` gives it: the page whose rows are
@@ -161,7 +162,9 @@ export function Pager(props: PagerProps) {
         <span className="mr-auto whitespace-nowrap">
           {groupCount(rows.from)}–{groupCount(rows.to)}
           {count && ` of ${groupCount(count.total)}`}
-          <span className="hidden sm:inline"> · {groupCount(pageSize)} a page</span>
+          <span className="hidden sm:inline">
+            <Separator /> {groupCount(pageSize)} a page
+          </span>
         </span>
       ) : (
         <span className="mr-auto">{LIST_MOVED}</span>

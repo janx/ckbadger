@@ -40,7 +40,7 @@ import { u64Hex } from '@/lib/hex-bytes';
 import { BOARD_INKS, inkStyle } from '@/lib/design-tokens';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { ShortId } from '@/components/ui/short-id';
-import { unitNode } from '@/components/ui/units';
+import { closedBy, Separator, unitNode } from '@/components/ui/units';
 
 type Party = FiberChannel['observedParties'][number];
 
@@ -658,7 +658,10 @@ function CommitmentArgsRows({ tracked }: { tracked: TrackedCommitment }) {
   if (delay.kind === 'witnessScript')
     return (
       <>
-        <span className="text-text-dim">Witness script hash · 20</span>
+        <span className="text-text-dim">
+          Witness script hash
+          <Separator /> 20
+        </span>
         <span className="text-text-bright break-all">
           {requiredField(tracked.witnessScriptHash, 'a witness script hash', what)}
         </span>
@@ -672,21 +675,30 @@ function CommitmentArgsRows({ tracked }: { tracked: TrackedCommitment }) {
   const bytes = u64Hex(raw, `${what} delay`);
   return (
     <>
-      <span className="text-text-dim">Pubkey hash · 20</span>
+      <span className="text-text-dim">
+        Pubkey hash
+        <Separator /> 20
+      </span>
       <span className="text-text-bright break-all">
         {requiredField(tracked.pubkeyHash, 'a pubkey hash', what)}
       </span>
-      <span className="text-text-dim">Delay · 8 bytes, LE</span>
+      <span className="text-text-dim">
+        Delay
+        <Separator /> 8 bytes, LE
+      </span>
       <span className="text-text-bright min-w-0">
         <span className="break-all">
           {bytes.littleEndian} = {bytes.value}
-        </span>{' '}
-        ·{' '}
+        </span>
+        <Separator />{' '}
         {delay.kind === 'relativeEpoch'
           ? formatEpochDelay(requiredField(tracked.delayEpochDecoded, 'a decoded delay', what), raw)
           : delay.words}
       </span>
-      <span className="text-text-dim">Version · exact u64</span>
+      <span className="text-text-dim">
+        Version
+        <Separator /> exact u64
+      </span>
       <span className="text-text-bright break-all">
         {requiredField(tracked.version, 'a version', what)}
       </span>
@@ -854,8 +866,9 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                 )}
                 {channel.udtTypeHash && channel.udtAmount !== null && token && (
                   <>
-                    {' '}
-                    <span className="text-text-dim">· holds</span>{' '}
+                    <span className="text-text-dim">
+                      <Separator /> holds
+                    </span>{' '}
                     <TokenAmount
                       form="summary"
                       amount={channel.udtAmount}
@@ -941,12 +954,12 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                       <span className="text-text">
                         <span data-flow="in" className="whitespace-nowrap">
                           in {summary(flow.openingInputCapacity)}
-                        </span>{' '}
-                        ·{' '}
+                        </span>
+                        <Separator />{' '}
                         <span data-flow="back" className="whitespace-nowrap">
                           back {summary(flow.openingOutputCapacity)}
-                        </span>{' '}
-                        ·{' '}
+                        </span>
+                        <Separator />{' '}
                         <span data-flow="net" className="whitespace-nowrap">
                           net {summary(flow.observedNetInput, true)}
                         </span>
@@ -1020,7 +1033,8 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                     <div className="text-small flex flex-col gap-3">
                       <div>
                         <div className="text-text-dim">
-                          Fiber Funding Lock · args,{' '}
+                          Fiber Funding Lock
+                          <Separator /> args,{' '}
                           {unitNode(formatCount(argsBytes(evidence.funding.lockArgs), 'byte'))}
                         </div>
                         <div className="text-text-bright break-all">
@@ -1040,8 +1054,9 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                       {tracked ? (
                         <div>
                           <div className="text-text-dim mb-1">
-                            Fiber Commitment Lock · args,{' '}
-                            {unitNode(formatCount(argsBytes(tracked.lockArgs), 'byte'))} ·{' '}
+                            Fiber Commitment Lock
+                            <Separator /> args,{' '}
+                            {closedBy(formatCount(argsBytes(tracked.lockArgs), 'byte'), '·')}{' '}
                             {tracked.lockFormat}
                           </div>
                           <Grid>
@@ -1059,8 +1074,8 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                               <>
                                 <span className="text-text-dim">Settlement hash / flag</span>
                                 <span className="text-text-bright break-all">
-                                  {tracked.settlementHash ?? 'none'} ·{' '}
-                                  {tracked.settlementFlag ?? 'none'}
+                                  {tracked.settlementHash ?? 'none'}
+                                  <Separator /> {tracked.settlementFlag ?? 'none'}
                                 </span>
                               </>
                             )}
@@ -1135,11 +1150,12 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                               <PartyLink party={party} />
                             ) : (
                               <span title={output.ownerLockHash}>
-                                Other lock ·{' '}
+                                Other lock
+                                <Separator />{' '}
                                 <ShortId value={output.ownerLockHash} kind="hash" size="row" />
                               </span>
-                            )}{' '}
-                            · {summary(output.capacity)}
+                            )}
+                            <Separator /> {summary(output.capacity)}
                           </span>
                         </span>
                       );

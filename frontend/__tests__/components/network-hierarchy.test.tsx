@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -199,7 +200,7 @@ describe('Network page hero (hierarchy v3 R11, R13; lane N, N1)', () => {
     expect(h1).toHaveClass('text-index', 'text-text-bright');
     // The round's age sits on the title row; the round's number is the round's figures'
     // ("Latest round #97"), not said again here (re-pinned on purpose (polish lane H, 2.3))
-    const round = within(hero).getByText(/^updated /);
+    const round = within(hero).getByText(fullText(/^updated /));
     expect(round).not.toHaveTextContent('#97');
     // Re-pinned on purpose (P4 topics, the ink-role gate's work list): the round and its age are
     // values, in the reading ink (it was text-text-dim)
@@ -582,9 +583,9 @@ describe('Where they run and which software (hierarchy v3 R12, R14, R15; lane N,
     expect(words).toEqual(['', '', '']);
     const lines = [...section.querySelectorAll('[data-provider-line]')];
     expect(lines.map((line) => line.textContent)).toEqual([
-      'Amazon.com 54.54% · 36 nodes',
-      'Hetzner Online GmbH 30.30% · 20 nodes',
-      'Unknown 15.15% · 10 nodes',
+      'Amazon.com 54.54%\u00a0· 36 nodes',
+      'Hetzner Online GmbH 30.30%\u00a0· 20 nodes',
+      'Unknown 15.15%\u00a0· 10 nodes',
     ]);
   });
 
@@ -598,7 +599,7 @@ describe('Where they run and which software (hierarchy v3 R12, R14, R15; lane N,
     expect(section.querySelector('[data-role="exact-amounts"]')).toBeNull();
     const lines = section.querySelector('[aria-label="Hosting networks named under the bar"]')!;
     expect([...lines.querySelectorAll('[data-provider-line]')].map((l) => l.textContent)).toEqual([
-      'Unknown 15.15% · 10 nodes',
+      'Unknown 15.15%\u00a0· 10 nodes',
     ]);
     expect(section.querySelector('[data-role="caption"]')).toBeNull();
     expect(section).not.toHaveTextContent(/verified nodes run on/);
@@ -654,11 +655,11 @@ describe('Where they run and which software (hierarchy v3 R12, R14, R15; lane N,
     const lines = [...section.querySelectorAll('[data-provider-line]')] as HTMLElement[];
     // the three networks of 5 rank by their names
     expect(lines.map((l) => l.textContent)).toEqual([
-      'Chinanet 6.25% · 5 nodes',
-      'DigitalOcean, LLC 6.25% · 5 nodes',
-      'Hetzner Online GmbH 6.25% · 5 nodes',
-      'Akamai Connected Cloud 5.00% · 4 nodes',
-      'other networks 13.75% · 11 nodes',
+      'Chinanet 6.25%\u00a0· 5 nodes',
+      'DigitalOcean, LLC 6.25%\u00a0· 5 nodes',
+      'Hetzner Online GmbH 6.25%\u00a0· 5 nodes',
+      'Akamai Connected Cloud 5.00%\u00a0· 4 nodes',
+      'other networks 13.75%\u00a0· 11 nodes',
     ]);
     // one legend: a row that wraps between its parts, no part placed at its own offset
     const legend = section.querySelector('[aria-label="Hosting networks named under the bar"]')!;

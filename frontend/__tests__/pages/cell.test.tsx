@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -359,7 +360,9 @@ describe('CellDetailPage', () => {
     ).toHaveAttribute('data-form', 'summary');
     // lane P1, the ink and size roles: its free CKB is a value, the reading ink (it was quiet)
     expect(
-      inkOf(within(screen.getByRole('region', { name: 'Cell facts' })).getByText(/ free$/))
+      inkOf(
+        within(screen.getByRole('region', { name: 'Cell facts' })).getByText(fullText(/ free$/))
+      )
     ).toBe(READING);
   });
   it('shows exact spent input, timestamps and chain lifetime', async () => {
@@ -381,7 +384,7 @@ describe('CellDetailPage', () => {
       .getByText('Spent')
       .closest('div.min-w-0') as HTMLElement;
     expect(spent).toHaveTextContent(/· input #2 · 30s on chain$/);
-    expect(inkOf(within(spent).getByText('· input'))).toBe('text-text-dim');
+    expect(inkOf(within(spent).getByText(fullText('· input')))).toBe('text-text-dim');
     expect(inkOf(within(spent).getByText('on chain'))).toBe('text-text-dim');
     // the line's own ink, which its values (the time, "#2", "30s") are written in
     expect(spent.lastElementChild).toHaveTextContent(/^2024-01-02 08:00:00 UTC\+8/);

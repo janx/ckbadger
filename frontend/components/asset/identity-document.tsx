@@ -6,6 +6,7 @@ import { useDetailTier } from '@/components/ui/detail-layout';
 import type { MnftProtocol, DotCellPartyRef } from '@/lib/api';
 import { AppLink } from '@/components/ui/app-link';
 import { Hash } from '@/components/ui/hash';
+import { Separator } from '@/components/ui/units';
 export function NamedParty({ party, label }: { party: DotCellPartyRef; label: string }) {
   return (
     <div className="min-w-0">
@@ -27,7 +28,8 @@ export function NamedParty({ party, label }: { party: DotCellPartyRef; label: st
                 1280, 1024 and 640, and at 390 (358 less the copy's 40) and 360 (328 less 40) */}
             <HeadId value={party.hashPrefix} kind="hash" copy="copy lock hash prefix" />
             <span className="text-text-dim text-meta mt-1 block">
-              Named lock-hash prefix · no uniquely resolved address
+              Named lock-hash prefix
+              <Separator /> no uniquely resolved address
             </span>
           </>
         )}
@@ -67,8 +69,8 @@ export function MnftPermissions({ permissions, configure, state }: MnftPermissio
         What its configuration permits
       </h2>
       <p className="text-text text-small max-w-measure">
-        Configure 0x{configure.toString(16).padStart(2, '0')} · zero permission bits allow the
-        operation.
+        Configure 0x{configure.toString(16).padStart(2, '0')}
+        <Separator /> zero permission bits allow the operation.
       </p>
       <dl className="grid gap-3 sm:grid-cols-2">
         {Object.entries(labels).map(([key, label]) => (
@@ -97,8 +99,9 @@ export function MnftPermissions({ permissions, configure, state }: MnftPermissio
       </dl>
       {state && (
         <p className="text-text text-small max-w-measure">
-          State 0x{state.value.toString(16).padStart(2, '0')} ·{' '}
-          {state.claimed ? 'claimed' : 'unclaimed'} · {state.locked ? 'locked' : 'unlocked'}.{' '}
+          State 0x{state.value.toString(16).padStart(2, '0')}
+          <Separator /> {state.claimed ? 'claimed' : 'unclaimed'}
+          <Separator /> {state.locked ? 'locked' : 'unlocked'}.{' '}
           {state.locked
             ? 'The locked state prevents transfer even when its configure permission allows it.'
             : 'These are configuration permissions, not a guarantee that a proposed operation satisfies every script condition.'}

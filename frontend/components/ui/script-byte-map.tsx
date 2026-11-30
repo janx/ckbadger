@@ -5,6 +5,7 @@ import { AppLink } from '@/components/ui/app-link';
 import { hexBytes } from '@/lib/hex-bytes';
 import { useDetailTier } from '@/components/ui/detail-layout';
 import { cn } from '@/lib/utils';
+import { Separator } from '@/components/ui/units';
 
 /** The Address board's inks for the three parts of a script. */
 export const SCRIPT_INKS = {
@@ -125,21 +126,29 @@ export function ScriptByteMap({
             </AppLink>
             {name && (
               <span className="text-text-dim">
-                {' · '}
+                <Separator />{' '}
                 {/* Responsive A3: a registry name never splits inside a break-anywhere value. */}
                 <span className="whitespace-nowrap">{name}</span>
               </span>
             )}
-            {codeNote && <span className="text-text-dim"> · {codeNote}</span>}
+            {codeNote && (
+              <span className="text-text-dim">
+                <Separator /> {codeNote}
+              </span>
+            )}
           </dd>
           <dt style={{ color: SCRIPT_INKS.hashType }}>hash_type</dt>
           <dd className="text-text m-0 min-w-0">
-            {script.hashType} ({hashType.byte}) · {hashType.words}
+            {script.hashType} ({hashType.byte})<Separator /> {hashType.words}
           </dd>
           <dt style={{ color: SCRIPT_INKS.args }}>args</dt>
           <dd className="text-text max-w-measure m-0 min-w-0 [overflow-wrap:anywhere]">
             {args === 0 ? 'empty: no args' : script.args}
-            {argsNote && <span className="text-text-dim"> · {argsNote}</span>}
+            {argsNote && (
+              <span className="text-text-dim">
+                <Separator /> {argsNote}
+              </span>
+            )}
           </dd>
         </dl>
       )}

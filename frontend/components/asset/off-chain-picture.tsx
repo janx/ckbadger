@@ -22,7 +22,7 @@ import { inscriptionList } from '@/lib/dob-genes';
 import { ExternalLink } from '@/components/ui/external-link';
 import { NoBreak } from '@/components/ui/no-break';
 import { ShortId } from '@/components/ui/short-id';
-import { unitText } from '@/components/ui/units';
+import { Separator, unitText } from '@/components/ui/units';
 import { FRAME_STYLE } from '@/components/object/spore-preview';
 
 /**
@@ -42,8 +42,8 @@ export function InscriptionReading({
     <>
       <NoBreak>
         Bitcoin tx <ShortId value={inscription.txid} kind="hash" size="row" />
-      </NoBreak>{' '}
-      · <NoBreak>inscription i{inscription.index}</NoBreak>
+      </NoBreak>
+      <Separator /> <NoBreak>inscription i{inscription.index}</NoBreak>
     </>
   );
   return href ? (

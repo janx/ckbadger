@@ -61,6 +61,7 @@ import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { NEWEST_CELLS_COUNT, mergeNewestFirst, newestCellsKind } from '@/lib/script-newest-cells';
+import { Separator } from '@/components/ui/units';
 
 /**
  * What a code reference's tables hold (readability F3-e): each column's widest value measured at
@@ -1594,8 +1595,9 @@ export default function ScriptDetailPage({
                       >
                         <span className="text-emphasis break-all">{row.codeHash}</span>
                         <span className="text-text-dim block">
-                          {row.deploymentsCount} code cells ·{' '}
-                          <VersionUsageCell usage={row.usage} field="cells" /> live cells
+                          {row.deploymentsCount} code cells
+                          <Separator /> <VersionUsageCell usage={row.usage} field="cells" /> live
+                          cells
                         </span>
                       </button>
                     )}
@@ -1823,8 +1825,8 @@ export default function ScriptDetailPage({
                               shannons={BigInt(cell.capacity)}
                               signed={false}
                               tone="plain"
-                            />{' '}
-                            · occupied <CellOccupiedValue cell={cell} form="summary" />
+                            />
+                            <Separator /> occupied <CellOccupiedValue cell={cell} form="summary" />
                           </div>
                           <div>
                             Created{' '}
@@ -1892,7 +1894,8 @@ export default function ScriptDetailPage({
                     width: '35%',
                     render: (row) => (
                       <span className="text-text-bright break-all">
-                        {row.hashType} · {row.referenceHash}
+                        {row.hashType}
+                        <Separator /> {row.referenceHash}
                       </span>
                     ),
                   },
@@ -1924,7 +1927,8 @@ export default function ScriptDetailPage({
                 mobileRow={(row) => (
                   <div className="text-small space-y-2">
                     <div className="break-all">
-                      {row.hashType} · {row.referenceHash}
+                      {row.hashType}
+                      <Separator /> {row.referenceHash}
                     </div>
                     <div className="[overflow-wrap:anywhere]">
                       Current code: {row.currentVersionHash ?? 'retired'}

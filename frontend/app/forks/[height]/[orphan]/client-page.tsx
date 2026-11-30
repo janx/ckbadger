@@ -50,7 +50,7 @@ import { forkBlockName, forkTreeModel } from '@/lib/fork-tree';
 import { formatUtc8Date, formatUtc8Time } from '@/lib/utils';
 import { DocumentTitle } from '@/lib/use-document-title';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
-import { unitNode } from '@/components/ui/units';
+import { Separator, unitNode } from '@/components/ui/units';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
 
 type MinerBlock = {
@@ -215,8 +215,9 @@ function ForkHeading({ event }: { event: ReorgEvent }) {
           Fork at {formatBlockNumber(event.forkPointNumber)}
         </h1>
         <span className="text-text-dim text-body">
-          {unitNode(formatCount(event.depth, 'block'))} deep · detected{' '}
-          <Utc8DateTime timestamp={event.detectedAt} /> · this node switched once
+          {unitNode(formatCount(event.depth, 'block'))} deep
+          <Separator /> detected <Utc8DateTime timestamp={event.detectedAt} />
+          <Separator /> this node switched once
         </span>
       </div>
     </>
@@ -624,11 +625,14 @@ function ForkEvidence({ data }: { data: ReorgDetail }) {
                       the node switches to {taken} and drops {joined(dropped)}
                     </>
                   );
-                })()}{' '}
-                {/* the dot goes with its item to a new line (PA-25) */}
-                {/* the depth is a value, the line's reading ink; "· depth" its label */}
+                })()}
+                {/* the dot keeps with the dropped block's name (wave A's ask 5), quiet as the
+                    label after it; the depth is a value, the line's reading ink, "depth" its label */}
+                <span className="text-text-dim">
+                  <Separator />
+                </span>{' '}
                 <NoBreak>
-                  <span className="text-text-dim">· depth</span> {event.depth}
+                  <span className="text-text-dim">depth</span> {event.depth}
                 </NoBreak>
               </span>
             </li>

@@ -10,7 +10,7 @@ import type { SealId, SealState } from '@/lib/seal/stones';
 import { cn } from '@/lib/utils';
 import { CELL_COLORS, CLASS_COLORS, type AssetClass } from '@/lib/design-tokens';
 import { formatCount } from '@/lib/format-count';
-import { unitNode } from '@/components/ui/units';
+import { Separator, unitNode } from '@/components/ui/units';
 import { FoldToggle } from '@/components/ui/fold-toggle';
 import { useFromLg } from '@/hooks/useFromMd';
 import { sheetHeightPx, type SheetPart } from '@/components/transaction/tx-sheet-height';
@@ -466,7 +466,8 @@ export function TxStructure({
                     strokeDasharray="4 3"
                   />
                 </svg>
-                {unitNode(l.from)} → {l.to} · {l.label}
+                {unitNode(l.from)} → {l.to}
+                <Separator /> {l.label}
               </button>
             </li>
           ))}
