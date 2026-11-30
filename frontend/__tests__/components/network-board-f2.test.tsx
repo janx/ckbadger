@@ -416,15 +416,121 @@ describe('Network board (F2 charts)', () => {
     expect(fill(top[0])).toBe(100);
     expect(fill(top[5])).toBeCloseTo((100 * 7) / 52, 6);
     // READ-N N10: a release's builds draw no bar of their own (one of 39 had the list's second
-    // longest bar, and the drawn bars added up to 142 under the 90): what is drawn is the head
+    // longest bar, and the drawn bars added up to 142 under the 90): what is drawn is the head.
+    // Re-pinned on purpose (lane H6; board 13, ask 1, ruled as recommended): a build now draws
+    // its segment of its release's bar (N10's other way, "or segments of the release's bar"; the
+    // next test), never a bar of its own, so the bars drawn still add up to the head
     for (const build of builds.children) {
       expect(build.querySelector('[data-version-bar]')).toBeNull();
-      expect(build.querySelector('.bg-bar-track')).toBeNull();
+      expect(build.querySelector('[data-build-segment]')).not.toBeNull();
     }
     const drawn = [...list.querySelectorAll('[data-version-bar]')].map((bar) =>
       Number(bar.closest('li')!.children[2].textContent)
     );
     expect(drawn.reduce((sum, n) => sum + n, 0)).toBe(90);
+  });
+
+  // Lane H6 (polish batch 6; board 13, ask 1, the owner: "每个子构建在它所属主版本的条里占自己的一段
+  // （39 + 6 + 3 + 3 正好拼成 51）"). A build's count is led by a bar: its own segment of its
+  // release's bar, on the release's track and the list's one scale, at its place in the release's
+  // bar (the builds before it, in the route's order), so the segments tile the release's bar and
+  // the last ends where it ends. It reads "this much of the release above", never a bar measured
+  // from zero against the other releases: it is not one of the bars drawn (they add up to the
+  // head), only the first starts at the track's start, and its name says whose part it is.
+  it('draws each build as its segment of its release’s bar, the segments tiling it (H6)', async () => {
+    server.use(
+      http.get(`${API_BASE}/network/distributions`, () =>
+        HttpResponse.json(
+          withGroupings({
+            verifiedRetained: 70,
+            sameNetworkReachable: 50,
+            verifiedUnavailable: 20,
+            versions: [
+              { label: '0.210.0 (2592ddf 2026-09-17)', count: 39 },
+              { label: '0.209.0 (d166e28 2026-07-29)', count: 10 },
+              { label: '0.210.0 (860c9bb 2026-09-21)', count: 6 },
+              { label: '0.209.0 (0a1b2c3 2026-08-02)', count: 5 },
+              { label: '0.210.0 (599a397 2026-10-27)', count: 4 },
+              { label: '0.210.0 (a4aa128-dirty 2026-10-30)', count: 3 },
+              { label: '0.5.3', count: 3 },
+            ],
+            countries: [{ label: 'US', count: 70 }],
+            asns: [{ label: 'AS1 Example', count: 70 }],
+            protocols: [],
+          })
+        )
+      )
+    );
+    render(wrap(<NetworkDistributions />));
+    const section = await screen.findByRole('region', { name: 'Which software they run' });
+    const list = within(section).getByRole('list', { name: 'Client versions' });
+    const top = [...list.children] as HTMLElement[];
+    /** A release row's bar: its fill's length, in percent of the track. */
+    const releaseFill = (li: Element) =>
+      li.querySelector(':scope > * > [data-version-bar]') as HTMLElement;
+    /** A build row's bar: its track (named), its segment's start and length in percent. */
+    const segments = (release: HTMLElement, name: string) =>
+      [...within(release).getByRole('list', { name: `${name} builds` }).children].map((li) => {
+        const track = li.querySelector(':scope > [role="img"]') as HTMLElement;
+        const fill = track.querySelector('[data-build-segment]') as HTMLElement;
+        return {
+          track,
+          fill,
+          name: track.getAttribute('aria-label'),
+          start: parseFloat(fill.style.marginLeft),
+          length: parseFloat(fill.style.width),
+          count: Number(li.children[2].textContent),
+        };
+      });
+    const pct = (n: number) => (100 * n) / 52;
+    // the largest release: 39 + 6 + 4 + 3 = 52, the scale's top
+    const head = segments(top[0], '0.210.0');
+    expect(head.map((s) => s.count)).toEqual([39, 6, 4, 3]);
+    expect(head.map((s) => s.name)).toEqual([
+      '39 of 0.210.0’s 52 nodes',
+      '6 of 0.210.0’s 52 nodes',
+      '4 of 0.210.0’s 52 nodes',
+      '3 of 0.210.0’s 52 nodes',
+    ]);
+    [0, 39, 45, 49].forEach((before, i) => expect(head[i].start).toBeCloseTo(pct(before), 9));
+    head.forEach((s) => expect(s.length).toBeCloseTo(pct(s.count), 9));
+    // the segments tile the release's bar: each starts where the one before it ends, the last
+    // ends where the release's bar ends
+    head.slice(1).forEach((s, i) => expect(s.start).toBeCloseTo(head[i].start + head[i].length, 9));
+    expect(head[3].start + head[3].length).toBeCloseTo(
+      parseFloat(releaseFill(top[0]).style.width),
+      9
+    );
+    // a smaller release's builds are on the same track and the list's one scale, not their own
+    const second = segments(top[1], '0.209.0');
+    expect(second.map((s) => s.name)).toEqual([
+      '10 of 0.209.0’s 15 nodes',
+      '5 of 0.209.0’s 15 nodes',
+    ]);
+    [
+      [0, 10],
+      [10, 5],
+    ].forEach(([before, count], i) => {
+      expect(second[i].start).toBeCloseTo(pct(before), 9);
+      expect(second[i].length).toBeCloseTo(pct(count), 9);
+    });
+    expect(second[1].start + second[1].length).toBeCloseTo(
+      parseFloat(releaseFill(top[1]).style.width),
+      9
+    );
+    // the list's own materials: the quiet track every row has, the list's other bar ink (0.5,
+    // the leader alone 0.9) with the scan fill; no new ink
+    for (const s of [...head, ...second]) {
+      expect(s.track).toHaveClass('bg-bar-track', 'flex', 'h-1.5');
+      expect(s.fill).toHaveClass('scan-fill');
+      expect(s.fill).toHaveStyle({ backgroundColor: 'var(--c-jade)', opacity: '0.5' });
+    }
+    // a release's bar starts at the track's start; a release of one build draws as a single row
+    expect(releaseFill(top[0]).style.marginLeft).toBe('');
+    expect(top[2].querySelector('ul')).toBeNull();
+    expect(parseFloat(releaseFill(top[2]).style.width)).toBeCloseTo(pct(3), 9);
+    // a release's bar is not named for a screen reader (its name and count are the row's text)
+    expect(releaseFill(top[0]).parentElement).toHaveAttribute('aria-hidden', 'true');
   });
 
   it('refuses releases that are not every verified node, or a release its builds do not make', () => {
@@ -439,6 +545,41 @@ describe('Network board (F2 charts)', () => {
     expect(() =>
       versionRows([release('0.204.0', 7, [{ label: '0.204.0 (a)', count: 6 }])], 7)
     ).toThrow('release 0.204.0 holds 7 nodes, its builds 6');
+    // lane H6: the builds' segments tile their release's bar only where their counts make the
+    // release's, so the refusal names the release and the terms (no segment is stretched to fit)
+    expect(() =>
+      versionRows(
+        [
+          release('0.210.0', 51, [
+            { label: '0.210.0 (a)', count: 39 },
+            { label: '0.210.0 (b)', count: 6 },
+            { label: '0.210.0 (c)', count: 3 },
+            { label: '0.210.0 (d)', count: 2 },
+          ]),
+        ],
+        51
+      )
+    ).toThrow('release 0.210.0 holds 51 nodes, its builds 50 (39 + 6 + 3 + 2)');
+    // each build stands after the builds before it in its release, in the route's order: its
+    // segment's place in the release's bar (39 + 6 + 3 + 3 = 51, the last ending at 51)
+    expect(
+      versionRows(
+        [
+          release('0.210.0', 51, [
+            { label: '0.210.0 (a)', count: 39 },
+            { label: '0.210.0 (b)', count: 6 },
+            { label: '0.210.0 (c)', count: 3 },
+            { label: '0.210.0 (d)', count: 3 },
+          ]),
+        ],
+        51
+      )[0].builds.map((build) => [build.label, build.before, build.count])
+    ).toEqual([
+      ['(a)', 0, 39],
+      ['(b)', 39, 6],
+      ['(c)', 45, 3],
+      ['(d)', 48, 3],
+    ]);
     expect(() =>
       versionRows([release('0.204.0', 7, [{ label: '0.205.0 (a)', count: 7 }])], 7)
     ).toThrow('build 0.205.0 (a) is not of release 0.204.0');
@@ -476,8 +617,18 @@ describe('Network board (F2 charts)', () => {
     render(wrap(<NetworkDistributions />));
     const section = await screen.findByRole('region', { name: 'Which software they run' });
     const list = within(section).getByRole('list', { name: 'Client versions' });
-    // one grid for every row: the names' column is the widest name, then a 90 px bar, then counts
-    expect(list).toHaveClass('grid', 'w-fit', 'grid-cols-[minmax(0,max-content)_90px_max-content]');
+    // one grid for every row: the names' column is the widest name, then a 90 px bar, then counts.
+    // Re-pinned on purpose (lane H6; board 13, ask 1, ruled as recommended; principle 6): that is
+    // its phone's form, below sm, as on main; from sm the list takes its row (it stood 345 px wide
+    // in a 1,232 px row) and the bar's track the room, each count in a box as wide as the widest
+    // (the scale's top) by its bar, the last on the frame's edge
+    expect(list).toHaveClass(
+      'grid',
+      'w-fit',
+      'grid-cols-[minmax(0,max-content)_90px_max-content]',
+      'sm:w-full',
+      'sm:grid-cols-[minmax(0,max-content)_minmax(90px,1fr)_max-content]'
+    );
     const rows = within(list).getAllByRole('listitem');
     for (const row of rows) expect(row).toHaveClass('contents');
     // re-pinned on purpose (polish 2026-11-26, 3.8): a release stands as a row with its count, the
