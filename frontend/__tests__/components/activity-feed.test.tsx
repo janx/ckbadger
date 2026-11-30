@@ -942,11 +942,13 @@ describe('the home feed says a routine kind once (ruling on ask 3)', () => {
 });
 
 // Lane A6 (A6-1, the owner's ruling on board 11's ask 1, as recommended): a routine kind's row
-// counts every one of its rows in the read of 256, so where older rows stand past the read its count
-// is of the read's window (about 56 minutes on mainnet, where the read of 64 spanned about 14), and
-// "so far" did not say which. Such a row says the window in place of "so far": from the oldest row
-// read to the newest, their block times, in the site's one duration form (two largest units, cut).
-// A routine row the read does not cut off, and a run of transfers, say what they said.
+// counted every one of its rows in the read of 256, so where older rows stood past the read its
+// count was of the read's window (about 56 minutes on mainnet, where the read of 64 spanned about
+// 14), and "so far" did not say which. As the fix rounds built it, one rule a kind (`kindCount`): a
+// kind with members in whole blocks counts those and says the whole blocks' window (the span of
+// their block times, in the site's one duration form, two largest units, cut; in blocks where it has
+// no length); a kind whose every member lies in the read's cut block says "so far". A routine row
+// the read does not cut off, and a run of transfers, say what they said.
 describe('a routine kind’s row says the window its count is taken over (lane A6)', () => {
   beforeEach(() => vi.useFakeTimers({ toFake: ['Date'] }));
   afterEach(() => vi.useRealTimers());

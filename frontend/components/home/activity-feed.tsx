@@ -74,11 +74,13 @@ const TABS: (Tab<FeedTab> & { viewAll: string })[] = [
  *
  * The activity tab folds the same activity by the one rule (`ActivityRuns`; ruling 2) and says a
  * routine kind once (ruling on ask 3): a routine kind's runs among the FEED_READ rows read are one
- * row, which counts all its rows read and stands where its newest stands, and where older rows
- * stand past the read says the read's window its count is of ("247 transactions in 56m 7s", lane
- * A6, the owner's ruling on board 11's ask 1 as recommended); a row that only moved CKB
- * (`movesOnlyCkb`) is no routine kind and is as it is: it folds with its neighbours only, in its
- * place, and a lone one is drawn whole, who moved how much. It draws the first FEED_ROWS. A run's
+ * row, which holds all its rows read and stands where its newest stands. Where older rows stand past
+ * the read, its count follows one rule a kind (`kindCount`, lane A6, the owner's ruling on board
+ * 11's ask 1 as recommended, and its fix rounds): with members in whole blocks (`wholeBlockRows`) it
+ * counts those and says the whole blocks' window ("247 transactions in 56m 7s"); with every member
+ * in the read's cut block it counts them "so far". A row that only moved CKB (`movesOnlyCkb`) is no
+ * routine kind and is as it is: it folds with its neighbours only, in its place, and a lone one is
+ * drawn whole, who moved how much. It draws the first FEED_ROWS. A run's
  * count goes on to /activities rather than opening here: the feed keeps its rows beside the day's
  * figures, a poll that slides the read could take an opened run out of them, and a routine kind's
  * rows do not stand together in time.

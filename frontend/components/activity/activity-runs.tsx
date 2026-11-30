@@ -181,7 +181,8 @@ export function ActivityRuns({
    * Whether rows older than the last given are unread (a next page, the stream's older pages): the
    * last run of the rows given is then not final, the next row may continue it, and its counts
    * say "so far" (the lead's finding, the exactness lane's B9). Every feed that folds says it. A
-   * kind said once (`saidOnce`) says the rows' window instead (lane A6).
+   * kind said once (`saidOnce`) follows one rule a kind instead (`kindCount`, lane A6): members in
+   * whole blocks, those counted in the whole blocks' window; every member in the cut block, "so far".
    */
   more: boolean;
   age?: boolean;
@@ -204,13 +205,14 @@ export function ActivityRuns({
    * Whether a row's kind is said once among the rows given (`foldRuns`'s `saidOnce`), asked of the
    * row's subject: the home feed alone, which says a routine kind once (the owner's ruling on ask 3
    * of the polish review, 2026-11-27); every other row folds with its neighbours. A kind said once
-   * is one run, which counts every row of its key given and stands where its newest stands. Its
+   * is one run, which holds every row of its key given and stands where its newest stands. Its
    * rows do not stand together in time, so it never opens in place: such a feed goes `onward`. And
    * it may go on in the rows older than the given wherever its rows stand, so with `more` its counts
    * follow one rule a kind (`kindCount`, lane A6's third fix round): a kind with members in whole
-   * blocks (`wholeRows`) counts those and says their window (`readWindow`, lane A6, the owner's
-   * ruling on board 11's ask 1 as recommended: "87 transactions in 56 min"), in place of "so far";
-   * a kind whose every member lies in the read's cut block counts them "so far", main's words.
+   * blocks (`wholeRows`) counts those and says the whole blocks' window (`readWindow`, lane A6, the
+   * owner's ruling on board 11's ask 1 as recommended: "87 transactions in 56 min"), in place of
+   * "so far"; a kind whose every member lies in the read's cut block counts them "so far", main's
+   * words; without `more` every kind counts all its rows.
    */
   saidOnce?: (subject: RunSubject) => boolean;
   /**

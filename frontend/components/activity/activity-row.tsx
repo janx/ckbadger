@@ -2068,8 +2068,9 @@ export function activityTitleText(
  * A feed that opens no run in place (the home feed, polish ruling 2: `ActivityRuns`'s `onward`)
  * gives `onward` instead: the count is a way onward to the whole list ("17 transactions →"), where
  * the same run stands folded by the same rule and opens; the run here is never open. There a kind
- * said once whose rows go on past the read says the read's window (`span`, lane A6): "247
- * transactions in 56m 7s →".
+ * said once whose rows go on past the read and has members in whole blocks counts those and says
+ * the whole blocks' window (`counted`, `span`, lane A6: "247 transactions in 56m 7s →"); one whose
+ * every member lies in the read's cut block says "so far".
  */
 export function FoldedActivityRow({
   rows,

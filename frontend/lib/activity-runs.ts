@@ -56,8 +56,9 @@
  * routine calls and the transfers alternate on chain, so its rows said one sentence three or four
  * times). There one kind of routine activity is one run, every row of its key among the rows read,
  * standing where its newest stands; the key is the same five points. While older rows stand past
- * the read, such a run's counts are of the read's window, which its row says (`readWindow`, lane
- * A6), counting its members in whole blocks only (`kindCount`). Every other row is as it is
+ * the read, such a run counts by one rule a kind (`kindCount`, lane A6): its members in whole
+ * blocks (`wholeBlockRows`), in the whole blocks' window, which its row says (`readWindow`); or,
+ * where every member lies in the read's cut block, all of them "so far". Every other row is as it is
  * (ruling 2: this rule): a row that only moved CKB (`movesOnlyCkb`) is no routine kind, so it folds
  * with its neighbours only, in its place.
  *
