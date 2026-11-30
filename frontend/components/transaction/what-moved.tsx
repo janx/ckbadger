@@ -581,21 +581,33 @@ function flowName(
 }
 
 /**
- * Whether a side's ends write their amounts. Every end does, but:
+ * Whether an end writes its amount. Every end does, but:
  * - the giver of a deposit's flow where one holder's end states the same amount (lane W): the
  *   deposit is said once, at its cell (the board 8 proposal drew "86,002 CKB" at both ends; with
- *   the lede's that made the number three places on tx-dao-deposit); the one giver of a
- *   withdrawal request's flow to one holder likewise (lane J6: board 14's proposal names the party
- *   alone there; where it has several givers each states its part);
+ *   the lede's that made the number three places on tx-dao-deposit);
+ * - the giver of a withdrawal request's flow whose amount a holder's end states (lane J6: board
+ *   14's proposal names the party alone there): the one giver of the flow's one holder, and a giver
+ *   that holds the request cells its own deposit cells became, as much as they held (two holders
+ *   each asking its own deposit stated each amount at both ends, a third place with the lede's);
+ *   a giver whose CKB went to others states its part;
  * - the payers of a flow that carries the fee alone, unless the fee is the only thing that changed
  *   hands in the transaction (`onlyTheFeeChangedHands`, the owner's ruling as worded; READ-W W8: a
  *   deposit into another lock's cell changed hands, and its fee's figure is the strip's alone).
  */
-function statesAmount(flow: TxFlow, side: 'from' | 'to', onlyTheFee: boolean): boolean {
+function statesAmount(
+  flow: TxFlow,
+  side: 'from' | 'to',
+  end: FlowEnd,
+  onlyTheFee: boolean
+): boolean {
   if (side === 'to') return true;
   if (flow.asset.kind === 'dao-deposit' && flow.to.length === 1) return false;
-  if (flow.asset.kind === 'dao-request' && flow.from.length === 1 && flow.to.length === 1)
-    return false;
+  if (flow.asset.kind === 'dao-request')
+    return !(
+      (flow.from.length === 1 && flow.to.length === 1) ||
+      (end.t === 'party' &&
+        flow.to.some((e) => e.t === 'request' && e.party === end.party && e.amount === end.amount))
+    );
   return !feeOnlyFlow(flow) || onlyTheFee;
 }
 
@@ -835,7 +847,7 @@ function RibbonStrip({
                   align={which === 'from' ? 'right' : 'left'}
                   size="row"
                   steps={stepsOf(flow, end)}
-                  stated={statesAmount(flow, which, onlyTheFee)}
+                  stated={statesAmount(flow, which, end, onlyTheFee)}
                   fold={folds[which]}
                 />
               </div>
@@ -920,7 +932,7 @@ function ListStrip({
               align="left"
               size={size}
               steps={stepsOf(flow, end)}
-              stated={statesAmount(flow, which, onlyTheFee)}
+              stated={statesAmount(flow, which, end, onlyTheFee)}
               fold={folds[which]}
             />
           </li>

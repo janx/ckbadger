@@ -2073,6 +2073,47 @@ describe('What moved · a Nervos DAO withdrawal request has the deposit’s shap
     );
   });
 
+  // The amount once, at the cell (the `repeats` probe on 0x1b98f320…4ca1: each holder's figure stood
+  // in the lede, at its giving end and at its cell): a giver that holds the request cell its own
+  // deposit cell became names the party alone; a giver whose CKB went elsewhere states its part
+  it('says each amount once, at the cell, where a holder asked its own deposit (0x1b98f320…4ca1, 0xfe6f0cd0…e453)', () => {
+    const amountsOf = (side: Element) =>
+      [...side.querySelectorAll('[data-flow-end]')].map((e) =>
+        e.querySelector('[data-ckb-amount]')
+          ? e.querySelector('[data-ckb-amount]')!.closest('div')!.textContent
+          : null
+      );
+    const two = draw(
+      requests(
+        [party('3d9e05', '-1768'), party('69ed2c', '0'), party('957818', '0')],
+        ['69ed2c', '17706832124'],
+        ['957818', '15653463593']
+      ),
+      '1768',
+      [daoCell('957818', '15653463593'), daoCell('69ed2c', '17706832124')]
+    );
+    let request = screen.getByTestId('tx-what-moved').querySelector('[data-flow="dao-request"]')!;
+    expect(amountsOf(request.querySelector('[data-flow-side="from"]')!)).toEqual([null, null]);
+    expect(amountsOf(request.querySelector('[data-flow-side="to"]')!)).toEqual([
+      '177.06 CKB',
+      '156.53 CKB',
+    ]);
+    two.unmount();
+    vi.unstubAllGlobals();
+    // one depositor into two holders' cells: its 1,090,120 CKB is said nowhere else
+    draw(
+      requests(
+        [party('6d22df', '108999900000000'), party('7463b6', '-109000000000000')],
+        ['6d22df', '109000000000000'],
+        ['7463b6', '12000000000']
+      ),
+      '100000000',
+      [daoCell('7463b6', '12000000000'), daoCell('7463b6', '109000000000000')]
+    );
+    request = screen.getByTestId('tx-what-moved').querySelector('[data-flow="dao-request"]')!;
+    expect(amountsOf(request.querySelector('[data-flow-side="from"]')!)).toEqual(['1,090,120 CKB']);
+  });
+
   it('lights the request’s holder from its end and tells the page the node is the request’s', () => {
     const onHover = vi.fn();
     stubChartWidth(1000);
