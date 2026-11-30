@@ -67,7 +67,7 @@ describe('the chart pages’ evidence tier (rule 10)', () => {
       const item = (label: string) => description.legendItems.find((i) => i.label === label);
       expect(item('range'), chart.slug).toBeDefined();
       expect(item('median'), chart.slug).toBeDefined();
-      expect(item('range')!.description, chart.slug).toMatch(/at least 4 /);
+      expect(item('range')!.description, chart.slug).toMatch(/at least 4\u00a0(days|epochs) /);
       expect(item('median')!.description, chart.slug).toMatch(
         /the lesser of the two middle values of an even count, never their mean/
       );
