@@ -15,6 +15,7 @@ import { SectionHeading } from '@/components/home/section';
 import { usePhosphor } from '@/hooks/usePhosphor';
 import { usePipelineSnapshot } from '@/hooks/usePipelineSnapshot';
 import { usePipelineHoverStore, type PipelinePin } from '@/hooks/usePipelineHoverStore';
+import { usePointerPlace } from '@/hooks/usePointerPlace';
 import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
 import type { PipelineBlock, PipelinePoolTx, PipelineProposal, PipelineSnapshot } from '@/lib/api';
 import type { MotionCtx, MotionView } from '@/lib/pipeline/motion';
@@ -371,6 +372,9 @@ function SceneSvg({ scene, ctx, reduced }: SceneSvgProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const pointer = useRef({ x: 0, y: 0 });
+  // Where the move and the click read what lies under the pointer (lane E6b): a click acts on what
+  // the move before it read, not on its own whole pixels' neighbour of it.
+  const pointerPlace = usePointerPlace();
   const hoverBlock = usePipelineHoverStore((s) => s.hoverBlock);
   const hoverTx = usePipelineHoverStore((s) => s.hoverTx);
   const pinned = usePipelineHoverStore((s) => s.pinned);
@@ -610,7 +614,7 @@ function SceneSvg({ scene, ctx, reduced }: SceneSvgProps) {
   const onPointerMove = (e: ReactPointerEvent<SVGSVGElement>) => {
     pointer.current = { x: e.clientX, y: e.clientY };
     place();
-    const t = targetAt(toLocal(e), e.target as Element);
+    const t = targetAt(toLocal(pointerPlace.move(e)), e.target as Element);
     const opens = opensOf(t);
     let content: TipContent | null = null;
     switch (t?.kind) {
@@ -699,12 +703,13 @@ function SceneSvg({ scene, ctx, reduced }: SceneSvgProps) {
    * A pointer that hovers (a mouse, a pen, or a click no pointerdown began) opens what it clicks at
    * once, in a new tab with Ctrl or Meta held. A touch tap (the Touch rule: no hover to read the
    * tips by) pins what it would open, its readout under the canvas; a tap on what is pinned opens
-   * it; a tap where nothing opens clears the pin.
+   * it; a tap where nothing opens clears the pin. A click reads where the move before it read (the
+   * pointer's place), so it opens what the tip under the pointer names.
    */
   const onClick = (e: ReactMouseEvent<SVGSVGElement>) => {
     const touch = downType.current === 'touch';
     downType.current = '';
-    const opens = opensOf(targetAt(toLocal(e), e.target as Element));
+    const opens = opensOf(targetAt(toLocal(pointerPlace.click(e)), e.target as Element));
     if (!touch) {
       if (opens) openPage(opens, e.ctrlKey || e.metaKey);
     } else if (opens === null) clearPin();
@@ -714,7 +719,7 @@ function SceneSvg({ scene, ctx, reduced }: SceneSvgProps) {
   /** A middle click opens what it clicks in a new tab. */
   const onAuxClick = (e: ReactMouseEvent<SVGSVGElement>) => {
     if (e.button !== 1) return;
-    const opens = opensOf(targetAt(toLocal(e), e.target as Element));
+    const opens = opensOf(targetAt(toLocal(pointerPlace.click(e)), e.target as Element));
     if (opens) openPage(opens, true);
   };
 

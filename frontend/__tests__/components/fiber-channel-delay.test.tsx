@@ -237,7 +237,9 @@ describe('Fiber channel board: every delay the chain can carry (re-sync round B)
     expect(none.observedParties).toEqual([]);
     render(<FiberChannelBoard channel={none} />);
     expect(screen.getByTestId('channel-pair')).toHaveTextContent(/^no observed party$/);
-    expect(screen.queryByRole('heading', { name: 'What moved inside the channel' })).toBeNull();
+    // (the section's name since polish lane F6, F6-1; with no observed party it is not drawn)
+    expect(screen.queryByRole('heading', { name: 'In and out of the channel' })).toBeNull();
+    expect(screen.queryByRole('heading', { name: /inside the channel/i })).toBeNull();
     expect(screen.getByTestId('step-1')).toHaveTextContent('1 · Open');
   });
 

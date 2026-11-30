@@ -197,7 +197,10 @@
       "consumedByTx": null,
       "isChange": false,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "display": null,
@@ -219,7 +222,10 @@
       "consumedByTx": null,
       "isChange": false,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "display": null,
@@ -241,7 +247,10 @@
       "consumedByTx": null,
       "isChange": false,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "display": null,
@@ -263,7 +272,10 @@
       "consumedByTx": null,
       "isChange": false,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "display": null,
@@ -285,7 +297,10 @@
       "consumedByTx": null,
       "isChange": false,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "display": null,

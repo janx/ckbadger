@@ -11,8 +11,8 @@ interface Side {
 }
 
 /**
- * One channel split as a single bar (FiberChannel board V66, "What moved inside the channel"):
- * the first party grey, the second jade, widths from the two exact amounts.
+ * One channel split as a single bar (FiberChannel board V66; the section "In and out of the
+ * channel"): the first party grey, the second jade, widths from the two exact amounts.
  */
 export function FiberSplitBar({ left, right, note }: { left: Side; right: Side; note: ReactNode }) {
   if (left.shannons <= BigInt(0) || right.shannons <= BigInt(0))

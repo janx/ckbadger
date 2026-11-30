@@ -587,6 +587,31 @@ complete, fees, transactionsCount, committedIn, transactions}`: the fees the blo
   cellbase's null input, which spends no cell (and then `lock` and `capacity` are `null` too). A
   lock that is no CKB script (an unknown hash type, a code hash that is not 32 bytes) is a `500`
   naming the cell and its lock hash. The same for a pending transaction's inputs and outputs.
+- `inputs[].daoPhase` / `outputs[].daoPhase` (lane J6) — a Nervos DAO cell's phase as its own data
+  states it by the DAO's rule (RFC 0023, `docs/DAO_CALCULATIONS.md`): `{"phase":"deposit"}` for 8
+  zero bytes; `{"phase":"withdrawing","depositBlock":"<n>"}` for 8 other bytes, the block number
+  of the deposit it withdraws (a withdrawal request's cell, phase 1). Absent from every cell whose
+  type is not the Nervos DAO (its class is `cellType`, which stays `nervos-dao` in both phases), and
+  from the cellbase's null input. One function answers it (`dao_phase`): from the cell's data
+  where the route holds it (a committed transaction's outputs, a pool transaction's cells), by the
+  indexer's rule (`DaoParser::parse_dao_state`, which the bulk build, the live DAO writer and the
+  cell page read; any other data length under the Nervos DAO type is a `500` naming the cell's
+  out point); and for a committed transaction's consumed cell from the indexer's own record of it
+  (`dao_deposits` by a deposit's out point, `dao_by_withdraw_tx` by a request's, then its
+  deposit's record for the block: two or three point reads of the domain store), which the
+  indexer decided with the same rule and checked against the request's data; the cell page and the
+  holdings route read the same records through the same resolver (`resolve_dao_cell_record`, a
+  request back-checked against its deposit's recorded request). A bulk build writes these records
+  when it finalizes (`FinalSnapshot`; `docs/prompts/BULK_SYNC.md` Class B) while it indexes the
+  transactions batch by batch: while its session marker is set (`bulk_build_session_in_progress` in
+  `sync_meta`, set when the build starts, cleared once it has finalized), the detail of a committed
+  transaction that spends a Nervos DAO cell is a `503` `initializing` ("The indexer's bulk sync has
+  not written its Nervos DAO records yet …"; the page retries behind its waiting-to-sync banner);
+  a transaction that spends none is served as ever. After it, a consumed Nervos DAO cell with no
+  record, or with both, is a `500` naming its out point. No Nervos DAO cell costs
+  a read of its creating transaction from the node store (that read cost about 150 ms a cell: a
+  62-input request took 13 s). The page pairs a withdrawing output with the deposit input at its
+  index by it (the DAO's own pairing).
 - `?activity=true` (the detail's one parameter) adds `activity`: exactly what
   `/transactions/{hash}/activity` answers for the hash (a cellbase's too), read in the same
   request's view, so a committed transaction and its activity never disagree; `null` exactly

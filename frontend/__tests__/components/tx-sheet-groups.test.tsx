@@ -334,6 +334,23 @@ describe('TxStructure draws a group of plain CKB cells of one owner (U2)', () =>
     }
   });
 
+  // Polish lane F6 fix round (READ-F6 F3): a group prints its head's name ("CKB") once for every
+  // row, so a row that names itself otherwise (a caller that renamed a tile and kept its key, as a
+  // Fiber channel's step names its channel cell) is refused, with the two names and the row's out
+  // point; it was drawn under the head's word.
+  it('refuses a group whose row has another name than its head', () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const odd = { ...plain('in:1'), content: 'Fiber funding' };
+      const outPoint = `${odd.seal.id.tx}:${odd.seal.id.index}`;
+      expect(() => sheets({ inputs: [plain('in:0'), odd], outputs: [daoTile('out:0')] })).toThrow(
+        `in:1 (${outPoint}) says "Fiber funding" where the head of its group, in:0, says "CKB"`
+      );
+    } finally {
+      quiet.mockRestore();
+    }
+  });
+
   it('is the cell for the page’s focus row by row: its hover, its light, its click', () => {
     const onCellHover = vi.fn();
     const onClearFocus = vi.fn();

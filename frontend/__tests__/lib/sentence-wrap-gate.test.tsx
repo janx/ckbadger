@@ -136,7 +136,7 @@ describe('the shared components that draw a first sentence carry the rule', () =
   });
 
   it('PromptHeading: a section head wraps balanced', () => {
-    const { container } = render(<PromptHeading command="what moved inside the channel" />);
+    const { container } = render(<PromptHeading command="in and out of the channel" />);
     expect(balanceHere(container.querySelector('h2')!)).toBe(true);
   });
 });

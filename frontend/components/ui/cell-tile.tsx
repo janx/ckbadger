@@ -236,6 +236,11 @@ export interface CellGroupProps {
   onHover?: (id: string | null) => void;
 }
 
+/** A tile's name as an error states it: the word itself, or what kind of node stands for it. */
+function tileName(content: ReactNode): string {
+  return typeof content === 'string' ? JSON.stringify(content) : `a ${typeof content} node`;
+}
+
 /**
  * Lane U, U2 (board 10, ask 4; lane T's picture `tx-sheets-proposal.png`): plain CKB cells of one
  * owner side by side in a sheet, drawn as one tile: what they share said once, at the head — the
@@ -246,8 +251,8 @@ export interface CellGroupProps {
  * nothing new is drawn. Each row is the cell for the page's focus (its id, its hover, its click):
  * a row the page does not follow is set back as a tile is, and the frame is lit where it holds a
  * cell the page lights. A group whose cells do not say the same (another key, another occupied
- * figure, a cell that is not plain CKB) is refused with the cells named: the rule decides, this
- * only draws.
+ * figure, a cell that is not plain CKB, another name than its head's) is refused with the cells
+ * named: the rule decides, this only draws.
  */
 export function CellGroup({ cells, focus, onHover }: CellGroupProps) {
   const [first] = cells;
@@ -266,6 +271,13 @@ export function CellGroup({ cells, focus, onHover }: CellGroupProps) {
     )
       throw new Error(
         `${cell.id} is drawn in the group of ${first.id} but does not say what it says (key, class, lock or ${cell.occupiedBytes} occupied bytes against ${first.occupiedBytes})`
+      );
+    // The head's name is drawn once for every row (polish lane F6 fix round, READ-F6 F3): a row
+    // that names itself otherwise (a caller that renamed a tile and kept its key) is refused, not
+    // drawn under the head's word. A plain tile's name is the word "CKB" (`cellTiles`).
+    if (cell.content !== first.content)
+      throw new Error(
+        `${cell.id} (${cell.seal.id.tx}:${cell.seal.id.index}) says ${tileName(cell.content)} where the head of its group, ${first.id}, says ${tileName(first.content)}: a group draws its head's name for every row`
       );
     if (occupied * SHANNONS_PER_CKB > capacity)
       throw new Error(
