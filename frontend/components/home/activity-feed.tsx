@@ -11,7 +11,7 @@ import {
   activityTitleText,
 } from '@/components/activity/activity-row';
 import { ActivityRuns, runSubject } from '@/components/activity/activity-runs';
-import { movesOnlyCkb, wholeBlocks, type RunSubject } from '@/lib/activity-runs';
+import { countedRead, movesOnlyCkb, type CountedRead, type RunSubject } from '@/lib/activity-runs';
 import { PartReadBoundary } from '@/components/read-failure';
 import { ACTIVITY_HEAD_CLASS, SectionHeading } from '@/components/home/section';
 import { Tabs, type Tab } from '@/components/ui/tabs';
@@ -171,28 +171,29 @@ function ActivityRunList({
   const full = read.length === FEED_READ;
   return (
     <div data-testid="feed-rows">
-      {/* a read the rule refuses (out of chain order, or no whole block in it) is said in the
-          feed's place, never the page's */}
+      {/* a read out of chain order, the one fault the rule refuses, is said in the feed's place,
+          never the page's */}
       <PartReadBoundary
         what="the latest activity"
         where={`the read from ${formatBlockNumber(read[0].blockNumber)}`}
-        render={() => <CountedRuns read={wholeBlocks(read, full)} full={full} fresh={fresh} />}
+        render={() => <CountedRuns counted={countedRead(read, full)} full={full} fresh={fresh} />}
       />
     </div>
   );
 }
 
 /**
- * The runs of the rows the feed counts: whole blocks only (`wholeBlocks`, lane A6's fix round): a
- * full read's oldest block, which the read may have cut, is not folded and not counted, so a
- * routine kind's count is every row of its kind in the window it says.
+ * The runs of the rows the feed counts, in one of their two states (`countedRead`, lane A6's fix
+ * rounds): whole blocks, a full read's oldest block (which the read may have cut) not folded and
+ * not counted, so a routine kind's count is every row of its kind in the window it says; or, where
+ * the read lies inside its cut block, the read as it came, a routine kind's counts "so far".
  */
 function CountedRuns({
-  read,
+  counted,
   full,
   fresh,
 }: {
-  read: readonly GlobalActivity[];
+  counted: CountedRead<GlobalActivity>;
   full: boolean;
   fresh: ReadonlySet<string>;
 }) {
@@ -205,11 +206,14 @@ function CountedRuns({
         // a routine kind is said once: its runs among the rows read are one (ruling on ask 3); a
         // row that only moved CKB is no routine kind, and folds with its neighbours only
         saidOnce={routine}
+        // whole blocks, whose window a routine kind says; or inside the read's cut block
+        rowsAre={counted.state}
         // the route answered every row it was asked for while older ones stand: then a run of any
         // kind may go on past them; a routine kind's counts are of the window of the whole blocks
-        // counted, which its row says (lane A6), and a run of transfers at their end says so far
+        // counted, which its row says (lane A6), or "so far" inside the cut block; a run of
+        // transfers at their end says so far
         more={full}
-        rows={read.map((activity) => ({
+        rows={counted.rows.map((activity) => ({
           key: activity.txHash,
           subject: runSubject(activity, activityTitleText(activity)),
           activity,

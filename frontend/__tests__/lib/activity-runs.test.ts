@@ -7,13 +7,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   foldRuns,
+  countedRead,
   movesOnlyCkb,
   readWindow,
   runKey,
   runSenders,
   runTokens,
   windowWords,
-  wholeBlocks,
   type RunSubject,
 } from '@/lib/activity-runs';
 import { partyIds } from '@/lib/activity-parties';
@@ -708,10 +708,13 @@ describe('windowWords: what a window is said as', () => {
 
 // Lane A6's fix round (the lead's reading: "193 transactions in 1h 17m" was 1 to 5 short in 42 % of
 // reads): the route answers the newest rows in chain order and stops at the count asked, so a full
-// read may cut its oldest block. The home feed counts whole blocks only: a full read's oldest block
-// is not folded and not counted, nor a block before it in the read timed at or before it; a read
-// that is not full is counted whole.
-describe('wholeBlocks: the rows of the latest read the home feed counts', () => {
+// read may cut its oldest block. The home feed counts whole blocks: a full read's oldest block is
+// not counted, nor a block before it in the read timed at or before it; a read that is not full is
+// counted whole. Re-pinned on purpose (lane A6's second fix round): a full read that holds no whole
+// block is a state of the chain (a block of more activities than the read, 874 on 2024-01-18), not
+// a fault: it is the second of two named states, "inside the cut block", whose rows are the read as
+// it came (it was refused). Rows out of chain order are still refused.
+describe('countedRead: the rows of the latest read the home feed counts, and what they are', () => {
   /** A row at block `b`, place `i` in it, block time `t`. */
   const at = (b: number, i: number, t: number) => ({
     txHash: `0x${b}:${i}`,
@@ -719,9 +722,12 @@ describe('wholeBlocks: the rows of the latest read the home feed counts', () => 
     txIndex: i,
     timestamp: String(t),
   });
-  const hashes = (rows: { txHash: string }[]) => rows.map((r) => r.txHash);
+  const said = (counted: { state: string; rows: { txHash: string }[] }) => [
+    counted.state,
+    counted.rows.map((r) => r.txHash),
+  ];
 
-  it('leaves out the oldest block of a full read, every row of it, and keeps every other', () => {
+  it('leaves out the oldest block of a full read, every row of it: whole blocks', () => {
     const read = [
       at(30, 2, 3000),
       at(30, 1, 3000),
@@ -729,34 +735,42 @@ describe('wholeBlocks: the rows of the latest read the home feed counts', () => 
       at(28, 3, 1000),
       at(28, 1, 1000),
     ];
-    expect(hashes(wholeBlocks(read, true))).toEqual(['0x30:2', '0x30:1', '0x29:4']);
-    // a read that is not full holds every row there is: all counted
-    expect(hashes(wholeBlocks(read, false))).toEqual(hashes(read));
+    expect(said(countedRead(read, true))).toEqual(['whole blocks', ['0x30:2', '0x30:1', '0x29:4']]);
+    // a read that is not full holds every row there is: all counted, whole blocks
+    expect(said(countedRead(read, false))).toEqual(['whole blocks', read.map((r) => r.txHash)]);
   });
 
   it('leaves out a block timed at the cut block’s millisecond too: it would lie in the window unread', () => {
     const read = [at(30, 1, 3000), at(29, 1, 2000), at(28, 2, 1000), at(27, 1, 1000)];
-    expect(hashes(wholeBlocks(read, true))).toEqual(['0x30:1', '0x29:1']);
+    expect(said(countedRead(read, true))).toEqual(['whole blocks', ['0x30:1', '0x29:1']]);
+  });
+
+  it('gives a full read that lies inside its cut block as it came: inside the cut block', () => {
+    const one = [at(30, 3, 3000), at(30, 2, 3000), at(30, 1, 3000)];
+    expect(said(countedRead(one, true))).toEqual([
+      'inside the cut block',
+      ['0x30:3', '0x30:2', '0x30:1'],
+    ]);
+    // blocks all timed at the cut block's millisecond: no window either
+    const oneTime = [at(31, 1, 3000), at(30, 2, 3000), at(30, 1, 3000)];
+    expect(said(countedRead(oneTime, true))).toEqual([
+      'inside the cut block',
+      ['0x31:1', '0x30:2', '0x30:1'],
+    ]);
   });
 
   it('refuses a read out of chain order: the rule stands on it', () => {
-    expect(() => wholeBlocks([at(30, 1, 3000), at(30, 2, 3000), at(29, 1, 2000)], true)).toThrow(
+    expect(() => countedRead([at(30, 1, 3000), at(30, 2, 3000), at(29, 1, 2000)], true)).toThrow(
       'transaction 0x30:2: the latest read is not in chain order, #30:1 then #30:2'
     );
-    expect(() => wholeBlocks([at(29, 1, 2000), at(30, 1, 3000)], false)).toThrow(
+    expect(() => countedRead([at(29, 1, 2000), at(30, 1, 3000)], false)).toThrow(
       'transaction 0x30:1: the latest read is not in chain order, #29:1 then #30:1'
-    );
-  });
-
-  it('refuses a full read with no whole block in it', () => {
-    expect(() => wholeBlocks([at(30, 3, 3000), at(30, 2, 3000), at(30, 1, 3000)], true)).toThrow(
-      'the latest read of 3 rows holds no whole block: its oldest, #30, may be cut, and no block after it is timed later'
     );
   });
 
   it('refuses a block time that is no time', () => {
     expect(() =>
-      wholeBlocks([at(30, 1, 3000), { ...at(29, 1, 0), timestamp: '2e3' }], true)
+      countedRead([at(30, 1, 3000), { ...at(29, 1, 0), timestamp: '2e3' }], true)
     ).toThrow('transaction 0x29:1: block time 2e3 is no time');
   });
 });

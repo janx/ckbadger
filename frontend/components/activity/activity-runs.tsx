@@ -11,6 +11,7 @@ import {
   runKey,
   runSenders,
   runTokens,
+  type CountedRead,
   type RunSubject,
 } from '@/lib/activity-runs';
 import { readable } from '@/components/activity-event-row';
@@ -173,6 +174,7 @@ export function ActivityRuns({
   maxRuns,
   onward,
   saidOnce,
+  rowsAre,
 }: {
   rows: readonly FeedRow[];
   /**
@@ -205,17 +207,28 @@ export function ActivityRuns({
    * is one run, which counts every row of its key given and stands where its newest stands. Its
    * rows do not stand together in time, so it never opens in place: such a feed goes `onward`. And
    * it may go on in the rows older than the given wherever its rows stand, so with `more` its counts
-   * are of the rows given, from the oldest's block time to the newest's: it says that window
-   * (`readWindow`, lane A6, the owner's ruling on board 11's ask 1 as recommended: "87
-   * transactions in 56 min"), in place of "so far".
+   * are of the rows given: where they are whole blocks (`rowsAre`), from the oldest's block time to
+   * the newest's, it says that window (`readWindow`, lane A6, the owner's ruling on board 11's ask 1
+   * as recommended: "87 transactions in 56 min"), in place of "so far"; inside the read's cut block
+   * it says "so far", an open count, as no window of whole blocks exists.
    */
   saidOnce?: (subject: RunSubject) => boolean;
+  /**
+   * What the rows given are, on a feed that says a kind once (`countedRead`'s two states, lane A6's
+   * fix rounds): `whole blocks`, whose window a kind said once says; or `inside the cut block`, a
+   * full read that holds no whole block, whose kinds said once count "so far" and name no window.
+   */
+  rowsAre?: CountedRead<unknown>['state'];
 }) {
   if (maxRuns !== undefined && (!Number.isSafeInteger(maxRuns) || maxRuns <= 0))
     throw new Error(`a feed draws a positive whole number of runs, not ${maxRuns}`);
   if (saidOnce !== undefined && onward === undefined)
     throw new Error(
       'a feed that joins a key’s runs opens none in place: a joined run’s rows do not stand together in time'
+    );
+  if (saidOnce !== undefined && rowsAre === undefined)
+    throw new Error(
+      'a feed that says a kind once says what its rows are: whole blocks, or inside the read’s cut block'
     );
   // the list the rows stand in, which each run's toggle names (aria-controls)
   const listId = useId();
@@ -288,9 +301,14 @@ export function ActivityRuns({
             className={lead.className}
             fresh={run.some((r) => r.fresh)}
             final={!goesOn(run)}
-            // a kind said once, older rows unread: its counts are of the rows given, whose window
-            // it says (lane A6); read inside the run's boundary, so a row with no time fails here
-            span={more && once(lead) ? readWindow(rows.map((r) => r.activity)) : undefined}
+            // a kind said once, older rows unread: its counts are of the rows given; where they are
+            // whole blocks it says their window (lane A6), read inside the run's boundary, so a row
+            // with no time fails here; inside the read's cut block there is no window: "so far"
+            span={
+              more && once(lead) && rowsAre === 'whole blocks'
+                ? readWindow(rows.map((r) => r.activity))
+                : undefined
+            }
             {...(onward === undefined
               ? { open: isOpen, controls: listId, onToggle: () => toggle(run, isOpen) }
               : { onward })}

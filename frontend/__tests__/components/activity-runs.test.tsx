@@ -1340,7 +1340,16 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
   it('folds transfers with their neighbours beside the kinds said once, which say the rows’ window; a run of them so far only where it may go on', () => {
     // transfer × 3, oracle × 2, script, transfer, oracle × 2, transfer × 2
     const read = kindsRead(NOW, 'TTTOOCTOOTT');
-    render(<ActivityRuns age more onward="/activities" saidOnce={routine} rows={asRows(read)} />);
+    render(
+      <ActivityRuns
+        age
+        more
+        onward="/activities"
+        rowsAre="whole blocks"
+        saidOnce={routine}
+        rows={asRows(read)}
+      />
+    );
     expect(parts()).toEqual([
       // three transfers one after another: ended by the oracle after them, whole
       'run of 3: 3 transactions → · 3 senders',
@@ -1357,7 +1366,16 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
   // stand").
   it('joins a key’s runs into one row where its newest stands; every run says the rows’ window while older rows stand', () => {
     // a live feed's age, as the home feed draws it
-    render(<ActivityRuns age more onward="/activities" saidOnce={every} rows={asRows(block)} />);
+    render(
+      <ActivityRuns
+        age
+        more
+        onward="/activities"
+        rowsAre="whole blocks"
+        saidOnce={every}
+        rows={asRows(block)}
+      />
+    );
     expect(parts()).toEqual([
       // the oracles' rows 0, 1, 3, 4 and 5, by its three oracles
       'run of 5: 5 transactions in 56s → · 3 senders',
@@ -1377,7 +1395,13 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
 
   it('counts each run whole when the rows given are every row there is', () => {
     render(
-      <ActivityRuns more={false} onward="/activities" saidOnce={every} rows={asRows(block)} />
+      <ActivityRuns
+        more={false}
+        onward="/activities"
+        rowsAre="whole blocks"
+        saidOnce={every}
+        rows={asRows(block)}
+      />
     );
     expect(parts()).toEqual([
       'run of 5: 5 transactions → · 3 senders',
@@ -1389,7 +1413,14 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
   it('draws the first maxRuns of the joined runs, each holding all its rows read', () => {
     const read = alternatingKinds(NOW);
     render(
-      <ActivityRuns more onward="/activities" saidOnce={every} maxRuns={3} rows={asRows(read)} />
+      <ActivityRuns
+        more
+        onward="/activities"
+        rowsAre="whole blocks"
+        saidOnce={every}
+        maxRuns={3}
+        rows={asRows(read)}
+      />
     );
     // the oracles' 40 rows, the transfers' 16, script 1's rows 6 and 62: the rows of the keys not
     // drawn (scripts 2 to 7) are read, not drawn
@@ -1403,7 +1434,16 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
   it('says the window of the rows given on a kind said once, in place of so far', () => {
     // transfer, oracle, transfer × 2, oracle, transfer: rows 8 s apart, the six spanning 40 s
     const read = kindsRead(NOW, 'TOTTOT');
-    render(<ActivityRuns age more onward="/activities" saidOnce={routine} rows={asRows(read)} />);
+    render(
+      <ActivityRuns
+        age
+        more
+        onward="/activities"
+        rowsAre="whole blocks"
+        saidOnce={routine}
+        rows={asRows(read)}
+      />
+    );
     expect(parts()).toEqual([
       `row ${read[0].txHash}`,
       // rows 1 and 4, one oracle's (the three take turns by the row's place)
@@ -1427,9 +1467,51 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
         ? { ...r, activity: { ...read[0], blockNumber: null, timestamp: null }, row: <p>pool</p> }
         : r
     );
-    render(<ActivityRuns more onward="/activities" saidOnce={routine} rows={rows} />);
+    render(
+      <ActivityRuns
+        more
+        onward="/activities"
+        rowsAre="whole blocks"
+        saidOnce={routine}
+        rows={rows}
+      />
+    );
     expect(screen.getByTestId('activity-read-error')).toHaveTextContent(
       `Cannot read tx ${read[1].txHash}: transaction ${read[0].txHash}: the newest row read has no block time (null), so the window its count is taken over cannot be said`
+    );
+  });
+
+  // Lane A6's second fix round: a feed that says a kind once says what its rows are, one of two
+  // named states (re-pinned on purpose: every render above now names its rows "whole blocks"): whole
+  // blocks, whose window a kind said once says; or the inside of the read's cut block, a full read
+  // with no whole block in it, where its counts say "so far", as main's do, and no window exists.
+  it('says so far, and no window, where the rows given lie inside the read’s cut block', () => {
+    const read = kindsRead(NOW, 'TOTTOT');
+    render(
+      <ActivityRuns
+        age
+        more
+        onward="/activities"
+        rowsAre="inside the cut block"
+        saidOnce={routine}
+        rows={asRows(read)}
+      />
+    );
+    expect(parts()).toEqual([
+      `row ${read[0].txHash}`,
+      'run of 2: 2 transactions so far → · 1 sender so far',
+      'run of 2: 2 transactions → · 2 senders',
+      `row ${read[5].txHash}`,
+    ]);
+    expect(document.querySelector('[data-role="run-window"]')).toBeNull();
+  });
+
+  it('refuses a kind said once on rows that do not say what they are', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() =>
+      render(<ActivityRuns more onward="/activities" saidOnce={every} rows={asRows(block)} />)
+    ).toThrow(
+      'a feed that says a kind once says what its rows are: whole blocks, or inside the read’s cut block'
     );
   });
 

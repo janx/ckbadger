@@ -57,7 +57,7 @@
  * times). There one kind of routine activity is one run, every row of its key among the rows read,
  * standing where its newest stands; the key is the same five points. While older rows stand past
  * the read, such a run's counts are of the read's window, which its row says (`readWindow`, lane
- * A6), over whole blocks only (`wholeBlocks`). Every other row is as it is
+ * A6), over whole blocks only (`countedRead`). Every other row is as it is
  * (ruling 2: this rule): a row that only moved CKB (`movesOnlyCkb`) is no routine kind, so it folds
  * with its neighbours only, in its place.
  *
@@ -248,8 +248,21 @@ export interface ChainRow {
 }
 
 /**
- * The rows of the home feed's read that it folds and counts: whole blocks only (lane A6's fix
- * round, the lead's reading: a count is exact for the window it names).
+ * What the rows of the home feed's read are, one of two states of the chain (lane A6's fix rounds):
+ *
+ * - `whole blocks`: every block among them is whole, so a kind's count is every row of its key in
+ *   the window from the oldest block to the newest, and a kind said once says that window;
+ * - `inside the cut block`: the read is full and holds no whole block timed after its cut one (a
+ *   block of more activities than the read: 874 in one block on 2024-01-18), so no window of whole
+ *   blocks exists: the rows are the read as it came, and a kind said once counts them "so far", as
+ *   main's feed says, an open count, exact for what it claims.
+ */
+export type CountedRead<T> = { state: 'whole blocks' | 'inside the cut block'; rows: T[] };
+
+/**
+ * The rows of the home feed's read that it folds and counts, and what they are (`CountedRead`; lane
+ * A6's fix rounds, the lead's readings: a count is exact for the window it names, and a block of
+ * more activities than the read is a state of the chain, not a fault).
  *
  * The route answers the newest activities in chain order, newest first, block by block and within
  * a block by its place (the `activities` key: block_num_desc + tx_idx_desc), and stops after as
@@ -258,16 +271,17 @@ export interface ChainRow {
  * commits whole blocks atomically and the API reads one pinned view. That block's rows are not
  * folded and not counted, nor those of any block before it in the read whose time is not after its
  * (a block sharing its millisecond would lie inside the window a count names while rows of that
- * time went unread). Every block counted is then whole, and a kind's count is every row of its key
- * in the window from the oldest block counted to the newest (`readWindowMs`), given that no block
+ * time went unread): every block counted is then whole, and a kind's count is every row of its key
+ * in the window from the oldest block counted to the newest (`readWindow`), given that no block
  * older than the read is timed inside that window (CKB asks a block's time to pass the median of the
- * 37 before it, not its parent's: measured, lane A6). A read that is not full holds every row there
- * is: all of it is counted.
+ * 37 before it, not its parent's: measured, lane A6). Where that leaves no block, the read lies
+ * inside its cut block: its rows are the read as it came, the second state. A read that is not full
+ * holds every row there is: whole blocks, all of it.
  *
- * Refused, naming the rows: a read out of chain order (this rule's ground), a block time that is
- * no time, and a full read with no whole block in it (one block, or blocks of one time).
+ * Refused, naming the rows: a read out of chain order (this rule's ground) and a block time that is
+ * no time.
  */
-export function wholeBlocks<T extends ChainRow>(read: readonly T[], full: boolean): T[] {
+export function countedRead<T extends ChainRow>(read: readonly T[], full: boolean): CountedRead<T> {
   for (let i = 1; i < read.length; i++) {
     const [a, b] = [read[i - 1], read[i]];
     if (
@@ -277,7 +291,7 @@ export function wholeBlocks<T extends ChainRow>(read: readonly T[], full: boolea
         `transaction ${b.txHash}: the latest read is not in chain order, ${formatBlockNumber(a.blockNumber)}:${a.txIndex} then ${formatBlockNumber(b.blockNumber)}:${b.txIndex}`
       );
   }
-  if (!full) return [...read];
+  if (!full) return { state: 'whole blocks', rows: [...read] };
   const time = (row: T) => {
     if (!/^\d+$/.test(row.timestamp))
       throw new Error(`transaction ${row.txHash}: block time ${row.timestamp} is no time`);
@@ -291,11 +305,9 @@ export function wholeBlocks<T extends ChainRow>(read: readonly T[], full: boolea
     (read[end - 1].blockNumber === cut.blockNumber || time(read[end - 1]) <= cutTime)
   )
     end--;
-  if (end === 0)
-    throw new Error(
-      `the latest read of ${read.length} rows holds no whole block: its oldest, ${formatBlockNumber(cut.blockNumber)}, may be cut, and no block after it is timed later`
-    );
-  return read.slice(0, end);
+  return end === 0
+    ? { state: 'inside the cut block', rows: [...read] }
+    : { state: 'whole blocks', rows: read.slice(0, end) };
 }
 
 /**

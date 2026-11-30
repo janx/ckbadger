@@ -10,7 +10,6 @@ import { feedSamples, latestActivities } from '@/__tests__/msw/fixtures/home';
 import { MINUS } from '@/lib/chart-ticks';
 import { ActivityFeed, FEED_READ, FEED_ROWS } from '@/components/home/activity-feed';
 import { formatOccupiedDelta } from '@/lib/occupied';
-import { formatBlockNumber } from '@/lib/format-block';
 import { ACTIVITY_HEAD_CLASS } from '@/components/home/section';
 import { usePipelineHoverStore } from '@/hooks/usePipelineHoverStore';
 import { createTestQueryClient } from '@/__tests__/utils/test-utils';
@@ -1048,20 +1047,21 @@ describe('a routine kind’s row says the window its count is taken over (lane A
     );
   });
 
-  // Lane A6's fix round: a full read that holds no whole block (one block of 256 activities or
-  // more, as in a mint wave) has nothing the feed can count exactly: it says so in the feed's place,
-  // the heading and the tabs drawn, never the page.
-  it('says in its place that a full read of one block holds no whole block to count', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
+  // Lane A6's second fix round (the lead's reading: a block of more activities than the read, 874 on
+  // 2024-01-18, is a state of the chain, not a fault). Re-pinned on purpose and renamed: it was
+  // "says in its place that a full read of one block holds no whole block to count", a refusal
+  // drawn at 62 % of the moments of that day. A full read that lies inside its cut block is drawn as
+  // main draws it: every row read, a routine kind's counts "so far", and no window, as none exists.
+  it('draws a full read that lies inside its cut block as main does: so far, and no window', async () => {
     const read = kindsRead(Date.now(), 'O'.repeat(FEED_READ));
     oneBlock(read, 0, read[0].timestamp);
     server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
     render(<ActivityFeed />);
-    expect(await screen.findByRole('alert')).toHaveTextContent(
-      `Could not draw the latest activity (the read from ${formatBlockNumber(read[0].blockNumber)}): the latest read of 256 rows holds no whole block: its oldest, ${formatBlockNumber(read[0].blockNumber)}, may be cut, and no block after it is timed later`
+    await waitFor(() =>
+      expect(runs().map(countLine)).toEqual(['256 transactions so far → · 3 senders so far'])
     );
-    expect(screen.getByRole('tab', { name: 'Latest activity' })).toBeInTheDocument();
-    expect(drawn()).toHaveLength(0);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(document.querySelector('[data-role="run-window"]')).toBeNull();
   });
 
   // Lane A6's second fix round: a window of no length is said in blocks. The page printed "in 0ms"
