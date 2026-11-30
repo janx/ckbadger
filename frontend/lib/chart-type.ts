@@ -80,17 +80,45 @@ export function centreShift(px: number): number {
 }
 
 /**
- * The lines an SVG text set at `px` takes in `room` px: whole words, as many to a line as fit at
- * 0.6 em a glyph (an SVG text does not wrap by itself). A word longer than the room keeps a line of
- * its own and is the caller's to refuse; an empty text has no line.
+ * An SVG text broken into lines that fit `room` px at `px` (the site wraps its SVG text itself: an
+ * SVG `<text>` does not wrap), by the site's one rule (lane C6's fix round, READ-C6 S6; components/
+ * ui/units.tsx): a mark keeps with the word before it (a lone "·", "–" or "/" joins the word it
+ * follows), and a run of facts joined by " · " breaks between its items, each item whole where it
+ * fits a line; an item wider than a line breaks at its own spaces, from a line of its own. A word
+ * wider than the room takes a line of its own. Measured at 0.6 em a glyph (`textPx`).
  */
 export function wrapWords(text: string, px: number, room: number): string[] {
+  const fits = (line: string) => textPx(line.length, px) <= room;
+  const words = (item: string) =>
+    item
+      .split(' ')
+      .filter(Boolean)
+      .reduce<string[]>((out, word) => {
+        if (/^[·–/]$/.test(word) && out.length > 0) out[out.length - 1] += ` ${word}`;
+        else out.push(word);
+        return out;
+      }, []);
+  const items = text
+    .split(' · ')
+    .map((item, i, all) => (i < all.length - 1 ? `${item} ·` : item))
+    .filter((item) => item.trim() !== '' && item.trim() !== '·');
   const lines: string[] = [];
-  for (const word of text.split(' ').filter(Boolean)) {
+  for (const item of items) {
     const last = lines.length - 1;
-    if (last >= 0 && textPx(lines[last].length + 1 + word.length, px) <= room)
-      lines[last] = `${lines[last]} ${word}`;
-    else lines.push(word);
+    if (last >= 0 && fits(`${lines[last]} ${item}`)) lines[last] = `${lines[last]} ${item}`;
+    else if (fits(item)) lines.push(item);
+    else {
+      // wider than a line: its words, from a line of its own
+      let open = false;
+      for (const word of words(item)) {
+        const at = lines.length - 1;
+        if (open && fits(`${lines[at]} ${word}`)) lines[at] = `${lines[at]} ${word}`;
+        else {
+          lines.push(word);
+          open = true;
+        }
+      }
+    }
   }
   return lines;
 }
