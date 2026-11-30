@@ -68,6 +68,11 @@ describe('the chart pages’ evidence tier (rule 10)', () => {
       expect(item('range'), chart.slug).toBeDefined();
       expect(item('median'), chart.slug).toBeDefined();
       expect(item('range')!.description, chart.slug).toMatch(/at least 4\u00a0(days|epochs) /);
+      // the rule switches the whole figure, never some columns (fix round, READ-B6 B3)
+      expect(item('range')!.description, chart.slug).toMatch(
+        /where any column would hold fewer, the whole figure is drawn (day by day|epoch by epoch)/i
+      );
+      expect(item('range')!.description, chart.slug).not.toMatch(/where a column would hold fewer/);
       expect(item('median')!.description, chart.slug).toMatch(
         /the lesser of the two middle values of an even count, never their mean/
       );

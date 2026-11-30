@@ -254,9 +254,9 @@ export interface ChartProps {
    * (`lib/dense-columns.ts`, `components/charts/dense-series.tsx`); a pointer, a tap and the arrow
    * keys read a column (how many points, from which to which, their range and median), and every
    * round value of the axis is written, on the page's ground where the band lies under it. `span`
-   * names a column's points in the page's words. Where a column would hold fewer, the series is
-   * drawn and read point by point. One line series, on a linear or a log axis (lane B6), read in
-   * its readout row, named in its plot.
+   * names a column's points in the page's words. Where any column would hold fewer, the whole
+   * series is drawn and read point by point. One line series, on a linear or a log axis (lane B6),
+   * read in its readout row, named in its plot.
    */
   dense?: { span: (first: string, last: string, count: number) => string };
 }

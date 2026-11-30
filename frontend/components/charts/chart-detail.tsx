@@ -434,13 +434,14 @@ const DetailBody = memo(function DetailBody({
     <HelpPopover label="How to read and zoom this chart" align="end">
       {/* C10: the readout row under the chart already says "tap or hover". */}
       {/* a page drawn by column says what a column holds, in the chain's words (fix round, X7);
-          a page with a range draws by column only where every column holds four days or more
-          (all days on a narrow plot; 30 d never), so its help says where (lane B6) */}
+          a page with a range draws by column only where every column of its plot would hold four
+          days or more (never on 30 d), so its help states that rule, and that it is the whole
+          figure that changes (lane B6; fix round, READ-B6 B3: no widths, which move as days accrue) */}
       {definition.denseColumns && columnNoun !== null
         ? hasDatedHistory
           ? // its count one unit (the unit gate)
             unitText(
-              `The line under the chart reads one ${columnNoun}. Where every column of the figure holds ${formatCount(COLUMN_LEAST_POINTS, columnNoun)} or more (all ${columnNoun}s, on a narrow screen), a column’s band runs ${definition.denseColumns.band} and its line through their median, and the line under the chart reads the column under the pointer: how many ${columnNoun}s and from which to which. Select it to keep it there, select it again to let it go.`
+              `The line under the chart reads one ${columnNoun}. Where every column of the plot would hold ${formatCount(COLUMN_LEAST_POINTS, columnNoun)} or more, the whole figure is drawn by column instead: a column’s band runs ${definition.denseColumns.band} and its line through their median, and the line under the chart reads the column under the pointer: how many ${columnNoun}s and from which to which. Select it to keep it there, select it again to let it go.`
             )
           : `A column of each figure holds several ${columnNoun}s: its band runs ${definition.denseColumns.band}, its line through their median. The line under a figure reads the column under the pointer, how many ${columnNoun}s and from which to which; select it to keep it there, select it again to let it go.`
         : `The line under the chart reads one ${style === 'date' ? 'day' : 'point'}: select it to keep it there, select it again to let it go.`}{' '}

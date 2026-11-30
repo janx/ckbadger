@@ -266,8 +266,10 @@ describe('the three daily pages, by column where every column holds four days (l
     fireEvent.click(screen.getByRole('button', { name: 'How to read and zoom this chart' }));
     const help = screen.getByText(/The line under the chart reads one day\./).textContent!;
     expect(help.replace(/ /g, ' ')).toMatch(
-      /^The line under the chart reads one day\. Where every column of the figure holds 4 days or more \(all days, on a narrow screen\), a column’s band runs from its day of the shortest average to its day of the longest and its line through their median, and the line under the chart reads the column under the pointer: how many days and from which to which\. Select it to keep it there, select it again to let it go\./
+      /^The line under the chart reads one day\. Where every column of the plot would hold 4 days or more, the whole figure is drawn by column instead: a column’s band runs from its day of the shortest average to its day of the longest and its line through their median, and the line under the chart reads the column under the pointer: how many days and from which to which\. Select it to keep it there, select it again to let it go\./
     );
     expect(help).not.toMatch(/pixel/);
+    // the rule, not the widths it holds at today (fix round, READ-B6 B3)
+    expect(help).not.toMatch(/screen|phone|narrow/);
   });
 });

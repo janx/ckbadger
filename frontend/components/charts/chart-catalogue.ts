@@ -191,8 +191,7 @@ export const CHARTS: readonly ChartDefinition[] = [
     evidenceLabel: 'Activities',
     queryKey: 'chart-ckb-volume',
     fetch: api.getCkbVolumeChart,
-    // 2,571 days: about eight a column on a phone's plot, drawn by column; about two at 1440,
-    // point by point (lane B6)
+    // drawn by column where every column of the plot holds four days or more (lane B6)
     denseColumns: { band: 'from its day of the least CKB moved to its day of the most' },
     related: ['transaction-count', 'activity-volume', 'capacity-turnover-ratio', 'hodl-wave'],
   },

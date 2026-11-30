@@ -36,7 +36,7 @@ function dailyColumnItems(band: string, of: string, axis = ''): LegendDescriptio
   return [
     {
       label: 'range',
-      description: `Where every column of the figure’s plot holds at least ${formatCount(COLUMN_LEAST_POINTS, 'day')} (a column one pixel of the plot; day i of n stands at i ÷ (n − 1) of its width, the newest at its right edge), each column holds the days that fall in it, and its band runs ${band}, exactly${axis}. Where a column would hold fewer, each day is its own point.`,
+      description: `Where every column of the figure’s plot holds at least ${formatCount(COLUMN_LEAST_POINTS, 'day')} (a column one pixel of the plot; day i of n stands at i ÷ (n − 1) of its width, the newest at its right edge), each column holds the days that fall in it, and its band runs ${band}, exactly${axis}. Where any column would hold fewer, the whole figure is drawn day by day, each day its own point.`,
     },
     {
       label: 'median',
@@ -148,7 +148,7 @@ const CHART_DESCRIPTION_BUILDERS: Record<string, ChartDescriptionBuilder> = {
         label: 'range',
         description:
           // lane B6: the threshold of the drawing, stated (every column at least four points)
-          `Where every column of a figure’s plot holds at least ${formatCount(COLUMN_LEAST_POINTS, 'epoch')} (a column one pixel of the plot), each column holds the epochs that fall in it (epoch i of n stands at i ÷ (n − 1) of the plot’s width; the newest at its right edge). Epoch length: the band runs from its shortest epoch to its longest. Epoch blocks: from its epoch of the fewest blocks to its epoch of the most. Exactly; where a column would hold fewer, each epoch is its own point.`,
+          `Where every column of a figure’s plot holds at least ${formatCount(COLUMN_LEAST_POINTS, 'epoch')} (a column one pixel of the plot), each column holds the epochs that fall in it (epoch i of n stands at i ÷ (n − 1) of the plot’s width; the newest at its right edge). Epoch length: the band runs from its shortest epoch to its longest. Epoch blocks: from its epoch of the fewest blocks to its epoch of the most. Exactly; where any column would hold fewer, the whole figure is drawn epoch by epoch, each epoch its own point.`,
       },
       {
         label: 'median',
