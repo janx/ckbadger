@@ -284,6 +284,8 @@ function readoutLine(data: FiberGraphData, active: FiberGraphTarget, size: Short
     ...(forced ? [`${forced.toLocaleString('en-US')} force-closed`] : []),
   ].join(' · ');
 }
+/** A party's or a pair's reading, exported: its room is kept for every one (`FiberNetworkReading`). */
+export { readoutLine as fiberReadoutLine };
 
 function LegendLine({
   stroke,

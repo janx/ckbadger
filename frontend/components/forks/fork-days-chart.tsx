@@ -139,6 +139,8 @@ const reading = (day: Day, switchesSince: string | null) => {
       return `${rate} · this node ${switched}`;
   }
 };
+/** The day's reading, exported: its room is kept for every day (`ForkDaysReading`'s reserve). */
+export { reading as forkDayReading };
 
 /** The hover / tap state of the days, by date, held by the page so the reading can sit under the hero. */
 export function useForkDaysPin(): PinnedReadout<string> {

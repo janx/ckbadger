@@ -8,8 +8,10 @@ import {
   layoutCountryClusters,
   mapCounts,
   NetworkMapNotes,
+  peerLine,
   rankCountries,
 } from '@/app/network/network-map';
+import { roomFor, roomOf } from '@/__tests__/utils/readout-room';
 import { NetworkMapView } from '@/__tests__/utils/network-map-view';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { SVG_TEXT } from '@/lib/chart-type';
@@ -224,6 +226,24 @@ describe('NetworkMap: the countries ranked beside the map (readability P4)', () 
       // re-pinned on purpose (polish lane H fix round, READ-F F8): no "every verified node" beside the caption that says it
       /^in 5 countries, 2 with no country known/
     );
+  });
+
+  // lane C6's fix round, item 1: a node's reading is five to seven lines on a phone where the idle
+  // line is one or two, and a tap grew the row (117 px at 390, 136.5 at 360, main's too): every
+  // node's reading keeps its room, drawn by the reading's own function (S7)
+  it('keeps the room of every node’s reading, so a tap never moves the page', async () => {
+    server.use(http.get('/api/:network/v1/network/map', () => HttpResponse.json(mapOf(points))));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <NetworkMapView neverVerified={0} />
+      </QueryClientProvider>
+    );
+    const readout = await screen.findByRole('status', { name: 'Node readout' });
+    expect(points.length).toBeGreaterThan(1);
+    const room = roomOf(readout);
+    expect(room.length).toBeGreaterThan(0);
+    expect(room).toEqual(roomFor(points.map(peerLine)));
   });
 
   it('ranks the countries by their nodes, then by their code', () => {

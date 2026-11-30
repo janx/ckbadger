@@ -5,8 +5,11 @@ import {
   FiberPartiesNote,
   FiberNetworkPicture,
   FiberNetworkReading,
+  fiberReadoutLine,
   useFiberGraphPin,
 } from '@/components/fiber/fiber-network-graph';
+import { fiberGraphData as graphData, pairKey } from '@/lib/fiber-network-model';
+import { roomFor, roomOf } from '@/__tests__/utils/readout-room';
 import network from '../fixtures/fiber-network.json';
 import mainnet from '../fixtures/fiber-network-mainnet.json';
 import type { FiberNetwork } from '@/lib/api';
@@ -56,6 +59,25 @@ describe('FiberNetworkGraph', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  // lane C6's fix round, item 1: a party's reading is three lines more than the idle line at 360,
+  // and a tap grew the row: every party's and pair's reading keeps its room, drawn by the
+  // reading's own function (S7)
+  it('keeps the room of every party’s and pair’s reading, so a tap never moves the page', () => {
+    const net = mainnet as FiberNetwork;
+    render(<Graph network={net} />);
+    const data = graphData(net);
+    const all = (size: 'row' | 'tight') => [
+      ...data.parties.map((p) =>
+        fiberReadoutLine(data, { kind: 'node', id: p.lockScriptHash }, size)
+      ),
+      ...data.pairs.map((p) => fiberReadoutLine(data, { kind: 'edge', id: pairKey(p) }, size)),
+    ];
+    const room = roomOf(readout());
+    expect(room.length).toBeGreaterThan(1);
+    // the size the test's window gives (from sm: the row form)
+    expect(room).toEqual(roomFor(all('row')));
   });
 
   it('draws the network with its name inside the plot and the board’s legend at its top right (FF-F1, R13)', () => {

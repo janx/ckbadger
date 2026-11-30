@@ -18,7 +18,7 @@ import { shortenHash } from '@/lib/shorten';
 import { ShortId } from '@/components/ui/short-id';
 import { SVG_TEXT, centreShift, lineAscentPx, wrapPhrases } from '@/lib/chart-type';
 import { descentPx, textPx, tightLinePx } from '@/lib/type-metrics';
-import { Facts, Separator, unitNode } from '@/components/ui/units';
+import { Facts, readingsByShape, Separator, unitNode } from '@/components/ui/units';
 
 type Point = NetworkMap['points'][number];
 
@@ -661,7 +661,8 @@ function sessionWords(point: Point): string {
 }
 
 /** A node's identity in one line, for the readout under the map: who, where, state, client. */
-function peerLine(point: Point): string {
+/** A located node as the node readout reads it (exported: its room is kept for every node). */
+export function peerLine(point: Point): string {
   const who = point.alias
     ? `${point.alias.address} · peer ${shortenHash(point.peerId, 'row')}`
     : `peer ${shortenHash(point.peerId, 'row')}`;
@@ -979,7 +980,14 @@ export function NetworkMapFootnotes({ map }: { map: NetworkMapState }) {
   const perRow = width === null ? 0 : Math.max(8, Math.floor(width / 14));
   return (
     <div className="mt-3 flex min-w-0 flex-col gap-3">
-      <ReadoutRow label="Node readout" pinned={readout.showingPin} idle={locatedWords(ready, 1)}>
+      <ReadoutRow
+        label="Node readout"
+        pinned={readout.showingPin}
+        idle={locatedWords(ready, 1)}
+        // every node's reading keeps its room: a tap never moves the page (lane C6's fix round; it
+        // grew 117 px at 390)
+        reserve={readingsByShape(ready.points.map(peerLine))}
+      >
         {selected ? peerLine(selected) : null}
       </ReadoutRow>
       {neverVerified > 0 && width !== null && (

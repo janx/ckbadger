@@ -1,7 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubChartWidth } from '../utils/chart-width';
 import { act, fireEvent, render, screen } from '../utils/test-utils';
-import { ForkDaysPlot, ForkDaysReading, useForkDaysPin } from '@/components/forks/fork-days-chart';
+import {
+  ForkDaysPlot,
+  ForkDaysReading,
+  forkDayReading,
+  useForkDaysPin,
+} from '@/components/forks/fork-days-chart';
+import { roomFor, roomOf } from '@/__tests__/utils/readout-room';
 import { rects, roundedRects } from '@/__tests__/utils/square-corners';
 import { percentOf } from '@/lib/format-unit';
 import {
@@ -179,6 +185,16 @@ describe('ForkDaysChart (grey uncles with jade node switches, FF-L2)', () => {
       (el) => (el.textContent!.match(/tap or hover/gi) ?? []).length
     );
     expect(hints).toEqual([0, 1]);
+  });
+
+  // lane C6's fix round, item 1: a day's reading took a line more than the idle reading at 390,
+  // and a tap grew the row: every day's reading keeps its room, drawn by the reading's own
+  // function (S7)
+  it('keeps the room of every day’s reading, so a tap never moves the page', () => {
+    render(<Chart days={days} />);
+    const room = roomOf(screen.getByRole('status', { name: 'Day readout' }));
+    expect(room.length).toBeGreaterThan(1);
+    expect(room).toEqual(roomFor(days.map((d) => forkDayReading(d, '2026-10-01T00:00:00Z'))));
   });
 
   it('a tap pins a day in the line under the chart; a second tap or Escape lets it go (R6)', () => {
