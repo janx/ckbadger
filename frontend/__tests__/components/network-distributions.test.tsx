@@ -121,6 +121,53 @@ describe('NetworkDistributions', () => {
     vi.unstubAllGlobals();
   });
 
+  // Lane H6 (polish batch 6; board 13, ask 1: "Network 页的协议列表是同一种窄，跟着这一条走"): the
+  // protocols list (tier 2) had the software list's narrow grid, a phone's form at every width (a
+  // 90 px track, the list as wide as its names). Its rows have no sub-rows, so it is the plain
+  // case of principle 6: below sm its phone form, as on main; from sm the list takes its column
+  // and the bar's track the room, each count by its bar in a box as wide as the widest (the
+  // scale's top), the last column on the frame's edge.
+  it('lets the protocols list use its row from sm, its phone form below it (H6)', async () => {
+    server.use(
+      http.get(`${API_BASE}/network/distributions`, () =>
+        HttpResponse.json(
+          withGroupings({
+            verifiedRetained: 9,
+            sameNetworkReachable: 9,
+            verifiedUnavailable: 0,
+            versions: [{ label: '0.114.0', count: 9 }],
+            countries: [{ label: 'Germany', count: 9 }],
+            asns: [{ label: 'AS24940 Hetzner', count: 9 }],
+            protocols: [
+              { label: '/ckb/identify', count: 9 },
+              { label: '/ckb/discovery', count: 7 },
+            ],
+          })
+        )
+      )
+    );
+    render(<NetworkProtocols />);
+    const list = await screen.findByRole('list', { name: 'Protocols' });
+    expect(list).toHaveClass(
+      'grid',
+      'w-fit',
+      'grid-cols-[minmax(0,max-content)_90px_max-content]',
+      'sm:w-full',
+      'sm:grid-cols-[minmax(0,max-content)_minmax(90px,1fr)_max-content]'
+    );
+    // the plain case: each row its name, its bar from the track's start, its count, last
+    const rows = within(list).getAllByRole('listitem');
+    expect(rows.map((row) => [...row.children].map((cell) => cell.textContent))).toEqual([
+      ['/ckb/identify', '', '9'],
+      ['/ckb/discovery', '', '7'],
+    ]);
+    for (const row of rows) {
+      expect(row.querySelector('ul')).toBeNull();
+      expect(row.children[2]).toHaveClass('text-right', 'tabular-nums');
+      expect((row.querySelector('[data-protocol-bar]') as HTMLElement).style.marginLeft).toBe('');
+    }
+  });
+
   // Review fix: a read paused between retries (a hidden tab, the browser offline) is pending
   // without fetching, so isLoading is false: the three parts said "Failed to load …" while they
   // waited.

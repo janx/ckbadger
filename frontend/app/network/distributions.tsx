@@ -68,17 +68,14 @@ function grouping<K extends 'hosting' | 'releases'>(
  * One grid for a bar list's rows (P4 topics: the names stood at the list's left, their bars 340 px
  * away): the names' column as wide as the widest name (a client version, "0.210.0 (2592ddf
  * 2026-09-17)", 28 characters at 13 px, 218.4 px), its bar 10 px after it, its count after that.
+ * That is its phone's form, below sm. From sm the list uses the row it stands in (principle 6,
+ * docs/RESPONSIVE_LAYOUT.md; lane H6, board 13 ask 1: the software list stood 345 px wide in a
+ * 1,232 px row, the protocols list as narrow in its column): the names' column as wide as the
+ * widest name, the bar's track the rest of the row, each count right-aligned by its bar in a box
+ * as wide as the widest (the scale's top), the last column on the frame's edge.
  */
 const BAR_LIST =
-  'text-small grid w-fit max-w-full grid-cols-[minmax(0,max-content)_90px_max-content] items-center gap-x-2.5 gap-y-1';
-/**
- * The software list's grid: `BAR_LIST` below sm, its phone's form. From sm it uses the row it
- * stands in (principle 6, docs/RESPONSIVE_LAYOUT.md; lane H6, board 13 ask 1: it stood 345 px
- * wide in a 1,232 px row): the names' column as wide as the widest name, the bar's track the rest
- * of the row, each count right-aligned by its bar in a box as wide as the widest (the scale's
- * top), the last column on the frame's edge.
- */
-const VERSION_LIST = `${BAR_LIST} sm:w-full sm:grid-cols-[minmax(0,max-content)_minmax(90px,1fr)_max-content]`;
+  'text-small grid w-fit max-w-full grid-cols-[minmax(0,max-content)_90px_max-content] items-center gap-x-2.5 gap-y-1 sm:w-full sm:grid-cols-[minmax(0,max-content)_minmax(90px,1fr)_max-content]';
 
 /**
  * A release's build, a part of the row above it: its place in the release's bar (the nodes of the
@@ -276,7 +273,7 @@ function VersionList({ rows }: { rows: readonly VersionRow[] }) {
   // the largest release is the first row, and no build is larger than its release
   const max = rows[0].count;
   return (
-    <ul aria-label="Client versions" className={VERSION_LIST}>
+    <ul aria-label="Client versions" className={BAR_LIST}>
       {rows.map((row, i) => (
         <li key={row.key} data-version-row={row.key} className="contents">
           <BarCells
