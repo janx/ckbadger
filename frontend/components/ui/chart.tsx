@@ -255,8 +255,8 @@ export interface ChartProps {
    * keys read a column (how many points, from which to which, their range and median), and every
    * round value of the axis is written, on the page's ground where the band lies under it. `span`
    * names a column's points in the page's words. Where a column would hold fewer, the series is
-   * drawn and read point by point. One line series on a linear axis, read in its readout row,
-   * named in its plot.
+   * drawn and read point by point. One line series, on a linear or a log axis (lane B6), read in
+   * its readout row, named in its plot.
    */
   dense?: { span: (first: string, last: string, count: number) => string };
 }
@@ -784,9 +784,10 @@ export function Chart({
     );
   if (
     denseWords &&
+    // (a log axis keeps the order of a column's values, so its exact statistics place on it as
+    // every point does: lane B6, CKB moved; a value of 0 is refused on any log axis, as before)
     (kind !== 'line' ||
       series.length !== 1 ||
-      yScale !== 'linear' ||
       xDomain !== undefined ||
       gaps.length > 0 ||
       slotBars ||
@@ -799,7 +800,7 @@ export function Chart({
       (plotSentence === undefined && plotUnit === undefined))
   )
     throw new Error(
-      `${title}: a dense series is one line on a linear axis, read in its readout row and named in its plot`
+      `${title}: a dense series is one line, read in its readout row and named in its plot`
     );
   const { values, ticks, tickLabel, labels } = chartValueAxis({
     title,

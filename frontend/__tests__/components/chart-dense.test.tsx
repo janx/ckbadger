@@ -441,10 +441,63 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
     expect(readout()).toHaveTextContent(/^epoch #600 · 1 h/);
   });
 
+  // Lane B6: CKB moved is drawn on a log axis by default (a flow over decades). A column's statistics
+  // are compared as exact decimals, and a log axis keeps their order, so the band's ends and the
+  // median are the same days' values, placed on the log axis as every point of it is.
+  it('draws by column on a log axis: the band’s ends and the median exact values placed on it', () => {
+    // 1, 10, 100, 1,000, 10,000, 1, …: column c holds points 4c to 4c + 3
+    const data = Array.from({ length: 601 }, (_, i) => ({
+      label: String(i),
+      values: { h: String(10 ** (i % 5)) },
+    }));
+    const { container } = render(
+      <Chart {...base(601)} data={data} yScale="log" yDomain={undefined} />
+    );
+    // every decade of the axis in the gutter, its numbers one side
+    expect(gutterNumbers(container).map((t) => t.textContent)).toEqual([
+      '1',
+      '10',
+      '100',
+      '1k',
+      '10k',
+    ]);
+    const svg = plot();
+    const top = Number(svg.getAttribute('data-plot-top'));
+    const bottom = Number(svg.getAttribute('data-plot-bottom'));
+    const yOf = (i: number) => bottom - (Math.log10(Number(data[i].values.h)) / 4) * (bottom - top);
+    const columns = denseColumns(
+      data.map((p) => p.values.h),
+      150,
+      'test'
+    );
+    expect(container.querySelector('[data-role="column-band"]')!.getAttribute('d')).toBe(
+      bandPath(columns, yOf, LEFT, RIGHT)
+    );
+    expect(container.querySelector('[data-role="column-median"]')!.getAttribute('d')).toBe(
+      medianPath(columns, yOf, LEFT, RIGHT)
+    );
+    // column 1, points 4 to 7 (10,000, 1, 10, 100): from 1 to 10,000, its lower median 10
+    fireEvent.pointerMove(plot(), { clientX: at(1.5) });
+    expect(readout()).toHaveTextContent(/^#4 – #7 · 4 epochs · 1 – 10000 h · median 10 h/);
+  });
+
+  it('keeps the one rule for a day of 0 on a log axis: refused, as every log axis refuses it', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    // the page offers no log axis for a series with a day of 0 (chart-axis, `supportsLog`); the kit
+    // refuses one, by column or not: no second rule
+    const data = points(601).map((p, i) => (i === 7 ? { ...p, values: { h: '0' } } : p));
+    expect(() =>
+      render(<Chart {...base(601)} data={data} yScale="log" yDomain={undefined} />)
+    ).toThrow(/logarithmic scale requires a positive line series/);
+    expect(() =>
+      render(<Chart {...base(601, false)} data={data} yScale="log" yDomain={undefined} />)
+    ).toThrow(/logarithmic scale requires a positive line series/);
+  });
+
   it('refuses what it cannot read by column', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(() => render(<Chart {...base(601)} kind="bars" />)).toThrow(
-      /a dense series is one line on a linear axis, read in its readout row/
+      /a dense series is one line, read in its readout row/
     );
     expect(() =>
       render(
