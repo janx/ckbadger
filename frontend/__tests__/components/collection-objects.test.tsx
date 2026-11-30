@@ -41,7 +41,14 @@ it('keeps multiple values of one trait on one row without React identity collisi
       },
     ])
   );
-  render(<CollectionObjects id="collection" title="Genes" insights={collectionInsightsProducer} />);
+  render(
+    <CollectionObjects
+      id="collection"
+      title="Genes"
+      collectionName="Genes"
+      insights={collectionInsightsProducer}
+    />
+  );
   const table = await screen.findByRole('table', { name: 'Newest objects' });
   expect(within(table).getAllByRole('row')).toHaveLength(2);
   expect(log.mock.calls.flat().join(' ')).not.toMatch(/same key|unique.*key/);
@@ -56,7 +63,12 @@ it('passes the whole-collection trait predicate before cursor pagination', async
     })
   );
   const { container } = render(
-    <CollectionObjects id="collection" title="Genes" insights={collectionInsightsProducer} />
+    <CollectionObjects
+      id="collection"
+      title="Genes"
+      collectionName="Genes"
+      insights={collectionInsightsProducer}
+    />
   );
   await screen.findByRole('table', { name: 'Newest objects' });
   fireEvent.click(container.querySelector('[data-allele="Blue"]')!);
@@ -81,7 +93,12 @@ it('passes the whole-collection trait predicate before cursor pagination', async
 
 it('offers no gel or filters while decoding is incomplete, and says how far it is', async () => {
   const { container } = render(
-    <CollectionObjects id="collection" title="Genes" insights={collectionInsightsPendingProducer} />
+    <CollectionObjects
+      id="collection"
+      title="Genes"
+      collectionName="Genes"
+      insights={collectionInsightsPendingProducer}
+    />
   );
   await screen.findByRole('table', { name: 'Newest objects' });
   expect(container.querySelector('[data-lane]')).toBeNull();
@@ -102,6 +119,7 @@ it('says what its counts cannot draw, by the rule the object page reads', async 
     <CollectionObjects
       id="collection"
       title="Genes"
+      collectionName="Genes"
       insights={insights({
         liveItems: 4,
         eligibleItems: 4,
@@ -122,6 +140,7 @@ it('says what its counts cannot draw, by the rule the object page reads', async 
     <CollectionObjects
       id="collection"
       title="Genes"
+      collectionName="Genes"
       insights={insights({
         liveItems: 8,
         eligibleItems: 8,
@@ -193,7 +212,14 @@ it('names the owner lock kind and dates the mint in UTC+8 on each Newest row', a
       },
     ])
   );
-  render(<CollectionObjects id="collection" title="Genes" insights={collectionInsightsProducer} />);
+  render(
+    <CollectionObjects
+      id="collection"
+      title="Genes"
+      collectionName="Genes"
+      insights={collectionInsightsProducer}
+    />
+  );
   const table = await screen.findByRole('table', { name: 'Newest objects' });
   const [, named, unnamed, defaultLock] = within(table).getAllByRole('row');
   expect(named).toHaveTextContent('JoyID');
@@ -222,7 +248,14 @@ it('refuses a gallery page whose rows do not say their minting block’s time', 
   const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
   const { createdBlockTimestamp: _gone, ...older } = collectionGalleryFilteredProducer.data[0];
   vi.mocked(api.getCollectionGallery).mockResolvedValue(emptyPage([older as never]));
-  render(<CollectionObjects id="collection" title="Genes" insights={collectionInsightsProducer} />);
+  render(
+    <CollectionObjects
+      id="collection"
+      title="Genes"
+      collectionName="Genes"
+      insights={collectionInsightsProducer}
+    />
+  );
   expect(
     await screen.findByText(/the API sends no createdBlockTimestamp: it is older than this page/)
   ).toBeInTheDocument();
@@ -258,7 +291,7 @@ it('counts genes from the pattern and names a decoder output among what the gel 
     },
   } as typeof collectionInsightsProducer;
   const { container } = render(
-    <CollectionObjects id="collection" title="Genes" insights={insights} />
+    <CollectionObjects id="collection" title="Genes" collectionName="Genes" insights={insights} />
   );
   await screen.findByRole('table', { name: 'Newest objects' });
   const section = screen.getByRole('region', { name: 'Objects' });
@@ -305,7 +338,14 @@ it('titles a Newest row with its owner’s lock as its tag writes it', async () 
       { ...base, sporeId: `0x${'03'.repeat(32)}` },
     ])
   );
-  render(<CollectionObjects id="collection" title="Genes" insights={collectionInsightsProducer} />);
+  render(
+    <CollectionObjects
+      id="collection"
+      title="Genes"
+      collectionName="Genes"
+      insights={collectionInsightsProducer}
+    />
+  );
   const table = await screen.findByRole('table', { name: 'Newest objects' });
   const [, byDataRow, defaultRow] = within(table).getAllByRole('row');
   expect(byDataRow.getAttribute('title')).toContain(
@@ -326,7 +366,12 @@ it('says in its place that it cannot read the newest objects when an owner’s l
   render(
     <main>
       <h1>The collection page</h1>
-      <CollectionObjects id="collection" title="Genes" insights={collectionInsightsProducer} />
+      <CollectionObjects
+        id="collection"
+        title="Genes"
+        collectionName="Genes"
+        insights={collectionInsightsProducer}
+      />
     </main>
   );
   // third round (re-pinned on purpose, the coordinator's item 4): said where (the collection and
@@ -349,7 +394,14 @@ it('says a gene the same on every row of the page once over the list, not as a c
       { ...base, sporeId: `0x${'03'.repeat(32)}`, number: '8' },
     ])
   );
-  render(<CollectionObjects id="collection" title="Genes" insights={collectionInsightsProducer} />);
+  render(
+    <CollectionObjects
+      id="collection"
+      title="Genes"
+      collectionName="Genes"
+      insights={collectionInsightsProducer}
+    />
+  );
   const table = await screen.findByRole('table', { name: 'Newest objects' });
   // re-pinned on purpose (lane P2's follow-up, item 3): the two rows share their owner and their
   // minting day too, so neither is a column; both are said once with the gene (it kept Owner and
@@ -372,6 +424,49 @@ it('says a gene the same on every row of the page once over the list, not as a c
   expect(once.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   // the row's title still names its genes
   expect(within(table).getAllByRole('row')[1].getAttribute('title')).toContain(`Face ${own.value}`);
+});
+
+// Polish lane D6, D6-1 (board 12, ask 1, ruled (a)): a row's number is written by the one writer of
+// an object's number and name, the title's and the m-NFT token's: every integer the API sends (a
+// JSON integer of 64 bits, zero and a negative among them; a negative threw "invalid object number")
+// grouped after a "#", and the row's title names it as the object's page does.
+it('writes every number the API sends by the one writer, its title the object’s page title', async () => {
+  const base = collectionGalleryFilteredProducer.data[0];
+  vi.mocked(api.getCollectionGallery).mockResolvedValue(
+    emptyPage([
+      { ...base, number: '2730' },
+      { ...base, sporeId: `0x${'03'.repeat(32)}`, number: '0' },
+      { ...base, sporeId: `0x${'04'.repeat(32)}`, number: '-5' },
+    ])
+  );
+  const { unmount } = render(
+    <CollectionObjects
+      id="collection"
+      title="Genes"
+      collectionName="Genes"
+      insights={collectionInsightsProducer}
+    />
+  );
+  const table = await screen.findByRole('table', { name: 'Newest objects' });
+  const [, a, b, c] = within(table).getAllByRole('row');
+  expect(within(a).getByRole('link', { name: '#2,730' })).toBeInTheDocument();
+  expect(within(b).getByRole('link', { name: '#0' })).toBeInTheDocument();
+  expect(within(c).getByRole('link', { name: '#-5' })).toBeInTheDocument();
+  expect(a.getAttribute('title')).toMatch(/^Genes #2,730 · /);
+  expect(c.getAttribute('title')).toMatch(/^Genes #-5 · /);
+  unmount();
+  // a cluster with no name of its own: the page heads it "Unnamed collection", and a row's title
+  // names its object as the object's page does, "Object #2,730" (it wrote "Unnamed collection #2,730")
+  render(
+    <CollectionObjects
+      id="collection"
+      title="Unnamed collection"
+      collectionName={null}
+      insights={collectionInsightsProducer}
+    />
+  );
+  const unnamed = await screen.findByRole('table', { name: 'Newest objects' });
+  expect(within(unnamed).getAllByRole('row')[1].getAttribute('title')).toMatch(/^Object #2,730 · /);
 });
 
 it('writes each Newest row on one line with the name bright and the rest in its title (L2-4, C11)', async () => {
@@ -398,7 +493,14 @@ it('writes each Newest row on one line with the name bright and the rest in its 
       },
     ])
   );
-  render(<CollectionObjects id="collection" title="Genes" insights={collectionInsightsProducer} />);
+  render(
+    <CollectionObjects
+      id="collection"
+      title="Genes"
+      collectionName="Genes"
+      insights={collectionInsightsProducer}
+    />
+  );
   const table = await screen.findByRole('table', { name: 'Newest objects' });
   const [, numbered, plain] = within(table).getAllByRole('row');
   const name = within(numbered).getByRole('link', { name: '#7' });
@@ -439,7 +541,12 @@ it('says an owner and a minting day the same on every row once, as it says a gen
   ];
   vi.mocked(api.getCollectionGallery).mockResolvedValue(emptyPage(rows));
   const { unmount } = render(
-    <CollectionObjects id="collection" title="Genes" insights={collectionInsightsProducer} />
+    <CollectionObjects
+      id="collection"
+      title="Genes"
+      collectionName="Genes"
+      insights={collectionInsightsProducer}
+    />
   );
   const table = await screen.findByRole('table', { name: 'Newest objects' });
   expect(
@@ -464,7 +571,14 @@ it('says an owner and a minting day the same on every row once, as it says a gen
   unmount();
   // on a phone the holder's line keeps the chip alone and the mint leaves the genes' line
   atViewportWidth(390);
-  render(<CollectionObjects id="collection" title="Genes" insights={collectionInsightsProducer} />);
+  render(
+    <CollectionObjects
+      id="collection"
+      title="Genes"
+      collectionName="Genes"
+      insights={collectionInsightsProducer}
+    />
+  );
   const [first] = await screen.findAllByTestId('cluster-object-row-mobile');
   expect(phoneLines(first).map((l) => [l.key, l.left, l.right])).toEqual([
     ['name', '#7', null],
@@ -490,7 +604,9 @@ it('puts a many-gene gel above the table at full width, a few-gene gel beside it
     currentPattern: { status: 'notDob', steps: [] },
     genetics: { ...collectionInsightsProducer.genetics, traits },
   } as CollectionInsights;
-  const { unmount } = render(<CollectionObjects id="collection" title="Genes" insights={many} />);
+  const { unmount } = render(
+    <CollectionObjects id="collection" title="Genes" collectionName="Genes" insights={many} />
+  );
   await screen.findByRole('table', { name: 'Newest objects' });
   const columns = (section: HTMLElement) => section.querySelector('[data-role="objects-columns"]')!;
   expect(columns(screen.getByRole('region', { name: 'Objects' })).className).not.toMatch(
@@ -498,7 +614,14 @@ it('puts a many-gene gel above the table at full width, a few-gene gel beside it
   );
   expect(screen.getByRole('img', { name: /allele gel of 8\u00a0objects/ })).toBeInTheDocument();
   unmount();
-  render(<CollectionObjects id="collection" title="Genes" insights={collectionInsightsProducer} />);
+  render(
+    <CollectionObjects
+      id="collection"
+      title="Genes"
+      collectionName="Genes"
+      insights={collectionInsightsProducer}
+    />
+  );
   await screen.findByRole('table', { name: 'Newest objects' });
   expect(columns(screen.getByRole('region', { name: 'Objects' }))).toHaveClass(
     'xl:grid-cols-[440px_minmax(0,1fr)]'
@@ -528,7 +651,14 @@ it('pages the objects with the shared pager wording (C11)', async () => {
       nextCursor: 'older',
     })
   );
-  render(<CollectionObjects id="collection" title="Genes" insights={collectionInsightsProducer} />);
+  render(
+    <CollectionObjects
+      id="collection"
+      title="Genes"
+      collectionName="Genes"
+      insights={collectionInsightsProducer}
+    />
+  );
   await screen.findByRole('table', { name: 'Newest objects' });
   const pager = screen.getByRole('navigation', { name: 'objects' });
   expect(pager).toHaveTextContent(/^newest first← newerpage 1 of 65older →$/);
@@ -585,7 +715,14 @@ describe('gene cells keep their share whole (lane A follow-up)', () => {
           .map(([sporeId, traits]) => ({ ...base, sporeId, traits: [...traits] }))
       )
     );
-    render(<CollectionObjects id="collection" title="Nervape 3x" insights={nervape3xInsights} />);
+    render(
+      <CollectionObjects
+        id="collection"
+        title="Nervape 3x"
+        collectionName="Nervape 3x"
+        insights={nervape3xInsights}
+      />
+    );
     checkCells((await screen.findByRole('table', { name: 'Newest objects' })) as HTMLElement);
   });
   it('on a numeric gene whose variant is carried by four-digit counts', async () => {
@@ -625,7 +762,14 @@ describe('gene cells keep their share whole (lane A follow-up)', () => {
         },
       ])
     );
-    render(<CollectionObjects id="collection" title="Nervape Headwear" insights={insights} />);
+    render(
+      <CollectionObjects
+        id="collection"
+        title="Nervape Headwear"
+        collectionName="Nervape Headwear"
+        insights={insights}
+      />
+    );
     const table = (await screen.findByRole('table', { name: 'Newest objects' })) as HTMLElement;
     checkCells(table);
     // The count is the visible share; "of 1,298" (the same for every cell) is in the cell's title,
@@ -654,7 +798,12 @@ describe('the dropped-genes caption’s box', () => {
 
   it('draws no box when no gene is dropped, nor any empty element in the gel’s column', async () => {
     const { container } = render(
-      <CollectionObjects id="collection" title="Genes" insights={collectionInsightsProducer} />
+      <CollectionObjects
+        id="collection"
+        title="Genes"
+        collectionName="Genes"
+        insights={collectionInsightsProducer}
+      />
     );
     await screen.findByRole('table', { name: 'Newest objects' });
     const column = gelColumn(container);
@@ -695,7 +844,7 @@ describe('the dropped-genes caption’s box', () => {
       },
     } as CollectionInsights;
     const { container } = render(
-      <CollectionObjects id="collection" title="Genes" insights={insights} />
+      <CollectionObjects id="collection" title="Genes" collectionName="Genes" insights={insights} />
     );
     await screen.findByRole('table', { name: 'Newest objects' });
     const boxes = gelColumn(container).querySelectorAll('.max-w-\\[400px\\]');
@@ -752,7 +901,12 @@ describe('a cluster’s newest objects on a phone (lane D4, PB-10)', () => {
       ])
     );
     render(
-      <CollectionObjects id="collection" title="Genes" insights={collectionInsightsProducer} />
+      <CollectionObjects
+        id="collection"
+        title="Genes"
+        collectionName="Genes"
+        insights={collectionInsightsProducer}
+      />
     );
     const [held, ownerless] = await screen.findAllByTestId('cluster-object-row-mobile');
     expect(screen.queryByRole('table', { name: 'Newest objects' })).toBeNull();
@@ -793,7 +947,12 @@ describe('a cluster’s newest objects on a phone (lane D4, PB-10)', () => {
     atViewportWidth(1024);
     vi.mocked(api.getCollectionGallery).mockResolvedValue(emptyPage([base]));
     render(
-      <CollectionObjects id="collection" title="Genes" insights={collectionInsightsProducer} />
+      <CollectionObjects
+        id="collection"
+        title="Genes"
+        collectionName="Genes"
+        insights={collectionInsightsProducer}
+      />
     );
     await screen.findByRole('table', { name: 'Newest objects' });
     expect(screen.queryByTestId('cluster-object-row-mobile')).toBeNull();

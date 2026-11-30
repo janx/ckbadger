@@ -26,6 +26,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   api: {
     getSporeObject: vi.fn(),
     getSporeCluster: vi.fn(),
+    getObjectGenetics: vi.fn(),
     getMnftItemDetail: vi.fn(),
     getObjectCollection: vi.fn(),
     getItemProtocol: vi.fn(),
@@ -87,6 +88,39 @@ describe('CellInventoryLine (lane U, U6)', () => {
     // the cluster comes from the cell's own data: read in parallel with the object
     expect(api.getSporeCluster).toHaveBeenCalledWith(CLUSTER_ID);
     expect(api.getSporeObject).toHaveBeenCalledWith(SPORE_ID);
+  });
+
+  // Polish lane D6, D6-1 (board 12, ask 1, ruled (a)): a DOB whose content states an `id` is named
+  // as its page titles it, its collection's name and that number, by the one writer; a DOB with no
+  // number keeps its collection's name and its id, as any other Spore; the number is its page's
+  // genetics read, asked only of a DOB (as the page asks it)
+  it('names a numbered DOB’s cell by its collection and number, as its page does', async () => {
+    vi.mocked(api.getSporeObject).mockResolvedValue({
+      sporeId: SPORE_ID,
+      clusterId: CLUSTER_ID,
+      contentType: 'dob/0',
+      mediaProfile: { tier: 'btc_ckb' },
+    } as never);
+    vi.mocked(api.getObjectGenetics).mockResolvedValue({ number: '2730' } as never);
+    const { unmount } = view(spore);
+    const line = await screen.findByTestId('cell-inventory');
+    await within(line).findByText(/#2,730/);
+    expect(line).toHaveTextContent(/^This cell is Nervape Mask #2,730 BTC\+CKB$/);
+    expect(within(line).getByRole('link')).toHaveAttribute('href', `/mainnet/objects/${SPORE_ID}`);
+    expect(api.getObjectGenetics).toHaveBeenCalledWith(SPORE_ID);
+    unmount();
+    vi.mocked(api.getObjectGenetics).mockResolvedValue({ number: null } as never);
+    view(spore);
+    const plain = await screen.findByTestId('cell-inventory');
+    expect(await within(plain).findByText(/Nervape Mask/)).toBeInTheDocument();
+    expect(plain).toHaveTextContent(/^This cell is Nervape Mask 0x7e3bc1bc…216539 BTC\+CKB$/);
+  });
+
+  it('asks no number of a Spore that is no DOB', async () => {
+    view(spore);
+    const line = await screen.findByTestId('cell-inventory');
+    expect(await within(line).findByText(/Nervape Mask/)).toBeInTheDocument();
+    expect(api.getObjectGenetics).not.toHaveBeenCalled();
   });
 
   it('says only what it knows while the collection loads, and a read failure in place', async () => {

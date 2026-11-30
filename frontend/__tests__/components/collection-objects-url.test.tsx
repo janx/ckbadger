@@ -23,6 +23,7 @@ function mount(at: string) {
           <CollectionObjects
             id={NERVAPE3X_CLUSTER}
             title="Nervape 3x"
+            collectionName="Nervape 3x"
             insights={nervape3xInsights}
           />
         ),

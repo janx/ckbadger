@@ -41,6 +41,11 @@ class Boundary extends Component<{ children: ReactNode }, { error: string | null
   }
 }
 const id = sporeDetailProducer.sporeId;
+// Re-pinned on purpose (polish lane D6, D6-1; board 12, ask 1, ruled (a)): the producer's DNA read
+// states the number its content wrote beside the DNA, so the page is titled by its collection's
+// name and that number, by the one writer ("Genes" alone before); every sentence naming it with it
+const NUMBER = '18446744073709551614';
+const TITLE = 'Genes #18,446,744,073,709,551,614';
 beforeEach(() => {
   mockItemReads();
   replace.mockClear();
@@ -51,14 +56,12 @@ afterEach(() => {
 });
 it('renders exact held/occupied/free capacity and canonical cell versions before whole-life feeds', async () => {
   const { container } = render(<SporeDetailPage sporeId={id} />);
-  expect(await screen.findByRole('heading', { level: 1, name: 'Genes' })).toHaveClass(
-    'text-entity'
-  );
+  expect(await screen.findByRole('heading', { level: 1, name: TITLE })).toHaveClass('text-entity');
   // Consistency plan C1: the tab names the page.
-  await waitFor(() => expect(document.title).toBe('Genes · object · CKBadger'));
+  await waitFor(() => expect(document.title).toBe(`${TITLE} · object · CKBadger`));
   // re-pinned on purpose (lane P2's follow-up, item 5): a version of the object's own cell is the
   // page of the thing itself, the exact form, no padding (it was the column's "500.00000000")
-  expect(await screen.findByLabelText('Genes cell versions')).toHaveTextContent('500 CKB');
+  expect(await screen.findByLabelText(`${TITLE} cell versions`)).toHaveTextContent('500 CKB');
   // re-pinned on purpose (lane P2's third round, item 1): the object page takes the asset pages' one pattern, the metric states CKB held and its split, and the section is headed "History" with its sentence and its versions, no display figure of its own (the capacity partition said the metric again)
   expect(screen.queryByLabelText(`Object ${id} capacity partition`)).toBeNull();
   expect(screen.getByRole('region', { name: 'Metrics' })).toHaveTextContent(
@@ -84,7 +87,7 @@ it('fails the owner note in place when its lock is refused, the page drawn', asy
     total: versions.length,
   });
   render(<SporeDetailPage sporeId={id} />);
-  expect(await screen.findByRole('heading', { level: 1, name: 'Genes' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { level: 1, name: TITLE })).toBeInTheDocument();
   const metrics = screen.getByRole('region', { name: 'Metrics' });
   await waitFor(() =>
     expect(within(metrics).getByRole('alert')).toHaveTextContent(
@@ -96,7 +99,7 @@ it('fails the owner note in place when its lock is refused, the page drawn', asy
 it('fails the owner note in place when an owner has no cell version, the page drawn', async () => {
   vi.spyOn(api, 'getItemCellVersions').mockResolvedValue({ data: [], total: 0 });
   render(<SporeDetailPage sporeId={id} />);
-  expect(await screen.findByRole('heading', { level: 1, name: 'Genes' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { level: 1, name: TITLE })).toBeInTheDocument();
   const metrics = screen.getByRole('region', { name: 'Metrics' });
   await waitFor(() =>
     expect(within(metrics).getByRole('alert')).toHaveTextContent(/but no cell versions/)
@@ -105,7 +108,7 @@ it('fails the owner note in place when an owner has no cell version, the page dr
 
 it('prints the object id in its head as the head’s full id, never a scroller', async () => {
   render(<SporeDetailPage sporeId={id} />);
-  expect(await screen.findByRole('heading', { level: 1, name: 'Genes' })).toBeInTheDocument();
+  expect(await screen.findByRole('heading', { level: 1, name: TITLE })).toBeInTheDocument();
   expectHeadId(id);
 });
 
@@ -169,7 +172,7 @@ it('shows consumed capacity as exact zero and retains its final historical cell'
   expect(screen.getByRole('region', { name: 'Metrics' })).not.toHaveTextContent('0.00000000');
   // re-pinned on purpose (lane P2's follow-up, item 5): a version of the object's own cell is the
   // page of the thing itself, the exact form, no padding (it was the column's "500.00000000")
-  expect(await screen.findByLabelText('Genes cell versions')).toHaveTextContent('500 CKB');
+  expect(await screen.findByLabelText(`${TITLE} cell versions`)).toHaveTextContent('500 CKB');
 });
 // Lane E4: how long ago the object was minted, the life sentence's hover, reads the page's one
 // clock, so it moves with no data change; it was written once, from the time the page mounted.
@@ -279,7 +282,7 @@ it('renders a DOB/1 object whose picture is drawn from its traits', async () => 
     ).not.toBeNull()
   );
   expect(screen.queryByRole('alert')?.textContent ?? null).toBeNull();
-  expect(screen.getByRole('heading', { level: 1, name: 'Genes' })).toBeInTheDocument();
+  expect(screen.getByRole('heading', { level: 1, name: TITLE })).toBeInTheDocument();
   expect(screen.getByRole('list', { name: 'Decoder output' })).toHaveTextContent(
     'image/svg+xml · drawn from the traits on request, not a stored file'
   );
@@ -370,7 +373,7 @@ it('keeps object data visible with a background refresh error', async () => {
       <SporeDetailPage sporeId={id} />
     </QueryClientProvider>
   );
-  await screen.findByRole('heading', { level: 1, name: 'Genes' });
+  await screen.findByRole('heading', { level: 1, name: TITLE });
   vi.mocked(api.getSporeObject).mockRejectedValue(new Error('secondary read failed'));
   await act(async () => {
     await client.invalidateQueries({ queryKey: ['spore', id], exact: true });
@@ -408,6 +411,7 @@ it('only a real object 404 permits probing the collection namespace', async () =
     new ApiRequestError(404, 'not_found', 'Spore not found')
   );
   render(<SporeDetailPage sporeId={id} />);
+  // the collection's page, headed by the collection's name
   expect(await screen.findByRole('heading', { level: 1, name: 'Genes' })).toBeInTheDocument();
   expect(api.getObjectCollection).toHaveBeenCalledWith(id);
 });
@@ -482,9 +486,11 @@ it('heads the object once its collection has answered: never `Spore object` firs
   expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
   expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
   answer(cluster);
-  expect(await screen.findByRole('heading', { level: 1, name: cluster.name! })).toBeInTheDocument();
+  expect(objectGeneticsProducer.number).toBe(NUMBER);
+  const title = `${cluster.name} #18,446,744,073,709,551,614`;
+  expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
   watch.disconnect();
-  expect(texts).toEqual([cluster.name]);
+  expect(texts).toEqual([title]);
 });
 
 // Polish 2026-11-26, the independent reading A6: the page's first draw waited on the DNA read's

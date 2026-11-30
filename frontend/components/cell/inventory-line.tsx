@@ -18,6 +18,7 @@ import { formatCount } from '@/lib/format-count';
 import { unitText } from '@/components/ui/units';
 import { ShortId } from '@/components/ui/short-id';
 import { mnftTokenName } from '@/lib/mnft-name';
+import { isDobContentType, sporeObjectName } from '@/lib/object-name';
 
 /**
  * The line itself: the class mark, the statement, the item's page as the line's one bright link,
@@ -103,6 +104,14 @@ function TokenAmount({ amount, unit }: { amount: string; unit: string }) {
 const sporeQuery = (id: string) =>
   queryOptions({ queryKey: ['spore', id] as const, queryFn: () => api.getSporeObject(id) });
 
+/** A DOB object's genetics, its number among them: the object page's own read (its key). */
+const objectGeneticsQuery = (id: string) =>
+  queryOptions({
+    queryKey: ['object-genetics', id] as const,
+    queryFn: () => api.getObjectGenetics(id),
+    retry: retryTransientOnly,
+  });
+
 /** A Spore cluster, by its id. */
 const clusterQuery = (id: string | null) =>
   queryOptions({ queryKey: ['cluster', id] as const, queryFn: () => api.getSporeCluster(id!) });
@@ -170,30 +179,48 @@ export function startCellInventoryReads(cell: Cell, start: Warm['start']): void 
   }
 }
 
-/** "Nervape Mask 0x7e3bc1bc12…06216539" with the cluster's name; "a Spore object 0x…" before it. */
+/**
+ * "Nervape Mask 0x7e3bc1bc12…06216539" with the cluster's name; a DOB whose content states a number
+ * as its page titles it, "Nervape #2,730", by the one writer (polish lane D6, D6-1); "a Spore
+ * object 0x…" before it is known which (the object's read, and a DOB's number, its genetics read,
+ * asked only of a DOB as its page asks it), so the line is renamed once.
+ */
 function SporeLine({ item }: { item: Extract<CellInventoryItem, { kind: 'spore' }> }) {
   const object = useQuery(sporeQuery(item.id));
   const cluster = useQuery({ ...clusterQuery(item.clusterId), enabled: item.clusterId !== null });
+  const isDob = object.data !== undefined && isDobContentType(object.data.contentType);
+  const genetics = useQuery({ ...objectGeneticsQuery(item.id), enabled: isDob });
   if (object.data && object.data.sporeId !== item.id)
     throw new Error(`Spore object read for ${item.id} answered ${object.data.sporeId}`);
   if (object.data && object.data.clusterId !== item.clusterId)
     throw new Error(
       `Spore ${item.id}: the cell names cluster ${item.clusterId}, the object read ${object.data.clusterId}`
     );
-  const name = cluster.data?.name;
+  // whether it has a number is not known yet: the object's read, or a DOB's genetics read, waits
+  const waiting =
+    (object.data === undefined && !object.error) ||
+    (isDob && genetics.data === undefined && !genetics.error);
+  const number = isDob ? (genetics.data?.number ?? null) : null;
+  const name = cluster.data?.name ?? null;
+  const numbered = !waiting && number !== null && (item.clusterId === null || !!cluster.data);
   return (
     <Line
       mark="objects"
-      lead={name ? 'This cell is' : 'This cell is a'}
+      lead={numbered || (!waiting && name) ? 'This cell is' : 'This cell is a'}
       href={item.href}
       name={
-        <>
-          {name ?? 'Spore object'} <ShortId value={item.id} kind="hash" size="row" />
-        </>
+        numbered ? (
+          sporeObjectName(name, number, `spore ${item.id}`)
+        ) : (
+          <>
+            {(!waiting && name) || 'Spore object'}{' '}
+            <ShortId value={item.id} kind="hash" size="row" />
+          </>
+        )
       }
       tier={object.data?.mediaProfile?.tier}
-      error={object.error ?? cluster.error}
-      what={object.error ? 'the object' : 'its cluster'}
+      error={object.error ?? cluster.error ?? genetics.error}
+      what={object.error ? 'the object' : cluster.error ? 'its cluster' : 'its number'}
     />
   );
 }

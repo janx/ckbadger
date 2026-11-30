@@ -867,6 +867,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
             <CollectionObjects
               id={id}
               title={title}
+              collectionName={cluster.data?.name ?? null}
               insights={insights.data}
               tier={object?.composition?.tier}
             />

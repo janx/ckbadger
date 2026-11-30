@@ -153,6 +153,31 @@ async function page() {
   return view;
 }
 
+// Polish lane D6, D6-1 (board 12, ask 1, ruled (a)): an object whose content states an `id` is
+// titled by its collection's name and that number, by the one writer (`sporeObjectName`): the h1,
+// the tab and every sentence that names it; its collection keeps its own name (the breadcrumb, the
+// Collection fact), and the id stays in the head: the number is the minter's word, not the object's
+// identity (live, four clusters named "Cellula BitCell" each hold a "#1"). Without a number the
+// title is the collection's name, as the fixture's above.
+it('titles an object whose content states an id "collection #number", the id in the head', async () => {
+  vi.spyOn(api, 'getObjectGenetics').mockResolvedValue({ ...nervape3xGenetics, number: '2730' });
+  render(<SporeDetailPage sporeId={NERVAPE3X_ID} />);
+  const h1 = await screen.findByRole('heading', { level: 1, name: 'Nervape 3x #2,730' });
+  await waitFor(() => expect(document.title).toBe('Nervape 3x #2,730 · object · CKBadger'));
+  expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent(
+    /Inventory\s*\/?\s*Objects\s*\/?\s*Nervape 3x$/
+  );
+  expect(
+    document.querySelector('[data-metric="Collection"] [data-metric-value]')
+  ).toHaveTextContent(/^Nervape 3x$/);
+  // the id, whole in the head beside the title, is what identifies it
+  const header = screen.getByRole('banner');
+  expect(within(header).getByText(NERVAPE3X_ID)).toBeInTheDocument();
+  expect(header.contains(h1)).toBe(true);
+  // the page's sentences name it by the same name
+  expect(await screen.findByLabelText('Nervape 3x #2,730 cell versions')).toBeInTheDocument();
+});
+
 // Re-pinned on purpose (readability R8, lane p-assets; renamed, it was "opens with one hero
 // section — name, status, id and the composition sentence as its lede — then its readable traits;
 // its life story is in tier 2 (OB-6, OB-16, F4, R13)"): the lede says what it is and whether it is
