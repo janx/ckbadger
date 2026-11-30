@@ -1,3 +1,4 @@
+import { CHART_BY_SLUG } from '@/components/charts/chart-catalogue';
 import { COLUMN_LEAST_POINTS } from '@/lib/dense-columns';
 import { formatCount } from '@/lib/format-count';
 
@@ -29,10 +30,16 @@ type ChartDescriptionBuilder = (ctx: ChartDescriptionContext) => ChartDescriptio
 
 /**
  * Lane B6 (board 11, ask 4): what each mark of a daily figure drawn by column is, exactly, and
- * where it is drawn: where every column holds at least `COLUMN_LEAST_POINTS` days. `band` runs
- * from which day to which, `of` names what the median is of, `axis` what a log axis does to them.
+ * where it is drawn: where every column holds at least `COLUMN_LEAST_POINTS` days. The band's
+ * words are the page's catalogue entry's (`denseColumns.band`), which its help reads too: one
+ * source (fix round, READ-B6 B4). `of` names what the median is of, `axis` what a log axis does.
  */
-function dailyColumnItems(band: string, of: string, axis = ''): LegendDescriptionItem[] {
+function dailyColumnItems(slug: string, of: string, axis = ''): LegendDescriptionItem[] {
+  const band = CHART_BY_SLUG.get(slug)?.denseColumns?.band;
+  if (band === undefined)
+    throw new Error(
+      `${slug}: its evidence names a column's band, and its catalogue entry has no band words`
+    );
   return [
     {
       label: 'range',
@@ -166,10 +173,7 @@ const CHART_DESCRIPTION_BUILDERS: Record<string, ChartDescriptionBuilder> = {
     overview: 'Shows the average time between blocks on each complete UTC+8 day.',
     formula:
       'value = DailyStats::avg_block_time_ms: Σ (timestamp − parent timestamp) ÷ the number of the day’s canonical blocks, in whole ms, cut.',
-    legendItems: dailyColumnItems(
-      'from its day of the shortest average to its day of the longest',
-      'averages'
-    ),
+    legendItems: dailyColumnItems('average-block-time', 'averages'),
   }),
   'chart-hash-rate': ({ yAxisLabel }) => ({
     overview:
@@ -206,7 +210,7 @@ const CHART_DESCRIPTION_BUILDERS: Record<string, ChartDescriptionBuilder> = {
         description:
           'The ratio of two daily counts, cut at six decimals; the day in progress is left out.',
       },
-      ...dailyColumnItems('from its day of the lowest rate to its day of the highest', 'rates'),
+      ...dailyColumnItems('uncle-rate', 'rates'),
     ],
   }),
   'chart-miner-address-distribution': () => ({
@@ -289,7 +293,7 @@ const CHART_DESCRIPTION_BUILDERS: Record<string, ChartDescriptionBuilder> = {
           'The activity index records moved capacity in shannons; the chart converts it exactly to CKB.',
       },
       ...dailyColumnItems(
-        'from its day of the least CKB moved to its day of the most',
+        'ckb-volume',
         'CKB moved',
         '; on the log axis the same days’ values, each placed on it as every day is'
       ),
