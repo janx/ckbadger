@@ -13684,3 +13684,368 @@ async fn a_rollback_below_a_renaming_start_keeps_the_family_rows_registry_words(
         "every version row, its four unread copies aside"
     );
 }
+
+// ---------------------------------------------------------------------------
+// Lane I6B fix round, R7: item 4's property across the renaming start
+// ---------------------------------------------------------------------------
+
+/// A version row's four word copies (`name`, `description`, `website`, `category`), which the
+/// API never reads (`utils::version_words` reads the family).
+type Copies = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
+);
+
+/// The copies label import writes into the registered version of `gamma`, and the block writer
+/// into a lineage version born from it: the family's name and words (its file has no website and
+/// no category).
+fn gamma_copies((name, words): (&str, &str)) -> Copies {
+    (Some(name.to_string()), Some(words.to_string()), None, None)
+}
+
+/// `dump` with every `script_versions` row's four copies blanked, and the copies by row key.
+fn version_copies_apart(dump: &Dump) -> (Dump, BTreeMap<Vec<u8>, Copies>) {
+    let mut copies = BTreeMap::new();
+    let blanked = dump
+        .iter()
+        .map(|((cf, key), value)| {
+            if *cf != ckbadger_store::CF_SCRIPT_VERSIONS {
+                return ((*cf, key.clone()), value.clone());
+            }
+            let mut version: ckbadger_store::types::ScriptVersionInfo =
+                bincode::deserialize(value).expect("decode a script version row");
+            copies.insert(
+                key.clone(),
+                (
+                    version.name.take(),
+                    version.description.take(),
+                    version.website.take(),
+                    version.category.take(),
+                ),
+            );
+            (
+                (*cf, key.clone()),
+                bincode::serialize(&version).expect("encode a script version row"),
+            )
+        })
+        .collect();
+    (blanked, copies)
+}
+
+/// The rows whose copies differ between `actual` and `expected`: (actual's, expected's).
+fn differing_copies(
+    actual: &BTreeMap<Vec<u8>, Copies>,
+    expected: &BTreeMap<Vec<u8>, Copies>,
+) -> BTreeMap<Vec<u8>, (Option<Copies>, Option<Copies>)> {
+    actual
+        .keys()
+        .chain(expected.keys())
+        .filter(|key| actual.get(*key) != expected.get(*key))
+        .map(|key| {
+            (
+                key.clone(),
+                (actual.get(key).cloned(), expected.get(key).cloned()),
+            )
+        })
+        .collect()
+}
+
+/// The `script_versions_by_label` row of `hash` under `name`.
+fn label_row(name: &str, hash: &[u8]) -> (&'static str, Vec<u8>) {
+    (
+        ckbadger_store::CF_SCRIPT_VERSIONS_BY_LABEL,
+        keys::encode_script_version_by_label_key(name, hash),
+    )
+}
+
+/// The journal rows that differ between `replayed` and `before`, taken out of both dumps and
+/// named, in key order. The replay journals the rolled-back blocks again after the start, and
+/// each entry holds a row as it was when its block was written, so three entries differ by
+/// design, each holding what the rows hold: the family row's previous value at the block of the
+/// first upgrade, indexed before the start in `before`, holds the OLD words there and the NEW
+/// when replayed (a rollback keeps the registry's fields the row holds in any case); and the
+/// label row and the previous value of the version born after the start carry its pinned OLD
+/// name and copies. Any other difference is named "unexpected".
+fn replayed_journal_differences(replayed: &mut Dump, before: &mut Dump) -> Vec<String> {
+    let journal = ckbadger_store::CF_REORG_UNDO_LOG_BY_BLOCK;
+    let differing: std::collections::BTreeSet<Vec<u8>> = replayed
+        .keys()
+        .chain(before.keys())
+        .filter(|row| row.0 == journal && replayed.get(*row) != before.get(*row))
+        .map(|(_, key)| key.clone())
+        .collect();
+    let born = ckb_hash(GAMMA_SECOND_UPGRADE);
+    let copies_aside = |value: Option<&[u8]>| {
+        let mut version: ckbadger_store::types::ScriptVersionInfo =
+            bincode::deserialize(value.expect("a previous value")).expect("decode a version");
+        let copies = (
+            version.name.take(),
+            version.description.take(),
+            version.website.take(),
+            version.category.take(),
+        );
+        (version, copies)
+    };
+    differing
+        .into_iter()
+        .map(|key| {
+            let (block, _) = keys::decode_reorg_undo_log_key(&key);
+            let (Some(ours), Some(theirs)) = (
+                replayed.remove(&(journal, key.clone())),
+                before.remove(&(journal, key.clone())),
+            ) else {
+                return format!("unexpected: block {block}: a journal row on one side only");
+            };
+            let ours = ckbadger_store::decode_journal_value(&ours).expect("decode a journal row");
+            let theirs =
+                ckbadger_store::decode_journal_value(&theirs).expect("decode a journal row");
+            if ours.cf != theirs.cf {
+                return format!("unexpected: block {block}: {} vs {}", ours.cf, theirs.cf);
+            }
+            if ours.cf == ckbadger_store::CF_SCRIPT_FAMILIES && ours.key == theirs.key {
+                let decode = |value: Option<&[u8]>| -> ckbadger_store::types::ScriptFamilyInfo {
+                    bincode::deserialize(value.expect("a previous value")).expect("decode")
+                };
+                let (now, then) = (decode(ours.previous), decode(theirs.previous));
+                if then.clone().with_registry_fields_of(&now).unwrap() == now
+                    && (now.name.as_str(), then.name.as_str()) == (GAMMA_NEW.0, GAMMA_OLD.0)
+                {
+                    return format!(
+                        "block {block}: the family row's previous value holds the NEW words \
+                         (before the rollback: the OLD)"
+                    );
+                }
+                return format!("unexpected: block {block}: {now:?} vs {then:?}");
+            }
+            if ours.cf == ckbadger_store::CF_SCRIPT_VERSIONS_BY_LABEL
+                && ours.key == label_row(GAMMA_OLD.0, &born).1.as_slice()
+                && theirs.key == label_row(GAMMA_NEW.0, &born).1.as_slice()
+                && ours.previous.is_none()
+                && theirs.previous.is_none()
+            {
+                return format!(
+                    "block {block}: the label row of the version born after the start stands \
+                     under the OLD name (before the rollback: the NEW)"
+                );
+            }
+            if ours.cf == ckbadger_store::CF_SCRIPT_VERSIONS
+                && ours.key == born.as_slice()
+                && theirs.key == born.as_slice()
+            {
+                let ((ours_row, ours_copies), (theirs_row, theirs_copies)) =
+                    (copies_aside(ours.previous), copies_aside(theirs.previous));
+                if ours_row == theirs_row
+                    && ours_copies == gamma_copies(GAMMA_OLD)
+                    && theirs_copies == gamma_copies(GAMMA_NEW)
+                {
+                    return format!(
+                        "block {block}: the previous value of the version born after the start \
+                         holds the OLD copies (before the rollback: the NEW)"
+                    );
+                }
+            }
+            format!(
+                "unexpected: block {block}: {} key 0x{}",
+                ours.cf,
+                hex::encode(ours.key)
+            )
+        })
+        .collect()
+}
+
+/// Lane I6B fix round, R7 (READ-I6B R7 a, b): the property item 4 is for, across the start. A
+/// store syncs `chain[..=start]` under the old registry, starts with the renaming one (label
+/// import renames the family row, its name index and the registered template version, outside
+/// the journal), syncs on to the tip, and rolls back to `fork`, below `start`: the rolled-back
+/// range holds blocks indexed before the start, whose journal entries hold the OLD words, and
+/// blocks indexed after it, whose entries hold the NEW.
+///
+/// Rolled back, it equals a store that the same build synced to `fork` under the old registry
+/// and then started with the renaming one: every family row, field by field (the chain's fields
+/// of the fork point under the registry's words of now), the name index, and every other domain
+/// row, the journal included, but for one difference, pinned: the template version row's four
+/// copies come back OLD (a version row is written back whole, from the entry of the lowest
+/// rolled-back block that wrote it, which was indexed before the start).
+///
+/// Replayed to the tip, it equals the store before the rollback: every family row and every other
+/// domain row, but for what that restored template row causes, pinned as what it is. The lineage
+/// version the chain deploys after the start is born again from the template's OLD copy (the
+/// block writer copies a template's words into a lineage version at birth), so its four copies
+/// are OLD and its `script_versions_by_label` row stands under the OLD name; and the template's
+/// own copies stay OLD. Nothing reads a version row's copies or the label index, so no page shows
+/// it. The replayed journal differs in the three entries that hold those rows as they were
+/// ([`replayed_journal_differences`]): the version's label row and its previous value, and the
+/// family row's previous value at the first upgrade, which the replay journals after the start
+/// (the NEW words) where the store before the rollback journaled it before the start (the OLD).
+///
+/// INTERIM. These pins are the version rows' share of the two-owner layout
+/// (`docs/prompts/REORG_HANDLING.md`, the one exception): a version row holds fields both writers
+/// write, which a rollback cannot tell apart, so it is written back whole. They end when the
+/// registry's words leave the version rows (one owner a row, a layout change at the next planned
+/// re-sync); then each pin becomes an equality. Do not make the copies equal by any other means.
+async fn assert_a_rollback_across_the_renaming_start(
+    plan: &[RangeInclusive<usize>],
+    start: usize,
+    fork: usize,
+) {
+    let old = gamma_overlay(GAMMA_OLD);
+    let new = gamma_overlay(GAMMA_NEW);
+    let chain = gamma_chain();
+    let tip = chain.len() - 1;
+    assert!(
+        fork < GAMMA_FIRST_UPGRADE_AT && GAMMA_FIRST_UPGRADE_AT <= start,
+        "the first upgrade is rolled back, indexed before the start"
+    );
+    assert!(
+        start < GAMMA_SECOND_UPGRADE_AT,
+        "the second upgrade is rolled back, indexed after the start"
+    );
+    let context = format!("plan {plan:?}, a start after block {start}, a rollback to {fork}");
+    let template = ckb_hash(GAMMA_TEMPLATE);
+    let born_after_the_start = ckb_hash(GAMMA_SECOND_UPGRADE);
+    let (old_copies, new_copies) = (gamma_copies(GAMMA_OLD), gamma_copies(GAMMA_NEW));
+
+    let live = declared_live_stores(&old);
+    sync_prefix(&live, &chain, plan, 0, start).await;
+    let live = restarted(live, &new);
+    sync_prefix(&live, &chain, plan, start + 1, tip).await;
+    let families_at_tip = live.domain.list_script_families().unwrap();
+    let at_tip = dump_domain(&live.domain);
+    reorg_to(&live.indexer, fork as i64)
+        .await
+        .unwrap_or_else(|e| panic!("{context}: the rollback: {e:#}"));
+
+    let reference = declared_live_stores(&old);
+    sync_prefix(&reference, &chain, plan, 0, fork).await;
+    let reference = restarted(reference, &new);
+
+    // Rolled back: the store synced to the fork and started.
+    let family = live.domain.get_script_family("gamma").unwrap().unwrap();
+    assert_eq!(
+        (family.name.as_str(), family.description.as_deref()),
+        (GAMMA_NEW.0, Some(GAMMA_NEW.1)),
+        "{context}: the family row keeps the registry's words of now"
+    );
+    assert_eq!(
+        live.domain.list_script_families().unwrap(),
+        reference.domain.list_script_families().unwrap(),
+        "{context}: every family row, field by field"
+    );
+    let (rolled, rolled_copies) = version_copies_apart(&dump_domain(&live.domain));
+    let (expected, expected_copies) = version_copies_apart(&dump_domain(&reference.domain));
+    if let Err(report) = compare_dumps(
+        &rolled,
+        &expected,
+        &format!("{context}: rolled back vs synced to the fork and started, version copies aside"),
+    ) {
+        panic!("{report}");
+    }
+    assert_eq!(
+        differing_copies(&rolled_copies, &expected_copies),
+        BTreeMap::from([(
+            template.clone(),
+            (Some(old_copies.clone()), Some(new_copies.clone()))
+        )]),
+        "{context}: pinned (interim): the template version row's copies come back OLD"
+    );
+
+    // Replayed: the store before the rollback.
+    sync_prefix(&live, &chain, plan, fork + 1, tip).await;
+    assert_eq!(
+        live.domain.list_script_families().unwrap(),
+        families_at_tip,
+        "{context}: replayed, every family row is the one before the rollback"
+    );
+    let (mut replayed, replayed_copies) = version_copies_apart(&dump_domain(&live.domain));
+    let (mut before, before_copies) = version_copies_apart(&at_tip);
+    assert!(
+        replayed
+            .remove(&label_row(GAMMA_OLD.0, &born_after_the_start))
+            .is_some()
+            && !replayed.contains_key(&label_row(GAMMA_NEW.0, &born_after_the_start)),
+        "{context}: pinned (interim): replayed, the version born after the start is labelled \
+         under the OLD name"
+    );
+    assert!(
+        before
+            .remove(&label_row(GAMMA_NEW.0, &born_after_the_start))
+            .is_some(),
+        "{context}: before the rollback it was labelled under the NEW name"
+    );
+    assert_eq!(
+        replayed_journal_differences(&mut replayed, &mut before),
+        vec![
+            format!(
+                "block {GAMMA_FIRST_UPGRADE_AT}: the family row's previous value holds the NEW \
+                 words (before the rollback: the OLD)"
+            ),
+            format!(
+                "block {GAMMA_SECOND_UPGRADE_AT}: the label row of the version born after the \
+                 start stands under the OLD name (before the rollback: the NEW)"
+            ),
+            format!(
+                "block {}: the previous value of the version born after the start holds the OLD \
+                 copies (before the rollback: the NEW)",
+                GAMMA_SECOND_UPGRADE_AT + 1
+            ),
+        ],
+        "{context}: pinned: the replayed journal entries that differ, each holding what the rows \
+         above hold"
+    );
+    if let Err(report) = compare_dumps(
+        &replayed,
+        &before,
+        &format!(
+            "{context}: replayed vs before the rollback, version copies, that label and those \
+             journal entries aside"
+        ),
+    ) {
+        panic!("{report}");
+    }
+    assert_eq!(
+        differing_copies(&replayed_copies, &before_copies),
+        BTreeMap::from([
+            (
+                template,
+                (Some(old_copies.clone()), Some(new_copies.clone()))
+            ),
+            (born_after_the_start, (Some(old_copies), Some(new_copies))),
+        ]),
+        "{context}: pinned (interim): replayed, the template and the version born after the \
+         start hold the OLD copies"
+    );
+}
+
+/// Lane I6B fix round, R7: a rollback over blocks indexed before and after a renaming start, one
+/// block a live batch.
+#[tokio::test]
+async fn a_rollback_across_a_renaming_start_one_block_a_batch() {
+    let plan = single_block_plan(gamma_chain().len());
+    assert_a_rollback_across_the_renaming_start(
+        &plan,
+        GAMMA_FIRST_UPGRADE_AT,
+        GAMMA_FIRST_UPGRADE_AT - 1,
+    )
+    .await;
+}
+
+/// Lane I6B fix round, R7: the same over live batches of several blocks, as the live writer cuts
+/// them when it catches up: the fork falls inside the batch that ends at the start, and the blocks
+/// after the start are one batch.
+#[tokio::test]
+async fn a_rollback_across_a_renaming_start_in_batches_of_several_blocks() {
+    let tip = gamma_chain().len() - 1;
+    let plan = vec![
+        0..=0,
+        1..=GAMMA_FIRST_UPGRADE_AT,
+        GAMMA_FIRST_UPGRADE_AT + 1..=tip,
+    ];
+    assert_a_rollback_across_the_renaming_start(
+        &plan,
+        GAMMA_FIRST_UPGRADE_AT,
+        GAMMA_FIRST_UPGRADE_AT - 1,
+    )
+    .await;
+}
