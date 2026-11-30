@@ -22,7 +22,10 @@ import { isDobContentType, sporeObjectName } from '@/lib/object-name';
 
 /**
  * The line itself: the class mark, the statement, the item's page as the line's one bright link,
- * the composition chip where the item has one, and a read failure said in place.
+ * the composition chip where the item has one, and a read failure said in place. A line that waits
+ * for what names its item has no name and no link (lane D6's fix round, READ-D6 D1: the page's rule
+ * for a line that waits, as the kind line's "This cell carries a type script"): its name is drawn
+ * once, never a stand-in first.
  */
 function Line({
   mark,
@@ -36,8 +39,8 @@ function Line({
 }: {
   mark: AssetClass;
   lead: string;
-  href: string;
-  name: ReactNode;
+  href?: string;
+  name?: ReactNode;
   tail?: ReactNode;
   tier?: CompositionTier;
   error?: Error | null;
@@ -49,10 +52,15 @@ function Line({
       className="text-section text-text max-w-measure min-w-0 font-normal [overflow-wrap:anywhere]"
     >
       <ClassMark kind={mark} size={16} className="mr-2 align-[-1px]" />
-      {lead}{' '}
-      <AppLink look="key" href={href}>
-        {name}
-      </AppLink>
+      {lead}
+      {name !== undefined && href !== undefined && (
+        <>
+          {' '}
+          <AppLink look="key" href={href}>
+            {name}
+          </AppLink>
+        </>
+      )}
       {tail}
       {tier && (
         <>
@@ -146,7 +154,8 @@ const readsIdentityProtocol = (item: IdentityItem) =>
  * Starts the reads the cell's inventory line asks (READ-D D6: a route's warm-up of the cell page),
  * by the same kinds `CellInventoryLine` draws; a cell the line cannot read asks nothing.
  */
-export function startCellInventoryReads(cell: Cell, start: Warm['start']): void {
+export function startCellInventoryReads(cell: Cell, warm: Pick<Warm, 'ask' | 'start'>): void {
+  const { start } = warm;
   let item: CellInventoryItem | null;
   try {
     item = cellInventoryItem(cell, 'row');
@@ -156,10 +165,18 @@ export function startCellInventoryReads(cell: Cell, start: Warm['start']): void 
   }
   if (item === null) return;
   switch (item.kind) {
-    case 'spore':
-      start(sporeQuery(item.id));
+    case 'spore': {
       if (item.clusterId !== null) start(clusterQuery(item.clusterId));
+      // the line's name needs a DOB's number too (its genetics read), asked as soon as the object
+      // read says it is a DOB, as the line asks it (lane D6's fix round, READ-D6 D1: asked at
+      // mount, it came after the first draw and the line renamed itself)
+      const id = item.id;
+      void warm.ask(sporeQuery(id)).then((object) => {
+        if (object !== undefined && isDobContentType(object.contentType))
+          start(objectGeneticsQuery(id));
+      });
       return;
+    }
     case 'spore-cluster':
       start(clusterQuery(item.id));
       return;
@@ -181,9 +198,12 @@ export function startCellInventoryReads(cell: Cell, start: Warm['start']): void 
 
 /**
  * "Nervape Mask 0x7e3bc1bc12…06216539" with the cluster's name; a DOB whose content states a number
- * as its page titles it, "Nervape #2,730", by the one writer (polish lane D6, D6-1); "a Spore
- * object 0x…" before it is known which (the object's read, and a DOB's number, its genetics read,
- * asked only of a DOB as its page asks it), so the line is renamed once.
+ * as its page titles it, "Nervape #2,730", by the one writer (polish lane D6, D6-1). Its name needs
+ * the object's read and the cluster's, and for a DOB its number (the genetics read, asked only of a
+ * DOB as its page asks it; the route's warm-up starts all three): until they have answered the line
+ * says what the cell is and no name, "This cell is a Spore", so it is named once (lane D6's fix
+ * round, READ-D6 D1: it drew "a Spore object 0x…" first and renamed itself). A read that fails is
+ * said in place, the object by its id.
  */
 function SporeLine({ item }: { item: Extract<CellInventoryItem, { kind: 'spore' }> }) {
   const object = useQuery(sporeQuery(item.id));
@@ -196,31 +216,46 @@ function SporeLine({ item }: { item: Extract<CellInventoryItem, { kind: 'spore' 
     throw new Error(
       `Spore ${item.id}: the cell names cluster ${item.clusterId}, the object read ${object.data.clusterId}`
     );
-  // whether it has a number is not known yet: the object's read, or a DOB's genetics read, waits
-  const waiting =
-    (object.data === undefined && !object.error) ||
-    (isDob && genetics.data === undefined && !genetics.error);
-  const number = isDob ? (genetics.data?.number ?? null) : null;
+  const tier = object.data?.mediaProfile?.tier;
+  const failed = object.error ?? cluster.error ?? genetics.error;
+  if (failed)
+    return (
+      <Line
+        mark="objects"
+        lead="This cell is a"
+        href={item.href}
+        name={
+          <>
+            Spore object <ShortId value={item.id} kind="hash" size="row" />
+          </>
+        }
+        tier={tier}
+        error={failed}
+        what={object.error ? 'the object' : cluster.error ? 'its cluster' : 'its number'}
+      />
+    );
+  const answered =
+    object.data !== undefined &&
+    (item.clusterId === null || cluster.data !== undefined) &&
+    (!isDob || genetics.data !== undefined);
+  if (!answered) return <Line mark="objects" lead="This cell is a Spore" tier={tier} />;
   const name = cluster.data?.name ?? null;
-  const numbered = !waiting && number !== null && (item.clusterId === null || !!cluster.data);
+  const number = isDob ? genetics.data!.number : null;
   return (
     <Line
       mark="objects"
-      lead={numbered || (!waiting && name) ? 'This cell is' : 'This cell is a'}
+      lead={number !== null || name !== null ? 'This cell is' : 'This cell is a'}
       href={item.href}
       name={
-        numbered ? (
+        number !== null ? (
           sporeObjectName(name, number, `spore ${item.id}`)
         ) : (
           <>
-            {(!waiting && name) || 'Spore object'}{' '}
-            <ShortId value={item.id} kind="hash" size="row" />
+            {name ?? 'Spore object'} <ShortId value={item.id} kind="hash" size="row" />
           </>
         )
       }
-      tier={object.data?.mediaProfile?.tier}
-      error={object.error ?? cluster.error ?? genetics.error}
-      what={object.error ? 'the object' : cluster.error ? 'its cluster' : 'its number'}
+      tier={tier}
     />
   );
 }

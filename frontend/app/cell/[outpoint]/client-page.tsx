@@ -590,7 +590,7 @@ export const firstReads: FirstReads = async ({ outpoint }, warm) => {
   const cell = await warm.ask(cellQuery(parts));
   if (cell === undefined) return;
   if (cellScriptsOf(cell).length > 0) warm.start(cellNamesQuery(cell));
-  startCellInventoryReads(cell, warm.start);
+  startCellInventoryReads(cell, warm);
   startCellTransactionReads(cell, warm);
 };
 

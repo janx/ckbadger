@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { api, type Cell } from '@/lib/api';
 import { CellInventoryLine } from '@/components/cell/inventory-line';
@@ -116,6 +116,33 @@ describe('CellInventoryLine (lane U, U6)', () => {
     expect(plain).toHaveTextContent(/^This cell is Nervape Mask 0x7e3bc1bc…216539 BTC\+CKB$/);
   });
 
+  // lane D6's fix round (READ-D6 D1): while a DOB's number is read the line draws no name (the
+  // page's rule for a line that waits, as the kind line's "This cell carries a type script"): it
+  // drew "This cell is a Spore object 0x…" and renamed itself
+  it('draws no name while a DOB’s number is read, then the one writer’s', async () => {
+    vi.mocked(api.getSporeObject).mockResolvedValue({
+      sporeId: SPORE_ID,
+      clusterId: CLUSTER_ID,
+      contentType: 'dob/0',
+      mediaProfile: { tier: 'btc_ckb' },
+    } as never);
+    let answer!: (g: unknown) => void;
+    vi.mocked(api.getObjectGenetics).mockReturnValue(
+      new Promise((done) => {
+        answer = done;
+      }) as never
+    );
+    view(spore);
+    const line = await screen.findByTestId('cell-inventory');
+    await waitFor(() => expect(api.getObjectGenetics).toHaveBeenCalledWith(SPORE_ID));
+    expect(line).toHaveTextContent(/^This cell is a Spore BTC\+CKB$/);
+    expect(line).not.toHaveTextContent(/Spore object|0x/);
+    expect(within(line).queryByRole('link')).toBeNull();
+    answer({ number: '2730', idText: null });
+    await within(line).findByRole('link');
+    expect(line).toHaveTextContent(/^This cell is Nervape Mask\s#2,730 BTC\+CKB$/);
+  });
+
   it('asks no number of a Spore that is no DOB', async () => {
     view(spore);
     const line = await screen.findByTestId('cell-inventory');
@@ -128,10 +155,14 @@ describe('CellInventoryLine (lane U, U6)', () => {
     vi.mocked(api.getSporeObject).mockRejectedValue(new Error('node unavailable'));
     view(spore);
     const line = await screen.findByTestId('cell-inventory');
-    expect(line).toHaveTextContent(/^This cell is a Spore object 0x7e3bc1bc…216539/);
+    // re-pinned on purpose (lane D6's fix round, READ-D6 D1): while it waits it draws no name,
+    // "This cell is a Spore" (it drew "a Spore object 0x…" as a stand-in); once a read has failed
+    // it says so in place, the object by its id
+    expect(line).toHaveTextContent(/^This cell is a Spore$/);
     expect(await within(line).findByRole('alert')).toHaveTextContent(
       'could not read the object: node unavailable'
     );
+    expect(line).toHaveTextContent(/^This cell is a Spore object 0x7e3bc1bc…216539/);
   });
 
   it('says how much of which token an xUDT cell holds, from the cell itself', () => {
