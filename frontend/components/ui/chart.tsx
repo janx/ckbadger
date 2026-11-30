@@ -18,6 +18,7 @@ import {
 import { denseColumns, plotColumns, type DenseColumn } from '@/lib/dense-columns';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { usePinnedReadout, type PinnedReadout } from '@/hooks/usePinnedReadout';
+import { usePointerPlace } from '@/hooks/usePointerPlace';
 import { niceTicks, formatTick, placeXTicks, tickGutter, type Ticks } from '@/lib/chart-ticks';
 import { exactSignedDecimalRatio } from '@/lib/exact-integer';
 import { CLASS_COLORS, jadeRamp, type AssetClass } from '@/lib/design-tokens';
@@ -715,6 +716,8 @@ export function Chart({
 }: ChartProps) {
   const [ref, width] = useElementWidth<HTMLDivElement>(CHART_MIN_WIDTH, title);
   const own = usePinnedReadout<number>();
+  // where a move and a click read the point under the pointer: a click the move's place (lane E6b)
+  const place = usePointerPlace();
   // a dense series' pin names a column of these columns: another width lets it go (lane X)
   const [pinnedColumns, setPinnedColumns] = useState<number | null>(null);
   // Visual finish V13: an area's fill gradient, one per chart instance and series.
@@ -1458,10 +1461,12 @@ export function Chart({
                   onActiveIndexChange?.(null);
                 }
               }}
-              onPointerMove={(e) => setActive(pointAt(e.clientX, e.currentTarget))}
+              onPointerMove={(e) => setActive(pointAt(place.move(e).clientX, e.currentTarget))}
               onPointerLeave={() => setActive(null)}
               onClick={
-                tappable ? (e) => tap.toggle(pointAt(e.clientX, e.currentTarget)) : undefined
+                tappable
+                  ? (e) => tap.toggle(pointAt(place.click(e).clientX, e.currentTarget))
+                  : undefined
               }
             >
               {(drawsFill || columns !== null) && scan?.defs}
