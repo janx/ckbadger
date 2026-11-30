@@ -12,6 +12,7 @@ import {
   type RefObject,
 } from 'react';
 import { cn } from '@/lib/utils';
+import { Separator } from '@/components/ui/units';
 
 /**
  * The one wording of the touch hint (plan R6; `docs/RESPONSIVE_LAYOUT.md`, Touch): anything a hover
@@ -114,7 +115,8 @@ export interface TapOrHoverHintProps extends TapOrHoverOptions {
   what?: string;
   /**
    * Led by " · " after the sentence it follows (PB-23): the dot belongs to the hint, drawn only
-   * when the hint is, and kept on its first word's line (a no-break space after it).
+   * when the hint is, and keeps with the sentence's last word (`Separator`; wave A's ask 5, ruled:
+   * no line begins with a separator), the space after it the line's break.
    */
   dotted?: boolean;
   className?: string;
@@ -134,7 +136,11 @@ export function TapOrHoverHint({ what, capital, dotted = false, className }: Tap
   return (
     // a hint is a note: quiet by rule (R3)
     <span ref={place} data-hint="tap-or-hover" className={cn('text-text-dim', className)}>
-      {dotted && ' ·\u00a0'}
+      {dotted && (
+        <>
+          <Separator />{' '}
+        </>
+      )}
       {tapOrHover(what, { capital })}
     </span>
   );
