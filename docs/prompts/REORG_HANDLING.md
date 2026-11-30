@@ -309,6 +309,20 @@ stored header) down to `target + 1` it stages, into **one** `WriteBatch`:
 Each key has one entry per block holding its value at the end of the previous block, so the last
 write of every key is its value at the end of `target`. There is no other stage: nothing is
 reversed from deleted rows, rebuilt from surviving rows, or found by scanning a column family.
+
+One row type holds fields of two owners, and the write-back gives each its own (lane I6B): a
+`script_families` row. Its registry fields (`name`, `description`, `website`, `category`,
+`retired_type_id`) are label import's, written outside the journal (the outside-journal table
+below); its `deprecated`, `versions_count` and usage are the block writer's, journaled, and the
+block writer carries the registry fields as it found them. So a journal entry of a family row is
+written back as its previous value's block fields under the registry fields the row holds when the
+rollback starts (`ScriptFamilyInfo::with_registry_fields_of`, which names every field's owner): one
+point read of the same key, staged in the same atomic batch; no other row is read or merged. An
+entry whose previous value is absent still deletes the row. A `script_versions` row is written back
+whole: both writers write a version's family, name, words, registrations and canonical reference
+(the block writer when Type ID lineage binds or rebinds a binary), and a journal entry holds the
+value before a block, not which fields the block wrote, so the fields cannot be told apart; its
+name and words are copies nothing reads (`docs/STORE_SCHEMA.md`).
 Because the rollback is one atomic write it is either committed or absent; there is no
 in-progress marker and nothing to resume after a crash.
 
@@ -375,7 +389,8 @@ the DAO tip summary's rows; and label import's rows (`token_labels`, `script_inf
 `script_versions` with their label / family indexes, `script_families`, `script_family_by_name`;
 no `tokens` row: a token's row holds what the chain says, and label import keeps a curated label
 in `token_labels` alone). Label metadata is not chain state: a rollback through a block journaled
-before a label change restores that block's pre-change rows until the next import. An entry marked
+before a label change restores that block's pre-change rows until the next import, but for a family
+row's registry fields, which the rollback keeps as the row holds them (above). An entry marked
 never-journaled is staged straight into the commit even by a journaled batch; the others are also
 journaled by live batches in their block's scope.
 

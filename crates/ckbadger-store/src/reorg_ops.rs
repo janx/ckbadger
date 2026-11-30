@@ -28,9 +28,10 @@ use crate::block_overlay::{decode_journal_value, is_outside_journal};
 use crate::bytes_to_hex;
 use crate::keys::{self, UndoSeqScope};
 use crate::store::{
-    cf_spec, CkbadgerStore, RollbackClass, CF_LIVE_CELLS, CF_REORG_UNDO_LOG_BY_BLOCK, CF_SPECS,
-    CF_TX_ACTIONS,
+    cf_spec, CkbadgerStore, RollbackClass, CF_LIVE_CELLS, CF_REORG_UNDO_LOG_BY_BLOCK,
+    CF_SCRIPT_FAMILIES, CF_SPECS, CF_TX_ACTIONS,
 };
+use crate::types::ScriptFamilyInfo;
 
 /// What one rollback removed and restored.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -392,6 +393,11 @@ impl CkbadgerStore {
                 batch.delete_range_cf(self.cf(spec.name), &first_key, &end_key);
             }
         }
+        // A family row's registry fields are label import's, written outside
+        // the journal: the row as it stands now, read once a key (lane I6B,
+        // `ScriptFamilyInfo::with_registry_fields_of`).
+        let mut families_now: std::collections::HashMap<Vec<u8>, Option<ScriptFamilyInfo>> =
+            std::collections::HashMap::new();
         // Key order is (block, seq) ascending: reversed, it is the blocks from
         // the top down, each in reverse sequence order.
         for entry in entries.iter().rev() {
@@ -403,6 +409,11 @@ impl CkbadgerStore {
             }
             let cf = self.cf(entry.cf);
             match &entry.previous {
+                Some(value) if entry.cf == CF_SCRIPT_FAMILIES => {
+                    let restored =
+                        self.family_row_restored(&entry.key, value, &mut families_now)?;
+                    batch.put_cf(cf, &entry.key, restored)
+                }
                 Some(value) => batch.put_cf(cf, &entry.key, value),
                 None => batch.delete_cf(cf, &entry.key),
             }
@@ -420,6 +431,37 @@ impl CkbadgerStore {
             "Rollback committed"
         );
         Ok(result)
+    }
+
+    /// The value a rollback writes for a `script_families` row whose journaled
+    /// previous value is `previous`: the journal owns the chain's fields, label
+    /// import the registry's (`ScriptFamilyInfo::with_registry_fields_of`), so
+    /// the previous value's chain fields under the registry fields the row
+    /// holds now. A row with no value now (none the indexer deletes) takes the
+    /// previous value whole. `now` caches each key's current row.
+    fn family_row_restored(
+        &self,
+        key: &[u8],
+        previous: &[u8],
+        now: &mut std::collections::HashMap<Vec<u8>, Option<ScriptFamilyInfo>>,
+    ) -> anyhow::Result<Vec<u8>> {
+        let family = String::from_utf8_lossy(key).into_owned();
+        if !now.contains_key(key) {
+            let current = self.get_script_family(&family).map_err(|e| {
+                anyhow::anyhow!("rollback: the script family row {family:?} as it stands: {e:#}")
+            })?;
+            now.insert(key.to_vec(), current);
+        }
+        let Some(current) = now.get(key).and_then(Option::as_ref) else {
+            return Ok(previous.to_vec());
+        };
+        let previous: ScriptFamilyInfo = bincode::deserialize(previous).map_err(|e| {
+            anyhow::anyhow!("rollback: the journaled script family row {family:?}: {e}")
+        })?;
+        let restored = previous
+            .with_registry_fields_of(current)
+            .map_err(|e| anyhow::anyhow!("rollback: {e:#}"))?;
+        Ok(bincode::serialize(&restored)?)
     }
 }
 
@@ -1105,5 +1147,80 @@ mod tests {
             1,
             "block 0 is kept"
         );
+    }
+
+    /// Lane I6B: a family row's registry fields are label import's (written
+    /// outside the journal), its counts the block writer's (journaled). A
+    /// rollback through blocks journaled before a rename writes back the
+    /// counts the journal holds and keeps the name and words the row has now;
+    /// a family row a rolled-back block created is deleted, as any created row.
+    #[test]
+    fn a_rollback_keeps_a_family_rows_registry_fields_and_restores_its_counts() {
+        use crate::store::CF_SCRIPT_FAMILIES;
+        use crate::types::ScriptFamilyInfo;
+        let (store, _dir) = open();
+        let family = |name: &str, words: &str, cells_count: i64| {
+            bincode::serialize(&ScriptFamilyInfo {
+                family_id: "gamma".into(),
+                name: name.into(),
+                description: Some(words.into()),
+                versions_count: 1,
+                cells_count,
+                live_cells_count: cells_count - 1,
+                ..Default::default()
+            })
+            .unwrap()
+        };
+        let (v0, v1, v2) = (
+            family("Gamma", "old words", 10),
+            family("Gamma", "old words", 11),
+            family("Gamma", "old words", 12),
+        );
+        let born = bincode::serialize(&ScriptFamilyInfo {
+            family_id: "delta".into(),
+            name: "Delta".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        live_batch(
+            &store,
+            &[
+                (0, vec![(CF_SCRIPT_FAMILIES, b"gamma", Some(v0.as_slice()))]),
+                (1, vec![(CF_SCRIPT_FAMILIES, b"gamma", Some(v1.as_slice()))]),
+                (
+                    2,
+                    vec![
+                        (CF_SCRIPT_FAMILIES, b"gamma", Some(v2.as_slice())),
+                        (CF_SCRIPT_FAMILIES, b"delta", Some(born.as_slice())),
+                    ],
+                ),
+            ],
+        );
+        // label import renames the family outside the journal (a restart)
+        let renamed = ScriptFamilyInfo {
+            name: "gamma, renamed".into(),
+            description: Some("new words".into()),
+            website: Some("https://new.example".into()),
+            ..store.get_script_family("gamma").unwrap().unwrap()
+        };
+        store.put_script_family_direct("gamma", &renamed).unwrap();
+
+        store.rollback_to_block(0).unwrap();
+
+        assert_eq!(
+            store.get_script_family("gamma").unwrap().unwrap(),
+            ScriptFamilyInfo {
+                family_id: "gamma".into(),
+                name: "gamma, renamed".into(),
+                description: Some("new words".into()),
+                website: Some("https://new.example".into()),
+                versions_count: 1,
+                cells_count: 10,
+                live_cells_count: 9,
+                ..Default::default()
+            },
+            "the counts of the end of block 0 under the name and words the row has now"
+        );
+        assert_eq!(store.get_script_family("delta").unwrap(), None);
     }
 }

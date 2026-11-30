@@ -1946,6 +1946,58 @@ pub struct ScriptFamilyInfo {
     pub retired_type_id: Option<RetiredTypeId>,
 }
 
+impl ScriptFamilyInfo {
+    /// A family row holds fields of two owners (lane I6B). Label import writes the registry's:
+    /// `name`, `description`, `website`, `category`, `retired_type_id`, outside the block
+    /// journal (`OUTSIDE_JOURNAL`). The block writer (the script rollup) writes the chain's:
+    /// `deprecated`, `versions_count` and the usage, journaled per block, and carries the
+    /// registry's fields as it found them; `family_id` is the key. A rollback writes back what
+    /// the journal owns: this row (a journaled previous value) with the registry's fields of
+    /// `now`, the row as it stands before the rollback. The one place the split is named: a
+    /// field added to the row does not compile here until it is given an owner.
+    pub fn with_registry_fields_of(self, now: &ScriptFamilyInfo) -> anyhow::Result<Self> {
+        let ScriptFamilyInfo {
+            family_id,
+            // the registry's: taken from `now`
+            name: _,
+            description: _,
+            website: _,
+            category: _,
+            retired_type_id: _,
+            // the chain's: kept from the journaled row
+            deprecated,
+            versions_count,
+            live_cells_count,
+            cells_count,
+            lock_cells_count,
+            type_cells_count,
+            owned_capacity_sum,
+            owned_knowledge_sum,
+        } = self;
+        anyhow::ensure!(
+            family_id == now.family_id,
+            "script family row {family_id:?} restored over the row of family {:?}",
+            now.family_id
+        );
+        Ok(ScriptFamilyInfo {
+            family_id,
+            name: now.name.clone(),
+            description: now.description.clone(),
+            website: now.website.clone(),
+            category: now.category.clone(),
+            retired_type_id: now.retired_type_id.clone(),
+            deprecated,
+            versions_count,
+            live_cells_count,
+            cells_count,
+            lock_cells_count,
+            type_cells_count,
+            owned_capacity_sum,
+            owned_knowledge_sum,
+        })
+    }
+}
+
 /// A Type ID reference the registry declares retired, as a script of its own (registry 14): its
 /// code cell was consumed with no successor at `retired_at_block`, so from that block on it runs
 /// nothing and has the declaring family ([`crate::ScriptFamilyMembershipIndex`]). It registers

@@ -13442,3 +13442,245 @@ async fn identity_rows_of_two_days_in_one_bulk_batch_are_sealed_and_counted_once
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n\n"));
 }
+// ---------------------------------------------------------------------------
+// Lane I6B, item 4: a rollback below a renaming start keeps what label import owns
+// ---------------------------------------------------------------------------
+
+/// The Type ID args of the code cell of the family the registry renames (`gamma`).
+const GAMMA_ARGS: [u8; 32] = [0x7a; 32];
+/// The binary the registry registers under that Type ID: the template every lineage version of
+/// the family is born from.
+const GAMMA_TEMPLATE: &[u8] = b"\x7fELF gamma, the registered binary";
+/// Two binaries the chain deploys under the Type ID later (two upgrades): two lineage versions.
+const GAMMA_FIRST_UPGRADE: &[u8] = b"\x7fELF gamma, the first upgrade";
+const GAMMA_SECOND_UPGRADE: &[u8] = b"\x7fELF gamma, the second upgrade";
+const GAMMA_FIRST_UPGRADE_AT: usize = 3;
+const GAMMA_SECOND_UPGRADE_AT: usize = 4;
+/// The family's name and words before and after the registry renames it.
+const GAMMA_OLD: (&str, &str) = ("Gamma", "the old words");
+const GAMMA_NEW: (&str, &str) = ("gamma, renamed", "the new words");
+
+fn gamma_reference() -> Vec<u8> {
+    ckbadger_indexer::parser::ScriptParser::compute_script_hash_raw(
+        &ckbadger_store::keys::TYPE_ID_CODE_HASH,
+        1,
+        &GAMMA_ARGS,
+    )
+}
+
+fn gamma_type_id() -> Script {
+    Script {
+        code_hash: TYPE_ID.to_string(),
+        hash_type: "type".to_string(),
+        args: format!("0x{}", hex::encode(GAMMA_ARGS)),
+    }
+}
+
+/// A cell under the family's reference (its type script runs the Type ID's code).
+fn under_gamma() -> Script {
+    Script {
+        code_hash: format!("0x{}", hex::encode(gamma_reference())),
+        hash_type: "type".to_string(),
+        args: "0x".to_string(),
+    }
+}
+
+/// The operator's metadata overlay with `gamma`'s file under `(name, words)`: one version, its
+/// binary registered by the family's Type ID reference.
+fn gamma_overlay((name, words): (&str, &str)) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let scripts = dir.path().join("scripts");
+    std::fs::create_dir_all(&scripts).unwrap();
+    std::fs::write(
+        scripts.join("gamma.toml"),
+        format!(
+            "name = \"{name}\"\ndescription = \"{words}\"\n\n[mainnet]\n[[mainnet.versions]]\ncanonical_ref_hash = \"0x{}\"\nversion_hash = \"0x{}\"\ncanonical_hash_type = \"type\"\nbinary_pairs = \"unread\"\n",
+            hex::encode(gamma_reference()),
+            hex::encode(ckb_hash(GAMMA_TEMPLATE)),
+        ),
+    )
+    .unwrap();
+    dir
+}
+
+/// The family's chain: its code cell holds the registered binary (block 1), two cells are created
+/// under its reference (2), the code cell is upgraded at [`GAMMA_FIRST_UPGRADE_AT`] and again at
+/// [`GAMMA_SECOND_UPGRADE_AT`], one of its cells is consumed (5), and a block moves nothing of it
+/// (6).
+fn gamma_chain() -> Vec<BlockResponseWithCycles> {
+    let mut chain = ChainBuilder::new();
+    chain.genesis(T0, (0..4).map(|owner| plain(100_000, owner)).collect());
+    let genesis = tx_hash(0xc000);
+    chain.push(
+        T0 + MINUTE,
+        vec![tx(
+            0x0a01,
+            vec![input(genesis, 0)],
+            vec![
+                typed(1_000, 0x21, gamma_type_id(), GAMMA_TEMPLATE),
+                plain(98_000, 0x01),
+            ],
+            vec![],
+        )],
+    );
+    chain.push(
+        T0 + 2 * MINUTE,
+        vec![tx(
+            0x0a02,
+            vec![input(genesis, 1)],
+            vec![
+                typed(200, 0x22, under_gamma(), b"one"),
+                typed(200, 0x23, under_gamma(), b"two"),
+                plain(99_000, 0x02),
+            ],
+            vec![],
+        )],
+    );
+    assert_eq!(chain.next_number() as usize, GAMMA_FIRST_UPGRADE_AT);
+    chain.push(
+        T0 + 3 * MINUTE,
+        vec![tx(
+            0x0a03,
+            vec![input(tx_hash(0x0a01), 0)],
+            vec![typed(1_000, 0x21, gamma_type_id(), GAMMA_FIRST_UPGRADE)],
+            vec![],
+        )],
+    );
+    assert_eq!(chain.next_number() as usize, GAMMA_SECOND_UPGRADE_AT);
+    chain.push(
+        T0 + 4 * MINUTE,
+        vec![tx(
+            0x0a04,
+            vec![input(tx_hash(0x0a03), 0)],
+            vec![typed(1_000, 0x21, gamma_type_id(), GAMMA_SECOND_UPGRADE)],
+            vec![],
+        )],
+    );
+    chain.push(
+        T0 + 5 * MINUTE,
+        vec![tx(
+            0x0a05,
+            vec![input(tx_hash(0x0a02), 0)],
+            vec![plain(199, 0x22)],
+            vec![],
+        )],
+    );
+    chain.push(
+        T0 + 6 * MINUTE,
+        vec![tx(
+            0x0a06,
+            vec![input(genesis, 2)],
+            vec![plain(99_999, 0x03)],
+            vec![],
+        )],
+    );
+    chain.blocks
+}
+
+/// A start on these stores with `overlay`: the startup label import, then a new indexer, as the
+/// owner's restart runs them.
+fn started_with(
+    domain: Arc<CkbadgerStore>,
+    append: Arc<CkbadgerStore>,
+    dirs: (tempfile::TempDir, tempfile::TempDir),
+    overlay: &tempfile::TempDir,
+) -> Stores {
+    let indexer = ckbadger_indexer::sync::live_test_support::restart_with(
+        domain.clone(),
+        append.clone(),
+        "mainnet",
+        overlay.path().to_str(),
+    )
+    .unwrap_or_else(|e| panic!("a start with the overlay: {e:#}"));
+    Stores {
+        domain,
+        _append: append,
+        indexer,
+        _dirs: dirs,
+    }
+}
+
+fn restarted(stores: Stores, overlay: &tempfile::TempDir) -> Stores {
+    let Stores {
+        domain,
+        _append: append,
+        indexer,
+        _dirs: dirs,
+    } = stores;
+    drop(indexer);
+    started_with(domain, append, dirs, overlay)
+}
+
+/// Lane I6B, item 4: label import renames a family outside the journal (a start with the
+/// registry renaming it); a reorg whose fork point is below that start's tip rolls back blocks
+/// journaled before it, which wrote the family row (its counts). The rollback writes back the
+/// counts the journal holds and keeps the name and words the import wrote: every family row is
+/// the one of a store that synced to the fork point and then started with the new registry, and
+/// the name index agrees. A version row is restored whole: the journal holds its value before a
+/// block, not which of its fields the block wrote, and both writers write a version's family,
+/// name and words (the block writer when Type ID lineage binds a binary), so its name and words
+/// copies may come back old; the API never reads them (`utils::version_words` reads the
+/// family). Every other field of every version row is the reference store's.
+#[tokio::test]
+async fn a_rollback_below_a_renaming_start_keeps_the_family_rows_registry_words() {
+    let old = gamma_overlay(GAMMA_OLD);
+    let new = gamma_overlay(GAMMA_NEW);
+    let chain = gamma_chain();
+    let tip = chain.len() - 1;
+    let plan = single_block_plan(chain.len());
+    let fork = GAMMA_FIRST_UPGRADE_AT - 1;
+
+    let live = declared_live_stores(&old);
+    sync_prefix(&live, &chain, &plan, 0, tip).await;
+    let live = restarted(live, &new);
+    reorg_to(&live.indexer, fork as i64).await.unwrap();
+
+    let reference = declared_live_stores(&old);
+    sync_prefix(&reference, &chain, &plan, 0, fork).await;
+    let reference = restarted(reference, &new);
+
+    let family = live.domain.get_script_family("gamma").unwrap().unwrap();
+    assert_eq!(
+        family.name, GAMMA_NEW.0,
+        "the family row's name after the rollback"
+    );
+    assert_eq!(family.description.as_deref(), Some(GAMMA_NEW.1));
+    assert_eq!(
+        live.domain.list_script_families().unwrap(),
+        reference.domain.list_script_families().unwrap(),
+        "every family row: the counts of the fork point, the registry's words now"
+    );
+    assert_eq!(
+        live.domain
+            .get_script_family_id_by_name(GAMMA_NEW.0)
+            .unwrap()
+            .as_deref(),
+        Some("gamma"),
+        "the name index agrees with the row"
+    );
+    assert_eq!(
+        live.domain
+            .get_script_family_id_by_name(GAMMA_OLD.0)
+            .unwrap(),
+        None
+    );
+    let but_the_copies = |store: &CkbadgerStore| {
+        store
+            .list_script_versions()
+            .unwrap()
+            .into_iter()
+            .map(|(hash, mut version)| {
+                version.name = None;
+                version.description = None;
+                version.website = None;
+                version.category = None;
+                (hash, version)
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        but_the_copies(&live.domain),
+        but_the_copies(&reference.domain),
+        "every version row, its four unread copies aside"
+    );
+}
