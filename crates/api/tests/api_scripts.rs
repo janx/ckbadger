@@ -1490,10 +1490,12 @@ async fn test_script_lookup_and_code_cell_resolve_data_reference() {
     let mut batch = StoreBatch::new(store.as_ref());
     batch.put_script_version(
         &version_hash,
+        // Re-pinned (lane I6B): the row held a name and category with no
+        // family, a state no writer makes (a version's words are its family's,
+        // `utils::version_words`, which refuses it); the name asserted below is
+        // the pair's label row's.
         &ScriptVersionInfo {
             version_hash: version_hash.to_vec(),
-            name: Some("Default Lock".to_string()),
-            category: Some("lock".to_string()),
             lock_cells_count: 10,
             lock_live_cells_count: 10,
             lock_capacity_sum: 1_000_000_000,
@@ -4715,14 +4717,15 @@ async fn test_script_lookup_serves_queried_references_own_stats_for_shared_bytec
     let signet_code_cell_tx = vec![0xaa; 32];
     let testnet3_code_cell_tx = vec![0xbb; 32];
 
-    // Labeled version row, as label import writes it for the family.
+    // The shared version row. Re-pinned (lane I6B): it held a name and a
+    // description with no family, a state no writer makes (a version's words
+    // are its family's, `utils::version_words`, which refuses it); the pairs'
+    // names asserted below are their label rows'.
     store
         .put_script_version(
             &version_hash,
             &ScriptVersionInfo {
                 version_hash: version_hash.to_vec(),
-                name: Some("RGB++".to_string()),
-                description: Some("RGB++ Lock".to_string()),
                 canonical_reference_hash: Some(ref_signet.clone()),
                 canonical_hash_type: Some(1),
                 ..Default::default()
@@ -5058,9 +5061,11 @@ async fn test_script_lookup_serves_the_references_description() {
     store
         .put_script_version(
             &version_hash,
+            // Re-pinned (lane I6B): the row held a name with no family, a
+            // state no writer makes; the name and description asserted below
+            // are the references' label rows'.
             &ScriptVersionInfo {
                 version_hash: version_hash.to_vec(),
-                name: Some("Cells Account Lock".to_string()),
                 canonical_reference_hash: Some(described.clone()),
                 canonical_hash_type: Some(1),
                 ..Default::default()

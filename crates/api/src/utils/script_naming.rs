@@ -331,6 +331,91 @@ impl<'a> ScriptNamer<'a> {
         let hash_type = script_hash_type(code_hash, hash_type)?;
         self.name(code_hash, hash_type)
     }
+
+    /// A script version's words ([`version_words`]), its family read from the
+    /// registry this namer loads once a request.
+    pub fn version_words(
+        &mut self,
+        version_hash: &[u8],
+        version: &ScriptVersionInfo,
+    ) -> anyhow::Result<Option<VersionWords>> {
+        if self.registry.is_none() {
+            self.registry = Some(ScriptRegistry::load(self.store)?);
+        }
+        let registry = self
+            .registry
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("the script registry was not loaded"))?;
+        let family = version
+            .family_id
+            .as_deref()
+            .and_then(|family_id| registry.families.get(family_id));
+        version_words(version_hash, version, family)
+    }
+}
+
+/// A script version's words: its name, description, website and category.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionWords {
+    pub name: String,
+    pub description: Option<String>,
+    pub website: Option<String>,
+    pub category: Option<String>,
+}
+
+/// THE words of a script version (lane I6B): its FAMILY's, read from the
+/// family row `family` (the row of `version.family_id`, which the caller
+/// read). A version row's own `name`, `description`, `website` and `category`
+/// are copies and are never read: the registry gives a version no words of
+/// its own (no version entry has a `name`), label import copies its family's
+/// into a registered version, the block writer copies its template's into a
+/// Type ID lineage version at birth, and a rename in the registry reaches the
+/// family row (`docs/STORE_SCHEMA.md`). A version row with no family is a
+/// binary the registry does not name: it has no words (`None`). One that holds
+/// a name all the same is a state no writer makes, refused with its hash; so
+/// is a family row that is missing or is another family's.
+pub fn version_words(
+    version_hash: &[u8],
+    version: &ScriptVersionInfo,
+    family: Option<&ScriptFamilyInfo>,
+) -> anyhow::Result<Option<VersionWords>> {
+    let hash = || format!("0x{}", hex::encode(version_hash));
+    match (version.family_id.as_deref(), family) {
+        (None, None) => {
+            anyhow::ensure!(
+                version.name.is_none(),
+                "script version {} has no family but holds the name {:?}: no writer names a \
+                 version without its family",
+                hash(),
+                version.name
+            );
+            Ok(None)
+        }
+        (None, Some(family)) => anyhow::bail!(
+            "script version {} has no family, but the family row {} was read for it",
+            hash(),
+            family.family_id
+        ),
+        (Some(family_id), None) => anyhow::bail!(
+            "script version {} is of family {family_id}, which has no family row",
+            hash()
+        ),
+        (Some(family_id), Some(family)) => {
+            anyhow::ensure!(
+                family.family_id == family_id,
+                "script version {} is of family {family_id}, but the family row {} was read \
+                 for it",
+                hash(),
+                family.family_id
+            );
+            Ok(Some(VersionWords {
+                name: family.name.clone(),
+                description: family.description.clone(),
+                website: family.website.clone(),
+                category: family.category.clone(),
+            }))
+        }
+    }
 }
 
 #[cfg(test)]

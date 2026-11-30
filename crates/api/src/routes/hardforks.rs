@@ -958,26 +958,22 @@ async fn list_hardforks(
         let live_use = live_use(&store, &versions)?;
         let referenced_ever = referenced_ever(&store, &versions)?;
         let mut bindings = type_id_bindings(&evidence_state, &versions)?;
+        // Every family row, read once for the request (lane I6B: a version's
+        // words are its family's, `utils::version_words`).
+        let families: std::collections::HashMap<String, ckbadger_store::ScriptFamilyInfo> =
+            store.list_script_families()?.into_iter().collect();
         let mut script_deployments = Vec::new();
         for (version_hash, info) in versions {
             let Some(family_id) = info.family_id.as_deref() else {
                 continue;
             };
-            let family = store.get_script_family(family_id)?.ok_or_else(|| {
-                anyhow::anyhow!(
-                    "script version 0x{} points to missing family {}",
-                    hex::encode(&version_hash),
-                    family_id
-                )
-            })?;
-            if family.family_id != family_id {
+            let family = families.get(family_id);
+            let Some(words) = crate::utils::version_words(&version_hash, &info, family)? else {
                 anyhow::bail!(
-                    "script version 0x{} family id mismatch: indexed={}, record={}",
-                    hex::encode(&version_hash),
-                    family_id,
-                    family.family_id
+                    "script version 0x{} of family {family_id} has no words",
+                    hex::encode(&version_hash)
                 );
-            }
+            };
             let Some(first) = first_code_cell_deployment(&evidence_state, &version_hash)? else {
                 // a version never deployed on chain; a bound one was (its
                 // binding is a code cell)
@@ -1010,8 +1006,8 @@ async fn list_hardforks(
                 )
             })?;
             script_deployments.push(ScriptDeploymentMarkerResponse {
-                family_name: family.name.clone(),
-                version_name: info.name.unwrap_or(family.name),
+                family_name: words.name.clone(),
+                version_name: words.name,
                 version_hash: format!("0x{}", hex::encode(version_hash)),
                 code_cell_tx_hash: format!("0x{}", hex::encode(first.tx_hash)),
                 tx_index: first.tx_index,

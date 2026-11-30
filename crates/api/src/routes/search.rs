@@ -707,10 +707,29 @@ async fn search(
                     .map_err(|e| ApiError::internal(e.to_string()))?
                 {
                     CurrentScriptVersionResolution::Resolved(resolved) => {
-                        let name = resolved
-                            .version_info
+                        // The version's words are its family's (lane I6B,
+                        // `utils::version_words`): one family row read.
+                        let words = match resolved.version_info.as_ref() {
+                            Some(version) => {
+                                let family = match version.family_id.as_deref() {
+                                    Some(family_id) => state
+                                        .store
+                                        .get_script_family(family_id)
+                                        .map_err(|e| ApiError::internal(format!("{e:#}")))?,
+                                    None => None,
+                                };
+                                crate::utils::version_words(
+                                    &resolved.version_hash,
+                                    version,
+                                    family.as_ref(),
+                                )
+                                .map_err(|e| ApiError::internal(format!("{e:#}")))?
+                            }
+                            None => None,
+                        };
+                        let name = words
                             .as_ref()
-                            .and_then(|version| version.name.as_deref())
+                            .map(|words| words.name.as_str())
                             .filter(|name| is_known_script_name(Some(name)));
                         let label = name
                             .map(|name| format!("Script {}", name))

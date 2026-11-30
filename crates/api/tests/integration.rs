@@ -44,6 +44,7 @@ mod api_unreadable_token_issuer_namespace;
 mod api_verify;
 mod api_verify_asset_contract;
 mod api_verify_calendar_contract;
+mod api_version_words;
 mod api_warmup;
 mod frontend_server_spa;
 mod metadata_object_tiers;

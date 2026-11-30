@@ -835,7 +835,10 @@ async fn hardforks_exposes_earliest_indexed_code_cell_per_named_script_version()
         "one mark per version, even when one has two code cells"
     );
     assert_eq!(marks[0]["familyName"], "Known Lock");
-    assert_eq!(marks[0]["versionName"], "Known Lock v2");
+    // Re-pinned (lane I6B): a version's name is its family's
+    // (`utils::version_words`); the rows' own copies ("Known Lock v2" / "v3",
+    // which no registry entry gives a version) are not read.
+    assert_eq!(marks[0]["versionName"], "Known Lock");
     assert_eq!(
         marks[0]["versionHash"],
         format!("0x{}", hex::encode(&version_hash))
@@ -852,7 +855,7 @@ async fn hardforks_exposes_earliest_indexed_code_cell_per_named_script_version()
     // CH-40 / CH-42: the hash types the version is registered under, VM lane order.
     assert_eq!(marks[0]["hashTypes"], serde_json::json!(["type", "data1"]));
     assert_eq!(marks[1]["hashTypes"], serde_json::json!([]));
-    assert_eq!(marks[1]["versionName"], "Known Lock v3");
+    assert_eq!(marks[1]["versionName"], "Known Lock");
     assert_eq!(
         marks[1]["versionHash"],
         format!("0x{}", hex::encode(&second_version_hash))

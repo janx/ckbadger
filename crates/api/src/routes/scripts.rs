@@ -1968,44 +1968,21 @@ pub(crate) fn family_version_numbers(
         .collect())
 }
 
-fn resolved_version_name(
-    state: &AppState,
-    version_hash: &[u8],
-    info: &ckbadger_store::types::ScriptVersionInfo,
-    unknown_fallback: &str,
-) -> Result<String, ApiRouteError> {
-    if let Some(name) = info.name.clone() {
-        return Ok(name);
-    }
-
-    let Some(family_id) = info.family_id.as_deref() else {
-        return Ok(unknown_fallback.to_string());
-    };
-
-    let family = state
-        .store
-        .get_script_family(family_id)
-        .map_err(|e| ApiError::internal(e.to_string()))?
-        .ok_or_else(|| {
-            ApiError::internal(format!(
-                "script version points to missing family while resolving name: version_hash=0x{}, family_id={}",
-                hex::encode(version_hash),
-                family_id
-            ))
-        })?;
-
-    Ok(family.name)
-}
-
 /// `cells` is the version's [`versions_code_cells`] entry (read for the whole
-/// response).
+/// response); `family` the row of the version's family (`None` for a version
+/// with no family). Its name and words are the family's
+/// ([`crate::utils::version_words`]); a version with no family is named by its
+/// hash and has no words.
 fn script_version_to_detail_response(
     state: &AppState,
     version_hash: &[u8],
     info: &ckbadger_store::types::ScriptVersionInfo,
+    family: Option<&ckbadger_store::types::ScriptFamilyInfo>,
     observed_references: Vec<ScriptObservedReferenceResponse>,
     cells: VersionCells,
 ) -> Result<ScriptVersionDetailResponse, ApiRouteError> {
+    let words = crate::utils::version_words(version_hash, info, family)
+        .map_err(|error| ApiError::internal(format!("{error:#}")))?;
     let (cells_count, live_cells_count, _, owned_capacity_sum, _, owned_knowledge_sum) =
         checked_version_totals(version_hash, info, "script family detail")?;
     let code_cells = &cells.code_cells;
@@ -2025,15 +2002,13 @@ fn script_version_to_detail_response(
 
     Ok(ScriptVersionDetailResponse {
         version_hash: format!("0x{}", hex::encode(version_hash)),
-        name: resolved_version_name(
-            state,
-            version_hash,
-            info,
-            &format!("0x{}", hex::encode(version_hash)),
-        )?,
-        description: info.description.clone(),
+        name: words
+            .as_ref()
+            .map(|words| words.name.clone())
+            .unwrap_or_else(|| format!("0x{}", hex::encode(version_hash))),
+        description: words.as_ref().and_then(|words| words.description.clone()),
         script_kind: version_script_kind(info),
-        website: info.website.clone(),
+        website: words.as_ref().and_then(|words| words.website.clone()),
         deprecated: info.deprecated,
         canonical_reference_hash: info
             .canonical_reference_hash
@@ -2237,9 +2212,12 @@ fn script_history(
     Ok(history)
 }
 
+/// `families`: every family row, read once for the request; a version's row
+/// is its family's (`None` for a version with no family).
 fn script_history_for_versions(
     state: &Arc<AppState>,
     family_versions: &[(Vec<u8>, ckbadger_store::types::ScriptVersionInfo)],
+    families: &HashMap<String, ckbadger_store::types::ScriptFamilyInfo>,
     references: &mut HashMap<Vec<u8>, Vec<ScriptObservedReferenceResponse>>,
 ) -> Result<Vec<ScriptHistoryMarkerResponse>, ApiRouteError> {
     let cells = versions_code_cells(
@@ -2254,7 +2232,11 @@ fn script_history_for_versions(
         .zip(cells)
         .map(|((hash, info), cells)| {
             let refs = references.remove(hash).unwrap_or_default();
-            script_version_to_detail_response(state, hash, info, refs, cells)
+            let family = info
+                .family_id
+                .as_deref()
+                .and_then(|family_id| families.get(family_id));
+            script_version_to_detail_response(state, hash, info, family, refs, cells)
         })
         .collect::<Result<Vec<_>, _>>()?;
     script_history(state, family_versions, &versions)
@@ -2271,8 +2253,14 @@ pub(crate) fn script_type_id_history(
         .list_script_versions()
         .map_err(|error| ApiError::internal(format!("Type ID history versions: {error}")))?;
     let versions = observed_type_id_versions(versions, reference_hash);
+    let families: HashMap<String, ckbadger_store::types::ScriptFamilyInfo> = state
+        .store
+        .list_script_families()
+        .map_err(|error| ApiError::internal(format!("Type ID history families: {error}")))?
+        .into_iter()
+        .collect();
     let mut references = HashMap::new();
-    let history = script_history_for_versions(state, &versions, &mut references)?;
+    let history = script_history_for_versions(state, &versions, &families, &mut references)?;
     let reference = format!("0x{}", hex::encode(reference_hash));
     Ok(history
         .into_iter()
@@ -2423,10 +2411,13 @@ impl LookupPair {
 ///   deployment: for a type-form reference the cells whose type script IS the
 ///   reference; when the reference is the bytecode hash itself, every
 ///   instance of that bytecode.
+/// - Its decoder type is the category of the resolved version's words
+///   (`words`: [`crate::utils::version_words`], its family's).
 fn build_lookup_info(
     pair: &LookupPair,
     version_hash: &[u8],
     version_info: &ckbadger_store::types::ScriptVersionInfo,
+    words: Option<&crate::utils::VersionWords>,
     code_cells: Vec<VersionCodeCell>,
 ) -> Result<ScriptLookupInfo, ApiRouteError> {
     let reference_hash = pair.reference_hash.as_slice();
@@ -2464,7 +2455,7 @@ fn build_lookup_info(
         script_kind: pair.usage.as_ref().and_then(|usage| {
             script_kind_from_counts(usage.lock_cells_count, usage.type_cells_count)
         }),
-        decoder_type: version_info.category.clone(),
+        decoder_type: words.and_then(|words| words.category.clone()),
         hash_type: pair.hash_type_label.to_string(),
         deployment_type_hash: deployment_type_hash.map(|h| format!("0x{}", hex::encode(h))),
         deployment_data_hash: deployment_data_hash.map(|h| format!("0x{}", hex::encode(h))),
@@ -2592,7 +2583,16 @@ async fn lookup_scripts(
                         ))
                     })?;
 
-            let info = build_lookup_info(&pair, version_hash, &version_info, code_cells)?;
+            let words = names
+                .version_words(version_hash, &version_info)
+                .map_err(|e| ApiError::internal(format!("{e:#}")))?;
+            let info = build_lookup_info(
+                &pair,
+                version_hash,
+                &version_info,
+                words.as_ref(),
+                code_cells,
+            )?;
             result.insert(key, info);
             continue;
         }
@@ -2604,7 +2604,16 @@ async fn lookup_scripts(
                     version_info,
                     code_cells,
                 } = *resolved;
-                let info = build_lookup_info(&pair, &version_hash, &version_info, code_cells)?;
+                let words = names
+                    .version_words(&version_hash, &version_info)
+                    .map_err(|e| ApiError::internal(format!("{e:#}")))?;
+                let info = build_lookup_info(
+                    &pair,
+                    &version_hash,
+                    &version_info,
+                    words.as_ref(),
+                    code_cells,
+                )?;
                 result.insert(key, info);
             }
             ScriptIdentifierResolution::Ambiguous(ambiguous) => {
@@ -3044,7 +3053,14 @@ async fn get_script(
         .zip(cells)
         .map(|((version_hash, version_info), cells)| {
             let refs = observed_references.remove(version_hash).unwrap_or_default();
-            script_version_to_detail_response(&state, version_hash, version_info, refs, cells)
+            script_version_to_detail_response(
+                &state,
+                version_hash,
+                version_info,
+                Some(&family),
+                refs,
+                cells,
+            )
         })
         .collect::<Result<Vec<_>, _>>()?;
 
