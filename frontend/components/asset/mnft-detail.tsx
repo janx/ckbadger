@@ -363,20 +363,24 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
             </blockquote>
           )}
           {/* F2 objects (OB-M6): the board's four properties; configure decoding is tier 2. */}
-          {/* One column until md: at 640 the 2×2 grid broke "8 bytes" (responsive B#15). */}
-          <dl aria-label="Properties" className="grid gap-x-7 md:grid-cols-2">
+          {/* One column until every pair fits its column (docs/RESPONSIVE_LAYOUT.md, principle 6:
+              a list of short pairs lies across its row from the width where every pair fits, down
+              it below). At 640 the 2×2 grid broke "8 bytes" (responsive B#15); from md the head's
+              picture takes the right of the head and the grid stands in what is left: 404 px at
+              768–1023 (a 58 px value: lane C6's fix round, item 2, "allowe/d ·"), 644 px at
+              1024–1279 (178 px, every value on two lines), 900 px from 1280 (306 px, every pair on
+              its line). */}
+          <dl aria-label="Properties" className="grid gap-x-7 xl:grid-cols-2">
             {/* Lane P2's third round (item 8): plain words a reader who does not know the m-NFT
                 script can read; the script's own terms (its state byte, claimed, locked) stand
                 once, in the evidence tier's permissions */}
             <div className={PROPERTY_ROW} style={PROPERTY_COLUMNS}>
               <dt className="text-text-dim">Number</dt>
-              {/* "created ·" held is wider than md's 58 px column: as Transfer's, below */}
-              <dd className="text-text-bright min-w-0 [overflow-wrap:anywhere]">
+              <dd className="text-text-bright">
                 {mnftTokenNumber(item.tokenIndex)}{' '}
                 <span className="text-text-dim">
                   of <AssetCount value={item.class.issued} />{' '}
-                  {/* the dot held to the word's last character: a break that must cut a word in
-                      this column never parts the dot from it */}
+                  {/* the dot held to the word's last character (wave A's ask 5) */}
                   {closedBy(eventWord('m-nft', 'create'), '·')}{' '}
                   <AssetCount value={item.class.total} /> planned
                 </span>
@@ -384,12 +388,8 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
             </div>
             <div className={PROPERTY_ROW} style={PROPERTY_COLUMNS}>
               <dt className="text-text-dim">Transfer</dt>
-              {/* its two facts' dot held to the word before it, by the one helper (wave A's ask 5);
-                  in the 58 px column of md's two columns "allowed ·" is wider than the line, so
-                  the value breaks inside a word where nothing else fits, as Characteristic's */}
-              <dd className="text-text-bright min-w-0 [overflow-wrap:anywhere]">
-                {unitText(transferWords(item))}
-              </dd>
+              {/* its two facts' dot held to the word before it, by the one helper (wave A's ask 5) */}
+              <dd className="text-text-bright">{unitText(transferWords(item))}</dd>
             </div>
             <div className={PROPERTY_ROW} style={PROPERTY_COLUMNS}>
               <dt className="text-text-dim">Characteristic</dt>

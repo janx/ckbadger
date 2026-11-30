@@ -167,18 +167,20 @@ describe('MnftItemDetailPage', () => {
     const number = within(screen.getByLabelText('Properties')).getByText('Number')
       .nextElementSibling as HTMLElement;
     expect(number).toHaveTextContent(/^#99 of 200/);
-    expect(number).toHaveClass('min-w-0', '[overflow-wrap:anywhere]');
-    // its dot held with the word's last character (an emergency break cuts before it, never after)
+    // its dot held with the word's last character
     expect(number.querySelector('[data-separator]')!.textContent).toBe('d ·');
     // wave A's ask 5 (one rule: the dot keeps with the word before it): the Transfer value's two
     // facts are drawn by the one helper, the dot held to the first fact's last word ("allowed" /
-    // "· not claimed yet" opened a line at 768). Its column is 58 px there, narrower than
-    // "allowed ·": the value breaks inside a word where nothing else fits (as Characteristic does),
-    // never past the page
+    // "· not claimed yet" opened a line at 768)
     const transfer = within(screen.getByLabelText('Properties')).getByText('Transfer')
       .nextElementSibling as HTMLElement;
     expect(transfer.querySelector('[data-separator]')!.textContent).toMatch(/^\S ·$/);
-    expect(transfer).toHaveClass('min-w-0', '[overflow-wrap:anywhere]');
+    // lane C6's fix round, item 2 (re-pinned on purpose): the grid gives its values room (two
+    // columns from xl: board test), so a value holds its words whole, as main's did: it does not
+    // break inside a word ("allowe/d ·", "planne/d" in the 58 px column at 768 broke words main
+    // never broke)
+    for (const value of [number, transfer])
+      expect(value).not.toHaveClass('[overflow-wrap:anywhere]');
   });
 
   // Polish lane Z, Z6 (board 5, ask 2; R5 and ruling 4): the token's page had no exact amount;
