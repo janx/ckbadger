@@ -1050,12 +1050,14 @@ bands it draws and the wholes it divides by, read-only on the store:
   `daoDeposited + daoWithdrawing` is `protocol_deposited`, the capacity of
   every live DAO cell (deposits and withdrawal requests) at the day's end: the
   amount `/statistics/ckbytes-allocation`'s `daoCapacity` states at its block
-  (the home page's "in DAO cells"; the indexer sums the same live DAO
-  entries' capacity for both), the two figures one amount at two moments
-  (part B5); the allocation's `daoWithdrawing` is `daoWithdrawing`'s amount at
-  its block, the withdrawal-request cells' capacity (the home page's "… of it
-  withdrawing"), and the route fails where the deposit cells and the request
-  cells do not make `daoCapacity` (polish lane V).
+  (the indexer sums the same live DAO entries' capacity for both), the two
+  figures one amount at two moments (part B5); the allocation's
+  `daoWithdrawing` is `daoWithdrawing`'s amount at its block, the
+  withdrawal-request cells' capacity (the home page's "… in withdrawing
+  cells"), and the route fails where the deposit cells and the request cells
+  do not make `daoCapacity` (polish lane V), so `daoCapacity − daoWithdrawing`
+  is the deposit cells' capacity at its block (the home page's "… in deposit
+  cells", lane A6).
 - `GET /charts/secondary-issuance` — one whole, each point's
   `protocolTotalShannons`: the secondary issuance since genesis,
   `miner + S + claimed`, in shannons. Its three destinations make it: `compensation` (DAO
