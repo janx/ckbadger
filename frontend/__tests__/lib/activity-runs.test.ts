@@ -8,10 +8,11 @@ import { describe, expect, it } from 'vitest';
 import {
   foldRuns,
   movesOnlyCkb,
-  readWindowMs,
+  readWindow,
   runKey,
   runSenders,
   runTokens,
+  windowWords,
   wholeBlocks,
   type RunSubject,
 } from '@/lib/activity-runs';
@@ -613,44 +614,94 @@ describe('the rule on the live feeds', () => {
 // Lane A6 (the owner's ruling on board 11's ask 1, as recommended): a kind said once counts every
 // row of its key among the rows read, so while older rows stand past the read its count is of the
 // read's window, which its row now says. The window is a fact of the read, exact: from the oldest
-// row's block time to the newest's, in milliseconds; never an estimate. Re-pinned on purpose (lane
-// A6's fix round): it takes the rows counted, newest first (it took the newest and the oldest), and
-// refuses a row timed outside the window, which a count over the rows would not be the window's.
-describe('readWindowMs: the window of the rows read', () => {
-  const row = (txHash: string, timestamp: string | null) => ({ txHash, timestamp });
-
-  it('is the newest row’s block time less the oldest’s, to the millisecond', () => {
-    expect(
-      readWindowMs([
-        row('0xnew', '1764460807123'),
-        row('0xmid', '1764460000000'),
-        row('0xold', String(1764460807123 - 3_367_001)),
-      ])
-    ).toBe(3_367_001);
-    // one block: a window of nothing
-    expect(readWindowMs([row('0xa', '1764460807123'), row('0xb', '1764460807123')])).toBe(0);
+// row's block time to the newest's; never an estimate. Re-pinned on purpose (lane A6's fix round):
+// it takes the rows counted and refuses a row timed outside the window. Re-pinned on purpose again
+// (lane A6's second fix round): it is the rows' span AND the blocks they lie in (`readWindow`, it
+// was `readWindowMs`, the span alone), so a window of no length is said in blocks (`windowWords`).
+describe('readWindow: the window of the rows counted', () => {
+  const row = (txHash: string, blockNumber: number | null, timestamp: string | null) => ({
+    txHash,
+    blockNumber,
+    timestamp,
   });
 
-  it('refuses a row with no block time, naming it', () => {
-    expect(() => readWindowMs([row('0xpool', null), row('0xold', '1764460807123')])).toThrow(
+  it('is the newest row’s block time less the oldest’s, to the millisecond, and the blocks they lie in', () => {
+    // many blocks
+    expect(
+      readWindow([
+        row('0xnew', 30, '1764460807123'),
+        row('0xnew2', 30, '1764460807123'),
+        row('0xmid', 29, '1764460000000'),
+        row('0xold', 28, String(1764460807123 - 3_367_001)),
+      ])
+    ).toEqual({ ms: 3_367_001, blocks: 3 });
+    // two blocks 8 s apart
+    expect(readWindow([row('0xa', 30, '1764460808000'), row('0xb', 29, '1764460800000')])).toEqual({
+      ms: 8000,
+      blocks: 2,
+    });
+    // one block: no length
+    expect(readWindow([row('0xa', 30, '1764460807123'), row('0xb', 30, '1764460807123')])).toEqual({
+      ms: 0,
+      blocks: 1,
+    });
+    // two blocks of one time
+    expect(readWindow([row('0xa', 30, '1764460807123'), row('0xb', 29, '1764460807123')])).toEqual({
+      ms: 0,
+      blocks: 2,
+    });
+  });
+
+  it('refuses a row with no block time, or no block, naming it', () => {
+    expect(() =>
+      readWindow([row('0xpool', null, null), row('0xold', 29, '1764460807123')])
+    ).toThrow(
       'transaction 0xpool: the newest row read has no block time (null), so the window its count is taken over cannot be said'
     );
-    expect(() => readWindowMs([row('0xnew', '1764460807123'), row('0xodd', '17644e9')])).toThrow(
-      'transaction 0xodd: the oldest row read has no block time (17644e9)'
+    expect(() =>
+      readWindow([row('0xnew', 30, '1764460807123'), row('0xodd', 29, '17644e9')])
+    ).toThrow('transaction 0xodd: the oldest row read has no block time (17644e9)');
+    expect(() =>
+      readWindow([row('0xnew', 30, '1764460807123'), row('0xnoblock', null, '1764460800000')])
+    ).toThrow(
+      'transaction 0xnoblock: a row read has no block, so the window its count is taken over cannot be said'
     );
   });
 
   it('refuses an oldest row newer than the newest: the rows are no read', () => {
-    expect(() => readWindowMs([row('0xnew', '1000'), row('0xold', '1500')])).toThrow(
+    expect(() => readWindow([row('0xnew', 30, '1000'), row('0xold', 29, '1500')])).toThrow(
       'transaction 0xold: the oldest row read is 500 ms newer than the newest, 0xnew'
     );
   });
 
   it('refuses a row timed outside the window: the count would not be the window’s', () => {
     expect(() =>
-      readWindowMs([row('0xnew', '2000'), row('0xearly', '900'), row('0xold', '1000')])
+      readWindow([row('0xnew', 30, '2000'), row('0xearly', 29, '900'), row('0xold', 28, '1000')])
     ).toThrow(
       'transaction 0xearly: its block time 900 lies outside the window of the rows read (1000 to 2000), so a count over them is not the window’s'
+    );
+  });
+});
+
+// Lane A6's second fix round: the window's words, in one place. A window of some length is said in
+// the site's one duration form, cut ("in 56m 7s"); a window of no length (one block, or blocks of
+// one time) is said in blocks, the one exact unit there is ("in 1 block"): its rows did not fall in
+// no time, they fell in one block's interval. The duration form prints "0ms" for no length (its
+// under-a-second form), which the row printed before this round.
+describe('windowWords: what a window is said as', () => {
+  it('says a window of some length in the duration form, and one of no length in blocks', () => {
+    expect(windowWords({ ms: 3_367_400, blocks: 9 })).toBe('in 56m 7s');
+    expect(windowWords({ ms: 8000, blocks: 2 })).toBe('in 8s');
+    expect(windowWords({ ms: 0, blocks: 1 })).toBe('in 1 block');
+    expect(windowWords({ ms: 0, blocks: 2 })).toBe('in 2 blocks');
+  });
+
+  it('refuses a window of no length in no block, or of some length in one block', () => {
+    expect(() => windowWords({ ms: 0, blocks: 0 })).toThrow(
+      'a window of 0 ms in 0 blocks is no window'
+    );
+    expect(() => windowWords({ ms: 5, blocks: 1 })).toThrow(
+      'a window of 5 ms in 1 block is no window'
     );
   });
 });

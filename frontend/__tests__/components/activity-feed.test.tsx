@@ -960,15 +960,16 @@ describe('a routine kind’s row says the window its count is taken over (lane A
    * (rows of it stand unread past the read): one block number, places in it from the last down,
    * one time.
    */
-  const oneBlock = (read: GlobalActivity[], from: number, timestamp: string) => {
-    const tail = read.length - from;
-    for (let n = from; n < read.length; n++)
-      read[n] = {
-        ...read[n],
-        blockNumber: read[from].blockNumber,
-        txIndex: tail - (n - from),
-        timestamp,
-      };
+  const oneBlock = (
+    read: GlobalActivity[],
+    from: number,
+    timestamp: string,
+    to: number = read.length
+  ) => {
+    const size = to - from;
+    const blockNumber = read[from].blockNumber;
+    for (let n = from; n < to; n++)
+      read[n] = { ...read[n], blockNumber, txIndex: size - (n - from), timestamp };
   };
 
   // Re-pinned on purpose and renamed (lane A6's fix round, the lead's reading: the oldest block of a
@@ -1061,6 +1062,47 @@ describe('a routine kind’s row says the window its count is taken over (lane A
     );
     expect(screen.getByRole('tab', { name: 'Latest activity' })).toBeInTheDocument();
     expect(drawn()).toHaveLength(0);
+  });
+
+  // Lane A6's second fix round: a window of no length is said in blocks. The page printed "in 0ms"
+  // (the duration form's under-a-second words) where the rows counted are one block, a false
+  // precision: they fell in one block's interval, not in no time.
+  it('says the window of one whole block as "in 1 block", never "in 0ms"', async () => {
+    // ten oracle calls in one block, then the cut block, older, to the read's end
+    const read = kindsRead(Date.now(), 'O'.repeat(FEED_READ));
+    oneBlock(read, 0, read[0].timestamp, 10);
+    oneBlock(read, 10, String(Number(read[0].timestamp) - 9000));
+    server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
+    render(<ActivityFeed />);
+    await waitFor(() =>
+      expect(runs().map(countLine)).toEqual(['10 transactions in 1 block → · 3 senders'])
+    );
+  });
+
+  it('says the window of two blocks of one time as "in 2 blocks"', async () => {
+    const read = kindsRead(Date.now(), 'O'.repeat(FEED_READ));
+    const t = read[0].timestamp;
+    oneBlock(read, 0, t, 5);
+    oneBlock(read, 5, t, 10);
+    oneBlock(read, 10, String(Number(t) - 9000));
+    server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
+    render(<ActivityFeed />);
+    await waitFor(() =>
+      expect(runs().map(countLine)).toEqual(['10 transactions in 2 blocks → · 3 senders'])
+    );
+  });
+
+  it('says the window of two blocks 8 s apart in the duration form', async () => {
+    const read = kindsRead(Date.now(), 'O'.repeat(FEED_READ));
+    const t = Number(read[0].timestamp);
+    oneBlock(read, 0, String(t), 5);
+    oneBlock(read, 5, String(t - 8000), 10);
+    oneBlock(read, 10, String(t - 17_000));
+    server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
+    render(<ActivityFeed />);
+    await waitFor(() =>
+      expect(runs().map(countLine)).toEqual(['10 transactions in 8s → · 3 senders'])
+    );
   });
 
   it('says no window on a routine row the read does not cut off', async () => {

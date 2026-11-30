@@ -7,7 +7,7 @@ import {
 } from '@/components/activity/activity-row';
 import {
   foldRuns,
-  readWindowMs,
+  readWindow,
   runKey,
   runSenders,
   runTokens,
@@ -206,7 +206,7 @@ export function ActivityRuns({
    * rows do not stand together in time, so it never opens in place: such a feed goes `onward`. And
    * it may go on in the rows older than the given wherever its rows stand, so with `more` its counts
    * are of the rows given, from the oldest's block time to the newest's: it says that window
-   * (`readWindowMs`, lane A6, the owner's ruling on board 11's ask 1 as recommended: "87
+   * (`readWindow`, lane A6, the owner's ruling on board 11's ask 1 as recommended: "87
    * transactions in 56 min"), in place of "so far".
    */
   saidOnce?: (subject: RunSubject) => boolean;
@@ -290,7 +290,7 @@ export function ActivityRuns({
             final={!goesOn(run)}
             // a kind said once, older rows unread: its counts are of the rows given, whose window
             // it says (lane A6); read inside the run's boundary, so a row with no time fails here
-            windowMs={more && once(lead) ? readWindowMs(rows.map((r) => r.activity)) : undefined}
+            span={more && once(lead) ? readWindow(rows.map((r) => r.activity)) : undefined}
             {...(onward === undefined
               ? { open: isOpen, controls: listId, onToggle: () => toggle(run, isOpen) }
               : { onward })}

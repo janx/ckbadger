@@ -56,7 +56,7 @@
  * routine calls and the transfers alternate on chain, so its rows said one sentence three or four
  * times). There one kind of routine activity is one run, every row of its key among the rows read,
  * standing where its newest stands; the key is the same five points. While older rows stand past
- * the read, such a run's counts are of the read's window, which its row says (`readWindowMs`, lane
+ * the read, such a run's counts are of the read's window, which its row says (`readWindow`, lane
  * A6), over whole blocks only (`wholeBlocks`). Every other row is as it is
  * (ruling 2: this rule): a row that only moved CKB (`movesOnlyCkb`) is no routine kind, so it folds
  * with its neighbours only, in its place.
@@ -72,6 +72,8 @@
 
 import { TAG_INPUT, type PartyId } from '@/lib/api';
 import { formatBlockNumber } from '@/lib/format-block';
+import { countNoun, groupCount } from '@/lib/format-count';
+import { formatDurationMs } from '@/lib/utils';
 
 /** What a feed knows of a row, to compare it with its neighbours. */
 export interface RunSubject {
@@ -167,18 +169,27 @@ export function runSenders(subjects: readonly RunSubject[]): number {
 }
 
 /**
- * The window of the rows a feed counts, newest first (lane A6, the owner's ruling on board 11's ask
- * 1, as recommended): from the oldest row's block time to the newest row's, in milliseconds, exact.
- * A kind said once counts every row of its key among them, so while older rows stand past them its
- * counts are of this window and no other: its row says it ("247 transactions in 56m 7s"). On the
- * home feed the rows are whole blocks (`wholeBlocks`), so the count is every row of its kind whose
- * block time lies in the window. Read from the rows' own times, never estimated. Refused, naming
- * the row: a row with no block time (one still in the pool), an oldest row newer than the newest,
- * and a row whose time lies outside the window (its count would not be the window's).
+ * The window of the rows a feed counts (lane A6, the owner's ruling on board 11's ask 1, as
+ * recommended): its length, from the oldest row's block time to the newest's in milliseconds,
+ * exact, and the blocks the rows lie in. A kind said once counts every row of its key among them, so
+ * while older rows stand past them its counts are of this window and no other: its row says it
+ * (`windowWords`: "247 transactions in 56m 7s"). On the home feed the rows are whole blocks
+ * (`countedRead`), so the count is every row of its kind whose block time lies in the window.
  */
-export function readWindowMs(
-  rows: readonly { txHash: string; timestamp: string | null }[]
-): number {
+export interface ReadWindow {
+  ms: number;
+  blocks: number;
+}
+
+/**
+ * The window of the rows counted, newest first (`ReadWindow`), read from the rows' own blocks and
+ * times, never estimated. Refused, naming the row: a row with no block time or no block (one still
+ * in the pool), an oldest row newer than the newest, and a row whose time lies outside the window
+ * (its count would not be the window's).
+ */
+export function readWindow(
+  rows: readonly { txHash: string; blockNumber: number | null; timestamp: string | null }[]
+): ReadWindow {
   if (rows.length === 0) throw new Error('a read of no rows has no window');
   const newest = rows[0];
   const oldest = rows[rows.length - 1];
@@ -195,14 +206,37 @@ export function readWindowMs(
     throw new Error(
       `transaction ${oldest.txHash}: the oldest row read is ${from - to} ms newer than the newest, ${newest.txHash}`
     );
+  const blocks = new Set<number>();
   for (const row of rows) {
+    if (row.blockNumber === null)
+      throw new Error(
+        `transaction ${row.txHash}: a row read has no block, so the window its count is taken over cannot be said`
+      );
+    blocks.add(row.blockNumber);
     const at = time(row, 'a');
     if (at < from || at > to)
       throw new Error(
         `transaction ${row.txHash}: its block time ${at} lies outside the window of the rows read (${from} to ${to}), so a count over them is not the window’s`
       );
   }
-  return to - from;
+  return { ms: to - from, blocks: blocks.size };
+}
+
+/**
+ * What a window is said as, the one place its words are written (lane A6's second fix round): a
+ * window of some length in the site's one duration form, cut ("in 56m 7s"); a window of no length
+ * (one block, or blocks of one time) in blocks, the one exact unit there is ("in 1 block", "in 2
+ * blocks"): its rows fell in one block's interval, not in no time, and the duration form's "0ms"
+ * was a false precision. A window of no block, or of some length within one block, is no window:
+ * refused.
+ */
+export function windowWords(window: ReadWindow): string {
+  const { ms, blocks } = window;
+  if (blocks < 1 || (ms > 0 && blocks < 2))
+    throw new Error(`a window of ${ms} ms in ${blocks} ${countNoun(blocks, 'block')} is no window`);
+  return ms > 0
+    ? `in ${formatDurationMs(ms)}`
+    : `in ${groupCount(blocks)} ${countNoun(blocks, 'block')}`;
 }
 
 /** A row of the latest read, where it stands on chain: its block, its place in it, its time. */
