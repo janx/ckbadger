@@ -2,7 +2,7 @@ import { lineRuns } from '@/__tests__/utils/line-runs';
 import { JOYID_CODE_HASH, LONG_ARGS_JOYID, seededAddress } from '@/__tests__/utils/ckb-address';
 import { expectBreaksOnlyAfterSeparators } from '@/__tests__/utils/raw-amount';
 import { render, screen, fireEvent, within, cleanup } from '@/__tests__/utils/test-utils';
-import { AssetHistory } from '@/components/asset/asset-history';
+import { AssetHistory, HistoryCutNote } from '@/components/asset/asset-history';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { atContainerWidth, phoneLines } from '@/__tests__/utils/phone-row';
 import { atViewportWidth } from '@/__tests__/utils/viewport';
@@ -1046,5 +1046,35 @@ describe('Asset history', () => {
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
     }
+  });
+});
+
+// Lane C6 (wave A's ask 5, one rule: the dot keeps with the word before it): the cut note was drawn
+// as raw text, so the rule never reached it, and once its figure and unit were joined by a
+// no-break space (the chart sentence's `stated`) the line broke before its dot: "… 2022-07-22" /
+// "· 7,708,158 CKB." on the token page at 1440, 1280 and 768 (lane C6's page probe). It is drawn
+// by the one helper: the dot held to the date before it, the figure with its unit.
+describe('the history cut note (lane C6)', () => {
+  it('keeps its dot with the date before it and its figure with its unit', () => {
+    const { container } = render(
+      <HistoryCutNote
+        cuts={[
+          {
+            plot: 'CKB held',
+            cut: {
+              value: 1,
+              note: '39 days above this scale; the largest, 2022-07-22 · 7,708,158\u00a0CKB',
+            },
+          },
+        ]}
+      />
+    );
+    const note = container.querySelector('[data-role="cut-note"] p') as HTMLElement;
+    expect(note.textContent!.replace(/\u00a0/g, ' ')).toBe(
+      '▲ CKB held: 39 days above this scale; the largest, 2022-07-22 · 7,708,158 CKB.'
+    );
+    const held = [...note.querySelectorAll('[data-nobreak]')].map((u) => u.textContent);
+    expect(held).toContain('2022-07-22 ·');
+    expect(note.querySelector('[data-count-unit]')!.textContent).toBe('7,708,158 CKB.');
   });
 });

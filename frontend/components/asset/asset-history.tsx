@@ -22,7 +22,7 @@ import type { TokenSupplyEvent } from '@/lib/api';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
 import { pairPercents } from '@/lib/format-unit';
-import { Separator, unitNode } from '@/components/ui/units';
+import { Separator, unitNode, unitText } from '@/components/ui/units';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
 import { widestTokenAmount } from '@/components/asset/asset-feed';
 import { SHORT_FORMS } from '@/lib/shorten';
@@ -235,7 +235,9 @@ export function HistoryCutNote({
           <span aria-hidden className="text-gold">
             ▲
           </span>{' '}
-          <span className="text-text-dim">{plot}:</span> {cut.note}.
+          {/* drawn by the one helper: its dot keeps with the word before it, a figure with its
+              unit (lane C6) */}
+          <span className="text-text-dim">{plot}:</span> {unitText(`${cut.note}.`)}
         </p>
       ))}
     </div>
