@@ -1734,6 +1734,30 @@ fn real_route_transfer() -> (
         },
     );
     batch.put_consumed_cell(&prev_hash, 0, &dao_cell(0x22, 100_000_000_000), 7, 7, 1);
+    // the indexer records every Nervos DAO deposit it indexes; the detail reads a consumed Nervos DAO
+    // cell's phase from that record (lane J6, fourth round)
+    batch.put_dao_deposit(
+        &ckbadger_store::keys::encode_outpoint(&prev_hash, 0),
+        &DaoDepositCacheEntry {
+            capacity: 100_000_000_000,
+            occupied_capacity: 10_200_000_000,
+            deposit_block_number: 7,
+            deposit_timestamp: 1_700_000_000_000,
+            lock_script_hash: vec![0x55; 32],
+            deposit_ar: 10_000_000_000_000_000,
+            status: 1,
+            withdraw_request_tx: None,
+            withdraw_request_output_index: None,
+            withdraw_request_block: None,
+            withdraw_request_ar: None,
+            withdraw_request_occupied_capacity: None,
+            withdraw_block: None,
+            withdraw_tx: None,
+            withdraw_to_output_index: None,
+            compensation: None,
+            deposit_chain_time_ms: 1_700_000_000_000,
+        },
+    );
     batch.put_cell(&tx_hash, 0, &cell(0x33, 600_00000000), 7);
     batch.put_cell(&tx_hash, 1, &cell(0x22, 199_00000000), 7);
     batch.put_cell(&tx_hash, 2, &cluster_cell(0x33, 200_00000000), 7);
