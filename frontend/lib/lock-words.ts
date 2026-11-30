@@ -285,16 +285,21 @@ export function withNameBy(name: string, by: string | null | undefined): string 
 /** A no-break space: what binds a phrase into one word of the name rule (lib/name-cut.ts). */
 const NBSP = '\u00a0';
 
-/** The one shape of a name by another reference, `name · by data2`, its last two spaces `space`. */
+/**
+ * The one shape of a name by another reference, `name · by data2`: the dot spaced, held to the
+ * name by the rule of every mark (it keeps with the word before it, lane C6), the phrase after it
+ * `by data2` its last space `space`.
+ */
 function nameByText(name: string, by: string, space: ' ' | typeof NBSP): string {
-  return `${name} ·${space}by${space}${by}`;
+  return `${name} · by${space}${by}`;
 }
 
 /**
  * `withNameBy`'s label for a place that cuts names by the name rule (lib/name-cut.ts: the home
- * page's By script list, the evidence matrix's head): what follows the name, `· by data2`, is one
- * word, bound by no-break spaces, so the rule writes it whole or not at all and no line breaks
- * inside it (fix round, R6: one builder for both sites; the matrix wrote `xUDT ·…`).
+ * page's By script list, the evidence matrix's head): the phrase after the dot, `by data2`, is one
+ * word, bound by a no-break space, so the rule writes it whole or not at all, and the dot is the
+ * name's (name-cut joins a lone mark to the word before it; lane C6's fix round, READ-C6 S5: the
+ * dot was bound to what followed and a second line opened with "· by data2").
  */
 export function boundNameBy(name: string, by: string | null | undefined): string {
   return by === null || by === undefined ? name : nameByText(name, by, NBSP);
@@ -312,9 +317,10 @@ export function unbrokenPhrase(phrase: string): string {
  */
 export function lockWordsText(words: LockWords, size: ShortSize): string {
   if (words.form === 'not-indexed') return 'not indexed';
-  const by = words.form === 'lock' && words.byHashType ? ` by ${words.byHashType}` : '';
+  const hashType = words.form === 'lock' && words.byHashType ? words.byHashType : null;
   // a name by another reference than the registry's: "xUDT · by data2"
-  if (words.name !== null) return `${words.name}${by && ` ·${by}`}`;
+  if (words.name !== null) return hashType === null ? words.name : `${words.name} · by ${hashType}`;
   if (words.codeHash === null) throw new Error('a lock with neither a name nor a code hash');
-  return `lock ${shortenHash(words.codeHash, size)}${by}`;
+  const code = `lock ${shortenHash(words.codeHash, size)}`;
+  return hashType === null ? code : `${code} by ${hashType}`;
 }

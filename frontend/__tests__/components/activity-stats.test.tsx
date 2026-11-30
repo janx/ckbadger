@@ -220,7 +220,7 @@ describe('ActivityStats', () => {
       `/mainnet/script/${codeHash}?hashType=data`
     );
     expect(
-      within(scripts).getByRole('link', { name: /Default Lock ·\u00a0by\u00a0data1/ })
+      within(scripts).getByRole('link', { name: /Default Lock · by\u00a0data1/ })
     ).toHaveAttribute('href', '/mainnet/scripts/Default%20Lock');
   });
 

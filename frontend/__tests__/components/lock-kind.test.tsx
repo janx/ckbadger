@@ -656,9 +656,12 @@ describe('a name by another reference carries its hash type wherever it is writt
   });
 
   // Fix round, R6: one builder of the bound label, beside withNameBy and of its one shape, for the
-  // places that cut names by the name rule: what follows the name is one word, whole or not at all
+  // places that cut names by the name rule: what follows the name is one word, whole or not at all.
+  // Re-pinned on purpose (lane C6's fix round, READ-C6 S5): the dot keeps with the word before it,
+  // the one rule of every mark; the phrase after it, "by data2", is the bound word (a no-break space
+  // beside the dot glued it to what followed, and a cut name's second line opened "· by data2")
   it('as a script’s name where names are cut: what follows the name bound into one word', () => {
-    expect(boundNameBy('xUDT', 'data2')).toBe('xUDT ·\u00a0by\u00a0data2');
+    expect(boundNameBy('xUDT', 'data2')).toBe('xUDT · by\u00a0data2');
     expect(boundNameBy('xUDT', null)).toBe('xUDT');
     expect(boundNameBy('xUDT', undefined)).toBe('xUDT');
     // the same text as withNameBy's, but for its spaces

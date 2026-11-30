@@ -59,8 +59,20 @@
 import { ELLIPSIS } from '@/lib/shorten';
 import { emUnitsPx, foreignGraphemes, foreignTextPx } from '@/lib/type-metrics';
 
-/** A name's words: its runs between spaces (a no-break space binds a phrase into one word). */
-const wordsOf = (name: string): string[] => name.split(' ').filter((word) => word !== '');
+/**
+ * A name's words: its runs between spaces (a no-break space binds a phrase into one word). A mark
+ * standing alone ("xUDT · by data2") is part of the word it follows, the site's one rule (a mark
+ * keeps with the word before it, components/ui/units.tsx), so no line of a cut name opens with it.
+ */
+const wordsOf = (name: string): string[] =>
+  name
+    .split(' ')
+    .filter((word) => word !== '')
+    .reduce<string[]>((words, word) => {
+      if (/^[·–/]$/.test(word) && words.length > 0) words[words.length - 1] += ` ${word}`;
+      else words.push(word);
+      return words;
+    }, []);
 
 /** A shortened id: a word with the ellipsis inside it (`0x1234…abcd`), drawn whole or not cut. */
 const isShortId = (word: string): boolean => {
