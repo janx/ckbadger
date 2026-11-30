@@ -319,6 +319,13 @@ pub(crate) fn spore_content(
     ensure!(parsed.spore_id == id, "Spore payload ID differs from index");
     Ok(parsed)
 }
+/// A DOB object's DNA and its number. The number is the `id` the minter wrote beside the DNA in a
+/// JSON content (the DOB protocols define no number; polish lane D6, D6-1, board 12, ask 1, ruled
+/// (a): the content's `id` is the object's number), where that `id` is a JSON integer in 64 bits,
+/// as an exact decimal string. Any other `id` is no number: a string (it was sent as it stood, in
+/// the same field and form as an integer, so `"2730"` and `2730` read alike and no reader could
+/// write a number without reading a string as one), a float, an integer past 64 bits (which
+/// `serde_json` reads as a float), or anything else.
 fn item_dna_number(content_type: &str, content: &[u8]) -> (Option<String>, Option<String>) {
     if !matches!(
         ckbadger_indexer::sync::dob_decode_worker::parse_dob_version_from_content_type(
@@ -335,7 +342,6 @@ fn item_dna_number(content_type: &str, content: &[u8]) -> (Option<String>, Optio
         .and_then(|v| v.get("id").cloned())
         .and_then(|v| match v {
             Value::Number(n) if n.is_u64() || n.is_i64() => Some(n.to_string()),
-            Value::String(s) => Some(s),
             _ => None,
         });
     (dna, number)
@@ -687,6 +693,50 @@ mod tests {
         assert_eq!(
             super::item_dna_number("dob/0", br#"{"id":18446744073709551615,"dna":"00aabb"}"#),
             (Some("0x00aabb".into()), Some("18446744073709551615".into()))
+        );
+    }
+
+    /// Polish lane D6, D6-1 (board 12, ask 1, ruled (a)): an object's number is the `id` its
+    /// content states beside its DNA, where that `id` is a JSON integer, written exactly; any other
+    /// `id` is no number. A string was sent as it stood, in the same field and form as an integer
+    /// (`"2730"` for both `2730` and `"2730"`), so no reader could write a number without reading a
+    /// string as one; a float or an integer past 64 bits (which `serde_json` reads as a float) was
+    /// already none.
+    #[test]
+    fn dna_number_is_the_content_id_only_where_it_is_a_json_integer() {
+        let number = |content: &str| super::item_dna_number("dob/1", content.as_bytes()).1;
+        assert_eq!(number(r#"{"id":2730,"dna":"aa"}"#).as_deref(), Some("2730"));
+        assert_eq!(number(r#"{"id":0,"dna":"aa"}"#).as_deref(), Some("0"));
+        assert_eq!(number(r#"{"id":-5,"dna":"aa"}"#).as_deref(), Some("-5"));
+        assert_eq!(
+            number(r#"{"id":-9223372036854775808,"dna":"aa"}"#).as_deref(),
+            Some("-9223372036854775808")
+        );
+        for not_a_number in [
+            r#"{"id":"2730","dna":"aa"}"#,
+            r#"{"id":"0012","dna":"aa"}"#,
+            r#"{"id":"A1","dna":"aa"}"#,
+            r#"{"id":"","dna":"aa"}"#,
+            r#"{"id":2.5,"dna":"aa"}"#,
+            r#"{"id":2730.0,"dna":"aa"}"#,
+            r#"{"id":1e3,"dna":"aa"}"#,
+            r#"{"id":18446744073709551616,"dna":"aa"}"#,
+            r#"{"id":-9223372036854775809,"dna":"aa"}"#,
+            r#"{"id":null,"dna":"aa"}"#,
+            r#"{"id":true,"dna":"aa"}"#,
+            r#"{"id":[1],"dna":"aa"}"#,
+            r#"{"id":{"n":1},"dna":"aa"}"#,
+            r#"{"dna":"aa"}"#,
+            r#"["aa"]"#,
+            r#""aa""#,
+            "aa",
+        ] {
+            assert_eq!(number(not_a_number), None, "{not_a_number}");
+        }
+        // raw-binary DNA (a 0 byte first) is no JSON: no number
+        assert_eq!(
+            super::item_dna_number("dob/0", &[0x00, 0xaa]),
+            (Some("0xaa".into()), None)
         );
     }
 }
