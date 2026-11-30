@@ -1,3 +1,6 @@
+import { countNoun, groupCount } from '@/lib/format-count';
+import { formatDurationMs } from '@/lib/utils';
+
 /**
  * What a figure's number covers (polish 2026-11-26, finding 2.1): its window, named one way on the
  * whole site. On the home page one quantity had two answers side by side and only dim small print,
@@ -74,4 +77,35 @@ export function windowWords(window: FigureWindow): string {
     case 'blocks':
       return `over the last ${window.count.toLocaleString('en-US')} blocks`;
   }
+}
+
+/**
+ * The window a COUNT is taken over (lane A6: the home feed's routine row, "247 transactions in 56m
+ * 7s"): the span its counted rows lie in, from the earliest of their blocks' times to the latest, in
+ * milliseconds, and the blocks they lie in (`readWindow` in lib/activity-runs.ts reads it). It is
+ * not a `FigureWindow`: a figure's window is a range fixed before the figure is read and named by
+ * that range (the last 600 blocks up to the tip, a day), while a count's is the span its rows were
+ * found in, which ends at the read's newest row, not the tip, and is named by its length, or by its
+ * blocks where it has none.
+ */
+export interface CountWindow {
+  ms: number;
+  blocks: number;
+}
+
+/**
+ * A count's window in words (lane A6's second fix round, moved here by its fourth, READ-A6 A5, so a
+ * window's words live in one module): a window of some length in the site's one duration form, cut
+ * ("in 56m 7s"); a window of no length (one block, or blocks of one time) in blocks, the one exact
+ * unit there is ("in 1 block", "in 2 blocks"): its rows fell in one block's interval, not in no
+ * time, and the duration form's "0ms" was a false precision. A window of no block, or of some length
+ * within one block, is no window: refused.
+ */
+export function countWindowWords(window: CountWindow): string {
+  const { ms, blocks } = window;
+  if (blocks < 1 || (ms > 0 && blocks < 2))
+    throw new Error(`a window of ${ms} ms in ${blocks} ${countNoun(blocks, 'block')} is no window`);
+  return ms > 0
+    ? `in ${formatDurationMs(ms)}`
+    : `in ${groupCount(blocks)} ${countNoun(blocks, 'block')}`;
 }

@@ -3366,7 +3366,8 @@ interface UncleRateChartResponse extends ChartResponse {
  * + free exactly. `knowledge` is the occupied capacity of every live cell (DAO cells included),
  * `daoFree` the free capacity of the live NervosDAO cells (deposits and withdraw requests), `free`
  * everything else. `daoCapacity` is those DAO cells' whole capacity — context, not a part: the
- * home page's "in DAO cells", the Supply chart's deposited + withdrawing at this block
+ * home page's deposit cells and withdrawing cells together, the Supply chart's deposited +
+ * withdrawing at this block
  * (`/charts/total-supply`, `daoDeposited + daoWithdrawing`: one amount, lane exactness, part B5).
  */
 interface CkbytesAllocation {
@@ -3378,7 +3379,8 @@ interface CkbytesAllocation {
   daoCapacity: string;
   /**
    * The withdraw-request cells' capacity, the part of `daoCapacity` on its way out (the deposit
-   * cells are the rest), from the same DAO aggregate row at `blockNumber` (polish lane V).
+   * cells are the rest: the home page's "… in deposit cells, … in withdrawing cells", lane A6),
+   * from the same DAO aggregate row at `blockNumber` (polish lane V).
    */
   daoWithdrawing: string;
 }

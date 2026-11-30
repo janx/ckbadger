@@ -62,6 +62,8 @@ import { formatBlockNumber } from '@/lib/format-block';
 import { useClockText, Utc8Age, Utc8Date } from '@/components/ui/utc8-date';
 import { FoldToggle } from '@/components/ui/fold-toggle';
 import { unitNode } from '@/components/ui/units';
+import { NoBreak } from '@/components/ui/no-break';
+import { countWindowWords, type CountWindow } from '@/lib/figure-window';
 import { ShortId } from '@/components/ui/short-id';
 import { ROW_LINE_PX, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { WIDEST_AGE, WIDEST_BLOCK_NUMBER, WIDEST_TX_VALUE_SUMMARY } from '@/lib/list-bounds';
@@ -2065,10 +2067,14 @@ export function activityTitleText(
  *
  * A feed that opens no run in place (the home feed, polish ruling 2: `ActivityRuns`'s `onward`)
  * gives `onward` instead: the count is a way onward to the whole list ("17 transactions →"), where
- * the same run stands folded by the same rule and opens; the run here is never open.
+ * the same run stands folded by the same rule and opens; the run here is never open. There a kind
+ * said once whose rows go on past the read and has members in whole blocks counts those and says
+ * the whole blocks' window (`counted`, `span`, lane A6: "247 transactions in 56m 7s →"); one whose
+ * every member lies in the read's cut block says "so far".
  */
 export function FoldedActivityRow({
   rows,
+  counted,
   senders,
   tokens,
   title,
@@ -2077,10 +2083,18 @@ export function FoldedActivityRow({
   className,
   fresh = false,
   final,
+  span,
   ...way
 }: {
   /** The run, newest first: at least two committed rows. */
   rows: readonly ActivityRowData[];
+  /**
+   * How many of its rows its counts stand for: all of them, but on a kind said once whose members
+   * reach past its window into the read's cut block (the home feed, lane A6's third fix round),
+   * those in the window, which it then says (`span`); its others stay its members, uncounted, as
+   * every unread older one is.
+   */
+  counted: number;
   /**
    * How many parties of its rows sent, each once (`runSenders`, from the senders bit of every
    * party's tags in the route's `partyIds`); null for a run of cellbases, which have no input and
@@ -2105,6 +2119,15 @@ export function FoldedActivityRow({
    * older rows are unread (the next row may continue it), whose counts say "so far".
    */
   final: boolean;
+  /**
+   * The window its counts are of (`readWindow`): given for a kind said once whose rows go on past
+   * the read, where the rows counted are whole blocks (the home feed, lane A6, the owner's ruling on
+   * board 11's ask 1 as recommended), which counts every row of its key counted, from the oldest
+   * row to the newest. Its counts say it, in the window's words (`countWindowWords`: "247 transactions in
+   * 56m 7s", "10 transactions in 1 block"), in place of "so far": with the window said they are
+   * whole, of it. Only on a run that is not final, on a feed that goes onward.
+   */
+  span?: CountWindow;
 } & (
   | {
       open: boolean;
@@ -2139,6 +2162,18 @@ export function FoldedActivityRow({
     // every committed transaction but a cellbase has an input: "0 senders" cannot be
     if (senders < 1) throw new Error(`transaction ${first.txHash}: a folded run names no sender`);
   }
+  if (!Number.isSafeInteger(counted) || counted < 1 || counted > rows.length)
+    throw new Error(
+      `transaction ${first.txHash}: a run of ${rows.length} rows counts ${counted} of them`
+    );
+  if (counted < rows.length && span === undefined)
+    throw new Error(
+      `transaction ${first.txHash}: a run that counts ${counted} of its ${rows.length} rows says the window they are counted in`
+    );
+  if (span !== undefined && (final || !('onward' in way)))
+    throw new Error(
+      `transaction ${first.txHash}: a run's window is said of a run that goes on past the read, on a feed that goes onward`
+    );
   const [namesOpen, setNamesOpen] = useState(false);
   const namesId = useId();
   // the script code is the same on every row of a run: the first row's recognised codes and calls,
@@ -2151,14 +2186,22 @@ export function FoldedActivityRow({
     false,
     true
   );
-  // a count of what is read, older rows unread, is not final, and says so (the lead's finding)
-  const soFar = final ? '' : ' so far';
-  const transactions = `${formatCount(rows.length, 'transaction')}${soFar}`;
+  // a count of what is read, older rows unread, is not final, and says so (the lead's finding);
+  // a count with its window says which rows it is of, whole (lane A6)
+  const soFar = final || span !== undefined ? '' : ' so far';
+  const transactions = `${formatCount(counted, 'transaction')}${soFar}`;
   const toggle =
     'onward' in way ? (
-      // the count, a way onward to the list where the run opens: "17 transactions →"
+      // the count, a way onward to the list where the run opens: "17 transactions →"; with its
+      // window, "247 transactions in 56m 7s →", the window one unit in its words (`countWindowWords`)
       <Link href={way.onward} look="onward" data-role="run-onward">
         {unitNode(transactions)}
+        {span !== undefined && (
+          <>
+            {' '}
+            <NoBreak data-role="run-window">{countWindowWords(span)}</NoBreak>
+          </>
+        )}
       </Link>
     ) : (
       <FoldToggle
@@ -2196,7 +2239,7 @@ export function FoldedActivityRow({
             (the indexer's per-participant input flag, the senders bit of every party's tags in the
             route's `partyIds`; `runSenders` counts them, each once). A run of cellbases has none and says no count. This is the one
             place that writes it. Like the transactions', its count says "so far" while older rows
-            are unread (the lead's finding). */}
+            are unread (the lead's finding), and is of the window where the run says one (lane A6). */}
         <Dotted
           parts={[
             toggle,

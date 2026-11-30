@@ -6,7 +6,7 @@
 // the token's page is keyed by: two tokens of one symbol are two), counted over the run's rows by
 // the same paging as its other counts ("so far" while older rows are unread), on every folded token
 // run, one token too.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { render } from '@/__tests__/utils/test-utils';
 import { seededAddress } from '@/__tests__/utils/ckb-address';
 import { addressActivitiesFixture, addressFixture } from '@/__tests__/msw/fixtures/address';
@@ -130,6 +130,73 @@ describe('a folded token run counts its tokens', () => {
       true
     );
     expect(countLine()).toBe('2 transactions so far ↓ · 1 sender so far · 2 tokens so far');
+  });
+
+  // Lane A6: on the home feed a kind said once, older rows standing past the read, says the read's
+  // window in place of "so far"; its senders and tokens are of the same rows, said with it
+  it('says the tokens of a kind said once with the window of the rows read', () => {
+    // the clock stands still while the rows are built, a minute apart
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const rows = [
+      transfer(1, USDC, 'USDC', 'aaaaaa', 'bbbbbb'),
+      transfer(2, USDC_BSC, 'USDC|bsc', 'aaaaaa', 'cccccc'),
+      transfer(3, USDC, 'USDC', 'bbbbbb', 'cccccc'),
+    ];
+    render(
+      <ActivityRuns
+        more
+        onward="/activities"
+        wholeRows={rows.length}
+        saidOnce={() => true}
+        rows={rows.map((a) => ({
+          key: a.txHash,
+          subject: runSubject(a, activityTitleText(a)),
+          activity: a,
+          title: <ActivityTitle activity={a} />,
+          row: <ActivityRow activity={a} />,
+        }))}
+      />
+    );
+    vi.useRealTimers();
+    // rows a minute apart: the read spans 2 min
+    expect(countLine()).toBe('3 transactions in 2m → · 2 senders · 2 tokens');
+  });
+
+  // Lane A6's fourth fix round (READ-A6 A1): a kind said once counts its tokens, as its transactions
+  // and senders, over its members in whole blocks only; its member in the read's cut block, here
+  // the only one that moved USDC|bsc, is held in its row, uncounted. The same sender on both sides,
+  // so the tokens alone tell the counted members from all of them.
+  it('counts the tokens of a kind said once over its members in whole blocks, not its cut ones', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const rows = [
+      transfer(1, USDC, 'USDC', 'aaaaaa', 'bbbbbb'),
+      transfer(2, USDC, 'USDC', 'aaaaaa', 'cccccc'),
+      // the cut block
+      transfer(3, USDC_BSC, 'USDC|bsc', 'aaaaaa', 'cccccc'),
+    ];
+    render(
+      <ActivityRuns
+        more
+        onward="/activities"
+        wholeRows={2}
+        saidOnce={() => true}
+        rows={rows.map((a) => ({
+          key: a.txHash,
+          subject: runSubject(a, activityTitleText(a)),
+          activity: a,
+          title: <ActivityTitle activity={a} />,
+          row: <ActivityRow activity={a} />,
+        }))}
+      />
+    );
+    vi.useRealTimers();
+    // the run holds all three members; it counts the two of the whole blocks, a minute apart, and
+    // the one token they moved
+    expect(document.querySelector('[data-role="activity-run"]')).toHaveAttribute(
+      'data-run-count',
+      '3'
+    );
+    expect(countLine()).toBe('2 transactions in 1m → · 1 sender · 1 token');
   });
 
   it('counts no token on a run that moved none', () => {
