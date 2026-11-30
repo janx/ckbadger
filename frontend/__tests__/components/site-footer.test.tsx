@@ -120,19 +120,21 @@ describe('SiteFooter', () => {
       'ckbadger 0.1.0+feature/foo@abcdef123456'
     );
     expect(text(tokens[1])).toBe(localZone());
-    // each token is led by its "·", decoration; the row is drawn 2ch to the left inside a box
-    // that clips it, so the "·" of a line's first token is never seen and the rest read "a · b"
-    for (const t of tokens) {
-      const sep = t.firstElementChild!;
-      expect(sep).toHaveAttribute('aria-hidden', 'true');
-      expect(sep.textContent).toBe('· ');
-    }
-    // re-pinned (ruling b): the box clips the row's left only, never a token on its right
-    // re-pinned (A4 review 4): its left edge 0.75ch out, as the separated list's (the dot's cell
-    // ends 1ch left of the box)
-    expect(about).toHaveClass('min-w-0', '[clip-path:inset(-1em_-100vw_-1em_-0.75ch)]');
+    // re-pinned (wave A's board, ask 5, ruled: one rule for the site, the dot keeps with the word
+    // before it): the row is the one separated list (`Dotted`), not a copy of its old hung dots
+    // drawn 2ch to the left and clipped. The "·" closes the release, held to it: where the zone does
+    // not fit, the line ends "ckbadger 0.8.2 ·" and the zone starts the next; no line begins "·"
+    const list = about.querySelector('[data-dotted]') as HTMLElement;
+    expect(list).toHaveClass('flex', 'flex-wrap', 'gap-x-[1ch]');
+    const seps = [...about.querySelectorAll('[data-dotted-separator]')];
+    expect(seps).toHaveLength(1);
+    expect(seps[0]).toHaveAttribute('aria-hidden', 'true');
+    expect(seps[0].closest('[data-dotted-item]')!.contains(tokens[0])).toBe(true);
+    expect(seps[0].closest('[data-nobreak]')!.previousElementSibling).toBe(tokens[0]);
+    // nothing is clipped: no dot hangs past the box (ruling b: never a token on its right either)
+    expect(about.className).not.toMatch(/clip-path/);
     expect(about).not.toHaveClass('overflow-hidden');
-    expect(tokens[0].parentElement).toHaveClass('-ml-[2ch]', 'flex', 'flex-wrap', 'gap-x-[1ch]');
+    expect(about.textContent).toBe(`ckbadger 0.1.0 · ${localZone()}`);
   });
 
   // A4 review 5: where Intl gives no time zone the row ended on a bare "· ". The zone is absent

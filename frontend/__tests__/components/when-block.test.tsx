@@ -29,14 +29,17 @@ describe('WhenBlock', () => {
     expect(WHEN_BLOCK_PX - widest).toBeLessThan(1);
   });
 
-  // polish lane L's fix round (READ-L L8): no separator ends a line. The dot stands with the
-  // block, so where the pair must break, it breaks before the dot ("2026-11-25 ·" over the block
-  // read as a dangling dot on every versions row)
-  it('keeps the separator with the block, never at a line’s end', () => {
-    render(<WhenBlock timestamp="1700000000000" block={6_140_203} />);
-    const tail = screen.getByRole('link', { name: '#6,140,203' }).closest('[data-nobreak]');
-    expect(tail).not.toBeNull();
-    expect(tail).toHaveTextContent(/^· #6,140,203$/);
+  // polish lane L's fix round (READ-L L8) held the dot to the block ("2026-11-25 ·" over the block
+  // read as a dangling dot on every versions row; the versions column now takes the pair's whole
+  // width, above). Wave A's board, ask 5, ruled (one rule for the site): the dot keeps with the
+  // date before it, so where the pair must break it breaks after the dot, and no line begins "·".
+  it('keeps the separator with the date before it, the block free to start a line', () => {
+    const { container } = render(<WhenBlock timestamp="1700000000000" block={6_140_203} />);
+    const dot = container.querySelector('[data-separator]') as HTMLElement;
+    expect(dot.textContent).toBe(' ·');
+    expect(dot.previousElementSibling).toHaveTextContent(/^2023-11-15$/);
+    expect(dot.nextSibling!.textContent).toBe(' ');
+    expect(screen.getByRole('link', { name: '#6,140,203' }).closest('[data-nobreak]')).toBeNull();
   });
 });
 
