@@ -408,6 +408,35 @@ describe('factGhost: the room a reading keeps, drawn by the same function (S7)',
     );
   });
 
+  // S7: the first round's room modelled the marks alone (`markText`): a date-time it wrote as plain
+  // words, which break at their spaces, where the reading holds the date whole; at a phone's width
+  // the room then took fewer lines than the reading. The room holds the date exactly as the reading
+  // does: in a no-wrap unit, so the two break, and count lines, alike.
+  it('holds a date whole in the room, as the reading holds it', () => {
+    const reading = '2026-11-14 12:03:29 UTC+8 · 3 transfers';
+    const { container } = render(
+      <>
+        <p data-r>{unitText(reading)}</p>
+        <p data-g>{factGhost(reading)}</p>
+      </>
+    );
+    const held = (root: Element, ghost: boolean) =>
+      [...root.querySelectorAll('[data-nobreak]')].map((u) =>
+        ghost
+          ? [...u.querySelectorAll('[data-ghost-text]')]
+              .map((g) => g.getAttribute('data-ghost-text'))
+              .join('')
+          : u.textContent
+      );
+    const r = held(container.querySelector('[data-r]')!, false);
+    // the date-time one unit, its closing dot inside it
+    expect(r).toEqual(['2026-11-14 12:03:29 UTC+8 ·']);
+    expect(held(container.querySelector('[data-g]')!, true)).toEqual(r);
+    // and the unit stands no-wrap in both: no space inside the date-time is a break in either
+    for (const u of container.querySelectorAll('[data-nobreak]'))
+      expect(u).toHaveClass('whitespace-nowrap');
+  });
+
   it('opens with the lead word a pinned reading writes', () => {
     const { container } = render(<p>{factGhost(HODL, 'selected')}</p>);
     expect(container.querySelector('p')!.firstElementChild).toHaveAttribute(
