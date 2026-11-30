@@ -328,10 +328,11 @@ function listWords(words: readonly string[]): string {
  * parties took steps of more than one kind it said each step without its party and named the
  * parties after them): for each
  * owner, each kind of step once: a deposit with what the owner's new cells hold, counted where
- * they are several (the page's one rule on adding DAO amounts, `nervosDaoDeposits`: a holder's
- * deposits are added, as What moved's deposit end adds them; READ-W W5), a withdrawal step with its
- * amount where the owner takes one and its count where it takes several. Compensation is the DAO's
- * word, never interest.
+ * they are several (the page's one rule on adding DAO amounts, `nervosDaoDeposits`: the Nervos DAO
+ * cells a party holds after the transaction are added, as What moved's deposit end adds them; READ-W
+ * W5, READ-J6 J4), a withdrawal step with its amount where the owner takes one and its count where
+ * it takes several (a request's cells are added in the figure, not here: the sentence counts them,
+ * the figure adds them). Compensation is the DAO's word, never interest.
  */
 function DaoSentences({ activity }: { activity: GlobalActivity }) {
   const steps = daoStepOwners(activity);

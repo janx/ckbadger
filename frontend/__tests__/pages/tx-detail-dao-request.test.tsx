@@ -18,6 +18,7 @@ import ickb from '@/__tests__/fixtures/tx-dao-request-ickb.json';
 import ickbLimitOrder from '@/__tests__/fixtures/tx-dao-request-ickb-limit-order.json';
 import dckb from '@/__tests__/fixtures/tx-dao-request-dckb.json';
 import ickbBesideWithdrawals from '@/__tests__/fixtures/tx-dao-request-ickb-beside-withdrawals.json';
+import twoCells from '@/__tests__/fixtures/tx-dao-request-two-cells.json';
 
 let mockTxHash = '';
 
@@ -118,6 +119,25 @@ describe('a Nervos DAO withdrawal request on its page', () => {
     fireEvent.mouseLeave(node);
     await waitFor(() =>
       expect(screen.getByTestId('tx-io-output-0')).not.toHaveClass('io-linked-highlight')
+    );
+  });
+});
+
+// READ-J6 J4, the lead's ruling: the capacities of the Nervos DAO cells a party holds after the
+// transaction (its new deposits, its new withdrawal requests) are added; what a completed withdrawal
+// pays is not. On one page the lede counts a holder's requests and the figure adds their cells:
+// neither says another number (a pin: it held before the rule's words were changed)
+describe('a request of two cells: the lede counts, the figure adds', () => {
+  it('says "2 Nervos DAO deposits" and "2,000 CKB in 2 Nervos DAO cells" (0x5bb3c1a8…97a7)', async () => {
+    serve(twoCells);
+    render(<TransactionDetailPage />);
+    expect(await lede()).toBe('ckb1…vgy0p62v asked to withdraw 2 Nervos DAO deposits.');
+    const cell = (await screen.findByTestId('tx-what-moved')).querySelector(
+      '[data-flow="dao-request"] [data-flow-end="request"]'
+    )!;
+    expect(cell).toHaveTextContent('2,000 CKB');
+    expect(cell.querySelector('[data-request-words]')).toHaveTextContent(
+      /^in 2 Nervos DAO cells it still holds$/
     );
   });
 });

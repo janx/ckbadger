@@ -94,8 +94,8 @@ const DAO_STEP: Readonly<Record<string, readonly [string, string]>> = {
 /**
  * A party's Nervos DAO withdrawal step: its words, and the step's own amount (the action's
  * capacity, the figure the lede states) where it is the party's one step of its kind; null where
- * the party took several of a kind: their count is said, and no total (`nervosDaoDeposits` says
- * the page's one rule on adding DAO amounts).
+ * the party took several of a kind: their count is said, and no total (what a completed withdrawal
+ * pays is never added: `nervosDaoDeposits` says the page's one rule on adding DAO amounts).
  */
 export interface DaoStep {
   words: string;
@@ -221,11 +221,17 @@ function parties(ends: readonly FlowEnd[]): FlowEnd[] {
  * that names no participant); a holder's end carries what its cells hold and how many there are.
  * Largest first; equal amounts keep the participants' order.
  *
- * The page's one rule on adding Nervos DAO amounts (lane W fix round, READ-W W5): a holder's
- * deposits are one thing, the CKB its new cells hold, so their capacities are added exactly, here
- * and only here, and every place that states them reads this sum (What moved's deposit end, the
- * lede's deposit sentence). Withdrawal steps are each their own step with its own amount: several
- * of a kind are counted, never added (`daoStepsOf`, the lede's withdrawal sentences).
+ * The page's one rule on adding Nervos DAO amounts (lane W fix round, READ-W W5; the lead's ruling
+ * on READ-J6 J4): the capacities of the Nervos DAO cells a party HOLDS after the transaction, its
+ * new deposit cells and its new withdrawal request cells, are added exactly: they are principal in
+ * cells it holds. A holder's deposits are added here, its request cells in `nervosDaoRequests`, and
+ * every place that states them reads these sums (What moved's deposit and request ends, the lede's
+ * deposit sentence). What a COMPLETED withdrawal pays is never added to them: it carries
+ * compensation and leaves the DAO; completed withdrawals are each their own step with its own
+ * amount, several of them counted, never added (`daoStepsOf`, the lede's withdrawal sentences). The
+ * lede's request sentence counts several requests ("asked to withdraw 2 Nervos DAO deposits") and
+ * states no sum; the figure's request end states their cells' sum ("2,000 CKB in 2 Nervos DAO
+ * cells"): the one counts, the other adds, and neither says another number.
  */
 export function nervosDaoDeposits(
   hash: string,
@@ -290,8 +296,10 @@ function largestFirst<V extends { amount: bigint; index: number }>(
  * pairs the deposit spent at input i with the request at output i, and the request's lock is free
  * (docs/DAO_CALCULATIONS.md), so the request cell may be another lock's than the deposit's. The
  * request's CKB is the consumed deposit cell's own, so whose it was is on chain:
- * - `held`: what each party's new request cells hold, and how many; each request action names its
- *   cell's owner and capacity (`daoStepOwners`, which refuses an owner who is no participant);
+ * - `held`: what each party's new request cells hold, added (the page's one rule on adding Nervos
+ *   DAO amounts, `nervosDaoDeposits`: cells it holds after the transaction), and how many; each
+ *   request action names its cell's owner and capacity (`daoStepOwners`, which refuses an owner who
+ *   is no participant);
  * - `gave`: what each party's consumed deposit cells held: its consumed Nervos DAO cells (the
  *   transaction's inputs) less the request cells its completed withdrawals consumed (each
  *   `withdraw_complete` names its cell's owner and capacity). Read only where the transaction made
