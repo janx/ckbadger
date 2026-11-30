@@ -313,7 +313,7 @@
               "typeHashType": "type",
               "typeProtocolName": "m-nft",
               "lockScriptName": null,
-              "typeScriptName": "M-NFT",
+              "typeScriptName": "m-NFT",
               "dataSize": 11,
               "createdAtBlock": 6716961,
               "matchedScriptKind": "lock"
@@ -337,7 +337,7 @@
               "typeHashType": "type",
               "typeProtocolName": "m-nft",
               "lockScriptName": null,
-              "typeScriptName": "M-NFT",
+              "typeScriptName": "m-NFT",
               "dataSize": 11,
               "createdAtBlock": 6716959,
               "matchedScriptKind": "lock"

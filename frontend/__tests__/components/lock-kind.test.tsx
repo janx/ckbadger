@@ -450,7 +450,7 @@ describe('the decision’s sentence form', () => {
 });
 
 // Lane P2's third round (item 14; review-p-logic-pages NOTE 1): a named lock's article follows the
-// name's first SOUND, not its first letter ("an RGB++ lock", "an M-NFT lock", "an xUDT lock", "a
+// name's first SOUND, not its first letter ("an RGB++ lock", "an m-NFT lock", "an xUDT lock", "a
 // JoyID lock", "a UniPass lock"): one small rule in the decision, read here over every name the
 // registry holds (docs/metadata/scripts/*.toml and protocols.toml). The table is the reading of
 // each name aloud; a name the registry gains fails until it is read here.
@@ -464,19 +464,20 @@ describe('the article follows the name’s first sound', () => {
       .flatMap((f) => namesIn(join(METADATA, 'scripts', f))),
     ...namesIn(join(METADATA, 'protocols.toml')),
   ]);
-  /** Each name read aloud: "an" before a vowel sound ("ar-G-B", "em", "ex", "eye", "oh"). */
+  /** Each name read aloud: "an" before a vowel sound ("ar-G-B", "em", "ess", "ex", "eye", "oh"). */
   const AN = new Set([
     'AlwaysSuccess',
     'Anyone-Can-Pay Lock',
     'EasyToDiscoverType',
     'iCKB Logic',
     'InputTypeProxyLock',
-    'M-NFT',
-    'M-NFT Class',
-    'M-NFT Issuer',
+    'm-NFT',
+    'm-NFT Class',
+    'm-NFT Issuer',
     'OMNI Lock',
     'OutputTypeProxyLock',
     'RGB++',
+    'sUDT',
     'xUDT',
   ]);
   /** "a" before a consonant sound: ".bit" ("dot"), "UDT" and "UniPass" ("you"), "wCKB" ("double-u"). */
@@ -527,7 +528,6 @@ describe('the article follows the name’s first sound', () => {
     'Nostr',
     'PW Lock',
     'Quantum-Resistant Lock',
-    'Simple UDT',
     'Single Use Lock',
     'Spore',
     'Spore Cluster',

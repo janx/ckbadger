@@ -589,10 +589,10 @@ describe('the rule on the live feeds', () => {
   it('folds transfers of different tokens of one standard into one run, naming the standard', () => {
     const runs = runsOf(feeds.token);
     expect(runs.map((r) => r.length)).toEqual(LIVE_TOKEN_RUNS);
-    // every row carries one code, Simple UDT (sUDT): the run's rows move different tokens
+    // every row carries one code, sUDT: the run's rows move different tokens
     for (const r of runs)
       expect(new Set(r.map((a) => a.recognizedTypes.map((t) => t.scriptName).join(' · ')))).toEqual(
-        new Set(['Simple UDT'])
+        new Set(['sUDT'])
       );
     const mixed = runs.find((r) => new Set(r.map((a) => tokensOf(a).join(','))).size > 1)!;
     expect(new Set(mixed.map((a) => tokensOf(a).join(',')))).toEqual(LIVE_TOKEN_MIXED);

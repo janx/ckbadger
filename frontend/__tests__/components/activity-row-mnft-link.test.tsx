@@ -60,7 +60,7 @@ const liveRow = (role: 'mnft_token' | null = 'mnft_token') =>
       {
         typeCodeHash: '0x2b24f0d644ccbdd77bbf86b27c8cca02efa0ad051e447c212636d9ee7acaaec9',
         typeHashType: 'type',
-        scriptName: 'M-NFT',
+        scriptName: 'm-NFT',
         scriptNameBy: null,
       },
     ],

@@ -102,7 +102,7 @@ export const ITEM_TYPE: Readonly<
   sudt: {
     typeCodeHash: '0x5e7a36a77e68eecc013dfa2fe6a23f3b6c344b04005808694ae6dd45eea4cfd5',
     typeHashType: 'type',
-    scriptName: 'Simple UDT',
+    scriptName: 'sUDT',
     scriptNameBy: null,
   },
   dao: {

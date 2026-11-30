@@ -5260,6 +5260,43 @@ async fn by_pair_xudt_binary_by_data2_is_xudt_by_another_reference() {
     assert!(json.get(format!("{xudt}:type")).is_none(), "{json}");
 }
 
+/// Lane I6 (wave C's board, ask 3; the owner's ruling): the registry writes `sUDT`, `m-NFT`,
+/// `m-NFT Class` and `m-NFT Issuer`. A family page answers its registry name and no other, so the
+/// old addresses (`/scripts/Simple UDT`, `/scripts/M-NFT…`) answer not found. The bundled
+/// registry alone, no chain.
+#[tokio::test]
+async fn the_four_renamed_families_answer_their_registry_names_and_not_the_old_ones() {
+    let store = test_store();
+    let result = run_label_import_bundled(store.as_ref(), "mainnet").unwrap();
+    assert!(result.errors.is_empty(), "{:?}", result.errors);
+    let app = create_router(test_config(store)).await;
+    let get = |path: String| {
+        let app = app.clone();
+        async move {
+            app.oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap()
+        }
+    };
+    for (path, name, family) in [
+        ("sUDT", "sUDT", "simple-udt"),
+        ("m-NFT", "m-NFT", "m-nft"),
+        ("m-NFT%20Class", "m-NFT Class", "m-nft-class"),
+        ("m-NFT%20Issuer", "m-NFT Issuer", "m-nft-issuer"),
+    ] {
+        let response = get(format!("/api/v1/scripts/{path}")).await;
+        assert_eq!(response.status(), StatusCode::OK, "/scripts/{path}");
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["name"], name, "{json}");
+        assert_eq!(json["familyId"], family, "{json}");
+    }
+    for old in ["Simple%20UDT", "M-NFT", "M-NFT%20Class", "M-NFT%20Issuer"] {
+        let response = get(format!("/api/v1/scripts/{old}")).await;
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "/scripts/{old}");
+    }
+}
+
 #[tokio::test]
 async fn test_bundled_mainnet_usdi_deployment_belongs_to_xudt_family() {
     let store = test_store();
