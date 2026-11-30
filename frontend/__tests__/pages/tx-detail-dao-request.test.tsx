@@ -17,6 +17,7 @@ import selfRequest from '@/__tests__/fixtures/tx-dao-request-self.json';
 import ickb from '@/__tests__/fixtures/tx-dao-request-ickb.json';
 import ickbLimitOrder from '@/__tests__/fixtures/tx-dao-request-ickb-limit-order.json';
 import dckb from '@/__tests__/fixtures/tx-dao-request-dckb.json';
+import ickbBesideWithdrawals from '@/__tests__/fixtures/tx-dao-request-ickb-beside-withdrawals.json';
 
 let mockTxHash = '';
 
@@ -150,6 +151,17 @@ describe('the lede beside a request into another lock’s cell and an item', () 
     render(<TransactionDetailPage />);
     expect(await lede()).toBe(
       '700,000 iCKB left ckb1…7cskl5zx: 0.0219 to ckb1…qs0q3akl, and 699,999 burnt. 199 CKB moved from ckb1…7cskl5zx to ckb1…qs0q3akl. ckb1…qset0fn7 asked to withdraw 7 Nervos DAO deposits.'
+    );
+  });
+
+  // main: "… 837,103 CKB moved from ckb1…qset0fn7 and ckb1…qs90vtph to ckb1…7cskl5zx. …" iCKB
+  // Logic's three deposit cells became WR Owned-Owner's request cells; what reached the user is the
+  // seven completed withdrawals' CKB and their compensation, which WR Owned-Owner's cells gave
+  it('an iCKB request beside completed withdrawals: who gave what reached the party (0xc5e0032f…0daf)', async () => {
+    serve(ickbBesideWithdrawals);
+    render(<TransactionDetailPage />);
+    expect(await lede()).toBe(
+      '300,098 iCKB left ckb1…7cskl5zx: 98.17 to ckb1…qs0q3akl, and 299,999 burnt. 837,103 CKB moved from ckb1…qset0fn7 to ckb1…7cskl5zx. ckb1…qset0fn7 asked to withdraw 3 Nervos DAO deposits. ckb1…qset0fn7 withdrew 7 Nervos DAO deposits, each with its compensation.'
     );
   });
 
