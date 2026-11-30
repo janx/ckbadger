@@ -303,6 +303,13 @@ export function ItemLife({
  * L, 6.1), each drawn with its exact value in its title (its fix round, READ-L L7: they were a plain
  * string). It draws its own paragraph (`data-role="history-sentence"`), or nothing.
  */
+/**
+ * The sentence's paragraph: running text on the measure, in the reading ink (R3, R4), its own (the
+ * measure gate reads it in this file; lane D6's whole-suite run: a class handed in by its callers
+ * was not seen).
+ */
+const SENTENCE = 'text-text text-body max-w-measure';
+
 export function CellLifeSentence({
   versions,
   noun,
@@ -310,7 +317,7 @@ export function CellLifeSentence({
 }: {
   versions: readonly ItemCellVersionRow[];
   noun: 'object' | 'token';
-  /** The paragraph's classes, its page's. */
+  /** Its page's spacing; the paragraph's own reading classes (`SENTENCE`) come after it and hold. */
   className?: string;
 }) {
   const first = versions[0],
@@ -354,7 +361,7 @@ export function CellLifeSentence({
   );
   if (versions.length === 1)
     return (
-      <p data-role="history-sentence" className={className}>
+      <p data-role="history-sentence" className={cn(className, SENTENCE)}>
         {state}
       </p>
     );
@@ -389,7 +396,7 @@ export function CellLifeSentence({
     .map((part) => `, its ${part} ${size(first, part)}`)
     .join('');
   return (
-    <p data-role="history-sentence" className={className}>
+    <p data-role="history-sentence" className={cn(className, SENTENCE)}>
       {state && <>{state} </>}
       {at} it held{' '}
       {lastPart ? (

@@ -648,7 +648,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
                 <CellLifeSentence
                   versions={history.data}
                   noun="token"
-                  className="text-text text-body max-w-measure mb-4 leading-relaxed"
+                  className="mb-4 leading-relaxed"
                 />
               )
             }
