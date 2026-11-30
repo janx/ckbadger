@@ -127,7 +127,8 @@ function BarCells({
         {...(part
           ? {
               role: 'img',
-              'aria-label': `${count.toLocaleString('en-US')} of ${part.release}’s ${part.releaseCount.toLocaleString('en-US')} nodes`,
+              // the release's count with its noun through the one plural rule (U-15)
+              'aria-label': `${count.toLocaleString('en-US')} of ${part.release}’s ${formatCount(part.releaseCount, 'node')}`,
             }
           : { 'aria-hidden': true })}
         className="bg-bar-track flex h-1.5"

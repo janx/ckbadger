@@ -486,11 +486,12 @@ describe('Network board (F2 charts)', () => {
     // the largest release: 39 + 6 + 4 + 3 = 52, the scale's top
     const head = segments(top[0], '0.210.0');
     expect(head.map((s) => s.count)).toEqual([39, 6, 4, 3]);
+    // the release's count and its noun one unit, through the one plural rule (a no-break space)
     expect(head.map((s) => s.name)).toEqual([
-      '39 of 0.210.0’s 52 nodes',
-      '6 of 0.210.0’s 52 nodes',
-      '4 of 0.210.0’s 52 nodes',
-      '3 of 0.210.0’s 52 nodes',
+      '39 of 0.210.0’s 52 nodes',
+      '6 of 0.210.0’s 52 nodes',
+      '4 of 0.210.0’s 52 nodes',
+      '3 of 0.210.0’s 52 nodes',
     ]);
     [0, 39, 45, 49].forEach((before, i) => expect(head[i].start).toBeCloseTo(pct(before), 9));
     head.forEach((s) => expect(s.length).toBeCloseTo(pct(s.count), 9));
@@ -504,8 +505,8 @@ describe('Network board (F2 charts)', () => {
     // a smaller release's builds are on the same track and the list's one scale, not their own
     const second = segments(top[1], '0.209.0');
     expect(second.map((s) => s.name)).toEqual([
-      '10 of 0.209.0’s 15 nodes',
-      '5 of 0.209.0’s 15 nodes',
+      '10 of 0.209.0’s 15 nodes',
+      '5 of 0.209.0’s 15 nodes',
     ]);
     [
       [0, 10],
