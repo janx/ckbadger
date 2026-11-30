@@ -592,13 +592,18 @@ complete, fees, transactionsCount, committedIn, transactions}`: the fees the blo
   zero bytes; `{"phase":"withdrawing","depositBlock":"<n>"}` for 8 other bytes, the block number
   of the deposit it withdraws (a withdrawal request's cell, phase 1). Absent from every cell whose
   type is not the Nervos DAO (its class is `cellType`, which stays `nervos-dao` in both phases), and
-  from the cellbase's null input. One reading decides it, the indexer's
-  (`DaoParser::parse_dao_state`, which the bulk build, the live DAO writer and the cell page read);
-  any other data length under the Nervos DAO type is a `500` naming the cell's out point. The
-  page pairs a withdrawing output with the deposit input at its index by it (the DAO's own
-  pairing). A committed transaction's outputs and a pool transaction's cells carry their data
-  already; a committed transaction's Nervos DAO input costs one more read of the node store (its
-  creating transaction, as `display` reads it), so the bound is one read per Nervos DAO input.
+  from the cellbase's null input. One function answers it (`dao_phase`): from the cell's data
+  where the route holds it (a committed transaction's outputs, a pool transaction's cells), by the
+  indexer's rule (`DaoParser::parse_dao_state`, which the bulk build, the live DAO writer and the
+  cell page read; any other data length under the Nervos DAO type is a `500` naming the cell's
+  out point); and for a committed transaction's consumed cell from the indexer's own record of it
+  (`dao_deposits` by a deposit's out point, `dao_by_withdraw_tx` by a request's, then its
+  deposit's record for the block: two or three point reads of the domain store), which the
+  indexer decided with the same rule and checked against the request's data. A consumed Nervos
+  DAO cell with no record, or with both, is a `500` naming its out point. No Nervos DAO cell costs
+  a read of its creating transaction from the node store (that read cost about 150 ms a cell: a
+  62-input request took 13 s). The page pairs a withdrawing output with the deposit input at its
+  index by it (the DAO's own pairing).
 - `?activity=true` (the detail's one parameter) adds `activity`: exactly what
   `/transactions/{hash}/activity` answers for the hash (a cellbase's too), read in the same
   request's view, so a committed transaction and its activity never disagree; `null` exactly

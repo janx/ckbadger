@@ -1,17 +1,22 @@
-//! Lane J6, second fix round: the transaction detail states each Nervos DAO cell's phase as its own
-//! data states it (RFC 0023, `docs/DAO_CALCULATIONS.md`): 8 zero bytes a deposit, 8 other bytes a
-//! withdrawing cell naming its deposit's block. The page pairs a withdrawing output with the deposit
-//! input at its index by it (the DAO's own pairing): with the class alone (`cellType:
-//! "nervos-dao"`), a deposit becoming a request reads like a withdrawing cell completed beside a new
-//! deposit of the same capacity at the same index. Both stand in one transaction here.
+//! Lane J6: the transaction detail states each Nervos DAO cell's phase (RFC 0023,
+//! `docs/DAO_CALCULATIONS.md`): a deposit, or a withdrawing cell naming its deposit's block. The page
+//! pairs a withdrawing output with the deposit input at its index by it (the DAO's own pairing):
+//! with the class alone (`cellType: "nervos-dao"`), a deposit becoming a request reads like a
+//! withdrawing cell completed beside a new deposit of the same capacity at the same index. Both stand
+//! in one transaction here.
+//!
+//! An output's phase is its own data's; a consumed cell's is the indexer's record of it (fourth
+//! round: reading each consumed cell's creating transaction from the node store cost about 150 ms a
+//! cell, 13 s on a 62-holder request), so no Nervos DAO input reads its creating transaction.
 use crate::common::*;
 use ckb_types::{
     bytes::Bytes,
-    core::{BlockBuilder, EpochNumberWithFraction, TransactionBuilder},
+    core::{BlockBuilder, BlockView, EpochNumberWithFraction, TransactionBuilder},
     packed,
     prelude::*,
 };
 use ckbadger_indexer::parser::registry::{ProtocolScript, PROTOCOL_REGISTRY};
+use ckbadger_store::keys::encode_outpoint;
 
 const CAPACITY: u64 = 20_000_000_000;
 
@@ -45,16 +50,33 @@ fn output(dao: bool, capacity: u64) -> packed::CellOutput {
         .build()
 }
 
-/// A block of three transactions: `deposits` creates a deposit cell, a withdrawing cell (of the
-/// deposit made at block 5) and a plain cell; `mixed` spends them: the deposit becomes a request
-/// at output 0 (its deposit's block, 7, in the data), the withdrawing cell is completed beside a
-/// NEW deposit of the same capacity at output 1, the plain cell pays; `bad` creates a cell under
-/// the Nervos DAO type whose data is 4 bytes.
-async fn dao_phase_fixture() -> (axum::Router, [u8; 32], [u8; 32], [u8; 32]) {
+fn block(number: u64, transactions: Vec<ckb_types::core::TransactionView>) -> BlockView {
+    BlockBuilder::default()
+        .number(number.pack())
+        .epoch(EpochNumberWithFraction::new(1, number, 1800).pack())
+        .transactions(transactions)
+        .build()
+}
+
+/// What the fixture leaves out, so a test can show what the route does without it.
+#[derive(Clone, Copy, PartialEq)]
+enum Fixture {
+    Whole,
+    /// The node store holds no creating transaction of `mixed`'s consumed cells.
+    NoCreatingTransactions,
+    /// The domain store holds no DAO record of the deposit `mixed` consumes.
+    NoDepositRecord,
+}
+
+/// Block 6: `deposits` creates a deposit cell, a withdrawing cell (of the deposit made at block 5)
+/// and a plain cell. Block 7: `mixed` spends them: the deposit becomes a request at output 0 (its
+/// data the deposit's block, 6), the withdrawing cell is completed beside a NEW deposit of the same
+/// capacity at output 1, the plain cell pays; `bad` creates a cell under the Nervos DAO type whose
+/// data is 4 bytes. The domain store holds the indexer's DAO records of every one of these cells.
+async fn dao_phase_fixture(fixture: Fixture) -> (axum::Router, [u8; 32], [u8; 32], [u8; 32]) {
     let store = test_store();
     seed_genesis_baseline(&store);
     let deposit_data = vec![0u8; 8];
-    let withdrawing_data = 5u64.to_le_bytes().to_vec();
     let deposits = TransactionBuilder::default()
         .outputs(vec![
             output(true, CAPACITY),
@@ -63,7 +85,7 @@ async fn dao_phase_fixture() -> (axum::Router, [u8; 32], [u8; 32], [u8; 32]) {
         ])
         .outputs_data(vec![
             Bytes::from(deposit_data.clone()).pack(),
-            Bytes::from(withdrawing_data.clone()).pack(),
+            Bytes::from(5u64.to_le_bytes().to_vec()).pack(),
             Bytes::new().pack(),
         ])
         .build();
@@ -86,7 +108,7 @@ async fn dao_phase_fixture() -> (axum::Router, [u8; 32], [u8; 32], [u8; 32]) {
             output(false, 10_000_000_000),
         ])
         .outputs_data(vec![
-            Bytes::from(7u64.to_le_bytes().to_vec()).pack(),
+            Bytes::from(6u64.to_le_bytes().to_vec()).pack(),
             Bytes::from(deposit_data.clone()).pack(),
             Bytes::new().pack(),
         ])
@@ -97,43 +119,47 @@ async fn dao_phase_fixture() -> (axum::Router, [u8; 32], [u8; 32], [u8; 32]) {
         .outputs_data(vec![Bytes::from(vec![1u8, 2, 3, 4]).pack()])
         .build();
     let bad_hash: [u8; 32] = bad.hash().unpack();
-    let block = BlockBuilder::default()
-        .number(7u64.pack())
-        .epoch(EpochNumberWithFraction::new(1, 0, 1800).pack())
-        .transaction(deposits)
-        .transaction(mixed)
-        .transaction(bad)
-        .build();
-    let block_hash: [u8; 32] = block.hash().unpack();
-    let chain = seed_ckb_chain(&[block]);
+    let block6 = block(6, vec![deposits]);
+    let block7 = block(7, vec![mixed, bad]);
+    let hashes: Vec<[u8; 32]> = [&block6, &block7]
+        .iter()
+        .map(|b| b.hash().unpack())
+        .collect();
+    let chain = if fixture == Fixture::NoCreatingTransactions {
+        seed_ckb_chain(&[block7])
+    } else {
+        seed_ckb_chain(&[block6, block7])
+    };
     let mut batch = StoreBatch::new(store.as_ref());
-    batch.put_block_header(
-        7,
-        &CachedBlockHeader {
-            hash: block_hash.to_vec(),
-            timestamp: 1_700_000_000_000,
-            epoch_number: 1,
-            epoch_index: 0,
-            epoch_length: 1800,
-            dao: vec![0; 32],
-            transactions_count: 3,
-            uncles_count: 0,
-            proposals_count: 0,
-            compact_target: 0x1e083126,
-            miner_lock_hash: None,
-            cycles: None,
-            chain_time_ms: 1_700_000_000_000,
-        },
-    );
-    for (index, (hash, inputs, outputs)) in
-        [(deposits_hash, 0, 3), (mixed_hash, 3, 3), (bad_hash, 0, 1)]
-            .into_iter()
-            .enumerate()
-    {
-        batch.put_tx_hash_map(&hash, 7, index as i32);
+    for (number, hash, count) in [(6, hashes[0], 1), (7, hashes[1], 2)] {
+        batch.put_block_header(
+            number,
+            &CachedBlockHeader {
+                hash: hash.to_vec(),
+                timestamp: 1_700_000_000_000,
+                epoch_number: 1,
+                epoch_index: number as i32,
+                epoch_length: 1800,
+                dao: vec![0; 32],
+                transactions_count: count,
+                uncles_count: 0,
+                proposals_count: 0,
+                compact_target: 0x1e083126,
+                miner_lock_hash: None,
+                cycles: None,
+                chain_time_ms: 1_700_000_000_000,
+            },
+        );
+    }
+    for (block, index, hash, inputs, outputs) in [
+        (6, 0, deposits_hash, 0, 3),
+        (7, 0, mixed_hash, 3, 3),
+        (7, 1, bad_hash, 0, 1),
+    ] {
+        batch.put_tx_hash_map(&hash, block, index);
         batch.put_tx_index(
-            7,
-            index as i32,
+            block,
+            index,
             &TxIndexEntry {
                 tx_hash: hash,
                 is_cellbase: false,
@@ -160,24 +186,49 @@ async fn dao_phase_fixture() -> (axum::Router, [u8; 32], [u8; 32], [u8; 32]) {
         udt_amount: None,
         data_hash: None,
     };
-    // `deposits`' cells are consumed by `mixed` at (7, 1); `mixed`'s by a transaction at (8, 0)
+    // `deposits`' cells are consumed by `mixed` at (7, 0); `mixed`'s and `bad`'s at (8, 0)
     for (i, (dao, capacity)) in [(true, CAPACITY), (true, CAPACITY), (false, 10_000_000_000)]
         .into_iter()
         .enumerate()
     {
-        let size = if dao { 8 } else { 0 };
-        batch.put_consumed_cell(
-            &deposits_hash,
-            i as i16,
-            &cell(dao, capacity, size),
-            7,
-            7,
-            1,
-        );
-        batch.put_consumed_cell(&mixed_hash, i as i16, &cell(dao, capacity, size), 7, 8, 0);
+        let c = cell(dao, capacity, if dao { 8 } else { 0 });
+        batch.put_consumed_cell(&deposits_hash, i as i16, &c, 6, 7, 0);
+        batch.put_consumed_cell(&mixed_hash, i as i16, &c, 7, 8, 0);
     }
     batch.put_consumed_cell(&bad_hash, 0, &cell(true, CAPACITY, 4), 7, 8, 0);
     seed_tx_at(&mut batch, &[0x99; 32], 8, 0);
+    // the indexer's DAO records: a deposit by its out point, a request by its own
+    let record = |block: i64, status: i16| DaoDepositCacheEntry {
+        capacity: CAPACITY as i64,
+        occupied_capacity: 10_200_000_000,
+        deposit_block_number: block,
+        deposit_timestamp: 1_700_000_000_000,
+        lock_script_hash: vec![0x33; 32],
+        deposit_ar: 10_000_000_000_000_000,
+        status,
+        withdraw_request_tx: None,
+        withdraw_request_output_index: None,
+        withdraw_request_block: None,
+        withdraw_request_ar: None,
+        withdraw_request_occupied_capacity: None,
+        withdraw_block: None,
+        withdraw_tx: None,
+        withdraw_to_output_index: None,
+        compensation: None,
+        deposit_chain_time_ms: 1_700_000_000_000,
+    };
+    // deposits:1 is the request of a deposit made at block 5, completed by `mixed`
+    let earlier = encode_outpoint(&[0xd5; 32], 0);
+    batch.put_dao_deposit(&earlier, &record(5, 2));
+    batch.put_dao_by_withdraw_tx(&deposits_hash, 1, &earlier);
+    // deposits:0, made at block 6, asked to withdraw by `mixed` at output 0
+    if fixture != Fixture::NoDepositRecord {
+        let deposit = encode_outpoint(&deposits_hash, 0);
+        batch.put_dao_deposit(&deposit, &record(6, 1));
+        batch.put_dao_by_withdraw_tx(&mixed_hash, 0, &deposit);
+    }
+    // mixed:1, the new deposit
+    batch.put_dao_deposit(&encode_outpoint(&mixed_hash, 1), &record(7, 0));
     batch.commit().unwrap();
     let app = create_router(test_config_with_ckb_db_path(
         store.clone(),
@@ -193,29 +244,18 @@ fn detail(hash: &[u8; 32]) -> String {
     format!("/transactions/0x{}/detail", hex::encode(hash))
 }
 
-#[tokio::test]
-async fn transaction_detail_states_each_nervos_dao_cells_phase_from_its_data() {
-    let (app, deposits, mixed, _) = dao_phase_fixture().await;
+fn withdrawing(block: &str) -> serde_json::Value {
+    serde_json::json!({ "phase": "withdrawing", "depositBlock": block })
+}
+
+/// `mixed`'s cells: inputs from the indexer's records, outputs from the transaction's data.
+fn assert_mixed_phases(body: &serde_json::Value) {
     let deposit = serde_json::json!({ "phase": "deposit" });
-    let withdrawing =
-        |block: &str| serde_json::json!({ "phase": "withdrawing", "depositBlock": block });
-
-    // a deposit and a withdrawing cell created; a plain cell has no phase (absent, not null)
-    let (status, body) = get_json(&app, &detail(&deposits)).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["outputs"][0]["daoPhase"], deposit, "{body}");
-    assert_eq!(body["outputs"][1]["daoPhase"], withdrawing("5"));
-    assert!(body["outputs"][2].get("daoPhase").is_none(), "{body}");
-
-    // a request beside a completed withdrawal and a new deposit of the same capacity at a paired
-    // index: the inputs read from the cells' own data, the outputs from the transaction's
-    let (status, body) = get_json(&app, &detail(&mixed)).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["inputs"][0]["daoPhase"], deposit, "{body}");
-    assert_eq!(body["inputs"][1]["daoPhase"], withdrawing("5"));
+    assert_eq!(body["inputs"][1]["daoPhase"], withdrawing("5"), "{body}");
     assert!(body["inputs"][2].get("daoPhase").is_none(), "{body}");
-    assert_eq!(body["outputs"][0]["daoPhase"], withdrawing("7"));
-    assert_eq!(body["outputs"][1]["daoPhase"], deposit);
+    assert_eq!(body["outputs"][0]["daoPhase"], withdrawing("6"), "{body}");
+    assert_eq!(body["outputs"][1]["daoPhase"], deposit, "{body}");
     assert!(body["outputs"][2].get("daoPhase").is_none(), "{body}");
     // the class is unchanged: every Nervos DAO cell is "nervos-dao" whatever its phase
     for side in ["inputs", "outputs"] {
@@ -226,8 +266,54 @@ async fn transaction_detail_states_each_nervos_dao_cells_phase_from_its_data() {
 }
 
 #[tokio::test]
+async fn transaction_detail_states_each_nervos_dao_cells_phase() {
+    let (app, deposits, mixed, _) = dao_phase_fixture(Fixture::Whole).await;
+
+    // a deposit and a withdrawing cell created; a plain cell has no phase (absent, not null)
+    let (status, body) = get_json(&app, &detail(&deposits)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["outputs"][0]["daoPhase"],
+        serde_json::json!({ "phase": "deposit" })
+    );
+    assert_eq!(body["outputs"][1]["daoPhase"], withdrawing("5"));
+    assert!(body["outputs"][2].get("daoPhase").is_none(), "{body}");
+
+    // a request beside a completed withdrawal and a new deposit of the same capacity at a paired
+    // index
+    let (status, body) = get_json(&app, &detail(&mixed)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_mixed_phases(&body);
+}
+
+/// The cost (fourth round): a consumed Nervos DAO cell's phase reads no creating transaction from
+/// the node store. The node store here holds none of `mixed`'s consumed cells' creating
+/// transactions, so a read of one fails the route ("missing CKB RocksDB input transaction"); the
+/// detail answers every phase from the indexer's records.
+#[tokio::test]
+async fn a_consumed_nervos_dao_cells_phase_reads_no_creating_transaction() {
+    let (app, _, mixed, _) = dao_phase_fixture(Fixture::NoCreatingTransactions).await;
+    let (status, body) = get_json(&app, &detail(&mixed)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_mixed_phases(&body);
+}
+
+#[tokio::test]
+async fn a_consumed_nervos_dao_cell_the_store_does_not_record_is_refused() {
+    let (app, deposits, mixed, _) = dao_phase_fixture(Fixture::NoDepositRecord).await;
+    let (status, body) = get_json(&app, &detail(&mixed)).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
+    let message = body["message"].as_str().unwrap();
+    assert!(
+        message.contains(&format!("0x{}:0", hex::encode(deposits)))
+            && message.contains("neither as a deposit nor as a withdrawal request"),
+        "{message}"
+    );
+}
+
+#[tokio::test]
 async fn transaction_detail_refuses_a_nervos_dao_cell_whose_data_is_not_8_bytes() {
-    let (app, _, _, bad) = dao_phase_fixture().await;
+    let (app, _, _, bad) = dao_phase_fixture(Fixture::Whole).await;
     let (status, body) = get_json(&app, &detail(&bad)).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body}");
     let message = body["message"].as_str().unwrap();
