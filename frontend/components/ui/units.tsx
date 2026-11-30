@@ -891,11 +891,15 @@ export function labelled(label: ReactNode, value: ReactNode, tone?: string): Rea
   // a label of words in an ink of its own (`tone`, a class): each part of it in that ink
   const inked = (text: ReactNode) =>
     tone === undefined ? text : <span className={tone}>{text}</span>;
+  // its strings drawn through the helper, a mark in them held (lane C6's second fix round, T9: the
+  // gate trusts this helper, which drew them raw)
+  const drawn = (text: ReactNode) => (typeof text === 'string' ? unitText(text) : text);
   return (
     <>
-      {words > 0 && inked((label as string).slice(0, words))}
+      {words > 0 && inked(drawn((label as string).slice(0, words)))}
       <span data-fact-hold="" className={ITEM}>
-        {words > 0 ? inked((label as string).slice(words)) : inked(label)} {value}
+        {words > 0 ? inked(drawn((label as string).slice(words))) : inked(drawn(label))}{' '}
+        {drawn(value)}
       </span>
     </>
   );

@@ -42,8 +42,16 @@ const DRAWN_BY = new Set(['unitText', 'unitNode', 'closedBy', 'factList', 'label
 const SPACED_MARK = /(^| )[·–]( |$)| \/ /;
 const NBSP_MARK = /\u00a0[·–]|[·–]\u00a0/;
 
+/** The marks JSX text may write as entities (lane C6's second fix round, T9). */
+const ENTITIES: [RegExp, string][] = [
+  [/&middot;|&#183;|&#x[bB]7;/g, '·'],
+  [/&ndash;|&#8211;|&#x2013;/g, '–'],
+  [/&nbsp;|&#160;|&#x[aA]0;/g, '\u00a0'],
+];
+
 /** The text JSX renders for a JsxText (Babel's cleanJSXElementLiteralChild, which TS shares). */
 function cook(raw: string): string {
+  raw = ENTITIES.reduce((text, [entity, mark]) => text.replace(entity, mark), raw);
   const lines = raw.split(/\r\n|\n|\r/);
   let lastNonEmpty = 0;
   lines.forEach((l, i) => {
@@ -78,6 +86,9 @@ function rawMarks(e: ts.Expression, file: ts.SourceFile, libMarked: ReadonlySet<
     return SPACED_MARK.test(t.replace(/\$\{[^}]*\}/g, 'x')) ? [e.getText(file)] : [];
   }
   if (ts.isParenthesizedExpression(e)) return rawMarks(e.expression, file, libMarked);
+  // an array child (`{[a, ' · ', b]}`): each of its elements (T9)
+  if (ts.isArrayLiteralExpression(e))
+    return e.elements.flatMap((el) => rawMarks(el as ts.Expression, file, libMarked));
   if (ts.isConditionalExpression(e))
     return [...rawMarks(e.whenTrue, file, libMarked), ...rawMarks(e.whenFalse, file, libMarked)];
   if (ts.isBinaryExpression(e)) {
@@ -101,9 +112,33 @@ function rawMarks(e: ts.Expression, file: ts.SourceFile, libMarked: ReadonlySet<
       return SPACED_MARK.test(e.arguments[0].text)
         ? [`.join(${e.arguments[0].getText(file)})`]
         : [];
+    // a join by a constant of the file (`.join(SEP)`, T9)
+    if (name === 'join' && e.arguments[0] && ts.isIdentifier(e.arguments[0])) {
+      const value = constantOf(e.arguments[0].text, file);
+      return value !== null && SPACED_MARK.test(value) ? [`.join(${e.arguments[0].text})`] : [];
+    }
     if (libMarked.has(name)) return [`${name}(…)`];
   }
   return [];
+}
+
+/** The string a `const` of the file is initialised with, or null (T9). */
+function constantOf(name: string, file: ts.SourceFile): string | null {
+  let found: string | null = null;
+  const visit = (n: ts.Node) => {
+    if (
+      found === null &&
+      ts.isVariableDeclaration(n) &&
+      ts.isIdentifier(n.name) &&
+      n.name.text === name &&
+      n.initializer &&
+      ts.isStringLiteralLike(n.initializer)
+    )
+      found = n.initializer.text;
+    ts.forEachChild(n, visit);
+  };
+  visit(file);
+  return found;
 }
 
 /**
@@ -409,6 +444,20 @@ describe('the separator gate reads the AST exactly (self-tests: each shape it re
         `<p><Facts>a<Separator /> named <Link><Facts>b<Separator /> c</Facts></Link></Facts></p>`
       )
     ).toEqual([]);
+  });
+
+  // lane C6's second fix round, T9: three shapes the gate did not see
+  it('finds a mark written as an entity, an array child, and a join by a constant (T9)', () => {
+    expect(scan(`<p>blocks &middot; uncles</p>`)).toEqual(['text: blocks · uncles']);
+    expect(scan(`<p>blocks &#183; uncles</p>`)).toEqual(['text: blocks · uncles']);
+    expect(scan(`<p>{a} &ndash; {b}</p>`)).toEqual(['text: –']);
+    expect(scan(`<p>{[a, ' · ', b]}</p>`)).toEqual(['child:  · ']);
+    const joined = findings(parse(`const SEP = ' · ';\nconst x = (<p>{parts.join(SEP)}</p>);`)).map(
+      (f) => f.replace(/^\d+ /, '')
+    );
+    expect(joined).toEqual(['child: .join(SEP)']);
+    // a constant with no mark joins nothing the rule reads
+    expect(findings(parse(`const SEP = ', ';\nconst x = (<p>{parts.join(SEP)}</p>);`))).toEqual([]);
   });
 
   it('finds a lib function that writes a mark drawn raw, and a no-break space beside a mark', () => {

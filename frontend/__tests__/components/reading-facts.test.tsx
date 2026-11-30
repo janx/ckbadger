@@ -847,3 +847,21 @@ describe('Facts: a piece keeps its node when a condition changes the run', () =>
     expect(container.querySelector('a')).toBe(node);
   });
 });
+
+// lane C6's second fix round, T9 (READ-C6-FIX): `labelled` is trusted by the separator gate (its
+// strings drawn by the helper), so it draws its strings through the helper: a mark in its label's
+// words or in a value given as a string is held, never drawn raw
+describe('labelled draws its strings through the helper', () => {
+  it('holds a mark in its label’s words and in a string value', () => {
+    const { container } = render(
+      <p>{factList([labelled('fee · paid by the sender', '1 · 2 CKB'), 'next'])}</p>
+    );
+    const held = [...container.querySelectorAll('[data-separator]')].map((el) =>
+      el.textContent!.replace(/ /g, ' ')
+    );
+    expect(held).toEqual(expect.arrayContaining(['e ·', '1 ·']));
+    expect(container.textContent!.replace(/ /g, ' ')).toBe(
+      'fee · paid by the sender 1 · 2 CKB · next'
+    );
+  });
+});
