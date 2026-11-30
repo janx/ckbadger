@@ -47,6 +47,7 @@ import {
 } from '@/components/charts/chart-axis';
 import { getChartDescription } from '@/components/charts/chart-calculation-descriptions';
 import { NBSP } from '@/components/charts/dense-series';
+import { COLUMN_LEAST_POINTS } from '@/lib/dense-columns';
 import { chartAxisFormat, unitAfter, withUnit } from '@/lib/format-unit';
 import { formatCount, groupCount } from '@/lib/format-count';
 import { exactUnsignedInteger } from '@/lib/exact-integer';
@@ -384,8 +385,8 @@ const DetailBody = memo(function DetailBody({
         ? bucketName(label, xUnit)
         : label;
   // Lane X (the closing review's P1-5; the owner's ruling (b) on board 3, ask 6): a page that opts
-  // in draws its figures by pixel column where they hold more points than the plot has columns;
-  // a column names its points in the page's words, "#2,000 – #2,012 · 13 epochs"
+  // in draws its figures by pixel column where every column of the plot holds at least four points
+  // (lane B6); a column names its points in the page's words, "#2,000 – #2,012 · 13 epochs"
   const columnNoun = style === 'epoch' ? 'epoch' : style === 'date' ? 'day' : null;
   if (definition.denseColumns && columnNoun === null)
     throw new Error(`${definition.slug}: a column of points is a run of epochs or of days`);
@@ -432,9 +433,17 @@ const DetailBody = memo(function DetailBody({
   const help = (
     <HelpPopover label="How to read and zoom this chart" align="end">
       {/* C10: the readout row under the chart already says "tap or hover". */}
-      {/* a page drawn by column says what a column holds, in the chain's words (fix round, X7) */}
+      {/* a page drawn by column says what a column holds, in the chain's words (fix round, X7);
+          a page with a range draws by column only where every column of its plot would hold four
+          days or more (never on 30 d), so its help states that rule, and that it is the whole
+          figure that changes (lane B6; fix round, READ-B6 B3: no widths, which move as days accrue) */}
       {definition.denseColumns && columnNoun !== null
-        ? `A column of each figure holds several ${columnNoun}s: its band runs ${definition.denseColumns.band}, its line through their median. The line under a figure reads the column under the pointer, how many ${columnNoun}s and from which to which; select it to keep it there, select it again to let it go.`
+        ? hasDatedHistory
+          ? // its count one unit (the unit gate)
+            unitText(
+              `The line under the chart reads one ${columnNoun}. Where every column of the plot would hold ${formatCount(COLUMN_LEAST_POINTS, columnNoun)} or more, the whole figure is drawn by column instead: a column’s band runs ${definition.denseColumns.band} and its line through their median, and the line under the chart reads the column under the pointer: how many ${columnNoun}s and from which to which. Select it to keep it there, select it again to let it go.`
+            )
+          : `A column of each figure holds several ${columnNoun}s: its band runs ${definition.denseColumns.band}, its line through their median. The line under a figure reads the column under the pointer, how many ${columnNoun}s and from which to which; select it to keep it there, select it again to let it go.`
         : `The line under the chart reads one ${style === 'date' ? 'day' : 'point'}: select it to keep it there, select it again to let it go.`}{' '}
       Or focus the chart and use ← and → to step through; Esc returns to the latest reading.
       {hasDatedHistory && ' 30 d, 90 d and 1 y zoom to the most recent days.'}

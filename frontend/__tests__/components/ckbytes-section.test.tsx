@@ -6,6 +6,10 @@
 // siblings "Knowledge" and "Free", lane V's fix round), its note "… in DAO cells, … of it
 // withdrawing", so the deposit cells' figure below reads as the rest. The bar's accessible name
 // and the allocation's error name the three parts by their labels.
+// Re-pinned on purpose again (lane A6, A6-2: the owner's ruling on board 11's ask 2, as
+// recommended): the note says the two kinds of DAO cell, "… in deposit cells, … in withdrawing
+// cells" (the DAO cells' whole capacity cut like their free part on most days, the same figure
+// twice in one line); the deposit cells' figure is the DAO block's below, cut.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { act, fireEvent, render, screen, waitFor, within } from '@/__tests__/utils/test-utils';
@@ -356,8 +360,9 @@ describe('CkbytesSection', () => {
     expect(document.querySelector('[data-legend="Free in the DAO"]')).toHaveTextContent(
       // compact, cut (R5, re-pinned on purpose: the DAO's free part was 8.22B, rounded up); re-pinned
       // on purpose (lane V, V2): the name and the note's words (it was "DAO free8.21B CKB16.47% ·
-      // 8.22B in all DAO cells")
-      'Free in the DAO8.21B CKB16.47% · 8.22B in DAO cells, 91.63M of it withdrawing'
+      // 8.22B in all DAO cells"); re-pinned on purpose (lane A6, A6-2): the note's two kinds of
+      // cell (it was "· 8.22B in DAO cells, 91.63M of it withdrawing")
+      'Free in the DAO8.21B CKB16.47% · 8.12B in deposit cells, 91.63M in withdrawing cells'
     );
   });
 
@@ -408,12 +413,15 @@ describe('CkbytesSection', () => {
   });
 
   // Polish lane V (V2, the owner's ruling on board 8's ask 6): the page gave three DAO totals with
-  // no word on why they differ (the DAO cells' free part, all DAO cells, the deposit cells), and
-  // "DAO free" beside "Free" read as "free of the DAO". The part is "Free in the DAO"; its note
-  // says the DAO cells' whole capacity and how much of it is withdrawing, both from the allocation's
-  // one block, so the DAO block's "in deposit cells" below reads as the rest (here 8.22B − 91.63M is
-  // the DAO statistics fixture's 8,128,895,616.43799700 in deposit cells).
-  it('names the DAO part Free in the DAO, and says how much of the DAO cells is withdrawing', async () => {
+  // no word on why they differ, and "DAO free" beside "Free" read as "free of the DAO": the part is
+  // "Free in the DAO". Lane A6 (A6-2, the owner's ruling on board 11's ask 2, as recommended): its
+  // note said the DAO cells' whole capacity, which differs from their free part by the cells'
+  // occupied capacity only (2.28M CKB on mainnet) and so read as the same figure on most days; the
+  // note now says the two kinds of DAO cell, each by its capacity at the allocation's one block:
+  // the deposit cells (the DAO cells less the withdrawing ones, from the one row) and the
+  // withdrawing cells. Re-pinned on purpose and renamed (it was "… and says how much of the DAO
+  // cells is withdrawing", its note "16.47% · 8.22B in DAO cells, 91.63M of it withdrawing").
+  it('names the DAO part Free in the DAO, and says what its deposit cells and its withdrawing cells hold', async () => {
     render(<CkbytesSection />);
     await screen.findByRole('img', {
       name: 'Knowledge 0.30 percent, Free 83.21 percent, Free in the DAO 16.47 percent',
@@ -422,37 +430,56 @@ describe('CkbytesSection', () => {
     const [label, amount, note] = Array.from(dao.children[1].children) as HTMLElement[];
     expect(label).toHaveTextContent(/^Free in the DAO$/);
     expect(amount).toHaveTextContent(/^8\.21B CKB$/);
-    expect(note).toHaveTextContent(/^16\.47% · 8\.22B in DAO cells, 91\.63M of it withdrawing$/);
-    // its two clauses are units of its line: on a phone the note breaks after the comma, never
-    // between "of it" and "withdrawing" (the first build left `withdrawing` alone on a line at 390)
+    expect(note).toHaveTextContent(
+      /^16\.47% · 8\.12B in deposit cells, 91\.63M in withdrawing cells$/
+    );
+    // its two clauses are units of its line: on a phone the note breaks after the comma (lane V)
     const clauses = Array.from(note.children) as HTMLElement[];
     expect(clauses.map((c) => c.textContent)).toEqual([
-      '16.47% · 8.22B in DAO cells,',
-      '91.63M of it withdrawing',
+      '16.47% · 8.12B in deposit cells,',
+      '91.63M in withdrawing cells',
     ]);
     for (const clause of clauses) expect(clause).toHaveClass('inline-block', 'max-w-full');
-    // the two compact figures are the served DAO cells and withdrawing part, cut (R5), each with
-    // its exact amount in its title
-    const [cells, withdrawing] = Array.from(note.querySelectorAll('[data-ckb-amount]'));
-    expect(cells).toHaveAttribute('title', '8,220,525,616.437997 CKB');
+    // the two compact figures, cut (R5), each exact in its title: the deposit cells are the DAO
+    // cells less the withdrawing ones, to the shannon (822,052,561,643,799,700 − 9,163,000,000,000,000)
+    const [deposits, withdrawing] = Array.from(note.querySelectorAll('[data-ckb-amount]'));
+    expect(deposits).toHaveAttribute('title', '8,128,895,616.437997 CKB');
     expect(withdrawing).toHaveAttribute('title', '91,630,000 CKB');
-    // one word for one thing: the page no longer says "DAO free" or "all DAO cells"
-    expect(document.body).not.toHaveTextContent(/DAO free|all DAO cells/);
+    // one word for one thing: the page no longer says "DAO free", "all DAO cells", "in DAO cells"
+    // or "of it withdrawing"
+    expect(document.body).not.toHaveTextContent(
+      /DAO free|all DAO cells|in DAO cells|of it withdrawing/
+    );
     // its accessible name begins with its label, a word apart from the figures
     expect(
       screen.getByRole('button', {
-        name: /^Free in the DAO .+ in DAO cells, .+ of it withdrawing$/,
+        name: /^Free in the DAO .+ in deposit cells, .+ in withdrawing cells$/,
       })
     ).toBe(dao);
   });
 
-  // Polish lane V's fix round (READ-V V1): what the page prints on most days. The fixture above
-  // straddles a step of the cut (8.21B / 8.22B); on mainnet the DAO cells' free part and their
-  // whole capacity differ by the cells' occupied capacity (2.28M CKB, 0.025 %), so the two cut
-  // figures read alike whenever both sit in one 10M step: this is the live allocation of
-  // #21,135,641 (2026-11-29). Both read 9.11B; each is exact in its title; the share is said once.
-  // The words are the owner's ruling (board 8, ask 6); the alike figures are put to him.
-  it('prints the live picture: the DAO cells and their free part cut alike, each exact in its title', async () => {
+  // The deposit cells' figure is the DAO block's "in deposit cells" below it, cut the same way: the
+  // block prints the deposit cells exact from /dao/statistics, the note cuts the same amount from
+  // the allocation's row (the same DAO aggregate row in the store; at one block, one amount).
+  it('writes the deposit cells’ figure as the DAO block below writes it, cut', async () => {
+    render(<CkbytesSection />);
+    const block = await within(screen.getByTestId('home-dao')).findByTestId('home-dao-deposited');
+    expect(block).toHaveTextContent('8,128,895,616.43799700 CKB');
+    const note = document.querySelector('[data-legend="Free in the DAO"]')!.children[1]
+      .children[2] as HTMLElement;
+    const deposits = note.querySelector('[data-ckb-amount]')!;
+    expect(deposits).toHaveTextContent(/^8\.12B$/);
+    // the same amount: the block's exact figure is the title's, written to its eight decimals
+    expect(deposits.getAttribute('title')).toBe('8,128,895,616.437997 CKB');
+    expect(block.textContent!.replace(/0+ CKB$/, ' CKB')).toBe(deposits.getAttribute('title'));
+  });
+
+  // Lane A6 (A6-2): what the page prints now, on the live allocation of #21,135,641 (2026-11-29),
+  // where lane V's note read "18.20% · 9.11B in DAO cells, 860.33M of it withdrawing" beside "Free
+  // in the DAO 9.11B CKB" (the DAO cells and their free part cut alike, as on about three days in
+  // four). No figure stands twice in the line; each is exact in its title. Replaces lane V's
+  // live-case test ("… the DAO cells and their free part cut alike, each exact in its title").
+  it('prints the live picture: no figure twice in the DAO line, each exact in its title', async () => {
     serveAllocation({
       blockNumber: 21_135_641,
       circulating: '5009036118278243319',
@@ -468,15 +495,17 @@ describe('CkbytesSection', () => {
     });
     const dao = document.querySelector('[data-legend="Free in the DAO"]') as HTMLElement;
     expect(dao).toHaveTextContent(
-      /^Free in the DAO9\.11B CKB18\.20% · 9\.11B in DAO cells, 860\.33M of it withdrawing$/
+      /^Free in the DAO9\.11B CKB18\.20% · 8\.25B in deposit cells, 860\.33M in withdrawing cells$/
     );
+    const figures = Array.from(dao.querySelectorAll('[data-ckb-amount]'));
+    expect(figures.map((f) => f.textContent)).toEqual(['9.11B', '8.25B', '860.33M']);
     expect(dao.textContent!.match(/18\.20%/g)).toHaveLength(1);
-    const [free, cells, withdrawing] = Array.from(dao.querySelectorAll('[data-ckb-amount]'));
-    expect(free).toHaveTextContent(/^9\.11B$/);
-    expect(cells).toHaveTextContent(/^9\.11B$/);
-    expect(free).toHaveAttribute('title', '9,117,192,414.8075016 CKB');
-    expect(cells).toHaveAttribute('title', '9,119,471,422.8075016 CKB');
-    expect(withdrawing).toHaveAttribute('title', '860,331,632.20356106 CKB');
+    expect(figures.map((f) => f.getAttribute('title'))).toEqual([
+      '9,117,192,414.8075016 CKB',
+      // 9,119,471,422.8075016 in DAO cells less 860,331,632.20356106 withdrawing
+      '8,259,139,790.60394054 CKB',
+      '860,331,632.20356106 CKB',
+    ]);
   });
 
   it('fails fast when the withdrawing part is more than the DAO cells hold', async () => {
@@ -636,7 +665,8 @@ describe('CkbytesSection', () => {
     expect(dao).not.toHaveTextContent('2,578,825');
     expect(dao).not.toHaveTextContent(/Avg deposit/i);
     // the readability plan's P3: the figure says what it counts, the deposit cells (requests under
-    // way apart; the allocation's "Free in the DAO" and "in DAO cells" are the other two)
+    // way apart; the allocation's "Free in the DAO" and its note's two kinds of cell, lane A6, are
+    // the others)
     expect(dao).toHaveTextContent(/^Nervos DAOin deposit cells/);
     // re-pinned on purpose (lists lane P3, the link-look gate): a way onward, its arrow the look's
     expect(within(dao).getByRole('link', { name: /^DAO details/ })).toHaveAttribute(
@@ -730,12 +760,13 @@ describe('CkbytesSection allocation highlight', () => {
 
   it('highlights the segment of a hovered legend item', async () => {
     const { seg } = await renderBar();
-    // re-pinned on purpose (lane V, V2): the DAO part's name and its note's words
+    // re-pinned on purpose (lane V, V2): the DAO part's name and its note's words; re-pinned on
+    // purpose (lane A6, A6-2): the note's two kinds of cell
     const dao = legend(/^Free in the DAO/);
     fireEvent.pointerEnter(dao);
     expectHighlighted(seg, 'dao');
     expect(dao).toHaveTextContent(
-      'Free in the DAO8,218,243,616.43799700 CKB16.47% · 8.22B in DAO cells, 91.63M of it withdrawing'
+      'Free in the DAO8,218,243,616.43799700 CKB16.47% · 8.12B in deposit cells, 91.63M in withdrawing cells'
     );
     fireEvent.pointerLeave(dao);
     expectNoHighlight(seg);

@@ -1,16 +1,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@/__tests__/utils/test-utils';
-import { stubChartWidth } from '@/__tests__/utils/chart-width';
+import { stubChartWidth, stubPointerEvents } from '@/__tests__/utils/chart-width';
 import { rects, roundedRects } from '@/__tests__/utils/square-corners';
 import {
   allTextLines,
   expectApart,
   expectInside,
+  meets,
   rectBox,
   textLines,
   viewBox,
+  type Box,
 } from '@/__tests__/utils/svg-text-boxes';
-import { VmLaneTimeline } from '@/components/hardforks/vm-lane-timeline';
+import { VmLaneTimeline, laneDotRows, laneMarks } from '@/components/hardforks/vm-lane-timeline';
 import producer from '@/__tests__/fixtures/network-api-producer/hardforks-deployments.json';
 import type { HardforkHashTypeLaneF2 } from '@/lib/api';
 import {
@@ -424,12 +426,12 @@ describe('VmLaneTimeline', () => {
     }
   });
 
-  // Polish lane H3: with every binding on it the type lane is dense (325 dots on mainnet, where
-  // there were 73), and a dot drawn later covers an earlier one in its row: a tapped version's dots
-  // lit in jade stood under their neighbours' and nothing showed (the 1440 shot of a .bit Lock
-  // binding). The read version's dots are drawn once more over their neighbours, a drawn copy
-  // (not focusable): the focusable dots keep their order, so the keyboard's order does not move.
-  it('draws the read version’s dots over their neighbours on a crowded lane (H3)', () => {
+  // Polish lane H3 drew the read version's dots once more over their neighbours (an aria-hidden
+  // copy): in two rows a dot drawn later covered an earlier one, and a tapped version lit in jade
+  // stood unseen. Lane E6 (board 12, ask 4) stacks a lane's dots in as many rows as it needs, no
+  // two dots within 7 px (a dot and its ring), so no dot covers another and the copy is gone:
+  // the lit dot is the dot itself, clear of every other, and the keyboard's order stays.
+  it('lights a read version’s own dots, each clear of every other dot, with no copy drawn over them (E6)', () => {
     stubChartWidth(1200);
     const at = '2024-06-01T00:00:00Z';
     const crowd = ['A', 'B', 'C'].map((name, i) =>
@@ -450,28 +452,24 @@ describe('VmLaneTimeline', () => {
       [...svg.querySelectorAll('[data-lane-dot="type"]')].map(
         (n) => n.getAttribute('aria-label')!.split(' · ')[0]
       );
-    // A and C share a row at one x: C, drawn after A, covers it
     expect(names()).toEqual(['Crowded A', 'Crowded B', 'Crowded C']);
-    expect(svg.querySelector('[data-read-dots]')).toBeNull();
     const a = svg.querySelector('[data-lane-dot="type"]')!;
     const aDot = a.querySelector('circle')!;
     fireEvent.click(a);
-    // the focusable dots keep their order
+    // the focusable dots keep their order, and there is no drawn copy
     expect(names()).toEqual(['Crowded A', 'Crowded B', 'Crowded C']);
-    // A's dot is drawn again after every dot of the lane, lit, at A's place
+    expect(svg.querySelector('[data-read-dots]')).toBeNull();
     const lane = svg.querySelector('[data-lane="type"]')!;
     const drawn = [...lane.querySelectorAll('circle')];
-    const top = drawn.at(-1)!;
-    expect(top.closest('[data-read-dots="type"]')).toHaveAttribute('aria-hidden', 'true');
-    expect(top.getAttribute('fill')).toBe('var(--c-jade)');
-    expect([top.getAttribute('cx'), top.getAttribute('cy')]).toEqual([
-      aDot.getAttribute('cx'),
-      aDot.getAttribute('cy'),
-    ]);
-    // and C, which covers A in its row, comes before it
-    const c = [...svg.querySelectorAll('[data-lane-dot="type"]')].at(-1)!.querySelector('circle')!;
-    expect(c.getAttribute('cy')).toBe(aDot.getAttribute('cy'));
-    expect(drawn.indexOf(c)).toBeLessThan(drawn.indexOf(top));
+    expect(drawn).toHaveLength(3);
+    expect(aDot.getAttribute('fill')).toBe('var(--c-jade)');
+    // three bindings at one instant: one x, three rows, none over another
+    const centre = (c: Element) => [Number(c.getAttribute('cx')), Number(c.getAttribute('cy'))];
+    for (const other of drawn.slice(1)) {
+      const [[ax, ay], [ox, oy]] = [centre(aDot), centre(other)];
+      expect(ox).toBe(ax);
+      expect(Math.hypot(ox - ax, oy - ay)).toBeGreaterThanOrEqual(7);
+    }
   });
 
   // Polish lane H3, (iii), re-pinned in the fix round (READ-H3 H3): no dot may stand on a lane
@@ -915,4 +913,242 @@ describe('VmLaneTimeline: each lane named in plain words, its hash type second (
       }
     }
   );
+});
+
+// Lane E6 (board 12, ask 4, ruled as recommended, built as the proposal pictures the owner saw):
+// the type lane held 292 dots in two rows, 227 of 291 neighbours under 3 px apart at 1440, so no
+// dot could be counted or pointed at. A lane's dots now stack downward, one rule for every lane:
+// in time order each dot takes the first row where it stands 7 px clear of that row's last dot (a
+// dot and its ring), a new row only where none has room, rows 8 px apart; the lane grows by what
+// its rows need and the lanes under it move down by as much. A dot's x is its own event's time,
+// exactly: stacking moves a dot only down (this figure has been wrong twice, a dot drawn where
+// nothing happened and a dot moved in time). The fixture is a crowd as mainnet's .bit months: 36
+// bindings a day apart, six in one block (one instant), and four data1 versions a day apart.
+describe('VmLaneTimeline: each lane’s dots stacked downward, each told apart (E6)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+  const DAY = 86_400_000;
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const hex = (n: number) => `0x${n.toString(16).padStart(64, '0')}`;
+  const crowdFrom = Date.parse('2024-09-01T00:00:00Z');
+  const crowd = Array.from({ length: 36 }, (_, i) => {
+    const at = iso(crowdFrom + i * DAY);
+    return dep(`Crowd ${i}`, hex(0x100 + i), at, [], [binding(at, 14_000_000 + i)]);
+  });
+  const oneBlock = Array.from({ length: 6 }, (_, i) =>
+    dep(
+      `One Block ${i}`,
+      hex(0x200 + i),
+      '2021-06-01T00:00:00Z',
+      [],
+      [binding('2021-06-01T00:00:00Z', 5_000_000)]
+    )
+  );
+  const pinned = Array.from({ length: 4 }, (_, i) =>
+    dep(`Pinned ${i}`, hex(0x300 + i), iso(Date.parse('2024-03-01T00:00:00Z') + i * DAY), ['data1'])
+  );
+  const all = [...laned, ...crowd, ...oneBlock, ...pinned];
+  const LANES = ['type', 'data1', 'data2', 'data'] as const;
+  const draw = (width: number, deployments = all) => {
+    stubChartWidth(width);
+    stubPointerEvents();
+    render(
+      <VmLaneTimeline
+        editions={editions}
+        lanes={lanes}
+        deployments={deployments}
+        genesisMs={genesisMs}
+        tipMs={tipMs}
+        tipEpoch={15203}
+      />
+    );
+    return screen.getByRole('img');
+  };
+  const dotBox = (cx: number, cy: number): Box => ({
+    left: cx - 3.5,
+    top: cy - 3.5,
+    right: cx + 3.5,
+    bottom: cy + 3.5,
+  });
+
+  it.each([1232, 1072, 608, 358, 326])(
+    'keeps every dot at its time, stacks it only as far down as it must, at %i px',
+    (width) => {
+      const svg = draw(width);
+      const readout = screen.getByRole('status', { name: 'Script version readout' });
+      // the axis, read off the figure's own edition rules (as the H3 iii test reads it)
+      const ruleX = (edition: string) =>
+        Number(svg.querySelector(`line[data-edition="${edition}"]`)!.getAttribute('x1'));
+      const [tm, tp] = [
+        Date.parse('2022-05-10T00:00:00+08:00'),
+        Date.parse('2025-07-01T00:00:00+08:00'),
+      ];
+      const xOf = (ms: number) =>
+        ruleX('Mirana') + ((ms - tm) / (tp - tm)) * (ruleX('Meepo') - ruleX('Mirana'));
+      const eventMs = (label: string, lane: string) => {
+        const deployment = all.find((d) => label.startsWith(`${d.versionName} · `))!;
+        if (lane !== 'type') return deployment.timestampMs;
+        const block = /at block #([\d,]+),/.exec(label)![1].replace(/,/g, '');
+        return deployment.typeIdBindings.find((b) => String(b.blockNumber) === block)!.timestampMs;
+      };
+      const words = allTextLines(svg);
+      for (const line of words) expectInside(line, viewBox(svg), 'the lanes', 'flush');
+      expectApart(words, `the lanes at ${width}`);
+      let typeRows = 0;
+      LANES.forEach((lane, i) => {
+        const group = svg.querySelector(`[data-lane="${lane}"]`)!;
+        const dots = [...svg.querySelectorAll(`[data-lane-dot="${lane}"]`)].map((g) => {
+          const c = g.querySelector('circle')!;
+          const label = g.getAttribute('aria-label')!;
+          return {
+            g,
+            label,
+            cx: Number(c.getAttribute('cx')),
+            cy: Number(c.getAttribute('cy')),
+            ms: eventMs(label, lane),
+          };
+        });
+        expect(dots.length, lane).toBe({ type: 2 + 36 + 6, data1: 2 + 4, data2: 0, data: 1 }[lane]);
+        // a dot's x is its event's time, exactly: stacking never moves a dot across
+        for (const d of dots) expect(Math.abs(d.cx - xOf(d.ms)), d.label).toBeLessThan(0.01);
+        // the keyboard's order is time order: every dot a focus stop, in time order
+        dots.forEach((d, k) => {
+          expect(d.g).toHaveAttribute('tabindex', '0');
+          if (k > 0) expect(d.ms, d.label).toBeGreaterThanOrEqual(dots[k - 1].ms);
+        });
+        if (dots.length === 0) return;
+        // rows 8 px apart from the first, a whole number of rows down
+        const first = Math.min(...dots.map((d) => d.cy));
+        const rowOf = dots.map((d) => {
+          const r = (d.cy - first) / 8;
+          expect(Math.abs(r - Math.round(r)), d.label).toBeLessThan(1e-6);
+          return Math.round(r);
+        });
+        // first fit: each dot in the first row where it stands 7 px clear of that row's last
+        // dot, a new row only where none has room (so a row is no kind, only room)
+        const last: number[] = [];
+        dots.forEach((d, k) => {
+          const fit = last.findIndex((l) => d.cx - l >= 7);
+          expect(rowOf[k], d.label).toBe(fit === -1 ? last.length : fit);
+          last[rowOf[k]] = d.cx;
+        });
+        if (lane === 'type') typeRows = last.length;
+        // no dot on another: every two at least 7 px apart, centre to centre
+        dots.forEach((a, j) =>
+          dots
+            .slice(j + 1)
+            .forEach((b) =>
+              expect(
+                Math.hypot(a.cx - b.cx, a.cy - b.cy),
+                `${a.label} / ${b.label}`
+              ).toBeGreaterThanOrEqual(7 - 1e-9)
+            )
+        );
+        // no dot meets a word, or a bar; each stands under its own lane's bars and over the
+        // next lane's words (or the years)
+        const bars = [...group.querySelectorAll('g > rect:not([data-dot-hit])')].map(rectBox);
+        expect(bars.length, `${lane}'s bars`).toBe(lane === 'type' ? 3 : 1);
+        const below = i < 3 ? svg.querySelector(`[data-lane="${LANES[i + 1]}"]`)! : null;
+        const nextTop = Math.min(
+          ...(below
+            ? [...below.querySelectorAll('text')].flatMap(textLines)
+            : words.filter((w) => /^\d{4}$/.test(w.text))
+          ).map((w) => w.top)
+        );
+        for (const d of dots) {
+          const box = dotBox(d.cx, d.cy);
+          for (const w of words) expect(meets(box, w), `${d.label} meets "${w.text}"`).toBe(false);
+          for (const bar of bars) expect(box.top, d.label).toBeGreaterThan(bar.bottom);
+          expect(box.bottom, `${d.label} over the next lane`).toBeLessThan(nextTop);
+        }
+        // every dot can be pointed at: the lane's hit area holds it, and a pointer on its centre
+        // reads it
+        const hit = svg.querySelector(`[data-dot-hit="${lane}"]`)!;
+        const area = rectBox(hit);
+        expect(area.bottom - area.top).toBeGreaterThanOrEqual(24);
+        for (const d of dots) {
+          const box = dotBox(d.cx, d.cy);
+          // across, the band spans the plot: a dot at genesis or the tip stands half outside it,
+          // its centre on its edge (the dot's own handlers take the half outside)
+          expect(
+            d.cx >= area.left - 1e-9 && d.cx <= area.right + 1e-9,
+            `${d.label} across its hit area`
+          ).toBe(true);
+          expect(
+            box.top >= area.top && box.bottom <= area.bottom,
+            `${d.label} down its hit area`
+          ).toBe(true);
+          fireEvent.pointerMove(hit, { clientX: d.cx, clientY: d.cy });
+          expect(readout.textContent, d.label).toMatch(
+            new RegExp(`^${d.label.split(' · ')[0]} · `)
+          );
+        }
+      });
+      // the crowd needs more than the two rows the lane had
+      expect(typeRows).toBeGreaterThan(2);
+    }
+  );
+
+  // "The data lanes have few dots: they stay as they are where nothing collides" (the brief): a
+  // lane whose dots stand 7 px apart keeps one row and its height (46 px a lane on the desktop,
+  // 79 on a phone), the lanes under it where they were.
+  it.each([
+    [1232, 46],
+    [358, 79],
+  ])('keeps a lane whose dots collide nowhere as it was, at %i px', (width, pitch) => {
+    const svg = draw(width, laned);
+    const heads = ['follows the newest VM', 'pinned to VM1', 'pinned to VM2', 'pinned to VM0'].map(
+      (words) =>
+        Number(
+          [...svg.querySelectorAll('text')].find((t) => t.textContent === words)!.getAttribute('y')
+        )
+    );
+    for (let i = 1; i < heads.length; i++)
+      expect(heads[i] - heads[i - 1], `lane ${i}`).toBeCloseTo(pitch, 9);
+    for (const lane of LANES) {
+      const ys = [...svg.querySelectorAll(`[data-lane-dot="${lane}"] circle`)].map((c) =>
+        c.getAttribute('cy')
+      );
+      expect(new Set(ys).size, lane).toBeLessThanOrEqual(1);
+    }
+  });
+});
+
+// Lane E6, fix round (READ-E6 E4; CLAUDE.md: an invariant's error says where): the stacking reads
+// a lane's dots in time order, and dots out of that order are refused. The refusal named two
+// pixel x's only ("lane dots out of time order: 140 after 410"), which point at nothing upstream;
+// it names the lane, and the version, block and time of the dot that broke the order and of the
+// one before it.
+describe('VmLaneTimeline: a lane out of time order is refused, saying where (E6 fix round)', () => {
+  it('names the lane, the versions, their blocks and their times', () => {
+    const early = dep(
+      'Early Lock',
+      `0x${'1'.repeat(64)}`,
+      '2021-03-01T00:00:00Z',
+      [],
+      [binding('2021-03-01T00:00:00Z', 5_000_000)]
+    );
+    const late = dep(
+      'Late Lock',
+      `0x${'2'.repeat(64)}`,
+      '2024-03-01T00:00:00Z',
+      [],
+      [binding('2024-03-01T00:00:00Z', 12_000_000)]
+    );
+    const { marks } = laneMarks([early, late], {
+      type: genesisMs,
+      data1: genesisMs,
+      data2: genesisMs,
+      data: genesisMs,
+    });
+    const x = (ms: number) => 190 + ((ms - genesisMs) / (tipMs - genesisMs)) * 892;
+    // in time order the rule places them
+    expect(laneDotRows(marks.type, x)).toEqual([0, 0]);
+    // out of time order it refuses, saying where
+    expect(() => laneDotRows([...marks.type].reverse(), x)).toThrow(
+      `the type lane's dots are out of time order: script version 0x${'1'.repeat(64)} (block #5,000,000) at 2021-03-01T00:00:00.000Z comes after script version 0x${'2'.repeat(64)} (block #12,000,000) at 2024-03-01T00:00:00.000Z`
+    );
+  });
 });

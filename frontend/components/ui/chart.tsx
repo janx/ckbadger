@@ -15,7 +15,7 @@ import {
   readingText,
   type DenseMark,
 } from '@/components/charts/dense-series';
-import { denseColumns, plotColumns, type DenseColumn } from '@/lib/dense-columns';
+import { denseColumns, drawnByColumn, plotColumns, type DenseColumn } from '@/lib/dense-columns';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { usePinnedReadout, type PinnedReadout } from '@/hooks/usePinnedReadout';
 import { usePointerPlace } from '@/hooks/usePointerPlace';
@@ -249,14 +249,15 @@ export interface ChartProps {
   axisUnit?: string;
   /**
    * Lane X (the closing review's P1-5; the owner's ruling (b) on board 3, ask 6), opted into: where
-   * the plot holds more points than whole pixel columns, each column draws the exact least to
-   * greatest of its points as one quiet band and one line runs through the columns' lower medians
+   * every whole pixel column of the plot holds at least four points (`drawnByColumn`, lane B6: board
+   * 11, ask 4), each column draws the exact least to greatest of its points as one quiet band and
+   * one line runs through the columns' lower medians
    * (`lib/dense-columns.ts`, `components/charts/dense-series.tsx`); a pointer, a tap and the arrow
    * keys read a column (how many points, from which to which, their range and median), and every
    * round value of the axis is written, on the page's ground where the band lies under it. `span`
-   * names a column's points in the page's words. Where the points are no more than the columns,
-   * the series is drawn and read point by point. One line series on a linear axis, read in its
-   * readout row, named in its plot.
+   * names a column's points in the page's words. Where any column would hold fewer, the whole
+   * series is drawn and read point by point. One line series, on a linear or a log axis (lane B6),
+   * read in its readout row, named in its plot.
    */
   dense?: { span: (first: string, last: string, count: number) => string };
 }
@@ -786,9 +787,10 @@ export function Chart({
     );
   if (
     denseWords &&
+    // (a log axis keeps the order of a column's values, so its exact statistics place on it as
+    // every point does: lane B6, CKB moved; a value of 0 is refused on any log axis, as before)
     (kind !== 'line' ||
       series.length !== 1 ||
-      yScale !== 'linear' ||
       xDomain !== undefined ||
       gaps.length > 0 ||
       slotBars ||
@@ -801,7 +803,7 @@ export function Chart({
       (plotSentence === undefined && plotUnit === undefined))
   )
     throw new Error(
-      `${title}: a dense series is one line on a linear axis, read in its readout row and named in its plot`
+      `${title}: a dense series is one line, read in its readout row and named in its plot`
     );
   const { values, ticks, tickLabel, labels } = chartValueAxis({
     title,
@@ -862,16 +864,20 @@ export function Chart({
   // Lane X, fix round (X2, X3): a series drawn by column fills its plot from edge to edge, so a
   // number inside the plot stood on its band and its line (on a plate of the page's ground: "1.5k"
   // hid the median for 21 columns of Epoch blocks), and the numbers the marks left no place for
-  // went to the plot's other end. Where the series is denser than the plot it would have with a
-  // gutter, its axis's numbers stand in that gutter, left of the plot, the form the site's other
-  // histories carry theirs in (an asset's history, the network's trends): one side, none on a mark.
+  // went to the plot's other end. Where the series is drawn by column on the plot it would have
+  // beside a gutter (every column four points or more: lane B6, `drawnByColumn`), its axis's numbers
+  // stand in that gutter, left of the plot, the form the site's other histories carry theirs in (an
+  // asset's history, the network's trends): one side, none on a mark.
   const tickGutterWidth = tickGutter(labels);
-  const denseGutter =
-    !!denseWords &&
-    insideYTicks !== false &&
-    width !== null &&
-    width - 10 - tickGutterWidth >= 1 &&
-    data.length > plotColumns(width - 10 - tickGutterWidth);
+  const gutterColumns =
+    !!denseWords && insideYTicks !== false && width !== null && width - 10 - tickGutterWidth >= 1
+      ? plotColumns(width - 10 - tickGutterWidth)
+      : null;
+  // asked once per width and series, never per pointer move (the count walks every point)
+  const denseGutter = useMemo(
+    () => gutterColumns !== null && drawnByColumn(data.length, gutterColumns),
+    [gutterColumns, data.length]
+  );
   const ticksInside: boolean | 'over' = denseGutter ? false : insideYTicks;
   const gutter = ticksInside ? 0 : tickGutterWidth;
   if (plotLeft !== undefined && plotLeft < gutter)
@@ -893,14 +899,15 @@ export function Chart({
         })()
       : null;
   const right = width === null ? null : bandColumn !== null ? width - bandColumn : width - 10;
-  // Lane X: an opted-in series with more points than the plot's whole pixel columns is read by
-  // column, once per series and width (never per pointer move); else point by point
+  // Lane X: an opted-in series is read by column where every whole pixel column of its plot holds
+  // at least four points (lane B6), once per series and width (never per pointer move); else point
+  // by point
   const columnCount =
     denseWords && right !== null && right - left >= 1 ? plotColumns(right - left) : null;
   const denseKey = series[0].key;
   const columns: DenseColumn[] | null = useMemo(
     () =>
-      columnCount !== null && data.length > columnCount
+      columnCount !== null && drawnByColumn(data.length, columnCount)
         ? denseColumns(
             data.map((point) => point.values[denseKey]),
             columnCount,
@@ -1027,6 +1034,14 @@ export function Chart({
     (((yScale === 'log' ? Math.log10(v) : v) - (lo as number)) /
       ((hi as number) - (lo as number))) *
       (bottom - top);
+  // A dot that names a point (the newest point's, the point or column read) is a mark of its own,
+  // drawn whole over the plot's clip where its value lies inside the scale; a point beyond an axis
+  // cap has its gold tick and no dot (lane B6's fix round, READ-B6 B1: drawn inside the clip, the
+  // newest point's dot at the plot's right edge was cut to its left half, and a point beyond the
+  // cap had its dot cut away, wholly or in part)
+  const inScale = (v: number) =>
+    axisCap === undefined ||
+    (v <= axisCap.value && (axisCap.floor === undefined || v >= axisCap.floor));
   // Each point's x, and a stack's running sums (each row's bands added in their order, the sums
   // `reduce` gave a band's top and its bottom), computed once per draw and read by every band and
   // by the in-plot numbers' places (polish lane O: Activity by type, 2,568 days × 7 bands, summed
@@ -1632,18 +1647,6 @@ export function Chart({
                             />
                           ))}
                         </g>
-                        {/* F2 charts group: a bar's hovered top, like a line's hovered point. */}
-                        {pointDots && activeIndex !== null && (
-                          <circle
-                            data-hover-dot={s.key}
-                            cx={x(activeIndex)}
-                            cy={y(upper[activeIndex])}
-                            r="4"
-                            fill="var(--c-base-bg)"
-                            stroke={color(si)}
-                            strokeWidth="2"
-                          />
-                        )}
                       </g>
                     );
                   // Visual finish V13: a single (not stacked) area is light, not paint — its colour
@@ -1726,8 +1729,25 @@ export function Chart({
                         .map(([i]) => (
                           <circle key={i} cx={x(i)} cy={y(upper[i])} r="2" fill={color(si)} />
                         ))}
-                      {/* F2 charts group: the line's end and the hovered point (CH-12, CH-22). */}
-                      {pointDots && projectedAfter === undefined && kind !== 'stacked' && (
+                    </g>
+                  );
+                })}
+              </g>
+              {/* F2 charts group: the line's end and the hovered point (CH-12, CH-22), a bar's
+                  hovered top: each a mark of its own, over the clip, inside the scale (READ-B6 B1) */}
+              {columns === null &&
+                pointDots &&
+                series.map((s, si) => {
+                  const upper = bandTops(si);
+                  const end =
+                    kind !== 'bars' &&
+                    kind !== 'stacked' &&
+                    projectedAfter === undefined &&
+                    inScale(upper[data.length - 1]);
+                  const read = activeIndex !== null && inScale(upper[activeIndex]);
+                  return (
+                    <Fragment key={`dots:${s.key}`}>
+                      {end && (
                         <circle
                           data-end-dot={s.key}
                           cx={x(data.length - 1)}
@@ -1736,7 +1756,7 @@ export function Chart({
                           fill={color(si)}
                         />
                       )}
-                      {pointDots && activeIndex !== null && (
+                      {read && (
                         <circle
                           data-hover-dot={s.key}
                           cx={x(activeIndex)}
@@ -1747,10 +1767,9 @@ export function Chart({
                           strokeWidth="2"
                         />
                       )}
-                    </g>
+                    </Fragment>
                   );
                 })}
-              </g>
               {/* each bar's count over it, after the bars, so no bar covers it */}
               {countPlaces &&
                 barLabels!.map((label, i) => {
@@ -1956,17 +1975,20 @@ export function Chart({
                   target, the median: the medians sit on the target, and its knock-out erased
                   them), cut at an axis cap as the band is */}
               {columns !== null && (
-                <g data-role="dense-line" clipPath={axisCap ? `url(#${clipId})` : undefined}>
-                  <path
-                    data-role="column-median"
-                    d={medianPath(columns, (i) => y(values[i][0]), left, right)}
-                    fill="none"
-                    stroke={color(0)}
-                    strokeWidth="1.5"
-                    strokeLinejoin="round"
-                    {...halo(0)}
-                  />
-                  {pointDots && (
+                <>
+                  <g data-role="dense-line" clipPath={axisCap ? `url(#${clipId})` : undefined}>
+                    <path
+                      data-role="column-median"
+                      d={medianPath(columns, (i) => y(values[i][0]), left, right)}
+                      fill="none"
+                      stroke={color(0)}
+                      strokeWidth="1.5"
+                      strokeLinejoin="round"
+                      {...halo(0)}
+                    />
+                  </g>
+                  {/* its dots, each a mark of its own over the clip (READ-B6 B1) */}
+                  {pointDots && inScale(values[data.length - 1][0]) && (
                     <circle
                       data-end-dot={series[0].key}
                       cx={x(data.length - 1)}
@@ -1975,18 +1997,20 @@ export function Chart({
                       fill={color(0)}
                     />
                   )}
-                  {pointDots && activeColumn !== null && (
-                    <circle
-                      data-hover-dot={series[0].key}
-                      cx={columnCentre(activeColumn)}
-                      cy={y(values[columns[activeColumn].median][0])}
-                      r="4"
-                      fill="var(--c-base-bg)"
-                      stroke={color(0)}
-                      strokeWidth="2"
-                    />
-                  )}
-                </g>
+                  {pointDots &&
+                    activeColumn !== null &&
+                    inScale(values[columns[activeColumn].median][0]) && (
+                      <circle
+                        data-hover-dot={series[0].key}
+                        cx={columnCentre(activeColumn)}
+                        cy={y(values[columns[activeColumn].median][0])}
+                        r="4"
+                        fill="var(--c-base-bg)"
+                        stroke={color(0)}
+                        strokeWidth="2"
+                      />
+                    )}
+                </>
               )}
               {/* a target line's key at the plot's right end, a dense series' two (lane X) left of
                   it, laid in one row */}

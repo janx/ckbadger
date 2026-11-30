@@ -132,7 +132,9 @@ describe('a click pins the mark the pointer read: ui/chart, a dense series (Epoc
   const props: ChartProps = {
     title: 'Epoch length',
     subtitle: 'test',
-    data: Array.from({ length: 301 }, (_, i) => ({
+    // four points a column of its 150 (lane B6: a series is drawn by column only where every
+    // column holds at least four; at 301 points, two a column, it is drawn point by point)
+    data: Array.from({ length: 601 }, (_, i) => ({
       label: String(i),
       values: { h: String(3 + (i % 3)) },
     })),
@@ -167,11 +169,13 @@ describe('a click pins the mark the pointer read: ui/chart, a dense series (Epoc
       y: 0,
       toJSON: () => ({}),
     } as DOMRect);
-    expectClickPinsTheHoveredMark(
+    const split = expectClickPinsTheHoveredMark(
       plot,
       () => screen.getByRole('status', { name: 'Epoch length readout' }),
       [60, 190]
     );
+    // what was pinned is a column, read as a column (the series is drawn by column)
+    expect(split.reads).toMatch(/^#[\d,]+ – #[\d,]+ · \d+ epochs · /);
   });
 });
 
