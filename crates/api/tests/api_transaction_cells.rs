@@ -620,8 +620,9 @@ async fn every_kind_fixture(
         let index = index as i16;
         batch.put_consumed_cell(&prev_hash, index, &cell, 7, 7, 1);
         batch.put_cell(&tx_hash, index, &cell, 7);
-        // the indexer records every Nervos DAO deposit it indexes; the detail reads a consumed
-        // Nervos DAO cell's phase from that record (lane J6, fourth round)
+        // the indexer records every Nervos DAO deposit it indexes, here asked to withdraw at the
+        // same index; the detail reads a consumed Nervos DAO cell's phase from that record (lane J6,
+        // fourth round)
         if kind.cell_type == "nervos-dao" {
             batch.put_dao_deposit(
                 &ckbadger_store::keys::encode_outpoint(&prev_hash, index),
@@ -633,11 +634,11 @@ async fn every_kind_fixture(
                     lock_script_hash: vec![0x55; 32],
                     deposit_ar: 10_000_000_000_000_000,
                     status: 1,
-                    withdraw_request_tx: None,
-                    withdraw_request_output_index: None,
-                    withdraw_request_block: None,
-                    withdraw_request_ar: None,
-                    withdraw_request_occupied_capacity: None,
+                    withdraw_request_tx: Some(tx_hash.to_vec()),
+                    withdraw_request_output_index: Some(index),
+                    withdraw_request_block: Some(7),
+                    withdraw_request_ar: Some(10_000_000_000_000_000),
+                    withdraw_request_occupied_capacity: Some(10_200_000_000),
                     withdraw_block: None,
                     withdraw_tx: None,
                     withdraw_to_output_index: None,
