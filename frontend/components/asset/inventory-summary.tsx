@@ -5,7 +5,7 @@ import { COMPOSITION_TIER_LABELS, type CompositionTier } from '@/lib/asset-utils
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
 import Link from '@/components/ui/link';
-import { Separator, unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode } from '@/components/ui/units';
 
 // ── F2 objects (round 2, IV-09): the Objects view leads with composition. Consistency round C8:
 // drawn by the shared CompositionSet ("N of M fully on-chain", the set bar, the five tiers with
@@ -145,7 +145,7 @@ function ObjectFigures({ summary }: { summary: InventorySummary }) {
   const spore = summary.objectStandards.find((s) => s.standard === 'spore');
   const mnft = summary.objectStandards.find((s) => s.standard === 'm-nft');
   return (
-    <>
+    <Facts>
       <AssetCount value={fully} /> collections are fully on-chain, so are{' '}
       <AssetCount value={summary.fullyOnchainObjectsCount} /> live objects
       {summary.pendingItemsCount > 0 && (
@@ -160,6 +160,6 @@ function ObjectFigures({ summary }: { summary: InventorySummary }) {
         </>
       )}
       .{' '}
-    </>
+    </Facts>
   );
 }

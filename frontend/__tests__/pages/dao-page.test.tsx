@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { CHARTS } from '@/components/charts/chart-catalogue';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within } from '@testing-library/react';
@@ -266,7 +267,8 @@ describe('DaoPage', () => {
     });
     render(<DaoPage />);
     // Lane L: '#4' is a link inside the line (was one text node).
-    const used = await screen.findByText(/is used at block/);
+    // re-pinned (lane C6's fix round): the line is a run of facts, found by its whole text
+    const used = await screen.findByText(fullText(/is used at block/));
     expect(used).toHaveTextContent(/is used at block #4 · every block splits its issuance/);
     expect(within(used).getByRole('link', { name: '#4' })).toHaveAttribute(
       'href',

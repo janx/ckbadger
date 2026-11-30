@@ -436,7 +436,7 @@ describe('CkbytesSection', () => {
     // its two clauses are units of its line: on a phone the note breaks after the comma (lane V)
     const clauses = Array.from(note.children) as HTMLElement[];
     expect(clauses.map((c) => c.textContent)).toEqual([
-      '16.47%\u00a0· 8.12B in deposit cells,',
+      '16.47% · 8.12B in deposit cells,',
       '91.63M in withdrawing cells',
     ]);
     for (const clause of clauses) expect(clause).toHaveClass('inline-block', 'max-w-full');

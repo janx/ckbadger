@@ -41,7 +41,7 @@ import { Prose } from '@/components/ui/prose';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { ClockText } from '@/components/ui/utc8-date';
 import { NoBreak } from '@/components/ui/no-break';
-import { NoteCount, Separator } from '@/components/ui/units';
+import { Facts, NoteCount, Separator, unitText } from '@/components/ui/units';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import Link from '@/components/ui/link';
 
@@ -130,8 +130,9 @@ enabled = true
 # geoip_asn_path  = "/path/to/GeoLite2-ASN.mmdb"`}
         </pre>
         <p className="text-text text-body max-w-measure mt-3 leading-relaxed">
-          Note: enabling performs outbound whole-network crawling from your host. Geo / ASN columns
-          stay empty unless the optional MaxMind GeoLite2 databases are configured.
+          {unitText(
+            'Note: enabling performs outbound whole-network crawling from your host. Geo / ASN columns stay empty unless the optional MaxMind GeoLite2 databases are configured.'
+          )}
         </p>
       </div>
     </div>
@@ -179,12 +180,15 @@ function Metric({
     <div className="min-w-0">
       <dt className="text-text-dim text-meta">{label}</dt>
       <dd className="text-text-bright text-section mt-0.5 tabular-nums">
-        {children}
-        {note && (
-          <span className="text-text-dim text-small">
-            <Separator /> {note}
-          </span>
-        )}
+        <Facts>
+          {children}
+          {note && (
+            <>
+              <Separator mark={<span className="text-text-dim text-small">·</span>} />
+              <span className="text-text-dim text-small">{note}</span>
+            </>
+          )}
+        </Facts>
       </dd>
     </div>
   );
@@ -228,7 +232,7 @@ function RoundFigures({ lastRound }: { lastRound: NetworkLastRound }) {
       <Metric
         label="Latest round"
         note={
-          <>
+          <Facts>
             <span className="text-text">
               <NoBreak>{`${formatUtc8DateTime(lastRound.finishedAt * 1000).slice(5, 16)} UTC+8`}</NoBreak>
             </span>
@@ -237,7 +241,7 @@ function RoundFigures({ lastRound }: { lastRound: NetworkLastRound }) {
               <NoBreak>{formatSpan(seconds)}</NoBreak>
             </span>
             <Separator /> <NoteCount count={lastRound.addressAttempts} singular="dial" />
-          </>
+          </Facts>
         }
       >
         #{lastRound.roundId}
@@ -294,11 +298,17 @@ function Hero({
           {/* its age and a round in progress are values: the reading ink. The latest round's
               number is the round's figures' "Latest round #…" (polish lane H, 2.3) */}
           <p className="text-text text-small max-w-measure">
-            updated {updatedAgo}
-            {activeRound &&
-              (activeRound.blockedReason
-                ? ` · round #${activeRound.roundId} blocked`
-                : ` · round #${activeRound.roundId} crawling ${activeRound.completedPeers}/${activeRound.candidatePeers}`)}
+            <Facts>
+              updated {updatedAgo}
+              {activeRound && (
+                <>
+                  <Separator />{' '}
+                  {activeRound.blockedReason
+                    ? `round #${activeRound.roundId} blocked`
+                    : `round #${activeRound.roundId} crawling ${activeRound.completedPeers}/${activeRound.candidatePeers}`}
+                </>
+              )}
+            </Facts>
           </p>
         </div>
         <NetworkLede />
@@ -406,14 +416,18 @@ function PeersDashboard({
             <DetailSection title="Crawler round evidence">
               {/* the round's counts are values, in the reading ink */}
               <p className="text-text text-small max-w-measure leading-relaxed">
-                Round #{lastRound.roundId}: {lastRound.addressAttempts.toLocaleString('en-US')}{' '}
-                address attempts
-                <Separator /> {lastRound.nonSuccessfulAddressAttempts.toLocaleString('en-US')}{' '}
-                non-successful observations
-                <Separator /> {lastRound.exhaustedCandidates.toLocaleString('en-US')} exhausted
-                candidates
-                <Separator /> {lastRound.foreignPeers.toLocaleString('en-US')} foreign peers
-                <Separator /> {lastRound.newVerifiedPeers.toLocaleString('en-US')} newly verified
+                <Facts>
+                  Round #{lastRound.roundId}: {lastRound.addressAttempts.toLocaleString('en-US')}{' '}
+                  address attempts
+                  <Separator /> {lastRound.nonSuccessfulAddressAttempts.toLocaleString(
+                    'en-US'
+                  )}{' '}
+                  non-successful observations
+                  <Separator /> {lastRound.exhaustedCandidates.toLocaleString('en-US')} exhausted
+                  candidates
+                  <Separator /> {lastRound.foreignPeers.toLocaleString('en-US')} foreign peers
+                  <Separator /> {lastRound.newVerifiedPeers.toLocaleString('en-US')} newly verified
+                </Facts>
               </p>
               <ReachabilityCaveat className="mt-3" />
             </DetailSection>

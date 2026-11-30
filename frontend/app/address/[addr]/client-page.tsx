@@ -57,7 +57,7 @@ import { pageSizeNow, usePageSize } from '@/hooks/usePageSize';
 import { ENTITY_PAGE_SIZE } from '@/lib/pagination';
 import { titleAddress, titleHash } from '@/lib/use-document-title';
 import { ScriptByteMap, ScriptNames } from '@/components/ui/script-byte-map';
-import { Separator, unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode } from '@/components/ui/units';
 import { formatCount } from '@/lib/format-count';
 
 /** How many of an address's Fiber channels the page reads (one read, no pager). */
@@ -362,29 +362,31 @@ function AddressDetailPageContent({ addr }: { addr: string }) {
                   title="The lock script this address names"
                   actions={
                     <span className="text-small">
-                      {/* F2 blocks (BA-38): the address JSON (its lock script) and this page as Markdown. */}
-                      {/* the API's JSON, a way out of the site: its absolute URL (lane P1
+                      <Facts>
+                        {/* F2 blocks (BA-38): the address JSON (its lock script) and this page as Markdown. */}
+                        {/* the API's JSON, a way out of the site: its absolute URL (lane P1
                           follow-up; the site's Link would prefix a path with the network) */}
-                      <ExternalLink
-                        look="inline"
-                        href={
-                          new URL(
-                            `${apiBaseFor(network)}/addresses/${encodeURIComponent(addr)}`,
-                            window.location.origin
-                          ).href
-                        }
-                      >
-                        JSON
-                      </ExternalLink>
-                      <Separator />{' '}
-                      <Link
-                        look="inline"
-                        href={`/address/${addr}.md`}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Markdown
-                      </Link>
+                        <ExternalLink
+                          look="inline"
+                          href={
+                            new URL(
+                              `${apiBaseFor(network)}/addresses/${encodeURIComponent(addr)}`,
+                              window.location.origin
+                            ).href
+                          }
+                        >
+                          JSON
+                        </ExternalLink>
+                        <Separator />{' '}
+                        <Link
+                          look="inline"
+                          href={`/address/${addr}.md`}
+                          target="_blank"
+                          rel="noreferrer"
+                        >
+                          Markdown
+                        </Link>
+                      </Facts>
                     </span>
                   }
                 >

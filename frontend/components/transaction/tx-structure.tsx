@@ -10,7 +10,7 @@ import type { SealId, SealState } from '@/lib/seal/stones';
 import { cn } from '@/lib/utils';
 import { CELL_COLORS, CLASS_COLORS, type AssetClass } from '@/lib/design-tokens';
 import { formatCount } from '@/lib/format-count';
-import { Separator, unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode } from '@/components/ui/units';
 import { FoldToggle } from '@/components/ui/fold-toggle';
 import { useFromLg } from '@/hooks/useFromMd';
 import { sheetHeightPx, type SheetPart } from '@/components/transaction/tx-sheet-height';
@@ -466,8 +466,12 @@ export function TxStructure({
                     strokeDasharray="4 3"
                   />
                 </svg>
-                {unitNode(l.from)} → {l.to}
-                <Separator /> {l.label}
+                {/* the words and their dot one run, one flex item (READ-C6 S2: as loose flex
+                    items the gap stood on both sides of the dot) */}
+                <Facts>
+                  {unitNode(l.from)} → {l.to}
+                  <Separator /> {l.label}
+                </Facts>
               </button>
             </li>
           ))}
@@ -720,20 +724,26 @@ function FoldRow({
     const shared = folded.length > 1 && folded.every((c) => c.seal.id.lock === lock);
     return (
       <span data-fold-words="" className="min-w-0">
-        {unitNode(
-          shown > 0
-            ? formatCount(folded.length, 'more cell', 'more cells')
-            : formatCount(folded.length, 'cell')
-        )}{' '}
-        {shared ? (
-          <>
-            from <span className="whitespace-nowrap">{folded[0].owner}</span>
-          </>
-        ) : (
-          side
-        )}
-        {/* a cell the page lights inside the fold is said here (lane P1, lane D3's note) */}
-        {lit > 0 && ` · ${lit.toLocaleString('en-US')} lit`}
+        <Facts>
+          {unitNode(
+            shown > 0
+              ? formatCount(folded.length, 'more cell', 'more cells')
+              : formatCount(folded.length, 'cell')
+          )}{' '}
+          {shared ? (
+            <>
+              from <span className="whitespace-nowrap">{folded[0].owner}</span>
+            </>
+          ) : (
+            side
+          )}
+          {/* a cell the page lights inside the fold is said here (lane P1, lane D3's note) */}
+          {lit > 0 && (
+            <>
+              <Separator /> {lit.toLocaleString('en-US')} lit
+            </>
+          )}
+        </Facts>
       </span>
     );
   };

@@ -49,7 +49,7 @@ import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { formatCount } from '@/lib/format-count';
 import { percentOf } from '@/lib/format-unit';
-import { NoteCount, Separator, unitNode } from '@/components/ui/units';
+import { Facts, NoteCount, Separator, unitNode } from '@/components/ui/units';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { PartReadError } from '@/components/read-failure';
 import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
@@ -634,23 +634,25 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
                 )}
               {cluster.data && (
                 <p className="text-text text-small max-w-measure">
-                  Its cluster cell is held by{' '}
-                  {cluster.data.ownerAddress || cluster.data.ownerLockHash ? (
-                    <Address
-                      look="inline"
-                      address={cluster.data.ownerAddress ?? cluster.data.ownerLockHash!}
-                      size="row"
-                      className="inline"
-                    />
-                  ) : (
-                    'no live owner'
-                  )}
-                  {cluster.data.createdAtBlock !== null && (
-                    <>
-                      <Separator /> {eventWord('cluster', 'create')} at{' '}
-                      <BlockLink look="inline" number={cluster.data.createdAtBlock} />
-                    </>
-                  )}
+                  <Facts>
+                    Its cluster cell is held by{' '}
+                    {cluster.data.ownerAddress || cluster.data.ownerLockHash ? (
+                      <Address
+                        look="inline"
+                        address={cluster.data.ownerAddress ?? cluster.data.ownerLockHash!}
+                        size="row"
+                        className="inline"
+                      />
+                    ) : (
+                      'no live owner'
+                    )}
+                    {cluster.data.createdAtBlock !== null && (
+                      <>
+                        <Separator /> {eventWord('cluster', 'create')} at{' '}
+                        <BlockLink look="inline" number={cluster.data.createdAtBlock} />
+                      </>
+                    )}
+                  </Facts>
                 </p>
               )}
             </>

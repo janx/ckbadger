@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { render, screen, fireEvent, waitFor, within } from '@/__tests__/utils/test-utils';
 import {
   AssetFeed,
@@ -291,7 +292,7 @@ describe('Shared asset feeds', () => {
         }
       />
     );
-    const renewed = await screen.findByText(/^Renewed/);
+    const renewed = await screen.findByText(fullText(/^Renewed/));
     expect(renewed.closest('article')).not.toHaveClass('quiet');
     const raw = renewed.querySelector('code[data-raw-action]')!;
     expect(raw).toHaveTextContent('dotbit:lock_account_for_cross_chain');

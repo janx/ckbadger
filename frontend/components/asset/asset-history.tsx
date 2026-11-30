@@ -22,7 +22,7 @@ import type { TokenSupplyEvent } from '@/lib/api';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
 import { pairPercents } from '@/lib/format-unit';
-import { Separator, unitNode, unitText } from '@/components/ui/units';
+import { Facts, Separator, factList, labelled, unitNode, unitText } from '@/components/ui/units';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
 import { widestTokenAmount } from '@/components/asset/asset-feed';
 import { SHORT_FORMS } from '@/lib/shorten';
@@ -534,8 +534,10 @@ export function AssetHistory({
             {formatBlockNumber(e.blockNumber)}
           </AppLink>
           <AppLink look="inline" className="text-small block" href={`/tx/${e.txHash}`}>
-            tx {e.txIndex}
-            <Separator /> sequence {e.transferSequence}
+            <Facts>
+              tx {e.txIndex}
+              <Separator /> sequence {e.transferSequence}
+            </Facts>
           </AppLink>
         </>
       ),
@@ -628,66 +630,109 @@ export function AssetHistory({
   );
   const readout = point && (
     <>
+      {/* each fact whole, its label, its value and the dot that closes it (lane C6's fix round,
+          item 1): a value never stands beside the next fact's label, a swatch never apart from
+          its word */}
       <div data-role="readout-day" className="text-text">
-        <span
-          className="text-text-bright"
-          title={`complete UTC+8 days through ${completeThrough} · indexed chain time`}
-        >
-          {unitNode(point.date)}
-        </span>
-        <Separator /> {word('held')}{' '}
-        <CkbAmount form="summary" shannons={BigInt(point.capacity)} signed={false} tone="plain" />
-        {BigInt(point.capacity) > BigInt(0) && (
-          <>
-            {/* fix round, G8: each part's amount beside its share, written as "held" is */}
-            <Separator /> <Swatch color={DATA_COLOR} />
-            {word('occupied', 'Occupied pays for the state kept on CKB.')}{' '}
-            <span data-role="held-part">
-              <CkbAmount
-                form="summary"
-                shannons={BigInt(point.occupiedCapacity)}
-                signed={false}
-                tone="plain"
-              />
-            </span>
-            , {heldShares(point)[0]}
-            <Separator /> <Swatch color={CLASS_COLORS.ckb} />
-            {word('free', 'Free is CKB held in the same cells beyond that byte cost.')}{' '}
-            <span data-role="held-part">
-              <CkbAmount
-                form="summary"
-                shannons={BigInt(point.freeCapacity)}
-                signed={false}
-                tone="plain"
-              />
-            </span>
-            , {heldShares(point)[1]}
-          </>
-        )}
-        {token && (
-          <>
-            <Separator /> <Swatch color={CLASS_COLORS.tokens} />
-            {word('supply')}{' '}
-            {/* a raw supply breaks after a separator, never pushing a phone page sideways (lane L) */}
-            <TokenAmount form="summary" amount={point.supply!} decimals={token.decimals} wrap />
-            {token.symbol && <> {word(token.symbol)}</>}
-          </>
-        )}
-      </div>
-      <div data-role="readout-week" className="text-text">
-        {unitNode(weekText)}
-        {peak && (
-          <span title="the most CKB its cells held on any complete day">
-            <Separator /> {word('peak')}{' '}
+        {factList([
+          <span
+            key="day"
+            className="text-text-bright"
+            title={`complete UTC+8 days through ${completeThrough} · indexed chain time`}
+          >
+            {unitNode(point.date)}
+          </span>,
+          labelled(
+            word('held'),
             <CkbAmount
               form="summary"
-              shannons={BigInt(peak.capacity)}
+              shannons={BigInt(point.capacity)}
               signed={false}
               tone="plain"
-            />{' '}
-            {word('on')} {unitNode(peak.date)}
-          </span>
-        )}
+            />
+          ),
+          // fix round, G8: each part's amount beside its share, written as "held" is
+          ...(BigInt(point.capacity) > BigInt(0)
+            ? [
+                <>
+                  {labelled(
+                    <>
+                      <Swatch color={DATA_COLOR} />
+                      {word('occupied', 'Occupied pays for the state kept on CKB.')}
+                    </>,
+                    <span data-role="held-part">
+                      <CkbAmount
+                        form="summary"
+                        shannons={BigInt(point.occupiedCapacity)}
+                        signed={false}
+                        tone="plain"
+                      />
+                    </span>
+                  )}
+                  , {heldShares(point)[0]}
+                </>,
+                <>
+                  {labelled(
+                    <>
+                      <Swatch color={CLASS_COLORS.ckb} />
+                      {word('free', 'Free is CKB held in the same cells beyond that byte cost.')}
+                    </>,
+                    <span data-role="held-part">
+                      <CkbAmount
+                        form="summary"
+                        shannons={BigInt(point.freeCapacity)}
+                        signed={false}
+                        tone="plain"
+                      />
+                    </span>
+                  )}
+                  , {heldShares(point)[1]}
+                </>,
+              ]
+            : []),
+          ...(token
+            ? [
+                <>
+                  {labelled(
+                    <>
+                      <Swatch color={CLASS_COLORS.tokens} />
+                      {word('supply')}
+                    </>,
+                    // a raw supply breaks after a separator, never pushing a phone page sideways
+                    // (lane L): a box of its own, which wraps inside itself
+                    <TokenAmount
+                      form="summary"
+                      amount={point.supply!}
+                      decimals={token.decimals}
+                      wrap
+                    />
+                  )}
+                  {token.symbol && <> {word(token.symbol)}</>}
+                </>,
+              ]
+            : []),
+        ])}
+      </div>
+      <div data-role="readout-week" className="text-text">
+        {factList([
+          weekText,
+          ...(peak
+            ? [
+                <span key="peak" title="the most CKB its cells held on any complete day">
+                  {labelled(
+                    word('peak'),
+                    <CkbAmount
+                      form="summary"
+                      shannons={BigInt(peak.capacity)}
+                      signed={false}
+                      tone="plain"
+                    />
+                  )}{' '}
+                  {word('on')} {unitNode(peak.date)}
+                </span>,
+              ]
+            : []),
+        ])}
       </div>
     </>
   );
@@ -879,8 +924,10 @@ export function AssetHistory({
                         href={`/tx/${e.txHash}`}
                         className="whitespace-nowrap"
                       >
-                        tx {e.txIndex}
-                        <Separator /> sequence {e.transferSequence}
+                        <Facts>
+                          tx {e.txIndex}
+                          <Separator /> sequence {e.transferSequence}
+                        </Facts>
                       </AppLink>,
                     ];
                     // the address is the unit (Hash, shortened); the lock name is words (A4 Chrome

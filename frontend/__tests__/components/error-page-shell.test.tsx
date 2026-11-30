@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 // Re-pinned on purpose (lists lane P3, the link-look gate): the ways on are ways onward, their
 // arrow the look's (they typed "← "), so each is found by its words.
 import { readFileSync } from 'node:fs';
@@ -72,7 +73,7 @@ describe('ErrorPageShell', () => {
     );
     // the sign's tubes are gone
     expect(document.querySelector('[data-tube], [data-sign], .sign')).toBeNull();
-    const eyebrow = screen.getByText('Not found · 404');
+    const eyebrow = screen.getByText(fullText('Not found · 404'));
     expect(eyebrow).toHaveClass('eyebrow');
     // the eyebrow line is a prompt: the cinnabar square before it
     expect(eyebrow.previousElementSibling).toHaveClass('section-mark');
@@ -94,7 +95,7 @@ describe('ErrorPageShell', () => {
         <span>facts</span>
       </ErrorPageShell>
     );
-    const eyebrow = screen.getByText('Not found · 404');
+    const eyebrow = screen.getByText(fullText('Not found · 404'));
     fireEvent.pointerEnter(eyebrow);
     expect(eyebrow).toHaveTextContent('You are (not) here');
     fireEvent.pointerLeave(eyebrow);
@@ -359,14 +360,17 @@ describe('ErrorPageShell', () => {
     });
     expect(verse).toHaveClass('comment', 'comment-lg');
     expect(screen.queryByText(/honey badger/)).toBeNull();
-    expect(screen.getByText('Error · not a 404')).toHaveClass('eyebrow');
+    expect(screen.getByText(fullText('Error · not a 404'))).toHaveClass('eyebrow');
     expect(screen.getByRole('alert')).toHaveTextContent('✗ TypeError: missing channel output');
     expect(screen.getAllByText('/mainnet/fiber/channels/0x01')).toHaveLength(2);
     // the facts wrap between words; only the route, one long token, breaks anywhere
     const route = screen.getAllByText('/mainnet/fiber/channels/0x01')[1];
     expect(route).toHaveClass('break-all');
     expect(route.parentElement).not.toHaveClass('break-all');
-    expect(route.parentElement).toHaveClass('[overflow-wrap:anywhere]');
+    // re-pinned (lane C6's fix round): the route is the first fact of the facts' run, in its box;
+    // the line that holds the run wraps anywhere a word is wider than it
+    expect(route.parentElement).toHaveAttribute('data-fact');
+    expect(route.closest('[data-facts]')!.parentElement).toHaveClass('[overflow-wrap:anywhere]');
     expect(
       screen.getByText(
         'the chain was not checked in this view — this says nothing about what it holds'

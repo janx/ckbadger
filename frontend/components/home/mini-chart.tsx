@@ -22,6 +22,7 @@ import { WindowNote } from '@/components/ui/window-note';
 import { CHART_GRID_COLOR } from '@/lib/chart-colors';
 import { descentPx, textPx } from '@/lib/type-metrics';
 import { SVG_TEXT, centreShift } from '@/lib/chart-type';
+import { unitNode, unitText } from '@/components/ui/units';
 
 /**
  * The homepage small multiples: one figure frame (caption + headline + chart) and three SVG chart
@@ -169,7 +170,7 @@ export function ChartFigure({
             <span className="text-text-bright text-body block max-w-full truncate">{title}</span>
           )}
           <span data-testid={tid('subtitle')} className="text-text-dim text-small">
-            {subtitle}
+            {unitNode(subtitle)}
           </span>
         </span>
         <span className="flex shrink-0 items-center gap-2.5">
@@ -206,7 +207,7 @@ export function ChartFigure({
           hint={hint}
           aside={controls}
         >
-          {readout ? `${readout.label} · ${readout.text}` : null}
+          {readout ? unitText(`${readout.label} · ${readout.text}`) : null}
         </ReadoutRow>
       )}
     </figure>

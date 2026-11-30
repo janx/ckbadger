@@ -140,10 +140,10 @@ describe('FiberChannelsPage', () => {
         .getAllByRole('definition')
         .map((dd) => dd.textContent)
     ).toEqual([
-      '3\u00a0· since 2023-11-15\u00a0· 1 in USDI',
+      '3 · since 2023-11-15 · 1 in USDI',
       // re-pinned (A4 round 2): the count a unit, number and noun joined by a plain space
-      '2\u00a0· in 1 pair',
-      '1m 40s\u00a0· 2 of 2 closed within an hour',
+      '2 · in 1 pair',
+      '1m 40s · 2 of 2 closed within an hour',
     ]);
     // BRIEF-roles-rest part G: a figure's note is quiet (R13), its values read in the reading ink:
     // the day, the counts; "since", "in USDI", "in … pair" and "closed within an hour" stay quiet

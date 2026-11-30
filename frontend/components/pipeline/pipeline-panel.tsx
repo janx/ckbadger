@@ -74,6 +74,7 @@ import { BlockLink } from '@/components/ui/block-link';
 import { tapOrHover } from '@/components/ui/tap-or-hover-hint';
 import { formatCount } from '@/lib/format-count';
 import { ShortId } from '@/components/ui/short-id';
+import { unitNode } from '@/components/ui/units';
 
 const SVG_LABEL = {
   row: 'One row of a transaction lifetime: the mempool and proposed pool wells, the predicted next block, and the chain of recent blocks as plates joined to their parents by one strap through their heads, gilt across the proposal window of the next block, each with its seal, its proposal dots and its committed transactions set in cuts, starting with the cellbase',
@@ -984,7 +985,7 @@ function PipelineFooter({ snapshot }: { snapshot: PipelineSnapshot | undefined }
           <span className={`text-meta border px-1.5 py-[3px] leading-none ${TAG_TONE[sel.tag]}`}>
             {sel.tag}
           </span>
-          <span>{sel.text}</span>
+          <span>{unitNode(sel.text)}</span>
         </>
       ) : (
         <span>no longer in view</span>

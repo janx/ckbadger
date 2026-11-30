@@ -5,21 +5,42 @@ import { describe, expect, it } from 'vitest';
 
 /**
  * Wave A's board, ask 5, ruled by the owner as recommended (2026-11-30): one rule for the site, a
- * separator keeps with the word before it and no line begins with one. The rule lives in one
- * helper (`components/ui/units.tsx`: `unitText` for a string, `Separator` after an element,
- * `closedBy` and `Dotted` for a list). A spaced "·" written straight into JSX text is the shape that
- * opened lines with "·" (the space before it a break like any other), so this gate refuses it in
- * `app/` and `components/`: JSX text, a string child (`{' · '}`) or a template child
- * (`{`${a} · ${b}`}`) with a "·" that has a space or the text's edge on each side.
+ * separator keeps with the word before it and no line begins with one; and what follows from it
+ * (lane C6's fix round): a separated run breaks BETWEEN its items, each item whole where it fits
+ * its line. The rule lives in one helper (`components/ui/units.tsx`): `unitText` for a string (its
+ * facts joined by " · " drawn as items), `Facts` for a run written as JSX with `<Separator />`
+ * between its items, `factList` for a list, `Dotted` for a list laid out as a flex row. This gate
+ * refuses the shapes that go round it, in `app/`, `components/` and `lib/`:
  *
- * Not counted: an SVG `<text>` / `<tspan>` (it never wraps), an `<option>` or a `<title>` (plain
- * strings, no line of the page), and the helpers that draw the mark. What the AST cannot state: a
- * string composed elsewhere and drawn raw (`{sentence}`); the page probe reads those on real
- * pages (lane C6), and a composed string is drawn through `unitText`.
+ * - a spaced mark ("·", a range's or a pair's "–", a path's " / ") written straight into JSX text,
+ *   a string child or a template child, or inside a child's conditional, logical-and, parenthesis
+ *   or `.join(' · ')`: drawn raw, a line breaks before its mark;
+ * - a `<Separator />` whose run is not a `Facts` element: its nearest JSX element (fragments and
+ *   `<Fragment>` opened, as `Facts` opens them) is the run, and only a `Facts` run sees where an
+ *   item begins (a separator in a styled span opens the next item with a dot);
+ * - a `Facts` run that opens or ends with its `<Separator />`: the item the mark stands beside is
+ *   outside the run, and a run drops a mark with no item on its side (an item a condition left
+ *   out): the dot is lost, a word change (lane C6's fix round: "one object, read this way" lost
+ *   its dot); what the mark separates belongs in the run;
+ * - a function of `lib/` whose strings carry a spaced mark, drawn raw as a JSX child (`{fn(x)}`)
+ *   rather than through a helper;
+ * - a hand-written no-break space beside a mark ("· by data2"), the old rule's glue, anywhere;
+ * - a separator's dot placed by hand (`closedBy(x, '·')`): held to its fact, but no boundary a
+ *   run can see, so the facts on its two sides were one box (lane C6's fix round: the blocks
+ *   page's "Fullest … limit ·" and "most work: …").
+ *
+ * Not counted: an SVG `<text>` / `<tspan>` (lines the site wraps itself, `lib/chart-type.ts`, are
+ * held there by the same rule and tested there), an `<option>` or a `<title>` (plain strings, no
+ * line of the page), a string given as an attribute, and the helpers that draw the marks. A string
+ * composed and kept in a variable before it is drawn raw is beyond what the AST states; the page
+ * probe reads every tier of the 90 pages for it (lane C6).
  */
-const SKIP_TAGS = new Set(['text', 'tspan', 'title', 'option', 'textarea']);
+const SKIP_TAGS = new Set(['text', 'tspan', 'title', 'option', 'textarea', 'pre', 'code']);
 const HELPERS = new Set(['components/ui/units.tsx', 'components/ui/phone-row.tsx']);
-const SPACED_DOT = /(^| )·( |$)/;
+/** Calls that draw a string's marks by the rule: a string inside one is drawn through the helper. */
+const DRAWN_BY = new Set(['unitText', 'unitNode', 'closedBy', 'factList', 'labelled', 'Units']);
+const SPACED_MARK = /(^| )[·–]( |$)| \/ /;
+const NBSP_MARK = /\u00a0[·–]|[·–]\u00a0/;
 
 /** The text JSX renders for a JsxText (Babel's cleanJSXElementLiteralChild, which TS shares). */
 function cook(raw: string): string {
@@ -38,74 +59,334 @@ function cook(raw: string): string {
   return out;
 }
 
-function parse(code: string): ts.SourceFile {
-  return ts.createSourceFile('t.tsx', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+function parse(code: string, name = 't.tsx'): ts.SourceFile {
+  return ts.createSourceFile(name, code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 }
 
-/** Each spaced "·" written straight into the JSX of a file, as the text that holds it. */
-function rawSeparators(file: ts.SourceFile): string[] {
+const calleeName = (call: ts.CallExpression) =>
+  ts.isIdentifier(call.expression)
+    ? call.expression.text
+    : ts.isPropertyAccessExpression(call.expression)
+      ? call.expression.name.text
+      : '';
+
+/** The marks a JSX child's expression writes raw: a string, a template, a branch or a join of one. */
+function rawMarks(e: ts.Expression, file: ts.SourceFile, libMarked: ReadonlySet<string>): string[] {
+  if (ts.isStringLiteralLike(e)) return SPACED_MARK.test(e.text) ? [e.text] : [];
+  if (ts.isTemplateExpression(e)) {
+    const t = e.getText(file).slice(1, -1);
+    return SPACED_MARK.test(t.replace(/\$\{[^}]*\}/g, 'x')) ? [e.getText(file)] : [];
+  }
+  if (ts.isParenthesizedExpression(e)) return rawMarks(e.expression, file, libMarked);
+  if (ts.isConditionalExpression(e))
+    return [...rawMarks(e.whenTrue, file, libMarked), ...rawMarks(e.whenFalse, file, libMarked)];
+  if (ts.isBinaryExpression(e)) {
+    const op = e.operatorToken.kind;
+    if (
+      op === ts.SyntaxKind.AmpersandAmpersandToken ||
+      op === ts.SyntaxKind.BarBarToken ||
+      op === ts.SyntaxKind.QuestionQuestionToken
+    )
+      return rawMarks(e.right, file, libMarked).concat(
+        op === ts.SyntaxKind.AmpersandAmpersandToken ? [] : rawMarks(e.left, file, libMarked)
+      );
+    if (op === ts.SyntaxKind.PlusToken)
+      return [...rawMarks(e.left, file, libMarked), ...rawMarks(e.right, file, libMarked)];
+    return [];
+  }
+  if (ts.isCallExpression(e)) {
+    const name = calleeName(e);
+    if (DRAWN_BY.has(name)) return [];
+    if (name === 'join' && e.arguments[0] && ts.isStringLiteralLike(e.arguments[0]))
+      return SPACED_MARK.test(e.arguments[0].text)
+        ? [`.join(${e.arguments[0].getText(file)})`]
+        : [];
+    if (libMarked.has(name)) return [`${name}(…)`];
+  }
+  return [];
+}
+
+/**
+ * Whether a JSX text draws a mark spaced on both sides: a side is spaced where a space is drawn
+ * there, by the text itself, by a string sibling (`{' '}–{' '}`), or where the text stands at its
+ * element's edge (a line may open there). `{a}–{b}` draws an unspaced dash: no separator.
+ */
+function spacedInText(n: ts.JsxText, file: ts.SourceFile): boolean {
+  const text = cook(n.text);
+  const kids = (n.parent as ts.JsxElement | ts.JsxFragment).children.filter(
+    (c) => !(ts.isJsxText(c) && cook(c.text) === '')
+  );
+  const i = kids.indexOf(n);
+  const drawn = (c: ts.JsxChild | undefined): string | null =>
+    c === undefined
+      ? null
+      : ts.isJsxExpression(c) && c.expression && ts.isStringLiteralLike(c.expression)
+        ? c.expression.text
+        : ts.isJsxText(c)
+          ? cook(c.text)
+          : 'x';
+  const before = drawn(kids[i - 1]);
+  const after = drawn(kids[i + 1]);
+  for (const m of text.matchAll(/[·–]|\//g)) {
+    const k = m.index ?? 0;
+    if (m[0] === '/' && !(text[k - 1] === ' ' && text[k + 1] === ' ')) continue;
+    const left = k > 0 ? text[k - 1] === ' ' : before === null || before.endsWith(' ');
+    const right =
+      k < text.length - 1 ? text[k + 1] === ' ' : after === null || after.startsWith(' ');
+    if (left && right) return true;
+  }
+  return false;
+}
+
+/** Each place of a file that writes a mark round the helper (see the gate's comment). */
+function findings(file: ts.SourceFile, libMarked: ReadonlySet<string> = new Set()): string[] {
   const found: string[] = [];
   const tag = (n: ts.Node) => (ts.isJsxElement(n) ? n.openingElement.tagName.getText(file) : null);
+  // a mark drawn as a separator's own mark (`mark={<span …>·</span>}`) is the helper's, no run;
+  // a text whose run is a Facts element is drawn by the helper (its strings through `unitText`,
+  // a " · " in them a boundary)
   const skipped = (n: ts.Node) => {
+    let run: string | null = null;
     for (let e: ts.Node | undefined = n.parent; e; e = e.parent) {
       const t = tag(e);
       if (t !== null && SKIP_TAGS.has(t)) return true;
+      if (ts.isJsxAttribute(e) && e.name.getText(file) === 'mark') return true;
+      if (run === null && t !== null && t !== 'Fragment') run = t;
     }
-    return false;
+    return run === 'Facts';
   };
+  const at = (n: ts.Node) => file.getLineAndCharacterOfPosition(n.getStart(file)).line + 1;
   const visit = (n: ts.Node): void => {
-    if (ts.isJsxText(n) && SPACED_DOT.test(cook(n.text)) && !skipped(n)) found.push(cook(n.text));
+    if (ts.isJsxText(n) && spacedInText(n, file) && !skipped(n))
+      found.push(`${at(n)} text: ${cook(n.text).trim()}`);
     if (
       ts.isJsxExpression(n) &&
       n.expression &&
       (ts.isJsxElement(n.parent) || ts.isJsxFragment(n.parent)) &&
       !skipped(n)
-    ) {
-      const e = n.expression;
-      if (ts.isStringLiteralLike(e) && SPACED_DOT.test(e.text)) found.push(e.text);
-      if (ts.isTemplateExpression(e) && / · |^· | ·$/.test(e.getText(file).slice(1, -1)))
-        found.push(e.getText(file));
+    )
+      for (const m of rawMarks(n.expression, file, libMarked)) found.push(`${at(n)} child: ${m}`);
+    // a Facts run's first and last children, fragments opened: never its separator
+    if (ts.isJsxElement(n) && tag(n) === 'Facts') {
+      const significant = (children: ts.NodeArray<ts.JsxChild>): ts.JsxChild[] =>
+        children.flatMap((c) =>
+          ts.isJsxText(c) && c.text.trim() === ''
+            ? []
+            : ts.isJsxExpression(c) &&
+                (!c.expression ||
+                  (ts.isStringLiteralLike(c.expression) && c.expression.text.trim() === ''))
+              ? []
+              : ts.isJsxFragment(c)
+                ? significant(c.children)
+                : [c]
+        );
+      const kids = significant(n.children);
+      const isMark = (c: ts.JsxChild | undefined) =>
+        !!c && ts.isJsxSelfClosingElement(c) && c.tagName.getText(file) === 'Separator';
+      if (isMark(kids[0])) found.push(`${at(n)} a run that opens with its separator`);
+      if (kids.length > 1 && isMark(kids[kids.length - 1]))
+        found.push(`${at(n)} a run that ends with its separator`);
     }
+    // a separator's dot placed by hand: the run cannot see it as a boundary
+    if (
+      ts.isCallExpression(n) &&
+      n.expression.getText(file) === 'closedBy' &&
+      n.arguments[1] &&
+      ts.isStringLiteralLike(n.arguments[1]) &&
+      /^[·–]$/.test(n.arguments[1].text)
+    )
+      found.push(`${at(n)} a separator placed by hand: ${n.getText(file).replace(/\s+/g, ' ')}`);
+    // a separator's run is its nearest element, fragments opened: it must be a Facts run
+    if (ts.isJsxSelfClosingElement(n) && n.tagName.getText(file) === 'Separator') {
+      // a callback given to a call among the run's children (`items.map((x) => …)`) is the run's
+      let p: ts.Node | undefined = n.parent;
+      const inCall = (f: ts.Node) =>
+        (ts.isArrowFunction(f) || ts.isFunctionExpression(f)) && ts.isCallExpression(f.parent);
+      while (
+        p &&
+        !(ts.isJsxElement(p) && p.openingElement.tagName.getText(file) !== 'Fragment') &&
+        !ts.isJsxAttribute(p) &&
+        !((ts.isArrowFunction(p) || ts.isFunctionExpression(p)) && !inCall(p)) &&
+        !ts.isFunctionDeclaration(p) &&
+        !ts.isReturnStatement(p) &&
+        !ts.isVariableDeclaration(p) &&
+        !ts.isPropertyAssignment(p)
+      )
+        p = p.parent;
+      const run = p && ts.isJsxElement(p) ? p.openingElement.tagName.getText(file) : null;
+      if (run !== 'Facts')
+        found.push(`${at(n)} separator outside a Facts run (in ${run ?? 'a value'})`);
+    }
+    // a hand-written no-break space beside a mark, in a string or a template of any kind
+    if (
+      (ts.isStringLiteralLike(n) ||
+        ts.isTemplateHead(n) ||
+        ts.isTemplateMiddle(n) ||
+        ts.isTemplateTail(n)) &&
+      NBSP_MARK.test(n.text)
+    )
+      found.push(`${at(n)} no-break space beside a mark: ${JSON.stringify(n.text)}`);
+    // a spaced mark glued to a substitution on its other side (` ·${space}by`: the glue chosen at
+    // run time); an unspaced range (`${a}–${b}`) is no separator
+    if (ts.isTemplateExpression(n) && /\s[·–]\$\{|\}[·–]\s/.test(n.getText(file)))
+      found.push(`${at(n)} a mark glued to a substitution: ${n.getText(file)}`);
     ts.forEachChild(n, visit);
   };
   visit(file);
   return found;
 }
 
-const scan = (jsx: string) => rawSeparators(parse(`const x = (${jsx});`));
+/** The functions of a lib file that write a spaced mark into a string they make. */
+function markedFunctions(file: ts.SourceFile): string[] {
+  const names: string[] = [];
+  const writes = (body: ts.Node): boolean => {
+    let hit = false;
+    const v = (n: ts.Node) => {
+      if (hit) return;
+      if (ts.isStringLiteralLike(n) && SPACED_MARK.test(n.text)) hit = true;
+      if (
+        ts.isTemplateExpression(n) &&
+        SPACED_MARK.test(n.getText(file).replace(/\$\{[^}]*\}/g, 'x'))
+      )
+        hit = true;
+      ts.forEachChild(n, v);
+    };
+    v(body);
+    return hit;
+  };
+  const visit = (n: ts.Node) => {
+    if (ts.isFunctionDeclaration(n) && n.name && n.body && writes(n.body)) names.push(n.name.text);
+    if (
+      ts.isVariableDeclaration(n) &&
+      ts.isIdentifier(n.name) &&
+      n.initializer &&
+      (ts.isArrowFunction(n.initializer) || ts.isFunctionExpression(n.initializer)) &&
+      writes(n.initializer.body)
+    )
+      names.push(n.name.text);
+    ts.forEachChild(n, visit);
+  };
+  visit(file);
+  return names;
+}
 
-describe('the separator gate reads the AST exactly (self-tests)', () => {
-  it('finds a spaced dot written into JSX text, a string child or a template child', () => {
-    expect(scan(`<p>blocks · uncles</p>`)).toEqual(['blocks · uncles']);
-    expect(scan(`<p>{a} · {b}</p>`)).toEqual([' · ']);
-    expect(scan(`<p>{a}{' · '}{b}</p>`)).toEqual([' · ']);
-    expect(scan('<p>{`${a} · ${b}`}</p>')).toEqual(['`${a} · ${b}`']);
-    // a dot that opens a line of the source is still a separator of the rendered text
-    expect(scan(`<span>\n  {a}\n  · input\n</span>`)).toEqual(['· input']);
+const scan = (jsx: string, lib: string[] = []) =>
+  findings(parse(`const x = (${jsx});`), new Set(lib)).map((f) => f.replace(/^\d+ /, ''));
+
+describe('the separator gate reads the AST exactly (self-tests: each shape it refuses, seeded)', () => {
+  it('finds a spaced mark written into JSX text, a string child or a template child', () => {
+    expect(scan(`<p>blocks · uncles</p>`)).toEqual(['text: blocks · uncles']);
+    expect(scan(`<p>{a} · {b}</p>`)).toEqual(['text: ·']);
+    expect(scan(`<p>{a}{' · '}{b}</p>`)).toEqual(['child:  · ']);
+    expect(scan('<p>{`${a} · ${b}`}</p>')).toEqual(['child: `${a} · ${b}`']);
+    // a dot that opens an element's text opens a line there
+    expect(scan(`<span>· <Age /></span>`)).toEqual(['text: ·']);
+    // a range's dash and a path's slash, spaced
+    expect(scan(`<p>{a}{' '}–{' '}{b}</p>`)).toEqual(['text: –']);
+    expect(scan(`<p>Fiber / channels</p>`)).toEqual(['text: Fiber / channels']);
   });
 
-  it('passes the helper, an SVG text, a string attribute and a dot with no space beside it', () => {
-    expect(scan(`<p>blocks<Separator /> uncles</p>`)).toEqual([]);
+  it('finds a mark inside a child’s conditional, logical-and, parenthesis or join', () => {
+    expect(scan(`<p>{x ? ' · a' : ''}</p>`)).toEqual(['child:  · a']);
+    expect(scan(`<p>{x && \` · \${y}\`}</p>`)).toEqual(['child: ` · ${y}`']);
+    expect(scan(`<p>{(x || ' – b')}</p>`)).toEqual(['child:  – b']);
+    expect(scan(`<p>{parts.join(' · ')}</p>`)).toEqual(["child: .join(' · ')"]);
+  });
+
+  it('finds a separator whose run is not a Facts run', () => {
+    expect(scan(`<p>a<Separator /> b</p>`)).toEqual(['separator outside a Facts run (in p)']);
+    expect(scan(`<p><Facts>a<span className="dim"><Separator /> b</span></Facts></p>`)).toEqual([
+      'separator outside a Facts run (in span)',
+    ]);
+    expect(scan(`<>a<Separator /> b</>`)).toEqual(['separator outside a Facts run (in a value)']);
+  });
+
+  it('finds a separator’s dot placed by hand, which no run sees as a boundary', () => {
+    expect(scan(`<p>{closedBy(count, '·')} next</p>`)).toEqual([
+      "a separator placed by hand: closedBy(count, '·')",
+    ]);
+    expect(scan(`<p><Facts>a<Separator /> {closedBy(n, '·')} b</Facts></p>`)).toEqual([
+      "a separator placed by hand: closedBy(n, '·')",
+    ]);
+    // a mark of another kind held by it (a unit's "×") is no separator
+    expect(scan(`<p>{closedBy(n, '×')}</p>`)).toEqual([]);
+  });
+
+  it('finds a run that opens or ends with its separator: the item it closes is outside it', () => {
+    expect(scan(`<p><span><Facts>label<Separator />{' '}</Facts></span>{value}</p>`)).toEqual([
+      'a run that ends with its separator',
+    ]);
+    expect(scan(`<p><Facts>label<><Separator /></></Facts></p>`)).toEqual([
+      'a run that ends with its separator',
+    ]);
+    expect(scan(`<p>{a}<Facts><Separator /> b</Facts></p>`)).toEqual([
+      'a run that opens with its separator',
+    ]);
+    // a mark inside a conditional item is the item's, not the run's end
+    expect(scan(`<p><Facts>a{c && <><Separator /> c</>}</Facts></p>`)).toEqual([]);
+  });
+
+  it('finds a lib function that writes a mark drawn raw, and a no-break space beside a mark', () => {
+    expect(scan(`<p>{boundNameBy(a, b)}</p>`, ['boundNameBy'])).toEqual(['child: boundNameBy(…)']);
+    expect(scan(`<p>{x}</p>`)).toEqual([]);
+    expect(scan(`f('a\\u00a0· by')`)).toEqual(['no-break space beside a mark: "a\u00a0· by"']);
+    const lib = parse(
+      `export function boundNameBy(n: string) { return \`\${n} · by data2\`; }\nexport const plain = () => 'a b';`,
+      'l.ts'
+    );
+    expect(markedFunctions(lib)).toEqual(['boundNameBy']);
+  });
+
+  it('finds a mark glued to a substitution, and reads a callback of the run as the run', () => {
+    expect(scan('f(`${name} ·${space}by${space}${by}`)')).toEqual([
+      'a mark glued to a substitution: `${name} ·${space}by${space}${by}`',
+    ]);
+    expect(scan('f(`bytes ${a}–${b}`)')).toEqual([]);
+    expect(
+      scan(`<p><Facts>{xs.map((x) => <Fragment key={x}><Separator /> {x}</Fragment>)}</Facts></p>`)
+    ).toEqual([]);
+    expect(scan(`<p>{xs.map((x) => <><Separator /> {x}</>)}</p>`)).toEqual([
+      'separator outside a Facts run (in p)',
+    ]);
+  });
+
+  it('passes the helpers, a run in Facts, an SVG text, an attribute and an unspaced mark', () => {
+    expect(scan(`<p><Facts>blocks<Separator /> uncles</Facts></p>`)).toEqual([]);
+    expect(
+      scan(`<p><Facts>{x && <Fragment key="k">a<Separator /> b</Fragment>}</Facts></p>`)
+    ).toEqual([]);
     expect(scan(`<p>{unitText(\`\${a} · \${b}\`)}</p>`)).toEqual([]);
+    expect(scan(`<p>{factList(parts.map((p) => \`\${p} · x\`))}</p>`)).toEqual([]);
     expect(scan(`<svg><text>name · note<tspan>{' · '}</tspan></text></svg>`)).toEqual([]);
     expect(scan(`<select><option>a · b</option></select>`)).toEqual([]);
     expect(scan(`<a title="a · b">x</a>`)).toEqual([]);
-    expect(scan(`<p>a·b</p>`)).toEqual([]);
+    expect(scan(`<p>a·b, 1–2, PH/s</p>`)).toEqual([]);
+    // an unspaced dash between two values drawn as elements
+    expect(scan(`<p>{a}–{b}</p>`)).toEqual([]);
+    // JSX drops a line break before a dot: drawn glued to the expression before it, no separator
+    expect(scan(`<span>\n  {a}\n  · input\n</span>`)).toEqual([]);
+    // a Facts run draws its strings through the helper
+    expect(scan(`<p><Facts>a{x ? ' · b' : ''} / c</Facts></p>`)).toEqual([]);
+    // a separator's own mark, a code block
+    expect(
+      scan(`<p><Facts>a<Separator mark={<span className="dim">·</span>} /> b</Facts></p>`)
+    ).toEqual([]);
+    expect(scan(`<pre>{'a · b'}</pre>`)).toEqual([]);
   });
 });
 
 const ROOT = join(__dirname, '..', '..');
-function sources(dir: string): string[] {
+function sources(dir: string, ext: RegExp): string[] {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
-    if (statSync(path).isDirectory()) return sources(path);
-    return /\.tsx$/.test(name) ? [path] : [];
+    if (statSync(path).isDirectory()) return sources(path, ext);
+    return ext.test(name) && !/\.test\.tsx?$/.test(name) ? [path] : [];
   });
 }
 
 /**
- * Dots that stand as items of a flex row that never wraps (no line to begin): each named, with the
- * number of its sites, so the list cannot outlive them.
+ * Sites that cannot draw their marks through the helper, each named with its reason and its number
+ * of findings, so the list cannot outlive them.
  */
 const TOLERATED: Record<string, { count: number; why: string }> = {
   'app/transactions/page.tsx': {
@@ -120,18 +401,28 @@ const TOLERATED: Record<string, { count: number; why: string }> = {
     count: 1,
     why: 'an event chip’s "·": an item of an inline-flex box with no wrap, in a strip that scrolls',
   },
+  'app/network/trends.tsx': {
+    count: 1,
+    why: 'a range of days is one unit (polish 3.8): its dash between no-break spaces, no separator',
+  },
 };
 
-it('finds no spaced "·" written straight into the JSX of app/ and components/', () => {
-  const found: Record<string, number> = {};
-  for (const dir of ['app', 'components'])
-    for (const path of sources(join(ROOT, dir))) {
+it('finds no mark written round the helper in app/, components/ and lib/', () => {
+  // the lib functions that write a spaced mark into a string
+  const libMarked = new Set<string>();
+  for (const path of sources(join(ROOT, 'lib'), /\.tsx?$/))
+    for (const name of markedFunctions(parse(readFileSync(path, 'utf8'), path)))
+      libMarked.add(name);
+  const found: Record<string, string[]> = {};
+  for (const dir of ['app', 'components', 'lib'])
+    for (const path of sources(join(ROOT, dir), /\.tsx?$/)) {
       const rel = relative(ROOT, path);
       if (HELPERS.has(rel)) continue;
-      const hits = rawSeparators(parse(readFileSync(path, 'utf8')));
-      if (hits.length) found[rel] = hits.length;
+      const hits = findings(parse(readFileSync(path, 'utf8'), path), libMarked);
+      if (hits.length) found[rel] = hits;
     }
-  expect(found).toEqual(
+  const counted = Object.fromEntries(Object.entries(found).map(([f, hits]) => [f, hits.length]));
+  expect(counted, JSON.stringify(found, null, 1)).toEqual(
     Object.fromEntries(Object.entries(TOLERATED).map(([file, { count }]) => [file, count]))
   );
 });

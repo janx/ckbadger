@@ -484,6 +484,18 @@ describe('BlocksPage · Blocks v3 board', () => {
     const held = [...note.querySelectorAll('[data-nobreak]')].map((u) => u.textContent);
     expect(held).toContain('597,000-byte');
     expect(held).toContain('3,500,000,000-cycle');
+    // lane C6's fix round: the label, the fullest block and the most work are the run's three
+    // facts, each whole where it fits (the fullest block's dot was a held mark the run could not
+    // see, so the two were one box)
+    expect(
+      [...note.querySelectorAll(':scope > [data-facts] > [data-fact]')].map((f) =>
+        f.textContent!.replace(/\s+/g, ' ')
+      )
+    ).toEqual([
+      'Size and cycles ·',
+      'Fullest of these 2: 3,917 bytes, 0.65% of the 597,000-byte limit ·',
+      'most work: 6,831,940 cycles, 0.19% of the 3,500,000,000-cycle limit',
+    ]);
   });
 
   it('draws one gold dot per proposal (BA-03)', async () => {

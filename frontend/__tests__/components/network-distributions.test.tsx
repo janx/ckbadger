@@ -112,7 +112,7 @@ describe('NetworkDistributions', () => {
     // 17 × 7.8 = 197.6 px and 20 of padding.
     expect(segment.textContent).toBe('');
     const line = container.querySelector('[data-provider-line="中国电信"]') as HTMLElement;
-    expect(line.textContent).toBe('中国电信 50.00%\u00a0· 5 nodes');
+    expect(line.textContent).toBe('中国电信 50.00% · 5 nodes');
     // re-pinned on purpose (polish 2026-11-26, 3.8): it ended at its part's right edge (240 −
     // 212.6); a part named under the bar is now an item of the one legend line, at no offset
     expect(line.style.marginLeft).toBe('');

@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import { T0, tick } from '@/__tests__/utils/still-clock';
@@ -151,7 +152,7 @@ describe('cellbase tooltip', () => {
 
   it('keeps every reward value on one line', () => {
     const el = renderTip(cellbaseTip(blockAt(snapshot, T), snapshot));
-    const total = within(el).getByText('#18,734,161 · 635.02220875 CKB');
+    const total = within(el).getByText(fullText('#18,734,161 · 635.02220875 CKB'));
     expect(total.tagName).toBe('DD');
     const dds = el.querySelectorAll('dd');
     expect(dds).toHaveLength(6);

@@ -1,5 +1,5 @@
 import { looseMarks } from '@/__tests__/utils/held-marks';
-import { markText } from '@/components/ui/units';
+import { readingsByShape } from '@/components/ui/units';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@/__tests__/utils/test-utils';
 import { stubChartWidth, stubPointerEvents } from '@/__tests__/utils/chart-width';
@@ -187,10 +187,26 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
         })
       )
     );
-    const longest = texts.reduce((a, b) => (b.length > a.length ? b : a));
     const reading = readout().firstElementChild as HTMLElement;
-    // its marks held as plain text, as the drawn reading holds them (`markText`, wave A's ask 5)
-    expect(reading.getAttribute('data-idle')!.endsWith(markText(longest))).toBe(true);
+    // re-pinned (lane C6's fix round, S7): the room is kept by the reading's own drawing, its words
+    // as generated content (`factGhost`): one ghost a shape of reading (`readingsByShape`: readings
+    // whose characters stand at the same widths break alike), each writing a reading of its shape
+    // whole, the pinned lead word first; the row is as tall as the tallest of them (a reading's
+    // facts move whole, so the longest in characters is not always the one of most lines)
+    const shapes = readingsByShape(texts);
+    expect(shapes.length).toBeLessThan(new Set(texts).size);
+    const ghosts = [...reading.querySelectorAll('[data-readout-ghost]')];
+    expect(ghosts).toHaveLength(shapes.length);
+    const written = (ghost: Element) =>
+      [...ghost.querySelectorAll('[data-ghost-text]')]
+        .map((g) => g.getAttribute('data-ghost-text'))
+        .join('');
+    // (a unit's no-break space is drawn as a plain space in its no-wrap unit, as the reading is)
+    expect(ghosts.map(written).sort()).toEqual(
+      shapes.map((t) => `selected ${t}`.replace(/\u00a0/g, ' ')).sort()
+    );
+    // a ghost has no text of its own: its words are generated content, out of the row's text
+    for (const ghost of ghosts) expect(ghost.textContent).toBe('');
     // the row's own words at rest stay the latest point's
     expect(reading).toHaveTextContent(/^epoch #600 · 1 h$/);
   });

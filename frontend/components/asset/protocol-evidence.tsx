@@ -18,7 +18,7 @@ import { usePinnedReadout } from '@/hooks/usePinnedReadout';
 import { useDetailTier } from '@/components/ui/detail-layout';
 import { cn } from '@/lib/utils';
 import { formatCount, countNoun } from '@/lib/format-count';
-import { Separator, unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode } from '@/components/ui/units';
 
 export interface ProtocolEvidenceField {
   name: string;
@@ -198,12 +198,14 @@ function ProtocolEvidenceView({
             tier === 2 ? 'text-text text-body' : 'text-text-bright text-section'
           )}
         >
-          {title}
+          {unitNode(title)}
         </h2>
         <span className="text-text-dim text-meta">
-          {plural(bytes.length, 'byte', 'bytes')}
-          <Separator /> {plural(fields.length, 'described field', 'described fields')}
-          <Separator /> {plural(undescribed, 'byte', 'bytes')} no field describes
+          <Facts>
+            {plural(bytes.length, 'byte', 'bytes')}
+            <Separator /> {plural(fields.length, 'described field', 'described fields')}
+            <Separator /> {plural(undescribed, 'byte', 'bytes')} no field describes
+          </Facts>
         </span>
       </div>
       {bytes.length === 0 ? (
@@ -288,17 +290,22 @@ function FieldDetail({
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
         <span className="text-text-bright text-body min-w-0 [overflow-wrap:anywhere]">
-          {pinned && (
-            <span className="text-text-dim">
-              selected
-              <Separator />{' '}
-            </span>
-          )}
-          <span>{reading.name}</span>
+          {/* one run (lane C6's fix round): the lead word and its quiet dot where it is pinned */}
+          <Facts>
+            {pinned && (
+              <>
+                <span className="text-text-dim">selected</span>
+                <Separator mark={<span className="text-text-dim">·</span>} />
+              </>
+            )}
+            <span>{unitNode(reading.name)}</span>
+          </Facts>
         </span>
         {/* the field's place in the bytes, a value: the reading ink at 13 px (ink and size roles) */}
         <span className="text-text text-small whitespace-nowrap tabular-nums">
-          [{fmt(reading.start)}..{fmt(reading.end)})<Separator /> {fmt(n)} B
+          <Facts>
+            [{fmt(reading.start)}..{fmt(reading.end)})<Separator /> {fmt(n)} B
+          </Facts>
         </span>
       </div>
       <p className="text-text text-small max-w-measure mt-1 [overflow-wrap:anywhere]">

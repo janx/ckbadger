@@ -384,7 +384,14 @@ describe('CellDetailPage', () => {
       .getByText('Spent')
       .closest('div.min-w-0') as HTMLElement;
     expect(spent).toHaveTextContent(/· input #2 · 30s on chain$/);
-    expect(inkOf(within(spent).getByText(fullText('· input')))).toBe('text-text-dim');
+    // re-pinned exactly (lane C6's fix round): the line is three facts, each dot closing the fact
+    // before it in the quiet ink, the label word "input" quiet beside its value
+    expect(
+      [...spent.lastElementChild!.querySelectorAll('[data-fact]')].map((f) => f.textContent)
+    ).toEqual(['2024-01-02 08:00:00 UTC+8 ·', 'input #2 ·', '30s on chain']);
+    for (const dot of spent.lastElementChild!.querySelectorAll('[data-separator] > span'))
+      expect(inkOf(dot)).toBe('text-text-dim');
+    expect(inkOf(within(spent).getByText('input'))).toBe('text-text-dim');
     expect(inkOf(within(spent).getByText('on chain'))).toBe('text-text-dim');
     // the line's own ink, which its values (the time, "#2", "30s") are written in
     expect(spent.lastElementChild).toHaveTextContent(/^2024-01-02 08:00:00 UTC\+8/);

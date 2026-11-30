@@ -1,7 +1,7 @@
 'use client';
 
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
-import { closedBy, NoteCount, Separator, unitText } from '@/components/ui/units';
+import { Facts, NoteCount, Separator, unitText } from '@/components/ui/units';
 import { useQuery } from '@tanstack/react-query';
 import { api, isNotFoundApiError, type MnftItemDetail } from '@/lib/api';
 import { isBadRequestApiError } from '@/lib/api-errors';
@@ -171,11 +171,12 @@ function MnftIssuerRecord({ issuer }: { issuer: NonNullable<MnftItemDetail['issu
   return (
     <>
       <p className="text-text text-small max-w-measure">
-        <span className="text-text-dim text-meta">
-          Name
-          <Separator />
-        </span>{' '}
-        {issuer.name ?? 'not recorded'}
+        {/* one run (lane C6's fix round): the label, its quiet dot, the name */}
+        <Facts>
+          <span className="text-text-dim text-meta">Name</span>
+          <Separator mark={<span className="text-text-dim text-meta">·</span>} />
+          {issuer.name ?? 'not recorded'}
+        </Facts>
       </p>
       {/* Lane P2's follow-up (item 8): the issuer id as a head's id, its copy after it (it
           was a box that scrolled): 42 characters at 11 px, 277.2 px, one line at every
@@ -185,8 +186,10 @@ function MnftIssuerRecord({ issuer }: { issuer: NonNullable<MnftItemDetail['issu
         <HeadId value={issuer.issuerId} kind="hash" copy="copy issuer id" />
       </div>
       <p className="text-text text-small max-w-measure mt-2">
-        <AssetCount value={issuer.classCount} /> classes
-        <Separator /> <AssetCount value={issuer.setCount} /> sets
+        <Facts>
+          <AssetCount value={issuer.classCount} /> classes
+          <Separator /> <AssetCount value={issuer.setCount} /> sets
+        </Facts>
       </p>
       {issuer.infoHex !== null && (
         // the library's inner disclosure (lane cd-fixes-controls, the disclosure sweep); its
@@ -379,10 +382,11 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               <dd className="text-text-bright">
                 {mnftTokenNumber(item.tokenIndex)}{' '}
                 <span className="text-text-dim">
-                  of <AssetCount value={item.class.issued} />{' '}
-                  {/* the dot held to the word's last character (wave A's ask 5) */}
-                  {closedBy(eventWord('m-nft', 'create'), '·')}{' '}
-                  <AssetCount value={item.class.total} /> planned
+                  {/* two facts of one run, the dot closing the first (lane C6's fix round) */}
+                  <Facts>
+                    of <AssetCount value={item.class.issued} /> {eventWord('m-nft', 'create')}
+                    <Separator /> <AssetCount value={item.class.total} /> planned
+                  </Facts>
                 </span>
               </dd>
             </div>
@@ -394,17 +398,19 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
             <div className={PROPERTY_ROW} style={PROPERTY_COLUMNS}>
               <dt className="text-text-dim">Characteristic</dt>
               <dd className="text-text-bright min-w-0 [overflow-wrap:anywhere]">
-                {characteristic.every((b) => b === '00') ? (
-                  <>
-                    none, all zero
-                    <Separator />{' '}
-                    <span className="whitespace-nowrap">
-                      {formatCount(characteristic.length, 'byte')}
-                    </span>
-                  </>
-                ) : (
-                  item.characteristicHex
-                )}
+                <Facts>
+                  {characteristic.every((b) => b === '00') ? (
+                    <>
+                      none, all zero
+                      <Separator />{' '}
+                      <span className="whitespace-nowrap">
+                        {formatCount(characteristic.length, 'byte')}
+                      </span>
+                    </>
+                  ) : (
+                    item.characteristicHex
+                  )}
+                </Facts>
               </dd>
             </div>
           </dl>

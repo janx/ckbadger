@@ -88,6 +88,12 @@ interface Tolerated {
 }
 
 const TOLERATED: Readonly<Record<string, Tolerated>> = {
+  // ---- a line of facts drawn as one separated run (lane C6's fix round) ----
+  'components/dao/dao-board.tsx': {
+    sites: { p: 1 },
+    reason:
+      'the amounts under the icicle: one run of three facts (Facts; it was a flex row of items, never running text), its items wrapping between them across the column, not on the measure',
+  },
   // ---- a paragraph a component returns into a Prose the walk cannot reach (`.prose-tier2 p`
   // sets it on the measure; Prose's rule: its paragraphs carry no class of their own) ----
   'app/network/network-map.tsx': {
@@ -670,6 +676,14 @@ function scanFile(code: string, path?: string) {
             continue;
           }
           if (named === 'Dotted') continue;
+          // lane C6's fix round: a `<Facts>` run is the words it wraps, each item a box among
+          // them: its text is this element's
+          if (named === 'Facts') {
+            const inner = ownText(c);
+            text += inner.text;
+            built ||= inner.built;
+            continue;
+          }
           // a component's or an unread tag's children are counted as this element's text, and it
           // builds more; but where a component the file declares returns one element that is a
           // line or a row (its class read where it is written, NOT_RUNNING in every branch), its
@@ -915,6 +929,8 @@ describe('the measure scan finds what it must, and only that', () => {
         // lane C6: a held separator is a written mark, a separated list a row of items
         '<p className="eyebrow">Evidence<Separator /> for developers</p>;',
         '<p><Dotted parts={[a, b]} /></p>;',
+        // lane C6's fix round: a run of facts is its words
+        '<p className="eyebrow"><Facts>Evidence<Separator /> for developers</Facts></p>;',
         `<h2>${long}</h2>;`,
         `<pre>${long}</pre>;`,
         `<span className="text-small">${long}</span>;`,
@@ -1155,8 +1171,10 @@ describe('running text stands inside the measure (R4, lane B7)', () => {
   });
 
   it('keeps the tolerated list short and reasoned: its length is pinned', () => {
-    // pinned: a file more is a decision, not a line added here (9 sites in 8 files)
-    expect(Object.keys(TOLERATED)).toHaveLength(8);
-    expect(toleratedSites(TOLERATED)).toBe(9);
+    // pinned: a file more is a decision, not a line added here (10 sites in 9 files)
+    // 9 → 10 sites, 8 → 9 files (lane C6's fix round): the DAO amounts line, a flex row once, one
+    // run of facts now
+    expect(Object.keys(TOLERATED)).toHaveLength(9);
+    expect(toleratedSites(TOLERATED)).toBe(10);
   });
 });

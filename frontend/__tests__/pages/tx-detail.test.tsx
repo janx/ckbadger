@@ -721,7 +721,7 @@ describe('TransactionDetailPage', () => {
       blockNumber: 101,
     });
     render(<TransactionDetailPage />);
-    const line = await screen.findByText(/position 1/);
+    const line = await screen.findByText(fullText(/position 1/));
     expect(line).toHaveTextContent(/committed 2 blocks later/);
     expect(line).toHaveTextContent(/window 2–10/);
     // readability 2026-11-18: the range is one unit; the line broke after its dash ("2–" / "10")
@@ -731,7 +731,15 @@ describe('TransactionDetailPage', () => {
     // reading ink (they were quiet), as are the fee rate and the change of common knowledge
     expect(inkOf(line)).toBe(READING);
     expect(inkOf(screen.getByText(fullText(/^fee rate /)))).toBe(READING);
-    expect(inkOf(screen.getByText(fullText(/· common knowledge /)))).toBe(READING);
+    // re-pinned (lane C6's fix round): the change of common knowledge is the second fact of the
+    // occupied line, its dot (the reading ink) closing the first
+    const knowledge = screen.getByText(fullText(/^common knowledge 0 B$/));
+    expect(inkOf(knowledge)).toBe(READING);
+    const occupied = knowledge.closest('[data-facts]')!;
+    const dot = [...occupied.querySelectorAll('span')].filter((e) => e.textContent === '·');
+    expect(dot).toHaveLength(1);
+    expect(inkOf(dot[0])).toBe(READING);
+    expect(occupied.textContent).toMatch(/^occupied .+ · common knowledge /);
   });
 
   // lane P1, the ink and size roles: a sentence in the evidence tier reads in the reading ink (the
@@ -1374,7 +1382,15 @@ describe('TransactionDetailPage', () => {
     expect(screen.getByTestId('tx-io-input-0')).toHaveClass('border-emphasis/70');
     expect(screen.getByTestId('tx-io-output-0')).toHaveClass('border-emphasis/70');
     expect(screen.getByTestId('tx-witness-deterministic-section')).toBeInTheDocument();
-    expect(screen.getByText('WitnessArgs')).toBeInTheDocument();
+    // re-pinned (lane C6's fix round): the inspector's head names the kind; the list's row names
+    // it too, now the second fact of its run ("#0 ·", "WitnessArgs"), a box of its own
+    expect(
+      within(screen.getByTestId('tx-witness-deterministic-section')).getByRole('heading', {
+        name: 'WitnessArgs',
+      })
+    ).toBeInTheDocument();
+    const head = screen.getByTestId('tx-witness-item-0').querySelector('[data-facts]')!;
+    expect([...head.children].map((f) => f.textContent)).toEqual(['#0 ·', 'WitnessArgs']);
 
     fireEvent.mouseEnter(screen.getByRole('button', { name: 'lock bytes 20–21' }));
     expect(screen.getByText('lock: 0x1122')).toBeInTheDocument();
@@ -1580,7 +1596,7 @@ describe('TransactionDetailPage', () => {
     expect(output).not.toHaveTextContent('occupied 94.00000000');
     expect(output).toHaveTextContent('live');
     // B4 item 2 (re-pinned on purpose): the common-knowledge change carries its unit
-    expect(screen.getByText(/^occupied 94 → 94/)).toHaveTextContent(
+    expect(screen.getByText(fullText(/^occupied 94 → 94/))).toHaveTextContent(
       /^occupied 94 → 94 B · common knowledge 0 B$/
     );
     expect(

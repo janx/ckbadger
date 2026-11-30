@@ -11,7 +11,7 @@ import { ClassMark } from '@/components/ui/class-mark';
 import { formatCount } from '@/lib/format-count';
 import { SectionDisclosure } from '@/components/ui/section-disclosure';
 import { ExternalLink } from '@/components/ui/external-link';
-import { Separator, unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode, unitText } from '@/components/ui/units';
 import {
   InscriptionReading,
   OffChainPicture,
@@ -153,17 +153,19 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
         >
           <ClassMark kind="objects" size={24} />
           <p className="text-text text-small max-w-measure [overflow-wrap:anywhere]">
-            {profile?.tier === 'decode_pending'
-              ? 'Decode pending · awaiting DOB execution.'
-              : unreadable !== null
-                ? `This page cannot read the picture’s layers: ${unreadable}.`
-                : ckbfs !== null
-                  ? // a picture on CKB at a ckbfs:// address, which this page does not draw: said where
-                    // it is (second fix round, READ-M2 M2-10)
-                    // what a trait names, said as named: the page has read no such cell (third
-                    // fix round, READ-M3 M3-8 f)
-                    `It names its image at ${ckbfs}, a file on CKB, which this page does not draw.`
-                  : 'No renderable media available.'}
+            {unitText(
+              profile?.tier === 'decode_pending'
+                ? 'Decode pending · awaiting DOB execution.'
+                : unreadable !== null
+                  ? `This page cannot read the picture’s layers: ${unreadable}.`
+                  : ckbfs !== null
+                    ? // a picture on CKB at a ckbfs:// address, which this page does not draw: said where
+                      // it is (second fix round, READ-M2 M2-10)
+                      // what a trait names, said as named: the page has read no such cell (third
+                      // fix round, READ-M3 M3-8 f)
+                      `It names its image at ${ckbfs}, a file on CKB, which this page does not draw.`
+                    : 'No renderable media available.'
+            )}
           </p>
           {undrawnParts > 0 && (
             <UndrawnParts
@@ -186,10 +188,10 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
         <SectionDisclosure
           form="inner"
           summary={
-            <>
+            <Facts>
               Media dependencies
               <Separator /> {unitNode(formatCount(profile.sources.length, 'source'))}
-            </>
+            </Facts>
           }
         >
           <div className="text-text text-small">
@@ -197,9 +199,11 @@ export function ObjectMedia({ object, contentHex, decoded, omigaLink = true }: O
               {profile.sources.map((s, i) => (
                 <li key={`${s.uri}:${i}`}>
                   <span className="text-text-dim text-meta">
-                    {s.scheme}
-                    <Separator /> {s.sourceLocation}
-                    <Separator /> {s.dependencyTier}
+                    <Facts>
+                      {s.scheme}
+                      <Separator /> {s.sourceLocation}
+                      <Separator /> {s.dependencyTier}
+                    </Facts>
                   </span>
                   {/* only the raw URI breaks anywhere; the words around it break between them */}
                   <div className="break-all">{s.uri}</div>

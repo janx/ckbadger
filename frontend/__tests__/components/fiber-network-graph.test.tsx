@@ -86,9 +86,9 @@ describe('FiberNetworkGraph', () => {
       // what each line's width is; it named the lines' colours and the ring only, the rest was
       // tier 2's prose ("How to read the graph")
     ).toEqual([
-      'party\u00a0· size and number: its channels',
+      'party · size and number: its channels',
       'has an open channel',
-      'pair\u00a0· grey width: channels over time',
+      'pair · grey width: channels over time',
       'green width: CKB locked now',
       'force-closed',
     ]);
@@ -168,7 +168,7 @@ describe('FiberNetworkGraph', () => {
     expect(node('kdeakp')).toHaveAttribute('data-lit', 'false');
     expect(node('kdeakp')).toHaveAttribute('opacity', '0.18');
     expect(within(panel()).getByRole('link', { name: /ppedrr$/ })).toBeInTheDocument();
-    expect(within(panel()).getByText(/with 1 party/)).toBeInTheDocument();
+    expect(within(panel()).getByText(fullText(/with 1 party/))).toBeInTheDocument();
     // R2b-b: the party's own state counts, first channel and lock name (FF-F3)
     expect(within(panel()).getByText(fullText(/^Default Lock · lock hash/))).toBeInTheDocument();
     for (const label of ['closed together', 'force-closed', 'first channel'])

@@ -10,7 +10,7 @@ import { holderName, signingText, type CodeHolder } from '@/lib/script-lineage';
 import { shortenHash } from '@/lib/shorten';
 import { cn, formatUtc8Date } from '@/lib/utils';
 import { BOARD_INKS } from '@/lib/design-tokens';
-import { closedBy, unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode } from '@/components/ui/units';
 import { LABEL_LINE_PX, fontPx, textPx } from '@/lib/type-metrics';
 
 /**
@@ -291,11 +291,13 @@ export function HolderTimeline({
         ) : (
           <span className="text-text-bright">{holderDates(reading)}</span>
         )}
-        <span>{signerState(reading)}</span>
+        <span>{unitNode(signerState(reading))}</span>
         <span>
-          {closedBy(formatCount(holders.length, 'holder'), '·')}{' '}
-          {closedBy(formatCount(family.versionsCount, 'version'), '·')}{' '}
-          {unitNode(formatCount(holders.length - 1, 'handover'))}
+          <Facts>
+            {formatCount(holders.length, 'holder')}
+            <Separator /> {formatCount(family.versionsCount, 'version')}
+            <Separator /> {formatCount(holders.length - 1, 'handover')}
+          </Facts>
         </span>
         <TapOrHoverHint className="ml-auto" />
       </div>

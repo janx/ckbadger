@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 // F2 group `objects` (round 2): a Spore cluster against the approved Collection board — the
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
@@ -398,7 +399,7 @@ it('says "melted" for the objects no longer live, the vocabulary’s word for Sp
   });
   const { container } = await page();
   const figure = container.querySelector('[data-role="figure"]') as HTMLElement;
-  const line = within(figure).getByText('of 90 minted · 2 melted');
+  const line = within(figure).getByText(fullText('of 90 minted · 2 melted'));
   expect(line).not.toHaveAttribute('title');
   expect(container.textContent).not.toMatch(/burned/);
 });

@@ -7,7 +7,7 @@ import { color, type PaletteKey } from '@/lib/palette';
 import { CompositionMark } from '@/components/ui/composition-mark';
 import { countShown, ZERO_WORDS } from '@/lib/control-row-fit';
 import { cn } from '@/lib/utils';
-import { Separator } from '@/components/ui/units';
+import { Facts, Separator } from '@/components/ui/units';
 
 // Consistency round C8 (Main.dc.html, Address.dc.html): what a set of objects is made of, on the
 // permanence scale, is first-class information — "N of M fully on-chain", one 8 px set bar and the
@@ -246,23 +246,26 @@ export function CompositionSet({
       {line && (
         <div className="text-body flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5">
           <span>
-            <span className="text-text-bright font-medium tabular-nums">
-              {!totalStated
-                ? `${n(fully)} of ${n(total)}`
-                : fully === 0
-                  ? 'none'
-                  : fully === total
-                    ? 'all'
-                    : n(fully)}
-            </span>{' '}
-            <span className="text-text">
-              {noun === 'objects' ? '' : `${noun} are `}fully on-chain
-            </span>
-            {said && (
-              <span className="text-text-dim">
-                <Separator /> {said}
+            <Facts>
+              <span className="text-text-bright font-medium tabular-nums">
+                {!totalStated
+                  ? `${n(fully)} of ${n(total)}`
+                  : fully === 0
+                    ? 'none'
+                    : fully === total
+                      ? 'all'
+                      : n(fully)}
+              </span>{' '}
+              <span className="text-text">
+                {noun === 'objects' ? '' : `${noun} are `}fully on-chain
               </span>
-            )}
+              {said && (
+                <>
+                  <Separator mark={<span className="text-text-dim">·</span>} />
+                  <span className="text-text-dim">{said}</span>
+                </>
+              )}
+            </Facts>
           </span>
           {aside && <span className="text-text-dim text-meta">{aside}</span>}
         </div>

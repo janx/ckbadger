@@ -26,6 +26,7 @@ import { BlockLink } from '@/components/ui/block-link';
 import { Comment } from '@/components/ui/comment';
 import { useNetworkStats } from '@/hooks/useNetworkStats';
 import { syncVerdict } from '@/lib/sync-verdict';
+import { unitNode } from '@/components/ui/units';
 
 interface ErrorPageShellProps {
   /** The eyebrow: what happened (`Not found · 404`, `Error · not a 404`). */
@@ -137,7 +138,7 @@ export function ErrorPageShell({
                 onPointerDown={eggOn}
                 onPointerUp={eggOff}
               >
-                {eyebrowEgg ? EYEBROW_EGG : status}
+                {unitNode(eyebrowEgg ? EYEBROW_EGG : status)}
               </span>
               <span className="text-text-dim text-meta min-w-0 break-all font-mono">{path}</span>
             </p>

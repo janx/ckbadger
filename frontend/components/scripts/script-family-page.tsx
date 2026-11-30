@@ -84,7 +84,7 @@ import { useDocumentTitle } from '@/lib/use-document-title';
 import { ShortId } from '@/components/ui/short-id';
 import { SHORT_FORMS, shortenHash, type ShortSize } from '@/lib/shorten';
 import { Utc8Date } from '@/components/ui/utc8-date';
-import { Separator, unitNode } from '@/components/ui/units';
+import { factList, Facts, Separator, unitNode, unitText } from '@/components/ui/units';
 
 /** One code cell of a version, as its own `/cells` request resolved (or failed). */
 export interface CodeCellState {
@@ -284,12 +284,16 @@ function ReferenceFacts({
       <dd className={value}>{reference.referenceHash}</dd>
       <dt className={term}>hash type</dt>
       <dd className={value}>
-        {reference.hashType}
-        <Separator /> {referenceFollows(reference)}
-        <Separator /> {unitNode(formatCount(reference.liveCellsCount, 'live cell'))}
+        <Facts>
+          {reference.hashType}
+          <Separator /> {referenceFollows(reference)}
+          <Separator /> {unitNode(formatCount(reference.liveCellsCount, 'live cell'))}
+        </Facts>
       </dd>
       <dt className={term}>current code</dt>
-      <dd className={value}>{reference.currentVersionHash ?? 'Retired · no current code cell'}</dd>
+      <dd className={value}>
+        {unitText(reference.currentVersionHash ?? 'Retired · no current code cell')}
+      </dd>
       {reference.hashType === 'type' && version && (
         <>
           <dt className={term}>pin instead</dt>
@@ -307,17 +311,22 @@ function ReferenceFacts({
               key={`${deployment.codeCellTxHash}:${deployment.codeCellOutputIndex}`}
               className="block"
             >
-              <Link
-                href={`/cell/${deployment.codeCellTxHash}-${deployment.codeCellOutputIndex}`}
-                look="inline"
-              >
-                {deployment.codeCellTxHash}
-                <OutpointIndex index={deployment.codeCellOutputIndex} />
-              </Link>
-              <span className="text-text-dim">
-                <Separator /> dep type code
-                <Separator /> the live code cell of the current version
-              </span>
+              <Facts>
+                <Link
+                  href={`/cell/${deployment.codeCellTxHash}-${deployment.codeCellOutputIndex}`}
+                  look="inline"
+                >
+                  {deployment.codeCellTxHash}
+                  <OutpointIndex index={deployment.codeCellOutputIndex} />
+                </Link>
+                <Separator mark={<span className="text-text-dim">·</span>} />
+                <span className="text-text-dim">
+                  <Facts>
+                    dep type code
+                    <Separator /> the live code cell of the current version
+                  </Facts>
+                </span>
+              </Facts>
             </span>
           ))
         ) : (
@@ -501,10 +510,10 @@ function ScriptFacts({ family }: { family: ScriptFamilyDetail }) {
                     key: 'ref',
                     tone: 'head',
                     left: (
-                      <>
+                      <Facts>
                         {r.hashType}
                         <Separator /> <ShortId value={r.referenceHash} kind="hash" size="tight" />
-                      </>
+                      </Facts>
                     ),
                     right: formatCount(r.liveCellsCount, 'live cell'),
                   },
@@ -911,8 +920,10 @@ export function ScriptFamilyPage({
       render: (row) =>
         row.current ? (
           <RowTag variant="accent">
-            live
-            <Separator /> current
+            <Facts>
+              live
+              <Separator /> current
+            </Facts>
           </RowTag>
         ) : (
           <span className="text-text">
@@ -986,8 +997,10 @@ export function ScriptFamilyPage({
               {outpointLink(d, 'row')}
               {/* values of the cell, the reading ink at its 13 px (BRIEF-ink-size-roles items 1 and 2) */}
               <span className="text-small block">
-                {binarySize(d)}
-                <Separator /> {signedText(d, 'row')}
+                <Facts>
+                  {binarySize(d)}
+                  <Separator /> {signedText(d, 'row')}
+                </Facts>
               </span>
             </span>
           ))}
@@ -1043,13 +1056,8 @@ export function ScriptFamilyPage({
         ) : null,
         signedText(d, 'tight'),
       ].filter((part) => part !== null);
-    const joined = (parts: ReactNode[]) =>
-      parts.map((part, i) => (
-        <span key={i}>
-          {i > 0 && ' · '}
-          {part}
-        </span>
-      ));
+    // a separated run, each part a whole item (lane C6's fix round)
+    const joined = (parts: ReactNode[]) => factList(parts);
     return (
       <PhoneRow
         testId="code-version-row-mobile"
@@ -1058,7 +1066,7 @@ export function ScriptFamilyPage({
             key: 'version',
             tone: 'body',
             left: (
-              <>
+              <Facts>
                 <span className="text-text-bright font-medium">v{row.number}</span>
                 {row.current && <span className="text-text"> current</span>}{' '}
                 {first ? (
@@ -1071,7 +1079,7 @@ export function ScriptFamilyPage({
                 ) : (
                   <span className="text-text">no deployment observed</span>
                 )}
-              </>
+              </Facts>
             ),
             right: first ? (
               <span className="text-text-dim">{deploymentStatus(first, 'tight')}</span>
@@ -1119,15 +1127,17 @@ export function ScriptFamilyPage({
             {/* the chart pages' breadcrumb (lane D1): its links inline in the reading ink, the
                 separator quiet */}
             <nav aria-label="Breadcrumb" className="text-small mb-2">
-              <Link href="/scripts" look="inline">
-                Scripts
-              </Link>
-              {roleCrumb && (
-                <>
-                  {/* the slash keeps with the crumb before it (wave A's ask 5) */}
-                  <Separator mark={<span className="text-text-ghost">/</span>} /> {roleCrumb}
-                </>
-              )}
+              <Facts>
+                <Link href="/scripts" look="inline">
+                  Scripts
+                </Link>
+                {roleCrumb && (
+                  <>
+                    {/* the slash keeps with the crumb before it (wave A's ask 5) */}
+                    <Separator mark={<span className="text-text-ghost">/</span>} /> {roleCrumb}
+                  </>
+                )}
+              </Facts>
             </nav>
             <section aria-label={family.name} className="min-w-0">
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
@@ -1150,19 +1160,21 @@ export function ScriptFamilyPage({
                   data-role="lede"
                   className="text-text text-body max-w-measure mt-1.5 [overflow-wrap:anywhere]"
                 >
-                  {family.description}
-                  {family.website && (
-                    <>
-                      {family.description ? ' · ' : ''}
-                      {/* The address is text from the registry, with no bound: it wraps by the
+                  <Facts>
+                    {family.description}
+                    {family.website && (
+                      <>
+                        {family.description && <Separator />}
+                        {/* The address is text from the registry, with no bound: it wraps by the
                           lede's rule (it was `whitespace-nowrap`, and a website longer than a
                           phone's line ran out of the page: /scripts/xUDT by 288 px at 390). Its
                           arrow is held to its end by the link itself. */}
-                      <ExternalLink href={family.website} look="inline">
-                        {family.website.replace(/^https?:\/\//, '').replace(/\/$/, '')}
-                      </ExternalLink>
-                    </>
-                  )}
+                        <ExternalLink href={family.website} look="inline">
+                          {family.website.replace(/^https?:\/\//, '').replace(/\/$/, '')}
+                        </ExternalLink>
+                      </>
+                    )}
+                  </Facts>
                 </p>
               )}
               <ScriptHeroFigure family={family} />

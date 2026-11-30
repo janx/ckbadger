@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { clusterProtocolProducer } from '@/__tests__/msw/fixtures/item-producer';
 import { JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
 import { QueryClientProvider } from '@tanstack/react-query';
@@ -189,10 +190,11 @@ it('retains the stored description and exact current decoder version without inv
   });
   render(<ClusterPage clusterId={id} />);
   await screen.findByRole('heading', { name: 'How an object is read' });
-  expect(screen.getByText(/DOB version not stated/)).toBeInTheDocument();
+  expect(screen.getByText(fullText(/DOB version not stated/))).toBeInTheDocument();
   // Lane E (C5): the stored description is folded, pretty-printed and tinted, nothing changed.
   const stored = screen
-    .getByText('Description, as stored · pretty JSON')
+    // re-pinned (lane C6's fix round): the summary is a run of two facts, found by its whole text
+    .getByText(fullText('Description, as stored · pretty JSON'))
     .closest('details')!
     .querySelector('pre')!;
   expect(JSON.parse(stored.textContent!)).toEqual(JSON.parse(clusterDetailProducer.description!));

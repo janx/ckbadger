@@ -47,7 +47,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { HeadId } from '@/components/ui/head-id';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
 import { decimalPercentFigure, pairPercents, percentOf } from '@/lib/format-unit';
-import { NoteCount, Separator, unitNode } from '@/components/ui/units';
+import { Facts, factList, NoteCount, Separator, unitNode } from '@/components/ui/units';
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
 import { LockWordsView, rowLock } from '@/components/ui/lock-kind';
 import { PartReadError, readPart } from '@/components/read-failure';
@@ -131,12 +131,15 @@ function Metric({
     <div className="min-w-0">
       <dt className="text-text-dim text-meta">{label}</dt>
       <dd className="text-text-bright text-section mt-0.5 tabular-nums">
-        {children}
-        {note && (
-          <span className="text-text-dim text-small">
-            <Separator /> {note}
-          </span>
-        )}
+        <Facts>
+          {children}
+          {note && (
+            <>
+              <Separator mark={<span className="text-text-dim text-small">·</span>} />
+              <span className="text-text-dim text-small">{note}</span>
+            </>
+          )}
+        </Facts>
       </dd>
     </div>
   );
@@ -293,10 +296,15 @@ function Hero({
                 </span>
               )}{' '}
               <span className="text-text-dim">
-                in 24 h
-                {statistics.deposits24h !== null &&
-                  statistics.withdrawalRequests24h !== null &&
-                  ` · ${plural(statistics.deposits24h, 'deposit')} in, ${plural(statistics.withdrawalRequests24h, 'withdrawal request')} out`}
+                <Facts>
+                  in 24 h
+                  {statistics.deposits24h !== null && statistics.withdrawalRequests24h !== null && (
+                    <>
+                      <Separator /> {plural(statistics.deposits24h, 'deposit')} in,{' '}
+                      {plural(statistics.withdrawalRequests24h, 'withdrawal request')} out
+                    </>
+                  )}
+                </Facts>
               </span>
             </p>
           </div>
@@ -542,34 +550,29 @@ function Issuance({ statistics }: Pick<Props, 'statistics'>) {
         // The amounts under the icicle, one line of facts (each its own item, so a narrower column
         // wraps between them), in the summary form, whole CKB, each titled with its exact value
         // (R5, lane P4: they were every decimal, padded): the labels quiet, the amounts read.
-        <p data-role="amounts" className="text-small text-text mt-3 flex flex-wrap gap-x-[0.6em]">
-          {/* each dot closes the fact before it, inside it, so a wrapped row never opens with
-              one (wave A's ask 5); the space after it is the item's last, not drawn at its end */}
-          <span>
+        <p data-role="amounts" className="text-small text-text mt-3">
+          {/* one separated run of three facts, each whole where it fits, its dot closing it (wave
+              A's ask 5, lane C6's fix round); the depositors' fact holds its own parenthetical
+              run, its brackets inside its first and last items */}
+          <Facts>
             <span className="text-text-dim">to miners</span>{' '}
             <Amount form="summary" value={mining.toString()} />
-            <span className="text-text-dim">
-              <Separator />{' '}
-            </span>
-          </span>
-          <span>
+            <Separator mark={<span className="text-text-dim">·</span>} />
             <span className="text-text-dim">for depositors</span>{' '}
             <Amount form="summary" value={compensation.toString()} />{' '}
-            <span className="text-text-dim">(claimed</span>{' '}
-            <Amount form="summary" value={claimed.toString()} />
-            <span className="text-text-dim">
-              <Separator /> unclaimed
-            </span>{' '}
-            <Amount form="summary" value={unclaimed.toString()} />{' '}
-            <span className="text-text-dim">
-              in {liveCells})<Separator />{' '}
-            </span>
-          </span>
-          <span>
+            <Facts>
+              <span className="text-text-dim">(claimed</span>{' '}
+              <Amount form="summary" value={claimed.toString()} />
+              <Separator mark={<span className="text-text-dim">·</span>} />
+              <span className="text-text-dim">unclaimed</span>{' '}
+              <Amount form="summary" value={unclaimed.toString()} />{' '}
+              <span className="text-text-dim">in {liveCells})</span>
+            </Facts>
+            <Separator mark={<span className="text-text-dim">·</span>} />
             <span className="text-text-dim">burnt</span>{' '}
             <Amount form="summary" value={burnt.toString()} />{' '}
             <span className="text-text-dim">CKB</span>
-          </span>
+          </Facts>
         </p>
       )}
       <p className="text-text text-body max-w-measure mt-3.5">
@@ -710,13 +713,15 @@ function CapacityUse({ statistics }: { statistics: DaoStatistics }) {
           13 px, its block a link inside it (lane cd-fixes-controls, the ink and size round: it was
           quiet at 12 px) */}
       <div className="text-text text-small max-w-measure">
-        How all{' '}
-        <span className="text-text">
-          <Amount form="summary" value={issued.toString()} />
-        </span>{' '}
-        CKB issued so far is used at block{' '}
-        <BlockLink number={statistics.tipBlockNumber} look="inline" />
-        <Separator /> every block splits its issuance in these proportions
+        <Facts>
+          How all{' '}
+          <span className="text-text">
+            <Amount form="summary" value={issued.toString()} />
+          </span>{' '}
+          CKB issued so far is used at block{' '}
+          <BlockLink number={statistics.tipBlockNumber} look="inline" />
+          <Separator /> every block splits its issuance in these proportions
+        </Facts>
       </div>
       <div
         className="text-meta mt-1.5 flex h-[18px] w-full gap-[3px] overflow-hidden"
@@ -818,15 +823,14 @@ function Windows({ evidence }: { evidence: DaoEvidence }) {
   // under the bar, on the page ground, they keep the line's inks.
   const claimableInk = color(inkOnFill(theme, CLASS_KEYS.dao, CLAIMABLE_FILL).ink);
   const claimable = (onFill: boolean) => (
-    <>
+    <Facts>
       claimable now{' '}
       <span className={onFill ? undefined : 'text-text-bright'}>
         <Amount form="summary" value={ready.capacity} /> CKB
       </span>
-      <span>
-        <Separator /> {plural(ready.count, 'cell')}
-      </span>
-    </>
+      <Separator />
+      <span>{plural(ready.count, 'cell')}</span>
+    </Facts>
   );
   // R12: the claimable words sit inside their segment where they fit (text-small, 12 px padding),
   // measured as `claimable` draws them: the amount in the summary form `Amount` writes (polish lane
@@ -910,12 +914,17 @@ function Windows({ evidence }: { evidence: DaoEvidence }) {
             ? null
             : (() => {
                 const row = evidence.windows[selectedDay - 1];
+                // each fact whole with the dot that closes it (lane C6's fix round, item 1)
                 return (
                   <span className="text-text-bright">
-                    Nominal day {selectedDay}
-                    <Separator /> epochs +{row.fromEpochOffset} through +{row.throughEpochOffset}
-                    <Separator /> <Amount form="summary" value={row.capacity} /> CKB in{' '}
-                    {unitNode(formatCount(row.count, 'deposit'))}
+                    {factList([
+                      `Nominal day ${selectedDay}`,
+                      `epochs +${row.fromEpochOffset} through +${row.throughEpochOffset}`,
+                      <>
+                        <Amount form="summary" value={row.capacity} /> CKB in{' '}
+                        {unitNode(formatCount(row.count, 'deposit'))}
+                      </>,
+                    ])}
                   </span>
                 );
               })()}
@@ -923,8 +932,10 @@ function Windows({ evidence }: { evidence: DaoEvidence }) {
       </div>
       <div className="mt-5 flex flex-col">
         <div className="text-text-dim text-meta">
-          withdrawals already requested
-          <Separator /> {plural(evidence.phase1.count, 'cell')}
+          <Facts>
+            withdrawals already requested
+            <Separator /> {plural(evidence.phase1.count, 'cell')}
+          </Facts>
         </div>
         {requested > BigInt(0) && (
           <div ref={barRef} className="mt-1.5 min-w-0">
@@ -954,11 +965,13 @@ function Windows({ evidence }: { evidence: DaoEvidence }) {
             >
               {!claimableInside && <span>{claimable(false)}</span>}
               <span>
-                waiting for its window{' '}
-                <span className="text-text">
-                  <Amount form="summary" value={waiting.capacity} /> CKB
-                </span>
-                <Separator /> {plural(waiting.count, 'cell')}
+                <Facts>
+                  waiting for its window{' '}
+                  <span className="text-text">
+                    <Amount form="summary" value={waiting.capacity} /> CKB
+                  </span>
+                  <Separator /> {plural(waiting.count, 'cell')}
+                </Facts>
               </span>
             </div>
           </div>
@@ -1194,11 +1207,11 @@ function Owners({ evidence }: { evidence: DaoEvidence }) {
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
               {ownerLock(o, 'inline', 'tight')}
               <span className="text-text-bright">
-                <Amount form="summary" value={o.capacity} /> CKB
-                <span className="text-text-dim">
-                  <Separator />{' '}
-                </span>
-                <NoteCount count={o.depositCount} singular="deposit" />
+                <Facts>
+                  <Amount form="summary" value={o.capacity} /> CKB
+                  <Separator mark={<span className="text-text-dim">·</span>} />
+                  <NoteCount count={o.depositCount} singular="deposit" />
+                </Facts>
               </span>
             </div>
           </div>
@@ -1284,10 +1297,10 @@ function RawEvidence({
   const headerField = (
     <DetailSection
       title={
-        <>
+        <Facts>
           The DAO field in every block header
           <Separator /> <BlockLink number={header.blockNumber} look="inline" />
-        </>
+        </Facts>
       }
     >
       <div className="text-small">
@@ -1344,17 +1357,19 @@ function RawEvidence({
         // the anchor's values and what they are, a sentence: the reading ink at 13 px (lane
         // cd-fixes-controls, the ink and size round: it was quiet at 12 px)
         <div className="text-text text-small max-w-measure mt-2 font-mono">
-          365-day anchor: block{' '}
-          <BlockLink number={evidence.ar.year365.anchorBlockNumber} look="inline" />
-          <Separator /> chain time{' '}
-          <Utc8DateTime timestamp={evidence.ar.year365.anchorChainTimeMs} />
-          <Separator /> AR {formatAr(evidence.ar.year365.anchorAr)}
-          <Separator /> observed span{' '}
-          {formatDurationMs(
-            exactSafeMs(evidence.ar.year365.elapsedChainTimeMs, 'DAO 365-day observed span')
-          )}
-          <Separator /> the last canonical block at or before the 365-day chain-time cutoff, behind
-          &ldquo;Compensation, last 365 days&rdquo;
+          <Facts>
+            365-day anchor: block{' '}
+            <BlockLink number={evidence.ar.year365.anchorBlockNumber} look="inline" />
+            <Separator /> chain time{' '}
+            <Utc8DateTime timestamp={evidence.ar.year365.anchorChainTimeMs} />
+            <Separator /> AR {formatAr(evidence.ar.year365.anchorAr)}
+            <Separator /> observed span{' '}
+            {formatDurationMs(
+              exactSafeMs(evidence.ar.year365.elapsedChainTimeMs, 'DAO 365-day observed span')
+            )}
+            <Separator /> the last canonical block at or before the 365-day chain-time cutoff,
+            behind &ldquo;Compensation, last 365 days&rdquo;
+          </Facts>
         </div>
       )}
       <Link
@@ -1377,8 +1392,10 @@ function RawEvidence({
             <dl className="text-small flex flex-col gap-2.5">
               <div>
                 <dt className="text-text-dim">
-                  Type script
-                  <Separator /> type
+                  <Facts>
+                    Type script
+                    <Separator /> type
+                  </Facts>
                 </dt>
                 <dd className="mt-0.5">
                   {/* the whole code hash in designed lines, never broken where the browser
@@ -1400,17 +1417,21 @@ function RawEvidence({
               <div>
                 <dt className="text-text-dim">Cell data, 8 bytes</dt>
                 <dd className="max-w-measure mt-0.5">
-                  0 for a deposit
-                  <Separator /> the deposit&apos;s block number (u64 LE) for a withdrawal request
+                  <Facts>
+                    0 for a deposit
+                    <Separator /> the deposit&apos;s block number (u64 LE) for a withdrawal request
+                  </Facts>
                 </dd>
               </div>
               <div>
                 <dt className="text-text-dim">Withdrawing</dt>
                 <dd className="max-w-measure mt-0.5 leading-relaxed">
-                  header deps: the deposit block and the request block
-                  <Separator /> input since: the epoch where the cycle ends
-                  <Separator /> paid out: (capacity − occupied) × AR(request) ÷ AR(deposit) +
-                  occupied
+                  <Facts>
+                    header deps: the deposit block and the request block
+                    <Separator /> input since: the epoch where the cycle ends
+                    <Separator /> paid out: (capacity − occupied) × AR(request) ÷ AR(deposit) +
+                    occupied
+                  </Facts>
                 </dd>
               </div>
               <div>

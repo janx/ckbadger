@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 // The genesis block's page (/blocks/0) on what the API serves for it (fixtures/genesis-block.ts):
 // it went straight to the error page, "epoch index 0 is outside its length 0".
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -171,10 +172,11 @@ describe('the genesis block page', () => {
     // transactions, so the words say so; it read "overhead 1,235,678 · transactions 593". And
     // (READ-Q Q9) genesis's second transaction is the chain spec's, not a user's: "other"
     expect(
+      // re-pinned (lane C6's fix round): the share is a run of three facts, found by its whole line
       await screen.findByText(
-        /^207\.08% of the limit · cellbase and overhead 1,235,678 · other transactions 593$/
+        fullText('207.08% of the limit · cellbase and overhead 1,235,678 · other transactions 593')
       )
-    ).toBeInTheDocument();
+    ).toHaveAttribute('data-limit-share');
     const bar = await screen.findByRole('img', {
       name: 'Size, bytes: 1,236,271 of the 597,000 limit, 207.08%: 1,235,678 cellbase and overhead, 593 other transactions',
     });

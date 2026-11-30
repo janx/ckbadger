@@ -7,6 +7,7 @@ import {
   DOT_HIT_PX,
   DeploymentEvidence,
   ScriptDeploymentTimeline,
+  deploymentReading,
   markName,
   typeIdWhose,
   useDeploymentReadout,
@@ -811,6 +812,9 @@ export function VmLaneTimeline({
         selected={selected?.deployment ?? null}
         binding={selected?.binding ?? null}
         pinned={selected !== null && readout.active !== null && readout.isPinned(readout.active)}
+        readings={LANE_ORDER.flatMap((lane) =>
+          marks[lane].map((mark) => deploymentReading(mark.deployment, mark.binding))
+        )}
       />
     </div>
   );

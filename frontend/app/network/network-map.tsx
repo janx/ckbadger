@@ -18,7 +18,7 @@ import { shortenHash } from '@/lib/shorten';
 import { ShortId } from '@/components/ui/short-id';
 import { SVG_TEXT, centreShift, lineAscentPx, wrapPhrases } from '@/lib/chart-type';
 import { descentPx, textPx, tightLinePx } from '@/lib/type-metrics';
-import { Separator } from '@/components/ui/units';
+import { Facts, Separator, unitNode } from '@/components/ui/units';
 
 type Point = NetworkMap['points'][number];
 
@@ -702,7 +702,7 @@ function PeerReadout({ point, roundId }: { point: Point; roundId: number | null 
         {rows.map(([label, value, tone]) => (
           <div key={label} className="contents">
             <dt className="text-text-dim">{label}</dt>
-            <dd className={`[overflow-wrap:anywhere] ${tone ?? 'text-text'}`}>{value}</dd>
+            <dd className={`[overflow-wrap:anywhere] ${tone ?? 'text-text'}`}>{unitNode(value)}</dd>
           </div>
         ))}
       </dl>
@@ -1039,14 +1039,16 @@ export function NetworkMapNotes() {
   // Set in the page's tier-2 Prose (HowTheCrawlerSees): the paragraph carries no classes of its own.
   return (
     <p>
-      {locatedWords(data, 2)}
-      <Separator /> ringed: the {counts.ringed} this node had a session with in the latest round.{' '}
-      {data.located.toLocaleString('en-US')} of {data.verifiedRetained.toLocaleString('en-US')}{' '}
-      retained verified peers have approximate GeoIP coordinates;{' '}
-      {data.locationUnavailable.toLocaleString('en-US')} locations are unavailable. Dots with close
-      coordinates are displaced to keep them selectable. There is no centre: every node keeps a
-      handful of connections of its own, and that mesh cannot be observed from outside, so no links
-      are drawn, not even this node&apos;s, which would make it look like a centre.
+      <Facts>
+        {locatedWords(data, 2)}
+        <Separator /> ringed: the {counts.ringed} this node had a session with in the latest round.{' '}
+        {data.located.toLocaleString('en-US')} of {data.verifiedRetained.toLocaleString('en-US')}{' '}
+        retained verified peers have approximate GeoIP coordinates;{' '}
+        {data.locationUnavailable.toLocaleString('en-US')} locations are unavailable. Dots with
+        close coordinates are displaced to keep them selectable. There is no centre: every node
+        keeps a handful of connections of its own, and that mesh cannot be observed from outside, so
+        no links are drawn, not even this node&apos;s, which would make it look like a centre.
+      </Facts>
     </p>
   );
 }

@@ -15,7 +15,7 @@ import { AppLink } from '@/components/ui/app-link';
 import Link from '@/components/ui/link';
 import { kindOf } from '@/components/transaction/transaction-cell-tiles';
 import { formatCount } from '@/lib/format-count';
-import { Separator, unitNode, unitText } from '@/components/ui/units';
+import { Facts, Separator, unitNode, unitText } from '@/components/ui/units';
 import { ShortId } from '@/components/ui/short-id';
 import { mnftTokenName } from '@/lib/mnft-name';
 import { isDobContentType, sporeObjectName } from '@/lib/object-name';
@@ -51,30 +51,41 @@ function Line({
       data-testid="cell-inventory"
       className="text-section text-text max-w-measure min-w-0 font-normal [overflow-wrap:anywhere]"
     >
-      <ClassMark kind={mark} size={16} className="mr-2 align-[-1px]" />
-      {lead}
-      {name !== undefined && href !== undefined && (
-        <>
-          {' '}
-          <AppLink look="key" href={href}>
-            {/* an object's number one unit with its name's last character (lane D6's fix round,
+      <Facts>
+        <ClassMark kind={mark} size={16} className="mr-2 align-[-1px]" />
+        {lead}
+        {name !== undefined && href !== undefined && (
+          <>
+            {' '}
+            <AppLink look="key" href={href}>
+              {/* an object's number one unit with its name's last character (lane D6's fix round,
                 READ-D6 D5: at 360 the line broke a long last word's run inside the number) */}
-            {unitNode(name)}
-          </AppLink>
-        </>
-      )}
-      {tail}
-      {tier && (
-        <>
-          {' '}
-          <CompositionBadge tier={tier} className="align-[3px]" />
-        </>
-      )}
-      {error && (
-        <span role="alert" className="text-rouge text-small">
-          <Separator /> could not read {what}: {readErrorText(error)}
-        </span>
-      )}
+              {unitNode(name)}
+            </AppLink>
+          </>
+        )}
+        {tail !== undefined && (
+          <>
+            {/* the tail is the line's last fact, its dot quiet */}
+            <Separator mark={<span className="text-text-dim text-small">·</span>} />
+            {tail}
+          </>
+        )}
+        {tier && (
+          <>
+            {' '}
+            <CompositionBadge tier={tier} className="align-[3px]" />
+          </>
+        )}
+        {error && (
+          <>
+            <Separator mark={<span className="text-rouge text-small">·</span>} />
+            <span role="alert" className="text-rouge text-small">
+              could not read {what}: {unitText(readErrorText(error))}
+            </span>
+          </>
+        )}
+      </Facts>
     </p>
   );
 }
@@ -493,7 +504,7 @@ export function CellInventoryLine({
           name={<NamePart>{item.unit}</NamePart>}
           tail={
             <span data-testid="cell-inventory-no-amount" className="text-text-dim text-small">
-              <Separator /> {item.reason}
+              {item.reason}
             </span>
           }
         />

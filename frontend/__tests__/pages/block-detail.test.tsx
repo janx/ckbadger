@@ -442,7 +442,7 @@ describe('BlockDetailPage', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText(/HARDFORK ACTIVATION/i)).toBeInTheDocument();
+      expect(screen.getByText(fullText(/HARDFORK ACTIVATION/i))).toBeInTheDocument();
     });
     // Phase 5 (B6): the resources head is a tier-1 command line in the bright ink, the edition's
     // short name its args in their own case.
@@ -486,7 +486,7 @@ describe('BlockDetailPage', () => {
     // Consistency plan C1: the tab names the page.
     await waitFor(() => expect(document.title).toBe('#8,775,638 · block · CKBadger'));
 
-    expect(screen.queryByText(/HARDFORK ACTIVATION/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(fullText(/HARDFORK ACTIVATION/i))).not.toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: 'ArrowLeft' });
     fireEvent.keyDown(window, { key: 'h' });
@@ -1504,7 +1504,12 @@ describe('BlockDetailPage', () => {
     vi.mocked(api.getBlocks).mockReturnValue(new Promise(() => {}));
     render(<BlockDetailPage />);
     const facts = await screen.findByTestId('block-tier2-facts');
-    expect(within(facts).getAllByText(/% of the limit/)).toHaveLength(2);
+    // re-pinned (lane C6's fix round): each share is a run of facts, found by its whole line
+    expect(
+      within(facts)
+        .getAllByText(fullText(/% of the limit/))
+        .map((line) => line.getAttribute('data-limit-share'))
+    ).toEqual(['true', 'true']);
     expect(
       within(facts).getByRole('img', { name: /^Cycles: 5,000,000 of the 3,500,000,000 limit/ })
     ).toBeInTheDocument();

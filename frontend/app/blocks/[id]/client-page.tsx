@@ -57,7 +57,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { Utc8Age, Utc8DateTime } from '@/components/ui/utc8-date';
 import { HeadId } from '@/components/ui/head-id';
 import { RowSeal } from '@/components/ui/row-seal';
-import { Separator, unitNode } from '@/components/ui/units';
+import { Facts, HeldMark, Separator, unitNode, unitText } from '@/components/ui/units';
 
 /**
  * The block itself, asked again every 3 s while its cycles are being calculated, and every
@@ -573,8 +573,10 @@ export default function BlockDetailPage() {
           status={
             activation && (
               <Link look="inline" href="/hardforks" className="text-small">
-                HARDFORK ACTIVATION
-                <Separator /> {activation.shortName.toUpperCase()}
+                <Facts>
+                  HARDFORK ACTIVATION
+                  <Separator /> {activation.shortName.toUpperCase()}
+                </Facts>
               </Link>
             )
           }
@@ -602,8 +604,8 @@ export default function BlockDetailPage() {
                         "0 0 / 0", the bar gone); the line under it says why (closing B14) */}
                     {!genesisEpoch && (
                       <span>
-                        {epoch.index.toLocaleString('en-US')} /{' '}
-                        {epoch.length.toLocaleString('en-US')}
+                        {epoch.index.toLocaleString('en-US')}
+                        <HeldMark mark="/" /> {epoch.length.toLocaleString('en-US')}
                       </span>
                     )}
                   </dd>
@@ -749,8 +751,10 @@ export default function BlockDetailPage() {
                     // the site's word, the forks chart's (lane P1 follow-up; it read "the NC-Max
                     // orphan rate", the protocol's term): one word for one thing
                     <span className="text-text text-small">
-                      {block.unclesCount.toLocaleString('en-US')}
-                      <Separator /> counted toward the uncle rate
+                      <Facts>
+                        {block.unclesCount.toLocaleString('en-US')}
+                        <Separator /> counted toward the uncle rate
+                      </Facts>
                     </span>
                   }
                 >
@@ -775,7 +779,7 @@ export default function BlockDetailPage() {
                     // the count is the proposals read's own
                     proposals && (
                       <span className="text-text text-small">
-                        {proposalsCount(proposals, block.number, proposalWindow!.closed)}
+                        {unitNode(proposalsCount(proposals, block.number, proposalWindow!.closed))}
                       </span>
                     )
                   }
@@ -872,28 +876,32 @@ export default function BlockDetailPage() {
             <dl className="text-small grid min-w-0 gap-3">
               <div className="flex flex-wrap items-baseline justify-between gap-3">
                 <span className="text-text-dim">
-                  Header
-                  <Separator /> version {block.version}
-                  <Separator /> 208 bytes
+                  <Facts>
+                    Header
+                    <Separator /> version {block.version}
+                    <Separator /> 208 bytes
+                  </Facts>
                 </span>
                 <span>
-                  <Link
-                    look="inline"
-                    href={`/blocks/${block.number}.raw`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    JSON
-                  </Link>
-                  <Separator />{' '}
-                  <Link
-                    look="inline"
-                    href={`/blocks/${block.number}.md`}
-                    target="_blank"
-                    rel="noreferrer"
-                  >
-                    Markdown
-                  </Link>
+                  <Facts>
+                    <Link
+                      look="inline"
+                      href={`/blocks/${block.number}.raw`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      JSON
+                    </Link>
+                    <Separator />{' '}
+                    <Link
+                      look="inline"
+                      href={`/blocks/${block.number}.md`}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      Markdown
+                    </Link>
+                  </Facts>
                 </span>
               </div>
               {Object.entries(rawHeader).map(([key, value]) => (
@@ -914,7 +922,7 @@ export default function BlockDetailPage() {
                     {key === 'epoch' && (
                       <span className="text-text">
                         {' '}
-                        = {formatEpochPosition(epoch, block.number)}
+                        = {unitText(formatEpochPosition(epoch, block.number))}
                       </span>
                     )}
                     {key === 'dao' && <DaoHeaderFields dao={dao} />}
@@ -998,7 +1006,7 @@ export default function BlockDetailPage() {
                               ) : undefined
                             }
                             evidence={
-                              <>
+                              <Facts>
                                 #{activity.txIndex}
                                 <Separator />{' '}
                                 <Link
@@ -1008,7 +1016,7 @@ export default function BlockDetailPage() {
                                 >
                                   <ShortId value={activity.txHash} kind="hash" size="row" />
                                 </Link>
-                              </>
+                              </Facts>
                             }
                           />
                         ))}
@@ -1276,18 +1284,20 @@ function UncleRow({
           </span>
         )}
         <span className="text-text">
-          {/* R6 (lane J): consensus does not check an uncle's time; one that is no date is stated
+          <Facts>
+            {/* R6 (lane J): consensus does not check an uncle's time; one that is no date is stated
               as the exact value it is */}
-          {uncle.timestamp === null ? (
-            <span className="[overflow-wrap:anywhere]">
-              header time {uncle.timestampMs} ms, not a date
-            </span>
-          ) : (
-            unitNode(formatUtc8Time(uncle.timestamp))
-          )}
-          {detail?.msAfterSibling != null &&
-            `, ${detail.msAfterSibling >= 0 ? `${detail.msAfterSibling.toLocaleString('en-US')} ms after` : `${(-detail.msAfterSibling).toLocaleString('en-US')} ms before`} its sibling`}
-          <Separator /> {unitNode(formatCount(uncle.proposalIds.length, 'proposal'))}
+            {uncle.timestamp === null ? (
+              <span className="[overflow-wrap:anywhere]">
+                header time {uncle.timestampMs} ms, not a date
+              </span>
+            ) : (
+              unitNode(formatUtc8Time(uncle.timestamp))
+            )}
+            {detail?.msAfterSibling != null &&
+              `, ${detail.msAfterSibling >= 0 ? `${detail.msAfterSibling.toLocaleString('en-US')} ms after` : `${(-detail.msAfterSibling).toLocaleString('en-US')} ms before`} its sibling`}
+            <Separator /> {unitNode(formatCount(uncle.proposalIds.length, 'proposal'))}
+          </Facts>
         </span>
       </div>
     </article>

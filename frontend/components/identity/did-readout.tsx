@@ -1,12 +1,11 @@
 import type { DidPdsDistribution, ItemProtocol } from '@/lib/api';
 import { AppLink } from '@/components/ui/app-link';
 import { PromptHeading } from '@/components/ui/prompt-heading';
-import { unitText } from '@/components/ui/units';
 import { readDidDocument } from '@/lib/did-document';
 import { CLASS_COLORS } from '@/lib/design-tokens';
 import { formatUtc8Date } from '@/lib/utils';
 import { Utc8Date } from '@/components/ui/utc8-date';
-import { unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode, unitText } from '@/components/ui/units';
 
 type DidProtocol = Extract<ItemProtocol, { kind: 'did_ckb' }>;
 
@@ -125,10 +124,14 @@ export function DidDocumentReadout({ protocol }: { protocol: DidProtocol }) {
               {s.endpoint} ↗
             </a>
             <span className="text-text text-small">
-              {s.type}
-              {s.type === 'AtprotoPersonalDataServer'
-                ? ' · where its posts and data are kept, off chain'
-                : ''}
+              <Facts>
+                {s.type}
+                {s.type === 'AtprotoPersonalDataServer' && (
+                  <>
+                    <Separator /> where its posts and data are kept, off chain
+                  </>
+                )}
+              </Facts>
             </span>
           </Row>
         ))}

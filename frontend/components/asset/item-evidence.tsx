@@ -18,7 +18,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { Select } from '@/components/ui/select';
 import { cellLockWords } from '@/components/ui/lock-kind';
 import { PartReadError, readPart } from '@/components/read-failure';
-import { Separator } from '@/components/ui/units';
+import { Facts, Separator } from '@/components/ui/units';
 export interface ItemEvidenceProps {
   protocol: ItemProtocol;
   /** F2 identities (round 2, ID-C9): the data map's title for the selected version. */
@@ -63,8 +63,10 @@ export function ItemEvidence({ protocol, title }: ItemEvidenceProps) {
           514.8 px: one line at 1280 (588), two halves of 257.4 at 1024 (460), 640, 390 and 360. */}
       <div className="text-small min-w-0">
         <span className="text-text-dim text-meta">
-          Outpoint
-          <Separator /> output {cell.outputIndex} of
+          <Facts>
+            Outpoint
+            <Separator /> output {cell.outputIndex} of
+          </Facts>
         </span>
         <AppLink look="inline" href={`/cell/${cell.txHash}-${cell.outputIndex}`}>
           <HeadId value={cell.txHash} kind="hash" />
@@ -97,10 +99,10 @@ export function ItemEvidence({ protocol, title }: ItemEvidenceProps) {
               key={kind}
               form="inner"
               summary={
-                <>
+                <Facts>
                   {kind} script
                   <Separator /> {name ?? 'Unregistered'}
-                </>
+                </Facts>
               }
             >
               {/* Lane E (C6): the script as its occupied bytes, one row per part. */}
@@ -189,8 +191,10 @@ export function ItemTransactionContext({
             className="block"
             href={`/cell/${context.createdCell.txHash}-${context.createdCell.outputIndex}`}
           >
-            Output {context.createdCell.outputIndex}
-            <Separator /> cell after
+            <Facts>
+              Output {context.createdCell.outputIndex}
+              <Separator /> cell after
+            </Facts>
           </AppLink>
           <CkbAmount
             form="exact"

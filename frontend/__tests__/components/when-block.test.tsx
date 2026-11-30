@@ -36,9 +36,13 @@ describe('WhenBlock', () => {
   it('keeps the separator with the date before it, the block free to start a line', () => {
     const { container } = render(<WhenBlock timestamp="1700000000000" block={6_140_203} />);
     const dot = container.querySelector('[data-separator]') as HTMLElement;
-    expect(dot.textContent).toBe('\u00a0·');
+    expect(dot.textContent).toBe(' ·');
     expect(dot.previousElementSibling).toHaveTextContent(/^2023-11-15$/);
-    expect(dot.nextSibling!.textContent).toBe(' ');
+    // re-pinned (lane C6's fix round): the date and its dot are one fact's box, the block the
+    // next's; the space between the two boxes is the pair's one break
+    expect(dot.parentElement).toHaveAttribute('data-fact');
+    expect(dot.nextSibling).toBeNull();
+    expect(dot.parentElement!.nextSibling!.textContent).toBe(' ');
     expect(screen.getByRole('link', { name: '#6,140,203' }).closest('[data-nobreak]')).toBeNull();
   });
 });

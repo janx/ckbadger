@@ -58,7 +58,15 @@ describe('script code evidence', () => {
     );
     expect(sentence).toContain('50.00% runs code no one can change');
     expect(sentence).toContain('50.00% sits under code marked "holder lock not recognised"');
-    expect(screen.getByText('Holder lock not recognised')).toBeInTheDocument();
+    // re-pinned (lane C6's fix round): the class's label is the first fact of its legend row,
+    // its dot held to its last word
+    expect(
+      [
+        ...screen
+          .getByRole('list', { name: 'Code classes' })
+          .querySelectorAll('li [data-facts] > [data-fact]:first-child'),
+      ].map((f) => f.textContent)
+    ).toContain('Holder lock not recognised ·');
     expect(
       screen.getByRole('img', { name: 'CKB under lock scripts by who can change their code' })
         .children

@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -140,7 +141,7 @@ describe('Network board (F2 charts)', () => {
       expect(el.querySelector('.uppercase, [class*="rouge"], [class*="negative"]')).toBeNull();
     // The old tier-1 evidence box and per-round counters moved to the developer tier.
     const tier2 = container.querySelector('[data-tier="2"]')!;
-    const evidence = within(tier2 as HTMLElement).getByText(/2,345 address attempts/);
+    const evidence = within(tier2 as HTMLElement).getByText(fullText(/2,345 address attempts/));
     // P4 topics (the ink-role gate's work list): the round's counts are values in the reading ink
     expect(evidence).toHaveClass('text-text');
   });
@@ -865,7 +866,7 @@ describe('Network board (F2 charts)', () => {
     // The tier's own eyebrow (R6) is its one line of tracked capitals (`.eyebrow` since material
     // pass v2, move 3); the table title has none.
     expect([...tier2.querySelectorAll('.uppercase, .eyebrow')].map((el) => el.textContent)).toEqual(
-      ['Evidence\u00a0· for developers']
+      ['Evidence · for developers']
     );
   });
 

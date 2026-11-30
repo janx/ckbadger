@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { ReadoutRow } from '@/components/ui/readout-row';
-import { markText } from '@/components/ui/units';
 import { inkOf } from '@/__tests__/utils/ink-role';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -101,8 +100,10 @@ describe('ReadoutRow (the line under a figure that a tap pins, R6)', () => {
 
   // Lane U follow-up: at 390 px an idle sentence ("A day on the chart reads its value here.") wraps
   // to two lines and a one-line reading shrank the row under the reader's pointer. The idle words
-  // stay reserved under the reading as an invisible ghost (CSS generated content from data-idle), so
-  // the row is never shorter than its idle line; the reading's text and name stay its own.
+  // stay reserved under the reading as an invisible ghost in the same grid cell, so the row is never
+  // shorter than its idle line; the reading's text and name stay its own. Re-pinned (lane C6's fix
+  // round, S7): the ghost is the reading's own drawing with its words as generated content
+  // (`factGhost`), in a layer of no text beside the reading's.
   it('reserves the idle sentence under a reading, without adding it to the reading', () => {
     const idle = 'A day on the chart reads its value here.';
     const { rerender } = render(
@@ -112,21 +113,24 @@ describe('ReadoutRow (the line under a figure that a tap pins, R6)', () => {
     );
     const row = screen.getByRole('status', { name: 'r' });
     const reading = row.firstElementChild as HTMLElement;
-    expect(reading).toHaveAttribute('data-idle', idle);
-    expect(reading).toHaveClass(
-      'grid',
-      'after:invisible',
-      'after:content-[attr(data-idle)]',
-      'after:[grid-area:1/1]'
-    );
+    expect(reading).toHaveClass('grid');
     expect(reading.firstElementChild).toHaveClass('[grid-area:1/1]');
+    const ghost = () => reading.querySelector('[data-readout-ghost]');
+    const words = () =>
+      [...ghost()!.querySelectorAll('[data-ghost-text]')]
+        .map((g) => g.getAttribute('data-ghost-text'))
+        .join('');
+    expect(ghost()).toHaveClass('invisible', '[grid-area:1/1]');
+    expect(ghost()).toHaveAttribute('aria-hidden', 'true');
+    expect(ghost()!.textContent).toBe('');
+    expect(words()).toBe(idle);
     rerender(
       <ReadoutRow label="r" pinned={false} idle={idle}>
         2023-12-16 · 165.06 PH/s
       </ReadoutRow>
     );
     expect(row.firstElementChild).toBe(reading);
-    expect(reading).toHaveAttribute('data-idle', idle);
+    expect(words()).toBe(idle);
     expect(reading).toHaveTextContent(/^2023-12-16 · 165\.06 PH\/s$/);
     expect(row).not.toHaveTextContent('A day on the chart');
     // a markup idle (a reading itself, e.g. the DAO cycle line) has no ghost to reserve
@@ -135,57 +139,77 @@ describe('ReadoutRow (the line under a figure that a tap pins, R6)', () => {
         {null}
       </ReadoutRow>
     );
-    expect(reading).not.toHaveAttribute('data-idle');
+    expect(ghost()).toBeNull();
   });
 
   // Lane X: a figure read by column says more in its row than its reading at rest ("#7,514 –
   // #7,557 · 44 epochs · 3.70 – 4.37 h · median 3.98 h" against "epoch #15,380 · 3.91 h"), and
-  // at 390 px it wraps to a second line: the row keeps the room of its longest reading, pinned,
-  // under every reading, so a pointer or a tap never moves the page under it.
+  // at 390 px it wraps to a second line: the row keeps the room of its readings, pinned, under
+  // every reading, so a pointer or a tap never moves the page under it.
   it('reserves the room of its longest reading, pinned, without adding it to the reading', () => {
     const longest = '#7,514 – #7,557 · 44 epochs · 3.70 – 4.37 h · median 3.98 h';
     render(
-      <ReadoutRow label="r" pinned={false} reserve={longest}>
+      <ReadoutRow label="r" pinned={false} reserve={[longest]}>
         epoch #15,380 · 3.91 h
       </ReadoutRow>
     );
     const row = screen.getByRole('status', { name: 'r' });
     const reading = row.firstElementChild as HTMLElement;
-    // the pin word as a pinned reading writes it, then the longest reading (re-pinned, wave A's ask
-    // 5: its marks held as the drawn reading holds them, below)
-    expect(reading.getAttribute('data-idle')).toMatch(/^(selected|tapped) #7,514\u00a0– #7,557/);
-    expect(reading.getAttribute('data-idle')!.endsWith(markText(longest))).toBe(true);
-    expect(reading).toHaveClass('after:invisible', 'after:content-[attr(data-idle)]');
+    const ghost = reading.querySelector('[data-readout-ghost]')!;
+    // the pin word as a pinned reading writes it, then the reading's items, each a box
+    expect(ghost.firstElementChild!.getAttribute('data-ghost-text')).toMatch(
+      /^(selected|tapped) $/
+    );
+    expect(
+      [...ghost.querySelectorAll('[data-fact]')].map((box) =>
+        [...box.querySelectorAll('[data-ghost-text]')]
+          .map((g) => g.getAttribute('data-ghost-text'))
+          .join('')
+      )
+    ).toEqual(['#7,514 – #7,557 ·', '44 epochs ·', '3.70 – 4.37 h ·', 'median 3.98 h']);
     expect(reading).toHaveTextContent(/^epoch #15,380 · 3\.91 h$/);
   });
 
   // Wave A's board, ask 5, ruled (the dot keeps with the word before it): the drawn reading holds
-  // each mark to the last character before it (`unitText`); its room is generated content, which
-  // no element can hold, so the ghost takes the same holds as plain text, a no-break space before
-  // each mark, and breaks where the reading can: after a mark, never before it. A plain ghost
-  // could break before a dot where the reading cannot, take fewer lines than the reading, and let
-  // a tap move the page.
+  // each mark to the last character before it; its room breaks where the reading can: after a mark,
+  // never before it. A plain ghost could break before a dot where the reading cannot, take fewer
+  // lines than the reading, and let a tap move the page. Re-pinned (lane C6's fix round, S7): the
+  // room holds every mark, unit and value in the elements the reading holds them in.
   it('holds the marks of the room it keeps as the reading holds them', () => {
+    const r = '#7,514 – #7,557 · 44 epochs · 3.70 – 4.37 h';
     render(
-      <ReadoutRow label="r" pinned={false} reserve="#7,514 – #7,557 · 44 epochs · 3.70 – 4.37 h">
-        epoch #15,380 · 3.91 h
+      <ReadoutRow label="r" pinned={false} reserve={[r]}>
+        {r}
       </ReadoutRow>
     );
-    const ghost = screen
-      .getByRole('status', { name: 'r' })
-      .firstElementChild!.getAttribute('data-idle')!;
-    expect(ghost).toMatch(/ #7,514\u00a0– #7,557\u00a0· 44 epochs\u00a0· 3\.70\u00a0– 4\.37 h$/);
-    expect(ghost).not.toMatch(/ [·–]/);
-    // an idle sentence likewise
+    const row = screen.getByRole('status', { name: 'r' });
+    const [drawnLayer, ghostLayer] = [
+      row.querySelector('[data-readout-ghost]')!.previousElementSibling!,
+      row.querySelector('[data-readout-ghost]')!,
+    ];
+    // each held run (a mark with its character, a unit) stands in the same element in both
+    const held = (layer: Element) =>
+      [...layer.querySelectorAll('[data-nobreak]')].map((n) =>
+        [...n.childNodes]
+          .map((c) =>
+            c instanceof Element && c.hasAttribute('data-ghost-text')
+              ? c.getAttribute('data-ghost-text')
+              : c.textContent
+          )
+          .join('')
+      );
+    expect(held(ghostLayer)).toEqual(held(drawnLayer));
+    // a mark with the one character before it ("44 epochs" with a plain space is words)
+    expect(held(drawnLayer)).toEqual(['4 –', '7 ·', 's ·', '0 –']);
+    // an idle sentence likewise, a box an item
     render(
       <ReadoutRow label="s" pinned={false} idle="a day · its value">
         {null}
       </ReadoutRow>
     );
     expect(
-      screen.getByRole('status', { name: 's' }).firstElementChild!.getAttribute('data-idle')
-    ).toBe('a day\u00a0· its value');
-    expect(markText('a·b, 1–2')).toBe('a·b, 1–2');
+      screen.getByRole('status', { name: 's' }).querySelectorAll('[data-readout-ghost] [data-fact]')
+    ).toHaveLength(2);
   });
 
   it('refuses a pinned row with nothing to read', () => {

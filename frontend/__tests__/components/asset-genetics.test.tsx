@@ -535,9 +535,8 @@ describe('Per-version raw protocol and item context', () => {
       ownerAddress: ckbAddress({ codeHash: DEFAULT_LOCK_CODE_HASH, hashType: 'data', args }),
     });
     const { unmount } = render(<ItemEvidence protocol={protocol} />);
-    expect(screen.getByText(fullText(/^lock script ·/))).toHaveTextContent(
-      'lock script · Unregistered'
-    );
+    // re-pinned exactly (lane C6's fix round): the summary's whole line
+    expect(screen.getByText(fullText('lock script · Unregistered'))).toBeInTheDocument();
     unmount();
     Object.assign(cell, {
       lock: { ...cell.lock, hashType: 'type' },
@@ -545,9 +544,8 @@ describe('Per-version raw protocol and item context', () => {
       ownerAddress: ckbAddress({ codeHash: DEFAULT_LOCK_CODE_HASH, args }),
     });
     render(<ItemEvidence protocol={protocol} />);
-    expect(screen.getByText(fullText(/^lock script ·/))).toHaveTextContent(
-      'lock script · Default Lock'
-    );
+    // re-pinned exactly (lane C6's fix round): the summary's whole line
+    expect(screen.getByText(fullText('lock script · Default Lock'))).toBeInTheDocument();
   });
   it('uses the exact resulting cell and represents burn without a resulting cell', () => {
     const tx = itemTransactionsProducer.data[0];

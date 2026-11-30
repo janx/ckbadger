@@ -20,7 +20,7 @@ import { AssetReadState } from '@/components/asset/detail-shell';
 import { itemPageHref, objectPageByStandard } from '@/lib/detail-routes';
 import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
 import { CompositionBadge } from '@/components/ui/composition-mark';
-import { Separator, unitText } from '@/components/ui/units';
+import { Facts, Separator, unitText } from '@/components/ui/units';
 import { mnftTokenName } from '@/lib/mnft-name';
 import { PHONE_LINE_PX, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { CELL_GAP_PX, ListTable, type ListColumn } from '@/components/ui/list-table';
@@ -72,8 +72,10 @@ function ItemOwner({ item }: { item: CollectionItem }) {
       <span className="text-small [overflow-wrap:anywhere]">
         <Hash hash={item.ownerHashPrefix} truncate={false} className="text-small" />
         <span className="text-text-dim text-meta block">
-          named owner prefix
-          <Separator /> no indexed lock
+          <Facts>
+            named owner prefix
+            <Separator /> no indexed lock
+          </Facts>
         </span>
       </span>
     );
@@ -139,8 +141,10 @@ function itemHolder(item: CollectionItem): ReactNode {
             <Hash hash={item.ownerHashPrefix} truncate={false} />
           </Labelled>,
           <span key="note" className="text-text-dim">
-            named owner prefix
-            <Separator /> no indexed lock
+            <Facts>
+              named owner prefix
+              <Separator /> no indexed lock
+            </Facts>
           </span>,
         ]}
       />

@@ -27,7 +27,7 @@ import { cn } from '@/lib/utils';
 import { ShortId } from '@/components/ui/short-id';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { percentOf } from '@/lib/format-unit';
-import { NoteCount, Separator, unitNode } from '@/components/ui/units';
+import { Facts, NoteCount, Separator, unitNode } from '@/components/ui/units';
 import { fontPx, textPx } from '@/lib/type-metrics';
 
 const CLASS_LABELS: Record<ScriptCodeClassTotalApi['class'], string> = {
@@ -241,7 +241,7 @@ export function ScriptCodeClassLegend({
       {held.map((row) => (
         <li key={row.class} className="flex min-w-0 items-baseline gap-2">
           <CodeClassSwatch value={row.class} />
-          <span className="min-w-0">{scriptClassLabel(row.class)}</span>{' '}
+          <span className="min-w-0">{unitNode(scriptClassLabel(row.class))}</span>{' '}
           <span className="text-text shrink-0 whitespace-nowrap tabular-nums">
             {percentOf(BigInt(row.lockOwnedCapacitySum), total)}
           </span>
@@ -309,22 +309,22 @@ export function ScriptCodeClassSummary({
         {ordered.map((row) => (
           <li key={row.class} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
             <CodeClassSwatch value={row.class} />
-            {/* each dot closes the item before it, inside it: a wrapped row never opens with one
-                (wave A's ask 5); the space after it is the item's last, not drawn at its end */}
-            <span>
-              {scriptClassLabel(row.class)}
-              <Separator />{' '}
+            {/* the class's facts one run beside its swatch (lane C6's fix round): each dot closes
+                the fact before it, inside its box, and the run breaks between them */}
+            <span className="min-w-0">
+              <Facts>
+                {scriptClassLabel(row.class)}
+                <Separator />
+                <CkbAmount
+                  form="summary"
+                  shannons={BigInt(row.lockOwnedCapacitySum)}
+                  signed={false}
+                  tone="plain"
+                />
+                <Separator />
+                {unitNode(formatCount(row.familyCount!, 'script'))}
+              </Facts>
             </span>
-            <span>
-              <CkbAmount
-                form="summary"
-                shannons={BigInt(row.lockOwnedCapacitySum)}
-                signed={false}
-                tone="plain"
-              />
-              <Separator />{' '}
-            </span>
-            {unitNode(formatCount(row.familyCount!, 'script'))}
           </li>
         ))}
       </ul>
@@ -391,14 +391,16 @@ export function ScriptCustodyEvidence({ custody }: { custody: ScriptCustodyApi }
   const signedSpend = signedSpendHref(custody);
   return (
     <div className="text-small min-w-0">
-      <div className="text-text-bright">{scriptClassLabel(custody.class)}</div>
+      <div className="text-text-bright">{unitNode(scriptClassLabel(custody.class))}</div>
       {custody.class === 'multisig' && custody.witnessState === 'verified' && (
         // the fact's second line (BRIEF-roles-rest part G): the threshold and the key count are
         // values, the statement of what the witness shows a sentence, the reading ink; "of" quiet
         <div className="text-text mt-1">
-          {custody.threshold} <span className="text-text-dim">of</span>{' '}
-          <NoteCount count={verifiedKeyCount(custody)} singular="key" />
-          <Separator /> witness configuration matches the code cell lock arguments
+          <Facts>
+            {custody.threshold} <span className="text-text-dim">of</span>{' '}
+            <NoteCount count={verifiedKeyCount(custody)} singular="key" />
+            <Separator /> witness configuration matches the code cell lock arguments
+          </Facts>
         </div>
       )}
       {custody.witnessState === 'unavailable' && custody.class === 'multisig' && (
@@ -445,16 +447,18 @@ export function ScriptCustodyEvidence({ custody }: { custody: ScriptCustodyApi }
               key={`${owner.lockCodeHash}:${owner.lockHashType}:${owner.lockArgs}`}
               className="[overflow-wrap:anywhere]"
             >
-              {scriptClassLabel(owner.class)}
-              <Separator /> {owner.lockHashType} {owner.lockCodeHash}
-              <Separator /> args {owner.lockArgs}
-              <Separator /> {unitNode(formatCount(owner.codeCells.length, 'code cell'))}:{' '}
-              {owner.codeCells.map((outpoint, i) => (
-                <Fragment key={outpoint}>
-                  {i > 0 && ', '}
-                  <CodeCellLink outpoint={outpoint} />
-                </Fragment>
-              ))}
+              <Facts>
+                {scriptClassLabel(owner.class)}
+                <Separator /> {owner.lockHashType} {owner.lockCodeHash}
+                <Separator /> args {owner.lockArgs}
+                <Separator /> {unitNode(formatCount(owner.codeCells.length, 'code cell'))}:{' '}
+                {owner.codeCells.map((outpoint, i) => (
+                  <Fragment key={outpoint}>
+                    {i > 0 && ', '}
+                    <CodeCellLink outpoint={outpoint} />
+                  </Fragment>
+                ))}
+              </Facts>
             </li>
           ))}
         </ul>
@@ -586,8 +590,10 @@ export function ScriptCapacityEvidenceChart({
           className="text-meta mt-3"
         >
           <div className="text-text-dim mb-1">
-            Custodian track
-            <Separator /> blank intervals are retired gaps
+            <Facts>
+              Custodian track
+              <Separator /> blank intervals are retired gaps
+            </Facts>
           </div>
           <div className="space-y-1 pl-[88px] pr-[10px]">
             {custodyBands.map(({ deployed, start, width, retired }) => (
@@ -623,9 +629,11 @@ export function ScriptCapacityEvidenceChart({
                   aria-pressed={selected === marker}
                   className="hover:text-text-bright"
                 >
-                  {marker.indexedDay}
-                  <Separator /> {marker.event}
-                  <Separator /> {formatBlockNumber(marker.blockNumber)}
+                  <Facts>
+                    {marker.indexedDay}
+                    <Separator /> {marker.event}
+                    <Separator /> {formatBlockNumber(marker.blockNumber)}
+                  </Facts>
                 </button>
                 <span aria-hidden="true">·</span>
                 <AppLink
@@ -649,8 +657,10 @@ export function ScriptCapacityEvidenceChart({
               {consumedInUpgrade && (
                 <div>
                   <div className="text-text-dim">
-                    Previous code cell holder
-                    <Separator /> signed this upgrade
+                    <Facts>
+                      Previous code cell holder
+                      <Separator /> signed this upgrade
+                    </Facts>
                   </div>
                   <ScriptCustodyEvidence custody={consumedInUpgrade.custody} />
                 </div>

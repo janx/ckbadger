@@ -9,7 +9,7 @@ import { usePathname } from '@/src/navigation';
 import { resolveBuildVersion } from '@/lib/runtime-config';
 import { isKnownNetwork } from '@/lib/active-network';
 import { useDocumentTitle } from '@/lib/use-document-title';
-import { Separator } from '@/components/ui/units';
+import { Facts, Separator } from '@/components/ui/units';
 
 const ERROR_TITLE = ['Error'] as const;
 
@@ -89,19 +89,21 @@ export function CrashPage({
           and answers in words beside it; an action with a purpose, not an id's copy, so its words
           stand after its icon (lane c2-finish, item 4). */}
       <span className="min-w-0 [overflow-wrap:anywhere]">
-        page <span className="break-all">{fullRoute}</span>
-        <Separator /> network {network}
-        <Separator /> CKBadger {build}
-        <Separator />{' '}
-        <span>
-          the chain was not checked in this view — this says nothing about what it holds
-        </span>{' '}
-        <CopyButton
-          value={report}
-          label="copy details for a bug report"
-          words
-          className="align-middle"
-        />
+        <Facts>
+          page <span className="break-all">{fullRoute}</span>
+          <Separator /> network {network}
+          <Separator /> CKBadger {build}
+          <Separator />{' '}
+          <span>
+            the chain was not checked in this view — this says nothing about what it holds
+          </span>{' '}
+          <CopyButton
+            value={report}
+            label="copy details for a bug report"
+            words
+            className="align-middle"
+          />
+        </Facts>
       </span>
       <div className="flex flex-wrap gap-x-4 gap-y-1">
         <button

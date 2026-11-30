@@ -38,7 +38,7 @@ import {
   WIDEST_TX_OUTPUT,
   WIDEST_TX_VALUE,
 } from '@/lib/list-bounds';
-import { Separator } from '@/components/ui/units';
+import { Facts, Separator } from '@/components/ui/units';
 
 /**
  * Where a headline's separated parts meet: `protocolActionLabel` joins a protocol's name and its
@@ -208,14 +208,14 @@ function TransactionPhoneRow({ tx, wide }: { tx: Transaction; wide: boolean }) {
       // the block and its age are each a unit; "this device's clock is behind" in the age's place
       // is words and breaks between them (Utc8Age), never one run with the block (L2)
       figure={
-        <>
+        <Facts>
           <NoBreak>
             <Link href={`/blocks/${tx.blockNumber}`} look="inline">
               {formatBlockNumber(tx.blockNumber)}
             </Link>
           </NoBreak>
           <Separator /> <Utc8Age timestamp={tx.timestamp} />
-        </>
+        </Facts>
       }
       figureVoice="line"
       facts={[
@@ -361,8 +361,9 @@ function committedColumns(sameWidth: number): ListColumn<Transaction>[] {
             </span>
             <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
               {/* The headline is words (the lead's ruling): it breaks between its separated parts
-                  first, the " · " with the part after it, then between the words of a part still
-                  too long, and the row grows taller; it never draws past the cell. A name inside
+                  first, each part closed by its " · " (the dot with the part before it: the one
+                  rule, lane C6), then between the words of a part still too long, and the row
+                  grows taller; it never draws past the cell. A name inside
                   it is a user's word with no bound (a .cell label in "ring pointer changed for
                   …"): it breaks anywhere rather than run out of the cell (the notes, logic N6). */}
               <span className="text-text-bright min-w-0 [overflow-wrap:anywhere]">

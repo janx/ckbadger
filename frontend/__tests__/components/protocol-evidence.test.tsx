@@ -54,7 +54,7 @@ describe('protocol byte evidence', () => {
     expect(detail).toHaveAttribute('data-detail', 'field-1');
     // the run no field describes has its own reading
     fireEvent.mouseEnter(screen.getByRole('button', { name: /^\[1\.\.2\) · 1 B · no field/ }));
-    expect(within(detail).getByText('1 byte no field describes')).toBeInTheDocument();
+    expect(within(detail).getByText(fullText('1 byte no field describes'))).toBeInTheDocument();
     expect(within(detail).getByText('aa')).toBeInTheDocument();
   });
 

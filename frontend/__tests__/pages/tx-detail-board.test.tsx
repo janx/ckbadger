@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 /**
  * The Transaction board (Main.dc.html v5) and the D4 variants, page level (F2-13 / report A):
  * headline + summary + copy, the facts rail, Balance changes with its Net row, hover linking by
@@ -963,7 +964,7 @@ describe('Transaction board, tier 2', () => {
     // B4 item 2 (re-pinned on purpose): the common-knowledge change carries its unit
     // B4 fix round (re-pinned on purpose, tests MUST-2): the pair carries its unit once, after
     // it ("occupied 563 → 589 B"); it was bare beside the delta's "+26 B"
-    expect(screen.getByText(/^occupied 563 → 589/)).toHaveTextContent(
+    expect(screen.getByText(fullText(/^occupied 563 → 589/))).toHaveTextContent(
       /^occupied 563 → 589 B · common knowledge \+26 B$/
     );
   });
@@ -1620,7 +1621,7 @@ describe('Transaction variants (D4)', () => {
     expect(await screen.findByTestId('tx-groups-ran')).toHaveTextContent('will run when committed');
     expect(screen.queryByText(/0 ran/)).not.toBeInTheDocument();
     expect(screen.getByTestId('tx-witness-item-0')).toBeInTheDocument();
-    expect(screen.getByText('Witnesses · 2')).toBeInTheDocument();
+    expect(screen.getByText(fullText('Witnesses · 2'))).toBeInTheDocument();
     // re-pinned on purpose (lane D2): the time it entered the pool is the strip's fact, its label
     // lowercase as the board writes them (it was the rail's "Pending since")
     expect(screen.getByText('pending since')).toBeInTheDocument();

@@ -5,6 +5,7 @@ import { dayLabel } from '@/lib/daily-series';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { usePinnedReadout, type PinnedReadout } from '@/hooks/usePinnedReadout';
 import { ReadoutRow } from '@/components/ui/readout-row';
+import { readingsByShape } from '@/components/ui/units';
 import { FORK_COLORS } from '@/lib/design-tokens';
 import { formatCount } from '@/lib/format-count';
 import { percentOf } from '@/lib/format-unit';
@@ -458,6 +459,8 @@ export function ForkDaysReading({
         label="Day readout"
         pinned={active !== null && pin.showingPin}
         idle={reading(days[days.length - 1], switchesSince)}
+        // every day's reading keeps its room: a tap never moves the page (lane C6's fix round)
+        reserve={readingsByShape(days.map((day) => reading(day, switchesSince)))}
       >
         {active === null ? null : reading(days[active], switchesSince)}
       </ReadoutRow>

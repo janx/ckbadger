@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '../utils/test-utils';
 import { StatusStrip, type StripFact } from '@/components/ui/status-strip';
@@ -48,7 +49,7 @@ describe('StatusStrip', () => {
     const [dt, dd] = Array.from(fact('status').children) as HTMLElement[];
     expect(dt).toHaveClass('text-meta', 'text-text-dim');
     expect(dd).toHaveClass('text-text-bright', 'text-small', 'sm:text-body');
-    const note = within(dd).getByText('36 confirmations');
+    const note = within(dd).getByText(fullText('36 confirmations'));
     expect(note).toHaveClass('text-small', 'text-text-dim');
     // the value itself carries no ink of its own: the dd's bright
     expect(within(dd).getByText('committed').className).not.toMatch(/text-text/);

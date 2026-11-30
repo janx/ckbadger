@@ -254,12 +254,26 @@ The 640–767 band has one content width to design for. Below 640 the container 
   unit with the name's last character: the line breaks before that character at the latest, never
   before the `#` or inside the number, however long the name's last word. A
   separator keeps with the word before it (the owner's ruling of 2026-11-30, wave A's ask 5): no
-  line begins with "·", a range's "–", a breadcrumb's "/" or a count of alike ("×3"); a line ends
-  with one only where what follows did not fit. The mark and the space before it are held to the
-  last character before them (`unitText` in a string, inside a unit or after a count's noun;
-  `closedBy` and `Dotted` in a separated list, each dot closing its item); after an element, where
-  no character can be held, by a no-break space (`Separator`), and in generated content by the same
-  (`markText`). Not in SVG text, which does not wrap. A way onward is one
+  line begins with "·", a range's "–", a pair's or a path's "/" or a count of alike ("×3"). The
+  mark and the space before it are held to the last character before them (`unitText` in a
+  string, inside a unit or after a count's noun; after an element, where no character can be held,
+  by a no-break space, `HeldMark`). What follows from it (lane C6's fix round): a separated run
+  breaks BETWEEN its items. An item (a fact: its words, its value, the dot that closes it) is one
+  box, held whole wherever it fits its line; only an item wider than the line breaks inside, at its
+  own spaces, last of all between a label and its value (a box wider than its line starts a line of
+  its own and takes the line's width, so the item after it starts below it). A run never opens or
+  ends with its mark, and a mark shows where what it separates shows (the pager's dot before "20 a
+  page" goes with it below sm). The helper takes items: a string of facts
+  joined by " · " (`unitText`), a run written as JSX with `<Separator />` between its items
+  (`Facts`), a list (`factList`), a list laid out as a flex row (`Dotted`); a run never stands as
+  loose flex or grid children. What is guaranteed is that no line begins with a mark and no item
+  that fits its line is broken; where a line ends is the browser's to choose (`text-wrap: pretty`
+  may end a line with a dot where what follows would also have fitted). Where a line never wraps
+  and an ellipsis cuts it (`.truncate`), the items are text. The room a readout keeps under its
+  readings is the readings drawn by the same function, their words as generated content
+  (`factGhost`). The site's own SVG wrapper (`wrapWords`, `lib/chart-type.ts`: a plot's name, a cap
+  note) keeps the same rule: the mark with the word before it, an item whole where it fits; an
+  SVG text the site does not wrap stays on its one line. A way onward is one
   unit of its line where the line holds it, wrapping between its words only where it is wider. A
   full id in a page's head (a name plate, an asset's id under its title) stands on one line where
   the measured line holds it, else in equal lines, each one unit (a hash as `0x` and 32 digits,

@@ -15,6 +15,19 @@ import { feedSamples } from '@/__tests__/msw/fixtures/home';
 import type { GlobalActivity } from '@/lib/api';
 import { activityRead } from '@/__tests__/utils/activity-read';
 
+/**
+ * The mirror case of a line that opens with a mark (lane C6's fix round, S9): the last item of
+ * every separated run on the row ends on its own words, never on a dot.
+ */
+function expectNoRunEndsOnAMark() {
+  const runs = document.querySelectorAll('[data-dotted]');
+  expect(runs.length).toBeGreaterThan(0);
+  for (const run of runs) {
+    const items = run.querySelectorAll('[data-dotted-item]');
+    expect(items[items.length - 1].textContent!.trim()).not.toMatch(/[·–/]$/);
+  }
+}
+
 it('distinguishes an exact object mint and burn from a transfer', () => {
   const activity = feedSamples.objectTransfer;
   const receiver = activity.participants.find((p) =>
@@ -82,10 +95,10 @@ it('shows exact RGB++ Bitcoin evidence with the lock transition', () => {
   });
   render(<ActivityRow activity={activity} />);
   expect(screen.getByText(fullText('RGB++ · Leap to Bitcoin'))).toBeInTheDocument();
-  // re-pinned (wave A's ask 5): a list item closes with its dot, held to its last character
-  expect(
-    screen.getByText(fullText(/^CKB lock → Bitcoin-controlled lock(?: ·)?$/))
-  ).toBeInTheDocument();
+  // re-pinned exactly (wave A's ask 5; lane C6's fix round, S9): the item closes with its dot, held
+  // to its last character, and no run ends on a mark
+  expect(screen.getByText(fullText('CKB lock → Bitcoin-controlled lock ·'))).toBeInTheDocument();
+  expectNoRunEndsOnAMark();
   expect(screen.getByTitle(`0x${'a'.repeat(64)}`)).toHaveTextContent(':2');
 });
 
@@ -215,7 +228,9 @@ it('shows a register beside the ring_relink it caused in one transaction', () =>
   // re-pinned (polish 2026-11-26, 4.5): the separator dot is one unit with the word after it
   // (`· ring`), so the words stand in two elements; the row reads them as one line
   expect(screen.getByRole('article')).toHaveTextContent('.cell · Ring pointer changed');
-  // re-pinned (wave A's ask 5): a list item closes with its dot, held to its last character
-  expect(screen.getByText(fullText(/^for apt\.cell(?: ·)?$/))).toBeInTheDocument();
+  // re-pinned exactly (wave A's ask 5; lane C6's fix round, S9): the item closes with its dot, held
+  // to its last character, and no run ends on a mark
+  expect(screen.getByText(fullText('for apt.cell ·'))).toBeInTheDocument();
+  expectNoRunEndsOnAMark();
   expect(screen.queryByTestId('activity-read-error')).not.toBeInTheDocument();
 });

@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderPaused } from '@/__tests__/utils/paused-read';
 import { onlineManager } from '@tanstack/react-query';
@@ -223,9 +224,13 @@ describe('PeersTable', () => {
     );
     // the last round's observations: each address, then its result in the evidence's words
     const round = (await screen.findByText('Last completed round #5')).parentElement!;
-    // the observation's words, not the dots held between them (wave A's ask 5: `Separator`)
+    // the observation's words, not the dots held between them (wave A's ask 5: `Separator`);
+    // re-pinned (lane C6's fix round): an observation is a run, its address then its result's own
+    // run in the quiet ink, whose first fact is the result's words
     const observed = Array.from(
-      round.querySelectorAll('li > span > span:not([data-separator])'),
+      round.querySelectorAll(
+        'li .text-text-dim > [data-facts] > [data-fact]:first-child > span:not([data-separator])'
+      ),
       (s) => s.textContent
     );
     expect(observed.length).toBeGreaterThan(0);
@@ -246,7 +251,9 @@ describe('PeersTable', () => {
     // offers the same words (it was "No authenticated session before deadline", 40 glyphs)
     expect(within(evidence).getByText('No authenticated session in time')).toBeInTheDocument();
     expect(within(evidence).getByText('2 consecutive exhausted rounds')).toBeInTheDocument();
-    expect(within(evidence).getByText(/first advertised/)).toHaveTextContent(/last advertised/);
+    expect(within(evidence).getByText(fullText(/first advertised/))).toHaveTextContent(
+      /last advertised/
+    );
     expect(within(evidence).getByText('Advertised by')).toBeInTheDocument();
     // P4 topics (the ink-role gate's work list): a round's outcome is a value, in the reading ink
     expect(within(evidence).getByText('2 consecutive exhausted rounds').closest('p')).toHaveClass(

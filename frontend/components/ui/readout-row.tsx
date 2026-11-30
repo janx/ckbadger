@@ -3,8 +3,7 @@
 import type { ReactNode } from 'react';
 import { TapOrHoverHint } from '@/components/ui/tap-or-hover-hint';
 import { usePinWord } from '@/hooks/usePinWord';
-import { cn } from '@/lib/utils';
-import { markText, unitNode } from '@/components/ui/units';
+import { factGhost, unitNode, type Reading } from '@/components/ui/units';
 
 export interface ReadoutRowProps {
   /** The accessible name of the readout (it is a polite live region). */
@@ -29,11 +28,13 @@ export interface ReadoutRowProps {
    */
   aside?: ReactNode;
   /**
-   * The figure's longest reading (lane X: a column of a dense series, "#7,514 – #7,557 · 44
-   * epochs · 3.70 – 4.37 h · median 3.98 h"): the row keeps its room, pinned, as the idle
-   * sentence's ghost does, so a longer reading that wraps never moves the page under the reader.
+   * The figure's readings whose room the row keeps (lane X: a column of a dense series, "#7,514 –
+   * #7,557 · 44 epochs · 3.70 – 4.37 h · median 3.98 h"), each pinned, as the idle sentence's ghost
+   * is kept: the row stands as tall as the tallest of them, so a reading that wraps never moves the
+   * page under the reader. Every one is kept (lane C6's fix round: a reading's facts move whole, so
+   * the longest in characters is not always the one of the most lines).
    */
-  reserve?: string;
+  reserve?: readonly Reading[];
 }
 
 /**
@@ -57,15 +58,18 @@ export function ReadoutRow({
   // space), so the first hover changes the words in the line, not the page's height below it.
   const idleWords =
     idle === null || idle === undefined || idle === false || idle === '' ? '\u00a0' : idle;
-  // the room kept under every reading: the longest reading as a pinned one writes it, else the
-  // idle sentence; generated content, so its marks are held as plain text (`markText`), breaking
-  // where the drawn reading's can (wave A's ask 5)
-  const ghost =
+  // the room kept under every reading: each reading it is given as a pinned one writes it, else the
+  // idle sentence; drawn by the reading's own decomposition into facts (`factGhost`: the same boxes,
+  // their words generated content), so the room breaks where the reading does (lane C6's fix round)
+  const ghosts =
     reserve !== undefined
-      ? markText(`${pinWord} ${reserve}`)
+      ? reserve.map((r) => factGhost(r, pinWord))
       : typeof idle === 'string' && idle !== ''
-        ? markText(idle)
-        : undefined;
+        ? [factGhost(idle)]
+        : [];
+  // a reading given as a string is drawn by the one helper: facts joined by " · " as its items, each
+  // whole (lane C6's fix round, item 1); a reading given as elements draws its own (`factList`)
+  const draw = unitNode;
   /** The reading and the hint: the live region's words. */
   const words = (
     <>
@@ -73,28 +77,30 @@ export function ReadoutRow({
           invisible ghost in the same grid cell (generated content, so it is neither the reading's
           text nor its accessible name) — a one-line reading cannot shrink a row whose idle words
           wrap to two lines on a phone. */}
-      <span
-        data-idle={ghost}
-        className={cn(
-          'text-text grid min-w-0',
-          ghost !== undefined &&
-            'after:invisible after:content-[attr(data-idle)] after:[grid-area:1/1]'
-        )}
-        style={{ overflowWrap: 'anywhere' }}
-      >
+      <span className="text-text grid min-w-0" style={{ overflowWrap: 'anywhere' }}>
         <span className="[grid-area:1/1]">
           {/* The idle line is a reading or a sentence that says what the figure reads: the
               reading ink of the row (R3). "selected", a label before a pinned reading, and the
               hint, a note, stay quiet. */}
           {empty ? (
-            <span>{unitNode(idleWords)}</span>
+            <span>{draw(idleWords)}</span>
           ) : (
             <>
               {pinned && <span className="text-text-dim">{pinWord} </span>}
-              {unitNode(children)}
+              {draw(children)}
             </>
           )}
         </span>
+        {ghosts.map((ghost, i) => (
+          <span
+            key={i}
+            aria-hidden="true"
+            data-readout-ghost=""
+            className="invisible [grid-area:1/1]"
+          >
+            {ghost}
+          </span>
+        ))}
       </span>
       {hint && <TapOrHoverHint className="text-text-dim text-meta shrink-0 whitespace-nowrap" />}
     </>

@@ -250,10 +250,16 @@ describe('Mnft board (F2 objects)', () => {
     const issuerName = screen.getByText(fullText('Name · Issuer A'));
     expect(issuerName.closest('[data-tier="2"]')).not.toBeNull();
     expect(issuerName).toHaveClass('text-text', 'text-small');
-    expect(within(issuerName).getByText(fullText('Name ·'))).toHaveClass(
-      'text-text-dim',
-      'text-meta'
-    );
+    // re-pinned (lane C6's fix round): the label and its dot are the run's first fact, each quiet
+    // at 12, the name the second
+    expect(within(issuerName).getByText('Name')).toHaveClass('text-text-dim', 'text-meta');
+    const dot = issuerName.querySelector('[data-separator] > span')!;
+    expect(dot.textContent).toBe('·');
+    expect(dot).toHaveClass('text-text-dim', 'text-meta');
+    expect([...issuerName.querySelectorAll('[data-fact]')].map((f) => f.textContent)).toEqual([
+      'Name ·',
+      'Issuer A',
+    ]);
     expect(screen.getByText('Live')).toHaveClass('text-jade', 'border-jade/40');
   });
 

@@ -13,7 +13,7 @@ import type { AssetClass } from '@/lib/design-tokens';
 import { cn } from '@/lib/utils';
 import { ShortId } from '@/components/ui/short-id';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
-import { Separator } from '@/components/ui/units';
+import { Facts, Separator, unitNode } from '@/components/ui/units';
 
 export interface CellTileData {
   id: string;
@@ -197,7 +197,9 @@ function OwnerRow({ cell }: { cell: CellTileData }) {
         <OwnerSeal lockHash={cell.seal.id.lock} gap={false} className="h-row items-center" />
       </span>
       {/* the lock's kind, a label beside the owner: quiet (R3) */}
-      <TileText end={cell.lockKind && <span className="text-text-dim">{cell.lockKind}</span>}>
+      <TileText
+        end={cell.lockKind && <span className="text-text-dim">{unitNode(cell.lockKind)}</span>}
+      >
         {/* the owner is one unit, never broken */}
         <span className="whitespace-nowrap">{cell.owner}</span>
       </TileText>
@@ -297,12 +299,14 @@ export function CellGroup({ cells, focus, onHover }: CellGroupProps) {
             bytes (the rule's reason, checked above) */}
         <TileText end={<span className="text-text text-meta">{first.state}</span>}>
           <span className="min-w-0">
-            <span className="text-text-bright">{first.content}</span>
-            <Separator />{' '}
-            <span className="text-text-dim text-meta">
-              occupied <span className="text-text">{occupiedBytesText(occupied, first.id)}</span>{' '}
-              each
-            </span>
+            <Facts>
+              <span className="text-text-bright">{first.content}</span>
+              <Separator />{' '}
+              <span className="text-text-dim text-meta">
+                occupied <span className="text-text">{occupiedBytesText(occupied, first.id)}</span>{' '}
+                each
+              </span>
+            </Facts>
           </span>
         </TileText>
       </div>

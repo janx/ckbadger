@@ -182,9 +182,11 @@ describe('Asset history', () => {
         // re-pinned on purpose (fix round, G8): each part's amount beside its share; re-pinned on
         // purpose again (polish lane L, 6.1, its fix round): occupied and free of what is held are a
         // pair and read as 100, occupied its cut (30.4999998… → 30.49, as every other statement of
-        // it), free what is left (69.51)
-        '2024-01-08\u00a0· held 200 CKB\u00a0· occupied 61 CKB, 30.49%\u00a0· free 139 CKB, 69.51%',
-        'Latest complete week, from 2024-01-01: 3 transfers\u00a0· peak 200 CKB on 2024-01-08',
+        // it), free what is left (69.51); re-pinned once more (lane C6's fix round, item 1): each
+        // fact is a box closed by its own dot, a plain space before it (nothing follows the dot in
+        // its box), where a dot after an element held by a no-break space
+        '2024-01-08 · held 200 CKB · occupied 61 CKB, 30.49% · free 139 CKB, 69.51%',
+        'Latest complete week, from 2024-01-01: 3 transfers · peak 200 CKB on 2024-01-08',
       ]);
       expect(readout.querySelectorAll('[title="200.00000001 CKB"]')).toHaveLength(2);
       // the name of a part says what it means on hover (it was the word's title in the line)

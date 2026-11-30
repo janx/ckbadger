@@ -62,7 +62,7 @@ import {
   WIDEST_TX_FEE,
   shortChars,
 } from '@/lib/list-bounds';
-import { Separator } from '@/components/ui/units';
+import { Facts, Separator, unitText } from '@/components/ui/units';
 
 type TransactionKind =
   | 'all'
@@ -837,12 +837,16 @@ export default function TransactionsPage() {
                       >
                         <div>
                           <dt className="text-text-dim">
-                            Pending
-                            <Separator /> proposed
+                            <Facts>
+                              Pending
+                              <Separator /> proposed
+                            </Facts>
                           </dt>
                           <dd className="text-text-bright text-body mt-0.5">
-                            {pool.data.totals.pending.toLocaleString('en-US')}
-                            <Separator /> {pool.data.totals.proposed.toLocaleString('en-US')}
+                            <Facts>
+                              {pool.data.totals.pending.toLocaleString('en-US')}
+                              <Separator /> {pool.data.totals.proposed.toLocaleString('en-US')}
+                            </Facts>
                           </dd>
                         </div>
                         <div>
@@ -874,10 +878,12 @@ export default function TransactionsPage() {
                         <div>
                           <dt className="text-text-dim">Fee rate, shannon/KB</dt>
                           <dd className="text-text-bright text-body mt-0.5">
-                            {pool.data.summary.minFeeRate === null ||
-                            pool.data.summary.maxFeeRate === null
-                              ? 'No fee rates'
-                              : `${BigInt(pool.data.summary.minFeeRate).toLocaleString('en-US')} – ${BigInt(pool.data.summary.maxFeeRate).toLocaleString('en-US')}`}
+                            {unitText(
+                              pool.data.summary.minFeeRate === null ||
+                                pool.data.summary.maxFeeRate === null
+                                ? 'No fee rates'
+                                : `${BigInt(pool.data.summary.minFeeRate).toLocaleString('en-US')} – ${BigInt(pool.data.summary.maxFeeRate).toLocaleString('en-US')}`
+                            )}
                           </dd>
                         </div>
                       </dl>

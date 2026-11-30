@@ -90,7 +90,7 @@ describe('JoyID script page against the ScriptJoyid board', () => {
     // before it are one held unit after the crumb before, so a wrapped line never opens with "/"
     const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
     expect([...crumbs.querySelectorAll('[data-separator]')].map((u) => u.textContent)).toEqual([
-      '\u00a0/',
+      ' /',
     ]);
     expect(crumbs.querySelector('[data-separator] .text-text-ghost')).toHaveTextContent('/');
     expect(screen.getByText(fullText('lock script · upgradable'))).toBeInTheDocument();
@@ -621,8 +621,13 @@ describe('JoyID script page · hierarchy v3 (C0′, C2, C3)', () => {
     const shown = website.replace('https://', '');
     const link = within(lede).getByRole('link', { name: `${shown} ↗` });
     expect(link).toHaveAttribute('href', website);
-    // the lede's own child: no box between the two could keep it on one line
-    expect(link.parentElement).toBe(lede);
+    // re-pinned (lane C6's fix round): the website is the lede run's last fact, in its box, which
+    // is never wider than the lede (max-w-full) and wraps inside it; no box that keeps it on one
+    // line stands between the two
+    const box = link.parentElement!;
+    expect(box).toHaveAttribute('data-fact');
+    expect(box.className).toBe('inline-block max-w-full [text-decoration:inherit]');
+    expect(box.parentElement!.parentElement).toBe(lede);
     // nothing of the link forbids a wrap or cuts the address
     expect(link.className).not.toMatch(/(^|\s)(whitespace-nowrap|truncate)(\s|$)/);
     // the whole address in one text node, then the arrow: its no-break space and itself, one unit
@@ -900,7 +905,7 @@ describe('JoyID script page · hierarchy v3 (C0′, C2, C3)', () => {
       ).toContain('96,760 B')
     );
     const accents = [...tier1().querySelectorAll<HTMLElement>('[data-row-tag="accent"]')];
-    expect(accents.map((el) => el.textContent)).toEqual(['live\u00a0· current']);
+    expect(accents.map((el) => el.textContent)).toEqual(['live · current']);
     // re-pinned on purpose (lane c2-chain): the cells' pager is the library's, whose way to go is
     // celadon on every page (the controls board; ui-color-guidelines' pager row), a control's
     // part and not coloured text; it was a boxed button in the reading ink

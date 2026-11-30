@@ -123,8 +123,12 @@ describe('FiberChannelStep (one txviz per on-chain step, FF-C4)', () => {
     expect(tx).toHaveClass('text-text-bright');
     expect(tx.style.getPropertyValue('--ink')).toBe('');
     expect(tx.style.color).toBe('');
-    expect(tx.parentElement).toHaveClass('text-text', 'text-small');
-    expect(tx.parentElement).not.toHaveClass('text-text-dim');
+    // re-pinned (lane C6's fix round): the link is the first fact of the header's run, its box the
+    // helper's; the line that holds the run is the reading ink at 13 px
+    const line = tx.closest('[data-facts]')!.parentElement!;
+    expect(tx.closest('[data-fact]')!.parentElement).toBe(tx.closest('[data-facts]'));
+    expect(line).toHaveClass('text-text', 'text-small');
+    expect(line).not.toHaveClass('text-text-dim');
     expect(screen.getByText('→ step 3, after 6 epochs').parentElement).toHaveStyle({
       borderColor: 'var(--c-ink-quiet)',
     });

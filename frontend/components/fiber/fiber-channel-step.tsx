@@ -14,7 +14,7 @@ import { formatUtc8DateTime } from '@/lib/utils';
 import { BOARD_INKS } from '@/lib/design-tokens';
 import { stageEpoch } from '@/lib/fiber-format';
 import { ShortId } from '@/components/ui/short-id';
-import { Separator, unitNode } from '@/components/ui/units';
+import { Facts, Separator } from '@/components/ui/units';
 
 export interface FiberStepBox {
   head: ReactNode;
@@ -91,22 +91,30 @@ export function FiberChannelStep({
   const header = (
     <h3 className="flex flex-wrap items-baseline gap-x-3.5 gap-y-1 font-normal">
       <span className="text-text-bright text-body">
-        {n}
-        <Separator /> {title}
+        <Facts>
+          {n}
+          <Separator /> {title}
+        </Facts>
       </span>
       {/* The step's transaction is its key (the bright ink of the look); its block, time and
           epoch are values, in the reading ink (R3: they were the quiet ink), the block a link
           inside the line. */}
       <span className="text-text text-small">
-        <Link href={`/tx/${txHash}`} look="key" title={txHash}>
-          <ShortId value={txHash} kind="hash" size="row" />
-        </Link>
-        <Separator />{' '}
-        <Link href={`/blocks/${blockNumber}`} look="inline">
-          {formatBlockNumber(blockNumber)}
-        </Link>
-        {unitNode(` · ${formatUtc8DateTime(timestamp)}`)}
-        {epoch !== undefined && ` · epoch ${stageEpoch(epoch, blockNumber)}`}
+        <Facts>
+          <Link href={`/tx/${txHash}`} look="key" title={txHash}>
+            <ShortId value={txHash} kind="hash" size="row" />
+          </Link>
+          <Separator />{' '}
+          <Link href={`/blocks/${blockNumber}`} look="inline">
+            {formatBlockNumber(blockNumber)}
+          </Link>
+          <Separator /> {formatUtc8DateTime(timestamp)}
+          {epoch !== undefined && (
+            <>
+              <Separator /> epoch {stageEpoch(epoch, blockNumber)}
+            </>
+          )}
+        </Facts>
       </span>
     </h3>
   );

@@ -22,7 +22,7 @@ import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
 import { ShortId } from '@/components/ui/short-id';
 import { formatCount } from '@/lib/format-count';
 import { NoBreak } from '@/components/ui/no-break';
-import { NoteCount, Separator, unitNode } from '@/components/ui/units';
+import { Facts, NoteCount, Separator, unitNode } from '@/components/ui/units';
 import type { LedeStates } from '@/components/identity/identity-header';
 import { FigureTrack, figureShares, type FigureBarPart } from '@/components/ui/figure-bar';
 import { versionFree } from '@/lib/held-point';
@@ -382,16 +382,17 @@ function bitCellsFact(bitCells: DotbitBitCellRef[]): AssetMetric {
         <span className="flex flex-col gap-0.5">
           {bitCells.map((c) => (
             <span key={c.id}>
-              <AppLink look="key" href={`/identities/bit-cell/${c.id}`}>
-                {c.name ?? <ShortId value={c.id} kind="hash" size="row" />}
-              </AppLink>
-              {/* the label quiet, the date a value in the reading ink (ink roles) */}
-              <span className="font-normal">
-                <span className="text-text-dim">
-                  <Separator /> expires
-                </span>{' '}
-                <NoBreak>{formatUtc8Date(c.expiredAt * 1000)}</NoBreak>
-              </span>
+              <Facts>
+                <AppLink look="key" href={`/identities/bit-cell/${c.id}`}>
+                  {c.name ?? <ShortId value={c.id} kind="hash" size="row" />}
+                </AppLink>
+                {/* the label quiet, the date a value in the reading ink (ink roles) */}
+                <Separator mark={<span className="text-text-dim font-normal">·</span>} />
+                <span className="font-normal">
+                  <span className="text-text-dim">expires</span>{' '}
+                  <NoBreak>{formatUtc8Date(c.expiredAt * 1000)}</NoBreak>
+                </span>
+              </Facts>
             </span>
           ))}
         </span>
@@ -545,14 +546,14 @@ export function identityFacts({
               label: 'Records',
               value: stored.length.toLocaleString('en-US'),
               note: (
-                <>
+                <Facts>
                   <NoteCount
                     count={records.addresses.length}
                     singular="address"
                     plural="addresses"
                   />
                   <Separator /> <NoteCount count={records.profile.length} singular="profile key" />
-                </>
+                </Facts>
               ),
             },
         // Lane P2's follow-up (a standing cause): two facts were one metric, "Sub-names · for

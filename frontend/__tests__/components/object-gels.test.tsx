@@ -302,7 +302,7 @@ describe('SequencingGel at the measured width (V3)', () => {
     expect(rawX - bytesX).toBeGreaterThanOrEqual(25 * 7.32);
     expect(container.querySelector('[data-gene-row]')).toBeNull();
     // the caption is HTML text under the SVG, 11 px
-    const caption = screen.getByText(/^read top to bottom: each band is one hex digit/);
+    const caption = screen.getByText(fullText(/^read top to bottom: each band is one hex digit/));
     expect(caption.closest('svg')).toBeNull();
     expect(caption).toHaveClass('text-meta');
   });
@@ -361,7 +361,7 @@ describe('SequencingGel at the measured width (V3)', () => {
     expect(rows[3]).toHaveTextContent('byte 32');
     expect(rows[3]).toHaveTextContent('03');
     expect(rows[3]).toHaveTextContent('Nature Green');
-    const caption = screen.getByText(/dashed rules mark the gene boundaries/);
+    const caption = screen.getByText(fullText(/dashed rules mark the gene boundaries/));
     expect(caption.closest('svg')).toBeNull();
     expect(caption).toHaveClass('text-meta');
   });
@@ -689,7 +689,7 @@ describe('AlleleGel at the measured width (R3, responsive V2)', () => {
       within(variants)
         .getAllByRole('listitem')
         .map((li) => li.textContent)
-    ).toEqual(['a\u00a0· 4 of 6', 'b\u00a0· 2 of 6']);
+    ).toEqual(['a · 4 of 6', 'b · 2 of 6']);
     const b = within(variants).getByRole('button', { name: 'b · 2 of 6' });
     expect(b).toHaveAttribute('aria-pressed', 'true');
     fireEvent.click(within(variants).getByRole('button', { name: 'a · 4 of 6' }));

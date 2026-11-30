@@ -416,7 +416,7 @@ export function AssetMetrics({
             )}
             title={m.title}
           >
-            <dt className="text-text-dim text-meta">{m.label}</dt>
+            <dt className="text-text-dim text-meta">{unitNode(m.label)}</dt>
             <dd
               className={cn(
                 'text-text-bright mt-0.5 min-w-0 break-words tabular-nums',
@@ -485,7 +485,7 @@ export function AssetReadState({
       // and size roles; the loading and unavailable lines stood quiet)
       className="text-text text-small max-w-measure py-3 [overflow-wrap:anywhere]"
     >
-      {sentence}
+      {unitNode(sentence)}
     </p>
   );
 }

@@ -36,7 +36,6 @@ import {
   predictedTip,
 } from '@/components/pipeline/pipeline-tooltip';
 import { shortenHash } from '@/lib/shorten';
-import { formatCount } from '@/lib/format-count';
 import {
   CUT_FILL,
   GILT_FILL,
@@ -4914,7 +4913,9 @@ describe('PipelinePanel: a click opens the page of what it hits', () => {
       'Selected',
       shortenHash(T2, 'row'),
       'committed',
-      `committed in #${fmt(T)} · its proposal is in #${fmt(T - 2)}, ${formatCount(2, 'block')} earlier`,
+      // re-pinned (lane C6's fix round): the reading is drawn by the helper, its count a unit of
+      // number and noun joined by a plain space in its hold (as every count the helper draws)
+      `committed in #${fmt(T)} · its proposal is in #${fmt(T - 2)}, 2 blocks earlier`,
       'open tx ↗',
       '×',
     ]);

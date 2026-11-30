@@ -307,8 +307,14 @@ describe('Network page hero (hierarchy v3 R11, R13; lane N, N1)', () => {
     expect(inkOf(dials.firstElementChild!)).toBe(READING);
     expect(inkOf(dials.lastElementChild!)).toBe('text-text-dim');
     // The sub-notes are inline and dim, not a second line of figures.
-    for (const note of Array.from(row.querySelectorAll('dd > span')))
-      expect(note).toHaveClass('text-small', 'text-text-dim');
+    // re-pinned (lane C6's fix round): a figure and its note are one run, the note its last fact;
+    // the figure with no note is one fact, its words in no box (a run a condition may grow keeps
+    // its wrapper, its one item inline)
+    expect([...values[0].querySelectorAll('[data-fact]')].map((f) => f.className)).toEqual(['']);
+    for (const dd of [values[1], values[2]]) {
+      const facts = dd.querySelectorAll(':scope > [data-facts] > [data-fact]');
+      expect(facts[facts.length - 1].firstElementChild).toHaveClass('text-small', 'text-text-dim');
+    }
     expect(row).not.toHaveTextContent('Reachable now');
     expect(row.querySelector('.uppercase, [class*="rouge"], [class*="negative"]')).toBeNull();
   });
@@ -364,7 +370,7 @@ describe('Network page hero (hierarchy v3 R11, R13; lane N, N1)', () => {
     for (const el of coloured) expect(figure.contains(el) || el === down).toBe(true);
     // Re-pinned on purpose (P4 topics): a round in progress reads as neutral words in the reading
     // ink, as the round and its age before it (it was text-text-dim)
-    const active = within(hero).getByText(/round #98 crawling 40\/181/);
+    const active = within(hero).getByText(fullText(/round #98 crawling 40\/181/));
     expect(active).toHaveClass('text-text');
   });
 });
@@ -583,9 +589,9 @@ describe('Where they run and which software (hierarchy v3 R12, R14, R15; lane N,
     expect(words).toEqual(['', '', '']);
     const lines = [...section.querySelectorAll('[data-provider-line]')];
     expect(lines.map((line) => line.textContent)).toEqual([
-      'Amazon.com 54.54%\u00a0· 36 nodes',
-      'Hetzner Online GmbH 30.30%\u00a0· 20 nodes',
-      'Unknown 15.15%\u00a0· 10 nodes',
+      'Amazon.com 54.54% · 36 nodes',
+      'Hetzner Online GmbH 30.30% · 20 nodes',
+      'Unknown 15.15% · 10 nodes',
     ]);
   });
 
@@ -599,7 +605,7 @@ describe('Where they run and which software (hierarchy v3 R12, R14, R15; lane N,
     expect(section.querySelector('[data-role="exact-amounts"]')).toBeNull();
     const lines = section.querySelector('[aria-label="Hosting networks named under the bar"]')!;
     expect([...lines.querySelectorAll('[data-provider-line]')].map((l) => l.textContent)).toEqual([
-      'Unknown 15.15%\u00a0· 10 nodes',
+      'Unknown 15.15% · 10 nodes',
     ]);
     expect(section.querySelector('[data-role="caption"]')).toBeNull();
     expect(section).not.toHaveTextContent(/verified nodes run on/);
@@ -655,11 +661,11 @@ describe('Where they run and which software (hierarchy v3 R12, R14, R15; lane N,
     const lines = [...section.querySelectorAll('[data-provider-line]')] as HTMLElement[];
     // the three networks of 5 rank by their names
     expect(lines.map((l) => l.textContent)).toEqual([
-      'Chinanet 6.25%\u00a0· 5 nodes',
-      'DigitalOcean, LLC 6.25%\u00a0· 5 nodes',
-      'Hetzner Online GmbH 6.25%\u00a0· 5 nodes',
-      'Akamai Connected Cloud 5.00%\u00a0· 4 nodes',
-      'other networks 13.75%\u00a0· 11 nodes',
+      'Chinanet 6.25% · 5 nodes',
+      'DigitalOcean, LLC 6.25% · 5 nodes',
+      'Hetzner Online GmbH 6.25% · 5 nodes',
+      'Akamai Connected Cloud 5.00% · 4 nodes',
+      'other networks 13.75% · 11 nodes',
     ]);
     // one legend: a row that wraps between its parts, no part placed at its own offset
     const legend = section.querySelector('[aria-label="Hosting networks named under the bar"]')!;

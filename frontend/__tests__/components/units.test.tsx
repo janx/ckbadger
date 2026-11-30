@@ -135,9 +135,19 @@ describe('unitText: the units a composed string carries', () => {
     const plain = units('blocks · uncles · no fork');
     expect(plain.whole).toEqual(['s ·', 's ·']);
     expect(plain.container.textContent).toBe('blocks · uncles · no fork');
-    // the space after each mark is outside its unit: the line's one break there
-    for (const unit of plain.container.querySelectorAll('[data-nobreak]'))
-      expect(unit.nextSibling!.textContent).toMatch(/^ /);
+    // the space after each mark is outside its unit: the line's one break there. Re-pinned (lane
+    // C6's fix round, A): each fact is a box of its own, the held unit its last child, and the space
+    // stands between two boxes
+    expect([...plain.container.querySelectorAll('[data-fact]')].map((f) => f.textContent)).toEqual([
+      'blocks ·',
+      'uncles ·',
+      'no fork',
+    ]);
+    for (const unit of plain.container.querySelectorAll('[data-nobreak]')) {
+      const item = unit.closest('[data-fact]')!;
+      expect(item.lastChild).toBe(unit);
+      expect(item.nextSibling!.textContent).toBe(' ');
+    }
     // a unit that never breaks (a date, an id, a hyphened number) takes the mark after it
     const before = units('mined 2026-11-14 · 2026-11-14 12:03:29 UTC+8 · 3 cells');
     expect(before.whole).toEqual(['2026-11-14 ·', '2026-11-14 12:03:29 UTC+8 ·']);

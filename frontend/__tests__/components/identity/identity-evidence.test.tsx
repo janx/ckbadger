@@ -29,7 +29,9 @@ describe('identity tier 2 (ID-C9 / ID-B1 / ID-B2 / ID-BC2 / ID-D4 / ID-DC6 / ID-
         />
       </DetailTier2>
     );
-    const heading = screen.getByRole('heading', { name: 'Account cell data · 80\u00a0bytes' });
+    // re-pinned (lane C6's fix round): the title is drawn by the helper, its count a unit of number
+    // and noun joined by a plain space in its hold
+    const heading = screen.getByRole('heading', { name: 'Account cell data · 80 bytes' });
     expect(heading).toHaveClass('text-body');
     expect(screen.queryByText(/dotbit cell data/)).not.toBeInTheDocument();
     expect(identityDataTitle('dotcell')(dotcellProtocolProducer.versions[0] as never)).toBe(
@@ -127,7 +129,8 @@ describe('identity tier 2 (ID-C9 / ID-B1 / ID-B2 / ID-BC2 / ID-D4 / ID-DC6 / ID-
     expect(records).toHaveTextContent('1 entry · sub-accounts 1 · renew price 100,000,000 raw');
     expect(
       within(records)
-        .getByText(/^sub-accounts/)
+        // re-pinned (lane C6's fix round): the label's words, not the fact's box around them
+        .getByText('sub-accounts', { selector: 'span:not([data-fact])' })
         .closest('[title]')
     ).toHaveAttribute('title', 'enable_sub_account');
     // a field the witness version lacks (null) has no item; updated_at is served only as text

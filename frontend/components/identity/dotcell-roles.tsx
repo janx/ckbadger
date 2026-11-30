@@ -8,7 +8,7 @@ import { shortenAddress, shortenHash } from '@/lib/shorten';
 import { cn } from '@/lib/utils';
 import { countNoun } from '@/lib/format-count';
 import { Utc8Date } from '@/components/ui/utc8-date';
-import { Separator } from '@/components/ui/units';
+import { Facts, Separator, unitNode } from '@/components/ui/units';
 
 type DotcellProtocol = Extract<ItemProtocol, { kind: 'dotcell' }>;
 
@@ -104,15 +104,17 @@ export function DotcellRoles({
               c.accent ? 'border-identity/50' : 'border-base-border'
             )}
           >
-            <span className="text-text-dim text-small">{c.label}</span>
+            <span className="text-text-dim text-small">{unitNode(c.label)}</span>
             {/* "since" a label, the day and the note's statement values, the reading ink
                 (BRIEF-roles-rest part E: the line was quiet whole) */}
             <span className="text-text-dim text-small">
-              since{' '}
-              <span className="text-text">
-                <Utc8Date timestamp={c.since} />
-              </span>
-              <Separator /> <span className="text-text">{c.note}</span>
+              <Facts>
+                since{' '}
+                <span className="text-text">
+                  <Utc8Date timestamp={c.since} />
+                </span>
+                <Separator /> <span className="text-text">{c.note}</span>
+              </Facts>
             </span>
           </div>
         ))}
@@ -133,12 +135,15 @@ export function DotcellRoles({
               )}
             >
               <span className="text-text text-small">
-                <Utc8Date timestamp={run.since.cell.timestamp} />
-                {step && (
-                  <span className="text-text-dim text-meta">
-                    <Separator /> {step}
-                  </span>
-                )}
+                <Facts>
+                  <Utc8Date timestamp={run.since.cell.timestamp} />
+                  {step && (
+                    <>
+                      <Separator mark={<span className="text-text-dim text-meta">·</span>} />
+                      <span className="text-text-dim text-meta">{step}</span>
+                    </>
+                  )}
+                </Facts>
               </span>
               <span
                 className={cn(

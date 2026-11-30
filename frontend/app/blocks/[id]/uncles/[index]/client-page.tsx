@@ -16,6 +16,7 @@ import { formatBlockNumber } from '@/lib/format-block';
 import { formatEpochFields, formatEpochPosition } from '@/lib/epoch';
 import { Utc8Age, Utc8DateTime } from '@/components/ui/utc8-date';
 import { HeadId } from '@/components/ui/head-id';
+import { unitNode } from '@/components/ui/units';
 
 const INDEX = /^(0|[1-9]\d*)$/;
 /** What `INDEX` accepts, as the not-an-id page says it. */
@@ -267,7 +268,7 @@ function UncleEvidence({ uncle, id, index }: { uncle: BlockUncle; id: string; in
                 <dd>
                   <span className="break-all">{uncle.rawEpoch}</span>
                   <span className="text-text-dim"> = </span>
-                  <span>{epoch}</span>
+                  <span>{unitNode(epoch)}</span>
                 </dd>
               </div>
               {header.map(([key, value]) => (

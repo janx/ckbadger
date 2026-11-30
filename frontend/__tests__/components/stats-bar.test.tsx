@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, createTestQueryClient, render, screen, waitFor, within } from '../utils/test-utils';
@@ -217,7 +218,10 @@ describe('VitalsStrip', () => {
     });
     expect(epoch).toHaveTextContent(/^15,168$/);
     expect(epoch).toHaveClass('underline');
-    for (const value of [screen.getByText('246 / 1,590'), screen.getByText('≈ 3h 8m left')]) {
+    for (const value of [
+      screen.getByText(fullText('246 / 1,590')),
+      screen.getByText('≈ 3h 8m left'),
+    ]) {
       expect(value).toHaveClass('text-meta', 'md:text-small');
       expect(inkOf(value)).toBe(READING);
     }
@@ -608,7 +612,7 @@ describe('VitalsStrip below md: three lines on the home page, one line elsewhere
    * the home page's below md, as each of the two was).
    */
   function homeOnly() {
-    const position = screen.getByText('246 / 1,590').parentElement as HTMLElement;
+    const position = screen.getByText(fullText('246 / 1,590')).parentElement as HTMLElement;
     expect(position).toContainElement(screen.getByText('≈ 3h 8m left'));
     return [
       screen.getByText('Block time').parentElement as HTMLElement,
@@ -825,7 +829,7 @@ describe('VitalsStrip states each vital’s window in words, and draws none (pol
     vi.mocked(api.getNetworkStats).mockImplementation(() => new Promise(() => {}));
     const loading = render(<VitalsStrip />);
     const placeholder = loading.container.querySelector('[data-vital-loading="Epoch"]')!;
-    expect(within(placeholder as HTMLElement).getByText('000 / 0,000')).toHaveClass(
+    expect(within(placeholder as HTMLElement).getByText(fullText('000 / 0,000'))).toHaveClass(
       'hidden',
       'min-[375px]:inline'
     );
@@ -833,7 +837,10 @@ describe('VitalsStrip states each vital’s window in words, and draws none (pol
     vi.mocked(api.getNetworkStats).mockResolvedValue(stats());
     render(<VitalsStrip />);
     const epoch = await screen.findByTestId('vitals-epoch');
-    expect(within(epoch).getByText('246 / 1,590')).toHaveClass('hidden', 'min-[375px]:inline');
+    expect(within(epoch).getByText(fullText('246 / 1,590'))).toHaveClass(
+      'hidden',
+      'min-[375px]:inline'
+    );
     // the time left stays at every width, and the link still names the position
     expect(within(epoch).getByText('≈ 3h 8m left')).not.toHaveClass('hidden');
     expect(within(epoch).getByRole('link')).toHaveAccessibleName(

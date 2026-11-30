@@ -1,6 +1,6 @@
 import AppLink from '@/components/ui/link';
 import { NoBreak } from '@/components/ui/no-break';
-import { Separator } from '@/components/ui/units';
+import { Facts, Separator } from '@/components/ui/units';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
 import { WIDEST_BLOCK_NUMBER } from '@/lib/list-bounds';
@@ -25,14 +25,16 @@ export const WHEN_BLOCK_PX = columnPx(
 export function WhenBlock({ timestamp, block }: { timestamp: string; block: number }) {
   return (
     <span data-when-block="">
-      <NoBreak title={formatUtc8DateTime(timestamp)}>{formatUtc8Date(timestamp)}</NoBreak>
-      {/* the separator keeps with the date: where the pair breaks, it breaks after the dot, and
+      <Facts>
+        <NoBreak title={formatUtc8DateTime(timestamp)}>{formatUtc8Date(timestamp)}</NoBreak>
+        {/* the separator keeps with the date: where the pair breaks, it breaks after the dot, and
           no line begins with one (wave A's ask 5; a column that writes the pair takes its whole
           width, WHEN_BLOCK_PX, so it does not break there) */}
-      <Separator />{' '}
-      <AppLink look="inline" href={`/blocks/${block}`}>
-        {formatBlockNumber(block)}
-      </AppLink>
+        <Separator />{' '}
+        <AppLink look="inline" href={`/blocks/${block}`}>
+          {formatBlockNumber(block)}
+        </AppLink>
+      </Facts>
     </span>
   );
 }

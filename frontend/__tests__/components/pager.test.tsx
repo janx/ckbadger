@@ -52,7 +52,7 @@ describe('Pager: pages', () => {
 
   it('writes the count quiet, where it is in the reading ink and a way to go celadon, no box', () => {
     render(<Pager mode="pages" label="tokens" {...page3} {...go} />);
-    expect(inkOf(screen.getByText(/^41–60 of 727/))).toBe(QUIET);
+    expect(inkOf(screen.getByText(fullText(/^41–60 of 727/)))).toBe(QUIET);
     expect(inkOf(screen.getByText('page 3 of 37'))).toBe(READING);
     for (const b of screen.getAllByRole('button')) {
       expect(b).toHaveClass('text-jade', 'text-small');
@@ -103,16 +103,22 @@ describe('Pager: pages', () => {
       />
     );
     expect(screen.getByText('page 100,001 of 2,651,300')).toBeInTheDocument();
-    expect(text(screen.getByText(/^2,000,001–2,000,020 of 53,025,887/))).toBe(
+    expect(text(screen.getByText(fullText(/^2,000,001–2,000,020 of 53,025,887/)))).toBe(
       '2,000,001–2,000,020 of 53,025,887 · 20 a page'
     );
   });
 
   it('keeps “· 20 a page” from 640 and leaves it below, the phone’s line', () => {
     render(<Pager mode="pages" label="tokens" {...page3} {...go} />);
-    const perPage = screen.getByText(fullText(/· 20 a page/));
+    // re-pinned (lane C6's fix round): the rows a page and the dot that closes the range before
+    // them, each from 640 and neither below: a phone's line never ends on a stray "·"
+    const perPage = screen.getByText('20 a page');
     expect(inFlowAt(perPage, 640)).toBe(true);
     expect(inFlowAt(perPage, 390)).toBe(false);
+    const dot = perPage.closest('nav')!.querySelector('[data-separator] > span')!;
+    expect(dot.textContent).toBe('·');
+    expect(inFlowAt(dot, 640)).toBe(true);
+    expect(inFlowAt(dot, 390)).toBe(false);
   });
 
   it('gives a way to go a 28 px target from 640 and 32 below', () => {

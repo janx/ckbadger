@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from 'react';
+import { Fragment, isValidElement, type ReactNode } from 'react';
 import { NoBreak } from '@/components/ui/no-break';
 import { ELLIPSIS, SHORT_FORMS, type IdKind } from '@/lib/shorten';
 import { countNoun, groupCount } from '@/lib/format-count';
@@ -89,8 +89,9 @@ const OBJECT_NUMBER = String.raw`\u00a0#-?${NUMBER}(?!\d|,\d)`;
 const UNIT = new RegExp(`(${TIME})|(${SHORT_ID})|(${COUNT})|(${HYPHENED})|(${OBJECT_NUMBER})`, 'g');
 
 /**
- * The marks that close the fact before them: the separator dot of a run of facts (`a · b`) and a
- * range's dash (`3.56 – 4.35 h`), each written with a space on both sides (or at the text's end,
+ * The marks that close the fact before them: the separator dot of a run of facts (`a · b`), a
+ * range's dash (`3.56 – 4.35 h`) and a pair's or a path's slash (`1,234 / 1,800`, `data1 / data2`),
+ * each written with a space on both sides (or at the text's end,
  * where an element follows on the page). One rule for the site (wave A's board, ask 5, ruled by the
  * owner as recommended on 2026-11-30: "点跟着前面的字，一行不以分隔号开头"): a mark keeps with the
  * word before it, so a line may end with the mark, where what follows did not fit, and never begins
@@ -107,18 +108,8 @@ const UNIT = new RegExp(`(${TIME})|(${SHORT_ID})|(${COUNT})|(${HYPHENED})|(${OBJ
  * polish 4.5's rule, which held the dot to the first character after it: a line broke before the
  * dot and began with "·" (P2-15). A mark with no space on a side is no separator (`a·b`, `1–2`).
  */
-const MARK = / [·–](?= |$)/g;
-const LEADING_MARK = /^ [·–](?= |$)/;
-
-/**
- * A composed string's marks held as plain text, for words drawn where no element can hold them
- * (generated content: the room a readout row keeps, `ReadoutRow`): the space before each mark a
- * no-break space, so the text breaks where `unitText`'s drawing of it can, after the mark and never
- * before it. The one place the rule is written as characters.
- */
-export function markText(text: string): string {
-  return text.replace(MARK, (mark) => `\u00a0${mark.slice(1)}`);
-}
+const MARK = / [·–/](?= |$)/g;
+const LEADING_MARK = /^ [·–/](?= |$)/;
 
 /** The mark a text opens with after its space, which the unit or count before it takes, else ''. */
 function leadingMark(text: string): string {
@@ -144,45 +135,86 @@ function lastCharacter(text: string): string {
 type Part = { kind: 'text' | 'unit' | 'count'; text: string };
 
 /**
+ * How a drawing writes its words (lane C6's fix round, S7): as text, the drawing a reader reads, or
+ * as generated content (`GHOST`), the room a readout keeps under its readings. One drawing does both
+ * (`drawParts`, `CountUnit`, `heldMark`, the items of a run): the same elements, the same white
+ * space, the same holds, so the room breaks exactly where the reading does.
+ */
+type Emit = (text: string, key?: string) => ReactNode;
+const TEXT: Emit = (text) => text;
+const GHOST: Emit = (text, key) => (
+  <span key={key} data-ghost-text={text} className="after:content-[attr(data-ghost-text)]" />
+);
+/** A mark given as text is written as its words are; a mark given as an element is drawn as it is. */
+const markOf = (mark: ReactNode, emit: Emit, key?: string): ReactNode =>
+  typeof mark === 'string' ? emit(mark, key) : mark;
+
+/**
  * A mark (`mark`, drawn without the space before it) held to what stands before it. With `held`,
  * the last character of the text before, the character, a plain space and the mark are one
  * `NoBreak` unit of text. After an element there is no character to hold, and a no-wrap run that
- * begins with its space holds only where nothing follows it in its line box (`end`: a list item's
- * end, a part's end, 0 of 361 widths in Chrome): with running text after it, under
- * `text-wrap: pretty`, the rule of the site's running text, Chrome broke before the run (8 of 361
- * widths with plain words after it, 86 with a no-wrap unit after it; the character held, 0). There
- * the space before the mark is a no-break space, which holds at every width (Unicode line breaking:
- * no break on either side of it) — the one place the rule writes one into a page, as `markText`
- * writes it into generated content. The copy reads that space as a no-break space, the accessible
- * name as a space (Chrome's own names, by CDP: "1 · Open", "Fiber / channels"). The run is a plain
- * no-wrap span, not an inline unit: the tests' name computation trims an inline element's leading
- * space, which Chrome keeps. `data-separator` names every form for the tests and the page probe.
+ * begins with its space holds only where nothing follows it in its line box (`end`: an item's end,
+ * 0 of 361 widths in Chrome): with running text after it, under `text-wrap: pretty`, the rule of
+ * the site's running text, Chrome broke before the run (8 of 361 widths with plain words after it,
+ * 86 with a no-wrap unit after it; the character held, 0). There the space before the mark is a
+ * no-break space, which holds at every width (Unicode line breaking: no break on either side of it).
+ * The copy reads that space as a no-break space, the accessible name as a space (Chrome's own names,
+ * by CDP: "1 · Open", "Fiber / channels"). The run is a plain no-wrap span, not an inline unit: the
+ * tests' name computation trims an inline element's leading space, which Chrome keeps.
+ * `data-separator` names every form for the tests and the page probe.
  */
-function heldMark(held: string, mark: ReactNode, key?: string, end = false): ReactNode {
+function heldMark(
+  held: string,
+  mark: ReactNode,
+  key?: string,
+  end = false,
+  emit = TEXT
+): ReactNode {
   if (held === '')
     return (
       <span key={key} data-separator="" className="whitespace-nowrap">
-        {end ? ' ' : '\u00a0'}
-        {mark}
+        {typeof mark === 'string' ? (
+          emit(`${end ? ' ' : ' '}${mark}`)
+        ) : (
+          <>
+            {emit(end ? ' ' : ' ')}
+            {mark}
+          </>
+        )}
       </span>
     );
   return (
     <NoBreak key={key} data-separator="">
-      {held} {mark}
+      {typeof mark === 'string' ? (
+        emit(`${held} ${mark}`)
+      ) : (
+        <>
+          {emit(`${held} `)}
+          {mark}
+        </>
+      )}
     </NoBreak>
   );
 }
 
 /** A mark drawn inside a unit or a count, after its text: the space, then the mark. */
-function after(mark: ReactNode): ReactNode {
-  return mark === '' || mark === undefined || mark === null ? null : <> {mark}</>;
+function after(mark: ReactNode, emit = TEXT): ReactNode {
+  if (mark === '' || mark === undefined || mark === null) return null;
+  return typeof mark === 'string' ? (
+    emit(` ${mark}`)
+  ) : (
+    <>
+      {emit(' ')}
+      {mark}
+    </>
+  );
 }
 
 /**
  * The parts drawn, each mark held to the last character before it. `close`: a mark after the whole
- * text that closes it (`closedBy`), held to its last part the same way.
+ * text that closes it (`closedBy`, an item's dot), held to its last part the same way.
  */
-function drawParts(parts: readonly Part[], close?: ReactNode): ReactNode[] {
+function drawParts(parts: readonly Part[], close?: ReactNode, emit = TEXT): ReactNode[] {
   const out: ReactNode[] = [];
   parts.forEach((part, i) => {
     // a mark that opens the text after a unit or a count closes that unit: it is drawn inside it
@@ -194,14 +226,14 @@ function drawParts(parts: readonly Part[], close?: ReactNode): ReactNode[] {
           ? leadingMark(next.text)
           : '';
     if (part.kind === 'count') {
-      out.push(<CountUnit key={i} text={part.text} trail={trail} />);
+      out.push(<CountUnit key={i} text={part.text} trail={trail} emit={emit} />);
       return;
     }
     if (part.kind === 'unit') {
       out.push(
         <NoBreak key={i}>
-          {part.text}
-          {after(trail)}
+          {emit(part.text)}
+          {after(trail, emit)}
         </NoBreak>
       );
       return;
@@ -214,30 +246,42 @@ function drawParts(parts: readonly Part[], close?: ReactNode): ReactNode[] {
       const start = match.index ?? 0;
       // the text's start with nothing before it in the string: an element stands before the mark
       const held = lastCharacter(text.slice(at, start));
-      if (start - held.length > at) out.push(text.slice(at, start - held.length));
-      out.push(heldMark(held, match[0].slice(1), `mark-${i}-${start}`));
+      if (start - held.length > at)
+        out.push(emit(text.slice(at, start - held.length), `t-${i}-${at}`));
+      out.push(heldMark(held, match[0].slice(1), `mark-${i}-${start}`, false, emit));
       at = start + match[0].length;
     }
     if (next === undefined && close !== undefined) {
       const held = lastCharacter(text.slice(at));
-      if (text.length - held.length > at) out.push(text.slice(at, text.length - held.length));
-      out.push(heldMark(held, close, `close-${i}`, true));
+      if (text.length - held.length > at)
+        out.push(emit(text.slice(at, text.length - held.length), `t-${i}-${at}`));
+      out.push(heldMark(held, close, `close-${i}`, true, emit));
       return;
     }
-    if (at < text.length) out.push(text.slice(at));
+    if (at < text.length) out.push(emit(text.slice(at), `t-${i}-${at}`));
   });
   return out;
 }
 
 /**
- * A mark after an element (a link, a date drawn by its component, a count drawn by `NoteCount`):
- * a no-break space and the mark, so the line breaks after the mark, never before it (`heldMark`).
- * The fact after it follows its own space: `<a>…</a><Separator /> next`. `mark` is the dot by
- * default; a range's dash (`–`), a breadcrumb's slash (`/`) and a count of alike (`×3`) are held
- * the same way, a mark drawn in an ink of its own given as an element (`<span …>/</span>`). An inline block before it (a count drawn by `unitText`) may still be broken from it,
- * a no-break space too: there the mark belongs in the string (`unitText`, `closedBy`).
+ * The boundary between two items of a separated run (`Facts`): the dot by default, a breadcrumb's
+ * slash given as an element in its own ink (`<span …>/</span>`). The mark closes the item before it
+ * and is drawn inside that item's box, held to its last character; the space after it is the line's
+ * break between the items. A separator stands only among the children of a `Facts` run, where the
+ * run sees it (the separator gate): a run is a list of items, never loose children a separator
+ * cannot place. A mark that is no boundary (a count of alike `×3`, a range's dash) is a
+ * `HeldMark`.
  */
 export function Separator({ mark = '·' }: { mark?: ReactNode }) {
+  return heldMark('', mark);
+}
+
+/**
+ * A mark held to what stands before it that is no boundary between items: a count of alike after
+ * a part (`×3`), a range's dash between two values drawn as elements. A no-break space and the
+ * mark (`heldMark`), so a line never opens with it.
+ */
+export function HeldMark({ mark }: { mark: ReactNode }) {
   return heldMark('', mark);
 }
 
@@ -257,18 +301,24 @@ export function Separator({ mark = '·' }: { mark?: ReactNode }) {
  *
  * `data-count-unit` names it (the filter chips' number carries `data-count`).
  */
-function CountUnit({ text, trail }: { text: string; trail: ReactNode }) {
-  const [number, ...noun] = text.split('\u00a0');
+function CountUnit({ text, trail, emit }: { text: string; trail: ReactNode; emit: Emit }) {
+  const [number, ...noun] = text.split(' ');
   return (
     <span
       data-count-unit=""
       className="inline-block max-w-full [overflow-wrap:normal] [text-decoration:inherit]"
     >
-      {`${number} `}
+      {emit(`${number} `)}
       {/* a mark after the count keeps with its noun, inside the count (`drawParts`) */}
       <span className="whitespace-nowrap">
-        {noun.join(' ')}
-        {after(trail)}
+        {typeof trail === 'string' && trail !== '' ? (
+          emit(`${noun.join(' ')} ${trail}`)
+        ) : (
+          <>
+            {emit(noun.join(' '))}
+            {after(trail, emit)}
+          </>
+        )}
       </span>
     </span>
   );
@@ -276,14 +326,28 @@ function CountUnit({ text, trail }: { text: string; trail: ReactNode }) {
 
 /**
  * A composed string with its units protected (A4 round 2): each date, time, range, shortened id
- * and hyphened number is one unit (`NoBreak`), each count a unit that breaks only
- * between its number and its noun; the rest is plain text that breaks as text does, a separator held
- * to the word before it. No character is added: the copy is the string. The one rendering point for a string that carries
- * units — a rendering component applies it to the strings it is given (HeroMetric, AssetMetrics,
- * Dotted, ListTable, PhoneRow, PromptHeading, the ledes of DetailLayout, TopicHero and the asset
- * shell), a page applies it where it writes a composed string itself.
+ * and hyphened number is one unit (`NoBreak`), each count a unit that breaks only between its
+ * number and its noun; the rest is plain text that breaks as text does. A string of facts joined
+ * by " · " is drawn as its items (`factList`): each fact one box with the dot that closes it, so a
+ * line breaks between facts (lane C6's fix round). No character is added: the copy is the string.
+ * The one rendering point for a string that carries units or facts — a rendering component applies
+ * it to the strings it is given (HeroMetric, AssetMetrics, Dotted, ListTable, PhoneRow,
+ * PromptHeading, ReadoutRow, the ledes of DetailLayout, TopicHero and the asset shell), a page
+ * applies it where it writes a composed string itself.
  */
 export function unitText(text: string): ReactNode {
+  // a string that opens with its mark follows an element it closes: the mark held to it (a no-break
+  // space, `heldMark`), the rest drawn as the string it is
+  const opening = LEADING_MARK.exec(text);
+  if (opening !== null && text.slice(2).includes(FACT_DOT))
+    return (
+      <>
+        {heldMark('', opening[0].slice(1))}
+        {unitText(text.slice(2))}
+      </>
+    );
+  if (opening === null && text.includes(FACT_DOT))
+    return drawItems(text.split(FACT_DOT), TEXT, true);
   const drawn = drawParts(readParts(text));
   if (drawn.length === 1 && typeof drawn[0] === 'string') return drawn[0];
   return <Fragment>{drawn}</Fragment>;
@@ -320,6 +384,322 @@ export function closedBy(node: ReactNode, mark: ReactNode): ReactNode {
     <>
       {node}
       {heldMark('', mark, undefined, true)}
+    </>
+  );
+}
+
+/**
+ * A separated run (lane C6's fix round; the owner's rule, "点跟着前面的字，一行不以分隔号开头", and
+ * what follows from it): a run of items joined by a mark breaks BETWEEN its items. An item (a
+ * fact: its words, its value, the dot that closes it) is held whole wherever it fits its line;
+ * only an item wider than the line breaks inside, at its own spaces, and last of all between a
+ * label and its value. The old rule's break stood before the dot, the boundary between two facts;
+ * held to the word before, the dot leaves no break there, and without the item a value that no
+ * longer fitted went down beside the NEXT fact's label ("24.31% · 6 to 12 months" on the HODL
+ * readout at 360, read as one pair).
+ *
+ * The mechanism: each item is one inline block (`ITEM`): a box moves to the next line whole, and a
+ * box wider than its line takes the line and wraps inside at its spaces. The boxes stand apart by a
+ * plain space, the line's one break between items, in one inline wrapper (`data-facts`), so a flex
+ * or grid parent holds the run as one child, never its items and dots as loose children (S2). A
+ * label and its value are held by a box of their own (`data-fact-hold`), which breaks inside only
+ * where it alone is wider than the line. An item is drawn with no decoration of its ancestors (an
+ * atomic inline), so the boxes take their parent's (`text-decoration: inherit`, as `CountUnit`).
+ * Where a line never wraps and an ellipsis cuts it (`.truncate`), the boxes are inline text
+ * (app/globals.css), so the ellipsis cuts inside an item as it cuts text.
+ */
+const ITEM = 'inline-block max-w-full [text-decoration:inherit]';
+const FACT_DOT = ' · ';
+
+/**
+ * A fact given as its label and its value (a chart's series and its figure): the value held to the
+ * label's last word, the label's other words before the hold.
+ */
+export interface FactPair {
+  label: string;
+  value: string;
+}
+type Item = string | FactPair | ReactNode;
+export const isFactPair = (item: unknown): item is FactPair =>
+  typeof item === 'object' &&
+  item !== null &&
+  !isValidElement(item) &&
+  'label' in item &&
+  'value' in item;
+const isPair = isFactPair;
+
+/**
+ * A reading's shape: each character that stands at the one width of the site's monospace face (a
+ * glyph's 0.6 em, lib/type-metrics.ts: Latin, digits, punctuation, the marks) written as one
+ * letter, its spaces as they are, any other character as itself. Two readings of one shape break at
+ * the same places at every width: a readout keeps the room of one of them (chart.tsx).
+ */
+export function readingShape(reading: Reading): string {
+  const shape = (text: string) =>
+    text.replace(/[\u0021-\u007e\u00a1-\u024f\u2010-\u2027\u2030-\u205e\u2190-\u21ff]/g, 'x');
+  return typeof reading === 'string'
+    ? shape(reading)
+    : JSON.stringify(
+        reading.map((item) =>
+          typeof item === 'string' ? shape(item) : [shape(item.label), shape(item.value)]
+        )
+      );
+}
+
+/**
+ * The readings a readout keeps the room of (`ReadoutRow`'s `reserve`): one of each shape
+ * (`readingShape`), so a figure of thousands of points keeps a ghost for each way its readings
+ * break, not one a point.
+ */
+export function readingsByShape(readings: readonly Reading[]): Reading[] {
+  const byShape = new Map<string, Reading>();
+  for (const reading of readings) byShape.set(readingShape(reading), reading);
+  return [...byShape.values()];
+}
+
+/**
+ * Where a string fact's value begins after its label: the last plain space with a label's last
+ * character before it (a letter, a mark of one, a closing bracket, a colon: "years", "Type ID
+ * (type)", "Week of 2026-11-09:") and a figure after it (a sign, a block's or an object's `#`, a
+ * digit). A fact that is a value alone (a date, a count, a range: "3.70 – 4.37 h") has none.
+ */
+const VALUE_SPACE = /(?<=[\p{L}\p{M})\]:]) (?=[+−-]?#?\d)/gu;
+
+/** A string fact as a label's words and its held value, or none where it has no label. */
+function factSplit(text: string): FactPair | null {
+  let at = -1;
+  for (const match of text.matchAll(VALUE_SPACE)) at = match.index ?? -1;
+  return at < 0 ? null : { label: text.slice(0, at), value: text.slice(at + 1) };
+}
+
+/** A label's words and its value, the value held to the label's last word (`data-fact-hold`). */
+function drawPair(pair: FactPair, close: ReactNode, emit: Emit): ReactNode {
+  const last = pair.label.lastIndexOf(' ') + 1;
+  return (
+    <>
+      {last > 0 && drawParts(readParts(pair.label.slice(0, last)), undefined, emit)}
+      <span data-fact-hold="" className={ITEM}>
+        {drawParts(readParts(`${pair.label.slice(last)} ${pair.value}`), close, emit)}
+      </span>
+    </>
+  );
+}
+
+/** One item drawn: a string as a fact (its value held where it has a label), a pair, an element. */
+function drawItem(item: Item, close: ReactNode, emit: Emit): ReactNode {
+  if (typeof item === 'string') {
+    const pair = factSplit(item);
+    return pair === null ? drawParts(readParts(item), close, emit) : drawPair(pair, close, emit);
+  }
+  if (isPair(item)) return drawPair(item, close, emit);
+  return close === undefined ? (item as ReactNode) : closedBy(item as ReactNode, close);
+}
+
+/**
+ * Drawn items as one run: each a box, the boxes apart by a plain space, in one inline wrapper; a run
+ * of one item is its words, with no box and no wrapper (the page's own DOM, as without the run).
+ */
+function boxes(drawn: readonly ReactNode[], emit: Emit, stable = false): ReactNode {
+  // one item has no boundary: its words as they are, with no wrapper and no box; but a run a
+  // condition may grow (`stable`) keeps its wrapper and its boxes at every count, one item's box
+  // inline (its words as they are), so a change of count keeps its nodes (a link keeps its focus)
+  if (drawn.length <= 1 && !stable) return <>{drawn[0] ?? null}</>;
+  const one = drawn.length === 1;
+  return (
+    <span data-facts="" className="[text-decoration:inherit]">
+      {drawn.map((item, i) => (
+        <Fragment key={i}>
+          {i > 0 && emit(' ')}
+          <span data-fact="" className={one ? '' : ITEM}>
+            {item}
+          </span>
+        </Fragment>
+      ))}
+    </span>
+  );
+}
+
+/** The white space a string opens or ends with, or none where the node is no string. */
+const edgeSpace = (node: unknown, at: 'start' | 'end'): string =>
+  typeof node === 'string' ? ((at === 'start' ? /^\s+/ : /\s+$/).exec(node)?.[0] ?? '') : '';
+
+/**
+ * A run with the white space at its two ends drawn outside its boxes: those spaces are the line's,
+ * between the run and what stands beside it on the page, and inside a box a space at the box's end
+ * draws nothing (an inline block drops the white space at the end of its line). Nothing in the text
+ * changes.
+ */
+function edged(lead: string, run: ReactNode, trail: string): ReactNode {
+  // one shape whether it has its spaces or not, so a change of them keeps the run's nodes
+  return (
+    <>
+      {lead}
+      {run}
+      {trail}
+    </>
+  );
+}
+
+/** Items each closed by the dot but the last, drawn as one run. */
+function drawItems(items: readonly Item[], emit: Emit, keep = false): ReactNode {
+  // an item with nothing in it: in a list or a run written in code, dropped with its mark (as
+  // `Facts` drops one); in a string (`keep`, chain text among it), every character kept: the empty
+  // item drawn as no box, a last one's space (the space after the string's last dot, an element
+  // after it on the page) outside the run
+  const empty = (item: Item) => typeof item === 'string' && item.trim() === '';
+  const shown = keep ? items : items.filter((item) => !empty(item));
+  const end = shown.length - 1;
+  const trailing = keep && end > 0 && empty(shown[end]);
+  const lead = keep ? edgeSpace(shown[0], 'start') : '';
+  const trail = !keep ? '' : trailing ? ` ${shown[end] as string}` : edgeSpace(shown[end], 'end');
+  const trimmed = shown.map((item, i) =>
+    keep && typeof item === 'string'
+      ? i === 0 && i === end
+        ? item.trim()
+        : i === 0
+          ? item.trimStart()
+          : i === end
+            ? item.trimEnd()
+            : item
+      : item
+  );
+  const drawn = trimmed.map((item, i) =>
+    drawItem(item, i < end ? markOf('·', emit) : undefined, emit)
+  );
+  return edged(lead, boxes(keep ? drawn.filter((_, i) => !empty(shown[i])) : drawn, emit), trail);
+}
+
+/** A run of items given as a list (a string fact, a label and its value, an element), each closed by the dot. */
+export function factList(items: readonly Item[]): ReactNode {
+  return drawItems(items, TEXT);
+}
+
+/**
+ * An element fact held to its label's last word (`labelled`): a label of words keeps its other
+ * words outside the hold (each part in the label's ink, `tone`, where it has one of its own), a
+ * label given as an element (a swatch and a word) is held whole with the value; the hold is a box, so the value keeps its own breaks (a raw supply wraps after its
+ * separators, lane L) and the box breaks inside only where it alone is wider than its line.
+ */
+export function labelled(label: ReactNode, value: ReactNode, tone?: string): ReactNode {
+  const words = typeof label === 'string' ? label.lastIndexOf(' ') + 1 : 0;
+  // a label of words in an ink of its own (`tone`, a class): each part of it in that ink
+  const inked = (text: ReactNode) =>
+    tone === undefined ? text : <span className={tone}>{text}</span>;
+  return (
+    <>
+      {words > 0 && inked((label as string).slice(0, words))}
+      <span data-fact-hold="" className={ITEM}>
+        {words > 0 ? inked((label as string).slice(words)) : inked(label)} {value}
+      </span>
+    </>
+  );
+}
+
+/** A child of a run with its fragments and arrays opened and its empty parts dropped. */
+function flatten(node: ReactNode, out: ReactNode[] = [], leftOut?: { any: boolean }): ReactNode[] {
+  if (node === null || node === undefined || typeof node === 'boolean' || node === '') {
+    // a child a condition left out (`{x && …}`, `{x ? … : null}`): the run's count may change
+    if (leftOut && node !== '') leftOut.any = true;
+    return out;
+  }
+  if (Array.isArray(node)) {
+    for (const child of node) flatten(child, out, leftOut);
+    return out;
+  }
+  if (isValidElement(node) && node.type === Fragment) {
+    flatten((node.props as { children?: ReactNode }).children, out, leftOut);
+    return out;
+  }
+  out.push(node);
+  return out;
+}
+
+/**
+ * A separated run written as JSX: its children, with a `<Separator />` between two items
+ * (`a<Separator /> b<Separator /> c`), conditional items included (`{x && <><Separator /> x</>}`),
+ * a string child's own " · " a boundary too. The run opens its fragments and its arrays, splits at
+ * each separator and draws each item as one box with the separator's mark closing it, held to the
+ * item's last character where the item ends in text (`drawParts`), after its last element where it
+ * ends in one (`closedBy`). An item's own spaces at its ends are the run's, which draws one between
+ * two boxes. An item with nothing in it (a fact a condition left out) is dropped with its mark, so
+ * no mark stands at a run's start or end with nothing to close.
+ */
+export function Facts({ children }: { children: ReactNode }) {
+  const items: ReactNode[][] = [[]];
+  const marks: ReactNode[] = [];
+  const leftOut = { any: false };
+  for (const piece of flatten(children, [], leftOut)) {
+    if (isValidElement(piece) && piece.type === Separator) {
+      marks.push((piece.props as { mark?: ReactNode }).mark ?? '·');
+      items.push([]);
+    } else if (typeof piece === 'string' && piece.includes(FACT_DOT)) {
+      piece.split(FACT_DOT).forEach((part, k) => {
+        if (k > 0) {
+          marks.push('·');
+          items.push([]);
+        }
+        items[items.length - 1].push(part);
+      });
+    } else items[items.length - 1].push(piece);
+  }
+  const kept: { pieces: ReactNode[]; mark: ReactNode; at: number; lead: string; trail: string }[] =
+    [];
+  items.forEach((item, i) => {
+    const pieces = [...item];
+    const end = pieces.length - 1;
+    const lead = edgeSpace(pieces[0], 'start');
+    const trail = edgeSpace(pieces[end], 'end');
+    if (typeof pieces[0] === 'string') pieces[0] = pieces[0].trimStart();
+    if (typeof pieces[end] === 'string') pieces[end] = (pieces[end] as string).trimEnd();
+    const shown = pieces.filter((p) => p !== '');
+    if (shown.length > 0) kept.push({ pieces: shown, mark: marks[i] ?? '·', at: i, lead, trail });
+  });
+  // the run's own ends: its first item's opening space and its last one's closing space, where
+  // those items are drawn (a space next to a mark dropped with its item is the mark's, not the run's)
+  const first = kept[0];
+  const last = kept[kept.length - 1];
+  const lead = first?.at === 0 ? first.lead : '';
+  const trail = last?.at === items.length - 1 ? last.trail : '';
+  const run = boxes(
+    kept.map(({ pieces, mark }, i) => {
+      const close = i < kept.length - 1 ? mark : undefined;
+      if (pieces.length === 1) return drawItem(pieces[0] as Item, close, TEXT);
+      const last = pieces.length - 1;
+      return pieces.map((p, k) => (
+        <Fragment key={k}>
+          {k < last
+            ? typeof p === 'string'
+              ? unitText(p)
+              : p
+            : typeof p === 'string'
+              ? drawParts(readParts(p), close)
+              : close === undefined
+                ? p
+                : closedBy(p, close)}
+        </Fragment>
+      ));
+    }),
+    TEXT,
+    leftOut.any
+  );
+  return edged(lead, run, trail);
+}
+
+/**
+ * The room a readout keeps for a reading (`ReadoutRow`): the reading drawn by the same function
+ * (`drawItems`), its words written as generated content (`GHOST`): the same boxes, holds and white
+ * space, so the room breaks exactly where the reading does, and is neither the reading's text nor
+ * its accessible name (S7: a model of the marks alone missed the dates and ids the reading holds).
+ * A reading is a string of facts joined by " · " or a list of items (`factList`'s); `lead` is the
+ * word a pinned reading opens with ("selected").
+ */
+export type Reading = string | readonly (string | FactPair)[];
+export function factGhost(reading: Reading, lead?: string): ReactNode {
+  const items = typeof reading === 'string' ? reading.split(FACT_DOT) : reading;
+  return (
+    <>
+      {lead !== undefined && GHOST(`${lead} `, 'lead')}
+      {drawItems(items, GHOST)}
     </>
   );
 }

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { partitionShares, percentOf } from '@/lib/format-unit';
 import { cn } from '@/lib/utils';
+import { unitNode } from '@/components/ui/units';
 
 export interface FigureBarPart {
   key: string;
@@ -83,7 +84,7 @@ export function FigureBar({
         {note && (
           <>
             {' '}
-            <span className="text-body text-text-dim font-normal">{note}</span>
+            <span className="text-body text-text-dim font-normal">{unitNode(note)}</span>
           </>
         )}
       </div>

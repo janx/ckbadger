@@ -97,7 +97,8 @@ describe('ForkDetailPage (D7 route /forks/<height>/<orphan8>)', () => {
     expect(tree.querySelectorAll('[data-tile][data-dropped]')).toHaveLength(1);
     expect(tree.querySelectorAll('[data-uncle-link]')).toHaveLength(1);
     expect(tree.querySelectorAll('[data-tip-mark]')).toHaveLength(2);
-    const switches = screen.getByText(/the node switches to/);
+    // re-pinned (lane C6's fix round): the line is a run of facts, found by its whole text
+    const switches = screen.getByText(fullText(/the node switches to/));
     expect(switches).toHaveTextContent(/the node switches to #12/);
     // Lane L: the new tip is on the main chain, so it links to its block; the dropped one does not.
     expect(within(switches).getByRole('link', { name: '#12' })).toHaveAttribute(
@@ -109,14 +110,16 @@ describe('ForkDetailPage (D7 route /forks/<height>/<orphan8>)', () => {
     // Re-pinned (wave A's ask 5, one rule: the dot keeps with the word before it): the dot before
     // the label is held to the dropped block's name, in the label's quiet ink (PA-25 held it to
     // "depth", so a wrapped line began "· depth 1")
-    const depth = within(switches).getByText('depth');
+    const depth = within(switches).getByText(fullText('depth'));
     expect(depth).toHaveClass('text-text-dim');
     expect(depth.parentElement).toHaveTextContent(/^depth \d+$/);
     expect(depth.parentElement).not.toHaveClass('text-text-dim');
     const dots = switches.querySelectorAll('[data-separator]');
     const dot = dots[dots.length - 1];
-    expect(dot.textContent).toBe('\u00a0·');
-    expect(dot.parentElement).toHaveClass('text-text-dim');
+    expect(dot.textContent).toBe(' ·');
+    // re-pinned (lane C6's fix round): the dot's mark is quiet, held in the dropped block's fact
+    expect(dot.firstElementChild).toHaveClass('text-text-dim');
+    expect(dot.parentElement).toHaveTextContent(/^the node switches to #12 and drops #11′ ·$/);
     expect(switches).toHaveTextContent(/drops #11′ · depth \d+$/);
     // the legend's times fit their column: the date is in the header (visual pass)
     expect(screen.getByText(fullText('before 06:13:20 UTC+8'))).toBeInTheDocument();
@@ -714,7 +717,7 @@ describe('ForkDetailPage (D7 route /forks/<height>/<orphan8>)', () => {
     at('1754000000000', '');
     render(<ForkDetailPage />);
     expect(screen.getByText('that is not a fork height and orphan.')).toBeInTheDocument();
-    expect(screen.getByText('Not an id · 400')).toBeInTheDocument();
+    expect(screen.getByText(fullText('Not an id · 400'))).toBeInTheDocument();
     expect(api.getForkAt).not.toHaveBeenCalled();
   });
 

@@ -5,7 +5,7 @@ import { AppLink } from '@/components/ui/app-link';
 import { hexBytes } from '@/lib/hex-bytes';
 import { useDetailTier } from '@/components/ui/detail-layout';
 import { cn } from '@/lib/utils';
-import { Separator } from '@/components/ui/units';
+import { Facts, Separator, unitNode, unitText } from '@/components/ui/units';
 
 /** The Address board's inks for the three parts of a script. */
 export const SCRIPT_INKS = {
@@ -109,9 +109,11 @@ export function ScriptByteMap({
   return (
     <div className="min-w-0 space-y-3">
       <p className="text-text-dim text-meta max-w-measure">
-        {args === null
-          ? 'Script · 33 bytes, then the args each cell sets'
-          : `Script · ${total} occupied bytes in every cell it ${kind === 'lock' ? 'locks' : 'types'}`}
+        {unitText(
+          args === null
+            ? 'Script · 33 bytes, then the args each cell sets'
+            : `Script · ${total} occupied bytes in every cell it ${kind === 'lock' ? 'locks' : 'types'}`
+        )}
       </p>
       <ByteScaleMap label={subject} total={total} segments={segments} />
       {script && hashType && href && (
@@ -121,34 +123,45 @@ export function ScriptByteMap({
         >
           <dt style={{ color: SCRIPT_INKS.codeHash }}>code_hash</dt>
           <dd className="text-text max-w-measure m-0 min-w-0 [overflow-wrap:anywhere]">
-            <AppLink href={href} look="inline">
-              {script.codeHash}
-            </AppLink>
-            {name && (
-              <span className="text-text-dim">
-                <Separator />{' '}
-                {/* Responsive A3: a registry name never splits inside a break-anywhere value. */}
-                <span className="whitespace-nowrap">{name}</span>
-              </span>
-            )}
-            {codeNote && (
-              <span className="text-text-dim">
-                <Separator /> {codeNote}
-              </span>
-            )}
+            <Facts>
+              <AppLink href={href} look="inline">
+                {script.codeHash}
+              </AppLink>
+              {name && (
+                <>
+                  <Separator mark={<span className="text-text-dim">·</span>} />
+                  <span className="text-text-dim">
+                    {' '}
+                    {/* Responsive A3: a registry name never splits inside a break-anywhere value. */}
+                    <span className="whitespace-nowrap">{name}</span>
+                  </span>
+                </>
+              )}
+              {codeNote && (
+                <>
+                  <Separator mark={<span className="text-text-dim">·</span>} />
+                  <span className="text-text-dim">{codeNote}</span>
+                </>
+              )}
+            </Facts>
           </dd>
           <dt style={{ color: SCRIPT_INKS.hashType }}>hash_type</dt>
           <dd className="text-text m-0 min-w-0">
-            {script.hashType} ({hashType.byte})<Separator /> {hashType.words}
+            <Facts>
+              {script.hashType} ({hashType.byte})<Separator /> {hashType.words}
+            </Facts>
           </dd>
           <dt style={{ color: SCRIPT_INKS.args }}>args</dt>
           <dd className="text-text max-w-measure m-0 min-w-0 [overflow-wrap:anywhere]">
-            {args === 0 ? 'empty: no args' : script.args}
-            {argsNote && (
-              <span className="text-text-dim">
-                <Separator /> {argsNote}
-              </span>
-            )}
+            <Facts>
+              {args === 0 ? 'empty: no args' : script.args}
+              {argsNote && (
+                <>
+                  <Separator mark={<span className="text-text-dim">·</span>} />
+                  <span className="text-text-dim">{argsNote}</span>
+                </>
+              )}
+            </Facts>
           </dd>
         </dl>
       )}
@@ -172,8 +185,8 @@ function Chain({ from, to, words }: { from: string; to: string; words: string })
           )}
           {/* a tile's words explain a step: the reading ink (R3); its title stays bright */}
           <div className="text-small text-text border-base-border-subtle min-w-0 flex-1 border px-3 py-2.5">
-            <b className="text-text-bright mb-0.5 block font-medium">{tile.title}</b>
-            {tile.body}
+            <b className="text-text-bright mb-0.5 block font-medium">{unitNode(tile.title)}</b>
+            {unitNode(tile.body)}
           </div>
         </li>
       ))}

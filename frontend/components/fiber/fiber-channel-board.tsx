@@ -40,7 +40,7 @@ import { u64Hex } from '@/lib/hex-bytes';
 import { BOARD_INKS, inkStyle } from '@/lib/design-tokens';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { ShortId } from '@/components/ui/short-id';
-import { closedBy, Separator, unitNode } from '@/components/ui/units';
+import { factList, Facts, Separator, unitNode, unitText } from '@/components/ui/units';
 
 type Party = FiberChannel['observedParties'][number];
 
@@ -439,11 +439,14 @@ function LiveCommitment({
           ? 'the lock holds only a 20-byte hash of the split both last signed, and the settlement that spends this cell shows the amounts.'
           : 'the lock holds only a 20-byte hash of a settlement, and the settlement that spends this cell shows the amounts.'
         : 'the settlement that spends this cell shows the amounts.'}{' '}
-      {commitment.readyEpoch
-        ? `The payout can be spent from epoch ${stageEpoch(commitment.readyEpoch, commitment.blockNumber)}.`
-        : wait.reason === null
-          ? `The payout waits ${wait.words} after the commitment.`
-          : `The wait is not computed: its delay ${wait.reason.sentence}.`}
+      {/* an epoch's position carries its own dot ("6 · 1/1,800"): drawn by the one helper */}
+      {unitNode(
+        commitment.readyEpoch
+          ? `The payout can be spent from epoch ${stageEpoch(commitment.readyEpoch, commitment.blockNumber)}.`
+          : wait.reason === null
+            ? `The payout waits ${wait.words} after the commitment.`
+            : `The wait is not computed: its delay ${wait.reason.sentence}.`
+      )}
     </p>
   );
 }
@@ -630,13 +633,16 @@ function StageWitnesses({ stage }: { stage: FiberChannelEvidence['stages'][numbe
   const sizes = tx.data?.witnessDetails?.map((witness) => witness.size);
   return (
     <span>
-      {unitNode(formatCount(stage.witnessCount, 'witness', 'witnesses'))}
-      {sizes && sizes.length > 0 && `, ${sizes.join(', ')} B`}
-      {stage.feeSource === 'cellbase'
-        ? ' · no fee: a cellbase spends no cell, and its outputs are the block reward'
-        : ` · fee ${BigInt(stage.fee).toLocaleString('en-US')} shannons, ${
-            stage.feeSource === 'channel_only' ? 'out of the channel' : 'from outside inputs'
-          }`}
+      <Facts>
+        {unitNode(formatCount(stage.witnessCount, 'witness', 'witnesses'))}
+        {sizes && sizes.length > 0 && `, ${sizes.join(', ')} B`}
+        <Separator />{' '}
+        {stage.feeSource === 'cellbase'
+          ? 'no fee: a cellbase spends no cell, and its outputs are the block reward'
+          : `fee ${BigInt(stage.fee).toLocaleString('en-US')} shannons, ${
+              stage.feeSource === 'channel_only' ? 'out of the channel' : 'from outside inputs'
+            }`}
+      </Facts>
     </span>
   );
 }
@@ -659,8 +665,10 @@ function CommitmentArgsRows({ tracked }: { tracked: TrackedCommitment }) {
     return (
       <>
         <span className="text-text-dim">
-          Witness script hash
-          <Separator /> 20
+          <Facts>
+            Witness script hash
+            <Separator /> 20
+          </Facts>
         </span>
         <span className="text-text-bright break-all">
           {requiredField(tracked.witnessScriptHash, 'a witness script hash', what)}
@@ -676,28 +684,39 @@ function CommitmentArgsRows({ tracked }: { tracked: TrackedCommitment }) {
   return (
     <>
       <span className="text-text-dim">
-        Pubkey hash
-        <Separator /> 20
+        <Facts>
+          Pubkey hash
+          <Separator /> 20
+        </Facts>
       </span>
       <span className="text-text-bright break-all">
         {requiredField(tracked.pubkeyHash, 'a pubkey hash', what)}
       </span>
       <span className="text-text-dim">
-        Delay
-        <Separator /> 8 bytes, LE
+        <Facts>
+          Delay
+          <Separator /> 8 bytes, LE
+        </Facts>
       </span>
       <span className="text-text-bright min-w-0">
-        <span className="break-all">
-          {bytes.littleEndian} = {bytes.value}
-        </span>
-        <Separator />{' '}
-        {delay.kind === 'relativeEpoch'
-          ? formatEpochDelay(requiredField(tracked.delayEpochDecoded, 'a decoded delay', what), raw)
-          : delay.words}
+        <Facts>
+          <span className="break-all">
+            {bytes.littleEndian} = {bytes.value}
+          </span>
+          <Separator />{' '}
+          {delay.kind === 'relativeEpoch'
+            ? formatEpochDelay(
+                requiredField(tracked.delayEpochDecoded, 'a decoded delay', what),
+                raw
+              )
+            : delay.words}
+        </Facts>
       </span>
       <span className="text-text-dim">
-        Version
-        <Separator /> exact u64
+        <Facts>
+          Version
+          <Separator /> exact u64
+        </Facts>
       </span>
       <span className="text-text-bright break-all">
         {requiredField(tracked.version, 'a version', what)}
@@ -792,9 +811,11 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
         <Summary channel={channel} evidence={evidence} />
         {wait && (
           <p>
-            {wait.reason === null
-              ? `A force close moves the funding cell to a commitment lock with a wait of ${wait.words}, so the other side can answer with a newer state.`
-              : `A force close moves the funding cell to a commitment lock, so the other side can answer with a newer state. Its delay ${wait.reason.sentence}, so the wait is not computed here.`}
+            {unitNode(
+              wait.reason === null
+                ? `A force close moves the funding cell to a commitment lock with a wait of ${wait.words}, so the other side can answer with a newer state.`
+                : `A force close moves the funding cell to a commitment lock, so the other side can answer with a newer state. Its delay ${wait.reason.sentence}, so the wait is not computed here.`
+            )}
           </p>
         )}
         {opened && (
@@ -834,7 +855,9 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
             <h1 id={titleId} className="text-text-bright text-entity max-md:text-index font-medium">
               Fiber channel
             </h1>
-            <span className="text-text-dim text-body">{FIBER_STATE_WORDS[channel.state]}</span>
+            <span className="text-text-dim text-body">
+              {unitNode(FIBER_STATE_WORDS[channel.state])}
+            </span>
           </div>
           {/* Lane P4 (review fiber-channel: "the full channel id at 11 px dim under the title"):
               an id is a value, in the reading ink at the small step, in the head's designed lines
@@ -850,33 +873,34 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
             <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
               <CapacityFigure channel={channel} />
               <p data-testid="channel-pair" className="text-body max-w-measure min-w-0">
-                {first ? (
-                  <PartyLink party={first} />
-                ) : (
-                  <span className="text-text-dim">{NO_OBSERVED_PARTY}</span>
-                )}
-                {second && (
-                  <>
-                    {' '}
-                    <span className="text-[color:var(--ink)]" style={inkStyle(BOARD_INKS.quiet)}>
-                      ↔
-                    </span>{' '}
-                    <PartyLink party={second} />
-                  </>
-                )}
-                {channel.udtTypeHash && channel.udtAmount !== null && token && (
-                  <>
-                    <span className="text-text-dim">
-                      <Separator /> holds
-                    </span>{' '}
-                    <TokenAmount
-                      form="summary"
-                      amount={channel.udtAmount}
-                      decimals={token.decimals}
-                    />{' '}
-                    {token.symbol ?? 'tokens'}
-                  </>
-                )}
+                <Facts>
+                  {first ? (
+                    <PartyLink party={first} />
+                  ) : (
+                    <span className="text-text-dim">{NO_OBSERVED_PARTY}</span>
+                  )}
+                  {second && (
+                    <>
+                      {' '}
+                      <span className="text-[color:var(--ink)]" style={inkStyle(BOARD_INKS.quiet)}>
+                        ↔
+                      </span>{' '}
+                      <PartyLink party={second} />
+                    </>
+                  )}
+                  {channel.udtTypeHash && channel.udtAmount !== null && token && (
+                    <>
+                      <Separator mark={<span className="text-text-dim">·</span>} />
+                      <span className="text-text-dim">holds</span>{' '}
+                      <TokenAmount
+                        form="summary"
+                        amount={channel.udtAmount}
+                        decimals={token.decimals}
+                      />{' '}
+                      {token.symbol ?? 'tokens'}
+                    </>
+                  )}
+                </Facts>
               </p>
             </div>
           </div>
@@ -952,17 +976,19 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                         )}
                       </span>
                       <span className="text-text">
-                        <span data-flow="in" className="whitespace-nowrap">
-                          in {summary(flow.openingInputCapacity)}
-                        </span>
-                        <Separator />{' '}
-                        <span data-flow="back" className="whitespace-nowrap">
-                          back {summary(flow.openingOutputCapacity)}
-                        </span>
-                        <Separator />{' '}
-                        <span data-flow="net" className="whitespace-nowrap">
-                          net {summary(flow.observedNetInput, true)}
-                        </span>
+                        <Facts>
+                          <span data-flow="in" className="whitespace-nowrap">
+                            in {summary(flow.openingInputCapacity)}
+                          </span>
+                          <Separator />{' '}
+                          <span data-flow="back" className="whitespace-nowrap">
+                            back {summary(flow.openingOutputCapacity)}
+                          </span>
+                          <Separator />{' '}
+                          <span data-flow="net" className="whitespace-nowrap">
+                            net {summary(flow.observedNetInput, true)}
+                          </span>
+                        </Facts>
                       </span>
                     </span>
                   );
@@ -1033,9 +1059,11 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                     <div className="text-small flex flex-col gap-3">
                       <div>
                         <div className="text-text-dim">
-                          Fiber Funding Lock
-                          <Separator /> args,{' '}
-                          {unitNode(formatCount(argsBytes(evidence.funding.lockArgs), 'byte'))}
+                          <Facts>
+                            Fiber Funding Lock
+                            <Separator /> args,{' '}
+                            {unitNode(formatCount(argsBytes(evidence.funding.lockArgs), 'byte'))}
+                          </Facts>
                         </div>
                         <div className="text-text-bright break-all">
                           {evidence.funding.lockArgs}
@@ -1054,10 +1082,11 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                       {tracked ? (
                         <div>
                           <div className="text-text-dim mb-1">
-                            Fiber Commitment Lock
-                            <Separator /> args,{' '}
-                            {closedBy(formatCount(argsBytes(tracked.lockArgs), 'byte'), '·')}{' '}
-                            {tracked.lockFormat}
+                            <Facts>
+                              Fiber Commitment Lock
+                              <Separator /> args, {formatCount(argsBytes(tracked.lockArgs), 'byte')}
+                              <Separator /> {tracked.lockFormat}
+                            </Facts>
                           </div>
                           <Grid>
                             <span className="text-text-dim">Current commitment</span>
@@ -1072,10 +1101,14 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                             <CommitmentArgsRows tracked={tracked} />
                             {tracked.settlementHash !== null && (
                               <>
-                                <span className="text-text-dim">Settlement hash / flag</span>
+                                <span className="text-text-dim">
+                                  {unitText('Settlement hash / flag')}
+                                </span>
                                 <span className="text-text-bright break-all">
-                                  {tracked.settlementHash ?? 'none'}
-                                  <Separator /> {tracked.settlementFlag ?? 'none'}
+                                  <Facts>
+                                    {tracked.settlementHash ?? 'none'}
+                                    <Separator /> {tracked.settlementFlag ?? 'none'}
+                                  </Facts>
                                 </span>
                               </>
                             )}
@@ -1113,7 +1146,7 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                       {waitParts.length > 0 && (
                         <>
                           <span className="text-text-dim">the wait</span>
-                          <span className="text-text">{waitParts.join(' · ')}</span>
+                          <span className="text-text">{factList(waitParts)}</span>
                         </>
                       )}
                       {tracked && (
@@ -1146,16 +1179,20 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
                             out #{output.outputIndex}
                           </Link>
                           <span className="text-text">
-                            {party ? (
-                              <PartyLink party={party} />
-                            ) : (
-                              <span title={output.ownerLockHash}>
-                                Other lock
-                                <Separator />{' '}
-                                <ShortId value={output.ownerLockHash} kind="hash" size="row" />
-                              </span>
-                            )}
-                            <Separator /> {summary(output.capacity)}
+                            <Facts>
+                              {party ? (
+                                <PartyLink party={party} />
+                              ) : (
+                                <span title={output.ownerLockHash}>
+                                  <Facts>
+                                    Other lock
+                                    <Separator />{' '}
+                                    <ShortId value={output.ownerLockHash} kind="hash" size="row" />
+                                  </Facts>
+                                </span>
+                              )}
+                              <Separator /> {summary(output.capacity)}
+                            </Facts>
                           </span>
                         </span>
                       );

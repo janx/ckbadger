@@ -3,7 +3,7 @@ import { niceTicks } from '@/lib/chart-ticks';
 import { CLASS_COLORS, DATA_COLOR } from '@/lib/design-tokens';
 import { formatCount } from '@/lib/format-count';
 import { percentOf } from '@/lib/format-unit';
-import { closedBy, Separator, unitText } from '@/components/ui/units';
+import { factList, Facts, Separator, unitText } from '@/components/ui/units';
 
 const PROPOSAL_COLOR = CLASS_COLORS.dao;
 const GLYPH_WIDTH = 112;
@@ -104,7 +104,7 @@ export function BlockContents({
       </span>
       {showCount && (userSizes.length > shown.length || proposalsCount > dots) && (
         <span className="text-text-dim text-meta">
-          {[
+          {factList([
             ...(userSizes.length > shown.length
               ? [<Count key="tiles" figure={`+${userSizes.length - shown.length}`} unit="tiles" />]
               : []),
@@ -117,7 +117,7 @@ export function BlockContents({
                   />,
                 ]
               : []),
-          ].flatMap((part, i) => (i === 0 ? [part] : [' · ', part]))}
+          ])}
         </span>
       )}
     </span>
@@ -368,9 +368,15 @@ export function LimitBar({
       </div>
       {/* its own share, the scale's: nothing under the bar states another denominator */}
       <div data-limit-share className="text-text mt-1">
-        {share} of the limit
-        {overhead !== undefined &&
-          ` · cellbase and overhead ${fmtBig(overhead)} · ${transactionsWord} ${fmtBig(transactions!)}`}
+        <Facts>
+          {share} of the limit
+          {overhead !== undefined && (
+            <>
+              <Separator /> cellbase and overhead {fmtBig(overhead)}
+              <Separator /> {transactionsWord} {fmtBig(transactions!)}
+            </>
+          )}
+        </Facts>
       </div>
     </div>
   );
@@ -429,26 +435,27 @@ export function BlocksLimitsNote({ blocks }: { blocks: readonly LimitRow[] }) {
   return (
     // a reading of the figure, its figures values: the reading ink (R3; lane P1 follow-up)
     <p className="text-text text-small max-w-measure">
-      Size and cycles
-      <Separator /> Fullest of these {blocks.length.toLocaleString('en-US')}:{' '}
-      <span className="text-text-bright">{counted.toLocaleString('en-US')}</span> bytes
-      {counted !== fullest.size && ' as the limit counts them'},{' '}
-      {/* "597,000-byte" one unit, by the one helper (P2-15: "597,000- / byte limit") */}
-      {closedBy(
-        `${percentOf(BigInt(counted), bytesLimit)} of the ${maxBlockBytes.toLocaleString('en-US')}-byte limit`,
-        '·'
-      )}{' '}
-      {most ? (
-        <>
-          most work:{' '}
-          <span className="text-text-bright">{BigInt(most.cycles!).toLocaleString('en-US')}</span>{' '}
-          {unitText(
-            `cycles, ${percentOf(BigInt(most.cycles!), cyclesLimit)} of the ${cyclesLimit.toLocaleString('en-US')}-cycle limit`
-          )}
-        </>
-      ) : (
-        `cycles not run yet for these blocks; the limit is ${cyclesLimit.toLocaleString('en-US')}`
-      )}
+      <Facts>
+        Size and cycles
+        <Separator /> Fullest of these {blocks.length.toLocaleString('en-US')}:{' '}
+        <span className="text-text-bright">{counted.toLocaleString('en-US')}</span> bytes
+        {counted !== fullest.size && ' as the limit counts them'},{' '}
+        {/* "597,000-byte" one unit, by the one helper (P2-15: "597,000- / byte limit"); the
+            fullest block and the most work two facts of the run (lane C6's fix round) */}
+        {`${percentOf(BigInt(counted), bytesLimit)} of the ${maxBlockBytes.toLocaleString('en-US')}-byte limit`}
+        <Separator />{' '}
+        {most ? (
+          <>
+            most work:{' '}
+            <span className="text-text-bright">{BigInt(most.cycles!).toLocaleString('en-US')}</span>{' '}
+            {unitText(
+              `cycles, ${percentOf(BigInt(most.cycles!), cyclesLimit)} of the ${cyclesLimit.toLocaleString('en-US')}-cycle limit`
+            )}
+          </>
+        ) : (
+          `cycles not run yet for these blocks; the limit is ${cyclesLimit.toLocaleString('en-US')}`
+        )}
+      </Facts>
     </p>
   );
 }

@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@/__tests__/utils/test-utils';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
@@ -28,7 +29,7 @@ describe('ScriptByteMap', () => {
       />
     );
     expect(
-      screen.getByText('Script · 53 occupied bytes in every cell it locks')
+      screen.getByText(fullText('Script · 53 occupied bytes in every cell it locks'))
     ).toBeInTheDocument();
     const parts = [...container.querySelectorAll<HTMLElement>('[data-segment]')];
     expect(parts.map((p) => [p.dataset.segment, p.textContent])).toEqual([
@@ -81,7 +82,7 @@ describe('ScriptByteMap', () => {
       />
     );
     expect(
-      screen.getByText('Script · 33 occupied bytes in every cell it types')
+      screen.getByText(fullText('Script · 33 occupied bytes in every cell it types'))
     ).toBeInTheDocument();
     expect(screen.getByText('hash_type').nextElementSibling).toHaveTextContent(
       'data1 (0x02) · the code is found by its data hash and runs on CKB-VM version 1; it cannot change'
@@ -102,7 +103,9 @@ describe('ScriptByteMap', () => {
     expect(
       [...container.querySelectorAll<HTMLElement>('[data-segment]')].map((p) => p.dataset.segment)
     ).toEqual(['code_hash', 'hash_type']);
-    expect(screen.getByText('Script · 33 bytes, then the args each cell sets')).toBeInTheDocument();
+    expect(
+      screen.getByText(fullText('Script · 33 bytes, then the args each cell sets'))
+    ).toBeInTheDocument();
     expect(screen.queryByLabelText('lock script parts')).toBeNull();
   });
 });

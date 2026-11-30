@@ -1,0 +1,491 @@
+import { describe, expect, it } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import {
+  Facts,
+  factGhost,
+  factList,
+  HeldMark,
+  labelled,
+  readingShape,
+  Separator,
+  unitText,
+} from '@/components/ui/units';
+import { ReadoutRow } from '@/components/ui/readout-row';
+
+/**
+ * Lane C6's fix round, item 1 and its addition A (the lead's look at the HODL readout at 360, and
+ * READ-C6): with the dot kept to the word before it, a readout read "27.13% · 1 to 3 years" /
+ * "24.31% · 6 to 12 months": every line a value beside ANOTHER fact's label, which a reader pairs
+ * ("6 to 12 months = 24.31%"). The old rule's break before the dot was the boundary between two
+ * facts; the rule takes it away, so the unit of a separated run is the ITEM: its words, its value
+ * and the dot that closes it are one box, which moves to the next line whole, so a line breaks
+ * only between items; an item wider than its line breaks inside at its own spaces, last of all
+ * between a label and its value. The room a readout keeps is the same drawing with its words as
+ * generated content (S7).
+ */
+const HODL =
+  '2026-11-29 · 3 years or more 27.13% · 1 to 3 years 24.31% · 6 to 12 months 8.23% · under 1 month 25.17%';
+
+/** The text a box draws: its no-break spaces as the spaces they draw. */
+const drawn = (el: Element) => (el.textContent ?? '').replace(/ /g, ' ');
+const items = (root: Element) => [...root.querySelectorAll('[data-fact]')].map(drawn);
+
+describe('unitText: a string of facts joined by " · " is drawn as its items', () => {
+  it('draws each fact as one box, its closing dot inside it, the text unchanged', () => {
+    const { container } = render(<p>{unitText(HODL)}</p>);
+    expect(items(container)).toEqual([
+      '2026-11-29 ·',
+      '3 years or more 27.13% ·',
+      '1 to 3 years 24.31% ·',
+      '6 to 12 months 8.23% ·',
+      'under 1 month 25.17%',
+    ]);
+    // a box moves to the next line whole, and never stands wider than its line
+    for (const fact of container.querySelectorAll('[data-fact]'))
+      expect(fact).toHaveClass('inline-block', 'max-w-full');
+    // the copy is the string: no character is added or changed
+    expect(container.textContent).toBe(HODL);
+    // the boxes stand in one wrapper, apart by a plain space, the line's one break between facts
+    const run = container.querySelector('[data-facts]')!;
+    expect(run.parentElement).toBe(container.firstElementChild);
+    expect(run.childNodes[1].textContent).toBe(' ');
+    // no mark stands outside a box: every dot closes the fact before it
+    for (const node of run.childNodes)
+      if (node.nodeType === Node.TEXT_NODE) expect(node.textContent).toBe(' ');
+  });
+
+  it('holds a value to its label’s last word in a box of its own, the dot with it', () => {
+    const { container } = render(<p>{unitText(HODL)}</p>);
+    const third = container.querySelectorAll('[data-fact]')[2];
+    const held = third.querySelector('[data-fact-hold]')!;
+    expect(drawn(held)).toBe('years 24.31% ·');
+    // the hold is a box: where it alone is wider than its line it breaks inside, last of all
+    expect(held).toHaveClass('inline-block', 'max-w-full');
+    expect(held).not.toHaveClass('whitespace-nowrap');
+    // the label's other words break as words do, where the fact is wider than its line
+    expect(third.firstChild!.textContent).toBe('1 to 3 ');
+  });
+
+  it('holds no value where a fact is a value alone (a date, a range, a count)', () => {
+    const { container } = render(<p>{unitText('#7,514 – #7,557 · 44 epochs · 3.70 – 4.37 h')}</p>);
+    expect(items(container)).toEqual(['#7,514 – #7,557 ·', '44 epochs ·', '3.70 – 4.37 h']);
+    expect(container.querySelector('[data-fact-hold]')).toBeNull();
+    // a range's dash stays held to the word before it, inside its fact
+    const third = container.querySelectorAll('[data-fact]')[2];
+    expect([...third.querySelectorAll('[data-nobreak]')].map((u) => u.textContent)).toContain(
+      '0 –'
+    );
+  });
+
+  it('draws a string of one fact as its words, with no box', () => {
+    const { container } = render(<p>{unitText('a dot reads its script version')}</p>);
+    expect(container.querySelector('[data-fact], [data-facts]')).toBeNull();
+    expect(container.textContent).toBe('a dot reads its script version');
+  });
+
+  it('reads an unspaced dot or dash as no separator', () => {
+    const { container } = render(<p>{unitText('a·b, 1–2')}</p>);
+    expect(container.querySelector('[data-fact], [data-separator]')).toBeNull();
+    expect(container.textContent).toBe('a·b, 1–2');
+  });
+});
+
+describe('Facts: a separated run written as JSX', () => {
+  it('splits its children at each separator into items, each closed by its mark', () => {
+    const { container } = render(
+      <p>
+        <Facts>
+          <b>2026-11-29</b>
+          <Separator /> held <i>1 CKB</i>
+          <Separator /> <span>last</span>
+        </Facts>
+      </p>
+    );
+    expect(items(container)).toEqual(['2026-11-29 ·', 'held 1 CKB ·', 'last']);
+    // the dot after an element: a plain space and the mark in one run at the box's end
+    const first = container.querySelector('[data-fact]')!;
+    expect(first.lastElementChild).toHaveAttribute('data-separator');
+  });
+
+  it('holds the dot to the last character where an item ends in text', () => {
+    const { container } = render(
+      <p>
+        <Facts>
+          <b>day</b> held 5<Separator /> next
+        </Facts>
+      </p>
+    );
+    const first = container.querySelector('[data-fact]')!;
+    expect(first.querySelector('[data-separator]')!.textContent).toBe('5 ·');
+  });
+
+  it('drops an item a condition left out with its mark: no mark opens or closes a run', () => {
+    const run = (a: boolean, c: boolean) => {
+      const { container, unmount } = render(
+        <p>
+          <Facts>
+            {a && <>first</>}
+            <Separator /> middle
+            {c && (
+              <>
+                <Separator /> last
+              </>
+            )}
+          </Facts>
+        </p>
+      );
+      const out = { text: drawn(container), items: items(container) };
+      unmount();
+      return out;
+    };
+    expect(run(true, true).items).toEqual(['first ·', 'middle ·', 'last']);
+    // the first item left out: the run opens with the middle one, no mark before it
+    expect(run(false, true).items).toEqual(['middle ·', 'last']);
+    // the last item left out: no mark is the run's last character (READ-C6, S9's mirror case)
+    expect(run(true, false).items).toEqual(['first ·', 'middle']);
+    expect(run(false, false).text).toBe('middle');
+  });
+
+  it('keeps the white space at its ends outside its boxes: nothing in the text changes', () => {
+    // a run's first and last spaces are the line's, between it and what stands beside it on the
+    // page; inside a box a space at the box's end is no space on the page (an inline block drops
+    // the white space at the end of its line), and trimmed it was a word change ("share5 CKB")
+    const after = render(
+      <p>
+        <span>
+          <Facts>
+            S<Separator /> owed{' '}
+          </Facts>
+        </span>
+        <b>5 CKB</b>
+      </p>
+    ).container;
+    expect(after.textContent).toBe('S · owed 5 CKB');
+    expect(items(after)).toEqual(['S ·', 'owed']);
+    expect(after.querySelector('[data-facts]')!.nextSibling!.textContent).toBe(' ');
+    const before = render(
+      <p>
+        <b>x</b>
+        <Facts>
+          {' '}
+          a<Separator /> b
+        </Facts>
+      </p>
+    ).container;
+    expect(before.textContent).toBe('x a · b');
+    expect(before.querySelector('[data-facts]')!.previousSibling!.textContent).toBe(' ');
+    // a run of one item keeps its ends too
+    const one = render(
+      <p>
+        <Facts> a </Facts>
+        <b>y</b>
+      </p>
+    ).container;
+    expect(one.textContent).toBe(' a y');
+  });
+
+  it('keeps its first item’s nodes when a condition adds or removes an item', () => {
+    // a run whose items a condition sets (a lookup's status on the not-found page) kept no node
+    // across a change from one item to two: the uncle page's test found its endpoint detached. A
+    // run with a left-out child keeps its wrapper and its boxes at every count; one item's box is
+    // inline, its words as they are
+    const Run = ({ more }: { more: boolean }) => (
+      <p>
+        <Facts>
+          checked <code>/x</code> → 404
+          {more && (
+            <>
+              <Separator /> looking
+            </>
+          )}
+        </Facts>
+      </p>
+    );
+    const { container, rerender } = render(<Run more={false} />);
+    const code = container.querySelector('code')!;
+    expect(container.querySelector('[data-fact]')!.className).toBe('');
+    rerender(<Run more />);
+    expect(container.querySelector('code')).toBe(code);
+    expect(items(container)).toEqual(['checked /x → 404 ·', 'looking']);
+    rerender(<Run more={false} />);
+    expect(container.querySelector('code')).toBe(code);
+    expect(container.textContent).toBe('checked /x → 404');
+    // a run with no child left out and one item is its words, with no wrapper (the page's DOM)
+    const plain = render(
+      <p>
+        <Facts>
+          checked <code>/y</code>
+        </Facts>
+      </p>
+    ).container;
+    expect(plain.querySelector('[data-facts]')).toBeNull();
+  });
+
+  it('is one child of a flex or grid parent, never loose items and dots (S2)', () => {
+    const { container } = render(
+      <span className="flex items-center gap-1.5">
+        <Facts>
+          block overhead
+          <Separator /> user transactions
+        </Facts>
+      </span>
+    );
+    const flex = container.firstElementChild!;
+    expect(flex.childNodes).toHaveLength(1);
+    expect(flex.firstElementChild).toHaveAttribute('data-facts');
+  });
+
+  it('reads a string child’s own " · " as a boundary', () => {
+    const { container } = render(
+      <p>
+        <Facts>
+          {'a 1 · b 2'}
+          <Separator /> <i>c</i>
+        </Facts>
+      </p>
+    );
+    expect(items(container)).toEqual(['a 1 ·', 'b 2 ·', 'c']);
+  });
+
+  it('keeps a held mark inside its item: a count of alike is no boundary', () => {
+    const { container } = render(
+      <p>
+        <Facts>
+          <b>sent</b>
+          <HeldMark mark="×3" />
+          <Separator /> next
+        </Facts>
+      </p>
+    );
+    expect(items(container)).toEqual(['sent ×3 ·', 'next']);
+  });
+
+  it('takes its parent’s decoration into every box (a run inside a link)', () => {
+    const { container } = render(
+      <a className="underline">
+        <Facts>
+          a<Separator /> b
+        </Facts>
+      </a>
+    );
+    expect(container.querySelector('[data-facts]')).toHaveClass('[text-decoration:inherit]');
+    for (const box of container.querySelectorAll('[data-fact]'))
+      expect(box).toHaveClass('[text-decoration:inherit]');
+  });
+});
+
+describe('factList and labelled: items given as a list', () => {
+  it('closes each item but the last with the dot, inside its box', () => {
+    const { container } = render(
+      <p>{factList([<b key="d">2026-11-29</b>, labelled('held', <i>1,059,692 CKB</i>)])}</p>
+    );
+    expect(items(container)).toEqual(['2026-11-29 ·', 'held 1,059,692 CKB']);
+    expect(drawn(container.querySelector('[data-fact-hold]')!)).toBe('held 1,059,692 CKB');
+  });
+
+  it('draws a label and its value given as a pair as a string fact is drawn', () => {
+    const { container } = render(
+      <>
+        <p data-p>{factList(['2026-11-29', { label: '1 to 3 years', value: '24.31%' }])}</p>
+        <p data-s>{unitText('2026-11-29 · 1 to 3 years 24.31%')}</p>
+      </>
+    );
+    expect(container.querySelector('[data-p]')!.innerHTML).toBe(
+      container.querySelector('[data-s]')!.innerHTML
+    );
+  });
+
+  it('holds an element value to the last word of a label of words, in a box', () => {
+    const { container } = render(<p>{labelled('1 to 3 years', <i>24.31%</i>)}</p>);
+    const hold = container.querySelector('[data-fact-hold]')!;
+    expect(drawn(hold)).toBe('years 24.31%');
+    expect(hold).toHaveClass('inline-block', 'max-w-full');
+    expect(container.textContent).toBe('1 to 3 years 24.31%');
+  });
+
+  it('inks a label of words in its own tone, each part, the value in the line’s ink', () => {
+    const { container } = render(
+      <p>{labelled('compensation still owed', <b>5 CKB</b>, 'text-text-dim')}</p>
+    );
+    expect(container.textContent).toBe('compensation still owed 5 CKB');
+    const hold = container.querySelector('[data-fact-hold]')!;
+    expect(hold.textContent).toBe('owed 5 CKB');
+    expect([...container.querySelectorAll('.text-text-dim')].map((e) => e.textContent)).toEqual([
+      'compensation still ',
+      'owed',
+    ]);
+    expect(hold.querySelector('b')!.closest('.text-text-dim')).toBeNull();
+  });
+
+  it('keeps a value’s own breaks: no no-wrap ancestor between the hold and the value', () => {
+    // a raw supply wraps after its separators (lane L, `<wbr>`), which a no-wrap ancestor stops
+    const { container } = render(
+      <p>
+        {labelled(
+          'supply',
+          <span data-v>
+            123,
+            <wbr />
+            456
+          </span>
+        )}
+      </p>
+    );
+    expect(container.querySelector('[data-v]')!.closest('.whitespace-nowrap')).toBeNull();
+  });
+});
+
+/**
+ * The reading's tree as the reader sees it: each element with its classes and its box markers, and
+ * the words between them; the room's tree read the same way, its generated words as words. Two
+ * readings of one tree break at the same places.
+ */
+function tree(root: Element, ghost: boolean): string[] {
+  const out: string[] = [];
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      out.push(`T:${node.textContent}`);
+      return;
+    }
+    const el = node as Element;
+    if (ghost && el.hasAttribute('data-ghost-text')) {
+      out.push(`T:${el.getAttribute('data-ghost-text')}`);
+      return;
+    }
+    const marks = ['data-facts', 'data-fact', 'data-fact-hold', 'data-nobreak', 'data-count-unit']
+      .filter((a) => el.hasAttribute(a))
+      .join(',');
+    out.push(`<${el.tagName.toLowerCase()} ${el.getAttribute('class') ?? ''} ${marks}>`);
+    el.childNodes.forEach(walk);
+    out.push('</>');
+  };
+  root.childNodes.forEach(walk);
+  // adjacent words are one run of text, however many nodes hold them
+  return out.reduce<string[]>((acc, x) => {
+    if (x.startsWith('T:') && acc.length && acc[acc.length - 1].startsWith('T:'))
+      acc[acc.length - 1] += x.slice(2);
+    else acc.push(x);
+    return acc;
+  }, []);
+}
+
+describe('factGhost: the room a reading keeps, drawn by the same function (S7)', () => {
+  const READINGS = [
+    HODL,
+    // a date-time and a count, units the reading holds whole: the room holds them alike
+    '2026-11-14 12:03:29 UTC+8 · 3 transfers · median 3.98 h',
+    'ckb1qyq…5svwd5rt · 0x5cb3…b4fa:0 · 597,000-byte limit',
+  ];
+  it.each(READINGS)(
+    'draws the same tree as the reading, its words as generated content: %s',
+    (r) => {
+      const { container } = render(
+        <>
+          <p data-r>{unitText(r)}</p>
+          <p data-g>{factGhost(r)}</p>
+        </>
+      );
+      const ghost = container.querySelector('[data-g]')!;
+      expect(ghost.textContent).toBe('');
+      expect(tree(ghost, true)).toEqual(tree(container.querySelector('[data-r]')!, false));
+    }
+  );
+
+  it('draws a reading of pairs as the reading of the same pairs', () => {
+    const pairs = [
+      '2026-11-29',
+      { label: 'RGB++', value: '9.84%' },
+      { label: 'Others', value: '72.62%' },
+    ];
+    const { container } = render(
+      <>
+        <p data-r>{factList(pairs)}</p>
+        <p data-g>{factGhost(pairs)}</p>
+      </>
+    );
+    expect(tree(container.querySelector('[data-g]')!, true)).toEqual(
+      tree(container.querySelector('[data-r]')!, false)
+    );
+  });
+
+  it('opens with the lead word a pinned reading writes', () => {
+    const { container } = render(<p>{factGhost(HODL, 'selected')}</p>);
+    expect(container.querySelector('p')!.firstElementChild).toHaveAttribute(
+      'data-ghost-text',
+      'selected '
+    );
+  });
+});
+
+describe('readingShape: readings that break alike', () => {
+  it('is one shape for readings whose characters stand at the same widths', () => {
+    expect(readingShape('2026-11-29 · a 8.23%')).toBe(readingShape('2026-11-30 · b 9.10%'));
+    expect(readingShape('2026-11-29 · a 8.23%')).not.toBe(readingShape('2026-11-29 · a 18.23%'));
+    // a character of another width is itself
+    expect(readingShape('拯救民主 3.77%')).not.toBe(readingShape('拯救民x 3.77%'));
+    expect(readingShape([{ label: 'a', value: '1%' }])).toBe(
+      readingShape([{ label: 'b', value: '2%' }])
+    );
+  });
+});
+
+describe('ReadoutRow draws a reading of facts by the one helper', () => {
+  it('draws a string reading as its facts, and keeps their room as boxes of no text', () => {
+    render(
+      <ReadoutRow label="r" pinned={false} reserve={[HODL]}>
+        {HODL}
+      </ReadoutRow>
+    );
+    const row = screen.getByRole('status', { name: 'r' });
+    const reading = row.querySelector('[data-readout-ghost]')!.previousElementSibling!;
+    expect(items(reading)).toHaveLength(5);
+    const ghost = row.querySelector('[data-readout-ghost]')!;
+    expect(ghost).toHaveAttribute('aria-hidden', 'true');
+    expect(ghost).toHaveClass('invisible');
+    expect(ghost.textContent).toBe('');
+    expect(ghost.querySelectorAll('[data-fact].inline-block')).toHaveLength(5);
+    // the row's words are the reading's and the hint's, nothing of the ghost's
+    expect(row.textContent).toBe(`${HODL}tap or hover`);
+  });
+
+  it('keeps the room of every reading it is given, one ghost each', () => {
+    render(
+      <ReadoutRow label="r" pinned={false} reserve={['a 1 · b 2', 'c 3 · d 4 · e 5']}>
+        {null}
+      </ReadoutRow>
+    );
+    expect(
+      screen.getByRole('status', { name: 'r' }).querySelectorAll('[data-readout-ghost]')
+    ).toHaveLength(2);
+  });
+});
+
+// READ-C6 S9: the first round deleted the assertion that chain text may begin with a stray mark and
+// is held, never thrown on; the rule now holds a mark to the character BEFORE it, so its mirror is
+// pinned: chain text whose last character before a dot is a lone combining mark, and a string that
+// ends with its mark. A string keeps every character (chain text: a name, a message); a run written
+// in JSX drops a mark with nothing after it (`Facts`, above).
+describe('unitText: chain text, every character kept', () => {
+  it('holds a dot after a lone combining mark, never throwing on it', () => {
+    const { container } = render(<p>{unitText('́ · A')}</p>);
+    expect([...container.querySelectorAll('[data-separator]')].map((s) => s.textContent)).toEqual([
+      '́ ·',
+    ]);
+    expect(container.textContent).toBe('́ · A');
+  });
+
+  it('keeps a string’s last dot and the space after it, with no empty box after it', () => {
+    // an element follows such a string on the page: the dot closes the words before it, and the
+    // space after the dot is the page's, kept (the first draft of this round dropped it, a word
+    // change: units.test's "ends here · " found it)
+    const { container } = render(<p>{unitText('ends here · ')}</p>);
+    expect(container.textContent).toBe('ends here · ');
+    // one item left: its words, with no box, its dot held to its last character
+    expect(container.querySelector('[data-fact]')).toBeNull();
+    expect(container.querySelector('[data-separator]')!.textContent).toBe('e ·');
+    // a string of facts that ends so keeps the space outside its last box
+    const two = render(<p>{unitText('a 1 · b 2 · ')}</p>).container;
+    expect(two.textContent).toBe('a 1 · b 2 · ');
+    expect(items(two)).toEqual(['a 1 ·', 'b 2 ·']);
+  });
+});

@@ -103,7 +103,11 @@ describe('Script page · who can change immutable code (table-rows L1-3)', () =>
     expect(tag).toHaveAttribute('data-row-tag', 'accent');
     expect(tag).toHaveClass('text-jade');
     expect(tag).toHaveAttribute('title', 'immutable · code cell unspendable');
-    expect(tag.parentElement).toHaveTextContent(/^lock script · immutable$/);
+    // re-pinned (lane C6's fix round): the tag is the last fact of the hero line's run
+    expect(tag.parentElement).toHaveAttribute('data-fact');
+    expect(tag.closest('[data-facts]')!.parentElement).toHaveTextContent(
+      /^lock script · immutable$/
+    );
     expect(hero.querySelectorAll('h1.text-text-bright')).toHaveLength(1);
   });
 

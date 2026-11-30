@@ -46,7 +46,15 @@ import {
   HistoryCutNote,
 } from '@/components/asset/asset-history';
 import { axisTicks, formatChartHover } from '@/components/charts/chart-model';
-import { closedBy, NoteCount, Separator, unitNode, unitText } from '@/components/ui/units';
+import {
+  Facts,
+  factList,
+  labelled,
+  NoteCount,
+  Separator,
+  unitNode,
+  unitText,
+} from '@/components/ui/units';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
 import { charPx } from '@/lib/type-metrics';
 import { assertHeldSeries, heldPoint } from '@/lib/held-point';
@@ -88,25 +96,27 @@ export function ScriptHeading({ family }: { family: ScriptFamilyDetail }) {
   const code = scriptCodeWord(family);
   return (
     <span className="text-text-dim text-body">
-      {roleNoun(family.scriptKind)}
-      {code === 'immutable' ? (
-        <>
-          <Separator />{' '}
-          <RowTag
-            variant="accent"
-            title={[
-              'immutable',
-              ...immutableHow((family.codeClasses ?? []).map((row) => row.class)),
-            ].join(' · ')}
-          >
-            immutable
-          </RowTag>
-        </>
-      ) : code ? (
-        ` · ${code}`
-      ) : (
-        ''
-      )}
+      <Facts>
+        {roleNoun(family.scriptKind)}
+        {code === 'immutable' ? (
+          <>
+            <Separator />{' '}
+            <RowTag
+              variant="accent"
+              title={[
+                'immutable',
+                ...immutableHow((family.codeClasses ?? []).map((row) => row.class)),
+              ].join(' · ')}
+            >
+              immutable
+            </RowTag>
+          </>
+        ) : code ? (
+          ` · ${code}`
+        ) : (
+          ''
+        )}
+      </Facts>
     </span>
   );
 }
@@ -702,32 +712,54 @@ export function ScriptHistoryReading({
         // title: the day, what its cells held and the share occupied; the code on that day. A range
         // with a deployed day keeps the code's line on every day (hover never moves layout).
         <>
+          {/* each fact whole, its label, its value and the dot that closes it (lane C6's fix
+              round, item 1): a value never stands beside the next fact's label */}
           <div data-role="readout-day" className="text-text">
-            <span className="text-text-bright">{unitNode(point.date)}</span>
-            {active === null && (
-              <span className="text-text-dim">
-                <Separator /> last full day
-              </span>
-            )}
-            <Separator /> <span className="text-text-dim">held</span>{' '}
-            <CkbAmount form="summary" shannons={held} signed={false} tone="plain" />
-            {pair && (
-              <>
-                {/* fix round, G8: each part's amount beside its share, written as "held" is */}
-                <Separator /> {swatch(DATA_COLOR)}
-                <span className="text-text-dim">occupied</span>{' '}
-                <span data-role="held-part">
-                  <CkbAmount form="summary" shannons={used} signed={false} tone="plain" />
-                </span>
-                , {pair[0]}
-                <Separator /> {swatch(HELD_CAPACITY_COLOR)}
-                <span className="text-text-dim">free</span>{' '}
-                <span data-role="held-part">
-                  <CkbAmount form="summary" shannons={unused} signed={false} tone="plain" />
-                </span>
-                , {pair[1]}
-              </>
-            )}
+            {factList([
+              <span key="day" className="text-text-bright">
+                {unitNode(point.date)}
+              </span>,
+              ...(active === null
+                ? [
+                    <span key="last" className="text-text-dim">
+                      last full day
+                    </span>,
+                  ]
+                : []),
+              labelled(
+                <span className="text-text-dim">held</span>,
+                <CkbAmount form="summary" shannons={held} signed={false} tone="plain" />
+              ),
+              // fix round, G8: each part's amount beside its share, written as "held" is
+              ...(pair
+                ? [
+                    <>
+                      {labelled(
+                        <>
+                          {swatch(DATA_COLOR)}
+                          <span className="text-text-dim">occupied</span>
+                        </>,
+                        <span data-role="held-part">
+                          <CkbAmount form="summary" shannons={used} signed={false} tone="plain" />
+                        </span>
+                      )}
+                      , {pair[0]}
+                    </>,
+                    <>
+                      {labelled(
+                        <>
+                          {swatch(HELD_CAPACITY_COLOR)}
+                          <span className="text-text-dim">free</span>
+                        </>,
+                        <span data-role="held-part">
+                          <CkbAmount form="summary" shannons={unused} signed={false} tone="plain" />
+                        </span>
+                      )}
+                      , {pair[1]}
+                    </>,
+                  ]
+                : []),
+            ])}
           </div>
           {(retiredOnDay && retiredAt) || deployment || codeShown ? (
             <div data-role="readout-code" className="text-text">
@@ -793,17 +825,19 @@ export function ScriptHistoryNotes({
       {inline && peak && ' '}
       {peak && (
         <NoteSentence inline={inline} testId="script-history-peak">
-          CKB held peaked at{' '}
-          <CkbAmount form="summary" shannons={BigInt(peak.value)} signed={false} tone="plain" /> on{' '}
-          {unitNode(peak.date)}
-          {capacity > BigInt(0) && (
-            <>
-              <Separator /> occupied is now{' '}
-              <CkbAmount form="summary" shannons={occupiedNow} signed={false} tone="plain" />,{' '}
-              {percentOf(occupiedNow, capacity)} of what the cells hold
-            </>
-          )}
-          {inline && '.'}
+          <Facts>
+            CKB held peaked at{' '}
+            <CkbAmount form="summary" shannons={BigInt(peak.value)} signed={false} tone="plain" />{' '}
+            on {unitNode(peak.date)}
+            {capacity > BigInt(0) && (
+              <>
+                <Separator /> occupied is now{' '}
+                <CkbAmount form="summary" shannons={occupiedNow} signed={false} tone="plain" />,{' '}
+                {percentOf(occupiedNow, capacity)} of what the cells hold
+              </>
+            )}
+            {inline && '.'}
+          </Facts>
         </NoteSentence>
       )}
     </>
@@ -865,8 +899,10 @@ export function ScriptCustodyFigure({
         {(family.references ?? []).map((reference) => (
           <div key={`${reference.hashType}:${reference.referenceHash}`}>
             <div className="text-text-dim mb-1 break-all">
-              {reference.hashType}
-              <Separator /> {reference.referenceHash}
+              <Facts>
+                {reference.hashType}
+                <Separator /> {reference.referenceHash}
+              </Facts>
             </div>
             {reference.custody ? (
               <ScriptCustodyEvidence custody={reference.custody} />
@@ -971,9 +1007,11 @@ export function ScriptCustodyFigure({
       </ol>
       {handovers.map((handover) => (
         <p key={handover.day} className="text-text text-small max-w-measure mt-2.5">
-          ● kept across the handover on {unitNode(handover.day)}: {handover.common} of{' '}
-          {closedBy(formatCount(handover.total, 'key'), '·')} ○ replaced:{' '}
-          {handover.total - handover.common} of {handover.total}
+          <Facts>
+            ● kept across the handover on {unitNode(handover.day)}: {handover.common} of{' '}
+            {formatCount(handover.total, 'key')}
+            <Separator /> ○ replaced: {handover.total - handover.common} of {handover.total}
+          </Facts>
         </p>
       ))}
       <p data-role="caption" className="text-text text-body max-w-measure mt-3.5">
@@ -1066,23 +1104,25 @@ export function ScriptCellsSummary({ family }: { family: ScriptFamilyDetail }) {
     // a line of values: the count, the script's name and the amounts read in the reading ink, the
     // words between them quiet (BRIEF-roles-rest part G: the count and the name stood quiet)
     <span data-testid="script-cells-summary" className="text-text-dim text-small">
-      <NoteCount count={family.liveCellsCount} singular="live cell" /> use{' '}
-      <span className="text-text">{family.name}</span> {role}
-      <Separator />{' '}
-      <CkbAmount
-        form="summary"
-        shannons={BigInt(family.ownedCapacitySum)}
-        signed={false}
-        tone="plain"
-      />
-      ,{' '}
-      <CkbAmount
-        form="summary"
-        shannons={BigInt(family.ownedKnowledgeSum)}
-        signed={false}
-        tone="plain"
-      />{' '}
-      of it occupied
+      <Facts>
+        <NoteCount count={family.liveCellsCount} singular="live cell" /> use{' '}
+        <span className="text-text">{family.name}</span> {role}
+        <Separator />{' '}
+        <CkbAmount
+          form="summary"
+          shannons={BigInt(family.ownedCapacitySum)}
+          signed={false}
+          tone="plain"
+        />
+        ,{' '}
+        <CkbAmount
+          form="summary"
+          shannons={BigInt(family.ownedKnowledgeSum)}
+          signed={false}
+          tone="plain"
+        />{' '}
+        of it occupied
+      </Facts>
     </span>
   );
 }

@@ -50,7 +50,7 @@ import { forkBlockName, forkTreeModel } from '@/lib/fork-tree';
 import { formatUtc8Date, formatUtc8Time } from '@/lib/utils';
 import { DocumentTitle } from '@/lib/use-document-title';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
-import { Separator, unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode } from '@/components/ui/units';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
 
 type MinerBlock = {
@@ -215,9 +215,11 @@ function ForkHeading({ event }: { event: ReorgEvent }) {
           Fork at {formatBlockNumber(event.forkPointNumber)}
         </h1>
         <span className="text-text-dim text-body">
-          {unitNode(formatCount(event.depth, 'block'))} deep
-          <Separator /> detected <Utc8DateTime timestamp={event.detectedAt} />
-          <Separator /> this node switched once
+          <Facts>
+            {unitNode(formatCount(event.depth, 'block'))} deep
+            <Separator /> detected <Utc8DateTime timestamp={event.detectedAt} />
+            <Separator /> this node switched once
+          </Facts>
         </span>
       </div>
     </>
@@ -615,25 +617,25 @@ function ForkEvidence({ data }: { data: ReorgDetail }) {
               <span className="text-text-bright">{TIP_MARKS[2]}</span>
               <span className="text-text-dim">{unitNode(formatUtc8Time(event.detectedAt))}</span>
               <span className="text-text col-span-2 sm:col-span-1">
-                {(() => {
-                  const [taken, ...dropped] = stepNames([
-                    { number: event.newTipNumber, hash: event.newTipHash },
-                    ...orphanedBlocks,
-                  ]);
-                  return (
-                    <>
-                      the node switches to {taken} and drops {joined(dropped)}
-                    </>
-                  );
-                })()}
-                {/* the dot keeps with the dropped block's name (wave A's ask 5), quiet as the
+                <Facts>
+                  {(() => {
+                    const [taken, ...dropped] = stepNames([
+                      { number: event.newTipNumber, hash: event.newTipHash },
+                      ...orphanedBlocks,
+                    ]);
+                    return (
+                      <>
+                        the node switches to {taken} and drops {joined(dropped)}
+                      </>
+                    );
+                  })()}
+                  {/* the dot keeps with the dropped block's name (wave A's ask 5), quiet as the
                     label after it; the depth is a value, the line's reading ink, "depth" its label */}
-                <span className="text-text-dim">
-                  <Separator />
-                </span>{' '}
-                <NoBreak>
-                  <span className="text-text-dim">depth</span> {event.depth}
-                </NoBreak>
+                  <Separator mark={<span className="text-text-dim">·</span>} />
+                  <NoBreak>
+                    <span className="text-text-dim">depth</span> {event.depth}
+                  </NoBreak>
+                </Facts>
               </span>
             </li>
             {event.revertedByEvent && (

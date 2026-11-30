@@ -931,7 +931,7 @@ describe('a cluster’s newest objects on a phone (lane D4, PB-10)', () => {
     expect(held.querySelector('[data-line="holder"] [data-row-tag]')).toBeNull();
     expect(dottedItems(held.querySelector('[data-line="minted"]')!)).toEqual([
       'Face Blue',
-      'minted 2023-11-15\u00a0· #100',
+      'minted 2023-11-15 · #100',
     ]);
     const labels = Array.from(held.querySelectorAll('[data-role="figure-label"]'));
     expect(labels.map((l) => l.textContent)).toEqual(['held by', 'Face', 'minted']);

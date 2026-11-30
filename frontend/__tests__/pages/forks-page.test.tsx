@@ -85,9 +85,9 @@ describe('ForksPage', () => {
         .map((dd) => dd.textContent)
     ).toEqual([
       // re-pinned (A4 round 2): each count a unit, number and noun joined by a plain space
-      '1 time\u00a0· since 2025-08-01',
-      '1 uncle\u00a0· 1 one block later',
-      '1 of 1\u00a0· committed in a later block',
+      '1 time · since 2025-08-01',
+      '1 uncle · 1 one block later',
+      '1 of 1 · committed in a later block',
     ]);
     // BRIEF-roles-rest part G: a figure's note is quiet (R13), its values read in the reading ink:
     // the day the node's record starts and the uncle distance's count; "since", "one block later"

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { useDetailTier } from '@/components/ui/detail-tier';
 import { cn } from '@/lib/utils';
+import { unitNode } from '@/components/ui/units';
 
 interface SectionDisclosureBase {
   /** Its words, the summary a reader opens it by: what it holds ("Raw data", "Decoded fields"). */
@@ -64,7 +65,9 @@ export function SectionDisclosure({
       onToggle={onToggle && ((event) => onToggle(event.currentTarget.open))}
       className={cn('min-w-0', !inner && 'border-row-rule border-t pt-4', className)}
     >
-      <summary className={cn('text-small cursor-pointer', WORDS_INK[tier])}>{summary}</summary>
+      <summary className={cn('text-small cursor-pointer', WORDS_INK[tier])}>
+        {unitNode(summary)}
+      </summary>
       <div className={cn('min-w-0', inner ? 'mt-2' : 'text-small mt-4')}>{children}</div>
     </details>
   );

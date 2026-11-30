@@ -843,7 +843,7 @@ describe('Block board · second tier', () => {
     const proposals = screen.getByRole('heading', { name: 'Proposals' }).closest('section')!;
     // lane Q (closing P1-2): the heading counts every row it heads and their transactions' fates;
     // a block with no uncle reads as before
-    expect(await within(proposals).findByText('2 · both committed')).toBeInTheDocument();
+    expect(await within(proposals).findByText(fullText('2 · both committed'))).toBeInTheDocument();
   });
 
   // R6 (lane J): consensus does not check an uncle's timestamp; one that is not a date is stated

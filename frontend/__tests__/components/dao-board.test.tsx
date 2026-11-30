@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { seededAddress } from '@/__tests__/utils/ckb-address';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -310,9 +311,12 @@ describe('DaoBoard', () => {
     render(
       <DaoBoard statistics={stats} evidence={{ ...evidence, ar: { ...evidence.ar, year365 } }} />
     );
-    const line = screen.getByText(/365-day anchor/);
-    expect(line).toHaveTextContent(
-      '365-day anchor: block #3 · chain time 2025-10-29 18:32:50 UTC+8 · AR 1.0100000000000000 · observed span 365d'
+    // the whole line (lane C6's fix round: its facts are item boxes, the first one alone holding
+    // "365-day anchor")
+    const line = screen.getByText(
+      fullText(
+        '365-day anchor: block #3 · chain time 2025-10-29 18:32:50 UTC+8 · AR 1.0100000000000000 · observed span 365d · the last canonical block at or before the 365-day chain-time cutoff, behind “Compensation, last 365 days”'
+      )
     );
     expect(line).not.toHaveTextContent(/ ms|10100000000000000/);
     // Lane L: the anchor block is a link.
@@ -360,7 +364,7 @@ describe('DaoBoard', () => {
     expect(headings.map((h) => h.textContent)).toEqual([
       'How the Nervos DAO works',
       'The DAO script',
-      'The DAO field in every block header\u00a0· #5',
+      'The DAO field in every block header · #5',
     ]);
     for (const h of headings) expect(h).toHaveClass('text-body', 'text-text');
     // Lane L: the header's block is a link.
@@ -621,8 +625,18 @@ describe('DaoBoard hero (DAO-9, DAO-10; hierarchy v3 R11, R13)', () => {
     // depositorsChange24h, signed (−3 in the fixture), inline and quiet.
     expect(metric('Depositors')).toHaveTextContent(/^2 · −3 in 24 h$/);
     expect(metric('Deposits')).toHaveTextContent(/^2 · 2 withdrawals requested$/);
-    for (const label of ['Depositors', 'Deposits'])
-      expect(metric(label).querySelector('span')).toHaveClass('text-small', 'text-text-dim');
+    // re-pinned (lane C6's fix round): the figure and its note are the two facts of one run, the
+    // dot held to the figure and quiet, the note its own item, quiet
+    for (const label of ['Depositors', 'Deposits']) {
+      const facts = metric(label).querySelectorAll('[data-fact]');
+      expect(facts).toHaveLength(2);
+      expect(facts[0].querySelector('[data-separator] > span')).toHaveClass(
+        'text-small',
+        'text-text-dim'
+      );
+      expect(facts[0].querySelector('[data-separator] > span')).toHaveTextContent(/^·$/);
+      expect(facts[1].firstElementChild).toHaveClass('text-small', 'text-text-dim');
+    }
     // BRIEF-roles-rest part G: a metric's note is quiet (R13), its values read in the reading ink:
     // the day's change and the count; "in 24 h", "withdrawals" and "requested" stay quiet
     expect(inkOf(within(metric('Depositors') as HTMLElement).getByText('−3'))).toBe(READING);
@@ -842,7 +856,11 @@ describe('DaoBoard secondary issuance (DAO-7; hierarchy v3 R12)', () => {
     // wave A's ask 5 (one rule: the dot keeps with the word before it): the line wraps between its
     // three facts, each a flex item, so each dot closes the fact before it, inside it: a wrapped row
     // never opens with "·" (it opened "· for depositors" and "· burnt" at 390 and 768)
-    const facts = [...line.children].map((f) => f.textContent!.trim());
+    // re-pinned (lane C6's fix round): the three facts are the run's item boxes (one run, each fact
+    // whole where it fits), the depositors' parenthetical a run of its own inside its fact
+    const facts = [...line.querySelectorAll(':scope > [data-facts] > [data-fact]')].map((f) =>
+      f.textContent!.trim()
+    );
     expect(facts).toHaveLength(3);
     for (const f of facts) expect(f).not.toMatch(/^·/);
     expect(facts.slice(0, 2).every((f) => f.endsWith('·'))).toBe(true);
@@ -1218,7 +1236,7 @@ describe('DaoBoard how a deposit grows (DAO-8, DAO-9)', () => {
     stubCalculator();
     render(<DaoBoard statistics={stats} evidence={evidence} />);
     expect(grows()).not.toHaveTextContent(/anchor|observed span/);
-    expect(screen.getByText(/365-day anchor/).closest('[data-tier="2"]')).not.toBeNull();
+    expect(screen.getByText(fullText(/365-day anchor/)).closest('[data-tier="2"]')).not.toBeNull();
   });
 });
 
@@ -1393,11 +1411,15 @@ describe('DaoBoard when deposits can leave (DAO-14; hierarchy v3 V4)', () => {
     expect(under).toHaveClass('text-small');
     expect(inkOf(under)).toBe(READING);
     const [claimable, waiting] = Array.from(under.children);
-    // re-pinned (wave A's ask 5): the dot is held to the amount before it in a span of its own, so
-    // the count is found by its own words
+    // re-pinned exactly (wave A's ask 5; lane C6's fix round, S9: where the mark is, not "maybe"):
+    // each line is two facts, the dot closing the amount's, the count's whole and unmarked
+    const facts = (part: Element) =>
+      [...part.querySelectorAll('[data-fact]')].map((f) => f.textContent!.replace(/\s+/g, ' '));
+    expect(facts(claimable)).toEqual(['claimable now 400 CKB ·', '1 cell']);
+    expect(facts(waiting)).toEqual(['waiting for its window 500 CKB ·', '1 cell']);
     expect(inkOf(within(claimable as HTMLElement).getByText(/^1 cell$/))).toBe(READING);
     expect(inkOf(within(claimable as HTMLElement).getByText('400'))).toBe(BRIGHT);
-    expect(inkOf(within(waiting as HTMLElement).getByText(/1 cell/))).toBe(READING);
+    expect(inkOf(within(waiting as HTMLElement).getByText(fullText('1 cell')))).toBe(READING);
   });
 
   it('ends with one one-line caption and keeps the cycle notes, the epoch and the caveats in tier 2', () => {

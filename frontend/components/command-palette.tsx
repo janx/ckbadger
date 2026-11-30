@@ -15,7 +15,7 @@ import { SHORTCUT_HINTS } from '@/lib/shortcuts';
 import { isIdShaped, matchSitePages, type SitePage } from '@/lib/site-pages';
 import { cn } from '@/lib/utils';
 import { WELL_MATERIAL } from '@/components/ui/text-field';
-import { Separator } from '@/components/ui/units';
+import { Facts, Separator } from '@/components/ui/units';
 
 const GOTO_CHORD_TIMEOUT_MS = 1200;
 
@@ -356,11 +356,13 @@ export function CommandPalette() {
               data-testid="shortcuts-about"
               className="border-base-border text-text text-small border-t px-4 py-3 font-mono"
             >
-              <span title={`ckbadger ${resolveBuildVersion()}`}>
-                {`ckbadger ${releaseOf(resolveBuildVersion())}`}
-              </span>
-              {/* the dot keeps with the release before it (wave A's ask 5) */}
-              <Separator /> {zoned("the status line's clock is local time")}
+              <Facts>
+                <span title={`ckbadger ${resolveBuildVersion()}`}>
+                  {`ckbadger ${releaseOf(resolveBuildVersion())}`}
+                </span>
+                {/* the dot keeps with the release before it (wave A's ask 5) */}
+                <Separator /> {zoned("the status line's clock is local time")}
+              </Facts>
             </p>
           </>
         )}

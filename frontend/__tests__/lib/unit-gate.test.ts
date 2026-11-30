@@ -96,6 +96,15 @@ describe('the unit gate reads the AST exactly (self-tests)', () => {
     expect(scan(`<p>{unitNode(peak.date)}</p>`)).toEqual([]);
     // closedBy draws its string by unitText's parts, a separator held after it (lane C6)
     expect(scan(`<p>{closedBy(formatCount(n, 'cell'), '·')} next</p>`)).toEqual([]);
+    // a string child of a Facts run is drawn by the helper's parts (lane C6's fix round); a
+    // string inside an element of the run is the element's, read on its own
+    expect(scan(`<p><Facts>{formatCount(n, 'cell')}<Separator /> next</Facts></p>`)).toEqual([]);
+    expect(scan(`<p><Facts>a{x && <><Separator /> {formatUtc8Date(t)}</>}</Facts></p>`)).toEqual(
+      []
+    );
+    expect(
+      scan(`<p><Facts>a<Separator /> <b>{formatCount(n, 'cell')}</b></Facts></p>`)
+    ).toHaveLength(1);
     expect(scan(`<a title={formatUtc8DateTime(t)}>x</a>`)).toEqual([]);
     expect(scan(`<svg><text>{formatUtc8Date(t)}</text></svg>`)).toEqual([]);
     // a value computed for something else, not written as text here

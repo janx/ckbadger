@@ -28,6 +28,7 @@ import {
   WIDEST_TX_OUTPUT_SUMMARY,
   shortChars,
 } from '@/lib/list-bounds';
+import { Facts, Separator } from '@/components/ui/units';
 
 /**
  * The bars' track (readability F3-e, the coordinator's ruling): the heads write their ticks in
@@ -148,8 +149,14 @@ export function BlockTransactionsTable({
         </Link>
         <span className="text-text">
           {' '}
-          +{tx.proposalOrigin!.distance}
-          {tx.proposalOrigin!.uncle ? ' · uncle' : ''}
+          <Facts>
+            +{tx.proposalOrigin!.distance}
+            {tx.proposalOrigin!.uncle && (
+              <>
+                <Separator /> uncle
+              </>
+            )}
+          </Facts>
         </span>
       </span>
     );

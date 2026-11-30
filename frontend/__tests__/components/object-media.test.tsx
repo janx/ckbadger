@@ -343,9 +343,11 @@ it('keeps break-all to the raw URI lines; the readings and the notice break betw
   for (const head of screen.getAllByText(fullText(/^btcfs · /)))
     expect(breaksAll(head)).toBe(false);
   // the reading's units: "Bitcoin tx" with its id, and "inscription i0", each one NoBreak
-  const units = Array.from(reading.querySelectorAll(':scope > [data-nobreak]')).map(
-    (u) => u.textContent
-  );
+  // re-pinned (lane C6's fix round): the two are the facts of one run, each unit in its box, the
+  // dot after the first held to it
+  const units = Array.from(
+    reading.querySelectorAll(':scope > [data-facts] > [data-fact] > [data-nobreak]')
+  ).map((u) => u.textContent);
   expect(units).toEqual(['Bitcoin tx 0bfb6dd6b0…f15719', 'inscription i0']);
   expect(reading).toHaveTextContent(/^Bitcoin tx 0bfb6dd6b0…f15719 · inscription i0 ↗$/);
   expect(container.querySelector('figure')).not.toBeNull();
