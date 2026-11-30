@@ -306,21 +306,27 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
   });
 
   it('keeps a centred axis’s target without a number or a grid line in its gutter', () => {
+    const ticks = [1, 2, 3, 4, 5];
+    // the figure is one the kit draws on a page: its points inside its axis (fix round, READ-B6
+    // B7: the fixture's values 1 … 5 stood under an axis from 2, with no cap to cut them)
+    const values = points(601).map((p) => Number(p.values.h));
+    expect(Math.min(...values)).toBeGreaterThanOrEqual(ticks[0]);
+    expect(Math.max(...values)).toBeLessThanOrEqual(ticks[ticks.length - 1]);
     const { container } = render(
       <Chart
         {...base(601)}
         yDomain={undefined}
-        centred={{ ticks: { values: [2, 3, 4, 5, 6], step: 1 }, centre: 4 }}
-        referenceLines={[{ value: 4, label: 'target 4' }]}
+        centred={{ ticks: { values: ticks, step: 1 }, centre: 3 }}
+        referenceLines={[{ value: 3, label: 'target 3' }]}
       />
     );
     const gutter = gutterNumbers(container);
-    expect(gutter.map((t) => t.textContent)).toEqual(['2', '3', '5', '6']);
+    expect(gutter.map((t) => t.textContent)).toEqual(['1', '2', '4', '5']);
     const svg = plot();
-    const y4 = (() => {
+    const y3 = (() => {
       const top = Number(svg.getAttribute('data-plot-top'));
       const bottom = Number(svg.getAttribute('data-plot-bottom'));
-      return bottom - ((4 - 2) / 4) * (bottom - top);
+      return bottom - ((3 - 1) / 4) * (bottom - top);
     })();
     // the grid's lines: none at the target, where its dashed line is
     const grid = [...container.querySelectorAll('line')].filter(
@@ -329,7 +335,7 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
     expect(
       grid.some(
         (l) =>
-          Math.abs(Number(l.getAttribute('y1')) - y4) < 0.01 && !l.closest('[data-reference-line]')
+          Math.abs(Number(l.getAttribute('y1')) - y3) < 0.01 && !l.closest('[data-reference-line]')
       )
     ).toBe(false);
   });
