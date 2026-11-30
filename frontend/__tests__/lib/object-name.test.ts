@@ -41,6 +41,31 @@ describe('an object’s number and name, one writer', () => {
       expect(() => sporeObjectNumber(bad, 'spore 0xabc')).toThrow(/^spore 0xabc: /);
   });
 
+  // the agent Markdown view runs the writer in the embedded QuickJS runtime, whose
+  // `toLocaleString` groups nothing: measured on the lane's own build, "# Nervape #2730" where the
+  // page writes "Nervape #2,730". The writer groups its digits itself, whatever the locale does.
+  it('groups the digits itself, the same with no locale grouping in the runtime', () => {
+    const bigint = vi.spyOn(BigInt.prototype, 'toLocaleString').mockImplementation(function (
+      this: bigint
+    ) {
+      return this.toString();
+    });
+    const number = vi.spyOn(Number.prototype, 'toLocaleString').mockImplementation(function (
+      this: number
+    ) {
+      return String(this);
+    });
+    try {
+      expect(sporeObjectName('Nervape', '2730', 'x')).toBe('Nervape #2,730');
+      expect(sporeObjectNumber('-1234567', 'x')).toBe('#-1,234,567');
+      expect(mnftTokenName('Class A', 1400)).toBe('Class A #1,400');
+      expect(mnftTokenNumber(4_294_967_295)).toBe('#4,294,967,295');
+    } finally {
+      bigint.mockRestore();
+      number.mockRestore();
+    }
+  });
+
   it('names a Spore by its collection and number; with no number, as its page did', () => {
     expect(sporeObjectName('Nervape', '2730', 'x')).toBe('Nervape #2,730');
     expect(sporeObjectName('Cellula BitCell', '3066', 'x')).toBe('Cellula BitCell #3,066');

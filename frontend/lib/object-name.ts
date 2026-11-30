@@ -9,13 +9,16 @@
  *
  * Pure text, no page module: the agent renderer imports it.
  */
+import { groupDigits } from '@/lib/exact-integer';
 
 /**
  * An object's number, "#2,730": grouped as the site writes every number after a "#", exact at any
- * size (a Spore's is a 64-bit integer).
+ * size (a Spore's is a 64-bit integer). Its digits are grouped as string work (`groupDigits`), not
+ * by the runtime's locale: the agent Markdown view runs this in an embedded runtime whose
+ * `toLocaleString` groups nothing (lane D6 measured "# Nervape #2730" on its own build).
  */
 export function objectNumber(n: bigint): string {
-  return `#${n.toLocaleString('en-US')}`;
+  return n < BigInt(0) ? `#-${groupDigits((-n).toString())}` : `#${groupDigits(n.toString())}`;
 }
 
 /** An object of a collection by its number: "Nervape #2,730", "Non-Fungible Santa Claus #276". */
