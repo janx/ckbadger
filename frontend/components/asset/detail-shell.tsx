@@ -106,7 +106,9 @@ export function AssetDetailShell({
           id={lede ? titleId : undefined}
           className="text-text-bright text-entity max-md:text-index min-w-0 break-words font-medium"
         >
-          {title}
+          {/* drawn as DetailLayout draws its h1: an object's number one unit with its name's last
+              character (lane D6's fix round, READ-D6 D5) */}
+          {unitNode(title)}
         </h1>
         {status}
       </div>

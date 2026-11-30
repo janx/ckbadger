@@ -299,8 +299,10 @@ describe('an m-NFT class’s page: a row names this class’s object, as its lis
     const lines = [...document.querySelectorAll('[data-role="participant"]')] as HTMLElement[];
     expect(lines).toHaveLength(2);
     for (const line of lines) {
-      const name = within(line).getByRole('link', { name: 'Non-Fungible Santa Claus #276' });
+      const name = within(line).getByRole('link', { name: 'Non-Fungible Santa Claus\u00a0#276' });
       expect(name).toHaveAttribute('href', expect.stringContaining(`${CLASS}00000114`));
+      // lane D6's fix round (READ-D6 D5): its number one unit with the name's last character
+      expect(name.querySelector('[data-nobreak]')?.textContent).toBe('s\u00a0#276');
       // no other class's object is named, and nothing opens them in place
       expect(line.querySelectorAll('a[href*="/objects/"]')).toHaveLength(1);
       expect(within(line).queryByRole('button', { name: /more objects/ })).toBeNull();
@@ -319,7 +321,7 @@ describe('an m-NFT class’s page: a row names this class’s object, as its lis
   // one noun and its number; a phone's line keeps the number alone (the page's title names it)
   it('names a class’s token "m-NFT #7" where the class has no name, its number alone on a phone', () => {
     const o = classObject(CLASS, 7, 1) as Extract<ItemDelta, { kind: 'object' }>;
-    expect(mnftItemName(null, o)).toBe('m-NFT #7');
+    expect(mnftItemName(null, o)).toBe('m-NFT\u00a0#7');
     expect(mnftItemName(null, o, 'number')).toBe('#7');
     expect(mnftItemName('Non-Fungible Santa Claus', o, 'number')).toBe('#7');
     expect(() => mnftItemName('X', { ...o, tokenIndex: undefined })).toThrow(
@@ -718,7 +720,7 @@ describe('an object’s own page: its rows lead with the object (S8)', () => {
     await screen.findByText('Transferred');
     const giver = document.querySelector('[data-role="participant"]') as HTMLElement;
     expect(
-      within(giver).getByRole('link', { name: 'Non-Fungible Santa Claus #276' })
+      within(giver).getByRole('link', { name: 'Non-Fungible Santa Claus\u00a0#276' })
     ).toHaveAttribute('href', expect.stringContaining(TOKEN_ID));
   });
 

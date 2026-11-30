@@ -113,12 +113,13 @@ export interface ChartDefinition {
   /** Four related charts, as on the ChartDetail board (CH-28). */
   related: readonly string[];
   /**
-   * Lane X (the closing review's P1-5; the owner's ruling (b) on board 3, ask 6, for this page
-   * alone): the chart page draws its figures by pixel column where they hold more points than the
-   * plot has columns (`Chart`'s `dense`): each column's exact range a band, a line through the
-   * columns' lower medians. The index tile and the related charts' tiles never do. `band` says what
-   * a column's band runs between, in the page's words for each of its figures (the help reads it:
-   * fix round, X7).
+   * Lane X (the closing review's P1-5; the owner's ruling (b) on board 3, ask 6): the chart page
+   * draws its figures by pixel column where every column of the plot holds at least four points
+   * (`Chart`'s `dense`, `drawnByColumn`: lane B6): each column's exact range a band, a line through
+   * the columns' lower medians; elsewhere point by point. Epoch length, and (lane B6, board 11, ask
+   * 4) Uncle rate, Block time and CKB moved. The index tile and the related charts' tiles never do.
+   * `band` says what a column's band runs between, in the page's words for each of its figures (the
+   * help reads it: fix round, X7).
    */
   denseColumns?: { band: string };
 }
@@ -190,6 +191,8 @@ export const CHARTS: readonly ChartDefinition[] = [
     evidenceLabel: 'Activities',
     queryKey: 'chart-ckb-volume',
     fetch: api.getCkbVolumeChart,
+    // drawn by column where every column of the plot holds four days or more (lane B6)
+    denseColumns: { band: 'from its day of the least CKB moved to its day of the most' },
     related: ['transaction-count', 'activity-volume', 'capacity-turnover-ratio', 'hodl-wave'],
   },
   {
@@ -646,6 +649,8 @@ export const CHARTS: readonly ChartDefinition[] = [
     evidenceLabel: 'Blocks',
     queryKey: 'chart-uncle-rate',
     fetch: api.getUncleRateChart,
+    // drawn by column where a column holds four days or more (lane B6)
+    denseColumns: { band: 'from its day of the lowest rate to its day of the highest' },
     related: ['hash-rate', 'difficulty', 'block-time-distribution', 'miner-address-distribution'],
   },
   {
@@ -682,6 +687,8 @@ export const CHARTS: readonly ChartDefinition[] = [
     evidenceLabel: 'Blocks',
     queryKey: 'chart-average-block-time',
     fetch: api.getAverageBlockTimeChart,
+    // drawn by column where a column holds four days or more (lane B6)
+    denseColumns: { band: 'from its day of the shortest average to its day of the longest' },
     related: ['block-time-distribution', 'epoch-time-length', 'hash-rate', 'difficulty'],
   },
   {

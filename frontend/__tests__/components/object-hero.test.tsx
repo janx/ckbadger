@@ -16,13 +16,12 @@ import { sporeCellVersionsProducer } from '@/__tests__/msw/fixtures/item-produce
 import type { ItemCellVersionRow } from '@/lib/api';
 import { madeBy } from '@/__tests__/utils/version-made';
 
-/** The cell's life sentence as it reads (polish lane L's fix round, READ-L L7: its figures are drawn). */
+/**
+ * The cell's life sentence as it reads (polish lane L's fix round, READ-L L7: its figures are
+ * drawn); it draws its own paragraph (polish lane D6, D6-3), or nothing where it has nothing to say.
+ */
 function said(versions: readonly ItemCellVersionRow[], noun: 'object' | 'token'): string {
-  const { container, unmount } = render(
-    <p>
-      <CellLifeSentence versions={versions} noun={noun} />
-    </p>
-  );
+  const { container, unmount } = render(<CellLifeSentence versions={versions} noun={noun} />);
   const text = container.textContent ?? '';
   unmount();
   return text;
@@ -199,7 +198,11 @@ describe('the cell’s life in one sentence, in the state it is in', () => {
       isLive: false,
       ...over,
     });
-  it('says the live cell holds its CKB, and what minting held, over its one move', () => {
+  // Re-pinned on purpose (polish lane D6, D6-3; board 12, ask 3, ruled as recommended): a live
+  // cell's CKB is the head's fact, "CKB held in its cell", exact, its occupied and free parts beside
+  // it (lane Z, Z6); the sentence said it again in the summary form ("holds 221.99 CKB" under
+  // "221.99997729 CKB"). It says only how the cell changed: what minting held, and since.
+  it('says what minting held, over its one move, and not what the live cell holds', () => {
     const a = v({
       capacity: '30700000000',
       occupiedCapacity: '30700000000',
@@ -213,41 +216,92 @@ describe('the cell’s life in one sentence, in the state it is in', () => {
       isLive: true,
     });
     expect(said([a, b], 'object')).toBe(
-      'The object’s cell holds 320 CKB. At minting it held 307 CKB, its lock 53 bytes; after 1 move its lock is 66 bytes.'
+      'At minting it held 307 CKB, its lock 53 bytes; after 1 move its lock is 66 bytes.'
     );
+  });
+
+  // lane D6's fix round (READ-D6 D4): the paragraph's reading classes are its own and hold; the
+  // m-NFT page's looser form adds its margin and its line height, and keeps both (a caller's class
+  // merged before `text-body` lost `leading-relaxed`)
+  it('draws its paragraph in its own reading classes, the loose form with its line height', () => {
+    const versions = [
+      v({ capacity: '20000000000', occupiedCapacity: '20000000000', isLive: false }),
+      v({ capacity: '20000000000', occupiedCapacity: '20000000000', isLive: true }),
+    ];
+    const { container, unmount } = render(<CellLifeSentence versions={versions} noun="object" />);
+    const plain = container.querySelector('p[data-role="history-sentence"]')!;
+    expect(plain.className.split(' ').sort()).toEqual(['max-w-measure', 'text-body', 'text-text']);
+    unmount();
+    const loose = render(<CellLifeSentence versions={versions} noun="token" loose />);
+    const p = loose.container.querySelector('p[data-role="history-sentence"]')!;
+    expect(p.className.split(' ').sort()).toEqual([
+      'leading-relaxed',
+      'max-w-measure',
+      'mb-4',
+      'text-body',
+      'text-text',
+    ]);
+  });
+
+  // D6-3: a cell that never changed has no change to say; what it holds is the head's
+  it('says nothing of a live cell that is its minting cell: its CKB is the head’s fact', () => {
+    const { container } = render(
+      <CellLifeSentence
+        versions={[v({ capacity: '22199997729', occupiedCapacity: '11500000000', isLive: true })]}
+        noun="object"
+      />
+    );
+    expect(container).toBeEmptyDOMElement();
     expect(
       said([v({ capacity: '13400000000', occupiedCapacity: '13300000000', isLive: true })], 'token')
-    ).toBe('The token’s cell holds 134 CKB, 133 of it occupied by its bytes.');
+    ).toBe('');
+  });
+
+  // D6-3: over several versions of a live cell, no figure of the present: neither the held CKB
+  // (exact in the head, summary here) nor its occupied or free part
+  it('never writes a live cell’s present CKB or its parts, over several versions', () => {
+    const versions = [
+      v({ capacity: '20000000000', occupiedCapacity: '20000000000', isLive: false }),
+      v({ capacity: '22199997729', occupiedCapacity: '11500000000', isLive: true }),
+    ];
+    const text = said(versions, 'object');
+    expect(text).toBe('At minting it held 200 CKB; it has moved 1 time since.');
+    expect(text).not.toMatch(/holds|221\.99|115|106\.99|occupied|free/);
   });
 
   // Polish lane L (6.1; R5: prose writes the summary form): the sentence cuts a figure, never
   // rounds it; the exact values stand in the versions' titles beneath it.
+  // Re-pinned on purpose (D6-3): a consumed cell, whose figures the head no longer states (it holds
+  // nothing now), keeps them; a live cell's are the head's
   it('writes its figures in the summary form, cut (lane L, 6.1)', () => {
     expect(
       said(
-        [v({ capacity: '22899997627', occupiedCapacity: '22800000000', isLive: true })],
+        [v({ capacity: '22899997627', occupiedCapacity: '22800000000', isLive: false })],
         'object'
       )
-    ).toBe('The object’s cell holds 228.99 CKB, 228 of it occupied by its bytes.');
+    ).toBe(
+      'The object’s cell held 228.99 CKB, 228 of it occupied by its bytes, when it was consumed.'
+    );
   });
 
   // polish lane L's fix round (READ-L L7): the sentence never says two figures that print alike
   // differ ("holds 1,000 CKB, 1,000 of it occupied" for a cell with 0.5 CKB free): where they print
   // alike it says the free part; and every figure is drawn, its exact value in its title
+  // Re-pinned on purpose (D6-3): said of a consumed cell, the one state whose figures it writes
   it('says the free part where the held and occupied figures print alike, each figure drawn', () => {
     const one = (capacity: string, occupied: string) => [
-      v({ capacity, occupiedCapacity: occupied, isLive: true }),
+      v({ capacity, occupiedCapacity: occupied, isLive: false }),
     ];
     expect(said(one('100050000000', '100000000000'), 'object')).toBe(
-      'The object’s cell holds 1,000 CKB, 0.5 of it free.'
+      'The object’s cell held 1,000 CKB, 0.5 of it free, when it was consumed.'
     );
     expect(said(one('31900001000', '31900000000'), 'token')).toBe(
-      'The token’s cell holds 319 CKB, 0.00001 of it free.'
+      'The token’s cell held 319 CKB, 0.00001 of it free, when it was consumed.'
     );
     render(
-      <p data-testid="life">
+      <div data-testid="life">
         <CellLifeSentence versions={one('100050000000', '100000000000')} noun="object" />
-      </p>
+      </div>
     );
     const figures = screen.getByTestId('life').querySelectorAll('[data-ckb-amount]');
     expect(figures).toHaveLength(2);
@@ -286,10 +340,11 @@ describe('the cell’s life in one sentence, in the state it is in', () => {
     ).toBe('The token’s cell held 134 CKB, 133 of it occupied by its bytes, when it was consumed.');
   });
 
-  it('says two growths over two moves as what minting held and what now holds, no difference', () => {
+  // re-pinned on purpose (D6-3): what the live cell now holds is the head's, not the sentence's
+  it('says two growths over two moves as what minting held and the part now, no difference', () => {
     const versions = [cell(307, 53), cell(313, 59), cell(320, 66, { isLive: true })];
     expect(said(versions, 'object')).toBe(
-      'The object’s cell holds 320 CKB. At minting it held 307 CKB, its lock 53 bytes; after 2 moves its lock is 66 bytes.'
+      'At minting it held 307 CKB, its lock 53 bytes; after 2 moves its lock is 66 bytes.'
     );
     // no figure the page subtracted: neither 13 CKB nor 13 bytes, nor either step's 6 or 7
     expect(said(versions, 'object')).not.toMatch(/\b(13|6|7)\b/);
@@ -297,8 +352,9 @@ describe('the cell’s life in one sentence, in the state it is in', () => {
 
   it('says moves that changed no part of the cell by their count alone', () => {
     const versions = [cell(320, 53), cell(320, 53), cell(320, 53, { isLive: true })];
+    // re-pinned on purpose (D6-3): "The object’s cell holds 320 CKB." was the head's fact again
     expect(said(versions, 'object')).toBe(
-      'The object’s cell holds 320 CKB. At minting it held 320 CKB; it has moved 2 times since.'
+      'At minting it held 320 CKB; it has moved 2 times since.'
     );
     const gone = [cell(320, 53), cell(320, 53)];
     expect(said(gone, 'token')).toBe(
@@ -312,11 +368,14 @@ describe('the cell’s life in one sentence, in the state it is in', () => {
 // image in a Bitcoin inscription", more than the page knows. It says what CKB holds (the record, in
 // a CKB cell) and that the cell names an inscription for its image; a tier whose content is in CKB
 // cells keeps "fully on-chain"; the off-chain tiers say where the record points, as they did.
-it('says a BTC+CKB object’s cell names its inscription, and claims on-chain only for CKB content', () => {
+// Re-pinned on purpose (polish lane D6, D6-2; board 12, ask 2, ruled as recommended): with no count
+// ("names a Bitcoin inscription" was untrue of a picture a decoder draws from two inscriptions), in
+// the tier's one set of words (`lib/composition-words.ts`)
+it('says a BTC+CKB object’s cell names its image on Bitcoin, and claims on-chain only for CKB content', () => {
   expect(COMPOSITION_SENTENCES.btc_ckb).toBe(
-    'Its record lives in a CKB cell, which names a Bitcoin inscription for its image.'
+    'Its record lives in a CKB cell, which names its image on Bitcoin.'
   );
-  expect(COMPOSITION_SENTENCES.btc_ckb).not.toMatch(/on-chain|its image in/i);
+  expect(COMPOSITION_SENTENCES.btc_ckb).not.toMatch(/on-chain|its image in|inscription/i);
   expect(COMPOSITION_SENTENCES.pure_ckb).toBe(
     'Fully on-chain: its record and its content both live in CKB cells.'
   );
@@ -621,18 +680,12 @@ it('holds the semicolon to the count before it in the cell’s sentence', () => 
     isLive: true,
     anatomy: { capacityBytes: 8, lockBytes: 66, typeBytes: 65, dataBytes: 181 },
   });
-  const { container } = render(
-    <p>
-      <CellLifeSentence versions={[minted, moved]} noun="object" />
-    </p>
-  );
+  const { container } = render(<CellLifeSentence versions={[minted, moved]} noun="object" />);
   const units = [...container.querySelectorAll('[data-nobreak]')].map((u) => u.textContent);
   expect(units.map((u) => u!.replace(/\s/g, ' '))).toContain('53 bytes;');
   // with no part changed, what minting held keeps the ";" (moves alone are told)
   const same = render(
-    <p>
-      <CellLifeSentence versions={[minted, { ...moved, anatomy: minted.anatomy }]} noun="object" />
-    </p>
+    <CellLifeSentence versions={[minted, { ...moved, anatomy: minted.anatomy }]} noun="object" />
   );
   expect(
     [...same.container.querySelectorAll('[data-nobreak]')].some((u) => /CKB;$/.test(u.textContent!))

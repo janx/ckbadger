@@ -57,6 +57,7 @@ import { createdTime } from '@/lib/created-time';
 import { eventHeadword, eventWord } from '@/lib/event-words';
 import { useFromMd } from '@/hooks/useFromMd';
 import { fontPx, phoneHead, textPx } from '@/lib/type-metrics';
+import { sporeObjectName, sporeObjectNumber } from '@/lib/object-name';
 
 // Consistency round C11 (Main.dc.html): twenty objects a page.
 const NEWEST = 20;
@@ -73,14 +74,13 @@ function genesVary(n: number): string {
 
 /**
  * An object's number in its collection, else its short id at the size of where it stands (U-09):
- * the row's key, as the board; a label on the gel.
+ * the row's key, as the board; a label on the gel. The number is written by the one writer of an
+ * object's number, its page title's (polish lane D6, D6-1): every integer the API sends, a negative
+ * among them (it threw "invalid object number -5").
  */
 function objectName(number: string | null, sporeId: string, size: ShortSize): string {
   if (number === null) return shortenHash(sporeId, size);
-  if (!/^(0|[1-9]\d*)$/.test(number))
-    throw new Error(`${sporeId}: invalid object number ${number}`);
-  // an object's number in its collection (not a block height)
-  return '#' + BigInt(number).toLocaleString('en-US');
+  return sporeObjectNumber(number, `spore ${sporeId}`);
 }
 
 /** An owner's lock beside its address, or null where none is written (B4). */
@@ -279,6 +279,12 @@ function ClusterObjectPhoneRow({
 export interface CollectionObjectsProps {
   id: string;
   title: string;
+  /**
+   * The cluster's own name, null where it has none: a row's title names its object as the object's
+   * page does, by the one writer (`sporeObjectName`; polish lane D6, D6-1), never "Unnamed
+   * collection #7" where the page says "Object #7".
+   */
+  collectionName: string | null;
   insights: CollectionInsights;
   tier?: CompositionTier;
 }
@@ -323,7 +329,13 @@ export function CollectionObjects(props: CollectionObjectsProps) {
   return <ScopedCollectionObjects key={props.id} {...props} />;
 }
 
-function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObjectsProps) {
+function ScopedCollectionObjects({
+  id,
+  title,
+  collectionName,
+  insights,
+  tier,
+}: CollectionObjectsProps) {
   const [row, setRow] = useState<string | null>(null);
   // below md (where the table's one line per object needs the room) the phone-rows board's item row
   const fromMd = useFromMd();
@@ -643,7 +655,15 @@ function ScopedCollectionObjects({ id, title, insights, tier }: CollectionObject
                             key={item.sporeId}
                             role="row"
                             title={[
-                              `${title} ${name}`,
+                              // the object as its page titles it, by the one writer (D6-1); one with
+                              // no number, its collection and its short id, as the row shows it
+                              item.number === null
+                                ? `${title} ${name}`
+                                : sporeObjectName(
+                                    collectionName,
+                                    item.number,
+                                    `spore ${item.sporeId}`
+                                  ),
                               item.sporeId,
                               ...genes,
                               owner,

@@ -101,6 +101,7 @@ export const objectGeneticsProducer = {
   },
   dnaHex: '0x01',
   number: '18446744073709551614',
+  idText: null,
 } satisfies ObjectGenetics;
 export const collectionInsightsProducer = {
   calendarAnchor: null,

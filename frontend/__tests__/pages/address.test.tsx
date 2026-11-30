@@ -2187,6 +2187,11 @@ describe('Address · consistency round (C13, C14)', () => {
     const holdings = screen.getByRole('heading', { name: 'Holdings' }).closest('section')!;
     const comp = within(holdings).getByRole('group', { name: 'Object composition' });
     expect(comp).toHaveTextContent('11 of 14 fully on-chain');
+    // polish lane D6, D6-2 (board 12, ask 2): where the parts live, in the BTC+CKB tier's one set of
+    // words (it said "records in CKB cells; pictures in CKB cells or Bitcoin inscriptions")
+    expect(comp).toHaveTextContent(
+      '11 of 14 fully on-chain · records live in CKB cells; their images do too, or are named on Bitcoin'
+    );
     expect(
       [...comp.querySelectorAll('li')].map((li) => [
         li.dataset.tier,

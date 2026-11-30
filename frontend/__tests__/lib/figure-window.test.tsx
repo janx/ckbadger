@@ -11,6 +11,7 @@ import {
   dayWindow,
   hourWindow,
   blocksWindow,
+  countWindowWords,
   windowWords,
 } from '@/lib/figure-window';
 
@@ -67,5 +68,35 @@ describe('a figure does not type-check without its window', () => {
     );
     expect(figure.props).not.toHaveProperty('window');
     expect(vital.props).not.toHaveProperty('window');
+  });
+});
+
+// Lane A6 (its second fix round wrote these words in lib/activity-runs.ts as a second
+// `windowWords`; the fourth, READ-A6 A5, moved them here, one module for a window's words, under a
+// name of their own): the window a COUNT is taken over (the home feed's routine row), not a
+// figure's. A window of some length is said in the site's one duration form, cut ("in 56m 7s"); a
+// window of no length (one block, or blocks of one time) in blocks, the one exact unit there is
+// ("in 1 block"): its rows fell in one block's interval, not in no time (the duration form's "0ms"
+// was a false precision). The figure's words are untouched.
+describe('countWindowWords: the window a count is taken over, in words', () => {
+  it('says a window of some length in the duration form, and one of no length in blocks', () => {
+    expect(countWindowWords({ ms: 3_367_400, blocks: 9 })).toBe('in 56m 7s');
+    expect(countWindowWords({ ms: 8000, blocks: 2 })).toBe('in 8s');
+    expect(countWindowWords({ ms: 0, blocks: 1 })).toBe('in 1 block');
+    expect(countWindowWords({ ms: 0, blocks: 2 })).toBe('in 2 blocks');
+  });
+
+  it('refuses a window of no length in no block, or of some length in one block', () => {
+    expect(() => countWindowWords({ ms: 0, blocks: 0 })).toThrow(
+      'a window of 0 ms in 0 blocks is no window'
+    );
+    expect(() => countWindowWords({ ms: 5, blocks: 1 })).toThrow(
+      'a window of 5 ms in 1 block is no window'
+    );
+  });
+
+  it('is not the figure’s window: a figure’s blocks are the last ones up to the tip', () => {
+    expect(countWindowWords({ ms: 0, blocks: 600 })).toBe('in 600 blocks');
+    expect(windowWords(blocksWindow(600))).toBe('over the last 600 blocks');
   });
 });

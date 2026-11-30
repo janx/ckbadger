@@ -56,6 +56,7 @@ import {
 import { RowTag } from '@/components/ui/row-tag';
 import { formatCount, countNoun } from '@/lib/format-count';
 import type { CompositionTier } from '@/lib/asset-utils';
+import { BTC_CKB_WORDS } from '@/lib/composition-words';
 import { collectionFeedHeadline } from '@/lib/feed-headlines';
 import { readErrorText } from '@/lib/read-error';
 import { IdentityPositioning, type IdentityStandard } from '@/components/identity/identity-header';
@@ -124,8 +125,10 @@ function CollectionLede({
                   <CompositionBadge tier={only} size="sm" />
                   {only === 'btc_ckb' || only === 'pure_ckb' ? ':' : '.'}
                 </NoBreak>
+                {/* the BTC+CKB tier in its one set of words, the object page's (polish lane D6,
+                    D6-2: it said "its picture in a Bitcoin inscription") */}
                 {only === 'btc_ckb'
-                  ? ' its record in a CKB cell, its picture in a Bitcoin inscription.'
+                  ? ` ${BTC_CKB_WORDS.one}.`
                   : only === 'pure_ckb'
                     ? ' its record and its content in CKB cells.'
                     : ''}
@@ -864,6 +867,7 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
             <CollectionObjects
               id={id}
               title={title}
+              collectionName={cluster.data?.name ?? null}
               insights={insights.data}
               tier={object?.composition?.tier}
             />

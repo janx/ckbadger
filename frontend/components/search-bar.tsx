@@ -16,6 +16,7 @@ import { fontPx, textPx } from '@/lib/type-metrics';
 import { SEARCH_PLACEHOLDER, SEARCH_PLACEHOLDER_SHORT } from '@/lib/header-fit';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
 import { Comment } from '@/components/ui/comment';
+import { unitText } from '@/components/ui/units';
 import { WELL_MATERIAL } from '@/components/ui/text-field';
 
 interface SearchBarProps {
@@ -451,7 +452,9 @@ export function SearchBar({ className, variant = 'default' }: SearchBarProps) {
                           data-testid="search-row-title"
                           className="min-w-0 flex-1 font-medium [overflow-wrap:anywhere]"
                         >
-                          {row.title}
+                          {/* drawn by the units' one drawer: an object's number one unit with its
+                              name's last character (lane D6's fix round, READ-D6 D5) */}
+                          {unitText(row.title)}
                         </span>
                         <span className="bg-base-elevated text-text-dim text-small shrink-0 px-2 py-0.5 font-mono">
                           {row.kind}

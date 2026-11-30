@@ -55,6 +55,7 @@ import { TraitText } from '@/components/asset/trait-text';
 import { formatCount, countNoun, groupCount } from '@/lib/format-count';
 import { ShortId } from '@/components/ui/short-id';
 import { unitText } from '@/components/ui/units';
+import { sporeObjectNumber } from '@/lib/object-name';
 
 /**
  * The gene tables' columns (readability F3-e), the 13 px cells at 0.6 em a glyph and the 16 px
@@ -292,15 +293,30 @@ export function ObjectGeneticsView({
   const words = dnaWords(evidence, subject, tier, description);
   const among = collectionName ?? 'its collection';
   const values = new Map(cached.traits.map((t) => [t.name, t.value]));
+  // the content's id as the page states it (lane D6's fix round, READ-D6 D3): a number in the one
+  // form the title writes it, "#2,730" (it read "number 2730" under "Nervape #2,730"); an id the
+  // content states as text is no number and is quoted as stated, whole at any width (since the
+  // route sends it apart, nothing else on the page states it); no id, nothing
+  if (evidence.number !== null && evidence.idText !== null)
+    throw new Error(`${subject}: its content's id is stated as a number and as text`);
+  const counts = `${formatCount(layout.bytes.length, 'byte')} · ${formatCount(geneNames.length, 'gene')}`;
+  const args =
+    evidence.number !== null ? (
+      `${counts} · ${sporeObjectNumber(evidence.number, subject)}`
+    ) : evidence.idText !== null ? (
+      <>
+        {unitText(counts)}
+        {' · id '}
+        <span className="[overflow-wrap:anywhere]">“{evidence.idText}”</span>
+      </>
+    ) : (
+      counts
+    );
   return (
     <section aria-labelledby="h-dna" className="min-w-0 space-y-3">
       {/* Rubbing × Song print, phase 5 (A13): the DNA, run on its size, its genes and its
             number; the section is named by it, args and all. */}
-      <PromptHeading
-        id="h-dna"
-        command="DNA"
-        args={`${formatCount(layout.bytes.length, 'byte')} · ${formatCount(geneNames.length, 'gene')}${evidence.number !== null ? ` · number ${evidence.number}` : ''}`}
-      />
+      <PromptHeading id="h-dna" command="DNA" args={args} />
       {cached.status === 'pending' && (
         <p role="status" className="text-text">
           Decode pending · awaiting DOB execution.

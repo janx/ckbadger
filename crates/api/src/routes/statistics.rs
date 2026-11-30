@@ -1709,9 +1709,10 @@ fn knowledge_size_from_u(
 /// - `dao_capacity`: Σ capacity of the same live DAO cells, for context; its
 ///   occupied part is inside `knowledge`, so it is not a part of the split.
 /// - `dao_withdrawing`: Σ capacity of the phase-1 withdraw-request cells among
-///   them, the part of `dao_capacity` on its way out (the home page's "in DAO
-///   cells, … of it withdrawing"); the phase-0 deposit cells are the rest, and
-///   a row whose two do not make `dao_capacity` is an error.
+///   them, the part of `dao_capacity` on its way out (the home page's "… in
+///   withdrawing cells"); the phase-0 deposit cells are the rest (its "… in
+///   deposit cells"), and a row whose two do not make `dao_capacity` is an
+///   error.
 ///
 /// The block (`block_number`) is the one the indexer computed the DAO
 /// aggregate at; C, S and U are stored in that same aggregate row, so the

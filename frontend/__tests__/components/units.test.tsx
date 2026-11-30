@@ -7,6 +7,7 @@ import { render } from '@testing-library/react';
 import { NoteCount, Separated, unitText, unitNode } from '@/components/ui/units';
 import { formatCount } from '@/lib/format-count';
 import { formatBlockNumber } from '@/lib/format-block';
+import { numberedObjectName } from '@/lib/object-name';
 import { shortenAddress, shortenHash, shortenOutpoint, type ShortSize } from '@/lib/shorten';
 
 /**
@@ -216,6 +217,55 @@ describe('unitText: the units a composed string carries', () => {
   });
 });
 
+/**
+ * Lane D6's fix round (READ-D6 D5): an object's name and its number, as the one writer joins them
+ * (`numberedObjectName`: a no-break space, then `objectNumber`'s "#2,730"). The no-break space alone
+ * held the number only while the name's last word and the number fitted a line: measured in Chrome
+ * under the cell line's `overflow-wrap: anywhere`, "ckb1q3s56s9gdcdjn285mrvnh8em8y⍽#0" at 360 broke
+ * inside the number ("…em8y #" / "0"), at other widths before its "#", "#5" / ",996,749" inside a
+ * grouped number. The unit is the name's last character, the space and the number: the line breaks
+ * before that character at the latest, and nothing in the text changes.
+ */
+describe('unitText: an object’s number, held to the last character of its name', () => {
+  it('holds the number with the last character of the name the writer joined it to', () => {
+    const { whole, container } = units('This cell is Nervape\u00a0#2,730');
+    expect(whole).toEqual(['e\u00a0#2,730']);
+    expect(container.textContent).toBe('This cell is Nervape\u00a0#2,730');
+    expect(units(numberedObjectName('ckb1q3s56s9gdcdjn285mrvnh8em8y', BigInt(0))).whole).toEqual([
+      'y\u00a0#0',
+    ]);
+    expect(units(numberedObjectName('Genes', BigInt('18446744073709551614'))).whole).toEqual([
+      's\u00a0#18,446,744,073,709,551,614',
+    ]);
+    expect(units(numberedObjectName('Genes', BigInt(-5))).whole).toEqual(['s\u00a0#-5']);
+    expect(units('Nervos CKB 主网「Lina」1116 限量版纪念卡\u00a0#43').whole).toEqual([
+      '卡\u00a0#43',
+    ]);
+  });
+
+  it('holds a whole character: its marks, its joined pieces, a flag', () => {
+    expect(units('Cafe\u0301\u00a0#7').whole).toEqual(['e\u0301\u00a0#7']);
+    expect(units('Dev 👩\u200d💻\u00a0#7').whole).toEqual(['👩\u200d💻\u00a0#7']);
+    expect(units('Thumbs 👍🏽\u00a0#7').whole).toEqual(['👍🏽\u00a0#7']);
+    expect(units('Japan 🇯🇵\u00a0#7').whole).toEqual(['🇯🇵\u00a0#7']);
+  });
+
+  it('is no count: a name that ends in a number keeps its number its own', () => {
+    const { whole, counts } = units('Unicorn 2024\u00a0#7');
+    expect(whole).toEqual(['4\u00a0#7']);
+    expect(counts).toEqual([]);
+  });
+
+  it('reads only the writer’s form: a no-break space before a grouped number', () => {
+    // a block height after a plain space is one word already (formatBlockNumber, above)
+    expect(units('block #21,116,160').whole).toEqual([]);
+    // digits objectNumber would have grouped, a group cut short
+    expect(units('Genes\u00a0#12345').whole).toEqual([]);
+    expect(units('Genes\u00a0#1,2345').whole).toEqual([]);
+    expect(units('Genes\u00a0#').whole).toEqual([]);
+  });
+});
+
 /** The largest count formatCount is given: a chain quantity, at most a u64. */
 const U64_MAX = BigInt('18446744073709551615');
 const HASH = '0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8';
@@ -254,6 +304,8 @@ describe('unitText on text the site does not write (A4 round 4)', () => {
     ['a chain of ⍽-joined words after a number', fill('1', '\u00a0word')],
     ['⍽-joined digits', fill('', '1\u00a0')],
     ['clock-like and date-like digits', fill('', '2026-11-1412:03:29')],
+    // lane D6's fix round: the object number's lead with no number after it
+    ['⍽# repeated', fill('', '\u00a0#')],
   ];
 
   it.each(SHAPES)('reads %s, 200,000 characters, as plain text in linear time', (_, text) => {

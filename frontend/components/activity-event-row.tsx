@@ -22,6 +22,7 @@ import { ClassMark } from '@/components/ui/class-mark';
 import { CompositionBadge } from '@/components/ui/composition-mark';
 import type { AssetClass } from '@/lib/design-tokens';
 import { ShortId } from '@/components/ui/short-id';
+import { unitText } from '@/components/ui/units';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import { errorWords } from '@/components/read-failure';
@@ -312,6 +313,14 @@ export function ItemDeltaFact({
       // round, 2); a Spore, the object's; none for an object the API cannot name yet (a pool
       // row's, `role: null`), drawn as text (fix round 3, READ-L3 L3-4)
       const href = linked ? itemDeltaHref(item, at) : null;
+      // the page's name for it drawn by the units' one drawer: a numbered name's number one unit
+      // with the name's last character (lane D6's fix round, READ-D6 D5)
+      const named =
+        name !== undefined ? (
+          unitText(name)
+        ) : (
+          <ShortId value={item.objectId} kind="hash" size={size} />
+        );
       return (
         <span className="text-text-bright">
           <ClassMark kind="objects" size={12} className="mr-1.5" />
@@ -319,10 +328,10 @@ export function ItemDeltaFact({
           {name === undefined && !bare && (collectionName ? `${collectionName} ` : 'object ')}
           {href !== null ? (
             <Link href={href} look="inline" onClick={(e) => e.stopPropagation()}>
-              {name ?? <ShortId value={item.objectId} kind="hash" size={size} />}
+              {named}
             </Link>
           ) : (
-            <span>{name ?? <ShortId value={item.objectId} kind="hash" size={size} />}</span>
+            <span>{named}</span>
           )}{' '}
           {/* the direction of the change is a value: the reading ink (R3) */}
           <span className="text-text">{item.delta > 0 ? 'arrived' : 'departed'}</span>

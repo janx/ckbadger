@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SearchFact } from '@/lib/api';
 import { searchFactText, searchResultIdText, searchResultTitle } from '@/lib/search-result';
+import { sporeObjectName } from '@/lib/object-name';
 
 const NBSP = ' ';
 const HASH = `0x${'ab'.repeat(32)}`;
@@ -22,6 +23,23 @@ describe('searchResultTitle', () => {
   it('is the label of a result with no block number', () => {
     expect(searchResultTitle({ label: 'Token RGB++' })).toBe('Token RGB++');
     expect(searchResultTitle({ label: '21523.bit', blockNumber: null })).toBe('21523.bit');
+  });
+
+  // Lane D6's fix round (READ-D6 D2): a Spore is named by the one writer of a Spore's name, from
+  // what its content and collection state (the route builds no label for it: it read
+  // "Nervape#0x041e...1e37", a "#" before an id)
+  it('names a Spore by the one writer, from its collection and the number its content states', () => {
+    const spore = (collectionName: string | null, number: string | null) =>
+      searchResultTitle({ spore: { collectionName, number } });
+    expect(spore('Nervape', '2730')).toBe(sporeObjectName('Nervape', '2730', 'x'));
+    expect(spore('Nervape', '2730').replace(/\s/g, ' ')).toBe('Nervape #2,730');
+    expect(spore('Nervape', null)).toBe('Nervape');
+    expect(spore(null, '2730').replace(/\s/g, ' ')).toBe('Object #2,730');
+    expect(spore(null, null)).toBe('Spore object');
+  });
+
+  it('refuses a result with neither a label nor a Spore’s names', () => {
+    expect(() => searchResultTitle({})).toThrow(/search result with no label/);
   });
 });
 

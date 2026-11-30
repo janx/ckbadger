@@ -12,13 +12,22 @@ import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
 import { unitAfter } from '@/lib/format-unit';
 import { shortenId, shortenOutpoint, type ShortSize } from '@/lib/shorten';
+import { sporeObjectName } from '@/lib/object-name';
 
 /**
  * A result's name: its label, then the block it names last in the site's height form
  * (`Block #21,000,000`, `Transaction in Block #21,114,691`). A result without a block number is its
- * label.
+ * label. A Spore has no label: it is named as its own page names it, by the one writer of a
+ * Spore's name, from its collection's name and the number its content states (lane D6's fix round,
+ * READ-D6 D2: the route wrote "Nervape#0x041e...1e37"). A result with neither is refused.
  */
-export function searchResultTitle(result: Pick<SearchResult, 'label' | 'blockNumber'>): string {
+export function searchResultTitle(
+  result: Pick<SearchResult, 'label' | 'blockNumber' | 'spore'>
+): string {
+  if (result.spore !== undefined)
+    return sporeObjectName(result.spore.collectionName, result.spore.number, 'search result');
+  if (result.label === undefined)
+    throw new Error(`search result with no label and no Spore's names: ${JSON.stringify(result)}`);
   if (result.blockNumber === undefined || result.blockNumber === null) return result.label;
   return `${result.label} ${formatBlockNumber(result.blockNumber)}`;
 }

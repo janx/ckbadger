@@ -12,7 +12,11 @@ const KEPT = ['hash-rate', 'difficulty', 'uncle-rate', 'inflation-rate', 'ckb-vo
  * Lane X: a page whose figures are drawn by pixel column says in its evidence what each of the two
  * marks is, exactly, by the names its key and its readout use (the closing review's P1-5).
  */
-const MARKS: Record<string, string[]> = { 'epoch-time-length': ['range', 'median', 'bounds'] };
+const MARKS: Record<string, string[]> = {
+  'epoch-time-length': ['range', 'median', 'bounds'],
+  // lane B6 (board 11, ask 4): drawn by column where every column holds four days or more
+  'average-block-time': ['range', 'median'],
+};
 
 describe('the chart pages’ evidence tier (rule 10)', () => {
   const described = CHARTS.map((chart) => ({
@@ -46,6 +50,32 @@ describe('the chart pages’ evidence tier (rule 10)', () => {
       else expect(description.legendItems, chart.slug).toEqual([]);
       // a line that explained a series by its own name ("… "A" component …") is gone
       expect(JSON.stringify(description), chart.slug).not.toMatch(/"A"|"B"/);
+    }
+  });
+
+  // Lane B6: every page that opts into the drawing by column says what its two marks are, by the
+  // names its key and its readout use, and where they are drawn (every column four points or more)
+  it('says what the band and the line are on every page drawn by column, and where', () => {
+    const opted = described.filter(({ chart }) => chart.denseColumns);
+    expect(opted.map(({ chart }) => chart.slug).sort()).toEqual([
+      'average-block-time',
+      'ckb-volume',
+      'epoch-time-length',
+      'uncle-rate',
+    ]);
+    for (const { chart, description } of opted) {
+      const item = (label: string) => description.legendItems.find((i) => i.label === label);
+      expect(item('range'), chart.slug).toBeDefined();
+      expect(item('median'), chart.slug).toBeDefined();
+      expect(item('range')!.description, chart.slug).toMatch(/at least 4\u00a0(days|epochs) /);
+      // the rule switches the whole figure, never some columns (fix round, READ-B6 B3)
+      expect(item('range')!.description, chart.slug).toMatch(
+        /where any column would hold fewer, the whole figure is drawn (day by day|epoch by epoch)/i
+      );
+      expect(item('range')!.description, chart.slug).not.toMatch(/where a column would hold fewer/);
+      expect(item('median')!.description, chart.slug).toMatch(
+        /the lesser of the two middle values of an even count, never their mean/
+      );
     }
   });
 });

@@ -182,14 +182,45 @@ export function dayStartMs(day: string): number {
   return ms;
 }
 
-/** Two rows of dots under a lane bar: a dot takes the first row where it does not touch another. */
-function laneDotRows(xs: readonly number[]): number[] {
-  const last = [-Infinity, -Infinity];
-  return xs.map((x) => {
-    const row = x - last[0] >= 7 ? 0 : x - last[1] >= 7 ? 1 : last[0] <= last[1] ? 0 : 1;
-    last[row] = x;
+/**
+ * A lane's dots stacked downward (lane E6, board 12 ask 4, ruled as recommended; the proposal
+ * pictures of lane H3's fix round): the type lane held 292 dots in two rows, 227 of 291 neighbours
+ * under 3 px apart at 1440, so a dot could be neither told apart nor pointed at. One rule for every
+ * lane: in time order each dot takes the first row where it stands `DOT_GAP` clear of that row's
+ * last dot (a dot is 6 px and its ring 1 px, so two such dots at most touch), and a new row only
+ * where no row has room. A dot's x stays its event's time; the row it lands in is room, never a
+ * kind (the key says so). A lane keeps `MIN_DOT_ROWS`, the two it had, so a lane whose dots
+ * collide nowhere stands as it was.
+ */
+const DOT_GAP = 7;
+/** One dot row under the next. */
+const DOT_ROW = 8;
+const MIN_DOT_ROWS = 2;
+/**
+ * The rule needs a lane's dots in time order (`laneMarks` sorts them); dots out of it are refused,
+ * naming the lane and the version, block and time of the dot that broke the order and of the one
+ * before it (lane E6 fix round, READ-E6 E4: it named two pixel x's, which point at nothing).
+ */
+export function laneDotRows(marks: readonly LaneMark[], x: (ms: number) => number): number[] {
+  const last: number[] = [];
+  return marks.map((mark, k) => {
+    const before = marks[k - 1];
+    if (before && mark.atMs < before.atMs)
+      throw new Error(
+        `the ${mark.lane} lane's dots are out of time order: ${markWhere(mark)} comes after ${markWhere(before)}`
+      );
+    const at = x(mark.atMs);
+    const free = last.findIndex((end) => at - end >= DOT_GAP);
+    const row = free === -1 ? last.length : free;
+    last[row] = at;
     return row;
   });
+}
+
+/** A lane mark's version, its binding's block on `type`, and its time, for an error. */
+function markWhere(mark: LaneMark): string {
+  const block = mark.binding ? ` (block ${formatBlockNumber(mark.binding.blockNumber)})` : '';
+  return `script version ${mark.deployment.versionHash}${block} at ${new Date(mark.atMs).toISOString()}`;
 }
 
 /**
@@ -277,7 +308,8 @@ export function onNoLane(deployment: HardforkScriptDeployment): boolean {
 /**
  * Which VM runs a script, over time (CH-40): genesis to now with the two edition lines, one lane
  * per hash type with its VM segments, the known script versions as dots ({@link laneMarks}: on
- * `type` each binding to a Type ID, on a data lane each version the registry pins that way), and
+ * `type` each binding to a Type ID, on a data lane each version the registry pins that way; dots
+ * close in time stacked downward, {@link laneDotRows}), and
  * each lane's live references from R11 (CH-41). The versions on no lane are a count under the
  * lanes, their strip on demand. Lanes follow the protocol rule — `type` follows the newest VM,
  * each data hash type pins one — and nothing more. Below 640 px the labels move above each lane so
@@ -373,18 +405,34 @@ export function VmLaneTimeline({
   /**
    * Where a lane's bar and its dot rows sit, from the lane's top: a bar holds its VM's note line
    * and half a pixel over and under it (16 px; a phone's was 14, under the 15 px line), on a
-   * phone 3 px under its two header lines, the dot rows 8 and 16 px under the bar, and 11 px under
-   * the lower row's dots to the next lane: 79 px (64 with one header line).
+   * phone 3 px under its two header lines; the first dot row 8 px under the bar, the next ones
+   * `DOT_ROW` apart, as many as the lane's dots need ({@link laneDotRows}, two at least), and the
+   * next lane 11 px under the lowest row's dots (4.5 on the desktop): with two rows 79 px a lane on
+   * a phone and 46 on the desktop, as before the stacking. Every number here follows from the
+   * width and the data, so the figure's height is known in the render, before paint.
    */
   const barH = tightLinePx(SVG_TEXT.note) + 1;
   const phoneBarY = 2 * tightLinePx(SVG_TEXT.label) + 3;
   const bar = narrow
-    ? { y: phoneBarY, h: barH, dots: [phoneBarY + barH + 8, phoneBarY + barH + 16] }
-    : { y: 6, h: barH, dots: [30, 38] };
-  const laneH = narrow ? bar.dots[1] + 14 : 46;
+    ? { y: phoneBarY, h: barH, dot0: phoneBarY + barH + 8 }
+    : { y: 6, h: barH, dot0: 30 };
+  /** A dot row's centre, from its lane's top. */
+  const dotY = (row: number) => bar.dot0 + row * DOT_ROW;
+  // The svg draws only in a box wider than the plot's two columns: before that there is no axis
+  // (no width, `x` runs backwards), so no dot is placed and no row read.
+  const drawable = width !== null && width > left + right;
+  const rowsOf = Object.fromEntries(
+    LANE_ORDER.map((lane) => [lane, drawable ? laneDotRows(marks[lane], x) : []])
+  ) as Record<Lane, number[]>;
+  const rowCount = (lane: Lane) => Math.max(MIN_DOT_ROWS, ...rowsOf[lane].map((row) => row + 1));
+  const laneTop: Record<Lane, number> = { type: 0, data1: 0, data2: 0, data: 0 };
+  let bottom = top;
+  for (const lane of LANE_ORDER) {
+    laneTop[lane] = bottom;
+    bottom += dotY(rowCount(lane) - 1) + (narrow ? 14 : 8);
+  }
   /** A word in a bar stands on the line centred in it. */
   const barLabelY = (barH - tightLinePx(SVG_TEXT.note)) / 2 + lineAscentPx(SVG_TEXT.note);
-  const bottom = top + laneH * LANE_ORDER.length;
   const yearY = bottom + YEAR_GAP + lineAscentPx(SVG_TEXT.label);
   const nowY = yearY + tightLinePx(SVG_TEXT.label);
   // the years' line and "now"'s, 5 px under the lanes and 9 px over the foot: 44 px as before
@@ -393,9 +441,9 @@ export function VmLaneTimeline({
    * PB-02: the vertical spans a rule may run through. On a phone each lane's header line (its label
    * and count) is its own line, so the edition and year rules run behind the bars and dots only.
    */
-  const laneSpans: [number, number][] = LANE_ORDER.map((_, i) => [
-    top + i * laneH + bar.y - 2,
-    top + (i + 1) * laneH - 6,
+  const laneSpans: [number, number][] = LANE_ORDER.map((lane, i) => [
+    laneTop[lane] + bar.y - 2,
+    (i + 1 < LANE_ORDER.length ? laneTop[LANE_ORDER[i + 1]] : bottom) - 6,
   ]);
   const ruleSpans = (from: number): [number, number][] =>
     narrow
@@ -444,7 +492,7 @@ export function VmLaneTimeline({
   return (
     <div ref={ref} className="min-w-0">
       <LanesKey />
-      {width !== null && width > left + right && (
+      {drawable && (
         <svg
           role="img"
           aria-label="Which VM each hash type runs, from genesis to now: the two editions, each hash type's VM, and live references per hash type"
@@ -542,7 +590,7 @@ export function VmLaneTimeline({
             </text>
           )}
           {LANE_ORDER.map((hashType, i) => {
-            const y = top + i * laneH;
+            const y = laneTop[hashType];
             const lane = lanes[i];
             const pinnedFrom = hashType === 'data1' ? t1 : hashType === 'data2' ? t2 : null;
             const pinnedBy = hashType === 'data1' ? vm1.shortName : vm2.shortName;
@@ -552,7 +600,7 @@ export function VmLaneTimeline({
             const live = formatExactDecimal(lane.liveReferences, `${hashType} live references`);
             const versions = `${lane.knownVersions.toLocaleString('en-US')} known ${countNoun(lane.knownVersions, 'version')}`;
             const dots = marks[hashType];
-            const rows = laneDotRows(dots.map((mark) => x(mark.atMs)));
+            const rows = rowsOf[hashType];
             return (
               <g key={hashType} data-lane={hashType}>
                 {narrow ? (
@@ -699,7 +747,7 @@ export function VmLaneTimeline({
                       <title>{laneMarkTitle(mark)}</title>
                       <circle
                         cx={x(mark.atMs)}
-                        cy={y + bar.dots[rows[k]]}
+                        cy={y + dotY(rows[k])}
                         r={DOT.r}
                         fill={active ? DATA_COLOR : DOT.fill}
                         stroke={active ? DATA_COLOR : DOT.stroke}
@@ -708,37 +756,20 @@ export function VmLaneTimeline({
                     </g>
                   );
                 })}
-                {/* The read version's dots once more, over their neighbours (polish lane H3): on a
-                    crowded lane (every binding on the type lane) a dot drawn later covers an
-                    earlier one in its row, so a lit dot could stand unseen. Drawn, not focusable:
-                    the dots above keep their order for the keyboard. */}
-                {selected !== null && (
-                  <g aria-hidden="true" pointerEvents="none" data-read-dots={hashType}>
-                    {dots.map((mark, k) =>
-                      mark.deployment.versionHash === selected.deployment.versionHash ? (
-                        <circle
-                          key={mark.key}
-                          cx={x(mark.atMs)}
-                          cy={y + bar.dots[rows[k]]}
-                          r={DOT.r}
-                          fill={DATA_COLOR}
-                          stroke={DATA_COLOR}
-                          strokeWidth="1"
-                        />
-                      ) : null
-                    )}
-                  </g>
-                )}
+                {/* Lane E6: no dot stands within DOT_GAP of another, so none covers a lit dot;
+                    the copy of the read version's dots drawn over their neighbours (polish lane
+                    H3, for two crowded rows) is gone. */}
                 {dots.length > 0 && (
                   <DotHitArea
                     lane={hashType}
                     x={left}
-                    y={y + (bar.dots[0] + bar.dots[1]) / 2 - DOT_HIT_PX / 2}
+                    y={y + dotY(0) - (DOT_HIT_PX - DOT_ROW) / 2}
                     width={w - left - right}
+                    height={dotY(rowCount(hashType) - 1) - dotY(0) + DOT_HIT_PX - DOT_ROW}
                     dots={dots.map((mark, k) => ({
                       key: mark.key,
                       cx: x(mark.atMs),
-                      cy: y + bar.dots[rows[k]],
+                      cy: y + dotY(rows[k]),
                     }))}
                     readout={readout}
                   />
@@ -809,6 +840,12 @@ function laneMarkTitle(mark: LaneMark): string {
 export const KEY_WORDS = {
   type: 'on type: a known script version, at each block it was bound to a Type ID',
   data: 'on a data lane: a known script version the registry pins with that hash type, at its code’s first deployment',
+  /**
+   * Lane E6 (board 12, ask 4): a lane's dots close in time stack downward ({@link laneDotRows});
+   * the row a dot lands in is room, not a kind, which the key says so no row reads as a category
+   * (the lanes are the categories).
+   */
+  stacked: 'dots close in time stack downward; a dot’s row means nothing',
 } as const;
 
 /**
@@ -833,6 +870,23 @@ function LanesKey() {
           {words}
         </li>
       ))}
+      {/* lane E6: the figure's own dot twice, one row under the other, as a lane stacks them */}
+      <li className="flex items-start gap-2">
+        <svg width="10" height={DOT_ROW + 7} aria-hidden="true" className="mt-0.5 shrink-0">
+          {[3.5, 3.5 + DOT_ROW].map((cy) => (
+            <circle
+              key={cy}
+              cx="5"
+              cy={cy}
+              r={DOT.r}
+              fill={DOT.fill}
+              stroke={DOT.stroke}
+              strokeWidth="1"
+            />
+          ))}
+        </svg>
+        {KEY_WORDS.stacked}
+      </li>
       <li className="flex items-start gap-2">
         <svg width="18" height="10" aria-hidden="true" className="mt-1 shrink-0">
           <line
@@ -927,15 +981,17 @@ function BeforeItsHashType({
 }
 
 /**
- * PB-02: a lane's version dots are read from one transparent band, DOT_HIT_PX tall, over their two
- * rows: the dot nearest the pointer answers a hover or a tap, so overlapping 6 px dots are each
- * reachable. The dots keep their own focus, Enter and Space for the keyboard.
+ * PB-02: a lane's version dots are read from one transparent band over their rows, DOT_HIT_PX
+ * tall over two rows and a row taller for each row more (lane E6: as many rows as the lane
+ * stacks): the dot nearest the pointer answers a hover or a tap. The dots keep their own focus,
+ * Enter and Space for the keyboard.
  */
 function DotHitArea({
   lane,
   x,
   y,
   width,
+  height,
   dots,
   readout,
 }: {
@@ -943,6 +999,7 @@ function DotHitArea({
   x: number;
   y: number;
   width: number;
+  height: number;
   dots: readonly { key: string; cx: number; cy: number }[];
   readout: ReturnType<typeof useDeploymentReadout>;
 }) {
@@ -960,7 +1017,7 @@ function DotHitArea({
       x={x}
       y={y}
       width={Math.max(0, width)}
-      height={DOT_HIT_PX}
+      height={height}
       fill="transparent"
       className="cursor-pointer"
       onPointerMove={(event) => readout.hover(nearest(event))}

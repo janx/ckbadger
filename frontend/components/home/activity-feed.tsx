@@ -11,7 +11,8 @@ import {
   activityTitleText,
 } from '@/components/activity/activity-row';
 import { ActivityRuns, runSubject } from '@/components/activity/activity-runs';
-import { movesOnlyCkb, type RunSubject } from '@/lib/activity-runs';
+import { movesOnlyCkb, wholeBlockRows, type RunSubject } from '@/lib/activity-runs';
+import { PartReadBoundary } from '@/components/read-failure';
 import { ACTIVITY_HEAD_CLASS, SectionHeading } from '@/components/home/section';
 import { Tabs, type Tab } from '@/components/ui/tabs';
 import { useFreshKeys } from '@/hooks/useFreshKeys';
@@ -19,6 +20,7 @@ import { usePipelineHoverStore } from '@/hooks/usePipelineHoverStore';
 import { api, type GlobalActivity, type Transaction } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { countNoun } from '@/lib/format-count';
+import { formatBlockNumber } from '@/lib/format-block';
 
 /**
  * The feed shows at most this many rows: no inner scroll, no row cut mid-way. On the activity tab a
@@ -72,9 +74,13 @@ const TABS: (Tab<FeedTab> & { viewAll: string })[] = [
  *
  * The activity tab folds the same activity by the one rule (`ActivityRuns`; ruling 2) and says a
  * routine kind once (ruling on ask 3): a routine kind's runs among the FEED_READ rows read are one
- * row, which counts all its rows read and stands where its newest stands; a row that only moved CKB
- * (`movesOnlyCkb`) is no routine kind and is as it is: it folds with its neighbours only, in its
- * place, and a lone one is drawn whole, who moved how much. It draws the first FEED_ROWS. A run's
+ * row, which holds all its rows read and stands where its newest stands. Where older rows stand past
+ * the read, its count follows one rule a kind (`kindCount`, lane A6, the owner's ruling on board
+ * 11's ask 1 as recommended, and its fix rounds): with members in whole blocks (`wholeBlockRows`) it
+ * counts those and says the whole blocks' window ("247 transactions in 56m 7s"); with every member
+ * in the read's cut block it counts them "so far". A row that only moved CKB (`movesOnlyCkb`) is no
+ * routine kind and is as it is: it folds with its neighbours only, in its place, and a lone one is
+ * drawn whole, who moved how much. It draws the first FEED_ROWS. A run's
  * count goes on to /activities rather than opening here: the feed keeps its rows beside the day's
  * figures, a poll that slides the read could take an opened run out of them, and a routine kind's
  * rows do not stand together in time.
@@ -163,8 +169,43 @@ function ActivityRunList({
   read: readonly GlobalActivity[];
   fresh: ReadonlySet<string>;
 }) {
+  // the route answers every row it was asked for while older ones stand
+  const full = read.length === FEED_READ;
   return (
     <div data-testid="feed-rows">
+      {/* a read out of chain order, the one fault the rule refuses, is said in the feed's place,
+          never the page's */}
+      <PartReadBoundary
+        what="the latest activity"
+        where={`the read from ${formatBlockNumber(read[0].blockNumber)}`}
+        render={() => (
+          <ReadRuns read={read} wholeRows={wholeBlockRows(read, full)} full={full} fresh={fresh} />
+        )}
+      />
+    </div>
+  );
+}
+
+/**
+ * The runs of every row read, as main folds them (lane A6's third fix round, the lead's decision: a
+ * row that states one fact is drawn wherever it was read; only a count that names a window is held
+ * to the window). `wholeRows` of them, from the newest, lie in whole blocks (`wholeBlockRows`): a
+ * routine kind with members there counts those and says their window; one whose every member lies
+ * in the read's cut block counts them "so far" (`kindCount`).
+ */
+function ReadRuns({
+  read,
+  wholeRows,
+  full,
+  fresh,
+}: {
+  read: readonly GlobalActivity[];
+  wholeRows: number;
+  full: boolean;
+  fresh: ReadonlySet<string>;
+}) {
+  return (
+    <>
       <ActivityRuns
         age
         maxRuns={FEED_ROWS}
@@ -172,9 +213,13 @@ function ActivityRunList({
         // a routine kind is said once: its runs among the rows read are one (ruling on ask 3); a
         // row that only moved CKB is no routine kind, and folds with its neighbours only
         saidOnce={routine}
-        // the route answers every row it was asked for while older ones stand: then a run of any
-        // kind may go on past them, and every run's counts say so far
-        more={read.length === FEED_READ}
+        // the rows, from the newest, in whole blocks: a routine kind's window is theirs
+        wholeRows={wholeRows}
+        // the route answered every row it was asked for while older ones stand: then a run of any
+        // kind may go on past them; a routine kind's counts are of its members in whole blocks,
+        // in their window, which its row says (lane A6), or "so far" where every member lies in
+        // the cut block; a run of transfers at the read's end says so far
+        more={full}
         rows={read.map((activity) => ({
           key: activity.txHash,
           subject: runSubject(activity, activityTitleText(activity)),
@@ -184,7 +229,7 @@ function ActivityRunList({
           row: <ActivityRow activity={activity} fresh={fresh.has(activity.txHash)} age />,
         }))}
       />
-    </div>
+    </>
   );
 }
 

@@ -153,6 +153,55 @@ async function page() {
   return view;
 }
 
+// Polish lane D6, D6-1 (board 12, ask 1, ruled (a)): an object whose content states an `id` is
+// titled by its collection's name and that number, by the one writer (`sporeObjectName`): the h1,
+// the tab and every sentence that names it; its collection keeps its own name (the breadcrumb, the
+// Collection fact), and the id stays in the head: the number is the minter's word, not the object's
+// identity (live, four clusters named "Cellula BitCell" each hold a "#1"). Without a number the
+// title is the collection's name, as the fixture's above.
+it('titles an object whose content states an id "collection #number", the id in the head', async () => {
+  vi.spyOn(api, 'getObjectGenetics').mockResolvedValue({ ...nervape3xGenetics, number: '2730' });
+  render(<SporeDetailPage sporeId={NERVAPE3X_ID} />);
+  const h1 = await screen.findByRole('heading', { level: 1, name: 'Nervape 3x\u00a0#2,730' });
+  // lane D6's fix round (READ-D6 D5): the number held to the name's last word (a no-break space)
+  expect(h1.textContent).toBe('Nervape 3x\u00a0#2,730');
+  // drawn by unitText: the number one unit with the name's last character, never split at 360
+  expect(h1.querySelector('[data-nobreak]')?.textContent).toBe('x\u00a0#2,730');
+  await waitFor(() => expect(document.title).toBe('Nervape 3x\u00a0#2,730 · object · CKBadger'));
+  expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent(
+    /Inventory\s*\/?\s*Objects\s*\/?\s*Nervape 3x$/
+  );
+  expect(
+    document.querySelector('[data-metric="Collection"] [data-metric-value]')
+  ).toHaveTextContent(/^Nervape 3x$/);
+  // the id, whole in the head beside the title, is what identifies it
+  const header = screen.getByRole('banner');
+  expect(within(header).getByText(NERVAPE3X_ID)).toBeInTheDocument();
+  expect(header.contains(h1)).toBe(true);
+  // the page's sentences name it by the same name
+  expect(await screen.findByLabelText('Nervape 3x #2,730 cell versions')).toBeInTheDocument();
+  // lane D6's fix round (READ-D6 D3): the DNA heading writes the number in the title's one form
+  expect(
+    await screen.findByRole('heading', { name: /^DNA \d+\sbytes? · \d+\sgenes? · #2,730$/ })
+  ).toBeInTheDocument();
+});
+
+// lane D6's fix round (READ-D6 D3): an `id` the content states as text is no number: the title
+// keeps the collection's name (no "#"), and the DNA heading still states the id, quoted (a
+// fixture: no live object's id is text)
+it('keeps the collection’s name for a text id and states the id in the DNA heading', async () => {
+  vi.spyOn(api, 'getObjectGenetics').mockResolvedValue({
+    ...nervape3xGenetics,
+    number: null,
+    idText: 'A1',
+  });
+  render(<SporeDetailPage sporeId={NERVAPE3X_ID} />);
+  await screen.findByRole('heading', { level: 1, name: 'Nervape 3x' });
+  expect(
+    await screen.findByRole('heading', { name: /^DNA \d+\sbytes? · \d+\sgenes? · id “A1”$/ })
+  ).toBeInTheDocument();
+});
+
 // Re-pinned on purpose (readability R8, lane p-assets; renamed, it was "opens with one hero
 // section — name, status, id and the composition sentence as its lede — then its readable traits;
 // its life story is in tier 2 (OB-6, OB-16, F4, R13)"): the lede says what it is and whether it is
@@ -167,8 +216,10 @@ it('opens with one hero section — name, status, id, its life and the compositi
   // re-pinned on purpose (polish lane Z, Z5; board 7, ask 2, ruled as recommended, (b)): the
   // sentence says what CKB holds and that it names an inscription; "fully on-chain" claimed an image
   // this page cannot check against Bitcoin
+  // re-pinned on purpose again (polish lane D6, D6-2; board 12, ask 2): no count of inscriptions,
+  // the tier's one set of words
   const lede = within(hero).getByText(
-    'Its record lives in a CKB cell, which names a Bitcoin inscription for its image.'
+    'Its record lives in a CKB cell, which names its image on Bitcoin.'
   );
   // re-pinned with readability R4 (lane B7): on the measure, 76 characters (was max-w-[560px])
   // re-pinned with readability R3 / R4 (lane B7): a lede is a sentence that explains, the
@@ -361,9 +412,15 @@ it('shows its cell at minting and now, to scale, with what changed (OB-9)', asyn
   // re-pinned on purpose (lane P2's fifth round, item 2): the figures the route sent, both
   // capacities and both lock sizes, over its one move; no difference the page computed (it said
   // "the lock grew by 13 bytes, so the cell grew by 13 CKB when it moved")
+  // re-pinned on purpose again (polish lane D6, D6-3; board 12, ask 3): the CKB the live cell holds
+  // is the head's fact, exact ("CKB held in its cell"); the sentence says only how it changed (it
+  // began "The object’s cell holds 320 CKB.", the head's figure again in the summary form)
   expect(caption).toHaveTextContent(
-    'The object’s cell holds 320 CKB. At minting it held 307 CKB, its lock 53 bytes; after 1 move its lock is 66 bytes.'
+    /^At minting it held 307 CKB, its lock 53 bytes; after 1 move its lock is 66 bytes\.$/
   );
+  const held = document.querySelector('[data-metric="CKB held in its cell"] [data-metric-value]');
+  expect(held).toHaveTextContent('320 CKB');
+  expect(cell).not.toHaveTextContent(/holds 320/);
   // re-pinned with readability R4 (lane B7): on the measure, 76 characters (was max-w-[640px])
   expect(caption).toHaveClass('text-body', 'max-w-measure');
   expect(

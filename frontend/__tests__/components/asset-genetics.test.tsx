@@ -73,7 +73,11 @@ describe('Independent DOB evidence', () => {
     data.currentPattern.steps[0].bytes[0].declaredByteLength = '100';
     data.currentPattern.steps[0].bytes[0].truncated = true;
     render(<ObjectGeneticsView evidence={data} subject="Spore" />);
-    expect(screen.getByText(/18446744073709551614/)).toBeInTheDocument();
+    // re-pinned on purpose (lane D6's fix round, READ-D6 D3): the full number, never cut, in the
+    // title's one form (it was the raw digits, "number 18446744073709551614")
+    expect(
+      screen.getByRole('heading', { name: /^DNA .* · #18,446,744,073,709,551,614$/ })
+    ).toBeInTheDocument();
     // re-pinned on purpose (lane P2's follow-up, item 1): the sequencing gel stands in the evidence tier now (ObjectGeneticsEvidence), its hover there
     const { container } = render(<ObjectGeneticsEvidence evidence={data} subject="Spore" />);
     fireEvent.focus(container.querySelector('[data-gene]')!);
@@ -777,19 +781,61 @@ describe('The object page reads a declared pattern too (Nervape Headwear object)
     expect(Number.parseFloat(genes.style.minWidth)).toBe(510);
   });
 
+  // Re-pinned on purpose (lane D6's fix round, READ-D6 D3): the number in the one form the page's
+  // title writes it, "#2,730", by the one writer (it read "number 2730" under "Nervape #2,730")
   it('runs the DNA command on its number too, when the object has one (phase 5, A13)', () => {
     render(
       <ObjectGeneticsView
-        evidence={{ ...headwearGenetics, number: '17' }}
+        evidence={{ ...headwearGenetics, number: '2730', idText: null }}
         subject="Nervape Headwear"
         description={headwearDescription}
       />
     );
     expectPrompt(
-      screen.getByRole('heading', { name: 'DNA 83 bytes · 4 genes · number 17' }),
+      screen.getByRole('heading', { name: 'DNA 83 bytes · 4 genes · #2,730' }),
       'DNA',
-      '83 bytes · 4 genes · number 17'
+      '83 bytes · 4 genes · #2,730'
     );
+  });
+
+  // lane D6's fix round (READ-D6 D3): an `id` the content states as text is no number (no "#"),
+  // and the page still states it, quoted as a stated value, whole (a fixture: no live object's id
+  // is text); an id the content does not state is not said
+  it('states a text id quoted, as the content states it, and no id where it states none', () => {
+    const { unmount } = render(
+      <ObjectGeneticsView
+        evidence={{ ...headwearGenetics, number: null, idText: 'A-0012' }}
+        subject="Nervape Headwear"
+        description={headwearDescription}
+      />
+    );
+    const heading = screen.getByRole('heading', { name: 'DNA 83 bytes · 4 genes · id “A-0012”' });
+    expect(heading).not.toHaveTextContent('#');
+    // a minter's text of any length breaks anywhere rather than push the page sideways
+    expect(within(heading).getByText('“A-0012”')).toHaveClass('[overflow-wrap:anywhere]');
+    unmount();
+    render(
+      <ObjectGeneticsView
+        evidence={{ ...headwearGenetics, number: null, idText: null }}
+        subject="Nervape Headwear"
+        description={headwearDescription}
+      />
+    );
+    expect(screen.getByRole('heading', { name: 'DNA 83 bytes · 4 genes' })).toBeInTheDocument();
+  });
+
+  it('refuses an answer that states the id both as a number and as text', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(() =>
+      render(
+        <ObjectGeneticsView
+          evidence={{ ...headwearGenetics, number: '17', idText: '17' }}
+          subject="Nervape Headwear"
+          description={headwearDescription}
+        />
+      )
+    ).toThrow(/Nervape Headwear: its content's id is stated as a number and as text/);
+    spy.mockRestore();
   });
   it('maps the object’s 83 DNA bytes gene by gene in its DNA evidence and its sequencing gel', () => {
     render(

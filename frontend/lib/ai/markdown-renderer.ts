@@ -41,6 +41,7 @@ import { analyzeWitness, buildScriptGroupLens, inferWitnessInsights } from '@/li
 import { identityWords } from '@/lib/identity-words';
 import { committedOnText } from '@/lib/proposal-words';
 import { mnftTokenName } from '@/lib/mnft-name';
+import { isDobContentType, sporeObjectName } from '@/lib/object-name';
 import { assetsListParams, listSort, viewOf } from '@/lib/inventory-view';
 
 const DEFAULT_LIMIT = 20;
@@ -1345,8 +1346,15 @@ export async function renderMarkdownPage(
     }
     case 'object_detail': {
       const obj = await api.getSporeObject(page.sporeId);
+      // titled as its page's h1, by the one writer of a Spore's name (polish lane D6, D6-1; board
+      // 12, ask 1): its collection's name and the number its content states, a DOB's genetics read
+      // as its page asks it ("# Object 0x0202…" named neither); its id is the table's first row
+      const [cluster, genetics] = await Promise.all([
+        obj.clusterId === null ? null : api.getSporeCluster(obj.clusterId),
+        isDobContentType(obj.contentType) ? api.getObjectGenetics(obj.sporeId) : null,
+      ]);
       const body = buildMarkdownDocument(buildMeta(page.pathname, page.kind, origin), [
-        `# Object ${hashShort(obj.sporeId, 14, 12)}`,
+        `# ${sporeObjectName(cluster?.name ?? null, genetics?.number ?? null, `spore ${obj.sporeId}`, 'text')}`,
         '',
         markdownTable(
           ['field', 'value'],
@@ -1399,7 +1407,7 @@ export async function renderMarkdownPage(
       const body = buildMarkdownDocument(buildMeta(page.pathname, page.kind, origin), [
         // the token by the one writer of its name, as its page's h1 (polish lane Z's fix round,
         // READ-Z Z-5: "# mNFT 0x…" was a second writer); its id is the Token table's first row
-        `# ${mnftTokenName(item.class.name, item.tokenIndex)}`,
+        `# ${mnftTokenName(item.class.name, item.tokenIndex, 'text')}`,
         '',
         '## Token',
         '',

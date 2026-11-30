@@ -7,10 +7,13 @@
 import { describe, expect, it } from 'vitest';
 import {
   foldRuns,
+  kindCount,
   movesOnlyCkb,
+  readWindow,
   runKey,
   runSenders,
   runTokens,
+  wholeBlockRows,
   type RunSubject,
 } from '@/lib/activity-runs';
 import { partyIds } from '@/lib/activity-parties';
@@ -605,5 +608,168 @@ describe('the rule on the live feeds', () => {
       for (const a of feeds[feed])
         expect(a.recognizedTypes.map((t) => t.scriptName)).toEqual([name]);
     }
+  });
+});
+
+// Lane A6 (the owner's ruling on board 11's ask 1, as recommended): a kind said once counts every
+// row of its key among the rows read, so while older rows stand past the read its count is of the
+// read's window, which its row now says. The window is a fact of the read, exact: from the oldest
+// row's block time to the newest's; never an estimate. Re-pinned on purpose (lane A6's fix round):
+// it takes the rows counted and refuses a row timed outside the window. Re-pinned on purpose again
+// (lane A6's second fix round): it is the rows' span AND the blocks they lie in (`readWindow`, it
+// was `readWindowMs`, the span alone), so a window of no length is said in blocks (`countWindowWords`, lib/figure-window.ts).
+describe('readWindow: the window of the rows counted', () => {
+  const row = (txHash: string, blockNumber: number | null, timestamp: string | null) => ({
+    txHash,
+    blockNumber,
+    timestamp,
+  });
+
+  it('is the newest row’s block time less the oldest’s, to the millisecond, and the blocks they lie in', () => {
+    // many blocks
+    expect(
+      readWindow([
+        row('0xnew', 30, '1764460807123'),
+        row('0xnew2', 30, '1764460807123'),
+        row('0xmid', 29, '1764460000000'),
+        row('0xold', 28, String(1764460807123 - 3_367_001)),
+      ])
+    ).toEqual({ ms: 3_367_001, blocks: 3 });
+    // two blocks 8 s apart
+    expect(readWindow([row('0xa', 30, '1764460808000'), row('0xb', 29, '1764460800000')])).toEqual({
+      ms: 8000,
+      blocks: 2,
+    });
+    // one block: no length
+    expect(readWindow([row('0xa', 30, '1764460807123'), row('0xb', 30, '1764460807123')])).toEqual({
+      ms: 0,
+      blocks: 1,
+    });
+    // two blocks of one time
+    expect(readWindow([row('0xa', 30, '1764460807123'), row('0xb', 29, '1764460807123')])).toEqual({
+      ms: 0,
+      blocks: 2,
+    });
+  });
+
+  it('refuses a row with no block time, or no block, naming it', () => {
+    expect(() =>
+      readWindow([row('0xpool', null, null), row('0xold', 29, '1764460807123')])
+    ).toThrow(
+      'transaction 0xpool: the newest row read has no block time (null), so the window its count is taken over cannot be said'
+    );
+    expect(() =>
+      readWindow([row('0xnew', 30, '1764460807123'), row('0xodd', 29, '17644e9')])
+    ).toThrow('transaction 0xodd: the oldest row read has no block time (17644e9)');
+    expect(() =>
+      readWindow([row('0xnew', 30, '1764460807123'), row('0xnoblock', null, '1764460800000')])
+    ).toThrow(
+      'transaction 0xnoblock: a row read has no block, so the window its count is taken over cannot be said'
+    );
+  });
+
+  // Re-pinned on purpose (lane A6's fourth fix round, READ-A6 A2): CKB accepts a block timed below
+  // its parent's (above the median of the last 37); such a block is chain data, not a fault. The
+  // window is the span of the counted blocks' times, the earliest to the latest (which is oldest to
+  // newest whenever times run forward); no time order is checked, none refused. It refused "an
+  // oldest row newer than the newest" and "a row timed outside the window".
+  it('is the span of the counted blocks’ times where a middle block is timed below its parent', () => {
+    expect(
+      readWindow([row('0xa', 30, '3000'), row('0xb', 29, '1000'), row('0xc', 28, '2000')])
+    ).toEqual({ ms: 2000, blocks: 3 });
+  });
+
+  it('is the span of the counted blocks’ times where the oldest is timed above the next', () => {
+    expect(readWindow([row('0xnew', 30, '1000'), row('0xold', 29, '1500')])).toEqual({
+      ms: 500,
+      blocks: 2,
+    });
+  });
+});
+
+// Lane A6's second fix round wrote a count's window words here (`windowWords`); the fourth (READ-A6
+// A5) moved them beside the site's figure-window words, in lib/figure-window.ts, under a name of
+// their own (`countWindowWords`): their tests are in __tests__/lib/figure-window.test.tsx.
+
+// Lane A6's fix round (the lead's reading: "193 transactions in 1h 17m" was 1 to 5 short in 42 % of
+// reads): the route answers the newest rows in chain order and stops at the count asked, so a full
+// read may cut its oldest block. Re-pinned on purpose (lane A6's third fix round, the lead's
+// decision: a row that states one fact is drawn wherever it was read; only a count that names a
+// window is held to the window): the read is no longer split into rows counted and rows left out,
+// nor given a state (it was `countedRead`, "whole blocks" / "inside the cut block"); the rule says
+// how many of its rows, from the newest, lie in whole blocks (`wholeBlockRows`). A full read's
+// oldest block may be cut, and so is a block before it timed at or before it; a read that is not
+// full is whole. Rows out of chain order are refused.
+describe('wholeBlockRows: how many of the latest read’s rows lie in whole blocks', () => {
+  /** A row at block `b`, place `i` in it, block time `t`. */
+  const at = (b: number, i: number, t: number) => ({
+    txHash: `0x${b}:${i}`,
+    blockNumber: b,
+    txIndex: i,
+    timestamp: String(t),
+  });
+
+  it('counts the rows before a full read’s oldest block, and every row of a read that is not full', () => {
+    const read = [
+      at(30, 2, 3000),
+      at(30, 1, 3000),
+      at(29, 4, 2000),
+      at(28, 3, 1000),
+      at(28, 1, 1000),
+    ];
+    expect(wholeBlockRows(read, true)).toBe(3);
+    expect(wholeBlockRows(read, false)).toBe(5);
+  });
+
+  // Re-pinned on purpose (lane A6's fourth fix round, READ-A6 A2): the rule reads block numbers
+  // and places only, no time: the cut block alone is left out, whatever its neighbours' times (it
+  // left out a block timed at or before the cut block's millisecond too, and called the read inside
+  // its cut block where every block shared that time).
+  it('leaves out the cut block alone, whatever the times of the blocks before it', () => {
+    const read = [at(30, 1, 3000), at(29, 1, 2000), at(28, 2, 1000), at(27, 1, 1000)];
+    expect(wholeBlockRows(read, true)).toBe(3);
+    expect(wholeBlockRows([at(31, 1, 3000), at(30, 2, 3000), at(30, 1, 3000)], true)).toBe(1);
+  });
+
+  it('is none where a full read lies inside its cut block', () => {
+    expect(wholeBlockRows([at(30, 3, 3000), at(30, 2, 3000), at(30, 1, 3000)], true)).toBe(0);
+  });
+
+  it('refuses a read out of chain order: the rule stands on it', () => {
+    expect(() => wholeBlockRows([at(30, 1, 3000), at(30, 2, 3000), at(29, 1, 2000)], true)).toThrow(
+      'transaction 0x30:2: the latest read is not in chain order, #30:1 then #30:2'
+    );
+    expect(() => wholeBlockRows([at(29, 1, 2000), at(30, 1, 3000)], false)).toThrow(
+      'transaction 0x30:1: the latest read is not in chain order, #29:1 then #30:1'
+    );
+  });
+
+  // Re-pinned on purpose (lane A6's fourth fix round): the rule reads no time (it refused a block
+  // time that is no time); `readWindow` reads the counted rows' times and refuses a row with none.
+  it('reads no block time', () => {
+    expect(wholeBlockRows([at(30, 1, 3000), { ...at(29, 1, 0), timestamp: '2e3' }], true)).toBe(1);
+  });
+});
+
+// Lane A6's third fix round: one rule a kind, in one function. A kind said once with members in
+// whole blocks counts those and says their window; one whose every member read lies in the cut
+// block counts them "so far", main's words: an open count of the members read.
+describe('kindCount: what a kind said once counts, and in which words', () => {
+  const inWhole = (row: string) => row.startsWith('w');
+
+  it('counts the members in whole blocks, in the window’s words, where it has any', () => {
+    expect(kindCount(['w1', 'w2'], inWhole)).toEqual({ words: 'window', counted: ['w1', 'w2'] });
+    expect(kindCount(['w1', 'c1', 'c2'], inWhole)).toEqual({ words: 'window', counted: ['w1'] });
+  });
+
+  it('counts every member read "so far" where all lie in the cut block', () => {
+    expect(kindCount(['c1', 'c2'], inWhole)).toEqual({ words: 'so far', counted: ['c1', 'c2'] });
+  });
+
+  it('refuses a kind of no member, and members in whole blocks after one in the cut block', () => {
+    expect(() => kindCount([], inWhole)).toThrow('a kind said once has a member');
+    expect(() => kindCount(['w1', 'c1', 'w2'], inWhole)).toThrow(
+      'a member in whole blocks after one in the cut block: the members are not newest first'
+    );
   });
 });

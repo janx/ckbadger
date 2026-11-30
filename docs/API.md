@@ -278,6 +278,8 @@ Two reads the versions route now makes (READ-M2 M2-7): each version's recorded a
 
 Each row of a cluster's gallery (`/spore/clusters/{cluster_id}/gallery`) carries `createdBlockTimestamp` too: its minting block's own header time in ms as a decimal string, from the header the route already reads for the row's `chainTime` (the running-maximum chain time the cluster's calendar files it under, kept beside it).
 
+A DOB object's `number` (each gallery row, and `/spore/objects/{spore_id}/genetics`) is the `id` its content states beside its DNA, where the content is JSON and that `id` is a JSON integer of 64 bits (`u64` or `i64`), as an exact decimal string: the DOB protocols define no number, and the page titles the object "collection name #number" by it. An `id` that is a JSON string is no number: the genetics answer states it as it stands in `idText` (`null` otherwise; it was sent in `number`, so `"2730"` and `2730` read alike), and the page quotes it in the DNA heading, never after a "#". Any other `id` is neither: a float, an integer past 64 bits, `null`, a bool, an array, an object; so is a content that is not JSON or states no `id`, and every object that is not a DOB.
+
 **Params**
 
 - `ListParams` — `limit`, `type` (token|object|identity), `standard`, `cursor`, `search`, `sort_key`, `sort_direction`, `composition_tier`.
@@ -1050,12 +1052,14 @@ bands it draws and the wholes it divides by, read-only on the store:
   `daoDeposited + daoWithdrawing` is `protocol_deposited`, the capacity of
   every live DAO cell (deposits and withdrawal requests) at the day's end: the
   amount `/statistics/ckbytes-allocation`'s `daoCapacity` states at its block
-  (the home page's "in DAO cells"; the indexer sums the same live DAO
-  entries' capacity for both), the two figures one amount at two moments
-  (part B5); the allocation's `daoWithdrawing` is `daoWithdrawing`'s amount at
-  its block, the withdrawal-request cells' capacity (the home page's "… of it
-  withdrawing"), and the route fails where the deposit cells and the request
-  cells do not make `daoCapacity` (polish lane V).
+  (the indexer sums the same live DAO entries' capacity for both), the two
+  figures one amount at two moments (part B5); the allocation's
+  `daoWithdrawing` is `daoWithdrawing`'s amount at its block, the
+  withdrawal-request cells' capacity (the home page's "… in withdrawing
+  cells"), and the route fails where the deposit cells and the request cells
+  do not make `daoCapacity` (polish lane V), so `daoCapacity − daoWithdrawing`
+  is the deposit cells' capacity at its block (the home page's "… in deposit
+  cells", lane A6).
 - `GET /charts/secondary-issuance` — one whole, each point's
   `protocolTotalShannons`: the secondary issuance since genesis,
   `miner + S + claimed`, in shannons. Its three destinations make it: `compensation` (DAO
@@ -1337,9 +1341,9 @@ network store too), no re-sync:
 
 ### search (crates/api/src/routes/search.rs)
 
-| Method | Path             | Handler  | Purpose                                                                                                                                                                                                                                                                                                                  |
-| ------ | ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| GET    | `/api/v1/search` | `search` | Universal search across blocks/tx/address/cell/script/token/spore/cluster/asset (supports `scope:term` prefixes). A `.cell` name (`alice` or `alice.cell`) hashes straight to its id and returns an exact `identity` hit; so does a `.bit` name (`21523.bit`, by `parser::dotbit::dotbit_account_id`, the name as typed) |
+| Method | Path             | Handler  | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ------ | ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| GET    | `/api/v1/search` | `search` | Universal search across blocks/tx/address/cell/script/token/spore/cluster/asset (supports `scope:term` prefixes). A `.cell` name (`alice` or `alice.cell`) hashes straight to its id and returns an exact `identity` hit; so does a `.bit` name (`21523.bit`, by `parser::dotbit::dotbit_account_id`, the name as typed). A `spore` hit carries no `label`: its `spore` object states its collection's name and the number its content states (`collectionName`, `number`, each null where there is none; the number read by the genetics route's own function, one content read for a DOB), and the page names it by its one writer of a Spore's name |
 
 **Params**
 
