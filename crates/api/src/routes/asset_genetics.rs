@@ -366,6 +366,34 @@ pub(crate) fn item_dna_id(content_type: &str, content: &[u8]) -> DnaId {
         id_text,
     }
 }
+/// A Spore's number for a route that names the object away from its own page (search; lane D6's
+/// fix round, READ-D6 D2): the object route's own reading of its content (`spore_content`, then
+/// `item_dna_id`), asked only of a DOB, as the page asks it (its row's content type): one read of
+/// the content's first cell version, none for another Spore. A row that is no Spore is refused.
+pub(crate) fn spore_number(
+    state: &AppState,
+    id: &[u8],
+    entry: &ObjectEntry,
+) -> Result<Option<String>> {
+    let ckbadger_store::ObjectExtra::Spore { content_type, .. } = &entry.extra else {
+        anyhow::bail!(
+            "spore=0x{}: its row holds {:?}, not a Spore",
+            hex::encode(id),
+            entry.extra
+        );
+    };
+    if !matches!(
+        ckbadger_indexer::sync::dob_decode_worker::parse_dob_version_from_content_type(
+            content_type
+        ),
+        Some(0 | 1)
+    ) {
+        return Ok(None);
+    }
+    let parsed = spore_content(state.network(), state, id)?;
+    Ok(item_dna_id(&parsed.content_type, &parsed.content).number)
+}
+
 async fn object(State(state): State<Arc<AppState>>, Path(raw): Path<String>) -> ApiResult<Value> {
     tokio::task::spawn_blocking(move || object_read(state, raw))
         .await

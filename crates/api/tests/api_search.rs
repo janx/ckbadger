@@ -324,10 +324,13 @@ async fn test_search_name_matches_script_token_and_cluster_assets() {
 }
 
 #[tokio::test]
-async fn test_search_exact_spore_hash_falls_back_to_cluster_name() {
+async fn test_search_exact_spore_hash_states_its_collection_and_number() {
     // A spore cell carries no name of its own (ObjectEntry.name is always None for
-    // spores). The detail page shows the owning cluster's name, so the global search
-    // dropdown must use the same single naming path instead of showing "Unnamed spore".
+    // spores). Re-pinned on purpose (lane D6's fix round, READ-D6 D2): the route states
+    // what names it, its collection's name and the number its content states (none for a
+    // content that is no DOB, which is not read), and builds no label: the page writes the
+    // name by its one writer, as the object's own page does (it read
+    // "Cosmic Repository#0xa6a6...a6a6", a "#" before an id).
     let store = test_store();
     let cluster_id = [0xc1u8; 32];
     let spore_id = [0xa6u8; 32];
@@ -392,20 +395,85 @@ async fn test_search_exact_spore_hash_falls_back_to_cluster_name() {
         .find(|row| row["resultType"].as_str() == Some("spore"))
         .expect("expected a spore search result");
 
-    let short = format!(
-        "{}...{}",
-        &spore_id_hex[..6],
-        &spore_id_hex[spore_id_hex.len() - 4..]
-    );
+    assert!(spore_row.get("label").is_none(), "{spore_row}");
     assert_eq!(
-        spore_row["label"].as_str().unwrap(),
-        format!("Cosmic Repository#{}", short)
+        spore_row["spore"],
+        serde_json::json!({ "collectionName": "Cosmic Repository", "number": null }),
+        "{spore_row}"
     );
-    assert!(!spore_row["label"]
-        .as_str()
+    assert_eq!(spore_row["id"], spore_id_hex);
+    assert_eq!(spore_row["url"], format!("/objects/{spore_id_hex}"));
+}
+
+/// Lane D6's fix round (READ-D6 D2): a Spore found by a stored name is named as the
+/// exact-hash hit is, by what its collection and its content state, never by a label
+/// built in the route (it wrote "Spore {name}"). No writer stores a Spore's name today
+/// (every Spore row's `name` is None), so the row here is put directly.
+#[tokio::test]
+async fn test_search_spore_name_match_states_its_names_not_a_label() {
+    let store = test_store();
+    let cluster_id = [0xc2u8; 32];
+    let spore_id = [0xa7u8; 32];
+    store
+        .put_spore_direct(
+            &cluster_id,
+            &ObjectEntry {
+                standard: ObjectStandard::SporeCluster,
+                collection_id: None,
+                token_id: None,
+                owner_lock_hash: Some(vec![0x11; 32]),
+                name: Some("Cosmic Repository".to_string()),
+                description: None,
+                is_live: true,
+                created_at_block: 1,
+                created_at_tx: vec![0x22; 32],
+                extra: ObjectExtra::SporeCluster,
+            },
+        )
+        .unwrap();
+    store
+        .put_spore_direct(
+            &spore_id,
+            &ObjectEntry {
+                standard: ObjectStandard::Spore,
+                collection_id: Some(cluster_id.to_vec()),
+                token_id: None,
+                owner_lock_hash: Some(vec![0x33; 32]),
+                name: Some("Tiny Lantern".to_string()),
+                description: None,
+                is_live: true,
+                created_at_block: 2,
+                created_at_tx: vec![0x44; 32],
+                extra: ObjectExtra::Spore {
+                    content_type: "image/png".to_string(),
+                    content_length: 3623,
+                    media_profile: SporeMediaProfile::default(),
+                },
+            },
+        )
+        .unwrap();
+    let app = create_router(test_config(store)).await;
+    let request = Request::builder()
+        .uri("/api/v1/search?q=lantern")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    let spore_row = json["results"]
+        .as_array()
         .unwrap()
-        .to_ascii_lowercase()
-        .contains("unnamed"));
+        .iter()
+        .find(|row| row["resultType"] == "spore")
+        .unwrap_or_else(|| panic!("no spore result: {json}"));
+    assert!(spore_row.get("label").is_none(), "{spore_row}");
+    assert_eq!(
+        spore_row["spore"],
+        serde_json::json!({ "collectionName": "Cosmic Repository", "number": null }),
+        "{spore_row}"
+    );
+    assert_eq!(spore_row["matchKind"], "name_contains");
 }
 
 #[tokio::test]

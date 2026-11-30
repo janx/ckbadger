@@ -35,8 +35,15 @@ pub struct SearchResult {
     pub id: String,
     /// What the result is called. No number is written into it: a number is a
     /// field of its own (`block_number`, `fact`), which the reader's formats
-    /// write (`#21,000,000`, `3,441,770 transactions`).
-    pub label: String,
+    /// write (`#21,000,000`, `3,441,770 transactions`). None for a Spore, which
+    /// the page names from `spore` by its one writer of a Spore's name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// A Spore's names as its content and its collection state them (lane D6's
+    /// fix round, READ-D6 D2): the route builds no label for it (it wrote
+    /// "Nervape#0x041e...1e37", a "#" before an id).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spore: Option<SearchSporeNames>,
     /// The block the label names last, as `Block #…` and `Transaction in
     /// Block #…` read: a block's own number, a committed transaction's block.
     pub block_number: Option<i64>,
@@ -54,7 +61,31 @@ pub struct SearchResult {
     pub fact: Option<SearchFact>,
 }
 
+/// What names a Spore result: its collection's name (its cluster's, none for a
+/// cluster with none or a Spore in no cluster) and the number its content
+/// states, read by the object route's own function (`asset_genetics::spore_number`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchSporeNames {
+    pub collection_name: Option<String>,
+    pub number: Option<String>,
+}
+
 impl SearchResult {
+    /// A Spore found by its id: its names, no label.
+    fn spore(id: String, names: SearchSporeNames, match_kind: &str) -> Self {
+        Self {
+            result_type: "spore".to_string(),
+            url: format!("/objects/{id}"),
+            id,
+            label: None,
+            spore: Some(names),
+            block_number: None,
+            match_kind: match_kind.to_string(),
+            fact: None,
+        }
+    }
+
     fn new(
         result_type: &str,
         id: impl Into<String>,
@@ -65,7 +96,8 @@ impl SearchResult {
         Self {
             result_type: result_type.to_string(),
             id: id.into(),
-            label: label.into(),
+            label: Some(label.into()),
+            spore: None,
             block_number: None,
             url: url.into(),
             match_kind: match_kind.to_string(),
@@ -320,15 +352,6 @@ fn normalize_hash32(value: &str) -> Option<String> {
     Some(format!("0x{}", no_prefix.to_ascii_lowercase()))
 }
 
-/// Truncate a `0x`-prefixed hash to `0xAAAA...BBBB`, matching the frontend
-/// `truncateHash(hash, 6, 4)` shape used by the spore detail page title.
-fn short_hash(hash: &str) -> String {
-    if hash.len() <= 10 {
-        return hash.to_string();
-    }
-    format!("{}...{}", &hash[..6], &hash[hash.len() - 4..])
-}
-
 fn parse_output_index(raw: &str) -> Option<i16> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -533,6 +556,7 @@ async fn search(
                 &[SearchScope::Spore, SearchScope::Cluster, SearchScope::Asset],
             );
             let mirror = state.pool_mirror.clone();
+            let spore_state = state.clone();
             #[allow(clippy::type_complexity)]
             let hash_results: (
                 Option<(i64, i32)>,
@@ -541,12 +565,14 @@ async fn search(
                 Option<ckbadger_store::TokenInfo>,
                 Option<ckbadger_store::ObjectEntry>,
                 Option<String>,
+                Option<String>,
             ) = tokio::task::spawn_blocking(move || -> anyhow::Result<(
                 Option<(i64, i32)>,
                 Option<i64>,
                 Option<AddressPresence>,
                 Option<ckbadger_store::TokenInfo>,
                 Option<ckbadger_store::ObjectEntry>,
+                Option<String>,
                 Option<String>,
             )> {
                 let tx_loc = if check_tx {
@@ -575,27 +601,44 @@ async fn search(
                 } else {
                     None
                 };
-                // A spore cell has no name of its own; the display name falls back to
-                // the owning cluster's name (the single naming path the detail page uses).
-                let spore_cluster_name = match spore.as_ref() {
-                    Some(entry) if !entry.standard.is_cluster() && entry.name.is_none() => {
+                // A spore cell has no name of its own (every writer stores none): what
+                // names it is its cluster's name and the number its content states, the
+                // object page's own reads (one content read, for a DOB only)
+                let (spore_cluster_name, spore_number) = match spore.as_ref() {
+                    Some(entry) if !entry.standard.is_cluster() => (
                         match entry.collection_id.as_deref() {
                             Some(cluster_id) => {
                                 store.get_spore(cluster_id)?.and_then(|cluster| cluster.name)
                             }
                             None => None,
-                        }
-                    }
-                    _ => None,
+                        },
+                        super::asset_genetics::spore_number(&spore_state, &hash_c, entry)?,
+                    ),
+                    _ => (None, None),
                 };
-                Ok((tx_loc, block_num, presence, token, spore, spore_cluster_name))
+                Ok((
+                    tx_loc,
+                    block_num,
+                    presence,
+                    token,
+                    spore,
+                    spore_cluster_name,
+                    spore_number,
+                ))
             })
             .await
             .map_err(|e| ApiError::internal(e.to_string()))?
             .map_err(|e| ApiError::internal(e.to_string()))?;
 
-            let (tx_loc, block_num_result, presence, token_info, spore_entry, spore_cluster_name) =
-                hash_results;
+            let (
+                tx_loc,
+                block_num_result,
+                presence,
+                token_info,
+                spore_entry,
+                spore_cluster_name,
+                spore_number,
+            ) = hash_results;
 
             if scope_allows(scope, &[SearchScope::Transaction]) {
                 if let Some((block_num, _)) = tx_loc {
@@ -761,20 +804,12 @@ async fn search(
                             "exact_hash",
                         ));
                     } else {
-                        let label = match entry.name.as_deref() {
-                            Some(name) => format!("Spore {}", name),
-                            None => match spore_cluster_name.as_deref() {
-                                Some(cluster_name) => {
-                                    format!("{}#{}", cluster_name, short_hash(&hash_query))
-                                }
-                                None => format!("Spore {}", short_hash(&hash_query)),
-                            },
-                        };
-                        results.push(SearchResult::new(
-                            "spore",
+                        results.push(SearchResult::spore(
                             hash_query.clone(),
-                            label,
-                            format!("/objects/{}", hash_query),
+                            SearchSporeNames {
+                                collection_name: spore_cluster_name,
+                                number: spore_number,
+                            },
                             "exact_hash",
                         ));
                     }
@@ -1005,11 +1040,18 @@ async fn search(
             }
         }
 
+        let mut spore_matches: Vec<(Vec<u8>, ckbadger_store::ObjectEntry)> = Vec::new();
         if scope_allows(scope, &[SearchScope::Spore]) {
             let cached_spores = spore_guard.as_ref().as_ref().ok_or_else(|| {
                 ApiError::warmup_pending("spore cache unavailable; warmup in progress")
             })?;
-            let mut spore_matches: Vec<_> = cached_spores
+            // A Spore row whose stored name holds the pattern (no writer stores one
+            // today: every Spore row's name is None, so this finds nothing). Each
+            // match is named as the exact-hash hit is, by what its content and its
+            // collection state, never by a label built here (lane D6's fix round,
+            // READ-D6 D2): at most NAME_MATCH_LIMIT matches, one cluster read and,
+            // for a DOB, one content read each.
+            spore_matches = cached_spores
                 .name_index
                 .iter()
                 .take(SPORE_NAME_SCAN_LIMIT)
@@ -1018,21 +1060,49 @@ async fn search(
                         return None;
                     }
                     let (spore_id, entry) = &cached_spores.all[*idx];
-                    let name = entry.name.clone()?;
-                    Some((spore_id.clone(), name, entry.created_at_block))
+                    Some((spore_id.clone(), entry.clone()))
                 })
                 .collect();
-
-            spore_matches.sort_by_key(|item| std::cmp::Reverse(item.2));
-            for (spore_id, name, _) in spore_matches.into_iter().take(NAME_MATCH_LIMIT) {
-                let spore_hex = format!("0x{}", hex::encode(spore_id));
-                results.push(SearchResult::new(
-                    "spore",
-                    spore_hex.clone(),
-                    format!("Spore {}", name),
-                    format!("/objects/{}", spore_hex),
-                    "name_contains",
-                ));
+            spore_matches.sort_by_key(|(_, entry)| std::cmp::Reverse(entry.created_at_block));
+            spore_matches.truncate(NAME_MATCH_LIMIT);
+        }
+        // the cache's guard is not held across the reads below
+        drop(spore_guard);
+        if !spore_matches.is_empty() {
+            let spore_state = state.clone();
+            let named = tokio::task::spawn_blocking(
+                move || -> anyhow::Result<Vec<(String, SearchSporeNames)>> {
+                    spore_matches
+                        .into_iter()
+                        .map(|(spore_id, entry)| {
+                            let collection_name = match entry.collection_id.as_deref() {
+                                Some(cluster_id) => spore_state
+                                    .store
+                                    .get_spore(cluster_id)?
+                                    .and_then(|cluster| cluster.name),
+                                None => None,
+                            };
+                            let number = super::asset_genetics::spore_number(
+                                &spore_state,
+                                &spore_id,
+                                &entry,
+                            )?;
+                            Ok((
+                                format!("0x{}", hex::encode(&spore_id)),
+                                SearchSporeNames {
+                                    collection_name,
+                                    number,
+                                },
+                            ))
+                        })
+                        .collect()
+                },
+            )
+            .await
+            .map_err(|e| ApiError::internal(e.to_string()))?
+            .map_err(|e| ApiError::internal(format!("{e:#}")))?;
+            for (spore_hex, names) in named {
+                results.push(SearchResult::spore(spore_hex, names, "name_contains"));
             }
         }
     }
@@ -1130,17 +1200,20 @@ mod tests {
             )
         };
         let on_chain = row(AddressPresence::OnChain { txs: 5 });
-        assert_eq!(on_chain.label, "Address");
+        assert_eq!(on_chain.label.as_deref(), Some("Address"));
         assert_eq!(on_chain.fact, Some(SearchFact::Transactions { count: 5 }));
         let pool_only = row(AddressPresence::PoolOnly { pending: 1 });
-        assert_eq!(pool_only.label, "Address");
+        assert_eq!(pool_only.label.as_deref(), Some("Address"));
         assert_eq!(
             pool_only.fact,
             Some(SearchFact::PendingTransactions { count: 1 })
         );
         // nothing knows it: no number to state, and the label says why
         let unseen = row(AddressPresence::None);
-        assert_eq!(unseen.label, "Address (no on-chain activity)");
+        assert_eq!(
+            unseen.label.as_deref(),
+            Some("Address (no on-chain activity)")
+        );
         assert_eq!(unseen.fact, None);
     }
 
