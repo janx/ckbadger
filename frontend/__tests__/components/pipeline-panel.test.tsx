@@ -5155,4 +5155,104 @@ describe('PipelinePanel: a click opens the page of what it hits', () => {
     expect(usePipelineHoverStore.getState()).toMatchObject({ pinned: null, hoverTx: T2 });
     expect(routerLocation()).toBe('/mainnet');
   });
+
+  // READ-E6B P1 (lane E6b): the canvas read the square under the pointer twice, a move at its
+  // fractional place (the tip, the lit hover, the cursor) and the click again at the whole pixels
+  // a browser's click carries (Chrome cuts them), so next to a square's edge a reader saw tx A's
+  // tip and a click took them to tx B's page. Here the canvas stands at a half pixel, as it does in
+  // a 1441 px window, so an edge at a whole canvas pixel falls inside a whole page pixel.
+  describe('next to a square’s edge, where the click’s whole pixels read its neighbour', () => {
+    const LEFT = 0.5;
+    /** A move's place that reads tx `hovered`, and its click's whole pixels, which read tx `whole`. */
+    const splitPlace = () => {
+      const targets = pickTargets(scene);
+      const at = (x: number, y: number) => pick(targets, x - LEFT, y);
+      for (const n of targets.squares) {
+        if (n.ghost) continue;
+        const y = Math.floor(n.Y + n.s / 2);
+        for (let x = Math.floor(n.X + LEFT) - 10; x <= Math.ceil(n.X + n.s + LEFT) + 10; x++) {
+          const whole = at(x, y);
+          if (whole?.kind !== 'tx') continue;
+          for (let k = 1; k < 16; k++) {
+            const hit = at(x + k / 16, y + 0.25);
+            if (hit?.kind === 'tx' && hit.id !== whole.id) {
+              return {
+                move: { clientX: x + k / 16, clientY: y + 0.25 },
+                click: { clientX: x, clientY: y },
+                hovered: hit.id,
+                whole: whole.id,
+              };
+            }
+          }
+        }
+      }
+      throw new Error('no place in the scene where a move and its whole pixels read two txs');
+    };
+
+    beforeEach(() => {
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
+        x: LEFT,
+        y: 0,
+        left: LEFT,
+        top: 0,
+        width: VIEW_W,
+        height: G.H,
+        right: LEFT + VIEW_W,
+        bottom: G.H,
+        toJSON: () => ({}),
+      } as DOMRect);
+    });
+
+    it('opens, on a mouse click, the transaction whose tip the pointer shows', async () => {
+      const { move, click, hovered, whole } = splitPlace();
+      const svg = await renderRoutedPanel(snapshot);
+      fireEvent.pointerMove(svg, move);
+      expect(usePipelineHoverStore.getState().hoverTx).toBe(hovered);
+      expect(tooltip()).toHaveTextContent(shortenHash(hovered, 'row'));
+      expect(svg.style.cursor).toBe('pointer');
+      press(svg, click, 'mouse');
+      expect(routerLocation()).not.toBe(txPage(whole));
+      expect(routerLocation()).toBe(txPage(hovered));
+    });
+
+    it('opens in a new tab, on a middle click, the transaction whose tip the pointer shows', async () => {
+      const open = vi.spyOn(window, 'open').mockReturnValue(null);
+      const { move, click, hovered } = splitPlace();
+      const svg = await renderRoutedPanel(snapshot);
+      fireEvent.pointerMove(svg, move);
+      auxClick(svg, click, 1);
+      expect(open).toHaveBeenLastCalledWith(txPage(hovered), '_blank', 'noopener,noreferrer');
+      expect(routerLocation()).toBe('/mainnet');
+    });
+
+    it('pins, on a tap after a finger’s move, the transaction the move read; the second tap opens it', async () => {
+      const { move, click, hovered } = splitPlace();
+      const svg = await renderRoutedPanel(snapshot);
+      fireEvent.pointerMove(svg, { ...move, pointerType: 'touch' });
+      tap(svg, click);
+      expect(usePipelineHoverStore.getState().pinned).toEqual({ kind: 'tx', hash: hovered });
+      expect(routerLocation()).toBe('/mainnet');
+      tap(svg, click);
+      expect(routerLocation()).toBe(txPage(hovered));
+    });
+
+    it('reads a tap with no move before it at its own place: the only one there is', async () => {
+      const { click, whole } = splitPlace();
+      const svg = await renderRoutedPanel(snapshot);
+      tap(svg, click);
+      expect(usePipelineHoverStore.getState().pinned).toEqual({ kind: 'tx', hash: whole });
+    });
+
+    it('reads a click away from the last move at its own place', async () => {
+      const { move } = splitPlace();
+      const away = squareAt(T, T2);
+      expect(
+        Math.abs(away.clientX - move.clientX) >= 1 || Math.abs(away.clientY - move.clientY) >= 1
+      ).toBe(true);
+      const svg = await renderRoutedPanel(snapshot);
+      fireEvent.pointerMove(svg, move);
+      press(svg, away, 'mouse');
+      expect(routerLocation()).toBe(txPage(T2));
+    });
+  });
 });
