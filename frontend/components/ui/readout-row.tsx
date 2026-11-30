@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { TapOrHoverHint } from '@/components/ui/tap-or-hover-hint';
 import { usePinWord } from '@/hooks/usePinWord';
 import { cn } from '@/lib/utils';
-import { unitNode } from '@/components/ui/units';
+import { markText, unitNode } from '@/components/ui/units';
 
 export interface ReadoutRowProps {
   /** The accessible name of the readout (it is a polite live region). */
@@ -58,12 +58,13 @@ export function ReadoutRow({
   const idleWords =
     idle === null || idle === undefined || idle === false || idle === '' ? '\u00a0' : idle;
   // the room kept under every reading: the longest reading as a pinned one writes it, else the
-  // idle sentence
+  // idle sentence; generated content, so its marks are held as plain text (`markText`), breaking
+  // where the drawn reading's can (wave A's ask 5)
   const ghost =
     reserve !== undefined
-      ? `${pinWord} ${reserve}`
+      ? markText(`${pinWord} ${reserve}`)
       : typeof idle === 'string' && idle !== ''
-        ? idle
+        ? markText(idle)
         : undefined;
   /** The reading and the hint: the live region's words. */
   const words = (

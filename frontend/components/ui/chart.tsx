@@ -2,6 +2,7 @@
 import { Fragment, useId, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import Link from '@/components/ui/link';
 import { ReadoutRow } from '@/components/ui/readout-row';
+import { unitText } from '@/components/ui/units';
 import { useScanFill } from '@/components/ui/scan-fill';
 import {
   DENSE_BAND_STRENGTH,
@@ -2238,8 +2239,8 @@ export function Chart({
             {/* a dense series' column, read as a column: its span, its range, its median (lane
                 X); the keyboard's steps and the screen reader read this same line */}
             {activeReading !== null ? (
-              // as written: its separators and units are held by no-break spaces (fix round, X4)
-              <span data-column-reading>{readingText(activeReading)}</span>
+              // each mark kept to the word before it by the one helper (wave A's ask 5)
+              <span data-column-reading>{unitText(readingText(activeReading))}</span>
             ) : (activeIndex !== null || pinnedReadout.idle === undefined) && selected ? (
               <>
                 {/* Lane X, fix round X5: a series drawn by column keeps the newest point's dot

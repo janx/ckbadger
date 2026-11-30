@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { ReadoutRow } from '@/components/ui/readout-row';
+import { markText } from '@/components/ui/units';
 import { inkOf } from '@/__tests__/utils/ink-role';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -150,11 +151,41 @@ describe('ReadoutRow (the line under a figure that a tap pins, R6)', () => {
     );
     const row = screen.getByRole('status', { name: 'r' });
     const reading = row.firstElementChild as HTMLElement;
-    // the pin word as a pinned reading writes it, then the longest reading
-    expect(reading.getAttribute('data-idle')).toMatch(/^(selected|tapped) #7,514 – #7,557/);
-    expect(reading.getAttribute('data-idle')!.endsWith(longest)).toBe(true);
+    // the pin word as a pinned reading writes it, then the longest reading (re-pinned, wave A's ask
+    // 5: its marks held as the drawn reading holds them, below)
+    expect(reading.getAttribute('data-idle')).toMatch(/^(selected|tapped) #7,514\u00a0– #7,557/);
+    expect(reading.getAttribute('data-idle')!.endsWith(markText(longest))).toBe(true);
     expect(reading).toHaveClass('after:invisible', 'after:content-[attr(data-idle)]');
     expect(reading).toHaveTextContent(/^epoch #15,380 · 3\.91 h$/);
+  });
+
+  // Wave A's board, ask 5, ruled (the dot keeps with the word before it): the drawn reading holds
+  // each mark to the last character before it (`unitText`); its room is generated content, which
+  // no element can hold, so the ghost takes the same holds as plain text, a no-break space before
+  // each mark, and breaks where the reading can: after a mark, never before it. A plain ghost
+  // could break before a dot where the reading cannot, take fewer lines than the reading, and let
+  // a tap move the page.
+  it('holds the marks of the room it keeps as the reading holds them', () => {
+    render(
+      <ReadoutRow label="r" pinned={false} reserve="#7,514 – #7,557 · 44 epochs · 3.70 – 4.37 h">
+        epoch #15,380 · 3.91 h
+      </ReadoutRow>
+    );
+    const ghost = screen
+      .getByRole('status', { name: 'r' })
+      .firstElementChild!.getAttribute('data-idle')!;
+    expect(ghost).toMatch(/ #7,514\u00a0– #7,557\u00a0· 44 epochs\u00a0· 3\.70\u00a0– 4\.37 h$/);
+    expect(ghost).not.toMatch(/ [·–]/);
+    // an idle sentence likewise
+    render(
+      <ReadoutRow label="s" pinned={false} idle="a day · its value">
+        {null}
+      </ReadoutRow>
+    );
+    expect(
+      screen.getByRole('status', { name: 's' }).firstElementChild!.getAttribute('data-idle')
+    ).toBe('a day\u00a0· its value');
+    expect(markText('a·b, 1–2')).toBe('a·b, 1–2');
   });
 
   it('refuses a pinned row with nothing to read', () => {
