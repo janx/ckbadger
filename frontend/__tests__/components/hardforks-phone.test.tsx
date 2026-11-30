@@ -145,6 +145,25 @@ describe.each([358, 1200])('the version dots at %i px (PB-02)', (width) => {
     expect(readout).toHaveTextContent(/^Omni Lock · Omni Lock/);
   });
 
+  // Lane E6b (main's fault, found on these lanes at 390): a dot focused by the keyboard kept the
+  // sticky readout after a tap on the band pinned another dot (a tap moves no pointer over the
+  // band, so only the pin named the tapped dot, and the focus's reading outranked it).
+  it('reads a tapped dot, not the one a keyboard focus read before the tap', () => {
+    const svg = mount(width);
+    const readout = screen.getByRole('status', { name: 'Script version readout' });
+    const typeDot = svg.querySelector('[data-lane-dot="type"]') as SVGElement;
+    fireEvent.focus(typeDot);
+    expect(readout).toHaveTextContent(/^Default Lock · Default Lock/);
+    // the tap: the focus leaves the dot, then the band's click at xUDT's dot
+    fireEvent.blur(typeDot);
+    const xudt = [...svg.querySelectorAll('[data-lane-dot="data1"] circle')][1];
+    fireEvent.click(svg.querySelector('[data-dot-hit="data1"]')!, {
+      clientX: Number(xudt.getAttribute('cx')),
+      clientY: Number(xudt.getAttribute('cy')),
+    });
+    expect(readout).toHaveTextContent(/^(selected|tapped) xUDT · xUDT/);
+  });
+
   it('reads the strip of unregistered versions from a hit area at least 24 px tall', () => {
     mount(width);
     const readout = screen.getByRole('status', { name: 'Script version readout' });

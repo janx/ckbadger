@@ -94,6 +94,51 @@ describe('usePinnedReadout (R6: tap to pin, tap again or Escape to clear)', () =
     expect(out).toHaveTextContent('none|none');
   });
 
+  // Lane E6b (found by lane E6 on the hardforks lanes, main's fault): a keyboard focus showed its
+  // target, and a tap on another target that came through a figure's band (no pointer moved over
+  // it, as a touch screen taps) pinned the other one while the readout kept reading the focused
+  // one, until the next tap. On a sticky readout the blur the tap makes keeps the hover too. A tap
+  // is the latest act: what it pins is what the readout reads.
+  it('reads the tapped target, not one a keyboard focus showed before it', () => {
+    const { result } = renderHook(() => usePinnedReadout<string>());
+    act(() => result.current.hover('a'));
+    act(() => result.current.toggle('b'));
+    expect(result.current.pinned).toBe('b');
+    expect(result.current.active).toBe('b');
+    expect(result.current.showingPin).toBe(true);
+  });
+
+  it.each([false, true])(
+    'reads a tap on a figure’s band after a keyboard focus on another target (sticky: %s)',
+    (sticky) => {
+      function Probe() {
+        const readout = usePinnedReadout<string>(String, { sticky });
+        return (
+          <div>
+            <span {...readout.bind('a')} aria-label="target a" />
+            {/* a figure's band: it reads the target under the pointer itself (here b) */}
+            <div data-testid="band" onClick={() => readout.toggle('b')} />
+            <output data-testid="out">
+              {readout.active ?? 'none'}|{readout.pinned ?? 'none'}|
+              {readout.showingPin ? 'pin' : 'no pin'}
+            </output>
+          </div>
+        );
+      }
+      render(<Probe />);
+      const out = screen.getByTestId('out');
+      fireEvent.focus(screen.getByRole('button', { name: 'target a' }));
+      expect(out).toHaveTextContent('a|none|no pin');
+      // a tap on the band, as a browser delivers it: the focus leaves a, then the band's click
+      fireEvent.blur(screen.getByRole('button', { name: 'target a' }));
+      fireEvent.click(screen.getByTestId('band'));
+      expect(out).toHaveTextContent('b|b|pin');
+      // a second tap on it clears it, as before
+      fireEvent.click(screen.getByTestId('band'));
+      expect(out).toHaveTextContent('none|none|no pin');
+    }
+  );
+
   it('binds a target: hover, focus, click and Enter all drive the readout', () => {
     function Probe() {
       const readout = usePinnedReadout<string>();
