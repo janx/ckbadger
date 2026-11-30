@@ -29,12 +29,11 @@ it('keeps object capacity primary, one versions heading and exact occupied value
   expect(
     screen.queryByLabelText(`Object ${sporeDetailProducer.sporeId} capacity partition`)
   ).toBeNull();
-  // the sentence computed from its points stands first in the section, before the versions
-  const sentence = history.querySelector('[data-role="history-sentence"]')!;
-  expect(
-    sentence.compareDocumentPosition(screen.getByLabelText(/cell versions$/)) &
-      Node.DOCUMENT_POSITION_FOLLOWING
-  ).toBeTruthy();
+  // re-pinned on purpose (polish lane D6, D6-3; board 12, ask 3): the fixture's one live version is
+  // its minting cell, unchanged; what it holds is the head's fact, exact, and the History says it
+  // no more ("The object’s cell holds 500 CKB, 229 of it occupied by its bytes." stood here)
+  expect(history.querySelector('[data-role="history-sentence"]')).toBeNull();
+  expect(history).not.toHaveTextContent(/holds/);
   expect(screen.getByRole('region', { name: 'Metrics' })).toHaveTextContent(
     /CKB held in its cell.+229 occupied · 271 free/
   );

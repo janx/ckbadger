@@ -1955,8 +1955,17 @@ type SearchFact =
 interface SearchResult {
   resultType: string;
   id: string;
-  /** What the result is called, with no number in it (a number is `blockNumber` or `fact`). */
-  label: string;
+  /**
+   * What the result is called, with no number in it (a number is `blockNumber` or `fact`); absent
+   * for a Spore, whose name the page writes from `spore` by its one writer.
+   */
+  label?: string;
+  /**
+   * A Spore's names as its content and collection state them (lane D6's fix round, READ-D6 D2): its
+   * collection's name and the number its content states (`/spore/objects/{id}/genetics`'s
+   * `number`), each null where there is none. Present on a Spore result only.
+   */
+  spore?: { collectionName: string | null; number: string | null };
   /** The block the label names last: `Block #…`, `Transaction in Block #…`. */
   blockNumber?: number | null;
   url: string;
@@ -2155,7 +2164,13 @@ export type CurrentPattern =
     };
 export interface ObjectGenetics {
   dnaHex: string | null;
+  /** The content's `id` where it is a JSON integer of 64 bits, an exact decimal: the object's number. */
   number: string | null;
+  /**
+   * The content's `id` where it is a JSON string, as it stands (lane D6's fix round, READ-D6 D3):
+   * no number, stated quoted in the DNA heading; null for every other shape.
+   */
+  idText: string | null;
   cachedVmTraits: {
     status: 'decoded' | 'failed' | 'pending' | 'notDob';
     decodedAt: string | null;

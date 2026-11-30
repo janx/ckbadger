@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { api, type Cell } from '@/lib/api';
 import { CellInventoryLine } from '@/components/cell/inventory-line';
@@ -26,6 +26,7 @@ vi.mock('@/lib/api', async (importOriginal) => ({
   api: {
     getSporeObject: vi.fn(),
     getSporeCluster: vi.fn(),
+    getObjectGenetics: vi.fn(),
     getMnftItemDetail: vi.fn(),
     getObjectCollection: vi.fn(),
     getItemProtocol: vi.fn(),
@@ -89,15 +90,86 @@ describe('CellInventoryLine (lane U, U6)', () => {
     expect(api.getSporeObject).toHaveBeenCalledWith(SPORE_ID);
   });
 
+  // Polish lane D6, D6-1 (board 12, ask 1, ruled (a)): a DOB whose content states an `id` is named
+  // as its page titles it, its collection's name and that number, by the one writer; a DOB with no
+  // number keeps its collection's name and its id, as any other Spore; the number is its page's
+  // genetics read, asked only of a DOB (as the page asks it)
+  it('names a numbered DOB’s cell by its collection and number, as its page does', async () => {
+    vi.mocked(api.getSporeObject).mockResolvedValue({
+      sporeId: SPORE_ID,
+      clusterId: CLUSTER_ID,
+      contentType: 'dob/0',
+      mediaProfile: { tier: 'btc_ckb' },
+    } as never);
+    vi.mocked(api.getObjectGenetics).mockResolvedValue({ number: '2730' } as never);
+    const { unmount } = view(spore);
+    const line = await screen.findByTestId('cell-inventory');
+    await within(line).findByText(/#2,730/);
+    expect(line).toHaveTextContent(/^This cell is Nervape Mask #2,730 BTC\+CKB$/);
+    // lane D6's fix round (READ-D6 D5): "#2,730" never opens a line: held to "Mask"
+    expect(within(line).getByRole('link').textContent).toBe('Nervape Mask\u00a0#2,730');
+    // and drawn as one unit with the name's last character (unitText): the no-break space alone let
+    // a name's last word too long for the line break inside the number ("…em8y #" / "0" at 360)
+    expect(within(line).getByRole('link').querySelector('[data-nobreak]')?.textContent).toBe(
+      'k\u00a0#2,730'
+    );
+    expect(within(line).getByRole('link')).toHaveAttribute('href', `/mainnet/objects/${SPORE_ID}`);
+    expect(api.getObjectGenetics).toHaveBeenCalledWith(SPORE_ID);
+    unmount();
+    vi.mocked(api.getObjectGenetics).mockResolvedValue({ number: null } as never);
+    view(spore);
+    const plain = await screen.findByTestId('cell-inventory');
+    expect(await within(plain).findByText(/Nervape Mask/)).toBeInTheDocument();
+    expect(plain).toHaveTextContent(/^This cell is Nervape Mask 0x7e3bc1bc…216539 BTC\+CKB$/);
+  });
+
+  // lane D6's fix round (READ-D6 D1): while a DOB's number is read the line draws no name (the
+  // page's rule for a line that waits, as the kind line's "This cell carries a type script"): it
+  // drew "This cell is a Spore object 0x…" and renamed itself
+  it('draws no name while a DOB’s number is read, then the one writer’s', async () => {
+    vi.mocked(api.getSporeObject).mockResolvedValue({
+      sporeId: SPORE_ID,
+      clusterId: CLUSTER_ID,
+      contentType: 'dob/0',
+      mediaProfile: { tier: 'btc_ckb' },
+    } as never);
+    let answer!: (g: unknown) => void;
+    vi.mocked(api.getObjectGenetics).mockReturnValue(
+      new Promise((done) => {
+        answer = done;
+      }) as never
+    );
+    view(spore);
+    const line = await screen.findByTestId('cell-inventory');
+    await waitFor(() => expect(api.getObjectGenetics).toHaveBeenCalledWith(SPORE_ID));
+    expect(line).toHaveTextContent(/^This cell is a Spore BTC\+CKB$/);
+    expect(line).not.toHaveTextContent(/Spore object|0x/);
+    expect(within(line).queryByRole('link')).toBeNull();
+    answer({ number: '2730', idText: null });
+    await within(line).findByRole('link');
+    expect(line).toHaveTextContent(/^This cell is Nervape Mask\s#2,730 BTC\+CKB$/);
+  });
+
+  it('asks no number of a Spore that is no DOB', async () => {
+    view(spore);
+    const line = await screen.findByTestId('cell-inventory');
+    expect(await within(line).findByText(/Nervape Mask/)).toBeInTheDocument();
+    expect(api.getObjectGenetics).not.toHaveBeenCalled();
+  });
+
   it('says only what it knows while the collection loads, and a read failure in place', async () => {
     vi.mocked(api.getSporeCluster).mockReturnValue(new Promise(() => {}));
     vi.mocked(api.getSporeObject).mockRejectedValue(new Error('node unavailable'));
     view(spore);
     const line = await screen.findByTestId('cell-inventory');
-    expect(line).toHaveTextContent(/^This cell is a Spore object 0x7e3bc1bc…216539/);
+    // re-pinned on purpose (lane D6's fix round, READ-D6 D1): while it waits it draws no name,
+    // "This cell is a Spore" (it drew "a Spore object 0x…" as a stand-in); once a read has failed
+    // it says so in place, the object by its id
+    expect(line).toHaveTextContent(/^This cell is a Spore$/);
     expect(await within(line).findByRole('alert')).toHaveTextContent(
       'could not read the object: node unavailable'
     );
+    expect(line).toHaveTextContent(/^This cell is a Spore object 0x7e3bc1bc…216539/);
   });
 
   it('says how much of which token an xUDT cell holds, from the cell itself', () => {
@@ -337,7 +409,9 @@ describe('CellInventoryLine (lane U, U6)', () => {
       composition: { tier: 'centralized_mixture' },
     } as never);
     view(mnft);
-    const link = await screen.findByText('m-NFT #1,400');
+    // re-pinned on purpose (lane D6's fix round, READ-D6 D5): the name is drawn by unitText, its
+    // number one unit with its last character, so the link is found by its name, not one text node
+    const link = await screen.findByRole('link', { name: 'm-NFT\u00a0#1,400' });
     expect(link).toHaveAttribute('href', `/mainnet/objects/mnft/${mnft.type.args}`);
     // second fix round (READ-S2 S2-7): the line says what the cell is (it read "This cell is
     // #1,400"), once: the noun is the name's own now
@@ -354,10 +428,10 @@ describe('CellInventoryLine (lane U, U6)', () => {
       composition: { tier: 'centralized_mixture' },
     } as never);
     view(mnft);
-    expect(await screen.findByText('Non-Fungible Santa Claus #0')).toHaveAttribute(
-      'href',
-      `/mainnet/objects/mnft/${mnft.type.args}`
-    );
+    // re-pinned on purpose (lane D6's fix round, READ-D6 D5): found by the link's name (unitText)
+    expect(
+      await screen.findByRole('link', { name: 'Non-Fungible Santa Claus\u00a0#0' })
+    ).toHaveAttribute('href', `/mainnet/objects/mnft/${mnft.type.args}`);
     expect(
       screen.getByTestId('cell-inventory').querySelector('[data-composition="centralized_mixture"]')
     ).not.toBeNull();

@@ -159,8 +159,8 @@ describe('MnftItemDetailPage', () => {
       class: { ...detail.class, name: null },
     });
     render(<MnftItemDetailPage objectId={id} />);
-    expect(await screen.findByRole('heading', { name: 'm-NFT #99' })).toBeInTheDocument();
-    await waitFor(() => expect(document.title).toBe('m-NFT #99 · object · CKBadger'));
+    expect(await screen.findByRole('heading', { name: 'm-NFT\u00a0#99' })).toBeInTheDocument();
+    await waitFor(() => expect(document.title).toBe('m-NFT\u00a0#99 · object · CKBadger'));
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('m-NFT class');
     // the Number property states the number alone: the class's name stands in the breadcrumb
     const number = within(screen.getByLabelText('Properties')).getByText('Number')
@@ -217,7 +217,7 @@ describe('MnftItemDetailPage', () => {
   // nowrap: box 358 px for its content at 390, the first screen); it is the head's HeadId.
   it('prints the token id in its head as the head’s full id, never a scroller', async () => {
     render(<MnftItemDetailPage objectId={id} />);
-    expect(await screen.findByRole('heading', { name: 'Class A #99' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Class A\u00a0#99' })).toBeInTheDocument();
     expectHeadId(id);
   });
 
@@ -234,7 +234,7 @@ describe('MnftItemDetailPage', () => {
       })),
     } as never);
     render(<MnftItemDetailPage objectId={id} />);
-    expect(await screen.findByRole('heading', { name: 'Class A #99' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Class A\u00a0#99' })).toBeInTheDocument();
     const metrics = screen.getByRole('region', { name: 'Metrics' });
     // re-pinned on purpose (lane P2's third round, item 1): the Issued fact's note no longer says
     // the lock the token was issued to (the lede says it, once), so the one alert in Metrics is the
@@ -284,17 +284,17 @@ describe('MnftItemDetailPage', () => {
       ],
     } as never);
     render(<MnftItemDetailPage objectId={id} />);
-    await screen.findByRole('heading', { name: 'Class A #99' });
-    const names = await screen.findAllByRole('link', { name: 'Class A #99' });
+    await screen.findByRole('heading', { name: 'Class A\u00a0#99' });
+    const names = await screen.findAllByRole('link', { name: 'Class A\u00a0#99' });
     expect(names.length).toBeGreaterThan(0);
     for (const name of names) expect(name).toHaveAttribute('href', expect.stringContaining(id));
   });
 
   it('renders identity, canonical ownership, class totals, whole-life feeds and raw evidence', async () => {
     render(<MnftItemDetailPage objectId={id} />);
-    expect(await screen.findByRole('heading', { name: 'Class A #99' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Class A\u00a0#99' })).toBeInTheDocument();
     // Consistency plan C1: the tab names the page.
-    await waitFor(() => expect(document.title).toBe('Class A #99 · object · CKBadger'));
+    await waitFor(() => expect(document.title).toBe('Class A\u00a0#99 · object · CKBadger'));
     await screen.findByRole('region', { name: 'Raw item evidence' });
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent('Objects');
     expect(screen.getByRole('link', { name: /^Objects$/ })).toHaveAttribute(
@@ -412,7 +412,7 @@ describe('MnftItemDetailPage', () => {
     vi.mocked(api.getItemProtocol).mockResolvedValue({ ...mnftProtocolProducer, itemId: nextId });
     vi.mocked(api.getItemActivityFeed).mockClear();
     rerender(<MnftItemDetailPage objectId={nextId} />);
-    await screen.findByRole('heading', { name: 'Class A #100' });
+    await screen.findByRole('heading', { name: 'Class A\u00a0#100' });
     await waitFor(() =>
       expect(api.getItemActivityFeed).toHaveBeenCalledWith('mnft', nextId, {
         limit: 20,
@@ -470,7 +470,7 @@ describe('MnftItemDetailPage', () => {
     expect(screen.getByRole('status', { name: 'Loading …' })).toBeInTheDocument();
     expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
     answer(mnftVersionsOf(mnftProtocolProducer));
-    expect(await screen.findByRole('heading', { name: 'Class A #99' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Class A\u00a0#99' })).toBeInTheDocument();
     expect(screen.getByText(/^Issued by Issuer A/)).toBeInTheDocument();
   });
 
@@ -490,13 +490,13 @@ describe('MnftItemDetailPage', () => {
         <MnftItemDetailPage objectId={id} />
       </QueryClientProvider>
     );
-    await screen.findByRole('heading', { name: 'Class A #99' });
+    await screen.findByRole('heading', { name: 'Class A\u00a0#99' });
     vi.mocked(api.getMnftItemDetail).mockRejectedValue(new Error('refresh failed'));
     await act(async () => {
       await client.refetchQueries({ queryKey: ['mnft-item-detail', id] });
     });
     expect(await screen.findByRole('alert')).toHaveTextContent('Showing previously loaded data.');
-    expect(screen.getByRole('heading', { name: 'Class A #99' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Class A\u00a0#99' })).toBeInTheDocument();
   });
 
   it('keeps burned cell history and raw bytes without inventing a current owner', async () => {
@@ -552,7 +552,7 @@ describe('a class renderer that is a data: address', () => {
       class: { ...detail.class, renderer },
     });
     render(<MnftItemDetailPage objectId={id} />);
-    expect(await screen.findByRole('heading', { name: 'Class A #99' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Class A\u00a0#99' })).toBeInTheDocument();
     return screen.getByText(/^Its class’s renderer is/);
   };
   it.each([
@@ -599,7 +599,7 @@ describe('a class renderer that is a data: address', () => {
 // wrapped line never begins with "/" (on a phone it read "/ Non-Fungible Santa Claus").
 it('keeps each breadcrumb separator with the crumb before it', async () => {
   render(<MnftItemDetailPage objectId={id} />);
-  await screen.findByRole('heading', { name: 'Class A #99' });
+  await screen.findByRole('heading', { name: 'Class A\u00a0#99' });
   const crumbs = [...screen.getByRole('navigation', { name: 'Breadcrumb' }).children];
   expect(crumbs.length).toBeGreaterThan(1);
   crumbs.forEach((crumb, i) => {

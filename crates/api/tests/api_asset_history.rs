@@ -964,6 +964,15 @@ async fn collection_insights_count_full_scope_and_gallery_filters_before_cursor(
     .await;
     assert_eq!(status, StatusCode::OK, "{genetics}");
     capture_producer("object-genetics", &genetics);
+    // lane D6's fix round (READ-D6 D3): the content's id, an integer here, is its `number`; a
+    // string id would be `idText` (null here, and always sent)
+    assert_eq!(genetics["number"], (u64::MAX - 1).to_string(), "{genetics}");
+    assert!(
+        genetics
+            .get("idText")
+            .is_some_and(serde_json::Value::is_null),
+        "{genetics}"
+    );
     assert_eq!(
         genetics["currentPattern"]["steps"][0]["bytes"][0]["rawHex"],
         "01"
@@ -972,6 +981,33 @@ async fn collection_insights_count_full_scope_and_gallery_filters_before_cursor(
         genetics["cachedVmTraits"]["originalDecoderHashRecorded"],
         false
     );
+}
+
+/// Lane D6's fix round (READ-D6 D2): search names a DOB Spore by what its content
+/// and its collection state, its number read by the object route's own function (one
+/// content read for the one Spore an exact hash finds), and builds no label: the page's
+/// one writer names it "Genes #18,446,744,073,709,551,614", as the object's page does.
+#[tokio::test]
+async fn search_states_a_dob_spores_collection_and_number() {
+    let app = spore_genetics_fixture(false).await;
+    let id = format!("0x{}", hex::encode([2; 32]));
+    let (status, json) = get_json(&app, &format!("/search?q={id}")).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    let spore = json["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["resultType"] == "spore")
+        .unwrap_or_else(|| panic!("no spore result: {json}"));
+    assert!(spore.get("label").is_none(), "{spore}");
+    assert_eq!(
+        spore["spore"],
+        serde_json::json!({ "collectionName": "Genes", "number": (u64::MAX - 1).to_string() }),
+        "{spore}"
+    );
+    // the object route's own answer for the same object: one number
+    let (_, genetics) = get_json(&app, &format!("/spore/objects/{id}/genetics")).await;
+    assert_eq!(spore["spore"]["number"], genetics["number"]);
 }
 
 /// OB-C3 (round 3, R-2): the collection's Newest rows (the gallery) showed the

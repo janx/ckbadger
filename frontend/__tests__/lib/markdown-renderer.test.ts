@@ -39,6 +39,10 @@ vi.mock('@/lib/api', async (importOriginal) => ({
     getDotCellItemActivities: vi.fn(),
     getMnftItemDetail: vi.fn(),
     getMnftItemActivities: vi.fn(),
+    // polish lane D6, D6-1: a Spore object's view reads its collection and its DNA's number
+    getSporeObject: vi.fn(),
+    getSporeCluster: vi.fn(),
+    getObjectGenetics: vi.fn(),
     getNetworkSummary: vi.fn(),
     getFiberChannels: vi.fn(),
     getFiberChannel: vi.fn(),
@@ -1321,6 +1325,7 @@ describe('renderMarkdownPage', () => {
     // writer of its name, as its page's h1 is ("# mNFT 0xmnft" spelled the standard another way and
     // named neither its class nor its number); its id stays in the Token table
     expect(result.body).toContain('\n# Class A #9\n');
+    expect(result.body).not.toContain('Class A\u00a0#9');
     expect(result.body).not.toContain('# mNFT');
     expect(result.body).toContain('| nftId | 0xmnft |');
     expect(result.body).toContain('## Token');
@@ -1333,6 +1338,61 @@ describe('renderMarkdownPage', () => {
       cursor: undefined,
       action: undefined,
     });
+  });
+
+  // Polish lane D6, D6-1 (board 12, ask 1, ruled (a)): a Spore object is titled as its page's h1,
+  // by the one writer: its collection's name and the number its content states ("# Object
+  // 0x0202…0202" named neither); its id stays the table's first row. A DOB's number is its
+  // genetics read's; an object with no DOB reads none, and one in no collection reads no cluster.
+  it('titles a Spore object by its collection and number, as its page does', async () => {
+    const sporeId = `0x${'02'.repeat(32)}`;
+    const clusterId = `0x${'77'.repeat(32)}`;
+    const object = {
+      sporeId,
+      txHash: '0xtx',
+      outputIndex: 0,
+      clusterId,
+      contentType: 'dob/0',
+      contentSize: 50,
+      ownerLockHash: '0xlock',
+      ownerAddress: null,
+      isLive: true,
+      createdAtBlock: 100,
+      ownedCapacity: '50000000000',
+      ownedKnowledge: '22900000000',
+    };
+    vi.mocked(api.getSporeObject).mockResolvedValue(object as any);
+    vi.mocked(api.getSporeCluster).mockResolvedValue({ clusterId, name: 'Nervape' } as any);
+    vi.mocked(api.getObjectGenetics).mockResolvedValue({ number: '2730' } as any);
+    const render = () =>
+      renderMarkdownPage({
+        page: parseMarkdownSourcePath(`/objects/${sporeId}`),
+        searchParams: new URLSearchParams(),
+        origin: 'http://localhost:3000',
+      });
+    const numbered = await render();
+    expect(numbered.status).toBe(200);
+    expect(numbered.body).toContain('\n# Nervape #2,730\n');
+    // lane D6's fix round (READ-D6 D5): plain text, read by programs that split on spaces, keeps
+    // an ordinary space before the number (a page holds it with a no-break space)
+    expect(numbered.body).not.toContain('\u00a0');
+    expect(numbered.body).toContain(`| sporeId | ${sporeId} |`);
+    expect(api.getSporeCluster).toHaveBeenCalledWith(clusterId);
+    expect(api.getObjectGenetics).toHaveBeenCalledWith(sporeId);
+    // no number stated: its collection's name
+    vi.mocked(api.getObjectGenetics).mockResolvedValue({ number: null } as any);
+    expect((await render()).body).toContain('\n# Nervape\n');
+    // no DOB and no collection: no genetics or cluster read, "Spore object" as its page's h1
+    vi.mocked(api.getObjectGenetics).mockClear();
+    vi.mocked(api.getSporeCluster).mockClear();
+    vi.mocked(api.getSporeObject).mockResolvedValue({
+      ...object,
+      clusterId: null,
+      contentType: 'image/png',
+    } as any);
+    expect((await render()).body).toContain('\n# Spore object\n');
+    expect(api.getObjectGenetics).not.toHaveBeenCalled();
+    expect(api.getSporeCluster).not.toHaveBeenCalled();
   });
 
   // Re-sync round C, round 2, R1: a class issued from a cell this index reads as no m-NFT issuer

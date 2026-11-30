@@ -1,16 +1,22 @@
 import type { ItemDelta } from '@/lib/api';
+import { numberedObjectName, objectNumber, type ObjectNameMedium } from '@/lib/object-name';
+
+/** The token's index: a u32 of its type args (the indexer's `token_index`), else refused. */
+function tokenNumber(tokenIndex: number): bigint {
+  if (!Number.isSafeInteger(tokenIndex) || tokenIndex < 0 || tokenIndex > 0xffff_ffff)
+    throw new Error(`m-NFT token index ${tokenIndex} is not a token's`);
+  return BigInt(tokenIndex);
+}
 
 /**
  * An m-NFT token's number in its class, "#1,400": its index, grouped as the site writes every
- * number after a "#". Where its class's name stands beside it (the token's own page's Number, a
- * phone's line under the page's title) it is written alone; everywhere else the token is named by
- * {@link mnftTokenName}.
+ * number after a "#", by the one writer of an object's number a Spore's goes through too
+ * (`lib/object-name.ts`; polish lane D6, D6-1). Where its class's name stands beside it (the
+ * token's own page's Number, a phone's line under the page's title) it is written alone; everywhere
+ * else the token is named by {@link mnftTokenName}.
  */
 export function mnftTokenNumber(tokenIndex: number): string {
-  // the token's index is a u32 of its type args (the indexer's `token_index`)
-  if (!Number.isSafeInteger(tokenIndex) || tokenIndex < 0 || tokenIndex > 0xffff_ffff)
-    throw new Error(`m-NFT token index ${tokenIndex} is not a token's`);
-  return `#${tokenIndex.toLocaleString('en-US')}`;
+  return objectNumber(tokenNumber(tokenIndex));
 }
 
 /**
@@ -21,8 +27,12 @@ export function mnftTokenNumber(tokenIndex: number): string {
  * own page's h1 and tab, its class's list, its class's feed and a cell's line all write it here
  * (they wrote "#1400" and "#1,400", and "null #7" for a class with no name).
  */
-export function mnftTokenName(className: string | null, tokenIndex: number): string {
-  return `${className ?? 'm-NFT'} ${mnftTokenNumber(tokenIndex)}`;
+export function mnftTokenName(
+  className: string | null,
+  tokenIndex: number,
+  medium: ObjectNameMedium = 'page'
+): string {
+  return numberedObjectName(className ?? 'm-NFT', tokenNumber(tokenIndex), medium);
 }
 
 /**

@@ -55,6 +55,7 @@ import { PartReadError } from '@/components/read-failure';
 import { OBJECT_FEED_SUBJECT } from '@/lib/feed-headlines';
 import { transfersOf } from '@/lib/version-change';
 import { NoBreak } from '@/components/ui/no-break';
+import { isDobContentType, sporeObjectName } from '@/lib/object-name';
 
 export interface SporeDetailViewProps {
   object: SporeDetail;
@@ -62,7 +63,7 @@ export interface SporeDetailViewProps {
 }
 export function SporeDetailView({ object, error }: SporeDetailViewProps) {
   const id = object.sporeId,
-    isDob = object.contentType === 'dob/0' || object.contentType === 'dob/1';
+    isDob = isDobContentType(object.contentType);
   const client = useQueryClient();
   // F2 objects (OB-5): one gene lit across the trait list, the sequencing gel and the allele gel.
   const [activeGene, setActiveGene] = useState<string | null>(null);
@@ -120,11 +121,10 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
   const held = exactUnsignedInteger(object.ownedCapacity, `${id}: held capacity`),
     occupied = exactUnsignedInteger(object.ownedKnowledge, `${id}: occupied capacity`);
   if (occupied > held) throw new Error(`${id}: occupied capacity exceeds held capacity`);
-  const title =
-    cluster.data?.name ??
-    (genetics.data?.number !== null && genetics.data?.number !== undefined
-      ? `Object #${genetics.data.number}`
-      : 'Spore object');
+  // the one writer of a Spore's name (polish lane D6, D6-1; board 12, ask 1, ruled (a)): its
+  // collection's name and the number its content states, "Nervape #2,730" (it was the collection's
+  // name alone, and "Object #2730" in no collection); the h1, the tab and every sentence naming it
+  const title = sporeObjectName(cluster.data?.name ?? null, genetics.data?.number ?? null, id);
   const collectionName = cluster.data?.name ?? null;
   const collectionHref = object.clusterId ? `/clusters/${object.clusterId}` : undefined;
   const tier = object.mediaProfile?.tier;
@@ -537,9 +537,8 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
               actions={<span className="text-text-dim text-small">1 CKB per byte</span>}
               intro={
                 versions.data.data.length > 0 && (
-                  <p data-role="history-sentence" className="text-text text-body max-w-measure">
-                    <CellLifeSentence versions={versions.data.data} noun="object" />
-                  </p>
+                  // how the cell changed; what it holds now is the head's fact (D6-3)
+                  <CellLifeSentence versions={versions.data.data} noun="object" />
                 )
               }
             />

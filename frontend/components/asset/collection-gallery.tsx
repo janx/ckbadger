@@ -20,6 +20,7 @@ import { AssetReadState } from '@/components/asset/detail-shell';
 import { itemPageHref, objectPageByStandard } from '@/lib/detail-routes';
 import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
 import { CompositionBadge } from '@/components/ui/composition-mark';
+import { unitText } from '@/components/ui/units';
 import { mnftTokenName } from '@/lib/mnft-name';
 import { PHONE_LINE_PX, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { CELL_GAP_PX, ListTable, type ListColumn } from '@/components/ui/list-table';
@@ -96,7 +97,9 @@ function mnftRowTitle(item: CollectionItem): ReactNode {
         m-NFT item {item.nftId} has no tokenIndex
       </span>
     );
-  return mnftTokenName(item.name, item.tokenIndex);
+  // drawn by the units' one drawer: its number one unit with its name's last character (lane D6's
+  // fix round, READ-D6 D5)
+  return unitText(mnftTokenName(item.name, item.tokenIndex));
 }
 
 /**
