@@ -1,4 +1,6 @@
+import { Fragment } from 'react';
 import { NoBreak } from '@/components/ui/no-break';
+import { Facts, Separator } from '@/components/ui/units';
 import { traitTextParts } from '@/lib/dob-genes';
 
 /**
@@ -10,11 +12,23 @@ import { traitTextParts } from '@/lib/dob-genes';
  * refuses trait text printed anywhere else.
  */
 export function TraitText({ text }: { text: string }) {
+  const draw = (words: string) =>
+    traitTextParts(words).map((part, i) =>
+      part.unit ? <NoBreak key={i}>{part.text}</NoBreak> : part.text
+    );
+  // a text of facts joined by " · " ("SVG image · 3,164 characters", traits listed) is a run of
+  // its items, each whole where it fits, the dot closing it (lane C6's fix round: drawn raw, a
+  // line could break before the dot); each item's words drawn as above, every character kept
+  const parts = text.split(' · ');
+  if (parts.length === 1) return <>{draw(text)}</>;
   return (
-    <>
-      {traitTextParts(text).map((part, i) =>
-        part.unit ? <NoBreak key={i}>{part.text}</NoBreak> : part.text
-      )}
-    </>
+    <Facts>
+      {parts.map((words, i) => (
+        <Fragment key={i}>
+          {i > 0 && <Separator />}
+          <span>{draw(words)}</span>
+        </Fragment>
+      ))}
+    </Facts>
   );
 }

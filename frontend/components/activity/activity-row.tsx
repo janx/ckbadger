@@ -61,7 +61,7 @@ import { ckbAmountText } from '@/lib/amount-form';
 import { formatBlockNumber } from '@/lib/format-block';
 import { useClockText, Utc8Age, Utc8Date } from '@/components/ui/utc8-date';
 import { FoldToggle } from '@/components/ui/fold-toggle';
-import { HeldMark, unitNode } from '@/components/ui/units';
+import { Facts, HeldMark, unitNode } from '@/components/ui/units';
 import { NoBreak } from '@/components/ui/no-break';
 import { countWindowWords, type CountWindow } from '@/lib/figure-window';
 import { ShortId } from '@/components/ui/short-id';
@@ -2028,15 +2028,20 @@ export function ActivityTitle({
   return (
     <>
       {shownMark && <ClassMark kind={shownMark} className="mr-2" />}
-      {headline ?? activityHeadline(activity)}
-      {count !== undefined && (
-        // a part of the headline's link in the details' ink at rest, the link's ink under the
-        // pointer and the keyboard's focus (`link-part`, app/globals.css; READ-L3-2 M4)
-        <span data-role="headline-count" className={cn(DETAIL, 'link-part')}>
-          {/* held to the headline's last word by the one helper (wave A's ask 5) */}
-          <HeldMark mark={`×${count}`} />
-        </span>
-      )}
+      {/* the headline a run of its facts ("UTXOSwap · swap exact input settled": a feed's own
+          words, built before they are handed here), its count in its last fact (lane C6's fix
+          round: the page probe found the feed's headlines drawn raw) */}
+      <Facts>
+        {headline ?? activityHeadline(activity)}
+        {count !== undefined && (
+          // a part of the headline's link in the details' ink at rest, the link's ink under the
+          // pointer and the keyboard's focus (`link-part`, app/globals.css; READ-L3-2 M4)
+          <span data-role="headline-count" className={cn(DETAIL, 'link-part')}>
+            {/* held to the headline's last word by the one helper (wave A's ask 5) */}
+            <HeldMark mark={`×${count}`} />
+          </span>
+        )}
+      </Facts>
     </>
   );
 }
