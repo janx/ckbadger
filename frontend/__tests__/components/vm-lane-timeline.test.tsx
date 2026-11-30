@@ -12,7 +12,7 @@ import {
   viewBox,
   type Box,
 } from '@/__tests__/utils/svg-text-boxes';
-import { VmLaneTimeline } from '@/components/hardforks/vm-lane-timeline';
+import { VmLaneTimeline, laneDotRows, laneMarks } from '@/components/hardforks/vm-lane-timeline';
 import producer from '@/__tests__/fixtures/network-api-producer/hardforks-deployments.json';
 import type { HardforkHashTypeLaneF2 } from '@/lib/api';
 import {
@@ -1113,5 +1113,42 @@ describe('VmLaneTimeline: each lane’s dots stacked downward, each told apart (
       );
       expect(new Set(ys).size, lane).toBeLessThanOrEqual(1);
     }
+  });
+});
+
+// Lane E6, fix round (READ-E6 E4; CLAUDE.md: an invariant's error says where): the stacking reads
+// a lane's dots in time order, and dots out of that order are refused. The refusal named two
+// pixel x's only ("lane dots out of time order: 140 after 410"), which point at nothing upstream;
+// it names the lane, and the version, block and time of the dot that broke the order and of the
+// one before it.
+describe('VmLaneTimeline: a lane out of time order is refused, saying where (E6 fix round)', () => {
+  it('names the lane, the versions, their blocks and their times', () => {
+    const early = dep(
+      'Early Lock',
+      `0x${'1'.repeat(64)}`,
+      '2021-03-01T00:00:00Z',
+      [],
+      [binding('2021-03-01T00:00:00Z', 5_000_000)]
+    );
+    const late = dep(
+      'Late Lock',
+      `0x${'2'.repeat(64)}`,
+      '2024-03-01T00:00:00Z',
+      [],
+      [binding('2024-03-01T00:00:00Z', 12_000_000)]
+    );
+    const { marks } = laneMarks([early, late], {
+      type: genesisMs,
+      data1: genesisMs,
+      data2: genesisMs,
+      data: genesisMs,
+    });
+    const x = (ms: number) => 190 + ((ms - genesisMs) / (tipMs - genesisMs)) * 892;
+    // in time order the rule places them
+    expect(laneDotRows(marks.type, x)).toEqual([0, 0]);
+    // out of time order it refuses, saying where
+    expect(() => laneDotRows([...marks.type].reverse(), x)).toThrow(
+      `the type lane's dots are out of time order: script version 0x${'1'.repeat(64)} (block #5,000,000) at 2021-03-01T00:00:00.000Z comes after script version 0x${'2'.repeat(64)} (block #12,000,000) at 2024-03-01T00:00:00.000Z`
+    );
   });
 });

@@ -196,16 +196,31 @@ const DOT_GAP = 7;
 /** One dot row under the next. */
 const DOT_ROW = 8;
 const MIN_DOT_ROWS = 2;
-function laneDotRows(xs: readonly number[]): number[] {
+/**
+ * The rule needs a lane's dots in time order (`laneMarks` sorts them); dots out of it are refused,
+ * naming the lane and the version, block and time of the dot that broke the order and of the one
+ * before it (lane E6 fix round, READ-E6 E4: it named two pixel x's, which point at nothing).
+ */
+export function laneDotRows(marks: readonly LaneMark[], x: (ms: number) => number): number[] {
   const last: number[] = [];
-  return xs.map((x, k) => {
-    if (k > 0 && x < xs[k - 1])
-      throw new Error(`lane dots out of time order: ${x} after ${xs[k - 1]}`);
-    const free = last.findIndex((at) => x - at >= DOT_GAP);
+  return marks.map((mark, k) => {
+    const before = marks[k - 1];
+    if (before && mark.atMs < before.atMs)
+      throw new Error(
+        `the ${mark.lane} lane's dots are out of time order: ${markWhere(mark)} comes after ${markWhere(before)}`
+      );
+    const at = x(mark.atMs);
+    const free = last.findIndex((end) => at - end >= DOT_GAP);
     const row = free === -1 ? last.length : free;
-    last[row] = x;
+    last[row] = at;
     return row;
   });
+}
+
+/** A lane mark's version, its binding's block on `type`, and its time, for an error. */
+function markWhere(mark: LaneMark): string {
+  const block = mark.binding ? ` (block ${formatBlockNumber(mark.binding.blockNumber)})` : '';
+  return `script version ${mark.deployment.versionHash}${block} at ${new Date(mark.atMs).toISOString()}`;
 }
 
 /**
@@ -407,10 +422,7 @@ export function VmLaneTimeline({
   // (no width, `x` runs backwards), so no dot is placed and no row read.
   const drawable = width !== null && width > left + right;
   const rowsOf = Object.fromEntries(
-    LANE_ORDER.map((lane) => [
-      lane,
-      drawable ? laneDotRows(marks[lane].map((mark) => x(mark.atMs))) : [],
-    ])
+    LANE_ORDER.map((lane) => [lane, drawable ? laneDotRows(marks[lane], x) : []])
   ) as Record<Lane, number[]>;
   const rowCount = (lane: Lane) => Math.max(MIN_DOT_ROWS, ...rowsOf[lane].map((row) => row + 1));
   const laneTop: Record<Lane, number> = { type: 0, data1: 0, data2: 0, data: 0 };
