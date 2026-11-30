@@ -645,11 +645,7 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               history.data.length > 0 &&
               oneChain && (
                 // how the cell changed; what it holds now is the head's fact (D6-3)
-                <CellLifeSentence
-                  versions={history.data}
-                  noun="token"
-                  className="mb-4 leading-relaxed"
-                />
+                <CellLifeSentence versions={history.data} noun="token" loose />
               )
             }
           />

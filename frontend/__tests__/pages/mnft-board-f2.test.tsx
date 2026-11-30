@@ -325,6 +325,15 @@ describe('Mnft board (F2 objects)', () => {
     expect(sentence).not.toBeNull();
     expect(sentence).toHaveTextContent(/^At issue it held \S+ CKB/);
     expect(sentence).not.toHaveTextContent(/holds/);
+    // lane D6's fix round (READ-D6 D4): the page's looser line and its margin hold beside the
+    // paragraph's own reading classes (a class merge had dropped `leading-relaxed`: 1.625 → 1.6)
+    expect(sentence).toHaveClass(
+      'text-text',
+      'text-body',
+      'max-w-measure',
+      'mb-4',
+      'leading-relaxed'
+    );
     const heading = within(cell).getByRole('heading', { name: 'History' });
     expectPrompt(heading, 'History');
     expect(heading.parentElement).not.toHaveTextContent(/occupied|free/);

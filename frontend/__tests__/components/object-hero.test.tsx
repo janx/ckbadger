@@ -220,6 +220,29 @@ describe('the cell’s life in one sentence, in the state it is in', () => {
     );
   });
 
+  // lane D6's fix round (READ-D6 D4): the paragraph's reading classes are its own and hold; the
+  // m-NFT page's looser form adds its margin and its line height, and keeps both (a caller's class
+  // merged before `text-body` lost `leading-relaxed`)
+  it('draws its paragraph in its own reading classes, the loose form with its line height', () => {
+    const versions = [
+      v({ capacity: '20000000000', occupiedCapacity: '20000000000', isLive: false }),
+      v({ capacity: '20000000000', occupiedCapacity: '20000000000', isLive: true }),
+    ];
+    const { container, unmount } = render(<CellLifeSentence versions={versions} noun="object" />);
+    const plain = container.querySelector('p[data-role="history-sentence"]')!;
+    expect(plain.className.split(' ').sort()).toEqual(['max-w-measure', 'text-body', 'text-text']);
+    unmount();
+    const loose = render(<CellLifeSentence versions={versions} noun="token" loose />);
+    const p = loose.container.querySelector('p[data-role="history-sentence"]')!;
+    expect(p.className.split(' ').sort()).toEqual([
+      'leading-relaxed',
+      'max-w-measure',
+      'mb-4',
+      'text-body',
+      'text-text',
+    ]);
+  });
+
   // D6-3: a cell that never changed has no change to say; what it holds is the head's
   it('says nothing of a live cell that is its minting cell: its CKB is the head’s fact', () => {
     const { container } = render(

@@ -309,16 +309,23 @@ export function ItemLife({
  * was not seen).
  */
 const SENTENCE = 'text-text text-body max-w-measure';
+/**
+ * The m-NFT page's looser form: a margin under it and a looser line. After `SENTENCE` in the
+ * merge, so it holds: `cn` (tailwind-merge) drops a `leading-*` that stands before a font size
+ * (`text-body`), and a caller's class merged first lost it (lane D6's fix round, READ-D6 D4:
+ * 1.625 → 1.6).
+ */
+const LOOSE = 'mb-4 leading-relaxed';
 
 export function CellLifeSentence({
   versions,
   noun,
-  className,
+  loose = false,
 }: {
   versions: readonly ItemCellVersionRow[];
   noun: 'object' | 'token';
-  /** Its page's spacing; the paragraph's own reading classes (`SENTENCE`) come after it and hold. */
-  className?: string;
+  /** The m-NFT page's looser form (`LOOSE`), beside the paragraph's own reading classes. */
+  loose?: boolean;
 }) {
   const first = versions[0],
     last = versions.at(-1);
@@ -361,7 +368,7 @@ export function CellLifeSentence({
   );
   if (versions.length === 1)
     return (
-      <p data-role="history-sentence" className={cn(className, SENTENCE)}>
+      <p data-role="history-sentence" className={cn(SENTENCE, loose && LOOSE)}>
         {state}
       </p>
     );
@@ -396,7 +403,7 @@ export function CellLifeSentence({
     .map((part) => `, its ${part} ${size(first, part)}`)
     .join('');
   return (
-    <p data-role="history-sentence" className={cn(className, SENTENCE)}>
+    <p data-role="history-sentence" className={cn(SENTENCE, loose && LOOSE)}>
       {state && <>{state} </>}
       {at} it held{' '}
       {lastPart ? (
