@@ -301,6 +301,8 @@ describe('an m-NFT class’s page: a row names this class’s object, as its lis
     for (const line of lines) {
       const name = within(line).getByRole('link', { name: 'Non-Fungible Santa Claus\u00a0#276' });
       expect(name).toHaveAttribute('href', expect.stringContaining(`${CLASS}00000114`));
+      // lane D6's fix round (READ-D6 D5): its number one unit with the name's last character
+      expect(name.querySelector('[data-nobreak]')?.textContent).toBe('s\u00a0#276');
       // no other class's object is named, and nothing opens them in place
       expect(line.querySelectorAll('a[href*="/objects/"]')).toHaveLength(1);
       expect(within(line).queryByRole('button', { name: /more objects/ })).toBeNull();

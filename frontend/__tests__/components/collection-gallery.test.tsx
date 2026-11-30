@@ -282,9 +282,9 @@ it('names an m-NFT class row by the one writer of a token’s name', async () =>
   };
   vi.mocked(api.getObjectCollectionItems).mockResolvedValue(emptyPage([row]));
   render(<CollectionItems id="class" kind="object" protocol="m-nft" />);
-  expect(
-    await screen.findByRole('link', { name: 'Non-Fungible Santa Claus\u00a0#1,400' })
-  ).toBeInTheDocument();
+  const name = await screen.findByRole('link', { name: 'Non-Fungible Santa Claus\u00a0#1,400' });
+  // lane D6's fix round (READ-D6 D5): its number one unit with the name's last character
+  expect(name.querySelector('[data-nobreak]')?.textContent).toBe('s\u00a0#1,400');
 });
 
 it('refuses an m-NFT row without its token index', async () => {

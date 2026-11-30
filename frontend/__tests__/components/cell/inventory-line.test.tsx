@@ -108,6 +108,11 @@ describe('CellInventoryLine (lane U, U6)', () => {
     expect(line).toHaveTextContent(/^This cell is Nervape Mask #2,730 BTC\+CKB$/);
     // lane D6's fix round (READ-D6 D5): "#2,730" never opens a line: held to "Mask"
     expect(within(line).getByRole('link').textContent).toBe('Nervape Mask\u00a0#2,730');
+    // and drawn as one unit with the name's last character (unitText): the no-break space alone let
+    // a name's last word too long for the line break inside the number ("…em8y #" / "0" at 360)
+    expect(within(line).getByRole('link').querySelector('[data-nobreak]')?.textContent).toBe(
+      'k\u00a0#2,730'
+    );
     expect(within(line).getByRole('link')).toHaveAttribute('href', `/mainnet/objects/${SPORE_ID}`);
     expect(api.getObjectGenetics).toHaveBeenCalledWith(SPORE_ID);
     unmount();
@@ -404,7 +409,9 @@ describe('CellInventoryLine (lane U, U6)', () => {
       composition: { tier: 'centralized_mixture' },
     } as never);
     view(mnft);
-    const link = await screen.findByText('m-NFT #1,400');
+    // re-pinned on purpose (lane D6's fix round, READ-D6 D5): the name is drawn by unitText, its
+    // number one unit with its last character, so the link is found by its name, not one text node
+    const link = await screen.findByRole('link', { name: 'm-NFT\u00a0#1,400' });
     expect(link).toHaveAttribute('href', `/mainnet/objects/mnft/${mnft.type.args}`);
     // second fix round (READ-S2 S2-7): the line says what the cell is (it read "This cell is
     // #1,400"), once: the noun is the name's own now
@@ -421,10 +428,10 @@ describe('CellInventoryLine (lane U, U6)', () => {
       composition: { tier: 'centralized_mixture' },
     } as never);
     view(mnft);
-    expect(await screen.findByText('Non-Fungible Santa Claus #0')).toHaveAttribute(
-      'href',
-      `/mainnet/objects/mnft/${mnft.type.args}`
-    );
+    // re-pinned on purpose (lane D6's fix round, READ-D6 D5): found by the link's name (unitText)
+    expect(
+      await screen.findByRole('link', { name: 'Non-Fungible Santa Claus\u00a0#0' })
+    ).toHaveAttribute('href', `/mainnet/objects/mnft/${mnft.type.args}`);
     expect(
       screen.getByTestId('cell-inventory').querySelector('[data-composition="centralized_mixture"]')
     ).not.toBeNull();

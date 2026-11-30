@@ -15,7 +15,7 @@ import { AppLink } from '@/components/ui/app-link';
 import Link from '@/components/ui/link';
 import { kindOf } from '@/components/transaction/transaction-cell-tiles';
 import { formatCount } from '@/lib/format-count';
-import { unitText } from '@/components/ui/units';
+import { unitNode, unitText } from '@/components/ui/units';
 import { ShortId } from '@/components/ui/short-id';
 import { mnftTokenName } from '@/lib/mnft-name';
 import { isDobContentType, sporeObjectName } from '@/lib/object-name';
@@ -57,7 +57,9 @@ function Line({
         <>
           {' '}
           <AppLink look="key" href={href}>
-            {name}
+            {/* an object's number one unit with its name's last character (lane D6's fix round,
+                READ-D6 D5: at 360 the line broke a long last word's run inside the number) */}
+            {unitNode(name)}
           </AppLink>
         </>
       )}

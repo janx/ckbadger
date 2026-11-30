@@ -165,6 +165,8 @@ it('titles an object whose content states an id "collection #number", the id in 
   const h1 = await screen.findByRole('heading', { level: 1, name: 'Nervape 3x\u00a0#2,730' });
   // lane D6's fix round (READ-D6 D5): the number held to the name's last word (a no-break space)
   expect(h1.textContent).toBe('Nervape 3x\u00a0#2,730');
+  // drawn by unitText: the number one unit with the name's last character, never split at 360
+  expect(h1.querySelector('[data-nobreak]')?.textContent).toBe('x\u00a0#2,730');
   await waitFor(() => expect(document.title).toBe('Nervape 3x\u00a0#2,730 · object · CKBadger'));
   expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent(
     /Inventory\s*\/?\s*Objects\s*\/?\s*Nervape 3x$/

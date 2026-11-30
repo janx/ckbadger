@@ -700,7 +700,16 @@ describe('SearchBar', () => {
     const input = screen.getByPlaceholderText(SHARED_PLACEHOLDER);
     fireEvent.focus(input);
     fireEvent.change(input, { target: { value: id } });
-    const title = await screen.findByText(/^Nervape\s#2,730$/);
+    const title = await waitFor(() => {
+      const found = screen
+        .getAllByTestId('search-row-title')
+        .find((el) => /^Nervape\s#2,730$/.test(el.textContent ?? ''));
+      expect(found).toBeDefined();
+      return found as HTMLElement;
+    });
+    // lane D6's fix round (READ-D6 D5): drawn by unitText, the number one unit with the name's
+    // last character, so a line never breaks inside the number or before its "#"
+    expect(title.querySelector('[data-nobreak]')?.textContent).toBe('e\u00a0#2,730');
     const row = title.closest('button') as HTMLElement;
     expect(row.textContent).not.toMatch(/#0x|\.\.\./);
     expect(row.textContent).toMatch(/0x041e9898…981e37/);

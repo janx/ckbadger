@@ -249,7 +249,10 @@ The 640–767 band has one content width to design for. Below 640 the container 
   Running prose (paragraphs, explanatory list items) may break at a hyphen as ordinary
   typesetting; the rule covers units in labels, figures and rows, and a date or an id in prose.
   In a composed string (`unitText`, `components/ui/units.tsx`) a number joined to its noun by a
-  hyphen (`597,000-byte`) is one unit too; a block height (`#21,114,698`) is one word already. A
+  hyphen (`597,000-byte`) is one unit too; a block height (`#21,114,698`) is one word already. An
+  object's number after its name (`Nervape #2,730`, `numberedObjectName`'s no-break space) is one
+  unit with the name's last character: the line breaks before that character at the latest, never
+  before the `#` or inside the number, however long the name's last word. A
   separator dot never ends a line: the break falls before it, the dot held to what follows it
   (`unitText` in a string, `Separated` before an element, `Dotted` in a list). A way onward is one
   unit of its line where the line holds it, wrapping between its words only where it is wider. A
