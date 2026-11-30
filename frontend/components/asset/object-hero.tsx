@@ -286,21 +286,28 @@ export function ItemLife({
 
 /**
  * OB-9: what the cell held over its life, in the state it is in, every figure one the route sent
- * (lane P2's fifth round, item 2). The last version first: a live cell "holds" its CKB; a consumed
- * one "held" it "when it was consumed", and nothing is said in the present. With more than one
- * version, what minting (or issue) held, the size of each part that differs between the first
- * version and the last, both sizes as the versions state them, and over how many moves: no
+ * (lane P2's fifth round, item 2). A consumed last cell first: it "held" its CKB "when it was
+ * consumed", nothing in the present. A live cell's CKB and its occupied and free parts are not said:
+ * they are the page's head's fact, "CKB held in its cell", exact (polish lane D6, D6-3; board 12,
+ * ask 3, ruled as recommended: "The object’s cell holds 221.99 CKB" stood a screen under
+ * "221.99997729 CKB", one figure twice), so the sentence says only how the cell changed. With more
+ * than one version, what minting (or issue) held, the size of each part that differs between the
+ * first version and the last, both sizes as the versions state them, and over how many moves: no
  * difference the page computes (it said "so the cell grew by 13 CKB when it moved", which over
- * several moves named one move that did not happen alone). Its figures are prose: the summary form,
- * cut (R5; polish lane L, 6.1), each drawn with its exact value in its title (its fix round, READ-L
- * L7: they were a plain string).
+ * several moves named one move that did not happen alone). A live cell that is its minting cell has
+ * no change to say: nothing is drawn. Its figures are prose: the summary form, cut (R5; polish lane
+ * L, 6.1), each drawn with its exact value in its title (its fix round, READ-L L7: they were a plain
+ * string). It draws its own paragraph (`data-role="history-sentence"`), or nothing.
  */
 export function CellLifeSentence({
   versions,
   noun,
+  className,
 }: {
   versions: readonly ItemCellVersionRow[];
   noun: 'object' | 'token';
+  /** The paragraph's classes, its page's. */
+  className?: string;
 }) {
   const first = versions[0],
     last = versions.at(-1);
@@ -315,14 +322,16 @@ export function CellLifeSentence({
       `${noun} cell ${last.txHash}:${last.outputIndex}: capacity ${cap} − occupied ${occupied} ≠ free ${free}`
     );
   const live = last.isLive;
+  // a live minting cell: what it holds is the head's, and it never changed (D6-3)
+  if (live && versions.length === 1) return null;
   // each figure drawn, so it carries its exact value in its title where it is shortened (R5)
   const amount = (shannons: bigint) => (
     <CkbAmount form="summary" shannons={shannons} signed={false} tone="plain" unit={false} />
   );
   const ckb = (shannons: bigint) => <>{amount(shannons)} CKB</>;
-  const whose = live || versions.length === 1 ? `The ${noun}’s cell` : `The ${noun}’s last cell`;
+  const whose = versions.length === 1 ? `The ${noun}’s cell` : `The ${noun}’s last cell`;
   // the clause is written from the figures as printed (polish lane L's fix round, READ-L L7): where
-  // the held and occupied figures print alike ("holds 1,000 CKB, 1,000 of it occupied" of a cell
+  // the held and occupied figures print alike ("held 1,000 CKB, 1,000 of it occupied" of a cell
   // with 0.5 CKB free), it says the free part instead; a cell with nothing free says neither
   const clause =
     free === BigInt(0) ? null : ckbAmountText(cap, 'summary') ===
@@ -331,19 +340,20 @@ export function CellLifeSentence({
     ) : (
       <>, {amount(occupied)} of it occupied by its bytes</>
     );
-  const state = live ? (
-    <>
-      {whose} holds {ckb(cap)}
-      {clause}.
-    </>
-  ) : (
+  // a consumed last cell's figures are its own, which the head no longer states (it holds nothing)
+  const state = live ? null : (
     <>
       {whose} held {ckb(cap)}
       {clause}
       {clause ? ',' : ''} when it was consumed.
     </>
   );
-  if (versions.length === 1) return state;
+  if (versions.length === 1)
+    return (
+      <p data-role="history-sentence" className={className}>
+        {state}
+      </p>
+    );
   const at = noun === 'token' ? 'At issue' : 'At minting';
   // moves are the transfers the rows say (READ-M3 M3-3); a cell remade under its lock did not move
   const moves = transfersOf(versions).length;
@@ -375,8 +385,9 @@ export function CellLifeSentence({
     .map((part) => `, its ${part} ${size(first, part)}`)
     .join('');
   return (
-    <>
-      {state} {at} it held{' '}
+    <p data-role="history-sentence" className={className}>
+      {state && <>{state} </>}
+      {at} it held{' '}
       {lastPart ? (
         <>
           {ckb(BigInt(first.capacity))}
@@ -388,7 +399,7 @@ export function CellLifeSentence({
         <NoBreak>{ckb(BigInt(first.capacity))};</NoBreak>
       )}
       {unitText(after.slice(1))}
-    </>
+    </p>
   );
 }
 

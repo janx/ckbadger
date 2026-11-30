@@ -319,7 +319,12 @@ describe('Mnft board (F2 objects)', () => {
       'Lock changed',
     ]);
     expect(cell).toHaveTextContent('1 CKB per byte');
-    expect(cell.querySelector('[data-role="history-sentence"]')).not.toBeNull();
+    // polish lane D6, D6-3 (board 12, ask 3): the sentence says how the cell changed, never what the
+    // live cell holds, which the head states exactly ("CKB held in its cell")
+    const sentence = cell.querySelector('[data-role="history-sentence"]');
+    expect(sentence).not.toBeNull();
+    expect(sentence).toHaveTextContent(/^At issue it held \S+ CKB/);
+    expect(sentence).not.toHaveTextContent(/holds/);
     const heading = within(cell).getByRole('heading', { name: 'History' });
     expectPrompt(heading, 'History');
     expect(heading.parentElement).not.toHaveTextContent(/occupied|free/);

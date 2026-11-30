@@ -361,9 +361,15 @@ it('shows its cell at minting and now, to scale, with what changed (OB-9)', asyn
   // re-pinned on purpose (lane P2's fifth round, item 2): the figures the route sent, both
   // capacities and both lock sizes, over its one move; no difference the page computed (it said
   // "the lock grew by 13 bytes, so the cell grew by 13 CKB when it moved")
+  // re-pinned on purpose again (polish lane D6, D6-3; board 12, ask 3): the CKB the live cell holds
+  // is the head's fact, exact ("CKB held in its cell"); the sentence says only how it changed (it
+  // began "The object’s cell holds 320 CKB.", the head's figure again in the summary form)
   expect(caption).toHaveTextContent(
-    'The object’s cell holds 320 CKB. At minting it held 307 CKB, its lock 53 bytes; after 1 move its lock is 66 bytes.'
+    /^At minting it held 307 CKB, its lock 53 bytes; after 1 move its lock is 66 bytes\.$/
   );
+  const held = document.querySelector('[data-metric="CKB held in its cell"] [data-metric-value]');
+  expect(held).toHaveTextContent('320 CKB');
+  expect(cell).not.toHaveTextContent(/holds 320/);
   // re-pinned with readability R4 (lane B7): on the measure, 76 characters (was max-w-[640px])
   expect(caption).toHaveClass('text-body', 'max-w-measure');
   expect(

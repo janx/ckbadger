@@ -644,12 +644,12 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
             intro={
               history.data.length > 0 &&
               oneChain && (
-                <p
-                  data-role="history-sentence"
+                // how the cell changed; what it holds now is the head's fact (D6-3)
+                <CellLifeSentence
+                  versions={history.data}
+                  noun="token"
                   className="text-text text-body max-w-measure mb-4 leading-relaxed"
-                >
-                  <CellLifeSentence versions={history.data} noun="token" />
-                </p>
+                />
               )
             }
           />

@@ -537,9 +537,12 @@ export function SporeDetailView({ object, error }: SporeDetailViewProps) {
               actions={<span className="text-text-dim text-small">1 CKB per byte</span>}
               intro={
                 versions.data.data.length > 0 && (
-                  <p data-role="history-sentence" className="text-text text-body max-w-measure">
-                    <CellLifeSentence versions={versions.data.data} noun="object" />
-                  </p>
+                  // how the cell changed; what it holds now is the head's fact (D6-3)
+                  <CellLifeSentence
+                    versions={versions.data.data}
+                    noun="object"
+                    className="text-text text-body max-w-measure"
+                  />
                 )
               }
             />
