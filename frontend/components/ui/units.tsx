@@ -29,8 +29,8 @@ import { countNoun, groupCount } from '@/lib/format-count';
  *   number (`…em8y #` / `0` on the cell page at 360, `#5` / `,996,749`) or before its `#`. As one
  *   unit with the name's last character, the line breaks before that character at the latest.
  *
- * Between the units, a separator dot is held to the first character after it (`drawParts`): a line
- * breaks before a `·`, never after it.
+ * Between the units, a separator (`·`, a range's `–`) keeps with the word before it (`drawParts`):
+ * a line breaks after the mark, never before it, so no line begins with one.
  *
  * Linear in its input (A4 round 4): it also reads strings the site does not write — a miner's
  * witness message, a token's name, a trait value, API text given to a shared component — so every
@@ -89,42 +89,48 @@ const OBJECT_NUMBER = String.raw`\u00a0#-?${NUMBER}(?!\d|,\d)`;
 const UNIT = new RegExp(`(${TIME})|(${SHORT_ID})|(${COUNT})|(${HYPHENED})|(${OBJECT_NUMBER})`, 'g');
 
 /**
- * The separator dot of running text, held to what follows it (polish 2026-11-26, 4.5: a line ended
- * on a dangling "·", `… UTC+8 · / open the transaction →`). A line breaks BEFORE the dot, never
- * after it, as in a separated list (`Dotted`, components/ui/phone-row.tsx) and in the hint's lead
- * (TapOrHoverHint): the space before the dot stays a plain space, and the dot and its space are
- * one `NoBreak` with the FIRST character of what follows — one grapheme of a run of text, a unit
- * whole where the unit never breaks (a date, an id, a hyphened number), a count's number inside
- * the count (`CountUnit`'s `lead`), so the count keeps its one break between number and noun.
- * Never more (the independent reading, READ-B B4: the dot held the whole run after it, and
- * `unitText` reads chain text: a CJK name or a hex string after a dot could not break and would
- * have run out of a 390 px line); the rest of a run is plain text that breaks as its container
- * allows. No character changes, so the copy and the accessible name read as the string does. A dot
- * with no space on either side is no separator.
+ * The marks that close the fact before them: the separator dot of a run of facts (`a · b`) and a
+ * range's dash (`3.56 – 4.35 h`), each written with a space on both sides (or at the text's end,
+ * where an element follows on the page). One rule for the site (wave A's board, ask 5, ruled by the
+ * owner as recommended on 2026-11-30: "点跟着前面的字，一行不以分隔号开头"): a mark keeps with the
+ * word before it, so a line may end with the mark, where what follows did not fit, and never begins
+ * with it. The space before the mark and the mark are one `NoBreak` with the LAST character before
+ * them; the space after the mark stays a plain space, the line's break. One character, never more:
+ * `unitText` reads chain text (READ-B B4), and a CJK name or a hex string before a mark still breaks
+ * as its container allows; held alone, the mark opened a line where a word wider than its line was
+ * broken anywhere (Chrome, 300 widths: 35 of them). A unit before the mark (a date, an id, an
+ * object's number) takes it into itself, and a count takes it after its noun, inside the count (an
+ * inline block may be broken before or after whatever stands next to it, a no-break space too:
+ * Chrome broke a count from a following " ·" at 41 of 300 widths). No character changes, so the
+ * copy and the accessible name read as the string does. It replaces polish 4.5's rule, which held
+ * the dot to the first character after it: a line broke before the dot and began with "·"
+ * (P2-15). A mark with no space on a side is no separator (`a·b`, `1–2`).
  */
-const DOT = ' · ';
-const DOT_LEAD = '· ';
+const MARK = / [·–](?= |$)/g;
+const LEADING_MARK = /^ [·–](?= |$)/;
 
 /**
- * The first character of a text as a reader sees it: a code point (any: chain text may begin with
- * a stray mark) with the marks after it (`é` as `e` and its accent), and the joined pieces of an
- * emoji (`👩‍💻`). A regular expression, not
- * `Intl.Segmenter`, which the build's oldest browsers lack; a regional-indicator flag is held by
- * its first half, which only moves the hold by one code point.
+ * A composed string's marks held as plain text, for words drawn where no element can hold them
+ * (generated content: the room a readout row keeps, `ReadoutRow`): the space before each mark a
+ * no-break space, so the text breaks where `unitText`'s drawing of it can, after the mark and never
+ * before it. The one place the rule is written as characters.
  */
-const FIRST_CHARACTER = /^[\s\S]\p{M}*(?:\u200d[\s\S]\p{M}*)*/u;
-function firstCharacter(text: string): string {
-  const head = FIRST_CHARACTER.exec(text)?.[0];
-  if (head === undefined) throw new Error(`firstCharacter: ${JSON.stringify(text)} has none`);
-  return head;
+export function markText(text: string): string {
+  return text.replace(MARK, (mark) => `\u00a0${mark.slice(1)}`);
+}
+
+/** The space and the mark a text opens with, which the unit or count before it takes, else ''. */
+function leadingMark(text: string): string {
+  return LEADING_MARK.exec(text)?.[0] ?? '';
 }
 
 /**
- * The last character of a text as a reader sees it, as `firstCharacter` reads the first: a code
- * point with the marks after it, an emoji's joined pieces and its skin tone, a flag's two halves.
- * None where the text is empty or ends in a space: an object's number there is held alone. Read
- * from the text's last 32 code units, which hold any character the site draws, so `unitText` stays
- * linear in its input.
+ * The last character of a text as a reader sees it: a code point with the marks after it (`é` as
+ * `e` and its accent), an emoji's joined pieces and its skin tone, a flag's two halves. None where
+ * the text is empty or ends in a space: an object's number or a mark there is held alone. Read from
+ * the text's last 32 code units, which hold any character the site draws, so `unitText` stays
+ * linear in its input. A regular expression, not `Intl.Segmenter`, which the build's oldest
+ * browsers lack.
  */
 const LAST_CHARACTER =
   /(?:\p{RI}\p{RI}|[^\s\u00a0][\p{M}\p{Emoji_Modifier}]*(?:\u200d[^\s\u00a0][\p{M}\p{Emoji_Modifier}]*)*)$/u;
@@ -136,52 +142,80 @@ function lastCharacter(text: string): string {
 /** A composed string's parts: its plain text, its units that never break, its counts. */
 type Part = { kind: 'text' | 'unit' | 'count'; text: string };
 
-/** The parts drawn, each separator dot held to the first character after it. */
-function drawParts(parts: readonly Part[]): ReactNode[] {
+/**
+ * A mark held to what stands before it: `held` (the last character of the text before, or nothing
+ * where an element stands before) with the space and the mark, one no-break run. `data-separator`
+ * names it for the tests and the page probe.
+ */
+function heldMark(held: string, mark: ReactNode, key?: string): ReactNode {
+  return (
+    <NoBreak key={key} data-separator="">
+      {held}
+      {mark}
+    </NoBreak>
+  );
+}
+
+/**
+ * The parts drawn, each mark held to the last character before it. `close`: a mark after the whole
+ * text that closes it (`closedBy`), held to its last part the same way.
+ */
+function drawParts(parts: readonly Part[], close?: ReactNode): ReactNode[] {
   const out: ReactNode[] = [];
-  let lead = false; // the text before ended on a separator dot: the unit after it takes the dot
   parts.forEach((part, i) => {
+    // a mark that opens the text after a unit or a count closes that unit: it is drawn inside it
+    const next = parts[i + 1];
+    const trail: ReactNode =
+      next === undefined
+        ? close
+        : part.kind !== 'text' && next.kind === 'text'
+          ? leadingMark(next.text)
+          : '';
     if (part.kind === 'count') {
-      out.push(<CountUnit key={i} text={part.text} lead={lead ? DOT_LEAD : undefined} />);
-      lead = false;
+      out.push(<CountUnit key={i} text={part.text} trail={trail} />);
       return;
     }
     if (part.kind === 'unit') {
-      out.push(<NoBreak key={i}>{lead ? `${DOT_LEAD}${part.text}` : part.text}</NoBreak>);
-      lead = false;
+      out.push(
+        <NoBreak key={i}>
+          {part.text}
+          {trail}
+        </NoBreak>
+      );
       return;
     }
-    const [first, ...rest] = part.text.split(DOT);
-    if (first !== '') out.push(first);
-    rest.forEach((piece, k) => {
-      out.push(' ');
-      if (piece === '' && k === rest.length - 1 && i + 1 < parts.length) {
-        lead = true; // the unit after this text takes the dot
-        return;
-      }
-      if (piece === '' || /^\s/.test(piece)) {
-        out.push(`${DOT_LEAD}${piece}`); // the string's end, or more space: no character to hold
-        return;
-      }
-      const head = firstCharacter(piece);
-      out.push(<NoBreak key={`dot-${i}-${k}`}>{`${DOT_LEAD}${head}`}</NoBreak>);
-      if (piece.length > head.length) out.push(piece.slice(head.length));
-    });
+    const prev = parts[i - 1];
+    const text = prev !== undefined ? part.text.slice(leadingMark(part.text).length) : part.text;
+    let at = 0;
+    for (const match of text.matchAll(MARK)) {
+      const start = match.index ?? 0;
+      // the text's start with nothing before it in the string: an element stands before the mark
+      const held = lastCharacter(text.slice(at, start));
+      if (start - held.length > at) out.push(text.slice(at, start - held.length));
+      out.push(heldMark(held, match[0], `mark-${i}-${start}`));
+      at = start + match[0].length;
+    }
+    if (next === undefined && close !== undefined) {
+      const held = lastCharacter(text.slice(at));
+      if (text.length - held.length > at) out.push(text.slice(at, text.length - held.length));
+      out.push(heldMark(held, close, `close-${i}`));
+      return;
+    }
+    if (at < text.length) out.push(text.slice(at));
   });
   return out;
 }
 
-/** `· `, then what follows it, one unit: a page that draws a separator before an element. */
-export function Separated({ children }: { children: ReactNode }) {
-  return (
-    <>
-      {' '}
-      <NoBreak>
-        {'· '}
-        {children}
-      </NoBreak>
-    </>
-  );
+/**
+ * A mark after an element (a link, a date drawn by its component, a count drawn by `NoteCount`):
+ * the space and the mark one no-break run, so the line breaks after the mark, never before it
+ * (`drawParts`' rule; Unicode line breaking offers no break before a space). The fact after it
+ * follows its own space: `<a>…</a><Separator /> next`. `mark` is the dot by default; a range's
+ * dash (`–`) and a count of alike (`×3`) are held the same way. An inline block before it (a
+ * count drawn by `unitText`) may still be broken from it: there the mark belongs in the string.
+ */
+export function Separator({ mark = '·' }: { mark?: string }) {
+  return heldMark('', ` ${mark}`);
 }
 
 /**
@@ -200,22 +234,19 @@ export function Separated({ children }: { children: ReactNode }) {
  *
  * `data-count-unit` names it (the filter chips' number carries `data-count`).
  */
-function CountUnit({ text, lead }: { text: string; lead?: string }) {
+function CountUnit({ text, trail }: { text: string; trail: ReactNode }) {
   const [number, ...noun] = text.split('\u00a0');
   return (
     <span
       data-count-unit=""
       className="inline-block max-w-full [overflow-wrap:normal] [text-decoration:inherit]"
     >
-      {/* a separator dot before the count is held to its number, inside the count (`drawParts`) */}
-      {lead === undefined ? (
-        `${number} `
-      ) : (
-        <>
-          <NoBreak>{`${lead}${number}`}</NoBreak>{' '}
-        </>
-      )}
-      <span className="whitespace-nowrap">{noun.join(' ')}</span>
+      {`${number} `}
+      {/* a mark after the count keeps with its noun, inside the count (`drawParts`) */}
+      <span className="whitespace-nowrap">
+        {noun.join(' ')}
+        {trail}
+      </span>
     </span>
   );
 }
@@ -223,13 +254,20 @@ function CountUnit({ text, lead }: { text: string; lead?: string }) {
 /**
  * A composed string with its units protected (A4 round 2): each date, time, range, shortened id
  * and hyphened number is one unit (`NoBreak`), each count a unit that breaks only
- * between its number and its noun; the rest is plain text that breaks as text does, a separator dot
- * held to what follows it. No character is added: the copy is the string. The one rendering point for a string that carries
+ * between its number and its noun; the rest is plain text that breaks as text does, a separator held
+ * to the word before it. No character is added: the copy is the string. The one rendering point for a string that carries
  * units — a rendering component applies it to the strings it is given (HeroMetric, AssetMetrics,
  * Dotted, ListTable, PhoneRow, PromptHeading, the ledes of DetailLayout, TopicHero and the asset
  * shell), a page applies it where it writes a composed string itself.
  */
 export function unitText(text: string): ReactNode {
+  const drawn = drawParts(readParts(text));
+  if (drawn.length === 1 && typeof drawn[0] === 'string') return drawn[0];
+  return <Fragment>{drawn}</Fragment>;
+}
+
+/** A composed string's parts, in order: its units, its counts and the plain text between them. */
+function readParts(text: string): Part[] {
   const parts: Part[] = [];
   let at = 0;
   for (const match of text.matchAll(UNIT)) {
@@ -243,9 +281,23 @@ export function unitText(text: string): ReactNode {
     at = start + whole.length;
   }
   if (at < text.length) parts.push({ kind: 'text', text: text.slice(at) });
-  const drawn = drawParts(parts);
-  if (drawn.length === 1 && typeof drawn[0] === 'string') return drawn[0];
-  return <Fragment>{drawn}</Fragment>;
+  return parts;
+}
+
+/**
+ * A part of a run with the mark that closes it after it (a separated list's dot, `Dotted`): a
+ * string is drawn as `unitText` draws it, the mark held to its last character (inside a count
+ * after its noun, inside a unit, else with the last character); a node it is not given as text
+ * keeps the mark after it in one no-break run (`Separator`'s rule).
+ */
+export function closedBy(node: ReactNode, mark: ReactNode): ReactNode {
+  if (typeof node === 'string') return <Fragment>{drawParts(readParts(node), mark)}</Fragment>;
+  return (
+    <>
+      {node}
+      {heldMark('', mark)}
+    </>
+  );
 }
 
 /**

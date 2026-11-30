@@ -22,7 +22,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { formatCount } from '@/lib/format-count';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
-import { Separated, unitNode } from '@/components/ui/units';
+import { Separator, unitNode } from '@/components/ui/units';
 import { transactionAtCellHref } from '@/lib/tx-cell-link';
 
 /** Which of the cell's transactions: the one that created it, or the one that spent it. */
@@ -194,17 +194,16 @@ export function TransactionEvidence({
         <span title={hash}>
           <ShortId value={hash} kind="hash" size="row" />
         </span>
+        {/* each dot keeps with the word before it (wave A's ask 5): a line may end with "·" */}
         {tx.timestamp && (
-          <Separated>
-            <Utc8DateTime timestamp={tx.timestamp} dateTime={tx.timestamp} />
-          </Separated>
+          <>
+            <Separator /> <Utc8DateTime timestamp={tx.timestamp} dateTime={tx.timestamp} />
+          </>
         )}
-        {/* polish 4.5: the dot stays with what it introduces, never at a line's end */}
-        <Separated>
-          <Link href={transactionAtCellHref(hash, cell)} look="onward">
-            open the transaction
-          </Link>
-        </Separated>
+        <Separator />{' '}
+        <Link href={transactionAtCellHref(hash, cell)} look="onward">
+          open the transaction
+        </Link>
       </p>
       {tilesRead.error !== undefined ? (
         <CellTilesError tx={tx} error={tilesRead.error} />

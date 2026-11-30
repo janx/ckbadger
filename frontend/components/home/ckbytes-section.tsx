@@ -48,7 +48,7 @@ import { formatBlockNumber } from '@/lib/format-block';
 import { BlockLink } from '@/components/ui/block-link';
 import { Comment } from '@/components/ui/comment';
 import { percentFigure } from '@/lib/format-unit';
-import { Separated, unitNode } from '@/components/ui/units';
+import { Separator, unitNode } from '@/components/ui/units';
 
 /** Both change charts show the last 30 complete days. */
 const CHANGE_DAYS = 30;
@@ -479,16 +479,14 @@ function AllocationReady({ view }: { view: AllocationView }) {
             // a line): on a phone the note breaks after the comma, never inside a clause
             <>
               <span className={NOTE_CLAUSE}>
-                {pct(daoFree)}%
-                <Separated>
-                  <CkbAmount
-                    form="compact"
-                    shannons={daoDeposited}
-                    signed={false}
-                    tone="inherit"
-                    unit={false}
-                  />
-                </Separated>{' '}
+                {pct(daoFree)}%<Separator />{' '}
+                <CkbAmount
+                  form="compact"
+                  shannons={daoDeposited}
+                  signed={false}
+                  tone="inherit"
+                  unit={false}
+                />{' '}
                 in deposit cells,
               </span>{' '}
               <span className={NOTE_CLAUSE}>

@@ -13,7 +13,7 @@ import type { AssetClass } from '@/lib/design-tokens';
 import { cn } from '@/lib/utils';
 import { ShortId } from '@/components/ui/short-id';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
-import { Separated } from '@/components/ui/units';
+import { Separator } from '@/components/ui/units';
 
 export interface CellTileData {
   id: string;
@@ -298,12 +298,11 @@ export function CellGroup({ cells, focus, onHover }: CellGroupProps) {
         <TileText end={<span className="text-text text-meta">{first.state}</span>}>
           <span className="min-w-0">
             <span className="text-text-bright">{first.content}</span>
-            <Separated>
-              <span className="text-text-dim text-meta">
-                occupied <span className="text-text">{occupiedBytesText(occupied, first.id)}</span>{' '}
-                each
-              </span>
-            </Separated>
+            <Separator />{' '}
+            <span className="text-text-dim text-meta">
+              occupied <span className="text-text">{occupiedBytesText(occupied, first.id)}</span>{' '}
+              each
+            </span>
           </span>
         </TileText>
       </div>
