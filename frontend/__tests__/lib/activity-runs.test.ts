@@ -669,18 +669,22 @@ describe('readWindow: the window of the rows counted', () => {
     );
   });
 
-  it('refuses an oldest row newer than the newest: the rows are no read', () => {
-    expect(() => readWindow([row('0xnew', 30, '1000'), row('0xold', 29, '1500')])).toThrow(
-      'transaction 0xold: the oldest row read is 500 ms newer than the newest, 0xnew'
-    );
+  // Re-pinned on purpose (lane A6's fourth fix round, READ-A6 A2): CKB accepts a block timed below
+  // its parent's (above the median of the last 37); such a block is chain data, not a fault. The
+  // window is the span of the counted blocks' times, the earliest to the latest (which is oldest to
+  // newest whenever times run forward); no time order is checked, none refused. It refused "an
+  // oldest row newer than the newest" and "a row timed outside the window".
+  it('is the span of the counted blocks’ times where a middle block is timed below its parent', () => {
+    expect(
+      readWindow([row('0xa', 30, '3000'), row('0xb', 29, '1000'), row('0xc', 28, '2000')])
+    ).toEqual({ ms: 2000, blocks: 3 });
   });
 
-  it('refuses a row timed outside the window: the count would not be the window’s', () => {
-    expect(() =>
-      readWindow([row('0xnew', 30, '2000'), row('0xearly', 29, '900'), row('0xold', 28, '1000')])
-    ).toThrow(
-      'transaction 0xearly: its block time 900 lies outside the window of the rows read (1000 to 2000), so a count over them is not the window’s'
-    );
+  it('is the span of the counted blocks’ times where the oldest is timed above the next', () => {
+    expect(readWindow([row('0xnew', 30, '1000'), row('0xold', 29, '1500')])).toEqual({
+      ms: 500,
+      blocks: 2,
+    });
   });
 });
 
@@ -737,14 +741,18 @@ describe('wholeBlockRows: how many of the latest read’s rows lie in whole bloc
     expect(wholeBlockRows(read, false)).toBe(5);
   });
 
-  it('leaves out a block timed at the cut block’s millisecond too: it would lie in the window unread', () => {
+  // Re-pinned on purpose (lane A6's fourth fix round, READ-A6 A2): the rule reads block numbers
+  // and places only, no time: the cut block alone is left out, whatever its neighbours' times (it
+  // left out a block timed at or before the cut block's millisecond too, and called the read inside
+  // its cut block where every block shared that time).
+  it('leaves out the cut block alone, whatever the times of the blocks before it', () => {
     const read = [at(30, 1, 3000), at(29, 1, 2000), at(28, 2, 1000), at(27, 1, 1000)];
-    expect(wholeBlockRows(read, true)).toBe(2);
+    expect(wholeBlockRows(read, true)).toBe(3);
+    expect(wholeBlockRows([at(31, 1, 3000), at(30, 2, 3000), at(30, 1, 3000)], true)).toBe(1);
   });
 
-  it('is none where a full read lies inside its cut block, or in blocks of its time', () => {
+  it('is none where a full read lies inside its cut block', () => {
     expect(wholeBlockRows([at(30, 3, 3000), at(30, 2, 3000), at(30, 1, 3000)], true)).toBe(0);
-    expect(wholeBlockRows([at(31, 1, 3000), at(30, 2, 3000), at(30, 1, 3000)], true)).toBe(0);
   });
 
   it('refuses a read out of chain order: the rule stands on it', () => {
@@ -756,10 +764,10 @@ describe('wholeBlockRows: how many of the latest read’s rows lie in whole bloc
     );
   });
 
-  it('refuses a block time that is no time', () => {
-    expect(() =>
-      wholeBlockRows([at(30, 1, 3000), { ...at(29, 1, 0), timestamp: '2e3' }], true)
-    ).toThrow('transaction 0x29:1: block time 2e3 is no time');
+  // Re-pinned on purpose (lane A6's fourth fix round): the rule reads no time (it refused a block
+  // time that is no time); `readWindow` reads the counted rows' times and refuses a row with none.
+  it('reads no block time', () => {
+    expect(wholeBlockRows([at(30, 1, 3000), { ...at(29, 1, 0), timestamp: '2e3' }], true)).toBe(1);
   });
 });
 

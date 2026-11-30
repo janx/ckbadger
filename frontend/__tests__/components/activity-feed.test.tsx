@@ -1150,6 +1150,38 @@ describe('a routine kind’s row says the window its count is taken over (lane A
       expect(screen.queryByRole('alert')).toBeNull();
     });
 
+    // Lane A6's fourth fix round (READ-A6 A2): CKB accepts a block timed below its parent's; the
+    // window of the counted blocks is the span of their times, and the row is drawn (it refused it in
+    // its place, "Cannot read tx …").
+    it('says the span of the whole blocks’ times where a middle block is timed below its parent', async () => {
+      const read = kindsRead(Date.now(), 'O'.repeat(FEED_READ));
+      const t = Number(read[0].timestamp);
+      oneBlock(read, 0, String(t), 3);
+      oneBlock(read, 3, String(t - 25_000), 6);
+      oneBlock(read, 6, String(t - 20_000), 9);
+      oneBlock(read, 9, String(t - 30_000));
+      server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
+      render(<ActivityFeed />);
+      await waitFor(() =>
+        expect([...drawn()].map(said)).toEqual(['run of 256: 9 transactions in 25s → · 3 senders'])
+      );
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('says the span of the whole blocks’ times where the oldest is timed above the newest', async () => {
+      const read = kindsRead(Date.now(), 'O'.repeat(FEED_READ));
+      const t = Number(read[0].timestamp);
+      oneBlock(read, 0, String(t - 5000), 5);
+      oneBlock(read, 5, String(t), 10);
+      oneBlock(read, 10, String(t - 30_000));
+      server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
+      render(<ActivityFeed />);
+      await waitFor(() =>
+        expect([...drawn()].map(said)).toEqual(['run of 256: 10 transactions in 5s → · 3 senders'])
+      );
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
     it('counts every kind whole where the read is not full: no block is cut', async () => {
       const read = waveRead(200);
       server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
