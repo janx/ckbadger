@@ -20,6 +20,7 @@ import { usePipelineHoverStore } from '@/hooks/usePipelineHoverStore';
 import { api, type GlobalActivity, type Transaction } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import { countNoun } from '@/lib/format-count';
+import { formatBlockNumber } from '@/lib/format-block';
 
 /**
  * The feed shows at most this many rows: no inner scroll, no row cut mid-way. On the activity tab a
@@ -174,7 +175,7 @@ function ActivityRunList({
           feed's place, never the page's */}
       <PartReadBoundary
         what="the latest activity"
-        where={`the read from #${read[0].blockNumber}`}
+        where={`the read from ${formatBlockNumber(read[0].blockNumber)}`}
         render={() => <CountedRuns read={wholeBlocks(read, full)} full={full} fresh={fresh} />}
       />
     </div>

@@ -10,6 +10,7 @@ import { feedSamples, latestActivities } from '@/__tests__/msw/fixtures/home';
 import { MINUS } from '@/lib/chart-ticks';
 import { ActivityFeed, FEED_READ, FEED_ROWS } from '@/components/home/activity-feed';
 import { formatOccupiedDelta } from '@/lib/occupied';
+import { formatBlockNumber } from '@/lib/format-block';
 import { ACTIVITY_HEAD_CLASS } from '@/components/home/section';
 import { usePipelineHoverStore } from '@/hooks/usePipelineHoverStore';
 import { createTestQueryClient } from '@/__tests__/utils/test-utils';
@@ -1056,7 +1057,7 @@ describe('a routine kind’s row says the window its count is taken over (lane A
     server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
     render(<ActivityFeed />);
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      `Could not draw the latest activity (the read from #${read[0].blockNumber}): the latest read of 256 rows holds no whole block: its oldest, #${read[0].blockNumber}, may be cut, and no block after it is timed later`
+      `Could not draw the latest activity (the read from ${formatBlockNumber(read[0].blockNumber)}): the latest read of 256 rows holds no whole block: its oldest, ${formatBlockNumber(read[0].blockNumber)}, may be cut, and no block after it is timed later`
     );
     expect(screen.getByRole('tab', { name: 'Latest activity' })).toBeInTheDocument();
     expect(drawn()).toHaveLength(0);

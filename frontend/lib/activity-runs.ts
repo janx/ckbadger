@@ -71,6 +71,7 @@
  */
 
 import { TAG_INPUT, type PartyId } from '@/lib/api';
+import { formatBlockNumber } from '@/lib/format-block';
 
 /** What a feed knows of a row, to compare it with its neighbours. */
 export interface RunSubject {
@@ -239,7 +240,7 @@ export function wholeBlocks<T extends ChainRow>(read: readonly T[], full: boolea
       !(b.blockNumber < a.blockNumber || (b.blockNumber === a.blockNumber && b.txIndex < a.txIndex))
     )
       throw new Error(
-        `transaction ${b.txHash}: the latest read is not in chain order, #${a.blockNumber}:${a.txIndex} then #${b.blockNumber}:${b.txIndex}`
+        `transaction ${b.txHash}: the latest read is not in chain order, ${formatBlockNumber(a.blockNumber)}:${a.txIndex} then ${formatBlockNumber(b.blockNumber)}:${b.txIndex}`
       );
   }
   if (!full) return [...read];
@@ -258,7 +259,7 @@ export function wholeBlocks<T extends ChainRow>(read: readonly T[], full: boolea
     end--;
   if (end === 0)
     throw new Error(
-      `the latest read of ${read.length} rows holds no whole block: its oldest, #${cut.blockNumber}, may be cut, and no block after it is timed later`
+      `the latest read of ${read.length} rows holds no whole block: its oldest, ${formatBlockNumber(cut.blockNumber)}, may be cut, and no block after it is timed later`
     );
   return read.slice(0, end);
 }
