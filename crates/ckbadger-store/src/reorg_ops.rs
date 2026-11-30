@@ -327,7 +327,9 @@ impl CkbadgerStore {
     /// journal row for every block it removes (each live block journals at
     /// least its `block_hash_index` creation, so a block without one was
     /// pruned or never journaled). Every journal row must be a decodable
-    /// `Journal`-scope row naming a `Journal`-class CF.
+    /// `Journal`-scope row naming a `Journal`-class CF, and a `script_families`
+    /// entry with a previous value must name, by a UTF-8 key, a family row the
+    /// store holds (`family_row_restored`).
     pub fn rollback_to_block(&self, target: i64) -> anyhow::Result<RollbackResult> {
         if target < -1 {
             anyhow::bail!("rollback: invalid target {target} (expected >= -1)");
@@ -410,8 +412,7 @@ impl CkbadgerStore {
             let cf = self.cf(entry.cf);
             match &entry.previous {
                 Some(value) if entry.cf == CF_SCRIPT_FAMILIES => {
-                    let restored =
-                        self.family_row_restored(&entry.key, value, &mut families_now)?;
+                    let restored = self.family_row_restored(entry, value, &mut families_now)?;
                     batch.put_cf(cf, &entry.key, restored)
                 }
                 Some(value) => batch.put_cf(cf, &entry.key, value),
@@ -433,27 +434,48 @@ impl CkbadgerStore {
         Ok(result)
     }
 
-    /// The value a rollback writes for a `script_families` row whose journaled
-    /// previous value is `previous`: the journal owns the chain's fields, label
-    /// import the registry's (`ScriptFamilyInfo::with_registry_fields_of`), so
-    /// the previous value's chain fields under the registry fields the row
-    /// holds now. A row with no value now (none the indexer deletes) takes the
-    /// previous value whole. `now` caches each key's current row.
+    /// The value a rollback writes for the `script_families` row of `entry`,
+    /// whose journaled previous value is `previous`: the journal owns the
+    /// chain's fields, label import the registry's
+    /// (`ScriptFamilyInfo::with_registry_fields_of`), so the previous value's
+    /// chain fields under the registry fields the row holds now. `now` caches
+    /// each key's current row. Two states no writer makes are refused, naming
+    /// the entry (lane I6B fix round, R2): a key that is not UTF-8 (every
+    /// writer keys a family row by its id, a string), and a previous value of
+    /// a family row the store does not hold now (nothing deletes a family row
+    /// but the rollback of the block that created it, which removes that
+    /// block's journal rows in the same write, so no lower block holds a
+    /// previous value of it).
     fn family_row_restored(
         &self,
-        key: &[u8],
+        entry: &JournalEntry,
         previous: &[u8],
         now: &mut std::collections::HashMap<Vec<u8>, Option<ScriptFamilyInfo>>,
     ) -> anyhow::Result<Vec<u8>> {
-        let family = String::from_utf8_lossy(key).into_owned();
-        if !now.contains_key(key) {
-            let current = self.get_script_family(&family).map_err(|e| {
+        let family = std::str::from_utf8(&entry.key).map_err(|_| {
+            anyhow::anyhow!(
+                "rollback: the journal entry at block {} seq {:#x} restores a script family row \
+                 whose key 0x{} is not UTF-8; every writer keys a family row by its id",
+                entry.block,
+                entry.seq,
+                bytes_to_hex(&entry.key)
+            )
+        })?;
+        if !now.contains_key(&entry.key) {
+            let current = self.get_script_family(family).map_err(|e| {
                 anyhow::anyhow!("rollback: the script family row {family:?} as it stands: {e:#}")
             })?;
-            now.insert(key.to_vec(), current);
+            now.insert(entry.key.clone(), current);
         }
-        let Some(current) = now.get(key).and_then(Option::as_ref) else {
-            return Ok(previous.to_vec());
+        let Some(current) = now.get(&entry.key).and_then(Option::as_ref) else {
+            anyhow::bail!(
+                "rollback: the journal entry at block {} seq {:#x} holds a previous value of \
+                 script family {family:?}, but the store holds no row of it now; expected the \
+                 row: nothing deletes a family row but the rollback of the block that created \
+                 it, which removes that block's journal rows with it",
+                entry.block,
+                entry.seq
+            );
         };
         let previous: ScriptFamilyInfo = bincode::deserialize(previous).map_err(|e| {
             anyhow::anyhow!("rollback: the journaled script family row {family:?}: {e}")
@@ -1222,5 +1244,81 @@ mod tests {
             "the counts of the end of block 0 under the name and words the row has now"
         );
         assert_eq!(store.get_script_family("delta").unwrap(), None);
+    }
+
+    /// Lane I6B fix round, R2: a journal entry that holds a previous value of
+    /// a family row the store does not hold now is a state no writer makes
+    /// (nothing deletes a family row but the rollback of the block that
+    /// created it, which removes that block's journal rows in the same
+    /// write). Only a hand-built journal row reaches it, as here. The rollback
+    /// refuses it, naming the family and the entry's block, and writes
+    /// nothing.
+    #[test]
+    fn a_previous_value_of_a_family_row_the_store_does_not_hold_is_refused() {
+        use crate::store::CF_SCRIPT_FAMILIES;
+        use crate::types::ScriptFamilyInfo;
+        let (store, _dir) = open();
+        chain(&store);
+        let previous = bincode::serialize(&ScriptFamilyInfo {
+            family_id: "ghost".into(),
+            name: "Ghost".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let mut batch = StoreBatch::new(&store);
+        put_journal_row(
+            &mut batch,
+            4,
+            97,
+            CF_SCRIPT_FAMILIES,
+            b"ghost",
+            Some(&previous),
+        );
+        batch.commit().unwrap();
+        let before = rows(&store);
+        let error = format!("{:#}", store.rollback_to_block(2).unwrap_err());
+        assert!(
+            error.contains("block 4")
+                && error.contains("script family \"ghost\"")
+                && error.contains("holds no row of it now"),
+            "{error}"
+        );
+        assert_eq!(rows(&store), before, "a failed rollback wrote nothing");
+    }
+
+    /// Lane I6B fix round, R2: a family row's journal key that is not UTF-8 is
+    /// a state no writer makes (every writer keys a family row by its id, a
+    /// string). Only a hand-built journal row reaches it, as here. The
+    /// rollback refuses it, naming the key in hex and the entry's block, and
+    /// writes nothing.
+    #[test]
+    fn a_family_key_that_is_not_utf8_is_refused() {
+        use crate::store::CF_SCRIPT_FAMILIES;
+        use crate::types::ScriptFamilyInfo;
+        let (store, _dir) = open();
+        chain(&store);
+        let previous = bincode::serialize(&ScriptFamilyInfo {
+            family_id: "gamma".into(),
+            name: "Gamma".into(),
+            ..Default::default()
+        })
+        .unwrap();
+        let mut batch = StoreBatch::new(&store);
+        put_journal_row(
+            &mut batch,
+            4,
+            97,
+            CF_SCRIPT_FAMILIES,
+            b"\xff\xfe",
+            Some(&previous),
+        );
+        batch.commit().unwrap();
+        let before = rows(&store);
+        let error = format!("{:#}", store.rollback_to_block(2).unwrap_err());
+        assert!(
+            error.contains("block 4") && error.contains("0xfffe") && error.contains("not UTF-8"),
+            "{error}"
+        );
+        assert_eq!(rows(&store), before, "a failed rollback wrote nothing");
     }
 }
