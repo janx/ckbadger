@@ -25,7 +25,7 @@ vi.mock('@/lib/api', () => ({
     getUncleRateChart: vi.fn(),
     getAverageBlockTimeChart: vi.fn(),
     getCkbVolumeChart: vi.fn(),
-    getNetworkStats: vi.fn().mockResolvedValue({ syncStatus: { chartDataMayBeIncomplete: false } }),
+    getNetworkStats: vi.fn(),
     getHardforkEvents: vi.fn(),
   },
 }));
@@ -135,10 +135,24 @@ describe('the three daily pages, by column where every column holds four days (l
   beforeEach(() => {
     stubPointerEvents();
     vi.mocked(api.getHardforkEvents).mockResolvedValue({ events: [EDITION] } as never);
+    // set for every test: set once in the mock's factory, `restoreAllMocks` dropped it after the
+    // first, and the sync note's query resolved nothing (fix round, READ-B6 B6)
+    vi.mocked(api.getNetworkStats).mockResolvedValue({
+      syncStatus: { chartDataMayBeIncomplete: false },
+    } as never);
+  });
+  // a query that resolves nothing is a test's own fault, never noise (fix round, READ-B6 B6)
+  let errors: ReturnType<typeof vi.spyOn>;
+  beforeEach(() => {
+    errors = vi.spyOn(console, 'error');
   });
   afterEach(() => {
+    const undefinedData = errors.mock.calls.filter((args) =>
+      String(args[0]).includes('Query data cannot be undefined')
+    );
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    expect(undefinedData).toEqual([]);
   });
 
   const figureOf = async (page: Page) =>
