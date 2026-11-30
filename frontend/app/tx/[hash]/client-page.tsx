@@ -35,6 +35,7 @@ import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import {
   daoStepOwners,
   nervosDaoDeposits,
+  type TxCells,
   flowKey,
   onlyFeeMoved,
   txFlows,
@@ -146,6 +147,17 @@ function required<T>(value: T | null | undefined, hash: string, field: string): 
   if (value === null || value === undefined)
     throw new Error(`Transaction ${hash} missing required field "${field}"`);
   return value;
+}
+/**
+ * The cells a transaction consumed and created as its detail states them, for the model's Nervos
+ * DAO pairing (`txFlows`): read where an activity is drawn, inside the part that says a fault in its
+ * own place (`readable`, `readPart`), so a detail without them is that part's error, not the page's.
+ */
+function txCells(tx: TransactionDetail, hash: string): TxCells {
+  return {
+    inputs: required(tx.inputs, hash, 'inputs'),
+    outputs: required(tx.outputs, hash, 'outputs'),
+  };
 }
 function indexParam(value: string | null): number | null {
   if (value === null) return null;
@@ -327,10 +339,11 @@ function listWords(words: readonly string[]): string {
  * parties took steps of more than one kind it said each step without its party and named the
  * parties after them): for each
  * owner, each kind of step once: a deposit with what the owner's new cells hold, counted where
- * they are several (the page's one rule on adding DAO amounts, `nervosDaoDeposits`: a holder's
- * deposits are added, as What moved's deposit end adds them; READ-W W5), a withdrawal step with its
- * amount where the owner takes one and its count where it takes several. Compensation is the DAO's
- * word, never interest.
+ * they are several (the page's one rule on adding DAO amounts, `nervosDaoDeposits`: the Nervos DAO
+ * cells a party holds after the transaction are added, as What moved's deposit end adds them; READ-W
+ * W5, READ-J6 J4), a withdrawal step with its amount where the owner takes one and its count where
+ * it takes several (a request's cells are added in the figure, not here: the sentence counts them,
+ * the figure adds them). Compensation is the DAO's word, never interest.
  */
 function DaoSentences({ activity }: { activity: GlobalActivity }) {
   const steps = daoStepOwners(activity);
@@ -493,13 +506,16 @@ function TxSummary({
   activity,
   fee,
   compensation,
+  cells,
 }: {
   activity: GlobalActivity;
   fee: string;
   compensation: bigint | null;
+  /** The cells the transaction consumed and created (`txFlows` pairs its withdrawal requests). */
+  cells: TxCells;
 }) {
   const items = txMovements(activity);
-  const flows = txFlows({ hash: activity.txHash, activity, fee, compensation });
+  const flows = txFlows({ hash: activity.txHash, activity, fee, compensation, cells });
   const feeOnly = onlyFeeMoved(activity, flows);
   // the CKB leg beside the items (lane P1, third round; review p-logic-chain NOTE 2: an NFT sale
   // said the NFT and not the payment): where an item moved, the CKB that reached parties is said
@@ -1248,7 +1264,13 @@ export default function TransactionDetailPage() {
     readPart(() =>
       onlyFeeMoved(
         activity,
-        txFlows({ hash, activity, fee: tx.fee, compensation: compensation ?? null })
+        txFlows({
+          hash,
+          activity,
+          fee: tx.fee,
+          compensation: compensation ?? null,
+          cells: txCells(tx, hash),
+        })
       )
     ).value === true;
 
@@ -1266,7 +1288,8 @@ export default function TransactionDetailPage() {
   const feePaidBy = required(tx.feePaidBy, hash, 'feePaidBy');
   // What moved (review 2026-11-03 v2): a hovered party lights its cells, a hovered asset the cells
   // that carry it; CKB, the ground, lights the cells that carry nothing else; the Nervos DAO node of
-  // a deposit's flow (lane W fix round, READ-W W7) the Nervos DAO cells the transaction created.
+  // a deposit's flow (lane W fix round, READ-W W7) and of a withdrawal request's (lane J6) the
+  // Nervos DAO cells the transaction created.
   const flowCells = (h: WhatMovedHover): string[] => {
     const cells = [
       ...(tx.inputs ?? []).map((c, i) => ({ c, id: `in:${i}` })),
@@ -1277,7 +1300,7 @@ export default function TransactionDetailPage() {
         ? []
         : cells.filter(({ c }) => c.address === h.party.address).map((x) => x.id);
     const a = h.asset;
-    if (a.kind === 'dao-deposit')
+    if (a.kind === 'dao-deposit' || a.kind === 'dao-request')
       return (tx.outputs ?? []).flatMap((c, i) =>
         c.cellType === 'nervos-dao' ? [`out:${i}`] : []
       );
@@ -1425,7 +1448,12 @@ export default function TransactionDetailPage() {
     </p>
   ) : (
     readable(hash, () => (
-      <TxSummary activity={activity} fee={tx.fee} compensation={compensation ?? null} />
+      <TxSummary
+        activity={activity}
+        fee={tx.fee}
+        compensation={compensation ?? null}
+        cells={txCells(tx, hash)}
+      />
     ))
   );
 
@@ -1736,6 +1764,7 @@ export default function TransactionDetailPage() {
                   activity={activity}
                   fee={tx.fee}
                   compensation={compensation ?? null}
+                  cells={txCells(tx, hash)}
                   onHover={(h) => setHover(h ? { t: 'cells', ids: flowCells(h) } : null)}
                 />
               ))}

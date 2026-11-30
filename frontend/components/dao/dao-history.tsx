@@ -5,6 +5,7 @@ import { dayLabel } from '@/lib/daily-series';
 import type { ChartResponse } from '@/lib/api';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import type { PinnedReadout } from '@/hooks/usePinnedReadout';
+import { usePointerPlace } from '@/hooks/usePointerPlace';
 import { ReadoutRow } from '@/components/ui/readout-row';
 import { DetailFacts } from '@/components/ui/detail-layout';
 import { CkbAmount } from '@/components/ui/ckb-amount';
@@ -241,14 +242,23 @@ function dayAt(clientX: number, el: Element, last: number, left: number): number
   return Math.round(Math.min(1, Math.max(0, f)) * last);
 }
 
-/** Hover, tap (pin) and leave on one plot of the picture, shared by its three panels. */
-function plotHandlers(pin: PinnedReadout<number>, last: number, left = 0) {
+/**
+ * Hover, tap (pin) and leave on one plot of the picture, shared by its three panels; a click reads
+ * its day at the place of the move it follows (lane E6b: each panel's `usePointerPlace`), so it
+ * pins the day the hover read.
+ */
+function plotHandlers(
+  pin: PinnedReadout<number>,
+  place: ReturnType<typeof usePointerPlace>,
+  last: number,
+  left = 0
+) {
   return {
     onPointerMove: (e: PointerEvent<SVGSVGElement>) =>
-      pin.hover(dayAt(e.clientX, e.currentTarget, last, left)),
+      pin.hover(dayAt(place.move(e).clientX, e.currentTarget, last, left)),
     onPointerLeave: () => pin.hover(null),
     onClick: (e: MouseEvent<SVGSVGElement>) =>
-      pin.toggle(dayAt(e.clientX, e.currentTarget, last, left)),
+      pin.toggle(dayAt(place.click(e).clientX, e.currentTarget, last, left)),
   };
 }
 
@@ -319,6 +329,7 @@ function DepositedPlot({
   const x = (i: number) => left + (i / last) * (width - left);
   const path = days.map((d, i) => `${i ? 'L' : 'M'}${x(i)},${y(ckb(d.shannons))}`).join(' ');
   const active = pin.active !== null && pin.active <= last ? pin.active : null;
+  const place = usePointerPlace();
   return (
     <svg
       role="img"
@@ -328,7 +339,7 @@ function DepositedPlot({
       height={bottom + AXIS_H}
       viewBox={`0 0 ${width} ${bottom + AXIS_H}`}
       className="block cursor-crosshair overflow-visible font-mono"
-      {...plotHandlers(pin, last, left)}
+      {...plotHandlers(pin, place, last, left)}
     >
       {shown.map((v) => (
         <g key={v}>
@@ -456,6 +467,7 @@ function SharePanel({ series, pin }: { series: HistorySeries; pin: PinnedReadout
   const ticks = niceTicks(0, Math.max(...shares), 3);
   const top = ticks.values[ticks.values.length - 1];
   const active = pin.active !== null && pin.active <= last ? pin.active : null;
+  const place = usePointerPlace();
   return (
     <div ref={ref} className="min-w-0">
       {width !== null &&
@@ -474,7 +486,7 @@ function SharePanel({ series, pin }: { series: HistorySeries; pin: PinnedReadout
               height={height}
               viewBox={`0 0 ${width} ${height}`}
               className="block cursor-crosshair overflow-visible font-mono"
-              {...plotHandlers(pin, last)}
+              {...plotHandlers(pin, place, last)}
             >
               {/* The half-scale guide is grid, not a reference: solid (visual finish V13). */}
               <line x1={0} x2={width} y1={y(top / 2)} y2={y(top / 2)} className="stroke-row-rule" />
@@ -514,6 +526,7 @@ function WeeklyPanel({ series, pin }: { series: HistorySeries; pin: PinnedReadou
   const { days, weeks } = series;
   const last = days.length - 1;
   const active = pin.active !== null && pin.active <= last ? pin.active : null;
+  const place = usePointerPlace();
   const cap = weeks.length ? weeklyCap(weeks) : 1;
   const ckb = (v: bigint) => Number(v) / 1e8;
   const clipped = weeks.filter((w) => Math.abs(ckb(w.net)) > cap).length;
@@ -552,7 +565,7 @@ function WeeklyPanel({ series, pin }: { series: HistorySeries; pin: PinnedReadou
               height={height}
               viewBox={`0 0 ${width} ${height}`}
               className="block cursor-crosshair overflow-visible font-mono"
-              {...plotHandlers(pin, last)}
+              {...plotHandlers(pin, place, last)}
             >
               <line x1={0} x2={width} y1={mid} y2={mid} className="stroke-base-border" />
               {weeks.map((w) => {

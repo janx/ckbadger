@@ -14,6 +14,7 @@ import { ReadoutRow } from '@/components/ui/readout-row';
 import { useScanFill } from '@/components/ui/scan-fill';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { usePinnedReadout } from '@/hooks/usePinnedReadout';
+import { usePointerPlace } from '@/hooks/usePointerPlace';
 import { clipToCap, formatTick, niceTicks, signedAxisCap } from '@/lib/chart-ticks';
 import { usePhosphor } from '@/hooks/usePhosphor';
 import { cn } from '@/lib/utils';
@@ -273,6 +274,8 @@ function ChartCanvas({ ariaLabel, xsFor, readoutOf, signature, children }: Canva
   const svgRef = useRef<SVGSVGElement>(null);
   const report = useContext(ReadoutContext);
   const readout = usePinnedReadout<number>();
+  // where a move and a click read the bucket under the pointer: a click the move's place (lane E6b)
+  const place = usePointerPlace();
   // A press focuses the chart too; only a keyboard focus starts the reading at the last bucket.
   const pressed = useRef(false);
   const xs = width === null ? [] : xsFor(width);
@@ -325,7 +328,7 @@ function ChartCanvas({ ariaLabel, xsFor, readoutOf, signature, children }: Canva
           height={CHART_H}
           viewBox={`0 0 ${width} ${CHART_H}`}
           className="focus-visible:ring-base-border block touch-pan-y overflow-visible font-mono tabular-nums outline-none focus-visible:ring-1"
-          onPointerMove={(e) => readout.hover(bucketAt(e.clientX))}
+          onPointerMove={(e) => readout.hover(bucketAt(place.move(e).clientX))}
           onPointerDown={() => {
             pressed.current = true;
           }}
@@ -335,7 +338,7 @@ function ChartCanvas({ ariaLabel, xsFor, readoutOf, signature, children }: Canva
           onPointerLeave={() => readout.hover(null)}
           onClick={(e) => {
             pressed.current = false;
-            readout.toggle(bucketAt(e.clientX));
+            readout.toggle(bucketAt(place.click(e).clientX));
           }}
           onFocus={() => {
             if (!pressed.current && readout.active === null) readout.hover(xs.length - 1);

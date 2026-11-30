@@ -4,6 +4,7 @@ import Link from '@/components/ui/link';
 import { ReadoutRow } from '@/components/ui/readout-row';
 import { Facts, readingsByShape, Separator, unitNode, unitText } from '@/components/ui/units';
 import { usePinnedReadout, type PinnedReadout } from '@/hooks/usePinnedReadout';
+import { usePointerPlace } from '@/hooks/usePointerPlace';
 import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
 import type { HardforkScriptDeployment, HardforkTypeIdBinding } from '@/lib/api';
 import { formatBlockNumber } from '@/lib/format-block';
@@ -99,6 +100,8 @@ export function ScriptDeploymentTimeline({
 }: Props) {
   const own = useDeploymentReadout();
   const readout = shared ?? own;
+  // where a move and a click read the mark under the pointer: a click the move's place (lane E6b)
+  const place = usePointerPlace();
   const selectedHash = readout.active;
   const marks = [...deployments].sort(
     (left, right) =>
@@ -178,15 +181,17 @@ export function ScriptDeploymentTimeline({
             data-dot-hit="strip"
             className="absolute inset-x-0 top-0 z-10 cursor-pointer"
             style={{ height: stripHeight }}
-            onPointerMove={(event) =>
-              readout.hover(nearest(event.clientX, event.clientY, event.currentTarget))
-            }
+            onPointerMove={(event) => {
+              const at = place.move(event);
+              readout.hover(nearest(at.clientX, at.clientY, event.currentTarget));
+            }}
             onPointerLeave={() => {
               if (readout.pinned !== null) readout.hover(null);
             }}
-            onClick={(event) =>
-              readout.toggle(nearest(event.clientX, event.clientY, event.currentTarget))
-            }
+            onClick={(event) => {
+              const at = place.click(event);
+              readout.toggle(nearest(at.clientX, at.clientY, event.currentTarget));
+            }}
           />
           {placed.map(({ mark, left: x, row }) => {
             const active = mark.versionHash === selected?.versionHash;

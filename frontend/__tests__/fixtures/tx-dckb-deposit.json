@@ -61,7 +61,10 @@
       "consumedByTx": "0x4609e72ab5db47e21a53d6381715d32dcb44a1279844aaeda6d168edd80833ad",
       "isChange": false,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "display": null,

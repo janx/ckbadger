@@ -72,6 +72,8 @@ export function longDeposit(): TransactionDetail {
         isChange: false,
         display: null,
         cellType: 'nervos-dao',
+        // a deposit cell, as the API states its data (8 zero bytes; lane J6, READ-J6 K4)
+        daoPhase: { phase: 'deposit' },
         lock: DEPOSITOR_LOCK,
         type: DAO,
         address: DEPOSITOR,

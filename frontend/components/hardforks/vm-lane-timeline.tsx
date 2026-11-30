@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useElementWidth } from '@/hooks/useElementWidth';
+import { usePointerPlace, type PointerPlace } from '@/hooks/usePointerPlace';
 import { Pager } from '@/components/ui/pager';
 import {
   DOT_HIT_PX,
@@ -1007,10 +1008,13 @@ function DotHitArea({
   dots: readonly { key: string; cx: number; cy: number }[];
   readout: ReturnType<typeof useDeploymentReadout>;
 }) {
-  const nearest = (event: { clientX: number; clientY: number; currentTarget: Element }) => {
-    const svg = event.currentTarget.closest('svg')!.getBoundingClientRect();
-    const px = event.clientX - svg.left;
-    const py = event.clientY - svg.top;
+  // where a move and a click read the dot under the pointer: a click the move's place (lane E6b)
+  const place = usePointerPlace();
+  /** The dot nearest a pointer place over the band (`el`). */
+  const nearest = ({ clientX, clientY }: PointerPlace, el: Element) => {
+    const svg = el.closest('svg')!.getBoundingClientRect();
+    const px = clientX - svg.left;
+    const py = clientY - svg.top;
     return dots.reduce((best, dot) =>
       Math.hypot(dot.cx - px, dot.cy - py) < Math.hypot(best.cx - px, best.cy - py) ? dot : best
     ).key;
@@ -1024,12 +1028,12 @@ function DotHitArea({
       height={height}
       fill="transparent"
       className="cursor-pointer"
-      onPointerMove={(event) => readout.hover(nearest(event))}
+      onPointerMove={(event) => readout.hover(nearest(place.move(event), event.currentTarget))}
       onPointerLeave={() => {
         // the readout is sticky: a hover outlasts the pointer unless a pin is waiting
         if (readout.pinned !== null) readout.hover(null);
       }}
-      onClick={(event) => readout.toggle(nearest(event))}
+      onClick={(event) => readout.toggle(nearest(place.click(event), event.currentTarget))}
     />
   );
 }

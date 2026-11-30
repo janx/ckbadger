@@ -1637,13 +1637,36 @@ fn real_route_transfer() -> (
         .lock(receiver.clone())
         .type_(Some(cluster).pack())
         .build();
-    let deposit_data = Bytes::from(vec![0u8; 8]);
+    // A Nervos DAO history the indexer indexes (lane J6, READ-J6 L2): the sender's deposit
+    // `0xd5…:0` made at block 5, asked to withdraw by `prev` at block 6 (its withdrawing cell at
+    // the deposit's index, its data the deposit's block), completed by `tx` at block 7, which pays
+    // the sender's output 1; the DAO's type on the input side only
+    let deposit_block_hash = [0xb5; 32];
     let prev = TransactionBuilder::default()
+        .input(
+            packed::CellInput::new_builder()
+                .previous_output(
+                    packed::OutPoint::new_builder()
+                        .tx_hash(packed::Byte32::new([0xd5; 32]))
+                        .index(0u32.pack())
+                        .build(),
+                )
+                .build(),
+        )
+        .header_dep(packed::Byte32::new(deposit_block_hash))
         .output(dao_output(&sender, 100_000_000_000))
-        .output_data(deposit_data.pack())
+        .output_data(Bytes::from(5u64.to_le_bytes().to_vec()).pack())
         .build();
     let prev_hash: [u8; 32] = prev.hash().unpack();
+    let block6 = BlockBuilder::default()
+        .number(6u64.pack())
+        .epoch(EpochNumberWithFraction::new(1, 6, 1800).pack())
+        .transaction(prev.clone())
+        .build();
+    let block6_hash: [u8; 32] = block6.hash().unpack();
     let tx = TransactionBuilder::default()
+        .header_dep(packed::Byte32::new(deposit_block_hash))
+        .header_dep(block6.hash())
         .input(
             packed::CellInput::new_builder()
                 .previous_output(
@@ -1667,12 +1690,11 @@ fn real_route_transfer() -> (
     let tx_hash: [u8; 32] = tx.hash().unpack();
     let block = BlockBuilder::default()
         .number(7u64.pack())
-        .epoch(EpochNumberWithFraction::new(1, 0, 1800).pack())
-        .transaction(prev)
+        .epoch(EpochNumberWithFraction::new(1, 7, 1800).pack())
         .transaction(tx)
         .build();
     let block_hash: [u8; 32] = block.hash().unpack();
-    let chain = seed_ckb_chain(&[block]);
+    let chain = seed_ckb_chain(&[block6, block]);
     let cell = |args: u8, capacity: i64| LiveCellInfo {
         capacity,
         lock_code_hash: [0x11; 32],
@@ -1699,28 +1721,36 @@ fn real_route_transfer() -> (
         ..cell(args, capacity)
     };
     let mut batch = StoreBatch::new(store.as_ref());
-    batch.put_block_header(
-        7,
-        &CachedBlockHeader {
-            hash: block_hash.to_vec(),
-            timestamp: 1_700_000_000_000,
-            epoch_number: 1,
-            epoch_index: 0,
-            epoch_length: 1800,
-            dao: vec![0; 32],
-            transactions_count: 2,
-            uncles_count: 0,
-            proposals_count: 0,
-            compact_target: 0x1e083126,
-            miner_lock_hash: None,
-            cycles: None,
-            chain_time_ms: 1_700_000_000_000,
-        },
-    );
-    batch.put_tx_hash_map(&tx_hash, 7, 1);
+    // every block's accumulated rate the genesis rate, where the DAO records read it
+    const AR: i64 = 10_000_000_000_000_000;
+    for (number, hash, count) in [
+        (5, deposit_block_hash, 1),
+        (6, block6_hash, 1),
+        (7, block_hash, 1),
+    ] {
+        batch.put_block_header(
+            number,
+            &CachedBlockHeader {
+                hash: hash.to_vec(),
+                timestamp: 1_700_000_000_000,
+                epoch_number: 1,
+                epoch_index: number as i32,
+                epoch_length: 1800,
+                dao: dao_field_with_ar(AR as u64),
+                transactions_count: count,
+                uncles_count: 0,
+                proposals_count: 0,
+                compact_target: 0x1e083126,
+                miner_lock_hash: None,
+                cycles: None,
+                chain_time_ms: 1_700_000_000_000,
+            },
+        );
+    }
+    batch.put_tx_hash_map(&tx_hash, 7, 0);
     batch.put_tx_index(
         7,
-        1,
+        0,
         &TxIndexEntry {
             tx_hash,
             is_cellbase: false,
@@ -1733,7 +1763,22 @@ fn real_route_transfer() -> (
             semantic_tags: 0,
         },
     );
-    batch.put_consumed_cell(&prev_hash, 0, &dao_cell(0x22, 100_000_000_000), 7, 7, 1);
+    // the withdrawing cell `prev` created at block 6, completed by `tx` at (7, 0)
+    batch.put_consumed_cell(&prev_hash, 0, &dao_cell(0x22, 100_000_000_000), 6, 7, 0);
+    // the records the indexer's writer leaves for that history (`common::DaoHistory`)
+    DaoHistory::deposit(
+        &[0xd5; 32],
+        0,
+        100_000_000_000,
+        20,
+        sender.calc_script_hash().as_slice(),
+        5,
+        AR,
+        1_700_000_000_000,
+    )
+    .requested(&prev_hash, 0, 6, AR, 20)
+    .completed(&tx_hash, 7, Some(1))
+    .put(&mut batch);
     batch.put_cell(&tx_hash, 0, &cell(0x33, 600_00000000), 7);
     batch.put_cell(&tx_hash, 1, &cell(0x22, 199_00000000), 7);
     batch.put_cell(&tx_hash, 2, &cluster_cell(0x33, 200_00000000), 7);
@@ -1752,7 +1797,7 @@ fn real_route_transfer() -> (
         tx_hash: tx_hash.to_vec(),
         block_hash: block_hash.to_vec(),
         block_number: 7,
-        tx_index: 1,
+        tx_index: 0,
         timestamp: 1_700_000_000,
         is_cellbase: false,
         protocol_actions: vec![],

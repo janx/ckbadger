@@ -3723,39 +3723,16 @@ fn lookup_dao_info(
     output_index: i16,
 ) -> anyhow::Result<Option<DaoInfo>> {
     let store = &state.store;
-    let outpoint_key = ckbadger_store::keys::encode_outpoint(tx_hash, output_index);
     let context = format!("DAO cell 0x{}:{output_index}", hex::encode(tx_hash));
 
+    // the one reading of which DAO record a cell is (`resolve_dao_cell_record`: a deposit by its
+    // out point, a request through its withdrawal index, back-checked; lane J6, READ-J6 L3)
     let entry = store
-        .get_dao_deposit(&outpoint_key)
-        .map_err(|error| anyhow::anyhow!("{context} deposit read: {error}"))?;
-
-    // If not found by outpoint, try by withdraw-request/withdraw-complete tx hash
-    let entry = if entry.is_none() {
-        let outpoint_key_data = store
-            .get_dao_deposit_by_withdraw_tx(tx_hash, output_index)
-            .map_err(|error| anyhow::anyhow!("{context} withdraw index read: {error}"))?;
-        if let Some(key_data) = outpoint_key_data {
-            let candidate = store
-                .get_dao_deposit(&key_data)
-                .map_err(|error| anyhow::anyhow!("{context} indexed deposit read: {error}"))?
-                .ok_or_else(|| {
-                    anyhow::anyhow!("{context} withdraw index points to missing deposit")
-                })?;
-            let matches_withdraw_request =
-                candidate.withdraw_request_output_index == Some(output_index);
-            let matches_withdraw_to = candidate.withdraw_to_output_index == Some(output_index);
-            if matches_withdraw_request || matches_withdraw_to {
-                Some(candidate)
-            } else {
-                anyhow::bail!("{context} withdraw index points to mismatched output index")
-            }
-        } else {
-            None
-        }
-    } else {
-        entry
-    };
+        .resolve_dao_cell_record(tx_hash, output_index)?
+        .map(|record| match record {
+            ckbadger_store::DaoCellRecord::Deposit { entry, .. }
+            | ckbadger_store::DaoCellRecord::Request { entry, .. } => entry,
+        });
     let Some(entry) = entry else {
         return Ok(None);
     };

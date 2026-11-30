@@ -1060,6 +1060,114 @@ async fn pending_dao_withdrawal_is_served_with_its_exact_fee() {
     assert_eq!(json["fee"], fee.to_string());
 }
 
+/// Lane J6 (READ-J6 K2): the pool builder states each Nervos DAO cell's
+/// phase from the cell's own data, as the committed one does (`dao_phase`): a
+/// pending deposit's new deposit cell, and a pending request's deposit input
+/// and the withdrawing output it becomes, naming its deposit's block. No other
+/// cell has a phase (absent, not null).
+#[tokio::test]
+async fn pending_transactions_state_each_nervos_dao_cells_phase() {
+    let store = test_store();
+    seed_genesis_baseline(&store);
+    let server = MockServer::start().await;
+    let parent = format!("0x{}", "d2".repeat(32));
+    let parent_block = format!("0x{}", "b2".repeat(32));
+    let deposit_tx = pending_tx_hash_hex();
+    let request_tx = format!("0x{}", "ac".repeat(32));
+    let ckb: u64 = 100_000_000;
+    let cell = |capacity: u64, dao: bool| {
+        serde_json::json!({
+            "capacity": format!("0x{capacity:x}"),
+            "lock": {
+                "code_hash": TEST_SECP_LOCK_CODE_HASH,
+                "hash_type": "type",
+                "args": format!("0x{}", "44".repeat(20))
+            },
+            "type": if dao {
+                serde_json::json!({
+                    "code_hash": ckbadger_indexer::parser::dao::DAO_CODE_HASH,
+                    "hash_type": "type",
+                    "args": "0x"
+                })
+            } else {
+                serde_json::Value::Null
+            }
+        })
+    };
+    let deposit_data = format!("0x{}", "00".repeat(8));
+    // the committed parent: a deposit cell (made at block 1,000) and two plain cells
+    mount_transaction_rpc(
+        &server,
+        transaction_rpc_response(
+            &parent,
+            &[(&format!("0x{}", "d0".repeat(32)), 0)],
+            vec![
+                cell(300 * ckb, true),
+                cell(1_000 * ckb, false),
+                cell(1_000 * ckb, false),
+            ],
+            vec![deposit_data.clone(), "0x".into(), "0x".into()],
+            "committed",
+            Some((1_000, &parent_block)),
+        ),
+    )
+    .await;
+    // pending: a plain cell into a new deposit cell and its change
+    mount_transaction_rpc(
+        &server,
+        transaction_rpc_response(
+            &deposit_tx,
+            &[(&parent, 1)],
+            vec![cell(500 * ckb, true), cell(500 * ckb - 1_000, false)],
+            vec![deposit_data.clone(), "0x".into()],
+            "pending",
+            None,
+        ),
+    )
+    .await;
+    // pending: the deposit cell into a withdrawing cell naming block 1,000, a plain cell paying
+    mount_transaction_rpc(
+        &server,
+        transaction_rpc_response(
+            &request_tx,
+            &[(&parent, 0), (&parent, 2)],
+            vec![cell(300 * ckb, true), cell(1_000 * ckb - 1_000, false)],
+            vec![
+                format!("0x{}", hex::encode(1_000u64.to_le_bytes())),
+                "0x".into(),
+            ],
+            "pending",
+            None,
+        ),
+    )
+    .await;
+
+    let mut config = test_config(store);
+    config.ckb_rpc_url = server.uri();
+    let app = create_router(config).await;
+    let deposit = serde_json::json!({ "phase": "deposit" });
+
+    let (status, json) = get_json(&app, &format!("/transactions/{deposit_tx}/detail")).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["status"], "pending", "{json}");
+    assert!(json["inputs"][0].get("daoPhase").is_none(), "{json}");
+    assert_eq!(json["outputs"][0]["cellType"], "nervos-dao", "{json}");
+    assert_eq!(json["outputs"][0]["daoPhase"], deposit, "{json}");
+    assert!(json["outputs"][1].get("daoPhase").is_none(), "{json}");
+
+    let (status, json) = get_json(&app, &format!("/transactions/{request_tx}/detail")).await;
+    assert_eq!(status, StatusCode::OK, "{json}");
+    assert_eq!(json["status"], "pending", "{json}");
+    assert_eq!(json["inputs"][0]["daoPhase"], deposit, "{json}");
+    assert!(json["inputs"][1].get("daoPhase").is_none(), "{json}");
+    assert_eq!(
+        json["outputs"][0]["daoPhase"],
+        serde_json::json!({ "phase": "withdrawing", "depositBlock": "1000" }),
+        "{json}"
+    );
+    assert!(json["outputs"][1].get("daoPhase").is_none(), "{json}");
+}
+
 #[tokio::test]
 async fn test_transaction_detail_prefers_committed_store_over_mempool() {
     let store = test_store();

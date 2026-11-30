@@ -11,6 +11,22 @@ use crate::keys;
 use crate::store::{CkbadgerStore, KvResult};
 use crate::types::{DaoCompensationBreakdown, DaoDepositCacheEntry};
 
+/// A Nervos DAO cell's record ([`CkbadgerStore::resolve_dao_cell_record`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum DaoCellRecord {
+    /// A deposit cell: its own row, keyed by its out point.
+    Deposit {
+        key: Vec<u8>,
+        entry: DaoDepositCacheEntry,
+    },
+    /// A withdrawal request cell: its deposit's row (which names this cell as
+    /// its request) and that deposit's out point key.
+    Request {
+        deposit_key: Vec<u8>,
+        entry: DaoDepositCacheEntry,
+    },
+}
+
 const DAO_BY_BLOCK_OUTPOINT_OFFSET: usize = 8;
 const DAO_BY_STATUS_OUTPOINT_OFFSET: usize = 10;
 const DAO_BY_LOCK_OUTPOINT_OFFSET: usize = 40;
@@ -671,6 +687,69 @@ impl CkbadgerStore {
         self.get_cf(self.cf_dao_by_withdraw_tx(), &key)
     }
 
+    /// Which Nervos DAO record a cell is, the one reading the cell page, the
+    /// holdings route and the transaction detail make (lane J6, READ-J6 L3): a
+    /// deposit cell's own row in `dao_deposits`, keyed by its out point; or a
+    /// withdrawal request cell's deposit row, which its `dao_by_withdraw_tx` row
+    /// names and which must name the cell back as its request
+    /// (`withdraw_request_tx` and `withdraw_request_output_index`, as the
+    /// indexer writes them at the request). `None` where the store records the
+    /// cell neither way; a request row naming a missing deposit or a deposit
+    /// that does not name it back, and a cell recorded both ways, are refused
+    /// with the cell's out point.
+    pub fn resolve_dao_cell_record(
+        &self,
+        tx_hash: &[u8],
+        output_index: i16,
+    ) -> anyhow::Result<Option<DaoCellRecord>> {
+        let key = keys::encode_outpoint(tx_hash, output_index);
+        let cell = format!("Nervos DAO cell 0x{}:{output_index}", bytes_to_hex(tx_hash));
+        let as_deposit = self
+            .get_dao_deposit(&key)
+            .map_err(|e| anyhow::anyhow!("{cell}: deposit record read: {e}"))?;
+        let as_request = self
+            .get_dao_deposit_by_withdraw_tx(tx_hash, output_index)
+            .map_err(|e| anyhow::anyhow!("{cell}: withdrawal index read: {e}"))?;
+        let deposit_name = |deposit_key: &[u8]| {
+            let (deposit_tx, deposit_index) = keys::decode_outpoint(deposit_key);
+            format!("0x{}:{deposit_index}", bytes_to_hex(&deposit_tx))
+        };
+        match (as_deposit, as_request) {
+            (Some(entry), None) => Ok(Some(DaoCellRecord::Deposit {
+                key: key.to_vec(),
+                entry,
+            })),
+            (None, Some(deposit_key)) => {
+                let deposit = deposit_name(&deposit_key);
+                let entry = self
+                    .get_dao_deposit(&deposit_key)
+                    .map_err(|e| anyhow::anyhow!("{cell}: deposit {deposit} record read: {e}"))?
+                    .ok_or_else(|| {
+                        anyhow::anyhow!(
+                            "{cell}: its withdrawal index names deposit {deposit}, which has no record"
+                        )
+                    })?;
+                anyhow::ensure!(
+                    entry.withdraw_request_tx.as_deref() == Some(tx_hash)
+                        && entry.withdraw_request_output_index == Some(output_index),
+                    "{cell}: its withdrawal index names deposit {deposit}, whose recorded request is \
+                     {}:{:?}",
+                    entry
+                        .withdraw_request_tx
+                        .as_deref()
+                        .map_or_else(|| "none".to_string(), |tx| format!("0x{}", bytes_to_hex(tx))),
+                    entry.withdraw_request_output_index
+                );
+                Ok(Some(DaoCellRecord::Request { deposit_key, entry }))
+            }
+            (None, None) => Ok(None),
+            (Some(_), Some(deposit_key)) => anyhow::bail!(
+                "{cell} is recorded both as a deposit and as the withdrawal request of deposit {}",
+                deposit_name(&deposit_key)
+            ),
+        }
+    }
+
     /// Scan all DAO deposits (prefix scan) without materializing the full table in memory.
     pub fn scan_dao_deposits<F>(&self, mut visitor: F) -> anyhow::Result<()>
     where
@@ -1303,6 +1382,65 @@ mod tests {
             withdraw_to_output_index: Some(0),
             compensation: Some(15_80000000),
         }
+    }
+
+    /// The one reading of "which DAO record is this cell" (lane J6, READ-J6
+    /// L3): a deposit by its own out point; a request through its withdrawal
+    /// index, back-checked against the deposit's recorded request; neither is
+    /// `None`; a request row whose deposit is missing or names another cell, and
+    /// a cell recorded both ways, are refused naming the cell.
+    #[test]
+    fn resolve_dao_cell_record_reads_a_deposit_and_a_back_checked_request() {
+        let dir = TempDir::new().unwrap();
+        let store = CkbadgerStore::open_test_unified(dir.path()).unwrap();
+        let deposit_key = keys::encode_outpoint(&[0xA1; 32], 0);
+        // lifecycle_entry's request is 0x22..:0
+        let mut batch = StoreBatch::new(&store);
+        batch.put_dao_deposit(&deposit_key, &lifecycle_entry());
+        batch.put_dao_by_withdraw_tx(&[0x22; 32], 0, &deposit_key);
+        // a request row whose deposit names another request
+        batch.put_dao_by_withdraw_tx(&[0x44; 32], 1, &deposit_key);
+        // a request row naming a deposit with no record
+        batch.put_dao_by_withdraw_tx(&[0x55; 32], 0, &keys::encode_outpoint(&[0xA9; 32], 3));
+        // a cell recorded both ways
+        let both = keys::encode_outpoint(&[0x66; 32], 0);
+        batch.put_dao_deposit(&both, &lifecycle_entry());
+        batch.put_dao_by_withdraw_tx(&[0x66; 32], 0, &deposit_key);
+        batch.commit().unwrap();
+
+        assert_eq!(
+            store.resolve_dao_cell_record(&[0xA1; 32], 0).unwrap(),
+            Some(DaoCellRecord::Deposit {
+                key: deposit_key.to_vec(),
+                entry: lifecycle_entry()
+            })
+        );
+        assert_eq!(
+            store.resolve_dao_cell_record(&[0x22; 32], 0).unwrap(),
+            Some(DaoCellRecord::Request {
+                deposit_key: deposit_key.to_vec(),
+                entry: lifecycle_entry()
+            })
+        );
+        assert_eq!(store.resolve_dao_cell_record(&[0x77; 32], 0).unwrap(), None);
+        let message = |tx: [u8; 32], index| {
+            store
+                .resolve_dao_cell_record(&tx, index)
+                .unwrap_err()
+                .to_string()
+        };
+        let not_back = message([0x44; 32], 1);
+        assert!(
+            not_back.contains(&format!("0x{}:1", "44".repeat(32)))
+                && not_back.contains(&format!(
+                    "whose recorded request is 0x{}:Some(0)",
+                    "22".repeat(32)
+                )),
+            "{not_back}"
+        );
+        assert!(message([0x55; 32], 0).contains("which has no record"));
+        assert!(message([0x66; 32], 0)
+            .contains("recorded both as a deposit and as the withdrawal request"));
     }
 
     #[test]

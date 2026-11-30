@@ -242,9 +242,14 @@ describe('FiberChannelBoard', () => {
 
   it('draws what each side put in at open as one split bar (FF-C3)', () => {
     const { container } = render(<FiberChannelBoard channel={channel} evidence={evidence} />);
-    expect(screen.getByRole('heading', { name: 'What moved inside the channel' })).toHaveClass(
+    // re-pinned on purpose (polish lane F6, F6-1; board 12, ask 6 (5); the closing review's B7):
+    // the section is named for what it shows, the CKB each party put into the channel and got
+    // back out of it (it read "What moved inside the channel", under a lede that says the
+    // payments inside never touch the chain)
+    expect(screen.getByRole('heading', { name: 'In and out of the channel' })).toHaveClass(
       'text-section'
     );
+    expect(screen.queryByRole('heading', { name: /inside the channel/i })).toBeNull();
     const bar = container.querySelector('[data-split="left"]') as HTMLElement;
     expect(parseFloat(bar.style.width)).toBeGreaterThan(94);
     // re-pinned on purpose (lane Y, Y2; B7): the note names its stage and what its figures are,
@@ -272,7 +277,7 @@ describe('FiberChannelBoard', () => {
     // evidence first: the bars; re-pinned on purpose (polish lane H fix round, READ-F F10): the
     // caption, the page's one statement that payments are off chain, stands under the timeline,
     // which every channel draws (under the splits it was missing where no split could be drawn)
-    const section = screen.getByRole('heading', { name: 'What moved inside the channel' })
+    const section = screen.getByRole('heading', { name: 'In and out of the channel' })
       .parentElement!.parentElement!;
     expect(section.querySelector('p[data-role="caption"]')).toBeNull();
     const onChain = screen.getByRole('heading', { name: /^On chain/ }).parentElement!

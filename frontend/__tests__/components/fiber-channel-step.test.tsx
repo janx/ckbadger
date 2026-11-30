@@ -6,6 +6,8 @@ import { server } from '../msw/server';
 import { FiberChannelStep } from '@/components/fiber/fiber-channel-step';
 import { scriptLookupKey } from '@/lib/script-pair';
 import fixture from '../fixtures/fiber-channel-c07e.json';
+import open6 from '../fixtures/fiber-open-6-inputs.json';
+import type { TransactionDetail } from '@/lib/api';
 import { canvasLines, seamLines } from '@/__tests__/utils/tx-lines';
 import { boxOf, connectorEnd, inBox, stubBoxes } from '@/__tests__/utils/layout-boxes';
 
@@ -211,5 +213,213 @@ describe('FiberChannelStep (one txviz per on-chain step, FF-C4)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(
       /does not spend the Fiber funding cell 0xbcba6519.*:0/
     );
+  });
+});
+
+/**
+ * Polish lane F6, F6-2 (lane U's question 3, ruled as recommended): a step draws a run of plain
+ * CKB cells of one owner as one group, by the transaction page's one rule (`plainCkbKey`,
+ * `sheetItems`) and its one component (`CellGroup`). The case is mainnet's own: an opening
+ * transaction consumes each party's own plain cells side by side (370 of the 408 channels' opening
+ * transactions on 2026-11-30, and 3 settlements' created sheets). The fixture is the open channel
+ * 0x007bf30d…'s opening transaction as the API answered it: four inputs of ckb1…wqpr3prn, then two
+ * of ckb1…4qhspqyz; three outputs, the funding cell and each party's change.
+ */
+describe('a step groups plain CKB cells of one owner, as the transaction page does (F6-2)', () => {
+  const tx = open6.transaction as unknown as TransactionDetail;
+  function serveOpen(answer: TransactionDetail = tx) {
+    server.use(
+      http.get('/api/:network/v1/transactions/:hash/detail', ({ params }) =>
+        params.hash === answer.hash
+          ? HttpResponse.json(answer)
+          : HttpResponse.json({ error: 'not_found' }, { status: 404 })
+      ),
+      http.post('/api/:network/v1/scripts/lookup', () => HttpResponse.json(open6.lookup))
+    );
+  }
+  const openStep = (
+    answer: TransactionDetail = tx,
+    roles: {
+      consumes?: { txHash: string; index: number; role: string };
+      carries?: { index: number; role: string };
+    } = { carries: { index: open6.channel.fundingOutputIndex, role: 'Fiber funding' } }
+  ) => (
+    <FiberChannelStep
+      n={1}
+      title="Open"
+      txHash={answer.hash}
+      blockNumber={open6.channel.openBlock}
+      timestamp={open6.channel.openTimestamp}
+      description="The parties put CKB into one cell under Fiber Funding Lock."
+      {...roles}
+      box={{ head: 'Still open after 14d 3h', lines: ['the funding cell holds the channel'] }}
+    />
+  );
+  const sheet = (container: HTMLElement, side: 'consumed' | 'created') =>
+    container.querySelector<HTMLElement>(`[data-sheet="${side}"]`)!;
+  // a sheet's rows as drawn: a group by its cells, a tile by its id
+  const drawn = (el: HTMLElement) =>
+    Array.from(el.querySelectorAll<HTMLElement>('[data-sheet-rows] > *'))
+      .filter((row) => row.matches('[data-cell-group], article[data-cell-id]'))
+      .map((row) =>
+        row.matches('[data-cell-group]')
+          ? Array.from(row.querySelectorAll<HTMLElement>('[data-tile-row="cell"]')).map(
+              (r) => r.dataset.cellId
+            )
+          : row.dataset.cellId
+      );
+
+  it('draws each party’s run of plain cells as one group, in the transaction’s order', async () => {
+    serveOpen();
+    const { container } = render(openStep());
+    await screen.findByText('Fiber Funding Lock');
+    const consumed = sheet(container, 'consumed');
+    expect(drawn(consumed)).toEqual([
+      ['in:0', 'in:1', 'in:2', 'in:3'],
+      ['in:4', 'in:5'],
+    ]);
+    // what the cells of a group share, said once: the owner, the class, what each occupies, the
+    // state
+    const [first, second] = Array.from(consumed.querySelectorAll<HTMLElement>('[data-cell-group]'));
+    expect(within(first).getAllByText('ckb1…wqpr3prn')).toHaveLength(1);
+    expect(within(second).getAllByText('ckb1…4qhspqyz')).toHaveLength(1);
+    expect(first.querySelector('[data-tile-row="content"]')).toHaveTextContent(
+      /^CKB\s·\soccupied 61\sB eachconsumed$/
+    );
+    // each row its label, its out point (the link to its cell page) and its exact CKB
+    const row = first.querySelector<HTMLElement>('[data-cell-id="in:0"]')!;
+    expect(row).toHaveTextContent(/^input 0 0x9154…defa:0250\.00000006\sCKB$/);
+    expect(within(row).getByRole('link').getAttribute('href')).toMatch(
+      /\/cell\/0x9154d9b8ae2ba1ff237f2865c8571dc289e08969c46f1e9d2b56bec3a445defa-0$/
+    );
+    // the sheets' heads and the API's totals as before
+    expect(within(consumed).getByRole('heading', { name: '6 cells consumed' })).toBeInTheDocument();
+    expect(consumed.querySelector('[data-sheet-total]')).toHaveTextContent(
+      /^1,349\.99994737\sCKB$/
+    );
+  });
+
+  it('keeps a tile for every cell of the created sheet: the funding cell and two owners’ change', async () => {
+    serveOpen();
+    const { container } = render(openStep());
+    await screen.findByText('Fiber Funding Lock');
+    const created = sheet(container, 'created');
+    expect(drawn(created)).toEqual(['out:0', 'out:1', 'out:2']);
+    // the funding cell keeps its role, is lit as the cell the page follows, and the channel's
+    // line leaves it
+    const funding = created.querySelector<HTMLElement>('article[data-cell-id="out:0"]')!;
+    expect(within(funding).getByText('Fiber funding')).toBeInTheDocument();
+    expect(funding).toHaveAttribute('data-highlighted', 'true');
+    expect(container.querySelector('[data-onward-legend="out:0"]')).toHaveTextContent(
+      'the channel, onward'
+    );
+    expect(created.querySelector('[data-fee]')).toHaveTextContent(/^fee0\.00000918\sCKB$/);
+  });
+
+  it('groups a settlement’s two payouts to one owner on its created sheet (channel 0xc07e…)', async () => {
+    serve();
+    const commitment = evidence.currentCommitment;
+    const { container } = render(
+      <FiberChannelStep
+        n={3}
+        title="Settle"
+        txHash={channel.settlementTxHash}
+        blockNumber={channel.settlementBlock}
+        timestamp={channel.settlementTimestamp}
+        description="After the wait, the commitment cell was spent."
+        consumes={{
+          txHash: commitment.txHash,
+          index: commitment.outputIndex,
+          role: 'Fiber commitment',
+        }}
+        box={{ head: 'Closed', lines: [] }}
+      />
+    );
+    await screen.findByText('Fiber Commitment Lock');
+    // the commitment cell (its role) and the other party's own cell: two owners, a tile each
+    expect(drawn(sheet(container, 'consumed'))).toEqual(['in:0', 'in:1']);
+    // what the settlement paid: one cell to ckb1…rc5eyy6y, then two to ckb1…7sppedrr, one group
+    expect(drawn(sheet(container, 'created'))).toEqual(['out:0', ['out:1', 'out:2']]);
+    const group = sheet(container, 'created').querySelector<HTMLElement>('[data-cell-group]')!;
+    expect(within(group).getAllByText('ckb1…7sppedrr')).toHaveLength(1);
+    // The group's head as the live page prints it (READ-F6 F2: the fixture is the API's whole
+    // answer since lane F6's fix round). "change" is the API's mark, not this page's: an output
+    // with no type whose lock is among the transaction's inputs is `isChange`
+    // (crates/api/src/routes/transactions.rs, the outputs' flows), which the tile's lock words
+    // carry (`changeMarked`, transaction-cell-tiles.tsx). Here output 1 is ckb1…7sppedrr's payout
+    // out of the commitment cell and output 2 the change of the cell it added for the fee, so the
+    // word over the pair is the owner's to rule (the lead put it to him, READ-F6 F1); this pins the
+    // page as it is today, and a ruling that changes the API's rule changes this line.
+    expect(group.querySelector('[data-tile-row="owner"]')).toHaveTextContent(
+      /^ckb1…7sppedrr\s*change$/
+    );
+    expect(group.querySelector('[data-tile-row="content"]')).toHaveTextContent(
+      /^CKB\s·\soccupied 61\sB eachspent later$/
+    );
+    // its two rows, each its own out point and exact CKB
+    expect(group.querySelector('[data-cell-id="out:1"]')).toHaveTextContent(
+      /^output 1 0x9345…187c:1899\.99999545\sCKB$/
+    );
+    expect(group.querySelector('[data-cell-id="out:2"]')).toHaveTextContent(
+      /^output 2 0x9345…187c:2499\.99998619\sCKB$/
+    );
+  });
+
+  it('draws no fold: a channel’s step draws every cell, grouped or not', async () => {
+    serveOpen();
+    const { container } = render(openStep());
+    await screen.findByText('Fiber Funding Lock');
+    expect(container.querySelector('[data-fold-words]')).toBeNull();
+    expect(container.querySelectorAll('[data-sheet] [data-cell-id]')).toHaveLength(9);
+  });
+
+  // A cell the step names by its role (the channel cell it spends or carries on) says that role
+  // where a plain cell says "CKB", so it is no longer what its key says: it keeps its own tile.
+  // Measured on mainnet, no channel cell stands beside a cell of its own lock (each Fiber lock's
+  // args are the channel's own), so this is the rule kept true, not a case seen.
+  it('keeps the cell the step spends by its role in its own tile, beside cells of its lock', async () => {
+    serveOpen();
+    const spent = tx.inputs![0].previousOutput!;
+    const { container } = render(
+      openStep(tx, {
+        consumes: { txHash: spent.txHash, index: spent.index, role: 'Fiber funding' },
+      })
+    );
+    await screen.findByText('Fiber Funding Lock');
+    const consumed = sheet(container, 'consumed');
+    expect(drawn(consumed)).toEqual(['in:0', ['in:1', 'in:2', 'in:3'], ['in:4', 'in:5']]);
+    const role = consumed.querySelector<HTMLElement>('article[data-cell-id="in:0"]')!;
+    expect(within(role).getByText('Fiber funding')).toBeInTheDocument();
+    expect(within(consumed).getAllByText('Fiber funding')).toHaveLength(1);
+  });
+
+  it('keeps the cell the step carries on by its role in its own tile, beside a cell of its lock', async () => {
+    // the opening transaction with its output 1 under the funding cell's own lock (its change
+    // mark gone): the funding cell and that cell side by side, one key before the step names it
+    const [funding, change, other] = tx.outputs!;
+    const fundingGroup = tx.scriptGroups!.find((g) => g.outputIndices.includes(0))!;
+    const built: TransactionDetail = {
+      ...tx,
+      outputs: [funding, { ...funding, capacity: change.capacity }, other],
+      scriptGroups: tx.scriptGroups!.flatMap((g) =>
+        g === fundingGroup
+          ? [{ ...g, outputIndices: [0, 1] }]
+          : g.outputIndices.includes(1)
+            ? []
+            : [g]
+      ),
+    };
+    serveOpen(built);
+    const { container } = render(openStep(built));
+    // two cells under the funding lock: its name stands on each tile
+    await screen.findAllByText('Fiber Funding Lock');
+    const created = sheet(container, 'created');
+    expect(drawn(created)).toEqual(['out:0', 'out:1', 'out:2']);
+    expect(
+      within(created.querySelector<HTMLElement>('article[data-cell-id="out:0"]')!).getByText(
+        'Fiber funding'
+      )
+    ).toBeInTheDocument();
+    expect(within(created).getAllByText('Fiber funding')).toHaveLength(1);
   });
 });

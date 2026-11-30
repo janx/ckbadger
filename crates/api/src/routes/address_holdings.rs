@@ -456,41 +456,42 @@ fn classify(
             "invalid DAO cell data size {}",
             info.data_size
         );
-        let outpoint = keys::encode_outpoint(hash, index);
-        let (key, entry) = if let Some(entry) = store.get_dao_deposit(&outpoint)? {
-            ensure!(
-                entry.status == 0,
-                "live DAO deposit has status {}",
-                entry.status
-            );
-            ensure!(
-                entry.lock_script_hash == lock_hash
-                    && entry.capacity == info.capacity
-                    && entry.occupied_capacity == info.occupied_capacity()
-                    && entry.deposit_block_number == info.created_at_block,
-                "DAO deposit metadata disagrees with current cell"
-            );
-            (outpoint.to_vec(), entry)
-        } else {
-            let key = store
-                .get_dao_deposit_by_withdraw_tx(hash, index)?
-                .context("live DAO cell lacks deposit/withdrawal index")?;
-            let entry = store
-                .get_dao_deposit(&key)?
-                .context("DAO withdrawal index points to missing deposit")?;
-            ensure!(
-                entry.status == 1
-                    && entry.withdraw_request_tx.as_deref() == Some(hash)
-                    && entry.withdraw_request_output_index == Some(index)
-                    && entry.withdraw_request_block == Some(info.created_at_block),
-                "DAO withdrawal metadata disagrees with current outpoint"
-            );
-            ensure!(
-                entry.capacity == info.capacity
-                    && entry.withdraw_request_occupied_capacity == Some(info.occupied_capacity()),
-                "DAO withdrawal capacity disagrees with current cell"
-            );
-            (key, entry)
+        // the one reading of which DAO record a cell is (`resolve_dao_cell_record`: a deposit by
+        // its out point, a request through its withdrawal index, back-checked against the
+        // deposit's recorded request tx and index; lane J6, READ-J6 L3)
+        let (key, entry) = match store
+            .resolve_dao_cell_record(hash, index)?
+            .context("live DAO cell lacks deposit/withdrawal index")?
+        {
+            ckbadger_store::DaoCellRecord::Deposit { key, entry } => {
+                ensure!(
+                    entry.status == 0,
+                    "live DAO deposit has status {}",
+                    entry.status
+                );
+                ensure!(
+                    entry.lock_script_hash == lock_hash
+                        && entry.capacity == info.capacity
+                        && entry.occupied_capacity == info.occupied_capacity()
+                        && entry.deposit_block_number == info.created_at_block,
+                    "DAO deposit metadata disagrees with current cell"
+                );
+                (key, entry)
+            }
+            ckbadger_store::DaoCellRecord::Request { deposit_key, entry } => {
+                ensure!(
+                    entry.status == 1
+                        && entry.withdraw_request_block == Some(info.created_at_block),
+                    "DAO withdrawal metadata disagrees with current outpoint"
+                );
+                ensure!(
+                    entry.capacity == info.capacity
+                        && entry.withdraw_request_occupied_capacity
+                            == Some(info.occupied_capacity()),
+                    "DAO withdrawal capacity disagrees with current cell"
+                );
+                (deposit_key, entry)
+            }
         };
         result.class = Class::Dao;
         result.dao = Some((key, entry));

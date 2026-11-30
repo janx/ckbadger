@@ -175,7 +175,7 @@ describe('the channel page says who acted only where the row shows it (round 2, 
 /**
  * Round 6, L6: the board WITH its evidence (the API's, exported beside each detail by
  * `api_fiber::every_fiber_shape_reads_alike_over_a_live_and_a_bulk_store`), so the sentences that
- * need it (the live commitment, what moved inside the channel, the two captions, the two locks)
+ * need it (the live commitment, in and out of the channel, the two captions, the two locks)
  * are on the page the test reads; and the two-party side of each conditioned sentence, pinned.
  */
 describe('the channel page with its evidence (round 6, L6)', () => {
