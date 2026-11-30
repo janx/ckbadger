@@ -89,7 +89,8 @@ interface BarPart {
 
 /**
  * A row's three cells: its name (cut where wider than the line, whole in its title), its bar on
- * the list's one scale in the data hue (the leader strongest, Network board), its count.
+ * the list's one scale in the data hue (the leader strongest, Network board; every row tied at
+ * the top leads, `leaders`), its count.
  */
 function BarCells({
   label,
@@ -151,6 +152,18 @@ function BarCells({
 }
 
 /**
+ * Which rows of a bar list take the leader's ink (its bar the strongest, its name bright), for
+ * both lists: every row whose count is the largest of the rows that can lead, so rows tied at
+ * the top lead together (lane H6 fix round, READ-H6 H2: `/ckb/discovery` and `/ckb/identify` both
+ * counted 88, and only the first was drawn as the lead).
+ */
+function leaders(counts: readonly number[]): (count: number) => boolean {
+  if (counts.length === 0) throw new Error('Network distributions: a bar list with no row to lead');
+  const largest = Math.max(...counts);
+  return (count) => count === largest;
+}
+
+/**
  * A top-N bar list (the protocols, tier 2): a peer speaks several, so its rows are not parts of
  * one whole and there is no rest. Labels stay DOM text; `attr` marks the bars for their section.
  */
@@ -167,6 +180,7 @@ function Bars({
   const top = [...items].sort((a, b) => b.count - a.count).slice(0, TOP_N);
   const max = top.reduce((m, it) => Math.max(m, it.count), 0);
   if (top.length === 0) return <p className="text-text text-small">No data.</p>;
+  const leads = leaders(top.map((it) => it.count));
   return (
     <ul aria-label={label} className={BAR_LIST}>
       {top.map((it) => (
@@ -176,7 +190,7 @@ function Bars({
             count={it.count}
             max={max}
             attr={attr}
-            leader={it === top[0]}
+            leader={leads(it.count)}
           />
         </li>
       ))}
@@ -192,6 +206,8 @@ export interface VersionRow {
   key: string;
   label: string;
   count: number;
+  /** The other releases together: a sum of several releases, not a release, so it never leads. */
+  aggregate: boolean;
   /**
    * A release of several builds: its builds, each written after its release, in the route's
    * order, each with the nodes of the builds before it (its segment's place in the release's bar).
@@ -239,11 +255,18 @@ export function versionRows(releases: Distributions['releases'], verified: numbe
   const rest = releases.slice(shown.length);
   const rows: VersionRow[] = shown.map((release) =>
     release.builds.length === 1
-      ? { key: release.release, label: release.builds[0].label, count: release.count, builds: [] }
+      ? {
+          key: release.release,
+          label: release.builds[0].label,
+          count: release.count,
+          aggregate: false,
+          builds: [],
+        }
       : {
           key: release.release,
           label: release.release,
           count: release.count,
+          aggregate: false,
           builds: release.builds.map((build, i) => ({
             key: build.label,
             label:
@@ -261,6 +284,7 @@ export function versionRows(releases: Distributions['releases'], verified: numbe
       key: 'rest',
       label: `${rest.length.toLocaleString('en-US')} other releases`,
       count: rest.reduce((sum, release) => sum + release.count, 0),
+      aggregate: true,
       builds: [],
     });
   return rows;
@@ -274,16 +298,18 @@ function VersionList({ rows }: { rows: readonly VersionRow[] }) {
   if (rows.length === 0) return <p className="text-text text-small">No data.</p>;
   // the largest release is the first row, and no build is larger than its release
   const max = rows[0].count;
+  // the leader's ink goes to the largest releases, a tie together; the rest is not a release
+  const leads = leaders(rows.filter((row) => !row.aggregate).map((row) => row.count));
   return (
     <ul aria-label="Client versions" className={BAR_LIST}>
-      {rows.map((row, i) => (
+      {rows.map((row) => (
         <li key={row.key} data-version-row={row.key} className="contents">
           <BarCells
             label={row.label}
             count={row.count}
             max={max}
             attr="data-version-bar"
-            leader={i === 0}
+            leader={!row.aggregate && leads(row.count)}
           />
           {row.builds.length > 0 && (
             <ul aria-label={`${row.label} builds`} className="contents">

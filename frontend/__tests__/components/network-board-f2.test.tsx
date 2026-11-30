@@ -550,6 +550,99 @@ describe('Network board (F2 charts)', () => {
     expect(releaseFill(top[0]).parentElement).toHaveAttribute('aria-hidden', 'true');
   });
 
+  // Lane H6 fix round (READ-H6 H2; main's rule, `leader={i === 0}`): a tie at the top is not a
+  // lead. Every release whose count equals the largest release's takes the leader's ink (its bar
+  // 0.9, its name bright); a build's segment keeps the list's other ink (0.5) whichever release
+  // it is a part of; the "N other releases" row, a sum of several releases, never leads, even
+  // where its sum ties the largest release.
+  it('draws every release tied at the top in the leader’s ink, never the rest (H6 fix)', async () => {
+    const draw = async (versions: { label: string; count: number }[]) => {
+      const verified = versions.reduce((sum, v) => sum + v.count, 0);
+      server.use(
+        http.get(`${API_BASE}/network/distributions`, () =>
+          HttpResponse.json(
+            withGroupings({
+              verifiedRetained: verified,
+              sameNetworkReachable: verified,
+              verifiedUnavailable: 0,
+              versions,
+              countries: [{ label: 'US', count: verified }],
+              asns: [{ label: 'AS1 Example', count: verified }],
+              protocols: [],
+            })
+          )
+        )
+      );
+      const { unmount } = render(wrap(<NetworkDistributions />));
+      const section = await screen.findByRole('region', { name: 'Which software they run' });
+      const list = within(section).getByRole('list', { name: 'Client versions' });
+      const rows = ([...list.children] as HTMLElement[]).map((li) => {
+        const name = li.children[0] as HTMLElement;
+        const fill = li.querySelector(':scope > * > [data-version-bar]') as HTMLElement;
+        const leads = name.classList.contains('text-text-bright');
+        // the name and the bar say the same: bright with 0.9, the reading ink with 0.5
+        expect(fill.style.opacity).toBe(leads ? '0.9' : '0.5');
+        expect(name.classList.contains('text-text')).toBe(!leads);
+        return [name.textContent, leads];
+      });
+      const segments = [...list.querySelectorAll<HTMLElement>('[data-build-segment]')].map(
+        (segment) => segment.style.opacity
+      );
+      unmount();
+      return { rows, segments };
+    };
+    // two releases tied at the top, one of them over its builds
+    expect(
+      await draw([
+        { label: '0.210.0 (aaaaaaa 2026-09-17)', count: 12 },
+        { label: '0.209.0 (ccccccc 2026-07-29)', count: 20 },
+        { label: '0.210.0 (bbbbbbb 2026-09-21)', count: 8 },
+        { label: '0.5.3', count: 10 },
+      ])
+    ).toEqual({
+      rows: [
+        ['0.209.0 (ccccccc 2026-07-29)', true],
+        ['0.210.0', true],
+        ['0.5.3', false],
+      ],
+      segments: ['0.5', '0.5'],
+    });
+    // the rest's sum (2 + 2) ties the two largest releases (4): it is not a release, never leads
+    expect(
+      (
+        await draw([
+          { label: '0.210.0 (aaaaaaa 2026-09-17)', count: 2 },
+          { label: '0.210.0 (bbbbbbb 2026-09-21)', count: 2 },
+          { label: '0.209.0 (ccccccc 2026-07-29)', count: 4 },
+          { label: '0.208.0 (ddddddd 2026-06-01)', count: 3 },
+          { label: '0.207.0 (eeeeeee 2026-05-01)', count: 3 },
+          { label: '0.206.0 (fffffff 2026-04-01)', count: 3 },
+          { label: '0.205.0 (0000000 2026-03-01)', count: 2 },
+          { label: '0.204.0 (1111111 2026-02-01)', count: 2 },
+        ])
+      ).rows
+    ).toEqual([
+      ['0.209.0 (ccccccc 2026-07-29)', true],
+      ['0.210.0', true],
+      ['0.206.0 (fffffff 2026-04-01)', false],
+      ['0.207.0 (eeeeeee 2026-05-01)', false],
+      ['0.208.0 (ddddddd 2026-06-01)', false],
+      ['2 other releases', false],
+    ]);
+    // a single largest release leads alone
+    expect(
+      (
+        await draw([
+          { label: '0.210.0 (aaaaaaa 2026-09-17)', count: 5 },
+          { label: '0.209.0 (ccccccc 2026-07-29)', count: 2 },
+        ])
+      ).rows
+    ).toEqual([
+      ['0.210.0 (aaaaaaa 2026-09-17)', true],
+      ['0.209.0 (ccccccc 2026-07-29)', false],
+    ]);
+  });
+
   it('refuses releases that are not every verified node, or a release its builds do not make', () => {
     const release = (name: string, count: number, builds = [{ label: name, count }]) => ({
       release: name,

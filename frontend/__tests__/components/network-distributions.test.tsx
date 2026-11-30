@@ -168,6 +168,79 @@ describe('NetworkDistributions', () => {
     }
   });
 
+  // Lane H6 fix round (READ-H6 H2; main's): `/ckb/discovery` and `/ckb/identify` both count 88,
+  // and only the first took the leader's ink (its bar 0.9, its name bright), the second 0.5: two
+  // equal bars, 443 px long since the list uses its row, claimed a lead that is not there. Every
+  // row whose count equals the largest takes the leader's ink; a single largest row alone.
+  it('draws every row tied at the top in the leader’s ink, and a single leader alone (H6 fix)', async () => {
+    const inks = async (protocols: { label: string; count: number }[]) => {
+      server.use(
+        http.get(`${API_BASE}/network/distributions`, () =>
+          HttpResponse.json(
+            withGroupings({
+              verifiedRetained: 9,
+              sameNetworkReachable: 9,
+              verifiedUnavailable: 0,
+              versions: [{ label: '0.114.0', count: 9 }],
+              countries: [{ label: 'Germany', count: 9 }],
+              asns: [{ label: 'AS24940 Hetzner', count: 9 }],
+              protocols,
+            })
+          )
+        )
+      );
+      const { unmount } = render(<NetworkProtocols />);
+      const list = await screen.findByRole('list', { name: 'Protocols' });
+      const drawn = within(list)
+        .getAllByRole('listitem')
+        .map((row) => {
+          const name = row.children[0] as HTMLElement;
+          const fill = row.querySelector('[data-protocol-bar]') as HTMLElement;
+          const leads = name.classList.contains('text-text-bright');
+          // the name and the bar say the same: bright with 0.9, the reading ink with 0.5
+          expect(fill.style.opacity).toBe(leads ? '0.9' : '0.5');
+          expect(name.classList.contains('text-text')).toBe(!leads);
+          return [name.textContent, leads];
+        });
+      unmount();
+      return drawn;
+    };
+    // two tied at the top (live, 2026-11-30)
+    expect(
+      await inks([
+        { label: '/ckb/discovery', count: 88 },
+        { label: '/ckb/identify', count: 88 },
+      ])
+    ).toEqual([
+      ['/ckb/discovery', true],
+      ['/ckb/identify', true],
+    ]);
+    // three tied, and one under them
+    expect(
+      await inks([
+        { label: '/ckb/a', count: 5 },
+        { label: '/ckb/b', count: 5 },
+        { label: '/ckb/c', count: 5 },
+        { label: '/ckb/d', count: 3 },
+      ])
+    ).toEqual([
+      ['/ckb/a', true],
+      ['/ckb/b', true],
+      ['/ckb/c', true],
+      ['/ckb/d', false],
+    ]);
+    // a single leader
+    expect(
+      await inks([
+        { label: '/ckb/identify', count: 9 },
+        { label: '/ckb/discovery', count: 7 },
+      ])
+    ).toEqual([
+      ['/ckb/identify', true],
+      ['/ckb/discovery', false],
+    ]);
+  });
+
   // Review fix: a read paused between retries (a hidden tab, the browser offline) is pending
   // without fetching, so isLoading is false: the three parts said "Failed to load …" while they
   // waited.
