@@ -15,7 +15,7 @@ import {
   readingText,
   type DenseMark,
 } from '@/components/charts/dense-series';
-import { denseColumns, plotColumns, type DenseColumn } from '@/lib/dense-columns';
+import { denseColumns, drawnByColumn, plotColumns, type DenseColumn } from '@/lib/dense-columns';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { usePinnedReadout, type PinnedReadout } from '@/hooks/usePinnedReadout';
 import { niceTicks, formatTick, placeXTicks, tickGutter, type Ticks } from '@/lib/chart-ticks';
@@ -248,14 +248,15 @@ export interface ChartProps {
   axisUnit?: string;
   /**
    * Lane X (the closing review's P1-5; the owner's ruling (b) on board 3, ask 6), opted into: where
-   * the plot holds more points than whole pixel columns, each column draws the exact least to
-   * greatest of its points as one quiet band and one line runs through the columns' lower medians
+   * every whole pixel column of the plot holds at least four points (`drawnByColumn`, lane B6: board
+   * 11, ask 4), each column draws the exact least to greatest of its points as one quiet band and
+   * one line runs through the columns' lower medians
    * (`lib/dense-columns.ts`, `components/charts/dense-series.tsx`); a pointer, a tap and the arrow
    * keys read a column (how many points, from which to which, their range and median), and every
    * round value of the axis is written, on the page's ground where the band lies under it. `span`
-   * names a column's points in the page's words. Where the points are no more than the columns,
-   * the series is drawn and read point by point. One line series on a linear axis, read in its
-   * readout row, named in its plot.
+   * names a column's points in the page's words. Where any column would hold fewer, the whole
+   * series is drawn and read point by point. One line series, on a linear or a log axis (lane B6),
+   * read in its readout row, named in its plot.
    */
   dense?: { span: (first: string, last: string, count: number) => string };
 }
@@ -783,9 +784,10 @@ export function Chart({
     );
   if (
     denseWords &&
+    // (a log axis keeps the order of a column's values, so its exact statistics place on it as
+    // every point does: lane B6, CKB moved; a value of 0 is refused on any log axis, as before)
     (kind !== 'line' ||
       series.length !== 1 ||
-      yScale !== 'linear' ||
       xDomain !== undefined ||
       gaps.length > 0 ||
       slotBars ||
@@ -798,7 +800,7 @@ export function Chart({
       (plotSentence === undefined && plotUnit === undefined))
   )
     throw new Error(
-      `${title}: a dense series is one line on a linear axis, read in its readout row and named in its plot`
+      `${title}: a dense series is one line, read in its readout row and named in its plot`
     );
   const { values, ticks, tickLabel, labels } = chartValueAxis({
     title,
@@ -859,16 +861,20 @@ export function Chart({
   // Lane X, fix round (X2, X3): a series drawn by column fills its plot from edge to edge, so a
   // number inside the plot stood on its band and its line (on a plate of the page's ground: "1.5k"
   // hid the median for 21 columns of Epoch blocks), and the numbers the marks left no place for
-  // went to the plot's other end. Where the series is denser than the plot it would have with a
-  // gutter, its axis's numbers stand in that gutter, left of the plot, the form the site's other
-  // histories carry theirs in (an asset's history, the network's trends): one side, none on a mark.
+  // went to the plot's other end. Where the series is drawn by column on the plot it would have
+  // beside a gutter (every column four points or more: lane B6, `drawnByColumn`), its axis's numbers
+  // stand in that gutter, left of the plot, the form the site's other histories carry theirs in (an
+  // asset's history, the network's trends): one side, none on a mark.
   const tickGutterWidth = tickGutter(labels);
-  const denseGutter =
-    !!denseWords &&
-    insideYTicks !== false &&
-    width !== null &&
-    width - 10 - tickGutterWidth >= 1 &&
-    data.length > plotColumns(width - 10 - tickGutterWidth);
+  const gutterColumns =
+    !!denseWords && insideYTicks !== false && width !== null && width - 10 - tickGutterWidth >= 1
+      ? plotColumns(width - 10 - tickGutterWidth)
+      : null;
+  // asked once per width and series, never per pointer move (the count walks every point)
+  const denseGutter = useMemo(
+    () => gutterColumns !== null && drawnByColumn(data.length, gutterColumns),
+    [gutterColumns, data.length]
+  );
   const ticksInside: boolean | 'over' = denseGutter ? false : insideYTicks;
   const gutter = ticksInside ? 0 : tickGutterWidth;
   if (plotLeft !== undefined && plotLeft < gutter)
@@ -890,14 +896,15 @@ export function Chart({
         })()
       : null;
   const right = width === null ? null : bandColumn !== null ? width - bandColumn : width - 10;
-  // Lane X: an opted-in series with more points than the plot's whole pixel columns is read by
-  // column, once per series and width (never per pointer move); else point by point
+  // Lane X: an opted-in series is read by column where every whole pixel column of its plot holds
+  // at least four points (lane B6), once per series and width (never per pointer move); else point
+  // by point
   const columnCount =
     denseWords && right !== null && right - left >= 1 ? plotColumns(right - left) : null;
   const denseKey = series[0].key;
   const columns: DenseColumn[] | null = useMemo(
     () =>
-      columnCount !== null && data.length > columnCount
+      columnCount !== null && drawnByColumn(data.length, columnCount)
         ? denseColumns(
             data.map((point) => point.values[denseKey]),
             columnCount,

@@ -6,8 +6,9 @@ import { exactSignedDecimalRatio } from '@/lib/exact-integer';
  * 1,222 px: every pixel held twelve, and the line was a solid slab that said only "it wobbles".
  * Where a series has more points than its plot has whole pixel columns, each column is read from
  * exactly the points that fall in it: their least and greatest value (the figure's band) and their
- * lower median (the line through the columns). Where it has no more points than columns, it is
- * drawn point by point, as every other chart is.
+ * lower median (the line through the columns). A chart draws it so only where every column holds
+ * at least `COLUMN_LEAST_POINTS` (lane B6, `drawnByColumn`); elsewhere it is drawn point by point,
+ * as every other chart is.
  *
  * - A column is one CSS pixel of the plot (`plotColumns`): the svg is drawn 1:1, so at a device
  *   pixel ratio of 2 a column is two device pixels wide.
@@ -43,6 +44,41 @@ export function columnOf(i: number, n: number, columns: number): number {
   if (!Number.isSafeInteger(scaled))
     throw new Error(`point ${i} of ${n} over ${columns} columns is past exact integer arithmetic`);
   return Math.floor(scaled / (n - 1));
+}
+
+/**
+ * The fewest points a column holds where a series is drawn by column (lane B6: board 11, ask 4,
+ * ruled as recommended, "每列至少 4 个点才用"). At 1440 the daily pages hold about two days a column,
+ * and the lower median of two is the lesser day: a line through it reads as the series and is not.
+ * The one threshold of the drawing, asked of the drawn range and the plot's width (`drawnByColumn`),
+ * never of a breakpoint.
+ */
+export const COLUMN_LEAST_POINTS = 4;
+
+/**
+ * The fewest points any column holds where `n` points fall in `columns` columns, counted with
+ * `columnOf` itself (not ⌊(n − 1) / columns⌋: the newest point joins the last column, so 4 points
+ * over 2 columns are 2 and 2). Only for a series denser than its plot.
+ */
+export function leastColumnPoints(n: number, columns: number): number {
+  // columnOf refuses a series no denser than its columns, before any count is made
+  columnOf(0, n, columns);
+  const counts = new Array<number>(columns).fill(0);
+  for (let i = 0; i < n; i++) counts[columnOf(i, n, columns)]++;
+  let least = n;
+  for (const count of counts) if (count < least) least = count;
+  return least;
+}
+
+/**
+ * Whether a series of `n` points over a plot of `columns` whole pixel columns is drawn by column:
+ * every column holds at least `COLUMN_LEAST_POINTS` points. Else it is drawn point by point.
+ */
+export function drawnByColumn(n: number, columns: number): boolean {
+  if (!Number.isSafeInteger(columns) || columns < 1)
+    throw new Error(`a series over ${columns} columns: a plot holds at least one column`);
+  if (!Number.isSafeInteger(n) || n < 0) throw new Error(`${n} points are no series`);
+  return n > columns && leastColumnPoints(n, columns) >= COLUMN_LEAST_POINTS;
 }
 
 /** One pixel column of a dense series: its points and the points that hold its statistics. */

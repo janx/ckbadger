@@ -9,9 +9,11 @@ import { SVG_TEXT } from '@/lib/chart-type';
 /**
  * The drawing of a series denser than its plot (lane X: the closing review's P1-5; the owner's
  * ruling (b) on board 3, ask 6), one piece of the chart kit that a chart opts into (`Chart`'s
- * `dense`; only the Epoch length page's two figures do). `lib/dense-columns.ts` reads the columns
- * exactly; this lays out and words them, and `Chart` draws them (the band takes the scan of its
- * fills, which only the svg that holds its mask can give):
+ * `dense`; the chart pages whose catalogue entry carries `denseColumns` do, `chart-catalogue.ts`),
+ * and draws only where every column holds at least four points (lane B6, `drawnByColumn`).
+ * `lib/dense-columns.ts` reads the columns exactly; this lays out and words them, and `Chart`
+ * draws them (the band takes the scan of its fills, which only the svg that holds its mask can
+ * give):
  *
  * - **the band**: each pixel column one step, from the y of its least value to the y of its
  *   greatest, the steps one path; the series' own ink at `DENSE_BAND_STRENGTH`, a fill (by night
