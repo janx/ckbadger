@@ -41,7 +41,7 @@ import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { HMultiplierReading } from '@/components/ui/h-multiplier';
 import { ScriptByteMap } from '@/components/ui/script-byte-map';
 import { percentOf } from '@/lib/format-unit';
-import { Facts, Separator, unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode, ProseFact } from '@/components/ui/units';
 /** The supply-event route always reports its total; a page without one is a contract break. */
 function supplyEventsTotal(page: { total?: number }): number {
   if (page.total === undefined) throw new Error('supply events page has no total');
@@ -254,7 +254,8 @@ export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
             // the token's description explains: the reading ink (R3)
             <p className="text-text max-w-measure">
               <Facts>
-                {t.description}
+                {/* prose: flows as a paragraph, its dot held to its last word (lane C6's second fix round, T3) */}
+                <ProseFact>{t.description}</ProseFact>
                 {t.operatorWebsite && (
                   <>
                     <Separator />{' '}

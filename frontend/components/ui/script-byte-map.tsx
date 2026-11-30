@@ -5,7 +5,7 @@ import { AppLink } from '@/components/ui/app-link';
 import { hexBytes } from '@/lib/hex-bytes';
 import { useDetailTier } from '@/components/ui/detail-layout';
 import { cn } from '@/lib/utils';
-import { Facts, Separator, unitNode, unitText } from '@/components/ui/units';
+import { Facts, Separator, unitNode, unitText, ProseFact } from '@/components/ui/units';
 
 /** The Address board's inks for the three parts of a script. */
 export const SCRIPT_INKS = {
@@ -148,7 +148,9 @@ export function ScriptByteMap({
           <dt style={{ color: SCRIPT_INKS.hashType }}>hash_type</dt>
           <dd className="text-text m-0 min-w-0">
             <Facts>
-              {script.hashType} ({hashType.byte})<Separator /> {hashType.words}
+              {script.hashType} ({hashType.byte})<Separator />{' '}
+              {/* prose (lane C6's second fix round, T3) */}
+              <ProseFact>{hashType.words}</ProseFact>
             </Facts>
           </dd>
           <dt style={{ color: SCRIPT_INKS.args }}>args</dt>

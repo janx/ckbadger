@@ -6,7 +6,7 @@ import { useDetailTier } from '@/components/ui/detail-layout';
 import type { MnftProtocol, DotCellPartyRef } from '@/lib/api';
 import { AppLink } from '@/components/ui/app-link';
 import { Hash } from '@/components/ui/hash';
-import { Facts, Separator } from '@/components/ui/units';
+import { Facts, Separator, ProseFact } from '@/components/ui/units';
 export function NamedParty({ party, label }: { party: DotCellPartyRef; label: string }) {
   return (
     <div className="min-w-0">
@@ -106,10 +106,14 @@ export function MnftPermissions({ permissions, configure, state }: MnftPermissio
           <Facts>
             State 0x{state.value.toString(16).padStart(2, '0')}
             <Separator /> {state.claimed ? 'claimed' : 'unclaimed'}
-            <Separator /> {state.locked ? 'locked' : 'unlocked'}.{' '}
-            {state.locked
-              ? 'The locked state prevents transfer even when its configure permission allows it.'
-              : 'These are configuration permissions, not a guarantee that a proposed operation satisfies every script condition.'}
+            <Separator />{' '}
+            {/* a fact and the sentence that explains it: prose (lane C6's second fix round, T3) */}
+            <ProseFact>
+              {state.locked ? 'locked' : 'unlocked'}.{' '}
+              {state.locked
+                ? 'The locked state prevents transfer even when its configure permission allows it.'
+                : 'These are configuration permissions, not a guarantee that a proposed operation satisfies every script condition.'}
+            </ProseFact>
           </Facts>
         </p>
       )}

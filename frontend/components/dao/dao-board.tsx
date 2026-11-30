@@ -47,7 +47,15 @@ import { ShortId } from '@/components/ui/short-id';
 import { HeadId } from '@/components/ui/head-id';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
 import { decimalPercentFigure, pairPercents, percentOf } from '@/lib/format-unit';
-import { Facts, factList, NoteCount, Separator, unitNode, closable } from '@/components/ui/units';
+import {
+  Facts,
+  factList,
+  NoteCount,
+  Separator,
+  unitNode,
+  closable,
+  ProseFact,
+} from '@/components/ui/units';
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
 import { LockWordsView, rowLock } from '@/components/ui/lock-kind';
 import { PartReadError, readPart } from '@/components/read-failure';
@@ -1368,8 +1376,11 @@ function RawEvidence({
             {formatDurationMs(
               exactSafeMs(evidence.ar.year365.elapsedChainTimeMs, 'DAO 365-day observed span')
             )}
-            <Separator /> the last canonical block at or before the 365-day chain-time cutoff,
-            behind &ldquo;Compensation, last 365 days&rdquo;
+            <Separator /> {/* prose (lane C6's second fix round, T3) */}
+            <ProseFact>
+              the last canonical block at or before the 365-day chain-time cutoff, behind
+              &ldquo;Compensation, last 365 days&rdquo;
+            </ProseFact>
           </Facts>
         </div>
       )}

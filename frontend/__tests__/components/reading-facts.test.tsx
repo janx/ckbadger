@@ -9,6 +9,7 @@ import {
   readingShape,
   Separator,
   unitText,
+  ProseFact,
 } from '@/components/ui/units';
 import { ReadoutRow } from '@/components/ui/readout-row';
 
@@ -677,5 +678,65 @@ describe('unitText: chain text, every character kept', () => {
     const two = render(<p>{unitText('a 1 · b 2 · ')}</p>).container;
     expect(two.textContent).toBe('a 1 · b 2 · ');
     expect(items(two)).toEqual(['a 1 ·', 'b 2 ·']);
+  });
+});
+
+// lane C6's second fix round, T3 (READ-C6-FIX): prose in a run (a description, a lede, a note of a
+// sentence or more) is cut by the label–value hold and boxed whole, so a paragraph breaks where it
+// did not. The call site says what is prose (`ProseFact`), never a length: it is drawn as text,
+// flowing as a paragraph, nothing in it held, its closing mark held to its last word
+describe('ProseFact: prose in a run flows as a paragraph', () => {
+  const description =
+    'The Type ID code cell was consumed at block 4,919,802 with no successor, and 3 live cells remain.';
+  it('draws a string of prose with no box, no hold, its dot held to its last word', () => {
+    const { container } = render(
+      <p>{factList([<ProseFact key="d">{description}</ProseFact>, 'd.id/id-protocol/bit'])}</p>
+    );
+    const prose = container.querySelector('[data-prose]')!;
+    expect(prose).not.toBeNull();
+    // drawn as text: not an inline block, and none of its words held to a value or as a unit
+    expect(prose.className).not.toMatch(/inline-block/);
+    expect(container.querySelector('[data-fact-hold]')).toBeNull();
+    expect(prose.querySelectorAll('[data-nobreak], [data-count-unit]')).toHaveLength(1);
+    expect(prose.querySelector('[data-separator]')!.textContent!.replace(/ /g, ' ')).toBe(
+      'remain. ·'
+    );
+    expect(container.textContent!.replace(/ /g, ' ')).toBe(`${description} · d.id/id-protocol/bit`);
+  });
+
+  it('closes prose of words and elements at its last word, in JSX', () => {
+    const { container } = render(
+      <p>
+        <Facts>
+          4 bands
+          <Separator />{' '}
+          <ProseFact>
+            band thickness = share of <b>all objects</b>, common at the top, rare below
+          </ProseFact>
+          <Separator /> 12 genes
+        </Facts>
+      </p>
+    );
+    const prose = container.querySelector('[data-prose]')!;
+    expect(prose.className).not.toMatch(/inline-block/);
+    expect(prose.querySelector('b')!.textContent).toBe('all objects');
+    expect(prose.querySelector('[data-separator]')!.textContent!.replace(/ /g, ' ')).toBe(
+      'below ·'
+    );
+    expect(container.textContent!.replace(/ /g, ' ')).toBe(
+      '4 bands · band thickness = share of all objects, common at the top, rare below · 12 genes'
+    );
+  });
+
+  it('is its words alone where nothing follows it', () => {
+    const { container } = render(
+      <p>
+        <Facts>
+          <ProseFact>{description}</ProseFact>
+        </Facts>
+      </p>
+    );
+    expect(container.textContent).toBe(description);
+    expect(container.querySelector('[data-separator], [data-fact-hold]')).toBeNull();
   });
 });

@@ -687,6 +687,7 @@ function drawPair(pair: FactPair, close: ReactNode, emit: Emit): ReactNode {
 
 /** One item drawn: a string as a fact (its value held where it has a label), a pair, an element. */
 function drawItem(item: Item, close: ReactNode, emit: Emit): ReactNode {
+  if (isProse(item)) return drawProse((item.props as { children: ReactNode }).children, close);
   if (typeof item === 'string') {
     const pair = factSplit(item);
     return pair === null ? drawParts(readParts(item), close, emit) : drawPair(pair, close, emit);
@@ -696,10 +697,60 @@ function drawItem(item: Item, close: ReactNode, emit: Emit): ReactNode {
 }
 
 /**
+ * Prose in a run (lane C6's second fix round, T3): a sentence or more of words (a description, a
+ * lede, a note), which the call site says is prose, never a length. A run draws it as text, flowing
+ * as a paragraph flows: no box round it, no label held to a value in it, nothing in it held; its
+ * closing mark held to its last word. A fact's value is what `factSplit` reads; a sentence that
+ * names a number is no fact (READ-C6-FIX T3: "block 4,919,802 with no successor, and …" was held
+ * as one value, and the lede broke where main's did not).
+ */
+export function ProseFact({ children }: { children: ReactNode }) {
+  return <>{children}</>;
+}
+
+/** Whether an item of a run is prose (`ProseFact`). */
+function isProse(item: unknown): item is ReactElement {
+  return isValidElement(item) && item.type === ProseFact;
+}
+
+/** Prose drawn as text, its closing mark held to its last word (`ProseFact`). */
+function drawProse(words: ReactNode, close: ReactNode): ReactNode {
+  if (close === undefined) return words;
+  const parts = (Array.isArray(words) ? words : [words]).filter(shownChild);
+  if (parts.length === 0) throw new Error('ProseFact: prose with no words to close');
+  const last = parts[parts.length - 1];
+  const before = parts.slice(0, -1).map((part, k) => <Fragment key={k}>{part}</Fragment>);
+  if (typeof last !== 'string')
+    return (
+      <>
+        {before}
+        {closedBy(last, close, true)}
+      </>
+    );
+  // its last word, held whole where it is a word (an address or an id: its last characters)
+  const at = last.trimEnd().lastIndexOf(' ') + 1;
+  const word = last.trimEnd().slice(at);
+  const held = word.length <= 24 ? word : heldTail(word);
+  const text = last.trimEnd();
+  return (
+    <>
+      {before}
+      {text.slice(0, text.length - held.length)}
+      {heldMark(held, close)}
+    </>
+  );
+}
+
+/**
  * Drawn items as one run: each a box, the boxes apart by a plain space, in one inline wrapper; a run
  * of one item is its words, with no box and no wrapper (the page's own DOM, as without the run).
  */
-function boxes(drawn: readonly ReactNode[], emit: Emit, stable = false): ReactNode {
+function boxes(
+  drawn: readonly ReactNode[],
+  emit: Emit,
+  stable = false,
+  prose: readonly boolean[] = []
+): ReactNode {
   // one item has no boundary: its words as they are, with no wrapper and no box; but a run a
   // condition may grow (`stable`) keeps its wrapper and its boxes at every count, one item's box
   // inline (its words as they are), so a change of count keeps its nodes (a link keeps its focus)
@@ -710,7 +761,12 @@ function boxes(drawn: readonly ReactNode[], emit: Emit, stable = false): ReactNo
       {drawn.map((item, i) => (
         <Fragment key={i}>
           {i > 0 && emit(' ')}
-          <span data-fact="" className={one ? '' : ITEM}>
+          {/* a prose item flows as text, no box (`ProseFact`) */}
+          <span
+            data-fact=""
+            data-prose={prose[i] ? '' : undefined}
+            className={one || prose[i] ? '' : ITEM}
+          >
             {item}
           </span>
         </Fragment>
@@ -792,11 +848,9 @@ function drawItems(items: readonly Item[], emit: Emit, keep = false): ReactNode 
   const drawn = trimmed.map((item, i) =>
     drawItem(item, i < end ? markOf(closes[i], emit) : undefined, emit)
   );
-  const run = edged(
-    lead,
-    boxes(keep ? drawn.filter((_, i) => !empty(shown[i])) : drawn, emit),
-    trail
-  );
+  const drawnShown = keep ? drawn.filter((_, i) => !empty(shown[i])) : drawn;
+  const proseShown = (keep ? trimmed.filter((_, i) => !empty(shown[i])) : trimmed).map(isProse);
+  const run = edged(lead, boxes(drawnShown, emit, false, proseShown), trail);
   return opening.length === 0 ? (
     run
   ) : (
@@ -923,7 +977,8 @@ export function Facts({ children, close: closeLast }: FactsProps) {
       ));
     }),
     TEXT,
-    leftOut.any
+    leftOut.any,
+    kept.map(({ pieces }) => pieces.length === 1 && isProse(pieces[0]))
   );
   return edged(lead, run, trail);
 }

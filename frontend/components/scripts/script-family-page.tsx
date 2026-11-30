@@ -84,7 +84,7 @@ import { useDocumentTitle } from '@/lib/use-document-title';
 import { ShortId } from '@/components/ui/short-id';
 import { SHORT_FORMS, shortenHash, type ShortSize } from '@/lib/shorten';
 import { Utc8Date } from '@/components/ui/utc8-date';
-import { factList, Facts, Separator, unitNode, unitText } from '@/components/ui/units';
+import { factList, Facts, Separator, unitNode, unitText, ProseFact } from '@/components/ui/units';
 
 /** One code cell of a version, as its own `/cells` request resolved (or failed). */
 export interface CodeCellState {
@@ -1161,7 +1161,8 @@ export function ScriptFamilyPage({
                   className="text-text text-body max-w-measure mt-1.5 [overflow-wrap:anywhere]"
                 >
                   <Facts>
-                    {family.description}
+                    {/* prose: flows as a paragraph, its dot held to its last word (lane C6's second fix round, T3) */}
+                    {family.description && <ProseFact>{family.description}</ProseFact>}
                     {family.website && (
                       <>
                         {family.description && <Separator />}

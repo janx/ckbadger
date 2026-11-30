@@ -66,7 +66,7 @@ import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { Dotted } from '@/components/ui/phone-row';
 import { NoBreak } from '@/components/ui/no-break';
-import { Facts, NoteCount, Separator, unitNode, unitText } from '@/components/ui/units';
+import { Facts, NoteCount, Separator, unitNode, unitText, ProseFact } from '@/components/ui/units';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { mnftItemName } from '@/lib/mnft-name';
 
@@ -510,8 +510,12 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
                 <Facts>
                   <NoteCount count={mints} singular="mint" />
                   <Separator /> <NoteCount count={transfers} singular="transfer" />
-                  <Separator /> <NoteCount count={burns} singular="burn" />; a transaction may count
-                  in more than one
+                  <Separator />{' '}
+                  {/* a count and the clause after it: prose (lane C6's second fix round, T3) */}
+                  <ProseFact>
+                    <NoteCount count={burns} singular="burn" />; a transaction may count in more
+                    than one
+                  </ProseFact>
                 </Facts>
               ),
             title: weeklyRule,

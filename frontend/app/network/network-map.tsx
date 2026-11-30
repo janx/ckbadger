@@ -18,7 +18,7 @@ import { shortenHash } from '@/lib/shorten';
 import { ShortId } from '@/components/ui/short-id';
 import { SVG_TEXT, centreShift, lineAscentPx, wrapPhrases } from '@/lib/chart-type';
 import { descentPx, textPx, tightLinePx } from '@/lib/type-metrics';
-import { Facts, readingsByShape, Separator, unitNode } from '@/components/ui/units';
+import { Facts, readingsByShape, Separator, unitNode, ProseFact } from '@/components/ui/units';
 
 type Point = NetworkMap['points'][number];
 
@@ -1049,13 +1049,17 @@ export function NetworkMapNotes() {
     <p>
       <Facts>
         {locatedWords(data, 2)}
-        <Separator /> ringed: the {counts.ringed} this node had a session with in the latest round.{' '}
-        {data.located.toLocaleString('en-US')} of {data.verifiedRetained.toLocaleString('en-US')}{' '}
-        retained verified peers have approximate GeoIP coordinates;{' '}
-        {data.locationUnavailable.toLocaleString('en-US')} locations are unavailable. Dots with
-        close coordinates are displaced to keep them selectable. There is no centre: every node
-        keeps a handful of connections of its own, and that mesh cannot be observed from outside, so
-        no links are drawn, not even this node&apos;s, which would make it look like a centre.
+        <Separator />{' '}
+        {/* prose: flows as a paragraph, its dot held to its last word (lane C6's second fix round, T3) */}
+        <ProseFact>
+          ringed: the {counts.ringed} this node had a session with in the latest round.{' '}
+          {data.located.toLocaleString('en-US')} of {data.verifiedRetained.toLocaleString('en-US')}{' '}
+          retained verified peers have approximate GeoIP coordinates;{' '}
+          {data.locationUnavailable.toLocaleString('en-US')} locations are unavailable. Dots with
+          close coordinates are displaced to keep them selectable. There is no centre: every node
+          keeps a handful of connections of its own, and that mesh cannot be observed from outside,
+          so no links are drawn, not even this node&apos;s, which would make it look like a centre.
+        </ProseFact>
       </Facts>
     </p>
   );

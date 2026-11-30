@@ -16,7 +16,7 @@ import { color, inkOnColours, overGround, type PaletteKey, type ThemeName } from
 import { useScanFill } from '@/components/ui/scan-fill';
 import { useTheme } from '@/hooks/useTheme';
 import { formatCount, countNoun } from '@/lib/format-count';
-import { Facts, factList, Separator, unitText } from '@/components/ui/units';
+import { Facts, factList, Separator, unitText, ProseFact } from '@/components/ui/units';
 import {
   ALLELE_GEL,
   alleleGelLayout,
@@ -479,9 +479,13 @@ function Gel({
           {/* the share of all objects where their count is the page's figure (polish lane H,
             2.3), else of the base it counts, named (fix round, READ-F F4) */}
           variants per gene ↑<Separator /> one lane per gene, in DNA order
-          <Separator /> band thickness = share of{' '}
-          {figure === total ? 'all objects' : unitText(`the ${formatCount(total, 'DOB object')}`)},
-          common at the top, rare below
+          <Separator />{' '}
+          {/* prose: flows as a paragraph, its dot held to its last word (lane C6's second fix round, T3) */}
+          <ProseFact>
+            band thickness = share of{' '}
+            {figure === total ? 'all objects' : unitText(`the ${formatCount(total, 'DOB object')}`)}
+            , common at the top, rare below
+          </ProseFact>
         </Facts>
       </p>
     </>

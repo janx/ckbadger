@@ -5,7 +5,7 @@ import { COMPOSITION_TIER_LABELS, type CompositionTier } from '@/lib/asset-utils
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
 import Link from '@/components/ui/link';
-import { Facts, Separator, unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode, ProseFact } from '@/components/ui/units';
 
 // ── F2 objects (round 2, IV-09): the Objects view leads with composition. Consistency round C8:
 // drawn by the shared CompositionSet ("N of M fully on-chain", the set bar, the five tiers with
@@ -144,22 +144,33 @@ function ObjectFigures({ summary }: { summary: InventorySummary }) {
   const { fully } = objectCounts(summary);
   const spore = summary.objectStandards.find((s) => s.standard === 'spore');
   const mnft = summary.objectStandards.find((s) => s.standard === 'm-nft');
+  const both = spore !== undefined && mnft !== undefined;
   return (
-    <Facts>
-      <AssetCount value={fully} /> collections are fully on-chain, so are{' '}
-      <AssetCount value={summary.fullyOnchainObjectsCount} /> live objects
-      {summary.pendingItemsCount > 0 && (
-        <>
-          ; <AssetCount value={summary.pendingItemsCount} /> await DOB decoding
-        </>
-      )}
-      {spore && mnft && (
-        <>
-          ; <AssetCount value={spore.collectionsCount} /> Spore clusters
-          <Separator /> <AssetCount value={mnft.collectionsCount} /> m-NFT classes
-        </>
-      )}
-      .{' '}
-    </Facts>
+    <>
+      <Facts>
+        {/* a sentence: prose, its dot held to its last word (lane C6's second fix round, T3) */}
+        <ProseFact>
+          <AssetCount value={fully} /> collections are fully on-chain, so are{' '}
+          <AssetCount value={summary.fullyOnchainObjectsCount} /> live objects
+          {summary.pendingItemsCount > 0 && (
+            <>
+              ; <AssetCount value={summary.pendingItemsCount} /> await DOB decoding
+            </>
+          )}
+          {both ? (
+            <>
+              ; <AssetCount value={spore.collectionsCount} /> Spore clusters
+            </>
+          ) : (
+            '.'
+          )}
+        </ProseFact>
+        {both && (
+          <>
+            <Separator /> <AssetCount value={mnft.collectionsCount} /> m-NFT classes.
+          </>
+        )}
+      </Facts>{' '}
+    </>
   );
 }
