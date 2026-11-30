@@ -172,8 +172,11 @@ describe('third-party text never overflows', () => {
  * between its words and third-party text still breaks anywhere.
  */
 describe('a shortened id inside a trait value is one unit', () => {
+  // the ids' units, not the held tail a run's dot closes (lane C6's second fix round, T2)
   const units = (container: HTMLElement) =>
-    Array.from(container.querySelectorAll('[data-nobreak]')).map((el) => el.textContent);
+    Array.from(container.querySelectorAll('[data-nobreak]:not([data-separator])')).map(
+      (el) => el.textContent
+    );
 
   it('holds an inscription id together and adds nothing to the text', () => {
     const value = traitDisplay(`btcfs://020172${'89'.repeat(27)}cb69i0`);

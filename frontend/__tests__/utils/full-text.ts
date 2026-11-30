@@ -3,6 +3,19 @@ import type { MatcherFunction } from '@testing-library/react';
 const norm = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 /**
+ * An element's words with the closing mark of the run it ends taken off (lane C6's second fix
+ * round, T2): a run's mark closes an item inside the item's last element, held to its last
+ * characters, so a headline, a link or a date ends in " ·" (" /" in a breadcrumb) drawn inside it;
+ * a test that names the element by its words reads them without it. Only a mark the helper drew
+ * there (`data-separator`, `data-mark-inside`, a list's `data-dotted-separator`) is taken off.
+ */
+export function withoutClosingMark(el: Element, whole = norm(el.textContent ?? '')): string {
+  if (!el.querySelector('[data-separator], [data-mark-inside], [data-dotted-separator]'))
+    return whole;
+  return whole.replace(/\s*[·/–]$/, '');
+}
+
+/**
  * A text matcher for a sentence that carries units (A4 round 2): a date, a shortened id or a count
  * is a span of its own (components/ui/units.tsx), so the sentence is no longer one text node and
  * Testing Library's default matcher, which reads an element's own text nodes, cannot find it. This
@@ -14,7 +27,9 @@ export function fullText(text: string | RegExp): MatcherFunction {
   const hit = (el: Element | null | undefined) => {
     if (!el) return false;
     const whole = norm(el.textContent ?? '');
-    return typeof text === 'string' ? whole === norm(text) : text.test(whole);
+    const is = (words: string) =>
+      typeof text === 'string' ? words === norm(text) : text.test(words);
+    return is(whole) || is(withoutClosingMark(el, whole));
   };
   // a separated run's wrapper, its item boxes and its label–value holds (`data-facts`,
   // `data-fact`, `data-fact-hold`, components/ui/units.tsx) are the helper's typesetting, no

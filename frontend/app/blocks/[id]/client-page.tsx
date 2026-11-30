@@ -57,7 +57,16 @@ import { ShortId } from '@/components/ui/short-id';
 import { Utc8Age, Utc8DateTime } from '@/components/ui/utc8-date';
 import { HeadId } from '@/components/ui/head-id';
 import { RowSeal } from '@/components/ui/row-seal';
-import { Facts, HeldMark, Separator, unitNode, unitText } from '@/components/ui/units';
+import {
+  Facts,
+  HeldMark,
+  Separator,
+  unitNode,
+  unitText,
+  closable,
+  closedBy,
+  markInside,
+} from '@/components/ui/units';
 
 /**
  * The block itself, asked again every 3 s while its cycles are being calculated, and every
@@ -1315,9 +1324,12 @@ function UncleRow({
 function CellbaseHeadline({
   block,
   activity,
+  close,
 }: {
   block: Pick<Block, 'cellbasePays'>;
   activity: Pick<GlobalActivity, 'txHash' | 'participants' | 'participantCount'>;
+  /** A run's closing mark, held to the headline's last characters (lane C6's second fix round, T2). */
+  close?: ReactNode;
 }) {
   const pays = block.cellbasePays;
   // the payee is named once, by the row's party line under this headline, with what it was paid
@@ -1326,13 +1338,15 @@ function CellbaseHeadline({
   if (pays) partiesPaid(activity);
   return (
     <>
-      Cellbase
+      {close !== undefined && !pays ? closedBy('Cellbase', close, true) : 'Cellbase'}
       {pays && (
         <span className="text-text font-normal">
           {' '}
           reward for{' '}
           <Link look="inline" href={`/blocks/${pays.hash}`}>
-            {formatBlockNumber(pays.number)}
+            {close === undefined
+              ? formatBlockNumber(pays.number)
+              : closedBy(formatBlockNumber(pays.number), markInside(close), true)}
           </Link>
         </span>
       )}
@@ -1359,3 +1373,6 @@ function partiesPaid(
     );
   return activity.participants;
 }
+
+// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
+closable(CellbaseHeadline);

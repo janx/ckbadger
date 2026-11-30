@@ -148,7 +148,7 @@ describe('FiberChannelsPage', () => {
     // BRIEF-roles-rest part G: a figure's note is quiet (R13), its values read in the reading ink:
     // the day, the counts; "since", "in USDI", "in … pair" and "closed within an hour" stay quiet
     const [ever, parties, lifetime] = within(row).getAllByRole('definition');
-    expect(inkOf(within(ever).getByText('2023-11-15'))).toBe(READING);
+    expect(inkOf(within(ever).getByText(fullText('2023-11-15')))).toBe(READING);
     expect(inkOf(within(ever).getByText('1'))).toBe(READING);
     expect(inkOf(parties.querySelector('[data-note-count]')!.firstElementChild!)).toBe(READING);
     expect(

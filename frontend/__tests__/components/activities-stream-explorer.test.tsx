@@ -1,6 +1,7 @@
 // Re-pinned on purpose (polish lane L, 6.2): a day without its year keeps the date's separator,
 // "11-26" (lib/daily-series.ts dayLabel; it was "11/26").
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { fullText } from '@/__tests__/utils/full-text';
 import { JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
 import { renderPaused } from '@/__tests__/utils/paused-read';
 import { act, fireEvent, render, screen, waitFor, within } from '@/__tests__/utils/test-utils';
@@ -583,7 +584,9 @@ describe('ActivitiesStreamExplorer', () => {
       expect.stringMatching(/^\/mainnet\/tx\/0xscriptca/)
     );
     // Block number shown
-    expect(within(row).getByText('#123,456')).toBeInTheDocument();
+    // re-pinned (lane C6's second fix round, T2): a run's closing mark is drawn inside the element it
+    // closes, held to its last characters
+    expect(within(row).getByText(fullText('#123,456'))).toBeInTheDocument();
     // PA-22 (re-pinned): a live feed's row says its age, the full date-time its hover (it was the
     // date, consistency C3, which left a row of seconds ago reading only today's date)
     const evidence = row.querySelector('[data-role="evidence"]') as HTMLElement;
@@ -592,7 +595,7 @@ describe('ActivitiesStreamExplorer', () => {
       formatUtc8DateTime(timestamp)
     );
     // Script call event row (badge includes icon prefix)
-    expect(within(row).getByText('Script call')).toBeInTheDocument();
+    expect(within(row).getByText(fullText('Script call'))).toBeInTheDocument();
     expect(within(row).getByText('.bit Time Index State')).toBeInTheDocument();
     // Participant line with address
     expect(
@@ -724,7 +727,7 @@ describe('ActivitiesStreamExplorer', () => {
       'Cannot read tx 0xbad0000000000000000000000000000000000000000000000000000000000001: dao:withdraw_complete metadata.compensation is missing'
     );
     // The other row still reads.
-    expect(screen.getByText(/DAO Deposit/)).toBeInTheDocument();
+    expect(screen.getAllByText(fullText(/DAO Deposit/)).length).toBeGreaterThan(0);
     // re-pinned on purpose (the P3 follow-up's 2c): a fact in a line is the summary form (it was
     // the padded column form, "102.00000000 CKB locked")
     expect(screen.getAllByRole('article')[1]).toHaveTextContent('102 CKB locked');
@@ -979,7 +982,7 @@ describe('ActivitiesStreamExplorer', () => {
       // Every buffered row is shown once merged (the toolbar no longer counts rows, TX-30).
       expect(document.querySelectorAll('[data-feed-row]')).toHaveLength(DEFAULT_PAGE_SIZE + 2);
     });
-    expect(screen.getAllByText('#980').length).toBeGreaterThan(0);
+    expect(screen.getAllByText(fullText('#980')).length).toBeGreaterThan(0);
   });
 
   it('clears the row highlight timeout on unmount', async () => {
@@ -1199,8 +1202,8 @@ describe('ActivitiesStreamExplorer', () => {
     await waitFor(() => expect(drawn()).toEqual(['0xremined', '0xdropped', '0xstays']));
     await waitFor(() => expect(drawn()).toEqual(['0xnew', '0xremined', '0xstays']));
     const moved = document.querySelector('[data-feed-row="0xremined"]') as HTMLElement;
-    expect(within(moved).getByText('#102')).toBeInTheDocument();
-    expect(within(moved).queryByText('#101')).toBeNull();
+    expect(within(moved).getByText(fullText('#102'))).toBeInTheDocument();
+    expect(within(moved).queryByText(fullText('#101'))).toBeNull();
   });
 
   it('shows a soft head refresh warning without clearing visible rows', async () => {

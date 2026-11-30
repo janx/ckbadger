@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
-import { closedBy, unitNode } from '@/components/ui/units';
+import { closedBy, unitNode, closable } from '@/components/ui/units';
 
 /**
  * The three voices of a phone row (boards L1–L8): the identity line, the line that says what the
@@ -159,16 +159,19 @@ export function Labelled({
   children,
   after = false,
   words = false,
+  close,
 }: {
   label: string;
   children: ReactNode;
   after?: boolean;
   words?: boolean;
+  /** A run's closing mark, held to the figure's last characters (lane C6's second fix round, T2). */
+  close?: ReactNode;
 }) {
   // the label's role is named, so a test reads every figure of a row against its name
   const name = (
     <span data-role="figure-label" className="text-text-dim">
-      {label}
+      {close !== undefined && after ? closedBy(label, close, true) : label}
     </span>
   );
   return (
@@ -179,7 +182,7 @@ export function Labelled({
         </>
       ) : (
         <>
-          {name} {children}
+          {name} {close === undefined ? children : closedBy(children, close, true)}
         </>
       )}
     </span>
@@ -349,3 +352,6 @@ export function Dotted({
     </InDotted.Provider>
   );
 }
+
+// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
+closable(Labelled);

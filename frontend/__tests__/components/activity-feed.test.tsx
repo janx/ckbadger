@@ -204,7 +204,12 @@ describe('ActivityFeed', () => {
     const first = rows()[0] as HTMLElement;
     const a = latestActivities[0];
     expect(first.tagName).toBe('ARTICLE');
-    expect(within(first).getByText('Script call')).toHaveAttribute('data-role', 'headline');
+    // re-pinned (lane C6's second fix round, T2): a run's closing mark is drawn inside the element it
+    // closes, held to its last characters
+    expect(within(first).getByText(fullText('Script call'))).toHaveAttribute(
+      'data-role',
+      'headline'
+    );
     const evidence = first.querySelector('[data-role="evidence"]') as HTMLElement;
     expect(evidence).not.toHaveClass('text-text-dim');
     expect(evidence).toHaveClass('text-small');
@@ -268,7 +273,7 @@ describe('ActivityFeed', () => {
     render(<ActivityFeed />);
     await waitFor(() => expect(rows()).toHaveLength(1));
     const row = rows()[0] as HTMLElement;
-    expect(within(row).getByText('DAO Withdraw Request')).toBeInTheDocument();
+    expect(within(row).getByText(fullText('DAO Withdraw Request'))).toBeInTheDocument();
     const note = row.querySelector('[data-role="detail"]') as HTMLElement;
     // re-pinned on purpose (the P3 follow-up's 2c): a fact in a line is the summary form, cut, its
     // exact value in its title (it was the padded column form in the line)
@@ -417,7 +422,7 @@ describe('ActivityFeed', () => {
     render(<ActivityFeed />);
     await waitFor(() => expect(rows()).toHaveLength(1));
     const row = rows()[0] as HTMLElement;
-    expect(within(row).getByText('Object transfer')).toBeInTheDocument();
+    expect(within(row).getByText(fullText('Object transfer'))).toBeInTheDocument();
     const details = [...row.querySelectorAll('[data-role="detail"]')].map((e) => e.textContent);
     // T7: the calls by name, inline after the headline; the args are each name's hover.
     // PA-25 (re-pinned): a run carries the separator before it, hidden when the run starts a line
@@ -445,7 +450,7 @@ describe('ActivityFeed', () => {
     render(<ActivityFeed />);
     await waitFor(() => expect(rows()).toHaveLength(1));
     const row = rows()[0] as HTMLElement;
-    expect(within(row).getByText('Token transfer')).toBeInTheDocument();
+    expect(within(row).getByText(fullText('Token transfer'))).toBeInTheDocument();
     // TX-31: an unnamed lock is named by its code hash (what kind of lock), not its script hash.
     // re-pinned on purpose (the tests review, MUST-1's lines): a called lock's words are the one
     // lock decision's (lockNoun): each name says it is a lock and the run's "lock " label went

@@ -8,7 +8,7 @@ import type { ShortSize } from '@/lib/shorten';
 import { formatCount } from '@/lib/format-count';
 import type { TxHover, TxLinkSets } from '@/lib/tx-detail-model';
 import { cn } from '@/lib/utils';
-import { Facts, Separator, unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode, closable, closedBy, markInside } from '@/components/ui/units';
 import { cutNames } from '@/lib/name-cut';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { fontPx } from '@/lib/type-metrics';
@@ -147,7 +147,8 @@ function Pressable({
   label,
   className,
   style,
-  children,
+  children: given,
+  close,
 }: {
   on?: () => void;
   testId?: string;
@@ -155,7 +156,14 @@ function Pressable({
   className: string;
   style?: CSSProperties;
   children: ReactNode;
+  /**
+   * A run's closing mark, held to its last characters (lane C6's second fix round, T2); in the
+   * button, no word of its name (`markInside`).
+   */
+  close?: ReactNode;
 }) {
+  const children =
+    close === undefined ? given : closedBy(given, on ? markInside(close) : close, true);
   return on ? (
     <button
       type="button"
@@ -573,3 +581,6 @@ function GroupList({
     </ul>
   );
 }
+
+// a closing mark goes inside it (`close`; lane C6's second fix round, T2)
+closable(Pressable);

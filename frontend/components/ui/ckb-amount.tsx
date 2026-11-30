@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { MINUS } from '@/lib/chart-ticks';
 import {
@@ -8,6 +9,7 @@ import {
   type AmountDigits,
   type AmountForm,
 } from '@/lib/amount-form';
+import { closable, closingMark } from '@/components/ui/units';
 
 /**
  * The ink of an amount by its sign, the one table every amount renderer reads. The whole amount,
@@ -66,6 +68,7 @@ export function CkbAmount({
   tone = 'sign',
   wrap = false,
   unit = true,
+  close,
 }: {
   shannons: bigint;
   /** The context's form, never a default: see the guidelines' "Amounts". */
@@ -84,7 +87,10 @@ export function CkbAmount({
    * decimals keeps its unit with them (lane Y, Y1: an address's exact balance).
    */
   unit?: boolean | 'display';
+  /** A run's closing mark, inside the amount's last no-wrap part, after its unit. */
+  close?: ReactNode;
 }) {
+  const closing = close === undefined ? null : closingMark(close);
   // The module's rule: where no sign is written the amount is never negative (`ckbDigits` fails).
   const d = ckbDigits(shannons, form, signed);
   const unitEl = unit && (
@@ -105,6 +111,7 @@ export function CkbAmount({
           0
         </span>
         {unitEl}
+        {closing}
       </span>
     );
   return (
@@ -135,6 +142,7 @@ export function CkbAmount({
         {d.suffix}
         <Padding d={d} />
         {unitEl}
+        {closing}
       </span>
     </span>
   );
@@ -154,6 +162,7 @@ export function TokenAmount({
   signed = false,
   tone = 'inherit',
   wrap = false,
+  close,
 }: {
   amount: string;
   decimals: number | null;
@@ -162,6 +171,8 @@ export function TokenAmount({
   tone?: AmountTone;
   /** Allow a line break after each thousands separator in every form (a head's figure). */
   wrap?: boolean;
+  /** A run's closing mark, inside the amount, after its last characters. */
+  close?: ReactNode;
 }) {
   if (!/^-?\d+$/.test(amount)) throw new Error(`token amount "${amount}" is not an integer`);
   const value = BigInt(amount);
@@ -189,6 +200,11 @@ export function TokenAmount({
       {d.suffix}
       <Padding d={d} />
       {decimals === null && ' (raw)'}
+      {close !== undefined && closingMark(close)}
     </span>
   );
 }
+
+// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
+closable(CkbAmount);
+closable(TokenAmount);

@@ -189,6 +189,9 @@ function heldMark(
       <span key={key} data-separator="" className="whitespace-nowrap">
         {typeof mark === 'string' ? (
           emit(`${end ? ' ' : ' '}${mark}`)
+        ) : isInsideMark(mark) ? (
+          // a mark drawn inside an element brings its own space (`markInside`)
+          mark
         ) : (
           <>
             {emit(end ? ' ' : ' ')}
@@ -203,7 +206,7 @@ function heldMark(
         emit(`${held} ${mark}`)
       ) : (
         <>
-          {emit(`${held} `)}
+          {emit(isInsideMark(mark) ? held : `${held} `)}
           {mark}
         </>
       )}
@@ -214,6 +217,8 @@ function heldMark(
 /** A mark drawn inside a unit or a count, after its text: the space, then the mark. */
 function after(mark: ReactNode, emit = TEXT): ReactNode {
   if (mark === '' || mark === undefined || mark === null) return null;
+  // a mark drawn inside an element brings its own space (`markInside`)
+  if (isInsideMark(mark)) return mark;
   return typeof mark === 'string' ? (
     emit(` ${mark}`)
   ) : (
@@ -286,6 +291,14 @@ function drawParts(parts: readonly Part[], close?: ReactNode, emit = TEXT): Reac
  * cannot place. A mark that is no boundary (a count of alike `×3`, a range's dash) is a
  * `HeldMark`.
  */
+/**
+ * The closing mark a component that takes `close` draws inside its last box, after its last words
+ * there (a no-wrap run of a space and the mark: held, `closedBy`'s end form).
+ */
+export function closingMark(close: ReactNode): ReactNode {
+  return heldMark('', close, undefined, true);
+}
+
 export function Separator({ mark = '·' }: { mark?: ReactNode }) {
   return heldMark('', mark);
 }
@@ -315,7 +328,12 @@ export function HeldMark({ mark }: { mark: ReactNode }) {
  *
  * `data-count-unit` names it (the filter chips' number carries `data-count`).
  */
-function CountUnit({ text, trail, emit }: { text: string; trail: ReactNode; emit: Emit }) {
+interface CountUnitProps {
+  text: string;
+  trail: ReactNode;
+  emit: Emit;
+}
+function CountUnit({ text, trail, emit }: CountUnitProps) {
   const [number, ...noun] = text.split(' ');
   return (
     <span
@@ -410,36 +428,164 @@ function readParts(text: string): Part[] {
  * is not given as text keeps the mark after it in one no-wrap run with a plain space — nothing
  * follows it in its part, so the run holds (`heldMark`'s `end`).
  */
-export function closedBy(node: ReactNode, mark: ReactNode): ReactNode {
-  if (typeof node === 'string') return <Fragment>{drawParts(readParts(node), mark)}</Fragment>;
-  // Chrome breaks a line after an inline box even where a no-break space follows it (lane C6's fix
-  // round, measured), and an element whose words break anywhere can break at its end: there the
-  // mark goes inside, into a nested run's last item, or held to the element's last character
-  if (isValidElement(node)) {
-    if (node.type === Facts) return cloneElement(node as ReactElement<FactsProps>, { close: mark });
-    const props = node.props as { className?: unknown; children?: ReactNode };
-    const kids = props.children;
-    const text =
-      typeof kids === 'string'
-        ? kids
-        : Array.isArray(kids) && kids.every((k) => typeof k === 'string' || typeof k === 'number')
-          ? kids.join('')
-          : null;
-    if (
-      typeof node.type === 'string' &&
-      typeof props.className === 'string' &&
-      /\[overflow-wrap:anywhere\]|break-all/.test(props.className) &&
-      text !== null &&
-      text !== ''
-    )
-      return cloneElement(node, {}, drawParts(readParts(text), mark));
+export function closedBy(node: ReactNode, mark: ReactNode, within = false): ReactNode {
+  // a run's own string: read for its units and drawn by the helper; a string inside an element (a
+  // link's words, a span's): its characters as the caller gave them, only its last ones held to
+  // the mark (`heldTail`)
+  if (typeof node === 'string' || typeof node === 'number') {
+    const text = String(node);
+    if (!within) return <Fragment>{drawParts(readParts(text), mark)}</Fragment>;
+    const tail = heldTail(text);
+    if (tail === '')
+      throw new Error(`closedBy: no character to hold a mark to in ${JSON.stringify(text)}`);
+    return (
+      <>
+        {text.slice(0, text.length - tail.length)}
+        {heldMark(tail, mark)}
+      </>
+    );
   }
-  return (
-    <>
-      {node}
-      {heldMark('', mark, undefined, true)}
-    </>
+  // Chrome breaks a line after an inline box even where a no-break space follows it, and an
+  // element whose words break anywhere (or inherit it) can break at its end (lane C6's fix rounds,
+  // measured; READ-C6-FIX T2): the mark goes inside the item's LAST box, whatever wraps it, held
+  // to the last characters there. A list: its last part takes it
+  if (Array.isArray(node)) {
+    let last = node.length - 1;
+    while (last >= 0 && !shownChild(node[last])) last--;
+    if (last < 0) throw new Error('closedBy: a list with nothing in it to close');
+    return node.map((part, k) => (
+      <Fragment key={k}>{k === last ? closedBy(part, mark, within) : part}</Fragment>
+    ));
+  }
+  if (!isValidElement(node)) throw new Error(`closedBy: nothing to close (${String(node)})`);
+  // a nested run: its last item takes the mark
+  if (node.type === Facts) return cloneElement(node as ReactElement<FactsProps>, { close: mark });
+  // a short element that never breaks inside (a short id, a date, a block's number, a count, a
+  // badge, a fold's button): it and the mark in one no-wrap run, the one form Chrome never parts
+  // (READ-C6-FIX, "the claim": 0 of 401 widths); the element keeps its own words and name
+  if (HELD_WHOLE.has(node.type))
+    return (
+      <span data-held-whole="" className="whitespace-nowrap">
+        {node}
+        {heldMark('', mark, undefined, true)}
+      </span>
+    );
+  // inside a link or a button the mark is no word of it: hidden from assistive technology, so its
+  // name stays its own words, and a box of its own, so its underline stops at its last word
+  // (`markInside`); inside any other element, the mark as it is
+  const inside =
+    node.type === 'a' || node.type === 'button' || INTERACTIVE.has(node.type)
+      ? markInside(mark)
+      : mark;
+  // a component that ends in a run or a box of its own and takes the mark into it (`closable`)
+  if (CLOSABLE.has(node.type))
+    return cloneElement(node as ReactElement<{ close?: ReactNode }>, { close: inside });
+  // a count: the mark inside its unit, after its noun
+  if (node.type === CountUnit)
+    return cloneElement(node as ReactElement<CountUnitProps>, { trail: mark });
+  const props = node.props as { children?: ReactNode };
+  // a wrapper that draws its children last, as given (a fragment, an element of the page's own
+  // markup, a component registered `wrapsLast`): the mark inside it, after its last child, held to
+  // the last characters there. A component that draws more after its children (a way onward's
+  // arrow, a label after its value) takes the mark itself (`closable`); any other is refused
+  if (shownChild(props.children)) {
+    if (node.type === Fragment)
+      return <Fragment key={node.key}>{closedBy(props.children, mark, within)}</Fragment>;
+    if (typeof node.type === 'string' || WRAPS_LAST.has(node.type))
+      return cloneElement(node, {}, closedBy(props.children, inside, true));
+  }
+  // anything else may end in a box, which Chrome parts from the mark: refused, never drawn so
+  throw new Error(
+    `closedBy: no way to hold a mark after <${nameOf(node.type)}> (an element the helper cannot ` +
+      'see into): give it a `close` and register it `closable`, register it `wrapsLast` if it ' +
+      'draws its children last as given, or `heldWhole` if it is short and never breaks inside'
   );
+}
+
+/**
+ * A mark drawn inside an element (`closedBy`): hidden from assistive technology, so a link's or a
+ * button's name stays its words; a box of its own with its space, so a link's underline
+ * stops at the link's last word and leaves the mark and its space bare (a decoration does not
+ * reach into an inline block).
+ */
+export function markInside(mark: ReactNode): ReactNode {
+  if (isInsideMark(mark)) return mark;
+  return (
+    <span aria-hidden="true" data-mark-inside="" className="inline-block">
+      {/* the space kept at the box's start (a space there is dropped by the box's own line) */}
+      <span className="whitespace-pre"> </span>
+      {mark}
+    </span>
+  );
+}
+
+/** Whether a mark is one drawn inside an element, its space its own (`markInside`). */
+function isInsideMark(mark: ReactNode): boolean {
+  return (
+    isValidElement(mark) &&
+    (mark.props as { 'data-mark-inside'?: unknown })['data-mark-inside'] !== undefined
+  );
+}
+
+/** Whether a child draws something (a value): not a condition's leftover, not an empty string. */
+function shownChild(node: ReactNode): boolean {
+  if (node === null || node === undefined || typeof node === 'boolean' || node === '') return false;
+  if (Array.isArray(node)) return node.some(shownChild);
+  return true;
+}
+
+/** A component's name for an error: its own, or its tag. */
+function nameOf(type: unknown): string {
+  if (typeof type === 'string') return type;
+  const t = type as { displayName?: string; name?: string };
+  return t.displayName ?? t.name ?? 'an unnamed component';
+}
+
+/**
+ * The components that are short and never break inside (a short id, a date, a block's number, a
+ * count, a badge, a fold's button), each registered by its module (`heldWhole`): a closing mark is
+ * held to one of them in one no-wrap run round both. Registered, never guessed: an element with
+ * no children the helper can reach, and neither registered nor `closable`, is refused.
+ */
+const HELD_WHOLE = new Set<unknown>();
+export function heldWhole<T>(component: T): T {
+  HELD_WHOLE.add(component);
+  return component;
+}
+// a mark held to the words before it (`×3`, a range's dash): a no-wrap run of text
+heldWhole(HeldMark);
+
+/**
+ * The components that end in a run or a box of their own and take a closing mark into it, by a
+ * `close` prop (a title's headline, a trait's text, a lock's words, a fold's button): registered
+ * by their module (`closable`).
+ */
+const CLOSABLE = new Set<unknown>();
+
+/**
+ * The components that draw a link or a button round what they are given (`Link`, `ExternalLink`):
+ * a closing mark inside one is drawn by `markInside`. Registered by their module (`interactive`).
+ */
+const INTERACTIVE = new Set<unknown>();
+export function interactive<T>(component: T): T {
+  INTERACTIVE.add(component);
+  return component;
+}
+
+/**
+ * The components that draw their children last, as given, inside their own element (`NoBreak`):
+ * a closing mark goes after their last child. Registered by their module (`wrapsLast`), never
+ * guessed: a component that draws something after its children would put the mark before it.
+ */
+const WRAPS_LAST = new Set<unknown>();
+export function wrapsLast<T>(component: T): T {
+  WRAPS_LAST.add(component);
+  return component;
+}
+
+export function closable<T>(component: T): T {
+  CLOSABLE.add(component);
+  return component;
 }
 
 /**
@@ -811,15 +957,19 @@ export function NoteCount({
   count,
   singular,
   plural,
+  close,
 }: {
   count: number | bigint;
   singular: string;
   plural?: string;
+  /** A run's closing mark, inside the count (lane C6's second fix round, T2). */
+  close?: ReactNode;
 }) {
   return (
     <NoBreak data-note-count="">
       <span className="text-text">{groupCount(count)}</span>{' '}
       <span className="text-text-dim">{countNoun(count, singular, plural)}</span>
+      {close !== undefined && closingMark(close)}
     </NoBreak>
   );
 }
@@ -833,3 +983,8 @@ export function unitNode(node: ReactNode): ReactNode {
 export function Units({ children }: { children: ReactNode }) {
   return <>{unitNode(children)}</>;
 }
+
+// a closing mark goes inside it (`close`; lane C6's second fix round, T2)
+closable(NoteCount);
+// draws its children last, as given (lane C6's second fix round, T2)
+wrapsLast(NoBreak);

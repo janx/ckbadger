@@ -1,4 +1,4 @@
-import { fullText } from '@/__tests__/utils/full-text';
+import { fullText, withoutClosingMark } from '@/__tests__/utils/full-text';
 // The genesis block's page (/blocks/0) on what the API serves for it (fixtures/genesis-block.ts):
 // it went straight to the error page, "epoch index 0 is outside its length 0".
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -197,7 +197,7 @@ describe('the genesis block page', () => {
 
   it('lists the cellbase first, paying no block’s reward, and both transactions', async () => {
     render(<BlockDetailPage />);
-    const cellbase = await screen.findByText('Cellbase');
+    const cellbase = await screen.findByText(fullText('Cellbase'));
     expect(cellbase.closest('[data-feed-row]')).toHaveTextContent(/Cellbase/);
     expect(screen.queryByText(/pays the reward of/)).toBeNull();
     const rows = Array.from(document.querySelectorAll('[data-feed-row]'));
@@ -219,12 +219,12 @@ describe('the genesis block page', () => {
   it('draws five of the genesis cellbase’s 667 parties and leaves the other 662 to its page', async () => {
     render(<BlockDetailPage />);
     const cellbase = genesisActivities[0];
-    await screen.findByText('Cellbase');
+    await screen.findByText(fullText('Cellbase'));
     expect(screen.queryByRole('alert')).toBeNull();
     const row = document.querySelector(`[data-feed-row="${cellbase.txHash}"]`) as HTMLElement;
     // its headline names no one: it pays no block's reward
     const headline = row.querySelector('[data-role="headline"]') as HTMLElement;
-    expect(headline).toHaveTextContent(/^Cellbase$/);
+    expect(withoutClosingMark(headline)).toBe('Cellbase');
     // the five it draws, the largest the burn cell's zero lock, then the way to the other 662
     const drawn = [...row.querySelectorAll('[data-role="participant"]')];
     expect(drawn.map((line) => line.textContent!.match(/\+[\d,]+ CKB/)![0])).toEqual([

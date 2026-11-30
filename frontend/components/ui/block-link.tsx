@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from 'react';
 import Link, { type LinkLook } from '@/components/ui/link';
 import { blockHeight, formatBlockNumber } from '@/lib/format-block';
-import { unitText } from '@/components/ui/units';
+import { unitText, closable } from '@/components/ui/units';
 
 /**
  * Lane L (L2): a block height written as text is the block's name, so it links to the block's
@@ -13,16 +13,19 @@ export function BlockLink({
   number,
   look,
   className,
+  close,
 }: {
   number: number | bigint | string;
   /** Optional only while the link-look gate's TOLERATED list holds call sites that state none. */
   look?: Extract<LinkLook, 'key' | 'inline'>;
   className?: string;
+  /** A run's closing mark, inside it, held to its last characters (lane C6's second fix round, T2). */
+  close?: ReactNode;
 }) {
   // the link from the height itself, the name from the same height: never the name read back
   const height = blockHeight(number);
   return (
-    <Link href={`/blocks/${height}`} look={look} className={className}>
+    <Link href={`/blocks/${height}`} look={look} className={className} close={close}>
       {formatBlockNumber(height)}
     </Link>
   );
@@ -58,3 +61,7 @@ export function heightListParts(heights: readonly number[]): SentencePart[] {
   });
   return out;
 }
+
+// a closing mark after it goes inside it, held to its last characters (`close`; lane C6's second
+// fix round, T2)
+closable(BlockLink);

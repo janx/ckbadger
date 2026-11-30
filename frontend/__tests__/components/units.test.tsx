@@ -382,20 +382,25 @@ describe('unitText on text the site does not write (A4 round 4)', () => {
     ['" · " repeated', fill('', ' · ')],
     ['a long string of facts', fill('', 'ab 12 · ')],
   ];
+  // a string of marks draws an element an item (a held unit, a box): 66,666 items at 200,000
+  // characters, which the whole suite's load slowed past 250 ms (lane C6's second fix round, T1, T4:
+  // 275 to 590 ms beside the other files, under 250 alone); linear still: a read that rescanned
+  // what it read would take minutes
+  const MARKED_BUDGET_MS = 1500;
   it.each(MARKED)(
     'reads %s, 200,000 characters, every character kept, in linear time',
     (_, text) => {
       expect(text).toHaveLength(LENGTH);
       let result: ReactNode = null;
       let best = Infinity;
-      for (let run = 0; run < 3 && best >= BUDGET_MS; run++) {
+      for (let run = 0; run < 3 && best >= MARKED_BUDGET_MS; run++) {
         const start = performance.now();
         result = unitText(text);
         const ms = performance.now() - start;
         best = Math.min(best, ms);
-        if (ms > 10 * BUDGET_MS) break;
+        if (ms > 10 * MARKED_BUDGET_MS) break;
       }
-      expect(best).toBeLessThan(BUDGET_MS);
+      expect(best).toBeLessThan(MARKED_BUDGET_MS);
       const { container } = render(<p>{result}</p>);
       expect(container.textContent!.replace(/\u00a0/g, ' ')).toBe(text.replace(/\u00a0/g, ' '));
     }

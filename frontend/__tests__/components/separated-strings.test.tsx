@@ -69,7 +69,8 @@ describe('a string of facts handed to a component is drawn by the helper', () =>
     expect(rawMarks(container)).toEqual([]);
     expect(items(container)).toEqual([
       '15,369 ·',
-      '757 / 1,359',
+      // re-pinned (lane C6's second fix round, T2): the list's dot inside the value's last element
+      '757 / 1,359 · ',
       'not a position in its epoch ·',
       'consensus checks an uncle’s epoch number only',
     ]);

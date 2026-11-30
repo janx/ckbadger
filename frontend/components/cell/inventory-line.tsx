@@ -15,7 +15,7 @@ import { AppLink } from '@/components/ui/app-link';
 import Link from '@/components/ui/link';
 import { kindOf } from '@/components/transaction/transaction-cell-tiles';
 import { formatCount } from '@/lib/format-count';
-import { Facts, Separator, unitNode, unitText } from '@/components/ui/units';
+import { Facts, Separator, unitNode, unitText, wrapsLast } from '@/components/ui/units';
 import { ShortId } from '@/components/ui/short-id';
 import { mnftTokenName } from '@/lib/mnft-name';
 import { isDobContentType, sporeObjectName } from '@/lib/object-name';
@@ -521,3 +521,7 @@ export function CellInventoryLine({
       );
   }
 }
+
+// draws its children last, as given: a closing mark goes after its last child (lane C6's second
+// fix round, T2)
+wrapsLast(NamePart);

@@ -1,6 +1,7 @@
+import type { ReactNode } from 'react';
 import AppLink from '@/components/ui/link';
 import { NoBreak } from '@/components/ui/no-break';
-import { Facts, Separator } from '@/components/ui/units';
+import { Facts, Separator, closable } from '@/components/ui/units';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
 import { WIDEST_BLOCK_NUMBER } from '@/lib/list-bounds';
@@ -22,10 +23,19 @@ export const WHEN_BLOCK_PX = columnPx(
  * link. The date is the block's header time as the API states it, never derived from the height;
  * its full time is the date's title (it repeats what is visible, to the second).
  */
-export function WhenBlock({ timestamp, block }: { timestamp: string; block: number }) {
+export function WhenBlock({
+  timestamp,
+  block,
+  close,
+}: {
+  timestamp: string;
+  block: number;
+  /** A run's closing mark, inside the block's link (lane C6's second fix round, T2). */
+  close?: ReactNode;
+}) {
   return (
     <span data-when-block="">
-      <Facts>
+      <Facts close={close}>
         <NoBreak title={formatUtc8DateTime(timestamp)}>{formatUtc8Date(timestamp)}</NoBreak>
         {/* the separator keeps with the date: where the pair breaks, it breaks after the dot, and
           no line begins with one (wave A's ask 5; a column that writes the pair takes its whole
@@ -38,3 +48,6 @@ export function WhenBlock({ timestamp, block }: { timestamp: string; block: numb
     </span>
   );
 }
+
+// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
+closable(WhenBlock);

@@ -300,8 +300,8 @@ describe('Network page hero (hierarchy v3 R11, R13; lane N, N1)', () => {
     expect(values[2]).toHaveTextContent(/^#97 · \d\d-\d\d \d\d:\d\d UTC\+8 · 14m · 2,345 dials$/);
     // BRIEF-roles-rest part G: a metric's note is quiet (R13), its values read: the round's end,
     // its span and its dials; "dials" quiet
-    expect(inkOf(within(values[2]).getByText(/UTC\+8$/))).toBe(READING);
-    expect(inkOf(within(values[2]).getByText('14m'))).toBe(READING);
+    expect(inkOf(within(values[2]).getByText(fullText(/UTC\+8$/)))).toBe(READING);
+    expect(inkOf(within(values[2]).getByText(fullText('14m')))).toBe(READING);
     const dials = values[2].querySelector('[data-note-count]') as HTMLElement;
     expect(dials).toHaveTextContent(/^2,345 dials$/);
     expect(inkOf(dials.firstElementChild!)).toBe(READING);

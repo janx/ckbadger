@@ -1,6 +1,7 @@
 'use client';
 
 import { formatCount } from '@/lib/format-count';
+import { heldWhole } from '@/components/ui/units';
 
 /**
  * The one control of a fold that opens a list in place (review of phases C and D, SHOULD 5; lane
@@ -110,3 +111,6 @@ export function FoldToggle(
     </button>
   );
 }
+
+// short and never broken inside: a closing mark is held to it whole (lane C6's second fix round, T2)
+heldWhole(FoldToggle);

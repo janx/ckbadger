@@ -47,7 +47,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { HeadId } from '@/components/ui/head-id';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
 import { decimalPercentFigure, pairPercents, percentOf } from '@/lib/format-unit';
-import { Facts, factList, NoteCount, Separator, unitNode } from '@/components/ui/units';
+import { Facts, factList, NoteCount, Separator, unitNode, closable } from '@/components/ui/units';
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
 import { LockWordsView, rowLock } from '@/components/ui/lock-kind';
 import { PartReadError, readPart } from '@/components/read-failure';
@@ -69,9 +69,10 @@ interface Props {
 }
 
 /** A DAO amount in its line's ink, in the form its place names (R5); the line names the unit. */
-function Amount({ value, form }: { value: string; form: AmountForm }) {
+function Amount({ value, form, close }: { value: string; form: AmountForm; close?: ReactNode }) {
   return (
     <CkbAmount
+      close={close}
       form={form}
       shannons={parseShannons(value, 'DAO amount')}
       signed={false}
@@ -1560,3 +1561,6 @@ export function DaoBoard({
     </div>
   );
 }
+
+// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
+closable(Amount);

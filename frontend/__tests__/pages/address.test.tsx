@@ -47,7 +47,7 @@ import {
   pageFixture,
   fixtureHash,
 } from '@/__tests__/msw/fixtures/address';
-import { fullText } from '@/__tests__/utils/full-text';
+import { fullText, withoutClosingMark } from '@/__tests__/utils/full-text';
 import { factsOf } from '@/__tests__/utils/facts';
 import { expectAnswerUnclipped } from '@/__tests__/utils/copy-answer';
 import { pagedRead } from '@/__tests__/utils/paged-read';
@@ -514,7 +514,8 @@ describe('Address v3', () => {
     expect(
       within(nav)
         .getAllByRole('link')
-        .map((l) => l.textContent)
+        // re-pinned (lane C6's second fix round, T2): the list's dot inside each link but the last
+        .map((l) => withoutClosingMark(l))
       // re-pinned (A4 round 2): each count a unit, its number and noun joined by a plain space.
       // Re-pinned on purpose (lane Y, Y2): each class by its name, the head's status strip having
       // counted it ("5 DAO cells · 9 tokens · 14 objects · 1 identity" stood there and here);
@@ -536,7 +537,9 @@ describe('Address v3', () => {
     const holdingsHeading = screen.getByRole('heading', { name: 'Holdings' });
     expect(holdingsHeading).toHaveClass('inline-flex');
     expect(holdingsHeading).not.toHaveClass('flex');
-    expect(holdingsHeading.nextElementSibling).toHaveAttribute('data-separator');
+    // re-pinned (lane C6's second fix round, T2): the dot inside the heading's command, held to its
+    // last character
+    expect(holdingsHeading.lastElementChild!.querySelector('[data-separator]')).not.toBeNull();
     const loose = [...nav.querySelectorAll('*'), nav].flatMap((el) =>
       [...el.childNodes].filter(
         (n) =>
@@ -833,7 +836,7 @@ describe('Address v3', () => {
     expect(party).toHaveTextContent('new owner');
     expect(history).not.toHaveTextContent('Roles: owner');
     await tab('Transactions');
-    expect((await screen.findAllByText('Named participant')).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText(fullText('Named participant'))).length).toBeGreaterThan(0);
   });
   it('pages named rights without using one page as the total', async () => {
     vi.mocked(api.getAddressDotCellNames).mockImplementation(async (_a, p) =>
@@ -2484,7 +2487,7 @@ describe('the ink and size roles of the address page (lane P1)', () => {
     render(<AddressDetailPage />);
     await tab('Transactions');
     const table = await screen.findByRole('table', { name: /transactions/i });
-    const note = await within(table).findByText('Named participant');
+    const note = await within(table).findByText(fullText('Named participant'));
     expect(inkOf(note)).toBe(READING);
     expect(typeStepOf(note)).toBe('small');
     expect(inkOf(within(table).getByText(formatUtc8Date('1771632000000')))).toBe(READING);
@@ -2510,7 +2513,7 @@ describe('the ink and size roles of the address page (lane P1)', () => {
     vi.mocked(api.getAddressTransactions).mockResolvedValue(pageFixture([pooled, named], 2));
     render(<AddressDetailPage />);
     await tab('Transactions');
-    const note = await screen.findByText('Named participant');
+    const note = await screen.findByText(fullText('Named participant'));
     expect(note.closest('table')).toBeNull();
     expect(inkOf(note)).toBe(READING);
     // the touched line is a body line, 13 px: the note takes it (it set the meta step)
@@ -2697,7 +2700,7 @@ describe('Address · one fact, one place (lane Y, Y2)', () => {
     expect(
       within(screen.getByRole('navigation', { name: 'Holdings' }))
         .getAllByRole('link')
-        .map((l) => l.textContent)
+        .map((l) => withoutClosingMark(l))
     ).toEqual(['DAO cells', 'tokens', 'objects', 'identity']);
     const dao = (await screen.findByRole('heading', { name: /Nervos DAO deposits$/ })).closest(
       'section'

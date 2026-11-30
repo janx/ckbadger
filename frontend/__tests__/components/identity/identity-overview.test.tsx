@@ -1,4 +1,5 @@
 import { onTestFinished } from 'vitest';
+import { withoutClosingMark } from '@/__tests__/utils/full-text';
 import { ckbAddress, namedLockCodeHash, seededAddress } from '@/__tests__/utils/ckb-address';
 import { DEFAULT_LOCK_CODE_HASH } from '@/lib/lock-script';
 import { AssetMetrics } from '@/components/asset/detail-shell';
@@ -276,7 +277,7 @@ describe('identity facts rail (ID-C6)', () => {
     );
     expect(fact('Records')).toHaveTextContent(/^Records2/);
     const counts = [...fact('Records')!.querySelectorAll('[data-note-count]')];
-    expect(counts.map((c) => c.textContent)).toEqual(['1 address', '1 profile key']);
+    expect(counts.map((c) => withoutClosingMark(c))).toEqual(['1 address', '1 profile key']);
     for (const count of counts) expect(count.firstElementChild).toHaveClass('text-text');
     // re-pinned on purpose (lane P2's follow-up, a standing cause): the sub-names and the sale are
     // two facts (one metric said "none · no"), and a name not for sale draws no sale metric

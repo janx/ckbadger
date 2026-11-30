@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { withoutClosingMark } from '@/__tests__/utils/full-text';
 import { cleanup, screen, waitFor, within } from '@testing-library/react';
 import { render } from '../utils/test-utils';
 import { phoneLines, stubLayoutWidths } from '@/__tests__/utils/phone-row';
@@ -518,7 +519,8 @@ describe('Script page · its live cells said once (polish H2)', () => {
       screen
         .getAllByRole('link', { name: /live\scells$/ })
         .filter((a) => a.getAttribute('href') === '#its-cells')
-        .map((a) => a.textContent)
+        // re-pinned (lane C6's second fix round, T2): the run's dot inside the link
+        .map((a) => withoutClosingMark(a))
     ).toEqual(['887,562 live cells']);
     const cells = document.getElementById('its-cells') as HTMLElement;
     expect(within(cells).getByRole('heading', { level: 2 })).toHaveAccessibleName('Cells live');

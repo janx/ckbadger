@@ -57,7 +57,7 @@ describe('StatusStrip', () => {
     expect(note).toHaveTextContent(/^36 confirmations$/);
     expect(note).toHaveClass('text-small', 'text-text-dim');
     // the value itself carries no ink of its own: the dd's bright
-    expect(within(dd).getByText('committed').className).not.toMatch(/text-text/);
+    expect(within(dd).getByText(fullText('committed')).className).not.toMatch(/text-text/);
   });
 
   it('from sm sets the facts in one line, 44 px apart, each a column; below sm a labelled line each', () => {

@@ -1,9 +1,11 @@
 'use client';
 
+import type { ReactNode } from 'react';
 import { Badge } from '@/components/ui/page-header';
 import { useClockText } from '@/components/ui/utc8-date';
 import type { PoolInterpretation, PoolStatus } from '@/lib/api';
 import { ageInOneUnit, CLOCK_BEHIND } from '@/lib/format-age';
+import { heldWhole, closable, closedBy } from '@/components/ui/units';
 
 /**
  * A transaction in the node's pool is a proposed transition that proof-of-work
@@ -64,19 +66,30 @@ function reasonText(reason: { code: string; detail?: string }): string {
 export function PoolInterpretationNotice({
   interpretation,
   className,
+  close,
 }: {
   interpretation?: PoolInterpretation;
   className?: string;
+  /** A run's closing mark, held to the notice's last characters (lane C6's second fix round, T2). */
+  close?: ReactNode;
 }) {
-  if (!interpretation || interpretation.status !== 'partial') return null;
-  const reasons = interpretation.reasons ?? [];
-  if (reasons.length === 0) return null;
+  const reasons = interpretation?.status === 'partial' ? (interpretation.reasons ?? []) : [];
+  if (reasons.length === 0) {
+    // a run that closes a notice it draws nothing for would lose its dot: its caller's error
+    if (close !== undefined)
+      throw new Error('PoolInterpretationNotice: a closing mark and no notice');
+    return null;
+  }
 
   return (
     <span className={className ?? 'font-mono'}>
       {/* a notice is a sentence: the warning ink at 13 px, the notice's own (the ink and size round,
           the shared lane); a caller's class places it and may set its font, never its size or ink */}
-      <span className="text-warning text-small">partial: {reasons.map(reasonText).join('; ')}</span>
+      <span className="text-warning text-small">
+        {close === undefined
+          ? `partial: ${reasons.map(reasonText).join('; ')}`
+          : closedBy(`partial: ${reasons.map(reasonText).join('; ')}`, close, true)}
+      </span>
     </span>
   );
 }
@@ -110,3 +123,8 @@ export function PoolUnavailableNotice() {
     </div>
   );
 }
+
+// short and never broken inside: a closing mark is held to it whole (lane C6's second fix round, T2)
+heldWhole(PoolStatusBadge);
+// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
+closable(PoolInterpretationNotice);

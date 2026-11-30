@@ -54,6 +54,9 @@ import {
   Separator,
   unitNode,
   unitText,
+  closable,
+  closedBy,
+  closingMark,
 } from '@/components/ui/units';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
 import { charPx } from '@/lib/type-metrics';
@@ -274,13 +277,26 @@ export function ScriptHeroFigure({ family }: { family: ScriptFamilyDetail }) {
  * (R9): "multisig 0x65980a1b…31d696", 265.2 px whole, stands on one line in the 288 px tile at
  * 640 and 284 at 1280, and is "multisig" over the 173.4 px id in the 220 px tile at 1024.
  */
-function HolderName({ custody, size }: { custody: ScriptCustodyApi; size: ShortSize }) {
+function HolderName({
+  custody,
+  size,
+  close,
+}: {
+  custody: ScriptCustodyApi;
+  size: ShortSize;
+  /** A run's closing mark, held to the name's last characters (lane C6's second fix round, T2). */
+  close?: ReactNode;
+}) {
   const { label, id } = holderParts(custody, size);
   return id === null ? (
-    <>{label}</>
+    <>{close === undefined ? label : closedBy(label, close, true)}</>
   ) : (
     <>
-      {label} <NoBreak>{id}</NoBreak>
+      {label}{' '}
+      <NoBreak>
+        {id}
+        {close !== undefined && closingMark(close)}
+      </NoBreak>
     </>
   );
 }
@@ -1134,3 +1150,6 @@ export function blockLink(block: number): ReactNode {
     </Link>
   );
 }
+
+// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
+closable(HolderName);

@@ -10,7 +10,7 @@ import producerDetail from '../fixtures/fiber-open-detail.json';
 import producerEvidence from '../fixtures/fiber-evidence-open.json';
 import c07e from '../fixtures/fiber-channel-c07e.json';
 import twoParties from '../fixtures/fiber-open.json';
-import { fullText } from '@/__tests__/utils/full-text';
+import { fullText, withoutClosingMark } from '@/__tests__/utils/full-text';
 import { MEASURE_CHARS } from '@/lib/type-metrics';
 
 // The steps' reads are the step's, mocked away with it: the board's wait for them (polish
@@ -471,8 +471,8 @@ describe('FiberChannelBoard', () => {
       'one step so far'
     );
     expect(screen.getByTestId('step-1')).toHaveTextContent(/Still open after/);
-    const amounts = Array.from(document.querySelectorAll('[data-ckb-amount]')).map(
-      (el) => el.textContent
+    const amounts = Array.from(document.querySelectorAll('[data-ckb-amount]')).map((el) =>
+      withoutClosingMark(el)
     );
     expect(amounts).toEqual(expect.arrayContaining(['1,000 CKB', '699 CKB', '+301 CKB']));
     const tier1 = container.querySelector('[data-tier="1"]') as HTMLElement;
@@ -598,7 +598,9 @@ describe('FiberChannelBoard', () => {
     const section = within(tier1).getByRole('heading', { name: 'Opening transaction, per party' })
       .parentElement!.parentElement!;
     const flows = (kind: string) =>
-      Array.from(section.querySelectorAll(`[data-flow="${kind}"]`)).map((el) => el.textContent);
+      Array.from(section.querySelectorAll(`[data-flow="${kind}"]`)).map((el) =>
+        withoutClosingMark(el)
+      );
     // the API's openingPartyFlows; re-pinned on purpose (polish lane L, 6.1; ruling 4: at most one
     // exact amount in a page's tier 1): the summary form, each exact in its title (it was exact)
     expect(flows('in')).toEqual(['in 1,500 CKB', 'in 1,500 CKB']);

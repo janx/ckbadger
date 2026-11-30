@@ -22,7 +22,7 @@ import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
 import { ShortId } from '@/components/ui/short-id';
 import { formatCount } from '@/lib/format-count';
 import { NoBreak } from '@/components/ui/no-break';
-import { Facts, NoteCount, Separator, unitNode } from '@/components/ui/units';
+import { Facts, NoteCount, Separator, unitNode, wrapsLast } from '@/components/ui/units';
 import type { LedeStates } from '@/components/identity/identity-header';
 import { FigureTrack, figureShares, type FigureBarPart } from '@/components/ui/figure-bar';
 import { versionFree } from '@/lib/held-point';
@@ -850,3 +850,7 @@ export function IdentitySummary({
     </p>
   );
 }
+
+// draws its children last, as given: a closing mark goes after its last child (lane C6's second
+// fix round, T2)
+wrapsLast(V);

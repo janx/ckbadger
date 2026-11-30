@@ -102,9 +102,11 @@ describe('Facts: a separated run written as JSX', () => {
       </p>
     );
     expect(items(container)).toEqual(['2026-11-29 ·', 'held 1 CKB ·', 'last']);
-    // the dot after an element: a plain space and the mark in one run at the box's end
+    // re-pinned (lane C6's second fix round, T2): the dot after an element goes inside it, held to
+    // its last characters (a date a unit: the dot inside the unit)
     const first = container.querySelector('[data-fact]')!;
-    expect(first.lastElementChild).toHaveAttribute('data-separator');
+    expect(first.querySelector('b')!.textContent).toBe('2026-11-29 ·');
+    expect(first.lastElementChild!.tagName).toBe('B');
   });
 
   it('holds the dot to the last character where an item ends in text', () => {
@@ -261,6 +263,78 @@ describe('Facts: a separated run written as JSX', () => {
     const hex = container.querySelector('.\\[overflow-wrap\\:anywhere\\]')!;
     expect(hex.querySelector('[data-separator]')!.textContent).toBe('7 ·');
     expect(hex.textContent).toBe('0x3ac41c0fc107 ·');
+  });
+
+  // lane C6's second fix round, T2 (READ-C6-FIX): Chrome parts a mark from an inline box before
+  // it, so a dot never follows a box: it goes inside the item's LAST box, whatever wraps it (a
+  // run in a link, a button's words, a label held to its value, a count), held to the last
+  // characters there; an element whose end the helper cannot see is refused, never drawn in the
+  // form that can part
+  const lastMark = (root: Element) => {
+    const marks = [...root.querySelectorAll('[data-separator]')];
+    return marks[marks.length - 1];
+  };
+  it('closes a run nested in a link inside the run’s last box', () => {
+    const { container } = render(
+      <p>
+        <Facts>
+          also named as{' '}
+          <a href="#x">
+            <Facts>
+              data1
+              <Separator /> 0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8
+            </Facts>
+          </a>
+          <Separator /> 3 live cells
+        </Facts>
+      </p>
+    );
+    const mark = lastMark(container.querySelector('a')!)!;
+    expect(mark).toBeTruthy();
+    expect(mark.closest('[data-fact]')!.textContent).toMatch(/a3cce8 ·$/);
+    expect(container.textContent!.replace(/\u00a0/g, ' ')).toBe(
+      'also named as data1 · 0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8 · 3 live cells'
+    );
+  });
+
+  it('closes a button’s words inside the button, and a label held to its value inside the hold', () => {
+    const button = render(
+      <p>
+        <Facts>
+          <button type="button">
+            runs in <span>4 inputs: 0 to 3 → 4 outputs: 0 to 3</span>
+          </button>
+          <Separator /> reads witness #0
+        </Facts>
+      </p>
+    ).container;
+    expect(lastMark(button)!.closest('button')).not.toBeNull();
+    expect(button.querySelector('button')!.textContent!.replace(/\u00a0/g, ' ')).toBe(
+      'runs in 4 inputs: 0 to 3 → 4 outputs: 0 to 3 ·'
+    );
+    const hold = render(
+      <p>{factList([labelled('Occupied by scripts', <b>1,234 CKB</b>), 'Others 2%'])}</p>
+    ).container;
+    expect(lastMark(hold)!.closest('[data-fact-hold]')).not.toBeNull();
+    expect(hold.querySelector('[data-fact-hold]')!.textContent!.replace(/\u00a0/g, ' ')).toBe(
+      'scripts 1,234 CKB ·'
+    );
+  });
+
+  it('refuses an element whose end it cannot see, naming it', () => {
+    function Badge() {
+      return <span className="inline-flex border">tier</span>;
+    }
+    expect(() =>
+      render(
+        <p>
+          <Facts>
+            a <Badge />
+            <Separator /> b
+          </Facts>
+        </p>
+      )
+    ).toThrow(/Badge/);
   });
 
   it('is one child of a flex or grid parent, never loose items and dots (S2)', () => {

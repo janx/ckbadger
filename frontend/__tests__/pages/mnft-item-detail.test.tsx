@@ -1,4 +1,4 @@
-import { fullText } from '@/__tests__/utils/full-text';
+import { fullText, withoutClosingMark } from '@/__tests__/utils/full-text';
 import { JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -191,7 +191,7 @@ describe('MnftItemDetailPage', () => {
     const held = (await within(rail).findByText('CKB held in its cell')).parentElement!;
     const value = held.querySelector<HTMLElement>('[data-metric-value] [data-ckb-amount]')!;
     expect(value).toHaveAttribute('data-form', 'exact');
-    expect(value.textContent!.replace(/\s+/g, ' ')).toBe('1,000 CKB');
+    expect(withoutClosingMark(value)).toBe('1,000 CKB');
     const parts = [
       ...held.querySelectorAll<HTMLElement>('[data-role="metric-note"] [data-ckb-amount]'),
     ];

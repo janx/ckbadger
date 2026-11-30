@@ -13,7 +13,7 @@ import ownerUnderSaleLockCodeNoSale from '@/__tests__/fixtures/dotcell/owner-und
 import { mockItemReads, dotcellItem, emptyPage } from '@/__tests__/utils/item-read-fixtures';
 import { dotcellProtocolProducer as evidence } from '@/__tests__/msw/fixtures/item-producer';
 import { expectPrompt } from '@/__tests__/utils/prompt-heading';
-import { fullText } from '@/__tests__/utils/full-text';
+import { fullText, withoutClosingMark } from '@/__tests__/utils/full-text';
 import { JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
 import { pagedRead } from '@/__tests__/utils/paged-read';
 import { itemActivityFeedProducer } from '@/__tests__/msw/fixtures/item-producer';
@@ -74,7 +74,7 @@ it('draws its Owner fact as every identity page’s owner line: an Address at th
   const owner = within(facts).getByText('Owner', { selector: 'dt' }).parentElement!;
   const link = within(owner).getByRole('link');
   expect(link).toHaveAttribute('href', `/mainnet/address/${address}`);
-  expect(link).toHaveTextContent(new RegExp(`^ckb1…${address.slice(-8)}$`));
+  expect(withoutClosingMark(link)).toMatch(new RegExp(`^ckb1…${address.slice(-8)}$`));
   // the key look, through the Address renderer: the bright ink, the body step, the mono face
   expect(link).toHaveClass('text-text-bright', 'text-body', 'font-mono');
 });

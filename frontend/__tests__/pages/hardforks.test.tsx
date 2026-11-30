@@ -188,7 +188,8 @@ describe('HardforksPage', () => {
     expect(
       [...line.querySelectorAll('[data-fact]')].map((f) => f.textContent!.replace(/\u00a0/g, ' '))
     ).toEqual(['epoch 5,414 ·', 'block #8,775,638 ·', '2022-05-10']);
-    expect(block.querySelector('[data-fact-hold]')!.textContent).toBe('block #8,775,638');
+    // re-pinned (lane C6's second fix round, T2): the dot inside the hold, after its value
+    expect(block.querySelector('[data-fact-hold]')!.textContent).toBe('block #8,775,638 ·');
     expect(screen.getByRole('link', { name: 'CKB2023 overview ↗' })).toHaveAttribute(
       'href',
       'https://example.com/ckb2023'

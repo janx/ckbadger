@@ -1,5 +1,5 @@
 'use client';
-import { useId, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type Ref, type ReactNode } from 'react';
 import Link from '@/components/ui/link';
 import { ClassMark } from '@/components/ui/class-mark';
 import { CompositionBadge } from '@/components/ui/composition-mark';
@@ -15,7 +15,7 @@ import type { GlobalActivity, ParticipantInfo } from '@/lib/api';
 import { CLASS_COLORS, FLOW_COLORS, type AssetClass } from '@/lib/design-tokens';
 import { itemDeltaHref } from '@/lib/detail-routes';
 import { formatCount } from '@/lib/format-count';
-import { unitNode } from '@/components/ui/units';
+import { unitNode, closable, closedBy } from '@/components/ui/units';
 import {
   daoStepsOf,
   type DaoStep,
@@ -224,20 +224,43 @@ function assetHref(asset: FlowAsset, at: string): string | null {
  * of 2026-11-26: the transaction page's one exact amount is its fee; polish lane L, 6.1: the ends
  * were the column form, a token's the exact form); an object or identity moves whole, so none.
  */
-function Amount({ asset, amount, size }: { asset: FlowAsset; amount: bigint; size: ShortSize }) {
+function Amount({
+  asset,
+  amount,
+  size,
+  close,
+}: {
+  asset: FlowAsset;
+  amount: bigint;
+  size: ShortSize;
+  /** A run's closing mark, inside the amount's last box (lane C6's second fix round, T2). */
+  close?: ReactNode;
+}) {
   if (asset.kind === 'ckb' || asset.kind === 'dao-deposit' || asset.kind === 'dao-request')
-    return <CkbAmount form="summary" shannons={amount} signed={false} tone="plain" />;
-  if (asset.kind !== 'token') return null;
+    return <CkbAmount form="summary" shannons={amount} signed={false} tone="plain" close={close} />;
+  if (asset.kind !== 'token') {
+    if (close !== undefined) throw new Error(`a closing mark after no amount (${asset.kind})`);
+    return null;
+  }
   const decimals = asset.item.decimals ?? null;
   // A token without known decimals is written in raw units and marked so; its name stays on the
   // plate, so a long hash never wraps a 40 px end onto a second line.
   return (
     <span className="text-text-bright tabular-nums">
-      <TokenAmount form="summary" amount={amount.toString()} decimals={decimals} />
+      <TokenAmount
+        form="summary"
+        amount={amount.toString()}
+        decimals={decimals}
+        close={decimals === null ? close : undefined}
+      />
       {decimals !== null && (
         <>
           {' '}
-          <span className="text-text-dim text-meta">{assetName(asset, size)}</span>
+          <span className="text-text-dim text-meta">
+            {close === undefined
+              ? assetName(asset, size)
+              : closedBy(assetName(asset, size), close, true)}
+          </span>
         </>
       )}
     </span>
@@ -1272,3 +1295,6 @@ function NoChange({ parties, size }: { parties: readonly ParticipantInfo[]; size
     </div>
   );
 }
+
+// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
+closable(Amount);

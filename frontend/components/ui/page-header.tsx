@@ -2,6 +2,7 @@
 
 import { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
+import { heldWhole } from '@/components/ui/units';
 
 interface BadgeProps {
   children: ReactNode;
@@ -32,3 +33,6 @@ export function Badge({ children, variant = 'gray', className }: BadgeProps) {
     </span>
   );
 }
+
+// short and never broken inside: a closing mark is held to it whole (lane C6's second fix round, T2)
+heldWhole(Badge);

@@ -40,7 +40,15 @@ import { u64Hex } from '@/lib/hex-bytes';
 import { BOARD_INKS, inkStyle } from '@/lib/design-tokens';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { ShortId } from '@/components/ui/short-id';
-import { factList, Facts, Separator, unitNode, unitText } from '@/components/ui/units';
+import {
+  factList,
+  Facts,
+  Separator,
+  unitNode,
+  unitText,
+  closable,
+  markInside,
+} from '@/components/ui/units';
 
 type Party = FiberChannel['observedParties'][number];
 
@@ -98,13 +106,33 @@ const partyId = (party: Party) =>
  * A party in a sentence or a row, at the row size: a link inside the line (`inline`) by default,
  * or the row's key where it heads a row of the party's figures.
  */
-function PartyLink({ party, look = 'inline' }: { party: Party; look?: LinkLook }) {
+function PartyLink({
+  party,
+  look = 'inline',
+  close,
+}: {
+  party: Party;
+  look?: LinkLook;
+  /** A run's closing mark, inside it, held to its last characters (lane C6's second fix round, T2). */
+  close?: ReactNode;
+}) {
   return party.address ? (
     <Link href={`/address/${party.address}`} look={look}>
-      <ShortId value={party.address} kind="address" size="row" />
+      <ShortId
+        value={party.address}
+        kind="address"
+        size="row"
+        close={close === undefined ? undefined : markInside(close)}
+      />
     </Link>
   ) : (
-    <ShortId title={party.lockScriptHash} value={party.lockScriptHash} kind="hash" size="row" />
+    <ShortId
+      title={party.lockScriptHash}
+      value={party.lockScriptHash}
+      kind="hash"
+      size="row"
+      close={close}
+    />
   );
 }
 
@@ -1211,3 +1239,7 @@ export function FiberChannelBoard({ channel, evidence, evidenceError, token }: P
     </div>
   );
 }
+
+// a closing mark after it goes inside it, held to its last characters (`close`; lane C6's second
+// fix round, T2)
+closable(PartyLink);

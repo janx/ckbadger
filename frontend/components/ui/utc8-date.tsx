@@ -1,10 +1,11 @@
 'use client';
 
-import { useSyncExternalStore } from 'react';
+import { useSyncExternalStore, type ReactNode } from 'react';
 import { NoBreak } from '@/components/ui/no-break';
 import { clockNow, subscribeClock } from '@/lib/clock';
 import { CLOCK_BEHIND } from '@/lib/format-age';
 import { cn, formatTimeAgo, formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
+import { closable, closedBy, closingMark } from '@/components/ui/units';
 
 /**
  * A chain time as its UTC+8 date, the relative age its hover (consistency C3 and lane P): the form
@@ -15,9 +16,12 @@ import { cn, formatTimeAgo, formatUtc8Date, formatUtc8DateTime } from '@/lib/uti
 export function Utc8Date({
   timestamp,
   className,
+  close,
 }: {
   timestamp: string | number;
   className?: string;
+  /** A run's closing mark, inside it, held to its last characters (lane C6's second fix round, T2). */
+  close?: ReactNode;
 }) {
   // the hover's age reads the page's one clock, as every age does (the review's item H)
   const age = useAge(timestamp);
@@ -26,6 +30,7 @@ export function Utc8Date({
       <time className={className} title={age}>
         {formatUtc8Date(timestamp)}
       </time>
+      {close !== undefined && closingMark(close)}
     </NoBreak>
   );
 }
@@ -39,6 +44,7 @@ export function Utc8DateTime({
   className,
   title,
   dateTime,
+  close,
 }: {
   timestamp: string | number | Date;
   className?: string;
@@ -46,12 +52,15 @@ export function Utc8DateTime({
   title?: string;
   /** The machine-readable time, when the page states it. */
   dateTime?: string;
+  /** A run's closing mark, inside it, held to its last characters (lane C6's second fix round, T2). */
+  close?: ReactNode;
 }) {
   return (
     <NoBreak>
       <time className={className} title={title} dateTime={dateTime}>
         {formatUtc8DateTime(timestamp)}
       </time>
+      {close !== undefined && closingMark(close)}
     </NoBreak>
   );
 }
@@ -69,13 +78,22 @@ export function Utc8DateTime({
  * held the sentence on one 335.4 px line in a 301.5 px line (review fb-logic 2); a caller holds
  * its own figures as units (`NoBreak`) and never a run around this one.
  */
-export function Utc8Age({ timestamp, className }: { timestamp: string; className?: string }) {
+export function Utc8Age({
+  timestamp,
+  className,
+  close,
+}: {
+  timestamp: string;
+  className?: string;
+  /** A run's closing mark, inside it, held to its last characters (lane C6's second fix round, T2). */
+  close?: ReactNode;
+}) {
   const age = useAge(timestamp);
   const title = formatUtc8DateTime(timestamp);
   if (age === CLOCK_BEHIND)
     return (
       <time className={cn(className, 'whitespace-normal')} title={title}>
-        {age}
+        {close === undefined ? age : closedBy(age, close, true)}
       </time>
     );
   return (
@@ -83,6 +101,7 @@ export function Utc8Age({ timestamp, className }: { timestamp: string; className
       <time className={className} title={title}>
         {age}
       </time>
+      {close !== undefined && closingMark(close)}
     </NoBreak>
   );
 }
@@ -112,8 +131,10 @@ export function useAge(timestamp: string | number): string {
  * bare text: no element of its own, so the line it stands in is laid out as before; only it
  * renders again as the clock moves, never the page around it (lane E4).
  */
-export function ClockText({ text }: { text: (now: number) => string }) {
-  return <>{useClockText(text)}</>;
+export function ClockText({ text, close }: { text: (now: number) => string; close?: ReactNode }) {
+  const words = useClockText(text);
+  // a run's closing mark held to the words' last characters (lane C6's second fix round, T2)
+  return <>{close === undefined ? words : closedBy(words, close, true)}</>;
 }
 
 /**
@@ -126,3 +147,10 @@ export function useClockTime(text: (now: number) => string): number {
   useClockText(text);
   return clockNow();
 }
+
+// a closing mark after it goes inside it, held to its last characters (`close`; lane C6's second
+// fix round, T2)
+closable(Utc8DateTime);
+closable(Utc8Date);
+closable(ClockText);
+closable(Utc8Age);
