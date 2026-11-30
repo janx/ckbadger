@@ -2032,10 +2032,13 @@ fn script_version_to_detail_response(
     })
 }
 
+/// The deployment history of `family_versions`: each version's code cells as deployments
+/// (`deployments`, [`script_version_deployments`], in the order of `family_versions`). A marker
+/// names no script: the history reads nothing of a version's family (lane I6B fix round, R6).
 fn script_history(
     state: &AppState,
     family_versions: &[(Vec<u8>, ckbadger_store::types::ScriptVersionInfo)],
-    versions: &[ScriptVersionDetailResponse],
+    deployments: &[&[ScriptVersionDeploymentResponse]],
 ) -> Result<Vec<ScriptHistoryMarkerResponse>, ApiRouteError> {
     fn calendar(state: &AppState, block_number: i64) -> Result<(i64, String), ApiRouteError> {
         let header = state
@@ -2057,19 +2060,29 @@ fn script_history(
             .to_string();
         Ok((header.chain_time_ms, indexed_day))
     }
+    if family_versions.len() != deployments.len() {
+        return Err(ApiError::internal(format!(
+            "script history: {} versions but the deployments of {}",
+            family_versions.len(),
+            deployments.len()
+        )));
+    }
     let mut history = Vec::new();
-    for ((version_hash, info), response) in family_versions.iter().zip(versions) {
-        if response.version_hash != format!("0x{}", hex::encode(version_hash)) {
+    for ((version_hash, info), deployments) in family_versions.iter().zip(deployments) {
+        let version_hex = format!("0x{}", hex::encode(version_hash));
+        if let Some(other) = deployments
+            .iter()
+            .find(|deployment| deployment.data_reference_hash != version_hex)
+        {
             return Err(ApiError::internal(format!(
-                "version response order mismatch for 0x{}",
-                hex::encode(version_hash)
+                "script history: the deployments of version {version_hex} hold a code cell of {}",
+                other.data_reference_hash
             )));
         }
         // The version's code cells as the Type ID entry reading reads them
         // (polish lane H3, fix rounds: one reading for this route and
         // `/hardforks`, `utils::type_id_entries`; each asks its own question).
-        let candidates = response
-            .deployments
+        let candidates = deployments
             .iter()
             .map(|deployment| {
                 let decode = |hex_hash: &str| {
@@ -2109,7 +2122,7 @@ fn script_history(
                 })
             })
             .collect::<Result<Vec<_>, ApiRouteError>>()?;
-        for (deployment, candidate) in response.deployments.iter().zip(&candidates) {
+        for (deployment, candidate) in deployments.iter().zip(&candidates) {
             let mut references: Vec<(String, String)> = Vec::new();
             if let Some(type_hash) = &deployment.type_reference_hash {
                 // a "deployed by type" marker: every code cell one of the
@@ -2149,7 +2162,7 @@ fn script_history(
                 history.push(ScriptHistoryMarkerResponse {
                     reference_hash: reference_hash.clone(),
                     hash_type: hash_type.clone(),
-                    version_hash: Some(response.version_hash.clone()),
+                    version_hash: Some(version_hex.clone()),
                     event: "deployed".to_string(),
                     block_number: deployment.created_at_block,
                     tx_index: Some(tx_index),
@@ -2184,7 +2197,7 @@ fn script_history(
                     history.push(ScriptHistoryMarkerResponse {
                         reference_hash,
                         hash_type,
-                        version_hash: Some(response.version_hash.clone()),
+                        version_hash: Some(version_hex.clone()),
                         event: "consumed".to_string(),
                         block_number,
                         tx_index: Some(consumed_tx_index),
@@ -2212,38 +2225,11 @@ fn script_history(
     Ok(history)
 }
 
-/// `families`: every family row, read once for the request; a version's row
-/// is its family's (`None` for a version with no family).
-fn script_history_for_versions(
-    state: &Arc<AppState>,
-    family_versions: &[(Vec<u8>, ckbadger_store::types::ScriptVersionInfo)],
-    families: &HashMap<String, ckbadger_store::types::ScriptFamilyInfo>,
-    references: &mut HashMap<Vec<u8>, Vec<ScriptObservedReferenceResponse>>,
-) -> Result<Vec<ScriptHistoryMarkerResponse>, ApiRouteError> {
-    let cells = versions_code_cells(
-        state,
-        &family_versions
-            .iter()
-            .map(|(hash, _)| hash.as_slice())
-            .collect::<Vec<_>>(),
-    )?;
-    let versions = family_versions
-        .iter()
-        .zip(cells)
-        .map(|((hash, info), cells)| {
-            let refs = references.remove(hash).unwrap_or_default();
-            let family = info
-                .family_id
-                .as_deref()
-                .and_then(|family_id| families.get(family_id));
-            script_version_to_detail_response(state, hash, info, family, refs, cells)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    script_history(state, family_versions, &versions)
-}
-
 /// Exact observed Type ID chronology, independent of imported family membership.
-/// Unregistered binaries and family changes remain visible as chain facts.
+/// Unregistered binaries and family changes remain visible as chain facts. It
+/// reads what its markers hold (lane I6B fix round, R6): the versions, each
+/// version's code cells and their deployments; nothing of a family (no family
+/// row, no words), nor a version's totals or first deployment.
 pub(crate) fn script_type_id_history(
     state: &Arc<AppState>,
     reference_hash: &[u8],
@@ -2253,14 +2239,23 @@ pub(crate) fn script_type_id_history(
         .list_script_versions()
         .map_err(|error| ApiError::internal(format!("Type ID history versions: {error}")))?;
     let versions = observed_type_id_versions(versions, reference_hash);
-    let families: HashMap<String, ckbadger_store::types::ScriptFamilyInfo> = state
-        .store
-        .list_script_families()
-        .map_err(|error| ApiError::internal(format!("Type ID history families: {error}")))?
-        .into_iter()
-        .collect();
-    let mut references = HashMap::new();
-    let history = script_history_for_versions(state, &versions, &families, &mut references)?;
+    let cells = versions_code_cells(
+        state,
+        &versions
+            .iter()
+            .map(|(hash, _)| hash.as_slice())
+            .collect::<Vec<_>>(),
+    )?;
+    let deployments = versions
+        .iter()
+        .zip(&cells)
+        .map(|((hash, _), cells)| script_version_deployments(state, hash, cells))
+        .collect::<Result<Vec<_>, _>>()?;
+    let history = script_history(
+        state,
+        &versions,
+        &deployments.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+    )?;
     let reference = format!("0x{}", hex::encode(reference_hash));
     Ok(history
         .into_iter()
@@ -3064,7 +3059,14 @@ async fn get_script(
         })
         .collect::<Result<Vec<_>, _>>()?;
 
-    let history = script_history(&state, &family_versions, &versions)?;
+    let history = script_history(
+        &state,
+        &family_versions,
+        &versions
+            .iter()
+            .map(|version| version.deployments.as_slice())
+            .collect::<Vec<_>>(),
+    )?;
 
     versions.sort_by(|left, right| {
         match (
