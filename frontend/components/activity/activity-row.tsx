@@ -56,12 +56,13 @@ import { CompositionBadge } from '@/components/ui/composition-mark';
 import type { ActivityBody } from '@/lib/activity-classify';
 import type { CompositionTier } from '@/lib/asset-utils';
 import type { AssetClass } from '@/lib/design-tokens';
-import { cn, formatTimeAgo } from '@/lib/utils';
+import { cn, formatDurationMs, formatTimeAgo } from '@/lib/utils';
 import { ckbAmountText } from '@/lib/amount-form';
 import { formatBlockNumber } from '@/lib/format-block';
 import { useClockText, Utc8Age, Utc8Date } from '@/components/ui/utc8-date';
 import { FoldToggle } from '@/components/ui/fold-toggle';
 import { unitNode } from '@/components/ui/units';
+import { NoBreak } from '@/components/ui/no-break';
 import { ShortId } from '@/components/ui/short-id';
 import { ROW_LINE_PX, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
 import { WIDEST_AGE, WIDEST_BLOCK_NUMBER, WIDEST_TX_VALUE_SUMMARY } from '@/lib/list-bounds';
@@ -2065,7 +2066,9 @@ export function activityTitleText(
  *
  * A feed that opens no run in place (the home feed, polish ruling 2: `ActivityRuns`'s `onward`)
  * gives `onward` instead: the count is a way onward to the whole list ("17 transactions →"), where
- * the same run stands folded by the same rule and opens; the run here is never open.
+ * the same run stands folded by the same rule and opens; the run here is never open. There a kind
+ * said once whose rows go on past the read says the read's window (`windowMs`, lane A6): "247
+ * transactions in 56m 7s →".
  */
 export function FoldedActivityRow({
   rows,
@@ -2077,6 +2080,7 @@ export function FoldedActivityRow({
   className,
   fresh = false,
   final,
+  windowMs,
   ...way
 }: {
   /** The run, newest first: at least two committed rows. */
@@ -2105,6 +2109,14 @@ export function FoldedActivityRow({
    * older rows are unread (the next row may continue it), whose counts say "so far".
    */
   final: boolean;
+  /**
+   * The window its counts are of, in milliseconds (`readWindowMs`): given for a kind said once
+   * whose rows go on past the read (the home feed, lane A6, the owner's ruling on board 11's ask 1
+   * as recommended), which counts every row of its key read, from the oldest row read to the
+   * newest. Its counts say it, "247 transactions in 56m 7s", in place of "so far": with the window
+   * said they are whole, of it. Only on a run that is not final, on a feed that goes onward.
+   */
+  windowMs?: number;
 } & (
   | {
       open: boolean;
@@ -2139,6 +2151,10 @@ export function FoldedActivityRow({
     // every committed transaction but a cellbase has an input: "0 senders" cannot be
     if (senders < 1) throw new Error(`transaction ${first.txHash}: a folded run names no sender`);
   }
+  if (windowMs !== undefined && (final || !('onward' in way)))
+    throw new Error(
+      `transaction ${first.txHash}: a run's window is said of a run that goes on past the read, on a feed that goes onward`
+    );
   const [namesOpen, setNamesOpen] = useState(false);
   const namesId = useId();
   // the script code is the same on every row of a run: the first row's recognised codes and calls,
@@ -2151,14 +2167,23 @@ export function FoldedActivityRow({
     false,
     true
   );
-  // a count of what is read, older rows unread, is not final, and says so (the lead's finding)
-  const soFar = final ? '' : ' so far';
+  // a count of what is read, older rows unread, is not final, and says so (the lead's finding);
+  // a count with its window says which rows it is of, whole (lane A6)
+  const soFar = final || windowMs !== undefined ? '' : ' so far';
   const transactions = `${formatCount(rows.length, 'transaction')}${soFar}`;
   const toggle =
     'onward' in way ? (
-      // the count, a way onward to the list where the run opens: "17 transactions →"
+      // the count, a way onward to the list where the run opens: "17 transactions →"; with its
+      // window, "247 transactions in 56m 7s →", the window one unit ("in" with its span) in the
+      // site's one duration form (format-age's: two largest units, cut)
       <Link href={way.onward} look="onward" data-role="run-onward">
         {unitNode(transactions)}
+        {windowMs !== undefined && (
+          <>
+            {' '}
+            <NoBreak data-role="run-window">in {formatDurationMs(windowMs)}</NoBreak>
+          </>
+        )}
       </Link>
     ) : (
       <FoldToggle
@@ -2196,7 +2221,7 @@ export function FoldedActivityRow({
             (the indexer's per-participant input flag, the senders bit of every party's tags in the
             route's `partyIds`; `runSenders` counts them, each once). A run of cellbases has none and says no count. This is the one
             place that writes it. Like the transactions', its count says "so far" while older rows
-            are unread (the lead's finding). */}
+            are unread (the lead's finding), and is of the window where the run says one (lane A6). */}
         <Dotted
           parts={[
             toggle,

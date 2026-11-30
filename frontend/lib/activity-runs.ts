@@ -55,7 +55,9 @@
  * rows of the latest it read (the owner's ruling on ask 3 of the polish review, 2026-11-27: the
  * routine calls and the transfers alternate on chain, so its rows said one sentence three or four
  * times). There one kind of routine activity is one run, every row of its key among the rows read,
- * standing where its newest stands; the key is the same five points. Every other row is as it is
+ * standing where its newest stands; the key is the same five points. While older rows stand past
+ * the read, such a run's counts are of the read's window, which its row says (`readWindowMs`, lane
+ * A6). Every other row is as it is
  * (ruling 2: this rule): a row that only moved CKB (`movesOnlyCkb`) is no routine kind, so it folds
  * with its neighbours only, in its place.
  *
@@ -161,6 +163,34 @@ export function runSenders(subjects: readonly RunSubject[]): number {
       );
   }
   return ids.size;
+}
+
+/**
+ * The window of the rows a feed read, newest first (lane A6, the owner's ruling on board 11's ask 1,
+ * as recommended): from the oldest row's block time to the newest row's, in milliseconds, exact. A
+ * kind said once counts every row of its key among the rows read, so while older rows stand past
+ * them its counts are of this window and no other: its row says it ("247 transactions in 56m 7s").
+ * Read from the two rows' own times, never estimated. A row with no block time (one still in the
+ * pool) has no place in a window, and an oldest row newer than the newest is no read: both refused,
+ * naming the row.
+ */
+export function readWindowMs(
+  newest: { txHash: string; timestamp: string | null },
+  oldest: { txHash: string; timestamp: string | null }
+): number {
+  const time = (row: typeof newest, which: string) => {
+    if (row.timestamp === null || !/^\d+$/.test(row.timestamp))
+      throw new Error(
+        `transaction ${row.txHash}: the ${which} row read has no block time (${String(row.timestamp)}), so the window its count is taken over cannot be said`
+      );
+    return Number(row.timestamp);
+  };
+  const span = time(newest, 'newest') - time(oldest, 'oldest');
+  if (span < 0)
+    throw new Error(
+      `transaction ${oldest.txHash}: the oldest row read is ${-span} ms newer than the newest, ${newest.txHash}`
+    );
+  return span;
 }
 
 /**

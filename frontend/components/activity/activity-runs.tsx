@@ -5,7 +5,14 @@ import {
   rowReadFails,
   type ActivityRowData,
 } from '@/components/activity/activity-row';
-import { foldRuns, runKey, runSenders, runTokens, type RunSubject } from '@/lib/activity-runs';
+import {
+  foldRuns,
+  readWindowMs,
+  runKey,
+  runSenders,
+  runTokens,
+  type RunSubject,
+} from '@/lib/activity-runs';
 import { readable } from '@/components/activity-event-row';
 import { sentField } from '@/lib/api-fields';
 import { classifyActivity } from '@/lib/activity-classify';
@@ -171,7 +178,8 @@ export function ActivityRuns({
   /**
    * Whether rows older than the last given are unread (a next page, the stream's older pages): the
    * last run of the rows given is then not final, the next row may continue it, and its counts
-   * say "so far" (the lead's finding, the exactness lane's B9). Every feed that folds says it.
+   * say "so far" (the lead's finding, the exactness lane's B9). Every feed that folds says it. A
+   * kind said once (`saidOnce`) says the rows' window instead (lane A6).
    */
   more: boolean;
   age?: boolean;
@@ -196,8 +204,10 @@ export function ActivityRuns({
    * of the polish review, 2026-11-27); every other row folds with its neighbours. A kind said once
    * is one run, which counts every row of its key given and stands where its newest stands. Its
    * rows do not stand together in time, so it never opens in place: such a feed goes `onward`. And
-   * it may go on in the rows older than the given wherever its rows stand, so with `more` it says
-   * "so far".
+   * it may go on in the rows older than the given wherever its rows stand, so with `more` its counts
+   * are of the rows given, from the oldest's block time to the newest's: it says that window
+   * (`readWindowMs`, lane A6, the owner's ruling on board 11's ask 1 as recommended: "87
+   * transactions in 56 min"), in place of "so far".
    */
   saidOnce?: (subject: RunSubject) => boolean;
 }) {
@@ -278,6 +288,11 @@ export function ActivityRuns({
             className={lead.className}
             fresh={run.some((r) => r.fresh)}
             final={!goesOn(run)}
+            // a kind said once, older rows unread: its counts are of the rows given, whose window
+            // it says (lane A6); read inside the run's boundary, so a row with no time fails here
+            windowMs={
+              more && once(lead) ? readWindowMs(rows[0].activity, lastRow.activity) : undefined
+            }
             {...(onward === undefined
               ? { open: isOpen, controls: listId, onToggle: () => toggle(run, isOpen) }
               : { onward })}

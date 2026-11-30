@@ -72,7 +72,9 @@ const TABS: (Tab<FeedTab> & { viewAll: string })[] = [
  *
  * The activity tab folds the same activity by the one rule (`ActivityRuns`; ruling 2) and says a
  * routine kind once (ruling on ask 3): a routine kind's runs among the FEED_READ rows read are one
- * row, which counts all its rows read and stands where its newest stands; a row that only moved CKB
+ * row, which counts all its rows read and stands where its newest stands, and where older rows
+ * stand past the read says the read's window its count is of ("247 transactions in 56m 7s", lane
+ * A6, the owner's ruling on board 11's ask 1 as recommended); a row that only moved CKB
  * (`movesOnlyCkb`) is no routine kind and is as it is: it folds with its neighbours only, in its
  * place, and a lone one is drawn whole, who moved how much. It draws the first FEED_ROWS. A run's
  * count goes on to /activities rather than opening here: the feed keeps its rows beside the day's
@@ -173,7 +175,8 @@ function ActivityRunList({
         // row that only moved CKB is no routine kind, and folds with its neighbours only
         saidOnce={routine}
         // the route answers every row it was asked for while older ones stand: then a run of any
-        // kind may go on past them, and every run's counts say so far
+        // kind may go on past them; a routine kind's counts are of the read's window, which its
+        // row says (lane A6), and a run of transfers at the read's end says so far
         more={read.length === FEED_READ}
         rows={read.map((activity) => ({
           key: activity.txHash,

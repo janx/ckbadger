@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest';
 import {
   foldRuns,
   movesOnlyCkb,
+  readWindowMs,
   runKey,
   runSenders,
   runTokens,
@@ -605,5 +606,36 @@ describe('the rule on the live feeds', () => {
       for (const a of feeds[feed])
         expect(a.recognizedTypes.map((t) => t.scriptName)).toEqual([name]);
     }
+  });
+});
+
+// Lane A6 (the owner's ruling on board 11's ask 1, as recommended): a kind said once counts every
+// row of its key among the rows read, so while older rows stand past the read its count is of the
+// read's window, which its row now says. The window is a fact of the read, exact: from the oldest
+// row's block time to the newest's, in milliseconds; never an estimate.
+describe('readWindowMs: the window of the rows read', () => {
+  const row = (txHash: string, timestamp: string | null) => ({ txHash, timestamp });
+
+  it('is the newest row’s block time less the oldest’s, to the millisecond', () => {
+    expect(
+      readWindowMs(row('0xnew', '1764460807123'), row('0xold', String(1764460807123 - 3_367_001)))
+    ).toBe(3_367_001);
+    // one block: a window of nothing
+    expect(readWindowMs(row('0xa', '1764460807123'), row('0xb', '1764460807123'))).toBe(0);
+  });
+
+  it('refuses a row with no block time, naming it', () => {
+    expect(() => readWindowMs(row('0xpool', null), row('0xold', '1764460807123'))).toThrow(
+      'transaction 0xpool: the newest row read has no block time (null), so the window its count is taken over cannot be said'
+    );
+    expect(() => readWindowMs(row('0xnew', '1764460807123'), row('0xodd', '17644e9'))).toThrow(
+      'transaction 0xodd: the oldest row read has no block time (17644e9)'
+    );
+  });
+
+  it('refuses an oldest row newer than the newest: the rows are no read', () => {
+    expect(() => readWindowMs(row('0xnew', '1000'), row('0xold', '1500'))).toThrow(
+      'transaction 0xold: the oldest row read is 500 ms newer than the newest, 0xnew'
+    );
   });
 });

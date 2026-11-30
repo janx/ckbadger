@@ -1334,15 +1334,17 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
 
   // The rulings side by side (the lead's correction): a kind said once beside the consecutive fold.
   // A run of consecutive rows goes on past the rows read only when it ends at their end; a run of a
-  // kind said once may always go on.
-  it('folds transfers with their neighbours beside the kinds said once, each run so far only where it may go on', () => {
+  // kind said once may always go on. Re-pinned on purpose and renamed (lane A6: a kind said once
+  // says the rows' window, here 10 gaps of 8 s, in place of "so far"; it was "… beside the kinds
+  // said once, each run so far only where it may go on").
+  it('folds transfers with their neighbours beside the kinds said once, which say the rows’ window; a run of them so far only where it may go on', () => {
     // transfer × 3, oracle × 2, script, transfer, oracle × 2, transfer × 2
     const read = kindsRead(NOW, 'TTTOOCTOOTT');
     render(<ActivityRuns age more onward="/activities" saidOnce={routine} rows={asRows(read)} />);
     expect(parts()).toEqual([
       // three transfers one after another: ended by the oracle after them, whole
       'run of 3: 3 transactions → · 3 senders',
-      'run of 4: 4 transactions so far → · 3 senders so far',
+      'run of 4: 4 transactions in 1m 20s → · 3 senders',
       `row ${read[5].txHash}`,
       `row ${read[6].txHash}`,
       // the last two rows read: older rows may go on with them
@@ -1350,14 +1352,17 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
     ]);
   });
 
-  it('joins a key’s runs into one row where its newest stands; every run so far while older rows stand', () => {
+  // Re-pinned on purpose and renamed (lane A6: every kind is said once here, so every run says the
+  // rows' window, 7 gaps of 8 s, in place of "so far"; it was "…; every run so far while older rows
+  // stand").
+  it('joins a key’s runs into one row where its newest stands; every run says the rows’ window while older rows stand', () => {
     // a live feed's age, as the home feed draws it
     render(<ActivityRuns age more onward="/activities" saidOnce={every} rows={asRows(block)} />);
     expect(parts()).toEqual([
       // the oracles' rows 0, 1, 3, 4 and 5, by its three oracles
-      'run of 5: 5 transactions so far → · 3 senders so far',
+      'run of 5: 5 transactions in 56s → · 3 senders',
       // the transfers' rows 2 and 7, each from its own sender
-      'run of 2: 2 transactions so far → · 2 senders so far',
+      'run of 2: 2 transactions in 56s → · 2 senders',
       `row ${block[6].txHash}`,
     ]);
     // each run's head is its newest row's: the oracles' row 0, the transfers' row 2
@@ -1389,6 +1394,43 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
     // the oracles' 40 rows, the transfers' 16, script 1's rows 6 and 62: the rows of the keys not
     // drawn (scripts 2 to 7) are read, not drawn
     expect(runLengths()).toEqual([40, 16, 2]);
+  });
+
+  // Lane A6 (the owner's ruling on board 11's ask 1, as recommended): while older rows stand past
+  // the rows given, a kind said once counts all its rows given, so its counts are of their window,
+  // which it says in place of "so far" (a run of consecutive rows at the rows' end still says "so
+  // far": its rows stand together, and older ones may go on with them).
+  it('says the window of the rows given on a kind said once, in place of so far', () => {
+    // transfer, oracle, transfer × 2, oracle, transfer: rows 8 s apart, the six spanning 40 s
+    const read = kindsRead(NOW, 'TOTTOT');
+    render(<ActivityRuns age more onward="/activities" saidOnce={routine} rows={asRows(read)} />);
+    expect(parts()).toEqual([
+      `row ${read[0].txHash}`,
+      // rows 1 and 4, one oracle's (the three take turns by the row's place)
+      'run of 2: 2 transactions in 40s → · 1 sender',
+      'run of 2: 2 transactions → · 2 senders',
+      `row ${read[5].txHash}`,
+    ]);
+    expect(
+      screen
+        .getByRole('link', { name: /^2\stransactions in 40s$/ })
+        .querySelector('[data-role="run-window"]')
+    ).toHaveTextContent(/^in 40s$/);
+  });
+
+  it('fails in its place where the newest row given has no block time: no window can be said', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const read = kindsRead(NOW, 'TOTO');
+    // the newest row still in the pool (drawn here as a stand-in): no block time
+    const rows = asRows(read).map((r, i) =>
+      i === 0
+        ? { ...r, activity: { ...read[0], blockNumber: null, timestamp: null }, row: <p>pool</p> }
+        : r
+    );
+    render(<ActivityRuns more onward="/activities" saidOnce={routine} rows={rows} />);
+    expect(screen.getByTestId('activity-read-error')).toHaveTextContent(
+      `Cannot read tx ${read[1].txHash}: transaction ${read[0].txHash}: the newest row read has no block time (null), so the window its count is taken over cannot be said`
+    );
   });
 
   it('refuses to join runs on a feed that opens runs in place: their rows do not stand together', () => {
