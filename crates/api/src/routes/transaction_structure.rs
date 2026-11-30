@@ -1140,6 +1140,7 @@ mod tests {
             r#type: Some(script),
             address: None,
             cell_type: Some("typed".into()),
+            dao_phase: None,
         };
         let groups = script_groups(&[input], &[]).unwrap();
         assert_eq!(groups.len(), 2);
@@ -1175,6 +1176,7 @@ mod tests {
             r#type: Some(spore.clone()),
             address: None,
             cell_type: Some("spore".into()),
+            dao_phase: None,
         };
         let mut groups = script_groups(&[input], &[]).unwrap();
         let spore_hash = script_hash(&spore).unwrap();
@@ -1235,6 +1237,7 @@ mod tests {
             r#type: Some(script.clone()),
             address: Some(address_of(&script)),
             cell_type: Some("typed".into()),
+            dao_phase: None,
         };
         let output = TransactionOutputResponse {
             display: None,
@@ -1251,6 +1254,7 @@ mod tests {
             code_cell: None,
             lock_args_decoded: None,
             lock_args_decode_error: None,
+            dao_phase: None,
         };
         let mut groups = script_groups(&[input.clone(), input], &[output]).unwrap();
         assert_eq!(groups.len(), 3);
@@ -1429,6 +1433,7 @@ mod tests {
             r#type: r#type.cloned(),
             address: Some(address_of(lock)),
             cell_type: None,
+            dao_phase: None,
         }
     }
     fn output(lock: &ScriptResponse, r#type: Option<&ScriptResponse>) -> TransactionOutputResponse {
@@ -1447,6 +1452,7 @@ mod tests {
             code_cell: None,
             lock_args_decoded: None,
             lock_args_decode_error: None,
+            dao_phase: None,
         }
     }
     fn hex_bytes(raw: &str) -> Vec<u8> {

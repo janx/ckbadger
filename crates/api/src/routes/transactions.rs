@@ -863,6 +863,62 @@ pub struct TransactionInputResponse {
     /// Why `lockArgsDecoded` is null although the lock's registry entry
     /// declares an args layout (R-8); `null` otherwise.
     pub lock_args_decode_error: Option<String>,
+    /// A Nervos DAO cell's phase as its own data states it ([`dao_phase`]);
+    /// absent from every other cell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dao_phase: Option<DaoPhaseResponse>,
+}
+
+/// A Nervos DAO cell's phase, as its own data states it by the DAO's rule
+/// (RFC 0023, `docs/DAO_CALCULATIONS.md`): a deposit cell holds 8 zero bytes;
+/// a withdrawing cell (a withdrawal request, phase 1) holds the block number
+/// of the deposit it withdraws. Serialized as `{"phase":"deposit"}` or
+/// `{"phase":"withdrawing","depositBlock":"…"}`: the page pairs a withdrawing
+/// output with the deposit input at its index by it (the DAO's own pairing).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "phase", rename_all = "camelCase")]
+pub enum DaoPhaseResponse {
+    Deposit,
+    Withdrawing {
+        #[serde(rename = "depositBlock")]
+        deposit_block: String,
+    },
+}
+
+/// The one reading of a Nervos DAO cell's phase on the transaction detail:
+/// the indexer's rule (`DaoParser::parse_dao_state`, which the bulk build, the
+/// live DAO writer and the cell page's data decode read). `None` for a cell
+/// whose type is not the Nervos DAO (its class is `cell_type`'s, the one class
+/// vocabulary); for a Nervos DAO cell any data but 8 bytes is no phase the DAO
+/// knows: refused with the cell's out point.
+pub(crate) fn dao_phase(
+    cell_type: Option<&str>,
+    data: &[u8],
+    out_point: &str,
+) -> Result<Option<DaoPhaseResponse>, ApiRouteError> {
+    use ckbadger_indexer::parser::dao::{DaoParser, DaoState};
+    use ckbadger_indexer::parser::registry::ProtocolScript;
+    if cell_type != Some(ProtocolScript::Dao.slug()) {
+        return Ok(None);
+    }
+    match DaoParser::parse_dao_state(data) {
+        Some(DaoState::Deposit) => Ok(Some(DaoPhaseResponse::Deposit)),
+        Some(DaoState::WithdrawRequest) => {
+            let block = DaoParser::parse_deposit_block_number(data).ok_or_else(|| {
+                ApiError::internal(format!(
+                    "Nervos DAO cell {out_point}: 8 bytes of data read no deposit block"
+                ))
+            })?;
+            Ok(Some(DaoPhaseResponse::Withdrawing {
+                deposit_block: block.to_string(),
+            }))
+        }
+        None => Err(ApiError::internal(format!(
+            "Nervos DAO cell {out_point} holds {} bytes of data: a deposit holds 8 zero bytes, \
+             a withdrawing cell 8 bytes naming its deposit's block",
+            data.len()
+        ))),
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -906,6 +962,10 @@ pub struct TransactionOutputResponse {
     /// — which script and version it is. Absent for every other output.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub code_cell: Option<super::scripts::CodeCellIdentity>,
+    /// A Nervos DAO cell's phase as its own data states it ([`dao_phase`]);
+    /// absent from every other cell.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dao_phase: Option<DaoPhaseResponse>,
 }
 
 /// Name the script and version each output's data is the code of
@@ -2137,6 +2197,7 @@ fn build_inputs_outputs_from_pool_tx(
                     r#type: None,
                     address: None,
                     cell_type: None,
+                    dao_phase: None,
                 });
             };
 
@@ -2200,6 +2261,17 @@ fn build_inputs_outputs_from_pool_tx(
                 })
                 .transpose()?;
 
+            let cell_type =
+                super::transaction_structure::cell_type(read_network, type_script.as_ref())?;
+            let dao_phase = dao_phase(
+                Some(&cell_type),
+                &cell.data,
+                &format!(
+                    "0x{}:{}",
+                    hex::encode(input.previous_tx_hash),
+                    input.previous_output_index
+                ),
+            )?;
             Ok(TransactionInputResponse {
                 lock_args_decoded: None,
                 lock_args_decode_error: None,
@@ -2209,10 +2281,8 @@ fn build_inputs_outputs_from_pool_tx(
                 capacity: Some(cell.capacity.to_string()),
                 used_capacity: Some(occupied_bytes.to_string()),
                 lock,
-                cell_type: Some(super::transaction_structure::cell_type(
-                    read_network,
-                    type_script.as_ref(),
-                )?),
+                cell_type: Some(cell_type),
+                dao_phase,
                 r#type: type_script,
                 address: Some(cell_owner_address(
                     &format!(
@@ -2299,6 +2369,11 @@ fn build_inputs_outputs_from_pool_tx(
                     )
                 };
 
+                let dao_phase = dao_phase(
+                    cell_type.as_deref(),
+                    &cell.data,
+                    &format!("0x{}:{output_index}", hex::encode(resolved.tx_hash)),
+                )?;
                 Ok(TransactionOutputResponse {
                     display: None,
                     status: Some("pending".into()),
@@ -2311,6 +2386,7 @@ fn build_inputs_outputs_from_pool_tx(
                     used_capacity: occupied.to_string(),
                     virtual_used_capacity: virtual_occupied_capacity,
                     cell_type,
+                    dao_phase,
                     lock: Some(ScriptResponse {
                         code_hash: format!("0x{}", hex::encode(&cell.lock_code_hash)),
                         hash_type: lock_hash_type_str.to_string(),
@@ -2543,50 +2619,75 @@ fn build_inputs_outputs_from_ckb(
                 )
             };
 
-            let display =
-                if super::transaction_cells::has_display(read_network, type_script.as_ref())
-                    .map_err(|e| ApiError::internal(format!("{input_context}: {e}")))?
-                {
-                    let hash: [u8; 32] = prev_tx_hash_bytes
-                        .as_slice()
-                        .try_into()
-                        .expect("validated input hash");
-                    let previous = reader
-                        .get_transaction(&hash)
-                        .map_err(ApiError::node_store)?
-                        .ok_or_else(|| {
-                            ApiError::internal(format!(
-                                "missing CKB RocksDB input transaction while {input_context}"
-                            ))
-                        })?;
-                    let data = previous
-                        .outputs_data()
-                        .get(prev_index as usize)
-                        .ok_or_else(|| {
-                            ApiError::internal(format!(
-                                "missing CKB RocksDB input data while {input_context}"
-                            ))
-                        })?
-                        .raw_data();
-                    // The witness at the consumed cell's own index in the
-                    // transaction that created it: the one read's (a `.cell`
-                    // name's records).
-                    let own_witness = previous
-                        .witnesses()
-                        .get(prev_index as usize)
-                        .map(|witness| witness.raw_data());
-                    super::transaction_cells::from_parts(
-                        core_store,
-                        read_network,
-                        type_script.as_ref(),
-                        &data,
-                        super::transaction_cells::ProtocolRead::OwnWitness(own_witness.as_deref()),
-                        true,
-                    )
-                    .map_err(|e| ApiError::internal(format!("{input_context} display: {e:#}")))?
-                } else {
-                    None
-                };
+            let cell_type = if capacity.is_some() {
+                Some(super::transaction_structure::cell_type(
+                    read_network,
+                    type_script.as_ref(),
+                )?)
+            } else {
+                None
+            };
+            let has_display =
+                super::transaction_cells::has_display(read_network, type_script.as_ref())
+                    .map_err(|e| ApiError::internal(format!("{input_context}: {e}")))?;
+            let is_dao = cell_type.as_deref()
+                == Some(ckbadger_indexer::parser::registry::ProtocolScript::Dao.slug());
+            // The consumed cell's data and its own witness: the stored payload keeps the data's
+            // size and hash only, so they are the creating transaction's in the node store, read
+            // once where a reading needs them (an item's display; a Nervos DAO cell's phase, lane
+            // J6 second fix round), and not for another cell
+            let creating = if has_display || is_dao {
+                let hash: [u8; 32] = prev_tx_hash_bytes
+                    .as_slice()
+                    .try_into()
+                    .expect("validated input hash");
+                let previous = reader
+                    .get_transaction(&hash)
+                    .map_err(ApiError::node_store)?
+                    .ok_or_else(|| {
+                        ApiError::internal(format!(
+                            "missing CKB RocksDB input transaction while {input_context}"
+                        ))
+                    })?;
+                let data = previous
+                    .outputs_data()
+                    .get(prev_index as usize)
+                    .ok_or_else(|| {
+                        ApiError::internal(format!(
+                            "missing CKB RocksDB input data while {input_context}"
+                        ))
+                    })?
+                    .raw_data();
+                // The witness at the consumed cell's own index in the transaction that created
+                // it: the one read's (a `.cell` name's records).
+                let own_witness = previous
+                    .witnesses()
+                    .get(prev_index as usize)
+                    .map(|witness| witness.raw_data());
+                Some((data, own_witness))
+            } else {
+                None
+            };
+            let display = match &creating {
+                Some((data, own_witness)) if has_display => super::transaction_cells::from_parts(
+                    core_store,
+                    read_network,
+                    type_script.as_ref(),
+                    data,
+                    super::transaction_cells::ProtocolRead::OwnWitness(own_witness.as_deref()),
+                    true,
+                )
+                .map_err(|e| ApiError::internal(format!("{input_context} display: {e:#}")))?,
+                _ => None,
+            };
+            let dao_phase = match &creating {
+                Some((data, _)) => dao_phase(
+                    cell_type.as_deref(),
+                    data,
+                    &format!("{prev_tx_hash_hex}:{prev_index}"),
+                )?,
+                None => None,
+            };
 
             Ok(TransactionInputResponse {
                 lock_args_decoded: None,
@@ -2597,14 +2698,8 @@ fn build_inputs_outputs_from_ckb(
                     index: prev_index as i32,
                 }),
                 since: since.clone(),
-                cell_type: if capacity.is_some() {
-                    Some(super::transaction_structure::cell_type(
-                        read_network,
-                        type_script.as_ref(),
-                    )?)
-                } else {
-                    None
-                },
+                cell_type,
+                dao_phase,
                 capacity,
                 used_capacity,
                 lock,
@@ -2724,20 +2819,26 @@ fn build_inputs_outputs_from_ckb(
                         decode_hex_bytes_with_context(witness, "witness", &output_context, None)
                     })
                     .transpose()?;
+                let data = decode_hex_bytes_with_context(
+                    &rpc_tx.outputs_data[output_idx],
+                    "output.data",
+                    &output_context,
+                    None,
+                )?;
                 let display = super::transaction_cells::from_parts(
                     core_store,
                     read_network,
                     type_resp.as_ref(),
-                    &decode_hex_bytes_with_context(
-                        &rpc_tx.outputs_data[output_idx],
-                        "output.data",
-                        &output_context,
-                        None,
-                    )?,
+                    &data,
                     super::transaction_cells::ProtocolRead::OwnWitness(own_witness.as_deref()),
                     true,
                 )
                 .map_err(|e| ApiError::internal(format!("{output_context} display: {e:#}")))?;
+                let dao_phase = dao_phase(
+                    cell_type.as_deref(),
+                    &data,
+                    &format!("0x{}:{output_idx}", hex::encode(&tx_hash)),
+                )?;
 
                 Ok(TransactionOutputResponse {
                     display,
@@ -2751,6 +2852,7 @@ fn build_inputs_outputs_from_ckb(
                     used_capacity: occ.to_string(),
                     virtual_used_capacity: virtual_occupied_capacity,
                     cell_type,
+                    dao_phase,
                     lock: Some(lock_resp),
                     r#type: type_resp,
                     address,
@@ -3530,6 +3632,7 @@ mod tests {
             r#type: None,
             address,
             cell_type: Some("plain".into()),
+            dao_phase: None,
         };
         let address =
             crate::utils::script_to_address(&[0x9b; 32], 1, &[0x11; 20], "mainnet").unwrap();
@@ -3735,6 +3838,7 @@ mod tests {
                 args: "0x11".to_string(),
             }),
             address: Some("ckb1qyqszqgpqyqszqgpqyqszqgpqyqszqgpl6m0j".to_string()),
+            dao_phase: None,
         };
 
         let json = serde_json::to_value(&input).unwrap();
