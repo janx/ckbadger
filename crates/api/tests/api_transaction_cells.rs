@@ -535,7 +535,24 @@ async fn every_kind_fixture(
         .outputs_data(outputs_data.clone())
         .build();
     let prev_hash: [u8; 32] = prev.hash().unpack();
+    // `prev` in block 6, `tx` in block 7: the Nervos DAO deposit `prev` creates is asked to withdraw
+    // by `tx` at the same index, its withdrawing cell's data the deposit's block, its header read
+    // (lane J6, READ-J6 L2: what the indexer indexes, and its writer records)
+    let block6 = BlockBuilder::default()
+        .number(6u64.pack())
+        .epoch(EpochNumberWithFraction::new(1, 6, 1800).pack())
+        .transaction(prev.clone())
+        .build();
+    let block6_hash: [u8; 32] = block6.hash().unpack();
+    let dao_index = kinds
+        .iter()
+        .position(|kind| kind.cell_type == "nervos-dao")
+        .unwrap();
+    let withdrawing_data = 6u64.to_le_bytes();
+    let mut outputs_data = outputs_data;
+    outputs_data[dao_index] = Bytes::copy_from_slice(&withdrawing_data).pack();
     let tx = TransactionBuilder::default()
+        .header_dep(block6.hash())
         .inputs(
             (0..kinds.len())
                 .map(|i| {
@@ -557,38 +574,41 @@ async fn every_kind_fixture(
     let tx_hash: [u8; 32] = tx.hash().unpack();
     let block = BlockBuilder::default()
         .number(7u64.pack())
-        .epoch(EpochNumberWithFraction::new(1, 0, 1800).pack())
-        .transaction(prev)
+        .epoch(EpochNumberWithFraction::new(1, 7, 1800).pack())
         .transaction(tx)
         .build();
     let block_hash: [u8; 32] = block.hash().unpack();
-    let chain = seed_ckb_chain(&[block]);
+    let chain = seed_ckb_chain(&[block6, block]);
 
     let count = i16::try_from(kinds.len()).unwrap();
     let mut batch = StoreBatch::new(store.as_ref());
-    batch.put_block_header(
-        7,
-        &CachedBlockHeader {
-            hash: block_hash.to_vec(),
-            timestamp: 1_700_000_000_000,
-            epoch_number: 1,
-            epoch_index: 0,
-            epoch_length: 1800,
-            dao: vec![0; 32],
-            transactions_count: 2,
-            uncles_count: 0,
-            proposals_count: 0,
-            compact_target: 0x1e083126,
-            miner_lock_hash: None,
-            cycles: None,
-            chain_time_ms: 1_700_000_000_000,
-        },
-    );
-    for (hash, tx_idx, inputs_count) in [(prev_hash, 0, 0), (tx_hash, 1, count)] {
-        batch.put_tx_hash_map(&hash, 7, tx_idx);
+    // every block's accumulated rate the genesis rate, where the DAO records read it
+    const AR: i64 = 10_000_000_000_000_000;
+    for (number, hash) in [(6, block6_hash), (7, block_hash)] {
+        batch.put_block_header(
+            number,
+            &CachedBlockHeader {
+                hash: hash.to_vec(),
+                timestamp: 1_700_000_000_000,
+                epoch_number: 1,
+                epoch_index: number as i32,
+                epoch_length: 1800,
+                dao: dao_field_with_ar(AR as u64),
+                transactions_count: 1,
+                uncles_count: 0,
+                proposals_count: 0,
+                compact_target: 0x1e083126,
+                miner_lock_hash: None,
+                cycles: None,
+                chain_time_ms: 1_700_000_000_000,
+            },
+        );
+    }
+    for (hash, block, inputs_count) in [(prev_hash, 6, 0), (tx_hash, 7, count)] {
+        batch.put_tx_hash_map(&hash, block, 0);
         batch.put_tx_index(
-            7,
-            tx_idx,
+            block,
+            0,
             &TxIndexEntry {
                 tx_hash: hash,
                 is_cellbase: false,
@@ -618,34 +638,33 @@ async fn every_kind_fixture(
             data_hash: Some(ckb_hash::blake2b_256(&kind.data)),
         };
         let index = index as i16;
-        batch.put_consumed_cell(&prev_hash, index, &cell, 7, 7, 1);
-        batch.put_cell(&tx_hash, index, &cell, 7);
-        // the indexer records every Nervos DAO deposit it indexes, here asked to withdraw at the
-        // same index; the detail reads a consumed Nervos DAO cell's phase from that record (lane J6,
-        // fourth round)
+        batch.put_consumed_cell(&prev_hash, index, &cell, 6, 7, 0);
         if kind.cell_type == "nervos-dao" {
-            batch.put_dao_deposit(
-                &ckbadger_store::keys::encode_outpoint(&prev_hash, index),
-                &DaoDepositCacheEntry {
-                    capacity: 100_000_000_000,
-                    occupied_capacity: 10_200_000_000,
-                    deposit_block_number: 7,
-                    deposit_timestamp: 1_700_000_000_000,
-                    lock_script_hash: vec![0x55; 32],
-                    deposit_ar: 10_000_000_000_000_000,
-                    status: 1,
-                    withdraw_request_tx: Some(tx_hash.to_vec()),
-                    withdraw_request_output_index: Some(index),
-                    withdraw_request_block: Some(7),
-                    withdraw_request_ar: Some(10_000_000_000_000_000),
-                    withdraw_request_occupied_capacity: Some(10_200_000_000),
-                    withdraw_block: None,
-                    withdraw_tx: None,
-                    withdraw_to_output_index: None,
-                    compensation: None,
-                    deposit_chain_time_ms: 1_700_000_000_000,
+            // the request cell `tx` creates from the deposit: its data the deposit's block
+            batch.put_cell(
+                &tx_hash,
+                index,
+                &LiveCellInfo {
+                    data_hash: Some(ckb_hash::blake2b_256(withdrawing_data)),
+                    ..cell
                 },
+                7,
             );
+            // the records the indexer's writer leaves for that history (`common::DaoHistory`)
+            DaoHistory::deposit(
+                &prev_hash,
+                index,
+                100_000_000_000,
+                20,
+                lock.calc_script_hash().as_slice(),
+                6,
+                AR,
+                1_700_000_000_000,
+            )
+            .requested(&tx_hash, index, 7, AR, 20)
+            .put(&mut batch);
+        } else {
+            batch.put_cell(&tx_hash, index, &cell, 7);
         }
     }
     for (kind, standard) in [(&kinds[3], "sudt"), (&kinds[4], "xudt")] {

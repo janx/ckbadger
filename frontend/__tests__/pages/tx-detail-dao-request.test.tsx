@@ -9,10 +9,13 @@
 // between parties any more, and the lede's CKB sentence (what reached the receiving PARTIES) no
 // longer states it. Each kind pinned from its live answer; every other request's lede is unchanged.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render as renderPlain, screen, waitFor } from '@testing-library/react';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@/__tests__/utils/test-utils';
 import TransactionDetailPage from '@/app/tx/[hash]/client-page';
-import { api, type TransactionDetailWithActivity } from '@/lib/api';
+import { NetworkInitializingBanner } from '@/components/ui/network-initializing-banner';
+import { ApiRequestError, api, type TransactionDetailWithActivity } from '@/lib/api';
+import { createAppQueryClient } from '@/lib/query-client';
 import selfRequest from '@/__tests__/fixtures/tx-dao-request-self.json';
 import ickb from '@/__tests__/fixtures/tx-dao-request-ickb.json';
 import ickbLimitOrder from '@/__tests__/fixtures/tx-dao-request-ickb-limit-order.json';
@@ -242,5 +245,41 @@ describe('a Nervos DAO withdrawal request still in the pool', () => {
     ).toBeInTheDocument();
     expect(screen.queryByTestId('tx-what-moved')).toBeNull();
     expect(screen.queryByText(/Cannot read|states no phase/)).toBeNull();
+  });
+});
+
+// READ-J6 L1 (fifth round): a bulk build writes the Nervos DAO records when it finalizes, so until
+// then the detail of a transaction that spends a Nervos DAO cell is the API's 503 `initializing`.
+// The page answers it as it answers every "not yet" of a network that is still syncing: no error
+// screen; the skeleton under the "Waiting to sync" banner, which says the API's sentence; the read
+// asked again until it answers; then the page.
+describe('a Nervos DAO withdrawal request while the bulk sync has not finalized', () => {
+  it('waits behind the "Waiting to sync" banner, then draws the page', async () => {
+    const message =
+      "The indexer's bulk sync has not written its Nervos DAO records yet: this transaction spends a Nervos DAO cell (0x1e4e7fcd…:0), and its page is served once the bulk sync finalizes.";
+    mockTxHash = selfRequest.hash;
+    vi.mocked(api.getTransactionWithActivity)
+      .mockRejectedValueOnce(new ApiRequestError(503, 'initializing', message))
+      .mockRejectedValueOnce(new ApiRequestError(503, 'initializing', message))
+      .mockResolvedValue(selfRequest as unknown as TransactionDetailWithActivity);
+    const client = createAppQueryClient({
+      nonWarmupRetry: false,
+      warmupRetryDelayMs: 20,
+      gcTime: Infinity,
+      staleTime: Infinity,
+    });
+    renderPlain(
+      <QueryClientProvider client={client}>
+        <NetworkInitializingBanner />
+        <TransactionDetailPage />
+      </QueryClientProvider>
+    );
+    expect(await screen.findByText('Waiting to sync')).toBeInTheDocument();
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.queryByText(/Cannot read/)).toBeNull();
+    // asked again until it answers, then the page, and the banner gone
+    expect(await screen.findByTestId('tx-what-moved')).toBeInTheDocument();
+    expect(api.getTransactionWithActivity).toHaveBeenCalledTimes(3);
+    await waitFor(() => expect(screen.queryByText('Waiting to sync')).toBeNull());
   });
 });
