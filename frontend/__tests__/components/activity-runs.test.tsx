@@ -1345,7 +1345,7 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
         age
         more
         onward="/activities"
-        rowsAre="whole blocks"
+        wholeRows={read.length}
         saidOnce={routine}
         rows={asRows(read)}
       />
@@ -1371,7 +1371,7 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
         age
         more
         onward="/activities"
-        rowsAre="whole blocks"
+        wholeRows={block.length}
         saidOnce={every}
         rows={asRows(block)}
       />
@@ -1398,7 +1398,7 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
       <ActivityRuns
         more={false}
         onward="/activities"
-        rowsAre="whole blocks"
+        wholeRows={block.length}
         saidOnce={every}
         rows={asRows(block)}
       />
@@ -1416,7 +1416,7 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
       <ActivityRuns
         more
         onward="/activities"
-        rowsAre="whole blocks"
+        wholeRows={read.length}
         saidOnce={every}
         maxRuns={3}
         rows={asRows(read)}
@@ -1439,7 +1439,7 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
         age
         more
         onward="/activities"
-        rowsAre="whole blocks"
+        wholeRows={read.length}
         saidOnce={routine}
         rows={asRows(read)}
       />
@@ -1471,7 +1471,7 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
       <ActivityRuns
         more
         onward="/activities"
-        rowsAre="whole blocks"
+        wholeRows={rows.length}
         saidOnce={routine}
         rows={rows}
       />
@@ -1481,18 +1481,19 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
     );
   });
 
-  // Lane A6's second fix round: a feed that says a kind once says what its rows are, one of two
-  // named states (re-pinned on purpose: every render above now names its rows "whole blocks"): whole
-  // blocks, whose window a kind said once says; or the inside of the read's cut block, a full read
-  // with no whole block in it, where its counts say "so far", as main's do, and no window exists.
-  it('says so far, and no window, where the rows given lie inside the read’s cut block', () => {
+  // Lane A6's second fix round: a feed that says a kind once says what its rows are. Re-pinned on
+  // purpose (lane A6's third fix round, the lead's decision: one rule a KIND, not a state a read): it
+  // says how many of its rows, from the newest, lie in whole blocks (`wholeRows`; every render above
+  // gives all of them); the rest are the read's cut block. A kind with no member in whole blocks
+  // says "so far", as main's does, and no window.
+  it('says so far, and no window, where a kind’s members all lie in the read’s cut block', () => {
     const read = kindsRead(NOW, 'TOTTOT');
     render(
       <ActivityRuns
         age
         more
         onward="/activities"
-        rowsAre="inside the cut block"
+        wholeRows={0}
         saidOnce={routine}
         rows={asRows(read)}
       />
@@ -1506,13 +1507,51 @@ describe('a kind said once, the home feed’s alone (ruling on ask 3)', () => {
     expect(document.querySelector('[data-role="run-window"]')).toBeNull();
   });
 
-  it('refuses a kind said once on rows that do not say what they are', () => {
+  it('refuses a kind said once on rows that do not say how many lie in whole blocks', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     expect(() =>
       render(<ActivityRuns more onward="/activities" saidOnce={every} rows={asRows(block)} />)
     ).toThrow(
-      'a feed that says a kind once says what its rows are: whole blocks, or inside the read’s cut block'
+      'a feed that says a kind once says how many of its rows lie in whole blocks, not undefined'
     );
+    expect(() =>
+      render(
+        <ActivityRuns
+          more
+          onward="/activities"
+          wholeRows={block.length + 1}
+          saidOnce={every}
+          rows={asRows(block)}
+        />
+      )
+    ).toThrow(
+      `a feed that says a kind once says how many of its rows lie in whole blocks, not ${block.length + 1}`
+    );
+  });
+
+  // Lane A6's third fix round (the lead's decision): a row that states one fact is drawn wherever it
+  // was read; only a count that names a window is held to the window. The fold is main's: every row
+  // given. A kind with members in whole blocks counts those (and its senders over them) and says the
+  // window; its members in the cut block stay members of its row, not counted.
+  it('counts a kind’s members in whole blocks and holds its members in the cut block, uncounted', () => {
+    // oracle, oracle, transfer, oracle | cut block: oracle (another oracle's), oracle
+    const read = kindsRead(NOW, 'OOTOOO');
+    render(
+      <ActivityRuns
+        more
+        onward="/activities"
+        wholeRows={4}
+        saidOnce={routine}
+        rows={asRows(read)}
+      />
+    );
+    // the parts are main's: the oracles' run holds its five members, the transfer stands alone
+    expect(runLengths()).toEqual([5, 1]);
+    // three counted, in the window of the whole blocks: rows 0 to 3, 3 gaps of 8 s
+    expect(parts()).toEqual([
+      'run of 5: 3 transactions in 24s → · 2 senders',
+      `row ${read[2].txHash}`,
+    ]);
   });
 
   it('refuses to join runs on a feed that opens runs in place: their rows do not stand together', () => {

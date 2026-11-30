@@ -11,7 +11,7 @@ import {
   activityTitleText,
 } from '@/components/activity/activity-row';
 import { ActivityRuns, runSubject } from '@/components/activity/activity-runs';
-import { countedRead, movesOnlyCkb, type CountedRead, type RunSubject } from '@/lib/activity-runs';
+import { movesOnlyCkb, wholeBlockRows, type RunSubject } from '@/lib/activity-runs';
 import { PartReadBoundary } from '@/components/read-failure';
 import { ACTIVITY_HEAD_CLASS, SectionHeading } from '@/components/home/section';
 import { Tabs, type Tab } from '@/components/ui/tabs';
@@ -176,24 +176,29 @@ function ActivityRunList({
       <PartReadBoundary
         what="the latest activity"
         where={`the read from ${formatBlockNumber(read[0].blockNumber)}`}
-        render={() => <CountedRuns counted={countedRead(read, full)} full={full} fresh={fresh} />}
+        render={() => (
+          <ReadRuns read={read} wholeRows={wholeBlockRows(read, full)} full={full} fresh={fresh} />
+        )}
       />
     </div>
   );
 }
 
 /**
- * The runs of the rows the feed counts, in one of their two states (`countedRead`, lane A6's fix
- * rounds): whole blocks, a full read's oldest block (which the read may have cut) not folded and
- * not counted, so a routine kind's count is every row of its kind in the window it says; or, where
- * the read lies inside its cut block, the read as it came, a routine kind's counts "so far".
+ * The runs of every row read, as main folds them (lane A6's third fix round, the lead's decision: a
+ * row that states one fact is drawn wherever it was read; only a count that names a window is held
+ * to the window). `wholeRows` of them, from the newest, lie in whole blocks (`wholeBlockRows`): a
+ * routine kind with members there counts those and says their window; one whose every member lies
+ * in the read's cut block counts them "so far" (`kindCount`).
  */
-function CountedRuns({
-  counted,
+function ReadRuns({
+  read,
+  wholeRows,
   full,
   fresh,
 }: {
-  counted: CountedRead<GlobalActivity>;
+  read: readonly GlobalActivity[];
+  wholeRows: number;
   full: boolean;
   fresh: ReadonlySet<string>;
 }) {
@@ -206,14 +211,14 @@ function CountedRuns({
         // a routine kind is said once: its runs among the rows read are one (ruling on ask 3); a
         // row that only moved CKB is no routine kind, and folds with its neighbours only
         saidOnce={routine}
-        // whole blocks, whose window a routine kind says; or inside the read's cut block
-        rowsAre={counted.state}
+        // the rows, from the newest, in whole blocks: a routine kind's window is theirs
+        wholeRows={wholeRows}
         // the route answered every row it was asked for while older ones stand: then a run of any
-        // kind may go on past them; a routine kind's counts are of the window of the whole blocks
-        // counted, which its row says (lane A6), or "so far" inside the cut block; a run of
-        // transfers at their end says so far
+        // kind may go on past them; a routine kind's counts are of its members in whole blocks,
+        // in their window, which its row says (lane A6), or "so far" where every member lies in
+        // the cut block; a run of transfers at the read's end says so far
         more={full}
-        rows={counted.rows.map((activity) => ({
+        rows={read.map((activity) => ({
           key: activity.txHash,
           subject: runSubject(activity, activityTitleText(activity)),
           activity,

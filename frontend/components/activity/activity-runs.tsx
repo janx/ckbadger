@@ -11,7 +11,7 @@ import {
   runKey,
   runSenders,
   runTokens,
-  type CountedRead,
+  kindCount,
   type RunSubject,
 } from '@/lib/activity-runs';
 import { readable } from '@/components/activity-event-row';
@@ -174,7 +174,7 @@ export function ActivityRuns({
   maxRuns,
   onward,
   saidOnce,
-  rowsAre,
+  wholeRows,
 }: {
   rows: readonly FeedRow[];
   /**
@@ -207,18 +207,19 @@ export function ActivityRuns({
    * is one run, which counts every row of its key given and stands where its newest stands. Its
    * rows do not stand together in time, so it never opens in place: such a feed goes `onward`. And
    * it may go on in the rows older than the given wherever its rows stand, so with `more` its counts
-   * are of the rows given: where they are whole blocks (`rowsAre`), from the oldest's block time to
-   * the newest's, it says that window (`readWindow`, lane A6, the owner's ruling on board 11's ask 1
-   * as recommended: "87 transactions in 56 min"), in place of "so far"; inside the read's cut block
-   * it says "so far", an open count, as no window of whole blocks exists.
+   * follow one rule a kind (`kindCount`, lane A6's third fix round): a kind with members in whole
+   * blocks (`wholeRows`) counts those and says their window (`readWindow`, lane A6, the owner's
+   * ruling on board 11's ask 1 as recommended: "87 transactions in 56 min"), in place of "so far";
+   * a kind whose every member lies in the read's cut block counts them "so far", main's words.
    */
   saidOnce?: (subject: RunSubject) => boolean;
   /**
-   * What the rows given are, on a feed that says a kind once (`countedRead`'s two states, lane A6's
-   * fix rounds): `whole blocks`, whose window a kind said once says; or `inside the cut block`, a
-   * full read that holds no whole block, whose kinds said once count "so far" and name no window.
+   * How many of the rows given, from the newest, lie in whole blocks (`wholeBlockRows`), on a feed
+   * that says a kind once: the rest are the read's cut block, drawn where they were read (a row
+   * that states one fact claims nothing past itself) and held to no window (lane A6's third fix
+   * round, the lead's decision).
    */
-  rowsAre?: CountedRead<unknown>['state'];
+  wholeRows?: number;
 }) {
   if (maxRuns !== undefined && (!Number.isSafeInteger(maxRuns) || maxRuns <= 0))
     throw new Error(`a feed draws a positive whole number of runs, not ${maxRuns}`);
@@ -226,9 +227,15 @@ export function ActivityRuns({
     throw new Error(
       'a feed that joins a key’s runs opens none in place: a joined run’s rows do not stand together in time'
     );
-  if (saidOnce !== undefined && rowsAre === undefined)
+  if (
+    saidOnce !== undefined &&
+    (wholeRows === undefined ||
+      !Number.isSafeInteger(wholeRows) ||
+      wholeRows < 0 ||
+      wholeRows > rows.length)
+  )
     throw new Error(
-      'a feed that says a kind once says what its rows are: whole blocks, or inside the read’s cut block'
+      `a feed that says a kind once says how many of its rows lie in whole blocks, not ${wholeRows}`
     );
   // the list the rows stand in, which each run's toggle names (aria-controls)
   const listId = useId();
@@ -239,6 +246,8 @@ export function ActivityRuns({
   // a row's run's head, by the row's key: the first of its rows the run was drawn with
   const heads = useRef(new Map<string, string>());
   const taken = new Set<string>();
+  // each row's place among the rows given, newest first: whole blocks are the first `wholeRows`
+  const at = new Map(rows.map((r, i) => [r.key, i]));
   // a row's kind is said once (asked of a row compared, never of one that stands alone)
   const once = (r: FeedRow) => saidOnce !== undefined && saidOnce(subjectOf(r));
   const everyRun = foldRuns(rows, (r) => runKey(subjectOf(r)), standsAlone, { saidOnce: once });
@@ -289,31 +298,40 @@ export function ActivityRuns({
           ];
         // drawn inside the run's boundary, so a run that cannot be counted (no party of a
         // transaction sent) is refused in its place, as a row is
-        const folded = () => (
-          <FoldedActivityRow
-            rows={run.map((r) => r.activity)}
-            // a run of cellbases has no sender to count (none of them has an input)
-            senders={lead.activity.isCellbase ? null : runSenders(run.map(subjectOf))}
-            tokens={runTokens(run.map(subjectOf))}
-            title={lead.title}
-            showScriptDetails={showScriptDetails}
-            age={age}
-            className={lead.className}
-            fresh={run.some((r) => r.fresh)}
-            final={!goesOn(run)}
-            // a kind said once, older rows unread: its counts are of the rows given; where they are
-            // whole blocks it says their window (lane A6), read inside the run's boundary, so a row
-            // with no time fails here; inside the read's cut block there is no window: "so far"
-            span={
-              more && once(lead) && rowsAre === 'whole blocks'
-                ? readWindow(rows.map((r) => r.activity))
-                : undefined
-            }
-            {...(onward === undefined
-              ? { open: isOpen, controls: listId, onToggle: () => toggle(run, isOpen) }
-              : { onward })}
-          />
-        );
+        const folded = () => {
+          // a kind said once, older rows unread: one rule a kind (lane A6's third fix round). With
+          // members in whole blocks it counts those and says their window, read inside the run's
+          // boundary, so a row with no time fails here; with every member in the cut block it
+          // counts them "so far". Any other run counts its rows.
+          const tally =
+            more && once(lead)
+              ? kindCount(run, (r) => (at.get(r.key) as number) < (wholeRows as number))
+              : null;
+          const counted = tally === null ? run : tally.counted;
+          return (
+            <FoldedActivityRow
+              rows={run.map((r) => r.activity)}
+              counted={counted.length}
+              // a run of cellbases has no sender to count (none of them has an input)
+              senders={lead.activity.isCellbase ? null : runSenders(counted.map(subjectOf))}
+              tokens={runTokens(counted.map(subjectOf))}
+              title={lead.title}
+              showScriptDetails={showScriptDetails}
+              age={age}
+              className={lead.className}
+              fresh={run.some((r) => r.fresh)}
+              final={!goesOn(run)}
+              span={
+                tally?.words === 'window'
+                  ? readWindow(rows.slice(0, wholeRows).map((r) => r.activity))
+                  : undefined
+              }
+              {...(onward === undefined
+                ? { open: isOpen, controls: listId, onToggle: () => toggle(run, isOpen) }
+                : { onward })}
+            />
+          );
+        };
         const headed = <Fragment key={`run:${head}`}>{readable(head, folded)}</Fragment>;
         return isOpen
           ? [

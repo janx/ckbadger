@@ -912,8 +912,10 @@ describe('the home feed says a routine kind once (ruling on ask 3)', () => {
       // three transfers one after another: one run with its count, where it stands; whole, for
       // the oracle call after it ended it
       'run of 3: 3 transactions → · 3 senders',
-      // the oracle calls of the whole blocks, 246 of them, once
-      'run of 246: 246 transactions in 33m 52s → · 3 senders',
+      // the oracle calls, once: main's run of all 247 read (re-pinned on purpose, lane A6's third
+      // fix round: the fold is main's, over every row read; it was a run of 246); counted, the 246
+      // of the whole blocks, the cut block's one held in the row, uncounted
+      'run of 247: 246 transactions in 33m 52s → · 3 senders',
       `row ${read[5].txHash}`,
       // a lone transfer, whole
       `row ${read[6].txHash}`,
@@ -1105,6 +1107,62 @@ describe('a routine kind’s row says the window its count is taken over (lane A
     );
   });
 
+  // Lane A6's third fix round (the lead's decision): a row that states one fact is drawn wherever
+  // it was read; only a count that names a window is held to the window. The fold is main's, over
+  // every row read; one rule a kind: members in whole blocks → their count and window; every member
+  // in the cut block → "so far" over the members read. Both in one feed, each exact.
+  describe('one rule a kind, over every row read (third fix round)', () => {
+    /**
+     * Ten oracle calls in one whole block; then the cut block, older, to the read's end: oracle
+     * calls, a script call twice (rows 10 and 20, the one kind only in the cut block) and a plain
+     * transfer (row 30), each drawn where it was read.
+     */
+    const waveRead = (length: number) => {
+      const read = kindsRead(Date.now(), `${'O'.repeat(10)}C${'O'.repeat(length - 11)}`);
+      read[20] = { ...read[10], txHash: `0x${'c2'.repeat(32)}` };
+      read[30] = {
+        ...kindsRead(Date.now(), 'T'.repeat(31))[30],
+        txHash: `0x${'7a'.repeat(32)}`,
+      };
+      oneBlock(read, 0, read[0].timestamp, 10);
+      oneBlock(read, 10, String(Number(read[0].timestamp) - 9000));
+      return read;
+    };
+    const said = (part: Element) =>
+      part.getAttribute('data-role') === 'activity-run'
+        ? `run of ${part.getAttribute('data-run-count')}: ${countLine(part)}`
+        : `row ${part.getAttribute('data-feed-row')}`;
+
+    it('draws main’s parts: the cut block’s members held in their kinds’ rows, its single row drawn, each kind in its words', async () => {
+      const read = waveRead(FEED_READ);
+      server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
+      render(<ActivityFeed />);
+      await waitFor(() => expect(drawn()).toHaveLength(3));
+      expect([...drawn()].map(said)).toEqual([
+        // the oracles: 10 in the whole block, counted, in its window; their 243 members in the cut
+        // block held in the row, uncounted (main's run of 253)
+        'run of 253: 10 transactions in 1 block → · 3 senders',
+        // the script call, read only in the cut block: main's words over its members read
+        'run of 2: 2 transactions so far → · 1 sender so far',
+        // the transfer of the cut block, a row that states one fact, drawn where it was read
+        `row ${read[30].txHash}`,
+      ]);
+      expect(screen.queryByRole('alert')).toBeNull();
+    });
+
+    it('counts every kind whole where the read is not full: no block is cut', async () => {
+      const read = waveRead(200);
+      server.use(http.get(`${API}/activities/latest`, () => HttpResponse.json(read)));
+      render(<ActivityFeed />);
+      await waitFor(() => expect(drawn()).toHaveLength(3));
+      expect([...drawn()].map(said)).toEqual([
+        'run of 197: 197 transactions → · 3 senders',
+        'run of 2: 2 transactions → · 1 sender',
+        `row ${read[30].txHash}`,
+      ]);
+    });
+  });
+
   it('says no window on a routine row the read does not cut off', async () => {
     // the home fixture: nine rows, of the 256 asked; the oracle's seven calls are all there are
     render(<ActivityFeed />);
@@ -1196,10 +1254,11 @@ describe('the feed reads enough rows for eight to stand after folding (lane V)',
     // the oracles' calls once, where their newest stands; then the transfers in their places
     // (rows 100, 105, 110, 115) and scripts 1 to 3 where their newest stand (rows 102, 107, 112),
     // each said once: five calls of each among the read's 31 (the k-th call is script k % 7 + 1).
-    // Re-pinned on purpose (lane A6's fix round): the oracles' row counts 193 of the 194 read, the
-    // full read's oldest block (its last call) left out
+    // Re-pinned on purpose (lane A6's fix round): the oracles' row counted 193 of the 194 read, the
+    // full read's oldest block (its last call) left out; re-pinned back (lane A6's third fix
+    // round, the lead's decision): the fold is main's, the run holds all 194 read
     expect([...drawn()].map(said)).toEqual([
-      'run of 193',
+      'run of 194',
       `row ${read[100].txHash}`,
       'run of 5',
       `row ${read[105].txHash}`,

@@ -2073,6 +2073,7 @@ export function activityTitleText(
  */
 export function FoldedActivityRow({
   rows,
+  counted,
   senders,
   tokens,
   title,
@@ -2086,6 +2087,13 @@ export function FoldedActivityRow({
 }: {
   /** The run, newest first: at least two committed rows. */
   rows: readonly ActivityRowData[];
+  /**
+   * How many of its rows its counts stand for: all of them, but on a kind said once whose members
+   * reach past its window into the read's cut block (the home feed, lane A6's third fix round),
+   * those in the window, which it then says (`span`); its others stay its members, uncounted, as
+   * every unread older one is.
+   */
+  counted: number;
   /**
    * How many parties of its rows sent, each once (`runSenders`, from the senders bit of every
    * party's tags in the route's `partyIds`); null for a run of cellbases, which have no input and
@@ -2153,6 +2161,14 @@ export function FoldedActivityRow({
     // every committed transaction but a cellbase has an input: "0 senders" cannot be
     if (senders < 1) throw new Error(`transaction ${first.txHash}: a folded run names no sender`);
   }
+  if (!Number.isSafeInteger(counted) || counted < 1 || counted > rows.length)
+    throw new Error(
+      `transaction ${first.txHash}: a run of ${rows.length} rows counts ${counted} of them`
+    );
+  if (counted < rows.length && span === undefined)
+    throw new Error(
+      `transaction ${first.txHash}: a run that counts ${counted} of its ${rows.length} rows says the window they are counted in`
+    );
   if (span !== undefined && (final || !('onward' in way)))
     throw new Error(
       `transaction ${first.txHash}: a run's window is said of a run that goes on past the read, on a feed that goes onward`
@@ -2172,7 +2188,7 @@ export function FoldedActivityRow({
   // a count of what is read, older rows unread, is not final, and says so (the lead's finding);
   // a count with its window says which rows it is of, whole (lane A6)
   const soFar = final || span !== undefined ? '' : ' so far';
-  const transactions = `${formatCount(rows.length, 'transaction')}${soFar}`;
+  const transactions = `${formatCount(counted, 'transaction')}${soFar}`;
   const toggle =
     'onward' in way ? (
       // the count, a way onward to the list where the run opens: "17 transactions →"; with its

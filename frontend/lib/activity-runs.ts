@@ -57,7 +57,7 @@
  * times). There one kind of routine activity is one run, every row of its key among the rows read,
  * standing where its newest stands; the key is the same five points. While older rows stand past
  * the read, such a run's counts are of the read's window, which its row says (`readWindow`, lane
- * A6), over whole blocks only (`countedRead`). Every other row is as it is
+ * A6), counting its members in whole blocks only (`kindCount`). Every other row is as it is
  * (ruling 2: this rule): a row that only moved CKB (`movesOnlyCkb`) is no routine kind, so it folds
  * with its neighbours only, in its place.
  *
@@ -174,7 +174,8 @@ export function runSenders(subjects: readonly RunSubject[]): number {
  * exact, and the blocks the rows lie in. A kind said once counts every row of its key among them, so
  * while older rows stand past them its counts are of this window and no other: its row says it
  * (`windowWords`: "247 transactions in 56m 7s"). On the home feed the rows are whole blocks
- * (`countedRead`), so the count is every row of its kind whose block time lies in the window.
+ * (`wholeBlockRows`, `kindCount`), so the count is every row of its kind whose block time lies in
+ * the window.
  */
 export interface ReadWindow {
   ms: number;
@@ -248,40 +249,28 @@ export interface ChainRow {
 }
 
 /**
- * What the rows of the home feed's read are, one of two states of the chain (lane A6's fix rounds):
- *
- * - `whole blocks`: every block among them is whole, so a kind's count is every row of its key in
- *   the window from the oldest block to the newest, and a kind said once says that window;
- * - `inside the cut block`: the read is full and holds no whole block timed after its cut one (a
- *   block of more activities than the read: 874 in one block on 2024-01-18), so no window of whole
- *   blocks exists: the rows are the read as it came, and a kind said once counts them "so far", as
- *   main's feed says, an open count, exact for what it claims.
- */
-export type CountedRead<T> = { state: 'whole blocks' | 'inside the cut block'; rows: T[] };
-
-/**
- * The rows of the home feed's read that it folds and counts, and what they are (`CountedRead`; lane
- * A6's fix rounds, the lead's readings: a count is exact for the window it names, and a block of
- * more activities than the read is a state of the chain, not a fault).
+ * How many of the home feed's read's rows, from the newest, lie in whole blocks (lane A6's fix
+ * rounds; the lead's decision of the third: a row that states one fact is drawn wherever it was
+ * read; only a count that names a window is held to the window). The fold runs over every row read,
+ * as main's; this says where a window of whole blocks ends.
  *
  * The route answers the newest activities in chain order, newest first, block by block and within
  * a block by its place (the `activities` key: block_num_desc + tx_idx_desc), and stops after as
  * many as it was asked for. So a read that holds all it asked for (`full`: the route may hold older
  * rows) may have cut its OLDEST block, and only that one: the newest is whole, as the indexer
- * commits whole blocks atomically and the API reads one pinned view. That block's rows are not
- * folded and not counted, nor those of any block before it in the read whose time is not after its
- * (a block sharing its millisecond would lie inside the window a count names while rows of that
- * time went unread): every block counted is then whole, and a kind's count is every row of its key
- * in the window from the oldest block counted to the newest (`readWindow`), given that no block
- * older than the read is timed inside that window (CKB asks a block's time to pass the median of the
- * 37 before it, not its parent's: measured, lane A6). Where that leaves no block, the read lies
- * inside its cut block: its rows are the read as it came, the second state. A read that is not full
- * holds every row there is: whole blocks, all of it.
+ * commits whole blocks atomically and the API reads one pinned view. That block's rows lie outside
+ * every window, and so do those of any block before it in the read whose time is not after its (a
+ * block sharing its millisecond would lie inside a window while rows of that time went unread).
+ * The rows before them are whole blocks: a count of a kind's members among them is every row of
+ * that kind in the window from their oldest block to the newest (`readWindow`), given that no block
+ * older than the read is timed inside it (CKB asks a block's time to pass the median of the 37
+ * before it, not its parent's: measured, lane A6). A full read that holds no whole block has none
+ * (0); a read that is not full holds every row there is: all of them.
  *
  * Refused, naming the rows: a read out of chain order (this rule's ground) and a block time that is
  * no time.
  */
-export function countedRead<T extends ChainRow>(read: readonly T[], full: boolean): CountedRead<T> {
+export function wholeBlockRows(read: readonly ChainRow[], full: boolean): number {
   for (let i = 1; i < read.length; i++) {
     const [a, b] = [read[i - 1], read[i]];
     if (
@@ -291,8 +280,8 @@ export function countedRead<T extends ChainRow>(read: readonly T[], full: boolea
         `transaction ${b.txHash}: the latest read is not in chain order, ${formatBlockNumber(a.blockNumber)}:${a.txIndex} then ${formatBlockNumber(b.blockNumber)}:${b.txIndex}`
       );
   }
-  if (!full) return { state: 'whole blocks', rows: [...read] };
-  const time = (row: T) => {
+  if (!full) return read.length;
+  const time = (row: ChainRow) => {
     if (!/^\d+$/.test(row.timestamp))
       throw new Error(`transaction ${row.txHash}: block time ${row.timestamp} is no time`);
     return Number(row.timestamp);
@@ -305,9 +294,32 @@ export function countedRead<T extends ChainRow>(read: readonly T[], full: boolea
     (read[end - 1].blockNumber === cut.blockNumber || time(read[end - 1]) <= cutTime)
   )
     end--;
-  return end === 0
-    ? { state: 'inside the cut block', rows: [...read] }
-    : { state: 'whole blocks', rows: read.slice(0, end) };
+  return end;
+}
+
+/**
+ * What a kind said once counts, and in which words: the one rule a kind (lane A6's third fix round,
+ * the lead's decision). Its members are its rows read, newest first; `inWhole` says whether a row
+ * lies in whole blocks (`wholeBlockRows`). A kind with members in whole blocks counts THOSE (its
+ * senders and tokens over them too) and says their window (`windowWords`): its members in the cut
+ * block are outside the window, uncounted, members of its row as every unread older one is. A kind
+ * whose every member read lies in the cut block has no window to name: it counts the members read
+ * "so far", main's words, an open count. Whole blocks are the newest rows of a read, so the members
+ * in them come first; anything else is refused.
+ */
+export function kindCount<T>(
+  members: readonly T[],
+  inWhole: (row: T) => boolean
+): { words: 'window' | 'so far'; counted: T[] } {
+  if (members.length === 0) throw new Error('a kind said once has a member');
+  const whole = members.filter(inWhole);
+  if (whole.some((row) => members.indexOf(row) >= whole.length))
+    throw new Error(
+      'a member in whole blocks after one in the cut block: the members are not newest first'
+    );
+  return whole.length > 0
+    ? { words: 'window', counted: whole }
+    : { words: 'so far', counted: [...members] };
 }
 
 /**

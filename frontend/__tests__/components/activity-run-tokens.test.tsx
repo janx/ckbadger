@@ -146,7 +146,7 @@ describe('a folded token run counts its tokens', () => {
       <ActivityRuns
         more
         onward="/activities"
-        rowsAre="whole blocks"
+        wholeRows={rows.length}
         saidOnce={() => true}
         rows={rows.map((a) => ({
           key: a.txHash,
