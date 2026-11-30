@@ -162,6 +162,43 @@ describe('a folded token run counts its tokens', () => {
     expect(countLine()).toBe('3 transactions in 2m → · 2 senders · 2 tokens');
   });
 
+  // Lane A6's fourth fix round (READ-A6 A1): a kind said once counts its tokens, as its transactions
+  // and senders, over its members in whole blocks only; its member in the read's cut block, here
+  // the only one that moved USDC|bsc, is held in its row, uncounted. The same sender on both sides,
+  // so the tokens alone tell the counted members from all of them.
+  it('counts the tokens of a kind said once over its members in whole blocks, not its cut ones', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    const rows = [
+      transfer(1, USDC, 'USDC', 'aaaaaa', 'bbbbbb'),
+      transfer(2, USDC, 'USDC', 'aaaaaa', 'cccccc'),
+      // the cut block
+      transfer(3, USDC_BSC, 'USDC|bsc', 'aaaaaa', 'cccccc'),
+    ];
+    render(
+      <ActivityRuns
+        more
+        onward="/activities"
+        wholeRows={2}
+        saidOnce={() => true}
+        rows={rows.map((a) => ({
+          key: a.txHash,
+          subject: runSubject(a, activityTitleText(a)),
+          activity: a,
+          title: <ActivityTitle activity={a} />,
+          row: <ActivityRow activity={a} />,
+        }))}
+      />
+    );
+    vi.useRealTimers();
+    // the run holds all three members; it counts the two of the whole blocks, a minute apart, and
+    // the one token they moved
+    expect(document.querySelector('[data-role="activity-run"]')).toHaveAttribute(
+      'data-run-count',
+      '3'
+    );
+    expect(countLine()).toBe('2 transactions in 1m → · 1 sender · 1 token');
+  });
+
   it('counts no token on a run that moved none', () => {
     const call = (n: number): GlobalActivity =>
       activityRead({
