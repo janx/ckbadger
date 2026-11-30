@@ -2,7 +2,7 @@
 
 import Link from '@/components/ui/link';
 import { ReadoutRow } from '@/components/ui/readout-row';
-import { Facts, readingsByShape, Separator, unitNode, unitText } from '@/components/ui/units';
+import { Facts, Separator, unitNode, unitText } from '@/components/ui/units';
 import { usePinnedReadout, type PinnedReadout } from '@/hooks/usePinnedReadout';
 import { usePointerPlace } from '@/hooks/usePointerPlace';
 import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
@@ -218,7 +218,6 @@ export function ScriptDeploymentTimeline({
         <DeploymentEvidence
           selected={selected}
           pinned={selected !== null && readout.isPinned(selected.versionHash)}
-          readings={marks.map((mark) => deploymentReading(mark, null))}
         />
       )}
     </div>
@@ -268,13 +267,10 @@ export function DeploymentEvidence({
   selected,
   binding = null,
   pinned,
-  readings,
 }: {
   selected: HardforkScriptDeployment | null;
   binding?: HardforkTypeIdBinding | null;
   pinned: boolean;
-  /** Every dot's reading (`deploymentReading`), whose room the row keeps: a tap never moves the page. */
-  readings: readonly string[];
 }) {
   const event = selected ? deploymentEvent(selected, binding) : null;
   return (
@@ -285,7 +281,7 @@ export function DeploymentEvidence({
         label="Script version readout"
         pinned={pinned}
         idle="a dot reads its script version, its code cell and its block (keyboard: focus it)"
-        reserve={readingsByShape(readings)}
+        // no reading's room kept (lane C6's second fix round, L2): main's way
       >
         {/* a reading of facts, each whole with the dot that closes it (lane C6's fix round) */}
         {selected ? unitText(deploymentReading(selected, binding)) : null}

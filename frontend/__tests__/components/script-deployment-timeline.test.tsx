@@ -35,17 +35,15 @@ describe('ScriptDeploymentTimeline', () => {
     ).toBeInTheDocument();
   });
 
-  // lane C6's fix round, item 1: a dot's reading is lines longer than the idle line on a phone,
-  // and a tap grew the row: every dot's reading keeps its room, drawn by the reading's own
-  // function (S7)
-  it('keeps the room of every dot’s reading, so a tap never moves the page', () => {
+  // lane C6's second fix round, L2 (the lead's error in the first fix brief, "no readout's box grows
+  // after paint"): this readout's room at rest is main's, its idle line's alone, so a phone shows no
+  // hole under one line of words (29 → 184.5 px); a tap may grow it, and the choice goes to the owner
+  it('keeps its idle line’s room alone at rest, as main does (L2)', () => {
     const deployments = [...producer.scriptDeployments].reverse();
     render(<ScriptDeploymentTimeline deployments={deployments} />);
     const room = roomOf(screen.getByRole('status', { name: 'Script version readout' }));
-    expect(room.length).toBeGreaterThan(0);
-    // one ghost a shape of reading; which reading of a shape stands for it is the timeline's order's
-    expect(room.map(readingShape)).toEqual(
-      roomFor(deployments.map((d) => deploymentReading(d, null))).map(readingShape)
+    expect(room).toEqual(
+      roomFor(['a dot reads its script version, its code cell and its block (keyboard: focus it)'])
     );
   });
 

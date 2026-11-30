@@ -28,15 +28,7 @@ import {
 } from '@/lib/fiber-network-model';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { ShortId } from '@/components/ui/short-id';
-import {
-  Facts,
-  HeldMark,
-  readingsByShape,
-  Separator,
-  unitNode,
-  closable,
-  markInside,
-} from '@/components/ui/units';
+import { Facts, HeldMark, Separator, unitNode, closable, markInside } from '@/components/ui/units';
 import { SVG_TEXT, centreShift, lineAscentPx } from '@/lib/chart-type';
 import { descentPx, tightLinePx } from '@/lib/type-metrics';
 import { partyLockWordsText } from '@/lib/lock-words';
@@ -654,14 +646,7 @@ export function FiberNetworkReading({ network, pin }: Props) {
         label="Party or pair readout"
         pinned={pin.showingPin}
         idle={IDLE}
-        // every party's and pair's reading keeps its room: a tap never moves the page (lane C6's
-        // fix round; it grew three lines at 360)
-        reserve={readingsByShape([
-          ...data.parties.map((p) =>
-            readoutLine(data, { kind: 'node', id: p.lockScriptHash }, size)
-          ),
-          ...data.pairs.map((p) => readoutLine(data, { kind: 'edge', id: pairKey(p) }, size)),
-        ])}
+        // no reading's room kept (lane C6's second fix round, L2): main's way
       >
         {pin.active ? readoutLine(data, pin.active, size) : null}
       </ReadoutRow>

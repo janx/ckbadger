@@ -18,7 +18,7 @@ import { shortenHash } from '@/lib/shorten';
 import { ShortId } from '@/components/ui/short-id';
 import { SVG_TEXT, centreShift, lineAscentPx, wrapPhrases } from '@/lib/chart-type';
 import { descentPx, textPx, tightLinePx } from '@/lib/type-metrics';
-import { Facts, readingsByShape, Separator, unitNode, ProseFact } from '@/components/ui/units';
+import { Facts, Separator, unitNode, ProseFact } from '@/components/ui/units';
 
 type Point = NetworkMap['points'][number];
 
@@ -984,9 +984,8 @@ export function NetworkMapFootnotes({ map }: { map: NetworkMapState }) {
         label="Node readout"
         pinned={readout.showingPin}
         idle={locatedWords(ready, 1)}
-        // every node's reading keeps its room: a tap never moves the page (lane C6's fix round; it
-        // grew 117 px at 390)
-        reserve={readingsByShape(ready.points.map(peerLine))}
+        // no reading's room kept (lane C6's second fix round, L2): main's way, the row the idle
+        // line's height at rest; a tap may grow it (the room was a hole at rest on a phone)
       >
         {selected ? peerLine(selected) : null}
       </ReadoutRow>

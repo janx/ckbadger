@@ -228,10 +228,10 @@ describe('NetworkMap: the countries ranked beside the map (readability P4)', () 
     );
   });
 
-  // lane C6's fix round, item 1: a node's reading is five to seven lines on a phone where the idle
-  // line is one or two, and a tap grew the row (117 px at 390, 136.5 at 360, main's too): every
-  // node's reading keeps its room, drawn by the reading's own function (S7)
-  it('keeps the room of every node’s reading, so a tap never moves the page', async () => {
+  // lane C6's second fix round, L2 (the lead's error in the first fix brief, "no readout's box grows
+  // after paint"): this readout's room at rest is main's, its idle line's alone, so a phone shows no
+  // hole under one line of words (29 → 184.5 px); a tap may grow it, and the choice goes to the owner
+  it('keeps its idle line’s room alone at rest, as main does (L2)', async () => {
     server.use(http.get('/api/:network/v1/network/map', () => HttpResponse.json(mapOf(points))));
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
@@ -242,8 +242,8 @@ describe('NetworkMap: the countries ranked beside the map (readability P4)', () 
     const readout = await screen.findByRole('status', { name: 'Node readout' });
     expect(points.length).toBeGreaterThan(1);
     const room = roomOf(readout);
-    expect(room.length).toBeGreaterThan(0);
-    expect(room).toEqual(roomFor(points.map(peerLine)));
+    expect(room).toHaveLength(1);
+    expect(room).not.toEqual(expect.arrayContaining(roomFor(points.map(peerLine))));
   });
 
   it('ranks the countries by their nodes, then by their code', () => {

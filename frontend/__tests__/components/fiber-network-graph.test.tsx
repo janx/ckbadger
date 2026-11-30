@@ -61,10 +61,10 @@ describe('FiberNetworkGraph', () => {
     vi.unstubAllGlobals();
   });
 
-  // lane C6's fix round, item 1: a party's reading is three lines more than the idle line at 360,
-  // and a tap grew the row: every party's and pair's reading keeps its room, drawn by the
-  // reading's own function (S7)
-  it('keeps the room of every party’s and pair’s reading, so a tap never moves the page', () => {
+  // lane C6's second fix round, L2 (the lead's error in the first fix brief, "no readout's box grows
+  // after paint"): this readout's room at rest is main's, its idle line's alone, so a phone shows no
+  // hole under one line of words (29 → 184.5 px); a tap may grow it, and the choice goes to the owner
+  it('keeps its idle line’s room alone at rest, as main does (L2)', () => {
     const net = mainnet as FiberNetwork;
     render(<Graph network={net} />);
     const data = graphData(net);
@@ -74,10 +74,10 @@ describe('FiberNetworkGraph', () => {
       ),
       ...data.pairs.map((p) => fiberReadoutLine(data, { kind: 'edge', id: pairKey(p) }, size)),
     ];
-    const room = roomOf(readout());
-    expect(room.length).toBeGreaterThan(1);
-    // the size the test's window gives (from sm: the row form)
-    expect(room).toEqual(roomFor(all('row')));
+    expect(all('row').length).toBeGreaterThan(1);
+    expect(roomOf(readout())).toEqual(
+      roomFor(['a party’s channels and partners, or a pair’s channels'])
+    );
   });
 
   it('draws the network with its name inside the plot and the board’s legend at its top right (FF-F1, R13)', () => {
