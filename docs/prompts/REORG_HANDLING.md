@@ -308,21 +308,29 @@ stored header) down to `target + 1` it stages, into **one** `WriteBatch`:
 
 Each key has one entry per block holding its value at the end of the previous block, so the last
 write of every key is its value at the end of `target`. There is no other stage: nothing is
-reversed from deleted rows, rebuilt from surviving rows, or found by scanning a column family.
+reversed from deleted rows, rebuilt from surviving rows, or found by scanning a column family, but
+for the one exception below.
 
-One row type holds fields of two owners, and the write-back gives each its own (lane I6B): a
-`script_families` row. Its registry fields (`name`, `description`, `website`, `category`,
-`retired_type_id`) are label import's, written outside the journal (the outside-journal table
-below); its `deprecated`, `versions_count` and usage are the block writer's, journaled, and the
-block writer carries the registry fields as it found them. So a journal entry of a family row is
-written back as its previous value's block fields under the registry fields the row holds when the
-rollback starts (`ScriptFamilyInfo::with_registry_fields_of`, which names every field's owner): one
-point read of the same key, staged in the same atomic batch; no other row is read or merged. An
-entry whose previous value is absent still deletes the row. A `script_versions` row is written back
-whole: both writers write a version's family, name, words, registrations and canonical reference
-(the block writer when Type ID lineage binds or rebinds a binary), and a journal entry holds the
-value before a block, not which fields the block wrote, so the fields cannot be told apart; its
-name and words are copies nothing reads (`docs/STORE_SCHEMA.md`).
+The one exception, and it is interim: a `script_families` row. The row holds fields of two owners:
+the registry's words (`name`, `description`, `website`, `category`, `retired_type_id`), which label
+import writes outside the journal (the outside-journal table below), and the chain's rollup
+(`deprecated`, `versions_count` and the usage), which the block writer journals and recomputes at
+each block it runs (label import also writes `versions_count`). The journal records the row whole,
+so the entry of a block indexed before a start that changed the registry holds the registry's words
+as they were then. Its write-back therefore takes the chain's fields from the entry and keeps the
+registry's fields the row holds when the rollback starts
+(`ScriptFamilyInfo::with_registry_fields_of`): one point read of the same key, staged in the same
+atomic batch; no other row is read to be merged. An entry whose previous value is absent still
+deletes the row; an entry for a family row the store does not hold, or under a key that is not
+UTF-8, fails the rollback. The exception ends when each row has one owner, the registry's words on a
+row only label import writes: a layout change, made at the next planned re-sync, after which the
+rule above holds without exception. It does not cover `script_versions` rows, which are written back
+whole: both writers write a version's family, name, words, registrations, deprecation and canonical
+reference (the block writer when Type ID lineage binds or rebinds a binary), and an entry holds the
+row's value before a block, not which fields the block wrote, so the fields cannot be told apart. A
+version's name and words are copies nothing reads (`docs/STORE_SCHEMA.md`); its registrations,
+deprecation and canonical reference are read, so after a reorg below the tip of a start that changed
+them in the registry, the next start writes them again.
 Because the rollback is one atomic write it is either committed or absent; there is no
 in-progress marker and nothing to resume after a crash.
 

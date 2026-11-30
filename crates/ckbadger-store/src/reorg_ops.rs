@@ -13,7 +13,16 @@
 //! range deletes of their `RangeByBlock` rows and their journal entries'
 //! previous values, block by block from the top, each block's entries in
 //! reverse sequence order. There is no other stage: nothing is reversed from
-//! deleted rows, rebuilt from survivors, or found by scanning a column family.
+//! deleted rows, rebuilt from survivors, or found by scanning a column family,
+//! but for one exception, interim: a `script_families` entry's previous value
+//! is written back under the registry's fields the row holds now (its name,
+//! words and `retired_type_id`; one point read of the same key,
+//! `ScriptFamilyInfo::with_registry_fields_of`). The row holds fields of two
+//! owners, label import's (outside the journal) and the rollup's (journaled),
+//! and the journal records it whole. The exception ends when each row has one
+//! owner (a layout change, at the next planned re-sync). `script_versions`
+//! rows are not covered: both writers write the same fields of a version, so
+//! they are written back whole (`docs/prompts/REORG_HANDLING.md`).
 //!
 //! Every row of `reorg_undo_log_by_block` is a journal row
 //! (`UndoSeqScope::Journal`); a row of any other scope is an error.
