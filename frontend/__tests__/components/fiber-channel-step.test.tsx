@@ -337,8 +337,26 @@ describe('a step groups plain CKB cells of one owner, as the transaction page do
     expect(drawn(sheet(container, 'created'))).toEqual(['out:0', ['out:1', 'out:2']]);
     const group = sheet(container, 'created').querySelector<HTMLElement>('[data-cell-group]')!;
     expect(within(group).getAllByText('ckb1…7sppedrr')).toHaveLength(1);
+    // The group's head as the live page prints it (READ-F6 F2: the fixture is the API's whole
+    // answer since lane F6's fix round). "change" is the API's mark, not this page's: an output
+    // with no type whose lock is among the transaction's inputs is `isChange`
+    // (crates/api/src/routes/transactions.rs, the outputs' flows), which the tile's lock words
+    // carry (`changeMarked`, transaction-cell-tiles.tsx). Here output 1 is ckb1…7sppedrr's payout
+    // out of the commitment cell and output 2 the change of the cell it added for the fee, so the
+    // word over the pair is the owner's to rule (the lead put it to him, READ-F6 F1); this pins the
+    // page as it is today, and a ruling that changes the API's rule changes this line.
+    expect(group.querySelector('[data-tile-row="owner"]')).toHaveTextContent(
+      /^ckb1…7sppedrr\s*change$/
+    );
     expect(group.querySelector('[data-tile-row="content"]')).toHaveTextContent(
       /^CKB\s·\soccupied 61\sB eachspent later$/
+    );
+    // its two rows, each its own out point and exact CKB
+    expect(group.querySelector('[data-cell-id="out:1"]')).toHaveTextContent(
+      /^output 1 0x9345…187c:1899\.99999545\sCKB$/
+    );
+    expect(group.querySelector('[data-cell-id="out:2"]')).toHaveTextContent(
+      /^output 2 0x9345…187c:2499\.99998619\sCKB$/
     );
   });
 
