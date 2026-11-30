@@ -290,9 +290,7 @@ export function ActivityRuns({
             final={!goesOn(run)}
             // a kind said once, older rows unread: its counts are of the rows given, whose window
             // it says (lane A6); read inside the run's boundary, so a row with no time fails here
-            windowMs={
-              more && once(lead) ? readWindowMs(rows[0].activity, lastRow.activity) : undefined
-            }
+            windowMs={more && once(lead) ? readWindowMs(rows.map((r) => r.activity)) : undefined}
             {...(onward === undefined
               ? { open: isOpen, controls: listId, onToggle: () => toggle(run, isOpen) }
               : { onward })}

@@ -57,7 +57,7 @@
  * times). There one kind of routine activity is one run, every row of its key among the rows read,
  * standing where its newest stands; the key is the same five points. While older rows stand past
  * the read, such a run's counts are of the read's window, which its row says (`readWindowMs`, lane
- * A6). Every other row is as it is
+ * A6), over whole blocks only (`wholeBlocks`). Every other row is as it is
  * (ruling 2: this rule): a row that only moved CKB (`movesOnlyCkb`) is no routine kind, so it folds
  * with its neighbours only, in its place.
  *
@@ -166,31 +166,101 @@ export function runSenders(subjects: readonly RunSubject[]): number {
 }
 
 /**
- * The window of the rows a feed read, newest first (lane A6, the owner's ruling on board 11's ask 1,
- * as recommended): from the oldest row's block time to the newest row's, in milliseconds, exact. A
- * kind said once counts every row of its key among the rows read, so while older rows stand past
- * them its counts are of this window and no other: its row says it ("247 transactions in 56m 7s").
- * Read from the two rows' own times, never estimated. A row with no block time (one still in the
- * pool) has no place in a window, and an oldest row newer than the newest is no read: both refused,
- * naming the row.
+ * The window of the rows a feed counts, newest first (lane A6, the owner's ruling on board 11's ask
+ * 1, as recommended): from the oldest row's block time to the newest row's, in milliseconds, exact.
+ * A kind said once counts every row of its key among them, so while older rows stand past them its
+ * counts are of this window and no other: its row says it ("247 transactions in 56m 7s"). On the
+ * home feed the rows are whole blocks (`wholeBlocks`), so the count is every row of its kind whose
+ * block time lies in the window. Read from the rows' own times, never estimated. Refused, naming
+ * the row: a row with no block time (one still in the pool), an oldest row newer than the newest,
+ * and a row whose time lies outside the window (its count would not be the window's).
  */
 export function readWindowMs(
-  newest: { txHash: string; timestamp: string | null },
-  oldest: { txHash: string; timestamp: string | null }
+  rows: readonly { txHash: string; timestamp: string | null }[]
 ): number {
-  const time = (row: typeof newest, which: string) => {
+  if (rows.length === 0) throw new Error('a read of no rows has no window');
+  const newest = rows[0];
+  const oldest = rows[rows.length - 1];
+  const time = (row: (typeof rows)[number], which: string) => {
     if (row.timestamp === null || !/^\d+$/.test(row.timestamp))
       throw new Error(
         `transaction ${row.txHash}: the ${which} row read has no block time (${String(row.timestamp)}), so the window its count is taken over cannot be said`
       );
     return Number(row.timestamp);
   };
-  const span = time(newest, 'newest') - time(oldest, 'oldest');
-  if (span < 0)
+  const to = time(newest, 'newest');
+  const from = time(oldest, 'oldest');
+  if (to < from)
     throw new Error(
-      `transaction ${oldest.txHash}: the oldest row read is ${-span} ms newer than the newest, ${newest.txHash}`
+      `transaction ${oldest.txHash}: the oldest row read is ${from - to} ms newer than the newest, ${newest.txHash}`
     );
-  return span;
+  for (const row of rows) {
+    const at = time(row, 'a');
+    if (at < from || at > to)
+      throw new Error(
+        `transaction ${row.txHash}: its block time ${at} lies outside the window of the rows read (${from} to ${to}), so a count over them is not the window’s`
+      );
+  }
+  return to - from;
+}
+
+/** A row of the latest read, where it stands on chain: its block, its place in it, its time. */
+export interface ChainRow {
+  txHash: string;
+  blockNumber: number;
+  txIndex: number;
+  timestamp: string;
+}
+
+/**
+ * The rows of the home feed's read that it folds and counts: whole blocks only (lane A6's fix
+ * round, the lead's reading: a count is exact for the window it names).
+ *
+ * The route answers the newest activities in chain order, newest first, block by block and within
+ * a block by its place (the `activities` key: block_num_desc + tx_idx_desc), and stops after as
+ * many as it was asked for. So a read that holds all it asked for (`full`: the route may hold older
+ * rows) may have cut its OLDEST block, and only that one: the newest is whole, as the indexer
+ * commits whole blocks atomically and the API reads one pinned view. That block's rows are not
+ * folded and not counted, nor those of any block before it in the read whose time is not after its
+ * (a block sharing its millisecond would lie inside the window a count names while rows of that
+ * time went unread). Every block counted is then whole, and a kind's count is every row of its key
+ * in the window from the oldest block counted to the newest (`readWindowMs`), given that no block
+ * older than the read is timed inside that window (CKB asks a block's time to pass the median of the
+ * 37 before it, not its parent's: measured, lane A6). A read that is not full holds every row there
+ * is: all of it is counted.
+ *
+ * Refused, naming the rows: a read out of chain order (this rule's ground), a block time that is
+ * no time, and a full read with no whole block in it (one block, or blocks of one time).
+ */
+export function wholeBlocks<T extends ChainRow>(read: readonly T[], full: boolean): T[] {
+  for (let i = 1; i < read.length; i++) {
+    const [a, b] = [read[i - 1], read[i]];
+    if (
+      !(b.blockNumber < a.blockNumber || (b.blockNumber === a.blockNumber && b.txIndex < a.txIndex))
+    )
+      throw new Error(
+        `transaction ${b.txHash}: the latest read is not in chain order, #${a.blockNumber}:${a.txIndex} then #${b.blockNumber}:${b.txIndex}`
+      );
+  }
+  if (!full) return [...read];
+  const time = (row: T) => {
+    if (!/^\d+$/.test(row.timestamp))
+      throw new Error(`transaction ${row.txHash}: block time ${row.timestamp} is no time`);
+    return Number(row.timestamp);
+  };
+  const cut = read[read.length - 1];
+  const cutTime = time(cut);
+  let end = read.length;
+  while (
+    end > 0 &&
+    (read[end - 1].blockNumber === cut.blockNumber || time(read[end - 1]) <= cutTime)
+  )
+    end--;
+  if (end === 0)
+    throw new Error(
+      `the latest read of ${read.length} rows holds no whole block: its oldest, #${cut.blockNumber}, may be cut, and no block after it is timed later`
+    );
+  return read.slice(0, end);
 }
 
 /**

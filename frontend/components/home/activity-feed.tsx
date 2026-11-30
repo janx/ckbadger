@@ -11,7 +11,8 @@ import {
   activityTitleText,
 } from '@/components/activity/activity-row';
 import { ActivityRuns, runSubject } from '@/components/activity/activity-runs';
-import { movesOnlyCkb, type RunSubject } from '@/lib/activity-runs';
+import { movesOnlyCkb, wholeBlocks, type RunSubject } from '@/lib/activity-runs';
+import { PartReadBoundary } from '@/components/read-failure';
 import { ACTIVITY_HEAD_CLASS, SectionHeading } from '@/components/home/section';
 import { Tabs, type Tab } from '@/components/ui/tabs';
 import { useFreshKeys } from '@/hooks/useFreshKeys';
@@ -165,8 +166,37 @@ function ActivityRunList({
   read: readonly GlobalActivity[];
   fresh: ReadonlySet<string>;
 }) {
+  // the route answers every row it was asked for while older ones stand
+  const full = read.length === FEED_READ;
   return (
     <div data-testid="feed-rows">
+      {/* a read the rule refuses (out of chain order, or no whole block in it) is said in the
+          feed's place, never the page's */}
+      <PartReadBoundary
+        what="the latest activity"
+        where={`the read from #${read[0].blockNumber}`}
+        render={() => <CountedRuns read={wholeBlocks(read, full)} full={full} fresh={fresh} />}
+      />
+    </div>
+  );
+}
+
+/**
+ * The runs of the rows the feed counts: whole blocks only (`wholeBlocks`, lane A6's fix round): a
+ * full read's oldest block, which the read may have cut, is not folded and not counted, so a
+ * routine kind's count is every row of its kind in the window it says.
+ */
+function CountedRuns({
+  read,
+  full,
+  fresh,
+}: {
+  read: readonly GlobalActivity[];
+  full: boolean;
+  fresh: ReadonlySet<string>;
+}) {
+  return (
+    <>
       <ActivityRuns
         age
         maxRuns={FEED_ROWS}
@@ -174,10 +204,10 @@ function ActivityRunList({
         // a routine kind is said once: its runs among the rows read are one (ruling on ask 3); a
         // row that only moved CKB is no routine kind, and folds with its neighbours only
         saidOnce={routine}
-        // the route answers every row it was asked for while older ones stand: then a run of any
-        // kind may go on past them; a routine kind's counts are of the read's window, which its
-        // row says (lane A6), and a run of transfers at the read's end says so far
-        more={read.length === FEED_READ}
+        // the route answered every row it was asked for while older ones stand: then a run of any
+        // kind may go on past them; a routine kind's counts are of the window of the whole blocks
+        // counted, which its row says (lane A6), and a run of transfers at their end says so far
+        more={full}
         rows={read.map((activity) => ({
           key: activity.txHash,
           subject: runSubject(activity, activityTitleText(activity)),
@@ -187,7 +217,7 @@ function ActivityRunList({
           row: <ActivityRow activity={activity} fresh={fresh.has(activity.txHash)} age />,
         }))}
       />
-    </div>
+    </>
   );
 }
 

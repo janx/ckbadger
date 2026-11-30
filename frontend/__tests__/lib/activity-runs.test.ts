@@ -12,6 +12,7 @@ import {
   runKey,
   runSenders,
   runTokens,
+  wholeBlocks,
   type RunSubject,
 } from '@/lib/activity-runs';
 import { partyIds } from '@/lib/activity-parties';
@@ -612,30 +613,99 @@ describe('the rule on the live feeds', () => {
 // Lane A6 (the owner's ruling on board 11's ask 1, as recommended): a kind said once counts every
 // row of its key among the rows read, so while older rows stand past the read its count is of the
 // read's window, which its row now says. The window is a fact of the read, exact: from the oldest
-// row's block time to the newest's, in milliseconds; never an estimate.
+// row's block time to the newest's, in milliseconds; never an estimate. Re-pinned on purpose (lane
+// A6's fix round): it takes the rows counted, newest first (it took the newest and the oldest), and
+// refuses a row timed outside the window, which a count over the rows would not be the window's.
 describe('readWindowMs: the window of the rows read', () => {
   const row = (txHash: string, timestamp: string | null) => ({ txHash, timestamp });
 
   it('is the newest row’s block time less the oldest’s, to the millisecond', () => {
     expect(
-      readWindowMs(row('0xnew', '1764460807123'), row('0xold', String(1764460807123 - 3_367_001)))
+      readWindowMs([
+        row('0xnew', '1764460807123'),
+        row('0xmid', '1764460000000'),
+        row('0xold', String(1764460807123 - 3_367_001)),
+      ])
     ).toBe(3_367_001);
     // one block: a window of nothing
-    expect(readWindowMs(row('0xa', '1764460807123'), row('0xb', '1764460807123'))).toBe(0);
+    expect(readWindowMs([row('0xa', '1764460807123'), row('0xb', '1764460807123')])).toBe(0);
   });
 
   it('refuses a row with no block time, naming it', () => {
-    expect(() => readWindowMs(row('0xpool', null), row('0xold', '1764460807123'))).toThrow(
+    expect(() => readWindowMs([row('0xpool', null), row('0xold', '1764460807123')])).toThrow(
       'transaction 0xpool: the newest row read has no block time (null), so the window its count is taken over cannot be said'
     );
-    expect(() => readWindowMs(row('0xnew', '1764460807123'), row('0xodd', '17644e9'))).toThrow(
+    expect(() => readWindowMs([row('0xnew', '1764460807123'), row('0xodd', '17644e9')])).toThrow(
       'transaction 0xodd: the oldest row read has no block time (17644e9)'
     );
   });
 
   it('refuses an oldest row newer than the newest: the rows are no read', () => {
-    expect(() => readWindowMs(row('0xnew', '1000'), row('0xold', '1500'))).toThrow(
+    expect(() => readWindowMs([row('0xnew', '1000'), row('0xold', '1500')])).toThrow(
       'transaction 0xold: the oldest row read is 500 ms newer than the newest, 0xnew'
     );
+  });
+
+  it('refuses a row timed outside the window: the count would not be the window’s', () => {
+    expect(() =>
+      readWindowMs([row('0xnew', '2000'), row('0xearly', '900'), row('0xold', '1000')])
+    ).toThrow(
+      'transaction 0xearly: its block time 900 lies outside the window of the rows read (1000 to 2000), so a count over them is not the window’s'
+    );
+  });
+});
+
+// Lane A6's fix round (the lead's reading: "193 transactions in 1h 17m" was 1 to 5 short in 42 % of
+// reads): the route answers the newest rows in chain order and stops at the count asked, so a full
+// read may cut its oldest block. The home feed counts whole blocks only: a full read's oldest block
+// is not folded and not counted, nor a block before it in the read timed at or before it; a read
+// that is not full is counted whole.
+describe('wholeBlocks: the rows of the latest read the home feed counts', () => {
+  /** A row at block `b`, place `i` in it, block time `t`. */
+  const at = (b: number, i: number, t: number) => ({
+    txHash: `0x${b}:${i}`,
+    blockNumber: b,
+    txIndex: i,
+    timestamp: String(t),
+  });
+  const hashes = (rows: { txHash: string }[]) => rows.map((r) => r.txHash);
+
+  it('leaves out the oldest block of a full read, every row of it, and keeps every other', () => {
+    const read = [
+      at(30, 2, 3000),
+      at(30, 1, 3000),
+      at(29, 4, 2000),
+      at(28, 3, 1000),
+      at(28, 1, 1000),
+    ];
+    expect(hashes(wholeBlocks(read, true))).toEqual(['0x30:2', '0x30:1', '0x29:4']);
+    // a read that is not full holds every row there is: all counted
+    expect(hashes(wholeBlocks(read, false))).toEqual(hashes(read));
+  });
+
+  it('leaves out a block timed at the cut block’s millisecond too: it would lie in the window unread', () => {
+    const read = [at(30, 1, 3000), at(29, 1, 2000), at(28, 2, 1000), at(27, 1, 1000)];
+    expect(hashes(wholeBlocks(read, true))).toEqual(['0x30:1', '0x29:1']);
+  });
+
+  it('refuses a read out of chain order: the rule stands on it', () => {
+    expect(() => wholeBlocks([at(30, 1, 3000), at(30, 2, 3000), at(29, 1, 2000)], true)).toThrow(
+      'transaction 0x30:2: the latest read is not in chain order, #30:1 then #30:2'
+    );
+    expect(() => wholeBlocks([at(29, 1, 2000), at(30, 1, 3000)], false)).toThrow(
+      'transaction 0x30:1: the latest read is not in chain order, #29:1 then #30:1'
+    );
+  });
+
+  it('refuses a full read with no whole block in it', () => {
+    expect(() => wholeBlocks([at(30, 3, 3000), at(30, 2, 3000), at(30, 1, 3000)], true)).toThrow(
+      'the latest read of 3 rows holds no whole block: its oldest, #30, may be cut, and no block after it is timed later'
+    );
+  });
+
+  it('refuses a block time that is no time', () => {
+    expect(() =>
+      wholeBlocks([at(30, 1, 3000), { ...at(29, 1, 0), timestamp: '2e3' }], true)
+    ).toThrow('transaction 0x29:1: block time 2e3 is no time');
   });
 });
