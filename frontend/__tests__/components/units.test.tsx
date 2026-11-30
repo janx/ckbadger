@@ -370,6 +370,33 @@ describe('unitText on text the site does not write (A4 round 4)', () => {
     expect(best).toBeLessThan(BUDGET_MS);
   });
 
+  // lane C6's second fix round, T1: chain text with marks in it, through the paths of the rule
+  // (a string that opens with marks, a string of facts): no recursion, each in linear time. The
+  // first fix round called itself once a leading mark, and 20,000 of them threw a RangeError.
+  const MARKED: [string, string][] = [
+    ['" ·" repeated (every one a leading mark)', fill('', ' ·')],
+    ['" – " repeated', fill('', ' – ')],
+    ['a long string of facts', fill('', 'ab 12 · ')],
+  ];
+  it.each(MARKED)(
+    'reads %s, 200,000 characters, every character kept, in linear time',
+    (_, text) => {
+      expect(text).toHaveLength(LENGTH);
+      let result: ReactNode = null;
+      let best = Infinity;
+      for (let run = 0; run < 3 && best >= BUDGET_MS; run++) {
+        const start = performance.now();
+        result = unitText(text);
+        const ms = performance.now() - start;
+        best = Math.min(best, ms);
+        if (ms > 10 * BUDGET_MS) break;
+      }
+      expect(best).toBeLessThan(BUDGET_MS);
+      const { container } = render(<p>{result}</p>);
+      expect(container.textContent!.replace(/\u00a0/g, ' ')).toBe(text.replace(/\u00a0/g, ' '));
+    }
+  );
+
   it('still reads every form the formatters write, at the bounds', () => {
     for (const size of SIZES) {
       const hash = shortenHash(HASH, size);

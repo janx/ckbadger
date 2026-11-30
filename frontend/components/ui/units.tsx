@@ -336,21 +336,39 @@ function CountUnit({ text, trail, emit }: { text: string; trail: ReactNode; emit
  * applies it where it writes a composed string itself.
  */
 export function unitText(text: string): ReactNode {
-  // a string that opens with its mark follows an element it closes: the mark held to it (a no-break
-  // space, `heldMark`), the rest drawn as the string it is
-  const opening = LEADING_MARK.exec(text);
-  if (opening !== null && text.slice(2).includes(FACT_DOT))
-    return (
-      <>
-        {heldMark('', opening[0].slice(1))}
-        {unitText(text.slice(2))}
-      </>
-    );
-  if (opening === null && text.includes(FACT_DOT))
-    return drawItems(text.split(FACT_DOT), TEXT, true);
-  const drawn = drawParts(readParts(text));
-  if (drawn.length === 1 && typeof drawn[0] === 'string') return drawn[0];
-  return <Fragment>{drawn}</Fragment>;
+  // a string that opens with its marks follows an element they close: each mark held to it (a
+  // no-break space, `heldMark`), the rest drawn as the string it is. A loop, read once: chain text
+  // can open with any number of marks (lane C6's second fix round, T1: one call a mark was a
+  // recursion as deep as the marks, and 20,000 of them threw)
+  const lastDot = text.lastIndexOf(FACT_DOT);
+  const leads: ReactNode[] = [];
+  let at = 0;
+  while (
+    lastDot >= at + 2 &&
+    text[at] === ' ' &&
+    (text[at + 1] === '·' || text[at + 1] === '–' || text[at + 1] === '/') &&
+    (at + 2 === text.length || text[at + 2] === ' ')
+  ) {
+    leads.push(heldMark('', text[at + 1], `lead-${at}`));
+    at += 2;
+  }
+  const rest = at === 0 ? text : text.slice(at);
+  let body: ReactNode;
+  if (LEADING_MARK.exec(rest) === null && rest.includes(FACT_DOT))
+    body = drawItems(rest.split(FACT_DOT), TEXT, true);
+  else {
+    const drawn = drawParts(readParts(rest));
+    body =
+      drawn.length === 1 && typeof drawn[0] === 'string' ? drawn[0] : <Fragment>{drawn}</Fragment>;
+  }
+  return leads.length === 0 ? (
+    body
+  ) : (
+    <>
+      {leads}
+      {body}
+    </>
+  );
 }
 
 /** A composed string's parts, in order: its units, its counts and the plain text between them. */
