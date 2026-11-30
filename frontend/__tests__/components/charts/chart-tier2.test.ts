@@ -14,6 +14,8 @@ const KEPT = ['hash-rate', 'difficulty', 'uncle-rate', 'inflation-rate', 'ckb-vo
  */
 const MARKS: Record<string, string[]> = {
   'epoch-time-length': ['range', 'median', 'bounds'],
+  // lane B6 (board 11, ask 4): drawn by column where every column holds four days or more
+  'average-block-time': ['range', 'median'],
 };
 
 describe('the chart pages’ evidence tier (rule 10)', () => {
@@ -55,7 +57,12 @@ describe('the chart pages’ evidence tier (rule 10)', () => {
   // names its key and its readout use, and where they are drawn (every column four points or more)
   it('says what the band and the line are on every page drawn by column, and where', () => {
     const opted = described.filter(({ chart }) => chart.denseColumns);
-    expect(opted.map(({ chart }) => chart.slug).sort()).toEqual(['epoch-time-length']);
+    expect(opted.map(({ chart }) => chart.slug).sort()).toEqual([
+      'average-block-time',
+      'ckb-volume',
+      'epoch-time-length',
+      'uncle-rate',
+    ]);
     for (const { chart, description } of opted) {
       const item = (label: string) => description.legendItems.find((i) => i.label === label);
       expect(item('range'), chart.slug).toBeDefined();

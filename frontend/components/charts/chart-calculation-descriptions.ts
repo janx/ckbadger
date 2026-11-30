@@ -26,6 +26,24 @@ interface ChartDescriptionContext {
 
 type ChartDescriptionBuilder = (ctx: ChartDescriptionContext) => ChartDescription;
 
+/**
+ * Lane B6 (board 11, ask 4): what each mark of a daily figure drawn by column is, exactly, and
+ * where it is drawn: where every column holds at least `COLUMN_LEAST_POINTS` days. `band` runs
+ * from which day to which, `of` names what the median is of, `axis` what a log axis does to them.
+ */
+function dailyColumnItems(band: string, of: string, axis = ''): LegendDescriptionItem[] {
+  return [
+    {
+      label: 'range',
+      description: `Where every column of the figure’s plot holds at least ${COLUMN_LEAST_POINTS} days (a column one pixel of the plot; day i of n stands at i ÷ (n − 1) of its width, the newest at its right edge), each column holds the days that fall in it, and its band runs ${band}, exactly${axis}. Where a column would hold fewer, each day is its own point.`,
+    },
+    {
+      label: 'median',
+      description: `The line runs through each column’s lower median of its days’ ${of}: the middle value of an odd count, the lesser of the two middle values of an even count, never their mean, so it always stands at a value one of the column’s days took. It is the column’s, never one day’s value.`,
+    },
+  ];
+}
+
 const CHART_DESCRIPTION_BUILDERS: Record<string, ChartDescriptionBuilder> = {
   'dao-chart-total-deposit': () => ({
     overview:
@@ -147,7 +165,10 @@ const CHART_DESCRIPTION_BUILDERS: Record<string, ChartDescriptionBuilder> = {
     overview: 'Shows the average time between blocks on each complete UTC+8 day.',
     formula:
       'value = DailyStats::avg_block_time_ms: Σ (timestamp − parent timestamp) ÷ the number of the day’s canonical blocks, in whole ms, cut.',
-    legendItems: [],
+    legendItems: dailyColumnItems(
+      'from its day of the shortest average to its day of the longest',
+      'averages'
+    ),
   }),
   'chart-hash-rate': ({ yAxisLabel }) => ({
     overview:
@@ -184,6 +205,7 @@ const CHART_DESCRIPTION_BUILDERS: Record<string, ChartDescriptionBuilder> = {
         description:
           'The ratio of two daily counts, cut at six decimals; the day in progress is left out.',
       },
+      ...dailyColumnItems('from its day of the lowest rate to its day of the highest', 'rates'),
     ],
   }),
   'chart-miner-address-distribution': () => ({
@@ -265,6 +287,11 @@ const CHART_DESCRIPTION_BUILDERS: Record<string, ChartDescriptionBuilder> = {
         description:
           'The activity index records moved capacity in shannons; the chart converts it exactly to CKB.',
       },
+      ...dailyColumnItems(
+        'from its day of the least CKB moved to its day of the most',
+        'CKB moved',
+        '; on the log axis the same days’ values, each placed on it as every day is'
+      ),
     ],
   }),
 };
