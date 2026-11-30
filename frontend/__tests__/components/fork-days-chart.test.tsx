@@ -194,7 +194,12 @@ describe('ForkDaysChart (grey uncles with jade node switches, FF-L2)', () => {
     render(<Chart days={days} />);
     const room = roomOf(screen.getByRole('status', { name: 'Day readout' }));
     expect(room.length).toBeGreaterThan(1);
-    expect(room).toEqual(roomFor(days.map((d) => forkDayReading(d, '2026-10-01T00:00:00Z'))));
+    // re-pinned (lane C6's second fix round, T8 a): the idle line's room beside the readings' (here
+    // the newest day's reading, unpinned)
+    const readings = days.map((d) => forkDayReading(d, '2026-10-01T00:00:00Z'));
+    expect(room).toEqual(
+      [...roomFor(readings), ...roomFor([readings[readings.length - 1]])].sort()
+    );
   });
 
   it('a tap pins a day in the line under the chart; a second tap or Escape lets it go (R6)', () => {

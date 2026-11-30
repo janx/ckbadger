@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { TapOrHoverHint } from '@/components/ui/tap-or-hover-hint';
 import { usePinWord } from '@/hooks/usePinWord';
 import { factGhost, unitNode, type Reading } from '@/components/ui/units';
@@ -58,15 +58,22 @@ export function ReadoutRow({
   // space), so the first hover changes the words in the line, not the page's height below it.
   const idleWords =
     idle === null || idle === undefined || idle === false || idle === '' ? '\u00a0' : idle;
-  // the room kept under every reading: each reading it is given as a pinned one writes it, else the
-  // idle sentence; drawn by the reading's own decomposition into facts (`factGhost`: the same boxes,
-  // their words generated content), so the room breaks where the reading does (lane C6's fix round)
-  const ghosts =
-    reserve !== undefined
-      ? reserve.map((r) => factGhost(r, pinWord))
-      : typeof idle === 'string' && idle !== ''
-        ? [factGhost(idle)]
-        : [];
+  // the room kept under every reading: each reading it is given as a pinned one writes it, and the
+  // idle sentence beside them (lane C6's second fix round, T8 a: with readings given, the idle
+  // words kept none, and a row whose idle words were the tallest shrank under a tap); drawn by the
+  // reading's own decomposition into facts (`factGhost`: the same boxes, their words generated
+  // content), so the room breaks where the reading does (lane C6's fix round). Built once for the
+  // same readings, not on every render (T8 c)
+  const idleRoom = typeof idle === 'string' && idle !== '' ? idle : null;
+  const reserveKey = reserve === undefined ? '' : JSON.stringify(reserve);
+  const ghosts = useMemo(
+    () => [
+      ...(reserve ?? []).map((r) => factGhost(r, pinWord)),
+      ...(idleRoom === null ? [] : [factGhost(idleRoom)]),
+    ],
+    // the readings by their words: a caller's new array of the same readings keeps the ghosts
+    [reserveKey, idleRoom, pinWord]
+  );
   // a reading given as a string is drawn by the one helper: facts joined by " · " as its items, each
   // whole (lane C6's fix round, item 1); a reading given as elements draws its own (`factList`)
   const draw = unitNode;
