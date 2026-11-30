@@ -1024,6 +1024,14 @@ export function Chart({
     (((yScale === 'log' ? Math.log10(v) : v) - (lo as number)) /
       ((hi as number) - (lo as number))) *
       (bottom - top);
+  // A dot that names a point (the newest point's, the point or column read) is a mark of its own,
+  // drawn whole over the plot's clip where its value lies inside the scale; a point beyond an axis
+  // cap has its gold tick and no dot (lane B6's fix round, READ-B6 B1: drawn inside the clip, the
+  // newest point's dot at the plot's right edge was cut to its left half, and a point beyond the
+  // cap had its dot cut away, wholly or in part)
+  const inScale = (v: number) =>
+    axisCap === undefined ||
+    (v <= axisCap.value && (axisCap.floor === undefined || v >= axisCap.floor));
   // Each point's x, and a stack's running sums (each row's bands added in their order, the sums
   // `reduce` gave a band's top and its bottom), computed once per draw and read by every band and
   // by the in-plot numbers' places (polish lane O: Activity by type, 2,568 days × 7 bands, summed
@@ -1627,18 +1635,6 @@ export function Chart({
                             />
                           ))}
                         </g>
-                        {/* F2 charts group: a bar's hovered top, like a line's hovered point. */}
-                        {pointDots && activeIndex !== null && (
-                          <circle
-                            data-hover-dot={s.key}
-                            cx={x(activeIndex)}
-                            cy={y(upper[activeIndex])}
-                            r="4"
-                            fill="var(--c-base-bg)"
-                            stroke={color(si)}
-                            strokeWidth="2"
-                          />
-                        )}
                       </g>
                     );
                   // Visual finish V13: a single (not stacked) area is light, not paint — its colour
@@ -1721,8 +1717,25 @@ export function Chart({
                         .map(([i]) => (
                           <circle key={i} cx={x(i)} cy={y(upper[i])} r="2" fill={color(si)} />
                         ))}
-                      {/* F2 charts group: the line's end and the hovered point (CH-12, CH-22). */}
-                      {pointDots && projectedAfter === undefined && kind !== 'stacked' && (
+                    </g>
+                  );
+                })}
+              </g>
+              {/* F2 charts group: the line's end and the hovered point (CH-12, CH-22), a bar's
+                  hovered top: each a mark of its own, over the clip, inside the scale (READ-B6 B1) */}
+              {columns === null &&
+                pointDots &&
+                series.map((s, si) => {
+                  const upper = bandTops(si);
+                  const end =
+                    kind !== 'bars' &&
+                    kind !== 'stacked' &&
+                    projectedAfter === undefined &&
+                    inScale(upper[data.length - 1]);
+                  const read = activeIndex !== null && inScale(upper[activeIndex]);
+                  return (
+                    <Fragment key={`dots:${s.key}`}>
+                      {end && (
                         <circle
                           data-end-dot={s.key}
                           cx={x(data.length - 1)}
@@ -1731,7 +1744,7 @@ export function Chart({
                           fill={color(si)}
                         />
                       )}
-                      {pointDots && activeIndex !== null && (
+                      {read && (
                         <circle
                           data-hover-dot={s.key}
                           cx={x(activeIndex)}
@@ -1742,10 +1755,9 @@ export function Chart({
                           strokeWidth="2"
                         />
                       )}
-                    </g>
+                    </Fragment>
                   );
                 })}
-              </g>
               {/* each bar's count over it, after the bars, so no bar covers it */}
               {countPlaces &&
                 barLabels!.map((label, i) => {
@@ -1951,17 +1963,20 @@ export function Chart({
                   target, the median: the medians sit on the target, and its knock-out erased
                   them), cut at an axis cap as the band is */}
               {columns !== null && (
-                <g data-role="dense-line" clipPath={axisCap ? `url(#${clipId})` : undefined}>
-                  <path
-                    data-role="column-median"
-                    d={medianPath(columns, (i) => y(values[i][0]), left, right)}
-                    fill="none"
-                    stroke={color(0)}
-                    strokeWidth="1.5"
-                    strokeLinejoin="round"
-                    {...halo(0)}
-                  />
-                  {pointDots && (
+                <>
+                  <g data-role="dense-line" clipPath={axisCap ? `url(#${clipId})` : undefined}>
+                    <path
+                      data-role="column-median"
+                      d={medianPath(columns, (i) => y(values[i][0]), left, right)}
+                      fill="none"
+                      stroke={color(0)}
+                      strokeWidth="1.5"
+                      strokeLinejoin="round"
+                      {...halo(0)}
+                    />
+                  </g>
+                  {/* its dots, each a mark of its own over the clip (READ-B6 B1) */}
+                  {pointDots && inScale(values[data.length - 1][0]) && (
                     <circle
                       data-end-dot={series[0].key}
                       cx={x(data.length - 1)}
@@ -1970,18 +1985,20 @@ export function Chart({
                       fill={color(0)}
                     />
                   )}
-                  {pointDots && activeColumn !== null && (
-                    <circle
-                      data-hover-dot={series[0].key}
-                      cx={columnCentre(activeColumn)}
-                      cy={y(values[columns[activeColumn].median][0])}
-                      r="4"
-                      fill="var(--c-base-bg)"
-                      stroke={color(0)}
-                      strokeWidth="2"
-                    />
-                  )}
-                </g>
+                  {pointDots &&
+                    activeColumn !== null &&
+                    inScale(values[columns[activeColumn].median][0]) && (
+                      <circle
+                        data-hover-dot={series[0].key}
+                        cx={columnCentre(activeColumn)}
+                        cy={y(values[columns[activeColumn].median][0])}
+                        r="4"
+                        fill="var(--c-base-bg)"
+                        stroke={color(0)}
+                        strokeWidth="2"
+                      />
+                    )}
+                </>
               )}
               {/* a target line's key at the plot's right end, a dense series' two (lane X) left of
                   it, laid in one row */}
