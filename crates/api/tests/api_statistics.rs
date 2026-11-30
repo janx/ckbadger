@@ -836,8 +836,12 @@ async fn hardforks_exposes_earliest_indexed_code_cell_per_named_script_version()
     );
     assert_eq!(marks[0]["familyName"], "Known Lock");
     // Re-pinned (lane I6B): a version's name is its family's
-    // (`utils::version_words`); the rows' own copies ("Known Lock v2" / "v3",
-    // which no registry entry gives a version) are not read.
+    // (`utils::version_words`), and the rows' own copies are not read. The
+    // re-pin follows that rule: a copy that differs from its family's name is
+    // a state a rename makes (a Type ID lineage version keeps the words it
+    // was born with, and label import renames the family row only), so it is
+    // not a broken fixture; the names "Known Lock v2" / "v3" stand for such
+    // copies.
     assert_eq!(marks[0]["versionName"], "Known Lock");
     assert_eq!(
         marks[0]["versionHash"],
