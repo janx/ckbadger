@@ -221,6 +221,48 @@ describe('Facts: a separated run written as JSX', () => {
     expect(plain.querySelector('[data-facts]')).toBeNull();
   });
 
+  // lane C6's fix round, the probe on the fixed build: Chrome breaks a line after an inline box
+  // even where a no-break space follows it (measured: four forms, each parted), so a dot drawn
+  // after an element whose last line ends in a box, or in a word broken anywhere, opened a line
+  // ("· burnt" after the DAO amounts' parenthetical run at 360; "·" after a .bit key's args). The
+  // dot goes inside: into a nested run's last item, or held to the last character of an element
+  // whose words break anywhere.
+  it('closes a nested run inside its last item, not after its box', () => {
+    const { container } = render(
+      <p>
+        <Facts>
+          for depositors 3{' '}
+          <Facts>
+            (claimed 1<Separator /> unclaimed 2 in 9 cells)
+          </Facts>
+          <Separator /> burnt 3
+        </Facts>
+      </p>
+    );
+    expect(container.textContent).toBe(
+      'for depositors 3 (claimed 1 · unclaimed 2 in 9 cells) · burnt 3'
+    );
+    const inner = container.querySelector('[data-facts] [data-facts]')!;
+    const last = inner.querySelectorAll('[data-fact]');
+    expect(last[last.length - 1].textContent).toBe('unclaimed 2 in 9 cells) ·');
+    expect(inner.nextSibling).toBeNull();
+  });
+
+  it('holds a dot to the last character of an element whose words break anywhere', () => {
+    const { container } = render(
+      <p>
+        <Facts>
+          <span className="[overflow-wrap:anywhere]">0x3ac41c0fc107</span>
+          <Separator /> the same as the owner
+        </Facts>
+      </p>
+    );
+    expect(container.textContent).toBe('0x3ac41c0fc107 · the same as the owner');
+    const hex = container.querySelector('.\\[overflow-wrap\\:anywhere\\]')!;
+    expect(hex.querySelector('[data-separator]')!.textContent).toBe('7 ·');
+    expect(hex.textContent).toBe('0x3ac41c0fc107 ·');
+  });
+
   it('is one child of a flex or grid parent, never loose items and dots (S2)', () => {
     const { container } = render(
       <span className="flex items-center gap-1.5">

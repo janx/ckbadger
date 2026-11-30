@@ -698,6 +698,11 @@ describe('gene cells keep their share whole (lane A follow-up)', () => {
         expect(cell).not.toHaveClass('truncate');
         const share = cell.querySelector('[data-role="gene-share"]')!;
         expect(share).toHaveClass('shrink-0', 'whitespace-nowrap');
+        // a no-wrap cell of a no-wrap row: its words one text, as main draws them (lane C6's fix
+        // round)
+        expect(cell).toHaveClass('whitespace-nowrap');
+        expect([...share.childNodes].map((n) => n.nodeType)).toEqual([Node.TEXT_NODE]);
+        expect(share.textContent).toMatch(/^ · [\d,]+$/);
         expect(share.closest('.truncate')).toBeNull();
         const value = cell.querySelector('[data-role="gene-value"]')!;
         const text = value.textContent!;

@@ -48,7 +48,7 @@ import { DroppedGenesCaption } from '@/components/asset/dropped-genes-caption';
 import { TraitText } from '@/components/asset/trait-text';
 import { LockWordsView, lockWordsText, rowLock, type LockWords } from '@/components/ui/lock-kind';
 import { formatCount, groupCount } from '@/lib/format-count';
-import { Facts, Separator, unitNode, unitText } from '@/components/ui/units';
+import { Facts, Separator, unitText } from '@/components/ui/units';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { PartReadBoundary } from '@/components/read-failure';
 import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
@@ -739,7 +739,11 @@ function ScopedCollectionObjects({
                                           data-role="gene-share"
                                           className="text-text-dim shrink-0 whitespace-nowrap"
                                         >
-                                          {unitNode(geneShare(band.count))}
+                                          {/* its words as they are: a no-wrap cell of a
+                                              no-wrap row, no line to open (lane C6's fix round:
+                                              drawn by the helper, its share stood as a line of
+                                              its own to the probe, which read it opened by "·") */}
+                                          {geneShare(band.count)}
                                         </span>
                                       )}
                                     </>

@@ -1,4 +1,4 @@
-import { Fragment, isValidElement, type ReactNode } from 'react';
+import { cloneElement, Fragment, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { NoBreak } from '@/components/ui/no-break';
 import { ELLIPSIS, SHORT_FORMS, type IdKind } from '@/lib/shorten';
 import { countNoun, groupCount } from '@/lib/format-count';
@@ -380,6 +380,28 @@ function readParts(text: string): Part[] {
  */
 export function closedBy(node: ReactNode, mark: ReactNode): ReactNode {
   if (typeof node === 'string') return <Fragment>{drawParts(readParts(node), mark)}</Fragment>;
+  // Chrome breaks a line after an inline box even where a no-break space follows it (lane C6's fix
+  // round, measured), and an element whose words break anywhere can break at its end: there the
+  // mark goes inside, into a nested run's last item, or held to the element's last character
+  if (isValidElement(node)) {
+    if (node.type === Facts) return cloneElement(node as ReactElement<FactsProps>, { close: mark });
+    const props = node.props as { className?: unknown; children?: ReactNode };
+    const kids = props.children;
+    const text =
+      typeof kids === 'string'
+        ? kids
+        : Array.isArray(kids) && kids.every((k) => typeof k === 'string' || typeof k === 'number')
+          ? kids.join('')
+          : null;
+    if (
+      typeof node.type === 'string' &&
+      typeof props.className === 'string' &&
+      /\[overflow-wrap:anywhere\]|break-all/.test(props.className) &&
+      text !== null &&
+      text !== ''
+    )
+      return cloneElement(node, {}, drawParts(readParts(text), mark));
+  }
   return (
     <>
       {node}
@@ -624,7 +646,12 @@ function flatten(node: ReactNode, out: ReactNode[] = [], leftOut?: { any: boolea
  * two boxes. An item with nothing in it (a fact a condition left out) is dropped with its mark, so
  * no mark stands at a run's start or end with nothing to close.
  */
-export function Facts({ children }: { children: ReactNode }) {
+interface FactsProps {
+  children: ReactNode;
+  /** A mark closing the run's last item: an outer run's, where this run ends an outer item. */
+  close?: ReactNode;
+}
+export function Facts({ children, close: closeLast }: FactsProps) {
   const items: ReactNode[][] = [[]];
   const marks: ReactNode[] = [];
   const leftOut = { any: false };
@@ -662,7 +689,7 @@ export function Facts({ children }: { children: ReactNode }) {
   const trail = last?.at === items.length - 1 ? last.trail : '';
   const run = boxes(
     kept.map(({ pieces, mark }, i) => {
-      const close = i < kept.length - 1 ? mark : undefined;
+      const close = i < kept.length - 1 ? mark : closeLast;
       if (pieces.length === 1) return drawItem(pieces[0] as Item, close, TEXT);
       const last = pieces.length - 1;
       return pieces.map((p, k) => (

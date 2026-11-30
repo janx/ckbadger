@@ -362,9 +362,12 @@ describe('ErrorPageShell', () => {
     expect(screen.queryByText(/honey badger/)).toBeNull();
     expect(screen.getByText(fullText('Error · not a 404'))).toHaveClass('eyebrow');
     expect(screen.getByRole('alert')).toHaveTextContent('✗ TypeError: missing channel output');
-    expect(screen.getAllByText('/mainnet/fiber/channels/0x01')).toHaveLength(2);
+    // re-pinned (lane C6's fix round): in the facts the route breaks anywhere, so the dot that
+    // closes it is held to its last character, inside it (a break at its end opened a line with it)
+    expect(screen.getAllByText('/mainnet/fiber/channels/0x01')).toHaveLength(1);
     // the facts wrap between words; only the route, one long token, breaks anywhere
-    const route = screen.getAllByText('/mainnet/fiber/channels/0x01')[1];
+    const route = screen.getByText(fullText('/mainnet/fiber/channels/0x01 ·'));
+    expect(route.querySelector('[data-separator]')).toHaveTextContent(/^1 ·$/);
     expect(route).toHaveClass('break-all');
     expect(route.parentElement).not.toHaveClass('break-all');
     // re-pinned (lane C6's fix round): the route is the first fact of the facts' run, in its box;
