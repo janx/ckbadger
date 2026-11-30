@@ -1087,8 +1087,20 @@ describe('HardforksPage', () => {
       // fix round (READ-H3 H3): no dot is moved to its edition's day, so the row says its time is
       // the deployment's (it said "once its code could run that way")
       'on a data lane: a known script version the registry pins with that hash type, at its code’s first deployment',
+      // lane E6 (board 12, ask 4): a lane's dots stack downward where they are close in time; a
+      // row is only room, never a kind (the lanes are the kinds), and the key says so
+      'dots close in time stack downward; a dot’s row means nothing',
       'not valid yet: before the edition that brought the hash type',
     ]);
+    // the stack's glyph is the figure's own dot twice, one row (8 px) under the other
+    const stacked = [...rows[2].querySelectorAll('svg circle')];
+    expect(stacked).toHaveLength(2);
+    for (const circle of stacked)
+      expect(circle.outerHTML.replace(/ cy="[\d.]+"/, '')).toBe(
+        rows[0].querySelector('svg circle')!.outerHTML.replace(/ cy="[\d.]+"/, '')
+      );
+    expect(Number(stacked[1].getAttribute('cy')) - Number(stacked[0].getAttribute('cy'))).toBe(8);
+    expect(rows[2].querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
     // each row's glyph is the figure's own mark, drawn as the lanes draw it
     const dot = rows[0].querySelector('svg circle')!;
     const lane = timeline.querySelector('[data-lane-dot] circle');
@@ -1099,7 +1111,7 @@ describe('HardforksPage', () => {
     if (lane) expect(lane.getAttribute('stroke')).toBe(dot.getAttribute('stroke'));
     // both dot rows draw the one dot glyph: the words, not a new mark, tell the lanes apart
     expect(rows[1].querySelector('svg circle')!.outerHTML).toBe(dot.outerHTML);
-    const dash = rows[2].querySelector('svg line')!;
+    const dash = rows[3].querySelector('svg line')!;
     const laneDash = timeline.querySelector('line[stroke-dasharray]')!;
     expect(dash.getAttribute('stroke-dasharray')).toBe(laneDash.getAttribute('stroke-dasharray'));
     expect(dash.getAttribute('stroke')).toBe(laneDash.getAttribute('stroke'));
