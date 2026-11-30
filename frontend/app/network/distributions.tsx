@@ -296,8 +296,10 @@ export function versionRows(releases: Distributions['releases'], verified: numbe
  */
 function VersionList({ rows }: { rows: readonly VersionRow[] }) {
   if (rows.length === 0) return <p className="text-text text-small">No data.</p>;
-  // the largest release is the first row, and no build is larger than its release
-  const max = rows[0].count;
+  // the scale's top is the largest count of every row drawn: the "N other releases" row is a sum
+  // and can be larger than the largest release (READ-H6 H3: its fill passed 100 % and the flex
+  // track cut it to the track's length, a silent clamp); no build is larger than its release
+  const max = Math.max(...rows.map((row) => row.count));
   // the leader's ink goes to the largest releases, a tie together; the rest is not a release
   const leads = leaders(rows.filter((row) => !row.aggregate).map((row) => row.count));
   return (

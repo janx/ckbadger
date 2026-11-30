@@ -555,6 +555,78 @@ describe('Network board (F2 charts)', () => {
   // 0.9, its name bright); a build's segment keeps the list's other ink (0.5) whichever release
   // it is a part of; the "N other releases" row, a sum of several releases, never leads, even
   // where its sum ties the largest release.
+  // Lane H6 fix round (READ-H6 H3; main's, not reached by live data): the scale's top was the
+  // first release's count, and the "N other releases" row is a sum that can exceed it (a spread
+  // network: 10, four of 9, six of 8 make a rest of 48). Its fill was then 480 % of the track, and
+  // the flex track shrank it to the top release's length without a word: a clamp. The scale's top
+  // is the largest count of every row drawn: the rest's bar fills the track, the top release's is
+  // shorter in proportion, nothing passes 100 %, and the leader's ink stays on the largest release.
+  it('scales the list to its largest row drawn, the rest’s sum included (H6 fix)', async () => {
+    const versions = [
+      { label: '0.210.0 (aaaaaaa 2026-09-17)', count: 6 },
+      { label: '0.210.0 (bbbbbbb 2026-09-21)', count: 4 },
+      ...['0.209.0', '0.208.0', '0.207.0', '0.206.0'].map((release) => ({
+        label: `${release} (ccccccc 2026-07-29)`,
+        count: 9,
+      })),
+      ...['0.205.0', '0.204.0', '0.203.0', '0.202.0', '0.201.0', '0.200.0'].map((release) => ({
+        label: `${release} (ddddddd 2026-01-01)`,
+        count: 8,
+      })),
+    ];
+    server.use(
+      http.get(`${API_BASE}/network/distributions`, () =>
+        HttpResponse.json(
+          withGroupings({
+            verifiedRetained: 94,
+            sameNetworkReachable: 94,
+            verifiedUnavailable: 0,
+            versions,
+            countries: [{ label: 'US', count: 94 }],
+            asns: [{ label: 'AS1 Example', count: 94 }],
+            protocols: [],
+          })
+        )
+      )
+    );
+    render(wrap(<NetworkDistributions />));
+    const section = await screen.findByRole('region', { name: 'Which software they run' });
+    const list = within(section).getByRole('list', { name: 'Client versions' });
+    const top = [...list.children] as HTMLElement[];
+    const fill = (li: Element) =>
+      li.querySelector(':scope > * > [data-version-bar]') as HTMLElement;
+    expect(top.map((li) => [li.children[0].textContent, li.children[2].textContent])).toEqual([
+      ['0.210.0', '10'],
+      ['0.206.0 (ccccccc 2026-07-29)', '9'],
+      ['0.207.0 (ccccccc 2026-07-29)', '9'],
+      ['0.208.0 (ccccccc 2026-07-29)', '9'],
+      ['0.209.0 (ccccccc 2026-07-29)', '9'],
+      ['6 other releases', '48'],
+    ]);
+    // the rest, the largest row, fills the track; every other bar is its count over 48
+    expect(parseFloat(fill(top[5]).style.width)).toBeCloseTo(100, 9);
+    expect(parseFloat(fill(top[0]).style.width)).toBeCloseTo((100 * 10) / 48, 9);
+    expect(parseFloat(fill(top[1]).style.width)).toBeCloseTo((100 * 9) / 48, 9);
+    // nothing passes the track's end: no bar, no segment (its start and its length)
+    for (const bar of list.querySelectorAll<HTMLElement>(
+      '[data-version-bar], [data-build-segment]'
+    ))
+      expect(
+        parseFloat(bar.style.marginLeft || '0') + parseFloat(bar.style.width)
+      ).toBeLessThanOrEqual(100 + 1e-9);
+    // the top release's builds tile its bar on the same scale: 6 from 0, 4 from 6, ending at 10
+    const segments = [...top[0].querySelectorAll<HTMLElement>('[data-build-segment]')];
+    expect(
+      segments.map((s) => [parseFloat(s.style.marginLeft), parseFloat(s.style.width)])
+    ).toEqual([
+      [0, (100 * 6) / 48],
+      [(100 * 6) / 48, (100 * 4) / 48],
+    ]);
+    // the leader's ink stays on the largest release; the rest, the longest bar, is not a release
+    expect(fill(top[0]).style.opacity).toBe('0.9');
+    expect(fill(top[5]).style.opacity).toBe('0.5');
+  });
+
   it('draws every release tied at the top in the leader’s ink, never the rest (H6 fix)', async () => {
     const draw = async (versions: { label: string; count: number }[]) => {
       const verified = versions.reduce((sum, v) => sum + v.count, 0);
