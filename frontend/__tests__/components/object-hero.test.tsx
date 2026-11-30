@@ -345,11 +345,14 @@ describe('the cell’s life in one sentence, in the state it is in', () => {
 // image in a Bitcoin inscription", more than the page knows. It says what CKB holds (the record, in
 // a CKB cell) and that the cell names an inscription for its image; a tier whose content is in CKB
 // cells keeps "fully on-chain"; the off-chain tiers say where the record points, as they did.
-it('says a BTC+CKB object’s cell names its inscription, and claims on-chain only for CKB content', () => {
+// Re-pinned on purpose (polish lane D6, D6-2; board 12, ask 2, ruled as recommended): with no count
+// ("names a Bitcoin inscription" was untrue of a picture a decoder draws from two inscriptions), in
+// the tier's one set of words (`lib/composition-words.ts`)
+it('says a BTC+CKB object’s cell names its image on Bitcoin, and claims on-chain only for CKB content', () => {
   expect(COMPOSITION_SENTENCES.btc_ckb).toBe(
-    'Its record lives in a CKB cell, which names a Bitcoin inscription for its image.'
+    'Its record lives in a CKB cell, which names its image on Bitcoin.'
   );
-  expect(COMPOSITION_SENTENCES.btc_ckb).not.toMatch(/on-chain|its image in/i);
+  expect(COMPOSITION_SENTENCES.btc_ckb).not.toMatch(/on-chain|its image in|inscription/i);
   expect(COMPOSITION_SENTENCES.pure_ckb).toBe(
     'Fully on-chain: its record and its content both live in CKB cells.'
   );

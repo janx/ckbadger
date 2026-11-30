@@ -304,9 +304,12 @@ it('opens with the cluster kind, its on-chain description, its composition and a
   await waitFor(() => expect(document.title).toBe('Nervape 3x · cluster · CKBadger'));
   const header = screen.getByRole('banner');
   const lede = header.querySelector('[data-role="lede"]')!;
+  // re-pinned on purpose (polish lane D6, D6-2; board 12, ask 2, ruled as recommended): the object
+  // page's words, from the tier's one source (it said "its picture in a Bitcoin inscription")
   expect(lede).toHaveTextContent(
-    'Spore cluster · DOB/0 · every object is BTC+CKB: its record in a CKB cell, its picture in a Bitcoin inscription.'
+    'Spore cluster · DOB/0 · every object is BTC+CKB: its record lives in a CKB cell, which names its image on Bitcoin.'
   );
+  expect(lede).not.toHaveTextContent(/inscription|picture/);
   // Responsive fix plan 2026-11-01 (A12e, report B#21): the kind is one unit, so "Spore cluster ·"
   // never dangles at a line end.
   expect(lede.querySelector('[data-role="collection-kind"]')).toHaveClass('whitespace-nowrap');

@@ -167,8 +167,10 @@ it('opens with one hero section — name, status, id, its life and the compositi
   // re-pinned on purpose (polish lane Z, Z5; board 7, ask 2, ruled as recommended, (b)): the
   // sentence says what CKB holds and that it names an inscription; "fully on-chain" claimed an image
   // this page cannot check against Bitcoin
+  // re-pinned on purpose again (polish lane D6, D6-2; board 12, ask 2): no count of inscriptions,
+  // the tier's one set of words
   const lede = within(hero).getByText(
-    'Its record lives in a CKB cell, which names a Bitcoin inscription for its image.'
+    'Its record lives in a CKB cell, which names its image on Bitcoin.'
   );
   // re-pinned with readability R4 (lane B7): on the measure, 76 characters (was max-w-[560px])
   // re-pinned with readability R3 / R4 (lane B7): a lede is a sentence that explains, the

@@ -12,6 +12,7 @@ import { NoBreak } from '@/components/ui/no-break';
 import { cellLockSentence, cellLockWords, lockWordsText } from '@/components/ui/lock-kind';
 import { PartReadError, readPart } from '@/components/read-failure';
 import type { CompositionTier } from '@/lib/asset-utils';
+import { BTC_CKB_WORDS } from '@/lib/composition-words';
 import { CompositionBadge } from '@/components/ui/composition-mark';
 import { isReadableTrait, traitDisplay, type DnaTrait } from '@/lib/dob-genes';
 import { GENE_COLORS } from '@/lib/design-tokens';
@@ -44,13 +45,16 @@ export function LiveBadge({ live, protocol }: { live: boolean; protocol: ThingPr
 
 /**
  * What each composition tier means, in one sentence (Object / Mnft boards). The BTC+CKB sentence
- * says what CKB holds and that its cell names an inscription (polish lane Z, Z5; board 7, ask 2,
- * the owner's (b)): it was "Fully on-chain: its record lives in a CKB cell, its image in a Bitcoin
- * inscription.", beside a plate that says the page cannot check the picture against Bitcoin.
- * "Fully on-chain" is said only where the content is in CKB cells, which the page reads.
+ * says what CKB holds and that its cell names its image on Bitcoin (polish lane Z, Z5; board 7, ask
+ * 2, the owner's (b)): it was "Fully on-chain: its record lives in a CKB cell, its image in a Bitcoin
+ * inscription.", beside a plate that says the page cannot check the picture against Bitcoin. It
+ * counts no inscription and is the tier's one set of words (polish lane D6, D6-2; board 12, ask 2:
+ * "names a Bitcoin inscription for its image" was untrue of a picture drawn from two;
+ * `BTC_CKB_WORDS`). "Fully on-chain" is said only where the content is in CKB cells, which the page
+ * reads.
  */
 export const COMPOSITION_SENTENCES: Record<CompositionTier, string> = {
-  btc_ckb: 'Its record lives in a CKB cell, which names a Bitcoin inscription for its image.',
+  btc_ckb: `${BTC_CKB_WORDS.one.charAt(0).toUpperCase()}${BTC_CKB_WORDS.one.slice(1)}.`,
   pure_ckb: 'Fully on-chain: its record and its content both live in CKB cells.',
   decentralized_mixture:
     'Partly off-chain: its content lives on decentralized storage (IPFS or Arweave), outside CKB.',

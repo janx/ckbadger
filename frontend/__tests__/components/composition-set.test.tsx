@@ -90,6 +90,32 @@ describe('CompositionSet', () => {
     log.mockRestore();
   });
 
+  // Polish lane D6, D6-2 (board 12, ask 2, ruled as recommended): the default caption says the
+  // BTC+CKB tier in its one set of words, many objects (it said "pictures in Bitcoin inscriptions");
+  // a set of Pure CKB objects alone keeps its words
+  it('says where the on-chain parts live by the tier’s one set of words, for many objects', () => {
+    const { unmount } = render(<CompositionSet counts={allBtc} total={1298} />);
+    expect(screen.getByRole('group')).toHaveTextContent(
+      /^1,298 of 1,298 fully on-chain · records live in CKB cells, which name their images on Bitcoin/
+    );
+    unmount();
+    const mixed = render(
+      <CompositionSet
+        counts={{ ...allBtc, btc_ckb: 10, pure_ckb: 1, centralized_mixture: 3 }}
+        total={14}
+      />
+    );
+    expect(screen.getByRole('group')).toHaveTextContent(
+      /^11 of 14 fully on-chain · records live in CKB cells; their images do too, or are named on Bitcoin/
+    );
+    mixed.unmount();
+    render(<CompositionSet counts={{ ...allBtc, btc_ckb: 0, pure_ckb: 5 }} total={5} />);
+    expect(screen.getByRole('group')).toHaveTextContent(
+      /^5 of 5 fully on-chain · records and content in CKB cells/
+    );
+    expect(screen.getByRole('group')).not.toHaveTextContent(/inscription|picture/);
+  });
+
   it('names the set: collections on the inventory, with its own caption', () => {
     render(
       <CompositionSet
