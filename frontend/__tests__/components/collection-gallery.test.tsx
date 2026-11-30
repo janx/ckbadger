@@ -257,13 +257,13 @@ it('names m-NFT class rows by the class name and the token index', async () => {
     emptyPage([mnft(0, 'Santa Claus'), mnft(1, null)])
   );
   render(<CollectionItems id="class" kind="object" protocol="m-nft" />);
-  expect(await screen.findByRole('link', { name: 'Santa Claus #0' })).toHaveAttribute(
+  expect(await screen.findByRole('link', { name: 'Santa Claus\u00a0#0' })).toHaveAttribute(
     'href',
     `/mainnet/objects/mnft/${mnft(0, null).nftId}`
   );
   // A class without an on-chain name: no invented name; re-pinned on purpose (polish lane Z, Z4):
   // the standard's noun and the index, "m-NFT #1" (it was the index alone, "#1")
-  expect(screen.getByRole('link', { name: 'm-NFT #1' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'm-NFT\u00a0#1' })).toBeInTheDocument();
 });
 
 // Polish lane S, fix round (READ-S S7): the list writes a token's name by the one writer, its index
@@ -282,9 +282,9 @@ it('names an m-NFT class row by the one writer of a token’s name', async () =>
   };
   vi.mocked(api.getObjectCollectionItems).mockResolvedValue(emptyPage([row]));
   render(<CollectionItems id="class" kind="object" protocol="m-nft" />);
-  expect(
-    await screen.findByRole('link', { name: 'Non-Fungible Santa Claus #1,400' })
-  ).toBeInTheDocument();
+  const name = await screen.findByRole('link', { name: 'Non-Fungible Santa Claus\u00a0#1,400' });
+  // lane D6's fix round (READ-D6 D5): its number one unit with the name's last character
+  expect(name.querySelector('[data-nobreak]')?.textContent).toBe('s\u00a0#1,400');
 });
 
 it('refuses an m-NFT row without its token index', async () => {
@@ -343,7 +343,7 @@ describe('collection items on a phone (lane D4, PB-03)', () => {
     );
     const [live, gone] = await screen.findAllByTestId('collection-item-row-mobile');
     expect(phoneLines(live).map((l) => [l.key, l.tone, l.left, l.right])).toEqual([
-      ['name', 'head', 'Non-Fungible Santa Claus #0', null],
+      ['name', 'head', 'Non-Fungible Santa Claus\u00a0#0', null],
       ['holder', 'body', `held by ${shortenAddress(owner, 'row')}`, 'Centralized mix'],
       ['minted', 'quiet', 'issued 2023-11-15 · #6,140,203', null],
     ]);
@@ -356,7 +356,7 @@ describe('collection items on a phone (lane D4, PB-03)', () => {
       'min-w-min'
     );
     expect(phoneLines(gone).map((l) => [l.key, l.left, l.right])).toEqual([
-      ['name', 'Non-Fungible Santa Claus #2', null],
+      ['name', 'Non-Fungible Santa Claus\u00a0#2', null],
       ['holder', 'No live owner', 'Centralized mix'],
       ['minted', 'issued 2023-11-15 · #6,140,203 · burned', null],
     ]);

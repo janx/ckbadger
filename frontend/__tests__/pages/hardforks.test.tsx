@@ -485,9 +485,11 @@ describe('HardforksPage', () => {
     // use (no store records when a reference form was first used), and on mainnet the plain reading
     // was false: a live cell has pinned the genesis Default Lock binary with data1 since block
     // 7,151,178 (2022-05-17, seven days after Mirana) while the card said "came 608 days later:
-    // xUDT", the first data1 version the registry declares.
+    // xUDT", the first data1 version the registry declares. Re-pinned (lane E6, board 12 ask 5
+    // (2)): it says what the cumulative counter supports, the known versions cells have referenced
+    // with data1 (17 here), with no "first".
     expect(within(mirana).getByText(/^Added CKB-VM/).textContent).toBe(
-      'Added CKB-VM version 1 and the hash type data1 to pin it.'
+      'Added CKB-VM version 1 and the hash type data1 to pin it. Cells have referenced 17 known script versions with data1.'
     );
     expect(mirana).not.toHaveTextContent(/first known script/);
     const meepo = screen.getByRole('article', { name: 'CKB Edition Meepo activated' });
@@ -535,6 +537,45 @@ describe('HardforksPage', () => {
       )
     );
   });
+
+  // Lane E6 (board 12, ask 5 (2), ruled as recommended): Mirana's card gains the sentence the
+  // counter Meepo's card reads supports (`referencedEver`: the known versions some cell, live or
+  // spent, has referenced with data1, the forms' cumulative cell counters), in Meepo's voice and
+  // tense, the number exact; with none it says so as Meepo's does. It moves with data1's count
+  // alone: not with today's use, the data1 lane's registry pins, or data2's count.
+  it.each([
+    [0, 'No cell has referenced a known script version with data1 yet, 1,634 days on.'],
+    [1, 'Cells have referenced 1 known script version with data1.'],
+    [16, 'Cells have referenced 16 known script versions with data1.'],
+    [1234, 'Cells have referenced 1,234 known script versions with data1.'],
+  ])(
+    'tells Mirana how many known versions cells have referenced with data1: %i (E6-2)',
+    async (count, said) => {
+      const { default: HardforksPage } = await import('@/app/hardforks/page');
+      getHardforksMock.mockResolvedValue({
+        ...mockTimeline,
+        referencedEver: referencedEver.map((ever) =>
+          ever.hashType === 'data1' ? { ...ever, knownVersions: count } : ever
+        ),
+        // today's use and the lane's pins say otherwise: the card reads neither
+        liveUse: liveUse.map((use) =>
+          use.hashType === 'data1' ? { ...use, knownVersions: 5 } : use
+        ),
+      });
+      render(<HardforksPage />);
+      const mirana = await screen.findByRole('article', { name: 'CKB Edition Mirana activated' });
+      await waitFor(() =>
+        expect(within(mirana).getByText(/^Added CKB-VM/).textContent).toBe(
+          `Added CKB-VM version 1 and the hash type data1 to pin it. ${said}`
+        )
+      );
+      // Meepo's card still reads data2's count, its words unchanged
+      const meepo = screen.getByRole('article', { name: 'CKB Edition Meepo activated' });
+      expect(within(meepo).getByText(/^Added CKB-VM/).textContent).toBe(
+        'Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. No cell has referenced a known script version with data2 yet, 486 days on.'
+      );
+    }
+  );
 
   it('says the data2 lane and Meepo’s card true together when a cell named a version the registry pins with nothing (H3 R6)', async () => {
     // polish lane H3, fix round 2 (READ-H3-2 R6): one cell has named a known version with data2,
@@ -633,12 +674,18 @@ describe('HardforksPage', () => {
         tipEpoch: 5400,
         scriptDeployments: [alwaysSuccess(Date.parse('2020-01-01T12:00:00+08:00'))],
         events: [upcoming(meepoEvent), upcoming(miranaEvent)],
+        // an index before Mirana holds no cell naming a version with data1
+        referencedEver: referencedEver.map((ever) =>
+          ever.hashType === 'data1' ? { ...ever, knownVersions: 0 } : ever
+        ),
       });
       render(<HardforksPage />);
       const mirana = await screen.findByRole('article', { name: 'CKB Edition Mirana upcoming' });
-      // re-pinned (polish lane H3): no "first known script pinned with data1" (see above)
+      // re-pinned (polish lane H3): no "first known script pinned with data1" (see above).
+      // Re-pinned (lane E6, board 12 ask 5 (2)): the card says what cells have referenced with
+      // data1, as Meepo's says it for data2: none yet, with no days count before the edition
       expect(story(mirana)).toBe(
-        'Added CKB-VM version 1 and the hash type data1 to pin it. The index has not reached this edition yet.'
+        'Added CKB-VM version 1 and the hash type data1 to pin it. No cell has referenced a known script version with data1 yet. The index has not reached this edition yet.'
       );
       noDayClaim(mirana);
       noDayClaim(screen.getByRole('article', { name: 'CKB Edition Meepo upcoming' }));
@@ -652,8 +699,31 @@ describe('HardforksPage', () => {
       });
       render(<HardforksPage />);
       const mirana = await screen.findByRole('article', { name: 'CKB Edition Mirana activated' });
-      // re-pinned (polish lane H3): no "first known script pinned with data1" (see above)
-      expect(story(mirana)).toBe('Added CKB-VM version 1 and the hash type data1 to pin it.');
+      // re-pinned (polish lane H3): no "first known script pinned with data1" (see above).
+      // Re-pinned (lane E6): the card says what cells have referenced with data1 (17 here)
+      expect(story(mirana)).toBe(
+        'Added CKB-VM version 1 and the hash type data1 to pin it. Cells have referenced 17 known script versions with data1.'
+      );
+      noDayClaim(mirana);
+    });
+
+    // Lane E6: Mirana's "none yet" counts no zero days on Mirana's own day, as Meepo's does on its
+    it('writes no zero-day count on Mirana’s activation day (E6-2)', async () => {
+      const { default: HardforksPage } = await import('@/app/hardforks/page');
+      getHardforksMock.mockResolvedValue({
+        ...mockTimeline,
+        tipTimestampMs: Date.parse('2022-05-10T20:00:00+08:00'),
+        tipEpoch: 5414,
+        events: [upcoming(meepoEvent), miranaEvent],
+        referencedEver: referencedEver.map((ever) =>
+          ever.hashType === 'data1' ? { ...ever, knownVersions: 0 } : ever
+        ),
+      });
+      render(<HardforksPage />);
+      const mirana = await screen.findByRole('article', { name: 'CKB Edition Mirana activated' });
+      expect(story(mirana)).toBe(
+        'Added CKB-VM version 1 and the hash type data1 to pin it. No cell has referenced a known script version with data1 yet.'
+      );
       noDayClaim(mirana);
     });
 
@@ -671,8 +741,11 @@ describe('HardforksPage', () => {
       );
       noDayClaim(meepo);
       const mirana = screen.getByRole('article', { name: 'CKB Edition Mirana activated' });
-      // re-pinned (polish lane H3): no "first known script pinned with data1" (see above)
-      expect(story(mirana)).toBe('Added CKB-VM version 1 and the hash type data1 to pin it.');
+      // re-pinned (polish lane H3): no "first known script pinned with data1" (see above).
+      // Re-pinned (lane E6): the card says what cells have referenced with data1 (17 here)
+      expect(story(mirana)).toBe(
+        'Added CKB-VM version 1 and the hash type data1 to pin it. Cells have referenced 17 known script versions with data1.'
+      );
       noDayClaim(mirana);
     });
   });
@@ -856,8 +929,10 @@ describe('HardforksPage', () => {
       expect(p.textContent!.match(/[.!?](?=\s|$)/g)!.length).toBeLessThanOrEqual(2);
       return p;
     };
+    // re-pinned (lane E6, board 12 ask 5 (2)): Mirana's second sentence, what cells have referenced
+    // with data1, Meepo's voice; the card stays two sentences
     expect(story(mirana, /^Added CKB-VM version 1/)).toHaveTextContent(
-      /^Added CKB-VM version 1 and the hash type data1 to pin it\.$/
+      /^Added CKB-VM version 1 and the hash type data1 to pin it\. Cells have referenced 17 known script versions with data1\.$/
     );
     expect(story(meepo, /^Added CKB-VM version 2/)).toHaveTextContent(
       /^Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2\. No cell has referenced a known script version with data2 yet, 486 days on\.$/
@@ -1012,8 +1087,20 @@ describe('HardforksPage', () => {
       // fix round (READ-H3 H3): no dot is moved to its edition's day, so the row says its time is
       // the deployment's (it said "once its code could run that way")
       'on a data lane: a known script version the registry pins with that hash type, at its code’s first deployment',
+      // lane E6 (board 12, ask 4): a lane's dots stack downward where they are close in time; a
+      // row is only room, never a kind (the lanes are the kinds), and the key says so
+      'dots close in time stack downward; a dot’s row means nothing',
       'not valid yet: before the edition that brought the hash type',
     ]);
+    // the stack's glyph is the figure's own dot twice, one row (8 px) under the other
+    const stacked = [...rows[2].querySelectorAll('svg circle')];
+    expect(stacked).toHaveLength(2);
+    for (const circle of stacked)
+      expect(circle.outerHTML.replace(/ cy="[\d.]+"/, '')).toBe(
+        rows[0].querySelector('svg circle')!.outerHTML.replace(/ cy="[\d.]+"/, '')
+      );
+    expect(Number(stacked[1].getAttribute('cy')) - Number(stacked[0].getAttribute('cy'))).toBe(8);
+    expect(rows[2].querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
     // each row's glyph is the figure's own mark, drawn as the lanes draw it
     const dot = rows[0].querySelector('svg circle')!;
     const lane = timeline.querySelector('[data-lane-dot] circle');
@@ -1024,7 +1111,7 @@ describe('HardforksPage', () => {
     if (lane) expect(lane.getAttribute('stroke')).toBe(dot.getAttribute('stroke'));
     // both dot rows draw the one dot glyph: the words, not a new mark, tell the lanes apart
     expect(rows[1].querySelector('svg circle')!.outerHTML).toBe(dot.outerHTML);
-    const dash = rows[2].querySelector('svg line')!;
+    const dash = rows[3].querySelector('svg line')!;
     const laneDash = timeline.querySelector('line[stroke-dasharray]')!;
     expect(dash.getAttribute('stroke-dasharray')).toBe(laneDash.getAttribute('stroke-dasharray'));
     expect(dash.getAttribute('stroke')).toBe(laneDash.getAttribute('stroke'));

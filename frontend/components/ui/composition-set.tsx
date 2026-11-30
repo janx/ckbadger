@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react';
 import type { AddressObjectComposition, ObjectCollection } from '@/lib/api';
 import { COMPOSITION_TIER_LABELS, type CompositionTier } from '@/lib/asset-utils';
+import { BTC_CKB_WORDS } from '@/lib/composition-words';
 import { COMPOSITION_BADGES } from '@/lib/design-tokens';
 import { color, type PaletteKey } from '@/lib/palette';
 import { CompositionMark } from '@/components/ui/composition-mark';
@@ -105,13 +106,18 @@ export function compositionCountsFromCollection(
   };
 }
 
-/** The sentence after "fully on-chain" when the caller gives none: where the parts live. */
+/**
+ * The sentence after "fully on-chain" when the caller gives none: where the parts live. A set with
+ * BTC+CKB objects says them in the tier's one set of words, many objects (polish lane D6, D6-2;
+ * board 12, ask 2: it said "pictures in (CKB cells or) Bitcoin inscriptions"); Pure CKB alone keeps
+ * its words.
+ */
 function defaultCaption(counts: CompositionCounts): string | null {
   const on = counts.btc_ckb + counts.pure_ckb;
   if (on === 0) return null;
-  if (counts.pure_ckb === 0) return 'records in CKB cells, pictures in Bitcoin inscriptions';
+  if (counts.pure_ckb === 0) return BTC_CKB_WORDS.many;
   if (counts.btc_ckb === 0) return 'records and content in CKB cells';
-  return 'records in CKB cells; pictures in CKB cells or Bitcoin inscriptions';
+  return BTC_CKB_WORDS.besidePureCkb;
 }
 
 export interface CompositionSetProps {

@@ -95,26 +95,41 @@ const NOT_REACHED = 'The index has not reached this edition yet.';
  * registry declares). Fix round (READ-H3 H2): Meepo's "yet, N days on" is a claim about history,
  * so it stands on what cells have ever done (`referencedEver`: the known versions some cell, live
  * or spent, has referenced with data2, the forms' cumulative cell counters), and says what it
- * counts; it read today's live cells (`liveUse`), one block's state.
+ * counts; it read today's live cells (`liveUse`), one block's state. Lane E6 (board 12, ask 5 (2),
+ * ruled as recommended): Mirana's card says the same of data1, from the same counter, in the same
+ * words ({@link referencedWith}).
  */
 function editionStory(event: Edition, timeline: Timeline, tipMs: number | null): string {
-  const data2 = timeline.referencedEver!.find((ever) => ever.hashType === 'data2');
-  if (!data2) throw new Error('hardfork timeline does not say what cells did with data2');
-  const since = dayStartMs(event.activationDate);
   const reached = event.status === 'activated';
   const notReached = reached ? '' : ` ${NOT_REACHED}`;
+  // reached: the tip is at or past the activation epoch, so the days on are the tip's
+  const daysOn =
+    reached && tipMs !== null ? wholeDaysAfter(dayStartMs(event.activationDate), tipMs) : null;
   if (event.id === 'mirana-2021')
-    return `Added CKB-VM version 1 and the hash type data1 to pin it.${notReached}`;
-  if (event.id === 'meepo-2024') {
-    if (data2.knownVersions > 0)
-      return `Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. Cells have referenced ${data2.knownVersions.toLocaleString('en-US')} known script ${data2.knownVersions === 1 ? 'version' : 'versions'} with data2.${notReached}`;
-    // reached: the tip is at or past the activation epoch, so the days on are the tip's
-    const daysOn = reached && tipMs !== null ? wholeDaysAfter(since, tipMs) : null;
-    return `Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. No cell has referenced a known script version with data2 yet${
-      daysOn === null ? '' : `, ${formatCount(daysOn, 'day')} on`
-    }.${notReached}`;
-  }
+    return `Added CKB-VM version 1 and the hash type data1 to pin it. ${referencedWith('data1', timeline, daysOn)}${notReached}`;
+  if (event.id === 'meepo-2024')
+    return `Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. ${referencedWith('data2', timeline, daysOn)}${notReached}`;
   return event.summary;
+}
+
+/**
+ * What cells have referenced with an edition's hash type, one sentence (READ-H3 H2; lane E6): the
+ * known versions some cell, live or spent, has referenced with it (`referencedEver`, exact, never
+ * "first"); none is said as "yet", with the whole days since the edition's day once the index has
+ * reached it (`daysOn`, null before).
+ */
+function referencedWith(
+  hashType: 'data1' | 'data2',
+  timeline: Timeline,
+  daysOn: number | null
+): string {
+  const ever = timeline.referencedEver!.find((entry) => entry.hashType === hashType);
+  if (!ever) throw new Error(`hardfork timeline does not say what cells did with ${hashType}`);
+  if (ever.knownVersions > 0)
+    return `Cells have referenced ${ever.knownVersions.toLocaleString('en-US')} known script ${ever.knownVersions === 1 ? 'version' : 'versions'} with ${hashType}.`;
+  return `No cell has referenced a known script version with ${hashType} yet${
+    daysOn === null ? '' : `, ${formatCount(daysOn, 'day')} on`
+  }.`;
 }
 
 function EditionCard({

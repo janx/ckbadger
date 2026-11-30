@@ -68,13 +68,29 @@ function grouping<K extends 'hosting' | 'releases'>(
  * One grid for a bar list's rows (P4 topics: the names stood at the list's left, their bars 340 px
  * away): the names' column as wide as the widest name (a client version, "0.210.0 (2592ddf
  * 2026-09-17)", 28 characters at 13 px, 218.4 px), its bar 10 px after it, its count after that.
+ * That is its phone's form, below sm. From sm the list uses the row it stands in (principle 6,
+ * docs/RESPONSIVE_LAYOUT.md; lane H6, board 13 ask 1: the software list stood 345 px wide in a
+ * 1,232 px row, the protocols list as narrow in its column): the names' column as wide as the
+ * widest name, the bar's track the rest of the row, each count right-aligned by its bar in a box
+ * as wide as the widest (the scale's top), the last column on the frame's edge.
  */
 const BAR_LIST =
-  'text-small grid w-fit max-w-full grid-cols-[minmax(0,max-content)_90px_max-content] items-center gap-x-2.5 gap-y-1';
+  'text-small grid w-fit max-w-full grid-cols-[minmax(0,max-content)_90px_max-content] items-center gap-x-2.5 gap-y-1 sm:w-full sm:grid-cols-[minmax(0,max-content)_minmax(90px,1fr)_max-content]';
+
+/**
+ * A release's build, a part of the row above it: its place in the release's bar (the nodes of the
+ * builds before it, in the route's order) and the release whose part it is.
+ */
+interface BarPart {
+  before: number;
+  release: string;
+  releaseCount: number;
+}
 
 /**
  * A row's three cells: its name (cut where wider than the line, whole in its title), its bar on
- * the list's one scale in the data hue (the leader strongest, Network board), its count.
+ * the list's one scale in the data hue (the leader strongest, Network board; every row tied at
+ * the top leads, `leaders`), its count.
  */
 function BarCells({
   label,
@@ -82,7 +98,7 @@ function BarCells({
   max,
   attr,
   leader,
-  inset = false,
+  part,
 }: {
   label: string;
   count: number;
@@ -90,38 +106,61 @@ function BarCells({
   attr: string;
   leader: boolean;
   /**
-   * A part of the row above it (a release's build): its name set in by two glyphs, and no bar of
-   * its own, so the bars drawn are the head's parts (READ-N N10: a build's bar read as a release's,
-   * and the drawn bars added up to 142 under the 90 verified nodes).
+   * A part of the row above it (a release's build): its name set in by two glyphs, and its bar
+   * a segment of the release's bar (lane H6; board 13, ask 1, ruled as recommended: READ-N N10's
+   * other way), at its place in it: on the release's track and the list's one scale, after the
+   * builds before it, so the builds' segments tile the release's bar and the last ends where it
+   * ends. The first begins where the release's bar begins, so to the eye it is a bar from zero
+   * (READ-H6 H1); each other begins where the one before it ended. It is marked
+   * `data-build-segment`, not as one of the release bars (`data-version-bar`, which add up to the
+   * verified nodes), and its name says whose part it is.
    */
-  inset?: boolean;
+  part?: BarPart;
 }) {
   return (
     <>
       <span
-        className={cn('truncate', inset && 'pl-[2ch]', leader ? 'text-text-bright' : 'text-text')}
+        className={cn('truncate', part && 'pl-[2ch]', leader ? 'text-text-bright' : 'text-text')}
         title={label}
       >
         {label}
       </span>
-      {inset ? (
-        <span aria-hidden="true" />
-      ) : (
-        <span aria-hidden="true" className="bg-bar-track flex h-1.5">
-          <span
-            {...{ [attr]: '' }}
-            className="scan-fill"
-            style={{
-              width: `${(100 * count) / max}%`,
-              backgroundColor: DATA_COLOR,
-              opacity: leader ? 0.9 : 0.5,
-            }}
-          />
-        </span>
-      )}
+      <span
+        {...(part
+          ? {
+              role: 'img',
+              // the release's count with its noun through the one plural rule (U-15)
+              'aria-label': `${count.toLocaleString('en-US')} of ${part.release}’s ${formatCount(part.releaseCount, 'node')}`,
+            }
+          : { 'aria-hidden': true })}
+        className="bg-bar-track flex h-1.5"
+      >
+        <span
+          {...{ [part ? 'data-build-segment' : attr]: '' }}
+          className="scan-fill"
+          style={{
+            marginLeft: part ? `${(100 * part.before) / max}%` : undefined,
+            width: `${(100 * count) / max}%`,
+            backgroundColor: DATA_COLOR,
+            opacity: leader ? 0.9 : 0.5,
+          }}
+        />
+      </span>
       <span className="text-text text-right tabular-nums">{count.toLocaleString('en-US')}</span>
     </>
   );
+}
+
+/**
+ * Which rows of a bar list take the leader's ink (its bar the strongest, its name bright), for
+ * both lists: every row whose count is the largest of the rows that can lead, so rows tied at
+ * the top lead together (lane H6 fix round, READ-H6 H2: `/ckb/discovery` and `/ckb/identify` both
+ * counted 88, and only the first was drawn as the lead).
+ */
+function leaders(counts: readonly number[]): (count: number) => boolean {
+  if (counts.length === 0) throw new Error('Network distributions: a bar list with no row to lead');
+  const largest = Math.max(...counts);
+  return (count) => count === largest;
 }
 
 /**
@@ -141,6 +180,7 @@ function Bars({
   const top = [...items].sort((a, b) => b.count - a.count).slice(0, TOP_N);
   const max = top.reduce((m, it) => Math.max(m, it.count), 0);
   if (top.length === 0) return <p className="text-text text-small">No data.</p>;
+  const leads = leaders(top.map((it) => it.count));
   return (
     <ul aria-label={label} className={BAR_LIST}>
       {top.map((it) => (
@@ -150,7 +190,7 @@ function Bars({
             count={it.count}
             max={max}
             attr={attr}
-            leader={it === top[0]}
+            leader={leads(it.count)}
           />
         </li>
       ))}
@@ -166,8 +206,13 @@ export interface VersionRow {
   key: string;
   label: string;
   count: number;
-  /** A release of several builds: its builds, each written after its release. */
-  builds: { key: string; label: string; count: number }[];
+  /** The other releases together: a sum of several releases, not a release, so it never leads. */
+  aggregate: boolean;
+  /**
+   * A release of several builds: its builds, each written after its release, in the route's
+   * order, each with the nodes of the builds before it (its segment's place in the release's bar).
+   */
+  builds: { key: string; label: string; count: number; before: number }[];
 }
 
 /**
@@ -178,7 +223,9 @@ export interface VersionRow {
  * release, the route's release being a build's first word); the five largest, then the others as
  * one row ("6 other releases"), the one sum the page makes, where it holds two releases or more.
  * The releases are every verified node, each once: a route whose releases are not, or whose
- * release its builds do not make, is refused.
+ * release its builds do not make, is refused (by its release and its builds' terms: a build's
+ * segment is its part of the release's bar, and the segments tile that bar only where the builds
+ * make the release; lane H6).
  */
 export function versionRows(releases: Distributions['releases'], verified: number): VersionRow[] {
   const held = releases.reduce((sum, release) => sum + release.count, 0);
@@ -195,7 +242,7 @@ export function versionRows(releases: Distributions['releases'], verified: numbe
     const built = release.builds.reduce((sum, build) => sum + build.count, 0);
     if (built !== release.count)
       throw new Error(
-        `Network distributions: release ${release.release} holds ${release.count} nodes, its builds ${built}`
+        `Network distributions: release ${release.release} holds ${release.count} nodes, its builds ${built} (${release.builds.map((build) => build.count).join(' + ')})`
       );
     for (const build of release.builds)
       if (build.label !== release.release && !build.label.startsWith(`${release.release} `))
@@ -208,18 +255,27 @@ export function versionRows(releases: Distributions['releases'], verified: numbe
   const rest = releases.slice(shown.length);
   const rows: VersionRow[] = shown.map((release) =>
     release.builds.length === 1
-      ? { key: release.release, label: release.builds[0].label, count: release.count, builds: [] }
+      ? {
+          key: release.release,
+          label: release.builds[0].label,
+          count: release.count,
+          aggregate: false,
+          builds: [],
+        }
       : {
           key: release.release,
           label: release.release,
           count: release.count,
-          builds: release.builds.map((build) => ({
+          aggregate: false,
+          builds: release.builds.map((build, i) => ({
             key: build.label,
             label:
               build.label === release.release
                 ? build.label
                 : build.label.slice(release.release.length + 1),
             count: build.count,
+            // the builds before it in the route's order (they make the release, checked above)
+            before: release.builds.slice(0, i).reduce((sum, b) => sum + b.count, 0),
           })),
         }
   );
@@ -228,26 +284,34 @@ export function versionRows(releases: Distributions['releases'], verified: numbe
       key: 'rest',
       label: `${rest.length.toLocaleString('en-US')} other releases`,
       count: rest.reduce((sum, release) => sum + release.count, 0),
+      aggregate: true,
       builds: [],
     });
   return rows;
 }
 
-/** The software list: releases over their builds, the rest one row, every bar on one scale. */
+/**
+ * The software list: releases over their builds, the rest one row, every bar on one scale; a
+ * build's bar its segment of its release's bar.
+ */
 function VersionList({ rows }: { rows: readonly VersionRow[] }) {
   if (rows.length === 0) return <p className="text-text text-small">No data.</p>;
-  // the largest release is the first row, and no build is larger than its release
-  const max = rows[0].count;
+  // the scale's top is the largest count of every row drawn: the "N other releases" row is a sum
+  // and can be larger than the largest release (READ-H6 H3: its fill passed 100 % and the flex
+  // track cut it to the track's length, a silent clamp); no build is larger than its release
+  const max = Math.max(...rows.map((row) => row.count));
+  // the leader's ink goes to the largest releases, a tie together; the rest is not a release
+  const leads = leaders(rows.filter((row) => !row.aggregate).map((row) => row.count));
   return (
     <ul aria-label="Client versions" className={BAR_LIST}>
-      {rows.map((row, i) => (
+      {rows.map((row) => (
         <li key={row.key} data-version-row={row.key} className="contents">
           <BarCells
             label={row.label}
             count={row.count}
             max={max}
             attr="data-version-bar"
-            leader={i === 0}
+            leader={!row.aggregate && leads(row.count)}
           />
           {row.builds.length > 0 && (
             <ul aria-label={`${row.label} builds`} className="contents">
@@ -259,7 +323,7 @@ function VersionList({ rows }: { rows: readonly VersionRow[] }) {
                     max={max}
                     attr="data-version-bar"
                     leader={false}
-                    inset
+                    part={{ before: build.before, release: row.label, releaseCount: row.count }}
                   />
                 </li>
               ))}

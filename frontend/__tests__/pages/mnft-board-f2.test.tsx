@@ -183,7 +183,7 @@ describe('Mnft board (F2 objects)', () => {
   });
   async function page() {
     const view = render(<MnftItemDetailPage objectId={id} />);
-    await screen.findByRole('heading', { name: 'Class A #99' });
+    await screen.findByRole('heading', { name: 'Class A\u00a0#99' });
     await screen.findByRole('region', { name: 'Raw item evidence' });
     return view;
   }
@@ -319,7 +319,21 @@ describe('Mnft board (F2 objects)', () => {
       'Lock changed',
     ]);
     expect(cell).toHaveTextContent('1 CKB per byte');
-    expect(cell.querySelector('[data-role="history-sentence"]')).not.toBeNull();
+    // polish lane D6, D6-3 (board 12, ask 3): the sentence says how the cell changed, never what the
+    // live cell holds, which the head states exactly ("CKB held in its cell")
+    const sentence = cell.querySelector('[data-role="history-sentence"]');
+    expect(sentence).not.toBeNull();
+    expect(sentence).toHaveTextContent(/^At issue it held \S+ CKB/);
+    expect(sentence).not.toHaveTextContent(/holds/);
+    // lane D6's fix round (READ-D6 D4): the page's looser line and its margin hold beside the
+    // paragraph's own reading classes (a class merge had dropped `leading-relaxed`: 1.625 → 1.6)
+    expect(sentence).toHaveClass(
+      'text-text',
+      'text-body',
+      'max-w-measure',
+      'mb-4',
+      'leading-relaxed'
+    );
     const heading = within(cell).getByRole('heading', { name: 'History' });
     expectPrompt(heading, 'History');
     expect(heading.parentElement).not.toHaveTextContent(/occupied|free/);
@@ -426,7 +440,7 @@ describe('Mnft board with a remake after its transfer', () => {
   });
   it('counts one transfer and dates "Last moved" by it', async () => {
     render(<MnftItemDetailPage objectId={id} />);
-    await screen.findByRole('heading', { name: 'Class A #99' });
+    await screen.findByRole('heading', { name: 'Class A\u00a0#99' });
     const rail = await screen.findByRole('region', { name: 'Metrics' });
     await waitFor(() => expect(rail).toHaveTextContent('1 transfer since issue'));
     const moved = within(rail).getByText('Last moved').parentElement!;
@@ -439,7 +453,7 @@ describe('Mnft board with a remake after its transfer', () => {
 // the document's order.
 it('stands the m-NFT facts row in the head beside the picture', async () => {
   render(<MnftItemDetailPage objectId={id} />);
-  await screen.findByRole('heading', { name: 'Class A #99' });
+  await screen.findByRole('heading', { name: 'Class A\u00a0#99' });
   const header = screen.getByRole('banner');
   const media = header.querySelector('[data-hero-media]')!;
   const metrics = await within(header).findByRole('region', { name: 'Metrics' });
@@ -454,7 +468,7 @@ it('stands the m-NFT facts row in the head beside the picture', async () => {
 it('draws the m-NFT facts’ helpers as whole phrases between separators', async () => {
   vi.mocked(api.getItemProtocol).mockResolvedValue(threeOwners());
   render(<MnftItemDetailPage objectId={id} />);
-  await screen.findByRole('heading', { name: 'Class A #99' });
+  await screen.findByRole('heading', { name: 'Class A\u00a0#99' });
   const rail = await screen.findByRole('region', { name: 'Metrics' });
   await waitFor(() => expect(rail).toHaveTextContent('transfer since issue'));
   const items = (label: string) => [

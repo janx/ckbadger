@@ -1,3 +1,7 @@
+import { CHART_BY_SLUG } from '@/components/charts/chart-catalogue';
+import { COLUMN_LEAST_POINTS } from '@/lib/dense-columns';
+import { formatCount } from '@/lib/format-count';
+
 export interface LegendDescriptionItem {
   label: string;
   description: string;
@@ -23,6 +27,30 @@ interface ChartDescriptionContext {
 }
 
 type ChartDescriptionBuilder = (ctx: ChartDescriptionContext) => ChartDescription;
+
+/**
+ * Lane B6 (board 11, ask 4): what each mark of a daily figure drawn by column is, exactly, and
+ * where it is drawn: where every column holds at least `COLUMN_LEAST_POINTS` days. The band's
+ * words are the page's catalogue entry's (`denseColumns.band`), which its help reads too: one
+ * source (fix round, READ-B6 B4). `of` names what the median is of, `axis` what a log axis does.
+ */
+function dailyColumnItems(slug: string, of: string, axis = ''): LegendDescriptionItem[] {
+  const band = CHART_BY_SLUG.get(slug)?.denseColumns?.band;
+  if (band === undefined)
+    throw new Error(
+      `${slug}: its evidence names a column's band, and its catalogue entry has no band words`
+    );
+  return [
+    {
+      label: 'range',
+      description: `Where every column of the figure’s plot holds at least ${formatCount(COLUMN_LEAST_POINTS, 'day')} (a column one pixel of the plot; day i of n stands at i ÷ (n − 1) of its width, the newest at its right edge), each column holds the days that fall in it, and its band runs ${band}, exactly${axis}. Where any column would hold fewer, the whole figure is drawn day by day, each day its own point.`,
+    },
+    {
+      label: 'median',
+      description: `The line runs through each column’s lower median of its days’ ${of}: the middle value of an odd count, the lesser of the two middle values of an even count, never their mean, so it always stands at a value one of the column’s days took. It is the column’s, never one day’s value.`,
+    },
+  ];
+}
 
 const CHART_DESCRIPTION_BUILDERS: Record<string, ChartDescriptionBuilder> = {
   'dao-chart-total-deposit': () => ({
@@ -126,7 +154,8 @@ const CHART_DESCRIPTION_BUILDERS: Record<string, ChartDescriptionBuilder> = {
       {
         label: 'range',
         description:
-          'Where a figure holds more epochs than its plot has columns (a column one pixel of the plot), each column holds the epochs that fall in it (epoch i of n stands at i ÷ (n − 1) of the plot’s width; the newest at its right edge). Epoch length: the band runs from its shortest epoch to its longest. Epoch blocks: from its epoch of the fewest blocks to its epoch of the most. Exactly; where a figure holds no more epochs than columns, each epoch is its own point.',
+          // lane B6: the threshold of the drawing, stated (every column at least four points)
+          `Where every column of a figure’s plot holds at least ${formatCount(COLUMN_LEAST_POINTS, 'epoch')} (a column one pixel of the plot), each column holds the epochs that fall in it (epoch i of n stands at i ÷ (n − 1) of the plot’s width; the newest at its right edge). Epoch length: the band runs from its shortest epoch to its longest. Epoch blocks: from its epoch of the fewest blocks to its epoch of the most. Exactly; where any column would hold fewer, the whole figure is drawn epoch by epoch, each epoch its own point.`,
       },
       {
         label: 'median',
@@ -144,7 +173,7 @@ const CHART_DESCRIPTION_BUILDERS: Record<string, ChartDescriptionBuilder> = {
     overview: 'Shows the average time between blocks on each complete UTC+8 day.',
     formula:
       'value = DailyStats::avg_block_time_ms: Σ (timestamp − parent timestamp) ÷ the number of the day’s canonical blocks, in whole ms, cut.',
-    legendItems: [],
+    legendItems: dailyColumnItems('average-block-time', 'averages'),
   }),
   'chart-hash-rate': ({ yAxisLabel }) => ({
     overview:
@@ -181,6 +210,7 @@ const CHART_DESCRIPTION_BUILDERS: Record<string, ChartDescriptionBuilder> = {
         description:
           'The ratio of two daily counts, cut at six decimals; the day in progress is left out.',
       },
+      ...dailyColumnItems('uncle-rate', 'rates'),
     ],
   }),
   'chart-miner-address-distribution': () => ({
@@ -262,6 +292,11 @@ const CHART_DESCRIPTION_BUILDERS: Record<string, ChartDescriptionBuilder> = {
         description:
           'The activity index records moved capacity in shannons; the chart converts it exactly to CKB.',
       },
+      ...dailyColumnItems(
+        'ckb-volume',
+        'CKB moved',
+        '; on the log axis the same days’ values, each placed on it as every day is'
+      ),
     ],
   }),
 };

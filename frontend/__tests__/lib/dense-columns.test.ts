@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { columnOf, denseColumns, plotColumns } from '@/lib/dense-columns';
+import {
+  COLUMN_LEAST_POINTS,
+  columnOf,
+  denseColumns,
+  drawnByColumn,
+  leastColumnPoints,
+  plotColumns,
+} from '@/lib/dense-columns';
 
 /**
  * Lane X (polish 2026-11-26, the closing review's P1-5; the owner's ruling (b) on board 3, ask 6):
@@ -67,6 +74,62 @@ describe('columnOf: the one function that puts a point in a column', () => {
     expect(() => columnOf(10, 10, 5)).toThrow(/point 10 of 10/);
     expect(() => columnOf(0, 5, 5)).toThrow(/5 points over 5 columns/);
     expect(() => columnOf(0.5, 10, 5)).toThrow(/point 0.5 of 10/);
+  });
+});
+
+/**
+ * Lane B6 (board 11, ask 4, ruled as recommended: "每列至少 4 个点才用"): a series is drawn by column
+ * only where every column of its plot holds at least four points. At 1440 the daily pages hold about
+ * two days a column, and the lower median of two is the lesser day: drawn, it reads wrong.
+ */
+describe('drawnByColumn: the one threshold, every column at least four points', () => {
+  it('is four points', () => {
+    expect(COLUMN_LEAST_POINTS).toBe(4);
+  });
+
+  it('counts the fewest points any column holds, by columnOf itself', () => {
+    for (let columns = 1; columns <= 12; columns++)
+      for (let n = columns + 1; n <= 80; n++)
+        expect(leastColumnPoints(n, columns), `${n} over ${columns}`).toBe(
+          Math.min(...partition(n, columns).map((part) => part.length))
+        );
+    // not ⌊(n − 1) / columns⌋: 4 points over 2 columns are 2 and 2 (the newest joins the last)
+    expect(partition(4, 2).map((part) => part.length)).toEqual([2, 2]);
+    expect(leastColumnPoints(4, 2)).toBe(2);
+    // the live daily pages, 2,571 days
+    expect(leastColumnPoints(2571, 1174)).toBe(2); // 1440 and 1280
+    expect(leastColumnPoints(2571, 918)).toBe(2); // 1024
+    expect(leastColumnPoints(2571, 678)).toBe(3); // 768
+    expect(leastColumnPoints(2571, 300)).toBe(8); // 390
+    expect(leastColumnPoints(2571, 270)).toBe(9); // 360
+  });
+
+  it('draws by column where every column holds four points or more, point by point elsewhere', () => {
+    // a column of 2 or 3 points: point by point
+    expect(drawnByColumn(2571, 1174)).toBe(false);
+    expect(drawnByColumn(2571, 678)).toBe(false);
+    // the edge: 2,570 gaps over 642 columns leave every column four points, over 643 one of three
+    expect(leastColumnPoints(2571, 642)).toBe(4);
+    expect(drawnByColumn(2571, 642)).toBe(true);
+    expect(leastColumnPoints(2571, 643)).toBe(3);
+    expect(drawnByColumn(2571, 643)).toBe(false);
+    expect(drawnByColumn(2571, 300)).toBe(true);
+    // the last column's extra point does not lift a column of three: 13 over 4 are 3, 3, 3, 4
+    expect(partition(13, 4).map((part) => part.length)).toEqual([3, 3, 3, 4]);
+    expect(drawnByColumn(13, 4)).toBe(false);
+    expect(drawnByColumn(17, 4)).toBe(true);
+    // no more points than columns: point by point, never a column read
+    expect(drawnByColumn(150, 150)).toBe(false);
+    expect(drawnByColumn(3, 300)).toBe(false);
+    // Epoch length, 15,386 epochs: by column at every width the site draws
+    for (const columns of [1174, 918, 678, 300, 270])
+      expect(drawnByColumn(15386, columns)).toBe(true);
+  });
+
+  it('refuses a plot of no column and a count that is no whole number', () => {
+    expect(() => drawnByColumn(10, 0)).toThrow(/0 columns/);
+    expect(() => drawnByColumn(10.5, 3)).toThrow(/10.5 points/);
+    expect(() => leastColumnPoints(5, 5)).toThrow(/5 points over 5 columns/);
   });
 });
 

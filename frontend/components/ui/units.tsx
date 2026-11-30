@@ -20,7 +20,14 @@ import { countNoun, groupCount } from '@/lib/format-count';
  * - a number joined to its noun by a hyphen (`597,000-byte`, `3,500,000,000-cycle`; polish
  *   2026-11-26, 4.5: Chrome broke it after the hyphen, and a date at both of its). A block's height
  *   (`#21,114,698`, `formatBlockNumber`) needs no unit: Unicode line breaking offers no break
- *   between `#` and a digit or inside a grouped number (LB23, LB25), so it is one word already.
+ *   between `#` and a digit or inside a grouped number (LB23, LB25), so it is one word already;
+ * - an object's number after its name, as the one writer joins them (`numberedObjectName`,
+ *   lib/object-name.ts: a no-break space, then `objectNumber`'s `#2,730`), with the last character
+ *   of the name (lane D6's fix round, READ-D6 D5): the no-break space glues the number to the name's
+ *   last word, and where that word and the number are wider than the line, a line that breaks a
+ *   word anywhere (`overflow-wrap`) broke the glued run at its last character that fit — inside the
+ *   number (`…em8y #` / `0` on the cell page at 360, `#5` / `,996,749`) or before its `#`. As one
+ *   unit with the name's last character, the line breaks before that character at the latest.
  *
  * Between the units, a separator dot is held to the first character after it (`drawParts`): a line
  * breaks before a `·`, never after it.
@@ -66,13 +73,20 @@ const NOUN_WORDS = 4;
 const NOUN_WORD = 16;
 // a count with its sign where it has one ("+3 participants"): the sign is the number's; not after a
 // digit, a comma or a point, and its last word followed by neither more of a word nor another word
-const COUNT = String.raw`(?<![\d,.])[+−]?${NUMBER}(?:\u00a0[^\s\u00a0]{1,${NOUN_WORD}}){1,${NOUN_WORDS}}(?![\S\u00a0])`;
+// (lane D6's fix round: a noun's word never begins with `#`, so a name that ends in a number keeps
+// the object's number after it its own, `Unicorn 2024⍽#7`)
+const COUNT = String.raw`(?<![\d,.])[+−]?${NUMBER}(?:\u00a0(?!#)[^\s\u00a0]{1,${NOUN_WORD}}){1,${NOUN_WORDS}}(?![\S\u00a0])`;
 // polish 4.5: a number joined to its noun by a hyphen (`597,000-byte`, `3,500,000,000-cycle`,
 // `180-epoch`): a line broke after the hyphen ("597,000- / byte limit"). The number in en-US groups
 // as a count's, the word lowercase letters of a noun's length; not after a word character, a comma
 // or a point, and followed by neither more of the word nor another hyphen (`1-of-2` is no unit)
 const HYPHENED = String.raw`(?<![\w,.])${NUMBER}-[a-z]{1,${NOUN_WORD}}(?![\w-])`;
-const UNIT = new RegExp(`(${TIME})|(${SHORT_ID})|(${COUNT})|(${HYPHENED})`, 'g');
+// lane D6's fix round: the writer's no-break space and an object's number in objectNumber's form,
+// grouped as a count's number, a minus where a Spore's `id` is negative; not before more of a number
+// (`#12345` and `#1,2345` are no number objectNumber writes). The name's last character is taken
+// with it in `unitText` (`lastCharacter`)
+const OBJECT_NUMBER = String.raw`\u00a0#-?${NUMBER}(?!\d|,\d)`;
+const UNIT = new RegExp(`(${TIME})|(${SHORT_ID})|(${COUNT})|(${HYPHENED})|(${OBJECT_NUMBER})`, 'g');
 
 /**
  * The separator dot of running text, held to what follows it (polish 2026-11-26, 4.5: a line ended
@@ -103,6 +117,20 @@ function firstCharacter(text: string): string {
   const head = FIRST_CHARACTER.exec(text)?.[0];
   if (head === undefined) throw new Error(`firstCharacter: ${JSON.stringify(text)} has none`);
   return head;
+}
+
+/**
+ * The last character of a text as a reader sees it, as `firstCharacter` reads the first: a code
+ * point with the marks after it, an emoji's joined pieces and its skin tone, a flag's two halves.
+ * None where the text is empty or ends in a space: an object's number there is held alone. Read
+ * from the text's last 32 code units, which hold any character the site draws, so `unitText` stays
+ * linear in its input.
+ */
+const LAST_CHARACTER =
+  /(?:\p{RI}\p{RI}|[^\s\u00a0][\p{M}\p{Emoji_Modifier}]*(?:\u200d[^\s\u00a0][\p{M}\p{Emoji_Modifier}]*)*)$/u;
+function lastCharacter(text: string): string {
+  const last = LAST_CHARACTER.exec(text.slice(-32));
+  return last === null ? '' : last[0];
 }
 
 /** A composed string's parts: its plain text, its units that never break, its counts. */
@@ -206,9 +234,12 @@ export function unitText(text: string): ReactNode {
   let at = 0;
   for (const match of text.matchAll(UNIT)) {
     const start = match.index ?? 0;
-    if (start > at) parts.push({ kind: 'text', text: text.slice(at, start) });
-    const [whole, , , count] = match;
-    parts.push({ kind: count !== undefined ? 'count' : 'unit', text: whole });
+    const [whole, , , count, , objectNumber] = match;
+    // an object's number takes the last character of the name before it into its unit
+    const held = objectNumber === undefined ? '' : lastCharacter(text.slice(at, start));
+    if (start - held.length > at)
+      parts.push({ kind: 'text', text: text.slice(at, start - held.length) });
+    parts.push({ kind: count !== undefined ? 'count' : 'unit', text: held + whole });
     at = start + whole.length;
   }
   if (at < text.length) parts.push({ kind: 'text', text: text.slice(at) });

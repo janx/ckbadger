@@ -8,6 +8,7 @@ export const nervape3xGenetics = {
   dnaHex:
     '0xa94617953341c95ac6d88b3fd6f5ed2a98bc76a5ecb70de14211d7d4a91879e0033358303132354e4d4e5641503033333230320000',
   number: null,
+  idText: null,
   cachedVmTraits: {
     status: 'decoded',
     decodedAt: '1793261917',

@@ -55,7 +55,10 @@
  * rows of the latest it read (the owner's ruling on ask 3 of the polish review, 2026-11-27: the
  * routine calls and the transfers alternate on chain, so its rows said one sentence three or four
  * times). There one kind of routine activity is one run, every row of its key among the rows read,
- * standing where its newest stands; the key is the same five points. Every other row is as it is
+ * standing where its newest stands; the key is the same five points. While older rows stand past
+ * the read, such a run counts by one rule a kind (`kindCount`, lane A6): its members in whole
+ * blocks (`wholeBlockRows`), in the whole blocks' window, which its row says (`readWindow`); or,
+ * where every member lies in the read's cut block, all of them "so far". Every other row is as it is
  * (ruling 2: this rule): a row that only moved CKB (`movesOnlyCkb`) is no routine kind, so it folds
  * with its neighbours only, in its place.
  *
@@ -69,6 +72,8 @@
  */
 
 import { TAG_INPUT, type PartyId } from '@/lib/api';
+import { formatBlockNumber } from '@/lib/format-block';
+import type { CountWindow } from '@/lib/figure-window';
 
 /** What a feed knows of a row, to compare it with its neighbours. */
 export interface RunSubject {
@@ -161,6 +166,114 @@ export function runSenders(subjects: readonly RunSubject[]): number {
       );
   }
   return ids.size;
+}
+
+/**
+ * The window of the rows a feed counts (`CountWindow`, lib/figure-window.ts, whose
+ * `countWindowWords` says it: "247 transactions in 56m 7s"; lane A6, the owner's ruling on board
+ * 11's ask 1, as recommended), read from the rows' own blocks and times, never estimated: the span
+ * from the earliest block time to the latest (lane A6's fourth fix round,
+ * READ-A6 A2: CKB accepts a block timed below its parent's, above the median of the last 37; such a
+ * block is chain data, so no time order is checked and none refused; whenever times run forward the
+ * span is the oldest row's time to the newest's). Refused, naming the row: a row with no block time
+ * or no block (one still in the pool), which no window holds.
+ */
+export function readWindow(
+  rows: readonly { txHash: string; blockNumber: number | null; timestamp: string | null }[]
+): CountWindow {
+  if (rows.length === 0) throw new Error('a read of no rows has no window');
+  const blocks = new Set<number>();
+  let earliest = Infinity;
+  let latest = -Infinity;
+  for (const [i, row] of rows.entries()) {
+    const which = i === 0 ? 'newest' : i === rows.length - 1 ? 'oldest' : 'a';
+    if (row.timestamp === null || !/^\d+$/.test(row.timestamp))
+      throw new Error(
+        `transaction ${row.txHash}: the ${which} row read has no block time (${String(row.timestamp)}), so the window its count is taken over cannot be said`
+      );
+    if (row.blockNumber === null)
+      throw new Error(
+        `transaction ${row.txHash}: a row read has no block, so the window its count is taken over cannot be said`
+      );
+    blocks.add(row.blockNumber);
+    const at = Number(row.timestamp);
+    earliest = Math.min(earliest, at);
+    latest = Math.max(latest, at);
+  }
+  return { ms: latest - earliest, blocks: blocks.size };
+}
+
+/** A row of the latest read, where it stands on chain: its block and its place in it. */
+export interface ChainRow {
+  txHash: string;
+  blockNumber: number;
+  txIndex: number;
+}
+
+/**
+ * How many of the home feed's read's rows, from the newest, lie in whole blocks (lane A6's fix
+ * rounds; the lead's decision of the third: a row that states one fact is drawn wherever it was
+ * read; only a count that names a window is held to the window). The fold runs over every row read,
+ * as main's; this says where a window of whole blocks ends.
+ *
+ * The route answers the newest activities in chain order, newest first, block by block and within
+ * a block by its place (the `activities` key: block_num_desc + tx_idx_desc), and stops after as
+ * many as it was asked for. So a read that holds all it asked for (`full`: the route may hold older
+ * rows) may have cut its OLDEST block, and only that one: the newest is whole, as the indexer
+ * commits whole blocks atomically and the API reads one pinned view. That block's rows are
+ * counted in no window. The rows before it are whole blocks: a count of a kind's members among them
+ * is every row of that kind in the window of their times (`readWindow`: the span from the earliest
+ * to the latest), given that no block outside them, the cut block or one older than the read, is
+ * timed inside that span. CKB asks a block's time to pass the median of the 37 before it, not its
+ * parent's, so a block may be timed below its parent; this rule reads no time and refuses none: it
+ * stands on block order alone, and the one assumption it makes of time is measured (lane A6: no
+ * block time ran backwards or repeated in 82 hours and 15.4 days of activity; READ-A6: 0 in 80,000
+ * headers from #990,000 to #21,142,256). A full read that holds no whole block has none (0); a read
+ * that is not full holds every row there is: all of them.
+ *
+ * Refused, naming the rows: a read out of chain order (this rule's ground: block number, then place
+ * in the block).
+ */
+export function wholeBlockRows(read: readonly ChainRow[], full: boolean): number {
+  for (let i = 1; i < read.length; i++) {
+    const [a, b] = [read[i - 1], read[i]];
+    if (
+      !(b.blockNumber < a.blockNumber || (b.blockNumber === a.blockNumber && b.txIndex < a.txIndex))
+    )
+      throw new Error(
+        `transaction ${b.txHash}: the latest read is not in chain order, ${formatBlockNumber(a.blockNumber)}:${a.txIndex} then ${formatBlockNumber(b.blockNumber)}:${b.txIndex}`
+      );
+  }
+  if (!full) return read.length;
+  const cut = read[read.length - 1].blockNumber;
+  let end = read.length;
+  while (end > 0 && read[end - 1].blockNumber === cut) end--;
+  return end;
+}
+
+/**
+ * What a kind said once counts, and in which words: the one rule a kind (lane A6's third fix round,
+ * the lead's decision). Its members are its rows read, newest first; `inWhole` says whether a row
+ * lies in whole blocks (`wholeBlockRows`). A kind with members in whole blocks counts THOSE (its
+ * senders and tokens over them too) and says their window (`countWindowWords`): its members in the cut
+ * block are outside the window, uncounted, members of its row as every unread older one is. A kind
+ * whose every member read lies in the cut block has no window to name: it counts the members read
+ * "so far", main's words, an open count. Whole blocks are the newest rows of a read, so the members
+ * in them come first; anything else is refused.
+ */
+export function kindCount<T>(
+  members: readonly T[],
+  inWhole: (row: T) => boolean
+): { words: 'window' | 'so far'; counted: T[] } {
+  if (members.length === 0) throw new Error('a kind said once has a member');
+  const whole = members.filter(inWhole);
+  if (whole.some((row) => members.indexOf(row) >= whole.length))
+    throw new Error(
+      'a member in whole blocks after one in the cut block: the members are not newest first'
+    );
+  return whole.length > 0
+    ? { words: 'window', counted: whole }
+    : { words: 'so far', counted: [...members] };
 }
 
 /**

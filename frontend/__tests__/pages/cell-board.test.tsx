@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import CellDetailPage, { firstReads } from '@/app/cell/[outpoint]/client-page';
 import { renderWarmed } from '@/__tests__/utils/warmed';
+import { warmInto } from '@/lib/first-reads';
 import { api, type Cell } from '@/lib/api';
 import { scriptLookupKey } from '@/lib/script-pair';
 import sporeCell from '@/__tests__/fixtures/d5/cell-spore-board.json';
@@ -43,6 +44,8 @@ vi.mock('@/lib/api', () => ({
     // Lane U (U6): the hero's inventory line reads the object and its cluster.
     getSporeObject: vi.fn(),
     getSporeCluster: vi.fn(),
+    // lane D6's fix round (READ-D6 D1): a DOB's number, its genetics read
+    getObjectGenetics: vi.fn(),
     // READ-D D6: the transactions' reads the warm-up starts
     getTransactionDetail: vi.fn(() => new Promise(() => {})),
     getTransactionCellDeps: vi.fn(() => new Promise(() => {})),
@@ -114,6 +117,45 @@ describe('Cell page against the Cell board', () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(api.getCell).toHaveBeenCalledTimes(1);
     started();
+  });
+
+  // Lane D6's fix round (READ-D6 D1): a DOB's line is named by the one writer from its number,
+  // the object's genetics read; that read is started by the warm-up as soon as the object read says
+  // it is a DOB, and the line draws no name until it has what the writer needs: on the head it drew
+  // "This cell is a Spore object 0x…" first and renamed itself once the number came after mount.
+  it('starts a DOB’s number in the warm-up and names its line once, by the one writer', async () => {
+    vi.mocked(api.getSporeObject).mockResolvedValue({
+      sporeId: cell.type!.args,
+      clusterId: CLUSTER_ID,
+      contentType: 'dob/0',
+      mediaProfile: { tier: 'btc_ckb' },
+    } as never);
+    vi.mocked(api.getObjectGenetics).mockResolvedValue({ number: '2730', idText: null } as never);
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    await firstReads({ outpoint }, warmInto(client), new URLSearchParams());
+    // the warm-up asks the number once the object read says DOB, before the page is drawn
+    await waitFor(() => expect(api.getObjectGenetics).toHaveBeenCalledWith(cell.type!.args));
+    const lines: string[] = [];
+    const watch = new MutationObserver(() => {
+      const text = document
+        .querySelector('[data-testid="cell-inventory"]')
+        ?.textContent?.replace(/\s+/g, ' ')
+        .trim();
+      if (text && text !== lines.at(-1)) lines.push(text);
+    });
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    render(
+      <QueryClientProvider client={client}>
+        <CellDetailPage />
+      </QueryClientProvider>
+    );
+    await waitFor(() => expect(lines.at(-1)).toMatch(/^This cell is Nervape 3x #2,730/));
+    watch.disconnect();
+    // named once: no other name first
+    expect(lines.filter((l) => /Spore object|0x/.test(l))).toEqual([]);
+    expect(api.getObjectGenetics).toHaveBeenCalledTimes(1);
   });
 
   it('states status, created, block and capacity in one strip under the id line (lane D2)', async () => {

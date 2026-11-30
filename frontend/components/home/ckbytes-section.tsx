@@ -185,13 +185,21 @@ interface AllocationView {
   daoCapacity: bigint;
   /** The withdraw-request cells' capacity: the part of `daoCapacity` on its way out. */
   daoWithdrawing: bigint;
+  /**
+   * The deposit cells' capacity: `daoCapacity` less `daoWithdrawing`, both of the one row (the
+   * route fails where the deposit cells and the withdraw-request cells do not make the DAO cells,
+   * polish lane V), so it is the row's deposits to the shannon (lane A6).
+   */
+  daoDeposited: bigint;
 }
 
 /**
  * The served allocation in exact shannons. The three parts must partition the circulation exactly
  * (the endpoint's contract), none may be negative, and the withdrawing part is a part of the DAO
- * cells; anything else is an error, never a bar. Nothing is derived here: `free` is the served
- * part, not a remainder.
+ * cells; anything else is an error, never a bar. `free` is the served part, not a remainder. One
+ * figure is read here, the one place the allocation's figures are read: the deposit cells' capacity,
+ * the DAO cells less the withdrawing ones, exact, from the one row (lane A6, the owner's ruling on
+ * board 11's ask 2 as recommended: the legend says the two kinds of DAO cell).
  */
 export function allocationOf(a: CkbytesAllocation): AllocationView {
   const v = {
@@ -220,7 +228,7 @@ export function allocationOf(a: CkbytesAllocation): AllocationView {
       `${at} has more withdrawing than its DAO cells hold: ${g(v.daoWithdrawing)} > ${g(v.daoCapacity)} shannons.`
     );
   }
-  return v;
+  return { ...v, daoDeposited: v.daoCapacity - v.daoWithdrawing };
 }
 
 /**
@@ -350,7 +358,7 @@ function useHighlight() {
 }
 
 function AllocationReady({ view }: { view: AllocationView }) {
-  const { circulating, knowledge, free, daoFree, daoCapacity, daoWithdrawing } = view;
+  const { circulating, knowledge, free, daoFree, daoDeposited, daoWithdrawing } = view;
   const { active, handlers, focusHandlers } = useHighlight();
   // The page's lit figure flares when the served total changes (material pass v2, move 4).
   const flare = usePhosphor(circulating);
@@ -455,32 +463,33 @@ function AllocationReady({ view }: { view: AllocationView }) {
           {...legend('free')}
         />
         {/* What each DAO figure counts (P3): this one is the DAO cells' free CKB, the part of
-            circulation; beside it the DAO cells' whole capacity and how much of it is withdrawing,
-            so the DAO block below, the CKB in its deposit cells, reads as the rest. Named "Free in
-            the DAO" and its note "… in DAO cells, … of it withdrawing" (the owner's ruling on board
-            8's ask 6, polish lane V; capitalised as its siblings): "DAO free" beside "Free" read
-            as "free of the DAO" */}
+            circulation; beside it what its two kinds of cell hold, the deposit cells (the DAO
+            block's figure below, cut) and the withdrawing cells. Named "Free in the DAO" (the
+            owner's ruling on board 8's ask 6, polish lane V; capitalised as its siblings): "DAO
+            free" beside "Free" read as "free of the DAO". Its note "… in deposit cells, … in
+            withdrawing cells" (the owner's ruling on board 11's ask 2, lane A6): "… in DAO cells,
+            … of it withdrawing" cut the DAO cells' whole capacity like their free part on most
+            days, one figure twice in the line */}
         <LegendItem
           swatch="bg-gold"
           name="Free in the DAO"
           value={daoFree}
           note={
             // two clauses, each a unit of the note's line (wrapping inside only where wider than
-            // a line): on a phone the note breaks after the comma, not between "of it" and
-            // "withdrawing"
+            // a line): on a phone the note breaks after the comma, never inside a clause
             <>
               <span className={NOTE_CLAUSE}>
                 {pct(daoFree)}%
                 <Separated>
                   <CkbAmount
                     form="compact"
-                    shannons={daoCapacity}
+                    shannons={daoDeposited}
                     signed={false}
                     tone="inherit"
                     unit={false}
                   />
                 </Separated>{' '}
-                in DAO cells,
+                in deposit cells,
               </span>{' '}
               <span className={NOTE_CLAUSE}>
                 <CkbAmount
@@ -490,7 +499,7 @@ function AllocationReady({ view }: { view: AllocationView }) {
                   tone="inherit"
                   unit={false}
                 />{' '}
-                of it withdrawing
+                in withdrawing cells
               </span>
             </>
           }

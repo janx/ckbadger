@@ -680,6 +680,41 @@ describe('SearchBar', () => {
     expect(row.textContent).toMatch(/0xabababab…ababab/);
   });
 
+  // Lane D6's fix round (READ-D6 D2): a Spore's row is titled as its page is, by the one writer
+  // ("Nervape #2,730"; it read "Nervape#0x041e...1e37"), its id the row's own short id
+  it('titles a Spore’s row by the one writer of its name, its id beside it', async () => {
+    const id = `0x041e${'98'.repeat(29)}1e37`;
+    vi.mocked(api.search).mockResolvedValueOnce({
+      query: id,
+      results: [
+        {
+          resultType: 'spore',
+          id,
+          url: `/objects/${id}`,
+          matchKind: 'exact_hash',
+          spore: { collectionName: 'Nervape', number: '2730' },
+        },
+      ],
+    });
+    render(<SearchBar variant="compact" />);
+    const input = screen.getByPlaceholderText(SHARED_PLACEHOLDER);
+    fireEvent.focus(input);
+    fireEvent.change(input, { target: { value: id } });
+    const title = await waitFor(() => {
+      const found = screen
+        .getAllByTestId('search-row-title')
+        .find((el) => /^Nervape\s#2,730$/.test(el.textContent ?? ''));
+      expect(found).toBeDefined();
+      return found as HTMLElement;
+    });
+    // lane D6's fix round (READ-D6 D5): drawn by unitText, the number one unit with the name's
+    // last character, so a line never breaks inside the number or before its "#"
+    expect(title.querySelector('[data-nobreak]')?.textContent).toBe('e\u00a0#2,730');
+    const row = title.closest('button') as HTMLElement;
+    expect(row.textContent).not.toMatch(/#0x|\.\.\./);
+    expect(row.textContent).toMatch(/0x041e9898…981e37/);
+  });
+
   it('tells same-named rows apart by their fact', async () => {
     vi.mocked(api.search).mockResolvedValueOnce({
       query: 'rgb',
