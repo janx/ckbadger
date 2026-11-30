@@ -36,7 +36,8 @@ describe('Dotted: the one separator-joined list', () => {
     expect(last.querySelector('[data-dotted-separator]')).toBeNull();
     for (const item of all) {
       const separator = item.querySelector('[data-dotted-separator]') as HTMLElement;
-      expect(separator.textContent).toBe(' · ');
+      // the dot and the space after it; the space before it is the hold's
+      expect(separator.textContent).toBe('· ');
       expect(separator).toHaveClass('text-text-dim');
       expect(separator).toHaveAttribute('aria-hidden', 'true');
       // the dot keeps with the item's last character: one no-break run, the item's last element
@@ -61,9 +62,12 @@ describe('Dotted: the one separator-joined list', () => {
     expect(unit.lastElementChild).toHaveClass('whitespace-nowrap');
     // an element keeps the dot after it in one no-break run
     const held = element.lastElementChild as HTMLElement;
-    expect(held).toHaveAttribute('data-nobreak');
+    expect(held).toHaveAttribute('data-separator');
+    expect(held).toHaveClass('whitespace-nowrap');
     expect(held.previousElementSibling!.tagName).toBe('B');
+    // the dot ends its item, nothing after it in the item: its space stays a plain one
     expect(container.textContent).toBe('a long first fact · 3 transactions · an element · x');
+    expect(held.textContent).toBe(' · ');
   });
 
   it('is a wrapping row with a 1ch gap that hangs and clips nothing', () => {

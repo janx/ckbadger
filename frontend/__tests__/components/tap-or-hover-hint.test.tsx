@@ -40,14 +40,14 @@ describe('the tap-or-hover hint (R6: one wording for every hover target)', () =>
     );
     const hint = container.querySelector('[data-hint]')!;
     const dot = hint.querySelector('[data-separator]')!;
-    expect(dot.textContent).toBe(' ·');
-    expect(dot).toHaveClass('whitespace-nowrap');
+    // after the sentence (another element's text) the space before the dot is a no-break space
+    expect(dot.textContent).toBe('\u00a0·');
     expect(dot).toBe(hint.firstChild);
-    // a plain space after the dot (no no-break space anywhere in the hint)
+    // a plain space after the dot: the line's break
     expect(dot.nextSibling!.textContent).toBe(' ');
-    expect(hint.textContent).toBe(' · tap or hover one to find its gene');
+    expect(hint.textContent).toBe('\u00a0· tap or hover one to find its gene');
     expect(container.textContent).toBe(
-      'Each trait is read from the object’s DNA, below · tap or hover one to find its gene'
+      'Each trait is read from the object’s DNA, below\u00a0· tap or hover one to find its gene'
     );
   });
 

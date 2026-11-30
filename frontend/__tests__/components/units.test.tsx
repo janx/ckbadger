@@ -156,8 +156,11 @@ describe('unitText: the units a composed string carries', () => {
     expect(units('ends here ·').whole).toEqual(['e ·']);
     // a string that opens with a mark follows an element: the space before it is held with it
     const opens = units(' · after an element');
-    expect(opens.whole).toEqual([' ·']);
-    expect(opens.container.textContent).toBe(' · after an element');
+    // after an element no character can be held: the space before the mark is a no-break space
+    // (under text-wrap: pretty Chrome broke before a no-wrap run that began with a plain space)
+    const held = opens.container.querySelector('[data-separator]')!;
+    expect(held.textContent).toBe('\u00a0·');
+    expect(opens.container.textContent).toBe('\u00a0· after an element');
   });
 
   // READ-B B4: `unitText` reads chain text (a name, a trait value, a miner's message). A run before
@@ -209,10 +212,10 @@ describe('unitText: the units a composed string carries', () => {
     expect(after.counts.map((c) => c.textContent)).toEqual(['3 transactions']);
   });
 
-  // An element before the dot (a link, a date drawn by its component): the space and the mark are
-  // one no-break run after it, so the line cannot break before the mark (Unicode line breaking
-  // offers no break before a space; the break after the space is inside the run). Chrome, 300
-  // widths: never a line that begins with "·" after a link's text.
+  // An element before the dot (a link, a date drawn by its component): no character of it can be
+  // held, and a no-wrap run that begins with a plain space did not hold under text-wrap: pretty
+  // (Chrome broke before it at 86 of 301 widths where a no-wrap date followed it). The space before
+  // the mark is a no-break space: no break on either side of it, at every width measured.
   it('holds a mark after an element to it (Separator)', () => {
     const { container } = render(
       <p>
@@ -220,12 +223,14 @@ describe('unitText: the units a composed string carries', () => {
         <Separator /> 2026-11-14 12:54:57 UTC+8
       </p>
     );
-    const unit = container.querySelector('[data-nobreak]')!;
-    expect(unit.textContent).toBe(' ·');
-    expect(unit).toHaveAttribute('data-separator');
+    // a no-wrap span of the space and the mark: not an inline unit of text, whose leading space a
+    // computed name would trim (Chrome names the line "open the transaction · 2026-…", CDP)
+    const unit = container.querySelector('[data-separator]')!;
+    expect(unit.textContent).toBe('\u00a0·');
+    expect(unit).not.toHaveAttribute('data-nobreak');
     expect(unit.previousElementSibling!.tagName).toBe('A');
     expect(unit.nextSibling!.textContent).toMatch(/^ /);
-    expect(container.textContent).toBe('open the transaction · 2026-11-14 12:54:57 UTC+8');
+    expect(container.textContent).toBe('open the transaction\u00a0· 2026-11-14 12:54:57 UTC+8');
     // the range's dash and the count of alike ("×3") are marks of the same kind
     const { container: more } = render(
       <p>
@@ -234,7 +239,7 @@ describe('unitText: the units a composed string carries', () => {
         <Separator mark="×3" />
       </p>
     );
-    expect(more.textContent).toBe('a – b ×3');
+    expect(more.textContent).toBe('a\u00a0– b\u00a0×3');
   });
 
   it('holds the mark after an object’s number with the number’s unit', () => {

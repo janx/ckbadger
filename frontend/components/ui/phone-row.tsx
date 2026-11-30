@@ -290,17 +290,18 @@ export function Dotted({
   const item = (part: ReactNode, key: string) => {
     const i = index++;
     const closes = i + 1 < joins.length && !joins[i + 1];
-    // a separator: quiet by rule (R3)
+    // a separator: quiet by rule (R3); its dot and the space after it (the space before it is the
+    // hold's, `closedBy`)
     const separator = (
       <span data-dotted-separator="" aria-hidden="true" className="text-text-dim">
-        {' · '}
+        {'· '}
       </span>
     );
     if (oneLine)
       return (
         <span key={key} data-dotted-item="">
           {unitNode(part)}
-          {closes && separator}
+          {closes && <> {separator}</>}
         </span>
       );
     return (

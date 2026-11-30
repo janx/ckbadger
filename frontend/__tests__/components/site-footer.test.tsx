@@ -130,10 +130,11 @@ describe('SiteFooter', () => {
     expect(seps).toHaveLength(1);
     expect(seps[0]).toHaveAttribute('aria-hidden', 'true');
     expect(seps[0].closest('[data-dotted-item]')!.contains(tokens[0])).toBe(true);
-    expect(seps[0].closest('[data-nobreak]')!.previousElementSibling).toBe(tokens[0]);
+    expect(seps[0].closest('[data-separator]')!.previousElementSibling).toBe(tokens[0]);
     // nothing is clipped: no dot hangs past the box (ruling b: never a token on its right either)
     expect(about.className).not.toMatch(/clip-path/);
     expect(about).not.toHaveClass('overflow-hidden');
+    // the dot ends its item: its space stays a plain one
     expect(about.textContent).toBe(`ckbadger 0.1.0 · ${localZone()}`);
   });
 

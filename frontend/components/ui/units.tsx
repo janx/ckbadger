@@ -102,9 +102,10 @@ const UNIT = new RegExp(`(${TIME})|(${SHORT_ID})|(${COUNT})|(${HYPHENED})|(${OBJ
  * object's number) takes it into itself, and a count takes it after its noun, inside the count (an
  * inline block may be broken before or after whatever stands next to it, a no-break space too:
  * Chrome broke a count from a following " ·" at 41 of 300 widths). No character changes, so the
- * copy and the accessible name read as the string does. It replaces polish 4.5's rule, which held
- * the dot to the first character after it: a line broke before the dot and began with "·"
- * (P2-15). A mark with no space on a side is no separator (`a·b`, `1–2`).
+ * copy and the accessible name read as the string does, but where a string opens with a mark (an
+ * element stands before it): that mark's space is a no-break space (`heldMark`). It replaces
+ * polish 4.5's rule, which held the dot to the first character after it: a line broke before the
+ * dot and began with "·" (P2-15). A mark with no space on a side is no separator (`a·b`, `1–2`).
  */
 const MARK = / [·–](?= |$)/g;
 const LEADING_MARK = /^ [·–](?= |$)/;
@@ -119,9 +120,9 @@ export function markText(text: string): string {
   return text.replace(MARK, (mark) => `\u00a0${mark.slice(1)}`);
 }
 
-/** The space and the mark a text opens with, which the unit or count before it takes, else ''. */
+/** The mark a text opens with after its space, which the unit or count before it takes, else ''. */
 function leadingMark(text: string): string {
-  return LEADING_MARK.exec(text)?.[0] ?? '';
+  return LEADING_MARK.exec(text)?.[0].slice(1) ?? '';
 }
 
 /**
@@ -143,17 +144,38 @@ function lastCharacter(text: string): string {
 type Part = { kind: 'text' | 'unit' | 'count'; text: string };
 
 /**
- * A mark held to what stands before it: `held` (the last character of the text before, or nothing
- * where an element stands before) with the space and the mark, one no-break run. `data-separator`
- * names it for the tests and the page probe.
+ * A mark (`mark`, drawn without the space before it) held to what stands before it. With `held`,
+ * the last character of the text before, the character, a plain space and the mark are one
+ * `NoBreak` unit of text. After an element there is no character to hold, and a no-wrap run that
+ * begins with its space holds only where nothing follows it in its line box (`end`: a list item's
+ * end, a part's end, 0 of 361 widths in Chrome): with running text after it, under
+ * `text-wrap: pretty`, the rule of the site's running text, Chrome broke before the run (8 of 361
+ * widths with plain words after it, 86 with a no-wrap unit after it; the character held, 0). There
+ * the space before the mark is a no-break space, which holds at every width (Unicode line breaking:
+ * no break on either side of it) — the one place the rule writes one into a page, as `markText`
+ * writes it into generated content. The copy reads that space as a no-break space, the accessible
+ * name as a space (Chrome's own names, by CDP: "1 · Open", "Fiber / channels"). The run is a plain
+ * no-wrap span, not an inline unit: the tests' name computation trims an inline element's leading
+ * space, which Chrome keeps. `data-separator` names every form for the tests and the page probe.
  */
-function heldMark(held: string, mark: ReactNode, key?: string): ReactNode {
+function heldMark(held: string, mark: ReactNode, key?: string, end = false): ReactNode {
+  if (held === '')
+    return (
+      <span key={key} data-separator="" className="whitespace-nowrap">
+        {end ? ' ' : '\u00a0'}
+        {mark}
+      </span>
+    );
   return (
     <NoBreak key={key} data-separator="">
-      {held}
-      {mark}
+      {held} {mark}
     </NoBreak>
   );
+}
+
+/** A mark drawn inside a unit or a count, after its text: the space, then the mark. */
+function after(mark: ReactNode): ReactNode {
+  return mark === '' || mark === undefined || mark === null ? null : <> {mark}</>;
 }
 
 /**
@@ -179,26 +201,27 @@ function drawParts(parts: readonly Part[], close?: ReactNode): ReactNode[] {
       out.push(
         <NoBreak key={i}>
           {part.text}
-          {trail}
+          {after(trail)}
         </NoBreak>
       );
       return;
     }
-    const prev = parts[i - 1];
-    const text = prev !== undefined ? part.text.slice(leadingMark(part.text).length) : part.text;
+    // the unit or count before this text took the mark it opens with (its space and the mark)
+    const text =
+      parts[i - 1] !== undefined && leadingMark(part.text) !== '' ? part.text.slice(2) : part.text;
     let at = 0;
     for (const match of text.matchAll(MARK)) {
       const start = match.index ?? 0;
       // the text's start with nothing before it in the string: an element stands before the mark
       const held = lastCharacter(text.slice(at, start));
       if (start - held.length > at) out.push(text.slice(at, start - held.length));
-      out.push(heldMark(held, match[0], `mark-${i}-${start}`));
+      out.push(heldMark(held, match[0].slice(1), `mark-${i}-${start}`));
       at = start + match[0].length;
     }
     if (next === undefined && close !== undefined) {
       const held = lastCharacter(text.slice(at));
       if (text.length - held.length > at) out.push(text.slice(at, text.length - held.length));
-      out.push(heldMark(held, close, `close-${i}`));
+      out.push(heldMark(held, close, `close-${i}`, true));
       return;
     }
     if (at < text.length) out.push(text.slice(at));
@@ -208,14 +231,14 @@ function drawParts(parts: readonly Part[], close?: ReactNode): ReactNode[] {
 
 /**
  * A mark after an element (a link, a date drawn by its component, a count drawn by `NoteCount`):
- * the space and the mark one no-break run, so the line breaks after the mark, never before it
- * (`drawParts`' rule; Unicode line breaking offers no break before a space). The fact after it
- * follows its own space: `<a>…</a><Separator /> next`. `mark` is the dot by default; a range's
- * dash (`–`) and a count of alike (`×3`) are held the same way. An inline block before it (a
- * count drawn by `unitText`) may still be broken from it: there the mark belongs in the string.
+ * a no-break space and the mark, so the line breaks after the mark, never before it (`heldMark`).
+ * The fact after it follows its own space: `<a>…</a><Separator /> next`. `mark` is the dot by
+ * default; a range's dash (`–`), a breadcrumb's slash (`/`) and a count of alike (`×3`) are held
+ * the same way, a mark drawn in an ink of its own given as an element (`<span …>/</span>`). An inline block before it (a count drawn by `unitText`) may still be broken from it,
+ * a no-break space too: there the mark belongs in the string (`unitText`, `closedBy`).
  */
-export function Separator({ mark = '·' }: { mark?: string }) {
-  return heldMark('', ` ${mark}`);
+export function Separator({ mark = '·' }: { mark?: ReactNode }) {
+  return heldMark('', mark);
 }
 
 /**
@@ -245,7 +268,7 @@ function CountUnit({ text, trail }: { text: string; trail: ReactNode }) {
       {/* a mark after the count keeps with its noun, inside the count (`drawParts`) */}
       <span className="whitespace-nowrap">
         {noun.join(' ')}
-        {trail}
+        {after(trail)}
       </span>
     </span>
   );
@@ -285,17 +308,18 @@ function readParts(text: string): Part[] {
 }
 
 /**
- * A part of a run with the mark that closes it after it (a separated list's dot, `Dotted`): a
- * string is drawn as `unitText` draws it, the mark held to its last character (inside a count
- * after its noun, inside a unit, else with the last character); a node it is not given as text
- * keeps the mark after it in one no-break run (`Separator`'s rule).
+ * A part of a run with the mark that closes it after it (a separated list's dot, `Dotted`; the mark
+ * drawn without its space): a string is drawn as `unitText` draws it, the mark held to its last
+ * character (inside a count after its noun, inside a unit, else with the last character); a node it
+ * is not given as text keeps the mark after it in one no-wrap run with a plain space — nothing
+ * follows it in its part, so the run holds (`heldMark`'s `end`).
  */
 export function closedBy(node: ReactNode, mark: ReactNode): ReactNode {
   if (typeof node === 'string') return <Fragment>{drawParts(readParts(node), mark)}</Fragment>;
   return (
     <>
       {node}
-      {heldMark('', mark)}
+      {heldMark('', mark, undefined, true)}
     </>
   );
 }
