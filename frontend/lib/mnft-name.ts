@@ -1,5 +1,5 @@
 import type { ItemDelta } from '@/lib/api';
-import { numberedObjectName, objectNumber } from '@/lib/object-name';
+import { numberedObjectName, objectNumber, type ObjectNameMedium } from '@/lib/object-name';
 
 /** The token's index: a u32 of its type args (the indexer's `token_index`), else refused. */
 function tokenNumber(tokenIndex: number): bigint {
@@ -27,8 +27,12 @@ export function mnftTokenNumber(tokenIndex: number): string {
  * own page's h1 and tab, its class's list, its class's feed and a cell's line all write it here
  * (they wrote "#1400" and "#1,400", and "null #7" for a class with no name).
  */
-export function mnftTokenName(className: string | null, tokenIndex: number): string {
-  return numberedObjectName(className ?? 'm-NFT', tokenNumber(tokenIndex));
+export function mnftTokenName(
+  className: string | null,
+  tokenIndex: number,
+  medium: ObjectNameMedium = 'page'
+): string {
+  return numberedObjectName(className ?? 'm-NFT', tokenNumber(tokenIndex), medium);
 }
 
 /**

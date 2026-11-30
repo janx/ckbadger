@@ -45,7 +45,10 @@ const id = sporeDetailProducer.sporeId;
 // states the number its content wrote beside the DNA, so the page is titled by its collection's
 // name and that number, by the one writer ("Genes" alone before); every sentence naming it with it
 const NUMBER = '18446744073709551614';
-const TITLE = 'Genes #18,446,744,073,709,551,614';
+// re-pinned on purpose (lane D6's fix round, READ-D6 D5): its number held to its last word by a
+// no-break space; a label query normalizes it to a space (TITLE_TEXT)
+const TITLE = 'Genes\u00a0#18,446,744,073,709,551,614';
+const TITLE_TEXT = 'Genes #18,446,744,073,709,551,614';
 beforeEach(() => {
   mockItemReads();
   replace.mockClear();
@@ -61,7 +64,7 @@ it('renders exact held/occupied/free capacity and canonical cell versions before
   await waitFor(() => expect(document.title).toBe(`${TITLE} · object · CKBadger`));
   // re-pinned on purpose (lane P2's follow-up, item 5): a version of the object's own cell is the
   // page of the thing itself, the exact form, no padding (it was the column's "500.00000000")
-  expect(await screen.findByLabelText(`${TITLE} cell versions`)).toHaveTextContent('500 CKB');
+  expect(await screen.findByLabelText(`${TITLE_TEXT} cell versions`)).toHaveTextContent('500 CKB');
   // re-pinned on purpose (lane P2's third round, item 1): the object page takes the asset pages' one pattern, the metric states CKB held and its split, and the section is headed "History" with its sentence and its versions, no display figure of its own (the capacity partition said the metric again)
   expect(screen.queryByLabelText(`Object ${id} capacity partition`)).toBeNull();
   expect(screen.getByRole('region', { name: 'Metrics' })).toHaveTextContent(
@@ -175,7 +178,7 @@ it('shows consumed capacity as exact zero and retains its final historical cell'
   expect(screen.getByRole('region', { name: 'Metrics' })).not.toHaveTextContent('0.00000000');
   // re-pinned on purpose (lane P2's follow-up, item 5): a version of the object's own cell is the
   // page of the thing itself, the exact form, no padding (it was the column's "500.00000000")
-  expect(await screen.findByLabelText(`${TITLE} cell versions`)).toHaveTextContent('500 CKB');
+  expect(await screen.findByLabelText(`${TITLE_TEXT} cell versions`)).toHaveTextContent('500 CKB');
 });
 // Lane E4: how long ago the object was minted, the life sentence's hover, reads the page's one
 // clock, so it moves with no data change; it was written once, from the time the page mounted.
@@ -490,7 +493,7 @@ it('heads the object once its collection has answered: never `Spore object` firs
   expect(screen.queryByRole('heading', { level: 1 })).toBeNull();
   answer(cluster);
   expect(objectGeneticsProducer.number).toBe(NUMBER);
-  const title = `${cluster.name} #18,446,744,073,709,551,614`;
+  const title = `${cluster.name}\u00a0#18,446,744,073,709,551,614`;
   expect(await screen.findByRole('heading', { level: 1, name: title })).toBeInTheDocument();
   watch.disconnect();
   expect(texts).toEqual([title]);

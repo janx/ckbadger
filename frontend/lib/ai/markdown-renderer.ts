@@ -1354,7 +1354,7 @@ export async function renderMarkdownPage(
         isDobContentType(obj.contentType) ? api.getObjectGenetics(obj.sporeId) : null,
       ]);
       const body = buildMarkdownDocument(buildMeta(page.pathname, page.kind, origin), [
-        `# ${sporeObjectName(cluster?.name ?? null, genetics?.number ?? null, `spore ${obj.sporeId}`)}`,
+        `# ${sporeObjectName(cluster?.name ?? null, genetics?.number ?? null, `spore ${obj.sporeId}`, 'text')}`,
         '',
         markdownTable(
           ['field', 'value'],
@@ -1407,7 +1407,7 @@ export async function renderMarkdownPage(
       const body = buildMarkdownDocument(buildMeta(page.pathname, page.kind, origin), [
         // the token by the one writer of its name, as its page's h1 (polish lane Z's fix round,
         // READ-Z Z-5: "# mNFT 0x…" was a second writer); its id is the Token table's first row
-        `# ${mnftTokenName(item.class.name, item.tokenIndex)}`,
+        `# ${mnftTokenName(item.class.name, item.tokenIndex, 'text')}`,
         '',
         '## Token',
         '',

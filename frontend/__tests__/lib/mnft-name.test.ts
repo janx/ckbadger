@@ -6,17 +6,21 @@ import { mnftTokenName, mnftTokenNumber } from '@/lib/mnft-name';
 
 describe('mnftTokenName', () => {
   it('is its class’s name and its index, grouped as the site writes a number after #', () => {
-    expect(mnftTokenName('Non-Fungible Santa Claus', 276)).toBe('Non-Fungible Santa Claus #276');
-    expect(mnftTokenName('Non-Fungible Santa Claus', 1400)).toBe('Non-Fungible Santa Claus #1,400');
-    expect(mnftTokenName('Santa', 5_996_749)).toBe('Santa #5,996,749');
+    expect(mnftTokenName('Non-Fungible Santa Claus', 276)).toBe(
+      'Non-Fungible Santa Claus\u00a0#276'
+    );
+    expect(mnftTokenName('Non-Fungible Santa Claus', 1400)).toBe(
+      'Non-Fungible Santa Claus\u00a0#1,400'
+    );
+    expect(mnftTokenName('Santa', 5_996_749)).toBe('Santa\u00a0#5,996,749');
   });
 
   // Polish lane Z, Z4 (board 9, ask 11, ruled as recommended): a class with no name left its token
   // a bare "#1,400" (its tab "#1,400 · object"); it is one noun and its number, the standard's name
   // as the pages spell it. Re-pinned on purpose: it was the index alone.
   it('is "m-NFT" and its index where the class has no name', () => {
-    expect(mnftTokenName(null, 7)).toBe('m-NFT #7');
-    expect(mnftTokenName(null, 1400)).toBe('m-NFT #1,400');
+    expect(mnftTokenName(null, 7)).toBe('m-NFT\u00a0#7');
+    expect(mnftTokenName(null, 1400)).toBe('m-NFT\u00a0#1,400');
   });
 
   it('writes the token’s number alone where the class is named beside it (mnftTokenNumber)', () => {

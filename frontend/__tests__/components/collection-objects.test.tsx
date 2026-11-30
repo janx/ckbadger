@@ -452,8 +452,8 @@ it('writes every number the API sends by the one writer, its title the object’
   expect(within(a).getByRole('link', { name: '#2,730' })).toBeInTheDocument();
   expect(within(b).getByRole('link', { name: '#0' })).toBeInTheDocument();
   expect(within(c).getByRole('link', { name: '#-5' })).toBeInTheDocument();
-  expect(a.getAttribute('title')).toMatch(/^Genes #2,730 · /);
-  expect(c.getAttribute('title')).toMatch(/^Genes #-5 · /);
+  expect(a.getAttribute('title')).toMatch(/^Genes\u00a0#2,730 · /);
+  expect(c.getAttribute('title')).toMatch(/^Genes\u00a0#-5 · /);
   unmount();
   // a cluster with no name of its own: the page heads it "Unnamed collection", and a row's title
   // names its object as the object's page does, "Object #2,730" (it wrote "Unnamed collection #2,730")
@@ -466,7 +466,9 @@ it('writes every number the API sends by the one writer, its title the object’
     />
   );
   const unnamed = await screen.findByRole('table', { name: 'Newest objects' });
-  expect(within(unnamed).getAllByRole('row')[1].getAttribute('title')).toMatch(/^Object #2,730 · /);
+  expect(within(unnamed).getAllByRole('row')[1].getAttribute('title')).toMatch(
+    /^Object\u00a0#2,730 · /
+  );
 });
 
 it('writes each Newest row on one line with the name bright and the rest in its title (L2-4, C11)', async () => {
@@ -519,7 +521,7 @@ it('writes each Newest row on one line with the name bright and the rest in its 
     'title',
     // B4 second fix round (re-pinned on purpose): the owner's lock as its tag writes it, nothing
     // for the default lock (it wrote the API's name, 'SECP256K1/blake160')
-    `Genes #7 · ${base.sporeId} · Face ${own.value} · owner ${base.ownerAddress} · minted 2023-11-15 06:13:20 UTC+8 in block #100 · DNA ${base.dnaHex}`
+    `Genes\u00a0#7 · ${base.sporeId} · Face ${own.value} · owner ${base.ownerAddress} · minted 2023-11-15 06:13:20 UTC+8 in block #100 · DNA ${base.dnaHex}`
   );
   // RE-PINNED (round 2 of lane "address without a length limit"; it was `owner 0x0505…`, the owner
   // of a known lock titled by its lock hash beside a null address, a shape the API cannot send)

@@ -106,6 +106,8 @@ describe('CellInventoryLine (lane U, U6)', () => {
     const line = await screen.findByTestId('cell-inventory');
     await within(line).findByText(/#2,730/);
     expect(line).toHaveTextContent(/^This cell is Nervape Mask #2,730 BTC\+CKB$/);
+    // lane D6's fix round (READ-D6 D5): "#2,730" never opens a line: held to "Mask"
+    expect(within(line).getByRole('link').textContent).toBe('Nervape Mask\u00a0#2,730');
     expect(within(line).getByRole('link')).toHaveAttribute('href', `/mainnet/objects/${SPORE_ID}`);
     expect(api.getObjectGenetics).toHaveBeenCalledWith(SPORE_ID);
     unmount();

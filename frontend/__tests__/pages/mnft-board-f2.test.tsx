@@ -183,7 +183,7 @@ describe('Mnft board (F2 objects)', () => {
   });
   async function page() {
     const view = render(<MnftItemDetailPage objectId={id} />);
-    await screen.findByRole('heading', { name: 'Class A #99' });
+    await screen.findByRole('heading', { name: 'Class A\u00a0#99' });
     await screen.findByRole('region', { name: 'Raw item evidence' });
     return view;
   }
@@ -440,7 +440,7 @@ describe('Mnft board with a remake after its transfer', () => {
   });
   it('counts one transfer and dates "Last moved" by it', async () => {
     render(<MnftItemDetailPage objectId={id} />);
-    await screen.findByRole('heading', { name: 'Class A #99' });
+    await screen.findByRole('heading', { name: 'Class A\u00a0#99' });
     const rail = await screen.findByRole('region', { name: 'Metrics' });
     await waitFor(() => expect(rail).toHaveTextContent('1 transfer since issue'));
     const moved = within(rail).getByText('Last moved').parentElement!;
@@ -453,7 +453,7 @@ describe('Mnft board with a remake after its transfer', () => {
 // the document's order.
 it('stands the m-NFT facts row in the head beside the picture', async () => {
   render(<MnftItemDetailPage objectId={id} />);
-  await screen.findByRole('heading', { name: 'Class A #99' });
+  await screen.findByRole('heading', { name: 'Class A\u00a0#99' });
   const header = screen.getByRole('banner');
   const media = header.querySelector('[data-hero-media]')!;
   const metrics = await within(header).findByRole('region', { name: 'Metrics' });
@@ -468,7 +468,7 @@ it('stands the m-NFT facts row in the head beside the picture', async () => {
 it('draws the m-NFT facts’ helpers as whole phrases between separators', async () => {
   vi.mocked(api.getItemProtocol).mockResolvedValue(threeOwners());
   render(<MnftItemDetailPage objectId={id} />);
-  await screen.findByRole('heading', { name: 'Class A #99' });
+  await screen.findByRole('heading', { name: 'Class A\u00a0#99' });
   const rail = await screen.findByRole('region', { name: 'Metrics' });
   await waitFor(() => expect(rail).toHaveTextContent('transfer since issue'));
   const items = (label: string) => [

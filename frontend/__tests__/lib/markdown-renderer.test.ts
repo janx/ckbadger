@@ -1325,6 +1325,7 @@ describe('renderMarkdownPage', () => {
     // writer of its name, as its page's h1 is ("# mNFT 0xmnft" spelled the standard another way and
     // named neither its class nor its number); its id stays in the Token table
     expect(result.body).toContain('\n# Class A #9\n');
+    expect(result.body).not.toContain('Class A\u00a0#9');
     expect(result.body).not.toContain('# mNFT');
     expect(result.body).toContain('| nftId | 0xmnft |');
     expect(result.body).toContain('## Token');
@@ -1372,6 +1373,9 @@ describe('renderMarkdownPage', () => {
     const numbered = await render();
     expect(numbered.status).toBe(200);
     expect(numbered.body).toContain('\n# Nervape #2,730\n');
+    // lane D6's fix round (READ-D6 D5): plain text, read by programs that split on spaces, keeps
+    // an ordinary space before the number (a page holds it with a no-break space)
+    expect(numbered.body).not.toContain('\u00a0');
     expect(numbered.body).toContain(`| sporeId | ${sporeId} |`);
     expect(api.getSporeCluster).toHaveBeenCalledWith(clusterId);
     expect(api.getObjectGenetics).toHaveBeenCalledWith(sporeId);
