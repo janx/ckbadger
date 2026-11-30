@@ -32,7 +32,10 @@ export interface PinnedReadout<T> {
   /** Whether `active` is the pinned target (the readout then says "tapped"). */
   showingPin: boolean;
   hover: (target: T | null) => void;
-  /** A tap: pins the target, or clears the pin when it is the pinned one. */
+  /**
+   * A tap: pins the target, which the readout then reads (it ends a hover or focus reading before
+   * it), or clears the pin when it is the pinned one.
+   */
   toggle: (target: T) => void;
   clear: () => void;
   isPinned: (target: T) => boolean;
@@ -44,6 +47,13 @@ export interface PinnedReadout<T> {
  * The shared touch rule (`docs/RESPONSIVE_LAYOUT.md`, Touch; plan R6): anything a hover reveals is
  * also reachable by a tap that pins its readout under the figure. A hover shows a target while the
  * pointer or focus is on it; a tap pins it; a second tap on the pinned target, or Escape, clears it.
+ *
+ * Which wins, the one rule: the latest act. A hover or a focus shows its target over a pin, and
+ * leaving it shows the pin again; a tap (a click, Enter, Space) pins its target AND ends any hover
+ * or focus reading before it, so what it pinned is what the readout reads (lane E6b: a keyboard
+ * focus kept reading its target after a tap pinned another through a figure's band, which moves
+ * no pointer over the tapped mark; on a sticky readout the tap's blur kept that hover too). A
+ * second tap on the pinned target, or Escape, clears both.
  *
  * On a touch screen a tap arrives as an emulated mouseenter followed by the click, and the emulated
  * hover stays on the element until the next tap elsewhere; so clearing a pin also clears the hover,
@@ -63,7 +73,11 @@ export function usePinnedReadout<T>(
   }, []);
   const toggle = (target: T) => {
     if (same(pinned, target)) clear();
-    else setPinned(target);
+    else {
+      // the latest act wins: the tap's target, not a hover or focus before it
+      setPinned(target);
+      setHovered(null);
+    }
   };
   useEffect(() => {
     if (pinned === null) return;
