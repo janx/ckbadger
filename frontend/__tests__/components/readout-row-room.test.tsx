@@ -47,3 +47,54 @@ describe('ReadoutRow keeps the room of its idle words beside its readings (T8)',
     expect(ghosts.made).toBe(made);
   });
 });
+
+// lane C6's second fix round, L1 (the lead's): the "tap or hover" hint took a column for the
+// readout's whole height (the reading 245 of 343 px at 390). It stands on the reading's first line
+// only: a room of its words floats at the start of the reading and of every ghost, so all of them
+// wrap alike, every line under the first runs the full width; the hint itself is one element (the
+// registry's), placed over that room, after the reading in the live region as before
+describe('ReadoutRow: the hint stands on the first line only (L1)', () => {
+  it('floats the hint’s room in the reading and every ghost; the hint itself after them', () => {
+    render(
+      <ReadoutRow
+        label="r"
+        pinned={false}
+        idle="the idle words of a readout"
+        reserve={['v1 · 2026-01-01']}
+      >
+        {null}
+      </ReadoutRow>
+    );
+    const row = screen.getByRole('status', { name: 'r' });
+    const box = row.querySelector('[data-readout-words]') as HTMLElement;
+    const items = [...box.children].filter((c) => c.matches('[class*="grid-area"]'));
+    // the reading and its two ghosts, each opening with the hint's room
+    expect(items).toHaveLength(3);
+    for (const item of items) {
+      const room = item.firstElementChild as HTMLElement;
+      expect(room).toHaveAttribute('data-hint-room');
+      expect(room).toHaveAttribute('aria-hidden', 'true');
+      expect(room).toHaveClass('float-right');
+      expect(room.getAttribute('data-hint-words')).toBe('tap or hover');
+      expect(room.textContent).toBe('');
+    }
+    // the hint: one element, after the reading, over its room (no column of its own)
+    const hint = screen.getByText('tap or hover');
+    expect(hint.parentElement).toBe(box);
+    expect(hint).toHaveClass('absolute');
+    expect(box.lastElementChild).toBe(hint);
+    // the live region reads as before: the words, then the hint
+    expect(row.textContent).toBe('the idle words of a readouttap or hover');
+  });
+
+  it('draws no room where the row carries no hint', () => {
+    render(
+      <ReadoutRow label="r" pinned={false} idle="idle" hint={false}>
+        {null}
+      </ReadoutRow>
+    );
+    const row = screen.getByRole('status', { name: 'r' });
+    expect(row.querySelector('[data-hint-room]')).toBeNull();
+    expect(row.textContent).toBe('idle');
+  });
+});

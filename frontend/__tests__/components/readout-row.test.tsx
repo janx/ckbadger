@@ -131,7 +131,9 @@ describe('ReadoutRow (the line under a figure that a tap pins, R6)', () => {
     );
     expect(row.firstElementChild).toBe(reading);
     expect(words()).toBe(idle);
-    expect(reading).toHaveTextContent(/^2023-12-16 · 165\.06 PH\/s$/);
+    // re-pinned (lane C6's second fix round, L1): the hint stands in the words' box, after the
+    // reading; the reading is the box's first item
+    expect(reading.firstElementChild).toHaveTextContent(/^2023-12-16 · 165\.06 PH\/s$/);
     expect(row).not.toHaveTextContent('A day on the chart');
     // a markup idle (a reading itself, e.g. the DAO cycle line) has no ghost to reserve
     rerender(
@@ -157,7 +159,8 @@ describe('ReadoutRow (the line under a figure that a tap pins, R6)', () => {
     const reading = row.firstElementChild as HTMLElement;
     const ghost = reading.querySelector('[data-readout-ghost]')!;
     // the pin word as a pinned reading writes it, then the reading's items, each a box
-    expect(ghost.firstElementChild!.getAttribute('data-ghost-text')).toMatch(
+    // re-pinned (lane C6's second fix round, L1): the hint's room opens the ghost, then the pin word
+    expect(ghost.querySelector('[data-ghost-text]')!.getAttribute('data-ghost-text')).toMatch(
       /^(selected|tapped) $/
     );
     expect(
@@ -167,7 +170,7 @@ describe('ReadoutRow (the line under a figure that a tap pins, R6)', () => {
           .join('')
       )
     ).toEqual(['#7,514 – #7,557 ·', '44 epochs ·', '3.70 – 4.37 h ·', 'median 3.98 h']);
-    expect(reading).toHaveTextContent(/^epoch #15,380 · 3\.91 h$/);
+    expect(reading.firstElementChild).toHaveTextContent(/^epoch #15,380 · 3\.91 h$/);
   });
 
   // Wave A's board, ask 5, ruled (the dot keeps with the word before it): the drawn reading holds

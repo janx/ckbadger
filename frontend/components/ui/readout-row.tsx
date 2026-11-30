@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, type ReactNode } from 'react';
-import { TapOrHoverHint } from '@/components/ui/tap-or-hover-hint';
+import { TapOrHoverHint, tapOrHover } from '@/components/ui/tap-or-hover-hint';
 import { usePinWord } from '@/hooks/usePinWord';
 import { factGhost, unitNode, type Reading } from '@/components/ui/units';
 
@@ -77,6 +77,16 @@ export function ReadoutRow({
   // a reading given as a string is drawn by the one helper: facts joined by " · " as its items, each
   // whole (lane C6's fix round, item 1); a reading given as elements draws its own (`factList`)
   const draw = unitNode;
+  // the hint's room: its words as generated content (no text, no name), at the hint's step, drawn
+  // only while the row's hint says its words (a page's later hint keeps only its place: no room)
+  const hintRoom = hint && (
+    <span
+      aria-hidden="true"
+      data-hint-room=""
+      data-hint-words={tapOrHover()}
+      className="text-meta invisible float-right ml-3 hidden whitespace-nowrap leading-[inherit] after:content-[attr(data-hint-words)] group-has-[[data-hint=tap-or-hover]]/readout:block"
+    />
+  );
   /** The reading and the hint: the live region's words. */
   const words = (
     <>
@@ -84,8 +94,18 @@ export function ReadoutRow({
           invisible ghost in the same grid cell (generated content, so it is neither the reading's
           text nor its accessible name) — a one-line reading cannot shrink a row whose idle words
           wrap to two lines on a phone. */}
-      <span className="text-text grid min-w-0" style={{ overflowWrap: 'anywhere' }}>
+      {/* The hint stands on the reading's first line only (lane C6's second fix round, L1: it took
+          a column for the row's whole height, the reading 245 of 343 px at 390): a room of its
+          words floats at the start of the reading and of every ghost, so they wrap alike and every
+          line under the first runs the full width; the hint itself, the registry's one element,
+          stands over that room, after the reading in the live region as before. */}
+      <span
+        data-readout-words=""
+        className="text-text group/readout relative grid min-w-0 flex-1"
+        style={{ overflowWrap: 'anywhere' }}
+      >
         <span className="[grid-area:1/1]">
+          {hintRoom}
           {/* The idle line is a reading or a sentence that says what the figure reads: the
               reading ink of the row (R3). "selected", a label before a pinned reading, and the
               hint, a note, stay quiet. */}
@@ -105,11 +125,14 @@ export function ReadoutRow({
             data-readout-ghost=""
             className="invisible [grid-area:1/1]"
           >
+            {hintRoom}
             {ghost}
           </span>
         ))}
+        {hint && (
+          <TapOrHoverHint className="text-text-dim text-meta absolute right-0 top-0 whitespace-nowrap leading-[inherit]" />
+        )}
       </span>
-      {hint && <TapOrHoverHint className="text-text-dim text-meta shrink-0 whitespace-nowrap" />}
     </>
   );
   const ROW = 'border-row-rule text-small flex items-baseline justify-between gap-3 border-t pt-2';

@@ -207,8 +207,9 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
     );
     // a ghost has no text of its own: its words are generated content, out of the row's text
     for (const ghost of ghosts) expect(ghost.textContent).toBe('');
-    // the row's own words at rest stay the latest point's
-    expect(reading).toHaveTextContent(/^epoch #600 · 1 h$/);
+    // the row's own words at rest stay the latest point's (re-pinned, lane C6's second fix round,
+    // L1: the reading is the words box's first item, the hint after it in the box)
+    expect(reading.firstElementChild).toHaveTextContent(/^epoch #600 · 1 h$/);
   });
 
   it('pins a column on a tap, and steps column by column with the arrow keys', () => {
