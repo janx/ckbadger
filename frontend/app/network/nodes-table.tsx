@@ -182,14 +182,14 @@ function ObservationList({ observations }: { observations: NetworkAddressProbeEv
         <li key={`${observation.address}-${observation.observedAt}-${index}`} className="text-text">
           <Facts>
             <span className="break-all">{observation.address}</span>
-            <Separator mark={<span className="text-text-dim">·</span>} />
-            <span className="text-text-dim">
-              <Facts>
-                <span>{observationLabel(observation.result)}</span>
-                <Separator /> {observation.elapsedMs} ms
-                <Separator /> observed {ago(observation.observedAt)}
-              </Facts>
-            </span>
+            <Separator mark={<span className="text-text-dim">·</span>} />{' '}
+            {/* each fact an item of the line's run, in its own ink (lane C6's second fix round,
+                T7: nested in one span they moved as one box) */}
+            <span className="text-text-dim">{observationLabel(observation.result)}</span>
+            <Separator mark={<span className="text-text-dim">·</span>} />{' '}
+            <span className="text-text-dim">{observation.elapsedMs} ms</span>
+            <Separator mark={<span className="text-text-dim">·</span>} />{' '}
+            <span className="text-text-dim">observed {ago(observation.observedAt)}</span>
           </Facts>
         </li>
       ))}
@@ -226,13 +226,18 @@ function EvidenceDetail({ detail }: { detail: NetworkPeerDetail }) {
                 <Facts>
                   {/* the address alone breaks anywhere; the words after it break between them */}
                   <span className="break-all">{alias.address}</span>
-                  <Separator mark={<span className="text-text-dim">·</span>} />
+                  <Separator mark={<span className="text-text-dim">·</span>} />{' '}
+                  {/* each fact an item of the line's run, in its own ink (T7) */}
                   <span className="text-text-dim">
-                    <Facts>
-                      first advertised {ago(alias.firstAdvertisedAt)}
-                      <Separator /> last advertised {ago(alias.lastAdvertisedAt)}
-                      <Separator /> last verified {optionalAge(alias.lastVerifiedAt)}
-                    </Facts>
+                    first advertised {ago(alias.firstAdvertisedAt)}
+                  </span>
+                  <Separator mark={<span className="text-text-dim">·</span>} />{' '}
+                  <span className="text-text-dim">
+                    last advertised {ago(alias.lastAdvertisedAt)}
+                  </span>
+                  <Separator mark={<span className="text-text-dim">·</span>} />{' '}
+                  <span className="text-text-dim">
+                    last verified {optionalAge(alias.lastVerifiedAt)}
                   </span>
                 </Facts>
               </li>

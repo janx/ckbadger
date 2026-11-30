@@ -721,7 +721,10 @@ describe('TransactionDetailPage', () => {
       blockNumber: 101,
     });
     render(<TransactionDetailPage />);
-    const line = await screen.findByText(fullText(/position 1/));
+    // re-pinned (lane C6's second fix round, T7): each fact an item of the line's run, in its ink
+    const position = await screen.findByText(fullText(/position 1/));
+    const line = position.closest('[data-facts]') as HTMLElement;
+    expect(inkOf(position)).toBe(READING);
     expect(line).toHaveTextContent(/committed 2 blocks later/);
     expect(line).toHaveTextContent(/window 2–10/);
     // readability 2026-11-18: the range is one unit; the line broke after its dash ("2–" / "10")
@@ -729,7 +732,8 @@ describe('TransactionDetailPage', () => {
     expect(screen.queryByText(/position 2/)).not.toBeInTheDocument();
     // lane P1, the ink and size roles: the position, the distance and the window are values, the
     // reading ink (they were quiet), as are the fee rate and the change of common knowledge
-    expect(inkOf(line)).toBe(READING);
+    for (const fact of within(line).getAllByText(fullText(/^(position|committed|window)/)))
+      expect(inkOf(fact)).toBe(READING);
     expect(inkOf(screen.getByText(fullText(/^fee rate /)))).toBe(READING);
     // re-pinned (lane C6's fix round): the change of common knowledge is the second fact of the
     // occupied line, its dot (the reading ink) closing the first

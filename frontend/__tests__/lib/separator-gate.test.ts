@@ -187,6 +187,71 @@ function findings(file: ts.SourceFile, libMarked: ReadonlySet<string> = new Set(
       if (kids.length > 1 && isMark(kids[kids.length - 1]))
         found.push(`${at(n)} a run that ends with its separator`);
     }
+    // a run nested whole in a styled element that is one item of an outer run: its facts move as
+    // one box (lane C6's second fix round, T7: the transaction's lifecycle line gained a line at 110
+    // of 161 widths); each of its facts is an item of the outer run, in its own ink
+    if (ts.isJsxElement(n) && tag(n) === 'Facts') {
+      const holder = n.parent;
+      if (ts.isJsxElement(holder) && tag(holder) !== 'Facts' && tag(holder) !== 'Fragment') {
+        const own = holder.children.filter(
+          (c) =>
+            !(ts.isJsxText(c) && c.text.trim() === '') &&
+            !(ts.isJsxExpression(c) && c.expression === undefined)
+        );
+        // up through fragments and the conditions a child is written in (`{x && <>…</>}`)
+        const through = (e: ts.Node) =>
+          ts.isJsxFragment(e) ||
+          (ts.isJsxElement(e) && tag(e) === 'Fragment') ||
+          ts.isJsxExpression(e) ||
+          ts.isParenthesizedExpression(e) ||
+          ts.isConditionalExpression(e) ||
+          (ts.isBinaryExpression(e) &&
+            e.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken);
+        let outer: ts.Node | undefined = holder.parent;
+        while (outer && through(outer)) outer = outer.parent;
+        // the outer run's children, fragments opened; the holder must stand alone in its item
+        const opened = (e: ts.Expression): ts.JsxChild[] =>
+          ts.isParenthesizedExpression(e)
+            ? opened(e.expression)
+            : ts.isBinaryExpression(e) &&
+                e.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+              ? opened(e.right)
+              : ts.isConditionalExpression(e)
+                ? [...opened(e.whenTrue), ...opened(e.whenFalse)]
+                : ts.isJsxFragment(e)
+                  ? flat(e.children)
+                  : ts.isJsxElement(e) && tag(e) === 'Fragment'
+                    ? flat(e.children)
+                    : [];
+        const flat = (children: ts.NodeArray<ts.JsxChild>): ts.JsxChild[] =>
+          children.flatMap((c) =>
+            ts.isJsxFragment(c)
+              ? flat(c.children)
+              : ts.isJsxElement(c) && tag(c) === 'Fragment'
+                ? flat(c.children)
+                : ts.isJsxExpression(c) && c.expression && opened(c.expression).length > 0
+                  ? opened(c.expression)
+                  : [c]
+          );
+        const blank = (c: ts.JsxChild) =>
+          (ts.isJsxText(c) && c.text.trim() === '') ||
+          (ts.isJsxExpression(c) &&
+            (!c.expression ||
+              (ts.isStringLiteralLike(c.expression) && c.expression.text.trim() === '')));
+        const isMark = (c: ts.JsxChild) =>
+          ts.isJsxSelfClosingElement(c) && c.tagName.getText(file) === 'Separator';
+        if (own.length === 1 && outer && ts.isJsxElement(outer) && tag(outer) === 'Facts') {
+          const kids = flat(outer.children);
+          const k = kids.indexOf(holder);
+          let alone = k >= 0;
+          for (let b = k - 1; alone && b >= 0 && !isMark(kids[b]); b--) alone = blank(kids[b]);
+          for (let f = k + 1; alone && f < kids.length && !isMark(kids[f]); f++)
+            alone = blank(kids[f]);
+          if (alone)
+            found.push(`${at(n)} a run nested whole in <${tag(holder)}>, one item of an outer run`);
+        }
+      }
+    }
     // a separator's dot placed by hand: the run cannot see it as a boundary
     if (
       ts.isCallExpression(n) &&
@@ -324,6 +389,26 @@ describe('the separator gate reads the AST exactly (self-tests: each shape it re
     ]);
     // a mark inside a conditional item is the item's, not the run's end
     expect(scan(`<p><Facts>a{c && <><Separator /> c</>}</Facts></p>`)).toEqual([]);
+  });
+
+  it('finds a run nested whole in a styled element that is one item of an outer run (T7)', () => {
+    expect(
+      scan(
+        `<p><Facts>a<Separator /> <span className="dim"><Facts>b<Separator /> c</Facts></span></Facts></p>`
+      )
+    ).toEqual(['a run nested whole in <span>, one item of an outer run']);
+    // its facts each an item of the outer run, in their ink: none
+    expect(
+      scan(
+        `<p><Facts>a<Separator /> <span className="dim">b</span><Separator /> <span className="dim">c</span></Facts></p>`
+      )
+    ).toEqual([]);
+    // a run that is part of an item (words beside it, a link round it) is the item's: none
+    expect(
+      scan(
+        `<p><Facts>a<Separator /> named <Link><Facts>b<Separator /> c</Facts></Link></Facts></p>`
+      )
+    ).toEqual([]);
   });
 
   it('finds a lib function that writes a mark drawn raw, and a no-break space beside a mark', () => {

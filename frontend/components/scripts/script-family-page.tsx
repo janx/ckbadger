@@ -319,13 +319,12 @@ function ReferenceFacts({
                   {deployment.codeCellTxHash}
                   <OutpointIndex index={deployment.codeCellOutputIndex} />
                 </Link>
-                <Separator mark={<span className="text-text-dim">·</span>} />
-                <span className="text-text-dim">
-                  <Facts>
-                    dep type code
-                    <Separator /> the live code cell of the current version
-                  </Facts>
-                </span>
+                <Separator mark={<span className="text-text-dim">·</span>} />{' '}
+                {/* each fact an item of the line's run, in its own ink (lane C6's second fix round,
+                    T7) */}
+                <span className="text-text-dim">dep type code</span>
+                <Separator mark={<span className="text-text-dim">·</span>} />{' '}
+                <span className="text-text-dim">the live code cell of the current version</span>
               </Facts>
             </span>
           ))

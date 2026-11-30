@@ -226,11 +226,11 @@ describe('PeersTable', () => {
     const round = (await screen.findByText('Last completed round #5')).parentElement!;
     // the observation's words, not the dots held between them (wave A's ask 5: `Separator`);
     // re-pinned (lane C6's fix round): an observation is a run, its address then its result's own
-    // run in the quiet ink, whose first fact is the result's words
+    // run in the quiet ink, whose first fact is the result's words; re-pinned (lane C6's second fix
+    // round, T7): the result's facts are items of the observation's run, each in the quiet ink, its
+    // words the second item
     const observed = Array.from(
-      round.querySelectorAll(
-        'li .text-text-dim > [data-facts] > [data-fact]:first-child > span:not([data-separator])'
-      ),
+      round.querySelectorAll('li > [data-facts] > [data-fact]:nth-of-type(2) > .text-text-dim'),
       (s) => withoutClosingMark(s)
     );
     expect(observed.length).toBeGreaterThan(0);
@@ -253,9 +253,11 @@ describe('PeersTable', () => {
       within(evidence).getByText(fullText('No authenticated session in time'))
     ).toBeInTheDocument();
     expect(within(evidence).getByText('2 consecutive exhausted rounds')).toBeInTheDocument();
-    expect(within(evidence).getByText(fullText(/first advertised/))).toHaveTextContent(
-      /last advertised/
-    );
+    expect(
+      within(evidence)
+        .getByText(fullText(/first advertised/))
+        .closest('li')
+    ).toHaveTextContent(/last advertised/);
     expect(within(evidence).getByText('Advertised by')).toBeInTheDocument();
     // P4 topics (the ink-role gate's work list): a round's outcome is a value, in the reading ink
     expect(within(evidence).getByText('2 consecutive exhausted rounds').closest('p')).toHaveClass(

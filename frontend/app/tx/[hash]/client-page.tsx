@@ -2106,23 +2106,30 @@ export default function TransactionDetailPage() {
                       )}
                       {tx.index !== undefined && lifecycle?.commitmentWindow && (
                         <>
-                          <Separator mark={<span className="text-text">·</span>} />
+                          <Separator mark={<span className="text-text">·</span>} />{' '}
+                          {/* each fact an item of the line's run, in its own ink (lane C6's second
+                              fix round, T7: nested in one span the three moved as one box, a line
+                              more at 110 of 161 widths) */}
                           <span className="text-text">
-                            <Facts>
-                              position {tx.index.toLocaleString('en-US')}
-                              {lifecycle.commitmentDistance !== null &&
-                                lifecycle.commitmentDistance !== undefined && (
-                                  <>
-                                    <Separator /> committed{' '}
-                                    {unitNode(formatCount(lifecycle.commitmentDistance, 'block'))}{' '}
-                                    later
-                                  </>
-                                )}
-                              <Separator /> window{' '}
-                              <NoBreak>
-                                {lifecycle.commitmentWindow.close}–{lifecycle.commitmentWindow.far}
-                              </NoBreak>
-                            </Facts>
+                            position {tx.index.toLocaleString('en-US')}
+                          </span>
+                          {lifecycle.commitmentDistance !== null &&
+                            lifecycle.commitmentDistance !== undefined && (
+                              <>
+                                <Separator mark={<span className="text-text">·</span>} />{' '}
+                                <span className="text-text">
+                                  committed{' '}
+                                  {unitNode(formatCount(lifecycle.commitmentDistance, 'block'))}{' '}
+                                  later
+                                </span>
+                              </>
+                            )}
+                          <Separator mark={<span className="text-text">·</span>} />{' '}
+                          <span className="text-text">
+                            window{' '}
+                            <NoBreak>
+                              {lifecycle.commitmentWindow.close}–{lifecycle.commitmentWindow.far}
+                            </NoBreak>
                           </span>
                         </>
                       )}
