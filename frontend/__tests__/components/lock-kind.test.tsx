@@ -578,6 +578,15 @@ describe('the article follows the name’s first sound', () => {
     expect(phrase('JoyID')).toBe('a JoyID lock');
     expect(phrase('xUDT')).toBe('an xUDT lock');
   });
+
+  // Lane I6 (wave C's board, ask 3): the registry writes "m-NFT": one small letter before a mark is
+  // that letter spoken ("em"), as a capital before one was ("M-NFT"), never a word ("a m-NFT").
+  it('reads one letter before a mark as that letter, whatever its case', () => {
+    expect(phrase('m-NFT')).toBe('an m-NFT lock');
+    expect(phrase('m-NFT Issuer')).toBe('an m-NFT Issuer lock');
+    expect(phrase('M-NFT')).toBe('an M-NFT lock');
+    expect(phrase('sUDT')).toBe('an sUDT lock');
+  });
 });
 
 // Lane rd/api-lock-names, at the merge of fix/readability: every place that writes a name writes the
