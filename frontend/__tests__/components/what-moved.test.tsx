@@ -17,7 +17,7 @@ import {
   type WhatMovedHover,
 } from '@/components/transaction/what-moved';
 import { ROW_LINE_PX } from '@/lib/type-metrics';
-import { FEE_WEIGHT, ribbonWeight } from '@/lib/tx-flows';
+import { FEE_WEIGHT, ribbonWeight, type TxCell, type TxCells } from '@/lib/tx-flows';
 import { CLASS_COLORS, FLOW_COLORS } from '@/lib/design-tokens';
 import { seededAddress } from '@/__tests__/utils/ckb-address';
 import type { GlobalActivity, ItemDelta } from '@/lib/api';
@@ -26,6 +26,30 @@ import { typeStepOf } from '@/__tests__/utils/type-step-of';
 import twoWithdrawals from '@/__tests__/fixtures/tx-ickb-two-withdrawals-redeposit.json';
 
 const HASH = `0x${'54'.repeat(32)}`;
+/**
+ * The cells of a row that makes no Nervos DAO withdrawal request: the model reads none of them (lane
+ * J6: a transaction's cells are read for the DAO's pairing of each request with its deposit).
+ */
+const NO_REQUEST_CELLS: TxCells = { inputs: [], outputs: [] };
+/**
+ * Withdrawal requests' cells as the DAO pairs them (lane J6, second fix round): for each
+ * `[depositor, holder, capacity, depositBlock]`, the depositor's deposit cell at input i and the
+ * holder's withdrawing cell at output i, of the same capacity.
+ */
+function requestCells(...pairs: [string, string, string, string?][]): TxCells {
+  const cell = (tail: string, capacity: string, daoPhase: TxCell['daoPhase']): TxCell => ({
+    cellType: 'nervos-dao',
+    capacity,
+    address: party(tail, '0').address,
+    daoPhase,
+  });
+  return {
+    inputs: pairs.map(([from, , capacity]) => cell(from, capacity, { phase: 'deposit' })),
+    outputs: pairs.map(([, to, capacity, depositBlock = '20011284']) =>
+      cell(to, capacity, { phase: 'withdrawing', depositBlock })
+    ),
+  };
+}
 /** JoyID's code hash, the lock these parties' addresses spell (`ckb1qrgqep…`). */
 const JOYID = '0xd00c84f0ec8fd441c38bc3f87a371f547190f2fcff88e642bc5bf54b9e318323';
 /** A lock the registry does not name (the party whose `lockKind` is null). */
@@ -116,7 +140,14 @@ const sale = () =>
 function renderAt(width: number, a = sale(), onHover?: (h: WhatMovedHover | null) => void) {
   stubChartWidth(width);
   return render(
-    <WhatMoved hash={HASH} activity={a} fee="8888" compensation={null} onHover={onHover} />
+    <WhatMoved
+      hash={HASH}
+      activity={a}
+      fee="8888"
+      compensation={null}
+      cells={NO_REQUEST_CELLS}
+      onHover={onHover}
+    />
   );
 }
 
@@ -297,7 +328,15 @@ describe('WhatMoved, the ribbon form', () => {
       { recognizedTypes: [ITEM_TYPE.xudt] }
     );
     stubChartWidth(876);
-    render(<WhatMoved hash={HASH} activity={a} fee="30698" compensation={BigInt('17530634165')} />);
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={a}
+        fee="30698"
+        compensation={BigInt('17530634165')}
+        cells={NO_REQUEST_CELLS}
+      />
+    );
     const [token, ckb] = screen.getAllByRole('group');
     expect(token.querySelector('[data-flow-side="from"]')).toHaveTextContent(row('bbbbbb'));
     expect(token.querySelector('[data-flow-side="to"]')).toHaveTextContent(row('aaaaaa'));
@@ -430,7 +469,13 @@ describe('WhatMoved, a Nervos DAO step', () => {
     for (const width of [1000, 358]) {
       stubChartWidth(width);
       const { unmount } = render(
-        <WhatMoved hash={HASH} activity={deposit()} fee="88888" compensation={null} />
+        <WhatMoved
+          hash={HASH}
+          activity={deposit()}
+          fee="88888"
+          compensation={null}
+          cells={NO_REQUEST_CELLS}
+        />
       );
       const frame = screen.getByTestId('tx-what-moved');
       const flow = frame.querySelector('[data-flow="dao-deposit"]')!;
@@ -467,7 +512,15 @@ describe('WhatMoved, a Nervos DAO step', () => {
       recognizedTypes: [ITEM_TYPE.dao],
       protocolActions: deposit().protocolActions,
     });
-    render(<WhatMoved hash={HASH} activity={twoGave} fee="88888" compensation={null} />);
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={twoGave}
+        fee="88888"
+        compensation={null}
+        cells={NO_REQUEST_CELLS}
+      />
+    );
     const frame = screen.getByTestId('tx-what-moved');
     const ckb = frame.querySelector('[data-flow="ckb"]')!;
     const to = ckb.querySelector('[data-flow-side="to"]') as HTMLElement;
@@ -524,7 +577,15 @@ describe('WhatMoved, a Nervos DAO step', () => {
         },
       ],
     });
-    render(<WhatMoved hash={HASH} activity={selfDeposit} fee="1124" compensation={null} />);
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={selfDeposit}
+        fee="1124"
+        compensation={null}
+        cells={NO_REQUEST_CELLS}
+      />
+    );
     const frame = screen.getByTestId('tx-what-moved');
     const cell = frame.querySelector('[data-flow="dao-deposit"] [data-flow-end="deposit"]')!;
     expect(cell.querySelector('[data-ckb-amount]')!.closest('div')).toHaveTextContent(
@@ -547,8 +608,11 @@ describe('WhatMoved, a Nervos DAO step', () => {
 
   // lane exactness, part B6 with the pages reader's NOTE 3: a withdrawal request whose fee another party paid leaves
   // its owner's CKB unchanged, so the owner is no end of the CKB flow; its step is drawn for it all
-  // the same, its owner named (it drew only "the fee to the miner" and no step)
-  it('draws the step of an owner whose CKB did not change', () => {
+  // the same, its owner named (it drew only "the fee to the miner" and no step).
+  // Re-pinned on purpose (lane J6, board 14 ask 6): the request is drawn as what it is, a flow of its
+  // own from its deposit cell's holder (on chain, the transaction's consumed cell) to its request
+  // cell's, the same party here; its owner is that flow's two ends, and no line stands for it
+  it('draws the request of an owner whose CKB did not change in its own flow, its owner named', () => {
     stubChartWidth(1000);
     const request: GlobalActivity = activityRead({
       ...activity([party('ylvfrs', '-1124'), { ...party('vwd5rt', '0'), tags: TAG_DAO_BIT }]),
@@ -566,13 +630,66 @@ describe('WhatMoved, a Nervos DAO step', () => {
         },
       ],
     });
-    render(<WhatMoved hash={HASH} activity={request} fee="1124" compensation={null} />);
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={request}
+        fee="1124"
+        compensation={null}
+        cells={requestCells(['vwd5rt', 'vwd5rt', '2605000000000', '19695550'])}
+      />
+    );
     const frame = screen.getByTestId('tx-what-moved');
-    const unmoved = frame.querySelector('[data-dao-steps-unmoved]') as HTMLElement;
-    expect(unmoved).not.toBeNull();
+    expect(frame.querySelector('[data-dao-steps-unmoved]')).toBeNull();
+    expect(frame.querySelector('[data-dao-step]')).toBeNull();
+    const flow = frame.querySelector('[data-flow="dao-request"]')!;
+    const tail = seededAddress('vwd5rt', JOYID).slice(-6);
+    expect(flow.querySelector('[data-flow-side="from"]')).toHaveTextContent(tail);
+    const cell = flow.querySelector('[data-flow-side="to"] [data-flow-end="request"]')!;
+    expect(cell).toHaveTextContent(tail);
+    expect(cell).toHaveTextContent('26,050 CKB');
+    // the fee is the other party's, in the CKB flow
+    expect(frame.querySelector('[data-flow="ckb"] [data-flow-side="from"]')).toHaveTextContent(
+      seededAddress('ylvfrs', JOYID).slice(-6)
+    );
+  });
+
+  // B6's block stays the place for a step whose owner is in no flow: a completed withdrawal whose
+  // owner took back exactly its request cell's capacity and whose compensation went to another party
+  // (constructed: none found live; a withdrawal is now the one step drawn as a line, lane J6)
+  it('draws the withdrawal of an owner whose CKB did not change in B6’s block', () => {
+    stubChartWidth(1000);
+    const claim: GlobalActivity = activityRead({
+      ...activity([party('ylvfrs', '17530633041'), { ...party('vwd5rt', '0'), tags: TAG_DAO_BIT }]),
+      recognizedTypes: [ITEM_TYPE.dao],
+      protocolActions: [
+        {
+          protocol: 'dao',
+          protocolName: 'Nervos DAO',
+          action: 'withdraw_complete',
+          metadata: {
+            capacity: '2605000000000',
+            compensation: '17530634165',
+            lockHash: party('vwd5rt', '0').lockHash!.slice(2),
+          },
+        },
+      ],
+    });
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={claim}
+        fee="1124"
+        compensation={BigInt('17530634165')}
+        cells={NO_REQUEST_CELLS}
+      />
+    );
+    const unmoved = screen
+      .getByTestId('tx-what-moved')
+      .querySelector('[data-dao-steps-unmoved]') as HTMLElement;
     expect(unmoved).toHaveTextContent(seededAddress('vwd5rt', JOYID).slice(-6));
     expect(unmoved.querySelector('[data-dao-step]')).toHaveTextContent(
-      /^Nervos DAO withdrawal request 26,050 CKB$/
+      /^Nervos DAO withdrawal 26,050 CKB$/
     );
   });
 });
@@ -638,7 +755,15 @@ describe('What moved · a ribbon’s weight never stands for a fee (closing P1-1
     expect(fee.dash).not.toBeNull();
     expect(transfer.dash).toBeNull();
     stubChartWidth(1000);
-    render(<WhatMoved hash={HASH} activity={selfDeposit()} fee="82723" compensation={null} />);
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={selfDeposit()}
+        fee="82723"
+        compensation={null}
+        cells={NO_REQUEST_CELLS}
+      />
+    );
     const ckb = screen.getByTestId('tx-what-moved').querySelector('[data-flow="ckb"]')!;
     const ribbons = Array.from(ckb.querySelectorAll('svg [data-ribbon]'));
     expect(ribbons.map((r) => r.getAttribute('data-ribbon'))).toEqual(['party', 'miner']);
@@ -668,6 +793,7 @@ describe('What moved · a ribbon’s weight never stands for a fee (closing P1-1
         activity={activity([party('aaaaaa', '-1000'), party('bbbbbb', '200')])}
         fee="800"
         compensation={null}
+        cells={NO_REQUEST_CELLS}
       />
     );
     const ckb = screen.getByTestId('tx-what-moved').querySelector('[data-flow="ckb"]')!;
@@ -691,7 +817,13 @@ describe('What moved · a ribbon’s weight never stands for a fee (closing P1-1
     for (const width of [1000, 358]) {
       stubChartWidth(width);
       const { unmount } = render(
-        <WhatMoved hash={HASH} activity={selfDeposit()} fee="82723" compensation={null} />
+        <WhatMoved
+          hash={HASH}
+          activity={selfDeposit()}
+          fee="82723"
+          compensation={null}
+          cells={NO_REQUEST_CELLS}
+        />
       );
       // re-pinned on purpose (lane W): the deposit is a flow of its own, named before the fee's
       const [deposit, fee] = screen.getAllByRole('group');
@@ -711,6 +843,7 @@ describe('What moved · a ribbon’s weight never stands for a fee (closing P1-1
         activity={activity([party('aaaaaa', '-1000'), party('bbbbbb', '1500')])}
         fee="500"
         compensation={BigInt(1000)}
+        cells={NO_REQUEST_CELLS}
       />
     );
     expect(screen.getByRole('group')).toHaveAccessibleName(
@@ -725,6 +858,7 @@ describe('What moved · a ribbon’s weight never stands for a fee (closing P1-1
         })}
         fee="500"
         compensation={null}
+        cells={NO_REQUEST_CELLS}
       />
     );
     expect(screen.getAllByRole('group')[0]).toHaveAccessibleName(
@@ -742,6 +876,7 @@ describe('What moved · a ribbon’s weight never stands for a fee (closing P1-1
         })}
         fee="500"
         compensation={null}
+        cells={NO_REQUEST_CELLS}
       />
     );
     expect(screen.getAllByRole('group')[0]).toHaveAccessibleName(
@@ -756,6 +891,7 @@ describe('What moved · a ribbon’s weight never stands for a fee (closing P1-1
         })}
         fee="500"
         compensation={null}
+        cells={NO_REQUEST_CELLS}
       />
     );
     expect(screen.getAllByRole('group')[0]).toHaveAccessibleName(
@@ -769,7 +905,13 @@ describe('What moved · a ribbon’s weight never stands for a fee (closing P1-1
     atViewportWidth(390);
     stubChartWidth(358);
     const { unmount } = render(
-      <WhatMoved hash={HASH} activity={selfDeposit()} fee="82723" compensation={null} />
+      <WhatMoved
+        hash={HASH}
+        activity={selfDeposit()}
+        fee="82723"
+        compensation={null}
+        cells={NO_REQUEST_CELLS}
+      />
     );
     const frame = screen.getByTestId('tx-what-moved');
     expect(frame).toHaveAttribute('data-form', 'list');
@@ -889,6 +1031,7 @@ describe('What moved names every party nothing moved for (lane U fix round, F1)'
           activity={settlement([still('qgw8xx')])}
           fee="8888"
           compensation={null}
+          cells={NO_REQUEST_CELLS}
         />
       );
       const frame = screen.getByTestId('tx-what-moved');
@@ -914,7 +1057,15 @@ describe('What moved names every party nothing moved for (lane U fix round, F1)'
   it('folds more than six behind the inline fold, which opens them all and folds them back', () => {
     stubChartWidth(1000);
     const many = Array.from({ length: 8 }, (_, i) => still(`nc${String(i).padStart(4, '0')}`));
-    render(<WhatMoved hash={HASH} activity={settlement(many)} fee="8888" compensation={null} />);
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={settlement(many)}
+        fee="8888"
+        compensation={null}
+        cells={NO_REQUEST_CELLS}
+      />
+    );
     const block = screen
       .getByTestId('tx-what-moved')
       .querySelector<HTMLElement>('[data-no-change]')!;
@@ -928,25 +1079,36 @@ describe('What moved names every party nothing moved for (lane U fix round, F1)'
     expect(within(block).getByRole('button')).toHaveTextContent(/^fewer$/);
   });
 
+  // Re-pinned on purpose (lane J6): a withdrawal request is drawn as its holder's own flow now, so
+  // the step whose owner is in no flow is a completed withdrawal's (constructed: its owner took back
+  // its request cell's capacity, the compensation went to another party)
   it('keeps B6’s words for a DAO step’s owner, never "with no change"', () => {
     stubChartWidth(1000);
-    const request: GlobalActivity = activityRead({
-      ...activity([party('ylvfrs', '-1124'), { ...party('vwd5rt', '0'), tags: 8 }]),
+    const claim: GlobalActivity = activityRead({
+      ...activity([party('ylvfrs', '17530633041'), { ...party('vwd5rt', '0'), tags: 8 }]),
       recognizedTypes: [ITEM_TYPE.dao],
       protocolActions: [
         {
           protocol: 'dao',
           protocolName: 'Nervos DAO',
-          action: 'withdraw_request',
+          action: 'withdraw_complete',
           metadata: {
             capacity: '2605000000000',
-            depositBlock: '19695550',
+            compensation: '17530634165',
             lockHash: party('vwd5rt', '0').lockHash!.slice(2),
           },
         },
       ],
     });
-    render(<WhatMoved hash={HASH} activity={request} fee="1124" compensation={null} />);
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={claim}
+        fee="1124"
+        compensation={BigInt('17530634165')}
+        cells={NO_REQUEST_CELLS}
+      />
+    );
     const frame = screen.getByTestId('tx-what-moved');
     expect(frame.querySelector('[data-dao-steps-unmoved]')).toHaveTextContent('no CKB moved for');
     expect(frame.querySelector('[data-no-change]')).toBeNull();
@@ -962,7 +1124,15 @@ describe('What moved names every party nothing moved for (lane U fix round, F1)'
   it('says "no CKB moved for" a party whose bytes changed and nothing else, on its own line', () => {
     stubChartWidth(1000);
     const grew = { ...still('bytes1'), usedDelta: '400000000' };
-    render(<WhatMoved hash={HASH} activity={settlement([grew])} fee="8888" compensation={null} />);
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={settlement([grew])}
+        fee="8888"
+        compensation={null}
+        cells={NO_REQUEST_CELLS}
+      />
+    );
     const frame = screen.getByTestId('tx-what-moved');
     expect(frame.querySelector('[data-no-change]')).toBeNull();
     expect(frame.querySelector('[data-dao-steps-unmoved]')).toBeNull();
@@ -974,11 +1144,12 @@ describe('What moved names every party nothing moved for (lane U fix round, F1)'
     expect(line).not.toHaveClass('text-gold');
   });
 
+  // Re-pinned on purpose (lane J6): the step owner in no flow is a completed withdrawal's, as above
   it('keeps a DAO step’s owner in B6’s block and a party whose bytes alone changed on its own', () => {
     stubChartWidth(1000);
     const request: GlobalActivity = activityRead({
       ...activity([
-        party('ylvfrs', '-1124'),
+        party('ylvfrs', '17530633041'),
         { ...party('vwd5rt', '0'), tags: 8 },
         { ...still('bytes1'), usedDelta: '400000000' },
       ]),
@@ -987,16 +1158,24 @@ describe('What moved names every party nothing moved for (lane U fix round, F1)'
         {
           protocol: 'dao',
           protocolName: 'Nervos DAO',
-          action: 'withdraw_request',
+          action: 'withdraw_complete',
           metadata: {
             capacity: '2605000000000',
-            depositBlock: '19695550',
+            compensation: '17530634165',
             lockHash: party('vwd5rt', '0').lockHash!.slice(2),
           },
         },
       ],
     });
-    render(<WhatMoved hash={HASH} activity={request} fee="1124" compensation={null} />);
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={request}
+        fee="1124"
+        compensation={BigInt('17530634165')}
+        cells={NO_REQUEST_CELLS}
+      />
+    );
     const frame = screen.getByTestId('tx-what-moved');
     const dao = frame.querySelector<HTMLElement>('[data-dao-steps-unmoved]')!;
     expect(within(dao).getAllByRole('link')).toHaveLength(1);
@@ -1028,7 +1207,9 @@ describe('What moved’s folds of parties: one grammar, the focus kept (READ-U U
       party('ay02wn', '-107000008888'),
       ...many,
     ]);
-    render(<WhatMoved hash={HASH} activity={a} fee="8888" compensation={null} />);
+    render(
+      <WhatMoved hash={HASH} activity={a} fee="8888" compensation={null} cells={NO_REQUEST_CELLS} />
+    );
     const block = screen
       .getByTestId('tx-what-moved')
       .querySelector<HTMLElement>('[data-no-change]')!;
@@ -1086,6 +1267,39 @@ describe('What moved’s folds of parties: one grammar, the focus kept (READ-U U
       within(from).getByRole('button', { name: /4\smore\sparties/ })
     );
   });
+
+  // READ-J6 J3 (main's fault, made visible on a 62-holder request): the giving side's fold stood at
+  // its column's far edge, about 330 px from its bar at 1440, while every giver stands against its
+  // bar. A button keeps its content's width even as a block, so `text-right` inside it moved
+  // nothing: the control itself stands against the bar, as the ends do
+  it('stands the giving side’s fold against its bar, as every giver stands', () => {
+    const givers = Array.from({ length: 9 }, (_, i) =>
+      party(`g${String(i).padStart(5, '0')}`, String(-(100000 - i * 10)))
+    );
+    const takers = Array.from({ length: 8 }, (_, i) =>
+      party(`t${String(i).padStart(5, '0')}`, String(100000 - i * 10))
+    );
+    const fee = givers.reduce((s, p) => s - Number(p.ckbDelta), 0) - 8 * 100000 + 280;
+    stubChartWidth(876);
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={activity([...givers, ...takers])}
+        fee={String(fee)}
+        compensation={null}
+        cells={NO_REQUEST_CELLS}
+      />
+    );
+    const [ckb] = screen.getAllByRole('group');
+    const fold = (side: string) =>
+      within(ckb.querySelector<HTMLElement>(`[data-flow-side="${side}"]`)!).getByRole('button', {
+        name: /more\sparties/,
+      });
+    // the giving side's ends align right, against their bars at the column's right edge
+    expect(fold('from')).toHaveClass('ml-auto');
+    // the receiving side's align left, where the control already stands
+    expect(fold('to')).not.toHaveClass('ml-auto');
+  });
 });
 
 // Lane W (board 8, asks 1 and 2, ruled as recommended; lane P's proposal pictures
@@ -1116,7 +1330,9 @@ describe('What moved · a Nervos DAO deposit has its own shape (lane W)', () => 
     deposits([{ ...party('qkjpah', '-82723'), tags: TAG_DAO_BIT }], ['qkjpah', '8600255327660']);
   const draw = (a: GlobalActivity, fee: string, width = 1000) => {
     stubChartWidth(width);
-    return render(<WhatMoved hash={HASH} activity={a} fee={fee} compensation={null} />);
+    return render(
+      <WhatMoved hash={HASH} activity={a} fee={fee} compensation={null} cells={NO_REQUEST_CELLS} />
+    );
   };
   const ribbonsOf = (flow: Element) =>
     Array.from(flow.querySelectorAll('svg [data-ribbon]')).map((r) => {
@@ -1323,6 +1539,7 @@ describe('What moved · a Nervos DAO deposit has its own shape (lane W)', () => 
         activity={selfDeposit()}
         fee="82723"
         compensation={null}
+        cells={NO_REQUEST_CELLS}
         onHover={onHover}
       />
     );
@@ -1361,7 +1578,15 @@ describe('What moved · a Nervos DAO deposit, the fix round (lane W)', () => {
   ) => activityRead({ ...activity(participants), recognizedTypes, protocolActions: actions });
   const draw = (a: GlobalActivity, fee: string, compensation: bigint | null = null) => {
     stubChartWidth(1000);
-    return render(<WhatMoved hash={HASH} activity={a} fee={fee} compensation={compensation} />);
+    return render(
+      <WhatMoved
+        hash={HASH}
+        activity={a}
+        fee={fee}
+        compensation={compensation}
+        cells={NO_REQUEST_CELLS}
+      />
+    );
   };
   const names = () => screen.getAllByRole('group').map((g) => g.getAttribute('aria-label'));
   const N = ' ';
@@ -1450,6 +1675,7 @@ describe('What moved · a Nervos DAO deposit, the fix round (lane W)', () => {
         )}
         fee="47093"
         compensation={null}
+        cells={NO_REQUEST_CELLS}
       />
     );
     expect(payerOf()).not.toHaveTextContent('0.00047093');
@@ -1463,6 +1689,7 @@ describe('What moved · a Nervos DAO deposit, the fix round (lane W)', () => {
         })}
         fee="70630"
         compensation={null}
+        cells={NO_REQUEST_CELLS}
       />
     );
     expect(payerOf()).toHaveTextContent('0.0007063 CKB');
@@ -1517,37 +1744,64 @@ describe('What moved · a party’s withdrawal steps under one of its ends (W2)'
     action,
     metadata: { ...metadata, lockHash: party(owner, '0').lockHash!.slice(2) },
   });
-  const request = (owner: string) =>
-    dao('withdraw_request', owner, { capacity: '2605000000000', depositBlock: '19695550' });
-  const draw = (a: GlobalActivity, fee: string, compensation: bigint | null = null) => {
+  const draw = (
+    a: GlobalActivity,
+    fee: string,
+    compensation: bigint | null = null,
+    cells: TxCells = NO_REQUEST_CELLS
+  ) => {
     stubChartWidth(1000);
-    return render(<WhatMoved hash={HASH} activity={a} fee={fee} compensation={compensation} />);
+    return render(
+      <WhatMoved hash={HASH} activity={a} fee={fee} compensation={compensation} cells={cells} />
+    );
   };
   const steps = () => [...screen.getByTestId('tx-what-moved').querySelectorAll('[data-dao-step]')];
 
-  it('one giver in both rows: the step once, under its end in the CKB flow (0x740b6cf3…14b1 + a request)', () => {
+  // Re-pinned on purpose (lane J6): a withdrawal request is drawn as its own flow now, so the step
+  // a party's ends carry is a completed withdrawal's. A live party in two rows with three ends that
+  // takes one: 0x2741ed3d…8bcc (block 6,881,338), fe57bb asks to withdraw one deposit (its request
+  // flow's giver and its request end) and completes another (its end in the CKB flow, compensation
+  // entering)
+  it('one party in two rows with a withdrawal: the step once, under its end in the CKB flow (0x2741ed3d…8bcc)', () => {
+    const holder = { ...party('fe57bb', '668188'), tags: TAG_DAO_BIT };
     draw(
       activityRead({
-        ...activity([{ ...party('qkjpah', '-82723'), tags: TAG_DAO_BIT }]),
+        ...activity([holder]),
         recognizedTypes: [ITEM_TYPE.dao],
         protocolActions: [
-          dao('deposit', 'qkjpah', { capacity: '8600255327660' }),
-          request('qkjpah'),
+          dao('withdraw_request', 'fe57bb', { capacity: '20000000000', depositBlock: '6661604' }),
+          dao('withdraw_complete', 'fe57bb', { capacity: '20000000000', compensation: '668926' }),
         ],
       }),
-      '82723'
+      '738',
+      BigInt('668926'),
+      {
+        // input 0 its deposit, asked to withdraw at output 0; input 1 its withdrawing cell, completed
+        inputs: [
+          { ...requestCells(['fe57bb', 'fe57bb', '20000000000']).inputs[0] },
+          {
+            cellType: 'nervos-dao',
+            capacity: '20000000000',
+            address: holder.address,
+            daoPhase: { phase: 'withdrawing', depositBlock: '6655898' },
+          },
+        ],
+        outputs: requestCells(['fe57bb', 'fe57bb', '20000000000', '6661604']).outputs,
+      }
     );
-    // the party stands three times: the deposit row's giver, its deposit end, the fee's payer
+    // the party stands three times: the request row's giver, its request end, the CKB flow's end
     expect(
       screen
         .getByTestId('tx-what-moved')
-        .querySelectorAll('[data-flow-end="party"], [data-flow-end="deposit"]')
+        .querySelectorAll('[data-flow-end="party"], [data-flow-end="request"]')
     ).toHaveLength(3);
-    expect(steps().map((s) => s.textContent)).toEqual(['Nervos DAO withdrawal request 26,050 CKB']);
+    expect(steps().map((s) => s.textContent)).toEqual(['Nervos DAO withdrawal 200 CKB']);
     expect(steps()[0].closest('[data-flow]')).toHaveAttribute('data-flow', 'ckb');
   });
 
-  it('the holder among the givers, two ends in one flow: the step once, under its giving end (0xf642c4d8…1bbb + a request)', () => {
+  // Re-pinned on purpose (lane J6): the step is a completed withdrawal's, of a wholly occupied
+  // 102 CKB cell that earned 0 (part A), so the live row's numbers still conserve
+  it('the holder among the givers, two ends in one flow: the step once, under its giving end (0xf642c4d8…1bbb + a withdrawal)', () => {
     draw(
       activityRead({
         ...activity([
@@ -1557,12 +1811,14 @@ describe('What moved · a party’s withdrawal steps under one of its ends (W2)'
         recognizedTypes: [ITEM_TYPE.dao],
         protocolActions: [
           dao('deposit', 'c99e57', { capacity: '155113028099453' }),
-          request('c99e57'),
+          dao('withdraw_complete', 'c99e57', { capacity: '10200000000', compensation: '0' }),
         ],
       }),
-      '27708'
+      '27708',
+      BigInt(0)
     );
     expect(steps()).toHaveLength(1);
+    expect(steps()[0]).toHaveTextContent(/^Nervos DAO withdrawal 102 CKB$/);
     expect(steps()[0].closest('[data-flow-end]')).toHaveAttribute('data-flow-end', 'party');
     expect(steps()[0].closest('[data-flow-side]')).toHaveAttribute('data-flow-side', 'from');
   });
@@ -1576,6 +1832,7 @@ describe('What moved · a party’s withdrawal steps under one of its ends (W2)'
         activity={tx.activity}
         fee={tx.fee}
         compensation={BigInt('290209648449') + BigInt('99893916956')}
+        cells={NO_REQUEST_CELLS}
       />
     );
     expect(steps().map((s) => s.textContent)).toEqual(['2 Nervos DAO withdrawals']);
@@ -1634,5 +1891,423 @@ describe('What moved links each object to the page of its kind (L3-3)', () => {
   it('an object the API cannot name yet is text, no link', () => {
     renderAt(1440, moved(TOKEN, null));
     expect(objectLinks()).toEqual([]);
+  });
+});
+
+// Lane J6 (board 14 ask 6, ruled as recommended): a Nervos DAO withdrawal request has the deposit's
+// shape. The proposal the owner saw (impl/lane-w/out/withdraw-request-shape-*-proposal.png): a gold
+// flow from the holder through "Nervos DAO" back to the holder, "1,005,150 CKB / in a Nervos DAO
+// cell it still holds / asked to withdraw", the fee on its own dashed row; on a phone a row of its
+// own shape. Live numbers (the lead's API :8193, 2026-11-30).
+describe('What moved · a Nervos DAO withdrawal request has the deposit’s shape (lane J6)', () => {
+  const TAG_DAO_BIT = 8;
+  const GOLD = CLASS_COLORS.dao;
+  const WHOLE = ribbonWeight(BigInt(1), BigInt(1));
+  const requestAction = (owner: string, capacity: string, depositBlock = '20011284') => ({
+    protocol: 'dao',
+    protocolName: 'Nervos DAO',
+    action: 'withdraw_request',
+    metadata: { capacity, depositBlock, lockHash: party(owner, '0').lockHash!.slice(2) },
+  });
+  const requests = (participants: WrittenParty[], ...actions: [string, string][]) =>
+    activityRead({
+      ...activity(participants),
+      recognizedTypes: [ITEM_TYPE.dao],
+      protocolActions: actions.map(([owner, capacity]) => requestAction(owner, capacity)),
+    });
+  /** 0xc68f5791…9648: 1,005,150 CKB of the holder's deposit asked to withdraw, fee 0.00057308 CKB. */
+  const selfRequest = () =>
+    requests([{ ...party('pkvy2s', '-57308'), tags: TAG_DAO_BIT }], ['pkvy2s', '100515000000000']);
+  const SELF_CELLS = requestCells(['pkvy2s', 'pkvy2s', '100515000000000']);
+  const draw = (a: GlobalActivity, fee: string, cells: TxCells, width = 1000) => {
+    stubChartWidth(width);
+    return render(
+      <WhatMoved hash={HASH} activity={a} fee={fee} compensation={null} cells={cells} />
+    );
+  };
+  const ribbonsOf = (flow: Element) =>
+    Array.from(flow.querySelectorAll('svg [data-ribbon]')).map((r) => {
+      const path = r.querySelector('path[fill="none"]')!;
+      return {
+        end: r.getAttribute('data-ribbon'),
+        stroke: path.getAttribute('stroke'),
+        width: Number(path.getAttribute('stroke-width')),
+        dash: path.getAttribute('stroke-dasharray'),
+      };
+    });
+
+  it('draws a request as a gold ribbon from its holder through Nervos DAO back to it, the fee apart', () => {
+    draw(selfRequest(), '57308', SELF_CELLS);
+    const frame = screen.getByTestId('tx-what-moved');
+    // the request first, the fee's flow under it
+    expect(
+      [...frame.querySelectorAll('[data-flow]')].map((f) => f.getAttribute('data-flow'))
+    ).toEqual(['dao-request', 'ckb']);
+    const request = frame.querySelector('[data-flow="dao-request"]')!;
+    const tail = seededAddress('pkvy2s', JOYID).slice(-6);
+    const from = request.querySelector('[data-flow-side="from"]') as HTMLElement;
+    const cell = request.querySelector('[data-flow-side="to"] [data-flow-end="request"]')!;
+    // from its holder, back to the same party
+    expect(from.querySelectorAll('[data-flow-end="party"]')).toHaveLength(1);
+    expect(from).toHaveTextContent(tail);
+    expect(cell).toHaveTextContent(tail);
+    // the amount once, at the cell; the giver's end names the party alone
+    expect(cell).toHaveTextContent('1,005,150 CKB');
+    expect(from).not.toHaveTextContent('1,005,150');
+    // its words, in the DAO's gold, each on a line of its own
+    const words = cell.querySelector('[data-request-words]') as HTMLElement;
+    const asked = cell.querySelector('[data-request-asked]') as HTMLElement;
+    expect(words).toHaveTextContent(/^in a Nervos DAO cell it still holds$/);
+    expect(asked).toHaveTextContent(/^asked to withdraw$/);
+    expect(words).toHaveClass('text-gold');
+    expect(asked).toHaveClass('text-gold');
+    // a gold ribbon each way, solid, the whole of the request
+    expect(ribbonsOf(request)).toEqual([
+      { end: 'party', stroke: GOLD, width: WHOLE, dash: null },
+      { end: 'request', stroke: GOLD, width: WHOLE, dash: null },
+    ]);
+    // the node: "Nervos DAO", the DAO's mark and gold, no link, no amount of its own
+    const plate = request.querySelector('[data-flow-plate]') as HTMLElement;
+    expect(plate).toHaveTextContent(/^Nervos DAO$/);
+    expect(plate.querySelector('a')).toBeNull();
+    expect(plate.querySelector('[data-flow-total]')).toBeNull();
+    expect(plate.style.borderColor).toBe(GOLD);
+    // the fee its own thin dashed line below, its figure at the payer's end: only the fee changed
+    // hands (the owner's ruling), the request stays with its holder
+    const ckb = frame.querySelector('[data-flow="ckb"]')!;
+    expect(ckb.querySelector('[data-flow-side="from"]')).toHaveTextContent('0.00057308 CKB');
+    for (const r of ribbonsOf(ckb)) {
+      expect(r.dash).toBe('5 4');
+      expect(r.stroke).toBe(FLOW_COLORS.fee);
+    }
+    // the gold line under the party is gone: the request is said by its shape and nowhere beside it
+    expect(frame.querySelector('[data-dao-step]')).toBeNull();
+    expect(frame.querySelector('[data-dao-steps-unmoved]')).toBeNull();
+  });
+
+  it('draws the request on a phone as a row of its own shape: from, a gold step through Nervos DAO, to the cell', () => {
+    for (const viewport of [390, 360]) {
+      atViewportWidth(viewport);
+      const { unmount } = draw(selfRequest(), '57308', SELF_CELLS, viewport - 32);
+      const frame = screen.getByTestId('tx-what-moved');
+      expect(frame).toHaveAttribute('data-form', 'list');
+      const request = frame.querySelector('[data-flow="dao-request"]')!;
+      expect(request).toHaveAttribute('data-form', 'list');
+      const step = (flow: Element) => ({
+        stroke: flow.querySelector('svg path[d="M6 0v15"]')!.getAttribute('stroke'),
+        dash: flow.querySelector('svg path[d="M6 0v15"]')!.getAttribute('stroke-dasharray'),
+      });
+      // the request's step: the DAO's gold, solid; the fee's: its grey, dashed
+      expect(step(request)).toEqual({ stroke: GOLD, dash: null });
+      expect(step(frame.querySelector('[data-flow="ckb"]')!)).toEqual({
+        stroke: FLOW_COLORS.fee,
+        dash: '5 4',
+      });
+      expect(request.querySelector('[data-flow-plate]')).toHaveTextContent(/^Nervos DAO$/);
+      const cell = request.querySelector('[data-flow-side="to"] [data-flow-end="request"]')!;
+      expect(cell).toHaveTextContent('1,005,150 CKB');
+      expect(cell.querySelector('[data-request-words]')).toHaveTextContent(
+        /^in a Nervos DAO cell it still holds$/
+      );
+      expect(cell.querySelector('[data-request-asked]')).toHaveTextContent(/^asked to withdraw$/);
+      // its bar is a party's, solid, in the DAO's gold
+      expect((cell as HTMLElement).style.borderColor).toBe(GOLD);
+      expect(cell).not.toHaveClass('border-dashed');
+      expect(request.querySelector('[data-flow-side="from"]')).not.toHaveTextContent('1,005,150');
+      expect(frame.querySelector('[data-dao-step]')).toBeNull();
+      unmount();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // 0x84b4edd3…83d1: the deposit of 9e92be asked to withdraw into a request cell of d62dfb (the
+  // request's lock is free); 106.99 CKB from cd8b64 to 9b8c15 beside it
+  it('ends a request whose cell another lock holds at that holder: "it holds", never "still"; the fee loses its figure', () => {
+    draw(
+      requests(
+        [
+          party('lsyvw0', '10699994216'),
+          party('cc26g3', '-517508358994835'),
+          party('0qt84d', '-10699995678'),
+          { ...party('8c73zu', '517508358994835'), tags: TAG_DAO_BIT },
+        ],
+        ['8c73zu', '517508358994835']
+      ),
+      '1462',
+      requestCells(['cc26g3', '8c73zu', '517508358994835'])
+    );
+    const frame = screen.getByTestId('tx-what-moved');
+    const request = frame.querySelector('[data-flow="dao-request"]')!;
+    expect(request.querySelector('[data-flow-side="from"]')).toHaveTextContent(
+      seededAddress('cc26g3', JOYID).slice(-6)
+    );
+    const cell = request.querySelector('[data-flow-end="request"]')!;
+    expect(cell).toHaveTextContent(seededAddress('8c73zu', JOYID).slice(-6));
+    expect(cell).toHaveTextContent('5,175,083 CKB');
+    expect(cell.querySelector('[data-request-words]')).toHaveTextContent(
+      /^in a Nervos DAO cell it holds$/
+    );
+    expect(cell.querySelector('[data-request-asked]')).toHaveTextContent(/^asked to withdraw$/);
+    // the CKB flow: the 106.99 CKB to the third party and the fee; no 5,175,083 CKB transfer
+    const ckb = frame.querySelector('[data-flow="ckb"]')!;
+    expect(ckb).not.toHaveTextContent('5,175,083');
+    expect(ckb.querySelector('[data-flow-side="to"]')).toHaveTextContent(
+      seededAddress('lsyvw0', JOYID).slice(-6)
+    );
+  });
+
+  it('names each request flow by whose cells they are, and that withdrawal was asked', () => {
+    const names = () => screen.getAllByRole('group').map((g) => g.getAttribute('aria-label'));
+    // a count and its unit are one unit a line never breaks inside (`formatCount`)
+    const N = '\u00a0';
+    const self = draw(selfRequest(), '57308', SELF_CELLS);
+    expect(names()).toEqual([
+      `CKB from 1${N}party to a Nervos DAO cell it still holds, asked to withdraw`,
+      `CKB from 1${N}party to the miner (fee)`,
+    ]);
+    self.unmount();
+    vi.unstubAllGlobals();
+    const other = draw(
+      requests(
+        [party('cc26g3', '-517508358994835'), { ...party('8c73zu', '517508358994833'), tags: 8 }],
+        ['8c73zu', '517508358994835']
+      ),
+      '2',
+      requestCells(['cc26g3', '8c73zu', '517508358994835'])
+    );
+    expect(names()[0]).toBe(
+      `CKB from 1${N}party to a Nervos DAO cell another party holds, asked to withdraw`
+    );
+    other.unmount();
+    vi.unstubAllGlobals();
+    // 0x1b98f320…4ca1: two holders, each its own, a third party paid the fee
+    const two = draw(
+      requests(
+        [party('3d9e05', '-1768'), party('69ed2c', '0'), party('957818', '0')],
+        ['69ed2c', '17706832124'],
+        ['957818', '15653463593']
+      ),
+      '1768',
+      requestCells(['957818', '957818', '15653463593'], ['69ed2c', '69ed2c', '17706832124'])
+    );
+    expect(names()[0]).toBe(
+      `CKB from 2${N}parties to 2 Nervos DAO cells they still hold, asked to withdraw`
+    );
+    two.unmount();
+    vi.unstubAllGlobals();
+    // 0xfe6f0cd0…e453: one depositor into two holders' cells, its own and another's
+    draw(
+      requests(
+        [party('6d22df', '108999900000000'), party('7463b6', '-109000000000000')],
+        ['6d22df', '109000000000000'],
+        ['7463b6', '12000000000']
+      ),
+      '100000000',
+      requestCells(['7463b6', '7463b6', '12000000000'], ['7463b6', '6d22df', '109000000000000'])
+    );
+    expect(names()[0]).toBe(
+      `CKB from 1${N}party to 2 Nervos DAO cells of 2${N}parties, asked to withdraw`
+    );
+  });
+
+  // Lane J6, second fix round (READ-J6 J1): whose deposit became which request cell is the DAO's
+  // pairing, input i to output i; on the first round's head each end below read "it still holds" and
+  // the swap "only the fee changed hands" (the payer's end kept the fee's figure)
+  it('says a swap of equal deposits changed hands: neither holder "still" holds, each giver states its part', () => {
+    const N = '\u00a0';
+    draw(
+      requests(
+        [party('aaaa01', '0'), { ...party('bbbb02', '-1000'), tags: TAG_DAO_BIT }],
+        ['bbbb02', '20000000000'],
+        ['aaaa01', '20000000000']
+      ),
+      '1000',
+      // A's deposit becomes B's request cell, B's becomes A's
+      requestCells(['aaaa01', 'bbbb02', '20000000000'], ['bbbb02', 'aaaa01', '20000000000'])
+    );
+    const frame = screen.getByTestId('tx-what-moved');
+    const request = frame.querySelector('[data-flow="dao-request"]')!;
+    expect([...request.querySelectorAll('[data-request-words]')].map((w) => w.textContent)).toEqual(
+      ['in a Nervos DAO cell it holds', 'in a Nervos DAO cell it holds']
+    );
+    expect(request.getAttribute('aria-label')).toBe(
+      `CKB from 2${N}parties to 2 Nervos DAO cells of 2${N}parties, asked to withdraw`
+    );
+    // each giver's 200 CKB went to the other: stated at the giving end too
+    expect(
+      [...request.querySelectorAll('[data-flow-side="from"] [data-flow-end]')].map(
+        (e) => e.querySelector('[data-ckb-amount]') !== null
+      )
+    ).toEqual([true, true]);
+    // more than the fee changed hands: the fee's figure is the strip's alone
+    expect(
+      frame.querySelector('[data-flow="ckb"] [data-flow-side="from"] [data-ckb-amount]')
+    ).toBeNull();
+  });
+
+  it('says A’s request cell holds B’s deposit, not A’s own, where A’s went to C (the reading’s second case)', () => {
+    draw(
+      requests(
+        [party('aaaa01', '-50'), party('bbbb02', '-50'), party('cccc03', '100')],
+        ['cccc03', '100'],
+        ['aaaa01', '50']
+      ),
+      '0',
+      requestCells(['aaaa01', 'cccc03', '100'], ['bbbb02', 'aaaa01', '50'])
+    );
+    const request = screen.getByTestId('tx-what-moved').querySelector('[data-flow="dao-request"]')!;
+    const ends = [...request.querySelectorAll('[data-flow-side="to"] [data-flow-end="request"]')];
+    expect(ends.map((e) => e.querySelector('[data-request-words]')!.textContent)).toEqual([
+      'in a Nervos DAO cell it holds',
+      'in a Nervos DAO cell it holds',
+    ]);
+    expect(ends[1]).toHaveTextContent(seededAddress('aaaa01', JOYID).slice(-6));
+  });
+
+  // The amount once, at the cell (the `repeats` probe on 0x1b98f320…4ca1: each holder's figure stood
+  // in the lede, at its giving end and at its cell): a giver that holds the request cell its own
+  // deposit cell became names the party alone; a giver whose CKB went elsewhere states its part
+  it('says each amount once, at the cell, where a holder asked its own deposit (0x1b98f320…4ca1, 0xfe6f0cd0…e453)', () => {
+    const amountsOf = (side: Element) =>
+      [...side.querySelectorAll('[data-flow-end]')].map((e) =>
+        e.querySelector('[data-ckb-amount]')
+          ? e.querySelector('[data-ckb-amount]')!.closest('div')!.textContent
+          : null
+      );
+    const two = draw(
+      requests(
+        [party('3d9e05', '-1768'), party('69ed2c', '0'), party('957818', '0')],
+        ['69ed2c', '17706832124'],
+        ['957818', '15653463593']
+      ),
+      '1768',
+      requestCells(['957818', '957818', '15653463593'], ['69ed2c', '69ed2c', '17706832124'])
+    );
+    let request = screen.getByTestId('tx-what-moved').querySelector('[data-flow="dao-request"]')!;
+    expect(amountsOf(request.querySelector('[data-flow-side="from"]')!)).toEqual([null, null]);
+    expect(amountsOf(request.querySelector('[data-flow-side="to"]')!)).toEqual([
+      '177.06 CKB',
+      '156.53 CKB',
+    ]);
+    two.unmount();
+    vi.unstubAllGlobals();
+    // one depositor into two holders' cells: its 1,090,120 CKB is said nowhere else
+    draw(
+      requests(
+        [party('6d22df', '108999900000000'), party('7463b6', '-109000000000000')],
+        ['6d22df', '109000000000000'],
+        ['7463b6', '12000000000']
+      ),
+      '100000000',
+      requestCells(['7463b6', '7463b6', '12000000000'], ['7463b6', '6d22df', '109000000000000'])
+    );
+    request = screen.getByTestId('tx-what-moved').querySelector('[data-flow="dao-request"]')!;
+    expect(amountsOf(request.querySelector('[data-flow-side="from"]')!)).toEqual(['1,090,120 CKB']);
+  });
+
+  it('lights the request’s holder from its end and tells the page the node is the request’s', () => {
+    const onHover = vi.fn();
+    stubChartWidth(1000);
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={selfRequest()}
+        fee="57308"
+        compensation={null}
+        cells={SELF_CELLS}
+        onHover={onHover}
+      />
+    );
+    const request = screen.getByTestId('tx-what-moved').querySelector('[data-flow="dao-request"]')!;
+    fireEvent.mouseEnter(request.querySelector('[data-flow-end="request"]')!);
+    expect(onHover).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        t: 'party',
+        party: expect.objectContaining({ lockHash: party('pkvy2s', '0').lockHash }),
+      })
+    );
+    onHover.mockClear();
+    fireEvent.mouseEnter(request.querySelector('[data-flow-plate]')!.parentElement!);
+    expect(onHover).toHaveBeenLastCalledWith({ t: 'asset', asset: { kind: 'dao-request' } });
+  });
+
+  it('folds more than six holders’ requests as parties fold, behind "N more parties" (as 0x206235bf…0465’s 62)', () => {
+    const tails = Array.from({ length: 8 }, (_, i) => `hold0${i}`);
+    draw(
+      requests(
+        [party('feepay', '-31288'), ...tails.map((t) => party(t, '0'))],
+        ...tails.map((t, i): [string, string] => [t, String(10200000000 + i)])
+      ),
+      '31288',
+      requestCells(
+        ...tails.map((t, i): [string, string, string] => [t, t, String(10200000000 + i)])
+      )
+    );
+    const to = screen
+      .getByTestId('tx-what-moved')
+      .querySelector('[data-flow="dao-request"] [data-flow-side="to"]')!;
+    expect(
+      [...to.querySelectorAll('[data-flow-end]')].map((e) => e.getAttribute('data-flow-end'))
+    ).toEqual(['request', 'request', 'request', 'request', 'request', 'more']);
+    expect(to.querySelector('[data-flow-end="more"]')).toHaveTextContent(/3\smore\sparties/);
+  });
+
+  // READ-J6 J3: the 62-holder request hid each shown giver's amount (said once, at the cell), yet
+  // its fold printed "57 more parties · 32,039 CKB" on both sides. A fold follows the rule of the
+  // rows it folds: its sum stands on the side where the rows state theirs
+  it('says the folded holders’ amount once, on the side where the rows say theirs (READ-J6 J3)', () => {
+    const tails = Array.from({ length: 8 }, (_, i) => `hold0${i}`);
+    draw(
+      requests(
+        [party('feepay', '-31288'), ...tails.map((t) => party(t, '0'))],
+        ...tails.map((t, i): [string, string] => [t, String(10200000000 + i)])
+      ),
+      '31288',
+      requestCells(
+        ...tails.map((t, i): [string, string, string] => [t, t, String(10200000000 + i)])
+      )
+    );
+    const request = screen.getByTestId('tx-what-moved').querySelector('[data-flow="dao-request"]')!;
+    const fold = (side: string) =>
+      request.querySelector(`[data-flow-side="${side}"] [data-flow-end="more"]`)!;
+    expect(fold('from')).toHaveTextContent(/^3\smore\sparties\sexpand$/);
+    expect(fold('from').querySelector('[data-ckb-amount]')).toBeNull();
+    expect(fold('to').querySelector('[data-ckb-amount]')).not.toBeNull();
+    expect(fold('to')).toHaveTextContent('306 CKB');
+  });
+
+  // the same rule wherever a side's rows leave their amount unsaid: eight payers of a fee beside a
+  // token that changed hands state no figure (READ-W W8), nor does their fold
+  it('folds a fee’s payers without a figure where the payers state none', () => {
+    const dragon = (delta: string): ItemDelta => ({
+      kind: 'token',
+      typeScriptHash: `0x${'d7'.repeat(32)}`,
+      delta,
+      symbol: 'DRAGON',
+      decimals: 8,
+    });
+    const payers = Array.from({ length: 8 }, (_, i) => party(`pay00${i}`, String(-(1000 + i))));
+    stubChartWidth(1000);
+    render(
+      <WhatMoved
+        hash={HASH}
+        activity={activity(
+          [
+            party('acpcel', '0', [dragon('5000')], 'Anyone-Can-Pay Lock'),
+            party('sender', '0', [dragon('-5000')]),
+            ...payers,
+          ],
+          { recognizedTypes: [ITEM_TYPE.xudt] }
+        )}
+        fee={String(payers.reduce((s, p) => s - Number(p.ckbDelta), 0))}
+        compensation={null}
+        cells={NO_REQUEST_CELLS}
+      />
+    );
+    const from = screen
+      .getByTestId('tx-what-moved')
+      .querySelector('[data-flow="ckb"] [data-flow-side="from"]')!;
+    expect(from.querySelectorAll('[data-flow-end="party"] [data-ckb-amount]')).toHaveLength(0);
+    expect(from.querySelector('[data-flow-end="more"] [data-ckb-amount]')).toBeNull();
   });
 });

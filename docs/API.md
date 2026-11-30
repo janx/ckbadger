@@ -587,6 +587,18 @@ complete, fees, transactionsCount, committedIn, transactions}`: the fees the blo
   cellbase's null input, which spends no cell (and then `lock` and `capacity` are `null` too). A
   lock that is no CKB script (an unknown hash type, a code hash that is not 32 bytes) is a `500`
   naming the cell and its lock hash. The same for a pending transaction's inputs and outputs.
+- `inputs[].daoPhase` / `outputs[].daoPhase` (lane J6) — a Nervos DAO cell's phase as its own data
+  states it by the DAO's rule (RFC 0023, `docs/DAO_CALCULATIONS.md`): `{"phase":"deposit"}` for 8
+  zero bytes; `{"phase":"withdrawing","depositBlock":"<n>"}` for 8 other bytes, the block number
+  of the deposit it withdraws (a withdrawal request's cell, phase 1). Absent from every cell whose
+  type is not the Nervos DAO (its class is `cellType`, which stays `nervos-dao` in both phases), and
+  from the cellbase's null input. One reading decides it, the indexer's
+  (`DaoParser::parse_dao_state`, which the bulk build, the live DAO writer and the cell page read);
+  any other data length under the Nervos DAO type is a `500` naming the cell's out point. The
+  page pairs a withdrawing output with the deposit input at its index by it (the DAO's own
+  pairing). A committed transaction's outputs and a pool transaction's cells carry their data
+  already; a committed transaction's Nervos DAO input costs one more read of the node store (its
+  creating transaction, as `display` reads it), so the bound is one read per Nervos DAO input.
 - `?activity=true` (the detail's one parameter) adds `activity`: exactly what
   `/transactions/{hash}/activity` answers for the hash (a cellbase's too), read in the same
   request's view, so a committed transaction and its activity never disagree; `null` exactly

@@ -950,6 +950,8 @@ interface TransactionDetail extends Omit<
      * ("JoyID: args are 23 bytes, layout … expects 22"); null otherwise. Never both non-null.
      */
     lockArgsDecodeError?: string | null;
+    /** A Nervos DAO cell's phase, as its own data states it; absent from every other cell. */
+    daoPhase?: DaoPhase;
   }>;
   outputs?: Array<{
     capacity: string;
@@ -974,6 +976,8 @@ interface TransactionDetail extends Omit<
     lockArgsDecoded?: LockArgsDecoded | null;
     /** Revised R-8: see `inputs[].lockArgsDecodeError`. */
     lockArgsDecodeError?: string | null;
+    /** See `inputs[].daoPhase`. */
+    daoPhase?: DaoPhase;
   }>;
   scriptGroups?: TransactionScriptGroup[];
   witnessDetails?: TransactionWitness[];
@@ -992,6 +996,15 @@ interface TransactionDetail extends Omit<
   /** F2-tx (R2b-a 36): input locks whose balance fell, largest outflow first; `[]` when none. */
   feePaidBy: TransactionFeePayer[];
 }
+
+/**
+ * A Nervos DAO cell's phase on the transaction detail (lane J6, second fix round), as the cell's
+ * own data states it by the DAO's rule (RFC 0023): 8 zero bytes a deposit cell; 8 other bytes a
+ * withdrawing cell (a withdrawal request), its data the block number of the deposit it withdraws
+ * (`depositBlock`, a decimal string). The page pairs a withdrawing output with the deposit input at
+ * its index by it; any other data under the Nervos DAO type is the API's `500`, naming the cell.
+ */
+export type DaoPhase = { phase: 'deposit' } | { phase: 'withdrawing'; depositBlock: string };
 
 /**
  * `/transactions/{hash}/detail?activity=true` (lane A2: the transaction page reads once): the
