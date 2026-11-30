@@ -545,6 +545,23 @@ describe('unitText: chain text, every character kept', () => {
     expect(container.textContent).toBe('́ · A');
   });
 
+  // lane C6's second fix round, T4: an empty fact keeps its dot (chain text is printed as
+  // written); the dot closes the fact before it with the first's, so no line opens with it
+  it.each([
+    ['a ·  · b', ['a ·  ·', 'b']],
+    ['a · \n · b', ['a · \n ·', 'b']],
+    ['a 1 ·  ·  · b 2', ['a 1 ·  ·  ·', 'b 2']],
+    [' ·  · a', null],
+  ])('keeps the dot of an empty fact: %j', (text, boxes) => {
+    const { container } = render(<p>{unitText(text as string)}</p>);
+    // (a mark the string opens with is held by a no-break space: the copy reads it as one)
+    expect(container.textContent!.replace(/\u00a0/g, ' ')).toBe(text);
+    if (boxes)
+      expect([...container.querySelectorAll('[data-fact]')].map((f) => f.textContent)).toEqual(
+        boxes
+      );
+  });
+
   it('keeps a string’s last dot and the space after it, with no empty box after it', () => {
     // an element follows such a string on the page: the dot closes the words before it, and the
     // space after the dot is the page's, kept (the first draft of this round dropped it, a word

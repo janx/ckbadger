@@ -587,7 +587,33 @@ function drawItems(items: readonly Item[], emit: Emit, keep = false): ReactNode 
   // item drawn as no box, a last one's space (the space after the string's last dot, an element
   // after it on the page) outside the run
   const empty = (item: Item) => typeof item === 'string' && item.trim() === '';
-  const shown = keep ? items : items.filter((item) => !empty(item));
+  // in a string, an empty fact keeps its dot (lane C6's second fix round, T4: "a ·  · b" printed
+  // "a · b"): its words (a space, a newline) and its dot close the fact before it with that fact's
+  // own, held to its last character, so no line opens with it
+  const closes: string[] = [];
+  const shown: Item[] = [];
+  // empty facts the string opens with: their words and their dots before the run, each dot held
+  // to what stands before the string (`heldMark`), as a string's leading mark is
+  const opening: ReactNode[] = [];
+  let first = 0;
+  while (keep && first < items.length - 1 && empty(items[first])) {
+    opening.push(
+      emit(items[first] as string, `w-${first}`),
+      heldMark('', '·', `o-${first}`, false, emit),
+      emit(' ', `s-${first}`)
+    );
+    first++;
+  }
+  items.slice(first).forEach((item, at) => {
+    const i = at + first;
+    if (keep && at > 0 && i < items.length - 1 && empty(item)) {
+      closes[closes.length - 1] += ` ${item as string} ·`;
+      return;
+    }
+    if (!keep && empty(item)) return;
+    shown.push(item);
+    closes.push('·');
+  });
   const end = shown.length - 1;
   const trailing = keep && end > 0 && empty(shown[end]);
   const lead = keep ? edgeSpace(shown[0], 'start') : '';
@@ -604,9 +630,21 @@ function drawItems(items: readonly Item[], emit: Emit, keep = false): ReactNode 
       : item
   );
   const drawn = trimmed.map((item, i) =>
-    drawItem(item, i < end ? markOf('·', emit) : undefined, emit)
+    drawItem(item, i < end ? markOf(closes[i], emit) : undefined, emit)
   );
-  return edged(lead, boxes(keep ? drawn.filter((_, i) => !empty(shown[i])) : drawn, emit), trail);
+  const run = edged(
+    lead,
+    boxes(keep ? drawn.filter((_, i) => !empty(shown[i])) : drawn, emit),
+    trail
+  );
+  return opening.length === 0 ? (
+    run
+  ) : (
+    <>
+      {opening}
+      {run}
+    </>
+  );
 }
 
 /** A run of items given as a list (a string fact, a label and its value, an element), each closed by the dot. */

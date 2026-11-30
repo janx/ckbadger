@@ -376,6 +376,8 @@ describe('unitText on text the site does not write (A4 round 4)', () => {
   const MARKED: [string, string][] = [
     ['" ·" repeated (every one a leading mark)', fill('', ' ·')],
     ['" – " repeated', fill('', ' – ')],
+    // T4: a string of empty facts, every dot kept
+    ['" · " repeated', fill('', ' · ')],
     ['a long string of facts', fill('', 'ab 12 · ')],
   ];
   it.each(MARKED)(
