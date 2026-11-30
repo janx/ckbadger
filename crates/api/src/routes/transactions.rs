@@ -899,8 +899,22 @@ pub(crate) enum DaoPhaseSource<'a> {
     /// block (`apply_withdraw_request`). The stored cell payload keeps the data's
     /// size and hash only, and reading the cell's creating transaction from the
     /// node store cost about 150 ms a cell (lane J6, fourth round: the 62-holder
-    /// request took 13 s); these are point reads of ckbadger's own store.
-    Recorded(&'a ckbadger_store::CkbadgerStore),
+    /// request took 13 s); these are point reads of ckbadger's own store, through
+    /// its one resolver (`resolve_dao_cell_record`, the cell page's and the
+    /// holdings route's too).
+    ///
+    /// A bulk build writes these records once, when it finalizes (their write
+    /// policy is `FinalSnapshot`; `docs/prompts/BULK_SYNC.md` Class B), while the
+    /// transactions are indexed batch by batch and the API serves from the start:
+    /// until then a consumed cell's record is not written YET. The store says so
+    /// itself: the bulk build session marker (`bulk_build_session_in_progress` in
+    /// `sync_meta`), set when the build starts and cleared once it has finalized.
+    /// `bulk_build_open` is that marker, read once a request on its pinned view,
+    /// and only when a consumed Nervos DAO cell is met.
+    Recorded {
+        store: &'a ckbadger_store::CkbadgerStore,
+        bulk_build_open: &'a std::cell::Cell<Option<bool>>,
+    },
 }
 
 /// The one reading of a Nervos DAO cell's phase on the transaction detail,
@@ -908,10 +922,13 @@ pub(crate) enum DaoPhaseSource<'a> {
 /// not the Nervos DAO (its class is `cell_type`'s, the one class vocabulary).
 /// From data: the indexer's rule (`DaoParser::parse_dao_state`, which the bulk
 /// build, the live DAO writer and the cell page's data decode read), any data
-/// but 8 bytes refused. From the records: a Nervos DAO cell the store records
-/// neither as a deposit nor as a request, or as both, is a broken invariant (the
+/// but 8 bytes refused. From the records: while a bulk build has not finalized,
+/// the `initializing` state (503: the records are not written yet; the page
+/// retries behind its "waiting to sync" banner); after it, a Nervos DAO cell the
+/// store records neither as a deposit nor as a request is a broken invariant (the
 /// indexer refuses the same, `DAO-typed input resolves to no lifecycle entry`),
-/// refused with the cell's out point, never answered "no phase".
+/// refused with the cell's out point, never answered "no phase", as is a record
+/// the resolver refuses (both ways; a request its deposit does not name back).
 pub(crate) fn dao_phase(
     cell_type: Option<&str>,
     source: DaoPhaseSource<'_>,
@@ -944,53 +961,58 @@ pub(crate) fn dao_phase(
                 data.len()
             ))),
         },
-        DaoPhaseSource::Recorded(store) => {
+        DaoPhaseSource::Recorded {
+            store,
+            bulk_build_open,
+        } => {
+            let open = match bulk_build_open.get() {
+                Some(open) => open,
+                None => {
+                    let open = store
+                        .get_bulk_build_session_marker()
+                        .map_err(|e| {
+                            ApiError::internal(format!(
+                                "Nervos DAO cell {out_point}: the bulk build session marker could \
+                                 not be read: {e:#}"
+                            ))
+                        })?
+                        .is_some();
+                    bulk_build_open.set(Some(open));
+                    open
+                }
+            };
+            if open {
+                return Err(ApiError::initializing(format!(
+                    "The indexer's bulk sync has not written its Nervos DAO records yet: this \
+                     transaction spends a Nervos DAO cell ({out_point}), and its page is served \
+                     once the bulk sync finalizes."
+                )));
+            }
             let index = i16::try_from(index).map_err(|_| {
                 ApiError::internal(format!(
                     "Nervos DAO cell {out_point}: its index exceeds a stored out point's"
                 ))
             })?;
-            let read = |e: anyhow::Error| {
-                ApiError::internal(format!(
-                    "Nervos DAO cell {out_point}: its record could not be read: {e:#}"
-                ))
-            };
-            let key = ckbadger_store::keys::encode_outpoint(tx_hash, index);
-            let as_deposit = store.get_dao_deposit(&key).map_err(read)?;
-            let as_request = store
-                .get_dao_deposit_by_withdraw_tx(tx_hash, index)
-                .map_err(read)?;
-            match (as_deposit, as_request) {
-                (Some(_), None) => Ok(Some(DaoPhaseResponse::Deposit)),
-                (None, Some(deposit_key)) => {
-                    let (deposit_tx, deposit_index) =
-                        ckbadger_store::keys::decode_outpoint(&deposit_key);
-                    let deposit = format!("0x{}:{deposit_index}", hex::encode(deposit_tx));
-                    let entry = store
-                        .get_dao_deposit(&deposit_key)
-                        .map_err(read)?
-                        .ok_or_else(|| {
-                            ApiError::internal(format!(
-                                "Nervos DAO cell {out_point} is recorded as the withdrawal \
-                                 request of deposit {deposit}, which has no record"
-                            ))
-                        })?;
+            match store
+                .resolve_dao_cell_record(tx_hash, index)
+                .map_err(|e| ApiError::internal(format!("{e:#}")))?
+            {
+                Some(ckbadger_store::DaoCellRecord::Deposit { .. }) => {
+                    Ok(Some(DaoPhaseResponse::Deposit))
+                }
+                Some(ckbadger_store::DaoCellRecord::Request { entry, .. }) => {
                     let block = u64::try_from(entry.deposit_block_number).map_err(|_| {
                         ApiError::internal(format!(
-                            "Nervos DAO cell {out_point}: its deposit {deposit} is recorded at \
-                             block {}",
+                            "Nervos DAO cell {out_point}: its deposit is recorded at block {}",
                             entry.deposit_block_number
                         ))
                     })?;
                     Ok(Some(withdrawing(block)))
                 }
-                (None, None) => Err(ApiError::internal(format!(
+                None => Err(ApiError::internal(format!(
                     "Nervos DAO cell {out_point} is consumed here, and the store records it \
-                     neither as a deposit nor as a withdrawal request"
-                ))),
-                (Some(_), Some(_)) => Err(ApiError::internal(format!(
-                    "Nervos DAO cell {out_point} is recorded both as a deposit and as a \
-                     withdrawal request"
+                     neither as a deposit nor as a withdrawal request, though no bulk build is \
+                     open: the indexer writes the record of every Nervos DAO cell it indexes"
                 ))),
             }
         }
@@ -2575,6 +2597,8 @@ fn build_inputs_outputs_from_ckb(
 
     let mut inputs_capacity: u128 = 0;
     let mut inputs_occupied_capacity: u128 = 0;
+    // whether a bulk build is open, read once, at the first consumed Nervos DAO cell
+    let bulk_build_open = std::cell::Cell::new(None);
 
     let inputs: Vec<TransactionInputResponse> = rpc_tx
         .inputs
@@ -2754,7 +2778,10 @@ fn build_inputs_outputs_from_ckb(
             // its creating transaction: lane J6, fourth round)
             let dao_phase = dao_phase(
                 cell_type.as_deref(),
-                DaoPhaseSource::Recorded(core_store),
+                DaoPhaseSource::Recorded {
+                    store: core_store,
+                    bulk_build_open: &bulk_build_open,
+                },
                 &prev_tx_hash_bytes,
                 prev_index,
             )?;

@@ -2738,3 +2738,130 @@ pub fn capture_producer(name: &str, value: &serde_json::Value) {
         .unwrap();
     }
 }
+
+/// A block header's DAO field with this accumulated rate (`[C | AR | S | U]`, little-endian u64s;
+/// the rest zero), where a fixture's DAO records read their block's AR as the indexer does.
+pub fn dao_field_with_ar(ar: u64) -> Vec<u8> {
+    let mut dao = vec![0u8; 32];
+    dao[8..16].copy_from_slice(&ar.to_le_bytes());
+    dao
+}
+
+/// The Nervos DAO records the indexer's live DAO writer leaves in the store for one deposit's
+/// history (`crates/indexer/src/db/writer/dao.rs`), mirrored field for field so a fixture states
+/// what the indexer writes (lane J6, READ-J6 L2):
+/// - the deposit (`build_dao_cache_entry`): status 0; its capacity, its exact occupied capacity
+///   (`occupied_capacity_shannons` of 8 bytes of data, its lock's args, the DAO type's empty
+///   args), its block, that block's AR, its timestamp and chain time, its lock hash;
+/// - its withdrawal request at the same index (`apply_withdraw_request`): status 1; the request's
+///   transaction, index and block, that block's AR, the request cell's occupied capacity; and the
+///   request's `dao_by_withdraw_tx` row (`stage`);
+/// - its completion (`apply_withdraw_completion`): status 2; the completion's block and
+///   transaction, the output it pays (`infer_withdraw_to_output_index_from_outputs`, given by the
+///   fixture), the compensation frozen at the request (`dao_frozen_request_compensation`).
+///
+/// The store keeps the deposit's last state and the request row: [`DaoHistory::put`].
+pub struct DaoHistory {
+    key: [u8; 34],
+    entry: DaoDepositCacheEntry,
+    request: Option<([u8; 32], i16)>,
+}
+
+impl DaoHistory {
+    #[allow(clippy::too_many_arguments)]
+    pub fn deposit(
+        tx: &[u8; 32],
+        index: i16,
+        capacity: i64,
+        lock_args_len: usize,
+        lock_hash: &[u8],
+        block: i64,
+        ar: i64,
+        timestamp_ms: i64,
+    ) -> Self {
+        Self {
+            key: ckbadger_store::keys::encode_outpoint(tx, index),
+            entry: DaoDepositCacheEntry {
+                capacity,
+                occupied_capacity: ckbadger_common::dao::occupied_capacity_shannons(
+                    8,
+                    lock_args_len,
+                    Some(0),
+                )
+                .unwrap(),
+                deposit_block_number: block,
+                deposit_timestamp: timestamp_ms,
+                deposit_chain_time_ms: timestamp_ms,
+                lock_script_hash: lock_hash.to_vec(),
+                deposit_ar: ar,
+                status: 0,
+                withdraw_request_tx: None,
+                withdraw_request_output_index: None,
+                withdraw_request_block: None,
+                withdraw_request_ar: None,
+                withdraw_block: None,
+                withdraw_tx: None,
+                withdraw_request_occupied_capacity: None,
+                withdraw_to_output_index: None,
+                compensation: None,
+            },
+            request: None,
+        }
+    }
+
+    /// Asked to withdraw by the transaction `tx`, whose output `index` (the deposit's input
+    /// index) is the request cell, with that cell's lock args.
+    pub fn requested(
+        mut self,
+        tx: &[u8; 32],
+        index: i16,
+        block: i64,
+        ar: i64,
+        lock_args_len: usize,
+    ) -> Self {
+        assert_eq!(self.entry.status, 0, "a request consumes an active deposit");
+        assert!(
+            block > self.entry.deposit_block_number,
+            "a request follows its deposit's block"
+        );
+        self.entry.status = 1;
+        self.entry.withdraw_request_block = Some(block);
+        self.entry.withdraw_request_tx = Some(tx.to_vec());
+        self.entry.withdraw_request_output_index = Some(index);
+        self.entry.withdraw_request_ar = Some(ar);
+        self.entry.withdraw_request_occupied_capacity = Some(
+            ckbadger_common::dao::occupied_capacity_shannons(8, lock_args_len, Some(0)).unwrap(),
+        );
+        self.request = Some((*tx, index));
+        self
+    }
+
+    /// Completed by the transaction `tx`, paying its output `withdraw_to`.
+    pub fn completed(mut self, tx: &[u8; 32], block: i64, withdraw_to: Option<i16>) -> Self {
+        assert_eq!(self.entry.status, 1, "a completion consumes a request");
+        assert!(
+            self.entry.withdraw_request_block.unwrap() < block,
+            "a completion follows its request's block"
+        );
+        let compensation = ckbadger_store::dao_frozen_request_compensation(&self.entry).unwrap();
+        self.entry.status = 2;
+        self.entry.withdraw_block = Some(block);
+        self.entry.withdraw_tx = Some(tx.to_vec());
+        self.entry.withdraw_to_output_index = withdraw_to;
+        self.entry.compensation = Some(compensation);
+        self
+    }
+
+    pub fn entry(&self) -> &DaoDepositCacheEntry {
+        &self.entry
+    }
+
+    /// The rows the history leaves: the deposit's last state, and its request's
+    /// `dao_by_withdraw_tx` row.
+    pub fn put(&self, batch: &mut StoreBatch) {
+        batch.put_dao_deposit(&self.key, &self.entry);
+        if let Some((tx, index)) = self.request {
+            batch.put_dao_by_withdraw_tx(&tx, index, &self.key);
+        }
+    }
+}
