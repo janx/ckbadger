@@ -975,7 +975,7 @@ fn checked_family_totals(
 }
 
 fn family_display_name(info: &ckbadger_store::types::ScriptFamilyInfo) -> &str {
-    info.name.as_str()
+    crate::utils::family_name(info)
 }
 
 fn family_used_as_for_sort<'a>(
@@ -1065,7 +1065,7 @@ fn script_family_to_response(
     let (owned_capacity, owned_knowledge) = checked_family_totals(info, "script family response")?;
     Ok(ScriptFamilyListItemResponse {
         family_id: family_id.to_string(),
-        name: info.name.clone(),
+        name: crate::utils::family_name(info).to_string(),
         description: info.description.clone(),
         script_kind: script_kind_for_family(state, info)?,
         deprecated: info.deprecated,
@@ -1936,7 +1936,7 @@ pub(crate) fn code_cell_identity(
         memo.0.insert(family_id.to_string(), numbers);
     }
     Ok(Some(CodeCellIdentity {
-        script_name: family.name,
+        script_name: crate::utils::family_name(&family).to_string(),
         version: memo.0[family_id].get(&version_hash).copied(),
         version_hash: format!("0x{}", hex::encode(&version_hash)),
     }))
@@ -3089,7 +3089,7 @@ async fn get_script(
 
     ok(ScriptFamilyDetailResponse {
         family_id,
-        name: family.name,
+        name: crate::utils::family_name(&family).to_string(),
         description: family.description,
         category: family.category,
         script_kind,

@@ -2055,6 +2055,21 @@ disabled = true
         }
     }
 
+    /// Lane I6B fix round, R9: the API prints a family's name as the row holds
+    /// it, which is the registry's `name` as written (`utils::family_name`;
+    /// pair naming trimmed it before). No bundled name has a space at an edge,
+    /// so no printed name changed on any network.
+    #[test]
+    fn no_bundled_script_name_has_a_space_at_an_edge() {
+        let labels = super::bundled::script_labels();
+        let edged: Vec<&str> = labels
+            .iter()
+            .map(|label| label.name.as_str())
+            .filter(|name| name.trim() != *name)
+            .collect();
+        assert!(edged.is_empty(), "names with a space at an edge: {edged:?}");
+    }
+
     #[test]
     fn bundled_dotcell_labels_present_on_both_networks() {
         let labels = super::bundled::script_labels();
