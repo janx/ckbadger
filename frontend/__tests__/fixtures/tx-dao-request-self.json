@@ -45,7 +45,10 @@
         "pubkeyHash": "0x24e79141f76f8243f505c05f1b4f83013516a550",
         "subType": "0x0001"
       },
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "previousOutput": {
@@ -97,7 +100,11 @@
         "pubkeyHash": "0x24e79141f76f8243f505c05f1b4f83013516a550",
         "subType": "0x0001"
       },
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "20011284"
+      }
     },
     {
       "display": null,

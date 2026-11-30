@@ -41,7 +41,10 @@
       "cellType": "nervos-dao",
       "display": null,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "previousOutput": {
@@ -65,7 +68,10 @@
       "cellType": "nervos-dao",
       "display": null,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "previousOutput": {
@@ -89,7 +95,10 @@
       "cellType": "nervos-dao",
       "display": null,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "previousOutput": {
@@ -113,7 +122,10 @@
       "cellType": "nervos-dao",
       "display": null,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "previousOutput": {
@@ -137,7 +149,10 @@
       "cellType": "nervos-dao",
       "display": null,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "previousOutput": {
@@ -161,7 +176,10 @@
       "cellType": "nervos-dao",
       "display": null,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "previousOutput": {
@@ -185,7 +203,10 @@
       "cellType": "nervos-dao",
       "display": null,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "previousOutput": {
@@ -273,7 +294,11 @@
       "consumedByTx": "0xc5e0032f871167135b60399c43eaab35667677a7dbdac1c45d8022f4fa380daf",
       "isChange": false,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "14852820"
+      }
     },
     {
       "display": null,
@@ -295,7 +320,11 @@
       "consumedByTx": "0xc5e0032f871167135b60399c43eaab35667677a7dbdac1c45d8022f4fa380daf",
       "isChange": false,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "14865523"
+      }
     },
     {
       "display": null,
@@ -317,7 +346,11 @@
       "consumedByTx": "0xc5e0032f871167135b60399c43eaab35667677a7dbdac1c45d8022f4fa380daf",
       "isChange": false,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "17015831"
+      }
     },
     {
       "display": null,
@@ -339,7 +372,11 @@
       "consumedByTx": "0xc5e0032f871167135b60399c43eaab35667677a7dbdac1c45d8022f4fa380daf",
       "isChange": false,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "17015831"
+      }
     },
     {
       "display": null,
@@ -361,7 +398,11 @@
       "consumedByTx": "0xc5e0032f871167135b60399c43eaab35667677a7dbdac1c45d8022f4fa380daf",
       "isChange": false,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "17015831"
+      }
     },
     {
       "display": null,
@@ -383,7 +424,11 @@
       "consumedByTx": "0xc5e0032f871167135b60399c43eaab35667677a7dbdac1c45d8022f4fa380daf",
       "isChange": false,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "17015831"
+      }
     },
     {
       "display": null,
@@ -405,7 +450,11 @@
       "consumedByTx": "0xc5e0032f871167135b60399c43eaab35667677a7dbdac1c45d8022f4fa380daf",
       "isChange": false,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "17015831"
+      }
     },
     {
       "display": null,

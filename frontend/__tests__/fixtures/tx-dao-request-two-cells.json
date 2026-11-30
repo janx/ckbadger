@@ -45,7 +45,10 @@
         "pubkeyHash": "0x02f63f5b06733e052117e3f702278165231bcc62",
         "subType": "0x0001"
       },
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "previousOutput": {
@@ -73,7 +76,10 @@
         "pubkeyHash": "0x02f63f5b06733e052117e3f702278165231bcc62",
         "subType": "0x0001"
       },
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "previousOutput": {
@@ -125,7 +131,11 @@
         "pubkeyHash": "0x02f63f5b06733e052117e3f702278165231bcc62",
         "subType": "0x0001"
       },
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "14434696"
+      }
     },
     {
       "display": null,
@@ -151,7 +161,11 @@
         "pubkeyHash": "0x02f63f5b06733e052117e3f702278165231bcc62",
         "subType": "0x0001"
       },
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "14325357"
+      }
     },
     {
       "display": null,

@@ -477,7 +477,10 @@
         "pubkeyHash": "0x86d1a437cb7a28553b9c9713455ac24080edda84",
         "subType": "0x0001"
       },
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     }
   ],
   "scriptGroups": [

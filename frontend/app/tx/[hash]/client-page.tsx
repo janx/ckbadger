@@ -35,7 +35,7 @@ import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import {
   daoStepOwners,
   nervosDaoDeposits,
-  type ConsumedCell,
+  type TxCells,
   flowKey,
   onlyFeeMoved,
   txFlows,
@@ -147,6 +147,17 @@ function required<T>(value: T | null | undefined, hash: string, field: string): 
   if (value === null || value === undefined)
     throw new Error(`Transaction ${hash} missing required field "${field}"`);
   return value;
+}
+/**
+ * The cells a transaction consumed and created as its detail states them, for the model's Nervos
+ * DAO pairing (`txFlows`): read where an activity is drawn, inside the part that says a fault in its
+ * own place (`readable`, `readPart`), so a detail without them is that part's error, not the page's.
+ */
+function txCells(tx: TransactionDetail, hash: string): TxCells {
+  return {
+    inputs: required(tx.inputs, hash, 'inputs'),
+    outputs: required(tx.outputs, hash, 'outputs'),
+  };
 }
 function indexParam(value: string | null): number | null {
   if (value === null) return null;
@@ -495,16 +506,16 @@ function TxSummary({
   activity,
   fee,
   compensation,
-  inputs,
+  cells,
 }: {
   activity: GlobalActivity;
   fee: string;
   compensation: bigint | null;
-  /** The cells the transaction consumed (`txFlows` reads its withdrawal requests'). */
-  inputs: readonly ConsumedCell[];
+  /** The cells the transaction consumed and created (`txFlows` pairs its withdrawal requests). */
+  cells: TxCells;
 }) {
   const items = txMovements(activity);
-  const flows = txFlows({ hash: activity.txHash, activity, fee, compensation, inputs });
+  const flows = txFlows({ hash: activity.txHash, activity, fee, compensation, cells });
   const feeOnly = onlyFeeMoved(activity, flows);
   // the CKB leg beside the items (lane P1, third round; review p-logic-chain NOTE 2: an NFT sale
   // said the NFT and not the payment): where an item moved, the CKB that reached parties is said
@@ -1239,7 +1250,7 @@ export default function TransactionDetailPage() {
           activity,
           fee: tx.fee,
           compensation: compensation ?? null,
-          inputs: required(tx.inputs, hash, 'inputs'),
+          cells: txCells(tx, hash),
         })
       )
     ).value === true;
@@ -1422,7 +1433,7 @@ export default function TransactionDetailPage() {
         activity={activity}
         fee={tx.fee}
         compensation={compensation ?? null}
-        inputs={required(tx.inputs, hash, 'inputs')}
+        cells={txCells(tx, hash)}
       />
     ))
   );
@@ -1721,7 +1732,7 @@ export default function TransactionDetailPage() {
                   activity={activity}
                   fee={tx.fee}
                   compensation={compensation ?? null}
-                  inputs={required(tx.inputs, hash, 'inputs')}
+                  cells={txCells(tx, hash)}
                   onHover={(h) => setHover(h ? { t: 'cells', ids: flowCells(h) } : null)}
                 />
               ))}

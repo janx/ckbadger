@@ -25,9 +25,9 @@ import {
   onlyTheFeeChangedHands,
   sideWeights,
   txFlows,
-  type ConsumedCell,
   type FlowAsset,
   type FlowEnd,
+  type TxCells,
   type TxFlow,
 } from '@/lib/tx-flows';
 import { cn } from '@/lib/utils';
@@ -268,8 +268,8 @@ function terminalWords(end: FlowEnd): { who: string; role: string } {
  * Where a deposit's CKB is (lane W, board 8 ask 1: "in a Nervos DAO cell it still holds"): in its
  * holder's Nervos DAO cells, counted, which the holder "still" holds where the CKB was its own
  * before (`FlowEnd` `still`: it alone gave what the transaction moved), and "holds" otherwise. A
- * withdrawal request's CKB the same (lane J6): "still" where the holder's own consumed deposit
- * cells held as much.
+ * withdrawal request's CKB the same (lane J6): "still" where the DAO paired each of its request
+ * cells with a deposit cell of its own (`sources`).
  */
 function depositWords(end: Extract<FlowEnd, { t: 'deposit' | 'request' }>): string {
   return `in ${daoCells(end.cells)} it ${end.still ? 'still holds' : 'holds'}`;
@@ -549,10 +549,11 @@ function flowName(
       throw new Error('a Nervos DAO withdrawal requests’ flow with no party on a side');
     const cells = daoCells(ends.reduce((n, e) => n + e.cells, 0));
     const [one] = ends;
+    // whose deposit cells became them is the DAO's pairing (each end's `sources`, `still`)
     const held =
       ends.length === 1
         ? `${cells} ${one.still ? 'it still holds' : givers.includes(one.party) ? 'one of them holds' : 'another party holds'}`
-        : ends.every((e) => e.still) && ends.length === givers.length
+        : ends.every((e) => e.still)
           ? `${cells} they still hold`
           : `${cells} of ${formatCount(ends.length, 'party', 'parties')}`;
     return `CKB from ${formatCount(givers.length, 'party', 'parties')} to ${held}, ${ASKED_TO_WITHDRAW}`;
@@ -596,9 +597,10 @@ function flowName(
  *   the lede's that made the number three places on tx-dao-deposit);
  * - the giver of a withdrawal request's flow whose amount a holder's end states (lane J6: board
  *   14's proposal names the party alone there): the one giver of the flow's one holder, and a giver
- *   that holds the request cells its own deposit cells became, as much as they held (two holders
- *   each asking its own deposit stated each amount at both ends, a third place with the lede's);
- *   a giver whose CKB went to others states its part;
+ *   that holds the request cells its own deposit cells became, by the DAO's pairing, and no other's,
+ *   as much as they held (two holders each asking its own deposit stated each amount at both ends,
+ *   a third place with the lede's); a giver whose CKB went to others states its part (a swap of
+ *   equal deposits states both);
  * - the payers of a flow that carries the fee alone, unless the fee is the only thing that changed
  *   hands in the transaction (`onlyTheFeeChangedHands`, the owner's ruling as worded; READ-W W8: a
  *   deposit into another lock's cell changed hands, and its fee's figure is the strip's alone).
@@ -617,7 +619,9 @@ function statesAmount(
     // 62-holder request said "57 more parties · 32,039 CKB" on both sides)
     const atItsCell = (e: FlowEnd): boolean =>
       e.t === 'party'
-        ? flow.to.some((r) => r.t === 'request' && r.party === e.party && r.amount === e.amount)
+        ? flow.to.some(
+            (r) => r.t === 'request' && r.party === e.party && r.still && r.amount === e.amount
+          )
         : e.t === 'more' && e.ends.every(atItsCell);
     return !atItsCell(end);
   }
@@ -1018,21 +1022,24 @@ export function WhatMoved({
   activity,
   fee,
   compensation,
-  inputs,
+  cells,
   onHover,
 }: {
   hash: string;
   activity: GlobalActivity;
   fee: string;
   compensation: bigint | null;
-  /** The cells the transaction consumed, as its detail states them (`txFlows` reads its requests'). */
-  inputs: readonly ConsumedCell[];
+  /**
+   * The cells the transaction consumed and created, as its detail states them (`txFlows` pairs its
+   * withdrawal requests by them, the DAO's own pairing).
+   */
+  cells: TxCells;
   onHover?: (hover: WhatMovedHover | null) => void;
 }) {
   const [ref, width] = useElementWidth<HTMLDivElement>(1);
   // the parties' ids at the row size, tight only below sm, as the strips write them
   const size = useTightBelowSm();
-  const flows = txFlows({ hash, activity, fee, compensation, inputs });
+  const flows = txFlows({ hash, activity, fee, compensation, cells });
   // the one end of each party that carries its Nervos DAO steps (lane W)
   const stepsOf = stepsAt(hash, activity, flows);
   // whether the fee is the only thing that changed hands: then its payer's end keeps its figure

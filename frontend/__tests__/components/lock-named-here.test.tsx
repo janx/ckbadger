@@ -277,7 +277,13 @@ describe('a place that may name no lock leaves the part out', () => {
     // a transfer makes no Nervos DAO withdrawal request: What moved reads none of its consumed
     // cells (lane J6)
     const { container } = render(
-      <WhatMoved hash={a.txHash} activity={a} fee="8888" compensation={null} inputs={[]} />
+      <WhatMoved
+        hash={a.txHash}
+        activity={a}
+        fee="8888"
+        compensation={null}
+        cells={{ inputs: [], outputs: [] }}
+      />
     );
     // a span with no content that is not a mark (the ribbon's 4 px swatch is aria-hidden)
     const empty = [...container.querySelectorAll('[data-flow-end="party"] span')].filter(

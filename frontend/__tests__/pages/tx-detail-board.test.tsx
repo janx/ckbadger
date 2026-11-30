@@ -1180,7 +1180,10 @@ describe('Transaction variants (D4)', () => {
     // Re-pinned on purpose (lane J6, board 14 ask 6): the request is no step line; it is drawn as
     // what it is, from the holder of the deposit cell it consumed through the Nervos DAO to the
     // holder of its request cell, its amount at the cell. The transaction states both cells (the
-    // model reads whose deposit cell a request consumed off the consumed cells); the lede is main's
+    // model reads whose deposit cell a request consumed off the consumed cells); the lede is main's.
+    // Re-pinned on purpose (lane J6 second fix round): each Nervos DAO cell states its phase, as the
+    // API answers it (`daoPhase`), and the model pairs the deposit at input 1 with the request at
+    // output 1 by it
     it('a withdrawal request', async () => {
       const tx = self(
         'withdraw_request',
@@ -1201,6 +1204,7 @@ describe('Transaction variants (D4)', () => {
         lock: addressScript(owner),
         type: daoType,
         address: owner,
+        daoPhase: { phase: 'deposit' },
       });
       tx.outputs!.push({
         ...daoCell,
@@ -1210,6 +1214,7 @@ describe('Transaction variants (D4)', () => {
         lock: addressScript(owner),
         type: daoType,
         address: owner,
+        daoPhase: { phase: 'withdrawing', depositBlock: '19695550' },
       });
       tx.inputsCount = 2;
       tx.outputsCount = 2;

@@ -41,7 +41,10 @@
       "cellType": "nervos-dao",
       "display": null,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "previousOutput": {
@@ -65,7 +68,10 @@
       "cellType": "nervos-dao",
       "display": null,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "previousOutput": {
@@ -89,7 +95,10 @@
       "cellType": "nervos-dao",
       "display": null,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "previousOutput": {
@@ -265,7 +274,11 @@
       "cellType": "nervos-dao",
       "display": null,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "17015831"
+      }
     },
     {
       "previousOutput": {
@@ -289,7 +302,11 @@
       "cellType": "nervos-dao",
       "display": null,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "17015831"
+      }
     },
     {
       "previousOutput": {
@@ -313,7 +330,11 @@
       "cellType": "nervos-dao",
       "display": null,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "17015831"
+      }
     },
     {
       "previousOutput": {
@@ -337,7 +358,11 @@
       "cellType": "nervos-dao",
       "display": null,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "17015831"
+      }
     },
     {
       "previousOutput": {
@@ -361,7 +386,11 @@
       "cellType": "nervos-dao",
       "display": null,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "17015831"
+      }
     },
     {
       "previousOutput": {
@@ -385,7 +414,11 @@
       "cellType": "nervos-dao",
       "display": null,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "14865523"
+      }
     },
     {
       "previousOutput": {
@@ -409,7 +442,11 @@
       "cellType": "nervos-dao",
       "display": null,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "14852820"
+      }
     },
     {
       "previousOutput": {
@@ -629,7 +666,11 @@
       "consumedByTx": "0x859c8a0657b1adabe7c09c7a8df20bac5f9f37ab32dce4713990be55b6838831",
       "isChange": false,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "17035076"
+      }
     },
     {
       "display": null,
@@ -651,7 +692,11 @@
       "consumedByTx": "0x859c8a0657b1adabe7c09c7a8df20bac5f9f37ab32dce4713990be55b6838831",
       "isChange": false,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "17035076"
+      }
     },
     {
       "display": null,
@@ -673,7 +718,11 @@
       "consumedByTx": "0x859c8a0657b1adabe7c09c7a8df20bac5f9f37ab32dce4713990be55b6838831",
       "isChange": false,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "17035076"
+      }
     },
     {
       "display": null,

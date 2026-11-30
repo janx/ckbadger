@@ -41,7 +41,10 @@
       "cellType": "nervos-dao",
       "display": null,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "deposit"
+      }
     },
     {
       "previousOutput": {
@@ -127,7 +130,11 @@
       "consumedByTx": "0x6477f3f9e99fd3e706543ca2e66d0fd6489468f403fad90c712fede95e0617d9",
       "isChange": false,
       "lockArgsDecoded": null,
-      "lockArgsDecodeError": null
+      "lockArgsDecodeError": null,
+      "daoPhase": {
+        "phase": "withdrawing",
+        "depositBlock": "19006460"
+      }
     },
     {
       "display": null,
