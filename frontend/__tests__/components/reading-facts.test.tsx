@@ -740,3 +740,110 @@ describe('ProseFact: prose in a run flows as a paragraph', () => {
     expect(container.querySelector('[data-separator], [data-fact-hold]')).toBeNull();
   });
 });
+
+// lane C6's second fix round, T5 (READ-C6-FIX): a run drops the mark of a child a CONDITION left
+// out (`false`, `null`, `undefined`); an empty STRING is a value that came back empty: its slot
+// keeps its dot, as main drew it, so the values after it stay under their labels ("Name · symbol ·
+// decimals" over " · SYM · 8", never "SYM · 8")
+describe('Facts: an empty value keeps its dot', () => {
+  const read = (el: Element) => el.textContent!.replace(/ /g, ' ').replace(/\s+/g, ' ');
+  it.each([
+    ['first', ['', 'SYM', '8'], ' · SYM · 8'],
+    ['middle', ['Name', '', '8'], 'Name · · 8'],
+    ['last', ['Name', 'SYM', ''], 'Name · SYM ·'],
+  ])('keeps the dot of an empty %s value', (_, [a, b, c], text) => {
+    const { container } = render(
+      <p>
+        <Facts>
+          {a}
+          <Separator /> {b}
+          <Separator /> {c}
+        </Facts>
+      </p>
+    );
+    expect(read(container)).toBe(text);
+    // no line opens with the dot of an empty value: it is held to what stands before it
+    for (const box of container.querySelectorAll('[data-fact]'))
+      expect(box.textContent!.trimStart().startsWith('·')).toBe(false);
+  });
+
+  it('still drops a child a condition left out, with its dot', () => {
+    const { container } = render(
+      <p>
+        <Facts>
+          Name
+          {false && (
+            <>
+              <Separator /> SYM
+            </>
+          )}
+          <Separator /> {null}
+          <Separator /> 8
+        </Facts>
+      </p>
+    );
+    expect(read(container)).toBe('Name · 8');
+  });
+});
+
+// lane C6's second fix round, T6 (READ-C6-FIX): a run's pieces keep their identity whatever a
+// condition adds or removes around them (before, after, inside the same item; `factList` growing
+// at either end), so no link is remounted, and no focus lost, when data arrives
+describe('Facts: a piece keeps its node when a condition changes the run', () => {
+  const Run = ({
+    before,
+    inside,
+    after,
+  }: {
+    before?: boolean;
+    inside?: boolean;
+    after?: boolean;
+  }) => (
+    <p>
+      <Facts>
+        {before && (
+          <>
+            ahead
+            <Separator />{' '}
+          </>
+        )}
+        {inside && <>#1 → </>}
+        <a href="#b">#2</a>
+        {after && (
+          <>
+            <Separator /> later
+          </>
+        )}
+      </Facts>
+    </p>
+  );
+  it.each([
+    ['a piece joins its item before it (the lifecycle’s proposal block)', { inside: true }],
+    ['an item joins before it', { before: true }],
+    ['an item joins after it', { after: true }],
+    ['all three', { before: true, inside: true, after: true }],
+  ])('keeps the link when %s', (_, change) => {
+    const { container, rerender } = render(<Run />);
+    const link = container.querySelector('a')!;
+    link.focus();
+    rerender(<Run {...change} />);
+    expect(container.querySelector('a')).toBe(link);
+    expect(document.activeElement).toBe(link);
+    rerender(<Run />);
+    expect(container.querySelector('a')).toBe(link);
+  });
+
+  it('keeps an element of a list when the list grows at either end', () => {
+    const link = (
+      <a key="l" href="#x">
+        x
+      </a>
+    );
+    const { container, rerender } = render(<p>{factList([link])}</p>);
+    const node = container.querySelector('a')!;
+    rerender(<p>{factList(['first', link])}</p>);
+    expect(container.querySelector('a')).toBe(node);
+    rerender(<p>{factList(['first', link, 'last'])}</p>);
+    expect(container.querySelector('a')).toBe(node);
+  });
+});

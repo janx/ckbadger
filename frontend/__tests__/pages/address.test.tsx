@@ -2184,7 +2184,9 @@ describe('Address · consistency round (C13, C14)', () => {
     render(<AddressDetailPage />);
     await loaded();
     const holdings = screen.getByRole('heading', { name: 'Holdings' }).closest('section')!;
-    expect(within(holdings).getByText('no tokens')).toHaveAttribute('data-prompt-note');
+    // re-pinned (lane C6's second fix round, T6): a list keeps its wrapper at every count, so the
+    // words stand in its one item's box inside the note
+    expect(within(holdings).getByText('no tokens').closest('[data-prompt-note]')).not.toBeNull();
     expect(holdings.textContent!.match(/no tokens|nothing in tokens/g)).toHaveLength(1);
     expect(
       within(document.querySelector<HTMLElement>('[data-space-legend]')!).getByText('Tokens')

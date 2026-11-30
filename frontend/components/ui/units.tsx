@@ -749,7 +749,8 @@ function boxes(
   drawn: readonly ReactNode[],
   emit: Emit,
   stable = false,
-  prose: readonly boolean[] = []
+  prose: readonly boolean[] = [],
+  keys?: readonly string[]
 ): ReactNode {
   // one item has no boundary: its words as they are, with no wrapper and no box; but a run a
   // condition may grow (`stable`) keeps its wrapper and its boxes at every count, one item's box
@@ -759,7 +760,9 @@ function boxes(
   return (
     <span data-facts="" className="[text-decoration:inherit]">
       {drawn.map((item, i) => (
-        <Fragment key={i}>
+        // an item keyed by its own (`Facts`: its last element), so an item a condition adds before
+        // it does not take its node (lane C6's second fix round, T6)
+        <Fragment key={keys?.[i] ?? i}>
           {i > 0 && emit(' ')}
           {/* a prose item flows as text, no box (`ProseFact`) */}
           <span
@@ -808,11 +811,18 @@ function drawItems(items: readonly Item[], emit: Emit, keep = false): ReactNode 
   // own, held to its last character, so no line opens with it
   const closes: string[] = [];
   const shown: Item[] = [];
+  // an item's key: its element's own, else its place in the list (lane C6's second fix round, T6:
+  // a list growing at either end keeps an element's node)
+  const keys: string[] = [];
+  const keyOf = (item: Item, i: number) =>
+    isValidElement(item) && item.key !== null ? `k${item.key}` : `${i}`;
   // empty facts the string opens with: their words and their dots before the run, each dot held
   // to what stands before the string (`heldMark`), as a string's leading mark is
   const opening: ReactNode[] = [];
   let first = 0;
-  while (keep && first < items.length - 1 && empty(items[first])) {
+  // a list given in code keeps the dot of an empty value as a string does (T5): only a condition's
+  // leftover (`false`, `null`, `undefined`) is no item
+  while (first < items.length - 1 && empty(items[first])) {
     opening.push(
       emit(items[first] as string, `w-${first}`),
       heldMark('', '·', `o-${first}`, false, emit),
@@ -822,16 +832,17 @@ function drawItems(items: readonly Item[], emit: Emit, keep = false): ReactNode 
   }
   items.slice(first).forEach((item, at) => {
     const i = at + first;
-    if (keep && at > 0 && i < items.length - 1 && empty(item)) {
+    if (item === null || item === undefined || item === false) return;
+    if (at > 0 && i < items.length - 1 && empty(item) && shown.length > 0) {
       closes[closes.length - 1] += ` ${item as string} ·`;
       return;
     }
-    if (!keep && empty(item)) return;
     shown.push(item);
     closes.push('·');
+    keys.push(keyOf(item, i));
   });
   const end = shown.length - 1;
-  const trailing = keep && end > 0 && empty(shown[end]);
+  const trailing = end > 0 && empty(shown[end]);
   const lead = keep ? edgeSpace(shown[0], 'start') : '';
   const trail = !keep ? '' : trailing ? ` ${shown[end] as string}` : edgeSpace(shown[end], 'end');
   const trimmed = shown.map((item, i) =>
@@ -848,9 +859,12 @@ function drawItems(items: readonly Item[], emit: Emit, keep = false): ReactNode 
   const drawn = trimmed.map((item, i) =>
     drawItem(item, i < end ? markOf(closes[i], emit) : undefined, emit)
   );
-  const drawnShown = keep ? drawn.filter((_, i) => !empty(shown[i])) : drawn;
-  const proseShown = (keep ? trimmed.filter((_, i) => !empty(shown[i])) : trimmed).map(isProse);
-  const run = edged(lead, boxes(drawnShown, emit, false, proseShown), trail);
+  const drawnShown = drawn.filter((_, i) => !empty(shown[i]));
+  const proseShown = trimmed.filter((_, i) => !empty(shown[i])).map(isProse);
+  const keysShown = keys.filter((_, i) => !empty(shown[i]));
+  // a list given in code keeps its wrapper at every count, one item's box inline, so a list that
+  // grows from one item keeps that item's node (T6); a string's run is its words alone
+  const run = edged(lead, boxes(drawnShown, emit, !keep, proseShown, keysShown), trail);
   return opening.length === 0 ? (
     run
   ) : (
@@ -922,10 +936,12 @@ interface FactsProps {
   close?: ReactNode;
 }
 export function Facts({ children, close: closeLast }: FactsProps) {
-  const items: ReactNode[][] = [[]];
+  type Piece = { node: ReactNode; key: string; empty?: true };
+  const items: Piece[][] = [[]];
   const marks: ReactNode[] = [];
   const leftOut = { any: false };
-  for (const piece of flatten(children, [], leftOut)) {
+  for (const given of keyed(children, '', leftOut)) {
+    const { node: piece, key } = given;
     if (isValidElement(piece) && piece.type === Separator) {
       marks.push((piece.props as { mark?: ReactNode }).mark ?? '·');
       items.push([]);
@@ -935,21 +951,54 @@ export function Facts({ children, close: closeLast }: FactsProps) {
           marks.push('·');
           items.push([]);
         }
-        items[items.length - 1].push(part);
+        items[items.length - 1].push({ node: part, key: `${key}/${k}` });
       });
-    } else items[items.length - 1].push(piece);
+    } else items[items.length - 1].push(given);
   }
-  const kept: { pieces: ReactNode[]; mark: ReactNode; at: number; lead: string; trail: string }[] =
-    [];
+  type Kept = {
+    pieces: Piece[];
+    mark: ReactNode;
+    at: number;
+    lead: string;
+    trail: string;
+    /** An empty value after it, the run's last: it closes with its mark all the same (T5). */
+    closes?: true;
+  };
+  const kept: Kept[] = [];
+  // the marks of empty values (an empty string, a value that came back empty; lane C6's second fix
+  // round, T5): an empty value keeps its dot, held to what stands before it, so the values after it
+  // stay under their labels; a child a condition left out is dropped with its mark, as before
+  const opening: ReactNode[] = [];
   items.forEach((item, i) => {
-    const pieces = [...item];
+    const pieces = item.map((p) => ({ ...p }));
     const end = pieces.length - 1;
-    const lead = edgeSpace(pieces[0], 'start');
-    const trail = edgeSpace(pieces[end], 'end');
-    if (typeof pieces[0] === 'string') pieces[0] = pieces[0].trimStart();
-    if (typeof pieces[end] === 'string') pieces[end] = (pieces[end] as string).trimEnd();
-    const shown = pieces.filter((p) => p !== '');
-    if (shown.length > 0) kept.push({ pieces: shown, mark: marks[i] ?? '·', at: i, lead, trail });
+    const lead = edgeSpace(pieces[0]?.node, 'start');
+    const trail = edgeSpace(pieces[end]?.node, 'end');
+    if (typeof pieces[0]?.node === 'string') pieces[0].node = pieces[0].node.trimStart();
+    if (typeof pieces[end]?.node === 'string')
+      pieces[end].node = (pieces[end].node as string).trimEnd();
+    const shown = pieces.filter((p) => p.node !== '');
+    if (shown.length > 0) {
+      kept.push({ pieces: shown, mark: marks[i] ?? '·', at: i, lead, trail });
+      return;
+    }
+    // an item of nothing but an empty value keeps its mark (a mark it has: not the run's last)
+    if (!item.some((p) => p.empty === true)) return;
+    const mark = marks[i];
+    if (mark === undefined) {
+      // the run's last: the mark before it is the dot of the item it follows
+      if (kept.length > 0) kept[kept.length - 1].closes = true;
+      return;
+    }
+    if (kept.length === 0) opening.push(heldMark('', mark, `empty-${i}`), ' ');
+    else {
+      const before = kept[kept.length - 1];
+      before.mark = (
+        <>
+          {before.mark} {mark}
+        </>
+      );
+    }
   });
   // the run's own ends: its first item's opening space and its last one's closing space, where
   // those items are drawn (a space next to a mark dropped with its item is the mark's, not the run's)
@@ -957,30 +1006,72 @@ export function Facts({ children, close: closeLast }: FactsProps) {
   const last = kept[kept.length - 1];
   const lead = first?.at === 0 ? first.lead : '';
   const trail = last?.at === items.length - 1 ? last.trail : '';
+  // each piece keyed by its place among the children the run was given (a condition's empty slot
+  // keeps its place), each item by its last element, else its first piece: a piece keeps its node
+  // whatever a condition adds or removes around it (lane C6's second fix round, T6)
+  const keyOf = (pieces: Piece[]) =>
+    [...pieces].reverse().find((p) => isValidElement(p.node))?.key ?? pieces[0].key;
   const run = boxes(
-    kept.map(({ pieces, mark }, i) => {
-      const close = i < kept.length - 1 ? mark : closeLast;
-      if (pieces.length === 1) return drawItem(pieces[0] as Item, close, TEXT);
-      const last = pieces.length - 1;
+    kept.map(({ pieces, mark, closes }, i) => {
+      const close = i < kept.length - 1 || closes ? mark : closeLast;
+      const end = pieces.length - 1;
       return pieces.map((p, k) => (
-        <Fragment key={k}>
-          {k < last
-            ? typeof p === 'string'
-              ? unitText(p)
-              : p
-            : typeof p === 'string'
-              ? drawParts(readParts(p), close)
-              : close === undefined
-                ? p
-                : closedBy(p, close)}
+        <Fragment key={p.key}>
+          {pieces.length === 1
+            ? drawItem(p.node as Item, close, TEXT)
+            : k < end
+              ? typeof p.node === 'string'
+                ? unitText(p.node)
+                : p.node
+              : typeof p.node === 'string'
+                ? drawParts(readParts(p.node), close)
+                : close === undefined
+                  ? p.node
+                  : closedBy(p.node, close)}
         </Fragment>
       ));
     }),
     TEXT,
-    leftOut.any,
-    kept.map(({ pieces }) => pieces.length === 1 && isProse(pieces[0]))
+    leftOut.any || opening.length > 0,
+    kept.map(({ pieces }) => pieces.length === 1 && isProse(pieces[0].node)),
+    kept.map(({ pieces }) => keyOf(pieces))
   );
-  return edged(lead, run, trail);
+  const drawn = edged(lead, run, trail);
+  return opening.length === 0 ? (
+    drawn
+  ) : (
+    <>
+      {opening}
+      {drawn}
+    </>
+  );
+}
+
+/**
+ * A run's children opened (arrays, fragments), each piece with its key: its place among the
+ * children the run was given, a child a condition left out keeping its place (`{x && …}` is a slot
+ * of its own), so a piece's key does not change when a condition before it changes (lane C6's
+ * second fix round, T6). An empty string is kept, marked, a value that came back empty (T5); a
+ * condition's leftover is not.
+ */
+function keyed(
+  node: ReactNode,
+  path: string,
+  leftOut: { any: boolean }
+): { node: ReactNode; key: string; empty?: true }[] {
+  if (node === null || node === undefined || typeof node === 'boolean') {
+    leftOut.any = true;
+    return [];
+  }
+  if (node === '') return [{ node: '', key: path, empty: true }];
+  if (Array.isArray(node))
+    return node.flatMap((child, i) => {
+      const own = isValidElement(child) && child.key !== null ? `k${child.key}` : `${i}`;
+      return keyed(child, `${path}.${own}`, leftOut);
+    });
+  if (isValidElement(node) && node.type === Fragment)
+    return keyed((node.props as { children?: ReactNode }).children, `${path}:`, leftOut);
+  return [{ node, key: path === '' ? '.0' : path }];
 }
 
 /**

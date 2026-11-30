@@ -2036,16 +2036,16 @@ export function ActivityTitle({
           round: the page probe found the feed's headlines drawn raw) */}
       <Facts close={close}>
         {headline ?? activityHeadline(activity)}
-        {/* a row's count is the row's, never a condition that changes under it: given as a list,
-            so a headline of one fact with no count stays its words, with no wrapper */}
-        {(count === undefined ? [] : [count]).map((n) => (
+        {/* written plainly: a run keeps its pieces' nodes whatever a condition adds (lane C6's
+            second fix round, T6) */}
+        {count !== undefined && (
           // a part of the headline's link in the details' ink at rest, the link's ink under the
           // pointer and the keyboard's focus (`link-part`, app/globals.css; READ-L3-2 M4)
-          <span key="count" data-role="headline-count" className={cn(DETAIL, 'link-part')}>
+          <span data-role="headline-count" className={cn(DETAIL, 'link-part')}>
             {/* held to the headline's last word by the one helper (wave A's ask 5) */}
-            <HeldMark mark={`×${n}`} />
+            <HeldMark mark={`×${count}`} />
           </span>
-        ))}
+        )}
       </Facts>
     </>
   );
