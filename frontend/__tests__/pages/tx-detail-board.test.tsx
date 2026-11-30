@@ -1177,16 +1177,62 @@ describe('Transaction variants (D4)', () => {
       expect(screen.queryByRole('heading', { name: 'Balance changes' })).toBeNull();
     });
 
+    // Re-pinned on purpose (lane J6, board 14 ask 6): the request is no step line; it is drawn as
+    // what it is, from the holder of the deposit cell it consumed through the Nervos DAO to the
+    // holder of its request cell, its amount at the cell. The transaction states both cells (the
+    // model reads whose deposit cell a request consumed off the consumed cells); the lede is main's
     it('a withdrawal request', async () => {
-      self(
+      const tx = self(
         'withdraw_request',
         { capacity: '2605000000000', depositBlock: '19695550' },
         (fee) => `-${fee}`
       );
-      await expectStep(
-        `${row('r4p74p')} asked to withdraw a Nervos DAO deposit of 26,050 CKB, made at #19,695,550.`,
-        'Nervos DAO withdrawal request 26,050 CKB'
+      const owner = feedSamples.daoWithdrawRequest.participants[1].address!;
+      const daoType = {
+        codeHash: '0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e',
+        hashType: 'type',
+        args: '0x',
+      };
+      const daoCell = { capacity: '2605000000000', commonKnowledgeSize: '102', display: null };
+      tx.inputs!.push({
+        ...daoCell,
+        previousOutput: { txHash: `0x${'dd'.repeat(32)}`, index: 0 },
+        cellType: 'nervos-dao',
+        lock: addressScript(owner),
+        type: daoType,
+        address: owner,
+      });
+      tx.outputs!.push({
+        ...daoCell,
+        cellType: 'nervos-dao',
+        status: 'live',
+        isChange: false,
+        lock: addressScript(owner),
+        type: daoType,
+        address: owner,
+      });
+      tx.inputsCount = 2;
+      tx.outputsCount = 2;
+      tx.inputsCapacity = String(BigInt(tx.inputsCapacity!) + BigInt('2605000000000'));
+      tx.outputsCapacity = String(BigInt(tx.outputsCapacity!) + BigInt('2605000000000'));
+      render(<TransactionDetailPage />);
+      const summary = await screen.findByTestId('tx-summary');
+      expect(summary).toHaveTextContent(
+        `${row('r4p74p')} asked to withdraw a Nervos DAO deposit of 26,050 CKB, made at #19,695,550.`
       );
+      expect(summary).not.toHaveTextContent('Only the fee moved');
+      const moved = await screen.findByTestId('tx-what-moved');
+      const flow = moved.querySelector('[data-flow="dao-request"]')!;
+      expect(flow.querySelector('[data-flow-side="from"]')).toHaveTextContent(row('r4p74p'));
+      const cell = flow.querySelector('[data-flow-end="request"]')!;
+      expect(cell).toHaveTextContent(row('r4p74p'));
+      expect(cell).toHaveTextContent('26,050 CKB');
+      expect(cell.querySelector('[data-request-words]')).toHaveTextContent(
+        /^in a Nervos DAO cell it still holds$/
+      );
+      expect(cell.querySelector('[data-request-asked]')).toHaveTextContent(/^asked to withdraw$/);
+      expect(moved.querySelector('[data-dao-step]')).toBeNull();
+      expect(screen.queryByRole('heading', { name: 'Balance changes' })).toBeNull();
     });
 
     it('a withdrawal', async () => {

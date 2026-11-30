@@ -16,6 +16,7 @@ import {
   ribbonWeight,
   sideWeights,
   txFlows,
+  type ConsumedCell,
   type FlowEnd,
   type TxFlow,
 } from '@/lib/tx-flows';
@@ -26,6 +27,11 @@ import zeroCompensation from '@/__tests__/fixtures/tx-dao-withdrawal-zero-compen
 
 const HASH = `0x${'91'.repeat(32)}`;
 const ICKB = `0x${'1c'.repeat(32)}`;
+/**
+ * The consumed cells of a row that makes no Nervos DAO withdrawal request: the model reads none of
+ * them (lane J6: a transaction's consumed cells are read for whose deposit cells a request consumed).
+ */
+const NO_REQUEST_INPUTS: ConsumedCell[] = [];
 
 function party(
   tail: string,
@@ -104,6 +110,7 @@ describe('txFlows', () => {
       ]),
       fee: '30698',
       compensation: null,
+      inputs: NO_REQUEST_INPUTS,
     });
     expect(flows.map((f) => f.key)).toEqual([`token:${ICKB}`, 'ckb']);
     // the asset is named by the first item delta met: the token's hash and symbol, no amount
@@ -135,6 +142,7 @@ describe('txFlows', () => {
       ]),
       fee: '10',
       compensation: null,
+      inputs: NO_REQUEST_INPUTS,
     });
     expect(flows).toHaveLength(1);
     expect(amounts(flows[0].from)).toEqual([
@@ -154,6 +162,7 @@ describe('txFlows', () => {
       activity: activity([party('aaaaaa', '-5', [token('-700')])]),
       fee: '5',
       compensation: null,
+      inputs: NO_REQUEST_INPUTS,
     });
     expect(amounts(burn[0].to)).toEqual([['burnt', 'burnt', '700']]);
     expect(burn[0].total).toBe(BigInt(700));
@@ -165,6 +174,7 @@ describe('txFlows', () => {
       ]),
       fee: '5',
       compensation: null,
+      inputs: NO_REQUEST_INPUTS,
     });
     expect(amounts(mint[0].from)).toEqual([
       ['minted', 'minted', '800'],
@@ -179,6 +189,7 @@ describe('txFlows', () => {
       activity: activity([party('aaaaaa', '-2605000000000'), party('bbbbbb', '2622530633229')]),
       fee: '936',
       compensation: BigInt('17530634165'),
+      inputs: NO_REQUEST_INPUTS,
     });
     expect(amounts(dao[0].from)).toEqual([
       ['compensation', 'compensation', '17530634165'],
@@ -201,6 +212,7 @@ describe('txFlows', () => {
       activity: { participants: GENESIS_DEP_GROUP_PARTICIPANTS, protocolActions: [] },
       fee: '0',
       compensation: null,
+      inputs: NO_REQUEST_INPUTS,
     });
     expect(flows).toHaveLength(1);
     expect(flows[0].key).toBe('ckb');
@@ -216,6 +228,7 @@ describe('txFlows', () => {
         activity: activity([party('aaaaaa', '-100'), party('bbbbbb', '95')]),
         fee: '1',
         compensation: null,
+        inputs: NO_REQUEST_INPUTS,
       })
     ).toThrow(`${HASH}: the CKB flow does not conserve: 100 shannons from the givers, 96`);
     expect(() =>
@@ -224,6 +237,7 @@ describe('txFlows', () => {
         activity: activity([party('aaaaaa', '1.5')]),
         fee: '0',
         compensation: null,
+        inputs: NO_REQUEST_INPUTS,
       })
     ).toThrow(`${HASH}: participant ckbDelta "1.5"`);
   });
@@ -241,6 +255,7 @@ describe('txFlows', () => {
       ]),
       fee: '30698',
       compensation: null,
+      inputs: NO_REQUEST_INPUTS,
     });
     // CKB: 0q3akl received 3,070,091,760,805 shannons; the miner's 30,698 are not a party's
     expect([swap[1].sent, swap[1].received]).toEqual([
@@ -256,6 +271,7 @@ describe('txFlows', () => {
       activity: activity([party('aaaaaa', '-5', [token('-700')])]),
       fee: '5',
       compensation: null,
+      inputs: NO_REQUEST_INPUTS,
     });
     expect([burn[0].sent, burn[0].received]).toEqual([BigInt(700), BigInt(0)]);
     const mint = txFlows({
@@ -266,6 +282,7 @@ describe('txFlows', () => {
       ]),
       fee: '5',
       compensation: null,
+      inputs: NO_REQUEST_INPUTS,
     });
     expect([mint[0].sent, mint[0].received]).toEqual([BigInt(100), BigInt(900)]);
     const dao = txFlows({
@@ -273,6 +290,7 @@ describe('txFlows', () => {
       activity: activity([party('aaaaaa', '-2605000000000'), party('bbbbbb', '2622530633229')]),
       fee: '936',
       compensation: BigInt('17530634165'),
+      inputs: NO_REQUEST_INPUTS,
     });
     expect([dao[0].sent, dao[0].received]).toEqual([
       BigInt('2605000000000'),
@@ -287,7 +305,10 @@ describe('txFlows', () => {
   it('tells a transaction that moved only its fee', () => {
     const only = (participants: WrittenParty[], fee: string, compensation: bigint | null) => {
       const a = activity(participants);
-      return onlyFeeMoved(a, txFlows({ hash: HASH, activity: a, fee, compensation }));
+      return onlyFeeMoved(
+        a,
+        txFlows({ hash: HASH, activity: a, fee, compensation, inputs: NO_REQUEST_INPUTS })
+      );
     };
     expect(only([party('aaaaaa', '-64119')], '64119', null)).toBe(true);
     expect(only([party('aaaaaa', '-60000'), party('bbbbbb', '-4119')], '64119', null)).toBe(true);
@@ -317,7 +338,9 @@ describe('txFlows', () => {
   // from the owner's own address leaves its one party −fee and no item, and it took a step: a
   // transaction that takes a protocol step did not move only its fee.
   // Re-pinned on purpose (lane W): the model reads a deposit's capacity and owner, which the
-  // indexer writes into every DAO action (`protocolActionMeta`); the steps here carried none
+  // indexer writes into every DAO action (`protocolActionMeta`); the steps here carried none.
+  // Re-pinned on purpose (lane J6): a request's consumed deposit cell is among the transaction's
+  // consumed cells, which the model reads for whose it was
   it('does not call a protocol step "only the fee"', () => {
     const META: Record<string, Record<string, string>> = {
       deposit: { capacity: '5000' },
@@ -336,8 +359,15 @@ describe('txFlows', () => {
           },
         ],
       };
+      const inputs =
+        action === 'withdraw_request'
+          ? [{ cellType: 'nervos-dao', capacity: '5000', address: owner.address }]
+          : NO_REQUEST_INPUTS;
       expect(
-        onlyFeeMoved(a, txFlows({ hash: HASH, activity: a, fee: '1000', compensation: null }))
+        onlyFeeMoved(
+          a,
+          txFlows({ hash: HASH, activity: a, fee: '1000', compensation: null, inputs })
+        )
       ).toBe(false);
     }
   });
@@ -370,6 +400,7 @@ describe('txFlows', () => {
       activity: deposit,
       fee: '1000',
       compensation: null,
+      inputs: NO_REQUEST_INPUTS,
     });
     expect(deposit.feePayer).not.toBeNull();
     expect(onlyFeeMoved(deposit, depositFlows)).toBe(false);
@@ -378,7 +409,13 @@ describe('txFlows', () => {
       ...activity([party('aaaaaa', '-600'), party('bbbbbb', '-400')]),
       feePayer: null,
     };
-    const sharedFlows = txFlows({ hash: HASH, activity: shared, fee: '1000', compensation: null });
+    const sharedFlows = txFlows({
+      hash: HASH,
+      activity: shared,
+      fee: '1000',
+      compensation: null,
+      inputs: NO_REQUEST_INPUTS,
+    });
     expect(shared.feePayer).toBeNull();
     expect(onlyFeeMoved(shared, sharedFlows)).toBe(true);
   });
@@ -495,16 +532,20 @@ describe('sideWeights: a ribbon’s weight never stands for a fee (closing P1-1)
   /** Each flow's weights, givers then receivers, and whether it reached no party, by its key. */
   const weighed = (participants: WrittenParty[], fee: string, compensation: bigint | null) =>
     Object.fromEntries(
-      txFlows({ hash: HASH, activity: activity(participants), fee, compensation }).map(
-        (flow: TxFlow) => [
-          flow.key.split(':')[0],
-          {
-            from: sideWeights(flow, flow.from),
-            to: sideWeights(flow, flow.to),
-            feeOnly: feeOnlyFlow(flow),
-          },
-        ]
-      )
+      txFlows({
+        hash: HASH,
+        activity: activity(participants),
+        fee,
+        compensation,
+        inputs: NO_REQUEST_INPUTS,
+      }).map((flow: TxFlow) => [
+        flow.key.split(':')[0],
+        {
+          from: sideWeights(flow, flow.from),
+          to: sideWeights(flow, flow.to),
+          feeOnly: feeOnlyFlow(flow),
+        },
+      ])
     );
   const FEE_ALONE = { from: [FEE_WEIGHT], to: [FEE_WEIGHT], feeOnly: true };
   const WHOLE_EACH_WAY = { from: [WHOLE], to: [WHOLE], feeOnly: false };
@@ -657,6 +698,7 @@ describe('sideWeights: a ribbon’s weight never stands for a fee (closing P1-1)
       activity: activity(payers),
       fee: String(payers.reduce((s, p) => s - Number(p.ckbDelta), 0)),
       compensation: null,
+      inputs: NO_REQUEST_INPUTS,
     });
     const folded = foldEnds(ckb.from, false);
     expect(folded.map((e) => e.t)).toEqual(['party', 'party', 'party', 'party', 'party', 'more']);
@@ -666,7 +708,13 @@ describe('sideWeights: a ribbon’s weight never stands for a fee (closing P1-1)
   // one decision: `onlyFeeMoved` reads the same "reached no party" as the figure's weights
   it('is the decision onlyFeeMoved reads for a transaction with no protocol step', () => {
     const a = activity([party('aaaaaa', '-60000'), party('bbbbbb', '-4119')]);
-    const flows = txFlows({ hash: HASH, activity: a, fee: '64119', compensation: null });
+    const flows = txFlows({
+      hash: HASH,
+      activity: a,
+      fee: '64119',
+      compensation: null,
+      inputs: NO_REQUEST_INPUTS,
+    });
     expect(feeOnlyFlow(flows[0])).toBe(true);
     expect(onlyFeeMoved(a, flows)).toBe(true);
     // READ-P P5 (a): and asks one thing more, held here: compensation that entered a flow which
@@ -679,6 +727,7 @@ describe('sideWeights: a ribbon’s weight never stands for a fee (closing P1-1)
       activity: claim,
       fee: '57275',
       compensation: BigInt(1540),
+      inputs: NO_REQUEST_INPUTS,
     });
     expect(feeOnlyFlow(claimFlows[0])).toBe(true);
     expect(onlyFeeMoved(claim, claimFlows)).toBe(false);
@@ -716,23 +765,28 @@ describe('daoStepsOf', () => {
     protocolActions: steps,
   });
   // Re-pinned on purpose (lane W): a deposit is drawn as what it is, its holder's deposit end in
-  // What moved (`txFlows`), so it is no line under its party; the withdrawal steps keep theirs
+  // What moved (`txFlows`), so it is no line under its party; the withdrawal steps keep theirs.
+  // Re-pinned on purpose (lane J6): a withdrawal request is drawn as what it is too, its holder's
+  // request end; the completed withdrawal is the one step left as a line
   it('names the steps a party owns, each with its own amount', () => {
-    expect(daoStepsOf(tx(step('withdraw_request', A)), { lockHash: A })).toEqual([
-      { words: 'Nervos DAO withdrawal request', capacity: BigInt('2605000000000') },
-    ]);
-    expect(daoStepsOf(tx(step('withdraw_request', A)), { lockHash: B })).toBeNull();
-    expect(daoStepsOf(tx(), { lockHash: A })).toBeNull();
-    expect(
-      daoStepsOf(tx(step('withdraw_complete', A), step('withdraw_request', A)), { lockHash: A })
-    ).toEqual([
+    expect(daoStepsOf(tx(step('withdraw_complete', A)), { lockHash: A })).toEqual([
       { words: 'Nervos DAO withdrawal', capacity: BigInt('2605000000000') },
-      { words: 'Nervos DAO withdrawal request', capacity: BigInt('2605000000000') },
     ]);
+    expect(daoStepsOf(tx(step('withdraw_complete', A)), { lockHash: B })).toBeNull();
+    expect(daoStepsOf(tx(), { lockHash: A })).toBeNull();
     // several steps of a kind: their count, and no total (the API states none, the page sums none)
     expect(
+      daoStepsOf(tx(step('withdraw_complete', A), step('withdraw_complete', A)), { lockHash: A })
+    ).toEqual([{ words: '2 Nervos DAO withdrawals', capacity: null }]);
+  });
+  it('says no withdrawal request as a line: its holder’s end draws it (lane J6)', () => {
+    expect(daoStepsOf(tx(step('withdraw_request', A)), { lockHash: A })).toBeNull();
+    expect(
       daoStepsOf(tx(step('withdraw_request', A), step('withdraw_request', A)), { lockHash: A })
-    ).toEqual([{ words: '2 Nervos DAO withdrawal requests', capacity: null }]);
+    ).toBeNull();
+    expect(
+      daoStepsOf(tx(step('withdraw_complete', A), step('withdraw_request', A)), { lockHash: A })
+    ).toEqual([{ words: 'Nervos DAO withdrawal', capacity: BigInt('2605000000000') }]);
   });
   it('says no deposit as a line: its holder’s end draws it (lane W)', () => {
     expect(daoStepsOf(tx(step('deposit', A)), { lockHash: A })).toBeNull();
@@ -826,6 +880,7 @@ describe('a Nervos DAO deposit drawn as what it is (lane W)', () => {
       activity: withDeposits(participants, deposits),
       fee,
       compensation: null,
+      inputs: NO_REQUEST_INPUTS,
     });
   /** An end as the test reads it: its kind, its party's tail, its amount; a deposit's cells and "still". */
   const ends = (side: readonly FlowEnd[]) =>
@@ -1033,11 +1088,15 @@ describe('a Nervos DAO deposit drawn as what it is (lane W)', () => {
     ]);
   });
 
-  it('leaves a withdrawal request and a withdrawal as they were (0xc68f5791…9648, 0x80d03b2d…53ff)', () => {
+  // Re-pinned on purpose (lane J6, board 14 ask 6): the withdrawal request is drawn in the
+  // deposit's shape now, a flow of its own from its deposit cell's holder to its request cell's;
+  // its CKB flow, the fee, is what it was. The withdrawal is as it was
+  it('leaves a withdrawal as it was, and a withdrawal request’s fee (0xc68f5791…9648, 0x80d03b2d…53ff)', () => {
+    const holder = party('0aa0b8', '-57308');
     const request = txFlows({
       hash: HASH,
       activity: withDeposits(
-        [party('0aa0b8', '-57308')],
+        [holder],
         [],
         [
           {
@@ -1054,8 +1113,17 @@ describe('a Nervos DAO deposit drawn as what it is (lane W)', () => {
       ),
       fee: '57308',
       compensation: null,
+      inputs: [{ cellType: 'nervos-dao', capacity: '100515000000000', address: holder.address }],
     });
     expect(drawn(request)).toEqual({
+      'dao-request': {
+        asset: 'dao-request',
+        from: [['party', '0aa0b8', '100515000000000']],
+        // this describe's reader writes a request's end by its kind (lane J6's own pins its party)
+        to: [['request', 'request', '100515000000000']],
+        whole: '100515000000000',
+        weights: [[WHOLE], [WHOLE]],
+      },
       ckb: {
         asset: 'ckb',
         from: [['party', '0aa0b8', '57308']],
@@ -1084,6 +1152,7 @@ describe('a Nervos DAO deposit drawn as what it is (lane W)', () => {
       ),
       fee: '936',
       compensation: BigInt('896220521063'),
+      inputs: NO_REQUEST_INPUTS,
     });
     expect(drawn(claim)).toEqual({
       ckb: {
@@ -1158,6 +1227,7 @@ describe('a Nervos DAO withdrawal that earned nothing (part A)', () => {
       activity: tx.activity,
       fee: tx.fee,
       compensation: BigInt(0),
+      inputs: NO_REQUEST_INPUTS,
     });
     expect(flows.map((f) => f.key)).toEqual(['ckb']);
     expect(amounts(flows[0].from)).toEqual([
@@ -1174,6 +1244,7 @@ describe('a Nervos DAO withdrawal that earned nothing (part A)', () => {
         activity: activity([party('aaaaaa', '-600')]),
         fee: '505',
         compensation: BigInt(-95),
+        inputs: NO_REQUEST_INPUTS,
       })
     ).toThrow(
       `${HASH}: the Nervos DAO withdrawals' compensation is -95 shannons, below zero (fee 505)`
@@ -1213,7 +1284,9 @@ describe('onlyTheFeeChangedHands: the fee’s figure stays at its payer only the
     ] as GlobalActivity['protocolActions'],
   });
   const only = (a: Pick<GlobalActivity, 'participants' | 'protocolActions'>, fee: string) =>
-    onlyTheFeeChangedHands(txFlows({ hash: HASH, activity: a, fee, compensation: null }));
+    onlyTheFeeChangedHands(
+      txFlows({ hash: HASH, activity: a, fee, compensation: null, inputs: NO_REQUEST_INPUTS })
+    );
 
   it('is so for a self-deposit (0x740b6cf3…14b1), a Spore minted to its minter (0x5386bf5a…4a6b) and one melted (0x70e8191c…1a69)', () => {
     expect(only(withDeposit([party('90cee5', '-82723')], '90cee5', '8600255327660'), '82723')).toBe(
@@ -1229,7 +1302,13 @@ describe('onlyTheFeeChangedHands: the fee’s figure stays at its payer only the
       'fd71c3',
       '12488774911815'
     );
-    const flows = txFlows({ hash: HASH, activity: other, fee: '2265', compensation: null });
+    const flows = txFlows({
+      hash: HASH,
+      activity: other,
+      fee: '2265',
+      compensation: null,
+      inputs: NO_REQUEST_INPUTS,
+    });
     // its CKB flow carries the fee alone, and the transaction changed hands all the same
     expect(feeOnlyFlow(flows[1])).toBe(true);
     expect(changedHands(flows[0])).toBe(true);
@@ -1243,5 +1322,473 @@ describe('onlyTheFeeChangedHands: the fee’s figure stays at its payer only the
         '47093'
       )
     ).toBe(false);
+  });
+});
+
+// Lane J6 (board 14 ask 6, ruled as recommended: "建议做"): a Nervos DAO withdrawal request drawn in
+// the deposit's shape. A request consumes a deposit cell and creates the request cell of the same
+// capacity (RFC-0023: the deposit spent at input i, its request at output i; the request's lock is
+// free, docs/DAO_CALCULATIONS.md), so its CKB is the consumed deposit cell's own: whose it was is on
+// chain, in the transaction's consumed cells, whoever paid the fee. The requests are a flow of their
+// own, from the holders of the deposit cells they consumed to the holders of the request cells; the
+// CKB flow carries what each party gave or got beside its Nervos DAO cells. Each case is one live
+// mainnet transaction (the lead's API :8193, 2026-11-30), its parties' changes, its DAO actions, its
+// consumed cells and its fee verbatim; a party's tail is the first six hex digits of its lock hash.
+describe('a Nervos DAO withdrawal request drawn as what it is (lane J6)', () => {
+  const WHOLE = ribbonWeight(BigInt(1), BigInt(1));
+  type Step = [action: string, owner: string, capacity: string, extra: string];
+  const dao = (participants: WrittenParty[], steps: Step[]) => ({
+    participants: withRouteMovements(participants),
+    protocolActions: steps.map(([action, owner, capacity, extra]) => ({
+      protocol: 'dao',
+      protocolName: 'Nervos DAO',
+      action,
+      metadata: {
+        capacity,
+        ...(action === 'withdraw_request'
+          ? { depositBlock: extra }
+          : action === 'withdraw_complete'
+            ? { compensation: extra }
+            : {}),
+        lockHash: owner.padStart(64, '0'),
+      },
+    })) as GlobalActivity['protocolActions'],
+  });
+  /** A consumed cell of a party's: a Nervos DAO cell, or another kind (read for nothing). */
+  const cell = (p: WrittenParty, capacity: string, cellType = 'nervos-dao'): ConsumedCell => ({
+    cellType,
+    capacity,
+    address: p.address,
+  });
+  const ends = (side: readonly FlowEnd[]) =>
+    side.map((e) =>
+      e.t === 'deposit' || e.t === 'request'
+        ? [e.t, e.party.lockHash!.slice(-6), e.amount.toString(), e.cells, e.still]
+        : e.t === 'party'
+          ? ['party', e.party.lockHash!.slice(-6), e.amount.toString()]
+          : [e.t, e.amount.toString()]
+    );
+  const drawn = (flows: TxFlow[]) =>
+    Object.fromEntries(
+      flows.map((f) => [
+        f.key,
+        {
+          asset: f.asset.kind,
+          from: ends(f.from),
+          to: ends(f.to),
+          whole: f.whole.toString(),
+          weights: [sideWeights(f, f.from), sideWeights(f, f.to)],
+        },
+      ])
+    );
+  /** A CKB flow of the fee alone, from its payers to the miner, in the fee's weight. */
+  const fees = (payers: [string, string][], fee: string) => ({
+    asset: 'ckb',
+    from: payers.map(([tail, amount]) => ['party', tail, amount]),
+    to: [['miner', fee]],
+    whole: fee,
+    weights: [payers.map(() => FEE_WEIGHT), [FEE_WEIGHT]],
+  });
+
+  it('draws one request as its own flow, its holder to its holder, the fee apart (0xc68f5791…9648)', () => {
+    const holder = party('0aa0b8', '-57308');
+    const a = dao([holder], [['withdraw_request', '0aa0b8', '100515000000000', '20011284']]);
+    const flows = txFlows({
+      hash: HASH,
+      activity: a,
+      fee: '57308',
+      compensation: null,
+      inputs: [cell(holder, '100515000000000'), cell(holder, '165583652560', 'plain')],
+    });
+    expect(flows.map((f) => f.key)).toEqual(['dao-request', 'ckb']);
+    expect(drawn(flows)).toEqual({
+      'dao-request': {
+        asset: 'dao-request',
+        // its deposit cell's CKB, from its holder back to the same party: it still holds it
+        from: [['party', '0aa0b8', '100515000000000']],
+        to: [['request', '0aa0b8', '100515000000000', 1, true]],
+        whole: '100515000000000',
+        // the request is the transaction's weight
+        weights: [[WHOLE], [WHOLE]],
+      },
+      // the CKB flow is main's: its holder's change was the fee alone
+      ckb: fees([['0aa0b8', '57308']], '57308'),
+    });
+    // a request is no party's free CKB: the request flow reached no receiving party
+    expect(flows[0].received).toBe(BigInt(0));
+    expect(feeOnlyFlow(flows[0])).toBe(false);
+    expect(feeOnlyFlow(flows[1])).toBe(true);
+    // only the fee changed hands: the request stays with its holder
+    expect(changedHands(flows[0])).toBe(false);
+    expect(onlyTheFeeChangedHands(flows)).toBe(true);
+    // and it took a step: not "only the fee moved"
+    expect(onlyFeeMoved(a, flows)).toBe(false);
+  });
+
+  it('holds several requests of one holder in one end, its cells counted (0x5bb3c1a8…97a7)', () => {
+    const holder = party('b8b502', '-2706');
+    const flows = txFlows({
+      hash: HASH,
+      activity: dao(
+        [holder],
+        [
+          ['withdraw_request', 'b8b502', '100000000000', '14434696'],
+          ['withdraw_request', 'b8b502', '100000000000', '14325357'],
+        ]
+      ),
+      fee: '2706',
+      compensation: null,
+      inputs: [
+        cell(holder, '100000000000'),
+        cell(holder, '100000000000'),
+        cell(holder, '53444910980', 'plain'),
+      ],
+    });
+    expect(drawn(flows)['dao-request']).toEqual({
+      asset: 'dao-request',
+      from: [['party', 'b8b502', '200000000000']],
+      to: [['request', 'b8b502', '200000000000', 2, true]],
+      whole: '200000000000',
+      weights: [[WHOLE], [WHOLE]],
+    });
+    expect(drawn(flows).ckb).toEqual(fees([['b8b502', '2706']], '2706'));
+  });
+
+  // The DAO's rules let a request cell be another lock's than its deposit's (the request's lock is
+  // free; DAO_CALCULATIONS.md "Which cell's occupied capacity is counted"): 24 of 6,588 requests in
+  // the dao feed's 20,000 rows read (iCKB Logic into WR Owned-Owner, NexisDAO dCKB into the dCKB
+  // holder's lock, and plain locks). The flow ends at the new holder, never back at the deposit's.
+  it('ends a request whose cell another lock holds at that holder, its CKB no transfer (0x84b4edd3…83d1)', () => {
+    const recv = party('9b8c15', '10699994216');
+    const depositor = party('9e92be', '-517508358994835');
+    const payer = party('cd8b64', '-10699995678');
+    const holder = party('d62dfb', '517508358994835');
+    const flows = txFlows({
+      hash: HASH,
+      activity: dao(
+        [recv, depositor, payer, holder],
+        [['withdraw_request', 'd62dfb', '517508358994835', '16415753']]
+      ),
+      fee: '1462',
+      compensation: null,
+      inputs: [cell(depositor, '517508358994835'), cell(payer, '10699995678', 'plain')],
+    });
+    expect(drawn(flows)).toEqual({
+      'dao-request': {
+        asset: 'dao-request',
+        from: [['party', '9e92be', '517508358994835']],
+        // held by another party: it does not "still" hold what it never held
+        to: [['request', 'd62dfb', '517508358994835', 1, false]],
+        whole: '517508358994835',
+        weights: [[WHOLE], [WHOLE]],
+      },
+      // main drew 5,175,083 CKB from 9e92be to d62dfb in the CKB flow, a transfer; the CKB flow is
+      // the 106.99 CKB that reached 9b8c15 and the fee
+      ckb: {
+        asset: 'ckb',
+        from: [['party', 'cd8b64', '10699995678']],
+        to: [
+          ['party', '9b8c15', '10699994216'],
+          ['miner', '1462'],
+        ],
+        whole: '10699995678',
+        weights: [
+          [WHOLE],
+          [ribbonWeight(BigInt('10699994216'), BigInt('10699995678')), FEE_WEIGHT],
+        ],
+      },
+    });
+    // the request cell changed hands
+    expect(changedHands(flows[0])).toBe(true);
+  });
+
+  it('reads an iCKB withdrawal: iCKB Logic’s deposit into WR Owned-Owner’s request cell, the iCKB burnt (0xa27b19a9…f8f0)', () => {
+    const burner = party('3d903f', '-34186', [token('-9999999508907')]);
+    const owned = party('a2114b', '11934979366816', [], 'WR Owned-Owner');
+    const logic = party('b73b6a', '-11934979366816', [], 'iCKB Logic');
+    const flows = txFlows({
+      hash: HASH,
+      activity: dao(
+        [burner, owned, logic],
+        [['withdraw_request', 'a2114b', '11934979366816', '19006460']]
+      ),
+      fee: '34186',
+      compensation: null,
+      inputs: [
+        cell(logic, '11934979366816'),
+        cell(burner, '10916150703848', 'plain'),
+        cell(burner, '14600000000', 'xudt'),
+      ],
+    });
+    expect(flows.map((f) => f.key)).toEqual([`token:${ICKB}`, 'dao-request', 'ckb']);
+    const d = drawn(flows);
+    expect(d['dao-request'].from).toEqual([['party', 'b73b6a', '11934979366816']]);
+    expect(d['dao-request'].to).toEqual([['request', 'a2114b', '11934979366816', 1, false]]);
+    // main: 119,349 CKB from iCKB Logic and the burner to WR Owned-Owner; the CKB flow is the fee
+    expect(d.ckb).toEqual(fees([['3d903f', '34186']], '34186'));
+  });
+
+  it('draws one depositor’s requests into two holders’ cells, its own and another’s (0xfe6f0cd0…e453)', () => {
+    const dckbHolder = party('6d22df', '108999900000000', [token('-12000000000')]);
+    const dckbLock = party('7463b6', '-109000000000000', [], 'NexisDAO dCKB Lock');
+    const flows = txFlows({
+      hash: HASH,
+      activity: dao(
+        [dckbHolder, dckbLock],
+        [
+          ['withdraw_request', '6d22df', '109000000000000', '6020612'],
+          ['withdraw_request', '7463b6', '12000000000', '20266561'],
+        ]
+      ),
+      fee: '100000000',
+      compensation: null,
+      inputs: [
+        cell(dckbLock, '12000000000'),
+        cell(dckbLock, '109000000000000'),
+        cell(dckbHolder, '14200000000', 'typed'),
+        cell(dckbHolder, '14200000000', 'sudt'),
+      ],
+    });
+    const d = drawn(flows);
+    expect(d['dao-request'].from).toEqual([['party', '7463b6', '109012000000000']]);
+    expect(d['dao-request'].to).toEqual([
+      ['request', '6d22df', '109000000000000', 1, false],
+      // the 120 CKB the dCKB lock asked back into its own cell: it still holds it
+      ['request', '7463b6', '12000000000', 1, true],
+    ]);
+    expect(d.ckb).toEqual(fees([['6d22df', '100000000']], '100000000'));
+  });
+
+  it('reads a request beside its holder’s completed withdrawal: the claimed cell is not the request’s (0x2741ed3d…8bcc)', () => {
+    const holder = party('fe57bb', '668188');
+    const flows = txFlows({
+      hash: HASH,
+      activity: dao(
+        [holder],
+        [
+          ['withdraw_request', 'fe57bb', '20000000000', '6661604'],
+          ['withdraw_complete', 'fe57bb', '20000000000', '668926'],
+        ]
+      ),
+      fee: '738',
+      compensation: BigInt('668926'),
+      inputs: [cell(holder, '20000000000'), cell(holder, '20000000000')],
+    });
+    expect(drawn(flows)).toEqual({
+      'dao-request': {
+        asset: 'dao-request',
+        from: [['party', 'fe57bb', '20000000000']],
+        to: [['request', 'fe57bb', '20000000000', 1, true]],
+        whole: '20000000000',
+        weights: [[WHOLE], [WHOLE]],
+      },
+      // main's: the compensation entering, to its holder and the miner
+      ckb: {
+        asset: 'ckb',
+        from: [['compensation', '668926']],
+        to: [
+          ['party', 'fe57bb', '668188'],
+          ['miner', '738'],
+        ],
+        whole: '668926',
+        weights: [[WHOLE], [ribbonWeight(BigInt('668188'), BigInt('668926')), FEE_WEIGHT]],
+      },
+    });
+  });
+
+  it('keeps the CKB flow of a transfer beside a request as main drew it (0x51628269…e7a9, the commonest shape)', () => {
+    const recv = party('7f005a', '34999934947');
+    const holder = party('86806b', '0');
+    const sender = party('fdb851', '-34999959234');
+    const flows = txFlows({
+      hash: HASH,
+      activity: dao(
+        [recv, holder, sender],
+        [['withdraw_request', '86806b', '250000000000000', '20388883']]
+      ),
+      fee: '24287',
+      compensation: null,
+      inputs: [cell(holder, '250000000000000'), cell(sender, '34999959234', 'plain')],
+    });
+    const d = drawn(flows);
+    expect(d['dao-request']).toMatchObject({
+      from: [['party', '86806b', '250000000000000']],
+      to: [['request', '86806b', '250000000000000', 1, true]],
+    });
+    expect(d.ckb.from).toEqual([['party', 'fdb851', '34999959234']]);
+    expect(d.ckb.to).toEqual([
+      ['party', '7f005a', '34999934947'],
+      ['miner', '24287'],
+    ]);
+  });
+
+  it('draws the request whose fee another party paid from its own holder, never from the payer (0x09d5d710…cab1)', () => {
+    const payer = party('b1c520', '-73100');
+    const holder = party('c351ea', '0');
+    const flows = txFlows({
+      hash: HASH,
+      activity: dao([payer, holder], [['withdraw_request', 'c351ea', '4000000000000', '20809373']]),
+      fee: '73100',
+      compensation: null,
+      inputs: [cell(holder, '4000000000000'), cell(payer, '5999899870700', 'plain')],
+    });
+    expect(drawn(flows)).toEqual({
+      'dao-request': {
+        asset: 'dao-request',
+        from: [['party', 'c351ea', '4000000000000']],
+        to: [['request', 'c351ea', '4000000000000', 1, true]],
+        whole: '4000000000000',
+        weights: [[WHOLE], [WHOLE]],
+      },
+      ckb: fees([['b1c520', '73100']], '73100'),
+    });
+  });
+
+  it('keeps two givers of CKB in the CKB flow beside a request, the request its holder’s own (0xdd496f27…f837)', () => {
+    const recv = party('0ac411', '36099899036');
+    const a = party('144c66', '-29999900000');
+    const holder = party('39ac0b', '0');
+    const b = party('64e106', '-6100000772');
+    const flows = txFlows({
+      hash: HASH,
+      activity: dao(
+        [recv, a, holder, b],
+        [['withdraw_request', '39ac0b', '10293099998000', '4827927']]
+      ),
+      fee: '1736',
+      compensation: null,
+      inputs: [
+        cell(holder, '10293099998000'),
+        cell(b, '6100000772', 'plain'),
+        cell(a, '29999900000', 'plain'),
+      ],
+    });
+    const d = drawn(flows);
+    expect(d['dao-request'].from).toEqual([['party', '39ac0b', '10293099998000']]);
+    expect(d['dao-request'].to).toEqual([['request', '39ac0b', '10293099998000', 1, true]]);
+    expect(d.ckb.from).toEqual([
+      ['party', '144c66', '29999900000'],
+      ['party', '64e106', '6100000772'],
+    ]);
+    expect(d.ckb.to).toEqual([
+      ['party', '0ac411', '36099899036'],
+      ['miner', '1736'],
+    ]);
+  });
+
+  it('draws two holders’ requests, each its own, in one flow (0x1b98f320…4ca1)', () => {
+    const payer = party('3d9e05', '-1768');
+    const one = party('69ed2c', '0');
+    const two = party('957818', '0');
+    const flows = txFlows({
+      hash: HASH,
+      activity: dao(
+        [payer, one, two],
+        [
+          ['withdraw_request', '69ed2c', '17706832124', '5298947'],
+          ['withdraw_request', '957818', '15653463593', '5290649'],
+        ]
+      ),
+      fee: '1768',
+      compensation: null,
+      inputs: [
+        cell(two, '15653463593'),
+        cell(one, '17706832124'),
+        cell(payer, '20680404490', 'plain'),
+      ],
+    });
+    const d = drawn(flows);
+    expect(d['dao-request'].from).toEqual([
+      ['party', '69ed2c', '17706832124'],
+      ['party', '957818', '15653463593'],
+    ]);
+    expect(d['dao-request'].to).toEqual([
+      ['request', '69ed2c', '17706832124', 1, true],
+      ['request', '957818', '15653463593', 1, true],
+    ]);
+    expect(d.ckb).toEqual(fees([['3d9e05', '1768']], '1768'));
+  });
+
+  it('folds a request flow of more than six holders as a side of parties folds (as 0x206235bf…0465’s 62)', () => {
+    const holders = Array.from({ length: 8 }, (_, i) => party(`a0000${i}`, '0'));
+    const flows = txFlows({
+      hash: HASH,
+      activity: dao(
+        [party('fee000', '-31288'), ...holders],
+        holders.map((h, i): Step => ['withdraw_request', `a0000${i}`, String(1000 + i), '1'])
+      ),
+      fee: '31288',
+      compensation: null,
+      inputs: holders.map((h, i) => cell(h, String(1000 + i))),
+    });
+    const request = flows.find((f) => f.key === 'dao-request')!;
+    const kinds = (side: readonly FlowEnd[]) => foldEnds(side, false).map((e) => e.t);
+    expect(kinds(request.to)).toEqual([
+      'request',
+      'request',
+      'request',
+      'request',
+      'request',
+      'more',
+    ]);
+    expect(kinds(request.from)).toEqual(['party', 'party', 'party', 'party', 'party', 'more']);
+  });
+
+  // No live request beside a new deposit in the dao feed's 170,000 rows read (blocks 5,925,047 …
+  // 21,142,999); the DAO's rules allow it (a deposit cell and a request cell are outputs of one
+  // transaction): 0x740b6cf3…14b1's self-deposit with a request of the same party added.
+  it('draws a deposit and a request of one party as two flows, the fee apart (constructed)', () => {
+    const owner = party('90cee5', '-82723');
+    const flows = txFlows({
+      hash: HASH,
+      activity: dao(
+        [owner],
+        [
+          ['deposit', '90cee5', '8600255327660', ''],
+          ['withdraw_request', '90cee5', '2605000000000', '19695550'],
+        ]
+      ),
+      fee: '82723',
+      compensation: null,
+      inputs: [cell(owner, '2605000000000'), cell(owner, '8600255410383', 'plain')],
+    });
+    expect(flows.map((f) => f.key)).toEqual(['dao-deposit', 'dao-request', 'ckb']);
+    const d = drawn(flows);
+    expect(d['dao-deposit'].to).toEqual([['deposit', '90cee5', '8600255327660', 1, true]]);
+    expect(d['dao-request'].to).toEqual([['request', '90cee5', '2605000000000', 1, true]]);
+    expect(d.ckb).toEqual({ ...fees([['90cee5', '82723']], '82723'), whole: '8600255410383' });
+  });
+
+  it('refuses a request whose deposit cells the transaction does not show, naming it and the terms', () => {
+    const holder = party('0aa0b8', '-57308');
+    const request = dao([holder], [['withdraw_request', '0aa0b8', '100515000000000', '20011284']]);
+    const flowsOf = (inputs: ConsumedCell[]) =>
+      txFlows({ hash: HASH, activity: request, fee: '57308', compensation: null, inputs });
+    // no Nervos DAO cell consumed: the request created a cell out of nothing
+    expect(() => flowsOf([cell(holder, '165583652560', 'plain')])).toThrow(
+      `${HASH}: the Nervos DAO withdrawal requests created cells of 100515000000000 shannons (100515000000000 of 0x${'0aa0b8'.padStart(64, '0')}), and the deposit cells they consumed held 0 (none)`
+    );
+    // a consumed Nervos DAO cell no participant owns
+    expect(() =>
+      flowsOf([{ cellType: 'nervos-dao', capacity: '100515000000000', address: 'ckb1nobody' }])
+    ).toThrow(`${HASH}: input 0, a Nervos DAO cell of ckb1nobody, is no participant's`);
+    // a completed withdrawal that consumed more than the party's consumed Nervos DAO cells hold
+    expect(() =>
+      txFlows({
+        hash: HASH,
+        activity: dao(
+          [holder],
+          [
+            ['withdraw_request', '0aa0b8', '100', '1'],
+            ['withdraw_complete', '0aa0b8', '500', '0'],
+          ]
+        ),
+        fee: '57308',
+        compensation: BigInt(0),
+        inputs: [cell(holder, '100')],
+      })
+    ).toThrow(
+      `${HASH}: 0x${'0aa0b8'.padStart(64, '0')}'s completed Nervos DAO withdrawals consumed request cells of 500 shannons, more than its consumed Nervos DAO cells hold (100)`
+    );
   });
 });

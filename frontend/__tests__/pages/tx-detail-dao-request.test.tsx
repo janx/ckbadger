@@ -1,0 +1,166 @@
+// Polish lane J6 (board 14 ask 6): the transaction page on mainnet's own answers for a Nervos DAO
+// withdrawal request (the lead's API :8193, 2026-11-30, saved verbatim).
+//
+// What moved draws a request in the deposit's shape: a flow of its own from the holder of the
+// deposit cell it consumed (the transaction's consumed cells say whose) through the "Nervos DAO"
+// node to the holder of its request cell. The lede reads the same model: where a request's cell is
+// another lock's than its deposit's and an item moved beside it (iCKB, NexisDAO dCKB: 21 of 6,051
+// request transactions in the dao feed's 20,000 rows read), the request's CKB is no CKB transfer
+// between parties any more, and the lede's CKB sentence (what reached the receiving PARTIES) no
+// longer states it. Each kind pinned from its live answer; every other request's lede is unchanged.
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { render } from '@/__tests__/utils/test-utils';
+import TransactionDetailPage from '@/app/tx/[hash]/client-page';
+import { api, type TransactionDetailWithActivity } from '@/lib/api';
+import selfRequest from '@/__tests__/fixtures/tx-dao-request-self.json';
+import ickb from '@/__tests__/fixtures/tx-dao-request-ickb.json';
+import ickbLimitOrder from '@/__tests__/fixtures/tx-dao-request-ickb-limit-order.json';
+import dckb from '@/__tests__/fixtures/tx-dao-request-dckb.json';
+
+let mockTxHash = '';
+
+vi.mock('@/lib/api', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api');
+  return {
+    ...actual,
+    api: {
+      getTransactionWithActivity: vi.fn(),
+      getTransactionGraph: vi.fn(),
+      getTransactionCellDeps: vi.fn(),
+      getTransactionLifecycle: vi.fn(),
+      lookupScripts: vi.fn(),
+      getBlock: vi.fn(),
+    },
+  };
+});
+vi.mock('@/hooks/useCyclesCalculation', () => ({
+  useCyclesCalculation: vi.fn(() => ({
+    cycles: 1000,
+    hasCycles: true,
+    isCalculating: false,
+    hasFailed: false,
+    isPaused: false,
+  })),
+}));
+vi.mock('@/components/layout/header', () => ({ Header: () => <div data-testid="header" /> }));
+vi.mock('@/components/cell-graph', () => ({
+  default: () => <div data-testid="mock-cell-graph" />,
+}));
+vi.mock('@/src/navigation', () => ({
+  useParams: () => ({ hash: mockTxHash }),
+  usePathname: () => `/tx/${mockTxHash}`,
+  useSearchParams: () => new URLSearchParams(),
+  useSearchAndHash: () => '',
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+}));
+
+function serve(answer: unknown) {
+  const tx = answer as TransactionDetailWithActivity;
+  mockTxHash = tx.hash;
+  vi.mocked(api.getTransactionWithActivity).mockResolvedValue(tx);
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(api.lookupScripts).mockResolvedValue(
+    {} as unknown as Awaited<ReturnType<typeof api.lookupScripts>>
+  );
+  vi.mocked(api.getTransactionGraph).mockResolvedValue({ nodes: [], links: [] });
+  vi.mocked(api.getTransactionCellDeps).mockResolvedValue([]);
+  vi.mocked(api.getTransactionLifecycle).mockResolvedValue({
+    proposedIn: null,
+    commitmentWindow: null,
+    commitmentDistance: null,
+  } as unknown as Awaited<ReturnType<typeof api.getTransactionLifecycle>>);
+});
+
+const lede = async () =>
+  (await screen.findByTestId('tx-summary')).textContent!.replace(/\s+/g, ' ').trim();
+
+describe('a Nervos DAO withdrawal request on its page', () => {
+  // the lede is main's; What moved draws the request from its holder through the node back to it
+  it('draws a request in the deposit’s shape and says what it said (0xc68f5791…9648)', async () => {
+    serve(selfRequest);
+    render(<TransactionDetailPage />);
+    expect(await lede()).toBe(
+      'ckb1…2qpkvy2s asked to withdraw a Nervos DAO deposit of 1,005,150 CKB, made at #20,011,284.'
+    );
+    const moved = await screen.findByTestId('tx-what-moved');
+    const flow = moved.querySelector('[data-flow="dao-request"]')!;
+    expect(flow.querySelector('[data-flow-side="from"]')).toHaveTextContent('ckb1…2qpkvy2s');
+    const cell = flow.querySelector('[data-flow-end="request"]')!;
+    expect(cell).toHaveTextContent('ckb1…2qpkvy2s');
+    expect(cell).toHaveTextContent('1,005,150 CKB');
+    expect(cell.querySelector('[data-request-words]')).toHaveTextContent(
+      /^in a Nervos DAO cell it still holds$/
+    );
+    expect(cell.querySelector('[data-request-asked]')).toHaveTextContent(/^asked to withdraw$/);
+    expect(moved.querySelector('[data-dao-step]')).toBeNull();
+  });
+
+  // W7's grammar: the node lights the Nervos DAO cells the transaction created (the request cell),
+  // not the deposit cell it consumed, nor the plain cells
+  it('lights the request cell from the node, and no other (0xc68f5791…9648)', async () => {
+    serve(selfRequest);
+    render(<TransactionDetailPage />);
+    const moved = await screen.findByTestId('tx-what-moved');
+    const node = moved.querySelector('[data-flow="dao-request"] [data-flow-plate]')!.parentElement!;
+    await screen.findByTestId('tx-io-output-0');
+    fireEvent.mouseEnter(node);
+    await waitFor(() =>
+      expect(screen.getByTestId('tx-io-output-0')).toHaveClass('io-linked-highlight')
+    );
+    expect(screen.getByTestId('tx-io-input-0')).not.toHaveClass('io-linked-highlight');
+    expect(node.querySelector('a')).toBeNull();
+    expect(node).toHaveTextContent(/^Nervos DAO$/);
+    fireEvent.mouseLeave(node);
+    await waitFor(() =>
+      expect(screen.getByTestId('tx-io-output-0')).not.toHaveClass('io-linked-highlight')
+    );
+  });
+});
+
+describe('the lede beside a request into another lock’s cell and an item', () => {
+  // main: "99,999 iCKB left ckb1…eqrvxmvg and was burnt. 119,349 CKB moved from ckb1…qs90vtph and
+  // ckb1…eqrvxmvg to ckb1…qset0fn7. ckb1…qset0fn7 asked to withdraw a Nervos DAO deposit of 119,349
+  // CKB, …" The 119,349 CKB is iCKB Logic's deposit cell, now WR Owned-Owner's request cell: no
+  // party received it as its CKB, and the request's own sentence says it
+  it('an iCKB withdrawal: the request said once, in its own sentence (0xa27b19a9…f8f0)', async () => {
+    serve(ickb);
+    render(<TransactionDetailPage />);
+    expect(await lede()).toBe(
+      '99,999 iCKB left ckb1…eqrvxmvg and was burnt. ckb1…qset0fn7 asked to withdraw a Nervos DAO deposit of 119,349 CKB, made at #19,006,460.'
+    );
+    const flow = (await screen.findByTestId('tx-what-moved')).querySelector(
+      '[data-flow="dao-request"]'
+    )!;
+    expect(flow.querySelector('[data-flow-side="from"]')).toHaveTextContent('ckb1…qs90vtph');
+    expect(flow.querySelector('[data-flow-end="request"]')).toHaveTextContent('ckb1…qset0fn7');
+    expect(flow.querySelector('[data-request-words]')).toHaveTextContent(
+      /^in a Nervos DAO cell it holds$/
+    );
+  });
+
+  // main: "821,010 CKB moved from ckb1…qs90vtph and ckb1…7cskl5zx to ckb1…qset0fn7 and
+  // ckb1…qs0q3akl." Of it, 820,811 CKB is iCKB Logic's seven deposit cells asked into WR
+  // Owned-Owner's request cells; 199 CKB reached the limit order
+  it('an iCKB withdrawal beside a limit order: what reached the party, the requests apart (0x59b3a9b5…d737)', async () => {
+    serve(ickbLimitOrder);
+    render(<TransactionDetailPage />);
+    expect(await lede()).toBe(
+      '700,000 iCKB left ckb1…7cskl5zx: 0.0219 to ckb1…qs0q3akl, and 699,999 burnt. 199 CKB moved from ckb1…7cskl5zx to ckb1…qs0q3akl. ckb1…qset0fn7 asked to withdraw 7 Nervos DAO deposits.'
+    );
+  });
+
+  // main: "10,000 dCKB left ckb1…uqa6uu2f and was burnt. 9,999 CKB moved from ckb1…xqefxfqw to
+  // ckb1…uqa6uu2f. …" (10,000 CKB less the holder's fee, cut). The 10,000 CKB is the NexisDAO
+  // lock's deposit, asked into the dCKB holder's own request cell
+  it('a NexisDAO dCKB withdrawal: the request said once (0x8c2736ba…8267)', async () => {
+    serve(dckb);
+    render(<TransactionDetailPage />);
+    expect(await lede()).toBe(
+      '10,000 dCKB left ckb1…uqa6uu2f and was burnt. ckb1…uqa6uu2f asked to withdraw a Nervos DAO deposit of 10,000 CKB, made at #6,002,181.'
+    );
+  });
+});

@@ -19,6 +19,12 @@ export type FlowAsset =
    * one party paid for, from it through the Nervos DAO to the cells' holders (`txFlows`).
    */
   | { kind: 'dao-deposit' }
+  /**
+   * The CKB of Nervos DAO deposit cells, asked to withdraw (lane J6, board 14 ask 6): the flow of
+   * the withdrawal requests, from the holders of the deposit cells they consumed through the Nervos
+   * DAO to the holders of the request cells they created (`nervosDaoRequests`).
+   */
+  | { kind: 'dao-request' }
   | { kind: 'token'; item: Extract<ItemDelta, { kind: 'token' }> }
   | { kind: 'object'; item: Extract<ItemDelta, { kind: 'object' }> }
   | { kind: 'identity'; item: Extract<ItemDelta, { kind: 'identity' }> };
@@ -29,11 +35,16 @@ export type FlowAsset =
  * here (no holder after). `more` is a fold of party ends (see `foldEnds`). A `deposit` is a party's
  * own end too (lane W): the CKB its Nervos DAO deposit cells created here hold, `cells` of them,
  * its own CKB `still` where that party alone gave what the transaction moved (it held the CKB
- * before and holds it now, in a Nervos DAO cell); never folded.
+ * before and holds it now, in a Nervos DAO cell); never folded. A `request` is a party's own end
+ * the same way (lane J6): the CKB its Nervos DAO withdrawal request cells created here hold,
+ * `cells` of them, `still` where its own consumed deposit cells held as much (the CKB was in its
+ * Nervos DAO cells before and is now, asked to withdraw); folded as a party's end is
+ * (`foldEnds`).
  */
 export type FlowEnd =
   | { t: 'party'; party: ParticipantInfo; amount: bigint }
   | { t: 'deposit'; party: ParticipantInfo; amount: bigint; cells: number; still: boolean }
+  | { t: 'request'; party: ParticipantInfo; amount: bigint; cells: number; still: boolean }
   | { t: 'miner'; amount: bigint }
   | { t: 'compensation'; amount: bigint }
   | { t: 'minted'; amount: bigint }
@@ -59,7 +70,7 @@ export interface TxFlow {
    * What reached the receiving parties: `to`'s party ends, without a receiving terminal (the
    * miner's fee, burnt). The figure of a sentence that says what moved to them (lane P1). A
    * deposit's end is not in it (lane W): it is no party's free CKB, and the lede says the deposit
-   * in its own sentence.
+   * in its own sentence; nor is a withdrawal request's (lane J6), for the same reason.
    */
   received: bigint;
   /**
@@ -130,8 +141,9 @@ export function daoStepOwners<P extends Pick<ParticipantInfo, 'lockHash'>>(activ
  * reading the actions as naming no party).
  *
  * A deposit is not among them (lane W): it is drawn as what it is, its holder's deposit end
- * (`txFlows`), so a line under the party would say it a second time beside it. Its action is read
- * all the same, its owner checked with every other step's.
+ * (`txFlows`), so a line under the party would say it a second time beside it; nor is a withdrawal
+ * request (lane J6), drawn as its holder's request end. Their actions are read all the same, their
+ * owners checked with every other step's.
  */
 export function daoStepsOf(
   activity: {
@@ -144,7 +156,7 @@ export function daoStepsOf(
   const owned = daoStepOwners(activity)
     .filter(({ owner }) => party.lockHash !== null && owner.lockHash === party.lockHash)
     .map(({ action }) => action)
-    .filter((action) => action.action !== 'deposit');
+    .filter((action) => action.action !== 'deposit' && action.action !== 'withdraw_request');
   if (owned.length === 0) return null;
   const kinds = [...new Set(owned.map((a) => a.action))];
   return kinds.map((kind) => {
@@ -243,6 +255,114 @@ export function nervosDaoDeposits(
 }
 
 /**
+ * A cell the transaction consumed, as its detail states it (`/transactions/{hash}/detail`, the
+ * page's one read): the kind of its type, its capacity, its owner's address. The model reads the
+ * Nervos DAO ones, for whose deposit cells a withdrawal request consumed (`nervosDaoRequests`).
+ */
+export interface ConsumedCell {
+  cellType?: string | null;
+  capacity?: string;
+  address?: string | null;
+}
+
+interface Held {
+  amount: bigint;
+  cells: number;
+  index: number;
+}
+
+/** Largest amount first; equal amounts keep the participants' order. */
+function largestFirst<V extends { amount: bigint; index: number }>(
+  map: Map<ParticipantInfo, V>
+): Map<ParticipantInfo, V> {
+  return new Map(
+    [...map].sort(([, a], [, b]) =>
+      a.amount === b.amount ? a.index - b.index : a.amount > b.amount ? -1 : 1
+    )
+  );
+}
+
+/**
+ * The Nervos DAO withdrawal requests a transaction made (lane J6, board 14 ask 6), per party, as
+ * every flow is read (no cell is paired with another: docs/POSTMORTEM.md DAO-033).
+ *
+ * A request consumes a deposit cell and creates the request cell of the same capacity: RFC-0023
+ * pairs the deposit spent at input i with the request at output i, and the request's lock is free
+ * (docs/DAO_CALCULATIONS.md), so the request cell may be another lock's than the deposit's. The
+ * request's CKB is the consumed deposit cell's own, so whose it was is on chain:
+ * - `held`: what each party's new request cells hold, and how many; each request action names its
+ *   cell's owner and capacity (`daoStepOwners`, which refuses an owner who is no participant);
+ * - `gave`: what each party's consumed deposit cells held: its consumed Nervos DAO cells (the
+ *   transaction's inputs) less the request cells its completed withdrawals consumed (each
+ *   `withdraw_complete` names its cell's owner and capacity). Read only where the transaction made
+ *   a request: it is what a request asks of them.
+ * What the requests created is what the deposits they consumed held: a party whose completed
+ * withdrawals consumed more than its consumed Nervos DAO cells hold, a consumed Nervos DAO cell no
+ * participant owns, and sums that differ are refused with the transaction and their terms.
+ */
+export function nervosDaoRequests(
+  hash: string,
+  activity: Pick<GlobalActivity, 'participants' | 'protocolActions'>,
+  inputs: readonly ConsumedCell[]
+): { held: Map<ParticipantInfo, Held>; gave: Map<ParticipantInfo, Held> } {
+  const { participants, protocolActions } = activity;
+  const steps = daoStepOwners({ txHash: hash, participants, protocolActions });
+  const held = new Map<ParticipantInfo, Held>();
+  for (const { action, owner } of steps) {
+    if (action.action !== 'withdraw_request') continue;
+    const capacity = protocolActionMeta(action).capacity!;
+    const holder = held.get(owner);
+    if (holder) {
+      holder.amount += capacity;
+      holder.cells += 1;
+    } else held.set(owner, { amount: capacity, cells: 1, index: participants.indexOf(owner) });
+  }
+  const gave = new Map<ParticipantInfo, Held>();
+  if (held.size === 0) return { held, gave };
+  const consumed = (owner: ParticipantInfo, amount: bigint) => {
+    const was = gave.get(owner);
+    if (was) {
+      was.amount += amount;
+      was.cells += 1;
+    } else gave.set(owner, { amount, cells: 1, index: participants.indexOf(owner) });
+  };
+  inputs.forEach((cell, i) => {
+    if (cell.cellType !== 'nervos-dao') return;
+    const owner = participants.find((p) => p.address !== null && p.address === cell.address);
+    if (!owner)
+      throw new Error(
+        `${hash}: input ${i}, a Nervos DAO cell of ${cell.address ?? 'no address'}, is no participant's`
+      );
+    if (cell.capacity === undefined)
+      throw new Error(
+        `${hash}: input ${i}, a Nervos DAO cell of ${cell.address}, states no capacity`
+      );
+    consumed(owner, exact(cell.capacity, `input ${i} capacity`, hash));
+  });
+  for (const { action, owner } of steps) {
+    if (action.action !== 'withdraw_complete') continue;
+    const capacity = protocolActionMeta(action).capacity!;
+    const cells = gave.get(owner);
+    if (!cells || cells.amount < capacity)
+      throw new Error(
+        `${hash}: ${owner.lockHash}'s completed Nervos DAO withdrawals consumed request cells of ${capacity} shannons, more than its consumed Nervos DAO cells hold (${cells ? cells.amount : ZERO})`
+      );
+    cells.amount -= capacity;
+    cells.cells -= 1;
+  }
+  for (const [owner, cells] of gave) if (cells.amount === ZERO) gave.delete(owner);
+  const sumOf = (m: Map<ParticipantInfo, Held>) =>
+    [...m.values()].reduce((acc, h) => acc + h.amount, ZERO);
+  const terms = (m: Map<ParticipantInfo, Held>) =>
+    [...m].map(([p, h]) => `${h.amount} of ${p.lockHash}`).join(', ') || 'none';
+  if (sumOf(gave) !== sumOf(held))
+    throw new Error(
+      `${hash}: the Nervos DAO withdrawal requests created cells of ${sumOf(held)} shannons (${terms(held)}), and the deposit cells they consumed held ${sumOf(gave)} (${terms(gave)})`
+    );
+  return { held: largestFirst(held), gave: largestFirst(gave) };
+}
+
+/**
  * The flows of a transaction: items first, in order of first appearance (tokens, objects and
  * identities as the participants list them), CKB last — CKB is also the container the items ride
  * in. An item whose receivers got more than its givers gave was minted here (a `minted` giver
@@ -258,23 +378,35 @@ export function nervosDaoDeposits(
  * carries what else it paid, the fee to the miner among it; both are weighed against what left it
  * (`whole`). Where several gave, the chain does not say whose CKB went into which cell, and no
  * pairing is invented: the deposit ends lead the one CKB flow's receivers.
+ *
+ * A Nervos DAO withdrawal request is drawn the same way (lane J6, board 14 ask 6): its CKB is the
+ * consumed deposit cells' own, so whose it was is on chain whoever paid the fee
+ * (`nervosDaoRequests`): the requests are always a flow of their own (`dao-request`, after a
+ * deposit's, before the CKB flow), from the holders of the deposit cells they consumed to the
+ * holders of the request cells they created (`still` where a holder's own deposit cells held as
+ * much); and the CKB flow carries what each party gave or got beside its Nervos DAO cells, so a
+ * request into another lock's cell is no CKB transfer to it.
  */
 export function txFlows({
   hash,
   activity,
   fee,
   compensation,
+  inputs,
 }: {
   hash: string;
   activity: Pick<GlobalActivity, 'participants' | 'protocolActions'>;
   fee: string;
   compensation: bigint | null;
+  /** The cells the transaction consumed (`ConsumedCell`), read for its withdrawal requests. */
+  inputs: readonly ConsumedCell[];
 }): TxFlow[] {
   const items = new Map<string, { asset: FlowAsset; from: Entry[]; to: Entry[] }>();
   const order: string[] = [];
   const ckbFrom: Entry[] = [];
   const ckbTo: Entry[] = [];
   const deposits = nervosDaoDeposits(hash, activity);
+  const requests = nervosDaoRequests(hash, activity, inputs);
   activity.participants.forEach((party, index) => {
     for (const item of party.itemDeltas) {
       const key = flowKey(item);
@@ -288,9 +420,17 @@ export function txFlows({
       if (delta < ZERO) flow.from.push({ party, amount: -delta, index });
       else if (delta > ZERO) flow.to.push({ party, amount: delta, index });
     }
-    // its CKB change, the CKB its new Nervos DAO deposit cells hold taken out (its deposit end)
+    // its CKB change, the CKB its new Nervos DAO deposit cells hold taken out (its deposit end),
+    // and its withdrawal requests' (lane J6): what its new request cells hold out, what its
+    // consumed deposit cells held back in (the request flow carries both)
     const held = deposits.get(party);
-    const ckb = exact(party.ckbDelta, 'participant ckbDelta', hash) - (held ? held.amount : ZERO);
+    const requested = requests.held.get(party);
+    const gave = requests.gave.get(party);
+    const ckb =
+      exact(party.ckbDelta, 'participant ckbDelta', hash) -
+      (held ? held.amount : ZERO) -
+      (requested ? requested.amount : ZERO) +
+      (gave ? gave.amount : ZERO);
     if (ckb < ZERO) ckbFrom.push({ party, amount: -ckb, index });
     else if (ckb > ZERO) ckbTo.push({ party, amount: ckb, index });
   });
@@ -365,6 +505,25 @@ export function txFlows({
   } else
     // several gave: the deposits are their holders' ends in the one CKB flow, first
     to.unshift(...holders.map((h) => ({ t: 'deposit' as const, ...h, still: false })));
+  if (requests.held.size > 0) {
+    // the withdrawal requests (lane J6): from the deposit cells' holders to the request cells'
+    // holders, each its own CKB "still" where its consumed deposit cells held as much
+    const requested = [...requests.held.values()].reduce((acc, h) => acc + h.amount, ZERO);
+    flows.push({
+      key: 'dao-request',
+      asset: { kind: 'dao-request' },
+      from: [...requests.gave].map(([party, { amount }]) => ({ t: 'party', party, amount })),
+      to: [...requests.held].map(([party, { amount, cells }]) => {
+        const own = requests.gave.get(party);
+        const still = own !== undefined && own.amount >= amount;
+        return { t: 'request', party, amount, cells, still };
+      }),
+      total: requested,
+      sent: requested,
+      received: ZERO,
+      whole: requested,
+    });
+  }
   if (from.length > 0 || to.length > 0) {
     const given = sum(from);
     const received = sum(to);
@@ -423,9 +582,12 @@ export function feeOnlyFlow(flow: Pick<TxFlow, 'to'>): boolean {
   return flow.to.length > 0 && flow.to.every((e) => e.t === 'miner');
 }
 
-/** The parties an end stands for: a party's, its deposit's, a fold's; a terminal's none. */
+/**
+ * The parties an end stands for: a party's, its deposit's or its request's, a fold's; a terminal's
+ * none.
+ */
 function partiesOf(end: FlowEnd): ParticipantInfo[] {
-  return end.t === 'party' || end.t === 'deposit'
+  return end.t === 'party' || end.t === 'deposit' || end.t === 'request'
     ? [end.party]
     : end.t === 'more'
       ? end.ends.flatMap(partiesOf)
@@ -435,7 +597,8 @@ function partiesOf(end: FlowEnd): ParticipantInfo[] {
 /**
  * Whether a flow carried something from a party to another (lane W fix round, READ-W W8): a party
  * gave, and a party that gave nothing of it received (a token sent, a deposit into another lock's
- * cell). A mint, a burn, the fee, and a deposit back into its giver's own cell change no hands.
+ * cell, a withdrawal request into another lock's cell). A mint, a burn, the fee, and a deposit or
+ * a withdrawal request back into its giver's own cell change no hands.
  */
 export function changedHands(flow: Pick<TxFlow, 'from' | 'to'>): boolean {
   const givers = new Set(flow.from.flatMap(partiesOf));
@@ -469,10 +632,12 @@ const SHOWN_WHEN_FOLDED = PARTICIPANT_LIMIT - 1;
  * One side of a flow as drawn: every end up to PARTICIPANT_LIMIT parties (or when expanded);
  * otherwise the five largest parties and one `more` end carrying the rest, their count and their
  * sum. Terminals are never folded: a giving terminal stays first, a receiving one last; nor is a
- * deposit's end (lane W), which leads its side.
+ * deposit's end (lane W), which leads its side. A withdrawal request's end folds as a party's does
+ * (lane J6): the requests' flow is all of its side, and one transaction asks for 62 holders at once
+ * (mainnet's 0x206235bf…0465).
  */
 export function foldEnds(ends: readonly FlowEnd[], expanded: boolean): FlowEnd[] {
-  const parties = ends.filter((e) => e.t === 'party');
+  const parties = ends.filter((e) => e.t === 'party' || e.t === 'request');
   if (expanded || parties.length <= PARTICIPANT_LIMIT) return [...ends];
   const leading = ends.filter(
     (e) => e.t === 'compensation' || e.t === 'minted' || e.t === 'deposit'

@@ -1,0 +1,499 @@
+{
+  "hash": "0xa27b19a9f600e37fc57f8e6d34846dc9bab03eea58aa1264e33431e0a9f1f8f0",
+  "status": "committed",
+  "blockNumber": 19763430,
+  "blockHash": "0x969e28c87d9fe99bd5e480104d985cc0f71948234fad8f0fe54cbbdcf6cf2e74",
+  "index": 4,
+  "inputsCount": 3,
+  "outputsCount": 4,
+  "fee": "34186",
+  "feeRate": "33222",
+  "txSize": 1029,
+  "cycles": 1829506,
+  "cyclesStatus": "complete",
+  "confirmations": 1379809,
+  "isCellbase": false,
+  "timestamp": "2026-07-03T23:31:48.222+00:00",
+  "inputsCapacity": "22865730070664",
+  "outputsCapacity": "22865730036478",
+  "inputsCommonKnowledgeSize": "289",
+  "outputsCommonKnowledgeSize": "387",
+  "inputs": [
+    {
+      "previousOutput": {
+        "txHash": "0xd246f23a1648dc82da7dd0aba019f94f89deff1d2880901a77a6e934845e77c5",
+        "index": 0
+      },
+      "since": "0x0",
+      "capacity": "11934979366816",
+      "commonKnowledgeSize": "82",
+      "lock": {
+        "codeHash": "0x2a8100ab5990fa055ab1b50891702e1e895c7bd1df6322cd725c1a6115873bd3",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "type": {
+        "codeHash": "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e",
+        "hashType": "type",
+        "args": "0x"
+      },
+      "address": "ckb1qq4gzq9ttxg05p26kx6s3yts9c0gjhrm680kxgkdwfwp5cg4suaaxqs90vtph",
+      "cellType": "nervos-dao",
+      "display": null,
+      "lockArgsDecoded": null,
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x3671a9b1305df940ca7cb5d1c82808df5944d5533e647032c07404b0d66bbaf4",
+        "index": 2
+      },
+      "since": "0x0",
+      "capacity": "10916150703848",
+      "commonKnowledgeSize": "61",
+      "lock": {
+        "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+        "hashType": "type",
+        "args": "0xd096cb29e2f68a85a46bd6bf6cbee6327959ba64"
+      },
+      "type": null,
+      "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqwsjm9jnchk32z6g67khaktae3j09vm5eqrvxmvg",
+      "cellType": "plain",
+      "display": null,
+      "lockArgsDecoded": {
+        "lock": "secp256k1_blake160",
+        "pubkeyHash": "0xd096cb29e2f68a85a46bd6bf6cbee6327959ba64"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "previousOutput": {
+        "txHash": "0x3671a9b1305df940ca7cb5d1c82808df5944d5533e647032c07404b0d66bbaf4",
+        "index": 1
+      },
+      "since": "0x0",
+      "capacity": "14600000000",
+      "commonKnowledgeSize": "146",
+      "lock": {
+        "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+        "hashType": "type",
+        "args": "0xd096cb29e2f68a85a46bd6bf6cbee6327959ba64"
+      },
+      "type": {
+        "codeHash": "0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95",
+        "hashType": "data1",
+        "args": "0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e800000080"
+      },
+      "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqwsjm9jnchk32z6g67khaktae3j09vm5eqrvxmvg",
+      "cellType": "xudt",
+      "display": {
+        "kind": "token",
+        "standard": "xudt",
+        "id": "0xd485c2271949c232e3f5d46128336c716f90bcbf3cb278696083689fbbcd407a",
+        "name": "iCKB",
+        "collectionId": null,
+        "collectionName": null,
+        "symbol": "iCKB",
+        "decimals": 8,
+        "amount": "18417790169380",
+        "noAmountReason": null,
+        "compositionTier": null
+      },
+      "lockArgsDecoded": {
+        "lock": "secp256k1_blake160",
+        "pubkeyHash": "0xd096cb29e2f68a85a46bd6bf6cbee6327959ba64"
+      },
+      "lockArgsDecodeError": null
+    }
+  ],
+  "outputs": [
+    {
+      "display": null,
+      "capacity": "11934979366816",
+      "commonKnowledgeSize": "82",
+      "cellType": "nervos-dao",
+      "lock": {
+        "codeHash": "0xacc79e07d107831feef4c70c9e683dac5644d5993b9cb106dca6e74baa381bd0",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "type": {
+        "codeHash": "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e",
+        "hashType": "type",
+        "args": "0x"
+      },
+      "address": "ckb1qzkv08s86yrcx8lw7nrse8ng8kk9v3x4nyaeevgxmjnwwja28qdaqqset0fn7",
+      "status": "consumed",
+      "consumedByTx": "0x6477f3f9e99fd3e706543ca2e66d0fd6489468f403fad90c712fede95e0617d9",
+      "isChange": false,
+      "lockArgsDecoded": null,
+      "lockArgsDecodeError": null
+    },
+    {
+      "display": null,
+      "capacity": "9800000000",
+      "commonKnowledgeSize": "98",
+      "cellType": "typed",
+      "lock": {
+        "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+        "hashType": "type",
+        "args": "0xd096cb29e2f68a85a46bd6bf6cbee6327959ba64"
+      },
+      "type": {
+        "codeHash": "0xacc79e07d107831feef4c70c9e683dac5644d5993b9cb106dca6e74baa381bd0",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqwsjm9jnchk32z6g67khaktae3j09vm5eqrvxmvg",
+      "status": "consumed",
+      "consumedByTx": "0x6477f3f9e99fd3e706543ca2e66d0fd6489468f403fad90c712fede95e0617d9",
+      "isChange": false,
+      "lockArgsDecoded": {
+        "lock": "secp256k1_blake160",
+        "pubkeyHash": "0xd096cb29e2f68a85a46bd6bf6cbee6327959ba64"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "display": {
+        "kind": "token",
+        "standard": "xudt",
+        "id": "0xd485c2271949c232e3f5d46128336c716f90bcbf3cb278696083689fbbcd407a",
+        "name": "iCKB",
+        "collectionId": null,
+        "collectionName": null,
+        "symbol": "iCKB",
+        "decimals": 8,
+        "amount": "8417790660473",
+        "noAmountReason": null,
+        "compositionTier": null
+      },
+      "capacity": "14600000000",
+      "commonKnowledgeSize": "146",
+      "cellType": "xudt",
+      "lock": {
+        "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+        "hashType": "type",
+        "args": "0xd096cb29e2f68a85a46bd6bf6cbee6327959ba64"
+      },
+      "type": {
+        "codeHash": "0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95",
+        "hashType": "data1",
+        "args": "0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e800000080"
+      },
+      "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqwsjm9jnchk32z6g67khaktae3j09vm5eqrvxmvg",
+      "status": "consumed",
+      "consumedByTx": "0x6477f3f9e99fd3e706543ca2e66d0fd6489468f403fad90c712fede95e0617d9",
+      "isChange": false,
+      "lockArgsDecoded": {
+        "lock": "secp256k1_blake160",
+        "pubkeyHash": "0xd096cb29e2f68a85a46bd6bf6cbee6327959ba64"
+      },
+      "lockArgsDecodeError": null
+    },
+    {
+      "display": null,
+      "capacity": "10906350669662",
+      "commonKnowledgeSize": "61",
+      "cellType": "plain",
+      "lock": {
+        "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+        "hashType": "type",
+        "args": "0xd096cb29e2f68a85a46bd6bf6cbee6327959ba64"
+      },
+      "type": null,
+      "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqwsjm9jnchk32z6g67khaktae3j09vm5eqrvxmvg",
+      "status": "consumed",
+      "consumedByTx": "0x6477f3f9e99fd3e706543ca2e66d0fd6489468f403fad90c712fede95e0617d9",
+      "isChange": true,
+      "lockArgsDecoded": {
+        "lock": "secp256k1_blake160",
+        "pubkeyHash": "0xd096cb29e2f68a85a46bd6bf6cbee6327959ba64"
+      },
+      "lockArgsDecodeError": null
+    }
+  ],
+  "scriptGroups": [
+    {
+      "scriptHash": "0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e8",
+      "kind": "lock",
+      "ran": true,
+      "inputIndices": [0],
+      "outputIndices": [],
+      "witnessIndex": 0,
+      "script": {
+        "codeHash": "0x2a8100ab5990fa055ab1b50891702e1e895c7bd1df6322cd725c1a6115873bd3",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "cycles": null
+    },
+    {
+      "scriptHash": "0x3d903fd17b1f0b3e9f84a177926d1057ec4a1c2e7b6fd06b580d22139686d297",
+      "kind": "lock",
+      "ran": true,
+      "inputIndices": [1, 2],
+      "outputIndices": [],
+      "witnessIndex": 1,
+      "script": {
+        "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+        "hashType": "type",
+        "args": "0xd096cb29e2f68a85a46bd6bf6cbee6327959ba64"
+      },
+      "cycles": null
+    },
+    {
+      "scriptHash": "0xcc77c4deac05d68ab5b26828f0bf4565a8d73113d7bb7e92b8362b8a74e58e58",
+      "kind": "type",
+      "ran": true,
+      "inputIndices": [0],
+      "outputIndices": [0],
+      "witnessIndex": 0,
+      "script": {
+        "codeHash": "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e",
+        "hashType": "type",
+        "args": "0x"
+      },
+      "cycles": null
+    },
+    {
+      "scriptHash": "0xd485c2271949c232e3f5d46128336c716f90bcbf3cb278696083689fbbcd407a",
+      "kind": "type",
+      "ran": true,
+      "inputIndices": [2],
+      "outputIndices": [2],
+      "witnessIndex": null,
+      "script": {
+        "codeHash": "0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95",
+        "hashType": "data1",
+        "args": "0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e800000080"
+      },
+      "cycles": null
+    },
+    {
+      "scriptHash": "0xa2114be79a4bef2a31f0df639da1094a74f3bb9307802e4955c20be048ffcb2b",
+      "kind": "type",
+      "ran": true,
+      "inputIndices": [],
+      "outputIndices": [1],
+      "witnessIndex": 1,
+      "script": {
+        "codeHash": "0xacc79e07d107831feef4c70c9e683dac5644d5993b9cb106dca6e74baa381bd0",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "cycles": null
+    },
+    {
+      "scriptHash": "0xa2114be79a4bef2a31f0df639da1094a74f3bb9307802e4955c20be048ffcb2b",
+      "kind": "lock",
+      "ran": false,
+      "inputIndices": [],
+      "outputIndices": [0],
+      "witnessIndex": null,
+      "script": {
+        "codeHash": "0xacc79e07d107831feef4c70c9e683dac5644d5993b9cb106dca6e74baa381bd0",
+        "hashType": "data1",
+        "args": "0x"
+      },
+      "cycles": null
+    },
+    {
+      "scriptHash": "0x3d903fd17b1f0b3e9f84a177926d1057ec4a1c2e7b6fd06b580d22139686d297",
+      "kind": "lock",
+      "ran": false,
+      "inputIndices": [],
+      "outputIndices": [1, 2, 3],
+      "witnessIndex": null,
+      "script": {
+        "codeHash": "0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8",
+        "hashType": "type",
+        "args": "0xd096cb29e2f68a85a46bd6bf6cbee6327959ba64"
+      },
+      "cycles": null
+    }
+  ],
+  "witnessDetails": [
+    {
+      "index": 0,
+      "size": 16,
+      "kind": "witness_args",
+      "fields": [
+        {
+          "name": "table header",
+          "start": 0,
+          "end": 16,
+          "hex": "0x10000000100000001000000010000000"
+        }
+      ]
+    },
+    {
+      "index": 1,
+      "size": 85,
+      "kind": "witness_args",
+      "fields": [
+        {
+          "name": "table header",
+          "start": 0,
+          "end": 16,
+          "hex": "0x55000000100000005500000055000000"
+        },
+        {
+          "name": "lock",
+          "start": 16,
+          "end": 85,
+          "hex": "0x4100000044b7a2d00590d09a8d4960425966c4097b7fb3fa27f66c57ff9ed43dac9afb0f04e41788b19ab958ef92ad6829c310affeea6a24e75d2c22470fd23f027843bd01"
+        }
+      ]
+    }
+  ],
+  "witnesses": [
+    "0x10000000100000001000000010000000",
+    "0x550000001000000055000000550000004100000044b7a2d00590d09a8d4960425966c4097b7fb3fa27f66c57ff9ed43dac9afb0f04e41788b19ab958ef92ad6829c310affeea6a24e75d2c22470fd23f027843bd01"
+  ],
+  "witnessesAvailable": true,
+  "headerDeps": [
+    {
+      "blockHash": "0xdb515d8b8438e1b2dcb22d8b4f74254468f1af0228c0349174e39751bbf085e1",
+      "blockNumber": 19006460
+    }
+  ],
+  "cellbaseWitness": null,
+  "pays": null,
+  "feePaidBy": [
+    {
+      "lockHash": "0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e8",
+      "address": "ckb1qq4gzq9ttxg05p26kx6s3yts9c0gjhrm680kxgkdwfwp5cg4suaaxqs90vtph",
+      "outflow": "11934979366816"
+    },
+    {
+      "lockHash": "0x3d903fd17b1f0b3e9f84a177926d1057ec4a1c2e7b6fd06b580d22139686d297",
+      "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqwsjm9jnchk32z6g67khaktae3j09vm5eqrvxmvg",
+      "outflow": "34186"
+    }
+  ],
+  "activity": {
+    "txHash": "0xa27b19a9f600e37fc57f8e6d34846dc9bab03eea58aa1264e33431e0a9f1f8f0",
+    "blockNumber": 19763430,
+    "txIndex": 4,
+    "timestamp": "1783121508222",
+    "isCellbase": false,
+    "value": "11934979366816",
+    "protocolActions": [
+      {
+        "protocol": "dao",
+        "protocolName": "Nervos DAO",
+        "action": "withdraw_request",
+        "metadata": {
+          "capacity": "11934979366816",
+          "depositBlock": "19006460",
+          "lockHash": "a2114be79a4bef2a31f0df639da1094a74f3bb9307802e4955c20be048ffcb2b"
+        }
+      }
+    ],
+    "typeCalls": [
+      {
+        "typeCodeHash": "0xacc79e07d107831feef4c70c9e683dac5644d5993b9cb106dca6e74baa381bd0",
+        "typeHashType": "data1",
+        "typeArgs": "0x",
+        "scriptHash": "0xa2114be79a4bef2a31f0df639da1094a74f3bb9307802e4955c20be048ffcb2b",
+        "scriptName": "WR Owned-Owner",
+        "scriptNameBy": null
+      }
+    ],
+    "lockCalls": [
+      {
+        "lockCodeHash": "0xacc79e07d107831feef4c70c9e683dac5644d5993b9cb106dca6e74baa381bd0",
+        "lockHashType": "data1",
+        "lockArgs": "0x",
+        "scriptHash": "0xa2114be79a4bef2a31f0df639da1094a74f3bb9307802e4955c20be048ffcb2b",
+        "lockScriptName": "WR Owned-Owner",
+        "lockScriptNameBy": null,
+        "decoded": null,
+        "decodeError": null
+      }
+    ],
+    "recognizedTypes": [
+      {
+        "typeCodeHash": "0x50bd8d6680b8b9cf98b73f3c08faf8b2a21914311954118ad6609be6e78a1b95",
+        "typeHashType": "data1",
+        "scriptName": "xUDT",
+        "scriptNameBy": null
+      },
+      {
+        "typeCodeHash": "0x82d76d1b75fe2fd9a27dfbaa65a039221a380d76c926f378d3f81cf3e7e13f2e",
+        "typeHashType": "type",
+        "scriptName": "Nervos DAO",
+        "scriptNameBy": null
+      }
+    ],
+    "participants": [
+      {
+        "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqwsjm9jnchk32z6g67khaktae3j09vm5eqrvxmvg",
+        "lockHash": "0x3d903fd17b1f0b3e9f84a177926d1057ec4a1c2e7b6fd06b580d22139686d297",
+        "lockHashPrefix": null,
+        "lockKind": "Default Lock",
+        "lockKindBy": null,
+        "roles": [],
+        "ckbDelta": "-34186",
+        "usedDelta": "9800000000",
+        "itemDeltas": [
+          {
+            "kind": "token",
+            "typeScriptHash": "0xd485c2271949c232e3f5d46128336c716f90bcbf3cb278696083689fbbcd407a",
+            "delta": "-9999999508907",
+            "symbol": "iCKB",
+            "decimals": 8,
+            "movement": "burn"
+          }
+        ],
+        "tags": 465,
+        "sent": true
+      },
+      {
+        "address": "ckb1qzkv08s86yrcx8lw7nrse8ng8kk9v3x4nyaeevgxmjnwwja28qdaqqset0fn7",
+        "lockHash": "0xa2114be79a4bef2a31f0df639da1094a74f3bb9307802e4955c20be048ffcb2b",
+        "lockHashPrefix": null,
+        "lockKind": "WR Owned-Owner",
+        "lockKindBy": null,
+        "roles": [],
+        "ckbDelta": "11934979366816",
+        "usedDelta": "8200000000",
+        "itemDeltas": [],
+        "tags": 24,
+        "sent": false
+      },
+      {
+        "address": "ckb1qq4gzq9ttxg05p26kx6s3yts9c0gjhrm680kxgkdwfwp5cg4suaaxqs90vtph",
+        "lockHash": "0xb73b6ab39d79390c6de90a09c96b290c331baf1798ed6f97aed02590929734e8",
+        "lockHashPrefix": null,
+        "lockKind": "iCKB Logic",
+        "lockKindBy": null,
+        "roles": [],
+        "ckbDelta": "-11934979366816",
+        "usedDelta": "-8200000000",
+        "itemDeltas": [],
+        "tags": 464,
+        "sent": true
+      }
+    ],
+    "participantCount": 3,
+    "partyIds": [
+      ["0x3d903fd17b1f0b3e9f84a177926d1057ec4a1c2e", 465],
+      ["0xa2114be79a4bef2a31f0df639da1094a74f3bb93", 24],
+      ["0xb73b6ab39d79390c6de90a09c96b290c331baf17", 464]
+    ],
+    "feePayer": null,
+    "items": [
+      {
+        "kind": "token",
+        "typeScriptHash": "0xd485c2271949c232e3f5d46128336c716f90bcbf3cb278696083689fbbcd407a",
+        "symbol": "iCKB",
+        "decimals": 8,
+        "movement": "burn",
+        "amount": "9999999508907",
+        "parties": 1
+      }
+    ]
+  }
+}

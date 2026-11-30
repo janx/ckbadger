@@ -35,6 +35,7 @@ import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import {
   daoStepOwners,
   nervosDaoDeposits,
+  type ConsumedCell,
   flowKey,
   onlyFeeMoved,
   txFlows,
@@ -493,13 +494,16 @@ function TxSummary({
   activity,
   fee,
   compensation,
+  inputs,
 }: {
   activity: GlobalActivity;
   fee: string;
   compensation: bigint | null;
+  /** The cells the transaction consumed (`txFlows` reads its withdrawal requests'). */
+  inputs: readonly ConsumedCell[];
 }) {
   const items = txMovements(activity);
-  const flows = txFlows({ hash: activity.txHash, activity, fee, compensation });
+  const flows = txFlows({ hash: activity.txHash, activity, fee, compensation, inputs });
   const feeOnly = onlyFeeMoved(activity, flows);
   // the CKB leg beside the items (lane P1, third round; review p-logic-chain NOTE 2: an NFT sale
   // said the NFT and not the payment): where an item moved, the CKB that reached parties is said
@@ -1229,7 +1233,13 @@ export default function TransactionDetailPage() {
     readPart(() =>
       onlyFeeMoved(
         activity,
-        txFlows({ hash, activity, fee: tx.fee, compensation: compensation ?? null })
+        txFlows({
+          hash,
+          activity,
+          fee: tx.fee,
+          compensation: compensation ?? null,
+          inputs: required(tx.inputs, hash, 'inputs'),
+        })
       )
     ).value === true;
 
@@ -1247,7 +1257,8 @@ export default function TransactionDetailPage() {
   const feePaidBy = required(tx.feePaidBy, hash, 'feePaidBy');
   // What moved (review 2026-11-03 v2): a hovered party lights its cells, a hovered asset the cells
   // that carry it; CKB, the ground, lights the cells that carry nothing else; the Nervos DAO node of
-  // a deposit's flow (lane W fix round, READ-W W7) the Nervos DAO cells the transaction created.
+  // a deposit's flow (lane W fix round, READ-W W7) and of a withdrawal request's (lane J6) the
+  // Nervos DAO cells the transaction created.
   const flowCells = (h: WhatMovedHover): string[] => {
     const cells = [
       ...(tx.inputs ?? []).map((c, i) => ({ c, id: `in:${i}` })),
@@ -1258,7 +1269,7 @@ export default function TransactionDetailPage() {
         ? []
         : cells.filter(({ c }) => c.address === h.party.address).map((x) => x.id);
     const a = h.asset;
-    if (a.kind === 'dao-deposit')
+    if (a.kind === 'dao-deposit' || a.kind === 'dao-request')
       return (tx.outputs ?? []).flatMap((c, i) =>
         c.cellType === 'nervos-dao' ? [`out:${i}`] : []
       );
@@ -1406,7 +1417,12 @@ export default function TransactionDetailPage() {
     </p>
   ) : (
     readable(hash, () => (
-      <TxSummary activity={activity} fee={tx.fee} compensation={compensation ?? null} />
+      <TxSummary
+        activity={activity}
+        fee={tx.fee}
+        compensation={compensation ?? null}
+        inputs={required(tx.inputs, hash, 'inputs')}
+      />
     ))
   );
 
@@ -1704,6 +1720,7 @@ export default function TransactionDetailPage() {
                   activity={activity}
                   fee={tx.fee}
                   compensation={compensation ?? null}
+                  inputs={required(tx.inputs, hash, 'inputs')}
                   onHover={(h) => setHover(h ? { t: 'cells', ids: flowCells(h) } : null)}
                 />
               ))}
