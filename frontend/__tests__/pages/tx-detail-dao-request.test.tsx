@@ -196,3 +196,51 @@ describe('the lede beside a request into another lock’s cell and an item', () 
     );
   });
 });
+
+// READ-J6 K2: a pending transaction carries no activity (`activity: null` until it is committed and
+// indexed; the detail's pool builder states its Nervos DAO cells' phases all the same), so What moved
+// is not drawn and the model never reads its cells: the page heads it "Waiting in the pool" and says
+// its activity and cells come once it is committed and indexed. A pin: it held before the phase was
+// stated
+describe('a Nervos DAO withdrawal request still in the pool', () => {
+  it('draws no What moved and no read error: its activity is not there yet (0xc68f5791…9648 pending)', async () => {
+    const pending: Record<string, unknown> = {
+      ...selfRequest,
+      activity: null,
+      status: 'pending',
+      pendingSince: '2026-11-30T12:00:00Z',
+      feeRate: null,
+      txSize: null,
+    };
+    for (const key of [
+      'blockNumber',
+      'blockHash',
+      'index',
+      'timestamp',
+      'confirmations',
+      'inputsCapacity',
+      'outputsCapacity',
+      'inputsCommonKnowledgeSize',
+      'outputsCommonKnowledgeSize',
+    ])
+      delete pending[key];
+    // the cells as the pool builder states them: the deposit consumed, the withdrawing cell created
+    expect((pending.inputs as { daoPhase?: unknown }[])[0].daoPhase).toEqual({ phase: 'deposit' });
+    expect((pending.outputs as { daoPhase?: unknown }[])[0].daoPhase).toEqual({
+      phase: 'withdrawing',
+      depositBlock: '20011284',
+    });
+    serve(pending);
+    render(<TransactionDetailPage />);
+    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent(
+      'Waiting in the pool'
+    );
+    expect(
+      await screen.findByText(
+        'Activity and canonical cell structure are available once this transaction is committed and indexed.'
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByTestId('tx-what-moved')).toBeNull();
+    expect(screen.queryByText(/Cannot read|states no phase/)).toBeNull();
+  });
+});
