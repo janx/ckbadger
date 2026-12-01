@@ -147,6 +147,7 @@ function Pressable({
   label,
   className,
   style,
+  inline = false,
   children,
 }: {
   on?: () => void;
@@ -154,8 +155,34 @@ function Pressable({
   label?: string;
   className: string;
   style?: CSSProperties;
+  /**
+   * Laid out as inline text (lane C6's fourth fix round, M1): a span with a button's role,
+   * focusable, pressed by a click, Enter or Space. A <button> is an atomic box whatever its
+   * `display`; a long control of the list (a group's cells, two to four lines) wraps as text so the
+   * run's dot after it follows its last word, not the box's right edge.
+   */
+  inline?: boolean;
   children: ReactNode;
 }) {
+  if (on && inline)
+    return (
+      <span
+        role="button"
+        tabIndex={0}
+        data-testid={testId}
+        aria-label={label}
+        onClick={on}
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' && e.key !== ' ') return;
+          e.preventDefault();
+          on();
+        }}
+        className={cn('cursor-pointer', className)}
+        style={style}
+      >
+        {children}
+      </span>
+    );
   return on ? (
     <button
       type="button"
@@ -535,6 +562,7 @@ function GroupList({
                   on={g.onFocus}
                   testId={g.focusTestId}
                   className="hover:text-jade text-left"
+                  inline
                 >
                   {g.ran ? 'runs in ' : 'guards '}
                   <span className={g.ran ? 'text-text-bright' : 'text-text'}>
@@ -547,7 +575,7 @@ function GroupList({
                   'no witness'
                 ) : (
                   <>
-                    <Pressable on={g.witness.onSelect} className="hover:text-jade text-left">
+                    <Pressable on={g.witness.onSelect} className="hover:text-jade text-left" inline>
                       reads <span className="text-text-bright">witness #{g.witness.index}</span>
                     </Pressable>
                     {g.witness.detail && (

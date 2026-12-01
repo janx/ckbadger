@@ -413,6 +413,38 @@ describe('ScriptGroupMatrix form by measured width (T2)', () => {
     expect(onFocus).toHaveBeenCalled();
   });
 
+  // lane C6's fourth fix round, M1 (the 13 × 10 group's transaction at 360): the runs line's control
+  // was a <button>, an atomic box of two to four lines where its cells' list is long, and the run's
+  // dot after it stood at the box's right edge, far from its last word. In the list the control is
+  // laid out as inline text: a span with a button's role, focusable, pressed by a click, Enter or
+  // Space, so its words wrap as text and the dot follows the last one.
+  it('lays the list’s runs control out as inline text with a button’s role (M1)', () => {
+    const onFocus = vi.fn();
+    stubChartWidth(358);
+    render(
+      <ScriptGroupMatrix
+        txHash="0xtx"
+        inputs={six.inputs}
+        outputs={six.outputs}
+        groups={[{ ...sixGroups[0], onFocus }]}
+        lit={null}
+        onHover={() => {}}
+      />
+    );
+    const control = screen.getByTestId('focus-l1');
+    expect(control.tagName).toBe('SPAN');
+    expect(control).toHaveAttribute('role', 'button');
+    expect(control).toHaveAttribute('tabindex', '0');
+    expect(control).not.toHaveClass('inline-block');
+    fireEvent.keyDown(control, { key: 'Enter' });
+    fireEvent.keyDown(control, { key: ' ' });
+    fireEvent.keyDown(control, { key: 'a' });
+    expect(onFocus).toHaveBeenCalledTimes(2);
+    // its dot after it, the dot of the run's item
+    const line = control.closest('[data-line="runs"]')!;
+    expect(line.querySelector('[data-mark-after]')!.previousElementSibling).toBe(control);
+  });
+
   it('marks a group with no code dep "—" in the matrix and leaves it out of the list', () => {
     const noDep = { ...sixGroups[2], code: () => null };
     stubChartWidth(1128);
