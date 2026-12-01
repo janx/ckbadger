@@ -562,12 +562,13 @@ function drawPair(pair: FactPair, close: ReactNode, emit: Emit): ReactNode {
 
 /**
  * Whether an item's closing mark is drawn after a page's element (`closedBy`), its box keeping the
- * mark's room (`CLOSED_ITEM`): an element, prose that ends in one, or a string with no character to
- * hold; a string or a pair the helper draws holds its mark to its last characters.
+ * mark's room (`CLOSED_ITEM`): an element, or a string with no character to hold; a string or a
+ * pair the helper draws holds its mark to its last characters, and prose keeps no room (below).
  */
 function itemClosesAfter(item: unknown): boolean {
-  if (isPair(item as Item)) return false;
-  if (isProse(item)) return proseClosesAfter((item.props as { children?: ReactNode }).children);
+  // prose is inline text, no box: room at its end is padding on its last line, which a line moves
+  // down with the mark (the mark opened a line, lane C6's third fix round): it keeps none
+  if (isPair(item as Item) || isProse(item)) return false;
   return closesAfter(item as ReactNode);
 }
 
@@ -603,11 +604,12 @@ function isProse(item: unknown): item is ReactElement {
 /** Prose drawn as text, its closing mark held to its last word (`ProseFact`). */
 function drawProse(words: ReactNode, close: ReactNode): ReactNode {
   if (close === undefined) return words;
-  const parts = (Array.isArray(words) ? words : [words]).filter(
-    (part) => part !== null && part !== undefined && part !== false && part !== true && part !== ''
-  );
-  const last = parts[parts.length - 1];
-  const before = parts.slice(0, -1).map((part, k) => <Fragment key={k}>{part}</Fragment>);
+  // prose read through its fragments to its last word: a fragment is the page's grouping (a
+  // condition's words), no element of its own (lane C6's third fix round: "…; 444 Spore clusters"
+  // in a fragment drew its mark after it, and the mark opened the next line)
+  const parts = proseParts(words);
+  const last = parts[parts.length - 1]?.node;
+  const before = parts.slice(0, -1).map(({ node, key }) => <Fragment key={key}>{node}</Fragment>);
   // a page's element last, or no word to hold: the mark after it (`closedBy`; never a throw)
   if (typeof last !== 'string' || last.trim() === '')
     return (
@@ -630,13 +632,25 @@ function drawProse(words: ReactNode, close: ReactNode): ReactNode {
   );
 }
 
-/** Whether prose closes after a page's element, its item keeping the mark's room (`CLOSED_ITEM`). */
-function proseClosesAfter(words: ReactNode): boolean {
-  const parts = (Array.isArray(words) ? words : [words]).filter(
-    (part) => part !== null && part !== undefined && part !== false && part !== true && part !== ''
-  );
-  const last = parts[parts.length - 1];
-  return typeof last !== 'string' || last.trim() === '';
+/** Prose's parts in order, its fragments and arrays opened, each keyed by where it stands. */
+function proseParts(words: ReactNode): { node: ReactNode; key: string }[] {
+  const out: { node: ReactNode; key: string }[] = [];
+  const walk = (node: ReactNode, path: string) => {
+    if (node === null || node === undefined || typeof node === 'boolean' || node === '') return;
+    if (Array.isArray(node)) {
+      node.forEach((child, i) =>
+        walk(child, `${path}.${isValidElement(child) && child.key !== null ? `k${child.key}` : i}`)
+      );
+      return;
+    }
+    if (isValidElement(node) && node.type === Fragment) {
+      walk((node.props as { children?: ReactNode }).children, `${path}:`);
+      return;
+    }
+    out.push({ node: typeof node === 'number' ? String(node) : node, key: path });
+  };
+  walk(words, '');
+  return out;
 }
 
 /**

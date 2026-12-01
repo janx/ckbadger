@@ -736,6 +736,52 @@ describe('ProseFact: prose in a run flows as a paragraph', () => {
     );
   });
 
+  // lane C6's third fix round, the page probe on the final build (the objects' inventory at 390):
+  // prose whose last words stand in a fragment ("…; <count> Spore clusters", a condition's) drew its
+  // mark after the fragment as after an element, and an inline item's 2ch of room at its end went
+  // to the next line with the mark: " · 5,209 m-NFT classes" opened a line. A fragment is the page's
+  // grouping, no element: prose reads through it to its last word, and holds the mark to it; an
+  // inline item keeps no room at its end (an element last: the mark after it, no padding)
+  it('holds the mark to the last word inside a fragment, and keeps no room at an inline end', () => {
+    const { container } = render(
+      <p>
+        <Facts>
+          <ProseFact>
+            <b>357</b> collections are fully on-chain, so are <b>26,884</b> live objects
+            {true && (
+              <>
+                ; <b>444</b> Spore clusters
+              </>
+            )}
+          </ProseFact>
+          <Separator /> <b>5,209</b> m-NFT classes.
+        </Facts>
+      </p>
+    );
+    const prose = container.querySelector('[data-prose]')!;
+    expect(prose.querySelector('[data-mark-after]')).toBeNull();
+    expect(prose.querySelector('[data-separator]')!.textContent!.replace(/\u00a0/g, ' ')).toBe(
+      'clusters ·'
+    );
+    expect(prose.className).not.toMatch(/pr-\[2ch\]/);
+    expect(container.textContent!.replace(/\u00a0/g, ' ')).toBe(
+      '357 collections are fully on-chain, so are 26,884 live objects; 444 Spore clusters · 5,209 m-NFT classes.'
+    );
+    // a page's element last: the mark after it, and still no room on the inline item's end
+    const last = render(
+      <p>
+        <Facts>
+          <ProseFact>
+            read the <a href="#d">deployment</a>
+          </ProseFact>
+          <Separator /> next
+        </Facts>
+      </p>
+    ).container;
+    expect(last.querySelector('[data-prose] > [data-mark-after]')).not.toBeNull();
+    expect(last.querySelector('[data-prose]')!.className).not.toMatch(/pr-\[2ch\]/);
+  });
+
   it('is its words alone where nothing follows it', () => {
     const { container } = render(
       <p>
