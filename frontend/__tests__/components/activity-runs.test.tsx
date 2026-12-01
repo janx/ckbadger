@@ -323,7 +323,7 @@ describe('the activities feed folds a run of rows that say the same thing (B4 it
   });
 
   // the page-phase review's MUST-1: a folded run names the code its rows' items carry, here the
-  // standard of the tokens they moved ("Simple UDT"), whatever tokens each row moved
+  // standard of the tokens they moved ("sUDT"), whatever tokens each row moved
   it('names the standard a run of token transfers carries, its tokens apart', async () => {
     // re-pinned on purpose (the lead's final round, item 1): four runs, [11, 11, 3, 4], cut only by
     // the count of Godwoken Withdrawal Lock outputs ("×2" to "×5" on the head), are one
@@ -339,7 +339,7 @@ describe('the activities feed folds a run of rows that say the same thing (B4 it
       // fell; its rows (8 to 11 parties each) now draw five parties, so only theirs can be marked:
       // 17 of the run's 149 parties (31 where every party was sent in full; both counted apart in
       // Python from the two captures), until the capture is re-taken over a re-synced store
-      'Token transfer · Simple UDT · Type ID · 0xa9267ff5…00e981 · lock 0x1c04df09…0ee5ac · Godwoken Custodian Lock +3 more locks | all 29 transactions ↓ · 17 senders · 5 tokens',
+      'Token transfer · sUDT · Type ID · 0xa9267ff5…00e981 · lock 0x1c04df09…0ee5ac · Godwoken Custodian Lock +3 more locks | all 29 transactions ↓ · 17 senders · 5 tokens',
     ]);
   });
 
@@ -401,7 +401,7 @@ describe('a row’s recognised codes (C7)', () => {
   const SUDT = {
     typeCodeHash: '0x5e7a36a77e68eecc013dfa2fe6a23f3b6c344b04005808694ae6dd45eea4cfd5',
     typeHashType: 'type',
-    scriptName: 'Simple UDT',
+    scriptName: 'sUDT',
   };
   /** A wallet merging its own sUDT cells: the code ran, no token changed hands. */
   const merge = (n: number): GlobalActivity =>
@@ -435,7 +435,7 @@ describe('a row’s recognised codes (C7)', () => {
   it('never folds a wallet’s sUDT merge with the plain CKB transfers around it, and names its code', async () => {
     expect(await drawnFeed([plain(11), merge(12), plain(13)])).toEqual([
       'CKB Transfer',
-      'Script call · Simple UDT',
+      'Script call · sUDT',
       'CKB Transfer',
     ]);
   });
@@ -443,7 +443,7 @@ describe('a row’s recognised codes (C7)', () => {
   it('folds merges of one code into a run whose head names the code that ran', async () => {
     expect(await drawnFeed([plain(11), merge(12), merge(13), merge(14)])).toEqual([
       'CKB Transfer',
-      'Script call · Simple UDT | all 3 transactions ↓ · 1 sender',
+      'Script call · sUDT | all 3 transactions ↓ · 1 sender',
     ]);
   });
 

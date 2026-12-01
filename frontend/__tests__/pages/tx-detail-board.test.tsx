@@ -2249,7 +2249,7 @@ describe('the lede links each object to the page of its kind (fix round 4, M1)',
   const MNFT_TYPE = {
     typeCodeHash: '0x2b24f0d644ccbdd77bbf86b27c8cca02efa0ad051e447c212636d9ee7acaaec9',
     typeHashType: 'type' as const,
-    scriptName: 'M-NFT',
+    scriptName: 'm-NFT',
     scriptNameBy: null,
   };
   const CLUSTER_TYPE = {

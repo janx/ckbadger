@@ -273,7 +273,7 @@ impl ScriptRegistry {
                     || (hash_type == 1
                         && self.membership.declared_family(code_hash) == Some(family_id));
                 Ok(Some(ScriptName {
-                    name: family.name.trim().to_string(),
+                    name: family_name(family).to_string(),
                     by: (!registered).then_some(hash_type_label),
                     family_id: Some(family_id.to_string()),
                     deprecated,
@@ -330,6 +330,101 @@ impl<'a> ScriptNamer<'a> {
     ) -> anyhow::Result<Option<ScriptName>> {
         let hash_type = script_hash_type(code_hash, hash_type)?;
         self.name(code_hash, hash_type)
+    }
+
+    /// A script version's words ([`version_words`]), its family read from the
+    /// registry this namer loads once a request.
+    pub fn version_words(
+        &mut self,
+        version_hash: &[u8],
+        version: &ScriptVersionInfo,
+    ) -> anyhow::Result<Option<VersionWords>> {
+        if self.registry.is_none() {
+            self.registry = Some(ScriptRegistry::load(self.store)?);
+        }
+        let registry = self
+            .registry
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("the script registry was not loaded"))?;
+        let family = version
+            .family_id
+            .as_deref()
+            .and_then(|family_id| registry.families.get(family_id));
+        version_words(version_hash, version, family)
+    }
+}
+
+/// THE name of a family, as every reader prints it (lane I6B fix round, R9):
+/// the family row's `name` as label import wrote it, unchanged. It is the key
+/// of `script_family_by_name`, by which `/scripts/{name}` finds the family, so
+/// a name printed in any other form (trimmed, cased) would name a page that is
+/// not found. Pair naming ([`ScriptRegistry::name`]) trimmed it and a
+/// version's words ([`version_words`]) did not; both now call this.
+pub fn family_name(family: &ScriptFamilyInfo) -> &str {
+    &family.name
+}
+
+/// A script version's words: its name, description, website and category.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VersionWords {
+    pub name: String,
+    pub description: Option<String>,
+    pub website: Option<String>,
+    pub category: Option<String>,
+}
+
+/// THE words of a script version (lane I6B): its FAMILY's, read from the
+/// family row `family` (the row of `version.family_id`, which the caller
+/// read). A version row's own `name`, `description`, `website` and `category`
+/// are copies and are never read: the registry gives a version no words of
+/// its own (no version entry has a `name`), label import copies its family's
+/// into a registered version, the block writer copies its template's into a
+/// Type ID lineage version at birth, and a rename in the registry reaches the
+/// family row (`docs/STORE_SCHEMA.md`). A version row with no family is a
+/// binary the registry does not name: it has no words (`None`). One that holds
+/// a name all the same is a state no writer makes, refused with its hash; so
+/// is a family row that is missing or is another family's.
+pub fn version_words(
+    version_hash: &[u8],
+    version: &ScriptVersionInfo,
+    family: Option<&ScriptFamilyInfo>,
+) -> anyhow::Result<Option<VersionWords>> {
+    let hash = || format!("0x{}", hex::encode(version_hash));
+    match (version.family_id.as_deref(), family) {
+        (None, None) => {
+            anyhow::ensure!(
+                version.name.is_none(),
+                "script version {} has no family but holds the name {:?}: no writer names a \
+                 version without its family",
+                hash(),
+                version.name
+            );
+            Ok(None)
+        }
+        (None, Some(family)) => anyhow::bail!(
+            "script version {} has no family, but the family row {} was read for it",
+            hash(),
+            family.family_id
+        ),
+        (Some(family_id), None) => anyhow::bail!(
+            "script version {} is of family {family_id}, which has no family row",
+            hash()
+        ),
+        (Some(family_id), Some(family)) => {
+            anyhow::ensure!(
+                family.family_id == family_id,
+                "script version {} is of family {family_id}, but the family row {} was read \
+                 for it",
+                hash(),
+                family.family_id
+            );
+            Ok(Some(VersionWords {
+                name: family_name(family).to_string(),
+                description: family.description.clone(),
+                website: family.website.clone(),
+                category: family.category.clone(),
+            }))
+        }
     }
 }
 
@@ -435,6 +530,49 @@ mod tests {
         );
         assert_eq!(names.name(&[0u8; 32], 1).unwrap(), None);
         assert!(names.name_stored(&binary, 3).is_err());
+    }
+
+    /// Lane I6B fix round, R9: a family is named one way, its row's name as
+    /// stored, by pair naming and by a version's words alike, and the printed
+    /// name finds the family (`/scripts/{name}` reads `script_family_by_name`
+    /// with it). Pair naming trimmed the name, a version's words did not: the
+    /// edge spaces here, a name only a registry that writes one makes, show
+    /// the one rule.
+    #[test]
+    fn a_family_is_named_by_its_row_alike_by_pairs_and_by_versions() {
+        let type_id = [0x9b; 32];
+        let binary = [0x70; 32];
+        let (_dir, store) = seeded(type_id, binary);
+        store
+            .put_script_family_direct(
+                "fam",
+                &ScriptFamilyInfo {
+                    family_id: "fam".into(),
+                    name: " Fam ".into(),
+                    description: Some("the family".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        store.put_script_family_name_direct(" Fam ", "fam").unwrap();
+        let version = store.get_script_version(&binary).unwrap().unwrap();
+        let mut names = ScriptNamer::new(&store);
+        let by_pair = names.name(&type_id, 1).unwrap().unwrap().name;
+        let by_version = names
+            .version_words(&binary, &version)
+            .unwrap()
+            .unwrap()
+            .name;
+        assert_eq!(by_pair, " Fam ", "pair naming prints the row's name");
+        assert_eq!(by_version, by_pair, "a version's words print the same name");
+        assert_eq!(
+            store
+                .get_script_family_id_by_name(&by_pair)
+                .unwrap()
+                .as_deref(),
+            Some("fam"),
+            "the printed name finds the family"
+        );
     }
 
     /// One request names each pair once: a second name of the same pair is
