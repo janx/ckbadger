@@ -583,7 +583,14 @@ export function chartValueAxis({
 }: ChartValueAxisInput): {
   values: number[][];
   plotValues: number[];
+  /**
+   * The ticks' places on the axis, ascending, the first and the last its ends. One name, two
+   * meanings (READ-K6, K11): on a linear axis a place is the tick's value; on a log axis it is the
+   * logarithm of the tick's value, which `tickValues` holds. Read a tick's value from `tickValues`,
+   * never from its place (`10 ** place` is not 12,000 for 12,000).
+   */
   ticks: Pick<Ticks, 'values'> | null;
+  /** The value each tick states, exactly, in the order of `ticks`. */
   tickValues: number[];
   labels: string[];
   labelOf: (place: number) => string;
@@ -650,14 +657,22 @@ export function chartValueAxis({
   // a log axis: whole decades where its values span more than one, else the round values over them,
   // each at its logarithm (lib/chart-ticks.ts `logTicks`; lane K6: under a decade, whole decades left
   // no line for a number, and the page fell)
-  const log = yScale === 'log' && plotValues.length ? logTicks(low, high) : null;
+  // (a refusal of the tick rules is said with the chart's name: READ-K6, K4)
+  const named = <T,>(make: () => T): T => {
+    try {
+      return make();
+    } catch (cause) {
+      throw new Error(`${title}: ${cause instanceof Error ? cause.message : String(cause)}`);
+    }
+  };
+  const log = yScale === 'log' && plotValues.length ? named(() => logTicks(low, high)) : null;
   // a centred axis is drawn on the ticks it was decided with (fix round, G1)
   const linear = centred
     ? centred.ticks
     : yDomain
-      ? niceTicks(yDomain[0], yDomain[1], 4, 0, counted)
+      ? named(() => niceTicks(yDomain[0], yDomain[1], 4, 0, counted))
       : plotValues.length && !log
-        ? niceTicks(low, high, 4, 0, counted)
+        ? named(() => niceTicks(low, high, 4, 0, counted))
         : null;
   const ticks = log ? { values: log.at } : linear;
   const tickValues = log ? log.values : (linear?.values ?? []);
@@ -1168,11 +1183,13 @@ export function Chart({
         ? []
         : (() => {
             const at = Math.log10(newest);
-            const under = [...ticks.values].reverse().find((v) => v <= at + 1e-9);
+            const room = (v: number) => yTick(v) >= top + INSIDE_TICK_ROOM;
+            // the lower end is the highest line at or under the newest value that has room for a
+            // number (the fix round's ruling R2: a tile says "log" once, always; a round-value
+            // axis's interval at a plot's top can hold neither end, and the tile said it nowhere)
+            const under = [...ticks.values].reverse().find((v) => v <= at + 1e-9 && room(v));
             const over = ticks.values.find((v) => v > at + 1e-9);
-            return [over, under].filter(
-              (v): v is number => v !== undefined && yTick(v) >= top + INSIDE_TICK_ROOM
-            );
+            return [over, under].filter((v): v is number => v !== undefined && room(v));
           })();
     if (decade.length) loggedTick = Math.max(...decade);
     // the labelled lines, from the top down: every round value above the baseline, out of the band
@@ -1210,6 +1227,11 @@ export function Chart({
         const onAMark =
           span !== null && !(box.y1 + TICK_CLEAR < span[0] || box.y0 - TICK_CLEAR > span[1]);
         if (onAMark && !onMarks) continue;
+        // a number stands in its value's order (the fix round's ruling R2): over every number of a
+        // smaller value and under every number of a greater, whichever end each stands at (at 18
+        // to 20 lines a tile wrote "13 s" over "14 s", READ-K6 K2)
+        const y = line + spot.dy;
+        if ([...insidePlaces].some(([w, p]) => (w > v ? p.y >= y : p.y <= y))) continue;
         const crosses = boxes.some(
           (other) =>
             box.x0 < other.x1 + TICK_CLEAR &&

@@ -136,9 +136,16 @@ const ON_TICK = BigInt(1_000_000_000);
  * doubles cannot hold the grid: two ticks on one double, a tick beyond the largest double, or, on
  * a grid of multiples of the step (no anchor), a tick whose double does not read back as the
  * multiple it stands for. An anchor is a value given, not a round one: its ticks are the doubles
- * nearest `anchor + i × step` and only have to be apart.
+ * nearest `anchor + i × step` and only have to be apart. `apart`: what else two neighbouring ticks
+ * must be to be told apart on the axis (a log axis: their logarithms differ).
  */
-function gridTicks(lo: number, hi: number, step: number, anchor: number): number[] | null {
+function gridTicks(
+  lo: number,
+  hi: number,
+  step: number,
+  anchor: number,
+  apart?: (lower: number, upper: number) => boolean
+): number[] | null {
   const [from, to, by, origin] = [lo, hi, step, anchor].map(decimalOf);
   const place = Math.min(from.exponent, to.exponent, by.exponent, origin.exponent);
   const unit = digitsAt(by, place);
@@ -151,7 +158,11 @@ function gridTicks(lo: number, hi: number, step: number, anchor: number): number
     const digits = zero + i * unit;
     const tick = decimalDouble(digits, place);
     if (!Number.isFinite(tick)) return null;
-    if (values.length > 0 && tick <= values[values.length - 1]) return null;
+    if (
+      values.length > 0 &&
+      (tick <= values[values.length - 1] || (apart && !apart(values[values.length - 1], tick)))
+    )
+      return null;
     if (anchor === 0) {
       const read = decimalOf(tick);
       const common = Math.min(read.exponent, place);
@@ -179,16 +190,24 @@ function gridTicks(lo: number, hi: number, step: number, anchor: number): number
  * a BigInt: as a double it stood still from 2^53, where `i++` adds nothing, and a range of one or
  * two such places never finished its ticks.
  *
- * `coarsest`: a round step the step is never coarser than (lane K6: a log axis under a decade, whose
- * ticks must stay above 0, `logTicks`); where doubles cannot hold the grid of any step at most it,
- * the ticks are refused.
+ * Three ticks at least, a line inside the axis's ends (lane K6, fix round, the lead's ruling R3): a
+ * range that cannot have three ticks on its values' own grid, values that differ only in a double's
+ * last places (1e24 raw units and the next double), is drawn on the ruler of a flat series, a tenth
+ * of its size either side, as equal values are: its points stand where their values are, no number
+ * changes, and no axis is two ticks (whose in-plot scale had no line for a number, and fell). Not a
+ * count axis: its step is a whole number, and a count's own flat ruler, 0 to 1, is two ticks.
+ * `apart`: what two neighbouring ticks must be beside two doubles to be told apart (a log axis's
+ * logarithms, `logTicks`); a grid whose ticks are not apart is no grid, as one whose doubles collide.
  */
 export function niceTicks(
   min: number,
   max: number,
   target = 4,
   anchor = 0,
-  { integer = false, coarsest }: { integer?: boolean; coarsest?: number } = {}
+  {
+    integer = false,
+    apart,
+  }: { integer?: boolean; apart?: (lower: number, upper: number) => boolean } = {}
 ): Ticks {
   assertFinite('niceTicks: min', min);
   assertFinite('niceTicks: max', max);
@@ -199,37 +218,34 @@ export function niceTicks(
   if (!Number.isInteger(target) || target < 2) {
     throw new Error(`niceTicks: target must be an integer of at least 2, got ${target}`);
   }
-  if (coarsest !== undefined && (integer || !(coarsest > 0) || niceStep(coarsest) !== coarsest))
-    throw new Error(`niceTicks: ${coarsest} is not a round step a non-count axis can stop at`);
-  let lo = min;
-  let hi = max;
-  if (lo === hi) {
-    if (lo === 0) {
-      hi = 1;
-    } else {
-      const pad = Math.abs(lo) * 0.1;
-      lo -= pad;
-      hi += pad;
+  const grid = (lo: number, hi: number): Ticks => {
+    let step = (integer ? wholeStep : niceStep)((hi - lo) / (target - 1));
+    // Past the largest of the three no coarser step can help: the grid is then the anchor and a
+    // step either side of it.
+    const reach = Math.max(Math.abs(lo), Math.abs(hi), Math.abs(anchor));
+    for (;;) {
+      const values = gridTicks(lo, hi, step, anchor, apart);
+      if (values !== null) return { values, step };
+      if (step > reach)
+        throw new Error(
+          `niceTicks: no round step from ${anchor} gives [${min}, ${max}] ticks a double can hold`
+        );
+      step = coarserStep(step, integer);
     }
-  }
-  const nice = (integer ? wholeStep : niceStep)((hi - lo) / (target - 1));
-  let step = coarsest !== undefined && nice > coarsest ? coarsest : nice;
-  // Past the largest of the three no coarser step can help: the grid is then the anchor and a step
-  // either side of it.
-  const reach = Math.max(Math.abs(lo), Math.abs(hi), Math.abs(anchor));
-  for (;;) {
-    const values = gridTicks(lo, hi, step, anchor);
-    if (values !== null) return { values, step };
-    if (step > reach)
-      throw new Error(
-        `niceTicks: no round step from ${anchor} gives [${min}, ${max}] ticks a double can hold`
-      );
-    step = coarserStep(step, integer);
-    if (coarsest !== undefined && step > coarsest)
-      throw new Error(
-        `niceTicks: no round step at most ${coarsest} gives [${min}, ${max}] ticks a double can hold`
-      );
-  }
+  };
+  // a flat series' ruler: a tenth of its size either side (0 to 1 for nothing)
+  const flat = (): Ticks => {
+    if (min === 0 && max === 0) return grid(0, 1);
+    const pad = Math.max(Math.abs(min), Math.abs(max)) * 0.1;
+    return grid(min - pad, max + pad);
+  };
+  if (min === max) return flat();
+  const own = grid(min, max);
+  if (integer || own.values.length > 2) return own;
+  const ruler = flat();
+  if (ruler.values.length < 3)
+    throw new Error(`niceTicks: [${min}, ${max}] has no three ticks, nor has its flat ruler`);
+  return ruler;
 }
 
 /**
@@ -271,12 +287,15 @@ export interface LogTicks {
  *
  * Where they span a decade or less, no decade's line lies inside them: on whole decades the axis was
  * its baseline and the decade above, the plot's top, where no number stands (lane K6, a fault of
- * main's: Transactions over 30 days, 11,746 to 17,698 a day, drawn on 10k and 100k in the bottom
- * sixth of its plot, its in-plot scale refused, the page down). Its ticks are then the round values
- * over the values, as a linear axis's (`niceTicks`), of a step no coarser than the least value's
- * round floor, so the first is above 0 (Nominal APC, 1.5881 to 5.3333: 1, 2 … 6, where a linear
- * axis has 0, 2, 4, 6); each stands at its logarithm and says its value. Both ways the axis has
- * three ticks or more: a line inside its ends, for the in-plot scale's second number.
+ * main's: Transactions over 30 days, 11,746 to 17,698 a day, drawn on 10k and 100k between 7 % and
+ * 25 % of its plot's height, its in-plot scale refused, the page down). Its ticks are then a linear
+ * axis's over the same values (`niceTicks`, its own count: never more than six lines above the
+ * baseline; the fix round's ruling R1), each standing at its logarithm and saying its value, and
+ * where that axis's baseline is 0, which a log axis has no place for, the baseline is the least
+ * value's round floor (Nominal APC, 1.5881 to 5.3333: 1, 2, 4, 6, where a linear axis has 0, 2, 4,
+ * 6). Ticks whose logarithms one double cannot tell apart are no grid (`apart`), and a range with
+ * no three ticks apart is a flat series' (`niceTicks`). Both ways the axis has three ticks or more:
+ * a line inside its ends, for the in-plot scale's second number.
  */
 export function logTicks(min: number, max: number): LogTicks {
   assertFinite('logTicks: min', min);
@@ -295,19 +314,15 @@ export function logTicks(min: number, max: number): LogTicks {
       values: decades.values.map((power) => decimalDouble(1, power)),
       step: 10,
     };
-  const round = niceTicks(min, max, 4, 0, { coarsest: roundFloor(min) });
-  const at = round.values.map((value) => Math.log10(value));
-  // the least of a log axis, which only values at the limit of doubles miss (a series that moves in
-  // its last binary places, which `niceTicks` ticks with two values): refused, never drawn wrong
-  if (
-    round.values.length < 3 ||
-    !(round.values[0] > 0) ||
-    at.some((place, i) => i > 0 && !(place > at[i - 1]))
-  )
-    throw new Error(
-      `logTicks: ${min} to ${max} gave ${round.values.join(', ')}: a log axis needs three round values above 0, at places apart`
-    );
-  return { at, values: round.values, step: round.step };
+  const linear = niceTicks(min, max, 4, 0, {
+    apart: (lower, upper) => Math.log10(lower) < Math.log10(upper),
+  });
+  // a linear axis over values above 0 starts at 0 or above it; where at 0, the least value's floor
+  if (linear.values[0] < 0)
+    throw new Error(`logTicks: ${min} to ${max} gave a tick under 0, ${linear.values[0]}`);
+  const values =
+    linear.values[0] > 0 ? linear.values : [roundFloor(min), ...linear.values.slice(1)];
+  return { at: values.map((value) => Math.log10(value)), values, step: linear.step };
 }
 
 /**
