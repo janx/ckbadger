@@ -665,8 +665,10 @@ describe('HardforksPage', () => {
         });
         render(<HardforksPage />);
         const meepo = await screen.findByRole('article', { name: 'CKB Edition Meepo upcoming' });
+        // re-pinned (board 15, ask 7, lane HF7): before the edition is reached the card says
+        // nothing of references (it said "No cell has referenced … with data2 yet.")
         expect(story(meepo)).toBe(
-          'Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. No cell has referenced a known script version with data2 yet. The index has not reached this edition yet.'
+          'Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. The index has not reached this edition yet.'
         );
         noDayClaim(meepo);
         expect(
@@ -693,12 +695,70 @@ describe('HardforksPage', () => {
       const mirana = await screen.findByRole('article', { name: 'CKB Edition Mirana upcoming' });
       // re-pinned (polish lane H3): no "first known script pinned with data1" (see above).
       // Re-pinned (lane E6, board 12 ask 5 (2)): the card says what cells have referenced with
-      // data1, as Meepo's says it for data2: none yet, with no days count before the edition
+      // data1, as Meepo's says it for data2: none yet, with no days count before the edition.
+      // Re-pinned (board 15, ask 7, lane HF7): before the edition is reached, nothing of references
       expect(story(mirana)).toBe(
-        'Added CKB-VM version 1 and the hash type data1 to pin it. No cell has referenced a known script version with data1 yet. The index has not reached this edition yet.'
+        'Added CKB-VM version 1 and the hash type data1 to pin it. The index has not reached this edition yet.'
       );
       noDayClaim(mirana);
       noDayClaim(screen.getByRole('article', { name: 'CKB Edition Meepo upcoming' }));
+    });
+
+    // Board 15, ask 7 (READ-E6 E2; the owner: "建议改成到达之前不说引用的事（两张卡片一起改）"): an
+    // edition the index has not reached (its `status`, the API's: the indexed tip's epoch against
+    // the activation epoch) is one whose references the index cannot know yet: a store still
+    // syncing, or a network not yet there. Both cards then say nothing of references, whatever the
+    // counter holds; reached, each says what cells have referenced, as before.
+    for (const [label, ever] of [
+      ['none', 0],
+      ['three', 3],
+    ] as const)
+      it(`says nothing of references on a card before its edition, both cards (counter ${label})`, async () => {
+        const { default: HardforksPage } = await import('@/app/hardforks/page');
+        getHardforksMock.mockResolvedValue({
+          ...mockTimeline,
+          tipTimestampMs: at('2022-05-10') - DAY,
+          tipEpoch: 5400,
+          events: [upcoming(meepoEvent), upcoming(miranaEvent)],
+          referencedEver: referencedEver.map((entry) =>
+            entry.hashType === 'data' ? entry : { ...entry, knownVersions: ever }
+          ),
+        });
+        render(<HardforksPage />);
+        const mirana = await screen.findByRole('article', { name: 'CKB Edition Mirana upcoming' });
+        const meepo = screen.getByRole('article', { name: 'CKB Edition Meepo upcoming' });
+        for (const card of [mirana, meepo]) {
+          expect(card.textContent).not.toMatch(/referenc/i);
+          expect(story(card)).toMatch(/ The index has not reached this edition yet\.$/);
+        }
+        expect(story(mirana)).toBe(
+          'Added CKB-VM version 1 and the hash type data1 to pin it. The index has not reached this edition yet.'
+        );
+        expect(story(meepo)).toBe(
+          'Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. The index has not reached this edition yet.'
+        );
+      });
+
+    it('says what cells have referenced once an edition is reached, the other card not (board 15, ask 7)', async () => {
+      const { default: HardforksPage } = await import('@/app/hardforks/page');
+      getHardforksMock.mockResolvedValue({
+        ...mockTimeline,
+        tipTimestampMs: at('2024-07-01'),
+        tipEpoch: 12000,
+        events: [upcoming(meepoEvent), miranaEvent],
+        referencedEver: referencedEver.map((entry) =>
+          entry.hashType === 'data2' ? { ...entry, knownVersions: 1 } : entry
+        ),
+      });
+      render(<HardforksPage />);
+      const mirana = await screen.findByRole('article', { name: 'CKB Edition Mirana activated' });
+      expect(story(mirana)).toBe(
+        'Added CKB-VM version 1 and the hash type data1 to pin it. Cells have referenced 17 known script versions with data1.'
+      );
+      const meepo = screen.getByRole('article', { name: 'CKB Edition Meepo upcoming' });
+      expect(story(meepo)).toBe(
+        'Added CKB-VM version 2, with the Spawn syscalls, and the hash type data2. The index has not reached this edition yet.'
+      );
     });
 
     it('dates a data1 script deployed before Mirana once the index is past it', async () => {
