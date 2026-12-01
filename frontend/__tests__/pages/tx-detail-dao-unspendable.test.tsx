@@ -223,6 +223,7 @@ describe('the summary’s clause in its other forms', () => {
     );
     // the one receiver and the sentence's mark stay one unit a line never breaks inside (main's
     // rule for the full stop); the clause flows after it
-    expect(text(summary.querySelector('[data-nobreak]')!)).toBe('to ckb1…9qm83gxr;');
+    const units = [...summary.querySelectorAll('[data-nobreak]')].map(text);
+    expect(units.filter((unit) => unit.startsWith('to '))).toEqual(['to ckb1…9qm83gxr;']);
   });
 });

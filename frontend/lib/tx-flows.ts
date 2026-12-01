@@ -13,6 +13,7 @@
 import type { DaoPhase, GlobalActivity, ItemDelta, ParticipantInfo } from '@/lib/api';
 import { protocolActionMeta } from '@/lib/protocol-action-meta';
 import { PARTICIPANT_LIMIT } from '@/lib/participant-order';
+import { exactUnsignedInteger } from '@/lib/exact-integer';
 
 export type FlowAsset =
   | { kind: 'ckb' }
@@ -304,6 +305,61 @@ function phaseWords(phase: DaoPhase): string {
   }
 }
 
+/** A cell of the transaction in a refusal's words: side, index, class, phase, capacity, owner. */
+function cellWords(side: 'input' | 'output', i: number, cell: TxCell | undefined): string {
+  return cell === undefined
+    ? `no ${side} ${i}`
+    : `${side} ${i} (${cell.cellType ?? 'no class'}, ${cell.daoPhase ? phaseWords(cell.daoPhase) : 'no phase'}, ${cell.capacity ?? 'no capacity'} shannons, ${cell.address ?? 'no address'})`;
+}
+
+/**
+ * A cell's Nervos DAO phase as the transaction's detail states it (the API's `daoPhase`): the one
+ * reading every Nervos DAO question of the transaction page asks of a cell (lane X7 fix round: the
+ * DAO's pairing of a withdrawal request, What moved's hover, the summary), never the cell's class
+ * alone. Null for a cell that is no Nervos DAO cell. Refused, naming the transaction and the cell:
+ * a Nervos DAO cell that states no phase (the API sends one with every Nervos DAO cell, so one
+ * without is a broken read), and an input outside the DAO lifecycle (the DAO script will not spend
+ * one, so no transaction the chain holds consumes it).
+ */
+export function daoPhaseOf(
+  hash: string,
+  side: 'input' | 'output',
+  i: number,
+  cell: TxCell | undefined
+): DaoPhase['phase'] | null {
+  if (cell?.cellType !== 'nervos-dao') return null;
+  if (!cell.daoPhase)
+    throw new Error(
+      `${hash}: ${cellWords(side, i, cell)} is a Nervos DAO cell that states no phase`
+    );
+  if (side === 'input' && cell.daoPhase.phase === 'unspendable')
+    throw new Error(
+      `${hash}: ${cellWords(side, i, cell)} is a Nervos DAO cell the chain cannot spend`
+    );
+  return cell.daoPhase.phase;
+}
+
+/**
+ * The Nervos DAO-typed cells outside the DAO lifecycle a transaction creates (lane X7 fix round):
+ * its outputs whose phase the API states `unspendable` (`daoPhaseOf`), nothing else, how many, and
+ * what they hold, added exactly in shannons; null where it creates none. The summary says them (the
+ * transaction page's `TxSummary`). A capacity that is no whole number of shannons is refused, with
+ * the transaction and the output.
+ */
+export function unspendableDaoOutputs(
+  hash: string,
+  cells: Pick<TxCells, 'outputs'>
+): { cells: number; capacity: bigint } | null {
+  let count = 0;
+  let capacity = ZERO;
+  cells.outputs.forEach((output, i) => {
+    if (daoPhaseOf(hash, 'output', i, output) !== 'unspendable') return;
+    count += 1;
+    capacity += exactUnsignedInteger(output.capacity ?? '', `${hash}: output ${i} capacity`);
+  });
+  return count === 0 ? null : { cells: count, capacity };
+}
+
 /**
  * One withdrawal request as the Nervos DAO pairs it (lane J6, second fix round): the deposit cell
  * spent at input `index` and the request cell created at output `index`, of the same capacity.
@@ -339,22 +395,11 @@ export function nervosDaoRequestPairs(
   cells: TxCells
 ): RequestPair[] {
   const { participants, protocolActions } = activity;
-  const where = (side: 'input' | 'output', i: number, cell: TxCell | undefined) =>
-    cell === undefined
-      ? `no ${side} ${i}`
-      : `${side} ${i} (${cell.cellType ?? 'no class'}, ${cell.daoPhase ? phaseWords(cell.daoPhase) : 'no phase'}, ${cell.capacity ?? 'no capacity'} shannons, ${cell.address ?? 'no address'})`;
-  const phaseOf = (side: 'input' | 'output', i: number, cell: TxCell | undefined) => {
-    if (cell?.cellType !== 'nervos-dao') return null;
-    if (!cell.daoPhase)
-      throw new Error(`${hash}: ${where(side, i, cell)} is a Nervos DAO cell that states no phase`);
-    // a Nervos DAO cell outside the DAO lifecycle (lane X7): the DAO script will not spend it, so
-    // no transaction the chain holds consumes one
-    if (side === 'input' && cell.daoPhase.phase === 'unspendable')
-      throw new Error(
-        `${hash}: ${where(side, i, cell)} is a Nervos DAO cell the chain cannot spend`
-      );
-    return cell.daoPhase.phase;
-  };
+  const where = cellWords;
+  // each cell's phase by the one reading (`daoPhaseOf`), which refuses a Nervos DAO cell that states
+  // none and an input outside the DAO lifecycle (lane X7)
+  const phaseOf = (side: 'input' | 'output', i: number, cell: TxCell | undefined) =>
+    daoPhaseOf(hash, side, i, cell);
   const holderOf = (side: 'input' | 'output', i: number, cell: TxCell) => {
     const owner = participants.find((p) => p.address !== null && p.address === cell.address);
     if (!owner) throw new Error(`${hash}: ${where(side, i, cell)} is no participant's`);
