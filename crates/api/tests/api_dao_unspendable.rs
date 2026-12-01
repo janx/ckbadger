@@ -264,11 +264,11 @@ async fn the_transaction_detail_reads_the_request_and_the_unspendable_output() {
 
 /// The holder's holdings: the four cells are `script` cells (cells under a type script that are
 /// no token, item or DAO lifecycle cell), 800 CKB counted there; its DAO holdings are its four
-/// deposits and five withdrawing cells, 8,236 CKB, as are `/dao/statistics` and every DAO
-/// total; the live-cell summary counts the four among the typed cells outside the DAO
-/// lifecycle.
+/// deposits and five withdrawing cells, 8,236 CKB, as are `/dao/statistics` and every total
+/// built from the deposit and withdrawal records; the live-cell summary counts the four among
+/// the typed cells outside the DAO lifecycle.
 #[tokio::test]
-async fn the_holdings_statistics_and_summary_count_the_cells_in_no_dao_total() {
+async fn the_holdings_statistics_and_summary_count_the_cells_in_no_dao_deposit_total() {
     let served = served().await;
     let address = served.get(&format!("/cells/{CASE_02}/32")).await["address"]
         .as_str()

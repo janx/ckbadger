@@ -4142,8 +4142,10 @@ bytes, and refused a spend of one (`-4`: the script refuses a DAO input whose da
 
 **Fix**: A third reading in the one rule, by the data's length alone: `DaoPhase::Unspendable {
 data_len }` for any length but 8, whatever its bytes. Every site handles it on purpose: no DAO
-record or transition (live writer, bulk owner), no DAO action (activity builder), no DAO delta or
-total; the live-cell summary's `dao` class is the cells in the DAO lifecycle and such a cell is a
+record or transition (live writer, bulk owner), no DAO action (activity builder), no DAO delta,
+and no total built from the deposit and withdrawal records (the two counts by type script, the
+Nervos DAO script family's cell count and the knowledge composition's `dao` row, do count it);
+the live-cell summary's `dao` class is the cells in the DAO lifecycle and such a cell is a
 typed cell outside it (no stored value changes for a chain without one); verify reads it and
 reports it; the API serves `daoPhase` `unspendable`, the cell decode `dao_unspendable_cell`, a
 `script` holding; the mirror lists the transaction. A DAO input of another length is refused,
@@ -4158,8 +4160,9 @@ restart, the API's answers, verify S31 / S46 against a node of the same blocks, 
 stopped).
 
 **Files**: `crates/indexer/src/parser/dao.rs`, `crates/indexer/src/sync/live_cell_summary.rs`,
+`crates/indexer/src/sync/batch.rs`,
 `crates/indexer/src/db/writer/{dao,activities}.rs`, `crates/indexer/src/sync/dao_helpers.rs`,
-`crates/indexer/src/sync/bulk_build/{binary_facts,facts,owners/dao,mod}.rs`,
+`crates/indexer/src/sync/bulk_build/{binary_facts,facts,owners/dao,mod,sequencer,live_cells}.rs`,
 `crates/indexer/src/verify/{dao_cells,dao_consumed}.rs`, `crates/api/src/routes/{cells,
 transactions,address_holdings}.rs`, `crates/api/src/pool/resolve.rs`
 

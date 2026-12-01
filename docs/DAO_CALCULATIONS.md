@@ -211,9 +211,12 @@ The one rule (`DaoParser::phase`) reads a Nervos DAO-typed cell by its data's
 length alone: 8 zero bytes a deposit, 8 other bytes a withdrawing cell and its
 deposit block, ANY OTHER LENGTH, whatever its bytes, `DaoPhase::Unspendable`.
 Such a cell is in no DAO lifecycle: no deposit record, no transition, no DAO
-action, and no DAO total counts it (deposited, withdrawing, protocol deposited,
-compensation, depositors); the live-cell summary counts it among the typed
-cells outside the lifecycle, an address's holdings among its `script` cells.
+action, and no total built from the deposit and withdrawal records counts it
+(deposited, withdrawing, protocol deposited, compensation, depositors); the
+live-cell summary counts it among the typed cells outside the lifecycle, an
+address's holdings among its `script` cells. The two counts that go by the type
+script do count it: the Nervos DAO script family's cell count (`/scripts`) and
+the knowledge composition's `dao` row, which holds its occupied bytes.
 It can never be spent: the DAO script refuses a DAO input whose data is not 8
 bytes (`dao.c` v0.5.4 returns `-4`), so its capacity cannot move again.
 

@@ -19,7 +19,10 @@ pub enum DaoPhase {
     Withdrawing { deposit_block: u64 },
     /// A Nervos DAO-typed cell whose data is not 8 bytes, whatever its bytes
     /// (lane X7): neither a deposit nor a withdrawing cell, in no DAO
-    /// lifecycle. No DAO record, transition, action or total holds it.
+    /// lifecycle. No deposit or withdrawal record, transition or DAO action
+    /// holds it, nor any total built from those records; the counts that go by
+    /// the type script (the Nervos DAO script family's cells, the knowledge
+    /// composition's `dao` row) do count it.
     ///
     /// It can never be spent: the DAO script refuses a DAO input whose data is
     /// not 8 bytes (`dao.c` v0.5.4, lines 499-500, `-4`). The chain accepts one

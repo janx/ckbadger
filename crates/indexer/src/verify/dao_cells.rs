@@ -153,8 +153,8 @@ impl DaoCell {
 /// What the node holds at a Nervos DAO-typed out point, by the one rule
 /// (`DaoParser::phase`): a cell in the DAO lifecycle (a deposit or a withdraw
 /// request), or a cell outside it (`DaoPhase::Unspendable`, data of any other
-/// length, lane X7), which no record or total holds and the chain can never
-/// spend.
+/// length, lane X7), which no lifecycle record holds, nor any total built
+/// from those records, and the chain can never spend.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum NodeDaoCell {
     Lifecycle(DaoCell),
@@ -852,7 +852,7 @@ impl Check for DaoLiveCellsMatchNode {
             return Ok(CheckResult::pass_with_detail(
                 checked,
                 format!(
-                    "{} live DAO cells at block {} ({} deposits, {} withdraw requests) match the lifecycle, statistics and live-cell summary; {} live Nervos DAO-typed cells outside the DAO lifecycle (data not 8 bytes), in no record or total{}",
+                    "{} live DAO cells at block {} ({} deposits, {} withdraw requests) match the lifecycle, statistics and live-cell summary; {} live Nervos DAO-typed cells outside the DAO lifecycle (data not 8 bytes), in no lifecycle record or total built from them{}",
                     chain_at_stats.len(),
                     stats_anchor.block_number,
                     chain_totals.deposits,
@@ -1295,6 +1295,16 @@ mod tests {
     }
 
     fn fixture(rows: serde_json::Value, stats: serde_json::Value, summary_dao: u64) -> Fixture {
+        fixture_on(rows, stats, summary_dao, FakeNode)
+    }
+
+    /// [`fixture`], the node answering as `responder` does.
+    fn fixture_on(
+        rows: serde_json::Value,
+        stats: serde_json::Value,
+        summary_dao: u64,
+        responder: impl Respond + 'static,
+    ) -> Fixture {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let (api, node) = runtime.block_on(async {
             let api = MockServer::start().await;
@@ -1329,7 +1339,7 @@ mod tests {
                 .await;
             let node = MockServer::start().await;
             Mock::given(method("POST"))
-                .respond_with(FakeNode)
+                .respond_with(responder)
                 .mount(&node)
                 .await;
             (api, node)
@@ -1464,6 +1474,61 @@ mod tests {
         assert_eq!(result.status, CheckStatus::Fail, "{result:?}");
         assert_eq!(result.findings.len(), 1);
         assert!(result.findings[0].entity.starts_with("/cells/live-summary"));
+    }
+
+    /// [`FakeNode`], but `R2` (created in block 50, spent at 101 after the
+    /// anchor, so the replay reads its creating transaction) holds 7 zero
+    /// bytes: a Nervos DAO-typed cell outside the DAO lifecycle that the
+    /// node's history spends, which no valid chain does.
+    struct SpendsACellOutsideTheLifecycle;
+
+    impl Respond for SpendsACellOutsideTheLifecycle {
+        fn respond(&self, request: &Request) -> ResponseTemplate {
+            let body: serde_json::Value = serde_json::from_slice(&request.body).unwrap();
+            if body["method"] == "get_transaction" && body["params"][0] == json!(hash(0xa2)) {
+                let result = json!({
+                    "transaction": {
+                        "hash": hash(0xa2), "version": "0x0", "cell_deps": [], "header_deps": [],
+                        "inputs": [],
+                        "outputs": [{"capacity": "0x2540be400",
+                                     "lock": {"code_hash": hash(0x9b), "hash_type": "type", "args": "0x"},
+                                     "type": dao_type()}],
+                        "outputs_data": ["0x00000000000000"],
+                        "witnesses": []
+                    },
+                    "tx_status": {"status": "committed", "block_hash": block_hash(50),
+                                  "block_number": "0x32"}
+                });
+                return ResponseTemplate::new(200)
+                    .set_body_json(json!({"jsonrpc": "2.0", "id": body["id"], "result": result}));
+            }
+            FakeNode.respond(request)
+        }
+    }
+
+    /// Lane X7 fix round (READ-X7 Y3): the node's history spends a cell
+    /// outside the DAO lifecycle, which the Nervos DAO script refuses: no
+    /// chain this check can hold, an error naming the cell and its spender.
+    #[test]
+    fn a_node_history_that_spends_a_cell_outside_the_dao_lifecycle_is_an_error() {
+        let fx = fixture_on(
+            consistent_rows(),
+            consistent_stats(),
+            2,
+            SpendsACellOutsideTheLifecycle,
+        );
+        let error = match DaoLiveCellsMatchNode.run(&fx.ctx, &ProgressReporter::new(None)) {
+            Err(error) => format!("{error:#}"),
+            Ok(result) => panic!("a spend of a cell outside the DAO lifecycle was {result:?}"),
+        };
+        assert!(
+            error.contains(&format!(
+                "the node's history spends {} (in {}), a Nervos DAO-typed cell of 7 bytes of data, outside the DAO lifecycle",
+                outpoint_key(&hash(0xa2), 0),
+                hash(0xe2)
+            )),
+            "{error}"
+        );
     }
 
     #[test]

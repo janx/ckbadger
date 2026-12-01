@@ -605,8 +605,11 @@ complete, fees, transactionsCount, committedIn, transactions}`: the fees the blo
   cells), by the indexer's one rule (`DaoParser::phase`, by the data's length alone, which the bulk
   build, the live DAO writer, the activity builder, the daily DAO deltas, the live-cell summary,
   verify, the cell page, the holdings route and the tx-pool mirror read). An `unspendable` cell
-  is in no DAO lifecycle: it has no DAO record, no DAO action and no place in any DAO total, and
-  it can never be spent, since the Nervos DAO script refuses a DAO input whose data is not 8 bytes
+  is in no DAO lifecycle: it has no deposit or withdrawal record and no DAO action, and no total
+  built from those records counts it (`/dao/statistics`, deposits, withdrawals, compensation,
+  depositors); the two counts that go by the type script do (the Nervos DAO script family's
+  `cellsCount` in `/scripts`, and the knowledge composition's `dao` row, its occupied bytes). It
+  can never be spent, since the Nervos DAO script refuses a DAO input whose data is not 8 bytes
   (`dao.c` returns `-4`). The chain accepts one because the deployed DAO script marks the outputs
   it has checked with a 32-bit shift, so output `k` and output `k ± 32` share a mark and a DAO
   output 32 places from a deposit being withdrawn is passed over; the CKB node's own output-data

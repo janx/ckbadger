@@ -630,8 +630,9 @@ of data, by the one rule `DaoParser::phase`) is exactly one lifecycle entry: a
 deposit (status 0, keyed by its own outpoint) or a withdraw request (status 1,
 keyed by the request outpoint). A live Nervos DAO-typed cell whose data is not
 8 bytes (`DaoPhase::Unspendable`, lane X7) is in no lifecycle: the check reads
-it on the node by the same rule, compares it with no record and no total, and
-counts it in its result ("N live Nervos DAO-typed cells outside the DAO
+it on the node by the same rule, compares it with no lifecycle record, leaves it
+out of the totals it holds (`/dao/statistics` and the live-cell summary's `dao`
+class, both built from the lifecycle), and counts it in its result ("N live Nervos DAO-typed cells outside the DAO
 lifecycle"); it is neither a missing deposit nor a finding. One that the
 node's history says was consumed is an error (the DAO script cannot spend it).
 At one anchor block `H` — the tip
@@ -697,8 +698,10 @@ requests withdrawing 450 deposits, the largest 62, and one completion that makes
 3 indices it spends), so they are held every run rather than met by chance, up to 512 withdrawals
 (the result line says how many of how many indices). The node's side is its transactions
 (`get_transaction`): the request transaction's block and its input at the request's index (the deposit), each cell's data
-read by the one rule (`DaoParser::phase`; a drawn cell of another data length is an error: the
-draw takes cells at a deposit input's index, which the chain never makes one of), the deposit's
+read by the one rule (`DaoParser::phase`: an output of another data length at an index the
+multi-index draw takes, where a transaction both spends and creates a Nervos DAO cell, a
+completion's index among them, is passed over and is no withdrawal; a cell of another data length
+drawn as a withdrawing cell or as its deposit, or spent, is an error), the deposit's
 block and lock, the completion's
 transaction and block. The API's side, per withdrawal: the cell page of both cells (status, deposit
 block, request block, withdraw block of the record each resolves to); the deposit's own row through

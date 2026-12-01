@@ -420,7 +420,7 @@ pub(crate) fn accumulate_dao_snapshot_deltas_for_txs(
                 // adds to the day; a withdrawing cell is read with the deposit
                 // it spends (the inputs below); a cell in no DAO lifecycle
                 // (`DaoPhase::Unspendable`, data of another length) adds to no
-                // DAO total.
+                // daily DAO deposit total.
                 let is_deposit = crate::parser::dao::DaoParser::is_dao_code_hash(
                     network,
                     type_code_hash,
