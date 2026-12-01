@@ -165,7 +165,12 @@ describe('logTicks', () => {
       // a tenth either side and a round step at most: the ruler of the flat series at these values
       expect(values[0], where).toBeGreaterThanOrEqual(min * 0.75);
       expect(values[values.length - 1], where).toBeLessThanOrEqual(max * 1.25);
-      at.forEach((place, i) => i > 0 && expect(place, where).toBeGreaterThan(at[i - 1]));
+      // neighbouring places a billionth of a decade apart at least (the second fix round, F1:
+      // 8,265,123,456.123457 and …467 ticked …12344, …12346, …12348, one double of logarithm apart,
+      // and both values were drawn on the middle line)
+      at.forEach(
+        (place, i) => i > 0 && expect(place - at[i - 1], where).toBeGreaterThanOrEqual(1e-9)
+      );
     }
     expect(() => logTicks(0, 5)).toThrow(/above 0/);
     expect(() => logTicks(6, 5)).toThrow(/above 0/);

@@ -198,6 +198,10 @@ function gridTicks(
  * count axis: its step is a whole number, and a count's own flat ruler, 0 to 1, is two ticks.
  * `apart`: what two neighbouring ticks must be beside two doubles to be told apart (a log axis's
  * logarithms, `logTicks`); a grid whose ticks are not apart is no grid, as one whose doubles collide.
+ * `lineInside`: the axis's numbers stand inside its plot, where the top line carries none, so it
+ * needs a line inside its ends; a count axis's two ticks then take one whole step more above (a
+ * count's grid is whole numbers, and its own flat ruler, 0 to 1, is two ticks). In a gutter, which
+ * writes every tick, a count axis keeps its two.
  */
 export function niceTicks(
   min: number,
@@ -207,7 +211,12 @@ export function niceTicks(
   {
     integer = false,
     apart,
-  }: { integer?: boolean; apart?: (lower: number, upper: number) => boolean } = {}
+    lineInside = false,
+  }: {
+    integer?: boolean;
+    apart?: (lower: number, upper: number) => boolean;
+    lineInside?: boolean;
+  } = {}
 ): Ticks {
   assertFinite('niceTicks: min', min);
   assertFinite('niceTicks: max', max);
@@ -239,9 +248,18 @@ export function niceTicks(
     const pad = Math.max(Math.abs(min), Math.abs(max)) * 0.1;
     return grid(min - pad, max + pad);
   };
-  if (min === max) return flat();
-  const own = grid(min, max);
-  if (integer || own.values.length > 2) return own;
+  const own = min === max ? flat() : grid(min, max);
+  if (own.values.length > 2) return own;
+  if (integer) {
+    if (!lineInside) return own;
+    // a count drawn with its numbers inside the plot (the second fix round, READ-K6-FIX F3): its
+    // whole-number grid has two ticks (all zero, 0 and 1, 3 and 4), and its scale needs a line
+    // inside its ends: one whole step more above (0, 1, 2)
+    const next = own.values[own.values.length - 1] + own.step;
+    if (!Number.isSafeInteger(next))
+      throw new Error(`niceTicks: a count axis over [${min}, ${max}] has no whole step above it`);
+    return { values: [...own.values, next], step: own.step };
+  }
   const ruler = flat();
   if (ruler.values.length < 3)
     throw new Error(`niceTicks: [${min}, ${max}] has no three ticks, nor has its flat ruler`);
@@ -265,6 +283,15 @@ export function roundFloor(x: number): number {
   }
   throw new Error(`roundFloor: no round value at most ${x} at 10^${power}`);
 }
+
+/**
+ * How far apart a log axis's neighbouring ticks stand at the least: a billionth of a decade, the
+ * scale's one tolerance (a value within a billionth of a step is on its tick). Nearer, the axis is
+ * finer than its points' places can say: 8,265,123,456.123457 and …467 ticked …12344, …12346,
+ * …12348, three places one double of logarithm apart, and both values were drawn on the middle line
+ * (the second fix round, READ-K6-FIX F1); such a range is a flat series' (R3).
+ */
+const LOG_APART = 1e-9;
 
 /** A log axis's ticks (lane K6). */
 export interface LogTicks {
@@ -293,8 +320,8 @@ export interface LogTicks {
  * baseline; the fix round's ruling R1), each standing at its logarithm and saying its value, and
  * where that axis's baseline is 0, which a log axis has no place for, the baseline is the least
  * value's round floor (Nominal APC, 1.5881 to 5.3333: 1, 2, 4, 6, where a linear axis has 0, 2, 4,
- * 6). Ticks whose logarithms one double cannot tell apart are no grid (`apart`), and a range with
- * no three ticks apart is a flat series' (`niceTicks`). Both ways the axis has three ticks or more:
+ * 6). Ticks whose logarithms stand under a billionth of a decade apart are no grid (`apart`,
+ * `LOG_APART`), and a range with no three ticks apart is a flat series' (`niceTicks`). Both ways the axis has three ticks or more:
  * a line inside its ends, for the in-plot scale's second number.
  */
 export function logTicks(min: number, max: number): LogTicks {
@@ -315,7 +342,7 @@ export function logTicks(min: number, max: number): LogTicks {
       step: 10,
     };
   const linear = niceTicks(min, max, 4, 0, {
-    apart: (lower, upper) => Math.log10(lower) < Math.log10(upper),
+    apart: (lower, upper) => Math.log10(upper) - Math.log10(lower) >= LOG_APART,
   });
   // a linear axis over values above 0 starts at 0 or above it; where at 0, the least value's floor
   if (linear.values[0] < 0)

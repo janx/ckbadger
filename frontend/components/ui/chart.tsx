@@ -556,6 +556,7 @@ export type ChartValueAxisInput = Pick<
   | 'axisUnit'
   | 'integerTicks'
   | 'axisCap'
+  | 'insideYTicks'
 >;
 
 /**
@@ -580,6 +581,7 @@ export function chartValueAxis({
   axisUnit,
   integerTicks = false,
   axisCap,
+  insideYTicks = false,
 }: ChartValueAxisInput): {
   values: number[][];
   plotValues: number[];
@@ -634,7 +636,8 @@ export function chartValueAxis({
   const ends = centred
     ? ([centred.ticks.values[0], centred.ticks.values[centred.ticks.values.length - 1]] as const)
     : null;
-  const counted = { integer: integerTicks };
+  // a count axis whose numbers stand inside its plot takes a line inside its ends (READ-K6-FIX F3)
+  const counted = { integer: integerTicks, lineInside: insideYTicks !== false };
   // an axis cut is a linear axis's own top, or, centred on a target, both ends of its axis
   if (
     axisCap &&
@@ -662,7 +665,10 @@ export function chartValueAxis({
     try {
       return make();
     } catch (cause) {
-      throw new Error(`${title}: ${cause instanceof Error ? cause.message : String(cause)}`);
+      // the cause kept, its stack with it (READ-K6-FIX F5)
+      throw new Error(`${title}: ${cause instanceof Error ? cause.message : String(cause)}`, {
+        cause,
+      });
     }
   };
   const log = yScale === 'log' && plotValues.length ? named(() => logTicks(low, high)) : null;
@@ -850,6 +856,7 @@ export function Chart({
     axisUnit,
     integerTicks,
     axisCap,
+    insideYTicks,
   });
   if (plotSentence !== undefined && plotUnit !== undefined)
     throw new Error(`${title}: a plot is named by a sentence or by its unit, not both`);
@@ -1158,9 +1165,11 @@ export function Chart({
    * leave that least no clear place, it stands at its first place clear of the other numbers, on
    * the marks, on the page's ground (`grounded`). The lines between follow from the top down, and
    * a line with no clear place keeps no number, its grid line standing. A plot that cannot keep
-   * that least clear of its own numbers is too short for an in-plot scale: it is refused, named,
-   * never drawn with too few numbers to read (the chart tests draw every index card at 278 and
-   * 358 px). A number left off loses no figure: the readout line and the head state every value
+   * that least clear of its own numbers has no room for an in-plot scale: it is refused, named,
+   * with the plot's size, never drawn with too few numbers to read (the chart tests draw every
+   * index card at 278 and 358 px). Every axis has a line inside its ends (lane K6: `niceTicks`,
+   * `logTicks`), so no data reaches this, only a plot too short or too narrow for two numbers
+   * (`in-plot-room.test.tsx` pins the forms the pages draw, and the plots that refuse). A number left off loses no figure: the readout line and the head state every value
    * exactly.
    */
   const insidePlaces = new Map<
@@ -1260,7 +1269,7 @@ export function Chart({
       for (const v of [head, foot])
         if (!stand(v) && !stand(v, true))
           throw new Error(
-            `${title}: the plot is too short for a centred scale: its end ${labelOf(v)} has no place clear of the other numbers`
+            `${title}: the plot, ${right - left} × ${bottom - top} px, has no room for a centred scale: its end ${labelOf(v)} has no place clear of the other numbers`
           );
       for (const v of [...ticks.values].reverse())
         if (v !== head && v !== foot && v !== centred.centre) stand(v);
@@ -1297,7 +1306,7 @@ export function Chart({
       const kept = (highest === undefined ? 0 : 1) + (lowest === undefined ? 0 : 1);
       if (kept < needed)
         throw new Error(
-          `${title}: the plot is too short for an in-plot scale: ${needed === 1 ? 'a number' : 'two numbers'} must stand, and of its lines ${lines.map((v) => labelOf(v)).join(', ') || '(none above its baseline)'} ${kept === 0 ? 'none holds' : 'only one holds'} a number clear of the other numbers`
+          `${title}: the plot, ${right - left} × ${bottom - top} px, has no room for an in-plot scale: ${needed === 1 ? 'a number' : 'two numbers'} must stand, and of its lines ${lines.map((v) => labelOf(v)).join(', ') || `(none ${INSIDE_TICK_ROOM} px under its top)`} ${kept === 0 ? 'none holds' : 'only one holds'} a number clear of the other numbers`
         );
       // the lines between, from the top down, each where a place is free
       const [high, low] = [highest, lowest];
