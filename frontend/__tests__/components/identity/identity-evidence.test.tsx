@@ -29,7 +29,9 @@ describe('identity tier 2 (ID-C9 / ID-B1 / ID-B2 / ID-BC2 / ID-D4 / ID-DC6 / ID-
         />
       </DetailTier2>
     );
-    const heading = screen.getByRole('heading', { name: 'Account cell data · 80\u00a0bytes' });
+    // re-pinned (lane C6's fix round): the title is drawn by the helper, its count a unit of number
+    // and noun joined by a plain space in its hold
+    const heading = screen.getByRole('heading', { name: 'Account cell data · 80 bytes' });
     expect(heading).toHaveClass('text-body');
     expect(screen.queryByText(/dotbit cell data/)).not.toBeInTheDocument();
     expect(identityDataTitle('dotcell')(dotcellProtocolProducer.versions[0] as never)).toBe(
@@ -98,6 +100,30 @@ describe('identity tier 2 (ID-C9 / ID-B1 / ID-B2 / ID-BC2 / ID-D4 / ID-DC6 / ID-
     expect(screen.getByText('the same as the owner')).toHaveClass('text-text');
   });
 
+  // lane C6's fourth fix round (the adrift probe, /identity of a .bit at 360): the key's hex was a
+  // page's span that breaks anywhere, the mark after it a no-break space; where the hex filled its
+  // last line to the end, the mark opened the next. The hex is the run's own words now, breaking
+  // anywhere in the run, its mark held to its last six characters as every id's is
+  it('holds the mark after a key that is the owner’s to the key’s last characters', () => {
+    const protocol = structuredClone(dotbitV4ProtocolProducer) as typeof dotbitV4ProtocolProducer;
+    const decoded = protocol.versions.at(-1)!.decoded as {
+      owner: { argsHex: string };
+      manager: unknown;
+    };
+    decoded.manager = structuredClone(decoded.owner);
+    const { container } = render(
+      <DetailTier2>
+        <DotbitAccountData protocol={protocol as never} />
+      </DetailTier2>
+    );
+    const note = screen.getByText('the same as the owner');
+    const run = note.closest('[data-facts]')!;
+    const mark = run.querySelector('[data-separator]')!;
+    expect(mark.textContent!.replace(/\u00a0/g, ' ')).toBe(`${decoded.owner.argsHex.slice(-6)} ·`);
+    expect(run.parentElement).toHaveClass('[overflow-wrap:anywhere]');
+    expect(container.textContent).toContain(`${decoded.owner.argsHex} · the same as the owner`);
+  });
+
   it('lists the witness timing and sub-account fields, "never" for a zero time (ID-B1)', () => {
     const p = structuredClone(dotbitV4ProtocolProducer) as Extract<
       ItemProtocol,
@@ -127,7 +153,8 @@ describe('identity tier 2 (ID-C9 / ID-B1 / ID-B2 / ID-BC2 / ID-D4 / ID-DC6 / ID-
     expect(records).toHaveTextContent('1 entry · sub-accounts 1 · renew price 100,000,000 raw');
     expect(
       within(records)
-        .getByText(/^sub-accounts/)
+        // re-pinned (lane C6's fix round): the label's words, not the fact's box around them
+        .getByText('sub-accounts', { selector: 'span:not([data-fact])' })
         .closest('[title]')
     ).toHaveAttribute('title', 'enable_sub_account');
     // a field the witness version lacks (null) has no item; updated_at is served only as text

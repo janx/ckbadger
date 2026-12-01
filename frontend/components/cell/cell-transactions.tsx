@@ -22,7 +22,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { formatCount } from '@/lib/format-count';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
-import { Separated, unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode } from '@/components/ui/units';
 import { transactionAtCellHref } from '@/lib/tx-cell-link';
 
 /** Which of the cell's transactions: the one that created it, or the one that spent it. */
@@ -183,28 +183,29 @@ export function TransactionEvidence({
       {/* "one of 2 cells created by 0x1422d49b…6e4c02 · 2026-11-14 12:54:57 UTC+8 · open the
           transaction →": a sentence, the reading ink (R3) */}
       <p data-testid="cell-transaction-line" className="text-text text-small max-w-measure">
-        {side.length === 1 ? (
-          `the one cell ${verb}`
-        ) : (
-          <>
-            one of {unitNode(formatCount(side.length, 'cell'))} {verb}
-          </>
-        )}{' '}
-        by{' '}
-        <span title={hash}>
-          <ShortId value={hash} kind="hash" size="row" />
-        </span>
-        {tx.timestamp && (
-          <Separated>
-            <Utc8DateTime timestamp={tx.timestamp} dateTime={tx.timestamp} />
-          </Separated>
-        )}
-        {/* polish 4.5: the dot stays with what it introduces, never at a line's end */}
-        <Separated>
+        <Facts>
+          {side.length === 1 ? (
+            `the one cell ${verb}`
+          ) : (
+            <>
+              one of {unitNode(formatCount(side.length, 'cell'))} {verb}
+            </>
+          )}{' '}
+          by{' '}
+          <span title={hash}>
+            <ShortId value={hash} kind="hash" size="row" />
+          </span>
+          {/* each dot keeps with the word before it (wave A's ask 5): a line may end with "·" */}
+          {tx.timestamp && (
+            <>
+              <Separator /> <Utc8DateTime timestamp={tx.timestamp} dateTime={tx.timestamp} />
+            </>
+          )}
+          <Separator />{' '}
           <Link href={transactionAtCellHref(hash, cell)} look="onward">
             open the transaction
           </Link>
-        </Separated>
+        </Facts>
       </p>
       {tilesRead.error !== undefined ? (
         <CellTilesError tx={tx} error={tilesRead.error} />
@@ -314,41 +315,42 @@ function NotSpentYet({
           <div key={requirement.kind} className="contents">
             <span style={{ color: CELL_COLORS[requirement.kind] }}>{requirement.kind} group</span>
             <span className="min-w-0">
-              <Link
-                look="inline"
-                href={`/script/${requirement.referenceHash}?hashType=${requirement.hashType}&kind=${requirement.kind}`}
-                title={`${requirement.hashType} ${requirement.referenceHash}`}
-              >
-                {(requirement.kind === 'lock' ? lockLabel : typeName) ?? (
-                  <ShortId value={requirement.referenceHash} kind="hash" size="row" />
-                )}
-              </Link>
-              <span className="text-text">
-                {' '}
-                ·{' '}
-                {requirement.resolution === 'builtin'
-                  ? 'Built-in Type ID; no code-cell dep'
-                  : requirement.resolution === 'not_found'
-                    ? 'No current code cell resolved'
-                    : requirement.resolution === 'unavailable'
-                      ? 'No live code cell for this reference'
-                      : requirement.resolution === 'ambiguous'
-                        ? 'Ambiguous current code cells'
-                        : 'code'}
-              </span>
-              {requirement.candidateCells.map((candidate) => (
-                <span key={`${candidate.txHash}:${candidate.outputIndex}`}>
-                  {' '}
-                  <Link
-                    href={`/cell/${candidate.txHash}-${candidate.outputIndex}`}
-                    look="inline"
-                    title={`Candidate cell ${candidate.txHash}:${candidate.outputIndex} · version ${candidate.versionHash}`}
-                  >
-                    <ShortId value={candidate.txHash} kind="hash" size="row" />
-                    <OutpointIndex index={candidate.outputIndex} />
-                  </Link>
+              <Facts>
+                <Link
+                  look="inline"
+                  href={`/script/${requirement.referenceHash}?hashType=${requirement.hashType}&kind=${requirement.kind}`}
+                  title={`${requirement.hashType} ${requirement.referenceHash}`}
+                >
+                  {(requirement.kind === 'lock' ? lockLabel : typeName) ?? (
+                    <ShortId value={requirement.referenceHash} kind="hash" size="row" />
+                  )}
+                </Link>
+                <Separator mark={<span className="text-text">·</span>} />
+                <span className="text-text">
+                  {requirement.resolution === 'builtin'
+                    ? 'Built-in Type ID; no code-cell dep'
+                    : requirement.resolution === 'not_found'
+                      ? 'No current code cell resolved'
+                      : requirement.resolution === 'unavailable'
+                        ? 'No live code cell for this reference'
+                        : requirement.resolution === 'ambiguous'
+                          ? 'Ambiguous current code cells'
+                          : 'code'}
                 </span>
-              ))}
+                {requirement.candidateCells.map((candidate) => (
+                  <span key={`${candidate.txHash}:${candidate.outputIndex}`}>
+                    {' '}
+                    <Link
+                      href={`/cell/${candidate.txHash}-${candidate.outputIndex}`}
+                      look="inline"
+                      title={`Candidate cell ${candidate.txHash}:${candidate.outputIndex} · version ${candidate.versionHash}`}
+                    >
+                      <ShortId value={candidate.txHash} kind="hash" size="row" />
+                      <OutpointIndex index={candidate.outputIndex} />
+                    </Link>
+                  </span>
+                ))}
+              </Facts>
             </span>
           </div>
         ))}

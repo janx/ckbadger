@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderPaused } from '@/__tests__/utils/paused-read';
 import { onlineManager } from '@tanstack/react-query';
@@ -223,7 +224,15 @@ describe('PeersTable', () => {
     );
     // the last round's observations: each address, then its result in the evidence's words
     const round = (await screen.findByText('Last completed round #5')).parentElement!;
-    const observed = Array.from(round.querySelectorAll('li > span > span'), (s) => s.textContent);
+    // the observation's words, not the dots held between them (wave A's ask 5: `Separator`);
+    // re-pinned (lane C6's fix round): an observation is a run, its address then its result's own
+    // run in the quiet ink, whose first fact is the result's words; re-pinned (lane C6's second fix
+    // round, T7): the result's facts are items of the observation's run, each in the quiet ink, its
+    // words the second item
+    const observed = Array.from(
+      round.querySelectorAll('li > [data-facts] > [data-fact]:nth-of-type(2) > .text-text-dim'),
+      (s) => s.textContent
+    );
     expect(observed.length).toBeGreaterThan(0);
     for (const words of observed) expect(choices('address observation')).toContain(words);
   });
@@ -242,7 +251,11 @@ describe('PeersTable', () => {
     // offers the same words (it was "No authenticated session before deadline", 40 glyphs)
     expect(within(evidence).getByText('No authenticated session in time')).toBeInTheDocument();
     expect(within(evidence).getByText('2 consecutive exhausted rounds')).toBeInTheDocument();
-    expect(within(evidence).getByText(/first advertised/)).toHaveTextContent(/last advertised/);
+    expect(
+      within(evidence)
+        .getByText(fullText(/first advertised/))
+        .closest('li')
+    ).toHaveTextContent(/last advertised/);
     expect(within(evidence).getByText('Advertised by')).toBeInTheDocument();
     // P4 topics (the ink-role gate's work list): a round's outcome is a value, in the reading ink
     expect(within(evidence).getByText('2 consecutive exhausted rounds').closest('p')).toHaveClass(
@@ -414,6 +427,53 @@ describe('PeersTable form by measured width (T3)', () => {
     expect(row).not.toHaveTextContent('United States');
     expect(row).not.toHaveTextContent('42 ms');
     expect(row).not.toHaveTextContent('Identify ·');
+  });
+
+  // lane C6's fifth fix round (the width sweep: a line of the expanded row opened with "·" at 335 to
+  // 349 and 452 to 466 px): the participation evidence's facts, joined by " · ", are drawn by the
+  // helper in the expanded row's value, each dot held to the word before it
+  it('draws the expanded row’s joined facts with their dots held to their words', async () => {
+    const id = 'f'.repeat(64);
+    server.use(
+      http.get('/api/:network/v1/network/peers', () =>
+        HttpResponse.json({
+          items: [
+            {
+              peerId: id,
+              crawlerDialState: 'reachable',
+              participation: {
+                discoveryAdvertised: true,
+                directSessionObserved: true,
+                crawlerIdentified: true,
+              },
+              sessionInitiators: [],
+              primaryAddr: '/ip4/1.2.3.4/tcp/8115',
+              version: '0.114.0',
+              country: 'United States',
+              asn: null,
+              lastAdvertisedAt: 1751500800,
+              lastDialObservedAt: 1751500800,
+              latestPositiveObservedAt: 1751500800,
+              lastReachableAt: 1751500800,
+              rttMs: 42,
+            },
+          ],
+          nextCursor: null,
+        })
+      )
+    );
+    stubChartWidth(1248);
+    render(<PeersTable />);
+    await waitFor(() => expect(screen.getAllByTestId('peer-row')).toHaveLength(1));
+    const row = screen.getAllByTestId('peer-row')[0];
+    fireEvent.click(within(row).getByRole('button', { name: `Show evidence for ${id}` }));
+    const columns = await screen.findByTestId('peer-columns');
+    const term = within(columns).getByText('Participation evidence');
+    const value = term.nextElementSibling!;
+    expect(value.textContent!.replace(/\u00a0/g, ' ')).toMatch(/ · /);
+    // every dot in the value is one the helper holds, none raw in its text
+    const marks = [...value.querySelectorAll('[data-separator]')];
+    expect(marks.length).toBe((value.textContent!.match(/·/g) ?? []).length);
   });
 
   // Table-rows T8: where the row has the room (from 560 px, the wide phone-row rule), the folded

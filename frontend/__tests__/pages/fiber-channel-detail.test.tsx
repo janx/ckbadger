@@ -60,10 +60,15 @@ describe('Fiber channel page (FiberChannel board V66)', () => {
       'href',
       '/mainnet/fiber/channels'
     );
+    // wave A's ask 5 (one rule: a separator keeps with the word before it): the slash and the space
+    // before it are one held unit after the crumb before, so a wrapped line never opens with "/"
+    expect([...nav.querySelectorAll('[data-separator]')].map((u) => u.textContent)).toEqual([' /']);
+    expect(nav.querySelector('[data-separator] .text-text-ghost')).toHaveTextContent('/');
+    expect(nav).toHaveTextContent(/^Fiber \/ channels$/);
     expect(screen.getByRole('heading', { level: 1, name: 'Fiber channel' })).toHaveClass(
       'text-entity'
     );
-    expect(await screen.findByText('force-closed · settled')).toBeInTheDocument();
+    expect(await screen.findByText(fullText('force-closed · settled'))).toBeInTheDocument();
     // PB-06 / PA-32: the board's h1 is an entity h1, one type step smaller below md (30 → 26 px).
     expect(screen.getByRole('heading', { level: 1, name: 'Fiber channel' })).toHaveClass(
       'text-entity',
@@ -122,7 +127,7 @@ describe('Fiber channel page while its evidence is on its way', () => {
     const asked = askedRequests(server);
     await renderWarmed(firstReads, { id }, <FiberChannelDetailPage />);
     expect(screen.queryByText('Loading channel evidence…')).toBeNull();
-    expect(screen.getByText('force-closed · settled')).toBeInTheDocument();
+    expect(screen.getByText(fullText('force-closed · settled'))).toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 50));
     expect(asked.filter((a) => a.startsWith('/fiber/channels/'))).toEqual([
       `/fiber/channels/${id}`,
@@ -146,10 +151,10 @@ describe('Fiber channel page while its evidence is on its way', () => {
     render(<FiberChannelDetailPage />);
     await new Promise((r) => setTimeout(r, 50));
     expect(screen.getByText('Loading channel evidence…')).toBeInTheDocument();
-    expect(screen.queryByText('force-closed · settled')).toBeNull();
+    expect(screen.queryByText(fullText('force-closed · settled'))).toBeNull();
     expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
     answerEvidence();
-    expect(await screen.findByText('force-closed · settled')).toBeInTheDocument();
+    expect(await screen.findByText(fullText('force-closed · settled'))).toBeInTheDocument();
     expect(screen.queryByText('Loading channel evidence…')).toBeNull();
     expect(screen.getAllByRole('heading', { level: 1, name: 'Fiber channel' })).toHaveLength(1);
   });
@@ -191,7 +196,7 @@ describe('Fiber channel page: the steps’ transactions', () => {
       })
     );
     render(<FiberChannelDetailPage />);
-    expect(await screen.findByText('force-closed · settled')).toBeInTheDocument();
+    expect(await screen.findByText(fullText('force-closed · settled'))).toBeInTheDocument();
     expect(first).toBeDefined();
     // the first step's transaction has answered; the others have not: every step is held
     await new Promise((r) => setTimeout(r, 100));

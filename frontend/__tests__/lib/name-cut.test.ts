@@ -1,3 +1,5 @@
+import { fontPx } from '@/lib/type-metrics';
+import { boundNameBy } from '@/lib/lock-words';
 import { describe, expect, it } from 'vitest';
 import { cutNames } from '@/lib/name-cut';
 import { ELLIPSIS } from '@/lib/shorten';
@@ -216,5 +218,21 @@ describe('cutNames: the reading’s cases (READ-O O8)', () => {
       [`.bit${ELLIPSIS}State`],
       [`.bit${ELLIPSIS}Extra${ELLIPSIS}`],
     ]);
+  });
+});
+
+// Lane C6's fix round (READ-C6 S5): a name by another reference, "xUDT · by data2", was written
+// with its dot glued to what follows (no-break spaces after it, polish 4.5's rule): the name rule
+// read "· by data2" as one word, and where the name took two lines the second opened with "·". The
+// mark keeps with the word before it: a lone mark is part of the word it follows.
+describe('cutNames: a mark keeps with the word before it', () => {
+  it('never opens a line with a separator', () => {
+    const name = boundNameBy('Spore Cluster Proxy', 'data2');
+    for (const room of [120, 150, 180, 210, 240]) {
+      const lines = cutNames([name], fontPx('body'), room, 2).get(name)!;
+      for (const line of lines) expect(line).not.toMatch(/^[·–/]/);
+    }
+    // the copy is the name as written, its dot with its spaces
+    expect(name).toBe('Spore Cluster Proxy · by data2');
   });
 });

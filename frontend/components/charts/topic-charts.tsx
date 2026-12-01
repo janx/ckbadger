@@ -1,5 +1,6 @@
 import Link from '@/components/ui/link';
 import { CHARTS } from '@/components/charts/chart-catalogue';
+import { unitNode } from '@/components/ui/units';
 
 /** The pages the catalogue's charts take their numbers from (each chart's `evidenceHref`). */
 export type ChartTopic =
@@ -26,7 +27,7 @@ export function TopicCharts({ topic }: { topic: ChartTopic }) {
       <span className="text-text-dim">Charts</span>
       {charts.map((chart) => (
         <Link key={chart.slug} href={`/charts/${chart.slug}`} look="inline">
-          {chart.title}
+          {unitNode(chart.title)}
         </Link>
       ))}
     </nav>

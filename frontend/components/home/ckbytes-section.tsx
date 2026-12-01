@@ -48,7 +48,7 @@ import { formatBlockNumber } from '@/lib/format-block';
 import { BlockLink } from '@/components/ui/block-link';
 import { Comment } from '@/components/ui/comment';
 import { percentFigure } from '@/lib/format-unit';
-import { Separated, unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode } from '@/components/ui/units';
 
 /** Both change charts show the last 30 complete days. */
 const CHANGE_DAYS = 30;
@@ -286,7 +286,7 @@ function SupplyFormula({ view }: { view: AllocationView }) {
       data-testid="ckbytes-formula"
       className="text-small max-w-measure m-0 font-mono max-lg:-mt-0.5 max-lg:pl-[18px] lg:col-start-1 lg:row-start-2 lg:mt-1 xl:col-span-3"
     >
-      {supplyFormula(view)}
+      {unitNode(supplyFormula(view))}
     </p>
   );
 }
@@ -479,17 +479,17 @@ function AllocationReady({ view }: { view: AllocationView }) {
             // a line): on a phone the note breaks after the comma, never inside a clause
             <>
               <span className={NOTE_CLAUSE}>
-                {pct(daoFree)}%
-                <Separated>
+                <Facts>
+                  {pct(daoFree)}%<Separator />{' '}
                   <CkbAmount
                     form="compact"
                     shannons={daoDeposited}
                     signed={false}
                     tone="inherit"
                     unit={false}
-                  />
-                </Separated>{' '}
-                in deposit cells,
+                  />{' '}
+                  in deposit cells,
+                </Facts>
               </span>{' '}
               <span className={NOTE_CLAUSE}>
                 <CkbAmount

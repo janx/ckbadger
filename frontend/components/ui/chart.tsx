@@ -2,6 +2,17 @@
 import { Fragment, useId, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import Link from '@/components/ui/link';
 import { ReadoutRow } from '@/components/ui/readout-row';
+import {
+  Facts,
+  Separator,
+  factList,
+  isFactPair,
+  labelled,
+  readingsByShape,
+  unitText,
+  type FactPair,
+  type Reading,
+} from '@/components/ui/units';
 import { useScanFill } from '@/components/ui/scan-fill';
 import {
   DENSE_BAND_STRENGTH,
@@ -981,22 +992,66 @@ export function Chart({
           span: denseWords.span,
         })
       : null;
-  // the longest column reading, whose room the readout row keeps (a reading that wraps at 390 px
-  // never moves the page): every column's words, once per series and width
-  const reserve = useMemo(() => {
-    if (columns === null || !denseWords) return undefined;
-    let longest = '';
-    for (const column of columns) {
-      const text = readingText(
-        columnReading(column, data, denseKey, unit, formatValue, {
-          label: formatLabel,
-          span: denseWords.span,
-        })
-      );
-      if (text.length > longest.length) longest = text;
-    }
-    return longest;
-  }, [columns, denseWords, data, denseKey, unit, formatValue, formatLabel]);
+  // a point's reading as its items: the day, then each series' value, a fact each (lane C6's fix
+  // round, item 1): a value given as text is a pair, its label and its value, so the reading and the
+  // room it keeps are drawn from the same items; a value given as an element is held to its label
+  // (`labelled`) and keeps no room
+  const pointItems = (point: ChartPoint): (string | FactPair | ReactNode)[] => [
+    formatLabel(point.label),
+    ...(seriesLegend
+      ? []
+      : series.map((s) => {
+          const formatted = formatValue(point.values[s.key], s.key, point);
+          if (typeof formatted === 'string') {
+            const text = `${formatted}${unitAfter(unit)}`;
+            return series.length > 1 ? { label: s.label, value: text } : text;
+          }
+          const drawn = (
+            <>
+              {formatted}
+              {unitAfter(unit)}
+            </>
+          );
+          return series.length > 1 ? labelled(s.label, drawn) : drawn;
+        })),
+  ];
+  // the readings whose room the readout row keeps (a reading that wraps at 390 px never moves the
+  // page): a dense series' every column, else every point (lane C6's fix round: main's keyed charts
+  // grew a line on a tap at 390 and 360). A reading's items move whole, so the reading of the most
+  // lines is not always the longest: every distinct one is kept, one of each shape, two readings
+  // whose characters stand at the same widths in the site's one monospace face (lib/type-metrics.ts:
+  // a glyph's 0.6 em) breaking alike. A chart whose values are elements keeps none.
+  const reserve = useMemo((): Reading[] | undefined => {
+    const readings: Reading[] = [];
+    if (columns !== null && denseWords)
+      for (const column of columns)
+        readings.push(
+          readingText(
+            columnReading(column, data, denseKey, unit, formatValue, {
+              label: formatLabel,
+              span: denseWords.span,
+            })
+          )
+        );
+    else if (pinnedReadout !== undefined)
+      for (const point of data) {
+        const items = pointItems(point);
+        if (!items.every((item) => typeof item === 'string' || isFactPair(item))) return undefined;
+        readings.push(items as (string | FactPair)[]);
+      }
+    return readings.length === 0 ? undefined : readingsByShape(readings);
+  }, [
+    columns,
+    denseWords,
+    data,
+    denseKey,
+    unit,
+    formatValue,
+    formatLabel,
+    series,
+    seriesLegend,
+    pinnedReadout,
+  ]);
   // hierarchy v3: an in-plot name keeps its own band above the data, a line more for each line
   // its words take where the plot cannot hold them on one (from left + 8 to the plot's right).
   const nameLines =
@@ -2288,8 +2343,8 @@ export function Chart({
             {/* a dense series' column, read as a column: its span, its range, its median (lane
                 X); the keyboard's steps and the screen reader read this same line */}
             {activeReading !== null ? (
-              // as written: its separators and units are held by no-break spaces (fix round, X4)
-              <span data-column-reading>{readingText(activeReading)}</span>
+              // its facts, each whole with the dot that closes it (lane C6's fix round, item 1)
+              <span data-column-reading>{unitText(readingText(activeReading))}</span>
             ) : (activeIndex !== null || pinnedReadout.idle === undefined) && selected ? (
               <>
                 {/* Lane X, fix round X5: a series drawn by column keeps the newest point's dot
@@ -2303,19 +2358,12 @@ export function Chart({
                     style={{ backgroundColor: color(0) }}
                   />
                 )}
-                {formatLabel(selected.label)}
-                {/* a keyed chart's line reads the day alone, its values the key's under it (fix
-                    round, G12: it said "values in the key below", a sentence about the line) */}
-                {seriesLegend
-                  ? null
-                  : series.map((s) => (
-                      <Fragment key={s.key}>
-                        {' · '}
-                        {series.length > 1 && `${s.label} `}
-                        {formatValue(selected.values[s.key], s.key, selected)}
-                        {unitAfter(unit)}
-                      </Fragment>
-                    ))}
+                {/* the day and each series' value, a fact each: its label, its value and the dot
+                    that closes it move to the next line whole, so a value never stands beside the
+                    next fact's label (lane C6's fix round, item 1). A keyed chart's line reads the
+                    day alone, its values the key's under it (fix round, G12: it said "values in
+                    the key below", a sentence about the line) */}
+                {factList(pointItems(selected))}
               </>
             ) : null}
           </ReadoutRow>
@@ -2371,7 +2419,10 @@ export function Chart({
         <div className="text-small mt-2 flex flex-wrap gap-4">
           {markers.map((m) => (
             <Link key={`${m.index}:${m.label}`} href={m.href} look="inline">
-              {m.label} · {data[m.index].label}
+              <Facts>
+                {m.label}
+                <Separator /> {data[m.index].label}
+              </Facts>
             </Link>
           ))}
         </div>

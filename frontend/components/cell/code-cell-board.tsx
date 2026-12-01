@@ -1,4 +1,5 @@
 'use client';
+import { Fragment } from 'react';
 import Link from '@/components/ui/link';
 import type { Cell, CellElfAnalysis } from '@/lib/api';
 import { BlockLink } from '@/components/ui/block-link';
@@ -6,6 +7,7 @@ import { CELL_COLORS } from '@/lib/design-tokens';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { PromptHeading } from '@/components/ui/prompt-heading';
 import { SectionDisclosure } from '@/components/ui/section-disclosure';
+import { Facts, ProseFact, Separator } from '@/components/ui/units';
 
 const DATA_HASH_TYPES = new Set(['data', 'data1', 'data2']);
 /** A cell or script link in the lock blue; the global `a:hover` jade still wins over it. */
@@ -39,7 +41,25 @@ export function CodeCellBoard({ cell }: { cell: Cell }) {
   );
   const typeUsers = byType.reduce((n, reference) => n + liveUsers(reference), 0);
   const dataUsers = byData.reduce((n, reference) => n + liveUsers(reference), 0);
-  const who = names.length ? `${names.join(' / ')} ` : '';
+  // the scripts that name it, a run of names, each slash held to the name before it (lane C6's
+  // second fix round: the probe's genesis code cell drew them joined by a raw " / ")
+  const who =
+    names.length === 0 ? null : (
+      <>
+        <Facts>
+          {names.map((name, i) => (
+            <Fragment key={i}>
+              {i > 0 && (
+                <>
+                  <Separator mark="/" />{' '}
+                </>
+              )}
+              {name}
+            </Fragment>
+          ))}
+        </Facts>{' '}
+      </>
+    );
   return (
     <section aria-labelledby="code-cell-heading" className="min-w-0 space-y-3">
       {/* Rubbing × Song print, phase 5 (A8): the code, run on the script name(s) it is; a binary
@@ -59,7 +79,12 @@ export function CodeCellBoard({ cell }: { cell: Cell }) {
           className="flex min-w-0 flex-col gap-1 border-t-2 pt-2.5"
           style={{ borderTopColor: CELL_COLORS.type }}
         >
-          <span className="text-text-dim">by type hash · hash_type type</span>
+          <span className="text-text-dim">
+            <Facts>
+              by type hash
+              <Separator /> hash_type type
+            </Facts>
+          </span>
           {typeHash ? (
             <>
               <span className="text-text-bright [overflow-wrap:anywhere]">{typeHash}</span>
@@ -80,7 +105,12 @@ export function CodeCellBoard({ cell }: { cell: Cell }) {
           className="flex min-w-0 flex-col gap-1 border-t-2 pt-2.5"
           style={{ borderTopColor: CELL_COLORS.data }}
         >
-          <span className="text-text-dim">by data hash · hash_type data1 / data2</span>
+          <span className="text-text-dim">
+            <Facts>
+              by data hash
+              <Separator /> hash_type data1 / data2
+            </Facts>
+          </span>
           <span className="text-text-bright [overflow-wrap:anywhere]">{codeCell.versionHash}</span>
           <span>
             <span className="text-text-bright">{dataUsers.toLocaleString('en-US')}</span> live cells
@@ -112,14 +142,19 @@ export function CodeCellBoard({ cell }: { cell: Cell }) {
               key={`${reference.referenceHash}-${reference.hashType}`}
               className="[overflow-wrap:anywhere]"
             >
-              Also named as{' '}
-              <Link
-                href={`/script/${reference.referenceHash}?hashType=${reference.hashType}`}
-                look="inline"
-              >
-                {reference.hashType} · {reference.referenceHash}
-              </Link>{' '}
-              · {liveUsers(reference).toLocaleString('en-US')} live cells
+              <Facts>
+                Also named as{' '}
+                <Link
+                  href={`/script/${reference.referenceHash}?hashType=${reference.hashType}`}
+                  look="inline"
+                >
+                  <Facts>
+                    {reference.hashType}
+                    <Separator /> {reference.referenceHash}
+                  </Facts>
+                </Link>
+                <Separator /> {liveUsers(reference).toLocaleString('en-US')} live cells
+              </Facts>
             </li>
           ))}
         </ul>
@@ -134,19 +169,32 @@ export function CodeCellBoard({ cell }: { cell: Cell }) {
                 key={`${item.typeScriptHash}:${item.codeCellTxHash}:${item.codeCellOutputIndex}`}
                 className="max-w-measure [overflow-wrap:anywhere]"
               >
-                <span className={item.thisBinary ? 'text-text-bright' : 'text-text-dim'}>
-                  Version {item.ordinal}
-                  {item.thisBinary ? ' · these bytes' : ''}
-                  {item.reactivation ? ' · reactivated' : ''}
-                </span>{' '}
-                <Link
-                  href={`/cell/${item.codeCellTxHash}-${item.codeCellOutputIndex}`}
-                  look="inline"
-                >
-                  {item.codeCellTxHash}
-                  <OutpointIndex index={item.codeCellOutputIndex} />
-                </Link>{' '}
-                · observed block <BlockLink look="inline" number={item.observedAtBlock} />
+                <Facts>
+                  <span className={item.thisBinary ? 'text-text-bright' : 'text-text-dim'}>
+                    <Facts>
+                      Version {item.ordinal}
+                      {item.thisBinary && (
+                        <>
+                          <Separator /> these bytes
+                        </>
+                      )}
+                      {item.reactivation && (
+                        <>
+                          <Separator /> reactivated
+                        </>
+                      )}
+                    </Facts>
+                  </span>{' '}
+                  <Link
+                    href={`/cell/${item.codeCellTxHash}-${item.codeCellOutputIndex}`}
+                    look="inline"
+                  >
+                    {item.codeCellTxHash}
+                    <OutpointIndex index={item.codeCellOutputIndex} />
+                  </Link>
+                  <Separator /> observed block{' '}
+                  <BlockLink look="inline" number={item.observedAtBlock} />
+                </Facts>
               </p>
             ))
           ) : (
@@ -157,20 +205,25 @@ export function CodeCellBoard({ cell }: { cell: Cell }) {
               key={`${item.currentTxHash}:${item.currentOutputIndex}`}
               className="max-w-measure [overflow-wrap:anywhere]"
             >
-              <Link href={`/cell/${item.previousTxHash}-${item.previousOutputIndex}`} look="inline">
-                Input {item.previousTxHash}
-                <OutpointIndex index={item.previousOutputIndex} />
-              </Link>{' '}
-              →{' '}
-              <Link href={`/cell/${item.currentTxHash}-${item.currentOutputIndex}`} look="inline">
-                output #{item.currentOutputIndex}
-              </Link>{' '}
-              ·{' '}
-              {item.binaryChanged === null
-                ? 'previous binary hash unavailable'
-                : item.binaryChanged
-                  ? 'binary changed'
-                  : 'same binary'}
+              <Facts>
+                <Link
+                  href={`/cell/${item.previousTxHash}-${item.previousOutputIndex}`}
+                  look="inline"
+                >
+                  Input {item.previousTxHash}
+                  <OutpointIndex index={item.previousOutputIndex} />
+                </Link>{' '}
+                →{' '}
+                <Link href={`/cell/${item.currentTxHash}-${item.currentOutputIndex}`} look="inline">
+                  output #{item.currentOutputIndex}
+                </Link>
+                <Separator />{' '}
+                {item.binaryChanged === null
+                  ? 'previous binary hash unavailable'
+                  : item.binaryChanged
+                    ? 'binary changed'
+                    : 'same binary'}
+              </Facts>
             </p>
           ))}
         </div>
@@ -196,18 +249,34 @@ function BuiltWith({ elf }: { elf: CellElfAnalysis }) {
         <span className="text-text">No .comment section</span>
       )}
       <span>
-        {attributes?.status === 'parsed' && attributes.arch ? `target ${attributes.arch} · ` : ''}
-        {attributes?.status === 'unparsed' && (
-          <>
-            <span data-testid="code-target-unread" title={attributes.reason}>
-              target unknown: .riscv.attributes does not parse
-            </span>
-            {' · '}
-          </>
-        )}
-        entry 0x{BigInt(elf.header.entry).toString(16)}
-        {stripped ? ' · no symbol table' : ''}. Read from the binary&apos;s own .comment and
-        .riscv.attributes sections.
+        <Facts>
+          {attributes?.status === 'parsed' && attributes.arch ? `target ${attributes.arch} · ` : ''}
+          {attributes?.status === 'unparsed' && (
+            <>
+              <span data-testid="code-target-unread" title={attributes.reason}>
+                target unknown: .riscv.attributes does not parse
+              </span>
+              <Separator />{' '}
+            </>
+          )}
+          {/* the sentence that ends the line is prose, the run's last item (lane C6's third fix
+              round, L4): it flows as a sentence, no box moving it whole to a line of its own */}
+          {stripped ? (
+            <>
+              entry 0x{BigInt(elf.header.entry).toString(16)}
+              <Separator />{' '}
+              <ProseFact>
+                no symbol table. Read from the binary&apos;s own .comment and .riscv.attributes
+                sections.
+              </ProseFact>
+            </>
+          ) : (
+            <ProseFact>
+              entry 0x{BigInt(elf.header.entry).toString(16)}. Read from the binary&apos;s own
+              .comment and .riscv.attributes sections.
+            </ProseFact>
+          )}
+        </Facts>
       </span>
     </>
   );

@@ -22,7 +22,7 @@ import { inscriptionList } from '@/lib/dob-genes';
 import { ExternalLink } from '@/components/ui/external-link';
 import { NoBreak } from '@/components/ui/no-break';
 import { ShortId } from '@/components/ui/short-id';
-import { unitText } from '@/components/ui/units';
+import { Facts, Separator, unitText } from '@/components/ui/units';
 import { FRAME_STYLE } from '@/components/object/spore-preview';
 
 /**
@@ -38,17 +38,19 @@ export function InscriptionReading({
   network: string;
 }) {
   const href = bitcoinTxHref(inscription.txid, network);
+  // a link's arrow is the last fact's, in its box: never a line of its own (lane C6's fix round)
   const label = (
-    <>
+    <Facts>
       <NoBreak>
         Bitcoin tx <ShortId value={inscription.txid} kind="hash" size="row" />
-      </NoBreak>{' '}
-      · <NoBreak>inscription i{inscription.index}</NoBreak>
-    </>
+      </NoBreak>
+      <Separator /> <NoBreak>inscription i{inscription.index}</NoBreak>
+      {href && ' ↗'}
+    </Facts>
   );
   return href ? (
     <a href={href} className="text-copper" target="_blank" rel="noopener noreferrer">
-      {label} ↗
+      {label}
     </a>
   ) : (
     <span className="text-copper">{label}</span>

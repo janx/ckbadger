@@ -1,5 +1,5 @@
 'use client';
-import { unitText } from '@/components/ui/units';
+import { Facts, Separator, unitNode, unitText } from '@/components/ui/units';
 import { itemVersionHeadline, type ItemFeedSubject } from '@/lib/feed-headlines';
 import { WHEN_BLOCK_PX, WhenBlock } from '@/components/ui/when-block';
 import { formatCount } from '@/lib/format-count';
@@ -170,7 +170,7 @@ export function CellVersions({
       >
         <div className="col-start-1 row-start-1 min-w-0 sm:row-span-2">
           <AppLink look="key" href={`/cell/${v.txHash}-${v.outputIndex}`}>
-            {label(v)}
+            {unitNode(label(v))}
           </AppLink>
           {/* when: the date first, the block after it (polish lane L, 6.3: "Issued #6,140,203") */}
           <span className="mt-1 block">
@@ -321,7 +321,10 @@ export function CellVersions({
       actions={
         actions ?? (
           <span className="text-text-dim text-meta">
-            Every canonical cell version · oldest first
+            <Facts>
+              Every canonical cell version
+              <Separator /> oldest first
+            </Facts>
           </span>
         )
       }

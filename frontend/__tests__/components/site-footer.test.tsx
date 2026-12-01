@@ -120,19 +120,23 @@ describe('SiteFooter', () => {
       'ckbadger 0.1.0+feature/foo@abcdef123456'
     );
     expect(text(tokens[1])).toBe(localZone());
-    // each token is led by its "·", decoration; the row is drawn 2ch to the left inside a box
-    // that clips it, so the "·" of a line's first token is never seen and the rest read "a · b"
-    for (const t of tokens) {
-      const sep = t.firstElementChild!;
-      expect(sep).toHaveAttribute('aria-hidden', 'true');
-      expect(sep.textContent).toBe('· ');
-    }
-    // re-pinned (ruling b): the box clips the row's left only, never a token on its right
-    // re-pinned (A4 review 4): its left edge 0.75ch out, as the separated list's (the dot's cell
-    // ends 1ch left of the box)
-    expect(about).toHaveClass('min-w-0', '[clip-path:inset(-1em_-100vw_-1em_-0.75ch)]');
+    // re-pinned (wave A's board, ask 5): the row is the one separated list (`Dotted`), not a copy
+    // of it; its geometry is main's (board 17, ask 2: lists keep main's way): the zone's "·" hung
+    // 2ch left of it and clipped where the zone starts a line, so no line ends or begins with a dot
+    const list = about.querySelector('[data-dotted]') as HTMLElement;
+    expect(list).toHaveClass(
+      'flex',
+      'flex-wrap',
+      'gap-x-[3ch]',
+      '[clip-path:inset(-1em_-100vw_-1em_-0.75ch)]'
+    );
+    const seps = [...about.querySelectorAll('[data-dotted-separator]')];
+    expect(seps).toHaveLength(1);
+    expect(seps[0]).toHaveAttribute('aria-hidden', 'true');
+    expect(seps[0].closest('[data-dotted-item]')!.contains(tokens[1])).toBe(true);
+    // ruling b: never a token cut on its right
     expect(about).not.toHaveClass('overflow-hidden');
-    expect(tokens[0].parentElement).toHaveClass('-ml-[2ch]', 'flex', 'flex-wrap', 'gap-x-[1ch]');
+    expect(about.textContent).toBe(`ckbadger 0.1.0 · ${localZone()}`);
   });
 
   // A4 review 5: where Intl gives no time zone the row ended on a bare "· ". The zone is absent

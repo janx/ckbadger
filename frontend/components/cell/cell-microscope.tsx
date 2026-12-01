@@ -35,7 +35,7 @@ import {
 } from '@/lib/cell-byte-layout';
 import { STICKY_RAIL } from '@/components/layout/sticky-header';
 import { formatCount } from '@/lib/format-count';
-import { unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode, unitText } from '@/components/ui/units';
 
 /** Excerpt ranges align to 24 bytes, which every dump row length (24, 16, 8) divides or fits. */
 const ROW = 24;
@@ -107,7 +107,7 @@ function DetailHead({ name, figure }: { name: ReactNode; figure: ReactNode }) {
       data-detail-head=""
       className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5"
     >
-      <span className="text-text-bright text-body min-w-0 break-words">{name}</span>
+      <span className="text-text-bright text-body min-w-0 break-words">{unitNode(name)}</span>
       <span className="text-text-dim text-meta whitespace-nowrap">{figure}</span>
     </div>
   );
@@ -691,7 +691,7 @@ export function CellMicroscope({ cell, lockLabel, typeName }: CellMicroscopeProp
                   className="text-meta w-full sm:absolute sm:left-0 sm:top-1 sm:w-[74px]"
                   style={{ color: CELL_COLORS[group] }}
                 >
-                  {group === 'data' && elf ? 'data · ELF' : group}
+                  {unitText(group === 'data' && elf ? 'data · ELF' : group)}
                 </span>
                 {own.map((part) => (
                   <button
@@ -712,7 +712,9 @@ export function CellMicroscope({ cell, lockLabel, typeName }: CellMicroscopeProp
                       className="inline-block h-1.5 w-1.5 rounded-full"
                       style={{ backgroundColor: part.occupied ? part.tone : 'var(--c-text-ghost)' }}
                     />
-                    {part.block === 'output' ? part.label.split(' · ').at(-1) : part.label}
+                    {unitNode(
+                      part.block === 'output' ? part.label.split(' · ').at(-1)! : part.label
+                    )}
                     <span className="text-meta text-text-dim">
                       [{fmt(part.start)}..{fmt(part.end)})
                     </span>
@@ -747,9 +749,16 @@ export function CellMicroscope({ cell, lockLabel, typeName }: CellMicroscopeProp
                 {molecule && (
                   <div aria-label="CellOutput byte map">
                     <div className="text-text-dim text-meta flex flex-wrap justify-between gap-x-3 pb-1.5">
-                      <span>outputs[{cell.outputIndex}] · CellOutput · molecule</span>
                       <span>
-                        {fmt(outBytes.length)} B · {fmt(outOccupied)} occupied
+                        <Facts>
+                          outputs[{cell.outputIndex}]<Separator /> CellOutput
+                          <Separator /> molecule
+                        </Facts>
+                      </span>
+                      <span>
+                        <Facts>
+                          {fmt(outBytes.length)} B<Separator /> {fmt(outOccupied)} occupied
+                        </Facts>
                       </span>
                     </div>
                     <HexRows
@@ -770,20 +779,27 @@ export function CellMicroscope({ cell, lockLabel, typeName }: CellMicroscopeProp
                 >
                   <div className="text-text-dim text-meta flex flex-wrap justify-between gap-x-3 pb-1.5">
                     <span>
-                      outputs_data[{cell.outputIndex}]
-                      {elf
-                        ? ' · ELF64 RISC-V'
-                        : cell.elf?.status === 'unparsed'
-                          ? ` · an ELF file that does not parse: ${cell.elf.reason}`
-                          : typeName
-                            ? ` · decoded by its type script, ${typeName}`
-                            : ''}
+                      <Facts>
+                        outputs_data[{cell.outputIndex}]
+                        {(elf || cell.elf?.status === 'unparsed' || typeName) && (
+                          <>
+                            <Separator />{' '}
+                            {elf
+                              ? 'ELF64 RISC-V'
+                              : cell.elf?.status === 'unparsed'
+                                ? `an ELF file that does not parse: ${cell.elf.reason}`
+                                : `decoded by its type script, ${typeName}`}
+                          </>
+                        )}
+                      </Facts>
                     </span>
                     <span>
-                      {fmt(dataBytes.length)} B · all occupied
-                      {ranges.length > 1 || (ranges[0] && ranges[0][1] < dataBytes.length)
-                        ? ' · excerpts shown'
-                        : ''}
+                      <Facts>
+                        {fmt(dataBytes.length)} B<Separator /> all occupied
+                        {ranges.length > 1 || (ranges[0] && ranges[0][1] < dataBytes.length)
+                          ? ' · excerpts shown'
+                          : ''}
+                      </Facts>
                     </span>
                   </div>
                   {dataBytes.length ? (

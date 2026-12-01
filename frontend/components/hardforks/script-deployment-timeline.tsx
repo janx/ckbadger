@@ -2,6 +2,7 @@
 
 import Link from '@/components/ui/link';
 import { ReadoutRow } from '@/components/ui/readout-row';
+import { Facts, Separator, unitNode, unitText } from '@/components/ui/units';
 import { usePinnedReadout, type PinnedReadout } from '@/hooks/usePinnedReadout';
 import { usePointerPlace } from '@/hooks/usePointerPlace';
 import { formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
@@ -11,7 +12,6 @@ import { Utc8DateTime } from '@/components/ui/utc8-date';
 import { ShortId } from '@/components/ui/short-id';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { shortenHash, type ShortSize } from '@/lib/shorten';
-import { unitNode } from '@/components/ui/units';
 
 interface Props {
   deployments: HardforkScriptDeployment[];
@@ -156,7 +156,7 @@ export function ScriptDeploymentTimeline({
     <div className="min-w-0">
       {labelAbove && (
         <span className="text-text-dim text-meta mb-1 block" style={{ paddingLeft: left }}>
-          {caption}
+          {unitNode(caption)}
         </span>
       )}
       <div className="relative" style={{ height: stripHeight }}>
@@ -165,7 +165,7 @@ export function ScriptDeploymentTimeline({
             className="text-text-dim text-meta absolute left-0 top-0 leading-tight"
             style={{ width: left - 8 }}
           >
-            {caption}
+            {unitNode(caption)}
           </span>
         )}
         <div
@@ -224,6 +224,39 @@ export function ScriptDeploymentTimeline({
   );
 }
 
+/** The event a dot stands for: its binding's code cell, or the version's first one. */
+function deploymentEvent(
+  selected: HardforkScriptDeployment,
+  binding: HardforkTypeIdBinding | null
+) {
+  return binding
+    ? {
+        verb: `bound to ${typeIdWhose(binding, selected.familyName)} ·`,
+        timestampMs: binding.timestampMs,
+        epochNumber: binding.epochNumber,
+        txHash: binding.txHash,
+        outputIndex: binding.outputIndex,
+        blockNumber: binding.blockNumber,
+      }
+    : {
+        verb: 'deployed',
+        timestampMs: selected.timestampMs,
+        epochNumber: selected.epochNumber,
+        txHash: selected.codeCellTxHash,
+        outputIndex: selected.codeCellOutputIndex,
+        blockNumber: selected.blockNumber,
+      };
+}
+
+/** A dot's reading: its version's name, then its event and the event's day (facts by " · "). */
+export function deploymentReading(
+  selected: HardforkScriptDeployment,
+  binding: HardforkTypeIdBinding | null
+): string {
+  const event = deploymentEvent(selected, binding);
+  return `${markName(selected, 'row')} · ${event.verb} ${formatUtc8Date(event.timestampMs)}`;
+}
+
 /**
  * One deployment's evidence under the timeline: its readout line (name and day, "tapped" when
  * pinned, R6), then what the mark means, header time, epoch, version and links. A `type` dot reads
@@ -239,26 +272,7 @@ export function DeploymentEvidence({
   binding?: HardforkTypeIdBinding | null;
   pinned: boolean;
 }) {
-  // the event the dot stands for: its binding's code cell, or the version's first one
-  const event = selected
-    ? binding
-      ? {
-          verb: `bound to ${typeIdWhose(binding, selected.familyName)} ·`,
-          timestampMs: binding.timestampMs,
-          epochNumber: binding.epochNumber,
-          txHash: binding.txHash,
-          outputIndex: binding.outputIndex,
-          blockNumber: binding.blockNumber,
-        }
-      : {
-          verb: 'deployed',
-          timestampMs: selected.timestampMs,
-          epochNumber: selected.epochNumber,
-          txHash: selected.codeCellTxHash,
-          outputIndex: selected.codeCellOutputIndex,
-          blockNumber: selected.blockNumber,
-        }
-    : null;
+  const event = selected ? deploymentEvent(selected, binding) : null;
   return (
     <aside aria-label="Selected script deployment evidence" className="text-small mt-3 min-w-0">
       {/* The row's own "tap or hover" is the section's one hint (R14); the idle line says what a
@@ -267,12 +281,10 @@ export function DeploymentEvidence({
         label="Script version readout"
         pinned={pinned}
         idle="a dot reads its script version, its code cell and its block (keyboard: focus it)"
+        // no reading's room kept (lane C6's second fix round, L2): main's way
       >
-        {unitNode(
-          selected && event
-            ? `${markName(selected, 'row')} · ${event.verb} ${formatUtc8Date(event.timestampMs)}`
-            : null
-        )}
+        {/* a reading of facts, each whole with the dot that closes it (lane C6's fix round) */}
+        {selected ? unitText(deploymentReading(selected, binding)) : null}
       </ReadoutRow>
       {selected && event && (
         <>
@@ -294,10 +306,13 @@ export function DeploymentEvidence({
               <>
                 <dt className="text-text-dim">Type ID</dt>
                 <dd className="break-words">
-                  <span className="break-all font-mono">{binding.typeIdHash}</span>
-                  {binding.registeredForFamily
-                    ? ` · the registry names it for ${selected.familyName}`
-                    : ` · the registry does not name it for ${selected.familyName}`}
+                  <Facts>
+                    <span className="break-all font-mono">{binding.typeIdHash}</span>
+                    <Separator />{' '}
+                    {binding.registeredForFamily
+                      ? `the registry names it for ${selected.familyName}`
+                      : `the registry does not name it for ${selected.familyName}`}
+                  </Facts>
                 </dd>
               </>
             )}

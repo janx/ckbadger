@@ -95,6 +95,21 @@ const settled = (amountIn: string): ActivityProtocolAction => ({
 const head = (c: HTMLElement) =>
   (c.querySelector('[data-role="head-main"]') as HTMLElement).textContent!.replace(/\s+/g, ' ');
 
+/** The counts of alike ("×k") held to the word before them: each with the space before it. */
+const heldTimes = (el: Element) =>
+  [...el.querySelectorAll('[data-separator]')]
+    .map((u) => u.textContent)
+    .filter((t) => t!.includes('×'));
+/** Text that writes "×" outside a held unit: a count a line could open with. */
+const looseTimes = (el: Element) => {
+  const out: string[] = [];
+  const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode())
+    if (n.textContent!.includes('×') && !n.parentElement!.closest('[data-separator]'))
+      out.push(n.textContent!);
+  return out;
+};
+
 describe('a row headed by the activity’s own words says its action once (L4)', () => {
   it('says eighteen registrations as the headline and their count: ".bit · Registered ×18"', () => {
     const { container } = render(
@@ -127,7 +142,11 @@ describe('a row headed by the activity’s own words says its action once (L4)',
     // its last word by a no-break space, so it never leaves the action it counts (it was a run of
     // the details, which on a phone opened their line: "×3 · .bit Account")
     const headline = container.querySelector('[data-role="headline"]') as HTMLElement;
+    // wave A's ask 5 (one helper for every mark kept to the word before it): the count and the
+    // no-break space before it are one held unit (`Separator`)
     expect(headline.textContent).toBe('.bit · Registered\u00a0×18');
+    expect(heldTimes(headline)).toEqual(['\u00a0×18']);
+    expect(looseTimes(headline)).toEqual([]);
   });
 
   it('says two deposits alike once, their count after their amount', () => {
@@ -250,7 +269,10 @@ describe('the count stands with the action it counts at every width (L3-1)', () 
       atViewportWidth(width);
       const { container, unmount } = render(<ActivityRow activity={liveUtxoswapPair} />);
       const headline = container.querySelector('[data-role="headline"]') as HTMLElement;
+      // wave A's ask 5: held by the one helper (`Separator`), not by a no-break space written here
       expect(headline.textContent).toMatch(/submitted\u00a0×2$/);
+      expect(heldTimes(headline)).toEqual(['\u00a0×2']);
+      expect(looseTimes(headline)).toEqual([]);
       unmount();
     }
   });
@@ -273,19 +295,22 @@ describe('a count after a line’s facts stays with them (fix round 4, M5)', () 
     fiberChannel: { channelId: null, noChannel: true, cell },
   };
 
-  it('joins "×2" to the end of a fact wider than the phone’s line, by a no-break space', () => {
+  // wave A's ask 5 (one helper for every mark kept to the word before it): "×2" and the no-break
+  // space before it are one held unit after the fact (`Separator`)
+  it('joins "×2" to the end of a fact wider than the phone’s line, held to it', () => {
     atViewportWidth(360);
     const { container } = render(<ActivityRow activity={row([settlement, settlement])} />);
-    const details = (container.querySelector('[data-role="head-details"]') as HTMLElement)
-      .textContent!;
-    expect(details).toContain('not part of any channel · 499 CKB\u00a0×2');
-    expect(details).not.toMatch(/[ \t\n]×2/);
+    const details = container.querySelector('[data-role="head-details"]') as HTMLElement;
+    expect(details.textContent).toContain('not part of any channel · 499 CKB\u00a0×2');
+    expect(heldTimes(details)).toEqual(['\u00a0×2']);
+    expect(looseTimes(details)).toEqual([]);
   });
 
   it('does so on the desktop’s one line too', () => {
     const { container } = render(<ActivityRow activity={row([settlement, settlement])} />);
-    const words = (container.querySelector('[data-role="head-main"]') as HTMLElement).textContent!;
-    expect(words).toContain('· 499 CKB\u00a0×2');
-    expect(words).not.toMatch(/[ \t\n]×2/);
+    const words = container.querySelector('[data-role="head-main"]') as HTMLElement;
+    expect(words.textContent).toContain('499 CKB\u00a0×2');
+    expect(heldTimes(words)).toEqual(['\u00a0×2']);
+    expect(looseTimes(words)).toEqual([]);
   });
 });

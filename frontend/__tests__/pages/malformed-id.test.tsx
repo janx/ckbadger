@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import type { ReactElement, ReactNode } from 'react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { QueryClientProvider } from '@tanstack/react-query';
@@ -93,7 +94,7 @@ async function expectNotAnId(firstLine: string, reason: string) {
     SECOND,
     THIRD,
   ]);
-  expect(screen.getByText('Not an id · 400')).toHaveClass('eyebrow');
+  expect(screen.getByText(fullText('Not an id · 400'))).toHaveClass('eyebrow');
   const facts = document.querySelector('.error-facts');
   if (!(facts instanceof HTMLElement)) throw new Error('the voice page has no facts');
   // the reason is one quiet line; nothing was looked up, so nothing claims a check

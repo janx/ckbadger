@@ -41,6 +41,7 @@ import {
   WIDEST_ROW_COUNT,
   WIDEST_TOKEN_HOLDERS,
 } from '@/lib/list-bounds';
+import { HeldMark, unitNode } from '@/components/ui/units';
 
 /**
  * What every inventory column holds, measured at its step (readability F3-e, lib/list-bounds.ts):
@@ -367,7 +368,7 @@ function LiveObjects({ asset: a }: { asset: Asset }) {
  */
 export function wordHeads<T>(columns: readonly ListColumn<T>[]): ListColumn<T>[] {
   return columns.map((c) =>
-    c.header === undefined ? { ...c, header: <span>{c.label}</span> } : c
+    c.header === undefined ? { ...c, header: <span>{unitNode(c.label)}</span> } : c
   );
 }
 
@@ -664,7 +665,7 @@ function LiveOfMinted({ asset: a }: { asset: Asset }) {
           between the two quiet (BRIEF-ink-size-roles items 1 and 2: " / N" was quiet at 12 px) */}
       {differs && (
         <span data-role="minted">
-          <span className="text-text-dim"> / </span>
+          <HeldMark mark={<span className="text-text-dim">/</span>} />{' '}
           <AssetCount value={a.totalSupply} />
         </span>
       )}

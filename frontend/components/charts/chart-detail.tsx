@@ -46,7 +46,6 @@ import {
   type StackView,
 } from '@/components/charts/chart-axis';
 import { getChartDescription } from '@/components/charts/chart-calculation-descriptions';
-import { NBSP } from '@/components/charts/dense-series';
 import { COLUMN_LEAST_POINTS } from '@/lib/dense-columns';
 import { chartAxisFormat, unitAfter, withUnit } from '@/lib/format-unit';
 import { formatCount, groupCount } from '@/lib/format-count';
@@ -55,7 +54,7 @@ import { api } from '@/lib/api';
 import { useActiveNetwork } from '@/hooks/useActiveNetwork';
 import { useFromSm } from '@/hooks/useFromMd';
 import { apiBaseFor } from '@/lib/active-network';
-import { unitText } from '@/components/ui/units';
+import { factList, Facts, Separator, unitNode, unitText } from '@/components/ui/units';
 import { BandTable, bandTableDay } from '@/components/charts/band-table';
 import { cn } from '@/lib/utils';
 import { formatShareTick } from '@/components/ui/share-bar';
@@ -216,7 +215,10 @@ function RankedDetail({ model, definition }: { model: ChartModel; definition: Ch
                 )}
               </span>
               <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums sm:order-last sm:ml-0 sm:text-right">
-                {withUnit(formatChartExact(row.value, model.unit), model.unit)} · {row.share}
+                <Facts>
+                  {withUnit(formatChartExact(row.value, model.unit), model.unit)}
+                  <Separator /> {row.share}
+                </Facts>
               </span>
               {width === null ? (
                 <span className="max-sm:hidden" />
@@ -284,17 +286,20 @@ function HeroFigure({ head, gold }: { head: ChartHead; gold: boolean }) {
   return (
     <section data-role="chart-figure" aria-label="figure" className="min-w-0">
       <div data-testid="figure-eyebrow" className="eyebrow text-text-dim text-meta mb-1.5">
-        {head.eyebrow}
-        {/* the date the figure is read at is the datum: the reading ink at 13 px (the ink and size
+        <Facts>
+          {/* its words and its date drawn by the one helper: a date is one unit (P2-15) */}
+          {unitText(head.eyebrow)}
+          {/* the date the figure is read at is the datum: the reading ink at 13 px (the ink and size
             roles, finished); the eyebrow's words a label */}
-        {head.at && (
-          <>
-            {' · '}
-            <span data-role="eyebrow-date" className="text-text text-small">
-              {head.at}
-            </span>
-          </>
-        )}
+          {head.at && (
+            <>
+              <Separator />{' '}
+              <span data-role="eyebrow-date" className="text-text text-small">
+                {unitText(head.at)}
+              </span>
+            </>
+          )}
+        </Facts>
       </div>
       {figure && (
         <div
@@ -394,8 +399,8 @@ const DetailBody = memo(function DetailBody({
     definition.denseColumns && columnNoun !== null
       ? {
           span: (first: string, last: string, count: number) =>
-            // each separator keeps to the word before it (fix round, X4)
-            `${pointLabel(first)}${NBSP}– ${pointLabel(last)}${NBSP}· ${formatCount(count, columnNoun)}`,
+            // its marks held where the reading is drawn (`unitText`: each keeps to the word before)
+            `${pointLabel(first)} – ${pointLabel(last)} · ${formatCount(count, columnNoun)}`,
         }
       : undefined;
   // Rule 8: one controls row of the controls library. The range and the scale stand at the title
@@ -495,8 +500,14 @@ const DetailBody = memo(function DetailBody({
             {/* Rule 10: one real instance, the head's figure exactly, where the page reads it */}
             {head.figure && (
               <p data-role="instance" className="text-text max-w-measure mt-3">
-                <span className="text-text-dim">The figure, exactly:</span> {head.figure.title}
-                {head.at && ` · ${head.at}`}
+                <Facts>
+                  <span className="text-text-dim">The figure, exactly:</span> {head.figure.title}
+                  {head.at && (
+                    <>
+                      <Separator /> {head.at}
+                    </>
+                  )}
+                </Facts>
               </p>
             )}
             <div className="mt-3 flex flex-col gap-1">
@@ -513,12 +524,12 @@ const DetailBody = memo(function DetailBody({
               {crossed.length > 0 && (
                 <Link href="/hardforks" look="onward">
                   Hardforks:{' '}
-                  {crossed
-                    .map(
+                  {factList(
+                    crossed.map(
                       (event) =>
                         `${event.shortName}, epoch ${formatEpochLabel(String(event.activationEpoch), definition.slug)}`
                     )
-                    .join(' · ')}
+                  )}
                 </Link>
               )}
             </div>
@@ -527,7 +538,7 @@ const DetailBody = memo(function DetailBody({
               <div key={fact.label} className="text-text-dim mt-2">
                 {fact.label}:{' '}
                 <span className="text-text">
-                  {fact.name ? `${fact.name} · ${fact.value}` : fact.value}
+                  {fact.name ? unitText(`${fact.name} · ${fact.value}`) : unitNode(fact.value)}
                 </span>
               </div>
             ))}
@@ -658,13 +669,16 @@ const DetailBody = memo(function DetailBody({
   return (
     <>
       <nav aria-label="Breadcrumb" className="text-small mb-3">
-        <Link href="/charts" look="inline">
-          charts
-        </Link>{' '}
-        <span className="text-text-dim">/</span>{' '}
-        <Link href={`/charts#${chartSectionId(definition.section)}`} look="inline">
-          {definition.section.toLowerCase()}
-        </Link>
+        <Facts>
+          <Link href="/charts" look="inline">
+            charts
+          </Link>
+          {/* the slash keeps with the crumb before it (wave A's ask 5) */}
+          <Separator mark={<span className="text-text-dim">/</span>} />{' '}
+          <Link href={`/charts#${chartSectionId(definition.section)}`} look="inline">
+            {definition.section.toLowerCase()}
+          </Link>
+        </Facts>
       </nav>
       <DetailLayout
         kind="topic"
@@ -674,7 +688,8 @@ const DetailBody = memo(function DetailBody({
         // Rule 2: one sentence says what the series did, in place of the line of figures.
         lede={
           <p data-role="chart-sentence" className="text-text text-body">
-            <span data-role="sentence-words">{head.sentence}</span>{' '}
+            {/* a date or a hyphened number in it is one unit, by the one helper (P2-15) */}
+            <span data-role="sentence-words">{unitText(head.sentence)}</span>{' '}
             <Link href="#how-it-is-computed" look="onward">
               How it is computed
             </Link>

@@ -17,7 +17,7 @@ import { formatBlockNumber } from '@/lib/format-block';
 import { retryTransientOnly } from '@/lib/query-client';
 import { hexBytes } from '@/lib/hex-bytes';
 import { formatCount } from '@/lib/format-count';
-import { unitText } from '@/components/ui/units';
+import { Facts, Separator } from '@/components/ui/units';
 import { ShortId } from '@/components/ui/short-id';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
@@ -50,55 +50,61 @@ export function ClusterCellEvidence({
       >
         <dt className="text-text-dim">{cell.isLive ? 'live cell' : 'cell'}</dt>
         <dd className="text-text m-0 min-w-0 [overflow-wrap:anywhere]">
-          <AppLink
-            look="inline"
-            href={`/cell/${cell.txHash}-${cell.outputIndex}`}
-            title={cell.txHash}
-          >
-            <ShortId value={cell.txHash} kind="hash" size="row" />
-            <OutpointIndex index={cell.outputIndex} />
-          </AppLink>{' '}
-          · created in{' '}
-          <AppLink look="inline" href={`/blocks/${cell.blockNumber}`}>
-            {formatBlockNumber(cell.blockNumber)}
-          </AppLink>{' '}
-          · <Utc8Date timestamp={cell.timestamp} />
+          <Facts>
+            <AppLink
+              look="inline"
+              href={`/cell/${cell.txHash}-${cell.outputIndex}`}
+              title={cell.txHash}
+            >
+              <ShortId value={cell.txHash} kind="hash" size="row" />
+              <OutpointIndex index={cell.outputIndex} />
+            </AppLink>
+            <Separator /> created in{' '}
+            <AppLink look="inline" href={`/blocks/${cell.blockNumber}`}>
+              {formatBlockNumber(cell.blockNumber)}
+            </AppLink>
+            <Separator /> <Utc8Date timestamp={cell.timestamp} />
+          </Facts>
         </dd>
         <dt className="text-text-dim">held by</dt>
         <dd className="text-text m-0 min-w-0 [overflow-wrap:anywhere]">
-          <AppLink look="inline" href={`/address/${cell.ownerAddress}`} title={cell.ownerAddress}>
-            <ShortId value={cell.ownerAddress} kind="address" size="row" />
-          </AppLink>
-          {/* the holder's lock by the one decision (B4): nothing for the default lock */}
-          {holderLock && (
-            <>
-              {' · '}
-              {holderLock}
-            </>
-          )}
+          <Facts>
+            <AppLink look="inline" href={`/address/${cell.ownerAddress}`} title={cell.ownerAddress}>
+              <ShortId value={cell.ownerAddress} kind="address" size="row" />
+            </AppLink>
+            {/* the holder's lock by the one decision (B4): nothing for the default lock */}
+            {holderLock && (
+              <>
+                <Separator /> {holderLock}
+              </>
+            )}
+          </Facts>
         </dd>
         {type && (
           <>
             <dt className="text-text-dim">type</dt>
             <dd className="text-text m-0 min-w-0 [overflow-wrap:anywhere]">
-              <AppLink
-                look="inline"
-                href={getScriptDetailHref({
-                  name: cell.typeName,
-                  codeHash: type.codeHash,
-                  hashType: type.hashType,
-                  scriptKind: 'type',
-                })}
-              >
-                {cell.typeName ? (
-                  withNameBy(cell.typeName, cell.typeNameBy)
-                ) : (
-                  <ShortId value={type.codeHash} kind="hash" size="row" />
-                )}
-              </AppLink>
-              {type.args.toLowerCase() === clusterId.toLowerCase()
-                ? ' · the cluster id is this cell’s type args'
-                : ` · type args ${type.args}`}
+              <Facts>
+                <AppLink
+                  look="inline"
+                  href={getScriptDetailHref({
+                    name: cell.typeName,
+                    codeHash: type.codeHash,
+                    hashType: type.hashType,
+                    scriptKind: 'type',
+                  })}
+                >
+                  {cell.typeName ? (
+                    withNameBy(cell.typeName, cell.typeNameBy)
+                  ) : (
+                    <ShortId value={type.codeHash} kind="hash" size="row" />
+                  )}
+                </AppLink>
+                <Separator />{' '}
+                {type.args.toLowerCase() === clusterId.toLowerCase()
+                  ? 'the cluster id is this cell’s type args'
+                  : `type args ${type.args}`}
+              </Facts>
             </dd>
           </>
         )}
@@ -124,7 +130,16 @@ export function StoredDescription({ description }: { description: string | null 
     // the library's inner disclosure (lane cd-fixes-controls, the disclosure sweep)
     <SectionDisclosure
       form="inner"
-      summary={<>Description, as stored{pretty !== null ? ' · pretty JSON' : ''}</>}
+      summary={
+        <Facts>
+          Description, as stored
+          {pretty !== null && (
+            <>
+              <Separator /> pretty JSON
+            </>
+          )}
+        </Facts>
+      }
     >
       {pretty !== null ? (
         <TintedJson text={pretty} />
@@ -248,8 +263,10 @@ export function MnftClassEvidence({
       >
         <dt className="text-text-dim">{eventWord('m-nft', 'create')}</dt>
         <dd className="text-text m-0">
-          {classDetail.issued.toLocaleString('en-US')} · planned{' '}
-          {classDetail.total.toLocaleString('en-US')}
+          <Facts>
+            {classDetail.issued.toLocaleString('en-US')}
+            <Separator /> planned {classDetail.total.toLocaleString('en-US')}
+          </Facts>
         </dd>
         <dt className="text-text-dim">renderer</dt>
         <dd className="text-text m-0 min-w-0 [overflow-wrap:anywhere]">
@@ -259,15 +276,25 @@ export function MnftClassEvidence({
           <>
             <dt className="text-text-dim">issuer</dt>
             <dd className="text-text m-0 min-w-0 [overflow-wrap:anywhere]">
-              {issuerDetail.name ?? 'Unnamed issuer'} ·{' '}
-              {unitText(formatCount(issuerDetail.classCount, 'class', 'classes'))} ·{' '}
-              {unitText(formatCount(issuerDetail.setCount, 'set'))}
+              <Facts>
+                {issuerDetail.name ?? 'Unnamed issuer'}
+                <Separator /> {formatCount(issuerDetail.classCount, 'class', 'classes')}
+                <Separator /> {formatCount(issuerDetail.setCount, 'set')}
+              </Facts>
             </dd>
           </>
         )}
       </dl>
       {issuerDetail?.infoHex && info && (
-        <SectionDisclosure form="inner" summary={<>Issuer info, as stored · {info.kind}</>}>
+        <SectionDisclosure
+          form="inner"
+          summary={
+            <Facts>
+              Issuer info, as stored
+              <Separator /> {info.kind}
+            </Facts>
+          }
+        >
           {info.kind === 'pretty JSON' ? (
             <TintedJson text={info.text} />
           ) : (

@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { fireEvent, render, screen, within } from '@/__tests__/utils/test-utils';
 import { MnftRenderer, MnftTokenIdentity } from '@/components/asset/mnft-detail';
 
@@ -7,7 +8,7 @@ describe('m-NFT identity evidence', () => {
   it('maps issuer, class and token index bytes and names the extension bytes no field describes', () => {
     const { container } = render(<MnftTokenIdentity id={id + 'ff'} />);
     expect(
-      screen.getByText('29 bytes · 3 described fields · 1 byte no field describes')
+      screen.getByText(fullText('29 bytes · 3 described fields · 1 byte no field describes'))
     ).toBeInTheDocument();
     expect(
       [...container.querySelectorAll('[data-segment]')].map((s) => s.getAttribute('data-target'))
@@ -18,7 +19,7 @@ describe('m-NFT identity evidence', () => {
     );
     const detail = screen.getByRole('complementary', { name: 'm-NFT token ID field detail' });
     expect(detail).toHaveAttribute('data-detail', 'field-2');
-    expect(within(detail).getByText('[24..28) · 4 B')).toBeInTheDocument();
+    expect(within(detail).getByText(fullText('[24..28) · 4 B'))).toBeInTheDocument();
     expect(
       within(detail).getByText('Which token of the class, a big-endian number. 4 bytes.')
     ).toBeInTheDocument();

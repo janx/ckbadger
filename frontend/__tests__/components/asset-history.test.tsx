@@ -2,7 +2,7 @@ import { lineRuns } from '@/__tests__/utils/line-runs';
 import { JOYID_CODE_HASH, LONG_ARGS_JOYID, seededAddress } from '@/__tests__/utils/ckb-address';
 import { expectBreaksOnlyAfterSeparators } from '@/__tests__/utils/raw-amount';
 import { render, screen, fireEvent, within, cleanup } from '@/__tests__/utils/test-utils';
-import { AssetHistory } from '@/components/asset/asset-history';
+import { AssetHistory, HistoryCutNote } from '@/components/asset/asset-history';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { atContainerWidth, phoneLines } from '@/__tests__/utils/phone-row';
 import { atViewportWidth } from '@/__tests__/utils/viewport';
@@ -182,7 +182,9 @@ describe('Asset history', () => {
         // re-pinned on purpose (fix round, G8): each part's amount beside its share; re-pinned on
         // purpose again (polish lane L, 6.1, its fix round): occupied and free of what is held are a
         // pair and read as 100, occupied its cut (30.4999998… → 30.49, as every other statement of
-        // it), free what is left (69.51)
+        // it), free what is left (69.51); re-pinned once more (lane C6's fix round, item 1): each
+        // fact is a box closed by its own dot, a plain space before it (nothing follows the dot in
+        // its box), where a dot after an element held by a no-break space
         '2024-01-08 · held 200 CKB · occupied 61 CKB, 30.49% · free 139 CKB, 69.51%',
         'Latest complete week, from 2024-01-01: 3 transfers · peak 200 CKB on 2024-01-08',
       ]);
@@ -266,6 +268,18 @@ describe('Asset history', () => {
     // F2 objects (OB-C6, visual pass): before any hover, today's week is incomplete, so the
     // reading names the latest complete week instead of "No completed weekly total".
     expect(readout).toHaveTextContent('Latest complete week, from 2024-01-01: 3 transfers');
+    // lane C6's third fix round, L3 (the lead's measure, every asset page at 390 and 360): the words
+    // before the week's facts are their lead-in, as "tapped" is before a reading, not the first
+    // fact: plain words with no box and no hold, so the line breaks after the date's colon as main's
+    // ("Latest complete week, from 2026-11-23: / 0 transfers · peak …"), never inside the lead-in
+    // ("… from / 2026-11-23: 0 transfers ·", the date held to the count by a guessed hold)
+    const week = readout.querySelector('[data-role="readout-week"]')!;
+    const facts = [...week.querySelectorAll('[data-fact]')];
+    expect(facts[0].textContent!.replace(/\u00a0/g, ' ')).toBe('3 transfers ·');
+    expect(facts.some((f) => f.textContent!.includes('2024-01-01:'))).toBe(false);
+    expect(week.textContent!.replace(/\u00a0/g, ' ')).toMatch(
+      /^Latest complete week, from 2024-01-01: 3 transfers · peak/
+    );
     // Lane P (Main.dc.html): the peak is the readout row's last item, not a sentence of its own.
     // re-pinned with readability R4 (lane B7): the reading is labelled facts, the detail pages' dl rows (was one line of facts joined by "·")
     expect(readout.querySelector('[data-role="readout-week"]')).toHaveTextContent(
@@ -1046,5 +1060,35 @@ describe('Asset history', () => {
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
     }
+  });
+});
+
+// Lane C6 (wave A's ask 5, one rule: the dot keeps with the word before it): the cut note was drawn
+// as raw text, so the rule never reached it, and once its figure and unit were joined by a
+// no-break space (the chart sentence's `stated`) the line broke before its dot: "… 2022-07-22" /
+// "· 7,708,158 CKB." on the token page at 1440, 1280 and 768 (lane C6's page probe). It is drawn
+// by the one helper: the dot held to the date before it, the figure with its unit.
+describe('the history cut note (lane C6)', () => {
+  it('keeps its dot with the date before it and its figure with its unit', () => {
+    const { container } = render(
+      <HistoryCutNote
+        cuts={[
+          {
+            plot: 'CKB held',
+            cut: {
+              value: 1,
+              note: '39 days above this scale; the largest, 2022-07-22 · 7,708,158\u00a0CKB',
+            },
+          },
+        ]}
+      />
+    );
+    const note = container.querySelector('[data-role="cut-note"] p') as HTMLElement;
+    expect(note.textContent!.replace(/\u00a0/g, ' ')).toBe(
+      '▲ CKB held: 39 days above this scale; the largest, 2022-07-22 · 7,708,158 CKB.'
+    );
+    const held = [...note.querySelectorAll('[data-nobreak]')].map((u) => u.textContent);
+    expect(held).toContain('2022-07-22 ·');
+    expect(note.querySelector('[data-count-unit]')!.textContent).toBe('7,708,158 CKB.');
   });
 });

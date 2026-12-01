@@ -499,6 +499,15 @@ a:hover .link-part {
   color: inherit;
 }
 
+/* A separated run's items (components/ui/units.tsx, `Facts`, lane C6's fix round): each item is a
+   box, whole where it fits its line. Where a line never wraps and an ellipsis cuts it
+   (`.truncate`), the boxes are inline text: the ellipsis cuts inside an item as it cuts text, where a
+   box past the line would be hidden whole. */
+.truncate [data-fact],
+.truncate [data-fact-hold] {
+  display: inline;
+}
+
 /* Move 2 — the hairlines, set flat (rubbing × Song print, phase 2): the jade tubes lit from the
    left are a plain 1 px line in the line ink, as a rule is on the boards. `.hairline-tube` is a
    standalone 1 px element (under an index page's title row); `.hairline-tube-border` colours an

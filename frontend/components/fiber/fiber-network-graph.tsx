@@ -28,7 +28,7 @@ import {
 } from '@/lib/fiber-network-model';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { ShortId } from '@/components/ui/short-id';
-import { unitNode } from '@/components/ui/units';
+import { Facts, HeldMark, Separator, unitNode } from '@/components/ui/units';
 import { SVG_TEXT, centreShift, lineAscentPx } from '@/lib/chart-type';
 import { descentPx, tightLinePx } from '@/lib/type-metrics';
 import { partyLockWordsText } from '@/lib/lock-words';
@@ -128,9 +128,9 @@ function Rows({ rows }: { rows: [string, ReactNode, string?][] }) {
     <dl className="mt-2">
       {rows.map(([label, value, tone]) => (
         <div key={label} className="grid grid-cols-[112px_minmax(0,1fr)] gap-2 py-[3px]">
-          <dt className="text-text-dim">{label}</dt>
+          <dt className="text-text-dim">{unitNode(label)}</dt>
           <dd className={tone ?? 'text-text'} style={{ overflowWrap: 'anywhere' }}>
-            {value}
+            {unitNode(value)}
           </dd>
         </div>
       ))}
@@ -141,10 +141,11 @@ function Rows({ rows }: { rows: [string, ReactNode, string?][] }) {
 function OpenNow({ count, capacity }: { count: number; capacity: string }) {
   if (count === 0) return <>none</>;
   return (
-    <>
-      {count.toLocaleString('en-US')} ·{' '}
+    <Facts>
+      {count.toLocaleString('en-US')}
+      <Separator />{' '}
       <CkbAmount form="summary" shannons={BigInt(capacity)} signed={false} tone="plain" />
-    </>
+    </Facts>
   );
 }
 
@@ -156,11 +157,13 @@ function PartyPanel({ node, partners }: { node: FiberGraphNode; partners: number
         <PartyLink party={party} look="key" />
       </div>
       <div className="text-text-dim text-meta mb-2 mt-0.5" style={{ overflowWrap: 'anywhere' }}>
-        {/* the party's lock by the one decision (the lead's final round, item 7): the lock its
+        <Facts>
+          {/* the party's lock by the one decision (the lead's final round, item 7): the lock its
             address encodes with the registry's name the route sends for it; the route reads both
             from one stored lock script, so a party with no address has no name: not indexed */}
-        {partyLockWordsText(party, 'row')} · lock hash{' '}
-        <ShortId value={party.lockScriptHash} kind="hash" size="row" />
+          {partyLockWordsText(party, 'row')}
+          <Separator /> lock hash <ShortId value={party.lockScriptHash} kind="hash" size="row" />
+        </Facts>
       </div>
       <Rows
         rows={[
@@ -182,10 +185,13 @@ function PartyPanel({ node, partners }: { node: FiberGraphNode; partners: number
           [
             'first channel',
             <span key="first">
-              <Utc8Date timestamp={party.firstOpenTimestamp} /> ·{' '}
-              <Link href={`/blocks/${party.firstOpenBlock}`} look="inline">
-                {formatBlockNumber(party.firstOpenBlock)}
-              </Link>
+              <Facts>
+                <Utc8Date timestamp={party.firstOpenTimestamp} />
+                <Separator />{' '}
+                <Link href={`/blocks/${party.firstOpenBlock}`} look="inline">
+                  {formatBlockNumber(party.firstOpenBlock)}
+                </Link>
+              </Facts>
             </span>,
           ],
         ]}
@@ -236,7 +242,7 @@ function PairPanel({ edge, a, b }: { edge: FiberGraphEdge; a: FiberParty; b: Fib
               <Link href={`/blocks/${pair.firstOpenBlock}`} look="inline">
                 {formatBlockNumber(pair.firstOpenBlock)}
               </Link>
-              {' – '}
+              <HeldMark mark="–" />{' '}
               <Link href={`/blocks/${pair.lastOpenBlock}`} look="inline">
                 {formatBlockNumber(pair.lastOpenBlock)}
               </Link>
@@ -278,6 +284,8 @@ function readoutLine(data: FiberGraphData, active: FiberGraphTarget, size: Short
     ...(forced ? [`${forced.toLocaleString('en-US')} force-closed`] : []),
   ].join(' · ');
 }
+/** A party's or a pair's reading, exported: its room is kept for every one (`FiberNetworkReading`). */
+export { readoutLine as fiberReadoutLine };
 
 function LegendLine({
   stroke,
@@ -340,7 +348,11 @@ function GraphKey() {
             9
           </text>
         </svg>
-        party · size and number: its channels
+        {/* the swatch a flex item beside the run, as main drew it (the row's gap after it) */}
+        <Facts>
+          party
+          <Separator /> size and number: its channels
+        </Facts>
       </li>
       <li className={item}>
         <svg width="14" height="14" aria-hidden="true">
@@ -357,7 +369,10 @@ function GraphKey() {
       </li>
       <li className={item}>
         <LegendLine stroke={FIBER_COLORS.history} width={3} opacity={HISTORY_OPACITY} />
-        pair · grey width: channels over time
+        <Facts>
+          pair
+          <Separator /> grey width: channels over time
+        </Facts>
       </li>
       <li className={item}>
         <LegendLine stroke={FIBER_COLORS.open} width={3} opacity={0.85} />
@@ -613,7 +628,12 @@ export function FiberNetworkReading({ network, pin }: Props) {
   if (data.parties.length === 0) return null;
   return (
     <>
-      <ReadoutRow label="Party or pair readout" pinned={pin.showingPin} idle={IDLE}>
+      <ReadoutRow
+        label="Party or pair readout"
+        pinned={pin.showingPin}
+        idle={IDLE}
+        // no reading's room kept (lane C6's second fix round, L2): main's way
+      >
         {pin.active ? readoutLine(data, pin.active, size) : null}
       </ReadoutRow>
       <p data-role="caption" className="text-text text-body max-w-measure mt-3.5">

@@ -41,7 +41,7 @@ import { exactUnsignedInteger } from '@/lib/exact-integer';
 import { HMultiplierReading } from '@/components/ui/h-multiplier';
 import { ScriptByteMap } from '@/components/ui/script-byte-map';
 import { percentOf } from '@/lib/format-unit';
-import { unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode, ProseFact, unitText } from '@/components/ui/units';
 /** The supply-event route always reports its total; a page without one is a contract break. */
 function supplyEventsTotal(page: { total?: number }): number {
   if (page.total === undefined) throw new Error('supply events page has no total');
@@ -228,11 +228,18 @@ export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
       identity={
         <>
           <span className="text-body block">
-            {formatStandard(t.standard)} ·{' '}
-            {unitNode(
-              t.decimals === null ? 'Decimals unknown' : formatCount(t.decimals, 'decimal')
-            )}
-            {t.name && t.name !== t.symbol && <> · {t.name}</>}
+            <Facts>
+              {formatStandard(t.standard)}
+              <Separator />{' '}
+              {unitNode(
+                t.decimals === null ? 'Decimals unknown' : formatCount(t.decimals, 'decimal')
+              )}
+              {t.name && t.name !== t.symbol && (
+                <>
+                  <Separator /> {t.name}
+                </>
+              )}
+            </Facts>
           </span>
           {/* C7: the type hash the rail listed names the token under its title, as an id does;
               the head's full id on a line of its own (A4 Chrome F3): one line from 435.6 px
@@ -246,16 +253,18 @@ export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
           {t.description && (
             // the token's description explains: the reading ink (R3)
             <p className="text-text max-w-measure">
-              {t.description}
-              {t.operatorWebsite && (
-                <>
-                  {' '}
-                  ·{' '}
-                  <ExternalLink href={t.operatorWebsite} look="inline" className="break-all">
-                    {t.operatorWebsite}
-                  </ExternalLink>
-                </>
-              )}
+              <Facts>
+                {/* prose: flows as a paragraph, its dot held to its last word (lane C6's second fix round, T3) */}
+                <ProseFact>{t.description}</ProseFact>
+                {t.operatorWebsite && (
+                  <>
+                    <Separator />{' '}
+                    <ExternalLink href={t.operatorWebsite} look="inline" className="break-all">
+                      {t.operatorWebsite}
+                    </ExternalLink>
+                  </>
+                )}
+              </Facts>
             </p>
           )}
           {/* C7: supply, holders, the largest holder's share and the CKB its cells hold are the
@@ -270,7 +279,9 @@ export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
                   <AppLink look="inline" href={`/tx/${latest.data.data[0].txHash}`}>
                     <Utc8Date timestamp={latest.data.data[0].timestamp} />
                   </AppLink>
-                  : {activityHeadline(latest.data.data[0])}.
+                  {/* the headline's facts drawn by the helper, each dot held (lane C6's second fix
+                      round: the probe's ccBTC page drew "UTXOSwap · …" raw) */}
+                  : {unitText(activityHeadline(latest.data.data[0]))}.
                 </p>
               ) : (
                 <p className="text-text">No recorded token movements.</p>
@@ -459,12 +470,21 @@ export default function TokenDetailPage({ typeHash }: { typeHash: string }) {
             }
           />
           <dl className="text-small mt-4 grid grid-cols-[88px_minmax(0,1fr)] gap-x-4 gap-y-1.5 sm:grid-cols-[168px_minmax(0,1fr)]">
-            <dt className="text-text-dim">Name · symbol · decimals</dt>
+            <dt className="text-text-dim">
+              <Facts>
+                Name
+                <Separator /> symbol
+                <Separator /> decimals
+              </Facts>
+            </dt>
             <dd className="text-text m-0 min-w-0">
-              {t.name ?? 'Name unavailable'} · {t.symbol ?? 'Symbol unavailable'} ·{' '}
-              {t.decimals ?? 'Decimals unknown'}
+              <Facts>
+                {t.name ?? 'Name unavailable'}
+                <Separator /> {t.symbol ?? 'Symbol unavailable'}
+                <Separator /> {t.decimals ?? 'Decimals unknown'}
+              </Facts>
               {/* where the name comes from, a sentence: the reading ink at the list's 13 px */}
-              <span className="text-text block">{provenanceText(t.metadata)}</span>
+              <span className="text-text block">{unitNode(provenanceText(t.metadata))}</span>
             </dd>
             <dt className="text-text-dim">Live cells</dt>
             <dd className="text-text m-0">

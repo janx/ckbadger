@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -359,7 +360,9 @@ describe('CellDetailPage', () => {
     ).toHaveAttribute('data-form', 'summary');
     // lane P1, the ink and size roles: its free CKB is a value, the reading ink (it was quiet)
     expect(
-      inkOf(within(screen.getByRole('region', { name: 'Cell facts' })).getByText(/ free$/))
+      inkOf(
+        within(screen.getByRole('region', { name: 'Cell facts' })).getByText(fullText(/ free$/))
+      )
     ).toBe(READING);
   });
   it('shows exact spent input, timestamps and chain lifetime', async () => {
@@ -381,7 +384,14 @@ describe('CellDetailPage', () => {
       .getByText('Spent')
       .closest('div.min-w-0') as HTMLElement;
     expect(spent).toHaveTextContent(/· input #2 · 30s on chain$/);
-    expect(inkOf(within(spent).getByText('· input'))).toBe('text-text-dim');
+    // re-pinned exactly (lane C6's fix round): the line is three facts, each dot closing the fact
+    // before it in the quiet ink, the label word "input" quiet beside its value
+    expect(
+      [...spent.lastElementChild!.querySelectorAll('[data-fact]')].map((f) => f.textContent)
+    ).toEqual(['2024-01-02 08:00:00 UTC+8 ·', 'input #2 ·', '30s on chain']);
+    for (const dot of spent.lastElementChild!.querySelectorAll('[data-separator] > span'))
+      expect(inkOf(dot)).toBe('text-text-dim');
+    expect(inkOf(within(spent).getByText('input'))).toBe('text-text-dim');
     expect(inkOf(within(spent).getByText('on chain'))).toBe('text-text-dim');
     // the line's own ink, which its values (the time, "#2", "30s") are written in
     expect(spent.lastElementChild).toHaveTextContent(/^2024-01-02 08:00:00 UTC\+8/);
@@ -450,6 +460,11 @@ describe('CellDetailPage', () => {
     expect(line).toHaveTextContent(
       /^deposit block #123 · unclaimed compensation 12,345 CKB, at block #21,016,902$/
     );
+    // lane C6's fourth fix round (M2): the compensation's fact is long and its amount and block are
+    // not counted: the line says so (`LongFact`), so it flows as words after the deposit block
+    const compensation = [...line.querySelectorAll('[data-fact]')].at(-1)!;
+    expect(compensation.textContent).toMatch(/^unclaimed compensation/);
+    expect(compensation).not.toHaveClass('inline-block');
     expect(within(line).getByRole('link', { name: '#21,016,902' })).toHaveAttribute(
       'href',
       '/mainnet/blocks/21016902'

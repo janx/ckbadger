@@ -411,7 +411,7 @@ export function ListTable<T>({
                     c.numeric ? 'text-right' : 'text-left'
                   )}
                 >
-                  {c.header ?? c.label}
+                  {c.header ?? unitNode(c.label)}
                 </th>
               ))}
             </tr>

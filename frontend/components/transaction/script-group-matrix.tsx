@@ -8,7 +8,7 @@ import type { ShortSize } from '@/lib/shorten';
 import { formatCount } from '@/lib/format-count';
 import type { TxHover, TxLinkSets } from '@/lib/tx-detail-model';
 import { cn } from '@/lib/utils';
-import { unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode, unitText } from '@/components/ui/units';
 import { cutNames } from '@/lib/name-cut';
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { fontPx } from '@/lib/type-metrics';
@@ -147,6 +147,7 @@ function Pressable({
   label,
   className,
   style,
+  inline = false,
   children,
 }: {
   on?: () => void;
@@ -154,8 +155,42 @@ function Pressable({
   label?: string;
   className: string;
   style?: CSSProperties;
+  /**
+   * Laid out as inline text (lane C6's fourth fix round, M1): a span with a button's role,
+   * focusable, pressed by a click, Enter or Space. A <button> is an atomic box whatever its
+   * `display`; a long control of the list (a group's cells, two to four lines) wraps as text so the
+   * run's dot after it follows its last word, not the box's right edge.
+   */
+  inline?: boolean;
   children: ReactNode;
 }) {
+  if (on && inline)
+    return (
+      <span
+        role="button"
+        tabIndex={0}
+        data-testid={testId}
+        aria-label={label}
+        onClick={on}
+        // as a button presses: Enter on its key-down, Space once on its release (lane C6's fifth
+        // fix round, W3: a held Space repeats its key-down and pressed again on each); the page
+        // does not scroll under Space
+        onKeyDown={(e) => {
+          if (e.key !== 'Enter' && e.key !== ' ') return;
+          e.preventDefault();
+          if (e.key === 'Enter') on();
+        }}
+        onKeyUp={(e) => {
+          if (e.key !== ' ') return;
+          e.preventDefault();
+          on();
+        }}
+        className={cn('cursor-pointer', className)}
+        style={style}
+      >
+        {children}
+      </span>
+    );
   return on ? (
     <button
       type="button"
@@ -358,7 +393,7 @@ export function ScriptGroupMatrix({
                 </span>
                 <span className="text-text-dim truncate">{unitNode(g.sub('row'))}</span>
                 <span className="text-text-dim">
-                  {cyclesLine(g, 'runs here · cycles not available')}
+                  {unitNode(cyclesLine(g, 'runs here · cycles not available'))}
                 </span>
               </span>
               <span role="cell" className="min-w-0 pr-3">
@@ -366,14 +401,18 @@ export function ScriptGroupMatrix({
                   <span className="text-text-dim">—</span>
                 ) : (
                   <Pressable on={g.witness.onSelect} className="hover:text-jade text-left">
-                    #{g.witness.index}
-                    {g.witness.detail && (
-                      <span className="text-text-dim">
-                        {' '}
-                        · {g.witness.detail.kind},{' '}
-                        {unitNode(formatCount(g.witness.detail.size, 'B', 'B'))}
-                      </span>
-                    )}
+                    <Facts>
+                      #{g.witness.index}
+                      {g.witness.detail && (
+                        <>
+                          <Separator mark={<span className="text-text-dim">·</span>} />
+                          <span className="text-text-dim">
+                            {g.witness.detail.kind},{' '}
+                            {unitNode(formatCount(g.witness.detail.size, 'B', 'B'))}
+                          </span>
+                        </>
+                      )}
+                    </Facts>
                   </Pressable>
                 )}
               </span>
@@ -423,7 +462,7 @@ export function ScriptGroupMatrix({
                 </Pressable>
               </span>
               <span role="cell" className="min-w-0 pl-4">
-                {g.code('row') ?? <span className="text-text-dim">—</span>}
+                {unitNode(g.code('row')) ?? <span className="text-text-dim">—</span>}
               </span>
             </div>
           );
@@ -483,25 +522,30 @@ function GroupList({
               className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5"
             >
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+                {/* the mark a flex item before the run of the name and its kind (READ-C6 S3) */}
                 {g.mark && <ClassMark kind={g.mark} size={12} className="self-center" />}
-                {g.href ? (
-                  // a group that ran is the row's key; one only attached, a link inside its line,
-                  // in the reading ink though its row is set back
-                  <span className={cn('break-words', !g.ran && 'text-text')}>
-                    <Link href={g.href} look={g.ran ? 'key' : 'inline'}>
-                      {g.name}
-                    </Link>
+                <Facts>
+                  {g.href ? (
+                    // a group that ran is the row's key; one only attached, a link inside its line,
+                    // in the reading ink though its row is set back
+                    <span className={cn('break-words', !g.ran && 'text-text')}>
+                      <Link href={g.href} look={g.ran ? 'key' : 'inline'}>
+                        {/* a name by another reference carries its dot ("Default Lock · by
+                            data1"): the helper draws it, the dot with the word before it */}
+                        {unitText(g.name)}
+                      </Link>
+                    </span>
+                  ) : (
+                    <span className={cn('break-words', g.ran ? 'text-text-bright' : 'text-text')}>
+                      {unitText(g.name)}
+                    </span>
+                  )}
+                  <Separator mark={<span className="text-text-dim">·</span>} />
+                  <span className="text-text-dim whitespace-nowrap">
+                    {g.kind}
+                    {g.ran ? '' : ' of the outputs'}
                   </span>
-                ) : (
-                  <span className={cn('break-words', g.ran ? 'text-text-bright' : 'text-text')}>
-                    {g.name}
-                  </span>
-                )}
-                <span className="text-text-dim whitespace-nowrap">
-                  {' '}
-                  · {g.kind}
-                  {g.ran ? '' : ' of the outputs'}
-                </span>
+                </Facts>
               </span>
               <span className="whitespace-nowrap">
                 {g.ran || g.status ? cyclesLine(g, 'cycles not available') : 'not run'}
@@ -511,49 +555,54 @@ function GroupList({
                 attached as for one that ran (R3; lane P1 follow-up), at the list's 13 px (lane P1,
                 the ink and size roles: it was 12, as were the cycles and the evidence line) */}
             <p data-line="runs" className="text-text max-w-measure">
-              <span
-                aria-hidden="true"
-                data-dot={g.ran ? 'ran' : 'attached'}
-                className={cn(
-                  'mr-2 inline-block align-[1px]',
-                  g.ran
-                    ? 'bg-jade h-[9px] w-[9px] rounded-full'
-                    : 'border-text-dim h-[9px] w-[9px] rounded-full border-[1.2px]'
-                )}
-              />
-              <Pressable
-                on={g.onFocus}
-                testId={g.focusTestId}
-                className="hover:text-jade text-left"
-              >
-                {g.ran ? 'runs in ' : 'guards '}
-                <span className={g.ran ? 'text-text-bright' : 'text-text'}>
-                  {cellsInWords(g.cellIds, inputs, outputs)}
-                </span>
-                {g.ran ? '' : ' for the next spend'}
-              </Pressable>
-              {' · '}
-              {g.witness === null ? (
-                'no witness'
-              ) : (
-                <>
-                  <Pressable on={g.witness.onSelect} className="hover:text-jade text-left">
-                    reads <span className="text-text-bright">witness #{g.witness.index}</span>
-                  </Pressable>
-                  {g.witness.detail && (
-                    <span className="text-text-dim">
-                      {' '}
-                      ({g.witness.detail.kind}{' '}
-                      {unitNode(formatCount(g.witness.detail.size, 'B', 'B'))})
-                    </span>
+              <Facts>
+                <span
+                  aria-hidden="true"
+                  data-dot={g.ran ? 'ran' : 'attached'}
+                  className={cn(
+                    'mr-2 inline-block align-[1px]',
+                    g.ran
+                      ? 'bg-jade h-[9px] w-[9px] rounded-full'
+                      : 'border-text-dim h-[9px] w-[9px] rounded-full border-[1.2px]'
                   )}
-                </>
-              )}
+                />
+                <Pressable
+                  on={g.onFocus}
+                  testId={g.focusTestId}
+                  className="hover:text-jade text-left"
+                  inline
+                >
+                  {g.ran ? 'runs in ' : 'guards '}
+                  <span className={g.ran ? 'text-text-bright' : 'text-text'}>
+                    {cellsInWords(g.cellIds, inputs, outputs)}
+                  </span>
+                  {g.ran ? '' : ' for the next spend'}
+                </Pressable>
+                <Separator />{' '}
+                {g.witness === null ? (
+                  'no witness'
+                ) : (
+                  <>
+                    <Pressable on={g.witness.onSelect} className="hover:text-jade text-left" inline>
+                      reads <span className="text-text-bright">witness #{g.witness.index}</span>
+                    </Pressable>
+                    {g.witness.detail && (
+                      <span className="text-text-dim">
+                        {' '}
+                        ({g.witness.detail.kind}{' '}
+                        {unitNode(formatCount(g.witness.detail.size, 'B', 'B'))})
+                      </span>
+                    )}
+                  </>
+                )}
+              </Facts>
             </p>
             <div data-line="evidence" className="text-text-dim flex flex-wrap gap-x-3 gap-y-0.5">
               <span className="min-w-0 [overflow-wrap:anywhere]">{unitNode(g.sub('tight'))}</span>
               {g.code('tight') !== null && (
-                <span className="min-w-0 [overflow-wrap:anywhere]">{g.code('tight')}</span>
+                <span className="min-w-0 [overflow-wrap:anywhere]">
+                  {unitNode(g.code('tight'))}
+                </span>
               )}
             </div>
           </li>

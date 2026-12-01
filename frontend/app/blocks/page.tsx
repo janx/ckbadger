@@ -40,7 +40,7 @@ import { formatCount } from '@/lib/format-count';
 import { useState } from 'react';
 import { FRESH_ROW_CLASS, useLiveHead } from '@/hooks/useLiveHead';
 import { NewRowsOver, NewRowsTop } from '@/components/ui/new-rows-line';
-import { unitNode } from '@/components/ui/units';
+import { Facts, Separator } from '@/components/ui/units';
 import { rewardPayment } from '@/lib/block-reward';
 import { PayingBlock, RewardInBlocks } from '@/components/blocks/reward-payment';
 import {
@@ -429,7 +429,12 @@ function BlocksLegend() {
           <span className="w-2" style={{ backgroundColor: CLASS_COLORS.ckb }} />
           <span className="flex-1" style={{ backgroundColor: DATA_COLOR }} />
         </span>
-        block overhead · user transactions
+        {/* the words and their dot one run, one flex item (READ-C6 S2: as three loose flex items
+            the gap stood on both sides of the dot) */}
+        <Facts>
+          block overhead
+          <Separator /> user transactions
+        </Facts>
       </span>
     </div>
   );
@@ -466,7 +471,10 @@ function BlockIdentity({ block }: { block: Block }) {
         {block.hardforkActivation && (
           // a link is never the meta size (BRIEF-ink-size-roles item 2)
           <Link href="/hardforks" look="inline" className="block">
-            HF · {block.hardforkActivation.shortName.toUpperCase()}
+            <Facts>
+              HF
+              <Separator /> {block.hardforkActivation.shortName.toUpperCase()}
+            </Facts>
           </Link>
         )}
       </div>
@@ -653,10 +661,10 @@ function BlockPhoneRow({ block, stale }: { block: Block; stale: boolean }) {
         </Link>
       }
       figure={
-        <>
-          {unitNode(formatCount(block.transactionSizes.length, 'tx', 'txs'))} ·{' '}
-          <Utc8Age timestamp={block.timestamp} />
-        </>
+        <Facts>
+          {formatCount(block.transactionSizes.length, 'tx', 'txs')}
+          <Separator /> <Utc8Age timestamp={block.timestamp} />
+        </Facts>
       }
       figureVoice="line"
       facts={[
@@ -705,7 +713,10 @@ function BlockPhoneRow({ block, stale }: { block: Block; stale: boolean }) {
           tone: 'quiet',
           start: block.hardforkActivation && (
             <Link href="/hardforks" look="inline">
-              HF · {block.hardforkActivation.shortName.toUpperCase()}
+              <Facts>
+                HF
+                <Separator /> {block.hardforkActivation.shortName.toUpperCase()}
+              </Facts>
             </Link>
           ),
         },
@@ -751,7 +762,10 @@ export const NARROW_COLUMNS: ListColumn<Block>[] = [
           {block.hardforkActivation && (
             // a link is never the meta size (BRIEF-ink-size-roles item 2)
             <Link href="/hardforks" look="inline" className="block">
-              HF · {block.hardforkActivation.shortName.toUpperCase()}
+              <Facts>
+                HF
+                <Separator /> {block.hardforkActivation.shortName.toUpperCase()}
+              </Facts>
             </Link>
           )}
         </div>

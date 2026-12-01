@@ -158,9 +158,12 @@ export function ObjectTraits({
         })}
       </dl>
       <p className="text-text text-small max-w-measure">
-        Each trait is read from the object’s DNA, below
         {/* PB-23: the dot goes with the hint; when the page's one hint is elsewhere, no dot */}
-        <TapOrHoverHint what="one to find its gene" dotted className="text-meta" />
+        <TapOrHoverHint
+          what="one to find its gene"
+          after="Each trait is read from the object’s DNA, below"
+          className="text-meta"
+        />
       </p>
     </div>
   );
@@ -441,7 +444,8 @@ export function LockFootnote({
   // a statement of the lock (the reading ink, R3), running text inside the measure (R4)
   return read.value === null ? null : (
     <p className={small ? 'text-text text-small max-w-measure' : 'text-text max-w-measure'}>
-      {read.value}
+      {/* a date in it one unit, by the one helper (P2-15: "since 2024-08- / 29") */}
+      {unitText(read.value)}
     </p>
   );
 }

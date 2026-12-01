@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import Link from '@/components/ui/link';
 import { ShortId } from '@/components/ui/short-id';
 import { ErrorPageShell } from '@/components/error-page-shell';
@@ -14,6 +14,7 @@ import { useDocumentTitle } from '@/lib/use-document-title';
 import { shortenId } from '@/lib/shorten';
 import { formatBlockNumber } from '@/lib/format-block';
 import { useNetworkStats } from '@/hooks/useNetworkStats';
+import { Facts, Separator } from '@/components/ui/units';
 
 const NOT_FOUND_TITLE = ['Not found'] as const;
 
@@ -234,37 +235,40 @@ export function NotFoundPage({ entity, notAnId, standalone = false }: NotFoundPa
     facts = (
       // words wrap between words and around the shortened id, which is one unit
       <span className="min-w-0 [overflow-wrap:anywhere]">
-        checked <CheckedEndpoint path={entity.checkedEndpoint} /> → 404
-        {lookup.status === 'loading' && (
-          <>
-            {' · '}
-            <span role="status">checking /search for an exact match…</span>
-          </>
-        )}
-        {lookup.status === 'checked' && lookup.evidence.searchEndpoints.length > 0 && (
-          <>
-            {lookup.evidence.searchEndpoints.map((endpoint) => (
-              <span key={endpoint}>
-                {' · and '}
-                <CheckedEndpoint path={endpoint} />
-              </span>
-            ))}
-            {lookup.evidence.alternative && (
-              <>
-                {' · '}
-                <Link href={lookup.evidence.alternative.href} look="onward">
-                  open {lookup.evidence.alternative.label}
-                </Link>
-              </>
-            )}
-          </>
-        )}
-        {lookup.status === 'error' && (
-          <>
-            {' · '}
-            <span role="status">the /search check could not complete: {lookup.error}</span>
-          </>
-        )}
+        <Facts>
+          checked <CheckedEndpoint path={entity.checkedEndpoint} /> → 404
+          {lookup.status === 'loading' && (
+            <>
+              <Separator /> <span role="status">checking /search for an exact match…</span>
+            </>
+          )}
+          {lookup.status === 'checked' && lookup.evidence.searchEndpoints.length > 0 && (
+            <>
+              {lookup.evidence.searchEndpoints.map((endpoint) => (
+                <Fragment key={endpoint}>
+                  <Separator />
+                  <span>
+                    and <CheckedEndpoint path={endpoint} />
+                  </span>
+                </Fragment>
+              ))}
+              {lookup.evidence.alternative && (
+                <>
+                  <Separator />{' '}
+                  <Link href={lookup.evidence.alternative.href} look="onward">
+                    open {lookup.evidence.alternative.label}
+                  </Link>
+                </>
+              )}
+            </>
+          )}
+          {lookup.status === 'error' && (
+            <>
+              <Separator />{' '}
+              <span role="status">the /search check could not complete: {lookup.error}</span>
+            </>
+          )}
+        </Facts>
       </span>
     );
   }

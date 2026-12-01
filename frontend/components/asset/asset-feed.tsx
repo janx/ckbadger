@@ -50,7 +50,7 @@ import { FeedHeadlineText } from '@/components/asset/feed-headline-text';
 import type { AssetClass } from '@/lib/design-tokens';
 import type { CompositionTier } from '@/lib/asset-utils';
 import { formatCount } from '@/lib/format-count';
-import { unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode } from '@/components/ui/units';
 import { tokenAmountText } from '@/lib/amount-form';
 import { SHORT_FORMS } from '@/lib/shorten';
 import { PHONE_PART_GAP_PX, columnPx, fontPx, phoneHead, textPx } from '@/lib/type-metrics';
@@ -270,19 +270,19 @@ function AssetTxPhoneRow({
           // the block and its age (or date) are each a unit; "this device's clock is behind" in
           // the age's place is words and breaks between them (Utc8Age; L2)
           right: (
-            <>
+            <Facts>
               <NoBreak>
                 <AppLink href={`/blocks/${r.blockNumber}`} look="inline">
                   {formatBlockNumber(r.blockNumber)}
                 </AppLink>
               </NoBreak>
-              {' · '}
+              <Separator />{' '}
               {identity ? (
                 <NoBreak>{formatUtc8Date(r.timestamp)}</NoBreak>
               ) : (
                 <Utc8Age timestamp={r.timestamp} />
               )}
-            </>
+            </Facts>
           ),
         },
         did.some((part) => part !== null) && {
@@ -338,11 +338,13 @@ export function AssetTransactions({ rows, token, context, identity }: AssetTrans
       ),
       render: (r) => (
         <>
-          <AppLink look="inline" href={`/blocks/${r.blockNumber}`}>
-            {formatBlockNumber(r.blockNumber)}
-          </AppLink>
-          <span className="text-text-dim"> · </span>
-          {unitNode(identity ? formatUtc8Date(r.timestamp) : <Utc8Age timestamp={r.timestamp} />)}
+          <Facts>
+            <AppLink look="inline" href={`/blocks/${r.blockNumber}`}>
+              {formatBlockNumber(r.blockNumber)}
+            </AppLink>
+            <Separator mark={<span className="text-text-dim">·</span>} />
+            {unitNode(identity ? formatUtc8Date(r.timestamp) : <Utc8Age timestamp={r.timestamp} />)}
+          </Facts>
           <span className="block">tx {r.index} in block</span>
         </>
       ),
@@ -987,7 +989,12 @@ function FullAssetFeed({
       <h2 className="sr-only">What happened</h2>
       <Tabs label="What happened" command tabs={FEED_TABS} value={tab} onChange={setTab}>
         {/* the feed's scope, a note (it stood at the row's right end): not a paragraph */}
-        <div className="text-text-dim text-meta pb-1 pt-3">{scope} · newest first</div>
+        <div className="text-text-dim text-meta pb-1 pt-3">
+          <Facts>
+            {scope}
+            <Separator /> newest first
+          </Facts>
+        </div>
         {current.data ? (
           <>
             <AssetReadState error={current.error} label={tab} retained />

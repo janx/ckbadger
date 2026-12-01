@@ -320,6 +320,32 @@ describe('ScriptGroupMatrix form by measured width (T2)', () => {
     expect(document.querySelector('.overflow-x-auto')).toBeNull();
   });
 
+  // lane C6's third fix round, L4 (the reader's raw link): a group's name by another reference than
+  // the registry's is one string with its dot ("Default Lock · by data1", `withNameBy`), drawn as a
+  // link's words. Raw, a line that broke in the link could open "· by data1"; the helper draws
+  // the link's words, its dot held to the word before it. The separator gate cannot see a string
+  // built in lib/; the page probe's `raw` measure (a spaced mark outside the helper) does.
+  it('draws a name by another reference with its dot held, in the link’s own words', () => {
+    stubChartWidth(358);
+    render(
+      <ScriptGroupMatrix
+        txHash="0xtx"
+        inputs={six.inputs}
+        outputs={six.outputs}
+        groups={sixGroups.map((g, i) => (i === 0 ? { ...g, name: 'Default Lock · by data1' } : g))}
+        lit={null}
+        onHover={() => {}}
+      />
+    );
+    const head = document.querySelector('[data-group-row="lock:run:0xl1"] [data-line="head"]')!;
+    const link = within(head as HTMLElement).getByRole('link', { name: 'Default Lock · by data1' });
+    expect(link.querySelector('[data-separator]')!.textContent).toBe('k ·');
+    // no spaced dot outside the helper's held runs
+    for (const node of [...link.querySelectorAll('*'), link].flatMap((e) => [...e.childNodes]))
+      if (node.nodeType === Node.TEXT_NODE && !node.parentElement!.closest('[data-separator]'))
+        expect(node.textContent).not.toMatch(/(^|\s)·(\s|$)/);
+  });
+
   it('says where a group ran and which witness it read, with its name, kind and cycles', () => {
     draw(358);
     const lock = document.querySelector('[data-group-row="lock:run:0xl1"]')!;
@@ -385,6 +411,66 @@ describe('ScriptGroupMatrix form by measured width (T2)', () => {
     expect(onHover).toHaveBeenLastCalledWith({ t: 'group', id: 'lock:run:0xl1' });
     fireEvent.click(screen.getByTestId('focus-l1'));
     expect(onFocus).toHaveBeenCalled();
+  });
+
+  // lane C6's fourth fix round, M1 (the 13 × 10 group's transaction at 360): the runs line's control
+  // was a <button>, an atomic box of two to four lines where its cells' list is long, and the run's
+  // dot after it stood at the box's right edge, far from its last word. In the list the control is
+  // laid out as inline text: a span with a button's role, focusable, pressed by a click, Enter or
+  // Space, so its words wrap as text and the dot follows the last one.
+  it('lays the list’s runs control out as inline text with a button’s role (M1)', () => {
+    const onFocus = vi.fn();
+    stubChartWidth(358);
+    render(
+      <ScriptGroupMatrix
+        txHash="0xtx"
+        inputs={six.inputs}
+        outputs={six.outputs}
+        groups={[{ ...sixGroups[0], onFocus }]}
+        lit={null}
+        onHover={() => {}}
+      />
+    );
+    const control = screen.getByTestId('focus-l1');
+    expect(control.tagName).toBe('SPAN');
+    expect(control).toHaveAttribute('role', 'button');
+    expect(control).toHaveAttribute('tabindex', '0');
+    expect(control).not.toHaveClass('inline-block');
+    fireEvent.keyDown(control, { key: 'Enter' });
+    // re-pinned (lane C6's fifth fix round, W3): Space presses where a button's does, on release
+    fireEvent.keyDown(control, { key: ' ' });
+    fireEvent.keyUp(control, { key: ' ' });
+    fireEvent.keyDown(control, { key: 'a' });
+    expect(onFocus).toHaveBeenCalledTimes(2);
+    // its dot after it, the dot of the run's item
+    const line = control.closest('[data-line="runs"]')!;
+    expect(line.querySelector('[data-mark-after]')!.previousElementSibling).toBe(control);
+  });
+
+  // W3 (the reader's fourth reading): a held Space repeats its key-down; a button presses once,
+  // on the key's release, and so does the inline control
+  it('presses the inline control once for a held Space, as a button does (W3)', () => {
+    const onFocus = vi.fn();
+    stubChartWidth(358);
+    render(
+      <ScriptGroupMatrix
+        txHash="0xtx"
+        inputs={six.inputs}
+        outputs={six.outputs}
+        groups={[{ ...sixGroups[0], onFocus }]}
+        lit={null}
+        onHover={() => {}}
+      />
+    );
+    const control = screen.getByTestId('focus-l1');
+    const down = fireEvent.keyDown(control, { key: ' ' });
+    // the page does not scroll under a held Space
+    expect(down).toBe(false);
+    fireEvent.keyDown(control, { key: ' ', repeat: true });
+    fireEvent.keyDown(control, { key: ' ', repeat: true });
+    expect(onFocus).not.toHaveBeenCalled();
+    fireEvent.keyUp(control, { key: ' ' });
+    expect(onFocus).toHaveBeenCalledTimes(1);
   });
 
   it('marks a group with no code dep "—" in the matrix and leaves it out of the list', () => {

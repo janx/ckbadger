@@ -4,7 +4,7 @@ import { HeadId } from '@/components/ui/head-id';
 import { cellLockWords, lockWordsText } from '@/components/ui/lock-kind';
 import { PartReadError, readPart } from '@/components/read-failure';
 import { transactionAtCellHref } from '@/lib/tx-cell-link';
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import {
   api,
@@ -23,7 +23,7 @@ import { retryTransientOnly } from '@/lib/query-client';
 import { formatCount, countNoun } from '@/lib/format-count';
 import { ShortId } from '@/components/ui/short-id';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
-import { unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode, ProseFact } from '@/components/ui/units';
 
 type Of<K extends ItemProtocol['kind']> = Extract<ItemProtocol, { kind: K }>;
 
@@ -70,15 +70,17 @@ function Tier2Section({
           tier === 2 ? 'text-text text-body' : 'text-text-bright text-section'
         )}
       >
-        {title}
-        {empty !== undefined && (
-          // the section's empty state, a value of the heading's line: the reading ink, its
-          // separator quiet (BRIEF-roles-rest part G)
-          <span className="text-small font-normal">
-            <span className="text-text-dim"> · </span>
-            <span className="text-text">{empty}</span>
-          </span>
-        )}
+        <Facts>
+          {title}
+          {empty !== undefined && (
+            // the section's empty state, a value of the heading's line: the reading ink, its
+            // separator quiet (BRIEF-roles-rest part G)
+            <>
+              <Separator mark={<span className="text-small text-text-dim font-normal">·</span>} />
+              <span className="text-small text-text font-normal">{empty}</span>
+            </>
+          )}
+        </Facts>
       </h2>
       {children}
     </section>
@@ -90,7 +92,7 @@ function Rows({ rows }: { rows: [string, ReactNode][] }) {
     <dl className="text-small grid min-w-0 grid-cols-1 gap-x-3.5 gap-y-2 sm:grid-cols-[200px_minmax(0,1fr)]">
       {rows.map(([term, value]) => (
         <div key={term} className="contents">
-          <dt className="text-text-dim">{term}</dt>
+          <dt className="text-text-dim">{unitNode(term)}</dt>
           <dd className="min-w-0 [overflow-wrap:anywhere]">{unitNode(value)}</dd>
         </div>
       ))}
@@ -112,33 +114,44 @@ function Field({ name, label, children }: { name: string; label?: string; childr
   );
 }
 
-/** Items of one row, a dim " · " between them. */
+/** Items of one row, a dim " · " between them: a separated run, each item whole. */
 function Items({ items }: { items: ReactNode[] }) {
   return (
-    <>
+    <Facts>
       {items.map((item, i) => (
-        <span key={i}>
-          {i > 0 && <Dim> · </Dim>}
+        <Fragment key={i}>
+          {i > 0 && <Separator mark={<Dim>·</Dim>} />}
           {item}
-        </span>
+        </Fragment>
       ))}
-    </>
+    </Facts>
   );
 }
 
 /** A key the witness stores, with the algorithm that verifies it as a tag (owner, manager). */
 function WitnessKey({ k, note }: { k: { algorithm: number; argsHex: string }; note?: ReactNode }) {
+  // the key and its note: a separated run, the dot quiet (the note given as its words); the key's
+  // hex is the run's own words, breaking anywhere, so the mark after it is held to its last
+  // characters (lane C6's fourth fix round: a page's span of the hex left the mark to open a line
+  // where the hex filled its last line to the end)
   return (
-    <>
-      <span
-        data-role="algorithm"
-        className="text-meta text-text-dim border-base-border whitespace-nowrap border px-[5px] leading-4"
-      >
-        algorithm {k.algorithm}
-      </span>{' '}
-      <span className="[overflow-wrap:anywhere]">{k.argsHex}</span>
-      {note}
-    </>
+    <span className="[overflow-wrap:anywhere]">
+      <Facts>
+        <span
+          data-role="algorithm"
+          className="text-meta text-text-dim border-base-border whitespace-nowrap border px-[5px] leading-4"
+        >
+          algorithm {k.algorithm}
+        </span>{' '}
+        {k.argsHex}
+        {note && (
+          <>
+            <Separator mark={<Dim>·</Dim>} />
+            {note}
+          </>
+        )}
+      </Facts>
+    </span>
   );
 }
 
@@ -168,7 +181,10 @@ export function DotbitAccountData({ protocol }: { protocol: Of<'dotbit'> }) {
   // with the API's reason, in the row it would fill.
   const notRead = (reason: string | null) => (
     <span className="[overflow-wrap:anywhere]">
-      <Dim>not read</Dim> · {reason}
+      <Facts>
+        <Dim>not read</Dim>
+        <Separator /> {reason}
+      </Facts>
     </span>
   );
   const keyRows: { key: string; label: string; value: ReactNode }[] =
@@ -184,10 +200,7 @@ export function DotbitAccountData({ protocol }: { protocol: Of<'dotbit'> }) {
                 note={
                   d.owner.algorithm === d.manager.algorithm &&
                   d.owner.argsHex === d.manager.argsHex && (
-                    <>
-                      <Dim> · </Dim>
-                      <span className="text-text">the same as the owner</span>
-                    </>
+                    <span className="text-text">the same as the owner</span>
                   )
                 }
               />
@@ -294,7 +307,7 @@ export function DotbitAccountData({ protocol }: { protocol: Of<'dotbit'> }) {
             className="border-row-rule grid min-h-8 min-w-0 grid-cols-1 items-center gap-x-4 border-t py-1.5 sm:grid-cols-[168px_minmax(0,1fr)]"
           >
             <span data-role="row-key" className="text-meta text-text-dim">
-              {row.label}
+              {unitNode(row.label)}
             </span>
             <span data-role="row-value" className="text-small text-text min-w-0">
               {row.value}
@@ -394,12 +407,13 @@ export function BitCellAccountNow({ protocol }: { protocol: Of<'bit_cell'> }) {
             ? ([
                 [
                   'account now',
-                  <>
+                  <Facts key="account">
                     <AppLink look="inline" href={`/identities/dotbit/${a.id}`}>
                       {a.name ?? <ShortId value={a.id} kind="hash" size="row" />}
                     </AppLink>
-                    <Dim> · {a.isLive ? 'live' : 'not live'}</Dim>
-                  </>,
+                    <Separator mark={<Dim>·</Dim>} />
+                    <Dim>{a.isLive ? 'live' : 'not live'}</Dim>
+                  </Facts>,
                 ],
                 [
                   'registered',
@@ -515,13 +529,15 @@ export function DotcellStored({ protocol, item }: { protocol: Of<'dotcell'>; ite
           rows={[
             [
               `Type · ${v.cell.typeName ? withNameBy(v.cell.typeName, v.cell.typeNameBy) : 'not named'}`,
-              <>
-                {item.namespaceArgs} <Dim>· the namespace, the same for every name</Dim>
-              </>,
+              <Facts key="namespace">
+                {item.namespaceArgs}
+                <Separator mark={<Dim>·</Dim>} />
+                <Dim>the namespace, the same for every name</Dim>
+              </Facts>,
             ],
             [
               lock.error === undefined ? `Lock · ${lock.value}` : 'Lock',
-              <>
+              <Facts key="lock">
                 {lock.error !== undefined && (
                   <PartReadError
                     what="the lock's words"
@@ -536,11 +552,15 @@ export function DotcellStored({ protocol, item }: { protocol: Of<'dotcell'>; ite
                     size="row"
                     className="text-small"
                   />
-                </AppLink>{' '}
-                <Dim>
-                  · names are held under this lock; ownership is the owner field in the data
-                </Dim>
-              </>,
+                </AppLink>
+                <Separator mark={<Dim>·</Dim>} />
+                {/* prose (lane C6's second fix round, T3) */}
+                <ProseFact>
+                  <Dim>
+                    names are held under this lock; ownership is the owner field in the data
+                  </Dim>
+                </ProseFact>
+              </Facts>,
             ],
             ['Name id', item.identityId],
             ['Records hash', d.recordsHash],

@@ -251,7 +251,8 @@ describe('a whole a chart page states is the API’s figure (item 2)', () => {
     expect(capNote(model, model.points, outliers.indexes, (label) => label, 'day')).toBe(
       // re-pinned on purpose (F-6 merged): the stack's whole is the day's activities (it was
       // "kind counts" while the kinds overlapped)
-      `${model.points[50].label} · 1,000,699 activities, above this scale`
+      // a figure and its unit joined by a no-break space (lane C6: held by unitText on the page)
+      `${model.points[50].label} · 1,000,699\u00a0activities, above this scale`
     );
   });
 });

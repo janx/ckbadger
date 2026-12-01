@@ -250,20 +250,36 @@ describe('Mnft board (F2 objects)', () => {
     const issuerName = screen.getByText(fullText('Name · Issuer A'));
     expect(issuerName.closest('[data-tier="2"]')).not.toBeNull();
     expect(issuerName).toHaveClass('text-text', 'text-small');
-    expect(within(issuerName).getByText('Name ·')).toHaveClass('text-text-dim', 'text-meta');
+    // re-pinned (lane C6's fix round): the label and its dot are the run's first fact, each quiet
+    // at 12, the name the second
+    expect(within(issuerName).getByText('Name')).toHaveClass('text-text-dim', 'text-meta');
+    const dot = issuerName.querySelector('[data-separator] > span')!;
+    expect(dot.textContent).toBe('·');
+    expect(dot).toHaveClass('text-text-dim', 'text-meta');
+    expect([...issuerName.querySelectorAll('[data-fact]')].map((f) => f.textContent)).toEqual([
+      'Name ·',
+      'Issuer A',
+    ]);
     expect(screen.getByText('Live')).toHaveClass('text-jade', 'border-jade/40');
   });
 
-  it('keeps the properties one column until md and never breaks a value inside a word', async () => {
+  it('keeps the properties one column until every pair fits its column, and never breaks a value inside a word', async () => {
     // Responsive review B#15: at 640 the 2×2 grid printed "8 b / ytes" and hung "planned".
+    // Lane C6's fix round, item 2 (re-pinned on purpose): from md the head's picture takes the
+    // right of the head, and the grid stands in what is left. Measured in Chrome: 404 px at
+    // 768–1023, two columns of a 58 px value (words broke inside: "allowe/d ·", "planne/d"); 644 px
+    // at 1024–1279, a 178 px value, every value on two lines; 900 px from 1280, 306 px, every pair
+    // on its line. A list of short pairs lies across its row from the width where every pair fits,
+    // and down it below that width (docs/RESPONSIVE_LAYOUT.md, principle 6): two columns from xl.
     vi.mocked(api.getMnftItemDetail).mockResolvedValue({
       ...detail,
       characteristicHex: '0x0000000000000000',
     });
     await page();
     const props = within(screen.getByRole('banner')).getByLabelText('Properties');
-    expect(props).toHaveClass('md:grid-cols-2');
-    expect(props).not.toHaveClass('sm:grid-cols-2');
+    expect(props).toHaveClass('xl:grid-cols-2');
+    for (const narrower of ['sm:grid-cols-2', 'md:grid-cols-2', 'lg:grid-cols-2'])
+      expect(props).not.toHaveClass(narrower);
     // re-pinned on purpose (lane P2's third round, item 1): the third row now, the Issuer row gone
     // (the issuer is said once, in the lede)
     const characteristic = [...props.querySelectorAll('dd')][2];

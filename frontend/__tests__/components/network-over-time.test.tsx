@@ -169,5 +169,9 @@ describe('"over time": a band too narrow for its words', () => {
     expect(section.querySelector('[data-role="gap-legend"]')).toHaveTextContent(
       'no rounds: no retained crawl round that day · 07-13'
     );
+    // wave A's ask 5 (one rule: the dot keeps with the word before it): the dot before the days is
+    // held to "day" by the one helper, so a phone's second line never opens with "·"
+    const held = section.querySelector('[data-role="gap-legend"] [data-separator]');
+    expect(held).toHaveTextContent(/^y ·$/);
   });
 });

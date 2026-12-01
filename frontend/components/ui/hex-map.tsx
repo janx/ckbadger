@@ -1,6 +1,7 @@
 'use client';
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { NoBreak } from '@/components/ui/no-break';
+import { unitNode } from '@/components/ui/units';
 import { ReadoutRow } from '@/components/ui/readout-row';
 import { usePinnedReadout } from '@/hooks/usePinnedReadout';
 import { hexBytes, validateByteRanges, type ByteRange } from '@/lib/hex-bytes';
@@ -389,7 +390,8 @@ export function ByteScaleMap({
           ))}
         </svg>
       )}
-      {note && <div className="text-text-dim text-meta mt-1">{note}</div>}
+      {/* a note handed as a string of facts is drawn by the helper (lane C6's fix round) */}
+      {note && <div className="text-text-dim text-meta mt-1">{unitNode(note)}</div>}
     </div>
   );
 }

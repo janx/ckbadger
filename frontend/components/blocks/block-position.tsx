@@ -13,7 +13,7 @@ import { formatCount } from '@/lib/format-count';
 import { HeadId } from '@/components/ui/head-id';
 import { Dotted } from '@/components/ui/phone-row';
 import { shortenHash } from '@/lib/shorten';
-import { unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode } from '@/components/ui/units';
 import { SVG_TEXT, lineAscentPx } from '@/lib/chart-type';
 import { descentPx, tightLinePx } from '@/lib/type-metrics';
 
@@ -299,8 +299,10 @@ export function BlockPosition({
             className="border-row-rule text-small space-y-2 border-t pt-3"
           >
             <p className="text-gold max-w-measure">
-              {arc.hashes.size.toLocaleString('en-US')} proposed → committed · +
-              {unitNode(formatCount(arc.to - arc.from, 'block'))}
+              <Facts>
+                {arc.hashes.size.toLocaleString('en-US')} proposed → committed
+                <Separator /> +{unitNode(formatCount(arc.to - arc.from, 'block'))}
+              </Facts>
             </p>
             <p className="flex flex-wrap items-center gap-2">
               <Link look="inline" href={`/blocks/${arc.from}`}>

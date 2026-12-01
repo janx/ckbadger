@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { render, screen } from '@/__tests__/utils/test-utils';
 import {
   activityHeadline,
@@ -80,7 +81,7 @@ it('shows exact RGB++ Bitcoin evidence with the lock transition', () => {
     ],
   });
   render(<ActivityRow activity={activity} />);
-  expect(screen.getByText('RGB++ · Leap to Bitcoin')).toBeInTheDocument();
+  expect(screen.getByText(fullText('RGB++ · Leap to Bitcoin'))).toBeInTheDocument();
   expect(screen.getByText('CKB lock → Bitcoin-controlled lock')).toBeInTheDocument();
   expect(screen.getByTitle(`0x${'a'.repeat(64)}`)).toHaveTextContent(':2');
 });
@@ -206,7 +207,7 @@ it('shows a register beside the ring_relink it caused in one transaction', () =>
     ],
   });
   render(<ActivityRow activity={activity} />);
-  expect(screen.getByText('.cell · Registered')).toBeInTheDocument();
+  expect(screen.getByText(fullText('.cell · Registered'))).toBeInTheDocument();
   // re-pinned on purpose (NOTE 6): the name in the action's note, not its label
   // re-pinned (polish 2026-11-26, 4.5): the separator dot is one unit with the word after it
   // (`· ring`), so the words stand in two elements; the row reads them as one line
