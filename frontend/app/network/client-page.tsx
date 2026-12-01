@@ -1,6 +1,6 @@
 'use client';
 
-import { ReactNode } from 'react';
+import { ReactNode, Fragment } from 'react';
 import { queryOptions, useQueries, useQuery } from '@tanstack/react-query';
 import type { FirstReads } from '@/lib/first-reads';
 import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
@@ -173,21 +173,27 @@ function Metric({
 }: {
   label: string;
   children: ReactNode;
-  /** Quiet (R13): its values read in the reading ink, set by the caller, its label words quiet. */
-  note?: ReactNode;
+  /**
+   * Quiet (R13): its values read in the reading ink, set by the caller, its label words quiet. A
+   * note of several facts is given as their list: each an item of the figure's run in the note's
+   * ink (lane C6's fourth fix round, V7: a run given whole stood in one styled span, one box that
+   * moved whole, "#488 · / 12-01 12:52 UTC+8 · 2h 4m · 2,216 dials").
+   */
+  note?: ReactNode | readonly ReactNode[];
 }) {
+  const notes = note === undefined ? [] : Array.isArray(note) ? note : [note];
   return (
     <div className="min-w-0">
       <dt className="text-text-dim text-meta">{label}</dt>
       <dd className="text-text-bright text-section mt-0.5 tabular-nums">
         <Facts>
           {children}
-          {note && (
-            <>
+          {notes.map((n, i) => (
+            <Fragment key={i}>
               <Separator mark={<span className="text-text-dim text-small">·</span>} />
-              <span className="text-text-dim text-small">{note}</span>
-            </>
-          )}
+              <span className="text-text-dim text-small">{n}</span>
+            </Fragment>
+          ))}
         </Facts>
       </dd>
     </div>
@@ -231,18 +237,15 @@ function RoundFigures({ lastRound }: { lastRound: NetworkLastRound }) {
       </Metric>
       <Metric
         label="Latest round"
-        note={
-          <Facts>
-            <span className="text-text">
-              <NoBreak>{`${formatUtc8DateTime(lastRound.finishedAt * 1000).slice(5, 16)} UTC+8`}</NoBreak>
-            </span>
-            <Separator />{' '}
-            <span className="text-text">
-              <NoBreak>{formatSpan(seconds)}</NoBreak>
-            </span>
-            <Separator /> <NoteCount count={lastRound.addressAttempts} singular="dial" />
-          </Facts>
-        }
+        note={[
+          <span key="end" className="text-text">
+            <NoBreak>{`${formatUtc8DateTime(lastRound.finishedAt * 1000).slice(5, 16)} UTC+8`}</NoBreak>
+          </span>,
+          <span key="span" className="text-text">
+            <NoBreak>{formatSpan(seconds)}</NoBreak>
+          </span>,
+          <NoteCount key="dials" count={lastRound.addressAttempts} singular="dial" />,
+        ]}
       >
         #{lastRound.roundId}
       </Metric>

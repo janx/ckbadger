@@ -40,7 +40,10 @@ import { describe, expect, it } from 'vitest';
  * `groupLabel` into a link's words: drawn by the helper at its site since lane C6's third fix
  * round); a lib function's string inside a template; a "•" (no mark of the rule); a mark string
  * with its space on one side only inside a run (`{' ·'}`); a run nested in a link with words before
- * it in the link. Each is a flow of data, not a shape of the tree: the page probe's `raw` measure
+ * it in the link; and a run given as a prop to a component that stands it in one styled element, a
+ * whole item of its own run (the second round's T7 shape through a prop: the network page's round
+ * note, given as its list of facts since lane C6's fourth fix round, V7). Each is a flow of data,
+ * not a shape of the tree: the page probe's `raw` measure
  * (lane C6, every tier of the 96 pages, every tab and layer tapped at 390 and 1440) reads the
  * drawn text for a spaced mark outside the helper's runs, and a site it finds is drawn by the
  * helper where the string is drawn.

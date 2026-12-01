@@ -315,6 +315,19 @@ describe('Network page hero (hierarchy v3 R11, R13; lane N, N1)', () => {
       const facts = dd.querySelectorAll(':scope > [data-facts] > [data-fact]');
       expect(facts[facts.length - 1].firstElementChild).toHaveClass('text-small', 'text-text-dim');
     }
+    // lane C6's fourth fix round, V7 (the second round's T7 through a prop): the latest round's note
+    // is three facts, each an item of the figure's run in the note's ink, not one run in one styled
+    // span (a box that moved whole: "#488 · / 12-01 12:52 UTC+8 · 2h 4m · 2,216 dials")
+    const round = values[2].querySelectorAll(':scope > [data-facts] > [data-fact]');
+    expect([...round].map((f) => f.textContent!.replace(/\u00a0/g, ' '))).toEqual([
+      '#97 ·',
+      expect.stringMatching(/^\d\d-\d\d \d\d:\d\d UTC\+8 ·$/),
+      '14m ·',
+      '2,345 dials',
+    ]);
+    expect(values[2].querySelector('[data-facts] [data-facts]')).toBeNull();
+    for (const f of [...round].slice(1))
+      expect(f.firstElementChild).toHaveClass('text-small', 'text-text-dim');
     expect(row).not.toHaveTextContent('Reachable now');
     expect(row.querySelector('.uppercase, [class*="rouge"], [class*="negative"]')).toBeNull();
   });

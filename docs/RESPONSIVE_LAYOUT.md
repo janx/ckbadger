@@ -253,26 +253,37 @@ The 640–767 band has one content width to design for. Below 640 the container 
   object's number after its name (`Nervape #2,730`, `numberedObjectName`'s no-break space) is one
   unit with the name's last character: the line breaks before that character at the latest, never
   before the `#` or inside the number, however long the name's last word. A
-  separator keeps with the word before it (the owner's ruling of 2026-11-30, wave A's ask 5): no
-  line begins with "·", a range's "–", a pair's or a path's "/" or a count of alike ("×3"). The
-  mark and the space before it are held to the last character before them (`unitText` in a
-  string, inside a unit or after a count's noun; after an element, where no character can be held,
-  by a no-break space, `HeldMark`). What follows from it (lane C6's fix round): a separated run
-  breaks BETWEEN its items. An item (a fact: its words, its value, the dot that closes it) is one
-  box, held whole wherever it fits its line; only an item wider than the line breaks inside, at its
-  own spaces, last of all between a label and its value (a box wider than its line starts a line of
-  its own and takes the line's width, so the item after it starts below it). A run never opens or
-  ends with its mark, and a mark shows where what it separates shows (the pager's dot before "20 a
-  page" goes with it below sm). The helper takes items: a string of facts
-  joined by " · " (`unitText`), a run written as JSX with `<Separator />` between its items
-  (`Facts`), a list (`factList`), a list laid out as a flex row (`Dotted`); a run never stands as
-  loose flex or grid children. What is guaranteed is that no line begins with a mark and no item
-  that fits its line is broken; where a line ends is the browser's to choose (`text-wrap: pretty`
-  may end a line with a dot where what follows would also have fitted). Where a line never wraps
-  and an ellipsis cuts it (`.truncate`), the items are text. The room a readout keeps under its
-  readings is the readings drawn by the same function, their words as generated content
-  (`factGhost`). The site's own SVG wrapper (`wrapWords`, `lib/chart-type.ts`: a plot's name, a cap
-  note) keeps the same rule: the mark with the word before it, an item whole where it fits; an
+  separator keeps with the word before it (the owner's ruling of 2026-11-30, wave A's ask 5): in
+  running text and readouts no line begins with "·", a range's "–", a pair's or a path's "/" or a
+  count of alike ("×3"). Where the helper draws the words (`unitText` and the runs, in
+  `components/ui/units.tsx`), the mark and the space before it are held to the last character
+  before them (inside a unit, after a count's noun). After a page's element (a link, a button, an
+  amount), which the helper never draws into, the mark is a box of no width after the element,
+  its words shown into 2ch of room the item's box keeps on its right, or, where the item flows as
+  words, over the run's next space, widened by 2ch for it; a run nested at an item's end and a
+  label held to its value (`labelled`) take the mark into their own last box, after their last
+  word. What follows from it: a separated run breaks BETWEEN its items. A fact shorter than 40
+  characters with its dot (what the line of a 360 px page holds at 14 px: 328 px at 0.6 em a
+  glyph) is one box, whole wherever it fits its line; a longer one flows as words do, its dot held
+  to its last character (the lead's amendment of board 18: a box wider than its line moved to a line of
+  its own and left a short line before it); a fact whose words the helper cannot count (an amount,
+  an id drawn from its value) stays a box unless what it can count is already that long; prose
+  (`ProseFact`) always flows. A label and its value given as one (`labelled`, a pair) are held by
+  a box of their own; no hold is guessed from a string's figures. An item a condition leaves out
+  is dropped with its mark; an empty value keeps its dot. The helper takes items: a string of
+  facts joined by " · " (`unitText`), a run written as JSX with `<Separator />` between its items
+  (`Facts`), a list (`factList`); a run never stands as loose flex or grid children. A separated
+  list laid out as a flex row (`Dotted`, `components/ui/phone-row.tsx`, PA-25, the owner's
+  choice on board 17) keeps its separator hung before each item, clipped where the item starts a
+  row, so no row of a list begins with a dot. What is guaranteed is that no line begins
+  with a mark and no short fact that fits its line is broken; where a line ends is the browser's
+  to choose (`text-wrap: pretty` may end a line with a dot where what follows would also have
+  fitted). Where a line never wraps and an ellipsis cuts it (`.truncate`), the items are text; an
+  item's box is as wide as its words, so in a line that never wraps it overflows as text would,
+  never under the next item. The room a readout keeps under its readings is the readings drawn by
+  the same function, their words as generated content (`factGhost`), short and long facts alike.
+  The site's own SVG wrapper (`wrapWords`, `lib/chart-type.ts`: a plot's name, a cap note) keeps
+  the same rule: the mark with the word before it, an item whole where it fits; an
   SVG text the site does not wrap stays on its one line. A way onward is one
   unit of its line where the line holds it, wrapping between its words only where it is wider. A
   full id in a page's head (a name plate, an asset's id under its title) stands on one line where
