@@ -1,10 +1,8 @@
 'use client';
 
-import type { ReactNode } from 'react';
 import { HexCode, type IdShortening } from '@/components/ui/hex-code';
 import type { IdKind } from '@/lib/shorten';
 import { cn } from '@/lib/utils';
-import { closable } from '@/components/ui/units';
 
 type HashProps = IdShortening & {
   hash: string;
@@ -17,29 +15,16 @@ type HashProps = IdShortening & {
    * (the link-look gate: a link's ink is its look's, never a child's).
    */
   variant?: 'default' | 'bright' | 'inherit';
-  /** A run's closing mark, inside the id's box (`HexCode`). */
-  close?: ReactNode;
 };
 
-export function Hash({
-  hash,
-  kind,
-  className,
-  variant = 'default',
-  close,
-  ...shortening
-}: HashProps) {
+export function Hash({ hash, kind, className, variant = 'default', ...shortening }: HashProps) {
   return (
     <HexCode
       value={hash}
       kind={kind}
-      close={close}
       {...shortening}
       className={cn('text-body', className)}
       variant={variant}
     />
   );
 }
-
-// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
-closable(Hash);

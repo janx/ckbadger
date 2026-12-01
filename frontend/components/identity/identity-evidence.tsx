@@ -23,7 +23,7 @@ import { retryTransientOnly } from '@/lib/query-client';
 import { formatCount, countNoun } from '@/lib/format-count';
 import { ShortId } from '@/components/ui/short-id';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
-import { Facts, Separator, unitNode, wrapsLast, ProseFact } from '@/components/ui/units';
+import { Facts, Separator, unitNode, ProseFact } from '@/components/ui/units';
 
 type Of<K extends ItemProtocol['kind']> = Extract<ItemProtocol, { kind: K }>;
 
@@ -582,8 +582,3 @@ export function DotcellStored({ protocol, item }: { protocol: Of<'dotcell'>; ite
     </>
   );
 }
-
-// draws its children last, as given: a closing mark goes after its last child (lane C6's second
-// fix round, T2)
-wrapsLast(Dim);
-wrapsLast(Field);

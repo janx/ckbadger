@@ -50,7 +50,7 @@ it('does not reinterpret a receiver-only display as a mint', () => {
     p.itemDeltas.some((d) => d.kind === 'object' && d.delta > 0)
   )!;
   render(<ActivityRow activity={activity} mode="participant" participant={participant} />);
-  expect(screen.getByText(fullText('Object transfer'))).toBeInTheDocument();
+  expect(screen.getByText('Object transfer')).toBeInTheDocument();
 });
 it('uses arbitrary-precision token net movement for supply-changing actions', () => {
   const activity: GlobalActivity = activityRead({

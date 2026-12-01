@@ -2,7 +2,6 @@
 // of its page and says it once over the list, in the words the objects list already used ("every
 // one of the N … listed · …"), by one helper for every list that does it.
 import { render, screen } from '@/__tests__/utils/test-utils';
-import { fullText } from '@/__tests__/utils/full-text';
 import { SaidOnce, onEveryRow } from '@/components/asset/said-once';
 
 describe('onEveryRow', () => {
@@ -27,7 +26,7 @@ describe('SaidOnce', () => {
         parts={[<span key="lock">.bit Lock</span>, <span key="x">minted 2024-01-02</span>]}
       />
     );
-    const once = screen.getByText(fullText('.bit Lock')).closest('[data-role="said-once"]')!;
+    const once = screen.getByText('.bit Lock').closest('[data-role="said-once"]')!;
     expect(once.tagName).toBe('P');
     expect(once).toHaveClass('text-text', 'max-w-measure');
     expect(once).toHaveTextContent(

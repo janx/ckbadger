@@ -1,5 +1,4 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { withoutClosingMark } from '@/__tests__/utils/full-text';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { api, type Cell } from '@/lib/api';
@@ -265,10 +264,8 @@ describe('CellInventoryLine (lane U, U6)', () => {
   /** A part that stays whole whenever it fits a line and wraps inside itself only when it does not. */
   const expectPartBox = (part: Element, text: string) => {
     expect(part.tagName).toBe('SPAN');
-    // re-pinned (lane C6's second fix round, T2): a run's dot inside the part, held to its last
-    // character, the one element in it
-    expect(withoutClosingMark(part)).toBe(text);
-    expect([...part.children].filter((c) => !c.hasAttribute('data-separator'))).toHaveLength(0);
+    expect(part.textContent).toBe(text);
+    expect(part.children).toHaveLength(0);
     expect(part).toHaveClass('inline-block', 'max-w-full', '[overflow-wrap:anywhere]');
     expect(part.className).not.toMatch(/(^|\s)align-/);
   };
@@ -277,11 +274,9 @@ describe('CellInventoryLine (lane U, U6)', () => {
     const link = within(line).getByRole('link', { name: text });
     expect(link.children).toHaveLength(1);
     const name = link.firstElementChild as HTMLElement;
-    // re-pinned (lane C6's second fix round, T2): a run's dot inside the name, held to its last
-    // character, the one no-wrap run in it
-    expect(withoutClosingMark(name)).toBe(text);
+    expect(name.textContent).toBe(text);
     expect(name.closest('.whitespace-nowrap')).toBeNull();
-    expect(name.querySelector('.whitespace-nowrap:not([data-separator])')).toBeNull();
+    expect(name.querySelector('.whitespace-nowrap')).toBeNull();
     return name;
   };
   // The token's name and its amount on both of the cell's token objects, `dataAnalysis.token` and

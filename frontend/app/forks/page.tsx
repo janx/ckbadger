@@ -47,16 +47,7 @@ import {
 } from '@/lib/fork-format';
 import { formatExactDecimal } from '@/lib/exact-integer';
 import { formatTimeAgo, formatUtc8Date, formatUtc8DateTime } from '@/lib/utils';
-import {
-  Facts,
-  NoteCount,
-  Separator,
-  unitNode,
-  unitText,
-  closable,
-  closedBy,
-  closingMark,
-} from '@/components/ui/units';
+import { Facts, NoteCount, Separator, unitNode, unitText } from '@/components/ui/units';
 import { NoBreak } from '@/components/ui/no-break';
 
 type Overview = Awaited<ReturnType<typeof api.getForkOverview>>;
@@ -319,20 +310,10 @@ function Shape({ event }: { event: ReorgEvent }) {
 }
 
 /** The two miners, at the size of the form the row is drawn in (U-09). */
-function Miners({
-  event,
-  size,
-  close,
-}: {
-  event: ReorgEvent;
-  size: ShortSize;
-  /** A run's closing mark, at the line's end inside it (lane C6's second fix round, T2). */
-  close?: ReactNode;
-}): ReactNode {
-  const closed = (text: string) => (close === undefined ? text : closedBy(text, close, true));
-  if (event.eventType === 'deep') return <span className="text-text-dim">{closed('—')}</span>;
+function Miners({ event, size }: { event: ReorgEvent; size: ShortSize }): ReactNode {
+  if (event.eventType === 'deep') return <span className="text-text-dim">—</span>;
   if (!event.preview)
-    return <span className="text-text">{closed(PREVIEW_STATUS_WORDS[event.previewStatus])}</span>;
+    return <span className="text-text">{PREVIEW_STATUS_WORDS[event.previewStatus]}</span>;
   const {
     oldMinerLockHash: dropped,
     oldMinerAddress,
@@ -370,10 +351,8 @@ function Miners({
         competingMinerPool,
         fate === 'canonical_now' ? 'the same block now' : 'witness unavailable'
       )}
-      {dropped && dropped === winner ? (
-        <span className="text-text-dim text-meta ml-1.5">{closed('same miner')}</span>
-      ) : (
-        close !== undefined && closingMark(close)
+      {dropped && dropped === winner && (
+        <span className="text-text-dim text-meta ml-1.5">same miner</span>
       )}
     </span>
   );
@@ -798,6 +777,3 @@ export default function ForksPage() {
     </div>
   );
 }
-
-// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
-closable(Miners);

@@ -1,5 +1,4 @@
 import { seededAddress } from '@/__tests__/utils/ckb-address';
-import { fullText } from '@/__tests__/utils/full-text';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderPaused } from '@/__tests__/utils/paused-read';
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -199,7 +198,7 @@ describe('DaoSources: Recent DAO activity (hierarchy D7, R7; v3 R15)', () => {
       }) as any
     );
     render(<DaoSources />);
-    const [row] = await screen.findAllByText(fullText(/withdraw request/i));
+    const row = await screen.findByText(/withdraw request/i);
     const article = row.closest('article[data-feed-row]')!;
     expect(article).toHaveAttribute('data-feed-row', tx);
     // The vault ring and the action's own amounts come with the shared row.

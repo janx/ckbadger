@@ -71,10 +71,10 @@ describe('DAO depositors page (DAO-12)', () => {
     // Re-pinned on purpose (controls lane C2): at the last page "next →" is quiet words and no
     // control (it was a disabled button).
     const pager = screen.getByRole('navigation', { name: 'depositors' });
-    // re-pinned (lane C6's second fix round, T10): the pager's dot held by a no-break space
-    expect(pager.textContent!.replace(/\u00a0/g, ' ')).toBe(
-      '3–3 of 3 · 2 a page← prevpage 2 of 2next →'
-    );
+    // re-pinned (lane C6's third fix round): which of the pager's spaces hold. The one before its
+    // dot is a no-break space (`HeldMark`: the dot keeps with the count before it), the one after
+    // it a plain space; the line never wraps either way (`whitespace-nowrap`)
+    expect(pager.textContent).toBe('3–3 of 3\u00a0· 2 a page← prevpage 2 of 2next →');
     expect(within(pager).queryByRole('button', { name: 'next →' })).toBeNull();
     // Back to the page already ranked at the same tip (kept, not re-ranked).
     fireEvent.click(within(pager).getByRole('button', { name: '← prev' }));
@@ -168,10 +168,8 @@ describe('DAO depositors page (DAO-12)', () => {
     const { unmount } = render(<DaoDepositorsPage />);
     await screen.findByRole('table', { name: 'DAO depositors' });
     const pager = screen.getByRole('navigation', { name: 'depositors' });
-    // re-pinned (lane C6's second fix round, T10): the pager's dot held by a no-break space
-    expect(pager.textContent!.replace(/\u00a0/g, ' ')).toBe(
-      '1–2 of 3 · 2 a page← prevpage 1 of 2next →'
-    );
+    // the space before the dot a no-break one, the one after it plain (see above)
+    expect(pager.textContent).toBe('1–2 of 3\u00a0· 2 a page← prevpage 1 of 2next →');
     expect(within(pager).queryByRole('button', { name: '← prev' })).toBeNull();
     expect(within(pager).getByRole('button', { name: 'next →' })).toBeInTheDocument();
     unmount();
@@ -369,10 +367,8 @@ describe('DAO depositors page (DAO-12)', () => {
     vi.mocked(api.getDaoDepositors).mockResolvedValueOnce(page(twenty, '20', undefined, 20, 45));
     render(<DaoDepositorsPage />);
     const pager = await screen.findByRole('navigation', { name: 'depositors' });
-    // re-pinned (lane C6's second fix round, T10): the pager's dot held by a no-break space
-    expect(pager.textContent!.replace(/\u00a0/g, ' ')).toBe(
-      '1–20 of 45 · 20 a page← prevpage 1 of 3next →'
-    );
+    // the space before the dot a no-break one, the one after it plain (see above)
+    expect(pager.textContent).toBe('1–20 of 45\u00a0· 20 a page← prevpage 1 of 3next →');
     expect(api.getDaoDepositors).toHaveBeenCalledWith({ limit: 20, cursor: undefined });
   });
 

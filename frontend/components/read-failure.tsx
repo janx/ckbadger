@@ -3,7 +3,7 @@
 import type { ReactNode } from 'react';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { readErrorText } from '@/lib/read-error';
-import { unitNode, unitText, closable, closedBy } from '@/components/ui/units';
+import { unitNode, unitText } from '@/components/ui/units';
 
 /**
  * An entity page's own read that failed without a definite answer — a 5xx, a dropped connection
@@ -39,19 +39,15 @@ export function PartReadError({
   what,
   where,
   error,
-  close,
 }: {
   what: string;
   where: string;
   error: Error;
-  /** A run's closing mark, held to the words' last characters (lane C6's second fix round, T2). */
-  close?: ReactNode;
 }) {
   return (
     // a sentence that explains what is missing and why: the reading ink (R3)
     <span role="alert" className="text-text text-small block [overflow-wrap:anywhere]">
-      Could not draw {what} ({unitNode(where)}):{' '}
-      {close === undefined ? unitNode(errorWords(error)) : closedBy(errorWords(error), close)}
+      Could not draw {what} ({unitNode(where)}): {unitNode(errorWords(error))}
     </span>
   );
 }
@@ -99,6 +95,3 @@ export function readPart<T>(
     return { error: error instanceof Error ? error : new Error(String(error)) };
   }
 }
-
-// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
-closable(PartReadError);

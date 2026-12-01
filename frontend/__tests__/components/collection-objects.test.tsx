@@ -237,7 +237,7 @@ it('names the owner lock kind and dates the mint in UTC+8 on each Newest row', a
     'href',
     '/mainnet/blocks/100'
   );
-  expect(within(when).getByText(fullText('2023-11-14'))).toHaveAttribute(
+  expect(within(when).getByText('2023-11-14')).toHaveAttribute(
     'title',
     '2023-11-14 19:06:40 UTC+8'
   );

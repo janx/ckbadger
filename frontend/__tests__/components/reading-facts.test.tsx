@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import { Fragment, type ReactNode } from 'react';
 import {
+  closedBy,
   Facts,
   factGhost,
   factList,
@@ -103,11 +105,11 @@ describe('Facts: a separated run written as JSX', () => {
       </p>
     );
     expect(items(container)).toEqual(['2026-11-29 ·', 'held 1 CKB ·', 'last']);
-    // re-pinned (lane C6's second fix round, T2): the dot after an element goes inside it, held to
-    // its last characters (a date a unit: the dot inside the unit)
+    // the dot after an element: a space and the mark at the box's end, after the element (lane
+    // C6's third fix round: never inside it)
     const first = container.querySelector('[data-fact]')!;
-    expect(first.querySelector('b')!.textContent).toBe('2026-11-29 ·');
-    expect(first.lastElementChild!.tagName).toBe('B');
+    expect(first.lastElementChild).toHaveAttribute('data-separator');
+    expect(first.querySelector('b')!.textContent).toBe('2026-11-29');
   });
 
   it('holds the dot to the last character where an item ends in text', () => {
@@ -224,13 +226,13 @@ describe('Facts: a separated run written as JSX', () => {
     expect(plain.querySelector('[data-facts]')).toBeNull();
   });
 
-  // lane C6's fix round, the probe on the fixed build: Chrome breaks a line after an inline box
-  // even where a no-break space follows it (measured: four forms, each parted), so a dot drawn
-  // after an element whose last line ends in a box, or in a word broken anywhere, opened a line
-  // ("· burnt" after the DAO amounts' parenthetical run at 360; "·" after a .bit key's args). The
-  // dot goes inside: into a nested run's last item, or held to the last character of an element
-  // whose words break anywhere.
-  it('closes a nested run inside its last item, not after its box', () => {
+  // lane C6's third fix round (BRIEF-C6-FIX3 A, READ-C6-FIX2 U1, U2): a mark after a page's element
+  // stands AFTER it, never inside it, as a box of no width whose words show past it into the room
+  // its item's box keeps on its right (`CLOSED_ITEM`): no line is too full for it, so it keeps with
+  // whatever the element ends in (a box, a link, a button, words broken anywhere). The helper never
+  // looks inside an element, and nothing a page gives it can make it throw.
+  const markAfter = (item: Element) => item.querySelector(':scope > [data-mark-after]');
+  it('draws the mark after a nested run, not inside its last item', () => {
     const { container } = render(
       <p>
         <Facts>
@@ -245,37 +247,14 @@ describe('Facts: a separated run written as JSX', () => {
     expect(container.textContent).toBe(
       'for depositors 3 (claimed 1 · unclaimed 2 in 9 cells) · burnt 3'
     );
-    const inner = container.querySelector('[data-facts] [data-facts]')!;
-    const last = inner.querySelectorAll('[data-fact]');
-    expect(last[last.length - 1].textContent).toBe('unclaimed 2 in 9 cells) ·');
-    expect(inner.nextSibling).toBeNull();
+    const outer = container.querySelector('[data-fact]')!;
+    expect(outer).toHaveClass('pr-[2ch]');
+    expect(markAfter(outer)!.textContent).toBe(' ·');
+    const inner = outer.querySelectorAll('[data-facts] [data-fact]');
+    expect(inner[inner.length - 1].textContent).toBe('unclaimed 2 in 9 cells)');
   });
 
-  it('holds a dot to the last character of an element whose words break anywhere', () => {
-    const { container } = render(
-      <p>
-        <Facts>
-          <span className="[overflow-wrap:anywhere]">0x3ac41c0fc107</span>
-          <Separator /> the same as the owner
-        </Facts>
-      </p>
-    );
-    expect(container.textContent).toBe('0x3ac41c0fc107 · the same as the owner');
-    const hex = container.querySelector('.\\[overflow-wrap\\:anywhere\\]')!;
-    expect(hex.querySelector('[data-separator]')!.textContent).toBe('7 ·');
-    expect(hex.textContent).toBe('0x3ac41c0fc107 ·');
-  });
-
-  // lane C6's second fix round, T2 (READ-C6-FIX): Chrome parts a mark from an inline box before
-  // it, so a dot never follows a box: it goes inside the item's LAST box, whatever wraps it (a
-  // run in a link, a button's words, a label held to its value, a count), held to the last
-  // characters there; an element whose end the helper cannot see is refused, never drawn in the
-  // form that can part
-  const lastMark = (root: Element) => {
-    const marks = [...root.querySelectorAll('[data-separator]')];
-    return marks[marks.length - 1];
-  };
-  it('closes a run nested in a link inside the run’s last box', () => {
+  it('leaves a page’s element its own words: a link, a button, words broken anywhere', () => {
     const { container } = render(
       <p>
         <Facts>
@@ -286,56 +265,80 @@ describe('Facts: a separated run written as JSX', () => {
               <Separator /> 0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8
             </Facts>
           </a>
-          <Separator /> 3 live cells
-        </Facts>
-      </p>
-    );
-    const mark = lastMark(container.querySelector('a')!)!;
-    expect(mark).toBeTruthy();
-    expect(mark.closest('[data-fact]')!.textContent).toMatch(/a3cce8 ·$/);
-    expect(container.textContent!.replace(/\u00a0/g, ' ')).toBe(
-      'also named as data1 · 0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8 · 3 live cells'
-    );
-  });
-
-  it('closes a button’s words inside the button, and a label held to its value inside the hold', () => {
-    const button = render(
-      <p>
-        <Facts>
+          <Separator />{' '}
           <button type="button">
             runs in <span>4 inputs: 0 to 3 → 4 outputs: 0 to 3</span>
           </button>
-          <Separator /> reads witness #0
+          <Separator /> <span className="[overflow-wrap:anywhere]">0x3ac41c0fc107</span>
+          <Separator /> the same as the owner
         </Facts>
       </p>
-    ).container;
-    expect(lastMark(button)!.closest('button')).not.toBeNull();
-    expect(button.querySelector('button')!.textContent!.replace(/\u00a0/g, ' ')).toBe(
-      'runs in 4 inputs: 0 to 3 → 4 outputs: 0 to 3 ·'
     );
-    const hold = render(
-      <p>{factList([labelled('Occupied by scripts', <b>1,234 CKB</b>), 'Others 2%'])}</p>
-    ).container;
-    expect(lastMark(hold)!.closest('[data-fact-hold]')).not.toBeNull();
-    expect(hold.querySelector('[data-fact-hold]')!.textContent!.replace(/\u00a0/g, ' ')).toBe(
-      'scripts 1,234 CKB ·'
+    expect(container.textContent!.replace(/\u00a0/g, ' ')).toBe(
+      'also named as data1 · 0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8 · ' +
+        'runs in 4 inputs: 0 to 3 → 4 outputs: 0 to 3 · 0x3ac41c0fc107 · the same as the owner'
     );
+    // each element's text, name and box are its own: the mark is its item's, after it
+    expect(container.querySelector('a')!.textContent!.replace(/\u00a0/g, ' ')).toBe(
+      'data1 · 0x9bd7e06f3ecf4be0f2fcd2188b23f1b9fcc88e5d4b65a8637b17723bbda3cce8'
+    );
+    expect(container.querySelector('button')!.textContent).toBe(
+      'runs in 4 inputs: 0 to 3 → 4 outputs: 0 to 3'
+    );
+    expect(container.querySelector('.\\[overflow-wrap\\:anywhere\\]')!.textContent).toBe(
+      '0x3ac41c0fc107'
+    );
+    const boxes = [...container.querySelectorAll(':scope p > [data-facts] > [data-fact]')];
+    expect(boxes.map((box) => markAfter(box)?.textContent ?? null)).toEqual([
+      ' ·',
+      ' ·',
+      ' ·',
+      null,
+    ]);
+    for (const box of boxes.slice(0, 3)) expect(box).toHaveClass('pr-[2ch]');
+    // a run's own words keep the mark held to their last characters, no room needed
+    expect(boxes[3]).not.toHaveClass('pr-[2ch]');
   });
 
-  it('refuses an element whose end it cannot see, naming it', () => {
-    function Badge() {
-      return <span className="inline-flex border">tier</span>;
+  it('never throws on what a page gives it: any component, chain text of any form, nothing', () => {
+    function Unknown({ words }: { words: string }) {
+      return <span className="inline-flex border">{words}</span>;
     }
-    expect(() =>
-      render(
+    const cases: ReactNode[] = [
+      <Unknown key="u" words="tier" />,
+      <a key="e" href="#e">
+        {''}
+      </a>,
+      <a key="s" href="#s">
+        拯救民主{' '}
+      </a>,
+      <span key="n">{'Nervape\n'}</span>,
+      <span key="m">{unitText('a · b ')}</span>,
+      <span key="o"> · </span>,
+      [],
+      <span key="z">{null}</span>,
+      '',
+      ' ',
+    ];
+    for (const part of cases) {
+      const { container, unmount } = render(
         <p>
           <Facts>
-            a <Badge />
-            <Separator /> b
+            <Fragment>{part}</Fragment>
+            <Separator /> next
           </Facts>
         </p>
-      )
-    ).toThrow(/Badge/);
+      );
+      // a part with anything in it keeps its dot (an empty string too, T5); a list of nothing or
+      // white space alone is no part (as a condition's leftover, or the glue round it), and its dot
+      // goes with it
+      const dot = Array.isArray(part) || part === ' ' ? /^\s*next$/ : /·\s*next$/;
+      expect(container.textContent).toMatch(dot);
+      unmount();
+      const listed = render(<p>{factList([part as never, 'next'])}</p>).container;
+      expect(listed.textContent).toMatch(/next$/);
+      expect(() => closedBy(part, '·')).not.toThrow();
+    }
   });
 
   it('is one child of a flex or grid parent, never loose items and dots (S2)', () => {

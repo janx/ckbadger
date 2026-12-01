@@ -3,7 +3,6 @@ import { COMPOSITION_BADGES, COMPOSITION_COLORS } from '@/lib/design-tokens';
 import { formatCompositionTier, type CompositionTier } from '@/lib/asset-utils';
 import type { MarkSize } from '@/components/ui/class-mark';
 import { cn } from '@/lib/utils';
-import { heldWhole } from '@/components/ui/units';
 
 const { crystal: C, copperMount: M, offchain: GREY, offchainFill: GROUND } = COMPOSITION_COLORS;
 
@@ -232,6 +231,3 @@ export function CompositionBadge({
     </span>
   );
 }
-
-// short and never broken inside: a closing mark is held to it whole (lane C6's second fix round, T2)
-heldWhole(CompositionBadge);

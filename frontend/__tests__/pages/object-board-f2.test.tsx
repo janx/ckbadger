@@ -9,7 +9,7 @@ import SporeDetailPage from '@/app/objects/[sporeId]/client-page';
 import { api, type ItemCellVersions } from '@/lib/api';
 import { mockItemReads } from '@/__tests__/utils/item-read-fixtures';
 import { ledeRestatements } from '@/__tests__/utils/lede-rule';
-import { fullText, withoutClosingMark } from '@/__tests__/utils/full-text';
+import { fullText } from '@/__tests__/utils/full-text';
 import { inkOf, READING } from '@/__tests__/utils/ink-role';
 import { expectPrompt, promptNote } from '@/__tests__/utils/prompt-heading';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
@@ -172,8 +172,8 @@ it('titles an object whose content states an id "collection #number", the id in 
     /Inventory\s*\/?\s*Objects\s*\/?\s*Nervape 3x$/
   );
   expect(
-    withoutClosingMark(document.querySelector('[data-metric="Collection"] [data-metric-value]')!)
-  ).toBe('Nervape 3x');
+    document.querySelector('[data-metric="Collection"] [data-metric-value]')
+  ).toHaveTextContent(/^Nervape 3x$/);
   // the id, whole in the head beside the title, is what identifies it
   const header = screen.getByRole('banner');
   expect(within(header).getByText(NERVAPE3X_ID)).toBeInTheDocument();
@@ -500,7 +500,7 @@ it('lists the board facts as the metrics row and one Live style (OB-11, OB-15, C
     'title',
     expect.stringContaining('2026-10-22 14:43:00 UTC+8')
   );
-  expect(within(rail).getByText(fullText('Nervape 3x'))).toBeInTheDocument();
+  expect(within(rail).getByText('Nervape 3x')).toBeInTheDocument();
   // BRIEF-roles-rest part A: a metric's note is quiet (R13), its values are not: the blocks it was
   // minted and last moved in and the minter's address (links), and the free CKB, read in the
   // reading ink (they stood quiet in the notes; the address at 14 px in the 13 px note)
@@ -795,7 +795,7 @@ it('writes CKB held in its cell exact, once, and its occupied and free parts as 
   const held = within(rail).getByText('CKB held in its cell').parentElement!;
   const value = held.querySelector<HTMLElement>('[data-metric-value] [data-ckb-amount]')!;
   expect(value).toHaveAttribute('data-form', 'exact');
-  expect(withoutClosingMark(value)).toBe('320.12345678 CKB');
+  expect(value.textContent!.replace(/\s+/g, ' ')).toBe('320.12345678 CKB');
   // the exact form needs no hover: nothing is left out of sight
   expect(value).not.toHaveAttribute('title');
   const parts = [

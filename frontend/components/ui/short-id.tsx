@@ -1,7 +1,6 @@
-import type { ComponentProps, ReactNode } from 'react';
+import type { ComponentProps } from 'react';
 import { NoBreak } from '@/components/ui/no-break';
 import { shortenId, type IdKind, type ShortSize } from '@/lib/shorten';
-import { closable, closingMark } from '@/components/ui/units';
 
 /**
  * A shortened id written as text (U-09): the hash or address at one of the three sizes of
@@ -14,23 +13,7 @@ export function ShortId({
   value,
   kind,
   size,
-  close,
   ...props
-}: Omit<ComponentProps<'span'>, 'children'> & {
-  value: string;
-  kind: IdKind;
-  size: ShortSize;
-  /** A run's closing mark, inside the id's unit (lane C6's second fix round, T2). */
-  close?: ReactNode;
-}) {
-  return (
-    <NoBreak {...props}>
-      {shortenId(value, kind, size)}
-      {close !== undefined && closingMark(close)}
-    </NoBreak>
-  );
+}: Omit<ComponentProps<'span'>, 'children'> & { value: string; kind: IdKind; size: ShortSize }) {
+  return <NoBreak {...props}>{shortenId(value, kind, size)}</NoBreak>;
 }
-
-// a closing mark after it goes inside it, held to its last characters (`close`; lane C6's second
-// fix round, T2)
-closable(ShortId);

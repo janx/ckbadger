@@ -1,12 +1,11 @@
 'use client';
 
-import { forwardRef, useContext, type ReactNode } from 'react';
+import { forwardRef, useContext } from 'react';
 import { UNSAFE_LocationContext, UNSAFE_NavigationContext } from 'react-router-dom';
 import { prefixNetwork, resolveActiveNetwork } from '@/lib/active-network';
 import { navigateInSite, type SiteNavigator } from '@/lib/navigation-scroll';
 import type { PaletteKey } from '@/lib/palette';
 import { cn } from '@/lib/utils';
-import { closable, closedBy, closingMark, interactive, markInside } from '@/components/ui/units';
 
 /**
  * What a link looks like, by its job (the controls board, gate D0′, item "links"; lane c2-links):
@@ -91,13 +90,11 @@ export function linkLookClass(look: LinkLook | undefined, className?: string): s
 export const ONWARD_GLUE = '\u00a0';
 
 /** The arrow a way onward writes, held to its last word: down to a place on this page, else on. */
-function onwardArrow(href: string, close?: ReactNode) {
+function onwardArrow(href: string) {
   return (
     <span aria-hidden="true" className="whitespace-nowrap">
       {ONWARD_GLUE}
       {href.startsWith('#') ? '↓' : '→'}
-      {/* a run's closing mark after the arrow, held to it (lane C6's second fix round, T2) */}
-      {close !== undefined && closingMark(close)}
     </span>
   );
 }
@@ -110,11 +107,6 @@ export interface LinkProps extends React.AnchorHTMLAttributes<HTMLAnchorElement>
    * call sites that state none; such a link draws its caller's classes alone, as it did before.
    */
   look?: LinkLook;
-  /**
-   * A run's closing mark (`closedBy`): inside the link, held to its last characters, after a way
-   * onward's arrow (lane C6's second fix round, T2).
-   */
-  close?: ReactNode;
 }
 
 function isExternalHref(href: string): boolean {
@@ -162,12 +154,10 @@ export function useSiteLink(): {
 }
 
 export const Link = forwardRef<HTMLAnchorElement, LinkProps>(function Link(
-  { href, replace = false, look, className, children, close, ...props },
+  { href, replace = false, look, className, children, ...props },
   ref
 ) {
   const { url, go } = useSiteLink();
-  // a run's closing mark in the link: no word of its name, its underline stopping at its last word
-  const shut = close === undefined ? undefined : markInside(close);
   const target = url(href);
 
   const handleClick: React.MouseEventHandler<HTMLAnchorElement> = (event) => {
@@ -199,14 +189,10 @@ export const Link = forwardRef<HTMLAnchorElement, LinkProps>(function Link(
       className={linkLookClass(look, onwardUnit(look, className))}
       onClick={handleClick}
     >
-      {look === 'onward' || shut === undefined ? children : closedBy(children, shut, true)}
-      {look === 'onward' && onwardArrow(href, shut)}
+      {children}
+      {look === 'onward' && onwardArrow(href)}
     </a>
   );
 });
-
-// a closing mark after it goes inside it (`close`; lane C6's second fix round, T2)
-closable(Link);
-interactive(Link);
 
 export default Link;

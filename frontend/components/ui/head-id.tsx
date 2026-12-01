@@ -13,7 +13,6 @@ import { CopyButton } from '@/components/ui/copy-button';
 import { NoBreak } from '@/components/ui/no-break';
 import { cn } from '@/lib/utils';
 import { MONO_ADVANCE_EM } from '@/lib/type-metrics';
-import { closable, closingMark } from '@/components/ui/units';
 
 const HEX_ID = /^0x[0-9a-fA-F]+$/;
 const ADDRESS = /^ck[bt]1[02-9ac-hj-np-z]+$/;
@@ -141,26 +140,18 @@ export function HeadId({
   value,
   kind,
   copy,
-  close,
 }: {
   value: string;
   kind: 'hash' | 'address' | 'did';
   /** The copy button's name, which puts it after the id (`copy block hash`); none, no copy. */
   copy?: string;
-  /**
-   * A run's closing mark, on the id's last line held to its last characters, before the copy (lane
-   * C6's second fix round, T2: after the id's block it stood alone on a line); its two characters
-   * are taken from every line's room, so the lines stay even.
-   */
-  close?: ReactNode;
 }) {
   if (kind === 'hash' && !HEX_ID.test(value)) throw new Error(`HeadId: ${value} is not a hex id`);
   if (kind === 'address' && !ADDRESS.test(value))
     throw new Error(`HeadId: ${value} is not an address`);
   if (kind === 'did' && !DID.test(value)) throw new Error(`HeadId: ${value} is not a did:ckb`);
   const [idRef, rowRef, perLine] = useCharactersPerLine();
-  const room = close === undefined ? 0 : 2;
-  const lines = headLines(value, kind === 'hash', (perLine ?? value.length + room) - room);
+  const lines = headLines(value, kind === 'hash', perLine ?? value.length);
   const id = (
     <span ref={idRef} data-head-id="" title={value} className="block min-w-0 font-mono">
       {lines.map((line, i) => (
@@ -168,7 +159,6 @@ export function HeadId({
           {i > 0 && <br />}
           <NoBreak data-head-line="" className={cn(i > 0 && kind === 'hash' && 'pl-[2ch]')}>
             {line}
-            {close !== undefined && i === lines.length - 1 && closingMark(close)}
           </NoBreak>
         </Fragment>
       ))}
@@ -181,6 +171,3 @@ export function HeadId({
     </IdCopyRow>
   );
 }
-
-// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
-closable(HeadId);

@@ -1,9 +1,7 @@
 'use client';
 
-import type { ReactNode } from 'react';
 import Link, { type LinkLook } from '@/components/ui/link';
 import { NoBreak } from '@/components/ui/no-break';
-import { closable, closedBy, markInside } from '@/components/ui/units';
 import type { IdShortening } from '@/components/ui/hex-code';
 import { shortenAddress } from '@/lib/shorten';
 import { cn } from '@/lib/utils';
@@ -18,11 +16,9 @@ type AddressProps = IdShortening & {
    */
   look: Extract<LinkLook, 'key' | 'inline'>;
   className?: string;
-  /** A run's closing mark, inside the link's box held to the address's last characters. */
-  close?: ReactNode;
 };
 
-export function Address({ address, look, className, close, ...shortening }: AddressProps) {
+export function Address({ address, look, className, ...shortening }: AddressProps) {
   const truncate = shortening.truncate !== false;
   const displayAddress =
     shortening.truncate === false ? address : shortenAddress(address, shortening.size);
@@ -40,19 +36,7 @@ export function Address({ address, look, className, close, ...shortening }: Addr
       title={address}
     >
       {/* U-16: a shortened address is one unit; it never breaks at its ellipsis. */}
-      {/* a run's closing mark inside the link's box, held to the address's last characters */}
-      {shortened ? (
-        <NoBreak>
-          {close === undefined ? displayAddress : closedBy(displayAddress, markInside(close), true)}
-        </NoBreak>
-      ) : close === undefined ? (
-        displayAddress
-      ) : (
-        closedBy(displayAddress, markInside(close), true)
-      )}
+      {shortened ? <NoBreak>{displayAddress}</NoBreak> : displayAddress}
     </Link>
   );
 }
-
-// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
-closable(Address);

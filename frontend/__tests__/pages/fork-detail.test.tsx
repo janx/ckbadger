@@ -116,14 +116,10 @@ describe('ForkDetailPage (D7 route /forks/<height>/<orphan8>)', () => {
     expect(depth.parentElement).not.toHaveClass('text-text-dim');
     const dots = switches.querySelectorAll('[data-separator]');
     const dot = dots[dots.length - 1];
-    // re-pinned (lane C6's second fix round, T2): the dot inside the value's element, held to its last
-    // character
-    expect(dot.textContent).toBe('′ ·');
+    expect(dot.textContent).toBe(' ·');
     // re-pinned (lane C6's fix round): the dot's mark is quiet, held in the dropped block's fact
     expect(dot.firstElementChild).toHaveClass('text-text-dim');
-    expect(dot.closest('[data-fact]')).toHaveTextContent(
-      /^the node switches to #12 and drops #11′ ·$/
-    );
+    expect(dot.parentElement).toHaveTextContent(/^the node switches to #12 and drops #11′ ·$/);
     expect(switches).toHaveTextContent(/drops #11′ · depth \d+$/);
     // the legend's times fit their column: the date is in the header (visual pass)
     expect(screen.getByText(fullText('before 06:13:20 UTC+8'))).toBeInTheDocument();

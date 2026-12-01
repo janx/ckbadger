@@ -2,7 +2,6 @@
 // their column's shared scale, and a collection's Transactions name the collection in a column of
 // its own right after Cells.
 import { render, screen, within } from '@/__tests__/utils/test-utils';
-import { withoutClosingMark } from '@/__tests__/utils/full-text';
 import { expectBreaksOnlyAfterSeparators } from '@/__tests__/utils/raw-amount';
 import { AssetTransactions } from '@/components/asset/asset-feed';
 import type { Transaction } from '@/lib/api';
@@ -357,9 +356,7 @@ describe('an asset’s transactions on a phone (lane D4 follow-up)', () => {
       'fee 0.00001 CKB',
     ]);
     expect(
-      Array.from(figures.querySelectorAll('[data-role="figure-label"]')).map((l) =>
-        withoutClosingMark(l)
-      )
+      Array.from(figures.querySelectorAll('[data-role="figure-label"]')).map((l) => l.textContent)
     ).toEqual(['USDC moved', 'fee']);
     // the output capacity, the bytes, the cycles and the index leave the phone row
     expect(row.textContent).not.toMatch(/500 CKB|1,930 B|cycles|in block/);

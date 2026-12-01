@@ -1,4 +1,4 @@
-import { fullText, withoutClosingMark } from '@/__tests__/utils/full-text';
+import { fullText } from '@/__tests__/utils/full-text';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderPaused } from '@/__tests__/utils/paused-read';
 import { onlineManager } from '@tanstack/react-query';
@@ -231,7 +231,7 @@ describe('PeersTable', () => {
     // words the second item
     const observed = Array.from(
       round.querySelectorAll('li > [data-facts] > [data-fact]:nth-of-type(2) > .text-text-dim'),
-      (s) => withoutClosingMark(s)
+      (s) => s.textContent
     );
     expect(observed.length).toBeGreaterThan(0);
     for (const words of observed) expect(choices('address observation')).toContain(words);
@@ -249,9 +249,7 @@ describe('PeersTable', () => {
     const evidence = screen.getByTestId('peer-evidence-row');
     // re-pinned (lane C2 topics): the observation in words that hold a phone's select, which
     // offers the same words (it was "No authenticated session before deadline", 40 glyphs)
-    expect(
-      within(evidence).getByText(fullText('No authenticated session in time'))
-    ).toBeInTheDocument();
+    expect(within(evidence).getByText('No authenticated session in time')).toBeInTheDocument();
     expect(within(evidence).getByText('2 consecutive exhausted rounds')).toBeInTheDocument();
     expect(
       within(evidence)

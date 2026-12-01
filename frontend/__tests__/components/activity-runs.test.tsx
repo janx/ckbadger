@@ -1268,8 +1268,7 @@ describe('what a feed tells its runs (polish rulings 2 and 3)', () => {
     expect(onward).toHaveAttribute('data-role', 'run-onward');
     // the way onward's look: celadon, its arrow held to its last word
     expect(onward).toHaveClass('text-jade');
-    // re-pinned (lane C6's second fix round, T2): the run's closing mark after the arrow, held to it
-    expect(onward.lastElementChild!.textContent).toBe(' → · ');
+    expect(onward.lastElementChild!.textContent).toBe(' →');
     expect(within(run).queryByRole('button')).toBeNull();
     expect(document.querySelectorAll('article[data-feed-row]')).toHaveLength(0);
   });

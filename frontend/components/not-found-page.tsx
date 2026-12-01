@@ -14,7 +14,7 @@ import { useDocumentTitle } from '@/lib/use-document-title';
 import { shortenId } from '@/lib/shorten';
 import { formatBlockNumber } from '@/lib/format-block';
 import { useNetworkStats } from '@/hooks/useNetworkStats';
-import { Facts, Separator, closable, closedBy } from '@/components/ui/units';
+import { Facts, Separator } from '@/components/ui/units';
 
 const NOT_FOUND_TITLE = ['Not found'] as const;
 
@@ -184,20 +184,22 @@ const RETURNS: Partial<Record<EntityKind, { href: string; label: string }>> = {
  * words and around them. An out point's hash and index, a query's kind and its value, are
  * segments apart.
  */
-function CheckedEndpoint({ path, close }: { path: string; close?: ReactNode }) {
-  const parts = decodeURIComponent(path)
-    .split(/([/?&=:-])/)
-    .map((part, i) => {
-      // an address keeps its network and its identity, as it does on every page (R9)
-      const kind = ADDRESS_SEGMENT.test(part) ? 'address' : 'hash';
-      return part.length > 0 && shortenId(part, kind, 'row') !== part ? (
-        <ShortId key={i} value={part} kind={kind} size="row" />
-      ) : (
-        part
-      );
-    });
-  // a run's closing mark, held to the path's last characters (lane C6's second fix round, T2)
-  return <span data-endpoint="">{close === undefined ? parts : closedBy(parts, close, true)}</span>;
+function CheckedEndpoint({ path }: { path: string }) {
+  return (
+    <span data-endpoint="">
+      {decodeURIComponent(path)
+        .split(/([/?&=:-])/)
+        .map((part, i) => {
+          // an address keeps its network and its identity, as it does on every page (R9)
+          const kind = ADDRESS_SEGMENT.test(part) ? 'address' : 'hash';
+          return part.length > 0 && shortenId(part, kind, 'row') !== part ? (
+            <ShortId key={i} value={part} kind={kind} size="row" />
+          ) : (
+            part
+          );
+        })}
+    </span>
+  );
 }
 
 /** A path segment that is a CKB address (mainnet or testnet). */
@@ -308,6 +310,3 @@ export function NotFoundPage({ entity, notAnId, standalone = false }: NotFoundPa
     </ErrorPageShell>
   );
 }
-
-// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
-closable(CheckedEndpoint);

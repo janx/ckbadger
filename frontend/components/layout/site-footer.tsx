@@ -7,7 +7,6 @@ import { releaseOf, resolveBuildVersion } from '@/lib/runtime-config';
 import { openKeyboardShortcuts } from '@/lib/search-focus';
 import { cn } from '@/lib/utils';
 import { Dotted } from '@/components/ui/phone-row';
-import { heldWhole } from '@/components/ui/units';
 
 /** A footer entry: the nav's lowercase (U-01), by CSS, the label as written. */
 const LINK = 'text-text hover:text-jade py-1 lowercase transition-colors';
@@ -107,6 +106,3 @@ function ReleaseAndZone() {
     </p>
   );
 }
-
-// short and never broken inside: a closing mark is held to it whole (lane C6's second fix round, T2)
-heldWhole(Token);

@@ -241,9 +241,10 @@ describe('NetworkMap: the countries ranked beside the map (readability P4)', () 
     );
     const readout = await screen.findByRole('status', { name: 'Node readout' });
     expect(points.length).toBeGreaterThan(1);
-    const room = roomOf(readout);
-    expect(room).toHaveLength(1);
-    expect(room).not.toEqual(expect.arrayContaining(roomFor(points.map(peerLine))));
+    // the idle words' room alone, pinned as the other two L2 readouts pin theirs (lane C6's third
+    // fix round): never a node's reading
+    expect(roomOf(readout)).toEqual(roomFor(['in 5 countries']));
+    expect(roomOf(readout)).not.toEqual(expect.arrayContaining(roomFor(points.map(peerLine))));
   });
 
   it('ranks the countries by their nodes, then by their code', () => {

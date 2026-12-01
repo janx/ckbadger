@@ -1,7 +1,7 @@
 import { CkbAmount } from '@/components/ui/ckb-amount';
 import { formatAccumulatedRate, type DaoHeader } from '@/lib/dao-header';
 import type { ReactNode } from 'react';
-import { Facts, Separator, labelled, closable } from '@/components/ui/units';
+import { Facts, Separator, labelled } from '@/components/ui/units';
 
 /**
  * The four DAO header fields, decoded without economic reinterpretation beyond naming them.
@@ -70,21 +70,10 @@ const quiet = (words: string) => <span className={QUIET}>{words}</span>;
 const QUIET_DOT = quiet('·');
 
 /** A field as one run: its letter, then its name held to its value. */
-function Field({
-  name,
-  label,
-  children,
-  close,
-}: {
-  name: string;
-  label: string;
-  children: ReactNode;
-  /** A run's closing mark, inside the field's last item (lane C6's second fix round, T2). */
-  close?: ReactNode;
-}) {
+function Field({ name, label, children }: { name: string; label: string; children: ReactNode }) {
   return (
     <p className="max-w-measure">
-      <Facts close={close}>
+      <Facts>
         {quiet(name)}
         <Separator mark={QUIET_DOT} />
         {labelled(label, children, QUIET)}
@@ -92,6 +81,3 @@ function Field({
     </p>
   );
 }
-
-// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
-closable(Field);

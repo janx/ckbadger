@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { fullText } from '@/__tests__/utils/full-text';
 import { render, screen } from '@/__tests__/utils/test-utils';
 import { WHEN_BLOCK_PX, WhenBlock } from '@/components/ui/when-block';
 import { fontPx, textPx } from '@/lib/type-metrics';
@@ -11,9 +10,7 @@ describe('WhenBlock', () => {
   it('writes the date first, then the block as a link', () => {
     // 1,700,000,000,000 ms is 2023-11-15 06:13:20 UTC+8
     render(<WhenBlock timestamp="1700000000000" block={6_140_203} />);
-    const when = screen
-      .getByText(fullText('2023-11-15'))
-      .closest('[data-when-block]') as HTMLElement;
+    const when = screen.getByText('2023-11-15').closest('[data-when-block]') as HTMLElement;
     expect(when).toHaveTextContent(/^2023-11-15 · #6,140,203$/);
     expect(screen.getByRole('link', { name: '#6,140,203' })).toHaveAttribute(
       'href',
@@ -39,15 +36,13 @@ describe('WhenBlock', () => {
   it('keeps the separator with the date before it, the block free to start a line', () => {
     const { container } = render(<WhenBlock timestamp="1700000000000" block={6_140_203} />);
     const dot = container.querySelector('[data-separator]') as HTMLElement;
-    // re-pinned (lane C6's second fix round, T2): the dot inside the date's unit, held to its last
-    // character
-    expect(dot.textContent).toBe('5 ·');
-    const fact = dot.closest('[data-fact]')!;
-    expect(fact).toHaveTextContent(/^2023-11-15 ·$/);
+    expect(dot.textContent).toBe(' ·');
+    expect(dot.previousElementSibling).toHaveTextContent(/^2023-11-15$/);
     // re-pinned (lane C6's fix round): the date and its dot are one fact's box, the block the
     // next's; the space between the two boxes is the pair's one break
+    expect(dot.parentElement).toHaveAttribute('data-fact');
     expect(dot.nextSibling).toBeNull();
-    expect(fact.nextSibling!.textContent).toBe(' ');
+    expect(dot.parentElement!.nextSibling!.textContent).toBe(' ');
     expect(screen.getByRole('link', { name: '#6,140,203' }).closest('[data-nobreak]')).toBeNull();
   });
 });

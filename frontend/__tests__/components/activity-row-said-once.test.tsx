@@ -144,9 +144,7 @@ describe('a row headed by the activity’s own words says its action once (L4)',
     const headline = container.querySelector('[data-role="headline"]') as HTMLElement;
     // wave A's ask 5 (one helper for every mark kept to the word before it): the count and the
     // no-break space before it are one held unit (`Separator`)
-    // re-pinned (lane C6's second fix round, T2): the head's run closes the headline inside it, the
-    // count's unit holding the dot
-    expect(headline.textContent).toBe('.bit · Registered\u00a0×18 · ');
+    expect(headline.textContent).toBe('.bit · Registered\u00a0×18');
     expect(heldTimes(headline)).toEqual(['\u00a0×18']);
     expect(looseTimes(headline)).toEqual([]);
   });
@@ -272,7 +270,7 @@ describe('the count stands with the action it counts at every width (L3-1)', () 
       const { container, unmount } = render(<ActivityRow activity={liveUtxoswapPair} />);
       const headline = container.querySelector('[data-role="headline"]') as HTMLElement;
       // wave A's ask 5: held by the one helper (`Separator`), not by a no-break space written here
-      expect(headline.textContent).toMatch(/submitted\u00a0×2( · )?$/);
+      expect(headline.textContent).toMatch(/submitted\u00a0×2$/);
       expect(heldTimes(headline)).toEqual(['\u00a0×2']);
       expect(looseTimes(headline)).toEqual([]);
       unmount();

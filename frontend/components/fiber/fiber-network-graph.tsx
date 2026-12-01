@@ -28,7 +28,7 @@ import {
 } from '@/lib/fiber-network-model';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { ShortId } from '@/components/ui/short-id';
-import { Facts, HeldMark, Separator, unitNode, closable, markInside } from '@/components/ui/units';
+import { Facts, HeldMark, Separator, unitNode } from '@/components/ui/units';
 import { SVG_TEXT, centreShift, lineAscentPx } from '@/lib/chart-type';
 import { descentPx, tightLinePx } from '@/lib/type-metrics';
 import { partyLockWordsText } from '@/lib/lock-words';
@@ -104,27 +104,13 @@ export function useFiberGraphPin(): PinnedReadout<FiberGraphTarget> {
  * A party in the graph's reading panel, at the row size: its address, else its lock hash (U-09);
  * the panel's key where it heads the panel, a link inside the line where a pair's line names it.
  */
-function PartyLink({
-  party,
-  look,
-  close,
-}: {
-  party: FiberParty;
-  look: LinkLook;
-  /** A run's closing mark, inside it, held to its last characters (lane C6's second fix round, T2). */
-  close?: ReactNode;
-}) {
+function PartyLink({ party, look }: { party: FiberParty; look: LinkLook }) {
   // the size the graph and the table write a party in at this width (READ-N N7)
   const size = useTightBelowSm();
   const text = party.address ? (
-    <ShortId
-      value={party.address}
-      kind="address"
-      size={size}
-      close={close === undefined ? undefined : markInside(close)}
-    />
+    <ShortId value={party.address} kind="address" size={size} />
   ) : (
-    <ShortId value={party.lockScriptHash} kind="hash" size={size} close={close} />
+    <ShortId value={party.lockScriptHash} kind="hash" size={size} />
   );
   return party.address ? (
     <Link href={`/address/${party.address}`} look={look}>
@@ -672,7 +658,3 @@ export function FiberPartiesNote({ network }: { network: FiberNetwork }) {
     </p>
   );
 }
-
-// a closing mark after it goes inside it, held to its last characters (`close`; lane C6's second
-// fix round, T2)
-closable(PartyLink);

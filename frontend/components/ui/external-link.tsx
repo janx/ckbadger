@@ -1,6 +1,5 @@
 import type { ReactNode } from 'react';
 import { linkLookClass, ONWARD_GLUE, onwardUnit, type LinkLook } from '@/components/ui/link';
-import { closable, closingMark, interactive, markInside } from '@/components/ui/units';
 
 /**
  * A link that leaves the site (UI review 2026-11-14, U-20): its words, then ` ↗` held to the last
@@ -15,15 +14,12 @@ export function ExternalLink({
   look,
   className,
   children,
-  close,
 }: {
   href: string;
   /** Optional only while the link-look gate's TOLERATED list holds call sites that state none. */
   look?: Exclude<LinkLook, 'block'>;
   className?: string;
   children: ReactNode;
-  /** A run's closing mark, after the arrow, held to it (lane C6's second fix round, T2). */
-  close?: ReactNode;
 }) {
   if (!/^https?:\/\//.test(href))
     throw new Error(`ExternalLink: ${JSON.stringify(href)} is not an http(s) address`);
@@ -36,13 +32,7 @@ export function ExternalLink({
     >
       {children}
       {/* held to the last word by a no-break space, as a way onward's arrow is */}
-      <span className="whitespace-nowrap">
-        {ONWARD_GLUE}↗{close !== undefined && closingMark(markInside(close))}
-      </span>
+      <span className="whitespace-nowrap">{ONWARD_GLUE}↗</span>
     </a>
   );
 }
-
-// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
-closable(ExternalLink);
-interactive(ExternalLink);

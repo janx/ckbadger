@@ -41,7 +41,7 @@ import {
   WIDEST_ROW_COUNT,
   WIDEST_TOKEN_HOLDERS,
 } from '@/lib/list-bounds';
-import { HeldMark, unitNode, closable, closedBy } from '@/components/ui/units';
+import { HeldMark, unitNode } from '@/components/ui/units';
 
 /**
  * What every inventory column holds, measured at its step (readability F3-e, lib/list-bounds.ts):
@@ -64,20 +64,12 @@ const COUNT_PX = columnPx(Math.max(cell(WIDEST_ROW_COUNT), cell(UNAVAILABLE)) + 
 /** The H-multiplier to 2 dp ("×1.64"), or "Unavailable": the last column, no gap after it. */
 const H_MULT_PX = columnPx(cell(UNAVAILABLE));
 
-export function AssetCount({
-  value,
-  close,
-}: {
-  value: number | string | null | undefined;
-  /** A run's closing mark, inside it, held to its last characters (lane C6's second fix round, T2). */
-  close?: ReactNode;
-}) {
-  const closed = (words: string) => (close === undefined ? words : closedBy(words, close, true));
+export function AssetCount({ value }: { value: number | string | null | undefined }) {
   // a cell's content, the reading ink (BRIEF-ink-size-roles item 1: it was quiet)
-  if (value === null || value === undefined) return <span>{closed('Unavailable')}</span>;
+  if (value === null || value === undefined) return <span>Unavailable</span>;
   if (typeof value === 'number' && (!Number.isSafeInteger(value) || value < 0))
     throw new Error(`Invalid asset count ${value}`);
-  return <>{closed(exactUnsignedInteger(String(value), 'asset count').toLocaleString('en-US'))}</>;
+  return <>{exactUnsignedInteger(String(value), 'asset count').toLocaleString('en-US')}</>;
 }
 export function assetHref(asset: Asset) {
   if (asset.assetType === 'token') return getTokenDetailHref(asset.id);
@@ -844,7 +836,3 @@ export function InventoryRows({ rows, assetType }: InventoryRowsProps) {
     />
   );
 }
-
-// a closing mark after it goes inside it, held to its last characters (`close`; lane C6's second
-// fix round, T2)
-closable(AssetCount);

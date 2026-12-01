@@ -1,6 +1,6 @@
 import { createContext, useContext, type ReactNode } from 'react';
 import { cn } from '@/lib/utils';
-import { closedBy, unitNode, closable } from '@/components/ui/units';
+import { CLOSED_ITEM, closedBy, closesAfter, unitNode } from '@/components/ui/units';
 
 /**
  * The three voices of a phone row (boards L1–L8): the identity line, the line that says what the
@@ -159,19 +159,16 @@ export function Labelled({
   children,
   after = false,
   words = false,
-  close,
 }: {
   label: string;
   children: ReactNode;
   after?: boolean;
   words?: boolean;
-  /** A run's closing mark, held to the figure's last characters (lane C6's second fix round, T2). */
-  close?: ReactNode;
 }) {
   // the label's role is named, so a test reads every figure of a row against its name
   const name = (
     <span data-role="figure-label" className="text-text-dim">
-      {close !== undefined && after ? closedBy(label, close, true) : label}
+      {label}
     </span>
   );
   return (
@@ -182,7 +179,7 @@ export function Labelled({
         </>
       ) : (
         <>
-          {name} {close === undefined ? children : closedBy(children, close, true)}
+          {name} {children}
         </>
       )}
     </span>
@@ -308,7 +305,12 @@ export function Dotted({
         </span>
       );
     return (
-      <span key={key} data-dotted-item="" className="min-w-0">
+      <span
+        key={key}
+        data-dotted-item=""
+        // a part a page gave keeps the room of the mark drawn after it (`closedBy`, `CLOSED_ITEM`)
+        className={cn('min-w-0', closes && closesAfter(part) && CLOSED_ITEM)}
+      >
         {/* a joined item: a space for the words read whole (a line drops it where the item starts one) */}
         {i > 0 && joins[i] && ' '}
         {closes ? closedBy(part, separator) : unitNode(part)}
@@ -352,6 +354,3 @@ export function Dotted({
     </InDotted.Provider>
   );
 }
-
-// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
-closable(Labelled);

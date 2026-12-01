@@ -330,11 +330,7 @@ describe('shared chart detail', () => {
     // wave A's ask 5 (one rule: a separator keeps with the word before it): the slash and the space
     // before it are one held unit after the crumb before, so a wrapped line never opens with "/"
     const nav = screen.getByRole('navigation', { name: 'Breadcrumb' });
-    // re-pinned (lane C6's second fix round, T2): the slash inside the crumb's link, held to its last
-    // character
-    expect([...nav.querySelectorAll('[data-separator]')].map((u) => u.textContent)).toEqual([
-      's /',
-    ]);
+    expect([...nav.querySelectorAll('[data-separator]')].map((u) => u.textContent)).toEqual([' /']);
     expect(nav.querySelector('[data-separator] .text-text-dim')).toHaveTextContent('/');
     expect(nav).toHaveTextContent(/^charts \/ proof of work$/);
     expect(screen.queryByRole('link', { name: /All charts/ })).toBeNull();

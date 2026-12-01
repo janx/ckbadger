@@ -1,10 +1,9 @@
-import type { ReactNode } from 'react';
 import { AlignedBar, tickForm } from '@/components/ui/aligned-bar';
 import { niceTicks } from '@/lib/chart-ticks';
 import { CLASS_COLORS, DATA_COLOR } from '@/lib/design-tokens';
 import { formatCount } from '@/lib/format-count';
 import { percentOf } from '@/lib/format-unit';
-import { factList, Facts, Separator, unitText, closable, closingMark } from '@/components/ui/units';
+import { factList, Facts, Separator, unitText } from '@/components/ui/units';
 
 const PROPOSAL_COLOR = CLASS_COLORS.dao;
 const GLYPH_WIDTH = 112;
@@ -32,13 +31,11 @@ interface BlockContentsProps {
  * A count beside the glyph: the figure a value, the reading ink at 13 px; its word a unit, quiet at
  * 12 px (the ink and size round, the shared lane: the whole count was quiet at 12).
  */
-function Count({ figure, unit, close }: { figure: string; unit: string; close?: ReactNode }) {
+function Count({ figure, unit }: { figure: string; unit: string }) {
   return (
     <span className="whitespace-nowrap">
       <span className="text-text text-small tabular-nums">{figure}</span>{' '}
       <span className="text-text-dim text-meta">{unit}</span>
-      {/* a run's closing mark inside the count (lane C6's second fix round, T2) */}
-      {close !== undefined && closingMark(close)}
     </span>
   );
 }
@@ -462,7 +459,3 @@ export function BlocksLimitsNote({ blocks }: { blocks: readonly LimitRow[] }) {
     </p>
   );
 }
-
-// a closing mark after it goes inside it, held to its last characters (`close`; lane C6's second
-// fix round, T2)
-closable(Count);

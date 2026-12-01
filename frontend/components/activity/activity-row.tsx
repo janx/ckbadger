@@ -61,7 +61,7 @@ import { ckbAmountText } from '@/lib/amount-form';
 import { formatBlockNumber } from '@/lib/format-block';
 import { useClockText, Utc8Age, Utc8Date } from '@/components/ui/utc8-date';
 import { FoldToggle } from '@/components/ui/fold-toggle';
-import { Facts, HeldMark, unitNode, closable } from '@/components/ui/units';
+import { Facts, HeldMark, unitNode } from '@/components/ui/units';
 import { NoBreak } from '@/components/ui/no-break';
 import { countWindowWords, type CountWindow } from '@/lib/figure-window';
 import { ShortId } from '@/components/ui/short-id';
@@ -2014,13 +2014,10 @@ export function ActivityTitle({
   headline,
   mark,
   count,
-  close,
 }: {
   activity: ActivityBody;
   headline?: ReactNode;
   mark?: AssetClass | null;
-  /** A run's closing mark, inside the headline's last item (lane C6's second fix round, T2). */
-  close?: ReactNode;
   /**
    * How many actions alike the headline stands for (`headlineCount`): "×k" after its last word by
    * a no-break space, so the two never part, in the details' voice.
@@ -2034,7 +2031,7 @@ export function ActivityTitle({
       {/* the headline a run of its facts ("UTXOSwap · swap exact input settled": a feed's own
           words, built before they are handed here), its count in its last fact (lane C6's fix
           round: the page probe found the feed's headlines drawn raw) */}
-      <Facts close={close}>
+      <Facts>
         {headline ?? activityHeadline(activity)}
         {/* written plainly: a run keeps its pieces' nodes whatever a condition adds (lane C6's
             second fix round, T6) */}
@@ -2263,6 +2260,3 @@ export function FoldedActivityRow({
     </article>
   );
 }
-
-// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
-closable(ActivityTitle);

@@ -1,7 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react';
 import { cn } from '@/lib/utils';
 import { ROW_TAG_COLORS } from '@/lib/design-tokens';
-import { heldWhole } from '@/components/ui/units';
 
 /**
  * `default`: a role, symbol, standard or lock kind. `ghost`: what is set back or said beside the
@@ -70,6 +69,3 @@ export function RowTag({ children, variant = 'default', title, className }: RowT
     </span>
   );
 }
-
-// short and never broken inside: a closing mark is held to it whole (lane C6's second fix round, T2)
-heldWhole(RowTag);

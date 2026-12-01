@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { withoutClosingMark } from '@/__tests__/utils/full-text';
 import { screen, within } from '@testing-library/react';
 import { render } from '@/__tests__/utils/test-utils';
 import fixture from '@/__tests__/fixtures/scripts/joyid-family-detail.json';
@@ -30,10 +29,10 @@ describe('the hero names the code cell holder (A4 Chrome F2)', () => {
     atViewportWidth(390);
     render(<ScriptHeroMetrics family={family} lineage={lineage} />);
     const link = heldBy();
-    expect(withoutClosingMark(link)).toMatch(/^multisig 0x6598…d696$/);
+    expect(link).toHaveTextContent(/^multisig 0x6598…d696$/);
     const unit = link.querySelector('[data-nobreak]');
     expect(unit).not.toBeNull();
-    expect(withoutClosingMark(unit!)).toBe('0x6598…d696');
+    expect(unit!.textContent).toBe('0x6598…d696');
   });
 
   // R9: a tile is under 200 px only on a phone; from sm (220 px at 1024, 288 at 640) the holder
@@ -42,9 +41,9 @@ describe('the hero names the code cell holder (A4 Chrome F2)', () => {
     atViewportWidth(1024);
     render(<ScriptHeroMetrics family={family} lineage={lineage} />);
     const link = heldBy();
-    expect(withoutClosingMark(link)).toMatch(/^multisig 0x65983f1d…eed696$/);
+    expect(link).toHaveTextContent(/^multisig 0x65983f1d…eed696$/);
     const unit = link.querySelector('[data-nobreak]')!;
-    expect(withoutClosingMark(unit)).toBe('0x65983f1d…eed696');
+    expect(unit.textContent).toBe('0x65983f1d…eed696');
     expect(unit.textContent!.length * 10.2).toBeLessThanOrEqual(220);
   });
 
@@ -56,8 +55,8 @@ describe('the hero names the code cell holder (A4 Chrome F2)', () => {
     ] as ScriptHistoryMarkerApi[];
     render(<ScriptHeroMetrics family={family} lineage={unspendable} />);
     const link = heldBy();
-    expect(withoutClosingMark(link)).toMatch(/^an unspendable lock$/);
-    expect(link.querySelector('[data-nobreak]:not([data-separator])')).toBeNull();
+    expect(link).toHaveTextContent(/^an unspendable lock$/);
+    expect(link.querySelector('[data-nobreak]')).toBeNull();
     expect(link.closest('.whitespace-nowrap')).toBeNull();
   });
 });

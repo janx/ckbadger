@@ -855,7 +855,7 @@ describe('a token feed row that draws no holder of the token says how much of it
     // digits, the exact amount its title), first on the line that names the 377 parties not drawn
     // re-pinned on purpose (polish lane S, READ-S S6): the amount is the whole transaction's, said
     // so ("moved in all"); beside "N more participants" it read as what those N moved
-    const moved = within(rest).getByText(fullText('dCKB moved in all'));
+    const moved = within(rest).getByText('dCKB moved in all');
     expect(moved).toHaveAttribute('data-role', 'figure-label');
     const amount = rest.querySelector('[data-token-amount]') as HTMLElement;
     expect(amount).toHaveAttribute('data-form', 'summary');

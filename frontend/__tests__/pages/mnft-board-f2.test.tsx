@@ -252,10 +252,7 @@ describe('Mnft board (F2 objects)', () => {
     expect(issuerName).toHaveClass('text-text', 'text-small');
     // re-pinned (lane C6's fix round): the label and its dot are the run's first fact, each quiet
     // at 12, the name the second
-    expect(within(issuerName).getByText(fullText('Name'))).toHaveClass(
-      'text-text-dim',
-      'text-meta'
-    );
+    expect(within(issuerName).getByText('Name')).toHaveClass('text-text-dim', 'text-meta');
     const dot = issuerName.querySelector('[data-separator] > span')!;
     expect(dot.textContent).toBe('·');
     expect(dot).toHaveClass('text-text-dim', 'text-meta');
@@ -501,13 +498,8 @@ it('draws the m-NFT facts’ helpers as whole phrases between separators', async
     expect(items(label)[1].querySelector('[data-nobreak]')).not.toBeNull();
   // the owner's lock by its name, whole ("Nervape Shadow / Lock" broke in a half column at 360),
   // and the day it is held since
-  // re-pinned (lane C6's second fix round, T2): the dot inside the lock's name, held to it
-  expect(
-    items('Owner').map(
-      (item) => item.querySelector('[data-nobreak]:not([data-separator])')?.textContent
-    )
-  ).toEqual([
-    expect.stringMatching(/Lock( · )?$/),
+  expect(items('Owner').map((item) => item.querySelector('[data-nobreak]')?.textContent)).toEqual([
+    expect.stringMatching(/Lock$/),
     expect.stringMatching(/^since \d{4}-\d\d-\d\d$/),
   ]);
 });

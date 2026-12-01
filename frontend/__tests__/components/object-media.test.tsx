@@ -348,8 +348,7 @@ it('keeps break-all to the raw URI lines; the readings and the notice break betw
   const units = Array.from(
     reading.querySelectorAll(':scope > [data-facts] > [data-fact] > [data-nobreak]')
   ).map((u) => u.textContent);
-  // re-pinned (lane C6's second fix round, T2): the dot inside the first unit, held to it
-  expect(units).toEqual(['Bitcoin tx 0bfb6dd6b0…f15719 ·', 'inscription i0']);
+  expect(units).toEqual(['Bitcoin tx 0bfb6dd6b0…f15719', 'inscription i0']);
   expect(reading).toHaveTextContent(/^Bitcoin tx 0bfb6dd6b0…f15719 · inscription i0 ↗$/);
   // the link's arrow is the last fact's, in its box: never a line of its own (lane C6's fix round:
   // the probe found "↗" alone on a line at 390, after the run's last box)

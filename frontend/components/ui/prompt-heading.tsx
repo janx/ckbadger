@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { cn } from '@/lib/utils';
-import { unitNode, closable, closedBy } from '@/components/ui/units';
+import { unitNode } from '@/components/ui/units';
 
 interface PromptHeadingProps {
   /** The command: the section's name, in the moon ink, set lowercase. */
@@ -19,8 +19,6 @@ interface PromptHeadingProps {
   mark?: ReactNode;
   id?: string;
   className?: string;
-  /** A run's closing mark, inside its last box (lane C6's second fix round, T2). */
-  close?: ReactNode;
 }
 
 /**
@@ -36,7 +34,6 @@ export function PromptHeading({
   mark,
   id,
   className,
-  close,
 }: PromptHeadingProps) {
   if (Tag === 'h2' && mark !== undefined)
     throw new Error('PromptHeading: an h2 draws its square in CSS (h2.text-section::before)');
@@ -50,16 +47,10 @@ export function PromptHeading({
       )}
     >
       {Tag !== 'h2' && (mark ?? <span aria-hidden="true" className="section-mark mr-2.5" />)}
-      <span className="lowercase">
-        {close === undefined || args !== undefined || note !== undefined
-          ? command
-          : closedBy(command, close, true)}
-      </span>
+      <span className="lowercase">{command}</span>
       {/* the args name what the command runs on, a label: quiet by rule (R3) */}
       {args !== undefined && (
-        <span className="text-text-dim ml-2.5 font-normal normal-case">
-          {close === undefined || note !== undefined ? unitNode(args) : closedBy(args, close)}
-        </span>
+        <span className="text-text-dim ml-2.5 font-normal normal-case">{unitNode(args)}</span>
       )}
     </Tag>
   );
@@ -69,11 +60,8 @@ export function PromptHeading({
       {heading}
       {/* the heading's note: quiet by rule (R3) */}
       <span data-prompt-note="" className="text-text-dim text-meta ml-auto">
-        {close === undefined ? unitNode(note) : closedBy(note, close)}
+        {unitNode(note)}
       </span>
     </div>
   );
 }
-
-// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
-closable(PromptHeading);

@@ -1,10 +1,8 @@
 'use client';
 
-import type { ReactNode } from 'react';
 import { NoBreak } from '@/components/ui/no-break';
 import { shortenId, type IdKind, type ShortSize } from '@/lib/shorten';
 import { cn } from '@/lib/utils';
-import { closable, closedBy } from '@/components/ui/units';
 
 /**
  * How an id renderer writes its value (U-09): shortened at one of the three sizes of
@@ -29,8 +27,6 @@ type HexCodeProps = IdShortening & {
    * its own (readability ruling R3): only a set-back row (the `quiet` class) draws it quiet.
    */
   variant?: 'default' | 'bright' | 'inherit';
-  /** A run's closing mark, drawn inside the id's box held to its last characters (`closedBy`). */
-  close?: ReactNode;
 };
 
 export function HexCode({
@@ -38,7 +34,6 @@ export function HexCode({
   kind = 'hash',
   className,
   variant = 'default',
-  close,
   ...shortening
 }: HexCodeProps) {
   const displayValue =
@@ -65,11 +60,8 @@ export function HexCode({
     // an id is a value: its whole in its title; a copy is the copy button's, after an id line
     // (lane c2-finish, rulings round 1: an id in a row or a sentence copies nothing on a click)
     title: value,
-    children: close === undefined ? displayValue : closedBy(displayValue, close, true),
+    children: displayValue,
   };
   // A shortened value is one unit that never breaks at its ellipsis (U-16).
   return shortened ? <NoBreak {...props} /> : <span data-full-value="" {...props} />;
 }
-
-// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
-closable(HexCode);

@@ -362,12 +362,12 @@ describe('ErrorPageShell', () => {
     expect(screen.queryByText(/honey badger/)).toBeNull();
     expect(screen.getByText(fullText('Error · not a 404'))).toHaveClass('eyebrow');
     expect(screen.getByRole('alert')).toHaveTextContent('✗ TypeError: missing channel output');
-    // re-pinned (lane C6's fix round): in the facts the route breaks anywhere, so the dot that
-    // closes it is held to its last character, inside it (a break at its end opened a line with it)
-    expect(screen.getAllByText('/mainnet/fiber/channels/0x01')).toHaveLength(1);
+    expect(screen.getAllByText('/mainnet/fiber/channels/0x01')).toHaveLength(2);
     // the facts wrap between words; only the route, one long token, breaks anywhere
-    const route = screen.getByText(fullText('/mainnet/fiber/channels/0x01 ·'));
-    expect(route.querySelector('[data-separator]')).toHaveTextContent(/^1 ·$/);
+    const route = screen.getAllByText('/mainnet/fiber/channels/0x01')[1];
+    // re-pinned (lane C6's third fix round): the dot that closes the route stands after it, in its
+    // item's box (a box of no width, so a break at the route's end never leaves it to open a line)
+    expect(route.nextElementSibling).toHaveAttribute('data-mark-after');
     expect(route).toHaveClass('break-all');
     expect(route.parentElement).not.toHaveClass('break-all');
     // re-pinned (lane C6's fix round): the route is the first fact of the facts' run, in its box;
@@ -755,11 +755,9 @@ describe('the caption under the 404 seal never opens a line with a separator', (
   const isBlockLink = (node: Node): node is HTMLAnchorElement =>
     node instanceof HTMLAnchorElement && /\/blocks\/\d+$/.test(node.getAttribute('href') ?? '');
   /** The text an element draws, the block link's number written at its widest. */
-  // a run's closing mark drawn inside the block link (lane C6's second fix round, T2): its words
-  const markIn = (link: Element): Element | null => link.querySelector('[data-mark-inside]');
   const drawn = (node: Node): string =>
     isBlockLink(node)
-      ? WIDEST_BLOCK_NUMBER + (markIn(node)?.textContent ?? '')
+      ? WIDEST_BLOCK_NUMBER
       : node.nodeType === 3
         ? (node.textContent ?? '')
         : Array.from(node.childNodes).map(drawn).join('');
@@ -773,8 +771,6 @@ describe('the caption under the 404 seal never opens a line with a separator', (
     const walk = (n: Node, parent: Element) => {
       if (isBlockLink(n)) {
         for (const ch of WIDEST_BLOCK_NUMBER) chars.push({ ch, px: textRunPx(ch, n, viewport) });
-        const mark = markIn(n);
-        if (mark) walk(mark, mark);
         return;
       }
       if (n.nodeType === 3) {
@@ -832,19 +828,14 @@ describe('the caption under the 404 seal never opens a line with a separator', (
           `${viewport}: a separated list drawn ${display}, which the reader does not lay out`
         );
       if (isBlockLink(el)) {
-        // a run's closing mark drawn inside the link (lane C6's second fix round, T2): the link
-        // reads its number and that mark
-        const mark = (el.querySelector('[data-mark-inside]')?.textContent ?? '').trim();
         const own = (el.textContent ?? '').trim();
-        const number = own.slice(0, own.length - mark.length).trim();
-        if (/\s/.test(number))
+        if (/\s/.test(own))
           throw new Error(
             `${viewport}: the block link holds words ("${own}"), the reader counts it as one number`
           );
-        const words = mark === '' ? WIDEST_BLOCK_NUMBER : `${WIDEST_BLOCK_NUMBER} ${mark}`;
         out.push({
-          text: words,
-          px: textRunPx(words, el, viewport),
+          text: WIDEST_BLOCK_NUMBER,
+          px: textRunPx(WIDEST_BLOCK_NUMBER, el, viewport),
           breakBefore: space,
           dotted: false,
           block: false,
@@ -1022,10 +1013,7 @@ describe('the caption under the 404 seal never opens a line with a separator', (
     expect(textRunPx(words, node, 1280)).toBeCloseTo(208.8, 10);
     const box = units(node, 1280).find((u) => u.dotted)!;
     expect(box.text).toBe(figures);
-    // re-pinned (lane C6's second fix round, T2): the dot closes the block link inside it, at the
-    // link's 13 px: 31 glyphs at 13 px, 241.8 (it was 240, the dot at the caption's 12); inside the
-    // stone's 256 px column and a 288 px line at 320
-    expect(box.px).toBeCloseTo(241.8, 10);
+    expect(box.px).toBeCloseTo(240, 10);
     const table = VIEWPORTS.map((viewport) => ({
       viewport,
       box: captionPx(viewport),

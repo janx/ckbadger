@@ -116,7 +116,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { Utc8Age, Utc8DateTime } from '@/components/ui/utc8-date';
 import type { StripFact } from '@/components/ui/status-strip';
-import { Facts, Separator, unitNode, unitText, closable, closedBy } from '@/components/ui/units';
+import { Facts, Separator, unitNode, unitText } from '@/components/ui/units';
 import { cellLockFacts, lockWords, lockWordsText } from '@/components/ui/lock-kind';
 
 const DeferredCellGraph = dynamic(() => import('@/components/cell-graph'), {
@@ -196,13 +196,8 @@ function cellsValue(open: Record<'consumed' | 'created', boolean>): string | nul
         ? 'created'
         : null;
 }
-function PendingValue({ close }: { close?: ReactNode }) {
-  // a run's closing mark held to its last characters (lane C6's second fix round, T2)
-  return (
-    <span className="text-text">
-      {close === undefined ? 'pending…' : closedBy('pending…', close, true)}
-    </span>
-  );
+function PendingValue() {
+  return <span className="text-text">pending…</span>;
 }
 /** Total DAO compensation the transaction's completed withdrawals pay, from their metadata. */
 function daoCompensation(activity: GlobalActivity): bigint | null {
@@ -2269,7 +2264,3 @@ export default function TransactionDetailPage() {
     </div>
   );
 }
-
-// a closing mark after it goes inside it, held to its last characters (`close`; lane C6's second
-// fix round, T2)
-closable(PendingValue);

@@ -1,5 +1,4 @@
 import { JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
-import { fullText } from '@/__tests__/utils/full-text';
 import { Component, type ReactNode } from 'react';
 import { QueryClientProvider } from '@tanstack/react-query';
 import {
@@ -143,8 +142,8 @@ it('retains full long content type and never links absent ownership to a null ad
   });
   const { container } = render(<SporeDetailPage sporeId={id} />);
   // C7: the content type is the Content metric's value, its size the inline note.
-  expect(await screen.findByText(fullText(contentType))).toHaveClass('break-all');
-  expect(screen.getByText(fullText(contentType)).closest('dd')).toHaveTextContent(
+  expect(await screen.findByText(contentType)).toHaveClass('break-all');
+  expect(screen.getByText(contentType).closest('dd')).toHaveTextContent(
     contentType + ' · 38 bytes'
   );
   expect(screen.getByText('No live owner')).toBeInTheDocument();

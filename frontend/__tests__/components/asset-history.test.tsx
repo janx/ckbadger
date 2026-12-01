@@ -1,5 +1,4 @@
 import { lineRuns } from '@/__tests__/utils/line-runs';
-import { withoutClosingMark } from '@/__tests__/utils/full-text';
 import { JOYID_CODE_HASH, LONG_ARGS_JOYID, seededAddress } from '@/__tests__/utils/ckb-address';
 import { expectBreaksOnlyAfterSeparators } from '@/__tests__/utils/raw-amount';
 import { render, screen, fireEvent, within, cleanup } from '@/__tests__/utils/test-utils';
@@ -280,13 +279,9 @@ describe('Asset history', () => {
     // re-pinned (A4 round 2): the date is a unit (a span of its own) inside the titled reading of
     // the day, and the week's line names the same date as a unit too, so the reading is found by
     // its title (it was found by its text, then its title read)
-    // re-pinned (lane C6's second fix round, T2): a run's closing mark is drawn inside the element it
-    // closes, held to its last characters
     expect(
-      withoutClosingMark(
-        within(readout).getByTitle('complete UTC+8 days through 2024-01-08 · indexed chain time')
-      )
-    ).toBe('2024-01-08');
+      within(readout).getByTitle('complete UTC+8 days through 2024-01-08 · indexed chain time')
+    ).toHaveTextContent(/^2024-01-08$/);
     // re-pinned (lane c2-assets): the range is the controls board's RangeSelect, a radio group
     // whose spans are spelled "1 w · 1 m · 1 y · all" (was a button "1W")
     fireEvent.click(screen.getByRole('radio', { name: '1 w' }));
@@ -310,12 +305,12 @@ describe('Asset history', () => {
       const readout = screen.getByLabelText('History readout');
       const day = () =>
         within(readout).getByTitle('complete UTC+8 days through 2024-01-08 · indexed chain time');
-      expect(withoutClosingMark(day())).toBe('2024-01-08');
+      expect(day()).toHaveTextContent(/^2024-01-08$/);
       fireEvent.keyDown(screen.getByRole('img', { name: 'Supply, T' }), { key: 'ArrowLeft' });
-      expect(withoutClosingMark(day())).toBe('2024-01-01');
+      expect(day()).toHaveTextContent(/^2024-01-01$/);
       // re-pinned (lane c2-assets): the span is a radio of RangeSelect, "1 m" (was a button "1M")
       fireEvent.click(screen.getByRole('radio', { name: '1 m' }));
-      expect(withoutClosingMark(day())).toBe('2024-01-08');
+      expect(day()).toHaveTextContent(/^2024-01-08$/);
     } finally {
       vi.restoreAllMocks();
       vi.unstubAllGlobals();

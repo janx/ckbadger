@@ -1,4 +1,3 @@
-import { withoutClosingMark } from '@/__tests__/utils/full-text';
 import { expect } from 'vitest';
 
 /**
@@ -13,10 +12,9 @@ export function expectPrompt(
 ): { command: HTMLElement; args: HTMLElement | undefined } {
   expect(heading).toHaveClass('prompt', 'text-section');
   const [commandEl, argsEl] = Array.from(heading.children) as HTMLElement[];
-  // a heading in a run carries the run's closing mark inside it (lane C6's second fix round, T2)
-  const commandWords = withoutClosingMark(commandEl);
-  if (typeof command === 'string') expect(commandWords).toBe(command);
-  else expect(commandWords).toMatch(command);
+  expect(commandEl).toHaveTextContent(
+    typeof command === 'string' ? new RegExp(`^${escape(command)}$`) : command
+  );
   if (args === undefined) {
     expect(argsEl).toBeUndefined();
     return { command: commandEl, args: undefined };

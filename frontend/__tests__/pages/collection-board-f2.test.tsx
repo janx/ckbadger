@@ -1,4 +1,4 @@
-import { fullText, withoutClosingMark } from '@/__tests__/utils/full-text';
+import { fullText } from '@/__tests__/utils/full-text';
 // F2 group `objects` (round 2): a Spore cluster against the approved Collection board — the
 // re-pinned (lane c2-assets): the feed's tab row is the controls library's Tabs, a command line
 // whose names are lowercase ('activities', 'transactions'; were 'Activities', 'Transactions'), and
@@ -366,7 +366,7 @@ it('gives the metrics row the board facts (OB-C8, C7) and the history its mintin
   const counts = [
     ...within(rail).getByText('Transactions').parentElement!.querySelectorAll('[data-note-count]'),
   ] as HTMLElement[];
-  expect(counts.map((c) => withoutClosingMark(c))).toEqual(['90 mints', '94 transfers', '0 burns']);
+  expect(counts.map((c) => c.textContent)).toEqual(['90 mints', '94 transfers', '0 burns']);
   for (const count of counts) expect(count.firstElementChild).toHaveClass('text-text');
   const holders = within(rail).getByText('Holders').parentElement!;
   expect(inkOf(within(holders).getByText('hold one', { exact: false }))).toBe('text-text-dim');

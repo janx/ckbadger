@@ -383,10 +383,12 @@ describe('unitText on text the site does not write (A4 round 4)', () => {
     ['a long string of facts', fill('', 'ab 12 · ')],
   ];
   // a string of marks draws an element an item (a held unit, a box): 66,666 items at 200,000
-  // characters, which the whole suite's load slowed past 250 ms (lane C6's second fix round, T1, T4:
-  // 275 to 590 ms beside the other files, under 250 alone); linear still: a read that rescanned
-  // what it read would take minutes
-  const MARKED_BUDGET_MS = 1500;
+  // characters, where a plain shape is one string. Measured (lane C6's third fix round, U13): alone,
+  // best of five, " ·" repeated 175 ms, " – " 139, " · " 120, a long string of facts 268 (the
+  // plain shapes: 1 to 2 ms); under the whole suite's load the facts took 1,088 (best of three).
+  // The budget is that loaded measure's double: linear still, where a read that rescanned what it
+  // had read (quadratic in 66,666 items) would take minutes
+  const MARKED_BUDGET_MS = 2_000;
   it.each(MARKED)(
     'reads %s, 200,000 characters, every character kept, in linear time',
     (_, text) => {

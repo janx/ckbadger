@@ -32,7 +32,7 @@ export {
   namedLockWords,
   partyLockSentence,
 } from '@/lib/lock-words';
-import { Facts, Separator, closable, closedBy } from '@/components/ui/units';
+import { Facts, Separator } from '@/components/ui/units';
 export type { LockWords } from '@/lib/lock-words';
 
 /** A lock's name in its default form: plain words in the quiet ink, at the size of its line. */
@@ -172,17 +172,14 @@ export function partyLockFacts(party: ParticipantRef): LockFacts {
 export function PartyLockWords({
   party,
   where,
-  close,
 }: {
   party: Parameters<typeof partyLockWordsText>[0];
   where: string;
-  /** A run's closing mark, held to the words' last characters (lane C6's second fix round, T2). */
-  close?: ReactNode;
 }) {
   const read = readPart(() => partyLockWordsText(party, 'row'));
   if (read.error !== undefined)
-    return <PartReadError what="the party’s lock" where={where} error={read.error} close={close} />;
-  return <>{close === undefined ? read.value : closedBy(read.value, close, true)}</>;
+    return <PartReadError what="the party’s lock" where={where} error={read.error} />;
+  return <>{read.value}</>;
 }
 
 /**
@@ -286,19 +283,16 @@ export function LockWordsView({
   words,
   size,
   className,
-  close,
 }: {
   words: LockWords;
   /** The size of a code hash written. */
   size: ShortSize;
   className?: string;
-  /** A run's closing mark, inside the words' last item (lane C6's second fix round, T2). */
-  close?: ReactNode;
 }) {
   if (words.form === 'not-indexed')
     return (
       <span className={COLUMN_WORDS} data-lock-kind>
-        {close === undefined ? 'not indexed' : closedBy('not indexed', close, true)}
+        not indexed
       </span>
     );
   // the default lock in a column is the column's quiet words; in a sentence, words of its line
@@ -309,7 +303,7 @@ export function LockWordsView({
   const { name, codeHash } = words;
   return (
     <span className={own} title={codeHash ?? undefined} data-lock-kind>
-      <Facts close={close}>
+      <Facts>
         {name !== null ? (
           <>
             {name}
@@ -389,7 +383,3 @@ export function LockKind({
   const words = lockWords(rowLockFacts({ lockKind, lockKindBy, lockCodeHash, address }), place);
   return words && <LockWordsView words={words} size={size} className={className} />;
 }
-
-// a closing mark after it goes inside its last box (`close`; lane C6's second fix round, T2)
-closable(LockWordsView);
-closable(PartyLockWords);
