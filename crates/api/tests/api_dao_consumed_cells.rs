@@ -222,10 +222,21 @@ impl ChainNode {
             })),
             "get_transaction" => {
                 let hash = params[0].as_str().unwrap();
+                let left = self
+                    .anchor_left
+                    .as_ref()
+                    .is_some_and(|left| left.load(Ordering::SeqCst));
                 Ok(self
                     .txs()
                     .find(|(_, _, tx)| tx.hash.eq_ignore_ascii_case(hash))
                     .map_or(serde_json::Value::Null, |(number, _, tx)| {
+                        if left && number == tip {
+                            // the block left the chain: its transaction is back in the pool
+                            return serde_json::json!({
+                                "transaction": tx,
+                                "tx_status": {"status": "pending", "block_hash": null, "block_number": null}
+                            });
+                        }
                         serde_json::json!({
                             "transaction": tx,
                             "tx_status": {
@@ -336,9 +347,37 @@ struct Shape {
     /// The API answers the transaction detail as a build before its input `daoPhase` does
     /// (`fe84ff23`, the owner's running instance on 2026-12-01; READ-D7 section 4).
     old_api: bool,
-    /// The anchor leaves the chain (the node's tip hash changes) once the API is asked its first
-    /// cell page: after the node's sample, during the record reads (READ-D7 D1).
+    /// The anchor leaves the chain (the node's tip hash changes, and the tip block's
+    /// transactions are back in the pool) once the API is asked its first cell page: after the
+    /// node's sample, during the record reads (READ-D7 D1, R4).
     anchor_leaves: bool,
+    /// The lock listing reads a one-row cursor one key further than the check means it (an API
+    /// whose cursor rule is not this build's; READ-D7 R1).
+    shifted_seek: bool,
+}
+
+/// A lock listing read for one row (`limit=1&cursor=0x…`) answered from one key further on: the
+/// cursor as an API of another cursor rule would read it.
+async fn shifted_seek(
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let uri = request.uri().clone();
+    if let (true, Some(query)) = (uri.path().starts_with("/api/v1/dao/deposits/"), uri.query()) {
+        if let Some(cursor) = query.strip_prefix("limit=1&cursor=0x") {
+            let mut key = hex::decode(cursor).unwrap();
+            for byte in key.iter_mut().rev() {
+                let (sum, carry) = byte.overflowing_add(1);
+                *byte = sum;
+                if !carry {
+                    break;
+                }
+            }
+            let shifted = format!("{}?limit=1&cursor=0x{}", uri.path(), hex::encode(key));
+            *request.uri_mut() = shifted.parse().unwrap();
+        }
+    }
+    next.run(request).await
 }
 
 /// The detail as an API of a build before the input `daoPhase` answers it: the field absent from
@@ -417,6 +456,9 @@ async fn served_shaped(shape: Shape, change: impl FnOnce(&CkbadgerStore, &Chain)
     if shape.old_api {
         app = app.layer(axum::middleware::from_fn(without_dao_phase));
     }
+    if shape.shifted_seek {
+        app = app.layer(axum::middleware::from_fn(shifted_seek));
+    }
     if let Some(left) = anchor_left {
         app = app.layer(axum::middleware::from_fn(
             move |request: axum::extract::Request, next: axum::middleware::Next| {
@@ -460,6 +502,17 @@ impl Served {
     /// S46 run against the production router over HTTP and the node, as `ckbadger verify` runs
     /// it (`--sample-count 10`, `--seed 42`).
     async fn check(&self) -> anyhow::Result<CheckResult> {
+        self.check_with(10, Default::default()).await
+    }
+
+    /// [`Self::check`] with this sample count (0: the random draws hold nothing, only the
+    /// multi-deposit kind, as the check's own `run` takes it; the suite refuses 0 before `run`)
+    /// and this budget.
+    async fn check_with(
+        &self,
+        sample_count: usize,
+        entity_budget: ckbadger_indexer::verify::checks::EntityBudget,
+    ) -> anyhow::Result<CheckResult> {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let app = self.app.clone();
@@ -472,14 +525,14 @@ impl Served {
                 rpc_url: Some(node),
                 explorer_url: None,
                 http: reqwest::blocking::Client::new(),
-                sample_count: 10,
+                sample_count,
                 seed: 42,
                 tolerance: 0.001,
                 cache_dir: None,
                 entities: Vec::new(),
                 verify_source_path: Some(declaration),
                 evidence_dir: None,
-                entity_budget: Default::default(),
+                entity_budget,
                 source_profile: std::sync::Mutex::new(None),
             };
             DaoConsumedCellsMatchNode.run(&ctx, &ProgressReporter::new(None))
@@ -548,8 +601,9 @@ async fn the_check_passes_over_the_store_the_live_writer_wrote() {
     let detail = result.detail.clone().unwrap_or_default();
     for read in [
         "at block 3",
-        "every withdrawal of the 1 request transaction(s) withdrawing two deposits or more among \
-         the 1 of 1 transaction(s) at or below it with a DAO input and output at two indices or more",
+        "1 transaction(s) at or below it with a DAO input and output at two indices or more; from \
+         the first 2 of their 2 such index(es), in the seed's order of transactions (at most 512), 2 \
+         withdrawal(s) of 1 request transaction(s) held",
         "rows read, by the chain's kind at block 3: 1 dao_deposits row(s) of pending withdrawals, \
          1 of completed withdrawals, 2 dao_by_withdraw_tx row(s) (1 also read as a request's by a \
          completion's detail), 2 deposit row(s) through their lock's listing",
@@ -865,6 +919,141 @@ async fn a_refused_transaction_detail_is_reported_under_its_transaction() {
         &[transaction],
         &["records it neither", &served.cell(DEPOSIT, 0)],
     );
+}
+
+/// READ-D7 R1: a seek of the lock listing that does not land is confirmed before it is a
+/// finding. A right store, and an API that reads the check's one-row cursor one key further on (an
+/// API of another cursor rule at the same layout): the deposit's row is in its lock's listing,
+/// walked by the API's own cursors, so the miss is the seek's: an error saying so, no finding.
+#[tokio::test]
+async fn a_seek_the_listing_does_not_land_is_an_error_not_a_finding() {
+    let served = served_shaped(
+        Shape {
+            shifted_seek: true,
+            ..Shape::default()
+        },
+        |_, _| {},
+    )
+    .await;
+    let error = match served.check().await {
+        Ok(result) => panic!("a seek that did not land was filed as the store's: {result:#?}"),
+        Err(error) => format!("{error:#}"),
+    };
+    for words in [
+        "holds the row of",
+        "did not land on it",
+        "another build",
+        "no finding",
+    ] {
+        assert!(error.contains(words), "'{words}' not in: {error}");
+    }
+}
+
+/// READ-D7 R1, R5: a store whose deposit row is missing from its lock's index: the seek misses,
+/// the lock's listing walked whole holds no row of it either, and that is the finding, naming
+/// every cause a store can have.
+#[tokio::test]
+async fn a_deposit_row_missing_from_its_locks_index_fails_naming_its_causes() {
+    let served = served(|store, chain| {
+        let index = ckbadger_store::keys::encode_dao_by_lock_block_key(
+            &script_hash(&wide_lock()),
+            1,
+            &key(chain, DEPOSIT, 0),
+        );
+        delete_row(store, "dao_by_lock_block", &index);
+    })
+    .await;
+    let result = served.check().await.unwrap();
+    assert_fails_naming(
+        &result,
+        &[served.cell(DEPOSIT, 0)],
+        &[
+            "walked whole",
+            "holds no row of it",
+            "missing from the lock's index",
+            "not the cell's lock",
+            "deposit block",
+        ],
+    );
+}
+
+/// READ-D7 R3: a withdrawal whose withdrawing cell is not live at the anchor and whose spender the
+/// random draw does not reach (sample count 0: the multi-deposit kind alone) is held by the
+/// completion its row states: that completion's detail read as a request's, the node confirming
+/// it spends the cell after the reads. A right store passes.
+#[tokio::test]
+async fn a_completion_the_draw_does_not_reach_is_held_by_the_one_its_row_states() {
+    let served = served(|_, _| {}).await;
+    let result = served
+        .check_with(0, Default::default())
+        .await
+        .unwrap_or_else(|e| panic!("the check did not complete: {e:#}"));
+    assert_eq!(result.status, CheckStatus::Pass, "{result:#?}");
+    let detail = result.detail.clone().unwrap_or_default();
+    for read in [
+        "0 consumed deposit(s) drawn and passed over",
+        "1 of completed withdrawals, 2 dao_by_withdraw_tx row(s) (1 also read as a request's by a \
+         completion's detail)",
+    ] {
+        assert!(detail.contains(read), "'{read}' not in: {detail}");
+    }
+}
+
+/// READ-D7 R3: the same draw, over a store whose row states another completion (a transaction the
+/// node holds, which spends no such cell): a finding on the deposit.
+#[tokio::test]
+async fn a_completion_the_draw_does_not_reach_stated_wrongly_fails_naming_the_deposit() {
+    let served = served(|store, chain| {
+        rewrite_deposit(store, &key(chain, DEPOSIT, 0), |entry| {
+            entry.withdraw_tx = Some(chain.tx_hash(DEPOSIT).to_vec());
+        })
+    })
+    .await;
+    let result = served.check_with(0, Default::default()).await.unwrap();
+    let stated = hex32(served.chain.tx_hash(DEPOSIT));
+    assert_fails_naming(
+        &result,
+        &[served.cell(DEPOSIT, 0)],
+        &["spends no cell", &stated, &served.cell(REQUEST, 0)],
+    );
+}
+
+/// READ-D7 R4: the anchor leaves the chain before the completions the draw did not reach are held
+/// to the node (the completion's block is gone, its transaction back in the pool): the run is
+/// inconclusive, as S31's, neither an error nor a finding.
+#[tokio::test]
+async fn an_anchor_that_leaves_before_the_completions_are_settled_is_inconclusive() {
+    let served = served_shaped(
+        Shape {
+            anchor_leaves: true,
+            ..Shape::default()
+        },
+        |_, _| {},
+    )
+    .await;
+    let result = served
+        .check_with(0, Default::default())
+        .await
+        .unwrap_or_else(|e| panic!("a moved anchor ended the run as an error: {e:#}"));
+    assert_eq!(result.status, CheckStatus::Inconclusive, "{result:#?}");
+    assert!(result.findings.is_empty(), "{result:#?}");
+    let detail = result.detail.clone().unwrap_or_default();
+    assert!(detail.contains("anchor 3 moved"), "{detail}");
+}
+
+/// READ-D7 R6: the suite's budget bounds a run: past it the run is inconclusive, never a pass.
+#[tokio::test]
+async fn a_run_past_the_suites_budget_is_inconclusive() {
+    let served = served(|_, _| {}).await;
+    let budget = ckbadger_indexer::verify::checks::EntityBudget {
+        wall_seconds: 0,
+        ..Default::default()
+    };
+    let result = served.check_with(10, budget).await.unwrap();
+    assert_eq!(result.status, CheckStatus::Inconclusive, "{result:#?}");
+    assert!(result.findings.is_empty(), "{result:#?}");
+    let detail = result.detail.clone().unwrap_or_default();
+    assert!(detail.contains("budget"), "{detail}");
 }
 
 /// A `dao_deposits` / `dao_by_withdraw_tx` row, decoded.

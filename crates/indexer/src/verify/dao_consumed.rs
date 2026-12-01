@@ -2318,6 +2318,21 @@ mod tests {
         }
     }
 
+    /// READ-D7 R2: the lock listing's refusals are a whitelist. A raw store error (no phrase of a
+    /// row's contradiction) is an error, never a finding against the store.
+    #[test]
+    fn a_listing_refusal_that_states_no_contradiction_of_a_row_is_an_error() {
+        for raw in [
+            "IO error: While open a file for random read: /data/domain/000123.sst: No such file",
+            "Corruption: block checksum mismatch: stored = 1, computed = 2",
+        ] {
+            assert!(
+                listing_refusal("l", 500, "internal_error", raw.to_string()).is_err(),
+                "{raw}"
+            );
+        }
+    }
+
     #[test]
     fn a_cell_is_named_and_keyed_and_the_cursor_lands_before_its_row() {
         let named = cell(0xab, 3).name();
