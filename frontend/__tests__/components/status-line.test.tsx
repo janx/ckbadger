@@ -15,6 +15,7 @@ import { formatBlockNumber } from '@/lib/format-block';
 import { WIDEST_BLOCK_NUMBER } from '@/lib/list-bounds';
 import { STATUS_KEY_HINTS } from '@/lib/shortcuts';
 import { statusLinePx, type StatusLineContent, type StatusLineParts } from '@/lib/status-line-fit';
+import * as statusLineFit from '@/lib/status-line-fit';
 import type { IndexerStatus, SyncStatus } from '@/lib/api';
 import { INDEXER, olderAnswer, syncStatusOf } from '@/__tests__/utils/sync-status';
 
@@ -70,6 +71,13 @@ describe('StatusLine', () => {
       'whitespace-nowrap',
       'overflow-hidden'
     );
+    // its height is one number the page reads (lane HF7: the hardforks readout stands on it at the
+    // window's foot), the class's
+    const { STATUS_LINE_HEIGHT_PX } = statusLineFit as unknown as {
+      STATUS_LINE_HEIGHT_PX?: number;
+    };
+    expect(STATUS_LINE_HEIGHT_PX).toBe(26);
+    expect(bar).toHaveClass(`h-[${STATUS_LINE_HEIGHT_PX}px]`);
     // the page ends above it
     const css = readFileSync(resolve(__dirname, '../../app/globals.css'), 'utf-8');
     expect(css).toMatch(/\nbody\s*\{[^}]*padding-bottom: 26px;/);
