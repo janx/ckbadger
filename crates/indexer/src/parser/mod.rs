@@ -22,7 +22,7 @@ pub mod utxoswap;
 pub use bit_cell::{BitCellParser, ParsedBitCell, ParsedBitCellOutput};
 pub use block::BlockParser;
 pub use cell::CellParser;
-pub use dao::{DaoParser, DaoState, ParsedDaoDeposit, ParsedDaoWithdrawRequest};
+pub use dao::{DaoCellAt, DaoDataLengthError, DaoParser, DaoPhase, ParsedDaoDeposit};
 pub use did_ckb::{DidCkbParser, ParsedDidCkbCell};
 pub use dotbit::{DotbitParser, ParsedDotbitAccount, ParsedDotbitAccountOutput};
 pub use dotcell::{DotCellNameData, DotCellParser, DotCellRecord};

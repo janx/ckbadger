@@ -41,7 +41,7 @@ use std::future::Future;
 
 use ckb_store_reader::RpcTransactionView;
 use ckbadger_indexer::db::{InputCellView, OutputCellView, TxView};
-use ckbadger_indexer::parser::dao::{DaoParser, DaoState};
+use ckbadger_indexer::parser::dao::{DaoParser, DaoPhase};
 use ckbadger_indexer::parser::protocol_cell::{
     read_classified_cell, CellProtocolFacts, ProtocolCellBytes,
 };
@@ -120,6 +120,11 @@ pub struct ResolvedCell {
     /// (RFC-0023 counts the withdrawing cell's). Set only by
     /// [`resolve_previous_outputs`]; `None` for every other cell.
     pub dao_compensation: Option<i64>,
+    /// A Nervos DAO cell's phase, read once here from its data by the
+    /// indexer's one rule (`DaoParser::phase`); `None` for every cell of
+    /// another type. A Nervos DAO cell whose data is not 8 bytes is no cell
+    /// here: [`Self::new`] refuses it.
+    pub dao_phase: Option<DaoPhase>,
 }
 
 impl ResolvedCell {
@@ -189,6 +194,17 @@ impl ResolvedCell {
             Some(CellProtocolFacts::DotCell(facts)) => Some(facts.name.clone()),
             _ => None,
         };
+        let is_dao =
+            type_code_hash
+                .as_deref()
+                .zip(type_hash_type)
+                .is_some_and(|(code_hash, hash_type)| {
+                    DaoParser::is_dao_code_hash(network, code_hash, hash_type)
+                });
+        let dao_phase = is_dao
+            .then(|| DaoParser::phase(&data))
+            .transpose()
+            .map_err(|refused| refused.to_string())?;
 
         Ok(Self {
             capacity,
@@ -206,24 +222,14 @@ impl ResolvedCell {
             protocol_item,
             dotcell,
             dao_compensation: None,
+            dao_phase,
         })
     }
 
-    /// Whether this cell is a Nervos DAO withdraw *request* (phase 1 output).
-    ///
-    /// DAO cell data is the 8-byte deposit block number: all zero for a
-    /// deposit, non-zero once a withdrawal has been requested.
-    pub fn is_dao_withdraw_request(
-        &self,
-        network: ckbadger_indexer::parser::registry::Network,
-    ) -> bool {
-        self.type_code_hash
-            .as_deref()
-            .zip(self.type_hash_type)
-            .is_some_and(|(code_hash, hash_type)| {
-                DaoParser::is_dao_code_hash(network, code_hash, hash_type)
-            })
-            && DaoParser::parse_dao_state(&self.data) == Some(DaoState::WithdrawRequest)
+    /// Whether this cell is a Nervos DAO withdraw *request* (phase 1 output):
+    /// its phase ([`Self::dao_phase`]) is withdrawing.
+    pub fn is_dao_withdraw_request(&self) -> bool {
+        matches!(self.dao_phase, Some(DaoPhase::Withdrawing { .. }))
     }
 }
 
@@ -296,7 +302,6 @@ impl ResolvedPoolTx {
     /// positions.
     pub fn tx_view<'a>(
         &'a self,
-        network: ckbadger_indexer::parser::registry::Network,
         zero_block_hash: &'a [u8; 32],
         timestamp_ms: i64,
     ) -> Option<TxView<'a>> {
@@ -337,7 +342,7 @@ impl ResolvedPoolTx {
                 // resolver priced every spent withdraw-request cell, so the
                 // builder emits `dao:withdraw_complete` with the exact
                 // compensation (and refuses a request cell without one).
-                is_dao_withdraw_request: cell.is_dao_withdraw_request(network),
+                is_dao_withdraw_request: cell.is_dao_withdraw_request(),
                 dao_compensation: cell.dao_compensation,
             });
         }
@@ -484,7 +489,7 @@ pub async fn resolve_previous_outputs(
         for index in &from_node[&parent_hash] {
             let cell = output_cell(parent_tx, *index, network)
                 .map_err(|e| format!("{}, output {index}: {e}", context()))?;
-            if cell.is_dao_withdraw_request(network) {
+            if cell.is_dao_withdraw_request() {
                 match (lookup.status, lookup.block_hash) {
                     (NodeTxStatus::Committed, Some(block_hash)) => {
                         request_blocks.insert((parent_hash, *index), block_hash);
@@ -502,7 +507,7 @@ pub async fn resolve_previous_outputs(
         }
     }
 
-    price_dao_withdrawals(network, source, &mut resolved, &request_blocks).await?;
+    price_dao_withdrawals(source, &mut resolved, &request_blocks).await?;
     Ok(resolved)
 }
 
@@ -513,16 +518,15 @@ pub async fn resolve_previous_outputs(
 /// capacity, `AR_deposit` from the block its data names, `AR_withdraw` from the
 /// block that committed the request.
 async fn price_dao_withdrawals(
-    network: ckbadger_indexer::parser::registry::Network,
     source: &dyn PoolSource,
     resolved: &mut HashMap<OutPointKey, ResolvedCell>,
     request_blocks: &HashMap<OutPointKey, [u8; 32]>,
 ) -> Result<(), String> {
     let mut withdrawals: Vec<(OutPointKey, [u8; 32], u64)> = Vec::new();
     for (outpoint, cell) in resolved.iter() {
-        if !cell.is_dao_withdraw_request(network) {
+        let Some(DaoPhase::Withdrawing { deposit_block }) = cell.dao_phase else {
             continue;
-        }
+        };
         let describe = || {
             format!(
                 "DAO withdraw-request input 0x{}:{}",
@@ -537,8 +541,6 @@ async fn price_dao_withdrawals(
                 describe()
             ));
         };
-        let deposit_block = DaoParser::parse_deposit_block_number(&cell.data)
-            .ok_or_else(|| format!("{} carries no deposit block number", describe()))?;
         withdrawals.push((*outpoint, *request_block, deposit_block));
     }
     if withdrawals.is_empty() {
