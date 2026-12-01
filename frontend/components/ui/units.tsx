@@ -630,6 +630,15 @@ function wordsOf(node: unknown): Words {
   // a count the helper draws itself: its number and its noun, as it draws them
   if (node.type === NoteCount)
     return wordsOf(noteCountWords(node.props as NoteCountProps).join(' '));
+  // a count a string is drawn with (`drawParts`' `CountUnit`): the text it draws, and the mark it
+  // holds where the mark is a string
+  if (node.type === CountUnit) {
+    const unit = node.props as { text: string; trail: ReactNode };
+    return wordsOf([
+      unit.text,
+      typeof unit.trail === 'string' && unit.trail !== '' ? ` ${unit.trail}` : '',
+    ]);
+  }
   // an id shortened from its value, by the one function `ShortId` draws it with
   if (node.type === ShortId) {
     const id = node.props as { value: string; kind: IdKind; size: ShortSize };

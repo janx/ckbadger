@@ -12,11 +12,13 @@ import {
   NoteCount,
   readingShape,
   Separator,
+  unitNode,
   unitText,
   ProseFact,
 } from '@/components/ui/units';
 import { ReadoutRow } from '@/components/ui/readout-row';
 import { ShortId } from '@/components/ui/short-id';
+import { formatCount } from '@/lib/format-count';
 
 /**
  * Lane C6's fix round, item 1 and its addition A (the lead's look at the HODL readout at 360, and
@@ -1111,6 +1113,27 @@ describe('the fourth round: the mark beside the last word, a long fact as words'
       <p>
         <Facts>
           one of 3 cells consumed by{' '}
+          <span title={hash}>
+            <ShortId value={hash} kind="hash" size="row" />
+          </span>
+          <Separator /> 2026-11-01
+        </Facts>
+      </p>
+    );
+    const first = container.querySelector('[data-fact]')!;
+    expect(first.textContent).toMatch(/^one of 3 cells consumed by 0x71/);
+    expect(first).not.toHaveClass('inline-block');
+  });
+
+  // a count the helper draws from a string (`unitText`'s count unit) is counted as it is drawn:
+  // the cell page writes "one of {unitNode(formatCount(3, 'cell'))} consumed by <ShortId>", and the count's
+  // words went uncounted (39 of its 46 characters), so the fact stood a box of two lines at 390
+  it('counts the count a string is drawn with (M2)', () => {
+    const hash = `0x${'71'.repeat(32)}`;
+    const { container } = render(
+      <p>
+        <Facts>
+          <>one of {unitNode(formatCount(3, 'cell'))} consumed</> by{' '}
           <span title={hash}>
             <ShortId value={hash} kind="hash" size="row" />
           </span>

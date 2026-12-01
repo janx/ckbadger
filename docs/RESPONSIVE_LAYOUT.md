@@ -269,7 +269,7 @@ The 640–767 band has one content width to design for. Below 640 the container 
   flows as words do, its dot held to its last character (the lead's amendment of board 18: a box
   wider than its line moved to a line of its own and left a short line before it). The helper
   counts strings, the strings an element is given as its children, the counts it draws itself
-  (`NoteCount`) and a shortened id (`ShortId`, by the function that shortens it); a fact whose
+  (`NoteCount`, and the count a string is drawn with) and a shortened id (`ShortId`, by the function that shortens it); a fact whose
   words it cannot count (an amount, a block link) stays a box unless what it can count is already
   that long, or its call site says it is long (`LongFact`); prose (`ProseFact`) always flows. A label and its value given as one (`labelled`, a pair) are held by
   a box of their own; no hold is guessed from a string's figures. An item a condition leaves out
