@@ -383,12 +383,19 @@ describe('unitText on text the site does not write (A4 round 4)', () => {
     ['a long string of facts', fill('', 'ab 12 · ')],
   ];
   // a string of marks draws an element an item (a held unit, a box): 66,666 items at 200,000
-  // characters, where a plain shape is one string. Measured (lane C6's third fix round, U13): alone,
-  // best of five, " ·" repeated 175 ms, " – " 139, " · " 120, a long string of facts 268 (the
-  // plain shapes: 1 to 2 ms); under the whole suite's load the facts took 1,088 (best of three).
-  // The budget is that loaded measure's double: linear still, where a read that rescanned what it
-  // had read (quadratic in 66,666 items) would take minutes
-  const MARKED_BUDGET_MS = 2_000;
+  // characters, where a plain shape is one string. Measured (lane C6's third fix round, U13), best
+  // of five, on this laptop: alone, wall time, " ·" repeated 175 ms, " – " 139, " · " 120, a long
+  // string of facts 268 (the plain shapes: 1 to 2 ms); with the machine at a load of 17 to 30, the
+  // process's CPU time (`process.cpuUsage`, its GC threads too) 367, 236, 177 and 405 ms, while the
+  // wall time under the whole suite at a load of 36 reached 2,848. So the measure is CPU time, which
+  // other work on the machine does not stretch, and the budget is four times the slowest shape's
+  // 405: linear still, where a read that rescanned what it had read (quadratic in 66,666 items)
+  // would take minutes
+  const MARKED_BUDGET_MS = 1_600;
+  const cpuMs = (since: NodeJS.CpuUsage) => {
+    const d = process.cpuUsage(since);
+    return (d.user + d.system) / 1000;
+  };
   it.each(MARKED)(
     'reads %s, 200,000 characters, every character kept, in linear time',
     (_, text) => {
@@ -396,9 +403,9 @@ describe('unitText on text the site does not write (A4 round 4)', () => {
       let result: ReactNode = null;
       let best = Infinity;
       for (let run = 0; run < 3 && best >= MARKED_BUDGET_MS; run++) {
-        const start = performance.now();
+        const start = process.cpuUsage();
         result = unitText(text);
-        const ms = performance.now() - start;
+        const ms = cpuMs(start);
         best = Math.min(best, ms);
         if (ms > 10 * MARKED_BUDGET_MS) break;
       }
