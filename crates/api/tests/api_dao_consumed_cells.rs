@@ -17,6 +17,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::api_layout_pins::{
     hex32, lock_hash, node_block, output, plain, typed, Chain, FUND, GENESIS_C, GENESIS_CELLBASE,
@@ -147,6 +148,9 @@ async fn write_live(
 /// (`get_transactions`), each answer one page.
 struct ChainNode {
     blocks: Vec<BlockResponseWithCycles>,
+    /// Once set, the tip block's hash is another (the anchor left the chain): set by the API
+    /// when it is first asked a cell page ([`Shape::anchor_leaves`]).
+    anchor_left: Option<Arc<AtomicBool>>,
 }
 
 impl ChainNode {
@@ -196,12 +200,22 @@ impl ChainNode {
         let tip = self.blocks.len() as u64 - 1;
         match call {
             "local_node_info" => Ok(serde_json::json!({"version": NODE_VERSION})),
-            "get_block_hash" => Ok(self
-                .blocks
-                .get(Self::number(params[0].as_str().unwrap()) as usize)
-                .map_or(serde_json::Value::Null, |block| {
-                    serde_json::json!(block.block.header.hash)
-                })),
+            "get_block_hash" => {
+                let number = Self::number(params[0].as_str().unwrap());
+                let left = self
+                    .anchor_left
+                    .as_ref()
+                    .is_some_and(|left| left.load(Ordering::SeqCst));
+                Ok(if left && number == tip {
+                    serde_json::json!(hex32([0xee; 32]))
+                } else {
+                    self.blocks
+                        .get(number as usize)
+                        .map_or(serde_json::Value::Null, |block| {
+                            serde_json::json!(block.block.header.hash)
+                        })
+                })
+            }
             "get_indexer_tip" => Ok(serde_json::json!({
                 "block_number": format!("0x{tip:x}"),
                 "block_hash": self.blocks[tip as usize].block.header.hash,
@@ -314,8 +328,60 @@ struct Served {
     _node_db: TestCkbChain,
 }
 
+/// What the API and the node are, besides the store.
+#[derive(Clone, Copy, Default)]
+struct Shape {
+    /// The API's reader of the node's own database is not open.
+    no_node_db: bool,
+    /// The API answers the transaction detail as a build before its input `daoPhase` does
+    /// (`fe84ff23`, the owner's running instance on 2026-12-01; READ-D7 section 4).
+    old_api: bool,
+    /// The anchor leaves the chain (the node's tip hash changes) once the API is asked its first
+    /// cell page: after the node's sample, during the record reads (READ-D7 D1).
+    anchor_leaves: bool,
+}
+
+/// The detail as an API of a build before the input `daoPhase` answers it: the field absent from
+/// every cell; the rest as it is.
+async fn without_dao_phase(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let detail = request.uri().path().ends_with("/detail");
+    let response = next.run(request).await;
+    if !detail || !response.status().is_success() {
+        return response;
+    }
+    let (mut parts, body) = response.into_parts();
+    let bytes = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+    let mut json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    for side in ["inputs", "outputs"] {
+        for cell in json[side].as_array_mut().unwrap() {
+            cell.as_object_mut().unwrap().remove("daoPhase");
+        }
+    }
+    parts.headers.remove(axum::http::header::CONTENT_LENGTH);
+    axum::response::Response::from_parts(parts, Body::from(serde_json::to_vec(&json).unwrap()))
+}
+
 /// [`Served`] with the API's reader of the node's own database open, or (`node_db: false`) not.
 async fn served_with(node_db: bool, change: impl FnOnce(&CkbadgerStore, &Chain)) -> Served {
+    served_shaped(
+        Shape {
+            no_node_db: !node_db,
+            ..Shape::default()
+        },
+        change,
+    )
+    .await
+}
+
+/// [`Served`] of the API and the node `shape` says.
+async fn served_shaped(shape: Shape, change: impl FnOnce(&CkbadgerStore, &Chain)) -> Served {
+    let node_db = !shape.no_node_db;
+    let anchor_left = shape
+        .anchor_leaves
+        .then(|| Arc::new(AtomicBool::new(false)));
     let (chain, blocks) = dao_chain();
     let (domain_dir, append_dir) = write_live(&blocks, |_, _| {}).await;
     // a handle of the test's own: the indexer's enforced the journal discipline, which refuses
@@ -327,6 +393,7 @@ async fn served_with(node_db: bool, change: impl FnOnce(&CkbadgerStore, &Chain))
     Mock::given(method("POST"))
         .respond_with(ChainNode {
             blocks: blocks.clone(),
+            anchor_left: anchor_left.clone(),
         })
         .mount(&node)
         .await;
@@ -346,7 +413,23 @@ async fn served_with(node_db: bool, change: impl FnOnce(&CkbadgerStore, &Chain))
     };
     config.ckb_network = "mainnet".to_string();
     change(&domain, &chain);
-    let app = create_router(config).await;
+    let mut app = create_router(config).await;
+    if shape.old_api {
+        app = app.layer(axum::middleware::from_fn(without_dao_phase));
+    }
+    if let Some(left) = anchor_left {
+        app = app.layer(axum::middleware::from_fn(
+            move |request: axum::extract::Request, next: axum::middleware::Next| {
+                let left = left.clone();
+                async move {
+                    if request.uri().path().starts_with("/api/v1/cells/0x") {
+                        left.store(true, Ordering::SeqCst);
+                    }
+                    next.run(request).await
+                }
+            },
+        ));
+    }
     let declaration_dir = tempfile::tempdir().unwrap();
     let declaration = declaration_dir.path().join("verify-source.toml");
     std::fs::write(
@@ -448,9 +531,11 @@ fn delete_row(store: &CkbadgerStore, cf: &str, key: &[u8]) {
 }
 
 /// On the store the live writer wrote, every sampled consumed cell's record says what the node
-/// says, and the result line counts the rows read of each kind: `D1`'s deposit row in status 2
-/// (completed), `D2`'s in status 1 (pending), both requests' `dao_by_withdraw_tx` rows (`R1`'s
-/// also through its completion's transaction detail).
+/// says, and the result line counts the rows read of each kind, by the chain's kind at the anchor
+/// (fix round, READ-D7 D6): `D2`'s deposit row (a pending withdrawal), `D1`'s (a completed one),
+/// both requests' `dao_by_withdraw_tx` rows (`R1`'s also through its completion's transaction
+/// detail), both deposits' rows through their lock's listing; and the one transaction that
+/// withdraws two deposits is held whole (READ-D7 D3).
 #[tokio::test]
 async fn the_check_passes_over_the_store_the_live_writer_wrote() {
     let served = served(|_, _| {}).await;
@@ -463,8 +548,10 @@ async fn the_check_passes_over_the_store_the_live_writer_wrote() {
     let detail = result.detail.clone().unwrap_or_default();
     for read in [
         "at block 3",
-        "rows read: 1 dao_deposits row(s) in status 1, 1 in status 2, 2 dao_by_withdraw_tx row(s) \
-         (1 through a completion's transaction detail)",
+        "every withdrawal of 1 of 1 multi-deposit request transaction(s)",
+        "rows read, by the chain's kind at block 3: 1 dao_deposits row(s) of pending withdrawals, \
+         1 of completed withdrawals, 2 dao_by_withdraw_tx row(s) (1 also read as a request's by a \
+         completion's detail), 2 deposit row(s) through their lock's listing",
     ] {
         assert!(detail.contains(read), "'{read}' not in: {detail}");
     }
@@ -615,6 +702,167 @@ async fn a_refusal_that_is_not_about_a_record_is_an_error() {
     assert!(
         error.contains("returned 500") && error.contains("CKB RocksDB reader"),
         "{error}"
+    );
+}
+
+/// READ-D7, the blocker: an API of a build before the detail's input `daoPhase` (the owner's
+/// running instance on 2026-12-01 is one) cannot answer what the check reads. Its detail calls
+/// the input a Nervos DAO cell (`cellType`) and states no phase: that is another build than this
+/// verify, an error that says so, with no finding against a store that is right and no pass.
+#[tokio::test]
+async fn an_api_of_another_build_without_dao_phase_is_an_error_not_a_finding() {
+    let served = served_shaped(
+        Shape {
+            old_api: true,
+            ..Shape::default()
+        },
+        |_, _| {},
+    )
+    .await;
+    let error = match served.check().await {
+        Ok(result) => panic!("the check completed against another build's API: {result:#?}"),
+        Err(error) => format!("{error:#}"),
+    };
+    for words in [
+        "answers no daoPhase for a Nervos DAO input",
+        "another build than this verify",
+        "restart the API with this build",
+    ] {
+        assert!(error.contains(words), "'{words}' not in: {error}");
+    }
+}
+
+/// READ-D7 D1: the anchor is held canonical AFTER the last record read, as S31 holds it. Here it
+/// leaves the chain once the record reads begin (after the node's sample), over a store with a
+/// difference in it: the run is inconclusive, with no finding, as S31's is.
+#[tokio::test]
+async fn an_anchor_that_leaves_the_chain_during_the_record_reads_is_inconclusive() {
+    let served = served_shaped(
+        Shape {
+            anchor_leaves: true,
+            ..Shape::default()
+        },
+        |store, chain| {
+            rewrite_deposit(store, &key(chain, DEPOSIT, 1), |entry| {
+                entry.deposit_block_number = 2;
+            })
+        },
+    )
+    .await;
+    let result = served.check().await.unwrap();
+    assert_eq!(result.status, CheckStatus::Inconclusive, "{result:#?}");
+    assert!(result.findings.is_empty(), "{result:#?}");
+    let detail = result.detail.clone().unwrap_or_default();
+    assert!(detail.contains("anchor 3 moved"), "{detail}");
+}
+
+/// READ-D7 D5: a row that contradicts itself (`D2`'s: status 1 with completion fields, which the
+/// API's lifecycle refuses) is a disagreement in the store: a finding naming the cells that
+/// resolve to it, in the API's words, and the run goes on (`D1` and `R1` are held and right).
+#[tokio::test]
+async fn a_row_that_contradicts_itself_is_a_finding_and_the_run_goes_on() {
+    let served = served(|store, chain| {
+        rewrite_deposit(store, &key(chain, DEPOSIT, 1), |entry| {
+            entry.withdraw_block = Some(3);
+            entry.withdraw_tx = Some(chain.tx_hash(COMPLETION).to_vec());
+        })
+    })
+    .await;
+    let result = served
+        .check()
+        .await
+        .unwrap_or_else(|e| panic!("a row that contradicts itself ended the run: {e:#}"));
+    assert_fails_naming(
+        &result,
+        &[served.cell(DEPOSIT, 1), served.cell(REQUEST, 1)],
+        &["has completion fields"],
+    );
+    assert_eq!(result.items_checked, 4, "{result:#?}");
+    for right in [served.cell(DEPOSIT, 0), served.cell(REQUEST, 0)] {
+        assert!(
+            result
+                .findings
+                .iter()
+                .all(|finding| finding.entity != right),
+            "{right} is right: {result:#?}"
+        );
+    }
+}
+
+/// READ-D7 D3: the requests of one transaction swapped (`D1`'s row names `R2`, `D2`'s names `R1`,
+/// and the two request rows follow). Each deposit's own row, read through its lock's listing,
+/// names the other's request: caught on both deposits, whatever the rows look like.
+#[tokio::test]
+async fn two_requests_of_one_transaction_swapped_fail_naming_both_deposits() {
+    let served = served(|store, chain| {
+        rewrite_deposit(store, &key(chain, DEPOSIT, 0), |entry| {
+            entry.withdraw_request_output_index = Some(1);
+        });
+        rewrite_deposit(store, &key(chain, DEPOSIT, 1), |entry| {
+            entry.withdraw_request_output_index = Some(0);
+        });
+        let mut batch = StoreBatch::new(store);
+        batch.put_dao_by_withdraw_tx(&chain.tx_hash(REQUEST), 0, &key(chain, DEPOSIT, 1));
+        batch.put_dao_by_withdraw_tx(&chain.tx_hash(REQUEST), 1, &key(chain, DEPOSIT, 0));
+        batch.commit().unwrap();
+    })
+    .await;
+    let result = served.check().await.unwrap();
+    assert_fails_naming(
+        &result,
+        &[served.cell(DEPOSIT, 0)],
+        &[
+            "names request",
+            &served.cell(REQUEST, 1),
+            &served.cell(REQUEST, 0),
+        ],
+    );
+    assert_fails_naming(
+        &result,
+        &[served.cell(DEPOSIT, 1)],
+        &[
+            "names request",
+            &served.cell(REQUEST, 0),
+            &served.cell(REQUEST, 1),
+        ],
+    );
+}
+
+/// READ-D7 D3: `D1`'s completion recorded with another transaction (its block right). The
+/// deposit's own row, read through its lock's listing, states the completion's transaction: held
+/// to the node's.
+#[tokio::test]
+async fn a_completion_recorded_with_another_transaction_fails_naming_the_deposit() {
+    let served = served(|store, chain| {
+        rewrite_deposit(store, &key(chain, DEPOSIT, 0), |entry| {
+            entry.withdraw_tx = Some(chain.tx_hash(DEPOSIT).to_vec());
+        })
+    })
+    .await;
+    let result = served.check().await.unwrap();
+    let completion = hex32(served.chain.tx_hash(COMPLETION));
+    assert_fails_naming(
+        &result,
+        &[served.cell(DEPOSIT, 0)],
+        &["completion transaction", &completion],
+    );
+}
+
+/// READ-D7 D8: a refusal of a whole transaction detail is reported under the transaction it is
+/// about, the cell that led there named second (here the request transaction refuses over `D1`,
+/// whose row is gone).
+#[tokio::test]
+async fn a_refused_transaction_detail_is_reported_under_its_transaction() {
+    let served = served(|store, chain| {
+        delete_row(store, "dao_deposits", &key(chain, DEPOSIT, 0));
+    })
+    .await;
+    let result = served.check().await.unwrap();
+    let transaction = format!("transaction {}", hex32(served.chain.tx_hash(REQUEST)));
+    assert_fails_naming(
+        &result,
+        &[transaction],
+        &["records it neither", &served.cell(DEPOSIT, 0)],
     );
 }
 
