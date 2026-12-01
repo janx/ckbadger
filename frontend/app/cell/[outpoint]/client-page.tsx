@@ -83,19 +83,6 @@ function checkedCapacity(cell: Cell): { capacity: bigint; occupied: bigint } {
   return { capacity, occupied };
 }
 
-/**
- * A Nervos DAO-typed cell outside the DAO lifecycle (lane X7), or null. An answer that contradicts
- * itself is null here: the kind line states its refusal in its place (`cellInventoryItem` reads the
- * same answer the same way), so it is said once.
- */
-function readUnspendable(cell: Cell): ReturnType<typeof daoUnspendable> {
-  try {
-    return daoUnspendable(cell);
-  } catch {
-    return null;
-  }
-}
-
 /** A dep group's members: the API sends them with every dep group, so none is a broken read. */
 function depGroupItems(cell: Cell): NonNullable<Cell['depGroupItems']> {
   if (!cell.depGroupItems)
@@ -458,10 +445,11 @@ function CellBody({ cell, refreshError }: { cell: Cell; refreshError: Error | nu
   // The seals by kind (C3): the cell's own stone, classed by the transaction page's one
   // classifier from the class fields the API serves for it; spent, in the dead ink.
   const seal = cellPageSeal(cell, kindOf);
-  // Lane X7: a Nervos DAO-typed cell outside the DAO lifecycle, by the one reading of the answer;
-  // an answer that contradicts itself is said where the kind line stands (`CellInventoryLine`
-  // refuses it there), and nothing here repeats it
-  const unspendable = readUnspendable(cell);
+  // Lane X7: a Nervos DAO-typed cell outside the DAO lifecycle, by the one reading of the answer.
+  // An answer that contradicts itself about it is a broken read and fails the page here, naming the
+  // cell, as a DAO cell's broken compensation does (F-9; lane X7 fix round, READ-X7 Y8: a catch
+  // here drew nothing, and where the kind line names a display's item the refusal was said nowhere)
+  const unspendable = daoUnspendable(cell);
   const partner = daoMarkPartner(cell.outputIndex);
   return (
     <>
@@ -524,6 +512,11 @@ function CellBody({ cell, refreshError }: { cell: Cell; refreshError: Error | nu
                 <>
                   existed from block <BlockLink look="inline" number={cell.createdAtBlock} /> until
                   block <BlockLink look="inline" number={cell.consumedAtBlock} /> spent it.
+                </>
+              ) : unspendable ? (
+                // lane X7 fix round: no transaction can spend it, so no spend is awaited
+                <>
+                  exists from block <BlockLink look="inline" number={cell.createdAtBlock} />.
                 </>
               ) : (
                 <>
@@ -604,8 +597,8 @@ function CellBody({ cell, refreshError }: { cell: Cell; refreshError: Error | nu
               This cell carries the Nervos DAO type script, but its data is{' '}
               {unitText(formatCount(unspendable.dataLength, 'byte'))}. A deposit holds 8 zero bytes;
               a withdrawing cell holds the 8 bytes of its deposit&apos;s block number. This cell is
-              neither: it earns no compensation, no Nervos DAO total counts it, and the Nervos DAO
-              script will not spend it, so its{' '}
+              neither: it earns no compensation, no Nervos DAO deposit total counts it, and the
+              Nervos DAO script will not spend it, so its{' '}
               {/* the summary form, exact in its title: the cell's one exact amount is its capacity,
                   the strip's (ruling 4; polish lane L, 6.1) */}
               <CkbAmount

@@ -24,6 +24,7 @@ import { formatCount } from '@/lib/format-count';
 import { Utc8DateTime } from '@/components/ui/utc8-date';
 import { Facts, Separator, unitNode } from '@/components/ui/units';
 import { transactionAtCellHref } from '@/lib/tx-cell-link';
+import { daoUnspendable } from '@/lib/dao-unspendable';
 
 /** Which of the cell's transactions: the one that created it, or the one that spent it. */
 type Role = 'Created' | 'Spent';
@@ -282,7 +283,25 @@ export function CellScriptGroups({ cell }: { cell: Cell }) {
   );
 }
 
-/** The dashed "Not spent yet" box: the groups the transaction that spends this cell will run. */
+/** The dashed box a live cell's onward line lands at, the page's connector's end: its frame. */
+function OnwardBox({ children }: { children: ReactNode }) {
+  return (
+    <div
+      data-testid="not-spent-yet"
+      className="text-small flex max-w-[640px] flex-col gap-1.5 border border-dashed px-3 py-2.5"
+      style={{ borderColor: BOARD_INKS.quiet }}
+    >
+      {children}
+    </div>
+  );
+}
+
+/**
+ * The dashed "Not spent yet" box: the groups the transaction that spends this cell will run. A
+ * Nervos DAO-typed cell outside the DAO lifecycle (lane X7 fix round), by the one reading of the
+ * cell's answer (`daoUnspendable`), has no such transaction: its box says it cannot be spent, in
+ * one line, and nothing of a spender, the groups a spend would run or cell deps.
+ */
 function NotSpentYet({
   cell,
   lockLabel,
@@ -293,14 +312,20 @@ function NotSpentYet({
   lockLabel: string | null;
   typeName: string | null;
 }) {
+  if (daoUnspendable(cell))
+    return (
+      <OnwardBox>
+        <span className="text-text-bright">Cannot be spent</span>
+        {/* a sentence, the reading ink at 13 px, as the box's own sentence */}
+        <p className="text-text text-small max-w-measure">
+          The Nervos DAO script will not spend a cell whose data is not 8 bytes.
+        </p>
+      </OnwardBox>
+    );
   const replaced =
     cell.type?.hashType === 'type' && cell.type.codeHash.toLowerCase() === TYPE_ID_CODE_HASH;
   return (
-    <div
-      data-testid="not-spent-yet"
-      className="text-small flex max-w-[640px] flex-col gap-1.5 border border-dashed px-3 py-2.5"
-      style={{ borderColor: BOARD_INKS.quiet }}
-    >
+    <OnwardBox>
       {/* where the line lands: that it is not spent. How long, and as of which block, is the
           page's "Unspent for" fact (polish lane H, 2.3: the box said it again, and the legend
           above it "not spent yet" too) */}
@@ -360,7 +385,7 @@ function NotSpentYet({
         {/* the chain's tip, in the chain's words (polish lane H, 2.4: "at the indexed tip") */}
         These are the code cells live at the tip; the spender picks its own cell deps.
       </p>
-    </div>
+    </OnwardBox>
   );
 }
 
