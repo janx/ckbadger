@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { render } from '../../utils/test-utils';
 import { ChartDetail } from '@/components/charts/chart-detail';
 import { ChartSmallMultiple } from '@/components/charts/chart-small-multiple';
@@ -83,28 +83,40 @@ function labelValue(label: string): string {
   return exactDecimal(`${minus ? '-' : ''}${mantissa}e${Number(exponent) + power}`);
 }
 
-/** Every drawn tick whose label is not its value: `slug view: value → label`. */
+/**
+ * Every drawn tick whose label is not its value, or which does not stand at its value's place:
+ * `slug view: value → label`. A tick's value is the axis's own `tickValues` (lane K6's fix round,
+ * the lead's ruling R4): on a log axis a round value's place is its logarithm, and `10 ** place`
+ * is not the value (12,000's is 12000.000000000007), which this gate read until then; it read every
+ * log tick as a whole decade, and passed only because every page opened on decades. Now a tick's
+ * label must state its own value exactly, and its place must be that value (linear) or exactly its
+ * value's `Math.log10` (log), the place every point is drawn at.
+ */
 function offTicks(name: string, props: Record<string, unknown>): string[] {
   const input = props as unknown as ChartValueAxisInput;
-  const out: string[] = [];
   const views: [string, ChartValueAxisInput][] = [[String(input.yScale ?? 'linear'), input]];
   // a page that opens on log offers linear too: the reader's other scale
   if (input.yScale === 'log') views.push(['linear', { ...input, yScale: 'linear' }]);
   return views.flatMap(([scale, view]) => {
     const axis = actualChartValueAxis(view);
-    if (!axis.ticks) return out;
+    if (!axis.ticks) return [];
     // a tile's values carry their unit (polish 2026-11-26, 3.3): the label is the value and
     // exactly that unit after it
     const unit = view.axisUnit ? unitAfter(view.axisUnit) : '';
-    return axis.ticks.values.flatMap((value, i) => {
-      const tick = scale === 'log' ? 10 ** value : value;
+    const where = `${name} ${String(input.title)} (${scale})`;
+    if (axis.tickValues.length !== axis.ticks.values.length)
+      return [`${where}: ${axis.ticks.values.length} places, ${axis.tickValues.length} values`];
+    return axis.ticks.values.flatMap((place, i) => {
+      const tick = axis.tickValues[i];
       const label = axis.labels[i];
+      const off: string[] = [];
+      if (place !== (scale === 'log' ? Math.log10(tick) : tick))
+        off.push(`${where}: ${tick} stands at ${place}, not its own place`);
       if (unit && !label.endsWith(unit))
-        return [`${name} ${String(input.title)} (${scale}): ${label} lacks its unit "${unit}"`];
+        return [...off, `${where}: ${label} lacks its unit "${unit}"`];
       const said = labelValue(label.slice(0, label.length - unit.length).replace(MINUS, '−'));
-      return said === exactDecimal(String(tick))
-        ? []
-        : [`${name} ${String(input.title)} (${scale}): ${String(tick)} → ${axis.labels[i]}`];
+      if (said !== exactDecimal(String(tick))) off.push(`${where}: ${String(tick)} → ${label}`);
+      return off;
     });
   });
 }
@@ -127,9 +139,21 @@ describe('an axis tick’s label is exactly its value, on every chart page and c
   });
 
   for (const definition of CHARTS) {
-    it(`${definition.slug}: every drawn tick says its value`, async () => {
+    it(`${definition.slug}: every drawn tick says its value, under every range and scale`, async () => {
       render(<ChartDetail slug={definition.slug} />);
       await screen.findByTestId('figure-eyebrow');
+      // every state a reader can reach (lane K6's fix round, R4): each combination of the page's
+      // radio groups, whose log windows are round values (the opening views are all decades)
+      const groups = () => screen.queryAllByRole('radiogroup');
+      const sizes = groups().map((group) => within(group).getAllByRole('radio').length);
+      const combinations = sizes.reduce<number[][]>(
+        (all, size) => all.flatMap((c) => Array.from({ length: size }, (_, o) => [...c, o])),
+        [[]]
+      );
+      for (const combination of combinations)
+        combination.forEach((option, g) =>
+          fireEvent.click(within(groups()[g]).getAllByRole('radio')[option])
+        );
       render(<ChartSmallMultiple definition={definition} />);
       await screen.findByRole('group', { name: `${definition.title} current readout` });
       const off = drawn.flatMap((props) => offTicks(definition.slug, props));

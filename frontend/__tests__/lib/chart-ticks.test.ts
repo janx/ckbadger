@@ -514,23 +514,33 @@ describe('a range of a double’s last places', () => {
   };
 
   it('ends, with the ticks a double holds, where the supply moved by one place', () => {
-    // 1e24 raw units and the next double, 134,217,728 above
+    // Re-pinned in lane K6's fix round, by the lead's ruling R3 ("no data makes a two-tick axis"):
+    // where the ticks a double holds on the values' own grid are two (1e24 and the next double,
+    // 2^53 and the next, 0.1 and the next), the axis is a flat series' ruler, a tenth of the values
+    // either side, as equal values are; it was those two ticks, an axis with no line inside its
+    // ends, on which the in-plot scale had no place for a number and refused (a page fell). The
+    // points still stand at their own values; no number changes. What this describe pins against
+    // the disaster it is named for stays as it was: every call here ends (`ending`), no tick is off
+    // its step's grid and no two ticks are one double (the `it.each` below, untouched). A range
+    // whose grid holds three ticks (1e22 and two places above) keeps them.
+    // 1e24 raw units and the next double, 134,217,728 above: was { step 1e8, [1e24, 1.0000000000000001e24] }
     expect(ending(() => niceTicks(1e24, above(1e24)))).toEqual({
-      step: 1e8,
-      values: [1e24, 1.0000000000000001e24],
+      step: 1e23,
+      values: [9e23, 1e24, 1.1e24],
     });
     expect(ending(() => niceTicks(1e22, above(1e22, 2)))).toEqual({
       step: 2e6,
       values: [1e22, 1.0000000000000002e22, 1.0000000000000004e22],
     });
-    // the first integers a double cannot all hold: 2^53 and the next
+    // the first integers a double cannot all hold, 2^53 and the next: was { step 2, [2^53, 2^53 + 2] }
     expect(ending(() => niceTicks(9007199254740992, 9007199254740994))).toEqual({
-      step: 2,
-      values: [9007199254740992, 9007199254740994],
+      step: 1e15,
+      values: [8e15, 9e15, 1e16],
     });
+    // was { step 2e-17, [0.1, 0.10000000000000002] }
     expect(ending(() => niceTicks(0.1, above(0.1)))).toEqual({
-      step: 2e-17,
-      values: [0.1, 0.10000000000000002],
+      step: 0.01,
+      values: [0.09, 0.1, 0.11],
     });
   });
 
