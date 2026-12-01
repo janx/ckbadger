@@ -1704,7 +1704,7 @@ async fn get_transaction_detail(
         .map_err(|e| ApiError::internal(e.to_string()))?;
 
     let Some((block_number, tx_idx, entry)) = tx_result else {
-        let tx_lookup = fetch_transaction_lookup(&state.ckb_rpc_url, &hash)
+        let tx_lookup = fetch_transaction_lookup(&state.node_rpc, &hash)
             .await
             .map_err(ApiError::internal)?;
 
@@ -1752,7 +1752,7 @@ async fn get_transaction_detail(
         // the parent transaction as the node returns it — so a chained
         // unconfirmed spend and a just-committed transaction's (spent) inputs
         // resolve here exactly as they do in the mirror.
-        let pool_source = crate::pool::HttpPoolSource::new(state.ckb_rpc_url.clone());
+        let pool_source = crate::pool::HttpPoolSource::new(state.node_rpc.clone());
         let pool_snapshot = state.pool_mirror.load();
         let network = state.network();
         let previous_outputs = crate::pool::resolve_previous_outputs(
@@ -3417,7 +3417,7 @@ async fn get_transaction_lifecycle(
     let (commit_block_number, is_cellbase, commit_timestamp) = match tx_result {
         Some((block_num, _, entry)) => (block_num, entry.is_cellbase, entry.timestamp),
         None => {
-            if let Some(tx_lookup) = fetch_transaction_lookup(&state.ckb_rpc_url, &hash)
+            if let Some(tx_lookup) = fetch_transaction_lookup(&state.node_rpc, &hash)
                 .await
                 .map_err(ApiError::internal)?
             {

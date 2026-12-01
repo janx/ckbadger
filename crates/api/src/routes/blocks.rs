@@ -658,7 +658,7 @@ async fn build_block_response(
     let reward = if block_num == 0 {
         None
     } else {
-        get_mining_reward(&state.ckb_rpc_url, &hash, state.store.clone(), &state.cache).await?
+        get_mining_reward(&state.node_rpc, &hash, state.store.clone(), &state.cache).await?
     };
     let (mining_reward, mining_reward_tx_hash, reward_breakdown, reward_paid_at_block) =
         match reward {
@@ -1375,13 +1375,14 @@ fn parse_hex_u128(hex: &str, field_name: &str) -> Result<u128, String> {
 /// is not finalized yet. A transport failure, an RPC error and a malformed
 /// field are errors naming the block.
 pub(crate) async fn fetch_block_economic_state(
-    rpc_url: &str,
+    node: &crate::utils::NodeRpc,
     block_hash: &[u8; 32],
 ) -> Result<Option<BlockEconomicState>, ApiRouteError> {
     let hash_hex = format!("0x{}", hex::encode(block_hash));
     let call = format!("get_block_economic_state({hash_hex})");
-    let response: RpcResponse<RawBlockEconomicState> = crate::utils::shared_http_client()
-        .post(rpc_url)
+    let response: RpcResponse<RawBlockEconomicState> = node
+        .client()
+        .post(node.url())
         .json(&serde_json::json!({
             "id": 1,
             "jsonrpc": "2.0",
@@ -1458,7 +1459,7 @@ pub(crate) async fn fetch_block_economic_state(
 /// The block's total miner reward and the cellbase that pays it. `Ok(None)`
 /// until the node finalizes the block and its paying cellbase is indexed.
 async fn get_mining_reward(
-    rpc_url: &str,
+    node: &crate::utils::NodeRpc,
     block_hash: &[u8; 32],
     store: Arc<ckbadger_store::CkbadgerStore>,
     cache: &CacheBackend,
@@ -1468,7 +1469,7 @@ async fn get_mining_reward(
         return Ok(Some(cached));
     }
 
-    let Some(economic_state) = fetch_block_economic_state(rpc_url, block_hash).await? else {
+    let Some(economic_state) = fetch_block_economic_state(node, block_hash).await? else {
         return Ok(None);
     };
     let finalized_at = economic_state.finalized_at;
@@ -2022,7 +2023,7 @@ async fn get_block_proposal_fees(
                 "block {block_num} proposal fees: the kept reward answer: {detail}"
             ))
         })?),
-        None => fetch_block_economic_state(&state.ckb_rpc_url, &block_hash)
+        None => fetch_block_economic_state(&state.node_rpc, &block_hash)
             .await?
             .map(|economic| (economic.finalized_at, economic.miner_reward.proposal)),
     };
