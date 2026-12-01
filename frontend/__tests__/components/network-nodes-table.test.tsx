@@ -429,6 +429,53 @@ describe('PeersTable form by measured width (T3)', () => {
     expect(row).not.toHaveTextContent('Identify ·');
   });
 
+  // lane C6's fifth fix round (the width sweep: a line of the expanded row opened with "·" at 335 to
+  // 349 and 452 to 466 px): the participation evidence's facts, joined by " · ", are drawn by the
+  // helper in the expanded row's value, each dot held to the word before it
+  it('draws the expanded row’s joined facts with their dots held to their words', async () => {
+    const id = 'f'.repeat(64);
+    server.use(
+      http.get('/api/:network/v1/network/peers', () =>
+        HttpResponse.json({
+          items: [
+            {
+              peerId: id,
+              crawlerDialState: 'reachable',
+              participation: {
+                discoveryAdvertised: true,
+                directSessionObserved: true,
+                crawlerIdentified: true,
+              },
+              sessionInitiators: [],
+              primaryAddr: '/ip4/1.2.3.4/tcp/8115',
+              version: '0.114.0',
+              country: 'United States',
+              asn: null,
+              lastAdvertisedAt: 1751500800,
+              lastDialObservedAt: 1751500800,
+              latestPositiveObservedAt: 1751500800,
+              lastReachableAt: 1751500800,
+              rttMs: 42,
+            },
+          ],
+          nextCursor: null,
+        })
+      )
+    );
+    stubChartWidth(1248);
+    render(<PeersTable />);
+    await waitFor(() => expect(screen.getAllByTestId('peer-row')).toHaveLength(1));
+    const row = screen.getAllByTestId('peer-row')[0];
+    fireEvent.click(within(row).getByRole('button', { name: `Show evidence for ${id}` }));
+    const columns = await screen.findByTestId('peer-columns');
+    const term = within(columns).getByText('Participation evidence');
+    const value = term.nextElementSibling!;
+    expect(value.textContent!.replace(/\u00a0/g, ' ')).toMatch(/ · /);
+    // every dot in the value is one the helper holds, none raw in its text
+    const marks = [...value.querySelectorAll('[data-separator]')];
+    expect(marks.length).toBe((value.textContent!.match(/·/g) ?? []).length);
+  });
+
   // Table-rows T8: where the row has the room (from 560 px, the wide phone-row rule), the folded
   // peer is one line — id, dial alias cut to fit (whole in its title and the expander), the dial
   // state as a row tag; on a phone the alias keeps its own line. The dial state is a kind, so a

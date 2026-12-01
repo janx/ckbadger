@@ -25,7 +25,7 @@ import { cn, formatTimeAgo } from '@/lib/utils';
 import { countNoun, formatCount } from '@/lib/format-count';
 import { ShortId } from '@/components/ui/short-id';
 import { ClockText } from '@/components/ui/utc8-date';
-import { Facts, Separator } from '@/components/ui/units';
+import { Facts, Separator, unitText } from '@/components/ui/units';
 
 interface PeerFilters {
   state?: NetworkPeerDisplayState;
@@ -561,7 +561,13 @@ function PeerRow({
               {columns.map((c) => (
                 <Fragment key={c.label}>
                   <dt className="text-text-dim text-meta">{c.label}</dt>
-                  <dd className={cn('text-text text-small min-w-0', c.pair)}>{c.value}</dd>
+                  {/* a value of facts joined by " · " (the participation evidence, the session
+                      initiators) drawn by the helper, each dot held to its word: drawn raw, a line
+                      of the expanded row opened with "·" (lane C6's fifth fix round, the width
+                      sweep: at 335 to 349 and 452 to 466 px) */}
+                  <dd className={cn('text-text text-small min-w-0', c.pair)}>
+                    {typeof c.value === 'string' ? unitText(c.value) : c.value}
+                  </dd>
                 </Fragment>
               ))}
             </dl>
