@@ -1789,9 +1789,9 @@ disabled or empty state. A point lookup still returns not found.
   no block indexed, the whole history is empty and a window is a 503 `initializing`.
 
   A window that opens before the history's first day answers from that first day: there is
-  nothing to say of days before it existed, so no rows of zero stand before it (main answered
-  them, and a 1 y sentence said "rose from 0 CKB on" the window's first day of a family that
-  began nine months later); a window wholly before it answers no day. Every day a window answers
+  nothing to say of days before it existed, so no rows of zero stand before it (they made a 1 y
+  sentence say "rose from 0 CKB on" the window's first day of a family that began nine months
+  later); a window wholly before it answers no day. Every day a window answers
   is the whole history's same day, exactly: the holding on the window's first day is the sum of
   every day before it.
 

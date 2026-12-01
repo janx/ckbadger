@@ -3,6 +3,8 @@ import { render, screen } from '@/__tests__/utils/test-utils';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import fixture from '@/__tests__/fixtures/scripts/joyid-family-detail.json';
 import mnft from '@/__tests__/fixtures/scripts/mnft-family-history.json';
+import cellsAccount from '@/__tests__/fixtures/scripts/cells-account-history.json';
+import { windowOfHistory } from '@/__tests__/utils/script-capacity-window';
 import { AssetHistory, HISTORY_PLOT_HEIGHT } from '@/components/asset/asset-history';
 import { ScriptHistoryFigure } from '@/components/scripts/script-family-board';
 
@@ -325,6 +327,105 @@ describe('a history sentence says no move between two figures that print the sam
     expect(sentence().querySelector('[data-ckb-amount]')).toHaveAttribute(
       'title',
       '2,679.99986527 CKB'
+    );
+  });
+});
+
+// Lane L7 (board 18, ask 4; READ-A7 A7): a ranged family history said "unchanged at 6,168,389 CKB
+// since 2026-11-02" at 30 d where M-NFT has held it since 2025-09-15: the window's first day named
+// as if something happened there. A window's answer says where the history began (`firstDay`, the
+// route's); where that is before the window, no clause names the window's first day as a beginning.
+describe('a history sentence over a window reads the window as it is', () => {
+  const window = (from: string, to: string) => ({
+    ...mnft.chart,
+    data: mnft.chart.data.filter((day) => day.date >= from && day.date <= to),
+    // the route's `firstDay`: the history's own first day, before the window
+    firstDay: mnft.chart.data[0].date,
+  });
+  const say = (chart: object) => {
+    const { unmount } = render(
+      <ScriptHistoryFigure
+        family={mnft.family as never}
+        chart={chart as never}
+        lineage={null}
+        numbers={new Map()}
+        active={null}
+        onActive={() => {}}
+      />
+    );
+    const text = sentence().textContent!.replace(/\s+/g, ' ');
+    unmount();
+    return text;
+  };
+
+  it('says no `since` at a window’s first day where the history began before it (M-NFT, 30 d and 1 y)', () => {
+    stubChartWidth(1248);
+    expect(mnft.chart.data[0].date).toBe('2021-05-06');
+    // main said "… since 2026-11-01." and "… since 2025-12-01."
+    expect(say(window('2026-11-01', '2026-11-30'))).toBe('CKB held: unchanged at 6,168,389 CKB.');
+    expect(say(window('2025-12-01', '2026-11-30'))).toBe('CKB held: unchanged at 6,168,389 CKB.');
+    // the whole history keeps its day: the value began then
+    expect(say(mnft.chart)).toBe(
+      'CKB held: rose from 2,679 CKB on 2021-05-06 to 6,294,418 CKB on 2023-04-21, then fell to 6,168,389 CKB; unchanged since 2025-09-15.'
+    );
+  });
+
+  it('keeps a `since` where the window opens at the history’s own first day', () => {
+    stubChartWidth(1248);
+    const flat = daily([
+      ['2025-01-07', 1_000],
+      ['2025-01-08', 1_000],
+    ]).map(({ date, ...values }) => ({ date, values }));
+    expect(say({ ...fixture.chart, data: flat, firstDay: '2025-01-07' })).toBe(
+      'CKB held: unchanged at 1,000 CKB since 2025-01-07.'
+    );
+  });
+
+  it('says a window of one day as its day, not as the one complete day so far', () => {
+    stubChartWidth(1248);
+    const one = daily([['2025-01-08', 1_000]]).map(({ date, ...values }) => ({ date, values }));
+    expect(say({ ...fixture.chart, data: one, firstDay: '2025-01-07' })).toBe(
+      'CKB held: 1,000 CKB on 2025-01-08.'
+    );
+    expect(say({ ...fixture.chart, data: one, firstDay: '2025-01-08' })).toBe(
+      'CKB held: 1,000 CKB on 2025-01-08, the one complete day so far.'
+    );
+  });
+
+  it('says a moving window from its first day’s figure, as the window is (M-NFT, 2023-04)', () => {
+    stubChartWidth(1248);
+    // a turn's day is the day the figure was; only the clauses that name the first day as a
+    // beginning depend on where the history began
+    const april = window('2023-04-01', '2023-04-30');
+    const said = say(april);
+    expect(said).toMatch(/^CKB held: rose from [\d,]+ CKB on 2023-04-01 to /);
+    expect(say({ ...april, firstDay: '2023-04-01' })).toBe(said);
+  });
+
+  // READ-A7 A7: "CKB held: rose from 0 CKB on 2025-12-02 to 24,192 CKB; unchanged since 2026-11-25."
+  // (Cells Account at 1 y): its first day is 2026-09-21, and the route answered the window's days
+  // before it as rows of zero. The lane's API's own answers (the fixture names the requests and when):
+  // the 1 y window is the whole history, from the family's first day, and says so.
+  it('says Cells Account’s year from its own first day, as the API answers the window', () => {
+    stubChartWidth(1248);
+    const { whole, year } = cellsAccount;
+    expect(year.firstDay).toBe('2026-09-21');
+    expect(year.data[0].date).toBe('2026-09-21');
+    // the API's answer to `days=365` is the contract's window of its whole history, day for day
+    expect(year).toEqual(windowOfHistory(whole as never, { days: 365 }));
+    const family = { ...mnft.family, name: 'Cells Account' };
+    render(
+      <ScriptHistoryFigure
+        family={family as never}
+        chart={year as never}
+        lineage={null}
+        numbers={new Map()}
+        active={null}
+        onActive={() => {}}
+      />
+    );
+    expect(sentence().textContent!.replace(/\s+/g, ' ')).toBe(
+      'CKB held: rose from 12,912 CKB on 2026-09-21 to 24,192 CKB; unchanged since 2026-11-25.'
     );
   });
 });

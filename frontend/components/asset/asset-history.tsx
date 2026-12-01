@@ -69,9 +69,19 @@ export interface HeldDay {
  * then fell to …" — in the summary form (cut, each figure's exact value in its title), its dates
  * whole. A turn is said only where its figure prints apart from the turns said beside it (lane A7:
  * it said "fell from 2,679 CKB on 2021-05-06 to 2,679 CKB on 2021-05-14" of a dip under 0.0001 CKB).
+ * Over a window whose first day is only its edge (`opensAtEdge`: the history began before it), no
+ * clause names that day as a beginning (lane L7: "unchanged at 6,168,389 CKB since 2026-11-02" of
+ * M-NFT at 30 d, unchanged since 2025-09-15): no `since` of it, and not "the one complete day".
  * The reading ink on the prose measure.
  */
-export function HeldSentence({ days }: { days: readonly HeldDay[] }) {
+export function HeldSentence({
+  days,
+  opensAtEdge = false,
+}: {
+  days: readonly HeldDay[];
+  /** The days are a window that opens after the history began (`opensAtWindowEdge`). */
+  opensAtEdge?: boolean;
+}) {
   // the form every figure of the sentence is printed in (R5's prose: cut, its exact value its title)
   const form = 'summary';
   // the turns the sentence can say are the ones its figures show (lane A7): the shape weighs each
@@ -87,13 +97,15 @@ export function HeldSentence({ days }: { days: readonly HeldDay[] }) {
     said = (
       <>
         {ckb(story.day.value)}
-        {on(story.day.date)}, the one complete day so far
+        {on(story.day.date)}
+        {!opensAtEdge && ', the one complete day so far'}
       </>
     );
   else if (story.kind === 'flat')
     said = (
       <>
-        unchanged at {ckb(story.value)} since {unitNode(story.since)}
+        unchanged at {ckb(story.value)}
+        {!opensAtEdge && <> since {unitNode(story.since)}</>}
       </>
     );
   // every day prints as one figure, though the values moved (lane A7): the figure, no verb (none is

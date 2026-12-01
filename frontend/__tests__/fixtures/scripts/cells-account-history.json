@@ -1,0 +1,1223 @@
+{
+  "source": {
+    "api": "http://localhost:8190, lane L7's API (polish/l7-ranged-history) on the live mainnet store",
+    "whole": "GET /api/v1/scripts/Cells%20Account/charts/capacity-history at 2026-12-02T06:21:06+08:00",
+    "year": "GET /api/v1/scripts/Cells%20Account/charts/capacity-history?days=365 at 2026-12-02T06:21:06+08:00"
+  },
+  "whole": {
+    "data": [
+      {
+        "date": "2026-09-21",
+        "values": {
+          "capacity": "1291200000000",
+          "occupiedCapacity": "1071800000000",
+          "freeCapacity": "219400000000"
+        }
+      },
+      {
+        "date": "2026-09-22",
+        "values": {
+          "occupiedCapacity": "1071800000000",
+          "freeCapacity": "219400000000",
+          "capacity": "1291200000000"
+        }
+      },
+      {
+        "date": "2026-09-23",
+        "values": {
+          "occupiedCapacity": "1110700000000",
+          "capacity": "1339200000000",
+          "freeCapacity": "228500000000"
+        }
+      },
+      {
+        "date": "2026-09-24",
+        "values": {
+          "freeCapacity": "236300000000",
+          "capacity": "1387200000000",
+          "occupiedCapacity": "1150900000000"
+        }
+      },
+      {
+        "date": "2026-09-25",
+        "values": {
+          "occupiedCapacity": "1229300000000",
+          "freeCapacity": "253900000000",
+          "capacity": "1483200000000"
+        }
+      },
+      {
+        "date": "2026-09-26",
+        "values": {
+          "occupiedCapacity": "1248800000000",
+          "capacity": "1507200000000",
+          "freeCapacity": "258400000000"
+        }
+      },
+      {
+        "date": "2026-09-27",
+        "values": {
+          "occupiedCapacity": "1288600000000",
+          "capacity": "1555200000000",
+          "freeCapacity": "266600000000"
+        }
+      },
+      {
+        "date": "2026-09-28",
+        "values": {
+          "occupiedCapacity": "1308300000000",
+          "freeCapacity": "270900000000",
+          "capacity": "1579200000000"
+        }
+      },
+      {
+        "date": "2026-09-29",
+        "values": {
+          "occupiedCapacity": "1308300000000",
+          "capacity": "1579200000000",
+          "freeCapacity": "270900000000"
+        }
+      },
+      {
+        "date": "2026-09-30",
+        "values": {
+          "occupiedCapacity": "1308300000000",
+          "capacity": "1579200000000",
+          "freeCapacity": "270900000000"
+        }
+      },
+      {
+        "date": "2026-10-01",
+        "values": {
+          "occupiedCapacity": "1308300000000",
+          "freeCapacity": "270900000000",
+          "capacity": "1579200000000"
+        }
+      },
+      {
+        "date": "2026-10-02",
+        "values": {
+          "capacity": "1579200000000",
+          "occupiedCapacity": "1308300000000",
+          "freeCapacity": "270900000000"
+        }
+      },
+      {
+        "date": "2026-10-03",
+        "values": {
+          "freeCapacity": "270900000000",
+          "occupiedCapacity": "1308300000000",
+          "capacity": "1579200000000"
+        }
+      },
+      {
+        "date": "2026-10-04",
+        "values": {
+          "freeCapacity": "270900000000",
+          "capacity": "1579200000000",
+          "occupiedCapacity": "1308300000000"
+        }
+      },
+      {
+        "date": "2026-10-05",
+        "values": {
+          "occupiedCapacity": "1308300000000",
+          "freeCapacity": "270900000000",
+          "capacity": "1579200000000"
+        }
+      },
+      {
+        "date": "2026-10-06",
+        "values": {
+          "capacity": "1579200000000",
+          "freeCapacity": "270900000000",
+          "occupiedCapacity": "1308300000000"
+        }
+      },
+      {
+        "date": "2026-10-07",
+        "values": {
+          "occupiedCapacity": "1308300000000",
+          "freeCapacity": "270900000000",
+          "capacity": "1579200000000"
+        }
+      },
+      {
+        "date": "2026-10-08",
+        "values": {
+          "occupiedCapacity": "1308300000000",
+          "freeCapacity": "270900000000",
+          "capacity": "1579200000000"
+        }
+      },
+      {
+        "date": "2026-10-09",
+        "values": {
+          "occupiedCapacity": "1308300000000",
+          "freeCapacity": "270900000000",
+          "capacity": "1579200000000"
+        }
+      },
+      {
+        "date": "2026-10-10",
+        "values": {
+          "freeCapacity": "270900000000",
+          "occupiedCapacity": "1308300000000",
+          "capacity": "1579200000000"
+        }
+      },
+      {
+        "date": "2026-10-11",
+        "values": {
+          "freeCapacity": "270900000000",
+          "occupiedCapacity": "1308300000000",
+          "capacity": "1579200000000"
+        }
+      },
+      {
+        "date": "2026-10-12",
+        "values": {
+          "capacity": "1579200000000",
+          "occupiedCapacity": "1308300000000",
+          "freeCapacity": "270900000000"
+        }
+      },
+      {
+        "date": "2026-10-13",
+        "values": {
+          "occupiedCapacity": "1367600000000",
+          "freeCapacity": "283600000000",
+          "capacity": "1651200000000"
+        }
+      },
+      {
+        "date": "2026-10-14",
+        "values": {
+          "occupiedCapacity": "1367600000000",
+          "freeCapacity": "283600000000",
+          "capacity": "1651200000000"
+        }
+      },
+      {
+        "date": "2026-10-15",
+        "values": {
+          "occupiedCapacity": "1367600000000",
+          "capacity": "1651200000000",
+          "freeCapacity": "283600000000"
+        }
+      },
+      {
+        "date": "2026-10-16",
+        "values": {
+          "freeCapacity": "283600000000",
+          "occupiedCapacity": "1367600000000",
+          "capacity": "1651200000000"
+        }
+      },
+      {
+        "date": "2026-10-17",
+        "values": {
+          "freeCapacity": "283600000000",
+          "capacity": "1651200000000",
+          "occupiedCapacity": "1367600000000"
+        }
+      },
+      {
+        "date": "2026-10-18",
+        "values": {
+          "occupiedCapacity": "1388000000000",
+          "capacity": "1675200000000",
+          "freeCapacity": "287200000000"
+        }
+      },
+      {
+        "date": "2026-10-19",
+        "values": {
+          "freeCapacity": "287200000000",
+          "occupiedCapacity": "1388000000000",
+          "capacity": "1675200000000"
+        }
+      },
+      {
+        "date": "2026-10-20",
+        "values": {
+          "freeCapacity": "290800000000",
+          "capacity": "1699200000000",
+          "occupiedCapacity": "1408400000000"
+        }
+      },
+      {
+        "date": "2026-10-21",
+        "values": {
+          "occupiedCapacity": "1428100000000",
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000"
+        }
+      },
+      {
+        "date": "2026-10-22",
+        "values": {
+          "occupiedCapacity": "1428100000000",
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000"
+        }
+      },
+      {
+        "date": "2026-10-23",
+        "values": {
+          "capacity": "1723200000000",
+          "occupiedCapacity": "1428100000000",
+          "freeCapacity": "295100000000"
+        }
+      },
+      {
+        "date": "2026-10-24",
+        "values": {
+          "occupiedCapacity": "1428100000000",
+          "capacity": "1723200000000",
+          "freeCapacity": "295100000000"
+        }
+      },
+      {
+        "date": "2026-10-25",
+        "values": {
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000",
+          "occupiedCapacity": "1428100000000"
+        }
+      },
+      {
+        "date": "2026-10-26",
+        "values": {
+          "occupiedCapacity": "1428100000000",
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000"
+        }
+      },
+      {
+        "date": "2026-10-27",
+        "values": {
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000",
+          "occupiedCapacity": "1428100000000"
+        }
+      },
+      {
+        "date": "2026-10-28",
+        "values": {
+          "capacity": "1723200000000",
+          "occupiedCapacity": "1428100000000",
+          "freeCapacity": "295100000000"
+        }
+      },
+      {
+        "date": "2026-10-29",
+        "values": {
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000",
+          "occupiedCapacity": "1428100000000"
+        }
+      },
+      {
+        "date": "2026-10-30",
+        "values": {
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000",
+          "occupiedCapacity": "1428100000000"
+        }
+      },
+      {
+        "date": "2026-10-31",
+        "values": {
+          "occupiedCapacity": "1428100000000",
+          "capacity": "1723200000000",
+          "freeCapacity": "295100000000"
+        }
+      },
+      {
+        "date": "2026-11-01",
+        "values": {
+          "occupiedCapacity": "1428100000000",
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000"
+        }
+      },
+      {
+        "date": "2026-11-02",
+        "values": {
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000",
+          "occupiedCapacity": "1428100000000"
+        }
+      },
+      {
+        "date": "2026-11-03",
+        "values": {
+          "occupiedCapacity": "1428100000000",
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000"
+        }
+      },
+      {
+        "date": "2026-11-04",
+        "values": {
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000",
+          "occupiedCapacity": "1428100000000"
+        }
+      },
+      {
+        "date": "2026-11-05",
+        "values": {
+          "freeCapacity": "295100000000",
+          "occupiedCapacity": "1428100000000",
+          "capacity": "1723200000000"
+        }
+      },
+      {
+        "date": "2026-11-06",
+        "values": {
+          "occupiedCapacity": "1428100000000",
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000"
+        }
+      },
+      {
+        "date": "2026-11-07",
+        "values": {
+          "occupiedCapacity": "1428100000000",
+          "capacity": "1723200000000",
+          "freeCapacity": "295100000000"
+        }
+      },
+      {
+        "date": "2026-11-08",
+        "values": {
+          "freeCapacity": "295100000000",
+          "occupiedCapacity": "1428100000000",
+          "capacity": "1723200000000"
+        }
+      },
+      {
+        "date": "2026-11-09",
+        "values": {
+          "capacity": "1723200000000",
+          "freeCapacity": "295100000000",
+          "occupiedCapacity": "1428100000000"
+        }
+      },
+      {
+        "date": "2026-11-10",
+        "values": {
+          "capacity": "1723200000000",
+          "freeCapacity": "295100000000",
+          "occupiedCapacity": "1428100000000"
+        }
+      },
+      {
+        "date": "2026-11-11",
+        "values": {
+          "occupiedCapacity": "1428100000000",
+          "capacity": "1723200000000",
+          "freeCapacity": "295100000000"
+        }
+      },
+      {
+        "date": "2026-11-12",
+        "values": {
+          "capacity": "1723200000000",
+          "freeCapacity": "295100000000",
+          "occupiedCapacity": "1428100000000"
+        }
+      },
+      {
+        "date": "2026-11-13",
+        "values": {
+          "freeCapacity": "299200000000",
+          "capacity": "1747200000000",
+          "occupiedCapacity": "1448000000000"
+        }
+      },
+      {
+        "date": "2026-11-14",
+        "values": {
+          "capacity": "1771200000000",
+          "freeCapacity": "303600000000",
+          "occupiedCapacity": "1467600000000"
+        }
+      },
+      {
+        "date": "2026-11-15",
+        "values": {
+          "occupiedCapacity": "1467600000000",
+          "freeCapacity": "303600000000",
+          "capacity": "1771200000000"
+        }
+      },
+      {
+        "date": "2026-11-16",
+        "values": {
+          "freeCapacity": "303600000000",
+          "capacity": "1771200000000",
+          "occupiedCapacity": "1467600000000"
+        }
+      },
+      {
+        "date": "2026-11-17",
+        "values": {
+          "occupiedCapacity": "1467600000000",
+          "freeCapacity": "303600000000",
+          "capacity": "1771200000000"
+        }
+      },
+      {
+        "date": "2026-11-18",
+        "values": {
+          "capacity": "1771200000000",
+          "freeCapacity": "303600000000",
+          "occupiedCapacity": "1467600000000"
+        }
+      },
+      {
+        "date": "2026-11-19",
+        "values": {
+          "occupiedCapacity": "1467600000000",
+          "capacity": "1771200000000",
+          "freeCapacity": "303600000000"
+        }
+      },
+      {
+        "date": "2026-11-20",
+        "values": {
+          "capacity": "1771200000000",
+          "occupiedCapacity": "1467600000000",
+          "freeCapacity": "303600000000"
+        }
+      },
+      {
+        "date": "2026-11-21",
+        "values": {
+          "occupiedCapacity": "1467600000000",
+          "freeCapacity": "303600000000",
+          "capacity": "1771200000000"
+        }
+      },
+      {
+        "date": "2026-11-22",
+        "values": {
+          "occupiedCapacity": "1467600000000",
+          "freeCapacity": "303600000000",
+          "capacity": "1771200000000"
+        }
+      },
+      {
+        "date": "2026-11-23",
+        "values": {
+          "capacity": "1795200000000",
+          "occupiedCapacity": "1487900000000",
+          "freeCapacity": "307300000000"
+        }
+      },
+      {
+        "date": "2026-11-24",
+        "values": {
+          "occupiedCapacity": "1941100000000",
+          "capacity": "2347200000000",
+          "freeCapacity": "406100000000"
+        }
+      },
+      {
+        "date": "2026-11-25",
+        "values": {
+          "occupiedCapacity": "2000400000000",
+          "freeCapacity": "418800000000",
+          "capacity": "2419200000000"
+        }
+      },
+      {
+        "date": "2026-11-26",
+        "values": {
+          "freeCapacity": "418800000000",
+          "capacity": "2419200000000",
+          "occupiedCapacity": "2000400000000"
+        }
+      },
+      {
+        "date": "2026-11-27",
+        "values": {
+          "occupiedCapacity": "2000400000000",
+          "freeCapacity": "418800000000",
+          "capacity": "2419200000000"
+        }
+      },
+      {
+        "date": "2026-11-28",
+        "values": {
+          "occupiedCapacity": "2000400000000",
+          "capacity": "2419200000000",
+          "freeCapacity": "418800000000"
+        }
+      },
+      {
+        "date": "2026-11-29",
+        "values": {
+          "freeCapacity": "418800000000",
+          "capacity": "2419200000000",
+          "occupiedCapacity": "2000400000000"
+        }
+      },
+      {
+        "date": "2026-11-30",
+        "values": {
+          "freeCapacity": "418800000000",
+          "occupiedCapacity": "2000400000000",
+          "capacity": "2419200000000"
+        }
+      },
+      {
+        "date": "2026-12-01",
+        "values": {
+          "occupiedCapacity": "2000400000000",
+          "capacity": "2419200000000",
+          "freeCapacity": "418800000000"
+        }
+      }
+    ],
+    "series": [
+      {
+        "key": "occupiedCapacity",
+        "label": "Occupied",
+        "color": "#f59e0b"
+      },
+      {
+        "key": "freeCapacity",
+        "label": "Free",
+        "color": "#00c389"
+      }
+    ],
+    "title": "Cells Account Capacity History",
+    "peaks": {
+      "freeCapacity": {
+        "date": "2026-11-25",
+        "value": "418800000000"
+      },
+      "occupiedCapacity": {
+        "date": "2026-11-25",
+        "value": "2000400000000"
+      }
+    },
+    "totalPeak": {
+      "date": "2026-11-25",
+      "value": "2419200000000"
+    },
+    "firstDay": "2026-09-21"
+  },
+  "year": {
+    "data": [
+      {
+        "date": "2026-09-21",
+        "values": {
+          "capacity": "1291200000000",
+          "freeCapacity": "219400000000",
+          "occupiedCapacity": "1071800000000"
+        }
+      },
+      {
+        "date": "2026-09-22",
+        "values": {
+          "occupiedCapacity": "1071800000000",
+          "freeCapacity": "219400000000",
+          "capacity": "1291200000000"
+        }
+      },
+      {
+        "date": "2026-09-23",
+        "values": {
+          "capacity": "1339200000000",
+          "freeCapacity": "228500000000",
+          "occupiedCapacity": "1110700000000"
+        }
+      },
+      {
+        "date": "2026-09-24",
+        "values": {
+          "capacity": "1387200000000",
+          "freeCapacity": "236300000000",
+          "occupiedCapacity": "1150900000000"
+        }
+      },
+      {
+        "date": "2026-09-25",
+        "values": {
+          "freeCapacity": "253900000000",
+          "capacity": "1483200000000",
+          "occupiedCapacity": "1229300000000"
+        }
+      },
+      {
+        "date": "2026-09-26",
+        "values": {
+          "capacity": "1507200000000",
+          "freeCapacity": "258400000000",
+          "occupiedCapacity": "1248800000000"
+        }
+      },
+      {
+        "date": "2026-09-27",
+        "values": {
+          "occupiedCapacity": "1288600000000",
+          "capacity": "1555200000000",
+          "freeCapacity": "266600000000"
+        }
+      },
+      {
+        "date": "2026-09-28",
+        "values": {
+          "freeCapacity": "270900000000",
+          "capacity": "1579200000000",
+          "occupiedCapacity": "1308300000000"
+        }
+      },
+      {
+        "date": "2026-09-29",
+        "values": {
+          "occupiedCapacity": "1308300000000",
+          "freeCapacity": "270900000000",
+          "capacity": "1579200000000"
+        }
+      },
+      {
+        "date": "2026-09-30",
+        "values": {
+          "freeCapacity": "270900000000",
+          "occupiedCapacity": "1308300000000",
+          "capacity": "1579200000000"
+        }
+      },
+      {
+        "date": "2026-10-01",
+        "values": {
+          "occupiedCapacity": "1308300000000",
+          "freeCapacity": "270900000000",
+          "capacity": "1579200000000"
+        }
+      },
+      {
+        "date": "2026-10-02",
+        "values": {
+          "freeCapacity": "270900000000",
+          "capacity": "1579200000000",
+          "occupiedCapacity": "1308300000000"
+        }
+      },
+      {
+        "date": "2026-10-03",
+        "values": {
+          "freeCapacity": "270900000000",
+          "capacity": "1579200000000",
+          "occupiedCapacity": "1308300000000"
+        }
+      },
+      {
+        "date": "2026-10-04",
+        "values": {
+          "capacity": "1579200000000",
+          "occupiedCapacity": "1308300000000",
+          "freeCapacity": "270900000000"
+        }
+      },
+      {
+        "date": "2026-10-05",
+        "values": {
+          "freeCapacity": "270900000000",
+          "capacity": "1579200000000",
+          "occupiedCapacity": "1308300000000"
+        }
+      },
+      {
+        "date": "2026-10-06",
+        "values": {
+          "capacity": "1579200000000",
+          "occupiedCapacity": "1308300000000",
+          "freeCapacity": "270900000000"
+        }
+      },
+      {
+        "date": "2026-10-07",
+        "values": {
+          "capacity": "1579200000000",
+          "occupiedCapacity": "1308300000000",
+          "freeCapacity": "270900000000"
+        }
+      },
+      {
+        "date": "2026-10-08",
+        "values": {
+          "freeCapacity": "270900000000",
+          "occupiedCapacity": "1308300000000",
+          "capacity": "1579200000000"
+        }
+      },
+      {
+        "date": "2026-10-09",
+        "values": {
+          "freeCapacity": "270900000000",
+          "capacity": "1579200000000",
+          "occupiedCapacity": "1308300000000"
+        }
+      },
+      {
+        "date": "2026-10-10",
+        "values": {
+          "occupiedCapacity": "1308300000000",
+          "capacity": "1579200000000",
+          "freeCapacity": "270900000000"
+        }
+      },
+      {
+        "date": "2026-10-11",
+        "values": {
+          "occupiedCapacity": "1308300000000",
+          "freeCapacity": "270900000000",
+          "capacity": "1579200000000"
+        }
+      },
+      {
+        "date": "2026-10-12",
+        "values": {
+          "freeCapacity": "270900000000",
+          "occupiedCapacity": "1308300000000",
+          "capacity": "1579200000000"
+        }
+      },
+      {
+        "date": "2026-10-13",
+        "values": {
+          "capacity": "1651200000000",
+          "freeCapacity": "283600000000",
+          "occupiedCapacity": "1367600000000"
+        }
+      },
+      {
+        "date": "2026-10-14",
+        "values": {
+          "occupiedCapacity": "1367600000000",
+          "capacity": "1651200000000",
+          "freeCapacity": "283600000000"
+        }
+      },
+      {
+        "date": "2026-10-15",
+        "values": {
+          "occupiedCapacity": "1367600000000",
+          "freeCapacity": "283600000000",
+          "capacity": "1651200000000"
+        }
+      },
+      {
+        "date": "2026-10-16",
+        "values": {
+          "occupiedCapacity": "1367600000000",
+          "freeCapacity": "283600000000",
+          "capacity": "1651200000000"
+        }
+      },
+      {
+        "date": "2026-10-17",
+        "values": {
+          "freeCapacity": "283600000000",
+          "capacity": "1651200000000",
+          "occupiedCapacity": "1367600000000"
+        }
+      },
+      {
+        "date": "2026-10-18",
+        "values": {
+          "freeCapacity": "287200000000",
+          "capacity": "1675200000000",
+          "occupiedCapacity": "1388000000000"
+        }
+      },
+      {
+        "date": "2026-10-19",
+        "values": {
+          "freeCapacity": "287200000000",
+          "capacity": "1675200000000",
+          "occupiedCapacity": "1388000000000"
+        }
+      },
+      {
+        "date": "2026-10-20",
+        "values": {
+          "occupiedCapacity": "1408400000000",
+          "freeCapacity": "290800000000",
+          "capacity": "1699200000000"
+        }
+      },
+      {
+        "date": "2026-10-21",
+        "values": {
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000",
+          "occupiedCapacity": "1428100000000"
+        }
+      },
+      {
+        "date": "2026-10-22",
+        "values": {
+          "occupiedCapacity": "1428100000000",
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000"
+        }
+      },
+      {
+        "date": "2026-10-23",
+        "values": {
+          "capacity": "1723200000000",
+          "occupiedCapacity": "1428100000000",
+          "freeCapacity": "295100000000"
+        }
+      },
+      {
+        "date": "2026-10-24",
+        "values": {
+          "capacity": "1723200000000",
+          "occupiedCapacity": "1428100000000",
+          "freeCapacity": "295100000000"
+        }
+      },
+      {
+        "date": "2026-10-25",
+        "values": {
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000",
+          "occupiedCapacity": "1428100000000"
+        }
+      },
+      {
+        "date": "2026-10-26",
+        "values": {
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000",
+          "occupiedCapacity": "1428100000000"
+        }
+      },
+      {
+        "date": "2026-10-27",
+        "values": {
+          "occupiedCapacity": "1428100000000",
+          "capacity": "1723200000000",
+          "freeCapacity": "295100000000"
+        }
+      },
+      {
+        "date": "2026-10-28",
+        "values": {
+          "occupiedCapacity": "1428100000000",
+          "capacity": "1723200000000",
+          "freeCapacity": "295100000000"
+        }
+      },
+      {
+        "date": "2026-10-29",
+        "values": {
+          "capacity": "1723200000000",
+          "freeCapacity": "295100000000",
+          "occupiedCapacity": "1428100000000"
+        }
+      },
+      {
+        "date": "2026-10-30",
+        "values": {
+          "capacity": "1723200000000",
+          "occupiedCapacity": "1428100000000",
+          "freeCapacity": "295100000000"
+        }
+      },
+      {
+        "date": "2026-10-31",
+        "values": {
+          "capacity": "1723200000000",
+          "occupiedCapacity": "1428100000000",
+          "freeCapacity": "295100000000"
+        }
+      },
+      {
+        "date": "2026-11-01",
+        "values": {
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000",
+          "occupiedCapacity": "1428100000000"
+        }
+      },
+      {
+        "date": "2026-11-02",
+        "values": {
+          "occupiedCapacity": "1428100000000",
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000"
+        }
+      },
+      {
+        "date": "2026-11-03",
+        "values": {
+          "occupiedCapacity": "1428100000000",
+          "capacity": "1723200000000",
+          "freeCapacity": "295100000000"
+        }
+      },
+      {
+        "date": "2026-11-04",
+        "values": {
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000",
+          "occupiedCapacity": "1428100000000"
+        }
+      },
+      {
+        "date": "2026-11-05",
+        "values": {
+          "occupiedCapacity": "1428100000000",
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000"
+        }
+      },
+      {
+        "date": "2026-11-06",
+        "values": {
+          "freeCapacity": "295100000000",
+          "occupiedCapacity": "1428100000000",
+          "capacity": "1723200000000"
+        }
+      },
+      {
+        "date": "2026-11-07",
+        "values": {
+          "capacity": "1723200000000",
+          "occupiedCapacity": "1428100000000",
+          "freeCapacity": "295100000000"
+        }
+      },
+      {
+        "date": "2026-11-08",
+        "values": {
+          "occupiedCapacity": "1428100000000",
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000"
+        }
+      },
+      {
+        "date": "2026-11-09",
+        "values": {
+          "capacity": "1723200000000",
+          "freeCapacity": "295100000000",
+          "occupiedCapacity": "1428100000000"
+        }
+      },
+      {
+        "date": "2026-11-10",
+        "values": {
+          "occupiedCapacity": "1428100000000",
+          "freeCapacity": "295100000000",
+          "capacity": "1723200000000"
+        }
+      },
+      {
+        "date": "2026-11-11",
+        "values": {
+          "occupiedCapacity": "1428100000000",
+          "capacity": "1723200000000",
+          "freeCapacity": "295100000000"
+        }
+      },
+      {
+        "date": "2026-11-12",
+        "values": {
+          "capacity": "1723200000000",
+          "freeCapacity": "295100000000",
+          "occupiedCapacity": "1428100000000"
+        }
+      },
+      {
+        "date": "2026-11-13",
+        "values": {
+          "freeCapacity": "299200000000",
+          "occupiedCapacity": "1448000000000",
+          "capacity": "1747200000000"
+        }
+      },
+      {
+        "date": "2026-11-14",
+        "values": {
+          "occupiedCapacity": "1467600000000",
+          "capacity": "1771200000000",
+          "freeCapacity": "303600000000"
+        }
+      },
+      {
+        "date": "2026-11-15",
+        "values": {
+          "occupiedCapacity": "1467600000000",
+          "freeCapacity": "303600000000",
+          "capacity": "1771200000000"
+        }
+      },
+      {
+        "date": "2026-11-16",
+        "values": {
+          "freeCapacity": "303600000000",
+          "occupiedCapacity": "1467600000000",
+          "capacity": "1771200000000"
+        }
+      },
+      {
+        "date": "2026-11-17",
+        "values": {
+          "capacity": "1771200000000",
+          "freeCapacity": "303600000000",
+          "occupiedCapacity": "1467600000000"
+        }
+      },
+      {
+        "date": "2026-11-18",
+        "values": {
+          "freeCapacity": "303600000000",
+          "occupiedCapacity": "1467600000000",
+          "capacity": "1771200000000"
+        }
+      },
+      {
+        "date": "2026-11-19",
+        "values": {
+          "freeCapacity": "303600000000",
+          "occupiedCapacity": "1467600000000",
+          "capacity": "1771200000000"
+        }
+      },
+      {
+        "date": "2026-11-20",
+        "values": {
+          "freeCapacity": "303600000000",
+          "capacity": "1771200000000",
+          "occupiedCapacity": "1467600000000"
+        }
+      },
+      {
+        "date": "2026-11-21",
+        "values": {
+          "freeCapacity": "303600000000",
+          "capacity": "1771200000000",
+          "occupiedCapacity": "1467600000000"
+        }
+      },
+      {
+        "date": "2026-11-22",
+        "values": {
+          "capacity": "1771200000000",
+          "occupiedCapacity": "1467600000000",
+          "freeCapacity": "303600000000"
+        }
+      },
+      {
+        "date": "2026-11-23",
+        "values": {
+          "capacity": "1795200000000",
+          "freeCapacity": "307300000000",
+          "occupiedCapacity": "1487900000000"
+        }
+      },
+      {
+        "date": "2026-11-24",
+        "values": {
+          "occupiedCapacity": "1941100000000",
+          "freeCapacity": "406100000000",
+          "capacity": "2347200000000"
+        }
+      },
+      {
+        "date": "2026-11-25",
+        "values": {
+          "capacity": "2419200000000",
+          "freeCapacity": "418800000000",
+          "occupiedCapacity": "2000400000000"
+        }
+      },
+      {
+        "date": "2026-11-26",
+        "values": {
+          "freeCapacity": "418800000000",
+          "capacity": "2419200000000",
+          "occupiedCapacity": "2000400000000"
+        }
+      },
+      {
+        "date": "2026-11-27",
+        "values": {
+          "occupiedCapacity": "2000400000000",
+          "freeCapacity": "418800000000",
+          "capacity": "2419200000000"
+        }
+      },
+      {
+        "date": "2026-11-28",
+        "values": {
+          "occupiedCapacity": "2000400000000",
+          "freeCapacity": "418800000000",
+          "capacity": "2419200000000"
+        }
+      },
+      {
+        "date": "2026-11-29",
+        "values": {
+          "capacity": "2419200000000",
+          "occupiedCapacity": "2000400000000",
+          "freeCapacity": "418800000000"
+        }
+      },
+      {
+        "date": "2026-11-30",
+        "values": {
+          "capacity": "2419200000000",
+          "occupiedCapacity": "2000400000000",
+          "freeCapacity": "418800000000"
+        }
+      },
+      {
+        "date": "2026-12-01",
+        "values": {
+          "occupiedCapacity": "2000400000000",
+          "freeCapacity": "418800000000",
+          "capacity": "2419200000000"
+        }
+      }
+    ],
+    "series": [
+      {
+        "key": "occupiedCapacity",
+        "label": "Occupied",
+        "color": "#f59e0b"
+      },
+      {
+        "key": "freeCapacity",
+        "label": "Free",
+        "color": "#00c389"
+      }
+    ],
+    "title": "Cells Account Capacity History",
+    "peaks": {
+      "freeCapacity": {
+        "date": "2026-11-25",
+        "value": "418800000000"
+      },
+      "occupiedCapacity": {
+        "date": "2026-11-25",
+        "value": "2000400000000"
+      }
+    },
+    "totalPeak": {
+      "date": "2026-11-25",
+      "value": "2419200000000"
+    },
+    "firstDay": "2026-09-21"
+  }
+}
