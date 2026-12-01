@@ -27,9 +27,11 @@
 //!   or more, at or below `H` (the only place a deposit can be paired with
 //!   another's request): read from the DAO history walk below, a transaction
 //!   that spends a DAO cell at an input and creates one at the output of the
-//!   same index, at two indices or more; at most
-//!   [`MAX_MULTI_DEPOSIT_TRANSACTIONS`] of them, drawn by the seed above that
-//!   (22 on mainnet at block 21,153,956);
+//!   same index, at two indices or more (a completion that makes new deposits
+//!   at the indices it spends has that shape too: its cells' data tell it
+//!   apart); at most [`MAX_MULTI_DEPOSIT_TRANSACTIONS`] of them, drawn by the
+//!   seed above that (on mainnet at block 21,154,156: 22 of that shape, 21 of
+//!   them requests withdrawing 450 deposits, the largest 62);
 //! * pending at `H`: the withdrawing cells live at `H` (S31's observation of
 //!   the node's live DAO cells, replayed back to `H`);
 //! * completed at or below `H`: the Nervos DAO cells the node's indexer lists
@@ -131,8 +133,8 @@ pub struct DaoConsumedCellsMatchNode;
 
 /// Withdrawals held of the pending and of the completed kind, at most.
 const MAX_WITHDRAWALS_PER_KIND: usize = 50;
-/// Multi-deposit request transactions held whole every run, at most (22 on
-/// mainnet at block 21,153,956); above it, this many drawn by the seed.
+/// Transactions of the multi-deposit shape held whole every run, at most (22
+/// on mainnet at block 21,154,156); above it, this many drawn by the seed.
 const MAX_MULTI_DEPOSIT_TRANSACTIONS: usize = 32;
 const GET_TRANSACTIONS_PAGE_LIMIT: u32 = 1_000;
 /// Runaway guard: mainnet's DAO history is ~310 pages.
@@ -252,9 +254,13 @@ struct ChainSample {
     consumed_population: usize,
     /// Consumed deposits drawn among them and passed over.
     passed_over: usize,
-    /// Multi-deposit request transactions at or below the anchor, and held.
+    /// Transactions at or below the anchor with a DAO input and output at two
+    /// indices or more, those held, and those of them that are requests
+    /// (withdraw two deposits or more; the rest are completions that make new
+    /// deposits at the indices they spend).
     multi_population: usize,
     multi_held: usize,
+    multi_requests: usize,
     withdrawals: Vec<ChainWithdrawal>,
 }
 
@@ -501,6 +507,7 @@ async fn sample_chain(
 
     for (_, tx_hash, indices) in multi.into_iter().take(MAX_MULTI_DEPOSIT_TRANSACTIONS) {
         sample.multi_held += 1;
+        let before = sample.withdrawals.len();
         let tx = fetch_transaction(client, budget, &mut cache, &tx_hash).await?;
         for index in indices {
             if let Some(reason) = budget.exhausted() {
@@ -531,6 +538,9 @@ async fn sample_chain(
             .await?;
             held.insert(request, sample.withdrawals.len());
             sample.withdrawals.push(withdrawal);
+        }
+        if sample.withdrawals.len() > before {
+            sample.multi_requests += 1;
         }
     }
     let mut drawn = 0;
@@ -1634,12 +1644,15 @@ impl Check for DaoConsumedCellsMatchNode {
         let summary = format!(
             "{held} withdrawal(s) held at block {height}: {pending} pending of {} withdrawing \
              cell(s) live at it, {} completed of {} Nervos DAO cell(s) consumed at or below it ({} \
-             consumed deposit(s) drawn and passed over), every withdrawal of {} of {} \
-             multi-deposit request transaction(s) at or below it ({in_multi} withdrawal(s)); {}",
+             consumed deposit(s) drawn and passed over), every withdrawal of the {} request \
+             transaction(s) withdrawing two deposits or more among the {} of {} transaction(s) at \
+             or below it with a DAO input and output at two indices or more ({in_multi} \
+             withdrawal(s)); {}",
             sample.pending_population,
             held - pending,
             sample.consumed_population,
             sample.passed_over,
+            sample.multi_requests,
             sample.multi_held,
             sample.multi_population,
             read.describe(height)
@@ -2148,6 +2161,7 @@ mod tests {
             passed_over: 4,
             multi_population: 0,
             multi_held: 0,
+            multi_requests: 0,
             withdrawals: vec![withdrawal(false), withdrawal(true)],
         };
         let all = RowsRead {

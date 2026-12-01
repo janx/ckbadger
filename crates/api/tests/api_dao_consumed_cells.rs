@@ -548,7 +548,8 @@ async fn the_check_passes_over_the_store_the_live_writer_wrote() {
     let detail = result.detail.clone().unwrap_or_default();
     for read in [
         "at block 3",
-        "every withdrawal of 1 of 1 multi-deposit request transaction(s)",
+        "every withdrawal of the 1 request transaction(s) withdrawing two deposits or more among \
+         the 1 of 1 transaction(s) at or below it with a DAO input and output at two indices or more",
         "rows read, by the chain's kind at block 3: 1 dao_deposits row(s) of pending withdrawals, \
          1 of completed withdrawals, 2 dao_by_withdraw_tx row(s) (1 also read as a request's by a \
          completion's detail), 2 deposit row(s) through their lock's listing",
