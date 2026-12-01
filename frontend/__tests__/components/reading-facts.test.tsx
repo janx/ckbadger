@@ -294,20 +294,21 @@ describe('Facts: a separated run written as JSX', () => {
       '0x3ac41c0fc107'
     );
     const boxes = [...container.querySelectorAll(':scope p > [data-facts] > [data-fact]')];
-    expect(boxes.map((box) => markAfter(box)?.textContent ?? null)).toEqual([
-      ' ·',
-      ' ·',
-      ' ·',
-      null,
-    ]);
     // re-pinned (lane C6's fourth fix round, M2): the link's run (68 characters) and the button's
-    // words (44) are long facts and flow as words, the run's space after each widened for the mark;
-    // the short one is a box keeping the mark's room
+    // words (44) are long facts and flow as words, each mark held after the element by a no-break
+    // space (the element's last word and its mark one piece of the line); the short one is a box,
+    // its mark of no width in the room the box keeps
     expect(boxes[0]).not.toHaveClass('inline-block');
     expect(boxes[1]).not.toHaveClass('inline-block');
-    for (const box of boxes.slice(0, 2))
-      expect(box.nextElementSibling).toHaveClass('[word-spacing:2ch]');
+    for (const box of boxes.slice(0, 2)) {
+      const held = box.lastElementChild!;
+      expect(held).toHaveAttribute('data-separator');
+      expect(held).toHaveClass('whitespace-nowrap');
+      expect(held.textContent).toBe('\u00a0·');
+    }
+    expect(markAfter(boxes[2])!.textContent).toBe(' ·');
     expect(boxes[2]).toHaveClass('inline-block', 'pr-[2ch]');
+    expect(markAfter(boxes[3])).toBeNull();
     // a run's own words keep the mark held to their last characters, no room needed
     expect(boxes[3]).not.toHaveClass('pr-[2ch]');
   });
@@ -789,7 +790,12 @@ describe('ProseFact: prose in a run flows as a paragraph', () => {
         </Facts>
       </p>
     ).container;
-    expect(last.querySelector('[data-prose] > [data-mark-after]')).not.toBeNull();
+    // re-pinned (lane C6's fourth fix round, V1): the short element is a box of its own in the
+    // flowing prose, the mark of no width in that box's room
+    const own = last.querySelector('[data-prose] > span')!;
+    expect(own).toHaveClass('inline-block', 'pr-[2ch]');
+    expect(own.firstElementChild!.tagName).toBe('A');
+    expect(own.lastElementChild).toHaveAttribute('data-mark-after');
     expect(last.querySelector('[data-prose]')!.className).not.toMatch(/pr-\[2ch\]/);
   });
 
@@ -1049,12 +1055,12 @@ describe('the fourth round: the mark beside the last word, a long fact as words'
     );
     const first = container.querySelector('[data-fact]')!;
     expect(first).not.toHaveClass('inline-block');
-    // flowing, the mark after the link: a box of no width, and the run's space after the item as
-    // wide as a space and the mark (no character added)
+    // flowing, the mark after the link held by a no-break space: the link's last characters and the
+    // mark one piece of the line
     const mark = container.querySelector('a')!.nextElementSibling!;
-    expect(mark).toHaveAttribute('data-mark-after');
-    expect(first.nextElementSibling).toHaveClass('[word-spacing:2ch]');
-    expect(first.nextElementSibling!.textContent).toBe(' ');
+    expect(mark).toHaveAttribute('data-separator');
+    expect(mark).toHaveClass('whitespace-nowrap');
+    expect(mark.textContent).toBe('\u00a0·');
     // an element that draws words it is not given as children: the helper cannot count them
     function Drawn({ value }: { value: string }) {
       return <span>{value}</span>;
@@ -1079,9 +1085,11 @@ describe('the fourth round: the mark beside the last word, a long fact as words'
     expect(classes(shown)[1]).not.toMatch(/inline-block/);
   });
 
-  // V1 (latent): prose that ends in an element, then an item: its mark is the box of no width, and
-  // its words lay over the next item's first letter; a space wide enough for them follows it now
-  it('gives the mark after prose’s last element the room of a wide space (V1)', () => {
+  // V1 (latent): prose that ends in an element, then an item: its mark was the box of no width with
+  // no room, its words over the next item's first letter, and under `text-wrap: pretty` a line
+  // broke before it. In an item that flows, a short element is a box of its own with the mark in its
+  // room; a long one keeps the mark by a no-break space
+  it('holds the mark after prose’s last element in that element’s own box (V1)', () => {
     const { container } = render(
       <p>
         <Facts>
@@ -1094,9 +1102,8 @@ describe('the fourth round: the mark beside the last word, a long fact as words'
     );
     const mark = container.querySelector('[data-prose] [data-mark-after]')!;
     expect(mark.previousElementSibling!.tagName).toBe('A');
-    expect(container.querySelector('[data-prose]')!.nextElementSibling).toHaveClass(
-      '[word-spacing:2ch]'
-    );
+    expect(mark.parentElement).toHaveClass('inline-block', 'pr-[2ch]');
+    expect(container.textContent).toBe('read the deployment record · next fact stands here');
   });
 
   // V2 (latent): a box narrower than its item in a line that never wraps laid the item's words under

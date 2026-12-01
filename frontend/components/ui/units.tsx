@@ -422,7 +422,7 @@ function readParts(text: string): Part[] {
  * mark is typography, and nothing a page gives may make it throw (the second round's refusal took
  * live pages down, READ-C6-FIX2 U1, U2).
  */
-export function closedBy(node: ReactNode, mark: ReactNode): ReactNode {
+export function closedBy(node: ReactNode, mark: ReactNode, inFlow = false): ReactNode {
   if (typeof node === 'string' || typeof node === 'number') {
     const text = String(node);
     // a string with no character to hold (empty, white space only): the mark after it
@@ -446,7 +446,7 @@ export function closedBy(node: ReactNode, mark: ReactNode): ReactNode {
         {parts.slice(0, -1).map(({ node: part, key }) => (
           <Fragment key={key}>{part}</Fragment>
         ))}
-        <Fragment key={last.key}>{closedBy(last.node, mark)}</Fragment>
+        <Fragment key={last.key}>{closedBy(last.node, mark, inFlow)}</Fragment>
       </Fragment>
     );
   }
@@ -455,6 +455,25 @@ export function closedBy(node: ReactNode, mark: ReactNode): ReactNode {
   // took two lines)
   if (isValidElement(node) && (node.type === Facts || node.type === LabelledFact))
     return cloneElement(node as ReactElement<{ close?: ReactNode }>, { close: mark });
+  // in an item that flows as words (a long fact, prose, a run's one item), no box keeps the mark's
+  // room (lane C6's fourth fix round, V1: the mark of no width lay over the next item's first
+  // letter, and under `text-wrap: pretty` a line broke before it): a short element is a box of its
+  // own with the mark in its room; a long one, words the helper counted (a link of a full hash, a
+  // control's words laid out as text), keeps the mark by a no-break space after it, measured with
+  // its last word as one piece (0 of 501 widths alone or opening a line after a link, a span, a
+  // control as text, a word broken at any character)
+  if (inFlow)
+    return wordsOf(node).chars >= FLOW_CHARS ? (
+      <Fragment>
+        {node}
+        {heldMark('', mark)}
+      </Fragment>
+    ) : (
+      <span className={cn(ITEM, CLOSED_ITEM)}>
+        {node}
+        {markAfter(mark)}
+      </span>
+    );
   return (
     <Fragment>
       {node}
@@ -479,9 +498,8 @@ export const CLOSED_ITEM = 'pr-[2ch]';
 
 /**
  * A mark after a part the page gave (`closedBy`): a box of no width, its words (a space and the
- * mark) shown past it, into its item's right room (`CLOSED_ITEM`) where the item is a box, or over
- * the run's next space, widened for it, where the item flows as words (`WIDE_SPACE`). In the run's
- * own ink.
+ * mark) shown past it, into the right room (`CLOSED_ITEM`) of the box it stands in (its item's,
+ * or a short element's own in an item that flows, `closedBy`). In the run's own ink.
  */
 function markAfter(mark: ReactNode, key?: string, emit = TEXT): ReactNode {
   return (
@@ -504,20 +522,10 @@ function markAfter(mark: ReactNode, key?: string, emit = TEXT): ReactNode {
 }
 
 /**
- * The run's space after an item that flows as words (a long fact, prose) and ends in a page's
- * element: the mark after that element (`markAfter`) has no box round it to keep its room, so the
- * space after it is as wide as a space and the mark's words (lane C6's fourth fix round, V1: the
- * mark lay over the next item's first letter). At a line's end the space is dropped, as a space is,
- * and the mark keeps with the element's last word. No character is added: it is the run's own space.
- */
-const WIDE_SPACE = '[word-spacing:2ch]';
-
-/**
  * How a closing mark stands at a part's end (lane C6's fourth fix round, M1): `held` to its last
  * characters (a string the helper draws); in a `box` of the helper's own that keeps its room (a
- * label held to its value, a nested run's boxed last item); or `bare`, after a page's element. A
- * grouping (a fragment, a list) and prose are read through to their last part, a nested run to its
- * last item's.
+ * label held to its value, a nested run's last item); or `bare`, after a page's element. A grouping
+ * (a fragment, a list) and prose are read through to their last part.
  */
 type End = 'held' | 'box' | 'bare';
 function endOf(node: ReactNode): End {
@@ -530,16 +538,8 @@ function endOf(node: ReactNode): End {
   if (!isValidElement(node)) return 'bare';
   if (node.type === LabelledFact) return 'box';
   if (node.type === ProseFact) return endOf((node.props as { children?: ReactNode }).children);
-  if (node.type === Facts) {
-    const run = readRun((node.props as { children?: ReactNode }).children);
-    const last = run.kept[run.kept.length - 1];
-    if (last === undefined) return 'bare';
-    const nodes = last.pieces.map((p) => p.node);
-    const unboxed =
-      run.kept.length === 1 || (nodes.length === 1 && isProse(nodes[0])) || flows(nodes, true);
-    if (!unboxed) return 'box';
-    return endOf(nodes[nodes.length - 1]);
-  }
+  // a nested run takes the mark into its last item, which keeps its own room (`Facts`' `close`)
+  if (node.type === Facts) return 'box';
   return 'bare';
 }
 
@@ -697,11 +697,11 @@ function drawPair(pair: FactPair, close: ReactNode, emit: Emit): ReactNode {
  * than its line, and helped at no site of the pages), a pair given as one (its value held), an
  * element.
  */
-function drawItem(item: Item, close: ReactNode, emit: Emit): ReactNode {
+function drawItem(item: Item, close: ReactNode, emit: Emit, inFlow = false): ReactNode {
   if (isProse(item)) return drawProse((item.props as { children: ReactNode }).children, close);
   if (typeof item === 'string') return drawParts(readParts(item), close, emit);
   if (isPair(item)) return drawPair(item, close, emit);
-  return close === undefined ? (item as ReactNode) : closedBy(item as ReactNode, close);
+  return close === undefined ? (item as ReactNode) : closedBy(item as ReactNode, close, inFlow);
 }
 
 /**
@@ -734,7 +734,7 @@ function drawProse(words: ReactNode, close: ReactNode): ReactNode {
     return (
       <>
         {before}
-        {closedBy(last ?? '', close)}
+        {closedBy(last ?? '', close, true)}
       </>
     );
   // its last word, held whole where it is a word (an address or an id: its last characters)
@@ -783,8 +783,7 @@ function boxes(
   prose: readonly boolean[] = [],
   keys?: readonly string[],
   after: readonly boolean[] = [],
-  flow: readonly boolean[] = [],
-  wide: readonly boolean[] = []
+  flow: readonly boolean[] = []
 ): ReactNode {
   // one item has no boundary: its words as they are, with no wrapper and no box; but a run a
   // condition may grow (`stable`) keeps its wrapper and its boxes at every count, one item's box
@@ -798,9 +797,9 @@ function boxes(
         // an item keyed by its own (`Facts`: its last element), so an item a condition adds before
         // it does not take its node (lane C6's second fix round, T6)
         <Fragment key={keys?.[i] ?? i}>
-          {i > 0 && (wide[i - 1] ? <span className={WIDE_SPACE}>{emit(' ')}</span> : emit(' '))}
+          {i > 0 && emit(' ')}
           {/* a prose item and a long fact flow as text, no box (`ProseFact`, `FLOW_CHARS`): an
-              inline item keeps no room (the mark after an element has its wide space) */}
+              inline item keeps no room: the mark after its element is held there (`closedBy`) */}
           <span
             data-fact=""
             data-prose={prose[i] ? '' : undefined}
@@ -892,19 +891,20 @@ function drawItems(items: readonly Item[], emit: Emit, keep = false): ReactNode 
             : item
       : item
   );
+  // how each item stands (`itemForms`), its index among the items drawn
+  const formsAll = itemForms(
+    trimmed.map((item, i) => ({ nodes: [item], closed: i < end, prose: isProse(item) })),
+    trimmed.filter((_, i) => !empty(shown[i])).length === 1
+  );
   const drawn = trimmed.map((item, i) =>
-    drawItem(item, i < end ? markOf(closes[i], emit) : undefined, emit)
+    drawItem(item, i < end ? markOf(closes[i], emit) : undefined, emit, formsAll[i].unboxed)
   );
   const drawnShown = drawn.filter((_, i) => !empty(shown[i]));
   const proseShown = trimmed.filter((_, i) => !empty(shown[i])).map(isProse);
   const keysShown = keys.filter((_, i) => !empty(shown[i]));
   // how each item stands: a box with the mark's room, a long fact flowing as words (M2), the run's
-  // space after a flowing item widened for its mark (V1)
-  const forms = itemForms(
-    trimmed
-      .map((item, i) => ({ nodes: [item], closed: i < end, prose: isProse(item) }))
-      .filter((_, i) => !empty(shown[i]))
-  );
+  // the forms of the items drawn
+  const forms = formsAll.filter((_, i) => !empty(shown[i]));
   // a list given in code keeps its wrapper at every count, one item's box inline, so a list that
   // grows from one item keeps that item's node (T6); a string's run is its words alone
   const run = edged(
@@ -916,8 +916,7 @@ function drawItems(items: readonly Item[], emit: Emit, keep = false): ReactNode 
       proseShown,
       keysShown,
       forms.map((f) => f.after),
-      forms.map((f) => f.flow),
-      forms.map((f) => f.wide)
+      forms.map((f) => f.flow)
     ),
     trail
   );
@@ -1090,18 +1089,19 @@ function readRun(children: ReactNode) {
 /**
  * Where each item of a run ends and how it stands (`boxes`'s last three): a box keeps the mark's
  * room where its mark stands bare after a page's element (`after`); a long fact flows (`flow`, M2);
- * a flowing item whose mark stands bare widens the run's next space (`wide`, V1).
+ * an item that is no box (`unboxed`: a long fact, prose, a run's one item) holds the mark after its
+ * last element itself (`closedBy`'s `inFlow`).
  */
 function itemForms(
-  items: readonly { nodes: readonly unknown[]; closed: boolean; prose: boolean }[]
+  items: readonly { nodes: readonly unknown[]; closed: boolean; prose: boolean }[],
+  one = items.length === 1
 ) {
-  const one = items.length === 1;
   return items.map(({ nodes, closed, prose }) => {
     const flow = flows(nodes, closed);
     const last = nodes[nodes.length - 1];
     const bare = closed && !isPair(last as Item) && endOf(last as ReactNode) === 'bare';
     const unboxed = one || prose || flow;
-    return { flow, after: bare && !unboxed, wide: bare && unboxed };
+    return { flow, after: bare && !unboxed, unboxed };
   });
 }
 
@@ -1138,7 +1138,7 @@ export function Facts({ children, close: closeLast }: FactsProps) {
       return pieces.map((p, k) => (
         <Fragment key={p.key}>
           {pieces.length === 1
-            ? drawItem(p.node as Item, close, TEXT)
+            ? drawItem(p.node as Item, close, TEXT, forms[i].unboxed)
             : k < end
               ? typeof p.node === 'string'
                 ? unitText(p.node)
@@ -1147,7 +1147,7 @@ export function Facts({ children, close: closeLast }: FactsProps) {
                 ? drawParts(readParts(p.node), close)
                 : close === undefined
                   ? p.node
-                  : closedBy(p.node, close)}
+                  : closedBy(p.node, close, forms[i].unboxed)}
         </Fragment>
       ));
     }),
@@ -1156,8 +1156,7 @@ export function Facts({ children, close: closeLast }: FactsProps) {
     kept.map(({ pieces }) => pieces.length === 1 && isProse(pieces[0].node)),
     kept.map(({ pieces }) => keyOf(pieces)),
     forms.map((f) => f.after),
-    forms.map((f) => f.flow),
-    forms.map((f) => f.wide)
+    forms.map((f) => f.flow)
   );
   const drawn = edged(lead, run, trail);
   return opening.length === 0 ? (
