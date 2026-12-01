@@ -42,8 +42,12 @@ const UNIT_ELEMENTS = new Set([
   'tspan',
   'title',
 ]);
-/** Calls that render a string's units (components/ui/units.tsx). */
-const UNIT_RENDERERS = new Set(['unitText', 'unitNode']);
+/**
+ * Calls that render a string's units (components/ui/units.tsx); `closedBy` draws its string by
+ * `unitText`'s parts, the mark that closes it held to its last one (lane C6); `factsText` and
+ * `factList` draw each string fact by the same parts, the fact a box (lane C6's fix round).
+ */
+const UNIT_RENDERERS = new Set(['unitText', 'unitNode', 'closedBy', 'factsText', 'factList']);
 /**
  * A class that keeps its text on one line, in a className's source text (quotes, template or cn()
  * call around it): whitespace-nowrap, or Tailwind's truncate, which is white-space: nowrap with
@@ -91,6 +95,18 @@ function renderedAsUnits(node: ts.Node, child: ts.JsxExpression): boolean {
 
 /** Whether an element around the child renders it as a unit (or as SVG text). */
 function insideUnit(child: ts.JsxExpression | ts.JsxText): boolean {
+  // a string child of a `Facts` run (its fragments opened, as the run opens them) is drawn by the
+  // helper, its units held (lane C6's fix round)
+  for (let n: ts.Node | undefined = child.parent; n; n = n.parent) {
+    if (ts.isJsxFragment(n) || ts.isJsxExpression(n) || ts.isParenthesizedExpression(n)) continue;
+    if (ts.isBinaryExpression(n) || ts.isConditionalExpression(n)) continue;
+    if (ts.isJsxElement(n)) {
+      const tag = n.openingElement.tagName.getText();
+      if (tag === 'Fragment') continue;
+      if (tag === 'Facts') return true;
+    }
+    break;
+  }
   for (let n: ts.Node | undefined = child.parent; n; n = n.parent) {
     if (ts.isJsxElement(n)) {
       const el = n.openingElement;

@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -199,7 +200,7 @@ describe('Network page hero (hierarchy v3 R11, R13; lane N, N1)', () => {
     expect(h1).toHaveClass('text-index', 'text-text-bright');
     // The round's age sits on the title row; the round's number is the round's figures'
     // ("Latest round #97"), not said again here (re-pinned on purpose (polish lane H, 2.3))
-    const round = within(hero).getByText(/^updated /);
+    const round = within(hero).getByText(fullText(/^updated /));
     expect(round).not.toHaveTextContent('#97');
     // Re-pinned on purpose (P4 topics, the ink-role gate's work list): the round and its age are
     // values, in the reading ink (it was text-text-dim)
@@ -306,8 +307,27 @@ describe('Network page hero (hierarchy v3 R11, R13; lane N, N1)', () => {
     expect(inkOf(dials.firstElementChild!)).toBe(READING);
     expect(inkOf(dials.lastElementChild!)).toBe('text-text-dim');
     // The sub-notes are inline and dim, not a second line of figures.
-    for (const note of Array.from(row.querySelectorAll('dd > span')))
-      expect(note).toHaveClass('text-small', 'text-text-dim');
+    // re-pinned (lane C6's fix round): a figure and its note are one run, the note its last fact;
+    // the figure with no note is one fact, its words in no box (a run a condition may grow keeps
+    // its wrapper, its one item inline)
+    expect([...values[0].querySelectorAll('[data-fact]')].map((f) => f.className)).toEqual(['']);
+    for (const dd of [values[1], values[2]]) {
+      const facts = dd.querySelectorAll(':scope > [data-facts] > [data-fact]');
+      expect(facts[facts.length - 1].firstElementChild).toHaveClass('text-small', 'text-text-dim');
+    }
+    // lane C6's fourth fix round, V7 (the second round's T7 through a prop): the latest round's note
+    // is three facts, each an item of the figure's run in the note's ink, not one run in one styled
+    // span (a box that moved whole: "#488 · / 12-01 12:52 UTC+8 · 2h 4m · 2,216 dials")
+    const round = values[2].querySelectorAll(':scope > [data-facts] > [data-fact]');
+    expect([...round].map((f) => f.textContent!.replace(/\u00a0/g, ' '))).toEqual([
+      '#97 ·',
+      expect.stringMatching(/^\d\d-\d\d \d\d:\d\d UTC\+8 ·$/),
+      '14m ·',
+      '2,345 dials',
+    ]);
+    expect(values[2].querySelector('[data-facts] [data-facts]')).toBeNull();
+    for (const f of [...round].slice(1))
+      expect(f.firstElementChild).toHaveClass('text-small', 'text-text-dim');
     expect(row).not.toHaveTextContent('Reachable now');
     expect(row.querySelector('.uppercase, [class*="rouge"], [class*="negative"]')).toBeNull();
   });
@@ -363,7 +383,7 @@ describe('Network page hero (hierarchy v3 R11, R13; lane N, N1)', () => {
     for (const el of coloured) expect(figure.contains(el) || el === down).toBe(true);
     // Re-pinned on purpose (P4 topics): a round in progress reads as neutral words in the reading
     // ink, as the round and its age before it (it was text-text-dim)
-    const active = within(hero).getByText(/round #98 crawling 40\/181/);
+    const active = within(hero).getByText(fullText(/round #98 crawling 40\/181/));
     expect(active).toHaveClass('text-text');
   });
 });

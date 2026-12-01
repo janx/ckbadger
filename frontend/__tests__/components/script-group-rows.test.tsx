@@ -143,7 +143,7 @@ describe('a lock group’s name is the one decision’s (lane P1 follow-up)', ()
   });
 
   // Fix round, R6: the matrix head's word for such a cell is the bound label, as the home list's
-  // (`xUDT ·\u00a0by\u00a0data2`): the name rule writes `by data2` whole or not at all (it wrote
+  // (`xUDT · by\u00a0data2`): the name rule writes `by data2` whole or not at all (it wrote
   // `xUDT ·…` alone and `UDT · by…`)
   it('heads a typed cell named by another reference with the bound label', () => {
     const xudt = `0x${'50'.repeat(32)}`;
@@ -164,6 +164,6 @@ describe('a lock group’s name is the one decision’s (lane P1 follow-up)', ()
       provisional: false,
       depHref: (i) => `/tx/${tx.hash}#tx-dep-${i}`,
     });
-    expect(outputs[1].top).toBe('xUDT ·\u00a0by\u00a0data2');
+    expect(outputs[1].top).toBe('xUDT · by\u00a0data2');
   });
 });

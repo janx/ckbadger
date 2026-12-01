@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { unitNode } from '@/components/ui/units';
 import { Dotted } from '@/components/ui/phone-row';
 import { color, type PaletteKey } from '@/lib/palette';
 import { cn } from '@/lib/utils';
@@ -102,12 +103,14 @@ export function StatusStrip({ label, facts, className }: StatusStripProps) {
                       {fact.value}
                     </span>
                   ) : (
-                    <span key="value">{fact.value}</span>
+                    // a value handed as a string of facts is drawn by the helper (lane C6's fix
+                    // round: an uncle's epoch, "15,369 · 757 / 1,359", was drawn raw)
+                    <span key="value">{unitNode(fact.value)}</span>
                   ),
                   // a note: quiet, a step under the value (R3)
                   ...notes.map((note, i) => (
                     <span key={`note-${i}`} className="text-text-dim text-small">
-                      {note}
+                      {unitNode(note)}
                     </span>
                   )),
                 ]}

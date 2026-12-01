@@ -311,7 +311,7 @@ describe('CellTransactions', () => {
     // the spending transaction's lock group and its type group both read witness 0
     await waitFor(() =>
       expect(
-        rows(spent).filter((r) => /#0 · opaque bytes, 42\sB/.test(r.textContent!))
+        rows(spent).filter((r) => /#0\s· opaque bytes, 42\sB/.test(r.textContent!))
       ).toHaveLength(2)
     );
     // the creating cellbase runs none of its groups: its outputs' lock group and its Type ID group
@@ -342,7 +342,7 @@ describe('CellTransactions', () => {
     await waitFor(() =>
       expect(
         Array.from(document.querySelectorAll('[data-group-row]')).filter((r) =>
-          /#0 · opaque bytes, 42\sB/.test(r.textContent!)
+          /#0\s· opaque bytes, 42\sB/.test(r.textContent!)
         )
       ).toHaveLength(4)
     );

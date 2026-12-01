@@ -5,8 +5,11 @@ import {
   FiberPartiesNote,
   FiberNetworkPicture,
   FiberNetworkReading,
+  fiberReadoutLine,
   useFiberGraphPin,
 } from '@/components/fiber/fiber-network-graph';
+import { fiberGraphData as graphData, pairKey } from '@/lib/fiber-network-model';
+import { roomFor, roomOf } from '@/__tests__/utils/readout-room';
 import network from '../fixtures/fiber-network.json';
 import mainnet from '../fixtures/fiber-network-mainnet.json';
 import type { FiberNetwork } from '@/lib/api';
@@ -56,6 +59,25 @@ describe('FiberNetworkGraph', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  // lane C6's second fix round, L2 (the lead's error in the first fix brief, "no readout's box grows
+  // after paint"): this readout's room at rest is main's, its idle line's alone, so a phone shows no
+  // hole under one line of words (29 → 184.5 px); a tap may grow it, and the choice goes to the owner
+  it('keeps its idle line’s room alone at rest, as main does (L2)', () => {
+    const net = mainnet as FiberNetwork;
+    render(<Graph network={net} />);
+    const data = graphData(net);
+    const all = (size: 'row' | 'tight') => [
+      ...data.parties.map((p) =>
+        fiberReadoutLine(data, { kind: 'node', id: p.lockScriptHash }, size)
+      ),
+      ...data.pairs.map((p) => fiberReadoutLine(data, { kind: 'edge', id: pairKey(p) }, size)),
+    ];
+    expect(all('row').length).toBeGreaterThan(1);
+    expect(roomOf(readout())).toEqual(
+      roomFor(['a party’s channels and partners, or a pair’s channels'])
+    );
   });
 
   it('draws the network with its name inside the plot and the board’s legend at its top right (FF-F1, R13)', () => {
@@ -168,9 +190,9 @@ describe('FiberNetworkGraph', () => {
     expect(node('kdeakp')).toHaveAttribute('data-lit', 'false');
     expect(node('kdeakp')).toHaveAttribute('opacity', '0.18');
     expect(within(panel()).getByRole('link', { name: /ppedrr$/ })).toBeInTheDocument();
-    expect(within(panel()).getByText(/with 1 party/)).toBeInTheDocument();
+    expect(within(panel()).getByText(fullText(/with 1 party/))).toBeInTheDocument();
     // R2b-b: the party's own state counts, first channel and lock name (FF-F3)
-    expect(within(panel()).getByText(/^Default Lock · lock hash/)).toBeInTheDocument();
+    expect(within(panel()).getByText(fullText(/^Default Lock · lock hash/))).toBeInTheDocument();
     for (const label of ['closed together', 'force-closed', 'first channel'])
       expect(within(card()).getByText(label)).toBeInTheDocument();
     // the legend stays while a party is shown
@@ -200,7 +222,7 @@ describe('FiberNetworkGraph', () => {
     render(<Graph network={net} />);
     fireEvent.mouseEnter(node(byData.slice(-6)));
     expect(
-      within(panel()).getByText(/^lock 0x9bd7e06f…a3cce8 by data · lock hash/)
+      within(panel()).getByText(fullText(/^lock 0x9bd7e06f…a3cce8 by data · lock hash/))
     ).toBeInTheDocument();
     expect(panel()).not.toHaveTextContent(/Default Lock/);
   });
@@ -212,7 +234,7 @@ describe('FiberNetworkGraph', () => {
     party.lockScriptName = null;
     render(<Graph network={net} />);
     fireEvent.mouseEnter(node(party.lockScriptHash.slice(-6)));
-    expect(within(panel()).getByText(/^not indexed · lock hash/)).toBeInTheDocument();
+    expect(within(panel()).getByText(fullText(/^not indexed · lock hash/))).toBeInTheDocument();
   });
 
   it('a pair shows open CKB with its unit, lifetime, and block range with separators (FF-F3, FF-F7)', () => {
@@ -228,11 +250,11 @@ describe('FiberNetworkGraph', () => {
       Array.from(p.querySelectorAll('[data-ckb-amount]')).map((el) => el.textContent)
       // a stat in the summary form (readability R5, re-pinned on purpose: was "3,000.00000000 CKB")
     ).toContain('3,000 CKB');
-    expect(within(p).getByText('0 settled · 0 not yet')).toBeInTheDocument();
+    expect(within(p).getByText(fullText('0 settled · 0 not yet'))).toBeInTheDocument();
     expect(within(p).getByText('1m 40s')).toBeInTheDocument();
     expect(within(p).getAllByRole('link', { name: '#10' })).toHaveLength(2);
     // R2b-b: first · last opening dates beside the blocks (FF-F3)
-    expect(within(p).getByText('2023-11-15 · 2023-11-15')).toBeInTheDocument();
+    expect(within(p).getByText(fullText('2023-11-15 · 2023-11-15'))).toBeInTheDocument();
     // the selected pair stays jade/grey as drawn, never repainted grey at 4 px (FF-F7)
     const selected = container.querySelector('[data-edge][data-lit="true"]')!;
     expect(selected.querySelector('[stroke-width="4"]')).toBeNull();

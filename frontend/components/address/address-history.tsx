@@ -62,6 +62,7 @@ import {
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { NoBreak } from '@/components/ui/no-break';
 import { Utc8Date } from '@/components/ui/utc8-date';
+import { Facts, Separator } from '@/components/ui/units';
 
 interface AddressActivityProps {
   activity: Activity;
@@ -135,10 +136,11 @@ function objectHeadline(
   return names.size === 1 && collection
     ? {
         node: (
-          <>
+          <Facts>
             {movement}
-            <span className="text-text font-normal"> · {collection}</span>
-          </>
+            <Separator mark={<span className="text-text font-normal">·</span>} />
+            <span className="text-text font-normal">{collection}</span>
+          </Facts>
         ),
         text: `${movement} · ${collection}`,
       }
@@ -454,17 +456,16 @@ function AddressTxPhoneRow({ tx, wide }: { tx: AddressTransaction; wide: boolean
   // them; "this device's clock is behind" in the wait's place is words and breaks between them
   const where =
     tx.blockNumber === null ? (
-      <>
+      <Facts>
         {tx.poolStatus ? poolStatusLabel(tx.poolStatus) : 'Unconfirmed'}
         {tx.timeAddedToPool && (
           <>
-            {' · '}
-            <TimeInPool since={tx.timeAddedToPool} />
+            <Separator /> <TimeInPool since={tx.timeAddedToPool} />
           </>
         )}
-      </>
+      </Facts>
     ) : (
-      <>
+      <Facts>
         <NoBreak>
           <Link href={`/blocks/${tx.blockNumber}`} look="inline">
             {formatBlockNumber(tx.blockNumber)}
@@ -472,11 +473,10 @@ function AddressTxPhoneRow({ tx, wide }: { tx: AddressTransaction; wide: boolean
         </NoBreak>
         {tx.timestamp !== null && (
           <>
-            {' · '}
-            <Utc8Date timestamp={tx.timestamp} />
+            <Separator /> <Utc8Date timestamp={tx.timestamp} />
           </>
         )}
-      </>
+      </Facts>
     );
   // the notice draws nothing for an interpretation it has no reason to name: then it is no part
   const partial =

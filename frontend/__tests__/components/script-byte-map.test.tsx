@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@/__tests__/utils/test-utils';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
@@ -28,7 +29,7 @@ describe('ScriptByteMap', () => {
       />
     );
     expect(
-      screen.getByText('Script · 53 occupied bytes in every cell it locks')
+      screen.getByText(fullText('Script · 53 occupied bytes in every cell it locks'))
     ).toBeInTheDocument();
     const parts = [...container.querySelectorAll<HTMLElement>('[data-segment]')];
     expect(parts.map((p) => [p.dataset.segment, p.textContent])).toEqual([
@@ -72,6 +73,20 @@ describe('ScriptByteMap', () => {
     );
   });
 
+  // lane C6's third fix round, L4: a note on the args is a sentence (the token page's "Not
+  // established. This token’s type script does not name an owner lock …"): prose, the run's last
+  // item (`ProseFact`), so it flows after the args as main's did, no box moving it whole
+  it('draws the args note as prose, flowing after the args', () => {
+    const note =
+      'Not established. This token’s type script does not name an owner lock CKBadger can prove mints it.';
+    render(<ScriptByteMap kind="type" script={DEFAULT_LOCK} href="/x" argsNote={note} />);
+    const args = screen.getByText('args').nextElementSibling!;
+    expect(args).toHaveTextContent(`${DEFAULT_LOCK.args} · ${note}`);
+    const facts = args.querySelectorAll('[data-fact]');
+    expect(facts[facts.length - 1]).toHaveAttribute('data-prose');
+    expect(facts[facts.length - 1].textContent).toBe(note);
+  });
+
   it('words every hash type and fails fast on one it does not know', () => {
     render(
       <ScriptByteMap
@@ -81,7 +96,7 @@ describe('ScriptByteMap', () => {
       />
     );
     expect(
-      screen.getByText('Script · 33 occupied bytes in every cell it types')
+      screen.getByText(fullText('Script · 33 occupied bytes in every cell it types'))
     ).toBeInTheDocument();
     expect(screen.getByText('hash_type').nextElementSibling).toHaveTextContent(
       'data1 (0x02) · the code is found by its data hash and runs on CKB-VM version 1; it cannot change'
@@ -102,7 +117,9 @@ describe('ScriptByteMap', () => {
     expect(
       [...container.querySelectorAll<HTMLElement>('[data-segment]')].map((p) => p.dataset.segment)
     ).toEqual(['code_hash', 'hash_type']);
-    expect(screen.getByText('Script · 33 bytes, then the args each cell sets')).toBeInTheDocument();
+    expect(
+      screen.getByText(fullText('Script · 33 bytes, then the args each cell sets'))
+    ).toBeInTheDocument();
     expect(screen.queryByLabelText('lock script parts')).toBeNull();
   });
 });

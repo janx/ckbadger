@@ -1,3 +1,4 @@
+import { looseMarks } from '@/__tests__/utils/held-marks';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@/__tests__/utils/test-utils';
 import { stubChartWidth, stubPointerEvents } from '@/__tests__/utils/chart-width';
@@ -124,11 +125,15 @@ function expectedReading(page: Page, c: number, columns: number): string {
   const least = order[0].i;
   const greatest = order.filter((o) => o.v === order[order.length - 1].v)[0].i;
   const median = order[Math.ceil(order.length / 2) - 1].i;
+  // re-pinned (wave A's ask 5): the marks written with plain spaces and held where the reading is
+  // drawn (unitText); compared with every no-break space read as a space, as unitText draws a count's
   return [
-    `${day(days[0])}${NBSP}– ${day(days[days.length - 1])}${NBSP}· ${formatCount(days.length, 'day')}`,
-    `${write(least)}${NBSP}– ${write(greatest)}${unit}`,
+    `${day(days[0])} – ${day(days[days.length - 1])} · ${formatCount(days.length, 'day')}`,
+    `${write(least)} – ${write(greatest)}${unit}`,
     `median ${write(median)}${unit}`,
-  ].join(`${NBSP}· `);
+  ]
+    .join(' · ')
+    .replace(/\u00a0/g, ' ');
 }
 
 describe('the three daily pages, by column where every column holds four days (lane B6)', () => {
@@ -189,10 +194,12 @@ describe('the three daily pages, by column where every column holds four days (l
       const right = Number(svg.getAttribute('width')) - 10;
       for (const c of [0, 100, columns - 1]) {
         fireEvent.pointerMove(svg, { clientX: left + ((c + 0.5) * (right - left)) / columns });
-        expect(
-          readout.querySelector('[data-column-reading]')!.textContent,
-          `${page.slug} ${c}`
-        ).toBe(expectedReading(page, c, columns));
+        const reading = readout.querySelector('[data-column-reading]')!;
+        expect(reading.textContent!.replace(/\u00a0/g, ' '), `${page.slug} ${c}`).toBe(
+          expectedReading(page, c, columns)
+        );
+        // no mark a wrapped line could open with: each held to the word before it
+        expect(looseMarks(reading), `${page.slug} ${c}`).toEqual([]);
       }
       fireEvent.pointerLeave(svg);
       unmount();

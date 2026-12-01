@@ -23,6 +23,7 @@ import { getScriptDetailHref } from '@/lib/detail-routes';
 import { lockArgsLine } from '@/lib/lock-args';
 import { shortenHash, type ShortSize } from '@/lib/shorten';
 import { TYPE_ID_CODE_HASH } from '@/lib/tx-continuity';
+import { Facts, Separator } from '@/components/ui/units';
 
 /**
  * A transaction's script groups as rows (Main.dc.html Script groups; lane D3: one wording on the
@@ -259,13 +260,15 @@ export function scriptGroupRows(
             attachedDeps.map(({ d, i }) => (
               // the dep and its cell are links, the reading ink (R3); "not run here" a note
               <span key={i} className="text-text-dim block">
-                <span className="text-text">
-                  <Link href={depHref(i)} look="inline">
-                    code
-                  </Link>{' '}
-                  {depCell(d, size)}
-                </span>{' '}
-                · not run here
+                <Facts>
+                  <span className="text-text">
+                    <Link href={depHref(i)} look="inline">
+                      code
+                    </Link>{' '}
+                    {depCell(d, size)}
+                  </span>
+                  <Separator /> not run here
+                </Facts>
               </span>
             ))
           ) : null

@@ -8,8 +8,10 @@ import {
   layoutCountryClusters,
   mapCounts,
   NetworkMapNotes,
+  peerLine,
   rankCountries,
 } from '@/app/network/network-map';
+import { roomFor, roomOf } from '@/__tests__/utils/readout-room';
 import { NetworkMapView } from '@/__tests__/utils/network-map-view';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
 import { SVG_TEXT } from '@/lib/chart-type';
@@ -224,6 +226,25 @@ describe('NetworkMap: the countries ranked beside the map (readability P4)', () 
       // re-pinned on purpose (polish lane H fix round, READ-F F8): no "every verified node" beside the caption that says it
       /^in 5 countries, 2 with no country known/
     );
+  });
+
+  // lane C6's second fix round, L2 (the lead's error in the first fix brief, "no readout's box grows
+  // after paint"): this readout's room at rest is main's, its idle line's alone, so a phone shows no
+  // hole under one line of words (29 → 184.5 px); a tap may grow it, and the choice goes to the owner
+  it('keeps its idle line’s room alone at rest, as main does (L2)', async () => {
+    server.use(http.get('/api/:network/v1/network/map', () => HttpResponse.json(mapOf(points))));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <NetworkMapView neverVerified={0} />
+      </QueryClientProvider>
+    );
+    const readout = await screen.findByRole('status', { name: 'Node readout' });
+    expect(points.length).toBeGreaterThan(1);
+    // the idle words' room alone, pinned as the other two L2 readouts pin theirs (lane C6's third
+    // fix round): never a node's reading
+    expect(roomOf(readout)).toEqual(roomFor(['in 5 countries']));
+    expect(roomOf(readout)).not.toEqual(expect.arrayContaining(roomFor(points.map(peerLine))));
   });
 
   it('ranks the countries by their nodes, then by their code', () => {

@@ -43,6 +43,7 @@ import { PHONE_PART_GAP_PX, columnPx, fontPx, phoneHead, textPx } from '@/lib/ty
 import { SHORT_FORMS } from '@/lib/shorten';
 import { WIDEST_TOKEN_HOLDER_RANK, WIDEST_TOKEN_HOLDERS, shortChars } from '@/lib/list-bounds';
 import { PartReadBoundary, PartReadError, readPart } from '@/components/read-failure';
+import { HeldMark } from '@/components/ui/units';
 
 // Table-rows round, lane L2-4: the holder tables on the row rules — one 41 px line, the bar an
 // 8 px AlignedBar on the table's own scale, what left the row in its title.
@@ -93,7 +94,8 @@ function BucketRange({
     <>Under {bound(upperBound)}</>
   ) : (
     <>
-      {bound(lowerBound)} – under {bound(upperBound)}
+      {bound(lowerBound)}
+      <HeldMark mark="–" /> under {bound(upperBound)}
     </>
   );
 }

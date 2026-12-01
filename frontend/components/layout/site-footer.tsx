@@ -6,6 +6,7 @@ import { localZone } from '@/lib/clock';
 import { releaseOf, resolveBuildVersion } from '@/lib/runtime-config';
 import { openKeyboardShortcuts } from '@/lib/search-focus';
 import { cn } from '@/lib/utils';
+import { Dotted } from '@/components/ui/phone-row';
 
 /** A footer entry: the nav's lowercase (U-01), by CSS, the label as written. */
 const LINK = 'text-text hover:text-jade py-1 lowercase transition-colors';
@@ -63,11 +64,10 @@ export function SiteFooter() {
   );
 }
 
-/** A token of the row: its "·", then its words, never broken inside. */
+/** A token of the row: its words, never broken inside. */
 function Token({ name, title, children }: { name: string; title?: string; children: string }) {
   return (
     <span data-token={name} className="whitespace-nowrap">
-      <span aria-hidden="true">{'· '}</span>
       <span data-text="" title={title}>
         {children}
       </span>
@@ -82,24 +82,27 @@ function Token({ name, title, children }: { name: string; title?: string; childr
  * title), the zone the clock's (localZone). Quiet text in the footer's lowercase, on a line of its
  * own: at 360 the links take two lines (274.0 and 281.8 of 328 px at 7.8 px a character) and this
  * one, "ckbadger 0.8.2 · asia/shanghai", 234.0. It breaks only between its two tokens (a zone of
- * more than 25 characters at 360): the row is drawn 2ch to the left in a box that clips its left
- * edge only, 0.75ch out as the separated list's (clip-path, never overflow-hidden, which would also
- * cut a token on the right), so the "·" leading the first token of each line is never seen and the
- * others read "a · b".
+ * more than 25 characters at 360): the one separated list (`Dotted`), whose "·" keeps with the
+ * release (wave A's ask 5: no line begins with a separator).
  */
 function ReleaseAndZone() {
   const build = resolveBuildVersion();
   // no zone where Intl gives none: the release stands alone
   const zone = localZone();
   return (
-    <p
-      data-testid="footer-about"
-      className="text-text m-0 min-w-0 basis-full lowercase [clip-path:inset(-1em_-100vw_-1em_-0.75ch)] md:hidden"
-    >
-      <span className="-ml-[2ch] flex flex-wrap gap-x-[1ch]">
-        <Token name="release" title={`ckbadger ${build}`}>{`ckbadger ${releaseOf(build)}`}</Token>
-        {zone !== null && <Token name="zone">{zone}</Token>}
-      </span>
+    <p data-testid="footer-about" className="text-text m-0 min-w-0 basis-full lowercase md:hidden">
+      <Dotted
+        parts={[
+          <Token key="release" name="release" title={`ckbadger ${build}`}>
+            {`ckbadger ${releaseOf(build)}`}
+          </Token>,
+          zone !== null && (
+            <Token key="zone" name="zone">
+              {zone}
+            </Token>
+          ),
+        ]}
+      />
     </p>
   );
 }

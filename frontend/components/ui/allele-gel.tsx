@@ -16,7 +16,7 @@ import { color, inkOnColours, overGround, type PaletteKey, type ThemeName } from
 import { useScanFill } from '@/components/ui/scan-fill';
 import { useTheme } from '@/hooks/useTheme';
 import { formatCount, countNoun } from '@/lib/format-count';
-import { unitText } from '@/components/ui/units';
+import { Facts, factList, Separator, unitText, ProseFact } from '@/components/ui/units';
 import {
   ALLELE_GEL,
   alleleGelLayout,
@@ -460,20 +460,33 @@ function Gel({
           pinned={readout.showingPin}
           idle={idle ?? tapOrHover('a band.', { capital: true })}
         >
-          {readLane && readBand ? (
-            <TraitText
-              text={`${labelOf(readLane.gene)} · ${readBand.label} · ${readBand.count.toLocaleString('en-US')} of ${formatCount(total, 'object')}`}
-            />
-          ) : null}
+          {readLane && readBand
+            ? // each fact whole with the dot that closes it (lane C6's fix round, item 1)
+              factList([
+                <TraitText key="gene" text={labelOf(readLane.gene)} />,
+                <TraitText key="band" text={readBand.label} />,
+                <TraitText
+                  key="count"
+                  text={`${readBand.count.toLocaleString('en-US')} of ${formatCount(total, 'object')}`}
+                />,
+              ])
+            : null}
         </ReadoutRow>
       </div>
       {/* Visual pass: as SVG text this line was clipped once a gel had 16 lanes; it wraps here. */}
       <p className="text-text-dim text-meta max-w-measure mt-1">
-        {/* the share of all objects where their count is the page's figure (polish lane H,
+        <Facts>
+          {/* the share of all objects where their count is the page's figure (polish lane H,
             2.3), else of the base it counts, named (fix round, READ-F F4) */}
-        variants per gene ↑ · one lane per gene, in DNA order · band thickness = share of{' '}
-        {figure === total ? 'all objects' : unitText(`the ${formatCount(total, 'DOB object')}`)},
-        common at the top, rare below
+          variants per gene ↑<Separator /> one lane per gene, in DNA order
+          <Separator />{' '}
+          {/* prose: flows as a paragraph, its dot held to its last word (lane C6's second fix round, T3) */}
+          <ProseFact>
+            band thickness = share of{' '}
+            {figure === total ? 'all objects' : unitText(`the ${formatCount(total, 'DOB object')}`)}
+            , common at the top, rare below
+          </ProseFact>
+        </Facts>
       </p>
     </>
   );
@@ -569,7 +582,10 @@ function GeneList({
                 </button>
                 {marks.map((m) => (
                   <span key={m.key} className="text-text-dim text-meta block">
-                    ▸ {m.label}: {m.band.label} · {of(m.band.count)}
+                    <Facts>
+                      ▸ {m.label}: {m.band.label}
+                      <Separator /> {of(m.band.count)}
+                    </Facts>
                   </span>
                 ))}
                 {expanded && (
@@ -586,7 +602,10 @@ function GeneList({
                               selected[lane.gene] === b.value ? 'text-text-bright' : 'text-aqua'
                             )}
                           >
-                            <TraitText text={b.label} /> · {of(b.count)}
+                            <Facts>
+                              <TraitText text={b.label} />
+                              <Separator /> {of(b.count)}
+                            </Facts>
                           </button>
                         ) : (
                           <TraitText text={`${b.label} · ${of(b.count)}`} />
@@ -622,9 +641,12 @@ function GeneList({
         </button>
       )}
       <p className="text-text-dim text-meta max-w-measure mt-1">
-        genes ranked by how many variants they have · most common = how many of all{' '}
-        {unitText(formatCount(total, 'object'))} carry the commonest variant · open a gene for every
-        variant
+        <Facts>
+          genes ranked by how many variants they have
+          <Separator /> most common = how many of all {unitText(formatCount(total, 'object'))} carry
+          the commonest variant
+          <Separator /> open a gene for every variant
+        </Facts>
       </p>
     </div>
   );

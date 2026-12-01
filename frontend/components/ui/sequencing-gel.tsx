@@ -20,7 +20,7 @@ import { ReadoutRow } from '@/components/ui/readout-row';
 import { cn } from '@/lib/utils';
 import { tapOrHover } from '@/components/ui/tap-or-hover-hint';
 import { formatCount } from '@/lib/format-count';
-import { unitText } from '@/components/ui/units';
+import { Facts, factList, Separator, unitText } from '@/components/ui/units';
 import { SVG_TEXT, centreShift, lineAscentPx } from '@/lib/chart-type';
 import {
   columnPx,
@@ -224,27 +224,35 @@ export function SequencingGel({ layout, subject, active, onActive, idle }: Seque
         />
       )}
       <p className="text-text-dim text-meta max-w-measure">
-        read top to bottom: each band is one hex digit in the lane of its value · {n} digits ={' '}
-        {unitText(formatCount(bytes.length, 'byte'))}
-        {form === 'narrow' ? ' · dashed rules mark the gene boundaries' : ''}
-        {lanes !== null && lanes.perRow < 16 && (
-          <>
-            {' '}
-            · the {unitText(formatCount(16, 'lane'))} in{' '}
-            {unitText(formatCount(16 / lanes.perRow, 'row'))} of {lanes.perRow}
-          </>
-        )}
+        <Facts>
+          read top to bottom: each band is one hex digit in the lane of its value
+          <Separator /> {n} digits = {unitText(formatCount(bytes.length, 'byte'))}
+          {form === 'narrow' ? ' · dashed rules mark the gene boundaries' : ''}
+          {lanes !== null && lanes.perRow < 16 && (
+            <>
+              <Separator /> the {unitText(formatCount(16, 'lane'))} in{' '}
+              {unitText(formatCount(16 / lanes.perRow, 'row'))} of {lanes.perRow}
+            </>
+          )}
+        </Facts>
       </p>
       <ReadoutRow
         label="Gene readout"
         pinned={lit !== null && lit === readout.pinned}
         idle={idle ?? tapOrHover('a gene.', { capital: true })}
       >
-        {gene ? (
-          <TraitText
-            text={`${gene.name} · ${bytesOf(gene)} · ${gene.rule} · ${shortenHash(gene.raw, 'tight')} → ${valueOf(gene)}`}
-          />
-        ) : null}
+        {gene
+          ? // each fact whole with the dot that closes it (lane C6's fix round, item 1)
+            factList([
+              <TraitText key="name" text={gene.name} />,
+              <TraitText key="bytes" text={bytesOf(gene)} />,
+              <TraitText key="rule" text={gene.rule} />,
+              <TraitText
+                key="value"
+                text={`${shortenHash(gene.raw, 'tight')} → ${valueOf(gene)}`}
+              />,
+            ])
+          : null}
       </ReadoutRow>
     </div>
   );
@@ -704,7 +712,10 @@ function NarrowGel({
                   </span>
                 ) : (
                   <span className="text-text-dim text-meta text-right">
-                    {bytesOf(g)} · {g.rule}
+                    <Facts>
+                      {bytesOf(g)}
+                      <Separator /> {g.rule}
+                    </Facts>
                   </span>
                 )}
                 {reading}

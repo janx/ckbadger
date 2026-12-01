@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { render, screen, fireEvent, within } from '@/__tests__/utils/test-utils';
 import { CapacityHistory } from '@/components/asset/capacity-history';
 import type { AssetCapacityHistory } from '@/lib/api';
@@ -209,9 +210,15 @@ it('says why a collection has no weekly transfers instead of drawing an empty ch
       weekly={{ unavailable: 'Weekly transfer totals are not indexed for identity collections' }}
     />
   );
+  // re-pinned exactly (lane C6's fix round): the reason is the week line's first fact, its dot
+  // closing it before the peak's
   expect(
-    screen.getByText('Weekly transfer totals are not indexed for identity collections')
-  ).toBeInTheDocument();
+    screen.getByText(
+      fullText(
+        'Weekly transfer totals are not indexed for identity collections · peak 100 CKB on 2023-11-14'
+      )
+    )
+  ).toHaveAttribute('data-role', 'readout-week');
   expect(screen.queryByText('No completed weekly total for this day')).not.toBeInTheDocument();
   expect(screen.queryByRole('img', { name: 'Transfers per week, transfers' })).toBeNull();
 });

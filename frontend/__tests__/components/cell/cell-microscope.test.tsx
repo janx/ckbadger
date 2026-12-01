@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { stubChartWidth } from '@/__tests__/utils/chart-width';
@@ -279,7 +280,7 @@ it('shows NOBITS as memory only and current references as current evidence', () 
   } as Cell;
   render(<CodeCellBoard cell={codeCell} />);
   // a data1 reference to another binary is listed with its live users, never as these bytes'
-  expect(screen.getByText(/· 9 live cells/)).toBeInTheDocument();
+  expect(screen.getByText(fullText(/· 9 live cells/))).toBeInTheDocument();
   expect(screen.getByTestId('code-by-data-hash')).toHaveTextContent(
     '0 live cells pin this exact binary'
   );
@@ -367,7 +368,7 @@ it('links actual same-transaction Type ID upgrades without treating unchanged by
   } as Cell;
   render(<CodeCellBoard cell={codeCell} />);
   expect(screen.getByText(/same binary/)).toBeInTheDocument();
-  expect(screen.getByText(/Version 5 · these bytes/)).toBeInTheDocument();
+  expect(screen.getByText(fullText(/Version 5 · these bytes/))).toBeInTheDocument();
   expect(screen.getByRole('link', { name: /Input/ })).toHaveAttribute(
     'href',
     `/mainnet/cell/${previous}-3`

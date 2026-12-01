@@ -253,8 +253,54 @@ The 640–767 band has one content width to design for. Below 640 the container 
   object's number after its name (`Nervape #2,730`, `numberedObjectName`'s no-break space) is one
   unit with the name's last character: the line breaks before that character at the latest, never
   before the `#` or inside the number, however long the name's last word. A
-  separator dot never ends a line: the break falls before it, the dot held to what follows it
-  (`unitText` in a string, `Separated` before an element, `Dotted` in a list). A way onward is one
+  separator keeps with the word before it (the owner's ruling of 2026-11-30, wave A's ask 5): in
+  running text and readouts no line begins with "·", a range's "–", a pair's or a path's "/" or a
+  count of alike ("×3"). Where the helper draws the words (`unitText` and the runs, in
+  `components/ui/units.tsx`), the mark and the space before it are held to the last character
+  before them (inside a unit, after a count's noun). After a page's element (a link, a button, an
+  amount), which the helper never draws into, the mark is a box of no width after the element,
+  its words shown into 2ch of room the item's box keeps on its right; where the item flows as
+  words, a short element and its mark are a box of their own with that room, and a long one (40
+  or more of the words the helper counts in it), whatever its type, keeps its last six characters,
+  the space and the mark as one piece no line breaks: its words before them wrap as they would
+  (anywhere, where they break anywhere), an atomic box is at most its line less the mark's room,
+  and its text and its name are its own; a long one whose words are not its own children's last
+  string (a run of its own) is a box of its own with that room. A run nested at an item's end and
+  a label held to its value (`labelled`) take the mark into their own last box, after their last
+  word. What follows from it: a separated run breaks BETWEEN
+  its items. A fact shorter than 40 characters with its dot (what the line of a 360 px page holds
+  at 14 px: 328 px at 0.6 em a glyph) is one box, whole wherever it fits its line; a longer one
+  flows as words do, its dot held to its last character (the lead's amendment of board 18: a box
+  wider than its line moved to a line of its own and left a short line before it). The helper
+  counts strings, the strings an element is given as its children, the counts it draws itself
+  (`NoteCount`, and the count a string is drawn with) and a shortened id (`ShortId`, by the function that shortens it); a fact whose
+  words it cannot count (an amount, a block link) stays a box unless what it can count is already
+  that long, or its call site says it is long (`LongFact`); prose (`ProseFact`) always flows. A label and its value given as one (`labelled`, a pair) are held by
+  a box of their own; no hold is guessed from a string's figures. An item a condition leaves out
+  is dropped with its mark; an empty value keeps its dot. The helper takes items: a string of
+  facts joined by " · " (`unitText`), a run written as JSX with `<Separator />` between its items
+  (`Facts`), a list (`factList`); a run never stands as loose flex or grid children. A separated
+  list laid out as a flex row (`Dotted`, `components/ui/phone-row.tsx`, PA-25, the owner's
+  choice on board 17) keeps its separator hung before each item, clipped where the item starts a
+  row, so no row of a list begins with a dot. What is guaranteed: where the helper draws a mark
+  (its runs, `unitText`, `factList`), no line begins with it, none holds only it, and it stands
+  beside the word it closes (measured at every width from 320 to 480 px and every eighth to 1440
+  px, every tier open, on the pages that draw an element breaking anywhere before a mark), but for
+  one form by design: an empty value first in its run keeps its dot at the run's start. No short
+  fact that fits its line is broken. What the helper does not draw it does not hold: the " · " in
+  a protocol action's label (`activityHeadline`) drawn raw on /transactions (the pool's phone row
+  and table column, the committed list's phone row) and in a transaction page's heading, the
+  pending pool's hand-placed "· 32s ago" in its status, and the Spore object feed's label "Object ·
+  cell after" (main's, each a dot after its line's or its item's first word: none opened a line at
+  any eighth width from 320 to 1440 px in the reader's sweep). Where a line ends is the browser's
+  to choose (`text-wrap: pretty` may end a line with a dot where what follows would also have
+  fitted). Where a line never wraps and an ellipsis cuts it (`.truncate`), the items are text; an
+  item's box is as wide as its words, so in a line that never wraps it overflows as text would,
+  never under the next item. The room a readout keeps under its readings is the readings drawn by
+  the same function, their words as generated content (`factGhost`), short and long facts alike.
+  The site's own SVG wrapper (`wrapWords`, `lib/chart-type.ts`: a plot's name, a cap note) keeps
+  the same rule: the mark with the word before it, an item whole where it fits; an
+  SVG text the site does not wrap stays on its one line. A way onward is one
   unit of its line where the line holds it, wrapping between its words only where it is wider. A
   full id in a page's head (a name plate, an asset's id under its title) stands on one line where
   the measured line holds it, else in equal lines, each one unit (a hash as `0x` and 32 digits,

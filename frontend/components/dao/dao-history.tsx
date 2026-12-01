@@ -605,7 +605,8 @@ function WeeklyPanel({ series, pin }: { series: HistorySeries; pin: PinnedReadou
               >
                 {name}
                 {inline ? (
-                  <tspan data-role="scale-note">{`\u00a0·\u00a0${note}`}</tspan>
+                  // an SVG text never wraps: plain spaces (its no-break spaces drew the same width)
+                  <tspan data-role="scale-note">{` · ${note}`}</tspan>
                 ) : (
                   <tspan data-role="scale-note" x={8} dy={NOTE_DY}>
                     {note}

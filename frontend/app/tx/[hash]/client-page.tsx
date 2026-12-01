@@ -116,7 +116,7 @@ import { ShortId } from '@/components/ui/short-id';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
 import { Utc8Age, Utc8DateTime } from '@/components/ui/utc8-date';
 import type { StripFact } from '@/components/ui/status-strip';
-import { unitNode, unitText } from '@/components/ui/units';
+import { Facts, Separator, unitNode, unitText } from '@/components/ui/units';
 import { cellLockFacts, lockWords, lockWordsText } from '@/components/ui/lock-kind';
 
 const DeferredCellGraph = dynamic(() => import('@/components/cell-graph'), {
@@ -702,14 +702,23 @@ function WitnessRow({
     >
       <span className="flex w-full flex-wrap justify-between gap-3">
         <span className={selected ? 'text-jade' : 'text-text-bright'}>
-          #{w.index} · {witnessKindLabel(w.kind)}
-          {tx.dotcellNames?.some((name) => name.outputIndex === w.index) && (
-            <span className="text-text-dim ml-2">.cell records</span>
-          )}
+          <Facts>
+            #{w.index}
+            <Separator /> {witnessKindLabel(w.kind)}
+            {tx.dotcellNames?.some((name) => name.outputIndex === w.index) && (
+              <span className="text-text-dim ml-2">.cell records</span>
+            )}
+          </Facts>
         </span>
         <span className="text-text-dim">
-          {unitNode(formatCount(w.size, 'B', 'B'))}
-          {readers.length > 0 && ` · read by ${readers.join(', ')}`}
+          <Facts>
+            {unitNode(formatCount(w.size, 'B', 'B'))}
+            {readers.length > 0 && (
+              <>
+                <Separator /> read by {readers.join(', ')}
+              </>
+            )}
+          </Facts>
         </span>
       </span>
       {fields.length > 0 && (
@@ -810,10 +819,11 @@ function DepRow({
   const serves = names(dep.scriptHashes);
   const attached = names(dep.outputLockScriptHashes);
   const size = (bytes: number) => formatCount(bytes, 'B', 'B');
+  // the code's size, the last fact of the row's run (lane C6's fix round)
   const codeSize =
     dep.depType === 'code'
-      ? ` · ${size(required(dep.resolvedCells[0], dep.outPointTxHash, 'code dep cell').codeSize)}`
-      : '';
+      ? size(required(dep.resolvedCells[0], dep.outPointTxHash, 'code dep cell').codeSize)
+      : null;
   const kind = dep.depType === 'dep_group' ? 'dep group' : 'code';
   return (
     <div
@@ -839,16 +849,22 @@ function DepRow({
         <OutpointIndex index={dep.outPointIndex} />
       </Link>
       <span className="text-text-dim">
-        {serves.length > 0 ? (
-          <>
-            {kind} for <span className="text-text">{serves.join(', ')}</span>
-          </>
-        ) : attached.length > 0 ? (
-          `${kind} of ${attached.join(', ')}, not run here`
-        ) : (
-          `${kind}, not run here`
-        )}
-        {codeSize}
+        <Facts>
+          {serves.length > 0 ? (
+            <>
+              {kind} for <span className="text-text">{serves.join(', ')}</span>
+            </>
+          ) : attached.length > 0 ? (
+            `${kind} of ${attached.join(', ')}, not run here`
+          ) : (
+            `${kind}, not run here`
+          )}
+          {codeSize !== null && (
+            <>
+              <Separator /> {codeSize}
+            </>
+          )}
+        </Facts>
       </span>
       {dep.depType === 'dep_group' && (
         <div className="space-y-1 pl-3 pt-1">
@@ -857,13 +873,16 @@ function DepRow({
             return (
               // a member of the group, its cell and what it serves: values, the reading ink
               <span key={`${cell.txHash}:${cell.index}`} className="text-text block">
-                <Link look="inline" href={`/cell/${cell.txHash}-${cell.index}`}>
-                  ↳ <ShortId value={cell.txHash} kind="hash" size="row" />
-                  <OutpointIndex index={cell.index} />
-                </Link>
-                {memberServes.length > 0
-                  ? ` · ${memberServes.join(', ')} code, ${size(cell.codeSize)}`
-                  : ` · a ${size(cell.codeSize)} cell no script here names`}
+                <Facts>
+                  <Link look="inline" href={`/cell/${cell.txHash}-${cell.index}`}>
+                    ↳ <ShortId value={cell.txHash} kind="hash" size="row" />
+                    <OutpointIndex index={cell.index} />
+                  </Link>
+                  <Separator />{' '}
+                  {memberServes.length > 0
+                    ? `${memberServes.join(', ')} code, ${size(cell.codeSize)}`
+                    : `a ${size(cell.codeSize)} cell no script here names`}
+                </Facts>
               </span>
             );
           })}
@@ -936,8 +955,8 @@ function EmptyWitnesses({ run }: { run: Extract<WitnessItem, { kind: 'run' }> })
 function EvidenceHeading({ title, note }: { title: string; note?: ReactNode }) {
   return (
     <div className="border-row-rule flex flex-wrap items-baseline justify-between gap-2 border-b pb-1.5">
-      <h2 className="text-body text-text font-medium">{title}</h2>
-      {note && <span className="text-text-dim text-small">{note}</span>}
+      <h2 className="text-body text-text font-medium">{unitNode(title)}</h2>
+      {note && <span className="text-text-dim text-small">{unitNode(note)}</span>}
     </div>
   );
 }
@@ -1627,7 +1646,12 @@ export default function TransactionDetailPage() {
       </SectionDisclosure>
       <SectionDisclosure
         form="inner"
-        summary={<>Witness bytes · {tx.witnessesAvailable ? tx.witnesses.length : 'unavailable'}</>}
+        summary={
+          <Facts>
+            Witness bytes
+            <Separator /> {tx.witnessesAvailable ? tx.witnesses.length : 'unavailable'}
+          </Facts>
+        }
       >
         <div className="space-y-2">
           {tx.witnesses.map((w, i) => (
@@ -1638,7 +1662,15 @@ export default function TransactionDetailPage() {
           ))}
         </div>
       </SectionDisclosure>
-      <SectionDisclosure form="inner" summary={<>Header deps · {headerDeps.length}</>}>
+      <SectionDisclosure
+        form="inner"
+        summary={
+          <Facts>
+            Header deps
+            <Separator /> {headerDeps.length}
+          </Facts>
+        }
+      >
         <div className="space-y-2">
           {headerDeps.map((h) => (
             <p key={h.blockHash} className="break-all">
@@ -2053,59 +2085,80 @@ export default function TransactionDetailPage() {
                     />
                   )}
                   <span>
-                    {lifecycle?.proposedIn && (
-                      <>
-                        <Link look="inline" href={`/blocks/${lifecycle.proposedIn.blockNumber}`}>
-                          {formatBlockNumber(lifecycle.proposedIn.blockNumber)}
-                        </Link>{' '}
-                        →{' '}
-                      </>
-                    )}
-                    {tx.blockNumber !== undefined && (
-                      <Link look="inline" href={`/blocks/${tx.blockNumber}`}>
-                        {formatBlockNumber(tx.blockNumber)}
-                      </Link>
-                    )}
-                    {tx.index !== undefined && lifecycle?.commitmentWindow && (
-                      <span className="text-text">
-                        {' '}
-                        · position {tx.index.toLocaleString('en-US')}
-                        {lifecycle.commitmentDistance !== null &&
-                          lifecycle.commitmentDistance !== undefined && (
-                            <>
-                              {' '}
-                              · committed{' '}
-                              {unitNode(formatCount(lifecycle.commitmentDistance, 'block'))} later
-                            </>
-                          )}{' '}
-                        · window{' '}
-                        <NoBreak>
-                          {lifecycle.commitmentWindow.close}–{lifecycle.commitmentWindow.far}
-                        </NoBreak>
-                      </span>
-                    )}
+                    <Facts>
+                      {lifecycle?.proposedIn && (
+                        <>
+                          <Link look="inline" href={`/blocks/${lifecycle.proposedIn.blockNumber}`}>
+                            {formatBlockNumber(lifecycle.proposedIn.blockNumber)}
+                          </Link>{' '}
+                          →{' '}
+                        </>
+                      )}
+                      {tx.blockNumber !== undefined && (
+                        <Link look="inline" href={`/blocks/${tx.blockNumber}`}>
+                          {formatBlockNumber(tx.blockNumber)}
+                        </Link>
+                      )}
+                      {tx.index !== undefined && lifecycle?.commitmentWindow && (
+                        <>
+                          <Separator mark={<span className="text-text">·</span>} />{' '}
+                          {/* each fact an item of the line's run, in its own ink (lane C6's second
+                              fix round, T7: nested in one span the three moved as one box, a line
+                              more at 110 of 161 widths) */}
+                          <span className="text-text">
+                            position {tx.index.toLocaleString('en-US')}
+                          </span>
+                          {lifecycle.commitmentDistance !== null &&
+                            lifecycle.commitmentDistance !== undefined && (
+                              <>
+                                <Separator mark={<span className="text-text">·</span>} />{' '}
+                                <span className="text-text">
+                                  committed{' '}
+                                  {unitNode(formatCount(lifecycle.commitmentDistance, 'block'))}{' '}
+                                  later
+                                </span>
+                              </>
+                            )}
+                          <Separator mark={<span className="text-text">·</span>} />{' '}
+                          <span className="text-text">
+                            window{' '}
+                            <NoBreak>
+                              {lifecycle.commitmentWindow.close}–{lifecycle.commitmentWindow.far}
+                            </NoBreak>
+                          </span>
+                        </>
+                      )}
+                    </Facts>
                   </span>
                 </>
               )}
             </dd>
           </div>
           <div className="flex flex-col gap-0.5">
-            <dt className="text-text-dim">Size · cycles</dt>
+            <dt className="text-text-dim">
+              <Facts>
+                Size
+                <Separator /> cycles
+              </Facts>
+            </dt>
             <dd>
-              {tx.txSize === null ? <PendingValue /> : <>{tx.txSize.toLocaleString('en-US')} B</>} ·{' '}
-              {hasCycles && cycles !== null ? (
-                cycles.toLocaleString('en-US')
-              ) : isPaused ? null : isCalculating ? (
-                'Calculating…'
-              ) : hasFailed ? (
-                'Calculation failed'
-              ) : isProvisional ? (
-                <PendingValue />
-              ) : tx.isCellbase ? (
-                'Cellbase does not execute scripts'
-              ) : (
-                'Not available'
-              )}
+              <Facts>
+                {tx.txSize === null ? <PendingValue /> : <>{tx.txSize.toLocaleString('en-US')} B</>}
+                <Separator />{' '}
+                {hasCycles && cycles !== null ? (
+                  cycles.toLocaleString('en-US')
+                ) : isPaused ? null : isCalculating ? (
+                  'Calculating…'
+                ) : hasFailed ? (
+                  'Calculation failed'
+                ) : isProvisional ? (
+                  <PendingValue />
+                ) : tx.isCellbase ? (
+                  'Cellbase does not execute scripts'
+                ) : (
+                  'Not available'
+                )}
+              </Facts>
               {isPaused && (
                 <span className={hasCycles ? 'text-text mt-1 block' : 'text-text'}>
                   Paused: indexer is on a deep fork
@@ -2189,11 +2242,14 @@ export default function TransactionDetailPage() {
             <dd>{capacityFact}</dd>
             {knowledgeDelta !== null && (
               <dd>
-                {/* "occupied" always carries its unit, the pair's once after it (B4) */}
-                occupied {occupiedPairText(occupiedIn!, occupiedOut!, `transaction ${hash}`)}{' '}
-                <span className="text-text">
-                  · common knowledge {occupiedBytesDelta(knowledgeDelta)}
-                </span>
+                <Facts>
+                  {/* "occupied" always carries its unit, the pair's once after it (B4) */}
+                  occupied {occupiedPairText(occupiedIn!, occupiedOut!, `transaction ${hash}`)}
+                  <Separator mark={<span className="text-text">·</span>} />
+                  <span className="text-text">
+                    common knowledge {occupiedBytesDelta(knowledgeDelta)}
+                  </span>
+                </Facts>
               </dd>
             )}
           </div>

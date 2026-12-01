@@ -18,6 +18,7 @@ import { shortenHash } from '@/lib/shorten';
 import { ShortId } from '@/components/ui/short-id';
 import { SVG_TEXT, centreShift, lineAscentPx, wrapPhrases } from '@/lib/chart-type';
 import { descentPx, textPx, tightLinePx } from '@/lib/type-metrics';
+import { Facts, Separator, unitNode, ProseFact } from '@/components/ui/units';
 
 type Point = NetworkMap['points'][number];
 
@@ -660,7 +661,8 @@ function sessionWords(point: Point): string {
 }
 
 /** A node's identity in one line, for the readout under the map: who, where, state, client. */
-function peerLine(point: Point): string {
+/** A located node as the node readout reads it (exported: its room is kept for every node). */
+export function peerLine(point: Point): string {
   const who = point.alias
     ? `${point.alias.address} · peer ${shortenHash(point.peerId, 'row')}`
     : `peer ${shortenHash(point.peerId, 'row')}`;
@@ -701,7 +703,7 @@ function PeerReadout({ point, roundId }: { point: Point; roundId: number | null 
         {rows.map(([label, value, tone]) => (
           <div key={label} className="contents">
             <dt className="text-text-dim">{label}</dt>
-            <dd className={`[overflow-wrap:anywhere] ${tone ?? 'text-text'}`}>{value}</dd>
+            <dd className={`[overflow-wrap:anywhere] ${tone ?? 'text-text'}`}>{unitNode(value)}</dd>
           </div>
         ))}
       </dl>
@@ -978,7 +980,13 @@ export function NetworkMapFootnotes({ map }: { map: NetworkMapState }) {
   const perRow = width === null ? 0 : Math.max(8, Math.floor(width / 14));
   return (
     <div className="mt-3 flex min-w-0 flex-col gap-3">
-      <ReadoutRow label="Node readout" pinned={readout.showingPin} idle={locatedWords(ready, 1)}>
+      <ReadoutRow
+        label="Node readout"
+        pinned={readout.showingPin}
+        idle={locatedWords(ready, 1)}
+        // no reading's room kept (lane C6's second fix round, L2): main's way, the row the idle
+        // line's height at rest; a tap may grow it (the room was a hole at rest on a phone)
+      >
         {selected ? peerLine(selected) : null}
       </ReadoutRow>
       {neverVerified > 0 && width !== null && (
@@ -1038,13 +1046,20 @@ export function NetworkMapNotes() {
   // Set in the page's tier-2 Prose (HowTheCrawlerSees): the paragraph carries no classes of its own.
   return (
     <p>
-      {locatedWords(data, 2)} · ringed: the {counts.ringed} this node had a session with in the
-      latest round. {data.located.toLocaleString('en-US')} of{' '}
-      {data.verifiedRetained.toLocaleString('en-US')} retained verified peers have approximate GeoIP
-      coordinates; {data.locationUnavailable.toLocaleString('en-US')} locations are unavailable.
-      Dots with close coordinates are displaced to keep them selectable. There is no centre: every
-      node keeps a handful of connections of its own, and that mesh cannot be observed from outside,
-      so no links are drawn, not even this node&apos;s, which would make it look like a centre.
+      <Facts>
+        {locatedWords(data, 2)}
+        <Separator />{' '}
+        {/* prose: flows as a paragraph, its dot held to its last word (lane C6's second fix round, T3) */}
+        <ProseFact>
+          ringed: the {counts.ringed} this node had a session with in the latest round.{' '}
+          {data.located.toLocaleString('en-US')} of {data.verifiedRetained.toLocaleString('en-US')}{' '}
+          retained verified peers have approximate GeoIP coordinates;{' '}
+          {data.locationUnavailable.toLocaleString('en-US')} locations are unavailable. Dots with
+          close coordinates are displaced to keep them selectable. There is no centre: every node
+          keeps a handful of connections of its own, and that mesh cannot be observed from outside,
+          so no links are drawn, not even this node&apos;s, which would make it look like a centre.
+        </ProseFact>
+      </Facts>
     </p>
   );
 }

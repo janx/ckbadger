@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen, within } from '@/__tests__/utils/test-utils';
 import { stubChartWidth, stubPointerEvents } from '@/__tests__/utils/chart-width';
@@ -273,7 +274,7 @@ describe('VmLaneTimeline', () => {
     fireEvent.click(screen.getByRole('button', { name: /^all \d+\s+versions? ↓$/ }));
     const strip = screen.getByRole('list', { name: 'Known script-version deployment timeline' });
     expect(within(strip).getAllByRole('button')).toHaveLength(1);
-    expect(screen.getByText('no lane · 1')).toBeInTheDocument();
+    expect(screen.getByText(fullText('no lane · 1'))).toBeInTheDocument();
     // A lane dot and a strip dot share one evidence panel.
     fireEvent.focus(svg.querySelector('[data-lane-dot="data1"]')!);
     const evidence = screen.getByRole('complementary', {

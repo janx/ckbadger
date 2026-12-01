@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { useState } from 'react';
 import { describe, expect, it } from 'vitest';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -126,7 +127,7 @@ describe('SectionDisclosure: the inner form', () => {
         </ul>
       </SectionDisclosure>
     );
-    expect(inkOf(screen.getByText('Media dependencies · 2 sources'))).toBe(READING);
+    expect(inkOf(screen.getByText(fullText('Media dependencies · 2 sources')))).toBe(READING);
     expect(container.querySelector('details')).toHaveClass('mt-3', 'min-w-0');
   });
 });

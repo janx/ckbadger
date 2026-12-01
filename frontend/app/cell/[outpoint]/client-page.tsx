@@ -39,6 +39,7 @@ import { TitleId } from '@/components/ui/title-id';
 import { Utc8Age, Utc8DateTime } from '@/components/ui/utc8-date';
 import type { StripFact } from '@/components/ui/status-strip';
 import { cellLockFacts, lockWords, type LockWords } from '@/components/ui/lock-kind';
+import { Facts, LongFact, Separator, unitText } from '@/components/ui/units';
 
 /** What `outpointParts` accepts, as the not-an-id page states it. */
 const OUTPOINT_RULE =
@@ -273,14 +274,17 @@ function CellFacts({
       {/* The capacity, the time and the block it was created in are the status strip's (lane D2):
           these are the cell's other facts, none deleted. */}
       <Fact label="Occupied">
-        <span>{breakdown.totalBytes.toLocaleString('en-US')} B</span>{' '}
-        <span className="text-text text-small">
-          · {/* no free CKB with its unit too (lane P1, third round; NOTE 5: it read "0 free") */}
-          {/* the summary form: the cell's one exact amount is its capacity (ruling 4; polish
+        <Facts>
+          <span>{breakdown.totalBytes.toLocaleString('en-US')} B</span>
+          <Separator mark={<span className="text-text text-small">·</span>} />
+          <span className="text-text text-small">
+            {/* no free CKB with its unit too (lane P1, third round; NOTE 5: it read "0 free") */}
+            {/* the summary form: the cell's one exact amount is its capacity (ruling 4; polish
               lane L, 6.1) */}
-          <CkbAmount form="summary" shannons={capacity - occupied} signed={false} tone="plain" />{' '}
-          free
-        </span>
+            <CkbAmount form="summary" shannons={capacity - occupied} signed={false} tone="plain" />{' '}
+            free
+          </span>
+        </Facts>
       </Fact>
       <ScriptFact
         label="Lock"
@@ -306,7 +310,7 @@ function CellFacts({
       <Fact label="Epoch">
         {cell.createdEpoch ? (
           // the one written form of an epoch's position, the header's (polish lane L, 6.2)
-          formatEpochPosition(cell.createdEpoch, cell.createdAtBlock)
+          unitText(formatEpochPosition(cell.createdEpoch, cell.createdAtBlock))
         ) : (
           <span role="alert" className="text-rouge">
             Cell {cell.txHash}:{cell.outputIndex} has no createdEpoch
@@ -317,24 +321,23 @@ function CellFacts({
         <Fact
           label="Spent"
           sub={
-            <>
+            <Facts>
               {cell.spentTimestamp && (
                 <Utc8DateTime timestamp={cell.spentTimestamp} dateTime={cell.spentTimestamp} />
               )}
               {cell.consumingInputIndex != null && (
                 <>
-                  {' '}
-                  <SubLabel>· input</SubLabel> #{cell.consumingInputIndex}
+                  <Separator mark={<SubLabel>·</SubLabel>} />
+                  <SubLabel>input</SubLabel> #{cell.consumingInputIndex}
                 </>
               )}
               {cell.lifetimeMs != null && (
                 <>
-                  {' '}
-                  <SubLabel>·</SubLabel> {formatDurationMs(cell.lifetimeMs)}{' '}
-                  <SubLabel>on chain</SubLabel>
+                  <Separator mark={<SubLabel>·</SubLabel>} />
+                  {formatDurationMs(cell.lifetimeMs)} <SubLabel>on chain</SubLabel>
                 </>
               )}
-            </>
+            </Facts>
           }
         >
           {cell.consumedAtBlock != null ? (
@@ -534,20 +537,28 @@ function CellBody({ cell, refreshError }: { cell: Cell; refreshError: Error | nu
                 and block; an answer without them is a broken read and fails here, by name. */}
             {/* its deposit block and compensation: values, the reading ink (R3; P1 follow-up) */}
             <p className="text-text text-small max-w-measure">
-              deposit block <BlockLink look="inline" number={cell.daoInfo.depositBlockNumber} /> ·{' '}
-              {cell.daoInfo.compensationState === 'accruing' && 'unclaimed '}compensation{' '}
-              {/* the summary form, exact in its title: the cell's one exact amount is its
-                  capacity (ruling 4; polish lane L, 6.1) */}
-              <CkbAmount
-                form="summary"
-                shannons={parseShannons(
-                  cell.daoInfo.compensation,
-                  `DAO cell ${cell.txHash}:${cell.outputIndex} compensation`
-                )}
-                signed={false}
-                tone="plain"
-              />
-              <DaoCompensationAt cell={cell} dao={cell.daoInfo} />
+              <Facts>
+                deposit block <BlockLink look="inline" number={cell.daoInfo.depositBlockNumber} />
+                <Separator />{' '}
+                {/* long (lane C6's fourth fix round, M2): "compensation", its amount and the
+                    block it was read at, the amount and the block uncounted by the run */}
+                <LongFact>
+                  {cell.daoInfo.compensationState === 'accruing' && 'unclaimed '}
+                  compensation{' '}
+                  {/* the summary form, exact in its title: the cell's one exact amount is its
+                    capacity (ruling 4; polish lane L, 6.1) */}
+                  <CkbAmount
+                    form="summary"
+                    shannons={parseShannons(
+                      cell.daoInfo.compensation,
+                      `DAO cell ${cell.txHash}:${cell.outputIndex} compensation`
+                    )}
+                    signed={false}
+                    tone="plain"
+                  />
+                  <DaoCompensationAt cell={cell} dao={cell.daoInfo} />
+                </LongFact>
+              </Facts>
             </p>
           </DetailSection>
         )}

@@ -577,7 +577,7 @@ it('reads the name, status, composition and summary before the media, in DOM ord
     within(header).getByText('Live'),
     within(header).getByText('BTC+CKB'),
     // re-pinned on purpose (polish lane Z, Z5): the BTC+CKB sentence begins with its record
-    within(header).getByText(/^Its record lives in a CKB cell, /),
+    within(header).getByText(fullText(/^Its record lives in a CKB cell, /)),
   ])
     expect(before(first, media), first.textContent ?? '').toBe(true);
   // From md up the media still takes the left column beside the title.

@@ -1,4 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { render } from '@testing-library/react';
+import { unitText } from '@/components/ui/units';
+import { formatCount } from '@/lib/format-count';
 import {
   DENSE_BAND_STRENGTH,
   readingText,
@@ -70,12 +73,13 @@ describe('columnReading: a column in words', () => {
   it('names its points, their range and their median', () => {
     expect(read(3)).toEqual({
       head: '#1006 – #1008 · 3 epochs',
-      figures: ['3.9\u00a0– 4.1\u00a0h', 'median 3.95\u00a0h'],
+      // re-pinned (wave A's ask 5): the dash is written with plain spaces; `unitText` holds it
+      figures: ['3.9 – 4.1\u00a0h', 'median 3.95\u00a0h'],
     });
     // an even count: the lower median, 3.5, a value one of its epochs took
     expect(read(0)).toEqual({
       head: '#1000 – #1001 · 2 epochs',
-      figures: ['3.5\u00a0– 4\u00a0h', 'median 3.5\u00a0h'],
+      figures: ['3.5 – 4\u00a0h', 'median 3.5\u00a0h'],
     });
   });
 
@@ -105,32 +109,53 @@ describe('columnReading: a column in words', () => {
 });
 
 // Fix round, X4: on a phone the reading wraps, and a line opened with the separator
-// ("· 45 epochs · 3.79 – 4.36 h"); the separators keep to the word before them (a no-break
-// space before each), as the DAO history's line keeps its dot (`dao-history.tsx`)
+// ("· 45 epochs · 3.79 – 4.36 h"). Wave A's board, ask 5, ruled (one rule for the site: the dot
+// keeps with the word before it): the reading is written with plain spaces and drawn by the one
+// helper, `unitText`, which holds each mark to the last character before it (it was held by a
+// no-break space written here, X4); the room it keeps is generated content, which no element can
+// hold, and takes the same holds as plain text (`markText`, readout-row).
 describe('readingText: a column’s reading as one line of words', () => {
-  it('joins its parts with a separator that keeps to the word before it', () => {
+  it('joins its parts with " · "', () => {
     expect(
       readingText({
-        head: '#7,690\u00a0– #7,734\u00a0· 45 epochs',
-        figures: ['3.79\u00a0– 4.36 h', 'median 3.97 h'],
+        head: '#7,690 – #7,734 · 45\u00a0epochs',
+        figures: ['3.79 – 4.36\u00a0h', 'median 3.97\u00a0h'],
       })
-    ).toBe('#7,690\u00a0– #7,734\u00a0· 45 epochs\u00a0· 3.79\u00a0– 4.36 h\u00a0· median 3.97 h');
+    ).toBe('#7,690 – #7,734 · 45\u00a0epochs · 3.79 – 4.36\u00a0h · median 3.97\u00a0h');
   });
-  it('leaves no separator a line may open with: none after an ordinary space', () => {
-    const text = readingText(
-      columnReading(
-        COLUMNS[3],
-        VALUES.map((value, i) => ({ label: String(1000 + i), values: { v: value } })),
-        'v',
-        'h',
-        (value) => value,
-        {
-          label: (label) => label,
-          span: (first, last, count) => `#${first}\u00a0– #${last}\u00a0· ${count} epochs`,
-        }
-      )
+  it('is drawn with every mark kept to the word before it, the value with its unit', () => {
+    const { container } = render(
+      <p>
+        {unitText(
+          readingText(
+            columnReading(
+              COLUMNS[3],
+              VALUES.map((value, i) => ({ label: String(1000 + i), values: { v: value } })),
+              'v',
+              'h',
+              (value) => value,
+              {
+                label: (label) => label,
+                span: (first, last, count) =>
+                  `#${first} – #${last} · ${formatCount(count, 'epoch')}`,
+              }
+            )
+          )
+        )}
+      </p>
     );
-    expect(text).not.toMatch(/ [·–]/);
+    expect(container.textContent).toBe(
+      '#1006 – #1008 · 3 epochs · 3.9 – 4.1\u00a0h · median 3.95\u00a0h'
+    );
+    const held = [...container.querySelectorAll('[data-separator]')].map((u) => u.textContent);
+    expect(held).toEqual(['6 –', '8 ·', '9 –', 'h ·']);
+    // the count takes its dot after its noun, inside it
+    expect(container.querySelector('[data-count-unit]')!.textContent).toBe('3 epochs ·');
+    // no mark is left after a space outside a held unit: none can open a line
+    const loose = [...container.childNodes]
+      .filter((n) => n.nodeType === Node.TEXT_NODE)
+      .map((n) => n.textContent);
+    for (const text of loose) expect(text).not.toMatch(/ [·–]( |$)/);
   });
 });
 

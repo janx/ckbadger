@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { Component, type ReactNode } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@/__tests__/utils/test-utils';
@@ -123,7 +124,7 @@ describe('Uncle detail page', () => {
     );
     expect(screen.getByText('uncle 0', { exact: false })).toBeInTheDocument();
     expect(screen.getAllByText('2026-02-22 07:59:40 UTC+8').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('5,414 · 1 / 1,800')).toHaveLength(2);
+    expect(screen.getAllByText(fullText('5,414 · 1 / 1,800'))).toHaveLength(2);
     expect(screen.getByText('0xaabbccddeeff00112233')).toBeInTheDocument();
     expect(screen.getByText('1,210,829,853,049,231,829')).toBeInTheDocument();
     const decoded = screen.getByLabelText('Decoded DAO header');
@@ -168,7 +169,7 @@ describe('Uncle detail page', () => {
     render(<UncleDetailPage />);
     await screen.findByRole('heading', { name: '#8,775,637' });
     // facts strip + raw header row: one epoch format on the page
-    expect(screen.getAllByText('5,414 · 1 / 1,800')).toHaveLength(2);
+    expect(screen.getAllByText(fullText('5,414 · 1 / 1,800'))).toHaveLength(2);
     const decoded = screen.getByLabelText('Decoded DAO header');
     expect(decoded.closest('.break-all')).toBeNull();
     expect(screen.getByText(blockUncle.dao.raw)).toHaveClass('break-all');

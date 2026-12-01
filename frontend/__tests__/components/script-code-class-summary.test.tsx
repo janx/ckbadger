@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { render, screen, within } from '@testing-library/react';
 import {
   containerContentPx,
@@ -54,7 +55,7 @@ describe('ScriptCodeClassSummary (Scripts board "Who can change the code")', () 
     expect(scriptClassLabel('unspendable')).toMatch(/immutable/i);
     render(<ScriptCodeClassSummary classes={classes} lockScriptCount={36} />);
     expect(document.body.textContent).not.toMatch(/Fixed bytecode/);
-    expect(screen.getAllByText(/^Immutable/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(fullText(/^Immutable/)).length).toBeGreaterThan(0);
   });
 
   it('colours each class by a fixed palette, not by position (SC-L3)', () => {
@@ -87,7 +88,10 @@ describe('ScriptCodeClassSummary (Scripts board "Who can change the code")', () 
     expect(sentence.textContent).toContain('0.07% runs code a single key can replace');
     const legend = screen.getByRole('list', { name: 'Code classes' });
     expect(within(legend).getAllByRole('listitem')).toHaveLength(3);
-    expect(within(legend).getByText(/a multisig can replace/i)).toBeInTheDocument();
+    // re-pinned (lane C6's fix round): the label is the first fact of the item's run, its dot held
+    expect(
+      within(legend).getByText(fullText('A multisig can replace · 1,727,000,000 CKB · 18 scripts'))
+    ).toBeInTheDocument();
     expect(legend.textContent).toContain('1,727,000,000');
     // re-pinned (A4 round 2): the count a unit, number and noun joined by a plain space
     expect(legend.textContent).toContain('18 scripts');
@@ -170,6 +174,35 @@ describe('ScriptCodeClassSummary · visual pass (R2b-b familyCount, D6, 390 px)'
     expect(screen.getByTestId('unspendable-note')).toHaveTextContent(
       'secp256k1 lock over 20 zero bytes'
     );
+  });
+
+  // Wave A's board, ask 5 (one rule for the site: the dot keeps with the word before it): the two
+  // dots of an item stood as flex items of their own in a wrapping row, so a wrapped row could open
+  // with one. Each closes the item before it now, held inside it.
+  // Re-pinned exactly (lane C6's fix round): the class's facts are one run beside its swatch, each
+  // fact a box closed by its dot (the label's own " · " a boundary too: "Immutable · pinned by data
+  // hash" is two facts), so the row breaks between facts and never opens with a dot.
+  it('keeps each dot inside the item before it, never a flex item of its own', () => {
+    render(<ScriptCodeClassSummary classes={classes} lockScriptCount={36} />);
+    const rows = within(screen.getByRole('list', { name: 'Code classes' })).getAllByRole(
+      'listitem'
+    );
+    expect(
+      rows.map((item) => {
+        const loose = [...item.childNodes].filter(
+          (n) => n.nodeType === Node.TEXT_NODE && n.textContent!.includes('·')
+        );
+        expect(loose).toEqual([]);
+        // the swatch and the one run, nothing else, as the row's flex items
+        expect(item.children).toHaveLength(2);
+        expect(item.children[1].querySelectorAll(':scope > [data-facts]')).toHaveLength(1);
+        return [...item.querySelectorAll('[data-fact]')].map((f) => f.textContent);
+      })
+    ).toEqual([
+      ['Immutable ·', 'pinned by data hash ·', '48,030,000,000 CKB ·', '36 scripts'],
+      ['A multisig can replace ·', '1,727,000,000 CKB ·', '18 scripts'],
+      ['One key can replace ·', '37,300,000 CKB ·', '7 scripts'],
+    ]);
   });
 
   it('lets legend items wrap so a long exact amount never widens a phone screen', () => {

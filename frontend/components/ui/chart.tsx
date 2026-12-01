@@ -2,6 +2,17 @@
 import { Fragment, useId, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import Link from '@/components/ui/link';
 import { ReadoutRow } from '@/components/ui/readout-row';
+import {
+  Facts,
+  Separator,
+  factList,
+  isFactPair,
+  labelled,
+  readingsByShape,
+  unitText,
+  type FactPair,
+  type Reading,
+} from '@/components/ui/units';
 import { useScanFill } from '@/components/ui/scan-fill';
 import {
   DENSE_BAND_STRENGTH,
@@ -19,7 +30,14 @@ import { denseColumns, drawnByColumn, plotColumns, type DenseColumn } from '@/li
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { usePinnedReadout, type PinnedReadout } from '@/hooks/usePinnedReadout';
 import { usePointerPlace } from '@/hooks/usePointerPlace';
-import { niceTicks, formatTick, placeXTicks, tickGutter, type Ticks } from '@/lib/chart-ticks';
+import {
+  logTicks,
+  niceTicks,
+  formatTick,
+  placeXTicks,
+  tickGutter,
+  type Ticks,
+} from '@/lib/chart-ticks';
 import { exactSignedDecimalRatio } from '@/lib/exact-integer';
 import { CLASS_COLORS, jadeRamp, type AssetClass } from '@/lib/design-tokens';
 import { CHART_GRID_COLOR } from '@/lib/chart-colors';
@@ -549,11 +567,15 @@ export type ChartValueAxisInput = Pick<
   | 'axisUnit'
   | 'integerTicks'
   | 'axisCap'
+  | 'insideYTicks'
 >;
 
 /**
  * A chart's values as plot geometry, its round value ticks and their labels. The Chart draws from
  * it, and charts stacked on one time axis size their shared gutter from it (`alignedPlotLeft`).
+ * `ticks` are the ticks' places on the axis, ascending, its ends the first and last: a tick's value,
+ * or on a log axis its logarithm; `tickValues` the value each one states, exactly, in its label
+ * (`labels`, `labelOf` a tick by its place).
  */
 export function chartValueAxis({
   title,
@@ -570,12 +592,21 @@ export function chartValueAxis({
   axisUnit,
   integerTicks = false,
   axisCap,
+  insideYTicks = false,
 }: ChartValueAxisInput): {
   values: number[][];
   plotValues: number[];
-  ticks: Ticks | null;
-  tickLabel: (value: number, step: number) => string;
+  /**
+   * The ticks' places on the axis, ascending, the first and the last its ends. One name, two
+   * meanings (READ-K6, K11): on a linear axis a place is the tick's value; on a log axis it is the
+   * logarithm of the tick's value, which `tickValues` holds. Read a tick's value from `tickValues`,
+   * never from its place (`10 ** place` is not 12,000 for 12,000).
+   */
+  ticks: Pick<Ticks, 'values'> | null;
+  /** The value each tick states, exactly, in the order of `ticks`. */
+  tickValues: number[];
   labels: string[];
+  labelOf: (place: number) => string;
 } {
   const values = data.map((p, i) =>
     series.map((s) => {
@@ -616,9 +647,8 @@ export function chartValueAxis({
   const ends = centred
     ? ([centred.ticks.values[0], centred.ticks.values[centred.ticks.values.length - 1]] as const)
     : null;
-  // a log axis ticks whole decades only: a tick between them (10^0.5) has no exact label, and a
-  // tick's label is its value (the lead's ruling of 2026-11-19)
-  const counted = { integer: integerTicks || yScale === 'log' };
+  // a count axis whose numbers stand inside its plot takes a line inside its ends (READ-K6-FIX F3)
+  const counted = { integer: integerTicks, lineInside: insideYTicks !== false };
   // an axis cut is a linear axis's own top, or, centred on a target, both ends of its axis
   if (
     axisCap &&
@@ -635,28 +665,45 @@ export function chartValueAxis({
   const geometryValues = [
     ...plotValues.map((value) => (axisCap && value > axisCap.value ? axisCap.value : value)),
     ...referenceLines.map((line) => line.value),
-  ].map((value) => (yScale === 'log' ? Math.log10(value) : value));
+  ];
   const low = kind === 'line' ? Math.min(...geometryValues) : Math.min(0, ...geometryValues);
   const high = kind === 'line' ? Math.max(...geometryValues) : Math.max(0, ...geometryValues);
-  // a log axis ticks every decade it spans, its own unit (polish 2026-11-26, 3.3: every other
-  // decade left a log tile's newest value between 100 and 10k, its decade unnamed)
-  const count = yScale === 'log' ? Math.max(4, Math.ceil(high - low) + 1) : 4;
+  // a log axis: whole decades where its values span more than one, else the round values over them,
+  // each at its logarithm (lib/chart-ticks.ts `logTicks`; lane K6: under a decade, whole decades left
+  // no line for a number, and the page fell)
+  // (a refusal of the tick rules is said with the chart's name: READ-K6, K4)
+  const named = <T,>(make: () => T): T => {
+    try {
+      return make();
+    } catch (cause) {
+      // the cause kept, its stack with it (READ-K6-FIX F5)
+      throw new Error(`${title}: ${cause instanceof Error ? cause.message : String(cause)}`, {
+        cause,
+      });
+    }
+  };
+  const log = yScale === 'log' && plotValues.length ? named(() => logTicks(low, high)) : null;
   // a centred axis is drawn on the ticks it was decided with (fix round, G1)
-  const ticks = centred
+  const linear = centred
     ? centred.ticks
     : yDomain
-      ? niceTicks(yDomain[0], yDomain[1], 4, 0, counted)
-      : plotValues.length
-        ? niceTicks(low, high, count, 0, counted)
+      ? named(() => niceTicks(yDomain[0], yDomain[1], 4, 0, counted))
+      : plotValues.length && !log
+        ? named(() => niceTicks(low, high, 4, 0, counted))
         : null;
+  const ticks = log ? { values: log.at } : linear;
+  const tickValues = log ? log.values : (linear?.values ?? []);
+  const step = log ? log.step : (linear?.step ?? 0);
   // U-19 (lane A5): a bare tick is the value alone; its plot's name says the unit once.
   const tickUnit = bareTicks ? '' : (axisUnit ?? unit);
-  const tickLabel = (value: number, step: number) =>
-    yScale === 'log'
-      ? withUnit(formatAxis(10 ** value, 10 ** step), tickUnit)
-      : withUnit(formatAxis(value, step), tickUnit);
-  const labels = ticks?.values.map((v) => tickLabel(v, ticks.step)) ?? [];
-  return { values, plotValues, ticks, tickLabel, labels };
+  // a tick's label is its value (the lead's ruling of 2026-11-19), on a log axis too
+  const labels = tickValues.map((value) => withUnit(formatAxis(value, step), tickUnit));
+  const labelOf = (place: number) => {
+    const at = ticks?.values.indexOf(place) ?? -1;
+    if (at < 0) throw new Error(`${title}: ${place} is no tick of its axis`);
+    return labels[at];
+  };
+  return { values, plotValues, ticks, tickValues, labels, labelOf };
 }
 
 /** The one `plotLeft` for charts stacked on a shared time axis: the gutter of their longest tick. */
@@ -805,7 +852,7 @@ export function Chart({
     throw new Error(
       `${title}: a dense series is one line, read in its readout row and named in its plot`
     );
-  const { values, ticks, tickLabel, labels } = chartValueAxis({
+  const { values, ticks, labels, labelOf } = chartValueAxis({
     title,
     data,
     series,
@@ -820,6 +867,7 @@ export function Chart({
     axisUnit,
     integerTicks,
     axisCap,
+    insideYTicks,
   });
   if (plotSentence !== undefined && plotUnit !== undefined)
     throw new Error(`${title}: a plot is named by a sentence or by its unit, not both`);
@@ -944,22 +992,66 @@ export function Chart({
           span: denseWords.span,
         })
       : null;
-  // the longest column reading, whose room the readout row keeps (a reading that wraps at 390 px
-  // never moves the page): every column's words, once per series and width
-  const reserve = useMemo(() => {
-    if (columns === null || !denseWords) return undefined;
-    let longest = '';
-    for (const column of columns) {
-      const text = readingText(
-        columnReading(column, data, denseKey, unit, formatValue, {
-          label: formatLabel,
-          span: denseWords.span,
-        })
-      );
-      if (text.length > longest.length) longest = text;
-    }
-    return longest;
-  }, [columns, denseWords, data, denseKey, unit, formatValue, formatLabel]);
+  // a point's reading as its items: the day, then each series' value, a fact each (lane C6's fix
+  // round, item 1): a value given as text is a pair, its label and its value, so the reading and the
+  // room it keeps are drawn from the same items; a value given as an element is held to its label
+  // (`labelled`) and keeps no room
+  const pointItems = (point: ChartPoint): (string | FactPair | ReactNode)[] => [
+    formatLabel(point.label),
+    ...(seriesLegend
+      ? []
+      : series.map((s) => {
+          const formatted = formatValue(point.values[s.key], s.key, point);
+          if (typeof formatted === 'string') {
+            const text = `${formatted}${unitAfter(unit)}`;
+            return series.length > 1 ? { label: s.label, value: text } : text;
+          }
+          const drawn = (
+            <>
+              {formatted}
+              {unitAfter(unit)}
+            </>
+          );
+          return series.length > 1 ? labelled(s.label, drawn) : drawn;
+        })),
+  ];
+  // the readings whose room the readout row keeps (a reading that wraps at 390 px never moves the
+  // page): a dense series' every column, else every point (lane C6's fix round: main's keyed charts
+  // grew a line on a tap at 390 and 360). A reading's items move whole, so the reading of the most
+  // lines is not always the longest: every distinct one is kept, one of each shape, two readings
+  // whose characters stand at the same widths in the site's one monospace face (lib/type-metrics.ts:
+  // a glyph's 0.6 em) breaking alike. A chart whose values are elements keeps none.
+  const reserve = useMemo((): Reading[] | undefined => {
+    const readings: Reading[] = [];
+    if (columns !== null && denseWords)
+      for (const column of columns)
+        readings.push(
+          readingText(
+            columnReading(column, data, denseKey, unit, formatValue, {
+              label: formatLabel,
+              span: denseWords.span,
+            })
+          )
+        );
+    else if (pinnedReadout !== undefined)
+      for (const point of data) {
+        const items = pointItems(point);
+        if (!items.every((item) => typeof item === 'string' || isFactPair(item))) return undefined;
+        readings.push(items as (string | FactPair)[]);
+      }
+    return readings.length === 0 ? undefined : readingsByShape(readings);
+  }, [
+    columns,
+    denseWords,
+    data,
+    denseKey,
+    unit,
+    formatValue,
+    formatLabel,
+    series,
+    seriesLegend,
+    pinnedReadout,
+  ]);
   // hierarchy v3: an in-plot name keeps its own band above the data, a line more for each line
   // its words take where the plot cannot hold them on one (from left + 8 to the plot's right).
   const nameLines =
@@ -1128,9 +1220,11 @@ export function Chart({
    * leave that least no clear place, it stands at its first place clear of the other numbers, on
    * the marks, on the page's ground (`grounded`). The lines between follow from the top down, and
    * a line with no clear place keeps no number, its grid line standing. A plot that cannot keep
-   * that least clear of its own numbers is too short for an in-plot scale: it is refused, named,
-   * never drawn with too few numbers to read (the chart tests draw every index card at 278 and
-   * 358 px). A number left off loses no figure: the readout line and the head state every value
+   * that least clear of its own numbers has no room for an in-plot scale: it is refused, named,
+   * with the plot's size, never drawn with too few numbers to read (the chart tests draw every
+   * index card at 278 and 358 px). Every axis has a line inside its ends (lane K6: `niceTicks`,
+   * `logTicks`), so no data reaches this, only a plot too short or too narrow for two numbers
+   * (`in-plot-room.test.tsx` pins the forms the pages draw, and the plots that refuse). A number left off loses no figure: the readout line and the head state every value
    * exactly.
    */
   const insidePlaces = new Map<
@@ -1143,8 +1237,7 @@ export function Chart({
   let loggedTick: number | null = null;
   // the in-plot values' boxes, which a bar's count keeps clear of
   const tickBoxes: { x0: number; x1: number; y0: number; y1: number }[] = [];
-  const insideLabel = (v: number, step: number) =>
-    v === loggedTick ? `${tickLabel(v, step)} log` : tickLabel(v, step);
+  const insideLabel = (v: number) => (v === loggedTick ? `${labelOf(v)} log` : labelOf(v));
   if (ticksInside && ticks && right !== null) {
     // A log tile names the decade its newest value is in, by both its ends (3.3: its one number
     // stood on the line's end, "100" under a line at 6,000): the round values at and above it.
@@ -1154,11 +1247,13 @@ export function Chart({
         ? []
         : (() => {
             const at = Math.log10(newest);
-            const under = [...ticks.values].reverse().find((v) => v <= at + 1e-9);
+            const room = (v: number) => yTick(v) >= top + INSIDE_TICK_ROOM;
+            // the lower end is the highest line at or under the newest value that has room for a
+            // number (the fix round's ruling R2: a tile says "log" once, always; a round-value
+            // axis's interval at a plot's top can hold neither end, and the tile said it nowhere)
+            const under = [...ticks.values].reverse().find((v) => v <= at + 1e-9 && room(v));
             const over = ticks.values.find((v) => v > at + 1e-9);
-            return [over, under].filter(
-              (v): v is number => v !== undefined && yTick(v) >= top + INSIDE_TICK_ROOM
-            );
+            return [over, under].filter((v): v is number => v !== undefined && room(v));
           })();
     if (decade.length) loggedTick = Math.max(...decade);
     // the labelled lines, from the top down: every round value above the baseline, out of the band
@@ -1169,7 +1264,7 @@ export function Chart({
     const boxes = tickBoxes;
     // `onMarks`: the place may cross the plot's marks (the least the axis keeps, drawn on a ground)
     const stand = (v: number, onMarks = false): boolean => {
-      const label = insideLabel(v, ticks.step);
+      const label = insideLabel(v);
       // at the left end it starts where the plot's name does (left + 8); at the right it ends 2 px in
       const wide = textPx(label.length, SVG_TEXT.label) + 10;
       const line = yTick(v);
@@ -1196,6 +1291,11 @@ export function Chart({
         const onAMark =
           span !== null && !(box.y1 + TICK_CLEAR < span[0] || box.y0 - TICK_CLEAR > span[1]);
         if (onAMark && !onMarks) continue;
+        // a number stands in its value's order (the fix round's ruling R2): over every number of a
+        // smaller value and under every number of a greater, whichever end each stands at (at 18
+        // to 20 lines a tile wrote "13 s" over "14 s", READ-K6 K2)
+        const y = line + spot.dy;
+        if ([...insidePlaces].some(([w, p]) => (w > v ? p.y >= y : p.y <= y))) continue;
         const crosses = boxes.some(
           (other) =>
             box.x0 < other.x1 + TICK_CLEAR &&
@@ -1224,7 +1324,7 @@ export function Chart({
       for (const v of [head, foot])
         if (!stand(v) && !stand(v, true))
           throw new Error(
-            `${title}: the plot is too short for a centred scale: its end ${tickLabel(v, ticks.step)} has no place clear of the other numbers`
+            `${title}: the plot, ${right - left} × ${bottom - top} px, has no room for a centred scale: its end ${labelOf(v)} has no place clear of the other numbers`
           );
       for (const v of [...ticks.values].reverse())
         if (v !== head && v !== foot && v !== centred.centre) stand(v);
@@ -1261,7 +1361,7 @@ export function Chart({
       const kept = (highest === undefined ? 0 : 1) + (lowest === undefined ? 0 : 1);
       if (kept < needed)
         throw new Error(
-          `${title}: the plot is too short for an in-plot scale: ${needed === 1 ? 'a number' : 'two numbers'} must stand, and of its lines ${lines.map((v) => tickLabel(v, ticks.step)).join(', ') || '(none above its baseline)'} ${kept === 0 ? 'none holds' : 'only one holds'} a number clear of the other numbers`
+          `${title}: the plot, ${right - left} × ${bottom - top} px, has no room for an in-plot scale: ${needed === 1 ? 'a number' : 'two numbers'} must stand, and of its lines ${lines.map((v) => labelOf(v)).join(', ') || `(none ${INSIDE_TICK_ROOM} px under its top)`} ${kept === 0 ? 'none holds' : 'only one holds'} a number clear of the other numbers`
         );
       // the lines between, from the top down, each where a place is free
       const [high, low] = [highest, lowest];
@@ -1278,7 +1378,7 @@ export function Chart({
   const insideTickLabel = (v: number) => {
     const place = insidePlaces.get(v);
     if (!place || !ticks) return null;
-    const label = insideLabel(v, ticks.step);
+    const label = insideLabel(v);
     const text = (
       <text
         key={`y-tick:${v}`}
@@ -1532,7 +1632,7 @@ export function Chart({
                       fill="var(--c-text-dim)"
                       fontSize={SVG_TEXT.tick}
                     >
-                      {tickLabel(v, ticks.step)}
+                      {labelOf(v)}
                     </text>
                   </g>
                 )
@@ -2243,8 +2343,8 @@ export function Chart({
             {/* a dense series' column, read as a column: its span, its range, its median (lane
                 X); the keyboard's steps and the screen reader read this same line */}
             {activeReading !== null ? (
-              // as written: its separators and units are held by no-break spaces (fix round, X4)
-              <span data-column-reading>{readingText(activeReading)}</span>
+              // its facts, each whole with the dot that closes it (lane C6's fix round, item 1)
+              <span data-column-reading>{unitText(readingText(activeReading))}</span>
             ) : (activeIndex !== null || pinnedReadout.idle === undefined) && selected ? (
               <>
                 {/* Lane X, fix round X5: a series drawn by column keeps the newest point's dot
@@ -2258,19 +2358,12 @@ export function Chart({
                     style={{ backgroundColor: color(0) }}
                   />
                 )}
-                {formatLabel(selected.label)}
-                {/* a keyed chart's line reads the day alone, its values the key's under it (fix
-                    round, G12: it said "values in the key below", a sentence about the line) */}
-                {seriesLegend
-                  ? null
-                  : series.map((s) => (
-                      <Fragment key={s.key}>
-                        {' · '}
-                        {series.length > 1 && `${s.label} `}
-                        {formatValue(selected.values[s.key], s.key, selected)}
-                        {unitAfter(unit)}
-                      </Fragment>
-                    ))}
+                {/* the day and each series' value, a fact each: its label, its value and the dot
+                    that closes it move to the next line whole, so a value never stands beside the
+                    next fact's label (lane C6's fix round, item 1). A keyed chart's line reads the
+                    day alone, its values the key's under it (fix round, G12: it said "values in
+                    the key below", a sentence about the line) */}
+                {factList(pointItems(selected))}
               </>
             ) : null}
           </ReadoutRow>
@@ -2326,7 +2419,10 @@ export function Chart({
         <div className="text-small mt-2 flex flex-wrap gap-4">
           {markers.map((m) => (
             <Link key={`${m.index}:${m.label}`} href={m.href} look="inline">
-              {m.label} · {data[m.index].label}
+              <Facts>
+                {m.label}
+                <Separator /> {data[m.index].label}
+              </Facts>
             </Link>
           ))}
         </div>

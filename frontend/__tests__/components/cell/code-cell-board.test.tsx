@@ -1,3 +1,6 @@
+import { fullText } from '@/__tests__/utils/full-text';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import { CodeCellBoard } from '@/components/cell/code-cell-board';
@@ -128,10 +131,38 @@ describe('CodeCellBoard', () => {
     render(<CodeCellBoard cell={{ ...cell, codeCellOf: [] }} />);
     expectPrompt(screen.getByRole('heading', { name: 'Code' }), 'Code');
   });
+  // lane C6's second fix round: the probe's new pages (the genesis code cell) found the scripts a
+  // binary is named by joined by a raw " / ", a line free to open with it: a run of names, each
+  // mark held to the name before it
+  it('draws the scripts that name it as a run, each slash held to the name before it', () => {
+    const script = (name: string) => ({ name, codeHash: reference, hashType: 'type' });
+    render(
+      <CodeCellBoard
+        cell={{
+          ...cell,
+          codeCellOf: [script('Default Lock'), script('Omnilock'), script('JoyID')],
+          cellOutputMolecule: {
+            bytes: '0x',
+            fields: [],
+            lockScriptHash: `0x${'66'.repeat(32)}`,
+            typeScriptHash: reference,
+          },
+        }}
+      />
+    );
+    const byType = screen.getByTestId('code-by-type-hash');
+    expect(byType.textContent!.replace(/\u00a0/g, ' ')).toMatch(
+      / live Default Lock \/ Omnilock \/ JoyID cells name it this way/
+    );
+    const held = [...byType.querySelectorAll('[data-separator]')]
+      .map((el) => el.textContent!.trim())
+      .filter((t) => t.endsWith('/'));
+    expect(held).toHaveLength(2);
+  });
   it('identifies this binary by canonical Type ID version ordinal and keeps reactivation at its original ordinal', () => {
     render(<CodeCellBoard cell={cell} />);
-    expect(screen.getByText(/Version 2 · these bytes/)).toBeInTheDocument();
-    expect(screen.getByText(/Version 1 · reactivated/)).toBeInTheDocument();
+    expect(screen.getByText(fullText(/Version 2 · these bytes/))).toBeInTheDocument();
+    expect(screen.getByText(fullText(/Version 1 · reactivated/))).toBeInTheDocument();
     expect(screen.getByRole('link', { name: `${txB}:1` })).toHaveAttribute(
       'href',
       `/mainnet/cell/${txB}-1`
@@ -143,7 +174,9 @@ describe('CodeCellBoard', () => {
     const lineage = screen.getByText('Type ID lineage of these bytes');
     expect(lineage).toHaveClass('text-small', 'text-text');
     expect(lineage.closest('details')).not.toHaveAttribute('open');
-    expect(screen.getByText(/Version 2 · these bytes/).closest('div')).toHaveClass('text-small');
+    expect(screen.getByText(fullText(/Version 2 · these bytes/)).closest('div')).toHaveClass(
+      'text-small'
+    );
   });
   it('reads wide ELF addresses exactly and names kinds instead of raw decimals', () => {
     // 64 header + 56 program header + 8 unassigned + 16 loaded: the bytes the layout covers.
@@ -168,7 +201,26 @@ describe('CodeCellBoard', () => {
     expect(screen.getByTestId('code-built-with')).toHaveTextContent(
       'target rv64imac · entry 0x20000000000001 · no symbol table'
     );
+    // lane C6's third fix round, L4: "no symbol table. Read from the binary's own .comment and
+    // .riscv.attributes sections." is prose, the run's last item (`ProseFact`): it flows as the
+    // sentence it is, no box that moves it whole to a line of its own
+    const facts = [...screen.getByTestId('code-built-with').querySelectorAll('[data-fact]')];
+    const last = facts[facts.length - 1];
+    expect(last).toHaveAttribute('data-prose');
+    expect(last.textContent).toBe(
+      "no symbol table. Read from the binary's own .comment and .riscv.attributes sections."
+    );
     expect(screen.queryByRole('table')).toBeNull();
+  });
+
+  // lane C6's third fix round, U11: the file's directive stands first, as a directive (an import
+  // above it made the formatter write it as an expression, `('use client');`)
+  it('opens with its directive', () => {
+    const source = readFileSync(
+      resolve(__dirname, '../../../components/cell/code-cell-board.tsx'),
+      'utf8'
+    );
+    expect(source.split('\n')[0]).toBe("'use client';");
   });
   it('counts the live cells that name these bytes by each way, as current evidence', () => {
     render(
@@ -197,7 +249,7 @@ describe('CodeCellBoard', () => {
       'href',
       `/mainnet/script/${reference}?hashType=type`
     );
-    expect(screen.getByText(/· 11 live cells/)).toBeInTheDocument();
+    expect(screen.getByText(fullText(/· 11 live cells/))).toBeInTheDocument();
     // lane P1, the ink and size roles: the reference's link and its count at 13 px (they were 12)
     expect(typeStepOf(screen.getByRole('link', { name: `type · ${reference}` }))).toBe('small');
   });

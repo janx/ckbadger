@@ -21,7 +21,7 @@ import type { HardforkHashTypeLaneF2, HardforkLiveUse } from '@/lib/api';
 import { useDocumentTitle } from '@/lib/use-document-title';
 import { formatCount } from '@/lib/format-count';
 import { isAwaited } from '@/lib/query-state';
-import { unitNode } from '@/components/ui/units';
+import { Facts, factList, labelled, Separator, unitNode } from '@/components/ui/units';
 import { fontPx, textPx } from '@/lib/type-metrics';
 
 type Timeline = Awaited<ReturnType<typeof api.getHardforks>>;
@@ -158,18 +158,21 @@ function EditionCard({
         className="text-section self-start font-medium"
       />
       {/* The edition's epoch, block and day are values: the reading ink at the small step
-          (readability R3, R4; they were the quiet ink at 12 px), the block a link inside the line. */}
+          (readability R3, R4; they were the quiet ink at 12 px), the block a link inside the line.
+          A run of facts, each one box with the dot that closes it, a number held to the word it
+          numbers (lane C6's fix round, item 3: "block" / "#16,595,590" at 360 and 768). */}
       <p className="text-text text-small max-w-measure self-start">
-        epoch {event.activationEpoch.toLocaleString('en-US')} ·{' '}
-        {event.activationBlock !== null && (
-          <>
-            <Link href={`/blocks/${event.activationBlock}`} look="inline">
-              block {formatBlockNumber(event.activationBlock)}
-            </Link>{' '}
-            ·{' '}
-          </>
-        )}
-        {unitNode(event.activationDate)}
+        {factList([
+          `epoch ${event.activationEpoch.toLocaleString('en-US')}`,
+          ...(event.activationBlock !== null
+            ? [
+                <Link key="block" href={`/blocks/${event.activationBlock}`} look="inline">
+                  {labelled('block', formatBlockNumber(event.activationBlock))}
+                </Link>,
+              ]
+            : []),
+          event.activationDate,
+        ])}
       </p>
       <p className="text-text text-body max-w-measure leading-relaxed">
         {editionStory(event, timeline, tipMs)}
@@ -433,7 +436,10 @@ export default function HardforksPage() {
                 status={
                   data && (
                     <span className="text-text-dim text-small">
-                      {data.network} · tip epoch {data.tipEpoch.toLocaleString('en-US')}
+                      <Facts>
+                        {data.network}
+                        <Separator /> tip epoch {data.tipEpoch.toLocaleString('en-US')}
+                      </Facts>
                     </span>
                   )
                 }

@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 // Re-pinned on purpose (lists lane P3, the link-look gate): "view all" is a way onward, its arrow
 // the look's (it typed " →" in a span of its own), so the link is found by its words.
 import { seededAddress } from '@/__tests__/utils/ckb-address';
@@ -203,7 +204,11 @@ describe('ActivityFeed', () => {
     const first = rows()[0] as HTMLElement;
     const a = latestActivities[0];
     expect(first.tagName).toBe('ARTICLE');
-    expect(within(first).getByText('Script call')).toHaveAttribute('data-role', 'headline');
+    // re-pinned (lane C6's second fix round, T6): the headline's run keeps its wrapper at every count
+    // (a count may join it), so its words stand in the run's one box inside the headline
+    expect(
+      within(first).getByText('Script call').closest('[data-facts]')!.parentElement
+    ).toHaveAttribute('data-role', 'headline');
     const evidence = first.querySelector('[data-role="evidence"]') as HTMLElement;
     expect(evidence).not.toHaveClass('text-text-dim');
     expect(evidence).toHaveClass('text-small');
@@ -391,7 +396,7 @@ describe('ActivityFeed', () => {
     render(<ActivityFeed />);
     await waitFor(() => expect(rows()).toHaveLength(1));
     const row = rows()[0] as HTMLElement;
-    expect(within(row).getByText('Fiber · Channel Close')).toBeInTheDocument();
+    expect(within(row).getByText(fullText('Fiber · Channel Close'))).toBeInTheDocument();
     // re-pinned on purpose (the P3 follow-up's 2c): a fact in a line is the summary form, cut, its
     // exact value in its title (it was the padded column form in the line)
     // re-pinned on purpose (re-sync round B, rule 5): a Fiber action names the channel the API

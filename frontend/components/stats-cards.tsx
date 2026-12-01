@@ -10,6 +10,7 @@ import {
   syncVerdict,
   type IndexerNotWriting,
 } from '@/lib/sync-verdict';
+import { HeldMark } from '@/components/ui/units';
 
 /**
  * A rate the indexer reports, cut: thousands at one place from 1,000, else whole (lane exactness,
@@ -70,8 +71,8 @@ export function SyncBanner({ stats }: { stats: NetworkStats }) {
           <TerminalNumber
             value={syncStatus.syncedBlock.toLocaleString('en-US')}
             glowIntensity="none"
-          />{' '}
-          /{' '}
+          />
+          <HeldMark mark="/" />{' '}
           <TerminalNumber
             value={syncStatus.tipBlock.toLocaleString('en-US')}
             glowIntensity="none"

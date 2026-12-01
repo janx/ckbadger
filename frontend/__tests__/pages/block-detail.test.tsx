@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { blockEvidence } from '@/__tests__/msw/fixtures/block-evidence';
 import { renderPaused } from '@/__tests__/utils/paused-read';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
@@ -441,7 +442,7 @@ describe('BlockDetailPage', () => {
     });
 
     await waitFor(() => {
-      expect(screen.getByText(/HARDFORK ACTIVATION/i)).toBeInTheDocument();
+      expect(screen.getByText(fullText(/HARDFORK ACTIVATION/i))).toBeInTheDocument();
     });
     // Phase 5 (B6): the resources head is a tier-1 command line in the bright ink, the edition's
     // short name its args in their own case.
@@ -485,7 +486,7 @@ describe('BlockDetailPage', () => {
     // Consistency plan C1: the tab names the page.
     await waitFor(() => expect(document.title).toBe('#8,775,638 · block · CKBadger'));
 
-    expect(screen.queryByText(/HARDFORK ACTIVATION/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(fullText(/HARDFORK ACTIVATION/i))).not.toBeInTheDocument();
 
     fireEvent.keyDown(window, { key: 'ArrowLeft' });
     fireEvent.keyDown(window, { key: 'h' });
@@ -766,7 +767,7 @@ describe('BlockDetailPage', () => {
     // copies' transactions were committed here, on #8,775,637's own proposals): "126 committed" of
     // 156 on a block of no uncles is a fact no row states alone
     expect(
-      within(proposals).getByText('6 · 2 its own, 4 more from its uncle · all committed')
+      within(proposals).getByText(fullText('6 · 2 its own, 4 more from its uncle · all committed'))
     ).toBeInTheDocument();
     const uncles = screen.getByRole('heading', { name: 'Uncles' }).closest('section')!;
     expect(uncles).toHaveTextContent(/5\s+proposals/);
@@ -797,7 +798,7 @@ describe('BlockDetailPage', () => {
     const proposals = (await screen.findByRole('heading', { name: 'Proposals' })).closest(
       'section'
     )!;
-    expect(await within(proposals).findByText('3 · 2 committed')).toBeInTheDocument();
+    expect(await within(proposals).findByText(fullText('3 · 2 committed'))).toBeInTheDocument();
   });
 
   it('names the block that proposed it first beside a commitment inside its window', async () => {
@@ -904,7 +905,7 @@ describe('BlockDetailPage', () => {
     expect(row).toHaveTextContent(/Not committed in its proposal window, to #8,775,648\.$/);
     expect(row).not.toHaveTextContent('yet');
     const proposals = screen.getByRole('heading', { name: 'Proposals' }).closest('section')!;
-    expect(within(proposals).getByText('1 · none committed')).toBeInTheDocument();
+    expect(within(proposals).getByText(fullText('1 · none committed'))).toBeInTheDocument();
   });
 
   it('says “none committed yet” over rows whose window is open (READ-Q Q6)', async () => {
@@ -920,7 +921,9 @@ describe('BlockDetailPage', () => {
     const proposals = (await screen.findByRole('heading', { name: 'Proposals' })).closest(
       'section'
     )!;
-    expect(await within(proposals).findByText('1 · none committed yet')).toBeInTheDocument();
+    expect(
+      await within(proposals).findByText(fullText('1 · none committed yet'))
+    ).toBeInTheDocument();
   });
 
   // Lane Q, second fix round (READ-Q2 Q2-8 b): with the window open the heading's count of
@@ -953,7 +956,9 @@ describe('BlockDetailPage', () => {
     const proposals = (await screen.findByRole('heading', { name: 'Proposals' })).closest(
       'section'
     )!;
-    expect(await within(proposals).findByText('3 · 1 committed so far')).toBeInTheDocument();
+    expect(
+      await within(proposals).findByText(fullText('3 · 1 committed so far'))
+    ).toBeInTheDocument();
   });
 
   // Lane Q, second fix round (READ-Q2 Q2-6 a): asked again on each new tip while its window is
@@ -1263,7 +1268,7 @@ describe('BlockDetailPage', () => {
     // re-pinned (polish 2026-11-26, lane C): the share is the bar's own, of the limit it is drawn on
     // and (lane Q, closing B14's "not sure") its first part holds the cellbase, and says so
     expect(
-      screen.getByText(/^0\.20% of the limit · cellbase and overhead 974/)
+      screen.getByText(fullText(/^0\.20% of the limit · cellbase and overhead 974/))
     ).toBeInTheDocument();
     expect(screen.getByText('ckb 0.210.0')).toBeInTheDocument();
     expect(screen.getByText(/10 s after its parent/)).toBeInTheDocument();
@@ -1340,7 +1345,7 @@ describe('BlockDetailPage', () => {
       // age and the interval as one line, "20s ago · 10 s after its parent")
       const facts = () => screen.queryByRole('group', { name: 'Block status' });
       await loadUnderStillClock(() => facts() !== null);
-      const age = () => within(facts()!).getByText(/ ago$/).textContent;
+      const age = () => within(facts()!).getByText(fullText(/ ago$/)).textContent;
       expect(age()).toBe('20s ago');
       tick(1000);
       expect(age()).toBe('21s ago');
@@ -1441,7 +1446,7 @@ describe('BlockDetailPage', () => {
     expect(inkOf(await screen.findByText('No activities in this block.'))).toBe(READING);
     const facts = await screen.findByTestId('block-tier2-facts');
     expect(inkOf(within(facts).getByText('123,456'))).toBe(READING);
-    expect(inkOf(within(facts).getByText(/ · cellbase and overhead /))).toBe(READING);
+    expect(inkOf(within(facts).getByText(fullText(/ · cellbase and overhead /)))).toBe(READING);
     // re-pinned (lane C): the cycles line is the bar's own share of the limit it is drawn on
     expect(inkOf(within(facts).getByText(/^0\.14% of the limit$/))).toBe(READING);
     expect(inkOf(within(facts).getByText('decoded from the cellbase message'))).toBe(READING);
@@ -1481,11 +1486,13 @@ describe('BlockDetailPage', () => {
     const last = reading.parentElement!.lastElementChild!;
     expect(last).toHaveTextContent(/1\s+proposal$/);
     expect(inkOf(last)).toBe(READING);
-    expect(inkOf(screen.getByText('1 · counted toward the uncle rate'))).toBe(READING);
+    expect(inkOf(screen.getByText(fullText('1 · counted toward the uncle rate')))).toBe(READING);
     // re-pinned (lane Q, closing P1-2): the heading counts the rows it heads and how many of their
     // transactions the chain committed ("yet" is the rows' word, while a window is open)
     const proposalsSection = screen.getByRole('heading', { name: 'Proposals' }).closest('section')!;
-    expect(inkOf(await within(proposalsSection).findByText('1 · none committed'))).toBe(READING);
+    expect(inkOf(await within(proposalsSection).findByText(fullText('1 · none committed')))).toBe(
+      READING
+    );
   });
 
   // Re-pinned (polish 2026-11-26, lane C; finding 3.1): the bars were drawn on the blocks list's
@@ -1497,7 +1504,12 @@ describe('BlockDetailPage', () => {
     vi.mocked(api.getBlocks).mockReturnValue(new Promise(() => {}));
     render(<BlockDetailPage />);
     const facts = await screen.findByTestId('block-tier2-facts');
-    expect(within(facts).getAllByText(/% of the limit/)).toHaveLength(2);
+    // re-pinned (lane C6's fix round): each share is a run of facts, found by its whole line
+    expect(
+      within(facts)
+        .getAllByText(fullText(/% of the limit/))
+        .map((line) => line.getAttribute('data-limit-share'))
+    ).toEqual(['true', 'true']);
     expect(
       within(facts).getByRole('img', { name: /^Cycles: 5,000,000 of the 3,500,000,000 limit/ })
     ).toBeInTheDocument();

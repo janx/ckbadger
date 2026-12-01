@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderPaused } from '@/__tests__/utils/paused-read';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
@@ -152,6 +153,15 @@ describe('shared chart detail', () => {
     expect(document.querySelector('[data-role="sentence-words"]')).toHaveTextContent(
       '1,233.56 PH/s up since 2024-01-01.'
     );
+    // P2-15 ("on 2020- / 08-02", "· 2026- / 11-27"): the sentence and the eyebrow are drawn by the
+    // one helper, so a date in them is one unit, and the eyebrow's dot keeps with its words
+    const units = (el: Element) =>
+      [...el.querySelectorAll('[data-nobreak]')].map((u) => u.textContent);
+    expect(units(document.querySelector('[data-role="sentence-words"]')!)).toContain('2024-01-01');
+    expect(units(document.querySelector('[data-role="eyebrow-date"]')!)).toEqual(['2024-02-10']);
+    expect(
+      screen.getByTestId('figure-eyebrow').querySelector('[data-separator]')
+    ).toHaveTextContent('·');
   });
 
   it('puts related charts before the quieter method and evidence tier (CH-20, #11)', async () => {
@@ -247,7 +257,7 @@ describe('shared chart detail', () => {
       '66,477 blocks'
     );
     expect(
-      screen.getByText(/^The largest miner, ckb1…4s93hhsj, found 62\.79% of them/)
+      screen.getByText(fullText(/^The largest miner, ckb1…4s93hhsj, found 62\.79% of them/))
     ).toBeInTheDocument();
     const fact = screen.getByText(/^Leading miner:/);
     expect(fact).toHaveTextContent('Leading miner: ckb1…4s93hhsj · 41,743 blocks · 62.79%');
@@ -317,6 +327,12 @@ describe('shared chart detail', () => {
     const crumb = await screen.findByRole('link', { name: 'proof of work' });
     expect(crumb).toHaveAttribute('href', '/mainnet/charts#proof-of-work');
     expect(screen.getByRole('link', { name: 'charts' })).toHaveAttribute('href', '/mainnet/charts');
+    // wave A's ask 5 (one rule: a separator keeps with the word before it): the slash and the space
+    // before it are one held unit after the crumb before, so a wrapped line never opens with "/"
+    const nav = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect([...nav.querySelectorAll('[data-separator]')].map((u) => u.textContent)).toEqual([' /']);
+    expect(nav.querySelector('[data-separator] .text-text-dim')).toHaveTextContent('/');
+    expect(nav).toHaveTextContent(/^charts \/ proof of work$/);
     expect(screen.queryByRole('link', { name: /All charts/ })).toBeNull();
     for (const name of ['30 d', '90 d', '1 y', 'all'])
       expect(screen.getByRole('radio', { name })).toBeInTheDocument();
@@ -570,8 +586,9 @@ describe('shared chart detail', () => {
       const { dense } = lastChart(title) as Dense;
       expect(dense, title).toBeDefined();
       // a column names its epochs, grouped, and how many: the count and its noun one unit
-      // each separator keeps to the word before it (fix round, X4)
-      expect(dense!.span('2000', '2012', 13)).toBe('#2,000\u00a0– #2,012\u00a0· 13\u00a0epochs');
+      // re-pinned (wave A's ask 5): written with plain spaces, its marks held where the reading is
+      // drawn, by the one helper (unitText); the count's noun keeps its no-break space
+      expect(dense!.span('2000', '2012', 13)).toBe('#2,000 – #2,012 · 13\u00a0epochs');
     }
     // the help says what a column holds and what a reading of it says, in the chain's words: two
     // sentences, no device word (fix round, X7)

@@ -86,6 +86,37 @@ describe('wrapWords: an SVG text broken into lines that fit', () => {
     expect(wrapWords('a verylongword b', 12, 50)).toEqual(['a', 'verylongword', 'b']);
     expect(wrapWords('', 12, 50)).toEqual([]);
   });
+
+  // Lane C6's fix round (READ-C6 S6): the site wraps SVG text itself, and split at every space a
+  // " · " left "·" a word of its own, so a line of a cap note or a plot's name could open with it
+  // ("CKB held" / "· occupied, free"). The one rule of the site holds here too: a mark keeps with
+  // the word before it, and a run of facts joined by " · " breaks between its items, each whole
+  // where it fits a line.
+  it('never opens a line with a mark, at any room', () => {
+    const texts = [
+      'CKB held · occupied, free',
+      'accumulated rate (AR) · 1.0 at genesis',
+      '39 days above this scale; the largest, 2022-07-22 · 7,708,158 CKB',
+      'range 3.70 – 4.37 h · a path a / b',
+    ];
+    for (const text of texts)
+      for (let room = 40; room <= 400; room += 7.2)
+        for (const line of wrapWords(text, 12, room)) expect(line).not.toMatch(/^[·–/]/);
+  });
+
+  it('breaks a run of facts between its items, each whole where it fits', () => {
+    // "a b · c d": 9 characters; at 7 a line "a b · c" would part c from d
+    expect(wrapWords('a b · c d', 12, 7 * 7.2)).toEqual(['a b ·', 'c d']);
+    // an item wider than its line breaks inside at its own spaces, its mark with its last word;
+    // the next item, whole, follows on that line where it fits
+    expect(wrapWords('one two three four · x', 12, 10 * 7.2)).toEqual([
+      'one two',
+      'three',
+      'four · x',
+    ]);
+    // a text with no run is words, as before
+    expect(wrapWords('one two three', 12, 7 * 7.2)).toEqual(['one two', 'three']);
+  });
 });
 
 // Review F-B (logic findings 1 and 2): a plot's name made of phrases breaks between them first,

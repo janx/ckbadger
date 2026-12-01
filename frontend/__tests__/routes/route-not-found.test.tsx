@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 // Consistency plan C2 (review finding M): a not-found never reaches the crash page. The stale fork
 // URL below — the fork route before D7 took an 8-digit orphan prefix — rendered "Error · not a 404"
 // with the detail row "error notFound": the page's route parser refuses the 66-character hash
@@ -53,7 +54,7 @@ describe('a route that names no page renders the 404 design (C2)', () => {
         name: "that is not a fork height and orphan. the index was not asked; nothing on it is lost. honey badger don't care.",
       })
     ).toBeInTheDocument();
-    expect(screen.getByText('Not an id · 400')).toBeInTheDocument();
+    expect(screen.getByText(fullText('Not an id · 400'))).toBeInTheDocument();
     expect(screen.queryByText('Error · not a 404')).toBeNull();
     expect(screen.queryByText(/the chain keeps/)).toBeNull();
     expect(screen.queryByText('notFound')).toBeNull();

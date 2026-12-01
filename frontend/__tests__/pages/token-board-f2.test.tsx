@@ -9,6 +9,7 @@ import {
   seededAddress,
 } from '@/__tests__/utils/ckb-address';
 import { DEFAULT_LOCK_CODE_HASH } from '@/lib/lock-script';
+import { liveUtxoswapPair } from '@/__tests__/msw/fixtures/live-feed-rows';
 import { tokenProducer } from '@/__tests__/msw/fixtures/asset-producer';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { screen, waitFor, fireEvent, within } from '@testing-library/react';
@@ -440,5 +441,18 @@ describe('Token board (F2 objects)', () => {
     expect(line.textContent).toMatch(/^It last moved on \d{4}-\d\d-\d\d: .+\.$/);
     expect(line.querySelector('time')).toHaveAttribute('title', expect.stringMatching(/ ago$/));
     expect(line).not.toHaveTextContent('the feed names');
+  });
+
+  // lane C6's second fix round: the probe's new pages (the ccBTC token) found the last movement's
+  // headline ("UTXOSwap · add liquidity submitted") drawn raw, a line free to open with its dot:
+  // drawn by the helper, the dot held to the word before it
+  it('draws a last movement’s headline of facts by the helper, its dot held', async () => {
+    vi.mocked(api.getTokenActivityFeed).mockResolvedValue({ ...empty, data: [liveUtxoswapPair] });
+    render(<TokenDetailPage typeHash={hash} />);
+    const line = await screen.findByText(fullText(/^It last moved/));
+    expect(line.textContent!.replace(/\u00a0/g, ' ')).toMatch(
+      /: UTXOSwap · add liquidity submitted\.$/
+    );
+    expect(line.querySelector('[data-separator]')).not.toBeNull();
   });
 });

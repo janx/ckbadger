@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { JOYID_CODE_HASH, seededAddress } from '@/__tests__/utils/ckb-address';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -166,6 +167,20 @@ describe('MnftItemDetailPage', () => {
     const number = within(screen.getByLabelText('Properties')).getByText('Number')
       .nextElementSibling as HTMLElement;
     expect(number).toHaveTextContent(/^#99 of 200/);
+    // its dot held with the word's last character
+    expect(number.querySelector('[data-separator]')!.textContent).toBe('d ·');
+    // wave A's ask 5 (one rule: the dot keeps with the word before it): the Transfer value's two
+    // facts are drawn by the one helper, the dot held to the first fact's last word ("allowed" /
+    // "· not claimed yet" opened a line at 768)
+    const transfer = within(screen.getByLabelText('Properties')).getByText('Transfer')
+      .nextElementSibling as HTMLElement;
+    expect(transfer.querySelector('[data-separator]')!.textContent).toMatch(/^\S ·$/);
+    // lane C6's fix round, item 2 (re-pinned on purpose): the grid gives its values room (two
+    // columns from xl: board test), so a value holds its words whole, as main's did: it does not
+    // break inside a word ("allowe/d ·", "planne/d" in the 58 px column at 768 broke words main
+    // never broke)
+    for (const value of [number, transfer])
+      expect(value).not.toHaveClass('[overflow-wrap:anywhere]');
   });
 
   // Polish lane Z, Z6 (board 5, ask 2; R5 and ruling 4): the token's page had no exact amount;
@@ -306,7 +321,7 @@ describe('MnftItemDetailPage', () => {
       'href',
       '/mainnet/inventory/objects'
     );
-    expect(screen.getByText(/State 0x03 · claimed · locked/)).toBeInTheDocument();
+    expect(screen.getByText(fullText(/State 0x03 · claimed · locked/))).toBeInTheDocument();
     // F2 objects (OB-M5): the hero sentence tells who issued it and its life since.
     expect(screen.getByText(/^Issued by Issuer A/)).toBeInTheDocument();
     // the issuer's raw metadata, the library's inner disclosure in tier 2 (lane cd-fixes-controls,
@@ -380,7 +395,9 @@ describe('MnftItemDetailPage', () => {
       permissions: { ...detail.permissions, allowClaim: false, allowLock: false },
     });
     render(<MnftItemDetailPage objectId={id} />);
-    expect(await screen.findByText(/State 0x01 · claimed · unlocked/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(fullText(/State 0x01 · claimed · unlocked/))
+    ).toBeInTheDocument();
     const permissions = screen.getByRole('region', { name: 'mNFT permissions' });
     expect(within(permissions).getByText('Claim').parentElement).toHaveTextContent('Forbidden');
     expect(within(permissions).getByText('Lock').parentElement).toHaveTextContent('Forbidden');

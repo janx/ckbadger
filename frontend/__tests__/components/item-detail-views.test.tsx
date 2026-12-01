@@ -54,7 +54,7 @@ it('keeps object capacity primary, one versions heading and exact occupied value
 it('sets the raw evidence’s out point as a link at 13 px, its label at 12', async () => {
   render(<SporeDetailView object={sporeDetailProducer} error={null} />);
   const evidence = await screen.findByRole('region', { name: 'Raw item evidence' });
-  const label = within(evidence).getByText(/^Outpoint · output \d+ of$/);
+  const label = within(evidence).getByText(fullText(/^Outpoint · output \d+ of$/));
   expect(label).toHaveClass('text-meta', 'text-text-dim');
   const line = label.parentElement!;
   expect(line).toHaveClass('text-small');
@@ -133,9 +133,13 @@ it('reports failed m-NFT insights instead of drawing an empty weekly panel (#17)
   expect(
     await screen.findByText(/Could not load collection insights: insights unavailable/)
   ).toBeInTheDocument();
+  // re-pinned exactly (lane C6's fix round): the reason is the week line's first fact, its dot
+  // closing it before the peak's
   expect(
-    await screen.findByText('Weekly transfers unavailable: insights unavailable')
-  ).toBeInTheDocument();
+    await screen.findByText(
+      fullText('Weekly transfers unavailable: insights unavailable · peak 4,000 CKB on 2023-11-14')
+    )
+  ).toHaveAttribute('data-role', 'readout-week');
 });
 it('draws an identity collection its weekly transfers from the insights it is served (#9)', async () => {
   vi.mocked(api.getCollectionInsights).mockResolvedValue({

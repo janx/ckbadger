@@ -22,6 +22,7 @@ import { SHORT_FORMS, shortenHash, type ShortSize } from '@/lib/shorten';
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
 import { WIDEST_BLOCK_NUMBER, WIDEST_COUNT_DIGITS, shortChars } from '@/lib/list-bounds';
 import { Utc8Date } from '@/components/ui/utc8-date';
+import { unitText } from '@/components/ui/units';
 
 export interface NewestCellsState {
   /** The index the list reads (ruling 2); null when the family has no lock or type role. */
@@ -352,7 +353,7 @@ export function ScriptNewestCells({
         </p>
       ) : newest.error ? (
         <p role="alert" className="text-negative text-small max-w-measure [overflow-wrap:anywhere]">
-          Newest cells unavailable: {readErrorText(newest.error)}
+          Newest cells unavailable: {unitText(readErrorText(newest.error))}
         </p>
       ) : newest.loading ? (
         <p className="text-text text-small py-3">Loading the newest cells…</p>

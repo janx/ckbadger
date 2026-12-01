@@ -383,3 +383,13 @@ describe('break-all only on raw text', () => {
     expect(sources.flatMap(breakAllOnWords)).toEqual([]);
   });
 });
+
+// lane C6's second fix round, T10: an empty trait part between two dots keeps its dot with the
+// part before it (as a string's empty fact, T4): no box opens with the mark
+it('draws an empty part of a trait text with the part before it, every character kept', () => {
+  const { container } = render(<p>{<TraitText text="a ·  · b" />}</p>);
+  expect(container.textContent).toBe('a ·  · b');
+  const boxes = [...container.querySelectorAll('[data-fact]')].map((b) => b.textContent);
+  expect(boxes).toEqual(['a ·  ·', 'b']);
+  for (const box of boxes) expect(box).not.toMatch(/^\s*·/);
+});

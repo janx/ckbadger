@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { server } from '@/__tests__/msw/server';
@@ -86,7 +87,9 @@ function settledOf(channel: FiberChannelDetail): FiberChannelDetail {
 
 const tier2 = (container: HTMLElement) => container.querySelector('[data-tier="2"]') as HTMLElement;
 const lede = () =>
-  within(screen.getByRole('region', { name: 'Fiber channel' })).getByText(/^Force-closed /);
+  within(screen.getByRole('region', { name: 'Fiber channel' })).getByText(
+    fullText(/^Force-closed /)
+  );
 
 describe('Fiber channel board: every delay the chain can carry (re-sync round B)', () => {
   beforeEach(() => {
@@ -120,7 +123,7 @@ describe('Fiber channel board: every delay the chain can carry (re-sync round B)
     expect(screen.getByTestId('step-2')).toHaveTextContent(
       '2 · Force close | → settlement, not yet / the wait is not computed: its delay is not a relative epoch'
     );
-    expect(screen.getByText('Delay · 8 bytes, LE').nextElementSibling).toHaveTextContent(
+    expect(screen.getByText(fullText('Delay · 8 bytes, LE')).nextElementSibling).toHaveTextContent(
       '0x2a00000000000000 = 0x000000000000002a · absolute · block #42'
     );
     // the daric layout carries no flag: its rule is still the legacy one
@@ -166,7 +169,7 @@ describe('Fiber channel board: every delay the chain can carry (re-sync round B)
     expect(screen.getByText('delay rule').nextElementSibling).toHaveTextContent(
       'First settlement delay: not a relative epoch, so whether it is met is not computed.'
     );
-    expect(screen.getByText('Delay · 8 bytes, LE').nextElementSibling).toHaveTextContent(
+    expect(screen.getByText(fullText('Delay · 8 bytes, LE')).nextElementSibling).toHaveTextContent(
       '0x6400000000000080 = 0x8000000000000064 · relative · 100 blocks'
     );
     expect(screen.queryByText(/earliest payout/)).toBeNull();
@@ -199,17 +202,19 @@ describe('Fiber channel board: every delay the chain can carry (re-sync round B)
     expect(screen.getByTestId('step-2')).toHaveTextContent(
       'the wait is not computed: its delay is in the witness script'
     );
+    // a held mark's no-break space read as the space it draws (wave A's ask 5: `Separator`)
+    const drawn = (el: Element | null | undefined) => el?.textContent?.replace(/\u00a0/g, ' ');
     const head = screen.getByText((_, element) =>
       Boolean(
-        element?.textContent?.startsWith('Fiber Commitment Lock · args') &&
-        element.children.length > 0 &&
-        !element.parentElement?.textContent?.startsWith('Fiber Commitment Lock · args')
+        drawn(element)?.startsWith('Fiber Commitment Lock · args') &&
+        element!.children.length > 0 &&
+        !drawn(element!.parentElement)?.startsWith('Fiber Commitment Lock · args')
       )
     );
     expect(head).toHaveTextContent('Fiber Commitment Lock · args, 20 bytes · p2wsh20');
-    expect(screen.getByText('Witness script hash · 20').nextElementSibling).toHaveTextContent(
-      `0x${'77'.repeat(20)}`
-    );
+    expect(
+      screen.getByText(fullText('Witness script hash · 20')).nextElementSibling
+    ).toHaveTextContent(`0x${'77'.repeat(20)}`);
     expect(screen.getByText('Delay').nextElementSibling).toHaveTextContent(
       'in the witness script, which the chain shows only when the cell is spent'
     );
@@ -259,7 +264,7 @@ describe('Fiber channel board: every delay the chain can carry (re-sync round B)
 describe('Fiber channel timeline: every delay the chain can carry (re-sync round B)', () => {
   it('a force close whose delay is not a relative epoch waits with the wait not computed', () => {
     render(<FiberChannelTimeline channel={block} />);
-    expect(screen.getByText('not settled · wait not computed')).toBeInTheDocument();
+    expect(screen.getByText(fullText('not settled · wait not computed'))).toBeInTheDocument();
   });
 
   it('a settled channel whose delay is not a relative epoch names no wait', () => {
@@ -268,15 +273,15 @@ describe('Fiber channel timeline: every delay the chain can carry (re-sync round
       'aria-label',
       'Opened, force-closed 10m later, then settled'
     );
-    expect(screen.getByText('settled · wait not computed')).toBeInTheDocument();
+    expect(screen.getByText(fullText('settled · wait not computed'))).toBeInTheDocument();
   });
 
   it('a P2WSH force close: its delay in the witness script, waiting or settled', () => {
     const { unmount } = render(<FiberChannelTimeline channel={p2wsh} />);
-    expect(screen.getByText('not settled · delay in witness')).toBeInTheDocument();
+    expect(screen.getByText(fullText('not settled · delay in witness'))).toBeInTheDocument();
     unmount();
     render(<FiberChannelTimeline channel={settledOf(p2wsh)} />);
-    expect(screen.getByText('settled · delay in witness')).toBeInTheDocument();
+    expect(screen.getByText(fullText('settled · delay in witness'))).toBeInTheDocument();
   });
 
   it('a channel with no observed party draws its points', () => {

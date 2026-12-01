@@ -340,13 +340,24 @@ it('keeps break-all to the raw URI lines; the readings and the notice break betw
   const notice = screen.getByText('Not a recognisable btcfs inscription reference.');
   expect(breaksAll(notice)).toBe(false);
   // the words of each dependency's head line neither
-  for (const head of screen.getAllByText(/^btcfs · /)) expect(breaksAll(head)).toBe(false);
+  for (const head of screen.getAllByText(fullText(/^btcfs · /)))
+    expect(breaksAll(head)).toBe(false);
   // the reading's units: "Bitcoin tx" with its id, and "inscription i0", each one NoBreak
-  const units = Array.from(reading.querySelectorAll(':scope > [data-nobreak]')).map(
-    (u) => u.textContent
-  );
+  // re-pinned (lane C6's fix round): the two are the facts of one run, each unit in its box, the
+  // dot after the first held to it
+  const units = Array.from(
+    reading.querySelectorAll(':scope > [data-facts] > [data-fact] > [data-nobreak]')
+  ).map((u) => u.textContent);
   expect(units).toEqual(['Bitcoin tx 0bfb6dd6b0…f15719', 'inscription i0']);
   expect(reading).toHaveTextContent(/^Bitcoin tx 0bfb6dd6b0…f15719 · inscription i0 ↗$/);
+  // the link's arrow is the last fact's, in its box: never a line of its own (lane C6's fix round:
+  // the probe found "↗" alone on a line at 390, after the run's last box)
+  const facts = [...reading.querySelectorAll(':scope > [data-facts] > [data-fact]')];
+  expect(facts.map((f) => f.textContent!.replace(/\s+/g, ' '))).toEqual([
+    'Bitcoin tx 0bfb6dd6b0…f15719 ·',
+    'inscription i0 ↗',
+  ]);
+  expect(reading.lastChild).toBe(reading.querySelector('[data-facts]'));
   expect(container.querySelector('figure')).not.toBeNull();
 });
 

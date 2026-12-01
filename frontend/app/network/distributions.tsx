@@ -14,7 +14,7 @@ import { partitionSpans } from '@/lib/partition-geometry';
 import { useElementWidth } from '@/hooks/useElementWidth';
 import { TopicSection } from '@/app/network/topic-section';
 import { percentOf } from '@/lib/format-unit';
-import { unitNode } from '@/components/ui/units';
+import { Facts, Separator, unitNode } from '@/components/ui/units';
 import { fontPx, foreignTextPx } from '@/lib/type-metrics';
 import { cn } from '@/lib/utils';
 
@@ -501,15 +501,17 @@ function HostingSection({
               data-provider-line={org}
               className="text-text min-w-0 max-w-full [overflow-wrap:anywhere]"
             >
-              <span
-                aria-hidden="true"
-                data-role="swatch"
-                className="mr-1.5 inline-block h-[9px] w-[9px] align-middle"
-                style={{ backgroundColor: dataHue(PROVIDER_OPACITY[i]) }}
-              />
-              {org} <span className="tabular-nums">{share(count)}</span>
-              <span className="text-text-dim"> · </span>
-              <span className="tabular-nums">{unitNode(formatCount(count, 'node'))}</span>
+              <Facts>
+                <span
+                  aria-hidden="true"
+                  data-role="swatch"
+                  className="mr-1.5 inline-block h-[9px] w-[9px] align-middle"
+                  style={{ backgroundColor: dataHue(PROVIDER_OPACITY[i]) }}
+                />
+                {org} <span className="tabular-nums">{share(count)}</span>
+                <Separator mark={<span className="text-text-dim">·</span>} />
+                <span className="tabular-nums">{unitNode(formatCount(count, 'node'))}</span>
+              </Facts>
             </li>
           ))}
         </ul>
