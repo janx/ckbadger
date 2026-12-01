@@ -9331,6 +9331,103 @@ mod tests {
             assert_eq!(left.len(), right.len(), "{phase}: domain row count differs");
         }
 
+        /// Lane B7 fix round: write block 100 (the funding cellbase), then
+        /// `bad`, which must be refused. Returns the refusal, having checked
+        /// that it wrote nothing it is asked about: every `CF_CELLS` payload,
+        /// the sync tip, and every row of every domain column family but two
+        /// are as block 100 left them. The two are the ones
+        /// `modeled_domain_rows` leaves out whole, because it serves
+        /// comparisons across batch shapes: `sync_meta` (it holds wall-clock
+        /// runtime keys; the sync tip, kept there, is compared on its own) and
+        /// `reorg_undo_log_by_block` (keyed by each batch's pre-images). Those
+        /// two are not compared here.
+        async fn refused_dao_block(bad: BlockResponseWithCycles) -> anyhow::Error {
+            let _detectors =
+                crate::db::writer::activities::test_detector_override::without_extra_detectors();
+            let (store, indexer) = live_dao_fixture_store();
+            write_live_blocks_with_parser_script_deltas(
+                &indexer,
+                phase_setup_blocks()[..1].to_vec(),
+            )
+            .await
+            .expect("block 100, the funding cellbase");
+            let rows = |store: &CkbadgerStore| {
+                let mut rows = modeled_domain_rows(store);
+                for item in store.iterator_cf(store.cf_cells(), rocksdb::IteratorMode::Start) {
+                    let (key, value) = item.expect("iterate cells");
+                    rows.push(("cells", key.to_vec(), value.to_vec()));
+                }
+                rows
+            };
+            let before = rows(&store);
+            let tip_before = store.get_sync_tip().unwrap();
+            let error = write_live_blocks_with_parser_script_deltas(&indexer, vec![bad])
+                .await
+                .expect_err("the block with the Nervos DAO cell of 7 data bytes is refused");
+            assert_eq!(store.get_sync_tip().unwrap(), tip_before, "{error:#}");
+            assert!(
+                rows(&store) == before,
+                "the refused block wrote a row: {error:#}"
+            );
+            error
+        }
+
+        fn assert_names_the_dao_cell_and_fails_fast(error: &anyhow::Error, out_point: &str) {
+            let text = format!("{error:#}");
+            for named in [
+                format!("Nervos DAO cell {out_point}"),
+                "on mainnet".to_string(),
+                "block 101".to_string(),
+                "7 bytes of data".to_string(),
+            ] {
+                assert!(text.contains(&named), "{named} in {text}");
+            }
+            assert_eq!(
+                crate::sync::pipeline::classify_batch_write_failure(error),
+                crate::sync::pipeline::BatchWriteFailurePolicy::FailFastPreCommitInvariant,
+                "{text}"
+            );
+        }
+
+        /// Lane B7 fix round (READ-B7 B2): a live batch whose transaction
+        /// creates a Nervos DAO cell of 7 data bytes stops before any commit,
+        /// fail fast, naming the cell (the DAO writer reads it first). Main's
+        /// writer took the cell for no DAO cell, and the batch stopped later,
+        /// at the lifecycle-against-live-cells invariant
+        /// (`ensure_dao_lifecycle_matches_live_dao_cells`), naming a block.
+        #[tokio::test]
+        async fn a_live_batch_stops_at_a_dao_output_of_7_bytes_naming_it_and_writes_nothing() {
+            let mut bad = phase_setup_blocks()[1].clone();
+            bad.block.transactions[1].outputs_data[0] = format!("0x{}", "00".repeat(7));
+            let error = refused_dao_block(bad).await;
+            assert_names_the_dao_cell_and_fails_fast(
+                &error,
+                &format!("0x{}:0", hex::encode([0xd1u8; 32])),
+            );
+        }
+
+        /// Lane B7 fix round (READ-B7 B5): a cellbase's Nervos DAO output of
+        /// 7 data bytes (a dev chain's genesis can issue one) stops the live
+        /// batch the same way: fail fast, no cleanup and retry, naming the
+        /// cell, nothing written. The DAO writer skips cellbases' lifecycle,
+        /// so the activity builder read it first and its refusal was a
+        /// retried failure; main stopped at the lifecycle invariant.
+        #[tokio::test]
+        async fn a_cellbase_dao_output_of_7_bytes_fails_fast_naming_it_and_writes_nothing() {
+            let mut cellbase = cellbase_tx(0xc1, 500_00000000);
+            cellbase.outputs.push(CellOutput {
+                capacity: format!("0x{DEPOSIT_CAPACITY:x}"),
+                lock: lock_script(),
+                type_: Some(dao_type_script()),
+            });
+            cellbase.outputs_data.push(format!("0x{}", "00".repeat(7)));
+            let error = refused_dao_block(block(101, AR_DEPOSIT, vec![cellbase])).await;
+            assert_names_the_dao_cell_and_fails_fast(
+                &error,
+                &format!("0x{}:1", hex::encode([0xc1u8; 32])),
+            );
+        }
+
         /// The class assertion: one batch over blocks 100-103 (deposit,
         /// request AND completion inside it) must leave exactly the rows four
         /// single-block batches leave. Batch boundaries are an artefact of

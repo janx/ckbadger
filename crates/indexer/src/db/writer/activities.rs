@@ -14,6 +14,7 @@ use ckbadger_store::types::{
     TAG_LOCK_CALL, TAG_PROTOCOL, TAG_TYPE_CALL,
 };
 
+use crate::parser::dao::{DaoCellAt, DaoParser, DaoPhase};
 use crate::parser::protocol_cell::CellProtocolFacts;
 use crate::parser::{dotcell::DotCellNameData, udt::UdtParser};
 
@@ -972,6 +973,8 @@ fn build_tx_actions<'a>(
             accum.involved_scripts.insert(type_code_hash);
             classify_output(
                 accum,
+                tx,
+                output_index,
                 type_code_hash,
                 cell.type_hash_type,
                 cell.type_script_hash,
@@ -1559,6 +1562,8 @@ fn classify_input<'a>(
 #[allow(clippy::too_many_arguments)]
 fn classify_output<'a>(
     accum: &mut OwnerAccum<'a>,
+    tx: &TxView<'a>,
+    output_index: usize,
     type_code_hash: &'a [u8],
     type_hash_type: Option<i16>,
     type_script_hash: Option<&'a [u8]>,
@@ -1587,18 +1592,18 @@ fn classify_output<'a>(
                 }
             }
         }
+        // The one rule (`DaoParser::phase_at`): a DAO output whose data is not
+        // 8 bytes is refused, naming the cell, never skipped.
         Some(AssetKind::Dao) => {
-            if cell_data.len() == 8 {
-                let bytes: [u8; 8] = cell_data[..8].try_into().map_err(|_| {
-                    anyhow::anyhow!(
-                        "failed to decode DAO output data while classifying activity: len={}",
-                        cell_data.len()
-                    )
-                })?;
-                let deposit_block = u64::from_le_bytes(bytes);
-                if deposit_block == 0 {
-                    accum.dao_deposits.push(capacity);
-                } else {
+            let at = DaoCellAt {
+                network: hashes.network,
+                block_number: tx.block_number,
+                tx_hash: tx.tx_hash,
+                output_index,
+            };
+            match DaoParser::phase_at(at, cell_data)? {
+                DaoPhase::Deposit => accum.dao_deposits.push(capacity),
+                DaoPhase::Withdrawing { deposit_block } => {
                     let deposit_block_i64 = i64::try_from(deposit_block).map_err(|_| {
                         anyhow!(
                             "DAO deposit block number exceeds i64 range: deposit_block={}",
@@ -2962,6 +2967,74 @@ mod tests {
                 ("withdraw_request".to_string(), hex::encode([0xB2u8; 32])),
             ]
         );
+    }
+
+    /// Lane B7: the builder reads a Nervos DAO output's phase by the one rule
+    /// (`DaoParser::phase_at`). 8 zero bytes are a deposit and any other 8
+    /// bytes a withdrawal request naming its deposit's block, as before; a
+    /// Nervos DAO output whose data is not 8 bytes is refused with the cell's
+    /// network, block, out point and length. The builder's own copy of the
+    /// rule skipped such an output: no action, no error.
+    #[test]
+    fn a_dao_output_is_read_by_the_one_rule_and_one_of_7_or_9_bytes_is_refused() {
+        let dao_code_hash = crate::rpc::parse_hex_to_bytes(crate::parser::dao::DAO_CODE_HASH);
+        let dao_output = |data: Vec<u8>| {
+            make_output(
+                0xA1,
+                300_00000000,
+                Some(dao_code_hash.clone()),
+                None,
+                Some(vec![]),
+                data,
+            )
+        };
+        let build = |output: &OwnedOutput| {
+            build_tx_actions_for_block_no_detectors(&[TxView {
+                tx_hash: &[0x6C; 32],
+                block_hash: &[0xD1; 32],
+                tx_index: 1,
+                block_number: 19_900_000,
+                timestamp: 1_700_300_000,
+                is_cellbase: false,
+                dotbit_action: None,
+                inputs: vec![],
+                outputs: vec![
+                    make_output(0xB2, 61_00000000, None, None, None, vec![]).view(),
+                    output.view(),
+                ],
+            }])
+        };
+        let dao_actions = |output: &OwnedOutput| -> Vec<(String, serde_json::Value)> {
+            build(output).unwrap()[0]
+                .protocol_actions
+                .iter()
+                .filter(|a| a.protocol == "dao")
+                .map(|a| (a.action.clone(), a.metadata_value().unwrap()))
+                .collect()
+        };
+
+        let deposit = dao_actions(&dao_output(vec![0u8; 8]));
+        assert_eq!(deposit.len(), 1);
+        assert_eq!(deposit[0].0, "deposit");
+        assert_eq!(deposit[0].1["capacity"], 300_00000000i64);
+        let request = dao_actions(&dao_output(19_800_000u64.to_le_bytes().to_vec()));
+        assert_eq!(request.len(), 1);
+        assert_eq!(request[0].0, "withdraw_request");
+        assert_eq!(request[0].1["depositBlock"], 19_800_000i64);
+
+        for len in [7usize, 9] {
+            let err = build(&dao_output(vec![0u8; len]))
+                .expect_err("a Nervos DAO output of other than 8 data bytes is refused")
+                .to_string();
+            for named in [
+                format!("0x{}:1", hex::encode([0x6Cu8; 32])),
+                "mainnet".to_string(),
+                "block 19900000".to_string(),
+                format!("{len} bytes"),
+            ] {
+                assert!(err.contains(&named), "{len} bytes: {named} in {err}");
+            }
+        }
     }
 
     #[test]
