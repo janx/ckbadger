@@ -674,11 +674,11 @@ deposit's input index, RFC-0023's pairing) from the NODE at one anchor `H`, the 
 (`/cells/live-summary`), never from the store's rows: a record the store lost cannot be drawn from
 them (S45 draws tokens from the node for the same reason).
 
-| Kind                     | Drawn from (the node at `H`)                                                                                                                                                                                                                                                                              | The rows it reads                                                                                                                                                         |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| multi-deposit, every one | every withdrawal of each request transaction that withdraws two deposits or more (a DAO input and a DAO output at one index, at two indices or more, in the history walk below; a completion of that shape is passed over by its cells' data); 32 such transactions at most, drawn by the seed above that | as the kind of each withdrawal is; a withdrawing cell not live at `H` that the history draw did not reach is held by the completion its row states, confirmed by the node |
-| pending                  | the withdrawing cells live at `H` (S31's walk of the node's live DAO cells, replayed back to `H`)                                                                                                                                                                                                         | the deposit's `dao_deposits` row (status 1 at `H`); the withdrawing cell's `dao_by_withdraw_tx` row                                                                       |
-| completed                | the Nervos DAO cells consumed in `[0, H]` (`get_transactions` on the DAO type script): a drawn deposit is passed over, a withdrawing cell is kept with its completion                                                                                                                                     | the deposit's `dao_deposits` row (status 2 at `H`); the withdrawing cell's `dao_by_withdraw_tx` row, read as a request's by its completion's detail                       |
+| Kind          | Drawn from (the node at `H`)                                                                                                                                                                                                                                                                                                                                         | The rows it reads                                                                                                                                                         |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| multi-deposit | the withdrawals of the request transactions that withdraw two deposits or more (a DAO input and a DAO output at one index, at two indices or more, in the history walk below; a completion of that shape is passed over by its cells' data): the transactions in the seed's order, their indices in order, until 512 withdrawals are held (all 450 on mainnet today) | as the kind of each withdrawal is; a withdrawing cell not live at `H` that the history draw did not reach is held by the completion its row states, confirmed by the node |
+| pending       | the withdrawing cells live at `H` (S31's walk of the node's live DAO cells, replayed back to `H`)                                                                                                                                                                                                                                                                    | the deposit's `dao_deposits` row (status 1 at `H`); the withdrawing cell's `dao_by_withdraw_tx` row                                                                       |
+| completed     | the Nervos DAO cells consumed in `[0, H]` (`get_transactions` on the DAO type script): a drawn deposit is passed over, a withdrawing cell is kept with its completion                                                                                                                                                                                                | the deposit's `dao_deposits` row (status 2 at `H`); the withdrawing cell's `dao_by_withdraw_tx` row, read as a request's by its completion's detail                       |
 
 Each kind is sorted and shuffled by the run's seed, and the first `min(--sample-count, 50)` of the
 pending and of the completed kind are held: reproducible from the chain at `H` and the seed. 50 is
@@ -687,15 +687,23 @@ the lane's choice for the cost (about 0.2 s a withdrawal on mainnet, so a run of
 withdraw two deposits or more can pair a deposit with another's request, and they are rare (on
 mainnet at block 21,154,156, 22 transactions have a DAO input and output at two indices or more: 21
 requests withdrawing 450 deposits, the largest 62, and one completion that makes new deposits at the
-3 indices it spends), so they are held whole every run rather than met by chance. The node's side is its transactions (`get_transaction`): the
-request transaction's block and its input at the request's index (the deposit), each cell's data
+3 indices it spends), so they are held every run rather than met by chance, up to 512 withdrawals
+(the result line says how many of how many indices). The node's side is its transactions
+(`get_transaction`): the request transaction's block and its input at the request's index (the deposit), each cell's data
 read by the one rule (`DaoParser::phase_at`), the deposit's block and lock, the completion's
 transaction and block. The API's side, per withdrawal: the cell page of both cells (status, deposit
 block, request block, withdraw block of the record each resolves to); the deposit's own row through
 its lock's listing (`/dao/deposits/{lock}`, one row, after a cursor just before the row's
 `dao_by_lock_block` key built with the store's own key encoding: 13 to 28 ms on mainnet, whatever
-the lock's size, where reading the largest lock's 909 rows whole takes 10 pages and 3.7 s); the
-request transaction's detail (the deposit input's `daoPhase`) and, for a completed withdrawal, the
+the lock's size, where reading the largest lock's 909 rows whole takes 10 pages and 3.7 s). A seek
+that does not land is confirmed before it is a finding: the lock's listing is walked from its first
+page by the API's own cursors (`nextCursor`, 100 rows a page; a cursor that repeats is an error).
+The deposit's row found there at the node's deposit block is an error about the seek (an API of
+another cursor rule, or this check's fault), never a finding; found at another block, it is compared
+as found (its deposit block is the cell page's finding); not found, the finding says the listing
+holds no row of it and names its two causes (missing from the lock's index, listed under another
+lock). The walk supplies no fact the seek would not: the row's facts are compared one way, wherever
+it was read. Then the request transaction's detail (the deposit input's `daoPhase`) and, for a completed withdrawal, the
 completion's detail (the withdrawing input's `daoPhase`). With zero tolerance, at `H` (a record's
 own blocks give its state there; a completion it states above `H` is not compared):
 
@@ -717,8 +725,11 @@ the store is a finding, in the API's words, and the run goes on to the next with
 resolver's (a request row naming a deposit that has no row or does not name it back, a cell recorded
 both ways, a consumed cell recorded neither way), the cell page's own refusal of the cell's record
 (a row that contradicts itself, which the API's lifecycle refuses; a status it does not know; a
-block it names with no header), and the lock listing's refusal of a row (but not a store it could
-not read). Any other refusal of those routes is an error (with the API's reader of the node's
+block it names with no header), and the lock listing's statement of a contradiction of the drawn
+deposit's own row, naming its key (its lifecycle refused, a block it names with no header or a
+header with a bad time, an index row naming no row, an index row whose lock or block is not its
+row's). Any other refusal of those routes is an error (the listing's: a raw store error, a store it
+could not read, a statement of another row, which the API reads for `limit + 1`) (with the API's reader of the node's
 database closed, the cell page of a consumed cell answers 500: an error, never a finding); an input
 the detail calls a Nervos DAO cell (`cellType` `nervos-dao`) with no `daoPhase` is an API of a build
 before the input `daoPhase`, an error that names the API and says to restart it with this build,
@@ -730,8 +741,9 @@ must hold there, whatever it states): `dao_deposits` rows of pending and of comp
 rows read through their lock's listing; and the check fails, besides, when the chain holds a kind it
 drew and it read no row of that kind: a check that can pass having read no `dao_by_withdraw_tx` row
 is not this check. The source is qualified through `verify-source.toml` like S31 and S45, and the
-anchor is held canonical after the last record read, as S31 holds its anchors (a reorg below it is
-inconclusive). It needs RPC and the API's CKB RocksDB reader. It writes nothing: the API it asks
+anchor is held canonical after the last record read and after the completions the rows state are
+settled against the node, as S31 holds its anchors (a reorg below it is inconclusive; a stated
+completion the node no longer holds committed is no error there, the moved anchor answers). It needs RPC and the API's CKB RocksDB reader. It writes nothing: the API it asks
 reads the domain store (`dao_deposits`, `dao_by_withdraw_tx`, `dao_by_lock_block`, block headers,
 cell markers, the transaction index), the append-only store (the cells' payloads) and the node's own
 database.
@@ -743,6 +755,13 @@ times, the lock beyond the deposit's row being listed under the cell's lock, and
 row the chain's withdrawals do not reach; a completion a record states above `H` (a later run that
 draws the cell meets it); a lone wrong row of a withdrawal no run has drawn (50 of about 69,750
 completed withdrawals on mainnet a run). A deposit never consumed is S31's.
+
+What ends a long run: the suite's budget (`--entity-budget-seconds`, 600 s by default, with
+`--entity-max-rpc` and `--entity-max-records`), asked before each node read of the draws, before
+each withdrawal's record reads and again with the anchor: past it the run is inconclusive, never a
+pass. The run is bounded besides: at most 50 pending, 50 completed and 512 multi-deposit
+withdrawals, each at most five node transactions and five API reads, one more node read for a
+completion settled from its row, and a walk of a lock's listing only after a seek that missed.
 
 Cost on mainnet: S31's walk of the live DAO cells (~25 pages), one walk of the DAO history to `H`
 (306 pages of 1,000 records, about a second on the owner's node), and per withdrawal at most five

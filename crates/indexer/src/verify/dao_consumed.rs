@@ -29,9 +29,10 @@
 //!   that spends a DAO cell at an input and creates one at the output of the
 //!   same index, at two indices or more (a completion that makes new deposits
 //!   at the indices it spends has that shape too: its cells' data tell it
-//!   apart); at most [`MAX_MULTI_DEPOSIT_TRANSACTIONS`] of them, drawn by the
-//!   seed above that (on mainnet at block 21,154,156: 22 of that shape, 21 of
-//!   them requests withdrawing 450 deposits, the largest 62);
+//!   apart); their indices taken in the seed's order of the transactions, until
+//!   [`MAX_MULTI_DEPOSIT_WITHDRAWALS`] withdrawals are held (on mainnet at
+//!   block 21,154,156: 22 of that shape with 453 indices, 21 of them requests
+//!   withdrawing 450 deposits, the largest 62: all held);
 //! * pending at `H`: the withdrawing cells live at `H` (S31's observation of
 //!   the node's live DAO cells, replayed back to `H`);
 //! * completed at or below `H`: the Nervos DAO cells the node's indexer lists
@@ -70,7 +71,10 @@
 //!   (`/dao/deposits/{lock}`, one row: a cursor just before the row's
 //!   `dao_by_lock_block` key, the store's own key encoding): the request's out
 //!   point and the completion's transaction the row states, held to the node's
-//!   directly;
+//!   directly. A seek that does not land is confirmed before it is a finding:
+//!   the lock's listing is walked by the API's own cursors; the row found there
+//!   at the node's deposit block is an error about the seek (an API of another
+//!   cursor rule, or this check's fault), never a finding;
 //! * the request transaction's detail, the deposit input's `daoPhase`: the
 //!   record is a deposit's;
 //! * a completed withdrawal's completion detail, the withdrawing input's
@@ -84,14 +88,19 @@
 //! row naming a deposit that does not name it back or has no row, a cell
 //! recorded both ways, a consumed cell recorded neither way; the cell page's
 //! lifecycle refusal of a row that contradicts itself; the lock listing's
-//! refusal of a row) is a finding in the API's words, and the run goes on. A
-//! detail refused over one of its inputs is filed under its transaction. An
-//! input the detail calls a Nervos DAO cell with no `daoPhase` is an API of
+//! refusal stating a contradiction of the drawn deposit's own row, named by its
+//! key, `LISTING_STATEMENTS`) is a finding in the API's words, and the run goes
+//! on. A detail refused over one of its inputs is filed under its transaction.
+//! An input the detail calls a Nervos DAO cell with no `daoPhase` is an API of
 //! another build than this verify: an error that says so, never a finding.
 //! Any other refusal is an error; the `initializing` state (a bulk build has
 //! not written its records yet) is inconclusive. The anchor is held canonical
-//! after the last record read, as S31 holds its anchors; a moved anchor is
-//! inconclusive.
+//! after the last record read and after the completions are settled against
+//! the node (a completion no longer committed is no error there: the moved
+//! anchor answers), as S31 holds its anchors; a moved anchor is inconclusive.
+//! A run past the suite's budget (`--entity-budget-seconds`, its RPC and record
+//! allowances) is inconclusive, never a pass: the record reads ask its clock
+//! too.
 //!
 //! It reports the rows it read of each kind, by the chain's kind at `H`, and
 //! fails, besides, when the chain holds a kind the check drew and it read no
@@ -133,9 +142,15 @@ pub struct DaoConsumedCellsMatchNode;
 
 /// Withdrawals held of the pending and of the completed kind, at most.
 const MAX_WITHDRAWALS_PER_KIND: usize = 50;
-/// Transactions of the multi-deposit shape held whole every run, at most (22
-/// on mainnet at block 21,154,156); above it, this many drawn by the seed.
-const MAX_MULTI_DEPOSIT_TRANSACTIONS: usize = 32;
+/// Withdrawals of the multi-deposit shape held every run, at most: the
+/// transactions of the shape in the seed's order, their indices in order, until
+/// this many are held (450 on mainnet at block 21,154,156, every one held). An
+/// index whose output is a new deposit is passed over and holds nothing.
+const MAX_MULTI_DEPOSIT_WITHDRAWALS: usize = 512;
+/// A lock listing's page, walked to confirm a seek that did not land.
+const LOCK_LISTING_PAGE_LIMIT: u32 = 100;
+/// Runaway guard: the largest lock on mainnet holds 909 rows (10 pages).
+const LOCK_LISTING_MAX_PAGES: usize = 1_000;
 const GET_TRANSACTIONS_PAGE_LIMIT: u32 = 1_000;
 /// Runaway guard: mainnet's DAO history is ~310 pages.
 const GET_TRANSACTIONS_MAX_PAGES: usize = 10_000;
@@ -160,6 +175,22 @@ const RECORD_REFUSALS: [&str; 3] = [
 /// `crates/ckbadger-store/src/dao_ops.rs`): a store that could not be read, no
 /// statement of a row.
 const LISTING_READ_FAILURES: [&str; 2] = ["failed to read", "failed to iterate"];
+
+/// What the DAO listing says when a row contradicts the store
+/// (`crates/api/src/routes/dao.rs` `deposit_to_response`,
+/// `crates/ckbadger-store/src/dao_ops.rs` the paginator and
+/// `load_dao_entry_for_index`), each naming the row's out point key: the row's
+/// lifecycle refused; a block the row names with no header (`missing …`) or a
+/// header's time (`invalid …`); an index row naming no row; an index row
+/// whose lock or block is not its row's. Only these, naming the drawn
+/// deposit, are findings; every other refusal is an error.
+const LISTING_STATEMENTS: [&str; 5] = [
+    "failed to derive DAO compensation for outpoint 0x",
+    " header for DAO deposit 0x",
+    " timestamp for DAO deposit 0x",
+    "index points to missing dao deposit",
+    "dao_by_lock_block stale ",
+];
 
 /// A cell by its out point.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -213,9 +244,9 @@ enum ChainCompletion {
     /// Spent at or below the anchor by this completion: drawn from the node's
     /// history, or the completion its record states, confirmed by the node.
     Spent(Completion),
-    /// Not live at the anchor, its spender not drawn; `refuted` names the
-    /// completion transaction its record states where the node says it spends
-    /// no such cell.
+    /// Not live at the anchor, its spender not drawn; `refuted` says why the
+    /// completion transaction its record states is not its spender on the
+    /// node (it spends no such cell, it is not committed, it is unknown).
     NotLive { refuted: Option<String> },
 }
 
@@ -255,11 +286,14 @@ struct ChainSample {
     /// Consumed deposits drawn among them and passed over.
     passed_over: usize,
     /// Transactions at or below the anchor with a DAO input and output at two
-    /// indices or more, those held, and those of them that are requests
-    /// (withdraw two deposits or more; the rest are completions that make new
-    /// deposits at the indices they spend).
+    /// indices or more, and their indices; the indices considered until
+    /// [`MAX_MULTI_DEPOSIT_WITHDRAWALS`] withdrawals were held, and the
+    /// transactions among them that are requests (withdraw two deposits or
+    /// more; the rest are completions that make new deposits at the indices
+    /// they spend).
     multi_population: usize,
-    multi_held: usize,
+    multi_indices: usize,
+    multi_considered: usize,
     multi_requests: usize,
     withdrawals: Vec<ChainWithdrawal>,
 }
@@ -500,16 +534,24 @@ async fn sample_chain(
         pending_population: pending.len(),
         consumed_population: consumed.len(),
         multi_population: multi.len(),
+        multi_indices: multi.iter().map(|(_, _, indices)| indices.len()).sum(),
         ..ChainSample::default()
     };
     let mut cache: HashMap<String, TransactionWithStatus> = HashMap::new();
     let mut held: HashMap<CellRef, usize> = HashMap::new();
 
-    for (_, tx_hash, indices) in multi.into_iter().take(MAX_MULTI_DEPOSIT_TRANSACTIONS) {
-        sample.multi_held += 1;
+    // the multi-deposit kind is drawn first: every withdrawal held so far is its
+    for (_, tx_hash, indices) in multi {
+        if sample.withdrawals.len() == MAX_MULTI_DEPOSIT_WITHDRAWALS {
+            break;
+        }
         let before = sample.withdrawals.len();
         let tx = fetch_transaction(client, budget, &mut cache, &tx_hash).await?;
         for index in indices {
+            if sample.withdrawals.len() == MAX_MULTI_DEPOSIT_WITHDRAWALS {
+                break;
+            }
+            sample.multi_considered += 1;
             if let Some(reason) = budget.exhausted() {
                 return Ok(Err(reason));
             }
@@ -613,9 +655,11 @@ async fn sample_chain(
 }
 
 /// Settle the withdrawals the node's history did not reach as spent: the
-/// completion each one's row states, held to the node (its transaction spends
-/// the withdrawing cell, at its block); a stated transaction that spends no
-/// such cell is `refuted`, an unstated one leaves it not live.
+/// completion each one's row states, held to the node (its transaction,
+/// committed, spends the withdrawing cell); a stated transaction that spends no
+/// such cell, is not committed or is unknown to the node is `refuted` (never an
+/// error: after a reorg the anchor's re-verification, made after this, answers
+/// for the run), an unstated one leaves it not live.
 async fn settle_completions(
     client: &CkbRpcClient,
     budget: &mut RunBudget,
@@ -628,21 +672,28 @@ async fn settle_completions(
             continue;
         };
         budget.charge_request();
+        let refuted = |why: String| ChainCompletion::NotLive { refuted: Some(why) };
         let Some(tx) = client.get_transaction(tx_hash).await? else {
-            withdrawal.completion = ChainCompletion::NotLive {
-                refuted: Some(tx_hash.clone()),
-            };
+            withdrawal.completion = refuted(format!("{tx_hash} is unknown to the node"));
             continue;
         };
+        if tx.tx_status.status != "committed" {
+            withdrawal.completion = refuted(format!(
+                "{tx_hash} is not committed on the node ({})",
+                tx.tx_status.status
+            ));
+            continue;
+        }
         withdrawal.completion = match input_spending(&tx, tx_hash, &withdrawal.request)? {
             Some(input) => ChainCompletion::Spent(Completion {
                 tx_hash: tx_hash.to_ascii_lowercase(),
                 input,
                 block: block_of(&tx, tx_hash)?,
             }),
-            None => ChainCompletion::NotLive {
-                refuted: Some(tx_hash.clone()),
-            },
+            None => refuted(format!(
+                "{tx_hash} spends no cell {}",
+                withdrawal.request.name()
+            )),
         };
     }
     Ok(())
@@ -740,8 +791,10 @@ struct DetailPhase {
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct LockPage {
     data: Vec<LockRow>,
+    next_cursor: Option<String>,
 }
 
 /// A deposit's `dao_deposits` row as its lock's listing states it.
@@ -750,6 +803,7 @@ struct LockPage {
 struct LockRow {
     tx_hash: String,
     output_index: i64,
+    deposit_block_number: i64,
     withdraw_request_tx_hash: Option<String>,
     withdraw_request_output_index: Option<i64>,
     withdraw_block: Option<i64>,
@@ -784,9 +838,12 @@ enum RecordRead {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum LockRead {
     Row(LockRow),
-    /// The listing holds no row of the deposit at its block: the first row
-    /// after the cursor, if any.
-    NotListed(Option<String>),
+    /// The listing, walked whole by its own cursors (its rows and pages),
+    /// holds no row of the deposit.
+    NotListed {
+        rows: usize,
+        pages: usize,
+    },
     /// The listing refused, stating a disagreement in the store (its words).
     Refused(String),
 }
@@ -842,19 +899,28 @@ fn detail_refusal(path: &str, status: u16, error: &str, message: String) -> anyh
     }
 }
 
-/// A refusal of a lock's DAO listing that states a disagreement in the store
-/// (any refusal of a row: its compensation, a header it names, its index
-/// entry), or an error for a store that could not be read.
+/// A refusal of a lock's DAO listing that states a contradiction of the drawn
+/// deposit's own row ([`LISTING_STATEMENTS`], naming its out point key; a
+/// store it could not read is none), or an error for any other: a raw store
+/// error, a statement of another row (the API reads `limit + 1` rows), any
+/// other status.
 fn listing_refusal(
     path: &str,
+    deposit: &CellRef,
     status: u16,
     error: &str,
     message: String,
 ) -> anyhow::Result<String> {
-    let read_failure = LISTING_READ_FAILURES
+    let key = format!("0x{}", hex::encode(deposit.store_key()?));
+    let message_lower = message.to_ascii_lowercase();
+    let statement = LISTING_STATEMENTS
         .iter()
-        .any(|words| message.contains(words));
-    if status == 500 && !read_failure {
+        .any(|words| message.contains(words))
+        && message_lower.contains(&key)
+        && !LISTING_READ_FAILURES
+            .iter()
+            .any(|words| message.contains(words));
+    if status == 500 && statement {
         Ok(message)
     } else {
         bail!("GET {path} returned {status} {error}: {message}")
@@ -892,7 +958,17 @@ fn key_before(key: &[u8]) -> anyhow::Result<Vec<u8>> {
 
 /// The deposit's own row, read through its lock's listing: one row, after a
 /// cursor just before its `dao_by_lock_block` key (`keys::encode_dao_by_lock_block_key`,
-/// the store's own encoding of the listing's cursor).
+/// the store's own encoding of the listing's cursor; its wire form, `0x` and
+/// the key's hex, and its meaning, rows after it, are restated here, tied to
+/// the API by the route tests of one build).
+///
+/// A seek that does not land is confirmed before it is a finding
+/// ([`walk_lock_listing`]). The walk answers one question, whether the
+/// listing holds the row; it supplies no fact to compare where the seek
+/// landed: a row it finds at the node's deposit block ends the run as an error
+/// about the seek, and a row it finds at another block is compared exactly as
+/// a row the seek found (the row's facts are compared one way, wherever it was
+/// read).
 fn read_lock_row(ctx: &CheckContext, withdrawal: &ChainWithdrawal) -> anyhow::Result<LockRead> {
     let key = ckbadger_store::keys::encode_dao_by_lock_block_key(
         &withdrawal.deposit_lock,
@@ -902,21 +978,107 @@ fn read_lock_row(ctx: &CheckContext, withdrawal: &ChainWithdrawal) -> anyhow::Re
     let lock = format!("0x{}", hex::encode(withdrawal.deposit_lock));
     let cursor = format!("0x{}", hex::encode(key_before(&key)?));
     let path = format!("dao/deposits/{}?limit=1&cursor={}", lock, cursor);
-    Ok(match api_get_answer::<LockPage>(ctx, &path)? {
-        ApiAnswer::Body(page) => {
-            match page.data.into_iter().next() {
-                Some(row) if row.names(&withdrawal.deposit) => LockRead::Row(row),
-                other => LockRead::NotListed(other.map(|row| {
-                    format!("{}:{}", row.tx_hash.to_ascii_lowercase(), row.output_index)
-                })),
-            }
-        }
+    let page = match api_get_answer::<LockPage>(ctx, &path)? {
+        ApiAnswer::Body(page) => page,
         ApiAnswer::Refused {
             status,
             error,
             message,
-        } => LockRead::Refused(listing_refusal(&path, status, &error, message)?),
-    })
+        } => {
+            return Ok(LockRead::Refused(listing_refusal(
+                &path,
+                &withdrawal.deposit,
+                status,
+                &error,
+                message,
+            )?))
+        }
+    };
+    if let Some(row) = page
+        .data
+        .into_iter()
+        .next()
+        .filter(|row| row.names(&withdrawal.deposit))
+    {
+        return Ok(LockRead::Row(row));
+    }
+    match walk_lock_listing(ctx, &lock, &withdrawal.deposit)? {
+        LockWalk::Found(row) if row.deposit_block_number == withdrawal.deposited_at as i64 => {
+            bail!(
+                "the listing of lock {lock} holds the row of {} at block {} (walked by its own \
+             cursors), but the seek by this verify's cursor ({cursor}) did not land on it: the \
+             API's cursor is not what this verify builds (an API of another build, or this \
+             check's cursor is built wrongly); no finding is made of it",
+                withdrawal.deposit.name(),
+                withdrawal.deposited_at
+            )
+        }
+        LockWalk::Found(row) => Ok(LockRead::Row(row)),
+        LockWalk::NotFound { rows, pages } => Ok(LockRead::NotListed { rows, pages }),
+        LockWalk::Refused(message) => Ok(LockRead::Refused(message)),
+    }
+}
+
+/// What a walk of a lock's listing found of a deposit's row.
+enum LockWalk {
+    Found(LockRow),
+    NotFound {
+        rows: usize,
+        pages: usize,
+    },
+    /// The listing refused, stating a contradiction of the deposit's own row.
+    Refused(String),
+}
+
+/// Walk the listing of `lock` from its first page by the API's own cursors
+/// (`nextCursor`), until the row of `deposit` or the end. A cursor that
+/// repeats, or more than [`LOCK_LISTING_MAX_PAGES`] pages, is an error.
+fn walk_lock_listing(
+    ctx: &CheckContext,
+    lock: &str,
+    deposit: &CellRef,
+) -> anyhow::Result<LockWalk> {
+    let mut cursor: Option<String> = None;
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut rows = 0;
+    for pages in 1..=LOCK_LISTING_MAX_PAGES {
+        let path = match cursor.as_deref() {
+            Some(next) => format!(
+                "dao/deposits/{}?limit={}&cursor={}",
+                lock, LOCK_LISTING_PAGE_LIMIT, next
+            ),
+            None => format!("dao/deposits/{}?limit={}", lock, LOCK_LISTING_PAGE_LIMIT),
+        };
+        let page = match api_get_answer::<LockPage>(ctx, &path)? {
+            ApiAnswer::Body(page) => page,
+            ApiAnswer::Refused {
+                status,
+                error,
+                message,
+            } => {
+                return Ok(LockWalk::Refused(listing_refusal(
+                    &path, deposit, status, &error, message,
+                )?))
+            }
+        };
+        rows += page.data.len();
+        if let Some(row) = page.data.into_iter().find(|row| row.names(deposit)) {
+            return Ok(LockWalk::Found(row));
+        }
+        match page.next_cursor {
+            None => return Ok(LockWalk::NotFound { rows, pages }),
+            Some(next) => {
+                if !seen.insert(next.clone()) {
+                    bail!("GET {path}: the listing's cursor {next} repeats: it does not advance");
+                }
+                cursor = Some(next);
+            }
+        }
+    }
+    bail!(
+        "the listing of lock {lock} did not end within {LOCK_LISTING_MAX_PAGES} pages of \
+         {LOCK_LISTING_PAGE_LIMIT}"
+    )
 }
 
 /// The answers of the transaction details read, by transaction: each read
@@ -1217,13 +1379,14 @@ fn lock_row_differences(read: &LockRead, chain: &ChainWithdrawal, anchor: u64) -
     let lock = format!("0x{}", hex::encode(chain.deposit_lock));
     let row = match read {
         LockRead::Row(row) => row,
-        LockRead::NotListed(next) => {
+        LockRead::NotListed { rows, pages } => {
             return vec![format!(
-                "the listing of its lock {lock} holds no row of it at block {} (the next row is \
-                 {}): its row is missing from the lock's index, or the row's lock is not the \
-                 cell's lock on the node",
-                chain.deposited_at,
-                next.as_deref().unwrap_or("none")
+                "the listing of its lock {lock}, walked whole by its own cursors ({rows} row(s) in \
+                 {pages} page(s)), holds no row of it: its row is missing from the lock's index, or \
+                 it is listed under another lock (the row's lock is not the cell's lock on the \
+                 node). Neither of the other two causes of a seek that misses: a row of it at \
+                 another deposit block than the node's would be in this walk, and the seek's own \
+                 miss is ruled out by it"
             )]
         }
         LockRead::Refused(message) => {
@@ -1264,8 +1427,8 @@ fn lock_row_differences(read: &LockRead, chain: &ChainWithdrawal, anchor: u64) -
             },
             Some((block, tx)),
         ) => differences.push(format!(
-            "{who} states completion transaction {tx} (block {block}); on the node {refuted} spends \
-             no cell {request}, which is not live at block {anchor}"
+            "{who} states completion transaction {tx} (block {block}); on the node {refuted}, and \
+             {request} is not live at block {anchor}"
         )),
         _ => {}
     }
@@ -1591,6 +1754,11 @@ impl Check for DaoConsumedCellsMatchNode {
         let mut details: Details = HashMap::new();
         let mut all_reads = Vec::with_capacity(sample.withdrawals.len());
         for withdrawal in &sample.withdrawals {
+            if let Some(reason) = budget.time_exhausted() {
+                return Ok(CheckResult::inconclusive(format!(
+                    "the suite's budget ended the run before its record reads were done: {reason}"
+                )));
+            }
             let reads = read_withdrawal(ctx, &mut details, withdrawal, height)?;
             for phase in std::iter::once(&reads.deposit_phase).chain(reads.request_phase.iter()) {
                 if let PhaseRead::Initializing(message) = phase {
@@ -1644,17 +1812,19 @@ impl Check for DaoConsumedCellsMatchNode {
         let summary = format!(
             "{held} withdrawal(s) held at block {height}: {pending} pending of {} withdrawing \
              cell(s) live at it, {} completed of {} Nervos DAO cell(s) consumed at or below it ({} \
-             consumed deposit(s) drawn and passed over), every withdrawal of the {} request \
-             transaction(s) withdrawing two deposits or more among the {} of {} transaction(s) at \
-             or below it with a DAO input and output at two indices or more ({in_multi} \
-             withdrawal(s)); {}",
+             consumed deposit(s) drawn and passed over); {} transaction(s) at or below it with a \
+             DAO input and output at two indices or more ({} index(es) of that shape): \
+             {in_multi} withdrawal(s) of {} request transaction(s) held from the first {} of \
+             those index(es), the transactions in the seed's order (at most \
+             {MAX_MULTI_DEPOSIT_WITHDRAWALS} withdrawals held); {}",
             sample.pending_population,
             held - pending,
             sample.consumed_population,
             sample.passed_over,
-            sample.multi_requests,
-            sample.multi_held,
             sample.multi_population,
+            sample.multi_indices,
+            sample.multi_requests,
+            sample.multi_considered,
             read.describe(height)
         );
         if findings.is_empty() {
@@ -1737,6 +1907,7 @@ mod tests {
         LockRow {
             tx_hash: cell(0xd1, 0).tx_hash,
             output_index: 0,
+            deposit_block_number: 10,
             withdraw_request_tx_hash: Some(cell(0xa1, 0).tx_hash),
             withdraw_request_output_index: Some(0),
             withdraw_block: completed.then_some(30),
@@ -1945,10 +2116,12 @@ mod tests {
             ),
             (
                 "not listed",
-                LockRead::NotListed(Some(cell(0xd2, 3).name())),
+                LockRead::NotListed { rows: 7, pages: 1 },
                 vec![
-                    "holds no row of it at block 10".to_string(),
-                    cell(0xd2, 3).name(),
+                    "walked whole by its own cursors (7 row(s) in 1 page(s)), holds no row of it"
+                        .to_string(),
+                    "missing from the lock's index".to_string(),
+                    "listed under another lock".to_string(),
                 ],
             ),
             (
@@ -1984,18 +2157,25 @@ mod tests {
         };
         // the row states one, the node confirmed it (it is then Spent): no
         // finding; a refuted one is a finding on the deposit
-        let refuted = cell(0xc9, 0).tx_hash;
+        let stated = cell(0xc9, 0).tx_hash;
         let reads = WithdrawalReads {
             lock_row: LockRead::Row(LockRow {
-                withdraw_tx_hash: Some(refuted.clone()),
+                withdraw_tx_hash: Some(stated.clone()),
                 ..lock_row(true)
             }),
             request_phase: None,
             ..agreeing(true)
         };
-        let found = findings(&not_live(Some(refuted.clone())), &reads);
-        assert_eq!(found.len(), 1, "{found:?}");
-        assert!(found[0].1.contains("spends no cell"), "{found:?}");
+        for why in [
+            format!("{stated} spends no cell {}", cell(0xa1, 0).name()),
+            format!("{stated} is not committed on the node (pending)"),
+            format!("{stated} is unknown to the node"),
+        ] {
+            let found = findings(&not_live(Some(why.clone())), &reads);
+            assert_eq!(found.len(), 1, "{found:?}");
+            assert!(found[0].1.contains(&why), "{found:?}");
+            assert!(found[0].1.contains("is not live at block 100"), "{found:?}");
+        }
         // a record stating no completion of a cell not live at the anchor
         let mut lost = agreeing(false);
         lost.request_phase = None;
@@ -2160,7 +2340,8 @@ mod tests {
             consumed_population: 9,
             passed_over: 4,
             multi_population: 0,
-            multi_held: 0,
+            multi_indices: 0,
+            multi_considered: 0,
             multi_requests: 0,
             withdrawals: vec![withdrawal(false), withdrawal(true)],
         };
@@ -2270,19 +2451,42 @@ mod tests {
         }
         assert!(page_refusal(&cell_page, &d, 404, "not_found", "Cell not found".into()).is_ok());
         assert!(detail_refusal("t", 503, "x", RECORD_REFUSALS[0].into()).is_err());
-        // the listing: a refusal of a row is a statement, a store it could not
-        // read is not
+        // the listing: a statement of a contradiction of the drawn deposit's
+        // own row is a finding; a statement of another row, a store it could
+        // not read, another status, are errors
+        let key = format!("0x{}", hex::encode(d.store_key().unwrap()));
+        let other = format!("0x{}", hex::encode(cell(0xcd, 1).store_key().unwrap()));
+        for statement in [
+            format!("failed to derive DAO compensation for outpoint {key}: status-1 …"),
+            format!("missing deposit header for DAO deposit {key} at block 7"),
+            format!("invalid deposit timestamp for DAO deposit {key} at block 7: -1 ms"),
+            format!(
+                "stale dao_by_lock_block index points to missing dao deposit: index_key=0x00, \
+                 outpoint_key={key}"
+            ),
+            format!(
+                "dao_by_lock_block stale block: index_block=1, entry_block=2, outpoint_key={key}"
+            ),
+        ] {
+            assert!(
+                listing_refusal("l", &d, 500, "internal_error", statement.clone()).is_ok(),
+                "{statement}"
+            );
+            let of_another = statement.replace(&key, &other);
+            assert!(
+                listing_refusal("l", &d, 500, "internal_error", of_another.clone()).is_err(),
+                "{of_another}"
+            );
+        }
         assert!(listing_refusal(
             "l",
+            &d,
             500,
             "internal_error",
-            "stale dao_by_lock_block index points to missing dao deposit".into()
+            format!("failed to read deposit header for DAO deposit {key} at block 7: io")
         )
-        .is_ok());
-        for failure in LISTING_READ_FAILURES {
-            assert!(listing_refusal("l", 500, "internal_error", format!("{failure} x")).is_err());
-        }
-        assert!(listing_refusal("l", 400, "bad_request", "Invalid cursor".into()).is_err());
+        .is_err());
+        assert!(listing_refusal("l", &d, 400, "bad_request", "Invalid cursor".into()).is_err());
     }
 
     /// The refusals the check reads as the store's statement are the words
@@ -2316,6 +2520,39 @@ mod tests {
                 "'{words}' is no failure the listing says"
             );
         }
+        // the listing's statements, each a format of the route's or the
+        // store's that names the row's out point key
+        for (words, format) in [
+            (
+                LISTING_STATEMENTS[0],
+                "failed to derive DAO compensation for outpoint 0x{}: {e:#}",
+            ),
+            (
+                LISTING_STATEMENTS[1],
+                "missing {event} header for DAO deposit 0x{} at block {block}",
+            ),
+            (
+                LISTING_STATEMENTS[2],
+                "invalid {event} timestamp for DAO deposit 0x{} at block {block}: {} ms",
+            ),
+            (
+                LISTING_STATEMENTS[3],
+                "stale {} index points to missing dao deposit: index_key=0x{}, outpoint_key=0x{}",
+            ),
+            (
+                LISTING_STATEMENTS[4],
+                "dao_by_lock_block stale lock hash: expected=0x{}, actual=0x{}, outpoint_key=0x{}",
+            ),
+        ] {
+            assert!(
+                format.contains(words.trim_end_matches("0x")),
+                "{words} in {format}"
+            );
+            assert!(
+                dao.contains(format) || dao_ops.contains(format),
+                "the listing says no '{format}'"
+            );
+        }
     }
 
     /// READ-D7 R2: the lock listing's refusals are a whitelist. A raw store error (no phrase of a
@@ -2327,7 +2564,8 @@ mod tests {
             "Corruption: block checksum mismatch: stored = 1, computed = 2",
         ] {
             assert!(
-                listing_refusal("l", 500, "internal_error", raw.to_string()).is_err(),
+                listing_refusal("l", &cell(0xab, 0), 500, "internal_error", raw.to_string())
+                    .is_err(),
                 "{raw}"
             );
         }

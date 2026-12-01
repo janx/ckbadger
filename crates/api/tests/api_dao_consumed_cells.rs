@@ -64,9 +64,19 @@ fn script_hash(script: &Script) -> Vec<u8> {
     )
 }
 
-fn dao_chain() -> (Chain, Vec<BlockResponseWithCycles>) {
+/// The chain of the route tests; with `one_lock`, `D2` is deposited under `D1`'s lock too, so the
+/// lock's listing holds two rows (READ-D7 R1).
+fn dao_chain(one_lock: bool) -> (Chain, Vec<BlockResponseWithCycles>) {
     let mut c = Chain::default();
     let genesis = c.block(0, 0, vec![]);
+    let second = if one_lock {
+        (
+            output(2_000, wide_lock(), Some(dao_type())),
+            format!("0x{}", hex::encode([0u8; 8])),
+        )
+    } else {
+        typed(2_000, 0x02, dao_type(), &[0u8; 8])
+    };
     let deposit = c.tx(
         DEPOSIT,
         vec![c.input(GENESIS_CELLBASE, 0)],
@@ -75,7 +85,7 @@ fn dao_chain() -> (Chain, Vec<BlockResponseWithCycles>) {
                 output(1_000, wide_lock(), Some(dao_type())),
                 format!("0x{}", hex::encode([0u8; 8])),
             ),
-            typed(2_000, 0x02, dao_type(), &[0u8; 8]),
+            second,
             plain(FUND - 3_001, 0x20),
         ],
     );
@@ -354,6 +364,41 @@ struct Shape {
     /// The lock listing reads a one-row cursor one key further than the check means it (an API
     /// whose cursor rule is not this build's; READ-D7 R1).
     shifted_seek: bool,
+    /// Both deposits under one lock ([`dao_chain`]).
+    one_lock: bool,
+    /// The lock listing drops the cursor of a one-row read: it answers the lock's first row
+    /// (the reader's mutation, READ-D7 R1).
+    seek_cursor_dropped: bool,
+    /// The lock listing ignores every cursor and answers one row a page: its `nextCursor` never
+    /// advances.
+    cursor_ignored: bool,
+}
+
+/// A lock listing request answered as `?limit=1`, without its cursor: every one-row read with a
+/// cursor (`all: false`), or every read (`all: true`).
+fn listing_without_cursor(request: &mut axum::extract::Request, all: bool) {
+    let uri = request.uri().clone();
+    if let (true, Some(query)) = (uri.path().starts_with("/api/v1/dao/deposits/"), uri.query()) {
+        if all || query.starts_with("limit=1&cursor=") {
+            *request.uri_mut() = format!("{}?limit=1", uri.path()).parse().unwrap();
+        }
+    }
+}
+
+async fn seek_cursor_dropped(
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    listing_without_cursor(&mut request, false);
+    next.run(request).await
+}
+
+async fn cursor_ignored(
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    listing_without_cursor(&mut request, true);
+    next.run(request).await
 }
 
 /// A lock listing read for one row (`limit=1&cursor=0x…`) answered from one key further on: the
@@ -421,7 +466,7 @@ async fn served_shaped(shape: Shape, change: impl FnOnce(&CkbadgerStore, &Chain)
     let anchor_left = shape
         .anchor_leaves
         .then(|| Arc::new(AtomicBool::new(false)));
-    let (chain, blocks) = dao_chain();
+    let (chain, blocks) = dao_chain(shape.one_lock);
     let (domain_dir, append_dir) = write_live(&blocks, |_, _| {}).await;
     // a handle of the test's own: the indexer's enforced the journal discipline, which refuses
     // the direct writes of `change`
@@ -458,6 +503,12 @@ async fn served_shaped(shape: Shape, change: impl FnOnce(&CkbadgerStore, &Chain)
     }
     if shape.shifted_seek {
         app = app.layer(axum::middleware::from_fn(shifted_seek));
+    }
+    if shape.seek_cursor_dropped {
+        app = app.layer(axum::middleware::from_fn(seek_cursor_dropped));
+    }
+    if shape.cursor_ignored {
+        app = app.layer(axum::middleware::from_fn(cursor_ignored));
     }
     if let Some(left) = anchor_left {
         app = app.layer(axum::middleware::from_fn(
@@ -601,9 +652,9 @@ async fn the_check_passes_over_the_store_the_live_writer_wrote() {
     let detail = result.detail.clone().unwrap_or_default();
     for read in [
         "at block 3",
-        "1 transaction(s) at or below it with a DAO input and output at two indices or more; from \
-         the first 2 of their 2 such index(es), in the seed's order of transactions (at most 512), 2 \
-         withdrawal(s) of 1 request transaction(s) held",
+        "1 transaction(s) at or below it with a DAO input and output at two indices or more (2 \
+         index(es) of that shape): 2 withdrawal(s) of 1 request transaction(s) held from the first 2 \
+         of those index(es), the transactions in the seed's order (at most 512 withdrawals held)",
         "rows read, by the chain's kind at block 3: 1 dao_deposits row(s) of pending withdrawals, \
          1 of completed withdrawals, 2 dao_by_withdraw_tx row(s) (1 also read as a request's by a \
          completion's detail), 2 deposit row(s) through their lock's listing",
@@ -655,7 +706,9 @@ async fn a_withdrawing_cell_recorded_as_a_deposit_fails_naming_it() {
 }
 
 /// Wrong deposit block: `D2`'s record says block 2; the node created `D2` in block 1, and `R2`'s
-/// data names block 1. Both cells resolve to that record.
+/// data names block 1. Both cells resolve to that record. Its lock index moved with it (the
+/// store's own write), so the seek at the node's block misses and the walk of the lock's listing
+/// finds the row at block 2: the row is compared as found, never "not listed" (READ-D7 R1, R5).
 #[tokio::test]
 async fn a_wrong_deposit_block_fails_naming_the_deposit_and_its_request() {
     let served = served(|store, chain| {
@@ -670,6 +723,8 @@ async fn a_wrong_deposit_block_fails_naming_the_deposit_and_its_request() {
         &[served.cell(DEPOSIT, 1), served.cell(REQUEST, 1)],
         &["deposit block 2", "block 1"],
     );
+    let all = format!("{:?}", result.findings);
+    assert!(!all.contains("holds no row of it"), "{all}");
 }
 
 /// A request row pointing at another deposit: `R1`'s `dao_by_withdraw_tx` row names `D2`, whose
@@ -949,6 +1004,69 @@ async fn a_seek_the_listing_does_not_land_is_an_error_not_a_finding() {
     }
 }
 
+/// READ-D7 R1, the reader's mutation: two deposits under one lock, and a listing that drops the
+/// one-row read's cursor (it answers the lock's first row, `D1`'s). Over the right store the check
+/// passes as it is; with the cursor dropped, `D2`'s seek lands on `D1`'s row, the walk finds
+/// `D2`'s row, and the run ends as the error about the seek, with no finding.
+#[tokio::test]
+async fn a_listing_that_drops_the_seeks_cursor_is_an_error_not_a_finding() {
+    let right = served_shaped(
+        Shape {
+            one_lock: true,
+            ..Shape::default()
+        },
+        |_, _| {},
+    )
+    .await;
+    let result = right
+        .check()
+        .await
+        .unwrap_or_else(|e| panic!("the right store of one lock did not complete: {e:#}"));
+    assert_eq!(result.status, CheckStatus::Pass, "{result:#?}");
+
+    let dropped = served_shaped(
+        Shape {
+            one_lock: true,
+            seek_cursor_dropped: true,
+            ..Shape::default()
+        },
+        |_, _| {},
+    )
+    .await;
+    let error = match dropped.check().await {
+        Ok(result) => panic!("a seek that did not land was filed as the store's: {result:#?}"),
+        Err(error) => format!("{error:#}"),
+    };
+    for words in [
+        "holds the row of",
+        &dropped.cell(DEPOSIT, 1),
+        "did not land on it",
+        "no finding",
+    ] {
+        assert!(error.contains(words), "'{words}' not in: {error}");
+    }
+}
+
+/// READ-D7 R1: the walk follows the listing's own cursors and stops on one that repeats: a listing
+/// that ignores every cursor ends the run as an error naming it, never as a finding or a pass.
+#[tokio::test]
+async fn a_listing_whose_cursor_does_not_advance_is_an_error() {
+    let served = served_shaped(
+        Shape {
+            one_lock: true,
+            cursor_ignored: true,
+            ..Shape::default()
+        },
+        |_, _| {},
+    )
+    .await;
+    let error = match served.check().await {
+        Ok(result) => panic!("a listing that does not advance ended as a verdict: {result:#?}"),
+        Err(error) => format!("{error:#}"),
+    };
+    assert!(error.contains("repeats: it does not advance"), "{error}");
+}
+
 /// READ-D7 R1, R5: a store whose deposit row is missing from its lock's index: the seek misses,
 /// the lock's listing walked whole holds no row of it either, and that is the finding, naming
 /// every cause a store can have.
@@ -1095,7 +1213,7 @@ fn dao_rows(store: &CkbadgerStore) -> BTreeMap<(&'static str, Vec<u8>), DaoRow> 
 /// Each block's accumulated rate and time are the chain's own (its header).
 #[tokio::test]
 async fn dao_history_states_the_rows_the_live_dao_writer_writes() {
-    let (chain, blocks) = dao_chain();
+    let (chain, blocks) = dao_chain(false);
     let ar = |number: usize| {
         let dao = hex::decode(&blocks[number].block.header.dao[2..]).unwrap();
         i64::try_from(u64::from_le_bytes(dao[8..16].try_into().unwrap())).unwrap()
