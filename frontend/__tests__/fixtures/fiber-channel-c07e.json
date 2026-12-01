@@ -735,7 +735,7 @@
           "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqdfvv0v4duyu34t4qq7fpcu27sf9y56d7sppedrr",
           "status": "consumed",
           "consumedByTx": "0x18e21924d3590e865473aa6e16be7a1d45c2b990d5519c03b82d371467783789",
-          "isChange": true,
+          "isChange": false,
           "lockArgsDecoded": {
             "lock": "secp256k1_blake160",
             "pubkeyHash": "0xa9631ecab784e46aba801e4871c57a092929a6fa"
@@ -756,7 +756,7 @@
           "address": "ckb1qzda0cr08m85hc8jlnfp3zer7xulejywt49kt2rr0vthywaa50xwsqdfvv0v4duyu34t4qq7fpcu27sf9y56d7sppedrr",
           "status": "consumed",
           "consumedByTx": "0x18e21924d3590e865473aa6e16be7a1d45c2b990d5519c03b82d371467783789",
-          "isChange": true,
+          "isChange": false,
           "lockArgsDecoded": {
             "lock": "secp256k1_blake160",
             "pubkeyHash": "0xa9631ecab784e46aba801e4871c57a092929a6fa"
