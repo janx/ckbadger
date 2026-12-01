@@ -106,7 +106,7 @@ fn normalize_undo_entry(key: &[u8], value: &[u8]) -> Vec<u8> {
     }
 }
 
-type Dump = BTreeMap<(&'static str, Vec<u8>), Vec<u8>>;
+pub(crate) type Dump = BTreeMap<(&'static str, Vec<u8>), Vec<u8>>;
 
 /// Every row of every domain CF, minus the volatile `sync_meta` keys.
 ///
@@ -121,7 +121,7 @@ type Dump = BTreeMap<(&'static str, Vec<u8>), Vec<u8>>;
 /// includes the journal, whose rows depend on where the batches are cut.
 /// A value is normalised only as a `sync_meta` row is: the wall-clock
 /// fields of a previous value ([`normalize_undo_entry`]).
-fn dump_domain(store: &CkbadgerStore) -> Dump {
+pub(crate) fn dump_domain(store: &CkbadgerStore) -> Dump {
     let mut dump = Dump::new();
     for &cf in DOMAIN_CFS {
         // The reorg event history (`reorg_events`, `reorg:<ms>:<uuid>`) is
@@ -161,7 +161,7 @@ fn render_key(cf: &str, key: &[u8]) -> String {
 
 /// Compare two dumps, listing every differing row (CF, key, both values)
 /// rather than the first.
-fn compare_dumps(actual: &Dump, expected: &Dump, context: &str) -> Result<(), String> {
+pub(crate) fn compare_dumps(actual: &Dump, expected: &Dump, context: &str) -> Result<(), String> {
     let mut diffs = Vec::new();
     for ((cf, key), value) in actual {
         match expected.get(&(*cf, key.clone())) {
@@ -205,33 +205,55 @@ fn compare_dumps(actual: &Dump, expected: &Dump, context: &str) -> Result<(), St
 
 pub(crate) struct Stores {
     pub(crate) domain: Arc<CkbadgerStore>,
-    _append: Arc<CkbadgerStore>,
-    indexer: Indexer,
+    pub(crate) _append: Arc<CkbadgerStore>,
+    pub(crate) indexer: Indexer,
     _dirs: (tempfile::TempDir, tempfile::TempDir),
 }
 
 /// A domain + append-only store pair with the genesis constants an indexer
 /// persists at startup, and no indexer: a fixture store, written directly.
-struct FixtureStores {
-    domain: Arc<CkbadgerStore>,
-    _append: Arc<CkbadgerStore>,
+pub(crate) struct FixtureStores {
+    pub(crate) domain: Arc<CkbadgerStore>,
+    pub(crate) _append: Arc<CkbadgerStore>,
     _dirs: (tempfile::TempDir, tempfile::TempDir),
 }
 
+/// The genesis constants an indexer persists before its first write
+/// (`entry.rs`): the genesis baseline and the consensus secondary epoch
+/// reward.
+#[derive(Debug, Clone)]
+pub(crate) struct GenesisConstants {
+    pub(crate) baseline: ckbadger_store::GenesisBaseline,
+    pub(crate) secondary_epoch_reward: u64,
+}
+
+impl GenesisConstants {
+    /// The synthetic chains' constants of this file.
+    fn fixture() -> Self {
+        Self {
+            baseline: ckbadger_store::GenesisBaseline {
+                total_issuance: GENESIS_C as i128,
+                burnt: 0,
+                virtual_occupied: 0,
+            },
+            secondary_epoch_reward: SECONDARY_EPOCH_REWARD,
+        }
+    }
+}
+
 fn open_fixture_stores() -> FixtureStores {
+    open_fixture_stores_with(&GenesisConstants::fixture())
+}
+
+/// [`open_fixture_stores`] with `genesis`'s constants (a recorded chain's).
+pub(crate) fn open_fixture_stores_with(genesis: &GenesisConstants) -> FixtureStores {
     let domain_dir = tempfile::tempdir().unwrap();
     let append_dir = tempfile::tempdir().unwrap();
     let domain = Arc::new(CkbadgerStore::open_domain(domain_dir.path()).unwrap());
     let append = Arc::new(CkbadgerStore::open_append_only(append_dir.path()).unwrap());
+    domain.set_genesis_baseline(&genesis.baseline).unwrap();
     domain
-        .set_genesis_baseline(&ckbadger_store::GenesisBaseline {
-            total_issuance: GENESIS_C as i128,
-            burnt: 0,
-            virtual_occupied: 0,
-        })
-        .unwrap();
-    domain
-        .set_secondary_epoch_reward(SECONDARY_EPOCH_REWARD)
+        .set_secondary_epoch_reward(genesis.secondary_epoch_reward)
         .unwrap();
     FixtureStores {
         domain,
@@ -1857,7 +1879,7 @@ fn did_args_chain() -> Vec<BlockResponseWithCycles> {
 /// - the activity address rows of `stats_chain` (the bulk sync writes them
 ///   for the buckets open at its tip only, the live path keeps every
 ///   bucket's until the coverage floor leaves it).
-fn rows_both_paths_write(store: &CkbadgerStore) -> Dump {
+pub(crate) fn rows_both_paths_write(store: &CkbadgerStore) -> Dump {
     use ckbadger_store::keys::stats_prefix;
     dump_domain(store)
         .into_iter()
@@ -1898,8 +1920,30 @@ async fn three_ways_on(
     chain: &[BlockResponseWithCycles],
     tip: usize,
 ) -> Result<(FixtureStores, Stores, Stores), String> {
+    three_ways_on_with(
+        &GenesisConstants::fixture(),
+        network,
+        chain,
+        tip,
+        &single_block_plan(chain.len()),
+    )
+    .await
+}
+
+/// [`three_ways_on`] on stores holding `genesis`'s constants (a recorded
+/// chain's), the live path's "block per batch" runs following `plan` (a
+/// recorded chain's first batch holds block 0 and block 1: its genesis header
+/// states epoch length 0, as CKB writes one, and a store at tip 0 has no
+/// estimated APC).
+pub(crate) async fn three_ways_on_with(
+    genesis: &GenesisConstants,
+    network: &str,
+    chain: &[BlockResponseWithCycles],
+    tip: usize,
+    plan: &[RangeInclusive<usize>],
+) -> Result<(FixtureStores, Stores, Stores), String> {
     let mut stops = Vec::new();
-    let bulk = open_fixture_stores();
+    let bulk = open_fixture_stores_with(genesis);
     if let Err(error) = ckbadger_indexer::sync::bulk_build_into_stores_on_network_for_test(
         &bulk.domain,
         &bulk._append,
@@ -1908,34 +1952,33 @@ async fn three_ways_on(
     ) {
         stops.push(format!("the bulk sync stopped: {error:#}"));
     }
-    let per_block = open_stores_on(network);
-    for (number, block) in chain[..=tip].iter().enumerate() {
-        if let Err(error) = write_live_batch(&per_block.indexer, vec![block.clone()]).await {
+    let per_block = open_stores_on_with(genesis, network);
+    for batch in plan_batches(chain, plan, 0, tip) {
+        let first =
+            u64::from_str_radix(batch[0].block.header.number.trim_start_matches("0x"), 16).unwrap();
+        if let Err(error) = write_live_batch(&per_block.indexer, batch).await {
             stops.push(format!(
-                "the live path (a block per batch) stopped at block {number}: {error:#}"
+                "the live path (a block per batch) stopped at block {first}: {error:#}"
             ));
             break;
         }
     }
-    let one_batch = open_stores_on(network);
+    let one_batch = open_stores_on_with(genesis, network);
     if let Err(error) = write_live_batch(&one_batch.indexer, chain[..=tip].to_vec()).await {
         stops.push(format!(
             "the live path (the chain in one batch) stopped: {error:#}"
         ));
     }
     if stops.is_empty() {
-        let ahead = open_stores_on(network);
-        let parsed_ahead =
-            match sync_prefix_parsed_ahead(&ahead, chain, &single_block_plan(chain.len()), tip)
-                .await
-            {
-                Ok(()) => compare_dumps(
-                    &dump_domain(&ahead.domain),
-                    &dump_domain(&per_block.domain),
-                    "a block per batch, every batch parsed before any is written vs block by block",
-                ),
-                Err(stop) => Err(stop),
-            };
+        let ahead = open_stores_on_with(genesis, network);
+        let parsed_ahead = match sync_prefix_parsed_ahead(&ahead, chain, plan, tip).await {
+            Ok(()) => compare_dumps(
+                &dump_domain(&ahead.domain),
+                &dump_domain(&per_block.domain),
+                "a block per batch, every batch parsed before any is written vs block by block",
+            ),
+            Err(stop) => Err(stop),
+        };
         if let Err(report) = parsed_ahead {
             stops.push(report);
         }
@@ -3080,11 +3123,16 @@ fn network_named(network: &str) -> ckbadger_indexer::parser::registry::Network {
 
 /// The stores of a network: an indexer under the journal discipline.
 fn open_stores_on(network: &str) -> Stores {
+    open_stores_on_with(&GenesisConstants::fixture(), network)
+}
+
+/// [`open_stores_on`] with `genesis`'s constants (a recorded chain's).
+pub(crate) fn open_stores_on_with(genesis: &GenesisConstants, network: &str) -> Stores {
     let FixtureStores {
         domain,
         _append: append,
         _dirs,
-    } = open_fixture_stores();
+    } = open_fixture_stores_with(genesis);
     // As in production (entry.rs): from the indexer's first write on, an
     // unjournaled commit may write a Journal-class key only where
     // OUTSIDE_JOURNAL covers it, so every path this suite drives is checked.
@@ -5642,7 +5690,7 @@ const HANDOVER_CFS: [&str; 9] = [
 ];
 
 /// Every `CF_CELLS` payload of an append-only store, raw.
-fn cell_payloads(store: &CkbadgerStore) -> BTreeMap<Vec<u8>, Vec<u8>> {
+pub(crate) fn cell_payloads(store: &CkbadgerStore) -> BTreeMap<Vec<u8>, Vec<u8>> {
     store
         .iterator_cf(store.cf_cells(), rocksdb::IteratorMode::Start)
         .map(|row| {
