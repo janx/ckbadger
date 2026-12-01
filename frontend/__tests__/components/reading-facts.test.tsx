@@ -16,6 +16,7 @@ import {
   ProseFact,
 } from '@/components/ui/units';
 import { ReadoutRow } from '@/components/ui/readout-row';
+import { ShortId } from '@/components/ui/short-id';
 
 /**
  * Lane C6's fix round, item 1 and its addition A (the lead's look at the HODL readout at 360, and
@@ -1097,6 +1098,27 @@ describe('the fourth round: the mark beside the last word, a long fact as words'
     // a short one is a box, its mark held to its last word
     expect(short).toHaveClass('inline-block');
     expect(short.textContent).toBe('3 cells in it ·');
+  });
+
+  // an id shortened from its value (`ShortId`) is counted as it is drawn, by the one function that
+  // shortens it: the cell page's "one of 3 cells consumed by 0x71265115…182428 ·" (46 characters)
+  // stood a box of two lines, the next fact on a line of its own
+  it('counts a shortened id by the words it draws (M2)', () => {
+    const hash = `0x${'71'.repeat(32)}`;
+    const { container } = render(
+      <p>
+        <Facts>
+          one of 3 cells consumed by{' '}
+          <span title={hash}>
+            <ShortId value={hash} kind="hash" size="row" />
+          </span>
+          <Separator /> 2026-11-01
+        </Facts>
+      </p>
+    );
+    const first = container.querySelector('[data-fact]')!;
+    expect(first.textContent).toMatch(/^one of 3 cells consumed by 0x71/);
+    expect(first).not.toHaveClass('inline-block');
   });
 
   // an item whose words the helper cannot count (an amount drawn from a figure it is given, a

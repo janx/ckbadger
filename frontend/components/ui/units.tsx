@@ -1,6 +1,7 @@
 import { cloneElement, Fragment, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { NoBreak } from '@/components/ui/no-break';
-import { ELLIPSIS, SHORT_FORMS, type IdKind } from '@/lib/shorten';
+import { ShortId } from '@/components/ui/short-id';
+import { ELLIPSIS, SHORT_FORMS, shortenId, type IdKind, type ShortSize } from '@/lib/shorten';
 import { countNoun, groupCount } from '@/lib/format-count';
 import { cn } from '@/lib/utils';
 
@@ -626,6 +627,11 @@ function wordsOf(node: unknown): Words {
   // a count the helper draws itself: its number and its noun, as it draws them
   if (node.type === NoteCount)
     return wordsOf(noteCountWords(node.props as NoteCountProps).join(' '));
+  // an id shortened from its value, by the one function `ShortId` draws it with
+  if (node.type === ShortId) {
+    const id = node.props as { value: string; kind: IdKind; size: ShortSize };
+    return wordsOf(shortenId(id.value, id.kind, id.size));
+  }
   if (props.children === undefined) return { chars: 0, unknown: true };
   return wordsOf(props.children);
 }
