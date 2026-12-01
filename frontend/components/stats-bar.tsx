@@ -20,6 +20,7 @@ import {
   windowWords,
   type FigureWindow,
 } from '@/lib/figure-window';
+import { unitText } from '@/components/ui/units';
 
 /**
  * The chain vitals strip under the header, on every page: block, epoch progress, block time, hash
@@ -377,7 +378,7 @@ function EpochVital({
           them on every page) */}
       <span className={cn(EPOCH_GROUP, PLACE[form].homeOnly)}>
         <span className={cn(POSITION, POSITION_PLACE)}>
-          {genesis ? `${index} / ${length}` : epochFraction(epoch.index, epoch.length)}
+          {unitText(genesis ? `${index} / ${length}` : epochFraction(epoch.index, epoch.length))}
         </span>
         <span className={POSITION}>{estimatedLeft === null ? '—' : `≈ ${estimatedLeft} left`}</span>
       </span>
@@ -533,7 +534,7 @@ function EpochLoading({ form }: { form: PhoneForm }) {
         <EpochBar fraction={0} pending />
       </span>
       <span aria-hidden="true" className={cn(EPOCH_GROUP, 'invisible', PLACE[form].homeOnly)}>
-        <span className={cn(POSITION, POSITION_PLACE)}>000 / 0,000</span>
+        <span className={cn(POSITION, POSITION_PLACE)}>{unitText('000 / 0,000')}</span>
         <span className={POSITION}>≈ 0h 00m left</span>
       </span>
     </div>

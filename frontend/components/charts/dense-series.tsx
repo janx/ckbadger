@@ -140,23 +140,24 @@ export function columnReading(
   return {
     head,
     figures: [
-      `${value(column.min)}${NBSP}– ${withUnit(value(column.max))}`,
+      `${value(column.min)} – ${withUnit(value(column.max))}`,
       `median ${withUnit(value(column.median))}`,
     ],
   };
 }
 
 /**
- * The no-break space a separator ("·", "–") keeps to the word before it with, and a value its unit
- * (fix round, X4: on a phone the reading wraps, and a line opened with "· 45 epochs"; the DAO
- * history's line keeps its dot so, `dao-history.tsx`): a line breaks after a separator, never
- * before it, and never between a value and its unit. The reading is drawn as it is written
- * (`Chart` does not pass it through `unitText`, whose counts would read "3 –" as a number and its
- * noun and break between them).
+ * The no-break space a value keeps to its unit with (fix round, X4): a line never breaks between
+ * them.
  */
 export const NBSP = '\u00a0';
 
-/** A column's reading as one line of words (the readout row, and the room it keeps). */
+/**
+ * A column's reading as one line of words (the readout row, and the room it keeps), its parts
+ * joined by " · ". Its marks ("·", a range's "–") are written with plain spaces and held where the
+ * reading is drawn, by the one helper (`unitText`: each mark keeps to the word before it, so a
+ * wrapped line on a phone never opens with one; fix round X4 held them by no-break spaces here).
+ */
 export function readingText({
   head,
   figures,
@@ -164,7 +165,7 @@ export function readingText({
   head: string;
   figures: readonly string[];
 }): string {
-  return [head, ...figures].join(`${NBSP}· `);
+  return [head, ...figures].join(' · ');
 }
 
 /**

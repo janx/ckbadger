@@ -11,7 +11,7 @@ import {
   type ChartModel,
 } from '@/components/charts/chart-model';
 import { exactSignedDecimalRatio, formatExactDecimal } from '@/lib/exact-integer';
-import { formatDateWindow, withUnit } from '@/lib/format-unit';
+import { formatDateWindow, unitAfter, withUnit } from '@/lib/format-unit';
 import { formatCount } from '@/lib/format-count';
 
 /**
@@ -70,8 +70,12 @@ const baseUnit = (unit: string) => (unit.startsWith('%') ? '%' : unit);
 function stated(raw: string, unit: string, countWord = false): string {
   const shown = formatChartHead(raw, baseUnit(unit));
   const one = COUNT_WORDS.get(unit);
-  if (one === undefined) return withUnit(shown, unit);
-  return countWord ? withUnit(shown, shown === '1' ? one : unit) : shown;
+  // the value and its unit joined by a no-break space, so the sentence's drawing (unitText) holds
+  // them as one unit: drawn by the one helper, "5,375,089 / CKB up on the day before" broke
+  // between them where the paragraph's breaks moved (lane C6's page probe, P2-15)
+  const held = (word: string) => `${shown}${unitAfter(word, '\u00a0')}`;
+  if (one === undefined) return held(unit);
+  return countWord ? held(shown === '1' ? one : unit) : shown;
 }
 
 /** The count units, each with its word for one. */

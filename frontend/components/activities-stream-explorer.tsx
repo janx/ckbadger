@@ -38,6 +38,7 @@ import { useClockTime } from '@/components/ui/utc8-date';
 import { NewRowsFocus, NewRowsLine, NewRowsTop } from '@/components/ui/new-rows-line';
 import { dayWindow } from '@/lib/figure-window';
 import { dayLabel } from '@/lib/daily-series';
+import { Facts, Separator } from '@/components/ui/units';
 
 const PAGE_SIZE = DEFAULT_PAGE_SIZE;
 const POLL_INTERVAL_MS = 10_000;
@@ -298,7 +299,7 @@ function ActivityStreamToolbar({
  * they were every divider's title, which a phone and a keyboard never read; before polish 2.5, the
  * line "the latest · newest first · by day (UTC+8)" between the filter and the first row).
  */
-const FIRST_DIVIDER_WORDS = ' · newest first, by UTC+8 day';
+const FIRST_DIVIDER_WORDS = 'newest first, by UTC+8 day';
 
 /**
  * The CKB a row's transaction moved (lane K, 4.4): the route's `value`, every party's gains summed
@@ -338,8 +339,14 @@ function ActivityDayDivider({ label, first }: { label: string; first: boolean })
       data-testid={getDayDividerTestId(label)}
     >
       <span className="min-w-0">
-        {label}
-        {first && FIRST_DIVIDER_WORDS}
+        <Facts>
+          {label}
+          {first && (
+            <>
+              <Separator /> {FIRST_DIVIDER_WORDS}
+            </>
+          )}
+        </Facts>
       </span>
       {/* the value column's head, the transaction list's words, over the rows' figures, one line,
           the evidence's box after it as a row's (lane K, 4.4) */}

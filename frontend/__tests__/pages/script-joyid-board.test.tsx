@@ -86,9 +86,18 @@ describe('JoyID script page against the ScriptJoyid board', () => {
     expect(screen.getByRole('navigation', { name: 'Breadcrumb' })).toHaveTextContent(
       'Scripts / Locks'
     );
-    expect(screen.getByText('lock script · upgradable')).toBeInTheDocument();
+    // wave A's ask 5 (one rule: a separator keeps with the word before it): the slash and the space
+    // before it are one held unit after the crumb before, so a wrapped line never opens with "/"
+    const crumbs = screen.getByRole('navigation', { name: 'Breadcrumb' });
+    expect([...crumbs.querySelectorAll('[data-separator]')].map((u) => u.textContent)).toEqual([
+      ' /',
+    ]);
+    expect(crumbs.querySelector('[data-separator] .text-text-ghost')).toHaveTextContent('/');
+    expect(screen.getByText(fullText('lock script · upgradable'))).toBeInTheDocument();
     // Lane F follow-up: upgradable code stays dim words; only immutable code carries the accent tag.
-    expect(screen.getByText('lock script · upgradable').querySelector('[data-row-tag]')).toBeNull();
+    expect(
+      screen.getByText(fullText('lock script · upgradable')).querySelector('[data-row-tag]')
+    ).toBeNull();
     const tier2 = document.querySelector('[data-tier="2"]') as HTMLElement;
     const summary = within(tier2).getByTestId('script-summary').textContent!;
     expect(summary).toContain(
@@ -561,7 +570,7 @@ describe('JoyID script page · hierarchy v3 (C0′, C2, C3)', () => {
     expect(h1).toHaveClass('text-entity', 'max-md:text-index', 'text-text-bright');
     const row = h1.parentElement!.parentElement!;
     expect(row).toHaveClass('flex', 'items-baseline', 'justify-between');
-    expect(within(row).getByText('lock script · upgradable')).toBeInTheDocument();
+    expect(within(row).getByText(fullText('lock script · upgradable'))).toBeInTheDocument();
     expect(within(row).queryByRole('radiogroup', { name: 'range' })).toBeNull();
     // Re-pinned on purpose (lane c2-chain, the controls board): the range is the library's
     // RangeSelect, a radio group whose spans are written `30 d · 90 d · 1 y · all` (it was a group
@@ -612,8 +621,14 @@ describe('JoyID script page · hierarchy v3 (C0′, C2, C3)', () => {
     const shown = website.replace('https://', '');
     const link = within(lede).getByRole('link', { name: `${shown} ↗` });
     expect(link).toHaveAttribute('href', website);
-    // the lede's own child: no box between the two could keep it on one line
-    expect(link.parentElement).toBe(lede);
+    // re-pinned (lane C6's fix round): the website is the lede run's last fact; re-pinned again (lane
+    // C6's fourth fix round, M2): a fact of 40 characters or more flows as words, no box round it,
+    // so it wraps by the lede's rule as main's text did; no box that keeps it on one line stands
+    // between the two
+    const box = link.parentElement!;
+    expect(box).toHaveAttribute('data-fact');
+    expect(box.className).toBe('');
+    expect(box.parentElement!.parentElement).toBe(lede);
     // nothing of the link forbids a wrap or cuts the address
     expect(link.className).not.toMatch(/(^|\s)(whitespace-nowrap|truncate)(\s|$)/);
     // the whole address in one text node, then the arrow: its no-break space and itself, one unit

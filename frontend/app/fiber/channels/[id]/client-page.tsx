@@ -13,6 +13,7 @@ import { ReadFailure } from '@/components/read-failure';
 import { NotFoundPage } from '@/components/not-found-page';
 import { useParams } from '@/src/navigation';
 import { DocumentTitle, titleHash } from '@/lib/use-document-title';
+import { Facts, Separator, unitText } from '@/components/ui/units';
 
 /** The channel: its parties, its funding and its state. */
 const channelQuery = (channelId: string) =>
@@ -85,10 +86,14 @@ export default function FiberChannelDetailPage() {
         {/* The way back up is a link inside the breadcrumb's line (as the chart pages' is): it
             reads in the line's ink, underlined, not quiet (R3: a link reads). */}
         <nav aria-label="Breadcrumb" className="text-small">
-          <Link href="/fiber/channels" look="inline">
-            Fiber
-          </Link>{' '}
-          <span className="text-text-ghost">/</span> <span className="text-text-dim">channels</span>
+          <Facts>
+            <Link href="/fiber/channels" look="inline">
+              Fiber
+            </Link>
+            {/* the slash keeps with the crumb before it (wave A's ask 5) */}
+            <Separator mark={<span className="text-text-ghost">/</span>} />{' '}
+            <span className="text-text-dim">channels</span>
+          </Facts>
         </nav>
         {/* Hierarchy v3: once loaded, the board's hero section holds the title, state and id. */}
         {(!channel.data || waiting) && (
@@ -106,7 +111,7 @@ export default function FiberChannelDetailPage() {
         {channel.error && <ReadFailure what="channel" error={channel.error} />}
         {!waiting && token.isError && (
           <p role="alert" className="text-rouge text-small max-w-measure mt-2">
-            Funding token could not be loaded: {readErrorText(token.error)}
+            Funding token could not be loaded: {unitText(readErrorText(token.error))}
           </p>
         )}
         {!waiting && channel.data && (

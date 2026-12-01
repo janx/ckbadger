@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { render, screen } from '@testing-library/react';
@@ -51,7 +52,7 @@ describe('Pager: pages', () => {
 
   it('writes the count quiet, where it is in the reading ink and a way to go celadon, no box', () => {
     render(<Pager mode="pages" label="tokens" {...page3} {...go} />);
-    expect(inkOf(screen.getByText(/^41–60 of 727/))).toBe(QUIET);
+    expect(inkOf(screen.getByText(fullText(/^41–60 of 727/)))).toBe(QUIET);
     expect(inkOf(screen.getByText('page 3 of 37'))).toBe(READING);
     for (const b of screen.getAllByRole('button')) {
       expect(b).toHaveClass('text-jade', 'text-small');
@@ -102,16 +103,33 @@ describe('Pager: pages', () => {
       />
     );
     expect(screen.getByText('page 100,001 of 2,651,300')).toBeInTheDocument();
-    expect(text(screen.getByText(/^2,000,001–2,000,020 of 53,025,887/))).toBe(
+    expect(text(screen.getByText(fullText(/^2,000,001–2,000,020 of 53,025,887/)))).toBe(
       '2,000,001–2,000,020 of 53,025,887 · 20 a page'
     );
   });
 
   it('keeps “· 20 a page” from 640 and leaves it below, the phone’s line', () => {
     render(<Pager mode="pages" label="tokens" {...page3} {...go} />);
-    const perPage = screen.getByText(/· 20 a page/);
-    expect(inFlowAt(perPage, 640)).toBe(true);
-    expect(inFlowAt(perPage, 390)).toBe(false);
+    // re-pinned (lane C6's fix round): the rows a page and the dot that closes the range before
+    // them, each from 640 and neither below: a phone's line never ends on a stray "·"
+    const perPage = screen.getByText('20 a page');
+    // re-pinned (lane C6's second fix round, T10): the dot, its space and the words are one part,
+    // hidden below sm whole: no space and no empty box are left on a phone's line (the line never
+    // wraps: a no-wrap unit, the dot held by a no-break space)
+    const part = perPage.parentElement!;
+    expect(part).toHaveClass('hidden', 'sm:inline');
+    expect(part.textContent!.replace(/\u00a0/g, ' ')).toBe(' · 20 a page');
+    expect(inFlowAt(part, 640)).toBe(true);
+    expect(inFlowAt(part, 390)).toBe(false);
+    const range = part.parentElement!;
+    expect(range).toHaveClass('whitespace-nowrap');
+    expect(range.querySelector('[data-fact]')).toBeNull();
+    expect(
+      [...range.childNodes]
+        .filter((n) => n !== part)
+        .map((n) => n.textContent)
+        .join('')
+    ).toBe('41–60 of 727');
   });
 
   it('gives a way to go a 28 px target from 640 and 32 below', () => {

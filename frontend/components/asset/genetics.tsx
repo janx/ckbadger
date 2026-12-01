@@ -54,7 +54,7 @@ import { DroppedGenesCaption } from '@/components/asset/dropped-genes-caption';
 import { TraitText } from '@/components/asset/trait-text';
 import { formatCount, countNoun, groupCount } from '@/lib/format-count';
 import { ShortId } from '@/components/ui/short-id';
-import { unitText } from '@/components/ui/units';
+import { factList, Facts, Separator, unitNode, unitText } from '@/components/ui/units';
 import { sporeObjectNumber } from '@/lib/object-name';
 
 /**
@@ -304,11 +304,10 @@ export function ObjectGeneticsView({
     evidence.number !== null ? (
       `${counts} · ${sporeObjectNumber(evidence.number, subject)}`
     ) : evidence.idText !== null ? (
-      <>
-        {unitText(counts)}
-        {' · id '}
-        <span className="[overflow-wrap:anywhere]">“{evidence.idText}”</span>
-      </>
+      <Facts>
+        {counts}
+        <Separator /> id <span className="[overflow-wrap:anywhere]">“{evidence.idText}”</span>
+      </Facts>
     ) : (
       counts
     );
@@ -319,7 +318,10 @@ export function ObjectGeneticsView({
       <PromptHeading id="h-dna" command="DNA" args={args} />
       {cached.status === 'pending' && (
         <p role="status" className="text-text">
-          Decode pending · awaiting DOB execution.
+          <Facts>
+            Decode pending
+            <Separator /> awaiting DOB execution.
+          </Facts>
         </p>
       )}
       {cached.status === 'failed' && (
@@ -347,9 +349,12 @@ export function ObjectGeneticsView({
           <GelPlate tier={tier} className="space-y-3 px-4 py-4 sm:px-5">
             <div className="flex flex-wrap items-baseline justify-between gap-4">
               <span className="text-text text-body">
-                Among {among} · its variant in each gene, and how common it is
-                {figure !== collection.genetics.eligibleItems &&
-                  ` among the ${collection.genetics.eligibleItems.toLocaleString('en-US')}`}
+                <Facts>
+                  Among {among}
+                  <Separator /> its variant in each gene, and how common it is
+                  {figure !== collection.genetics.eligibleItems &&
+                    ` among the ${collection.genetics.eligibleItems.toLocaleString('en-US')}`}
+                </Facts>
               </span>
               {collectionHref && (
                 <AppLink look="onward" href={collectionHref} className="text-small">
@@ -563,7 +568,11 @@ export function ObjectGeneticsEvidence({
             // words break between them; a media type anyone can mint breaks anywhere if it must
             <li key={m.step} className="[overflow-wrap:anywhere]">
               <span className="text-text">
-                {m.mediaType} · {unitText(formatCount(m.size, 'byte'))} · step {m.step + 1}
+                <Facts>
+                  {m.mediaType}
+                  <Separator /> {formatCount(m.size, 'byte')}
+                  <Separator /> step {m.step + 1}
+                </Facts>
               </span>{' '}
               <span>
                 <span className="text-text-dim text-meta">sha256</span>{' '}
@@ -583,7 +592,10 @@ export function ObjectGeneticsEvidence({
           {decoded.render !== null && (
             <li className="[overflow-wrap:anywhere]">
               <span className="text-text">
-                {decoded.render.mediaType} · drawn from the traits on request, not a stored file
+                <Facts>
+                  {decoded.render.mediaType}
+                  <Separator /> drawn from the traits on request, not a stored file
+                </Facts>
               </span>{' '}
               <a
                 href={`${apiBaseFor(resolveActiveNetwork())}${decoded.render.url}`}
@@ -710,8 +722,14 @@ function ObjectDnaReading({
               header: <span className="text-meta">bytes</span>,
               render: (g) => (
                 <span className="text-text leading-row block tabular-nums">
-                  {span(g.offset, g.length)}
-                  {g.truncated ? ' · clipped' : ''}
+                  <Facts>
+                    {span(g.offset, g.length)}
+                    {g.truncated && (
+                      <>
+                        <Separator /> clipped
+                      </>
+                    )}
+                  </Facts>
                 </span>
               ),
             },
@@ -915,14 +933,18 @@ function PatternReading({
           label: 'gene',
           minWidth: geneTextFor(shown.map((row) => row.label)),
           header: <span className="text-meta">gene</span>,
-          render: (row) => <span className={cn(cell, 'text-text-bright')}>{row.label}</span>,
+          render: (row) => (
+            <span className={cn(cell, 'text-text-bright')}>{unitNode(row.label)}</span>
+          ),
         },
         {
           key: 'bytes',
           label: 'bytes',
           minWidth: geneSpanPx(WIDEST_DNA_SPAN),
           header: <span className="text-meta">bytes</span>,
-          render: (row) => <span className={cn(cell, 'text-text tabular-nums')}>{row.span}</span>,
+          render: (row) => (
+            <span className={cn(cell, 'text-text tabular-nums')}>{unitNode(row.span)}</span>
+          ),
         },
         {
           key: 'rule',
@@ -938,7 +960,7 @@ function PatternReading({
           ),
           width: 'auto',
           header: <span className="text-meta">rule</span>,
-          render: (row) => <span className={cn(cell, 'text-text')}>{row.rule}</span>,
+          render: (row) => <span className={cn(cell, 'text-text')}>{unitNode(row.rule)}</span>,
         },
         {
           key: 'found',
@@ -949,7 +971,9 @@ function PatternReading({
           ),
           width: 'auto',
           header: <span className="text-meta">{foundHead}</span>,
-          render: (row) => <span className={cn(cell, 'text-text')}>{found(row) ?? '—'}</span>,
+          render: (row) => (
+            <span className={cn(cell, 'text-text')}>{unitNode(found(row) ?? '—')}</span>
+          ),
         },
       ]}
       mobileRow={(row) => (
@@ -997,10 +1021,15 @@ function PatternReading({
           How an object is read
         </h2>
         <span className="text-text-dim text-meta">
-          {pattern.version === null ? 'DOB version not stated' : `DOB/${pattern.version}`}
-          {genetics
-            ? ` · ${count(genetics.decodedItems)} of ${count(genetics.eligibleItems)} decoded`
-            : ''}
+          <Facts>
+            {pattern.version === null ? 'DOB version not stated' : `DOB/${pattern.version}`}
+            {genetics && (
+              <>
+                <Separator /> {count(genetics.decodedItems)} of {count(genetics.eligibleItems)}{' '}
+                decoded
+              </>
+            )}
+          </Facts>
         </span>
       </div>
       <ol
@@ -1087,11 +1116,14 @@ function PatternReading({
                       </span>
                     ) : (
                       <span className="block">
-                        reads the genes ·{' '}
-                        {FORMAT_WORDS[step.description.format] ?? step.description.format}
-                        {step.description.rangePolicy === 'clipToDna'
-                          ? ' · clipped to the DNA'
-                          : ' · exact ranges'}
+                        <Facts>
+                          reads the genes
+                          <Separator />{' '}
+                          {FORMAT_WORDS[step.description.format] ?? step.description.format}
+                          {step.description.rangePolicy === 'clipToDna'
+                            ? ' · clipped to the DNA'
+                            : ' · exact ranges'}
+                        </Facts>
                       </span>
                     )}
                     {reading.notRead.has(step.step) && (
@@ -1150,24 +1182,24 @@ function PatternReading({
             pinned={readout.showingPin}
             idle={`${formatCount(extent, 'byte')} of DNA · ${formatCount(genes.length, 'gene')}`}
           >
-            {readout.active === null ? null : (
-              <TraitText
-                text={(() => {
-                  const g = byKey.get(readout.active)!;
-                  const row = rows.find((r) => r.genes.includes(g))!;
-                  return (
-                    [
+            {readout.active === null
+              ? null
+              : // each fact whole with the dot that closes it (lane C6's fix round, item 1)
+                factList(
+                  (() => {
+                    const g = byKey.get(readout.active)!;
+                    const row = rows.find((r) => r.genes.includes(g))!;
+                    const facts = [
                       g.gene.name,
                       geneSpan(g.gene),
                       ruleWords(g.gene),
                       genetics ? foundAcross(g.gene.name, genetics) : null,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ') + (row.genes.length > 1 ? ` (in ${row.label})` : '')
-                  );
-                })()}
-              />
-            )}
+                    ].filter((fact): fact is string => Boolean(fact));
+                    // the row a gene stands in closes its last fact
+                    if (row.genes.length > 1) facts[facts.length - 1] += ` (in ${row.label})`;
+                    return facts;
+                  })().map((fact, i) => <TraitText key={i} text={fact} />)
+                )}
           </ReadoutRow>
         </div>
       ) : (
@@ -1202,10 +1234,14 @@ function PatternReading({
               (ink and size roles: the link stood in the label's quiet ink, at 12 px) */}
           <div className="flex flex-wrap items-baseline justify-between gap-x-3">
             <span>
-              <span className="text-meta text-text-dim">one object, read this way ·</span>{' '}
-              <AppLink look="inline" href={sample.href} title={sample.id} className="text-small">
-                <ShortId value={sample.id} kind="hash" size="row" />
-              </AppLink>
+              {/* one run (lane C6's fix round): the label, its quiet dot, the object */}
+              <Facts>
+                <span className="text-meta text-text-dim">one object, read this way</span>
+                <Separator mark={<span className="text-meta text-text-dim">·</span>} />
+                <AppLink look="inline" href={sample.href} title={sample.id} className="text-small">
+                  <ShortId value={sample.id} kind="hash" size="row" />
+                </AppLink>
+              </Facts>
             </span>
             {dna && (
               <span className="text-meta text-text-dim">
@@ -1267,7 +1303,7 @@ function WholeValue({ text }: { text: string }) {
       className={cn('text-text leading-row block', run && 'truncate')}
       title={run ? text : undefined}
     >
-      {text}
+      {unitNode(text)}
     </span>
   );
 }

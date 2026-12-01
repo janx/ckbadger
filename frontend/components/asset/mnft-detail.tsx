@@ -1,7 +1,7 @@
 'use client';
 
 import { columnPx, fontPx, textPx } from '@/lib/type-metrics';
-import { NoteCount } from '@/components/ui/units';
+import { Facts, NoteCount, Separator, unitText } from '@/components/ui/units';
 import { useQuery } from '@tanstack/react-query';
 import { api, isNotFoundApiError, type MnftItemDetail } from '@/lib/api';
 import { isBadRequestApiError } from '@/lib/api-errors';
@@ -39,7 +39,6 @@ import {
   LockFootnote,
 } from '@/components/asset/object-hero';
 import { formatCount } from '@/lib/format-count';
-import { unitText } from '@/components/ui/units';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { OutpointIndex } from '@/components/ui/outpoint-index';
@@ -172,7 +171,12 @@ function MnftIssuerRecord({ issuer }: { issuer: NonNullable<MnftItemDetail['issu
   return (
     <>
       <p className="text-text text-small max-w-measure">
-        <span className="text-text-dim text-meta">Name ·</span> {issuer.name ?? 'not recorded'}
+        {/* one run (lane C6's fix round): the label, its quiet dot, the name */}
+        <Facts>
+          <span className="text-text-dim text-meta">Name</span>
+          <Separator mark={<span className="text-text-dim text-meta">·</span>} />
+          {issuer.name ?? 'not recorded'}
+        </Facts>
       </p>
       {/* Lane P2's follow-up (item 8): the issuer id as a head's id, its copy after it (it
           was a box that scrolled): 42 characters at 11 px, 277.2 px, one line at every
@@ -182,8 +186,10 @@ function MnftIssuerRecord({ issuer }: { issuer: NonNullable<MnftItemDetail['issu
         <HeadId value={issuer.issuerId} kind="hash" copy="copy issuer id" />
       </div>
       <p className="text-text text-small max-w-measure mt-2">
-        <AssetCount value={issuer.classCount} /> classes · <AssetCount value={issuer.setCount} />{' '}
-        sets
+        <Facts>
+          <AssetCount value={issuer.classCount} /> classes
+          <Separator /> <AssetCount value={issuer.setCount} /> sets
+        </Facts>
       </p>
       {issuer.infoHex !== null && (
         // the library's inner disclosure (lane cd-fixes-controls, the disclosure sweep); its
@@ -360,8 +366,14 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
             </blockquote>
           )}
           {/* F2 objects (OB-M6): the board's four properties; configure decoding is tier 2. */}
-          {/* One column until md: at 640 the 2×2 grid broke "8 bytes" (responsive B#15). */}
-          <dl aria-label="Properties" className="grid gap-x-7 md:grid-cols-2">
+          {/* One column until every pair fits its column (docs/RESPONSIVE_LAYOUT.md, principle 6:
+              a list of short pairs lies across its row from the width where every pair fits, down
+              it below). At 640 the 2×2 grid broke "8 bytes" (responsive B#15); from md the head's
+              picture takes the right of the head and the grid stands in what is left: 404 px at
+              768–1023 (a 58 px value: lane C6's fix round, item 2, "allowe/d ·"), 644 px at
+              1024–1279 (178 px, every value on two lines), 900 px from 1280 (306 px, every pair on
+              its line). */}
+          <dl aria-label="Properties" className="grid gap-x-7 xl:grid-cols-2">
             {/* Lane P2's third round (item 8): plain words a reader who does not know the m-NFT
                 script can read; the script's own terms (its state byte, claimed, locked) stand
                 once, in the evidence tier's permissions */}
@@ -370,28 +382,35 @@ export function MnftDetail({ objectId }: MnftDetailProps) {
               <dd className="text-text-bright">
                 {mnftTokenNumber(item.tokenIndex)}{' '}
                 <span className="text-text-dim">
-                  of <AssetCount value={item.class.issued} /> {eventWord('m-nft', 'create')} ·{' '}
-                  <AssetCount value={item.class.total} /> planned
+                  {/* two facts of one run, the dot closing the first (lane C6's fix round) */}
+                  <Facts>
+                    of <AssetCount value={item.class.issued} /> {eventWord('m-nft', 'create')}
+                    <Separator /> <AssetCount value={item.class.total} /> planned
+                  </Facts>
                 </span>
               </dd>
             </div>
             <div className={PROPERTY_ROW} style={PROPERTY_COLUMNS}>
               <dt className="text-text-dim">Transfer</dt>
-              <dd className="text-text-bright">{transferWords(item)}</dd>
+              {/* its two facts' dot held to the word before it, by the one helper (wave A's ask 5) */}
+              <dd className="text-text-bright">{unitText(transferWords(item))}</dd>
             </div>
             <div className={PROPERTY_ROW} style={PROPERTY_COLUMNS}>
               <dt className="text-text-dim">Characteristic</dt>
               <dd className="text-text-bright min-w-0 [overflow-wrap:anywhere]">
-                {characteristic.every((b) => b === '00') ? (
-                  <>
-                    none, all zero ·{' '}
-                    <span className="whitespace-nowrap">
-                      {formatCount(characteristic.length, 'byte')}
-                    </span>
-                  </>
-                ) : (
-                  item.characteristicHex
-                )}
+                <Facts>
+                  {characteristic.every((b) => b === '00') ? (
+                    <>
+                      none, all zero
+                      <Separator />{' '}
+                      <span className="whitespace-nowrap">
+                        {formatCount(characteristic.length, 'byte')}
+                      </span>
+                    </>
+                  ) : (
+                    item.characteristicHex
+                  )}
+                </Facts>
               </dd>
             </div>
           </dl>

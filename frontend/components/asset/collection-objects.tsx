@@ -48,7 +48,7 @@ import { DroppedGenesCaption } from '@/components/asset/dropped-genes-caption';
 import { TraitText } from '@/components/asset/trait-text';
 import { LockWordsView, lockWordsText, rowLock, type LockWords } from '@/components/ui/lock-kind';
 import { formatCount, groupCount } from '@/lib/format-count';
-import { unitText } from '@/components/ui/units';
+import { Facts, Separator, unitText } from '@/components/ui/units';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { PartReadBoundary } from '@/components/read-failure';
 import { Dotted, Labelled, PhoneRow } from '@/components/ui/phone-row';
@@ -506,15 +506,17 @@ function ScopedCollectionObjects({
             {/* the order, and a filtered list's count; the whole collection's is the page's
                 figure (polish lane H, 2.3: "Newest first · 5,040 objects") */}
             <span>
-              Newest first
-              {filtered && shown !== undefined && (
-                <>
-                  {' · '}
-                  <span className="text-text tabular-nums">
-                    {unitText(formatCount(shown, 'object'))}
-                  </span>
-                </>
-              )}
+              <Facts>
+                Newest first
+                {filtered && shown !== undefined && (
+                  <>
+                    <Separator />{' '}
+                    <span className="text-text tabular-nums">
+                      {unitText(formatCount(shown, 'object'))}
+                    </span>
+                  </>
+                )}
+              </Facts>
             </span>
             {filtered && (
               <span className="flex flex-wrap gap-2">
@@ -737,6 +739,10 @@ function ScopedCollectionObjects({
                                           data-role="gene-share"
                                           className="text-text-dim shrink-0 whitespace-nowrap"
                                         >
+                                          {/* its words as they are: a no-wrap cell of a
+                                              no-wrap row, no line to open (lane C6's fix round:
+                                              drawn by the helper, its share stood as a line of
+                                              its own to the probe, which read it opened by "·") */}
                                           {geneShare(band.count)}
                                         </span>
                                       )}
@@ -820,9 +826,13 @@ export function DecodeCoverage({ genetics }: { genetics: CollectionInsights['gen
   const n = (v: number) => v.toLocaleString('en-US');
   return (
     <p className="text-text text-small max-w-measure">
-      {n(genetics.decodedItems)} of {n(genetics.eligibleItems)} DOB objects decoded ·{' '}
-      {n(genetics.pendingItems)} pending · {n(genetics.failedItems)} failed ·{' '}
-      {n(genetics.nonDobItems)} non-DOB objects · {n(genetics.liveItems)} live
+      <Facts>
+        {n(genetics.decodedItems)} of {n(genetics.eligibleItems)} DOB objects decoded
+        <Separator /> {n(genetics.pendingItems)} pending
+        <Separator /> {n(genetics.failedItems)} failed
+        <Separator /> {n(genetics.nonDobItems)} non-DOB objects
+        <Separator /> {n(genetics.liveItems)} live
+      </Facts>
     </p>
   );
 }

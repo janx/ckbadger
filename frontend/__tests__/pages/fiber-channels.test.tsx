@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { renderPaused } from '@/__tests__/utils/paused-read';
 import { inkOf, READING } from '@/__tests__/utils/ink-role';
@@ -113,7 +114,7 @@ describe('FiberChannelsPage', () => {
     expect(how).toHaveClass('text-jade');
     expect(how.textContent).toBe('How it works\u00a0↓');
     // no jade uppercase eyebrow in tier 1 (FF-F6)
-    expect(screen.queryByText(/Payment channels · on-chain view/)).toBeNull();
+    expect(screen.queryByText(fullText(/Payment channels · on-chain view/))).toBeNull();
     // the display figure: open now, in Fiber's jade, its unit quieter, its locked CKB beside it
     const figure = await within(hero).findByText('1');
     expect(figure).toHaveClass('sm:text-display', 'text-jade');

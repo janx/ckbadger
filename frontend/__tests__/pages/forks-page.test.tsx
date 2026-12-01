@@ -280,7 +280,7 @@ describe('ForksPage', () => {
     // R14: the list's record note left the h2 row for tier 2; its key stays, in neutral words
     expect(
       within(document.querySelector('[data-tier="2"]') as HTMLElement).getByText(
-        '0 of 1 were one miner against itself · median gap 50 ms'
+        fullText('0 of 1 were one miner against itself · median gap 50 ms')
       )
     ).toBeInTheDocument();
     const key = screen.getByRole('list', { name: 'Shape key' });

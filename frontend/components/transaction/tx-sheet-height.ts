@@ -172,7 +172,7 @@ function tilePx(cell: CellTileData, bound: HeightBound): number | null {
 function groupPx(cells: readonly CellTileData[], bound: HeightBound): number | null {
   if (bound === 'most' && !cells.every(known)) return null;
   const [first] = cells;
-  // "CKB · occupied 63 B each": "CKB" and Separated's " · " at the small step, the rest at meta
+  // "CKB · occupied 63 B each": "CKB" and Separator's " · " at the small step, the rest at meta
   const content = small('CKB'.length + 3) + occupiedPx(first, ' each');
   const rows = cells.map((cell) =>
     Math.max(

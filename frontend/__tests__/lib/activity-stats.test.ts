@@ -150,7 +150,7 @@ describe('scriptLabel', () => {
         hashType: 'type',
       });
     expect(label(null)).toBe('0xc6d2…76af by\u00a0type');
-    expect(label('xUDT', 'data2')).toBe('xUDT ·\u00a0by\u00a0data2');
+    expect(label('xUDT', 'data2')).toBe('xUDT · by\u00a0data2');
     expect(label('Bitcoin SPV Type Lock')).toBe('Bitcoin SPV Type Lock');
   });
 });

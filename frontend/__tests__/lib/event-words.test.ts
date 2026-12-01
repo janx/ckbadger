@@ -261,7 +261,8 @@ const NOT_EVENTS: readonly { at: string; text: string; why: string }[] = [
   },
   {
     at: 'components/asset/collection-evidence.tsx',
-    text: '· created in',
+    // re-pinned (wave A's ask 5): its dot is the Separator before it, held to the word before
+    text: 'created in',
     why: "the collection's cell, created in a block: a cell's own word",
   },
   { at: 'components/asset/collection-gallery.tsx', text: 'minted', why: "a phone line's key" },

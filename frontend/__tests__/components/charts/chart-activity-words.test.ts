@@ -51,7 +51,8 @@ describe('the activity charts count activities, which the kinds partition (F-6)'
     expect(head.sentence).not.toMatch(OVERLAP);
     const outliers = levelCut(model.points, model.series, model.kind)!;
     expect(capNote(model, model.points, outliers.indexes, (label) => label, 'day')).toBe(
-      `${model.points[50].label} · 1,000,698 activities, above this scale`
+      // a figure and its unit joined by a no-break space (lane C6: held by unitText on the page)
+      `${model.points[50].label} · 1,000,698\u00a0activities, above this scale`
     );
   });
 });

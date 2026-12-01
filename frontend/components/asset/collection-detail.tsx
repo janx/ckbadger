@@ -66,7 +66,7 @@ import { useAnsweredOnce } from '@/hooks/useAnsweredOnce';
 import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
 import { Dotted } from '@/components/ui/phone-row';
 import { NoBreak } from '@/components/ui/no-break';
-import { NoteCount, unitNode } from '@/components/ui/units';
+import { Facts, NoteCount, Separator, unitNode, unitText, ProseFact } from '@/components/ui/units';
 import { cellOwnerLockPart } from '@/components/ui/lock-kind';
 import { mnftItemName } from '@/lib/mnft-name';
 
@@ -107,13 +107,14 @@ function CollectionLede({
       <Dotted
         parts={[
           <span key="kind" data-role="collection-kind" className="whitespace-nowrap">
-            {kind === 'spore' ? 'Spore cluster' : 'm-NFT class'}
-            {kind === 'spore' && dobVersion !== null && (
-              <>
-                {' · '}
-                <RowTag>DOB/{dobVersion}</RowTag>
-              </>
-            )}
+            <Facts>
+              {kind === 'spore' ? 'Spore cluster' : 'm-NFT class'}
+              {kind === 'spore' && dobVersion !== null && (
+                <>
+                  <Separator /> <RowTag>DOB/{dobVersion}</RowTag>
+                </>
+              )}
+            </Facts>
           </span>,
           counts &&
             live > 0 &&
@@ -200,9 +201,11 @@ function CollectionFigure({
           {/* the items' own words (polish lane L, 6.2); a title repeats only what is visible, so
               Spore's "melted" is the vocabulary's to choose, not a hover's */}
           <span className="text-body text-text-dim font-normal">
-            {burned === 0
-              ? `all live · none ${words.gone}`
-              : `of ${total.toLocaleString('en-US')} ${words.minted} · ${burned.toLocaleString('en-US')} ${words.gone}`}
+            {unitText(
+              burned === 0
+                ? `all live · none ${words.gone}`
+                : `of ${total.toLocaleString('en-US')} ${words.minted} · ${burned.toLocaleString('en-US')} ${words.gone}`
+            )}
           </span>
         </div>
       </div>
@@ -504,12 +507,16 @@ function ScopedCollectionDetail({ id, kind, initial }: CollectionDetailProps) {
             wide: true,
             note:
               mints === undefined || transfers === undefined || burns === undefined ? undefined : (
-                <>
-                  <NoteCount count={mints} singular="mint" /> ·{' '}
-                  <NoteCount count={transfers} singular="transfer" /> ·{' '}
-                  <NoteCount count={burns} singular="burn" />; a transaction may count in more than
-                  one
-                </>
+                <Facts>
+                  <NoteCount count={mints} singular="mint" />
+                  <Separator /> <NoteCount count={transfers} singular="transfer" />
+                  <Separator />{' '}
+                  {/* a count and the clause after it: prose (lane C6's second fix round, T3) */}
+                  <ProseFact>
+                    <NoteCount count={burns} singular="burn" />; a transaction may count in more
+                    than one
+                  </ProseFact>
+                </Facts>
               ),
             title: weeklyRule,
           },

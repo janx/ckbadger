@@ -3,6 +3,7 @@ import { Seal } from '@/components/ui/seal';
 import { StatusStrip, type StatusStripProps } from '@/components/ui/status-strip';
 import { assertSealId, type SealId, type SealKind, type SealState } from '@/lib/seal/stones';
 import { cn } from '@/lib/utils';
+import { unitNode } from '@/components/ui/units';
 
 /**
  * How tall an object page presses the stone of its kind (the seals by kind, §0): from `md` up the
@@ -139,7 +140,7 @@ export function SealedHead({
       <div data-sealed-plate="" className="contents md:flex md:min-w-0 md:flex-col md:gap-2">
         <div data-sealed-kind="" className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
           {/* the kind word is a label: quiet (R3) */}
-          <span className="text-text-dim text-small">{kind}</span>
+          <span className="text-text-dim text-small">{unitNode(kind)}</span>
           {status}
         </div>
         <div data-sealed-name="" className="flex min-w-0 flex-col gap-2 max-md:col-span-2">

@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 // Visual finish V6 (plan 2026-11-04): the header is part of the route frame. AppFrame renders it
 // once, above the page, so a cold load shows it from the first paint — before the page's lazy chunk
 // arrives — and no page mounts its own. The not-found route and a page's route error render inside
@@ -247,7 +248,7 @@ describe('the header is part of the frame (visual finish V6)', () => {
 
   it('renders a page that throws as the crash page in the frame: one header, one footer', async () => {
     mount('/mainnet/charts');
-    expect(await screen.findByText('Error · not a 404')).toBeInTheDocument();
+    expect(await screen.findByText(fullText('Error · not a 404'))).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('charts: the chart model broke');
     expect(screen.getAllByRole('banner')).toHaveLength(1);
     expect(screen.getAllByRole('contentinfo')).toHaveLength(1);
@@ -259,7 +260,7 @@ describe('the header is part of the frame (visual finish V6)', () => {
   // page's error, drawn in the frame like a page that throws.
   it('renders a page whose chunk failed to load as the crash page in the frame', async () => {
     mount('/mainnet/hardforks');
-    expect(await screen.findByText('Error · not a 404')).toBeInTheDocument();
+    expect(await screen.findByText(fullText('Error · not a 404'))).toBeInTheDocument();
     // (vitest wraps the failed import's error in its own words; the alert carries the error)
     expect(screen.getByRole('alert')).not.toBeEmptyDOMElement();
     expect(screen.getAllByRole('banner')).toHaveLength(1);
@@ -291,7 +292,7 @@ describe('the header is part of the frame (visual finish V6)', () => {
   it('when the frame itself fails, the error page draws its own header and footer, once each', async () => {
     gates.frameFails.on = true;
     mount('/mainnet/dao');
-    expect(await screen.findByText('Error · not a 404')).toBeInTheDocument();
+    expect(await screen.findByText(fullText('Error · not a 404'))).toBeInTheDocument();
     expect(screen.getByRole('alert')).toHaveTextContent('atmosphere: the sky failed to paint');
     expect(document.querySelector('[data-tint]')).toBeNull();
     expect(screen.getAllByRole('banner')).toHaveLength(1);
@@ -456,7 +457,7 @@ describe('a navigation on its way says so, past a short delay (reading A2)', () 
     });
     await waitFor(() => expect(statusLine()).toHaveTextContent('loading /forks …'));
     gates.forks.open();
-    expect(await screen.findByText('Error · not a 404')).toBeInTheDocument();
+    expect(await screen.findByText(fullText('Error · not a 404'))).toBeInTheDocument();
     expect(statusLine()).not.toHaveTextContent(/loading/);
   });
 });

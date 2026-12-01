@@ -12,6 +12,7 @@ import {
   type RefObject,
 } from 'react';
 import { cn } from '@/lib/utils';
+import { Facts, Separator } from '@/components/ui/units';
 
 /**
  * The one wording of the touch hint (plan R6; `docs/RESPONSIVE_LAYOUT.md`, Touch): anything a hover
@@ -113,10 +114,13 @@ export interface TapOrHoverHintProps extends TapOrHoverOptions {
   /** What the reader taps or hovers, e.g. "a day" or "for its name"; omitted, the bare words. */
   what?: string;
   /**
-   * Led by " · " after the sentence it follows (PB-23): the dot belongs to the hint, drawn only
-   * when the hint is, and kept on its first word's line (a no-break space after it).
+   * The sentence the hint follows, with a dot between them (PB-23): the dot belongs to the hint,
+   * drawn only when the hint is. The sentence and the hint are one separated run, each a whole item,
+   * the dot closing the sentence's (`Facts`; wave A's ask 5, ruled, and lane C6's fix round: a run
+   * breaks between its items, no line begins with a separator). Where the page's one hint stands
+   * elsewhere, the sentence alone.
    */
-  dotted?: boolean;
+  after?: ReactNode;
   className?: string;
 }
 
@@ -126,16 +130,37 @@ export interface TapOrHoverHintProps extends TapOrHoverOptions {
  * hint in the document says its words; the later ones keep an empty, hidden element in their
  * place.
  */
-export function TapOrHoverHint({ what, capital, dotted = false, className }: TapOrHoverHintProps) {
+export function TapOrHoverHint({ what, capital, after, className }: TapOrHoverHintProps) {
   const place = useRef<HTMLSpanElement>(null);
   const first = useIsFirstHint(place);
-  // a later hint keeps only its place: an empty element that draws no box
-  if (!first) return <span ref={place} data-hint-place="" hidden />;
+  // a hint is a note: quiet by rule (R3), its dot too
+  const tone = cn('text-text-dim', className);
+  // The registry orders the hints by `place`, so it is one element through a change of which hint
+  // is first (a page's earlier hint mounting late): the same span in the same place whether or not
+  // it says its words. A later hint keeps only its place: an empty element that draws no box.
+  if (after === undefined)
+    return first ? (
+      <span ref={place} data-hint="tap-or-hover" className={tone}>
+        {tapOrHover(what, { capital })}
+      </span>
+    ) : (
+      <span ref={place} data-hint-place="" hidden />
+    );
+  // after a sentence: the sentence and the hint one separated run, the place after it
   return (
-    // a hint is a note: quiet by rule (R3)
-    <span ref={place} data-hint="tap-or-hover" className={cn('text-text-dim', className)}>
-      {dotted && ' ·\u00a0'}
-      {tapOrHover(what, { capital })}
-    </span>
+    <>
+      <Facts>
+        {after}
+        {first && (
+          <>
+            <Separator mark={<span className={tone}>·</span>} />
+            <span data-hint="tap-or-hover" className={tone}>
+              {tapOrHover(what, { capital })}
+            </span>
+          </>
+        )}
+      </Facts>
+      <span ref={place} data-hint-place="" hidden />
+    </>
   );
 }

@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 // Re-pinned on purpose (lists lane P3, the link-look gate): the ways on are ways onward, their
 // arrow the look's (they typed "← "), so each is found by its words.
 import { MemoryRouter } from 'react-router-dom';
@@ -58,7 +59,7 @@ describe('NotFoundPage', () => {
       "honey badger don't care.",
     ]);
     expect(verseLines(h1)).toEqual([...ROUTE_VERSE]);
-    expect(screen.getByText('Not found · 404')).toHaveClass('eyebrow');
+    expect(screen.getByText(fullText('Not found · 404'))).toHaveClass('eyebrow');
     expect(screen.getByText(/a-route-that-is-not-here/)).toBeInTheDocument();
     // the route's facts are the ways on: the verse already says what happened
     expect(
@@ -310,8 +311,8 @@ describe('NotFoundPage', () => {
       "honey badger don't care.",
     ]);
     expect(h1).toHaveClass('comment', 'comment-lg');
-    expect(screen.getByText('Not an id · 400')).toHaveClass('eyebrow');
-    expect(screen.queryByText('Not found · 404')).toBeNull();
+    expect(screen.getByText(fullText('Not an id · 400'))).toHaveClass('eyebrow');
+    expect(screen.queryByText(fullText('Not found · 404'))).toBeNull();
     const lines = factLines();
     expect(lines).toHaveLength(1);
     expect(lines[0]).toHaveTextContent(/^Invalid CKB address: parse failed$/);

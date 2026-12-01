@@ -379,6 +379,10 @@ describe('Its transactions against the Cell board', () => {
     expect(box).toHaveTextContent('Not replaced yet');
     expect(box).toHaveTextContent('The transaction that replaces or destroys it will run:');
     expect(box).toHaveTextContent('Built-in Type ID; no code-cell dep');
+    // one space after the requirement's dot (lane C6's second fix round, T10: the words carried a
+    // space of their own after the run's)
+    expect(box.textContent).not.toMatch(/·\s{2,}Built-in/);
+    expect(box.textContent).toMatch(/· Built-in Type ID; no code-cell dep/);
     // lane P1, the ink and size roles: what the requirement resolves to is a sentence, the reading
     // ink (it was quiet)
     expect(inkOf(within(box).getByText(/Built-in Type ID; no code-cell dep/))).toBe(READING);

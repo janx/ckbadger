@@ -130,7 +130,7 @@ it('retains class and issuer raw evidence and separate full transaction history'
   expect(
     within(evidence).getByText(fullText('Test Issuer · 5 classes · 2 sets'))
   ).toBeInTheDocument();
-  expect(within(evidence).getByText('100 · planned 100')).toBeInTheDocument();
+  expect(within(evidence).getByText(fullText('100 · planned 100'))).toBeInTheDocument();
   expect(within(evidence).getByText('not recorded')).toBeInTheDocument();
   // Main.dc.html: "Recent activity" opens the full feed at its transactions.
   // re-pinned on purpose (lane P2's follow-up, item 10): the fold's one control, "all N transactions ↓" (it was "N transactions →")

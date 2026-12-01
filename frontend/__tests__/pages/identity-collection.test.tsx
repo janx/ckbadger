@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { render, screen, fireEvent, waitFor, within } from '@/__tests__/utils/test-utils';
 import Page from '@/app/identities/[collectionId]/client-page';
 import { api, ApiRequestError } from '@/lib/api';
@@ -199,7 +200,7 @@ it('reports a gateway timeout as a status, never the proxy URL, and wraps at 390
     )
   );
   render(<Page collectionId="dotbit" />);
-  await screen.findAllByText(/HTTP 504/);
+  await screen.findAllByText(fullText(/HTTP 504/));
   expect(document.body).not.toHaveTextContent('127.0.0.1');
   expect(document.body).not.toHaveTextContent('error sending request');
   // The read-state line breaks anywhere, so no long token can widen the page at 390 px.

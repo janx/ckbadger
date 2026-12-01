@@ -10,7 +10,7 @@ import { percentOf } from '@/lib/format-unit';
 import { formatPercent } from '@/lib/ckb-decimal';
 import { TraitText } from '@/components/asset/trait-text';
 import { PartReadError } from '@/components/read-failure';
-import { unitText } from '@/components/ui/units';
+import { Facts, Separator, unitText } from '@/components/ui/units';
 import { cn } from '@/lib/utils';
 import { useElementWidth } from '@/hooks/useElementWidth';
 
@@ -363,16 +363,16 @@ export function ObjectGeneLanes({
                 error={read.error}
               />
             ) : (
-              <>
+              <Facts>
                 this object:{' '}
                 <span className="text-text-bright [overflow-wrap:anywhere]">
                   <TraitText text={reading} />
-                </span>{' '}
-                ·{' '}
+                </span>
+                <Separator />{' '}
                 {read.state === 'answered'
                   ? percentOf(BigInt(read.count), BigInt(total))
                   : 'reading…'}
-              </>
+              </Facts>
             );
           bands =
             read.state === 'answered' && read.count > 0
@@ -387,21 +387,21 @@ export function ObjectGeneLanes({
             value === undefined ? (
               'this object has no value for it'
             ) : band ? (
-              <>
+              <Facts>
                 this object:{' '}
                 <span className="text-text-bright [overflow-wrap:anywhere]">
                   <TraitText text={band.label} />
-                </span>{' '}
-                · {percentOf(BigInt(band.count), BigInt(total))}
-              </>
+                </span>
+                <Separator /> {percentOf(BigInt(band.count), BigInt(total))}
+              </Facts>
             ) : (
-              <>
+              <Facts>
                 this object:{' '}
                 <span className="text-text-bright [overflow-wrap:anywhere]">
                   <TraitText text={traitDisplay(value)} />
-                </span>{' '}
-                · not among the counted variants
-              </>
+                </span>
+                <Separator /> not among the counted variants
+              </Facts>
             );
           const drawn = drawnBands(
             lane.bands.map((b) => ({
@@ -442,13 +442,17 @@ export function ObjectGeneLanes({
           >
             <div className="text-small flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5">
               <span className="text-text-bright [overflow-wrap:anywhere]">
-                {row.label}
-                {run && (
-                  <span className="text-text-dim">
-                    {' '}
-                    · {unitText(formatCount(row.genes.length, 'gene'))}
-                  </span>
-                )}
+                <Facts>
+                  {row.label}
+                  {run && (
+                    <>
+                      <Separator mark={<span className="text-text-dim">·</span>} />
+                      <span className="text-text-dim">
+                        {unitText(formatCount(row.genes.length, 'gene'))}
+                      </span>
+                    </>
+                  )}
+                </Facts>
               </span>
               <span data-lane-words="" className="text-text min-w-0 [overflow-wrap:anywhere]">
                 {words}

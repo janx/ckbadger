@@ -1,3 +1,5 @@
+import { looseMarks } from '@/__tests__/utils/held-marks';
+import { readingsByShape } from '@/components/ui/units';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen } from '@/__tests__/utils/test-utils';
 import { stubChartWidth, stubPointerEvents } from '@/__tests__/utils/chart-width';
@@ -35,9 +37,10 @@ const at = (c: number) => LEFT + c;
 const VALUE = (i: number) => String(1 + (i % 5)); // 1, 2, 3, 4, 5, 1, 2, …
 const points = (n: number): ChartPoint[] =>
   Array.from({ length: n }, (_, i) => ({ label: String(i), values: { h: VALUE(i) } }));
-// a column's span as the page writes it: each separator keeps to the word before it (fix round, X4)
+// a column's span as the page writes it (re-pinned, wave A's ask 5: plain spaces, every mark held
+// where the reading is drawn by the one helper, unitText)
 const span = (first: string, last: string, count: number) =>
-  `#${first}\u00a0– #${last}\u00a0· ${count} epochs`;
+  `#${first} – #${last} · ${count} epochs`;
 const base = (n: number, dense = true): ChartProps => ({
   title: 'Epoch length',
   subtitle: 'test',
@@ -132,16 +135,18 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
     // the reading over the plot says the same, line by line
     const box = document.querySelector('[data-hover-reading]')!;
     expect([...box.querySelectorAll('text')].map((t) => t.textContent)).toEqual([
-      '#0\u00a0– #3\u00a0· 4 epochs',
-      '1\u00a0– 4\u00a0h',
+      '#0 – #3 · 4 epochs',
+      '1 – 4\u00a0h',
       'median 2\u00a0h',
     ]);
-    // no separator a wrapped line could open with (fix round, X4): a no-break space before each
+    // no separator a wrapped line could open with (fix round, X4; re-pinned, wave A's ask 5: each
+    // mark held to the word before it by the one helper, no no-break space written for it)
     fireEvent.pointerMove(plot(), { clientX: at(149.5) });
-    expect(readout().textContent).toContain(
-      'epochs\u00a0· 1\u00a0– 5\u00a0h\u00a0· median 3\u00a0h'
-    );
-    expect(readout().textContent).not.toMatch(/ [·–]/);
+    const reading = readout().querySelector('[data-column-reading]')!;
+    // a whole value and its unit are a count to unitText, drawn with a plain space
+    expect(reading.textContent).toContain('epochs · 1 – 5 h · median 3 h');
+    expect(looseMarks(reading)).toEqual([]);
+    expect(reading.querySelectorAll('[data-separator]').length).toBeGreaterThan(0);
     fireEvent.pointerLeave(plot());
     expect(readout()).toHaveTextContent(/^epoch #600 · 1 h/);
   });
@@ -182,11 +187,29 @@ describe('Chart, a dense series by pixel column (lane X)', () => {
         })
       )
     );
-    const longest = texts.reduce((a, b) => (b.length > a.length ? b : a));
     const reading = readout().firstElementChild as HTMLElement;
-    expect(reading.getAttribute('data-idle')!.endsWith(longest)).toBe(true);
-    // the row's own words at rest stay the latest point's
-    expect(reading).toHaveTextContent(/^epoch #600 · 1 h$/);
+    // re-pinned (lane C6's fix round, S7): the room is kept by the reading's own drawing, its words
+    // as generated content (`factGhost`): one ghost a shape of reading (`readingsByShape`: readings
+    // whose characters stand at the same widths break alike), each writing a reading of its shape
+    // whole, the pinned lead word first; the row is as tall as the tallest of them (a reading's
+    // facts move whole, so the longest in characters is not always the one of most lines)
+    const shapes = readingsByShape(texts);
+    expect(shapes.length).toBeLessThan(new Set(texts).size);
+    const ghosts = [...reading.querySelectorAll('[data-readout-ghost]')];
+    expect(ghosts).toHaveLength(shapes.length);
+    const written = (ghost: Element) =>
+      [...ghost.querySelectorAll('[data-ghost-text]')]
+        .map((g) => g.getAttribute('data-ghost-text'))
+        .join('');
+    // (a unit's no-break space is drawn as a plain space in its no-wrap unit, as the reading is)
+    expect(ghosts.map(written).sort()).toEqual(
+      shapes.map((t) => `selected ${t}`.replace(/\u00a0/g, ' ')).sort()
+    );
+    // a ghost has no text of its own: its words are generated content, out of the row's text
+    for (const ghost of ghosts) expect(ghost.textContent).toBe('');
+    // the row's own words at rest stay the latest point's (re-pinned, lane C6's second fix round,
+    // L1: the reading is the words box's first item, the hint after it in the box)
+    expect(reading.firstElementChild).toHaveTextContent(/^epoch #600 · 1 h$/);
   });
 
   it('pins a column on a tap, and steps column by column with the arrow keys', () => {

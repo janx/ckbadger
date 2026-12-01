@@ -44,7 +44,7 @@ import { SHORT_FORMS, shortenHash } from '@/lib/shorten';
 import { useTightBelowSm } from '@/hooks/useTightBelowSm';
 import { Utc8Date } from '@/components/ui/utc8-date';
 import { NoBreak } from '@/components/ui/no-break';
-import { NoteCount, unitText } from '@/components/ui/units';
+import { Facts, NoteCount, Separator, unitNode, unitText } from '@/components/ui/units';
 
 type StateFilter = 'all' | FiberChannelState;
 
@@ -149,7 +149,7 @@ function quietFigures(summary: FiberNetwork['summary']): TopicFigure[] {
       // a figure's note is quiet (R13); its values read (BRIEF-roles-rest part G): the day, the
       // counts, "none yet"; "since", "in <token>" (what a count counts) and "of" stay quiet
       sub: (
-        <>
+        <Facts>
           {summary.firstOpenTimestamp ? (
             <>
               since{' '}
@@ -162,12 +162,12 @@ function quietFigures(summary: FiberNetwork['summary']): TopicFigure[] {
           )}
           {summary.channelsByToken.map((token, i) => (
             <Fragment key={i}>
-              {' · '}
+              <Separator />{' '}
               <span className="text-text">{token.channels.toLocaleString('en-US')}</span> in{' '}
               {unitText(token.symbol ?? shortenHash(token.udtTypeHash, 'row'))}
             </Fragment>
           ))}
-        </>
+        </Facts>
       ),
     },
     {
@@ -523,7 +523,7 @@ export default function FiberChannelsPage() {
                             </Link>
                             {stateFilter === 'all' && (
                               <span className="text-text-dim text-meta block">
-                                {FIBER_STATE_WORDS[channel.state]}
+                                {unitNode(FIBER_STATE_WORDS[channel.state])}
                               </span>
                             )}
                           </>

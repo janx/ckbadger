@@ -22,6 +22,7 @@ import { cutScaledInteger } from '@/lib/exact-integer';
 import { MINUS } from '@/lib/chart-ticks';
 import { ClockText } from '@/components/ui/utc8-date';
 import { committedOnText } from '@/lib/proposal-words';
+import { unitNode } from '@/components/ui/units';
 
 /**
  * A row's value: a text, or what the page's one clock writes while the tooltip is up (a pending
@@ -425,7 +426,7 @@ export const PipelineTooltip = forwardRef<HTMLDivElement, PipelineTooltipProps>(
         className="border-base-border bg-base-surface/95 text-text text-meta pointer-events-none fixed z-50 w-max min-w-[268px] max-w-[calc(100vw-16px)] border px-3 pb-2.5 pt-2 font-mono leading-[1.55] shadow-[0_12px_32px_rgba(0,0,0,0.5)]"
       >
         <div className="border-base-border text-text-bright mb-1.5 flex items-center justify-between gap-2.5 border-b pb-1.5">
-          <span>{content.title}</span>
+          <span>{unitNode(content.title)}</span>
           {content.tag && (
             <span
               className="text-meta whitespace-nowrap border px-1.5 py-[3px] leading-none"
@@ -438,8 +439,9 @@ export const PipelineTooltip = forwardRef<HTMLDivElement, PipelineTooltipProps>(
         <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-3 gap-y-px">
           {content.rows.map(([k, v]) => (
             <div key={k} className="contents">
-              <dt className="text-text-dim">{k}</dt>
+              <dt className="text-text-dim">{unitNode(k)}</dt>
               <dd className="text-text-bright m-0 whitespace-nowrap text-right tabular-nums">
+                {/* a value never wraps (no-wrap): its marks need no hold */}
                 {typeof v === 'string' ? v : <ClockText text={v} />}
               </dd>
             </div>

@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, within } from '@/__tests__/utils/test-utils';
 import { ChartDetail } from '@/components/charts/chart-detail';
@@ -87,7 +88,7 @@ describe('Miners ranking (CH-03)', () => {
       'blocks found in the window · 2026-11-07 → 2026-11-13'
     );
     expect(
-      screen.getByText(/^The largest miner, ckb1…4s93hhsj, found 67\.83% of them/)
+      screen.getByText(fullText(/^The largest miner, ckb1…4s93hhsj, found 67\.83% of them/))
     ).toBeInTheDocument();
     expect(screen.getByText(/^Leading miner:/)).toHaveTextContent(
       'Leading miner: ckb1…4s93hhsj · 41,870 blocks · 67.83%'

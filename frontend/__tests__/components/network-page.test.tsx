@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, it, expect, onTestFinished, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -280,7 +281,7 @@ describe('NetworkClientPage', () => {
 
     render(<NetworkClientPage />, { wrapper: createWrapper() });
 
-    expect(await screen.findByText(/round #6 crawling 2\/3/i)).toBeInTheDocument();
+    expect(await screen.findByText(fullText(/round #6 crawling 2\/3/i))).toBeInTheDocument();
   });
 
   it('surfaces an actionable blocked reason before the first round publishes', async () => {

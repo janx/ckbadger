@@ -11,7 +11,7 @@ import { api, type DotbitBitCellRef, type DotCellItem } from '@/lib/api';
 import { AssetDetailShell, AssetMetrics, AssetReadState } from '@/components/asset/detail-shell';
 import { DetailSection } from '@/components/ui/detail-layout';
 import { DetailSkeletonPage } from '@/components/ui/detail-skeleton';
-import { AssetFeed } from '@/components/asset/asset-feed';
+import { AssetFeed, type AssetTransactionsProps } from '@/components/asset/asset-feed';
 import { ItemEvidence, ItemTransactionContext } from '@/components/asset/item-evidence';
 import { CellVersions } from '@/components/asset/cell-versions';
 import { HeadId } from '@/components/ui/head-id';
@@ -162,6 +162,28 @@ const CELL_AFTER_COLUMN: Record<IdentityKind, string> = {
   did: 'Its cell after it',
   dotcell: "This name's cell after it",
 };
+
+/**
+ * The identity feed's own transaction columns: its action and its cell after the transaction, each
+ * the item's own context (`ItemTransactionContext`). One function, so a test draws the rows with
+ * the page's own parts (lane C6's third fix round, U1: a test that drew them with strings in the
+ * component's place could not see the row's run reach it).
+ */
+export function identityTransactionColumns(
+  kind: IdentityKind
+): Pick<AssetTransactionsProps, 'identity' | 'context'> {
+  const subject = FEED_SUBJECT[kind];
+  return {
+    identity: {
+      actionLabel: ACTION_COLUMN[kind],
+      action: (tx) => <ItemTransactionContext transaction={tx} item={subject} part="action" />,
+    },
+    context: {
+      label: CELL_AFTER_COLUMN[kind],
+      render: (tx) => <ItemTransactionContext transaction={tx} item={subject} part="cell" />,
+    },
+  };
+}
 
 function identityState(
   kind: IdentityKind,
@@ -387,18 +409,7 @@ export function CanonicalIdentityDetail({
           onActivityCursorChange={cursorChanged}
           loadActivities={(q) => api.getItemActivityFeed(kind, id, q)}
           loadTransactions={(q) => api.getItemTransactions(kind, id, q)}
-          identity={{
-            actionLabel: ACTION_COLUMN[kind],
-            action: (tx) => (
-              <ItemTransactionContext transaction={tx} item={feedSubject} part="action" />
-            ),
-          }}
-          context={{
-            label: CELL_AFTER_COLUMN[kind],
-            render: (tx) => (
-              <ItemTransactionContext transaction={tx} item={feedSubject} part="cell" />
-            ),
-          }}
+          {...identityTransactionColumns(kind)}
         />
       }
       tier2={

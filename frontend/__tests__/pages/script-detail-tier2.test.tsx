@@ -137,6 +137,12 @@ describe('Script page · Its cells and tier 2 (table-rows L1-5)', () => {
       // "456,002,179.57000000")
       /CKB held peaked at 456,002,179 CKB on 2026-10-29/
     );
+    // lane C6's fourth fix round (M2): the peak's fact is long (its fixed words and a date are 37
+    // characters, its amount and mark more) and the helper cannot count the amount: the sentence
+    // says so (`LongFact`), so it flows as words, no box of two lines after a short one
+    const peak = within(paragraph).getByTestId('script-history-peak');
+    expect(peak.querySelector('[data-fact]')!.textContent).toMatch(/^CKB held peaked at/);
+    expect(peak.querySelector('[data-fact]')).not.toHaveClass('inline-block');
     expect(paragraph).toHaveTextContent('A cell must hold enough CKB to pay for its own bytes.');
     expect(paragraph).toHaveTextContent(
       "JoyID cells point at their code through one code cell's type id, not at a fixed binary."
@@ -159,6 +165,11 @@ describe('Script page · Its cells and tier 2 (table-rows L1-5)', () => {
     const summary = within(facts).getByTestId('script-cells-summary');
     expect(summary.querySelector('[data-note-count]')!.firstElementChild).toHaveClass('text-text');
     expect(within(summary).getByText('JoyID')).toHaveClass('text-text');
+    // lane C6's fourth fix round (M2): both facts flow as words: the census counted (its count is
+    // the helper's own), the amounts' fact said long by the line (`LongFact`); no box wrapped early
+    for (const fact of summary.querySelectorAll('[data-fact]'))
+      expect(fact).not.toHaveClass('inline-block');
+    expect(summary.querySelectorAll('[data-fact]')).toHaveLength(2);
     expect(facts).toHaveTextContent('Script · 33 bytes, then the args each cell sets');
     expect(
       [...within(facts).getByRole('group', { name: 'lock script byte map' }).children].map(

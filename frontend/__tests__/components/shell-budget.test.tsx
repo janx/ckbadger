@@ -1,3 +1,4 @@
+import { fullText } from '@/__tests__/utils/full-text';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -716,7 +717,7 @@ describe('the classes and sources the budget reads', () => {
     const epoch = screen.getByTestId('vitals-epoch');
     expect(epoch).toHaveClass('gap-x-1.5', 'md:gap-x-2');
     expect(screen.getByTestId('vitals-epoch-bar')).toHaveClass('text-meta', 'md:text-small');
-    expect(within(epoch).getByText(/ \/ /)).toHaveClass('text-meta', 'md:text-small');
+    expect(within(epoch).getByText(fullText(/ \/ /))).toHaveClass('text-meta', 'md:text-small');
     expect(within(epoch).getByText(/left$|^—$/)).toHaveClass('text-meta', 'md:text-small');
   });
 

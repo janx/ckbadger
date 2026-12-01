@@ -61,7 +61,7 @@ import { ckbAmountText } from '@/lib/amount-form';
 import { formatBlockNumber } from '@/lib/format-block';
 import { useClockText, Utc8Age, Utc8Date } from '@/components/ui/utc8-date';
 import { FoldToggle } from '@/components/ui/fold-toggle';
-import { unitNode } from '@/components/ui/units';
+import { Facts, HeldMark, unitNode } from '@/components/ui/units';
 import { NoBreak } from '@/components/ui/no-break';
 import { countWindowWords, type CountWindow } from '@/lib/figure-window';
 import { ShortId } from '@/components/ui/short-id';
@@ -224,7 +224,7 @@ export function ActivityRowHead({
       look="key"
       className={cn('text-body font-medium', line && 'leading-row')}
     >
-      {title}
+      {unitNode(title)}
     </Link>
   ) : (
     <span data-role="headline" className={titleClass}>
@@ -290,7 +290,7 @@ export function ActivityRowHead({
           // reading ink at 13 px (BRIEF-ink-size-roles items 1 and 2: the evidence was quiet at 12)
           className={cn('text-small', line && 'leading-row ml-auto')}
         >
-          {evidence}
+          {unitNode(evidence)}
         </span>
       )}
       {showEvidence && evidence === undefined && figure !== undefined && !phone && (
@@ -545,7 +545,7 @@ function callNames(refs: CallRef[], args: boolean): ReactNode[] {
         look="inline"
         onClick={(e) => e.stopPropagation()}
       >
-        {g.name}
+        {unitNode(g.name)}
       </Link>
       {/* a figure, the run's ink (BRIEF-ink-size-roles item 1) */}
       {args && g.calls.length > 1 && <span> ×{g.calls.length}</span>}
@@ -565,17 +565,16 @@ function detailRun(parts: readonly ReactNode[]): DottedGroup {
 }
 
 /**
- * A part with "×k" after it, when a line stands for k alike: joined to the part by a no-break
- * space, as the headline's count is, so a fact wider than its line never leaves "×k" to open the
- * next (fix round 4, READ-L3-2 M5).
+ * A part with "×k" after it, when a line stands for k alike: held to the part's last word by the
+ * one helper (`HeldMark`, wave A's ask 5: a mark that is no boundary between facts), as the
+ * headline's count is, so a fact wider than its
+ * line never leaves "×k" to open the next (fix round 4, READ-L3-2 M5).
  */
 function times(part: ReactNode, count: number): ReactNode {
   return count > 1 ? (
     <>
       {part}
-      <span>
-        {'\u00a0'}×{count}
-      </span>
+      <HeldMark mark={`×${count}`} />
     </>
   ) : (
     part
@@ -2029,14 +2028,22 @@ export function ActivityTitle({
   return (
     <>
       {shownMark && <ClassMark kind={shownMark} className="mr-2" />}
-      {headline ?? activityHeadline(activity)}
-      {count !== undefined && (
-        // a part of the headline's link in the details' ink at rest, the link's ink under the
-        // pointer and the keyboard's focus (`link-part`, app/globals.css; READ-L3-2 M4)
-        <span data-role="headline-count" className={cn(DETAIL, 'link-part')}>
-          {'\u00a0'}×{count}
-        </span>
-      )}
+      {/* the headline a run of its facts ("UTXOSwap · swap exact input settled": a feed's own
+          words, built before they are handed here), its count in its last fact (lane C6's fix
+          round: the page probe found the feed's headlines drawn raw) */}
+      <Facts>
+        {headline ?? activityHeadline(activity)}
+        {/* written plainly: a run keeps its pieces' nodes whatever a condition adds (lane C6's
+            second fix round, T6) */}
+        {count !== undefined && (
+          // a part of the headline's link in the details' ink at rest, the link's ink under the
+          // pointer and the keyboard's focus (`link-part`, app/globals.css; READ-L3-2 M4)
+          <span data-role="headline-count" className={cn(DETAIL, 'link-part')}>
+            {/* held to the headline's last word by the one helper (wave A's ask 5) */}
+            <HeldMark mark={`×${count}`} />
+          </span>
+        )}
+      </Facts>
     </>
   );
 }

@@ -1,6 +1,12 @@
 import { fireEvent, render, screen, within } from '@/__tests__/utils/test-utils';
 import { describe, expect, it } from 'vitest';
-import { ScriptDeploymentTimeline } from '@/components/hardforks/script-deployment-timeline';
+import {
+  deploymentReading,
+  ScriptDeploymentTimeline,
+} from '@/components/hardforks/script-deployment-timeline';
+import { roomFor, roomOf } from '@/__tests__/utils/readout-room';
+import { readingShape, unitText } from '@/components/ui/units';
+import type { HardforkTypeIdBinding } from '@/lib/api';
 import producer from '@/__tests__/fixtures/network-api-producer/hardforks-deployments.json';
 
 describe('ScriptDeploymentTimeline', () => {
@@ -28,6 +34,41 @@ describe('ScriptDeploymentTimeline', () => {
     expect(
       within(evidence).getByText(/not proof that a script instance used a particular VM/i)
     ).toBeInTheDocument();
+  });
+
+  // lane C6's second fix round, L2 (the lead's error in the first fix brief, "no readout's box grows
+  // after paint"): this readout's room at rest is main's, its idle line's alone, so a phone shows no
+  // hole under one line of words (29 → 184.5 px); a tap may grow it, and the choice goes to the owner
+  it('keeps its idle line’s room alone at rest, as main does (L2)', () => {
+    const deployments = [...producer.scriptDeployments].reverse();
+    render(<ScriptDeploymentTimeline deployments={deployments} />);
+    const room = roomOf(screen.getByRole('status', { name: 'Script version readout' }));
+    expect(room).toEqual(
+      roomFor(['a dot reads its script version, its code cell and its block (keyboard: focus it)'])
+    );
+  });
+
+  // lane C6's third fix round, L3 (the lead's measure at 390): the reading of a dot bound to a Type ID
+  // the registry does not name for its script. The helper guessed a label and its value in it and
+  // held "ID 0x5ddb4007…1d0eea, one the registry does not name for … Lock ·" whole, from the word
+  // before the hash to the item's end: the line broke "bound to Type / ID 0x5ddb…", where main
+  // breaks after the hash. A string's facts carry no hold the helper guesses (a hold is what a call
+  // site gives, `labelled`): its words break as words do where the item is wider than its line.
+  it('reads a Type ID binding with no hold the helper guessed (L3)', () => {
+    const selected = producer.scriptDeployments[0];
+    const binding: HardforkTypeIdBinding = {
+      typeIdHash: `0x5ddb4007${'0'.repeat(50)}1d0eea`,
+      blockNumber: 7_000_000,
+      timestampMs: Date.UTC(2022, 5, 21, 4),
+      epochNumber: 5_000,
+      txHash: `0x${'5'.repeat(64)}`,
+      txIndex: 1,
+      outputIndex: 0,
+      registeredForFamily: false,
+    };
+    const { container } = render(<p>{unitText(deploymentReading(selected, binding))}</p>);
+    expect(container.textContent).toContain('bound to Type ID 0x5ddb4007…1d0eea, one the registry');
+    expect(container.querySelector('[data-fact-hold]')).toBeNull();
   });
 
   it('shows an explicit empty state when no named deployments exist', () => {

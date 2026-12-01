@@ -479,10 +479,16 @@ export function NetworkTrends() {
                   aria-hidden="true"
                   className="bg-base-surface border-base-border inline-block h-[9px] w-[9px] shrink-0 border"
                 />
+                {/* its dot held to the word before it by the one helper (wave A's ask 5); a range
+                    of days is one unit by its own no-break spaces (3.8) */}
                 <span>
-                  no rounds: no retained crawl round that day
-                  {unlabelled.length > 0 &&
-                    ` · ${unlabelled.map((gap) => daysOf.get(`${gap.from}:${gap.to}`)).join(', ')}`}
+                  {unitText(
+                    `no rounds: no retained crawl round that day${
+                      unlabelled.length > 0
+                        ? ` · ${unlabelled.map((gap) => daysOf.get(`${gap.from}:${gap.to}`)).join(', ')}`
+                        : ''
+                    }`
+                  )}
                 </span>
               </p>
             )}

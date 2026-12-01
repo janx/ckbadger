@@ -6,7 +6,7 @@ import { api, ApiRequestError } from '@/lib/api';
 import { formatBlockNumber } from '@/lib/format-block';
 import { readErrorText } from '@/lib/read-error';
 import { countNoun } from '@/lib/format-count';
-import { unitText } from '@/components/ui/units';
+import { Facts, HeldMark, Separator, unitText } from '@/components/ui/units';
 
 /**
  * Round 3 (contracts R-B · R-10, CH-27): a block chart's evidence for one UTC+8 day — the first
@@ -23,9 +23,11 @@ export function BlocksOfDay({ date }: { date: string }) {
     return (
       <span role="alert" className="text-rouge">
         {unitText(title)}:{' '}
-        {day.error instanceof ApiRequestError && day.error.apiMessage
-          ? day.error.apiMessage
-          : readErrorText(day.error)}
+        {unitText(
+          day.error instanceof ApiRequestError && day.error.apiMessage
+            ? day.error.apiMessage
+            : readErrorText(day.error)
+        )}
       </span>
     );
   if (!day.data) return <span className="text-text">{unitText(title)}: reading…</span>;
@@ -34,21 +36,23 @@ export function BlocksOfDay({ date }: { date: string }) {
     throw new Error(`${title}: the API answered ${JSON.stringify(day.data)}`);
   return (
     <span data-testid="blocks-of-day">
-      {unitText(title)}:{' '}
-      <Link href={`/blocks/${first.hash}`} look="key">
-        {formatBlockNumber(first.number)}
-      </Link>{' '}
-      –{' '}
-      <Link href={`/blocks/${last.hash}`} look="key">
-        {formatBlockNumber(last.number)}
-      </Link>
-      {/* the count and what it is, a value and a statement: the reading ink (the ink and size
+      <Facts>
+        {unitText(title)}:{' '}
+        <Link href={`/blocks/${first.hash}`} look="key">
+          {formatBlockNumber(first.number)}
+        </Link>
+        <HeldMark mark="–" />{' '}
+        <Link href={`/blocks/${last.hash}`} look="key">
+          {formatBlockNumber(last.number)}
+        </Link>
+        {/* the count and what it is, a value and a statement: the reading ink (the ink and size
           roles, finished) */}
-      <span>
-        {' '}
-        · {blocksCount.toLocaleString('en-US')} {countNoun(blocksCount, 'block', 'blocks')}
-        {complete ? '' : ', so far: the day is not over'}
-      </span>
+        <Separator />
+        <span>
+          {blocksCount.toLocaleString('en-US')} {countNoun(blocksCount, 'block', 'blocks')}
+          {complete ? '' : ', so far: the day is not over'}
+        </span>
+      </Facts>
     </span>
   );
 }

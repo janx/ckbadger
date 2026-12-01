@@ -1664,7 +1664,9 @@ describe('Address v3', () => {
     );
     render(<AddressDetailPage />);
     await loaded();
-    expect(await screen.findByText(/Expiry unavailable/)).toBeInTheDocument();
+    // re-pinned (wave A's ask 5): the words and the dot that closes them one held run in the
+    // line's facts (running text, `Facts`): found by their whole text
+    expect(await screen.findByText(fullText(/Expiry unavailable/))).toBeInTheDocument();
     expect(screen.getByText(/held since/)).toBeInTheDocument();
   });
   it.each([
@@ -2171,7 +2173,12 @@ describe('Address · consistency round (C13, C14)', () => {
     render(<AddressDetailPage />);
     await loaded();
     const holdings = screen.getByRole('heading', { name: 'Holdings' }).closest('section')!;
-    expect(within(holdings).getByText('no tokens')).toHaveAttribute('data-prompt-note');
+    // re-pinned (lane C6's second fix round, T6; pinned exactly in the fourth, V5): a list keeps its
+    // wrapper at every count, so the words are its one item, the run's wrapper the note's child
+    const words = within(holdings).getByText('no tokens');
+    expect(words).toHaveAttribute('data-fact');
+    expect(words.parentElement).toHaveAttribute('data-facts');
+    expect(words.parentElement!.parentElement).toHaveAttribute('data-prompt-note');
     expect(holdings.textContent!.match(/no tokens|nothing in tokens/g)).toHaveLength(1);
     expect(
       within(document.querySelector<HTMLElement>('[data-space-legend]')!).getByText('Tokens')
@@ -2478,7 +2485,7 @@ describe('the ink and size roles of the address page (lane P1)', () => {
     expect(inkOf(note)).toBe(READING);
     expect(typeStepOf(note)).toBe('small');
     expect(inkOf(within(table).getByText(formatUtc8Date('1771632000000')))).toBe(READING);
-    expect(typeStepOf(within(table).getByText(/^partial: /))).toBe('small');
+    expect(typeStepOf(within(table).getByText(fullText(/^partial: /)))).toBe('small');
   });
 
   it('says a phone row’s named participant in the reading ink, its pool note at the line’s size', async () => {
@@ -2504,7 +2511,7 @@ describe('the ink and size roles of the address page (lane P1)', () => {
     expect(note.closest('table')).toBeNull();
     expect(inkOf(note)).toBe(READING);
     // the touched line is a body line, 13 px: the note takes it (it set the meta step)
-    expect(typeStepOf(screen.getByText(/^partial: /))).toBe('small');
+    expect(typeStepOf(screen.getByText(fullText(/^partial: /)))).toBe('small');
   });
 
   it('states a holding’s summary, the collections’ sentence and an unread composition in the reading ink', async () => {
