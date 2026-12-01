@@ -2580,3 +2580,145 @@ fn pool_participants_come_from_the_shared_row_derivation() {
         "a 20-byte prefix must match any lock hash starting with it"
     );
 }
+
+/// Lane X7: `json`, a transaction as a CKB node serves it, as the pool source's type.
+fn rpc_transaction(json: &serde_json::Value) -> RpcTransactionView {
+    let text = |value: &serde_json::Value| value.as_str().unwrap().to_string();
+    let texts = |value: &serde_json::Value| value.as_array().unwrap().iter().map(text).collect();
+    let out_point = |value: &serde_json::Value| RpcOutPoint {
+        tx_hash: text(&value["tx_hash"]),
+        index: text(&value["index"]),
+    };
+    let script = |value: &serde_json::Value| RpcScript {
+        code_hash: text(&value["code_hash"]),
+        hash_type: text(&value["hash_type"]),
+        args: text(&value["args"]),
+    };
+    RpcTransactionView {
+        hash: text(&json["hash"]),
+        version: text(&json["version"]),
+        cell_deps: json["cell_deps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|dep| ckb_store_reader::RpcCellDep {
+                out_point: out_point(&dep["out_point"]),
+                dep_type: text(&dep["dep_type"]),
+            })
+            .collect(),
+        header_deps: texts(&json["header_deps"]),
+        inputs: json["inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|input| RpcCellInput {
+                since: text(&input["since"]),
+                previous_output: out_point(&input["previous_output"]),
+            })
+            .collect(),
+        outputs: json["outputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|output| RpcCellOutput {
+                capacity: text(&output["capacity"]),
+                lock: script(&output["lock"]),
+                type_: (!output["type"].is_null()).then(|| script(&output["type"])),
+            })
+            .collect(),
+        outputs_data: texts(&json["outputs_data"]),
+        witnesses: texts(&json["witnesses"]),
+    }
+}
+
+/// Lane X7: the pending transaction of case 12, recorded from a CKB dev chain
+/// (`ckb 0.210.0`) whose node accepted it to its pool: the withdrawal request
+/// of a deposit (output 0) and a Nervos DAO-typed output of one zero byte at
+/// output 32, which the DAO script passes over (its 32-bit mark is output 0's)
+/// and the node's own rule lets through. The mirror LISTS it, as main's mirror
+/// listed such a transaction before lane B7: no entry error, its
+/// interpretation complete, output 32 read as neither phase (no withdrawal
+/// request), and its one Nervos DAO action the request of output 0. Its two
+/// parents are the recorded blocks' (the deposits of block 12, the change of
+/// block 111).
+#[tokio::test]
+async fn test_a_pending_transactions_dao_typed_output_of_1_byte_is_listed_as_neither_phase() {
+    let chain = ckbadger_indexer::sync::live_test_support::recorded_chain(include_bytes!(
+        "../../../indexer/tests/fixtures/x7_dev_chain_0_111.bin"
+    ))
+    .unwrap();
+    let pending: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../indexer/tests/fixtures/x7_case12_pending_tx.json"
+    ))
+    .unwrap();
+    let hash32 = |hex: &str| -> [u8; 32] {
+        hex::decode(hex.trim_start_matches("0x"))
+            .unwrap()
+            .try_into()
+            .unwrap()
+    };
+    let (source, mirror, mut refresher) = setup(100);
+    for (block, parent) in [
+        (
+            12usize,
+            "0xadbf42fa114321d54f8d1aa0f428d1a0dcf44da22c7af84036fab928bc63474e",
+        ),
+        (
+            111,
+            "0xe15ca205bb3b74575ba2bac740da69de22f0856acd7b21fbe5a6fd6840e5068e",
+        ),
+    ] {
+        let tx = chain[block]
+            .block
+            .transactions
+            .iter()
+            .find(|tx| tx.hash == parent)
+            .unwrap();
+        source.set_transaction(
+            hash32(parent),
+            PoolTxLookup {
+                status: NodeTxStatus::Committed,
+                transaction: Some(rpc_transaction(&serde_json::to_value(tx).unwrap())),
+                block_number: Some(block as i64),
+                block_hash: Some(hash32(&chain[block].block.header.hash)),
+            },
+        );
+    }
+    let hash = hash32(pending["hash"].as_str().unwrap());
+    source.set_info(pool_info(1));
+    source.set_raw_pool(RawTxPool {
+        pending: vec![(hash, entry(1_700_000_000_000))],
+        proposed: vec![],
+    });
+    source.set_transaction(
+        hash,
+        lookup(rpc_transaction(&pending), NodeTxStatus::Pending),
+    );
+
+    let outcome = refresher.refresh_once().await;
+    assert_eq!(outcome.entry_errors, 0, "{outcome:?}");
+    let snapshot = mirror.load();
+    let record = snapshot.records.get(&hash).expect("case 12 is listed");
+    assert!(
+        !record.interpretation.is_partial(),
+        "{:?}",
+        record.interpretation
+    );
+    assert_eq!(record.outputs.len(), 33);
+    assert!(record.outputs[0].is_dao_withdraw_request());
+    assert!(!record.outputs[32].is_dao_withdraw_request());
+    assert_eq!(
+        format!("{:?}", record.outputs[32].dao_phase),
+        "Some(Unspendable { data_len: 1 })"
+    );
+    let dao_actions: Vec<&str> = record
+        .actions
+        .as_ref()
+        .expect("an interpretation")
+        .protocol_actions
+        .iter()
+        .filter(|action| action.protocol == "dao")
+        .map(|action| action.action.as_str())
+        .collect();
+    assert_eq!(dao_actions, ["withdraw_request"]);
+}
