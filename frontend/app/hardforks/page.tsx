@@ -109,10 +109,12 @@ const NOT_REACHED = 'The index has not reached this edition yet.';
  * … yet" read as a fact about the chain. It says what is true then: the index has not reached the
  * edition. Once reached, what cells have referenced, as before.
  */
-function editionStory(event: Edition, timeline: Timeline, tipMs: number | null): string {
-  if (event.status !== 'activated' && event.status !== 'upcoming')
-    throw new Error(`hardfork edition ${event.id} has the status ${String(event.status)}`);
-  const reached = event.status === 'activated';
+function editionStory(
+  event: Edition,
+  reached: boolean,
+  timeline: Timeline,
+  tipMs: number | null
+): string {
   // reached: the tip is at or past the activation epoch, so the days on are the tip's
   const daysOn =
     reached && tipMs !== null ? wholeDaysAfter(dayStartMs(event.activationDate), tipMs) : null;
@@ -145,20 +147,53 @@ function referencedWith(
   }.`;
 }
 
+/**
+ * An edition as the page reads it (lane HF7's fix round, READ-HF7 H2): its status one the page
+ * knows, `activated` (reached: the indexed tip at or past its epoch) or `upcoming`, or one it does
+ * not (an API newer than this page). This is the one place the answer's status is read; a status
+ * it does not know is refused here and said on that edition's card alone. It threw in the card's
+ * render and took the whole page to its error boundary.
+ */
+type EditionReading =
+  | { event: Edition; reached: boolean; unknownStatus?: undefined }
+  | { event: Edition; unknownStatus: string };
+
+function readEdition(event: Edition): EditionReading {
+  const status: string = event.status;
+  if (status === 'activated' || status === 'upcoming')
+    return { event, reached: status === 'activated' };
+  return { event, unknownStatus: status };
+}
+
 function EditionCard({
-  event,
+  edition,
   timeline,
   tipMs,
 }: {
-  event: Edition;
+  edition: EditionReading;
   timeline: Timeline;
   tipMs: number | null;
 }) {
+  const { event } = edition;
+  const headingId = `edition-${event.id}`;
+  // A status this page does not know: the card says so, as its heading says a status, and draws
+  // nothing it would read from it (READ-HF7 H2); the other card and the page stand.
+  if (edition.unknownStatus !== undefined)
+    return (
+      <article aria-labelledby={headingId} className="flex min-w-0 flex-col gap-2">
+        <PromptHeading
+          as="h3"
+          id={headingId}
+          command={event.name}
+          args={`status ${edition.unknownStatus} is not one this page knows`}
+          className="text-section self-start font-medium"
+        />
+      </article>
+    );
   const rfcs = timeline.consensusFeatures.filter(
     (feature) => feature.activationEpoch === event.activationEpoch
   );
   const [overview, ...resources] = event.resources;
-  const headingId = `edition-${event.id}`;
   return (
     <article aria-labelledby={headingId} className="flex min-w-0 flex-col gap-2">
       {/* Phase 5 (B13): the edition as a command, its status the args (dim: R11, no coloured
@@ -188,7 +223,7 @@ function EditionCard({
         ])}
       </p>
       <p className="text-text text-body max-w-measure leading-relaxed">
-        {editionStory(event, timeline, tipMs)}
+        {editionStory(event, edition.reached, timeline, tipMs)}
       </p>
       {rfcs.length > 0 && (
         <div className="text-small">
@@ -542,7 +577,7 @@ export default function HardforksPage() {
                 {events.map((event) => (
                   <EditionCard
                     key={event.id}
-                    event={event}
+                    edition={readEdition(event)}
                     timeline={ready.data}
                     tipMs={ready.span.tipMs}
                   />

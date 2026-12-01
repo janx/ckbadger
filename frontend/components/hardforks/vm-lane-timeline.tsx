@@ -147,11 +147,20 @@ const DOT_FOOT = DOT.r + 0.5;
  * (`covered`) and a focused dot under it is moved clear (`keepClear`). In its place the plot's span
  * clips that ground away (`overflow-y: clip`), so the flow is main's: the row as tall as what it
  * reads, nothing moved when it sticks or rests.
+ *
+ * Fix round (READ-HF7 H1b): all of that but the margin holds only where the browser clips
+ * (`@supports (overflow: clip)`). One that does not (Safari before 16) left the span unclipped,
+ * and the ground under the row in its place covered what stands under it: the evidence, today's
+ * use, the caption, the cards. There the row is main's, in its place under the plot.
  */
 const READOUT_FRAME = [
-  'sticky z-30 mt-3 bg-[var(--c-sky-bottom)]',
-  'bottom-[calc(var(--readout-foot)+var(--readout-lift,0px))]',
-  "after:absolute after:inset-x-0 after:top-full after:h-screen after:bg-[var(--c-sky-bottom)] after:content-['']",
+  'mt-3',
+  'supports-[overflow:clip]:sticky supports-[overflow:clip]:z-30',
+  'supports-[overflow:clip]:bg-[var(--c-sky-bottom)]',
+  'supports-[overflow:clip]:bottom-[calc(var(--readout-foot)+var(--readout-lift,0px))]',
+  'supports-[overflow:clip]:after:absolute supports-[overflow:clip]:after:inset-x-0',
+  'supports-[overflow:clip]:after:top-full supports-[overflow:clip]:after:h-screen',
+  "supports-[overflow:clip]:after:bg-[var(--c-sky-bottom)] supports-[overflow:clip]:after:content-['']",
 ].join(' ');
 /** The room under the row's words at the window's foot, px (the proposal's). */
 const FOOT_ROOM_PX = 8;
@@ -175,18 +184,24 @@ export function readoutLift(wordsPx: number, roomPx: number): number {
 /** Keep `--readout-lift` on the row's frame, before paint, whenever its words or its room resize. */
 function useReadoutLift(frame: RefObject<HTMLDivElement | null>): void {
   useLayoutEffect(() => {
+    // Fix round (READ-HF7 H2): the frame, its row's words and its measured room are drawn whatever
+    // the data (this timeline's frame; ReadoutRow's words, and its layer for the `measure` this
+    // timeline always gives), so only a change of the code could leave one out: a test holds that
+    // structure (hardforks-readout-in-sight), and nothing here refuses at render time
     const el = frame.current;
-    if (!el) throw new Error('the script version readout has no frame');
-    const words = el.querySelector('[data-readout-words]');
-    const room = el.querySelector('[data-readout-measure]');
-    if (!words || !room)
-      throw new Error('the script version readout draws no words or measures no room');
+    const words = el?.querySelector('[data-readout-words]');
+    const room = el?.querySelector('[data-readout-measure]');
+    if (!el || !words || !room) return undefined;
     const lift = () =>
       el.style.setProperty(
         '--readout-lift',
         `${readoutLift(words.getBoundingClientRect().height, room.getBoundingClientRect().height)}px`
       );
-    lift();
+    // The first lift comes from the observer's first report (it reports every element it is given,
+    // before the frame's first paint), never from this effect: a reading taller than the measured
+    // room, which a future name could make (READ-HF7 H10), is then refused in the observer's
+    // callback, an error the page outlives (the lift left as it was), not a throw in React's commit
+    // that took the whole page to its error boundary.
     const observer = new ResizeObserver(lift);
     observer.observe(words);
     observer.observe(room);

@@ -234,7 +234,11 @@ The 640–767 band has one content width to design for. Below 640 the container 
 - **Scrollbars**: painted in the page's palette and thin inside the page (`app/globals.css`), so a
   region that legitimately scrolls shows no platform-grey bar.
 - **Touch**: anything a hover reveals must also be reachable by a tap that pins a readout under the
-  figure; hints say "tap or hover". A control is a target a thumb can take (the controls board, UI
+  figure; hints say "tap or hover". A figure taller than the window may stand its readout at the
+  window's foot instead, over the status line, while any part of the figure is in the window, back
+  in its place under the figure once the figure has scrolled out (the hardforks lanes, board 15 ask
+  5): there it covers the room of its tallest reading, so a reading never grows over the mark it
+  names, and no mark under it is read; it does so only where the browser clips by `overflow: clip`. A control is a target a thumb can take (the controls board, UI
   review 2026-11-14 phase C; the controls of `components/ui/`): below 640 its box is at least 32 px
   high — a filter chip, a range, a pager's way to go, a text field and a select are 32 px there and
   28 px from 640, their words 13 px; a tab is 32 px at every width; the copy button is a 24 px
