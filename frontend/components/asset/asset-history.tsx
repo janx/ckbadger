@@ -18,6 +18,7 @@ import { Hash } from '@/components/ui/hash';
 import { LockKind, LockWordsView, rowLock } from '@/components/ui/lock-kind';
 import { CkbAmount, TokenAmount } from '@/components/ui/ckb-amount';
 import { decimalByPower, exactUnsignedInteger, formatExactDecimal } from '@/lib/exact-integer';
+import { ckbAmountText } from '@/lib/amount-form';
 import type { TokenSupplyEvent } from '@/lib/api';
 import { formatBlockNumber } from '@/lib/format-block';
 import { formatCount } from '@/lib/format-count';
@@ -66,11 +67,20 @@ export interface HeldDay {
  * function that reads a series' shape (`seriesShape`, polish 2026-11-26, 3.4: it said "rose from A
  * to B" of a series that peaked at 40 × B and fell 97 %), a verb a turn — "rose from … to … on …,
  * then fell to …" — in the summary form (cut, each figure's exact value in its title), its dates
- * whole. The reading ink on the prose measure.
+ * whole. A turn is said only where its figure prints apart from the turns said beside it (lane A7:
+ * it said "fell from 2,679 CKB on 2021-05-06 to 2,679 CKB on 2021-05-14" of a dip under 0.0001 CKB).
+ * The reading ink on the prose measure.
  */
 export function HeldSentence({ days }: { days: readonly HeldDay[] }) {
-  const story = seriesShape(days.map((d) => ({ date: d.date, value: d.held })));
-  const ckb = (v: bigint) => <CkbAmount form="summary" shannons={v} signed={false} tone="plain" />;
+  // the form every figure of the sentence is printed in (R5's prose: cut, its exact value its title)
+  const form = 'summary';
+  // the turns the sentence can say are the ones its figures show (lane A7): the shape weighs each
+  // turn's figure as the sentence prints it, so no move is said between two figures that print alike
+  const story = seriesShape(
+    days.map((d) => ({ date: d.date, value: d.held })),
+    (shannons) => ckbAmountText(shannons, form)
+  );
+  const ckb = (v: bigint) => <CkbAmount form={form} shannons={v} signed={false} tone="plain" />;
   const on = (date: string) => <> on {unitNode(date)}</>;
   let said: ReactNode;
   if (story.kind === 'one')
@@ -86,6 +96,10 @@ export function HeldSentence({ days }: { days: readonly HeldDay[] }) {
         unchanged at {ckb(story.value)} since {unitNode(story.since)}
       </>
     );
+  // every day prints as one figure, though the values moved (lane A7): the figure, no verb (none is
+  // exact of it: "unchanged" is untrue, a rise or fall between two equal figures unreadable), no day
+  // (a "since" would name a change no figure shows); its exact value, the last day's, its title
+  else if (story.kind === 'alike') said = ckb(story.last.value);
   else {
     const { turns, since } = story;
     said = (
